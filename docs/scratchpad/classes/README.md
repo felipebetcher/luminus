@@ -293,6 +293,17 @@ Measured on the tree of this file, in the old language.
   compared with clang's declarations; `Unaligned(T)` with loads and stores
   at alignment 1. The core still has one literal and gives those types no
   size, so no source program reaches them.
+- An erased `Array(T, n)` keeps its type in the core and a list given for
+  it owes its length, in both checkers: the false equation is refused. A
+  call is an action by the type of its callee; an instance of a trait is
+  none; a some-type is told by `self` in the core, the elaborator and the
+  kernel; LUS4024 is in the core; the kernel checks the evidence of
+  `Objective` and of `depth`, and found the core's `depth` wrong on a
+  `type` that holds itself. The kernel refuses 3 declarations of the
+  library. The model has 343 closed statements: a `Mask` holds the thread
+  that runs, and the integers of every width. The moves of the elaborator
+  for records, parts and arrays are written on a lane that is being
+  brought onto the tree.
 - The core and the elaborator have what the fifth pass of `lang.md` wrote:
   a mark before `match`, the class of a call and of a `match` that do not
   reduce, a `match` checked branch by branch, a mark read at each instance,

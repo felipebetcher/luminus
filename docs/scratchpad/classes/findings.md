@@ -77,6 +77,28 @@ Found by the sixth pass, and not fixed:
   `T`, and a record with such a field as the packed C struct); `Unaligned`
   is missing from the list of declared types with a layout; a shift owes
   the count in range on both signs.
+- **4.8, LUS4024, decided with the code.** An `Opened` is held from the
+  call that gives it to the call that takes it (written). A binding with a
+  pattern that one constructor fits is no jump and may stand (written).
+  A read or a write of a cell, and the frame of a local cell, run: they are
+  refused as any call that runs, and so is a machine operation in an
+  argument of the instruction, which is computed before `open`. An `Opened`
+  whose kind is not forced, `kind: Kind`, follows the rule of `.Atomic`.
+  The row of section 8 does not name `.Sequential`.
+- **3.6, a `type` that holds itself.** `Self` at all the same parameters
+  reaches nothing more; the former at other parameters reaches what it
+  reaches there, and a reach that does not end is a limit. A bound that is
+  a binder inside the type is never below a level. **3.8**: a sort is
+  objective, a `Type` as a field holds no token.
+- **Rule 6 of 1.3**: a call of a tracked function is no term, whatever its
+  type: with `P, Q: tracked Type`, `step: tracked function (held: P) ->
+  (got: Q)` has no binder known to be used once by the letter. **2.13**:
+  two some-types are equal up to the names of the fields left out, so
+  `(n: 0 u64, self: Rows(n))` is the cell type `(cap: 0 u64, self:
+  Rows(cap))`. **Section 5**: a `.Sequential` store on arm64 is `stlr` and
+  `dmb ish`, after a `compare_exchange` whose success order is
+  `.Sequential` too, done or not; `device.read` and `device.write` are one
+  volatile access for each leaf.
 - **4.9, a prophecy is resolved beside the instruction.** `prophecy.resolve`
   stands between `open` and `close` with the one atomic instruction and is
   not counted by LUS4024. **4.10**: `fetch_add` and `fetch_sub` owe that
@@ -143,20 +165,6 @@ Found by the sixth pass, and not fixed:
 - **A tracked definition is known only from `CheckInfo`**; with none, the
   backend would lower it as code. **`Cx::in_program`** is set by no caller
   of the backend.
-- **A false equation is proved.** A binder `a: 0 Array(T, n)` becomes `a: 0
-  List(Content(T))` in the core, with `n` dropped (`lus_elab/src/memory.rs`,
-  `content_of_array`), and the core's rule for a list where an array is
-  expected compares no length (`check/typing.rs`). So `array_len(.Nil, T =
-  u64, n = 5)` proves `Eq(Nat.Zero, 5)`, and both checkers pass it. The
-  kernel has the rule with the length now. First entry of the lane.
-- **`lus check` on `arc.lus` does not end** since some-types came in; every
-  other file ends in a second.
-- **A call through a field of a key that takes or gives a token** is no
-  action: `A.alloc(T = Node).made` loses the `state` of its result (LUS4018
-  in `chain.lus` and `vec.lus`). `hoist::calls_an_action` reads globals
-  only, and `eval::gives_a_new_value` reads no type. Bound in the
-  elaborator alone, the core says LUS2028. Rule 6 of 1.3 is by the type of
-  the callee, whatever its head.
 - **The core has one literal, `Term::U64`.** A literal of another integer
   type needs a core term that carries its type; the backend has `Op::Const`
   with a width ready.
@@ -164,24 +172,24 @@ Found by the sixth pass, and not fixed:
   `Ref` only: `Thread(R)`, the integers of other widths, `Byte` and
   `Unaligned(T)` have none, so a binder of one is lowered as holding
   nothing. `Builtins` has no entry for them, and the elaborator sets none.
-- **The table of actions lists every instance of a trait**: `malloc =
-  Allocator(heap, Heap, alloc, ..)` is a constructor applied to names, a
-  value form that unfolds, and no action. The core refuses `Kept(odd)` and
-  `Eq(memory.malloc.State, memory.Heap)` in a type (LUS4021), against 4.7.
-  The writer of arrays and of actions through a key has it.
-- **A some-type is told by its marks** in the core and the elaborator, so
-  `(k: 0 u64, v: u64)` in a cell is malformed to the core where the kernel
-  cuts it. It is told by the field `self` (the entry of `lang.md` above).
-- **A variable that a branch of a `match` binds, and a lambda parameter**,
-  are no cells yet: `.ref` of one is LUS9001. A constructor through a
-  some-type whose parameter nothing fixes says "cannot work out `?1`".
-  The CLI holds the lock of stderr while the worker runs.
-- **The rules of invariants, not started**: LUS4024 while an `.Atomic` or
-  `.Sequential` invariant is open (the check has to follow the use of the
-  `Opened`, in `check/usage.rs`, since after `close` the variable is still
-  in scope; `prophecy.resolve` stands beside the instruction); LUS4025, a
+- **`depth` through a `type` that holds itself is wrong, and lets a
+  `Mask` in**: with `Far(t, n) { Halt, Step(m: Mask(t, n), other: Self(t,
+  9)) }` the core accepts `Lt(depth(Far(t, 3)), 4)`; the kernel computes
+  the bounds 3 and 9 and refuses.
+- **LUS4024 is in** (`check/atomic.rs`). Left: a read, a write and a frame
+  instruction are not refused; an `Opened` whose kind is not forced has no
+  rule; a tracked local function of no binder called while an invariant is
+  open is not told from a jump; no test runs the real `mutex.lus`.
+- **A list whose length only 3.1 decides** is accepted by the elaborator
+  and `Malformed` to the core's `of_type` (an item of a list literal, a
+  `const`): the proof has no place in the term. `fill_actions` reads bodies
+  by global names only, so a function whose only action is a call through
+  a key field, and whose type shows no token, is not listed. A constructor
+  through a some-type that fixes no parameter says `?1`. The CLI locks
+  stderr before `run` (`lus_cli/src/main.rs`).
+- **The rules of invariants, not started**: LUS4025, a
   `Mask`, `RootMask`, `Opened` or `Above` stored (the walk of `depth.rs` is
-  a model for "mentions"; the last three need builtins); LUS4026, the
+  a model for "mentions"); LUS4026, the
   orders an instruction admits (no constant, no row); the `RootMask` of
   `main`. LUS4027 is not needed: `Runs` says it.
 - **`Objective` and `depth`, left**: a call of a definition that does not
@@ -301,6 +309,9 @@ Found by the sixth pass, and not fixed:
   `machine.lus` are planned by hand in their tests, and the tests of
   threads and of the widths set `builtins.ptr` or `builtins.u64_type` to
   the type under test, since the core gives those types no size.
+- **`lower/body/memory.rs:368` tells a some-type by its marks**
+  (`tokens::leaves_out`); it is `tokens::is_some_type`. For `(k: 0 u64, v:
+  Point)` in a cell the address of a field is wrong today.
 - **Not started, each a small task**: what `lang.md` 5 owed before (a
   parameter named in the result given back in place; the `pub` definitions
   of the root module as C symbols and a re-export as an alias; `Ref(T)`
@@ -308,10 +319,8 @@ Found by the sixth pass, and not fixed:
   and calls `emit_for` with its dialect (`lus_cli/src/build.rs`;
   `Clang::dialect()` exists); the `.Error` path of `spawn` under a thread
   budget in the interpreter; `print_program` writes a constant on one line
-  and the reader refuses a line over 65,536 bytes; rows for `device.read`
-  and `device.write`; `prophecy.resolve` as a row that emits nothing; a
-  full barrier after a `.Sequential` store on arm64 (the entry of
-  `model/`).
+  and the reader refuses a line over 65,536 bytes; a declared value, `extern
+  UART0: Ref(u64)`, as the address of a device, which no test uses.
 - **Left**: two families of ops at 64 bits, the old rows and the new; an
   exact divide is a plain `udiv` or `sdiv`, undefined at zero in LLVM even
   with no attributes; x86-64 is held by comparing declarations with clang
@@ -321,7 +330,14 @@ Found by the sixth pass, and not fixed:
 
 ## `compiler/`, taken by the next agent of the kernel lane
 
-- **`Evidence::Objective` and `Evidence::Depth`** are refused: one arm in
+- **LUS4024 is not in the kernel**: a walk in program order that sees an
+  `Opened` given and taken, from 4.8. **Eleven length tests of
+  `tests/source.rs`** take either the checker's refusal or the kernel's,
+  since the elaborator now refuses first: they need core terms built by
+  hand. A stuck `match` whose head is a hole or a local function is not
+  read by branches in `Objective` and `depth`; the list of 3.8 is read
+  through the table the elaborator fills by name.
+- **Done, kept for the record of what the kernel reads**: `Evidence::Objective` and `Evidence::Depth` were refused by one arm in
   `arith.rs` that implements no rule. For the first, run the judgment of
   3.8 on `P` with the `X` of every stored hypothesis `Objective(X)` as
   known. For the second, compute what `P` reaches by 3.6 in order (fields,
@@ -347,11 +363,9 @@ Found by the sixth pass, and not fixed:
   contents** still walk bodies with forms. **The frame mark** is told by
   its place only in typing. **The core carries no visibility**, so the
   kernel cuts any type of one constructor; LUS4022 is the elaborator's.
-- **`lus_cli/tests/kernel_library.rs`** expects 17 refusals: 15 for a list
-  given for an array (the elaborator still writes a binder `0 Array(T, n)`
-  into the core as a bare list), `malloc` (the core's table) and `Rest` of
-  `vec.lus` (the elaborator names the value of a dependent cell by its
-  field).
+- **`lus_cli/tests/kernel_library.rs`** expects 3 refusals, each a `take`
+  whose length the kernel does not read: `resize_array`, the field of
+  `Allocator` that holds it, and `Summed` of `halves.lus`.
 - **`lus_decide` is a dependency of the kernel** now: it proposes the
   certificate of a length, and the kernel's own checker runs it.
 
@@ -392,6 +406,30 @@ The library states these, and the model proves another statement or none:
   store on arm64. `.Sequential(cells)` is read as an `.Atomic` invariant
   over a `SeqCell` per cell; Peterson is not proved; an access at
   `.Sequential` to a `Cell` with a rule is stated as `.AcquireRelease`.
+- **Done: a `Mask` holds the thread that runs** (`invariants/thread.v`,
+  `std/`): each instruction and view move takes the `Mask` and gives it
+  back, `take_mask` and `give_mask` with `Above`, and the form with no
+  `Above` proved false. What differs from the library: opening an
+  `.Atomic` invariant also needs the shared mask a step lends, so `Opened`
+  of an `.Atomic` invariant needs two bounds, or one token has to be found
+  for both; the instructions are at machine orders, not `Order`, `Did`,
+  `Carries`, `Exchanged`.
+- **Next, each a small task, with what the last writer learned**: the
+  moves of `invariant.lus` (`kind` with `Sequential` on the shared family;
+  `Runs` and `Owed`; `Opened` hides the content; `create` with `Kept` from
+  `create_named`; `open_permanent` is `open` at a discarded fraction);
+  `at_step` under an objective context, and a function value as a closure
+  `∃ C, Objective C ∗ C ∗ (C ∗ P ⊢ Q)`; the atomics in the shape of the
+  library (orders mapped by `Reads` and `Writes`; `fetch_add` with a bound
+  `W` and `no_turn`, and then its `turn` is `Unit`); ghost state by a
+  signature `ghost_sig`, an index with decidable equality and an algebra
+  for each, since one algebra over all needs an axiom; about twelve files
+  take the signature in their context; `spawn` that may refuse, and
+  `prophecy` lifted through `instr_mask`; the mutex of the library.
+- **The integers of every width are done** (`widths.v`), but the bit
+  operations and the shifts: the machine has no operator on bits and no
+  quotient, so division is a loop and not one instruction. A checked form
+  ends in one of two continuations, since a value is one word.
 - **Bytes, as far as they were designed** (`model-bytes-draft.patch` in
   this folder is a draft of `lang.v` that was never compiled). ORC11 stays
   at `val`; `lit` gains `LitPiece l k`; `is_byte` holds of poison, a number
