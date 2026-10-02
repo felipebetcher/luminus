@@ -262,3 +262,22 @@ fn the_whole_device_is_not_found_where_a_half_is_held() {
          };\n",
     );
 }
+
+/// The address of a register of a block is a value form (`lang.md` 2.15):
+/// a definition at the top level holds it, and two mentions of it are one
+/// address.
+#[test]
+fn the_address_of_a_register_of_a_block_is_a_value_form() {
+    let out = passes(
+        "the_address_of_a_register_of_a_block_is_a_value_form",
+        "pub Registers = type { Registers(status: u64, data: u64) };\n\
+         pub extern BLOCK: Ref(Registers);\n\
+         pub status_at = BLOCK.status.ref;\n\
+         pub same: Eq(status_at, BLOCK.status.ref) = .Refl;\n\
+         pub data_at = function () -> Ref(u64) {\n\
+         \x20   BLOCK.data.ref\n\
+         };\n",
+    );
+    assert!(out.dump.contains("status_at : Ref(u64)"), "{}", out.dump);
+    assert!(out.dump.contains("BLOCK.data.ref"), "{}", out.dump);
+}

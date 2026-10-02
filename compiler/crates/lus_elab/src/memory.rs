@@ -1423,16 +1423,23 @@ fn static_element(ctx: &mut Ctx, place: &Place, number: TermId) -> Elab<Option<P
     let Some(index) = lus_core::integer::nat_of(ctx.cx(), &word, &index, 0)? else {
         return Ok(None);
     };
-    let index = ctx.force(&index)?;
-    if !matches!(index, Value::Nat(_)) {
+    let Value::Nat(number) = ctx.force(&index)? else {
         return Ok(None);
-    }
+    };
     let Some(array) = pointee(ctx, &place.at_ty)? else {
         return Ok(None);
     };
     let Value::Array(parts) = ctx.force(&array)? else {
         return Ok(None);
     };
+    // The index is inside the array or one past its end, as `index` of
+    // `memory.lus` owes (`lang.md` 2.10): one that is not is left to the
+    // call of `index`, which refuses it.
+    match ctx.force(&parts.1)? {
+        Value::Nat(count) if number <= count => {}
+        _ => return Ok(None),
+    }
+    let index = Value::Nat(number);
     let at = ctx.eval(place.at)?;
     let made = applied(
         ctx,
@@ -2182,10 +2189,31 @@ pub fn binds(ctx: &mut Ctx, expr: ExprId) -> bool {
                 || constant_of(ctx, inner).is_some()
                 || in_constant(ctx, inner).is_some()
         }
-        Expr::Name(_) | Expr::Path { .. } | Expr::Deref(_) | Expr::Index { .. } => {
-            is_memory(ctx, expr)
+        Expr::Name(_) | Expr::Path { .. } => {
+            is_memory(ctx, expr) || names_constant_address(ctx, expr).is_some()
         }
+        Expr::Deref(_) | Expr::Index { .. } => is_memory(ctx, expr),
         _ => false,
+    }
+}
+
+/// The constant whose value a top-level name is an address inside of, when
+/// the name is one: `entry = table[3].ref;` at the top level. A mention of
+/// the name is its value form, so the address is made where it is
+/// mentioned, with the `Frozen` of the constant (`lang.md` 2.15).
+fn names_constant_address(ctx: &mut Ctx, expr: ExprId) -> Option<GlobalId> {
+    let (term, ty) = top_global(ctx, expr)?;
+    if !matches!(pointee(ctx, &ty), Ok(Some(_))) {
+        return None;
+    }
+    let Some(Term::Global(global)) = ctx.cx().store().term(term) else {
+        return None;
+    };
+    ctx.cx().signature().global(global)?.body?;
+    let value = ctx.eval(term).ok()?;
+    match static_root(ctx, &value) {
+        Ok(Some((false, constant))) => Some(constant),
+        _ => None,
     }
 }
 
@@ -2196,6 +2224,12 @@ pub fn bind(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) -> El
     let origin = ctx.origin_of_expr(expr);
     match ctx.expr(expr) {
         Expr::Str(_) => frozen_literal(ctx, expr, expected, rest),
+        Expr::Name(_) | Expr::Path { .. }
+            if !is_memory(ctx, expr)
+                && let Some(global) = names_constant_address(ctx, expr) =>
+        {
+            frozen_fact(ctx, expr, Form::ConstantFrozen(global), expected, rest)
+        }
         Expr::AddressOf(inner) if let Some(global) = constant_of(ctx, inner) => {
             frozen_fact(ctx, expr, Form::ConstantFrozen(global), expected, rest)
         }
@@ -2404,6 +2438,12 @@ pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Valu
 fn address_of_place(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Value)> {
     let mut found = None;
     let term = with_place(ctx, inner, None, &mut |ctx, place| {
+        // An element at a closed index inside static memory has an address
+        // that nothing binds (`lang.md` 2.15).
+        let place = match place.index {
+            Some(number) => static_element(ctx, &place, number)?.unwrap_or(place),
+            None => place,
+        };
         if place.index.is_some() {
             return Err(ElabError::not_built_yet(
                 ctx.expr_loc(expr),
@@ -2671,6 +2711,15 @@ pub fn same_address(
     let Some(eq) = builtins.eq else {
         return Ok(Same::Apart);
     };
+    // Two cells of static memory are apart, and so are addresses inside
+    // two of them (`lang.md` 3.2). A constant is in read-only data, which
+    // is no cell of static memory.
+    if let (Some(one), Some(other)) = (static_root(ctx, asked)?, static_root(ctx, held)?)
+        && one != other
+        && (one.0 || other.0)
+    {
+        return Ok(Same::Apart);
+    }
     // The cells of two fields of one record are two cells.
     if let (Some((one, first)), Some((other, second))) =
         (field_of(ctx, asked)?, field_of(ctx, held)?)
@@ -2758,6 +2807,40 @@ pub fn same_address(
         asked: ctx.show(asked, &names),
         counterexample,
     }))
+}
+
+/// What an address is inside of, when it is inside static memory: a cell
+/// of static memory, which is `true`, or a constant, with its definition.
+fn static_root(ctx: &mut Ctx, at: &Value) -> Elab<Option<(bool, GlobalId)>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let mut at = ctx.force(at)?;
+    for _ in 0..crate::path::MAX_PATH {
+        let outer = match &at {
+            Value::Rigid(Head::Global(id), spine) if spine.is_empty() => {
+                let cell = ctx.cx().signature().static_cell(*id).is_some();
+                return Ok(cell.then_some((true, *id)));
+            }
+            Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &**form {
+                FormValue::ConstantRef(id) => return Ok(Some((false, *id))),
+                FormValue::Field(base, ..) => base.clone(),
+                _ => return Ok(None),
+            },
+            Value::Rigid(Head::Global(id), spine)
+                if Some(*id) == builtins.at_cell || Some(*id) == builtins.at_offset =>
+            {
+                match spine.as_slice() {
+                    [Elim::App(args)] => match args.get(2) {
+                        Some(base) => base.clone(),
+                        None => return Ok(None),
+                    },
+                    _ => return Ok(None),
+                }
+            }
+            _ => return Ok(None),
+        };
+        at = ctx.force(&outer)?;
+    }
+    Ok(None)
 }
 
 /// The innermost arguments at which two values differ: both are one name of

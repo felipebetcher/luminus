@@ -393,6 +393,47 @@ pub fn is_static_address(cx: &Cx, term: TermId) -> bool {
     false
 }
 
+/// The same of a value: an address inside static memory, as the checker
+/// computed it. A declared value or the name of a cell is a global with
+/// nothing applied, which is a value form already.
+pub fn is_static_address_value(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError> {
+    use crate::value::{Elim, FormValue, Head};
+    let mut at = force_at(cx, value.clone(), rec)?;
+    for _ in 0..MAX_DEPTH {
+        let outer = match &at {
+            Value::Rigid(Head::Global(id), spine) if spine.is_empty() => {
+                return Ok(cx.signature().global(*id).is_some_and(|decl| {
+                    decl.kind == GlobalKind::Extern
+                        && decl.body.is_none()
+                        && !matches!(cx.store().term(decl.ty), Some(Term::Pi(..)))
+                }));
+            }
+            Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &**form {
+                FormValue::ConstantRef(_) => return Ok(true),
+                FormValue::Field(base, ..) => base.clone(),
+                _ => return Ok(false),
+            },
+            Value::Rigid(Head::Global(id), spine)
+                if Some(*id) == cx.signature().builtins().at_cell =>
+            {
+                let [Elim::App(args)] = spine.as_slice() else {
+                    return Ok(false);
+                };
+                let [_, _, base, index] = &args[..] else {
+                    return Ok(false);
+                };
+                if !matches!(force_at(cx, index.clone(), rec)?, Value::Nat(_)) {
+                    return Ok(false);
+                }
+                base.clone()
+            }
+            _ => return Ok(false),
+        };
+        at = force_at(cx, outer, rec)?;
+    }
+    Ok(false)
+}
+
 /// What one subterm is, for the rule of `lang.md` 2.15.
 #[derive(Clone, Default)]
 struct Info {

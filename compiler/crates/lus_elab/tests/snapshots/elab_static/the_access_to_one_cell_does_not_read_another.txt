@@ -1,8 +1,7 @@
-error[LUS4008]: two addresses neither the same nor apart: I do not know that `left` is `right`
+error[LUS4018]: there is no access here: no `memory.Access(right, _, _)` is in scope for `access`
  --> main.lus:7:12
   |
 7 |     (got = right.deref, access)
   |            ^^^^^^^^^^^
   = binder: access
-  = asked: right
-  = held: left
+  = request: memory.Access(right, _, _)
