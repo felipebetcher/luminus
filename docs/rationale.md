@@ -467,6 +467,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`copy_bytes` copies what a loop of reads cannot.** A read takes no `.Uninit` cell, so a loop over the bytes of a record stops at its padding. `memcpy` copies a byte that nothing defined and a piece of an address as they are. `freeze_bytes` goes the other way: what it leaves is numbers, a byte that nothing defined becomes some number that stays, and a piece of an address that byte of its number.
 
+**A value goes to `Unaligned(T)` and back by two functions that are no instruction.** `Unaligned(T)` is a declared type, so that its alignment is the table's and a field of it packs its record. Nothing made a value of it: a packed record could be declared and neither built nor read. `pack` and `unpack` are the bits they are given, as `bytes.number` and `bytes.value` are, and two laws say that each undoes the other. Rejected: a read and a write at a `Ref(Unaligned(T))` that take and give a `T`, which gives `read` and `write` a second type for one cell and leaves a packed record with no constructor; `Unaligned` as a `type` with one field, which has the layout of its field and so its alignment.
+
 ### 2.11 Literals
 
 **Literals are typed by expectation, and `nat(literal)` reduces.** No `zero_u64`, no `nat_zero`, and none of their casts.
@@ -721,6 +723,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`Self` is the former at the same type parameters.** Rejected: any application of the former, which makes `Box(Box(u64))` sizeless, though the inner `u64` is in the program. Value parameters and indices are left free: a size cannot depend on an erased value, and comparing them makes the walk over a type with indices never end.
 
+**`Unaligned(T)` has the size of `T`.** It is the layout of `T` at alignment 1 (5), so it has none exactly when `T` has none. Read as any declared type outside the table, it had no size, and a binder of it held nothing in the program.
+
 ### 3.4 Equal types
 
 **A mismatch between equal types is closed by the checker.** Only where there was an error, by decided procedures, on erased arguments: nothing that runs is affected, and failure is the old error plus the equation. It removes the casts whose target type is already written.
@@ -728,6 +732,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 **An inserted cast goes one position at a time, and stops where a family is not a type.** Choosing which occurrences to abstract is higher-order and has no best answer. One position at a time has one answer.
 
 **`Ref` and `Array` are injective.** Unification takes them apart like any former (2.10).
+
+**A cast goes inside a `Type` argument only through a former that is taken apart.** The length of an array stands under `Ref` and `Array`: `Ref(Array(T, m))` against `Ref(Array(T, n))` differs in one argument of `Ref`, a `Type`, and the equation that is owed is the one between `m` and `n`. Two types of an injective former are equal only at equal arguments, so reading the pair argument by argument loses nothing, and the family is the outer formers around the inner one. Rejected: any `Type` argument, since two types that are no one former have no equation the decided procedures read; a declared former that is not injective, where the arguments may differ and the types be the same.
 
 ### 3.5 `Valid`
 
@@ -908,6 +914,10 @@ reason is given once, in the section of its rule, and other sections cite it.
 **A `Frozen` of a record answers a read of a field, and the record is frozen again whole.** The fact is of the whole cell, and a field of a frozen record is as frozen as the record: a table of records in read-only data is read one field at a time, as in C. The access `thaw` gives is cut by the move every access is cut by, and it is mended before it is frozen, so what is in scope after the read is what was there before it, and a `Shell` of a part below 1 is never left for the function to give back. Rejected: a `Frozen` for each field stated beside the shell, which leaves the shell as a token nothing can use; a lemma from `Frozen(at, record)` to `Frozen(at.f, field)`, which no `extern` can state for every record.
 
 **The checker goes between a cell and its bytes.** It is a cut like the others: the writer asks the bytes or the value, and `Valid` is decided where the value is asked (3.5). The access to the bytes is an access to an array of `Byte`, so the cut by range, the parts, the facts and the search hold of it as they are (2.10). Bytes that are all `.Uninit` are the cell `.Uninit` again and owe no `Valid`: an empty cell is `.Uninit` at every type.
+
+**The cell over the bytes of a value holds that value.** `as_value` gives the content `from_bytes(valid)`, and for the bytes of a value of the type the law `from_to_bytes` says which value that is. The checker states it where it makes the move, so a record copied by `copy_bytes` is read with the fields of its source and no fact is written. Rejected: leaving the law to the program, which cannot name the proof `valid` that the checker made.
+
+**A request that reads no byte forgets the bytes it finds.** After `freeze_bytes` the bytes of a type with a tag are full and of no known number, so no `Valid` holds and `as_value` fails: the cell of a local could not reach its `}`, and the program had to end through `abort`. A `Byte` is of class `*`, and a content of class `*` is forgotten where `.Uninit` is asked (2.10). `free`, a `write` and the end of a cell ask no value, so the bytes are forgotten and the move is `as_uninit`. Rejected: a `Valid` at a type with a tag for bytes whose numbers are not known, which is false; a move of its own that ends a cell through its bytes, which is a second way to say what forgetting says.
 
 **`Aligned` is of `memory.lus`, and speaks of an address of any type.** `placed` gives it of the address of an access, and the facts of an access are declared where `Access` is. `bytes.lus` reaches `memory.lus` and not the other way, so `Aligned` cannot name `Byte`: it takes the type it is aligned for and an address of any type, and `aligned_bytes` says that the bytes of a cell are aligned as the cell is. It is a definition over the number of the address (2.10).
 

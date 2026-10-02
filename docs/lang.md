@@ -2809,6 +2809,12 @@ byte of an address.
   same bytes, at any address. It is of class `*`. The laws `unaligned_size`
   and `unaligned_align` say that it has the size of `T` and the alignment 1,
   and the lemma `unaligned_at` that every address is aligned for it.
+  `pack(item)`, with `item: T`, is that value as an `Unaligned(T)`, and
+  `unpack(item)` gives it back as a `T`. Each runs, and is no instruction
+  (section 5). The laws `unpack_pack` and `pack_unpack` say that each undoes
+  the other. So a packed record is written and read by its fields, as any
+  record is: `mut at.length = pack(item = n);` is a store at alignment 1, and
+  `unpack(item = at.length)` a load at alignment 1.
 - A union is a cell of bytes, read with `from_bytes` and written with
   `to_bytes`. There is no union type.
 
@@ -4486,7 +4492,7 @@ when it fails):
 - a declared type of class `*` or `1` has the size the backend's table gives
   it: `u64` has eight bytes, and a `Ref(T)` one word, whatever it points to.
   `Str` has none of its own (section 2.2). An `Array(T, n)` has no size when
-  `T` has none;
+  `T` has none, and neither has an `Unaligned(T)`;
 - a tuple type has no size when every field in the program has none;
 - a `type` of class `*` or `1` has no size when every field in the program of
   every constructor has none, `Self` counting as having none, and it needs no
@@ -4521,14 +4527,19 @@ When a value of type `A` is used where `B` is expected, and the two are the
 same type former applied to arguments that differ, the checker tries to prove
 each pair of differing arguments equal by 3.1 and 3.2, and inserts the `cast`.
 It does so only when both types are fully known, after the other arguments of
-the call have been checked, and never for an argument of type `Type`. On
+the call have been checked, and never for an argument of type `Type`, but for
+one: where the two types at that argument are again one former that
+unification takes apart, a `type`, `Ref` or `Array`, the pairs that differ are
+the arguments of that former, and the rule is read on them. On
 failure the error is the ordinary type mismatch, followed by the equation it
 could not prove.
 
 The cast goes one argument at a time, left to right. With `A` as `F(a1, ...,
 an)` and `B` as `F(b1, ..., bn)`, the step for position `i` has the family
 `function (x) { F(b1, ..., x, ..., an) }`: the arguments before `i` already
-replaced, the ones after not yet. Each family has to be a type by itself. When
+replaced, the ones after not yet. For a pair inside a `Type` argument the
+family has the outer formers around it: `function (x) { Ref(Array(T, x)) }`.
+Each family has to be a type by itself. When
 the type of a later argument depends on position `i` it is not, and the checker
 tries nothing else: the error is the ordinary mismatch, and the program writes
 the `cast` with its `Family`. `F` is a `type`, a declared former, or a stuck
@@ -5658,8 +5669,18 @@ and `[.Uninit; size(T)]` where the content is `.Uninit`. Where a request asks
 the cell, an access at `value_at(raw)`, and the access at `raw` is held,
 `as_value` gives the access to the cell. It owes `Valid(T, bytes)` (section
 3.5) and `Aligned(T, raw)`, and the content is then `from_bytes(valid)`.
+Where the bytes are `to_bytes(value)` of a `value` of `T`, the content is
+`value`, by the law `from_to_bytes`: what `copy_bytes` leaves in a cell is the
+value that was copied. A request at a field of the cell takes the bytes as the
+cell first.
 Where the bytes are all `.Uninit` the move is `as_uninit`: it owes
-`Aligned(T, raw)` and no `Valid`, and the content is `.Uninit`. The three are
+`Aligned(T, raw)` and no `Valid`, and the content is `.Uninit`. A request
+that asks the cell `.Uninit`, and the end of the cell of a local, read no
+byte: bytes that are full are forgotten first, as any content of class `*` is
+(section 2.10), and the move is `as_uninit`. A write to a cell whose bytes
+are held is such a request: it is a `write`, whatever the bytes are. So a
+cell whose bytes are no value of its type any more, as after `freeze_bytes`
+on a type with a tag, is freed, ended and written again. The three are
 moves of the checker, as a cut is, and none is code. Where it goes from a
 cell to its bytes the checker states `aligned_bytes`, so the way back finds
 its `Aligned`.
@@ -7247,8 +7268,10 @@ definition and every tracked function. After that:
     size 0 calls `malloc(0)`, and a null is `.None`. `copy_bytes` is
     `memcpy`, and `freeze_bytes` a load, a `freeze` and a store. `bytes_of`
     and `value_at` give the word they are given, `bytes.number` and
-    `bytes.value` the eight bits they are given, and a read of an integer
-    over the bytes of an address is a plain load. Where a `Byte` is `i8`,
+    `bytes.value` the eight bits they are given, `bytes.pack` and
+    `bytes.unpack` the value they are given, and a read of an integer
+    over the bytes of an address is a plain load. A load and a store of a
+    leaf of an `Unaligned(T)` are at alignment 1. Where a `Byte` is `i8`,
     `bytes.value` is a `freeze` of those bits, which is no instruction.
     `prophecy.resolve` is in the table and emits nothing: its `value` is
     computed, and not used. `puts` and `exit` are calls to the C functions
@@ -7347,7 +7370,7 @@ All of it is `extern` declarations plus definitions. The library is in
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
 | `atomic.lus` | `Order`, `Reads`, `Writes`; `View`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub` (section 4.10) |
-| `bytes.lus` | `Byte`, `number`, `piece`, `value`, `value_number`; `to_bytes`, `bytes_len`, `content_bytes`, `Valid`, `from_bytes`, `from_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the three moves of the checker `as_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`, `freeze_bytes`; `Unaligned`, `unaligned_size`, `unaligned_align`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
+| `bytes.lus` | `Byte`, `number`, `piece`, `value`, `value_number`; `to_bytes`, `bytes_len`, `content_bytes`, `Valid`, `from_bytes`, `from_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the three moves of the checker `as_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`, `freeze_bytes`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
 | `device.lus` | `Device`, `read`, `write`, `split_device`, `join_device` (section 4.2) |
 | `dlist.lus` | a doubly linked list of `u64`: `DList`, with `empty`, `free`, `push_front`, `pop_front`, `push_back` and `pop_back`. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the `Alloc` of every node are in a list that the header holds `tracked`, so the header is two words and a node three |
 | `mutex.lus` | a mutex over a flag and a cell. The flag is an atomic cell whose rule makes 0 `.Open` and every other value `.Held`. Its `Cell` is in an `.Atomic` invariant, with what the mutex protects, a token of some type `P`, under the view of the write of 0, while the mutex is free. `rule`, the rule of the flag; `Guarded`, what a state of the flag guards; `Inside`, the content of the invariant; `Guard`, the `Turn` of the flag with the `In` of the write that took the mutex; `make`; `lock`, a compare and exchange at `.Acquire` in a loop, which gives the `P` and the guard; `unlock`, which takes the guard and the `P`, and is a store at `.Release`; `cancel`, which takes the whole `Stake` and the whole `Seen`, and gives the access to the flag back, with what it guarded; `was_free` and `was_taken`, which take that apart by whether the flag held 0 (section 4.10) |

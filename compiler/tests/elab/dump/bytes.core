@@ -55,6 +55,14 @@ extern unaligned_size : function (T: * Type) -> Eq(Nat, size(Unaligned(T)), size
 roles unaligned_size(T positional)
 extern unaligned_align : function (T: * Type) -> Eq(Nat, align(Unaligned(T)), 1)
 roles unaligned_align(T positional)
+extern pack : function (T: * Type, item: T) -> Unaligned(T)
+roles pack(T implicit, item named)
+extern unpack : function (T: * Type, item: Unaligned(T)) -> T
+roles unpack(T implicit, item named)
+extern unpack_pack erased : function (T: * Type, item: T) -> Eq(T, unpack(T, pack(T, item)), item)
+roles unpack_pack(T implicit, item implicit)
+extern pack_unpack erased : function (T: * Type, item: Unaligned(T)) -> Eq(Unaligned(T), pack(T, unpack(T, item)), item)
+roles pack_unpack(T implicit, item implicit)
 unaligned_at erased : function (T: * Type, U: Type, raw: Ref(U)) -> Aligned(Unaligned(T), U, raw)
 roles unaligned_at(T positional, U implicit, raw positional)
 unaligned_at = function (T: * Type, U: Type, raw: Ref(U)) { { whole: Eq(Nat, rem(nat(W64, address(U, raw)), 1), 0) = _; cast(Nat, 1, align(Unaligned(T)), function (x: Nat) { Eq(Nat, rem(nat(W64, address(U, raw)), x), 0); }, whole, sym(Nat, align(Unaligned(T)), 1, unaligned_align(T))); }; }

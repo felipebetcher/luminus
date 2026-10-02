@@ -596,6 +596,9 @@ pub struct Builtins {
     /// `value_at_bytes_of` of `bytes.lus`, the law that the cell over the
     /// bytes of a cell is that cell.
     pub value_at_bytes_of: Option<GlobalId>,
+    /// `from_to_bytes` of `bytes.lus`, the law that the value the bytes of
+    /// a value are is that value.
+    pub from_to_bytes: Option<GlobalId>,
     /// `aligned_bytes` of `bytes.lus`, the lemma that the bytes of a cell
     /// are aligned for its type where the cell is.
     pub aligned_bytes: Option<GlobalId>,

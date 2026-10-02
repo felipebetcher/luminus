@@ -242,6 +242,10 @@ pub enum Row {
     BytesOf,
     /// `value_at(T, raw)` of `bytes.lus`: `raw`.
     ValueAt,
+    /// `pack(T, item)` of `bytes.lus`: `item`, leaf by leaf.
+    Pack,
+    /// `unpack(T, item)` of `bytes.lus`: `item`, leaf by leaf.
+    Unpack,
     /// `copy_bytes(n, count, .., source, target, ..)` of `bytes.lus`:
     /// `memcpy`.
     CopyBytes,
@@ -448,7 +452,7 @@ enum IntegerShape {
 
 impl Row {
     /// Every row that is not of the integers, in order.
-    pub const FIXED: [Row; 42] = [
+    pub const FIXED: [Row; 44] = [
         Row::Alloc,
         Row::AllocArray,
         Row::Resize,
@@ -487,6 +491,8 @@ impl Row {
         Row::ByteValue,
         Row::BytesOf,
         Row::ValueAt,
+        Row::Pack,
+        Row::Unpack,
         Row::CopyBytes,
         Row::FreezeBytes,
         Row::ThreadSpawn,
@@ -541,6 +547,8 @@ impl Row {
             Row::ByteValue => "bytes.value",
             Row::BytesOf => "bytes.bytes_of",
             Row::ValueAt => "bytes.value_at",
+            Row::Pack => "bytes.pack",
+            Row::Unpack => "bytes.unpack",
             Row::CopyBytes => "bytes.copy_bytes",
             Row::FreezeBytes => "bytes.freeze_bytes",
             Row::ThreadSpawn => "threads.spawn",
@@ -562,7 +570,9 @@ impl Row {
             | Row::ThreadJoin
             | Row::Address
             | Row::BytesOf
-            | Row::ValueAt => 2,
+            | Row::ValueAt
+            | Row::Pack
+            | Row::Unpack => 2,
             Row::AllocArray | Row::EqRef => 3,
             Row::FreeLibc | Row::Write | Row::ThreadSpawn | Row::WithAddress | Row::DeviceRead => 4,
             Row::Puts
@@ -879,6 +889,7 @@ impl Externs {
             Row::ByteNumber => Kind::ByteOf { number: 0 },
             Row::ByteValue => Kind::NumberOf { byte: 0 },
             Row::BytesOf | Row::ValueAt => Kind::Same { from: 1 },
+            Row::Pack | Row::Unpack => Kind::Whole { from: 1 },
             Row::CopyBytes => Kind::CopyBytes {
                 src: 6,
                 dst: 7,
@@ -1959,6 +1970,10 @@ enum Kind {
     Same {
         from: usize,
     },
+    /// The value given, every leaf of it: the same bits at another type.
+    Whole {
+        from: usize,
+    },
     Alloc(Alloc),
     Resize(Resize),
     Free {
@@ -2190,6 +2205,7 @@ impl Plan {
                 out.answer_of(at, found, to.0, *answer)?
             }
             Kind::Same { from } => value(vec![out.one(*from)?]),
+            Kind::Whole { from } => value(out.arg(*from)?.to_vec()),
             Kind::Load {
                 at: base,
                 index,

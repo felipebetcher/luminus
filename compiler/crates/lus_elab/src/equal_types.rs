@@ -230,19 +230,12 @@ pub fn try_cast(
     if left.former != right.former || left.args.len() != right.args.len() {
         return Ok(Cast::Nothing);
     }
-    let binders = binders_of(ctx, left.former)?;
-    if binders.len() != left.args.len() {
-        return Ok(Cast::Nothing);
-    }
-    let differ = differing_positions(ctx, &left.args, &right.args)?;
-    if differ.is_empty() {
-        return Ok(Cast::Nothing);
-    }
     // Every position is worked out before any equation is owed: a hole made
     // for an early position and a later one the checker stops at would leave
     // an equation behind that no `cast` stands over, and refuting it would
     // report a cast that was never made.
-    let steps = match steps(ctx, cast, &left, &right, &binders, &differ)? {
+    let steps = match steps(ctx, cast, &left, &right)? {
+        Ok(steps) if steps.is_empty() => return Ok(Cast::Nothing),
         Ok(steps) => steps,
         Err(stopped) => return Ok(stopped),
     };
@@ -334,14 +327,19 @@ pub fn cast_along(
     let Some(from) = left.args.get(place).cloned() else {
         return Ok(None);
     };
-    let Some(family) = family(ctx, cast, left.former, &binders, &left.args, place, &ty)? else {
+    let here = Around {
+        former: left.former,
+        args: left.args.clone(),
+        place,
+    };
+    let Some(family) = family(ctx, cast, &[], &here, &binders, &ty)? else {
         return Ok(None);
     };
     let mut args = left.args.clone();
     if let Some(slot) = args.get_mut(place) {
         *slot = to.clone();
     }
-    let made_ty = formed(left.former, args);
+    let made_ty = formed(ctx, left.former, args);
     let ty_term = ctx.quote(&ty)?;
     let from_term = ctx.quote(&from)?;
     let to_term = ctx.quote(to)?;
@@ -355,9 +353,15 @@ pub fn cast_along(
 }
 
 /// A former applied to arguments.
-fn formed(former: Former, args: Vec<Value>) -> Value {
+fn formed(ctx: &Ctx, former: Former, args: Vec<Value>) -> Value {
     match former {
         Former::Inductive(id) => Value::TypeCon(id, Args::from(args)),
+        Former::Declared(id) if Some(id) == ctx.cx().signature().builtins().array => {
+            match <[Value; 2]>::try_from(args) {
+                Ok([of, count]) => Value::Array(std::rc::Rc::new((of, count))),
+                Err(args) => Value::Rigid(Head::Global(id), vec![Elim::App(Args::from(args))]),
+            }
+        }
         Former::Declared(id) => Value::Rigid(Head::Global(id), vec![Elim::App(Args::from(args))]),
     }
 }
@@ -410,6 +414,15 @@ pub fn cast_over(
     )))
 }
 
+/// A former that holds the position a step is at, in one of its `Type`
+/// arguments: its arguments as the step sees them, and the place of that
+/// argument (`lang.md` 3.4).
+struct Around {
+    former: Former,
+    args: Vec<Value>,
+    place: usize,
+}
+
 /// The step of each differing position, left to right, or what makes the
 /// checker try nothing else at one of them.
 ///
@@ -420,44 +433,104 @@ fn steps(
     cast: GlobalId,
     left: &Applied,
     right: &Applied,
-    binders: &[Binder],
-    differ: &[usize],
 ) -> Elab<Result<Vec<Step>, Cast>> {
+    let mut steps = Vec::new();
+    let mut around = Vec::new();
+    Ok(steps_under(ctx, cast, left, right, &mut around, &mut steps)?.map(|()| steps))
+}
+
+/// The steps of two types that are one former at arguments that differ,
+/// which stand in a `Type` argument of each former of `around`, the
+/// outermost first.
+fn steps_under(
+    ctx: &mut Ctx,
+    cast: GlobalId,
+    left: &Applied,
+    right: &Applied,
+    around: &mut Vec<Around>,
+    steps: &mut Vec<Step>,
+) -> Elab<Result<(), Cast>> {
+    let binders = binders_of(ctx, left.former)?;
+    if binders.len() != left.args.len() {
+        return Ok(Err(Cast::Nothing));
+    }
+    let differ = differing_positions(ctx, &left.args, &right.args)?;
     // The arguments as each step sees them: the ones before the position are
     // already replaced, the ones after are not yet (`lang.md` 3.4).
     let mut args = left.args.clone();
-    let mut steps = Vec::with_capacity(differ.len());
-    for &place in differ {
-        let Some(ty) = binder_type(ctx, binders, &args, place)? else {
+    for place in differ {
+        let Some(ty) = binder_type(ctx, &binders, &args, place)? else {
             return Ok(Err(Cast::Nothing));
         };
-        // A differing argument of type `Type` takes no cast (`lang.md` 3.4).
-        if matches!(ctx.force(&ty)?, Value::Sort(..)) {
-            return Ok(Err(Cast::Stops(
-                "the argument that differs is a `Type`, and section 3.4 takes \
-                 no cast there"
-                    .to_string(),
-            )));
-        }
-        if depends_later(ctx, binders, &args, place)? {
-            return Ok(Err(Cast::Stops(the_family_is_no_type(ctx, binders, place))));
-        }
         let (Some(from), Some(to)) = (args.get(place).cloned(), right.args.get(place).cloned())
         else {
             return Ok(Err(Cast::Nothing));
         };
-        let Some(family) = family(ctx, cast, right.former, binders, &args, place, &ty)? else {
-            return Ok(Err(Cast::Stops(the_family_is_no_type(ctx, binders, place))));
+        if matches!(ctx.force(&ty)?, Value::Sort(..)) {
+            // Two types that are one former again differ in its arguments,
+            // and the steps are at those. Any other differing argument of
+            // type `Type` takes no cast (`lang.md` 3.4).
+            let inside = match (applied(ctx, &from)?, applied(ctx, &to)?) {
+                (Some(one), Some(two))
+                    if one.former == two.former
+                        && one.args.len() == two.args.len()
+                        && taken_apart(ctx, right.former) =>
+                {
+                    Some((one, two))
+                }
+                _ => None,
+            };
+            let Some((one, two)) = inside else {
+                return Ok(Err(Cast::Stops(
+                    "the argument that differs is a `Type`, and section 3.4 takes \
+                     no cast there"
+                        .to_string(),
+                )));
+            };
+            if depends_later(ctx, &binders, &args, place)? {
+                return Ok(Err(Cast::Stops(the_family_is_no_type(
+                    ctx, &binders, place,
+                ))));
+            }
+            around.push(Around {
+                former: right.former,
+                args: args.clone(),
+                place,
+            });
+            let made = steps_under(ctx, cast, &one, &two, around, steps)?;
+            around.pop();
+            if let Err(stopped) = made {
+                return Ok(Err(stopped));
+            }
+            if let Some(slot) = args.get_mut(place) {
+                *slot = to;
+            }
+            continue;
+        }
+        if depends_later(ctx, &binders, &args, place)? {
+            return Ok(Err(Cast::Stops(the_family_is_no_type(
+                ctx, &binders, place,
+            ))));
+        }
+        let here = Around {
+            former: right.former,
+            args: args.clone(),
+            place,
+        };
+        let Some(family) = family(ctx, cast, around, &here, &binders, &ty)? else {
+            return Ok(Err(Cast::Stops(the_family_is_no_type(
+                ctx, &binders, place,
+            ))));
         };
         let access = ctx.cx().signature().builtins().access;
         let cells = match right.former {
-            Former::Declared(id) if Some(id) == access && place == CONTENT => {
+            Former::Declared(id) if Some(id) == access && place == CONTENT && around.is_empty() => {
                 crate::memory::cells_of_contents(ctx, &ty, &from, &to)?.map(|(list, from, to)| {
                     Cells {
                         list,
                         from,
                         to,
-                        found: formed(right.former, args.clone()),
+                        found: formed(ctx, right.former, args.clone()),
                     }
                 })
             }
@@ -474,7 +547,18 @@ fn steps(
             cells,
         });
     }
-    Ok(Ok(steps))
+    Ok(Ok(()))
+}
+
+/// Whether two types of this former are the same type only at the same
+/// arguments: a `type`, `Ref` and `Array` (`lang.md` 3.4). Under one of
+/// these a `Type` argument that differs is read argument by argument.
+fn taken_apart(ctx: &Ctx, former: Former) -> bool {
+    let builtins = ctx.cx().signature().builtins();
+    match former {
+        Former::Inductive(_) => true,
+        Former::Declared(id) => builtins.ref_type == Some(id) || builtins.array == Some(id),
+    }
 }
 
 /// Why the checker tries nothing else at a position: the family of 3.4 is no
@@ -536,6 +620,11 @@ fn applied(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Applied>> {
                 _ => None,
             }
         }
+        // `Array(T, n)` is the former of the prelude at its two arguments.
+        Value::Array(of) => ctx.cx().signature().builtins().array.map(|id| Applied {
+            former: Former::Declared(id),
+            args: vec![of.0.clone(), of.1.clone()],
+        }),
         _ => None,
     })
 }
@@ -660,37 +749,42 @@ fn depends_later(ctx: &mut Ctx, binders: &[Binder], args: &[Value], place: usize
 
 /// The family of one step: `function (x) { F(b1, .., x, .., an); }`, with the
 /// arguments as this step holds them and `x` at the place
-/// (`lang.md` 3.4).
+/// (`lang.md` 3.4). Where the step is inside a `Type` argument of other
+/// formers, each of `around` is written around it, the outermost first:
+/// `function (x) { Ref(Array(T, x)); }`.
 ///
 /// The body stands under one binder more than the context, so every argument is
 /// written out again at that depth.
 fn family(
     ctx: &mut Ctx,
     cast: GlobalId,
-    former: Former,
+    around: &[Around],
+    here: &Around,
     binders: &[Binder],
-    args: &[Value],
-    place: usize,
     ty: &Value,
 ) -> Elab<Option<TermId>> {
     let origin = Origin::CHECKER;
     let under = Lvl(ctx.depth().0.saturating_add(1));
-    let bound = ctx.add(Term::Var(Ix(0)), origin);
-    let mut written = Vec::with_capacity(args.len());
-    for (step, value) in args.iter().enumerate() {
-        if step == place {
-            written.push(bound);
-            continue;
+    let mut body = ctx.add(Term::Var(Ix(0)), origin);
+    // From the former that holds the position out to the type of the value.
+    for level in std::iter::once(here).chain(around.iter().rev()) {
+        let mut written = Vec::with_capacity(level.args.len());
+        for (step, value) in level.args.iter().enumerate() {
+            if step == level.place {
+                written.push(body);
+                continue;
+            }
+            let value = value.clone();
+            written.push(quote(ctx.cx_mut(), under, &value, QuoteMode::Folded)?);
         }
-        let value = value.clone();
-        written.push(quote(ctx.cx_mut(), under, &value, QuoteMode::Folded)?);
+        let head = match level.former {
+            Former::Inductive(id) => ctx.add(Term::TypeCon(id), origin),
+            Former::Declared(id) => ctx.add(Term::Global(id), origin),
+        };
+        let range = ctx.cx_mut().store_mut().add_terms(&written);
+        body = ctx.add(Term::App(head, range), origin);
     }
-    let head = match former {
-        Former::Inductive(id) => ctx.add(Term::TypeCon(id), origin),
-        Former::Declared(id) => ctx.add(Term::Global(id), origin),
-    };
-    let range = ctx.cx_mut().store_mut().add_terms(&written);
-    let body = ctx.add(Term::App(head, range), origin);
+    let place = here.place;
     let binder_ty = ctx.quote(ty)?;
     // The name is the one the former gave the position, so that a dump reads
     // as the source does; the mark and the implicitness are read off `cast`

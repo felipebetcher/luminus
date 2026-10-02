@@ -1,0 +1,33 @@
+// Bytes that nothing defined, frozen and read (lang.md 2.10).
+//
+// A cell from `alloc` holds nothing: its eight bytes are `.Uninit`, and no
+// read takes them (LUS4005). `freeze_bytes` makes each some number, which
+// stays. Eight bytes that are numbers are a `u64` (lang.md 3.5), so the cell
+// is read from there on. Nothing is known of the number but that it is one:
+// two reads give the same.
+
+(Host, puts, exit, open_heap, close_heap) = std.effects;
+memory = std.memory;
+bytes = std.bytes;
+
+main = function (host: Host) -> (host) {
+    open_heap();
+    match memory.alloc(T = u64).made {
+        .Some(value = (at)) {
+            (values) = bytes.freeze_bytes(count = 8, at = bytes.bytes_of(at));
+            seen = at.deref;
+            again = at.deref;
+            memory.free(at);
+            close_heap();
+            match seen == again {
+                .Yes { puts(text = "the number stays"); }
+                .No { puts(text = "the number changed"); }
+            };
+            exit(status = 9);
+        }
+        .None {
+            close_heap();
+            exit(status = 1);
+        }
+    };
+};

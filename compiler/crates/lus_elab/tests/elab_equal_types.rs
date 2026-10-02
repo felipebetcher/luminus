@@ -218,6 +218,25 @@ pub probe = function (a: Nat, b: Nat, s: Span(add(a, b), b)) -> u64 {
 }
 
 #[test]
+fn a_length_under_an_address_is_cast() {
+    // `Ref` and `Array` are taken apart, so the argument that differs is
+    // the length, and the family goes around it (`lang.md` 3.4).
+    let out = run("\
+(Ref) = std.memory;
+
+pub probe = function (a: Nat, b: Nat, at: Ref(Array(u64, add(a, b)))) -> Ref(Array(u64, add(b, a))) {
+    at
+};
+");
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    out.owes(&["add(a, b), add(b, a)"]);
+    assert!(out.all_decided(), "{:?}", out.goals());
+    let body = out.body("probe");
+    assert!(body.contains("cast(Nat, add(a, b), add(b, a)"), "{body}");
+    assert!(body.contains("{ Ref(Array(u64, "), "{body}");
+}
+
+#[test]
 fn a_cast_is_taken_at_two_positions_left_to_right() {
     // Both indices differ, so there are two families and two equations, and
     // the second family already holds the first replacement (`lang.md` 3.4).

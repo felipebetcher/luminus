@@ -1,0 +1,43 @@
+layout Entry = struct { i8, i64, i8 }
+symbol memcpy(ptr, const ptr, i64) -> ptr
+symbol exit(int)
+
+function main_dmain() -> () {
+b0():
+    v0 = const i8 3
+    v1 = const 40
+    v2 = const i8 1
+    v3 = slot Entry
+    v4 = fieldaddr v3, Entry, 0
+    store v4, v0
+    v5 = fieldaddr v3, Entry, 1
+    store v5, v1
+    v6 = fieldaddr v3, Entry, 2
+    store v6, v2
+    v7 = const i8 0
+    v8 = const 0
+    v9 = const i8 0
+    v10 = slot Entry
+    v11 = fieldaddr v10, Entry, 0
+    store v11, v7
+    v12 = fieldaddr v10, Entry, 1
+    store v12, v8
+    v13 = fieldaddr v10, Entry, 2
+    store v13, v9
+    v14 = const 24
+    v15 = callsymbol memcpy(v10, v3, v14)
+    v16 = fieldaddr v10, Entry, 0
+    v17 = load v16 : i8
+    v18 = convert i8 to i64 v17
+    v19 = fieldaddr v10, Entry, 2
+    v20 = load v19 : i8
+    v21 = convert i8 to i64 v20
+    v22 = fieldaddr v10, Entry, 1
+    v23 = load v22 : i64
+    v24 = int addnuw i64 v18, v23
+    v25 = int addnuw i64 v24, v21
+    callsymbol exit(v25)
+    unreachable
+}
+
+main = main_dmain

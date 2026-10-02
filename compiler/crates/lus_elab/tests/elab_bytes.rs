@@ -253,3 +253,127 @@ fn numbers_over_a_cell_are_the_cell_again() {
     );
     assert!(out.dump.contains("as_value("), "{}", out.dump);
 }
+
+/// The bytes of a value of the type are that value: the cell over them
+/// holds it, by the law `from_to_bytes`, so what `copy_bytes` leaves in a
+/// cell is the value that was copied (`lang.md` 3.5 and 4.6).
+#[test]
+fn the_cell_over_the_bytes_of_a_value_holds_that_value() {
+    let out = passes(
+        "the_cell_over_the_bytes_of_a_value_holds_that_value",
+        "pub copy = function (a: Ref(u64), b: Ref(u64), v: 0 u64, w: 0 u64,\n\
+         \x20                    from: Access(a, v), to: Access(b, w))\n\
+         \x20   -> (from: Access(a, v), to: Access(b, v)) {\n\
+         \x20   bytes.copy_bytes(count = 8, source = bytes.bytes_of(at = a),\n\
+         \x20                    target = bytes.bytes_of(at = b));\n\
+         };\n",
+        &[],
+    );
+    for call in ["copy_bytes(", "as_value(", "from_to_bytes("] {
+        assert!(out.dump.contains(call), "{call} in\n{}", out.dump);
+    }
+}
+
+/// A request that asks the cell empty reads no byte: bytes that are no
+/// value of the type are forgotten, and the move is `as_uninit`, which owes
+/// no `Valid` (`lang.md` 4.6).
+#[test]
+fn bytes_that_are_no_value_are_forgotten_where_the_cell_is_asked_empty() {
+    let out = passes(
+        "bytes_that_are_no_value_are_forgotten_where_the_cell_is_asked_empty",
+        "pub empty = function (word: Ref(u64), v: 0 u64, access: Access(word, v))\n\
+         \x20   -> (access: Access(word, .Uninit)) {\n\
+         \x20   (values) = fill(at = bytes.bytes_of(at = word));\n\
+         };\n",
+        &[],
+    );
+    assert!(out.dump.contains("as_uninit("), "{}", out.dump);
+    assert!(!out.dump.contains("as_value("), "{}", out.dump);
+}
+
+/// No list of numbers is an address: `from_bytes` at a `Ref` owes a
+/// `Valid` that numbers do not give (`lang.md` 3.5).
+#[test]
+fn from_bytes_of_numbers_is_no_address() {
+    let out = fails(
+        "from_bytes_of_numbers_is_no_address",
+        "LUS3005",
+        "pub forged = 0 function (k: u8) -> Ref(u64) {\n\
+         \x20   bytes.from_bytes(_, T = Ref(u64), bytes = [.Init(bytes.number(n = k)); 8])\n\
+         };\n",
+    );
+    assert!(out.text.contains("a number is no address"), "{}", out.text);
+}
+
+/// Four bytes at an odd place of an array are a `u32` at no address that
+/// is known to be aligned for it: the `Aligned` that `as_value` owes fails.
+/// At `Unaligned(u32)` the same bytes are a cell, by `unaligned_at`.
+#[test]
+fn bytes_at_any_address_are_no_aligned_cell() {
+    let out = fails(
+        "bytes_at_any_address_are_no_aligned_cell",
+        "LUS3001",
+        "pub extern peek_half: function (at: Ref(u32), held: 0 u32, part: Part,\n\
+         \x20                              access: Access(at, held, part))\n\
+         \x20   -> (count: u32, access);\n\
+         pub read = function (raw: Ref(Array(Byte, size(u32))), cells: 0 Array(Byte, size(u32)),\n\
+         \x20                    valid: Valid(u32, cells), access: Access(raw, cells))\n\
+         \x20   -> (count: u32, access: Access(bytes.value_at(raw, T = u32), _)) {\n\
+         \x20   (count) = peek_half(at = bytes.value_at(raw, T = u32));\n\
+         \x20   (count)\n\
+         };\n",
+    );
+    assert!(out.text.contains("Aligned(u32, raw)"), "{}", out.text);
+}
+
+/// A byte that nothing defined is not read: the bytes of a cell that is
+/// empty are `.Uninit`, each of them (`lang.md` 2.10).
+#[test]
+fn a_byte_that_nothing_defined_is_not_read() {
+    fails(
+        "a_byte_that_nothing_defined_is_not_read",
+        "LUS4005",
+        "pub first = function (word: Ref(u64), access: Access(word, .Uninit))\n\
+         \x20   -> (byte: Byte, access: Access(word, .Uninit)) {\n\
+         \x20   raw = bytes.bytes_of(at = word);\n\
+         \x20   byte = raw[0];\n\
+         \x20   (byte)\n\
+         };\n",
+    );
+}
+
+/// Bytes that a function left with nothing said of them are not known to
+/// be full, so none is read (`lang.md` 2.10).
+#[test]
+fn a_byte_not_known_to_be_full_is_not_read() {
+    fails(
+        "a_byte_not_known_to_be_full_is_not_read",
+        "LUS4005",
+        "pub first = function (word: Ref(u64), v: 0 u64, access: Access(word, v))\n\
+         \x20   -> (byte: Byte, at: Ref(Array(Byte, size(u64))), access: Access(at, _)) {\n\
+         \x20   raw = bytes.bytes_of(at = word);\n\
+         \x20   (values) = fill(at = raw);\n\
+         \x20   byte = raw[0];\n\
+         \x20   (byte, at = raw)\n\
+         };\n",
+    );
+}
+
+/// A write to a cell whose bytes are held reads no byte: it is a `write`,
+/// which asks the cell empty, so the bytes are forgotten whatever they are
+/// (`lang.md` 4.6).
+#[test]
+fn a_write_over_bytes_that_are_no_value_forgets_them() {
+    let out = passes(
+        "a_write_over_bytes_that_are_no_value_forgets_them",
+        "pub again = function (word: Ref(u64), v: 0 u64, access: Access(word, v))\n\
+         \x20   -> (access: Access(word, 7)) {\n\
+         \x20   (values) = fill(at = bytes.bytes_of(at = word));\n\
+         \x20   mut word.deref = 7;\n\
+         };\n",
+        &[],
+    );
+    for call in ["as_uninit(", "write("] {
+        assert!(out.dump.contains(call), "{call} in\n{}", out.dump);
+    }
+}

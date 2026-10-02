@@ -1,0 +1,33 @@
+// A record with padding, copied by `copy_bytes` (lang.md 2.10).
+//
+// An `Entry` is 24 bytes: `kind` at offset 0, seven bytes of padding, `count`
+// at offset 8, `flag` at offset 16 and seven bytes of padding. Nothing
+// defined the padding, so a loop of reads cannot copy the record byte by
+// byte: a read takes no byte that nothing defined. `copy_bytes` is `memcpy`,
+// and copies each byte as it is.
+//
+// The count is checked against `size(Entry)`. What the target holds after
+// the copy is the bytes of the value of `first`, and the bytes of a value are
+// that value: the cell of `second` is read as an `Entry` again, with the
+// fields of `first`, and no fact is written.
+
+(Host, exit) = std.effects;
+bytes = std.bytes;
+
+Entry = type {
+    Entry(kind: u8, count: u64, flag: u8),
+};
+
+main = function (host: Host) -> (host) {
+    first: Entry = .Entry(kind = 3, count = 40, flag = 1);
+    second: Entry = .Entry(kind = 0, count = 0, flag = 0);
+    bytes.copy_bytes(
+        count = 24,
+        source = bytes.bytes_of(at = first.ref),
+        target = bytes.bytes_of(at = second.ref),
+    );
+    (to = kind) = convert(x = second.kind, sign = .Unsigned, width = .W64);
+    (to = flag) = convert(x = second.flag, sign = .Unsigned, width = .W64);
+    // 3 + 40 + 1: the sum fits, since each field is known.
+    exit(status = kind + second.count + flag);
+};

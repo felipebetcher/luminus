@@ -1,0 +1,65 @@
+variant niche Option_ptr { None; Some(ptr); }
+variant ptr_test { equal; differ; }
+variant Dec { Yes; No; }
+symbol malloc(i64) -> ptr
+symbol exit(int)
+symbol free(ptr)
+symbol puts(const ptr) -> int
+string s0 = "the number stays"
+string s1 = "the number changed"
+
+function main_dmain() -> () {
+b0():
+    v1 = sizeof i64
+    v2 = callsymbol malloc(v1)
+    v3 = null
+    v4 = equal v2, v3 : ptr_test
+    switch v4 { equal => b1, differ => b2 }
+b1():
+    v5 = make Option_ptr.None()
+    jump b3(v5)
+b2():
+    v6 = make Option_ptr.Some(v2)
+    jump b3(v6)
+b3(v0: Option_ptr):
+    switch v0 { None => b4, Some => b5 }
+b4():
+    v8 = const 1
+    callsymbol exit(v8)
+    unreachable
+b5(v7: ptr):
+    v9 = const 8
+    v11 = const 0
+    jump b6(v11)
+b6(v10: i64):
+    v12 = compare ult i64 v10, v9 : ptr_test
+    switch v12 { equal => b7, differ => b8 }
+b7():
+    v13 = elemaddr inbounds v7, byte, v10
+    v14 = load v13 : byte
+    v15 = freeze v14
+    store v13, v15
+    v16 = const 1
+    v17 = int addnuw i64 v10, v16
+    jump b6(v17)
+b8():
+    v18 = load v7 : i64
+    v19 = load v7 : i64
+    callsymbol free(v7)
+    v20 = compare eq i64 v18, v19 : Dec
+    switch v20 { Yes => b9, No => b10 }
+b9():
+    v21 = string s0
+    v22 = callsymbol puts(v21)
+    jump b11()
+b10():
+    v23 = string s1
+    v24 = callsymbol puts(v23)
+    jump b11()
+b11():
+    v25 = const 9
+    callsymbol exit(v25)
+    unreachable
+}
+
+main = main_dmain

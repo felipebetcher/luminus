@@ -8,7 +8,7 @@
 // checker gives a `Shape` 24 bytes, and it ends with the tag, 2, only where
 // the program that runs lays a `Shape` out the same way.
 
-(Host, puts, abort) = std.effects;
+(Host, puts, exit) = std.effects;
 (Ref) = std.memory;
 bytes = std.bytes;
 
@@ -26,7 +26,9 @@ main = function (host: Host) -> (host) {
     shape: Shape = .Wide(low = 7, high = 9);
     raw = bytes.bytes_of(at = shape.ref);
     // The bytes are numbers from here on, and no more a `Shape` to the
-    // checker: the cell is not used again.
+    // checker: the numbers of a tag that are not known choose no
+    // constructor (lang.md 3.5). The cell is not read before it is written
+    // again.
     (values) = bytes.freeze_bytes(count = 24, at = raw);
     tag = bytes.value(b = raw[0]);
     match bytes.value(b = raw[8]) == 7 {
@@ -37,6 +39,9 @@ main = function (host: Host) -> (host) {
         .Yes { puts(text = "the second field is after the first"); }
         .No { puts(text = "the second field is elsewhere"); }
     };
+    // A write reads no byte, so the bytes are forgotten and the cell holds
+    // a `Shape` again (lang.md 4.6).
+    mut shape = .Narrow(byte = 5);
     link: Link = .End;
     word = bytes.bytes_of(at = link.ref);
     (values = zeros) = bytes.freeze_bytes(count = 8, at = word);
@@ -52,7 +57,8 @@ main = function (host: Host) -> (host) {
         .No { puts(text = "the link of no node is another word"); }
     };
 
+    // The cell of `link` is not written again: its end reads no byte
+    // either.
     (to = status) = convert(x = tag, sign = .Unsigned, width = .W64);
-    // The process ends here, so the cell is never asked back.
-    match abort(status) { }
+    exit(status);
 };
