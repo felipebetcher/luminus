@@ -35,8 +35,8 @@ pub extern first: ThreadId;
 // Who opens an invariant, and for how long:
 //   .Atomic             any thread, around one atomic instruction
 //   .Local(thread)      that thread only, across any number of instructions
-//   .Sequential(cells)  any thread, around one access at .Sequential of one of
-//                       its cells (atomic.lus)
+//   .Sequential(cells)  any thread, around one instruction over a sequential
+//                       cell at one of the addresses `cells` (atomic.lus)
 pub Kind = 0 type {
     pub Atomic,
     pub Local(thread: ThreadId),
@@ -202,7 +202,8 @@ pub extern create: tracked function (
 // and nothing else: no other call that runs, no `match` on a value in the
 // program, and no loop. An invariant of the kind .Local(thread) is opened
 // with the Mask of that thread and of no other, and stays open across any
-// number of instructions.
+// number of instructions. Under the Opened of a .Sequential(cells) invariant
+// the one instruction is over a sequential cell at an address of `cells`.
 pub extern open: tracked function (
     name: Name,
     P: tracked Type,

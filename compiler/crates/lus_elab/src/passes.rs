@@ -703,6 +703,7 @@ fn code_of(code: CheckCode) -> Code {
             codes::MORE_THAN_ONE_INSTRUCTION_UNDER_AN_ATOMIC_INVARIANT
         }
         CheckCode::CapturesAFact => codes::CAPTURES_A_FACT_NOT_OBJECTIVE,
+        CheckCode::NotOfSequentialInvariant => codes::NOT_AN_INSTRUCTION_OF_A_SEQUENTIAL_INVARIANT,
         CheckCode::NoPlace | CheckCode::ContentDiffers | CheckCode::AccessNotWhole => {
             unreachable!("the elaborator writes no built-in form of memory yet")
         }
@@ -769,7 +770,10 @@ fn message(ctx: &Ctx, error: &CheckError) -> String {
     }
     // The title says the rule, and the message what broke it (`lang.md`
     // 4.8).
-    if error.code == CheckCode::MoreThanOneInstruction {
+    if matches!(
+        error.code,
+        CheckCode::MoreThanOneInstruction | CheckCode::NotOfSequentialInvariant
+    ) {
         return value("statement").unwrap_or_default();
     }
     if error.code == CheckCode::MarkMissing {

@@ -4705,7 +4705,8 @@ by looking at `T`, as `NoSize` is:
 - an `Access` to a cell of `U` has a part, and its content is split with it:
   it splits when `U` does;
 - any other declared type of class `tracked` has no part and does not split: a
-  `Heap`, a `Host`, a `Prophecy`, an `Own`, a `Trade`, a `Cell`, a `Turn`;
+  `Heap`, a `Host`, a `Prophecy`, an `Own`, a `Trade`, a `Cell`, a `SeqCell`,
+  a `Turn`;
 - a declared type of class `*`, `1` or `0` holds no token and splits. An
   `Array(T, n)` splits when `T` does;
 - a `type` and a tuple type split when the type of every field of every
@@ -4737,14 +4738,16 @@ memory order (section 4.10). A hole of that type is decided by looking at `P`,
 as `depth(P)` is computed:
 
 - an `At(Q, v)` is objective, whatever `Q` is;
-- an `Invariant`, a `Permanent`, a `Stake`, an `Own`, an `Alloc`, a `Cell` and
-  a `Wrote` are objective;
+- an `Invariant`, a `Permanent`, a `Stake`, an `Own`, an `Alloc`, a `Cell`, a
+  `SeqCell`, a `Wrote` and a `Prophecy` are objective. A `Prophecy` says what
+  the steps to come resolve it with, and a `SeqCell` what the last write of
+  its cell wrote: neither is of what one thread has seen;
 - an `Access`, a `Frozen`, an `In`, a `Seen`, a `Turn`, a `Mask` and an
   `Above` are not: each says what its thread has seen;
 - a `Pending`, a `Released`, an `Acquires` and a `Releases` are not: each is of
   one thread;
 - any other declared type of class `tracked` is not objective: a `Heap`, a
-  `Host`, a `Device`, a `Prophecy`, a `Trade`;
+  `Host`, a `Device`, a `Trade`;
 - any other declared type of class `0` is objective: a `ViewLe`, a `PartLe`, an
   `Exposed`;
 - a type of class `*` is objective: a copyable type holds no token;
@@ -5938,7 +5941,8 @@ pub extern Opened:    function (name: Name, kind: Kind, thread: ThreadId, bound:
 - `Kind` says who opens the invariant, and for how long: `.Atomic`, any
   thread, around one atomic instruction; `.Local(thread)`, that thread only,
   across any number of instructions; `.Sequential(cells)`, any thread, around
-  one access at `.Sequential` of one of its cells (section 4.10).
+  one instruction over a sequential cell at one of the addresses `cells`
+  (below, and section 4.10).
 - The content of an invariant that any thread opens, of kind `.Atomic` or
   `.Sequential`, is objective (section 3.8): the thread that closes it and
   the thread that opens it next have not seen the same writes. What is not
@@ -6120,6 +6124,37 @@ the invariant is closed. So code that never closes it is refused too, at the
 first statement that breaks the rule (LUS4024). A `.Sequential` invariant
 follows the same rule, and so does an `Opened` whose kind is not forced, a
 parameter `kind: Kind`: some call gives it `.Atomic`. `peek` of section 4.10 opens an `.Atomic` invariant around a load.
+
+**A sequential invariant.** An invariant of kind `.Sequential(cells)` is an
+`.Atomic` invariant that says which instruction stands where it is open.
+While its `Opened` is held, the one instruction is an instruction over a
+sequential cell, `seq_load`, `seq_store`, `seq_compare_exchange`,
+`seq_fetch_add` or `seq_fetch_sub` (section 4.10), and its `at` is one of
+`cells`. Any other instruction there is refused where it stands (LUS4029):
+an instruction of `atomic.lus` that takes an order, a `fence`, and an
+instruction over a sequential cell that `cells` does not list.
+
+- `at` is one of `cells` where `cells` reduces to a list, `.Cons(a, rest)`,
+  and `at` and one of its elements are equal by reduction, as two types are
+  (section 3.4). No fact is asked and no hole is decided: an address that is
+  not found so is not listed.
+- Where several such `Opened` are held, the instruction is at an address
+  that each of them lists.
+- The rule reads a kind that is written `.Sequential(cells)`. An `Opened`
+  whose kind is not forced follows the rule of `.Atomic`, which admits any
+  one instruction.
+- The content of the invariant holds the `SeqCell` of each cell that is
+  accessed where it is open: the instruction takes that token, and the
+  `close` wants it back. Nothing more is asked of the content. A `SeqCell`
+  at an address that `cells` does not list is in the content as any token
+  is, and no instruction reaches it there.
+
+So the kind of the invariant says which cells are accessed under it, each
+by one instruction at `seq_cst` (section 5), and nothing else of the
+machine runs while it is open. That every access to a sequential cell is at
+`.Sequential` does not rest on the kind: no instruction with another order
+takes a `SeqCell` (section 4.10). So an `.Atomic` invariant holds a
+`SeqCell` too, and so does a `.Local` one.
 
 There is one count of instructions while any `Opened` of an `.Atomic` or a
 `.Sequential` invariant, or of a kind that is not forced, is held: an
@@ -7052,11 +7087,157 @@ peek = function (at: Ref(u64), id: Name, name: Name, level: Nat, thread: ThreadI
 
 `got` is the value of some write of the counter, and not its state.
 
-**Sequential consistency.** On an instruction `.Sequential` gives what
-`.Acquire` gives of a read and what `.Release` gives of a write.
-`.Sequential(cells)` is the kind of an invariant over cells that are
-accessed with `.Sequential` only (section 4.8). An access at `.Sequential`
-of such a cell reads the last write, so the cell has one state with no rule.
+**Sequential consistency.** On an instruction that takes an order,
+`.Sequential` gives what `.Acquire` gives of a read and what `.Release`
+gives of a write, and nothing more: the cell is a `Cell`, and what makes its
+last write its state is its rule.
+
+**A sequential cell.** A sequential cell is an atomic cell whose every
+access is at `.Sequential`. An access at `.Sequential` of such a cell reads
+its last write, and puts its write after it. So the cell has one state with
+no rule: the value that its last write wrote.
+
+```
+pub extern SeqCell: function (at: Ref(u64), id: Name, value: u64) -> tracked Type;
+
+pub extern seq_share: tracked function (at: Ref(u64), value: 0 u64, access: Access(at, value))
+    -> (id: Name, cell: SeqCell(at, id, value), seen: Seen(at, id, 1));
+
+pub extern seq_unshare: tracked function (at: Ref(u64), id: Name, value: 0 u64,
+                                          cell: SeqCell(at, id, value), seen: Seen(at, id, 1))
+    -> (access: Access(at, value));
+```
+
+- `SeqCell(at, id, value)` is a token: the cell at `at` is atomic, every
+  access to it is at `.Sequential`, and it holds `value`, its state. `id` is
+  the name of the cell. It is held once and has no part, so an access to a
+  cell that holds one is not split (section 3.7). It reaches no `Mask`
+  (section 3.6).
+- A `SeqCell` is objective (section 3.8): it says what the last write wrote,
+  and not what a thread has seen. So it is what the content of an invariant
+  holds of a sequential cell that threads share.
+- `seq_share` takes the whole access to a cell of a `u64` and makes it a
+  sequential cell. It gives a new name, the `SeqCell` and the whole `Seen`
+  of that cell. `seq_unshare` takes the `SeqCell` and the whole `Seen`, and
+  gives the access back, with the state in it. A `SeqCell` left at the `}`
+  of its scope is a leak, as any token is (LUS4001).
+- The `Seen` is the `Seen` of an atomic cell, over the name of the
+  sequential cell. It is split and joined by part, and each thread that
+  uses the cell holds a part of it.
+- No `Cell`, no `Turn`, no `Write` and no `Wrote` is of a sequential cell,
+  and a `SeqCell` is not made from a `Cell` nor a `Cell` from a `SeqCell`.
+  The instructions that take an order take a `Cell`. So no instruction at
+  another order is written on a sequential cell: there is no such call to
+  check.
+
+The instructions over a sequential cell take no order. Each is the one
+instruction of the target at `seq_cst` (section 5):
+
+```
+pub extern seq_load: function (
+    at: Ref(u64),
+    id: Name, value: 0 u64, part: Part, thread: ThreadId, bound: Nat, before: View,
+    cell: SeqCell(at, id, value), seen: Seen(at, id, part), saw: In(before),
+    mask: Mask(thread, bound),
+) -> (got: u64, same: Eq(got, value), now: View,
+      cell, seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLe(before, now),
+      mask);
+
+pub extern seq_store: function (
+    at: Ref(u64), value: u64,
+    id: Name, old: 0 u64, part: Part, thread: ThreadId, bound: Nat, before: View,
+    cell: SeqCell(at, id, old), seen: Seen(at, id, part), saw: In(before),
+    mask: Mask(thread, bound),
+) -> (now: View,
+      cell: SeqCell(at, id, value), seen: At(Seen(at, id, part), now), saw: In(now),
+      after: ViewLe(before, now),
+      mask);
+
+pub swapped = function (value: u64, expected: 0 u64, desired: u64, found: 0 u64,
+                        ok: Dec(Eq(found, expected))) -> u64 {
+    match ok { .Yes { desired } .No { value } }
+};
+
+pub extern seq_compare_exchange: function (
+    at: Ref(u64), expected: u64, desired: u64,
+    id: Name, value: 0 u64, part: Part, thread: ThreadId, bound: Nat, before: View,
+    cell: SeqCell(at, id, value), seen: Seen(at, id, part), saw: In(before),
+    mask: Mask(thread, bound),
+) -> (found: u64, ok: Dec(Eq(found, expected)), same: Eq(found, value), now: View,
+      cell: SeqCell(at, id, swapped(value, desired, ok)),
+      seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLe(before, now),
+      mask);
+
+pub extern seq_fetch_add: function (
+    at: Ref(u64), by: u64,
+    id: Name, value: 0 u64, part: Part, thread: ThreadId, bound: Nat, before: View,
+    fits: Lt(add(nat(value), nat(by)), pow2(64)),
+    cell: SeqCell(at, id, value), seen: Seen(at, id, part), saw: In(before),
+    mask: Mask(thread, bound),
+) -> (old: u64, same: Eq(old, value), new: 0 u64, added: Eq(nat(new), add(nat(value), nat(by))),
+      now: View,
+      cell: SeqCell(at, id, new), seen: At(Seen(at, id, part), now), saw: In(now),
+      after: ViewLe(before, now),
+      mask);
+```
+
+- Each takes the `SeqCell`, a part of the `Seen`, a view that the thread has
+  seen and the `Mask` of its thread, as an instruction over a `Cell` does,
+  and gives `now`, `saw` and the part of the `Seen` at `now` as it does
+  (above).
+- `seq_load` gives the state: `same` says that the value it read is the
+  value of the `SeqCell`.
+- `seq_store` is by any thread, and asks no `Turn`: its write is put after
+  the last write, so it is the last, and the cell holds `value`.
+- `seq_compare_exchange` gives `found`, which is the state, and `ok`,
+  whether it is the one expected. The cell then holds `swapped(value,
+  desired, ok)`: `desired` where `ok` is `.Yes`, and the state it had where
+  it is `.No`. `swapped` is a function on values, so the content of an
+  invariant is closed with that state before any `match` on `ok`, and the
+  `match` that runs stands after the `close` (section 4.8). `found` and
+  `expected` are implicit in `swapped`: the type of `ok` fixes them (section
+  2.3). It asks no `open`: there is no rule.
+- `seq_fetch_add` gives the value that was there, which is the state, and
+  the cell holds the sum. It owes `fits`, as `+` does (section 2.12).
+  `seq_fetch_sub` is the same with a subtract: its `fits` is `Le(nat(by),
+  nat(value))`, and it gives `taken: Eq(nat(new), sub(nat(value),
+  nat(by)))`. Neither asks anything of a rule. On a `Cell` an add reads the
+  last write and writes after it only where no thread holds the `Turn`; on
+  a sequential cell every access does, and there is no `Turn`.
+- An instruction over a sequential cell moves no token between threads. It
+  gives no view of a write, no `Acquires` and no `Releases`: a `SeqCell`
+  publishes nothing. What its state guards in the content of an invariant
+  is objective, as a token of ghost state is, or stands under a stamp that
+  the thread takes out with an `In` it got elsewhere. A cell whose writes
+  publish a token that is not objective is a `Cell`, at `.Sequential` or at
+  another order.
+
+A sequential cell that threads share is in the content of an invariant, of
+kind `.Sequential(cells)` or `.Atomic` (section 4.8):
+
+```
+Counter = function (at: Ref(u64), id: Name) -> tracked Type {
+    (value: 0 u64, cell: atomic.SeqCell(at, id, value))
+};
+
+peek = function (at: Ref(u64), id: Name, name: Name, thread: ThreadId, bound: Nat, part: Part,
+                 shared: Invariant(name, Counter(at, id), .Sequential(.Cons(at, .Nil)), 1),
+                 stake: Stake(name, part), seen: atomic.Seen(at, id, part),
+                 mask: Mask(thread, bound), above: Lt(1, bound))
+    -> (got: u64, stake, seen, mask) {
+    (saw = start) = atomic.in_none();
+    invariant.open(handle = shared);
+    (got, saw = here) = atomic.seq_load(at, saw = start);   // the one instruction, at an address of `cells`
+    invariant.close(handle = shared);
+    atomic.at_elim(saw = here);
+    (got)
+};
+```
+
+`got` is the state of the counter where the load ran. With the whole `Stake`
+and the whole `Seen` a thread cancels the invariant and holds the `SeqCell`:
+no other thread writes, and what it loads then is what the cell holds until
+it writes.
 
 A read whose order does not acquire never passes a later store: section 5
 says what the compiler puts after it.
@@ -7228,6 +7409,12 @@ definition and every tracked function. After that:
   `fence` is a fence. The orders are those of C11: `.Relaxed`, `.Acquire`,
   `.Release`, `.AcquireRelease` for `acq_rel` and `.Sequential` for
   `seq_cst`;
+- an instruction over a sequential cell is the same instruction at
+  `seq_cst`: `seq_load` is the load, `seq_store` the store,
+  `seq_compare_exchange` the compare and exchange with `seq_cst` for both
+  outcomes, `seq_fetch_add` and `seq_fetch_sub` the add and the subtract.
+  `seq_share` and `seq_unshare` are tracked functions, and a `SeqCell` has
+  no bytes;
 - a read whose order does not acquire never passes a later store. It is a
   read at an order with `Reads(order)` at `.No` (section 4.10): a `.Relaxed`
   load, and the read of a `fetch_add`, of a `fetch_sub` and of a
@@ -7369,7 +7556,7 @@ All of it is `extern` declarations plus definitions. The library is in
 | `ghost.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Fits`, `algebra`, `Token`, `start`, `step`; `Variable`, `variable_join`, `variable_assoc`, `variable_comm` (section 4.9) |
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
-| `atomic.lus` | `Order`, `Reads`, `Writes`; `View`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub` (section 4.10) |
+| `atomic.lus` | `Order`, `Reads`, `Writes`; `View`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add`, `seq_fetch_sub` (section 4.10) |
 | `bytes.lus` | `Byte`, `number`, `piece`, `value`, `value_number`; `to_bytes`, `bytes_len`, `content_bytes`, `Valid`, `from_bytes`, `from_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the three moves of the checker `as_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`, `freeze_bytes`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
 | `device.lus` | `Device`, `read`, `write`, `split_device`, `join_device` (section 4.2) |
 | `dlist.lus` | a doubly linked list of `u64`: `DList`, with `empty`, `free`, `push_front`, `pop_front`, `push_back` and `pop_back`. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the `Alloc` of every node are in a list that the header holds `tracked`, so the header is two words and a node three |
@@ -7615,6 +7802,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS4024 | more than one instruction while an atomic invariant is open | The statement, and where the `Opened` that is still held there was given: the `open` of the `.Atomic` or the `.Sequential` invariant, or the binder of an `Opened` that came in as a parameter. The statement is a second atomic instruction, a call that runs, a read or a write of a cell, the frame of a local cell, a `match` on a value in the program, or a loop. The count is one for every such `Opened` held, and a tracked call that takes one and gives one keeps it. A call that runs and takes or gives such an `Opened` is refused where it stands, and a function that runs with one among its binders or in its result where it is declared: at the binder, or at the function. An `Opened` whose kind is not forced follows the rule. A call of a tracked or an erased function, a constructor, `prophecy.resolve`, a statement on an erased or a tracked value, and a binding with a pattern that one constructor fits are not refused (section 4.8). |
 | LUS4025 | a mask or an open invariant is stored | The type that mentions a `Mask`, a `RootMask`, an `Above` or an `Opened`, and where it stands: a field of a `type`, the state given to `spawn`, the content of an invariant, the kept part of a `Trade` (section 4.8). |
 | LUS4028 | a lambda captures a fact that is not objective | The variable, where the lambda or the local function mentions it, whether `Objective` says no of its type or does not decide it, and the part of the type that is not objective, with the field it stands in. A variable whose type is of class `0` and is not objective is an `In`, an `Acquires`, a `Releases`, or a type that holds one: the lambda takes the fact as a binder, and its caller gives it. Where the type is a type variable of sort `0 Type` or an application of a variable, the fact `Objective(P)` in scope allows the capture (sections 2.5 and 3.8). |
+| LUS4029 | an instruction that a sequential invariant does not admit | The instruction, and where the `Opened` of the `.Sequential(cells)` invariant that is held there was given. The instruction is one that takes an order, "an instruction over a `Cell`", a `fence`, or an instruction over a sequential cell whose address is not one of `cells`: "`other` is not one of the cells of the invariant". Under such an `Opened` the one instruction is `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add` or `seq_fetch_sub` at an address that `cells` lists (section 4.8). |
 | LUS5001 | recursion is not structural | The call. The message says to write a `fuel`, or to write a `loop`. |
 | LUS5002 | a call to a loop is not in tail position | The call, and what runs after it. Inside a lambda, `self` is the loop: a label on the enclosing `function` reaches it. |
 | LUS5003 | something that may not end is in an erased position | The `unbounded` loop it comes from. A tracked function that may not end is the same error: a tracked function ends (section 2.8). |

@@ -286,6 +286,11 @@ pub struct Builtins {
     /// each (`lang.md` 4.10): `load`, `store`, `compare_exchange`,
     /// `fetch_add`, `fetch_sub` and `fence`, in that order.
     pub instructions: [Option<GlobalId>; 6],
+    /// The instructions over a sequential cell (`lang.md` 4.10): `seq_load`,
+    /// `seq_store`, `seq_compare_exchange`, `seq_fetch_add` and
+    /// `seq_fetch_sub`, in that order. Each is one instruction of the target
+    /// too, and its first argument is the address of its cell.
+    pub sequential_instructions: [Option<GlobalId>; 5],
     /// `resolve` of `prophecy.lus`, which runs and compiles to nothing
     /// (`lang.md` 4.8).
     pub resolve: Option<GlobalId>,

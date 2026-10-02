@@ -1,8 +1,5 @@
 variant Result_ptr_ptr { Ok(ptr); Error(ptr); }
 variant ptr_test { equal; differ; }
-variant u64_checked { value(i64); overflow; }
-variant Result_i64 { Ok(i64); Error; }
-variant Dec { Yes; No; }
 layout thread = struct { i64, code, ptr }
 symbol malloc(i64) -> ptr
 symbol free(ptr)
@@ -13,7 +10,7 @@ b0():
     v0 = const 0
     v1 = slot i64
     store v1, v0
-    v2 = code main_dadd__one
+    v2 = code main_dadd__first
     v4 = sizeof thread
     v5 = callsymbol malloc(v4)
     v6 = null
@@ -40,7 +37,7 @@ b4():
 b5(v3: Result_ptr_ptr):
     switch v3 { Ok => b6, Error => b7 }
 b6(v15: ptr):
-    v17 = code main_dadd__one
+    v17 = code main_dadd__second
     v19 = sizeof thread
     v20 = callsymbol malloc(v19)
     v21 = null
@@ -96,32 +93,17 @@ b0(v0: ptr):
     return
 }
 
-function main_dadd__one(v0: ptr nonnull) -> () {
+function main_dadd__first(v0: ptr nonnull) -> () total {
 b0(v0: ptr):
-    v1 = const 0
-    jump b1(v1)
-b1(v2: i64):
-    v3 = const 1
-    v4 = checked add i64 v2, v3 : u64_checked
-    switch v4 { value => b2, overflow => b3 }
-b2(v5: i64):
-    v7 = make Result_i64.Ok(v5)
-    jump b4(v7)
-b3():
-    v8 = make Result_i64.Error()
-    jump b4(v8)
-b4(v6: Result_i64):
-    switch v6 { Ok => b5, Error => b6 }
-b5(v9: i64):
-    v10, v11 = atomicexchange seqcst seqcst v0, v2, v9 : Dec
-    switch v11 { Yes => b7, No => b8 }
-b6():
-    jump b9()
-b7():
-    jump b9()
-b8():
-    jump b1(v10)
-b9():
+    v1 = const 1
+    v2 = atomicadd seqcst v0, v1
+    return
+}
+
+function main_dadd__second(v0: ptr nonnull) -> () total {
+b0(v0: ptr):
+    v1 = const 1
+    v2 = atomicadd seqcst v0, v1
     return
 }
 

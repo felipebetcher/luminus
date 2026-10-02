@@ -26,6 +26,12 @@
 //! takes or gives an `Opened` stands under it: its body ran while the
 //! invariant was open.
 //!
+//! Under the `Opened` of a `.Sequential(cells)` invariant the one instruction
+//! is over a sequential cell, and its address is one of `cells`: an element
+//! of that list that is equal to it by reduction (`lang.md` 4.8). The walk
+//! keeps the `cells` of each such `Opened` held, from the call that gives it
+//! to the call that takes it.
+//!
 //! An erased position is not walked, and neither is the body of a tracked
 //! function: nothing in them runs (`lang.md` 1.2, 2.5). The uses of every
 //! binder are checked before this walk, so a `match` that more than one
@@ -37,6 +43,7 @@ use lus_core::ids::{Class, CtorId, FixId, GlobalId, MatchId, Origin, TelescopeId
 use lus_core::term::{FixKind, Form, MatchData, PiClass, Range, Term};
 
 use crate::class::{self, open_binders};
+use crate::conv::conv;
 use crate::eval::{binder_type, binders, enter, eval, leave, open, whnf};
 use crate::marks::times;
 use crate::matching::{self, Fit};
@@ -61,6 +68,9 @@ struct State {
     held: u32,
     /// How many instructions ran since the first of them was held.
     ran: u32,
+    /// Which list of the walk holds the `cells` of each `.Sequential(cells)`
+    /// one among them. The list `0` is empty.
+    cells: u32,
     /// True after a `match` that no constructor fits: the path never gets
     /// here (`lang.md` 2.6), so nothing on it runs.
     dead: bool,
@@ -72,6 +82,7 @@ impl State {
         State {
             held,
             ran: 0,
+            cells: 0,
             dead: false,
         }
     }
@@ -82,6 +93,7 @@ impl State {
         let mut joined = State {
             held: 0,
             ran: 0,
+            cells: 0,
             dead: true,
         };
         for path in paths.iter().filter(|path| !path.dead) {
@@ -112,6 +124,8 @@ struct Walk<'k, 'a> {
     /// The tracked functions typing met in the global being checked. Nothing
     /// in one runs, so the walk passes over each where it stands.
     tracked: Vec<TermId>,
+    /// The lists of `cells` a state names. The first is empty.
+    lists: Vec<Vec<Value>>,
 }
 
 impl<'k, 'a> Walk<'k, 'a> {
@@ -119,6 +133,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         Walk {
             kernel,
             tracked: Vec::new(),
+            lists: vec![Vec::new()],
         }
     }
 
@@ -196,6 +211,104 @@ impl<'k, 'a> Walk<'k, 'a> {
             }
             _ => true,
         })
+    }
+
+    /// The `cells` of `ty` when it is an `Opened` whose kind is written
+    /// `.Sequential(cells)` (`lang.md` 4.8).
+    fn cells_of(&mut self, ty: &Value) -> Result<Option<Value>, Refusal> {
+        let builtins = *self.kernel.signature.builtins();
+        let ty = whnf(self.kernel, ty)?;
+        let ValueKind::Global(id, spine) = ty.kind() else {
+            return Ok(None);
+        };
+        if Some(*id) != builtins.opened {
+            return Ok(None);
+        }
+        let kind = match spine.as_slice() {
+            [Elim::App(args)] => args.get(1).cloned(),
+            _ => None,
+        };
+        let Some(kind) = kind else {
+            return Ok(None);
+        };
+        let kind = whnf(self.kernel, &kind)?;
+        Ok(match kind.kind() {
+            ValueKind::Ctor(ctor, fields) if Some(*ctor) == builtins.kind_sequential => {
+                fields.last().cloned()
+            }
+            _ => None,
+        })
+    }
+
+    /// The list a state names.
+    fn list(&self, state: State) -> Vec<Value> {
+        self.lists
+            .get(state.cells as usize)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Names a list in a state. With no `Opened` held the list is empty.
+    fn keep(&mut self, state: &mut State, list: Vec<Value>) {
+        if list.is_empty() || state.held == 0 {
+            state.cells = 0;
+            return;
+        }
+        state.cells = u32::try_from(self.lists.len()).unwrap_or(u32::MAX);
+        self.lists.push(list);
+    }
+
+    /// True when the address `at` is an element of the list `cells`, which
+    /// is its constructors applied: the last two fields of one with fields
+    /// are an element and the rest of the list.
+    fn lists_cell(&mut self, cx: &Context, cells: &Value, at: &Value) -> Result<bool, Refusal> {
+        let mut cells = whnf(self.kernel, cells)?;
+        loop {
+            let (item, rest) = match cells.kind() {
+                ValueKind::Ctor(_, fields) => match fields.as_slice() {
+                    [.., item, rest] => (item.clone(), rest.clone()),
+                    _ => return Ok(false),
+                },
+                _ => return Ok(false),
+            };
+            if conv(self.kernel, cx.depth(), &item, at)? {
+                return Ok(true);
+            }
+            cells = whnf(self.kernel, &rest)?;
+        }
+    }
+
+    /// The `cells` of each `.Sequential(cells)` `Opened` that a value of the
+    /// type `ty` gives, read as [`Walk::gives`] counts them.
+    fn gives_cells(
+        &mut self,
+        cx: &Context,
+        ty: &Value,
+        at: Origin,
+        found: &mut Vec<Value>,
+    ) -> Result<(), Refusal> {
+        if self.follows(ty)? {
+            found.extend(self.cells_of(ty)?);
+            return Ok(());
+        }
+        let ty = whnf(self.kernel, ty)?;
+        let ValueKind::TupleTy(telescope, _) = ty.kind() else {
+            return Ok(());
+        };
+        let list = binders(self.kernel, telescope, at)?;
+        let (inner, vars) = open_binders(self.kernel, cx, telescope)?;
+        for (number, binder) in list.iter().enumerate() {
+            let earlier = vars.get(..number).unwrap_or(&[]);
+            let field = binder_type(self.kernel, telescope, binder, earlier)?;
+            if class::counting(self.kernel, &inner, binder.written, &field)? == Class::Zero {
+                continue;
+            }
+            enter(self.kernel, at)?;
+            let walked = self.gives_cells(&inner, &field, at, found);
+            leave(self.kernel);
+            walked?;
+        }
+        Ok(())
     }
 
     /// How many `Opened`s that follow the rule a value of the type `ty`
@@ -390,7 +503,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         body: TermId,
         at: Origin,
     ) -> Result<(), Refusal> {
-        let (mut inner, held) = self.open_state(cx, telescope, at)?;
+        let (mut inner, held, cells) = self.open_state(cx, telescope, at)?;
         if let Some(id) = fix {
             let ty = self.fix_type(cx, id, at)?;
             inner = inner.push(Local {
@@ -399,6 +512,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             });
         }
         let mut state = State::holding(held);
+        self.keep(&mut state, cells);
         self.walk(&inner, body, Class::One, &mut state)
     }
 
@@ -409,24 +523,26 @@ impl<'k, 'a> Walk<'k, 'a> {
         cx: &Context,
         telescope: TelescopeId,
         at: Origin,
-    ) -> Result<(Context, u32), Refusal> {
+    ) -> Result<(Context, u32, Vec<Value>), Refusal> {
         let Some(list) = self.kernel.store.telescope(telescope) else {
             return Err(self.refuse(at, Why::Malformed));
         };
         let mut inner = cx.clone();
         let mut held: u32 = 0;
+        let mut cells = Vec::new();
         for binder in list {
             let ty = eval(self.kernel, inner.env(), binder.ty)?;
             let class = class::counting(self.kernel, &inner, binder.written, &ty)?;
             if class != Class::Zero && self.follows(&ty)? {
                 held = held.saturating_add(1);
+                cells.extend(self.cells_of(&ty)?);
             }
             inner = inner.push(Local {
                 ty,
                 definition: None,
             });
         }
-        Ok((inner, held))
+        Ok((inner, held, cells))
     }
 
     /// The type of the name a `Fix` calls itself by.
@@ -478,13 +594,14 @@ impl<'k, 'a> Walk<'k, 'a> {
         let given = self.gives(cx, &result, at)?;
         state.held = state.held.saturating_add(given);
         self.runs(*state, at)?;
-        let (mut inner, held) = self.open_state(cx, data.telescope, at)?;
+        let (mut inner, held, cells) = self.open_state(cx, data.telescope, at)?;
         let ty = self.fix_type(cx, id, at)?;
         inner = inner.push(Local {
             ty,
             definition: None,
         });
         let mut body = State::holding(held);
+        self.keep(&mut body, cells);
         self.walk(&inner, data.body, Class::One, &mut body)
     }
 
@@ -525,6 +642,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         }
         let mut values = Vec::with_capacity(args.len());
         let mut taken: u32 = 0;
+        let mut closed = Vec::new();
         for (binder, &arg) in list.iter().zip(&args) {
             let ty = binder_type(self.kernel, &telescope, binder, &values)?;
             let declared = class::counting(self.kernel, cx, binder.written, &ty)?;
@@ -540,32 +658,67 @@ impl<'k, 'a> Walk<'k, 'a> {
             self.walk(cx, arg, class, state)?;
             if class != Class::Zero && self.follows(&ty)? {
                 taken = taken.saturating_add(1);
+                closed.extend(self.cells_of(&ty)?);
             }
             values.push(eval(self.kernel, cx.env(), arg)?);
         }
+        let mut opened = Vec::new();
         let given = match kind {
             Kind::Erased => 0,
             Kind::Runs | Kind::Tracked => {
                 let result = open(self.kernel, &closure, &values, at)?;
+                self.gives_cells(cx, &result, at, &mut opened)?;
                 self.gives(cx, &result, at)?
             }
         };
+        // The `cells` of the sequential invariants that are open before the
+        // call, and after it: one is held from the call that gives its
+        // `Opened` to the call that takes it.
+        let around = self.list(*state);
+        let mut after = around.clone();
+        for cells in &closed {
+            let mut found = None;
+            for (position, held) in after.iter().enumerate().rev() {
+                if conv(self.kernel, cx.depth(), held, cells)? {
+                    found = Some(position);
+                    break;
+                }
+            }
+            if let Some(position) = found {
+                after.remove(position);
+            }
+        }
+        after.extend(opened);
         // The call stands under an invariant that is open before it, and
         // under one it leaves open.
         let before = *state;
         state.held = state.held.saturating_sub(taken).saturating_add(given);
+        self.keep(state, after);
         if kind == Kind::Runs && (before.open() || state.open()) {
             let builtins = self.kernel.signature.builtins();
             let callee = match store.term(fun) {
                 Some(Term::Global(id)) => Some(id),
                 _ => None,
             };
-            let instruction = callee.is_some() && builtins.instructions.contains(&callee);
+            let sequential = callee.is_some() && builtins.sequential_instructions.contains(&callee);
+            let instruction =
+                sequential || (callee.is_some() && builtins.instructions.contains(&callee));
             let resolve = callee.is_some() && builtins.resolve == callee;
             if instruction {
                 state.ran = state.ran.saturating_add(1);
                 if state.ran > 1 {
                     return Err(self.refuse(at, Why::Atomic));
+                }
+                // Each sequential invariant open around the instruction
+                // lists the address of its cell, its first argument.
+                for cells in &around {
+                    let listed = match values.first().filter(|_| sequential) {
+                        Some(cell) => self.lists_cell(cx, cells, cell)?,
+                        None => false,
+                    };
+                    if !listed {
+                        return Err(self.refuse(at, Why::Sequential));
+                    }
                 }
             } else if !resolve {
                 return Err(self.refuse(at, Why::Atomic));
@@ -745,7 +898,22 @@ impl<'k, 'a> Walk<'k, 'a> {
             self.walk(cx, default, scale, &mut path)?;
             paths.push(path);
         }
+        // The sequential invariants open after the `match` are those of
+        // every path that gets there.
+        let mut alive = paths.iter().filter(|path| !path.dead);
+        let first = alive.next().map(|path| path.cells);
+        let same = alive.all(|path| Some(path.cells) == first);
+        let mut cells = Vec::new();
+        if !same {
+            for path in paths.iter().filter(|path| !path.dead) {
+                cells.extend(self.list(*path));
+            }
+        }
         *state = State::join(&paths);
+        match same {
+            true => state.cells = first.filter(|_| state.held > 0).unwrap_or(0),
+            false => self.keep(state, cells),
+        }
         Ok(())
     }
 
@@ -837,6 +1005,7 @@ mod tests {
     const OPEN: State = State {
         held: 1,
         ran: 1,
+        cells: 0,
         dead: false,
     };
 

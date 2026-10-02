@@ -3359,3 +3359,850 @@
                 (arg
                   (name thread)))))
           (given mask))))))
+(extern (pub) SeqCell
+  (type
+    (function
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name u64)))))
+      (binder id
+        (type
+          (name Name)))
+      (binder value
+        (type
+          (name u64)))
+      (result
+        (mark tracked
+          (type))))))
+(extern (pub) seq_share
+  (type
+    (mark tracked
+      (function
+        (binder at
+          (type
+            (call
+              (name Ref)
+              (arg
+                (name u64)))))
+        (binder value
+          (type
+            (mark 0
+              (name u64))))
+        (binder access
+          (type
+            (call
+              (name Access)
+              (arg
+                (name at))
+              (arg
+                (name value)))))
+        (result
+          (tuple_type
+            (binder id
+              (type
+                (name Name)))
+            (binder cell
+              (type
+                (call
+                  (name SeqCell)
+                  (arg
+                    (name at))
+                  (arg
+                    (name id))
+                  (arg
+                    (name value)))))
+            (binder seen
+              (type
+                (call
+                  (name Seen)
+                  (arg
+                    (name at))
+                  (arg
+                    (name id))
+                  (arg
+                    (number 1)))))))))))
+(extern (pub) seq_unshare
+  (type
+    (mark tracked
+      (function
+        (binder at
+          (type
+            (call
+              (name Ref)
+              (arg
+                (name u64)))))
+        (binder id
+          (type
+            (name Name)))
+        (binder value
+          (type
+            (mark 0
+              (name u64))))
+        (binder cell
+          (type
+            (call
+              (name SeqCell)
+              (arg
+                (name at))
+              (arg
+                (name id))
+              (arg
+                (name value)))))
+        (binder seen
+          (type
+            (call
+              (name Seen)
+              (arg
+                (name at))
+              (arg
+                (name id))
+              (arg
+                (number 1)))))
+        (result
+          (tuple_type
+            (binder access
+              (type
+                (call
+                  (name Access)
+                  (arg
+                    (name at))
+                  (arg
+                    (name value)))))))))))
+(extern (pub) seq_load
+  (type
+    (function
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name u64)))))
+      (binder id
+        (type
+          (name Name)))
+      (binder value
+        (type
+          (mark 0
+            (name u64))))
+      (binder part
+        (type
+          (name Part)))
+      (binder thread
+        (type
+          (name ThreadId)))
+      (binder bound
+        (type
+          (name Nat)))
+      (binder before
+        (type
+          (name View)))
+      (binder cell
+        (type
+          (call
+            (name SeqCell)
+            (arg
+              (name at))
+            (arg
+              (name id))
+            (arg
+              (name value)))))
+      (binder seen
+        (type
+          (call
+            (name Seen)
+            (arg
+              (name at))
+            (arg
+              (name id))
+            (arg
+              (name part)))))
+      (binder saw
+        (type
+          (call
+            (name In)
+            (arg
+              (name before)))))
+      (binder mask
+        (type
+          (call
+            (name Mask)
+            (arg
+              (name thread))
+            (arg
+              (name bound)))))
+      (result
+        (tuple_type
+          (binder got
+            (type
+              (name u64)))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (name got))
+                (arg
+                  (name value)))))
+          (binder now
+            (type
+              (name View)))
+          (given cell)
+          (binder seen
+            (type
+              (call
+                (name At)
+                (arg
+                  (call
+                    (name Seen)
+                    (arg
+                      (name at))
+                    (arg
+                      (name id))
+                    (arg
+                      (name part))))
+                (arg
+                  (name now)))))
+          (binder saw
+            (type
+              (call
+                (name In)
+                (arg
+                  (name now)))))
+          (binder after
+            (type
+              (call
+                (name ViewLe)
+                (arg
+                  (name before))
+                (arg
+                  (name now)))))
+          (given mask))))))
+(extern (pub) seq_store
+  (type
+    (function
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name u64)))))
+      (binder value
+        (type
+          (name u64)))
+      (binder id
+        (type
+          (name Name)))
+      (binder old
+        (type
+          (mark 0
+            (name u64))))
+      (binder part
+        (type
+          (name Part)))
+      (binder thread
+        (type
+          (name ThreadId)))
+      (binder bound
+        (type
+          (name Nat)))
+      (binder before
+        (type
+          (name View)))
+      (binder cell
+        (type
+          (call
+            (name SeqCell)
+            (arg
+              (name at))
+            (arg
+              (name id))
+            (arg
+              (name old)))))
+      (binder seen
+        (type
+          (call
+            (name Seen)
+            (arg
+              (name at))
+            (arg
+              (name id))
+            (arg
+              (name part)))))
+      (binder saw
+        (type
+          (call
+            (name In)
+            (arg
+              (name before)))))
+      (binder mask
+        (type
+          (call
+            (name Mask)
+            (arg
+              (name thread))
+            (arg
+              (name bound)))))
+      (result
+        (tuple_type
+          (binder now
+            (type
+              (name View)))
+          (binder cell
+            (type
+              (call
+                (name SeqCell)
+                (arg
+                  (name at))
+                (arg
+                  (name id))
+                (arg
+                  (name value)))))
+          (binder seen
+            (type
+              (call
+                (name At)
+                (arg
+                  (call
+                    (name Seen)
+                    (arg
+                      (name at))
+                    (arg
+                      (name id))
+                    (arg
+                      (name part))))
+                (arg
+                  (name now)))))
+          (binder saw
+            (type
+              (call
+                (name In)
+                (arg
+                  (name now)))))
+          (binder after
+            (type
+              (call
+                (name ViewLe)
+                (arg
+                  (name before))
+                (arg
+                  (name now)))))
+          (given mask))))))
+(def (pub) swapped
+  (function
+    (binder value
+      (type
+        (name u64)))
+    (binder expected
+      (type
+        (mark 0
+          (name u64))))
+    (binder desired
+      (type
+        (name u64)))
+    (binder found
+      (type
+        (mark 0
+          (name u64))))
+    (binder ok
+      (type
+        (call
+          (name Dec)
+          (arg
+            (call
+              (name Eq)
+              (arg
+                (name found))
+              (arg
+                (name expected)))))))
+    (result
+      (name u64))
+    (body
+      (block
+        (tail
+          (match
+            (name ok)
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (name desired))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (name value))))))))))
+(extern (pub) seq_compare_exchange
+  (type
+    (function
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name u64)))))
+      (binder expected
+        (type
+          (name u64)))
+      (binder desired
+        (type
+          (name u64)))
+      (binder id
+        (type
+          (name Name)))
+      (binder value
+        (type
+          (mark 0
+            (name u64))))
+      (binder part
+        (type
+          (name Part)))
+      (binder thread
+        (type
+          (name ThreadId)))
+      (binder bound
+        (type
+          (name Nat)))
+      (binder before
+        (type
+          (name View)))
+      (binder cell
+        (type
+          (call
+            (name SeqCell)
+            (arg
+              (name at))
+            (arg
+              (name id))
+            (arg
+              (name value)))))
+      (binder seen
+        (type
+          (call
+            (name Seen)
+            (arg
+              (name at))
+            (arg
+              (name id))
+            (arg
+              (name part)))))
+      (binder saw
+        (type
+          (call
+            (name In)
+            (arg
+              (name before)))))
+      (binder mask
+        (type
+          (call
+            (name Mask)
+            (arg
+              (name thread))
+            (arg
+              (name bound)))))
+      (result
+        (tuple_type
+          (binder found
+            (type
+              (name u64)))
+          (binder ok
+            (type
+              (call
+                (name Dec)
+                (arg
+                  (call
+                    (name Eq)
+                    (arg
+                      (name found))
+                    (arg
+                      (name expected)))))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (name found))
+                (arg
+                  (name value)))))
+          (binder now
+            (type
+              (name View)))
+          (binder cell
+            (type
+              (call
+                (name SeqCell)
+                (arg
+                  (name at))
+                (arg
+                  (name id))
+                (arg
+                  (call
+                    (name swapped)
+                    (arg
+                      (name value))
+                    (arg
+                      (name desired))
+                    (arg
+                      (name ok)))))))
+          (binder seen
+            (type
+              (call
+                (name At)
+                (arg
+                  (call
+                    (name Seen)
+                    (arg
+                      (name at))
+                    (arg
+                      (name id))
+                    (arg
+                      (name part))))
+                (arg
+                  (name now)))))
+          (binder saw
+            (type
+              (call
+                (name In)
+                (arg
+                  (name now)))))
+          (binder after
+            (type
+              (call
+                (name ViewLe)
+                (arg
+                  (name before))
+                (arg
+                  (name now)))))
+          (given mask))))))
+(extern (pub) seq_fetch_add
+  (type
+    (function
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name u64)))))
+      (binder by
+        (type
+          (name u64)))
+      (binder id
+        (type
+          (name Name)))
+      (binder value
+        (type
+          (mark 0
+            (name u64))))
+      (binder part
+        (type
+          (name Part)))
+      (binder thread
+        (type
+          (name ThreadId)))
+      (binder bound
+        (type
+          (name Nat)))
+      (binder before
+        (type
+          (name View)))
+      (binder fits
+        (type
+          (call
+            (name Lt)
+            (arg
+              (call
+                (name add)
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (name value))))
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (name by))))))
+            (arg
+              (call
+                (name pow2)
+                (arg
+                  (number 64)))))))
+      (binder cell
+        (type
+          (call
+            (name SeqCell)
+            (arg
+              (name at))
+            (arg
+              (name id))
+            (arg
+              (name value)))))
+      (binder seen
+        (type
+          (call
+            (name Seen)
+            (arg
+              (name at))
+            (arg
+              (name id))
+            (arg
+              (name part)))))
+      (binder saw
+        (type
+          (call
+            (name In)
+            (arg
+              (name before)))))
+      (binder mask
+        (type
+          (call
+            (name Mask)
+            (arg
+              (name thread))
+            (arg
+              (name bound)))))
+      (result
+        (tuple_type
+          (binder old
+            (type
+              (name u64)))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (name old))
+                (arg
+                  (name value)))))
+          (binder new
+            (type
+              (mark 0
+                (name u64))))
+          (binder added
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (name new))))
+                (arg
+                  (call
+                    (name add)
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name value))))
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name by)))))))))
+          (binder now
+            (type
+              (name View)))
+          (binder cell
+            (type
+              (call
+                (name SeqCell)
+                (arg
+                  (name at))
+                (arg
+                  (name id))
+                (arg
+                  (name new)))))
+          (binder seen
+            (type
+              (call
+                (name At)
+                (arg
+                  (call
+                    (name Seen)
+                    (arg
+                      (name at))
+                    (arg
+                      (name id))
+                    (arg
+                      (name part))))
+                (arg
+                  (name now)))))
+          (binder saw
+            (type
+              (call
+                (name In)
+                (arg
+                  (name now)))))
+          (binder after
+            (type
+              (call
+                (name ViewLe)
+                (arg
+                  (name before))
+                (arg
+                  (name now)))))
+          (given mask))))))
+(extern (pub) seq_fetch_sub
+  (type
+    (function
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name u64)))))
+      (binder by
+        (type
+          (name u64)))
+      (binder id
+        (type
+          (name Name)))
+      (binder value
+        (type
+          (mark 0
+            (name u64))))
+      (binder part
+        (type
+          (name Part)))
+      (binder thread
+        (type
+          (name ThreadId)))
+      (binder bound
+        (type
+          (name Nat)))
+      (binder before
+        (type
+          (name View)))
+      (binder fits
+        (type
+          (call
+            (name Le)
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name by))))
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name value)))))))
+      (binder cell
+        (type
+          (call
+            (name SeqCell)
+            (arg
+              (name at))
+            (arg
+              (name id))
+            (arg
+              (name value)))))
+      (binder seen
+        (type
+          (call
+            (name Seen)
+            (arg
+              (name at))
+            (arg
+              (name id))
+            (arg
+              (name part)))))
+      (binder saw
+        (type
+          (call
+            (name In)
+            (arg
+              (name before)))))
+      (binder mask
+        (type
+          (call
+            (name Mask)
+            (arg
+              (name thread))
+            (arg
+              (name bound)))))
+      (result
+        (tuple_type
+          (binder old
+            (type
+              (name u64)))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (name old))
+                (arg
+                  (name value)))))
+          (binder new
+            (type
+              (mark 0
+                (name u64))))
+          (binder taken
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (name new))))
+                (arg
+                  (call
+                    (name sub)
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name value))))
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name by)))))))))
+          (binder now
+            (type
+              (name View)))
+          (binder cell
+            (type
+              (call
+                (name SeqCell)
+                (arg
+                  (name at))
+                (arg
+                  (name id))
+                (arg
+                  (name new)))))
+          (binder seen
+            (type
+              (call
+                (name At)
+                (arg
+                  (call
+                    (name Seen)
+                    (arg
+                      (name at))
+                    (arg
+                      (name id))
+                    (arg
+                      (name part))))
+                (arg
+                  (name now)))))
+          (binder saw
+            (type
+              (call
+                (name In)
+                (arg
+                  (name now)))))
+          (binder after
+            (type
+              (call
+                (name ViewLe)
+                (arg
+                  (name before))
+                (arg
+                  (name now)))))
+          (given mask))))))

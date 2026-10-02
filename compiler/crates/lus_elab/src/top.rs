@@ -1173,7 +1173,8 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
             ("std.invariant", "Invariant" | "Permanent" | "Stake")
             | ("std.ghost", "Own")
             | ("std.memory", "Alloc")
-            | ("std.atomic", "Cell" | "Wrote")
+            | ("std.atomic", "Cell" | "SeqCell" | "Wrote")
+            | ("std.prophecy", "Prophecy")
             | ("std.threads", "Thread") => Some(true),
             ("std.memory", "Access" | "Frozen")
             | ("std.invariant", "Mask" | "Above")
@@ -1222,6 +1223,21 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.atomic", "fetch_add", Builtin::Global(id)) => builtins.instructions[3] = Some(id),
         ("std.atomic", "fetch_sub", Builtin::Global(id)) => builtins.instructions[4] = Some(id),
         ("std.atomic", "fence", Builtin::Global(id)) => builtins.instructions[5] = Some(id),
+        ("std.atomic", "seq_load", Builtin::Global(id)) => {
+            builtins.sequential_instructions[0] = Some(id);
+        }
+        ("std.atomic", "seq_store", Builtin::Global(id)) => {
+            builtins.sequential_instructions[1] = Some(id);
+        }
+        ("std.atomic", "seq_compare_exchange", Builtin::Global(id)) => {
+            builtins.sequential_instructions[2] = Some(id);
+        }
+        ("std.atomic", "seq_fetch_add", Builtin::Global(id)) => {
+            builtins.sequential_instructions[3] = Some(id);
+        }
+        ("std.atomic", "seq_fetch_sub", Builtin::Global(id)) => {
+            builtins.sequential_instructions[4] = Some(id);
+        }
         ("std.prophecy", "resolve", Builtin::Global(id)) => builtins.resolve = Some(id),
         ("std.trade", "Trade", Builtin::Global(id)) => builtins.trade = Some(id),
         ("std.prelude", "Nat", Builtin::Type(id)) => builtins.nat = Some(id),

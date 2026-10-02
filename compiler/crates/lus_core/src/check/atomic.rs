@@ -47,6 +47,20 @@ use std::collections::{BTreeMap, BTreeSet};
 /// What LUS4024 says of a second instruction.
 const SECOND_INSTRUCTION: &str = "a second atomic instruction";
 
+/// What LUS4029 says of an instruction that takes an order, or of a fence.
+const NOT_SEQUENTIAL: &str = "an instruction that is not over a sequential cell";
+
+/// What LUS4029 says of an instruction over a sequential cell that the kind
+/// of the invariant does not list.
+const NOT_LISTED: &str =
+    "an instruction over a sequential cell that is not one of the cells of the invariant";
+
+/// The rule of a `.Sequential(cells)` invariant, as every LUS4029 notes it
+/// (`lang.md` 4.8).
+const SEQUENTIAL_RULE: &str = "while the `Opened` of a `.Sequential(cells)` invariant is held, the \
+     one instruction is `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add` or \
+     `seq_fetch_sub` at an address that `cells` lists";
+
 /// What LUS4024 says of a call that is no instruction of `lang.md` 4.10.
 const CALL_THAT_RUNS: &str = "a call that runs";
 
@@ -105,6 +119,9 @@ pub struct Call {
     pub takes: Vec<(Value, Lvl)>,
     /// The type of each `Opened` it gives.
     pub gives: Vec<Value>,
+    /// The address of its cell, with the depth it is read at, when it is an
+    /// instruction over a sequential cell (`lang.md` 4.10).
+    pub sequential: Option<(Value, Lvl)>,
 }
 
 /// One `match` in a position that is not erased, in a function that runs.
@@ -333,6 +350,8 @@ impl Follow<'_> {
             Runs::Instruction => {
                 if open.instruction {
                     self.refuse(open, call.origin, SECOND_INSTRUCTION);
+                } else {
+                    self.admitted(open, call, rec)?;
                 }
                 open.instruction = !open.open.is_empty();
             }
@@ -348,6 +367,90 @@ impl Follow<'_> {
         // again only here, with none held after the call.
         open.settle();
         Ok(())
+    }
+
+    /// The one instruction, against each `.Sequential(cells)` invariant that
+    /// is open around it: it is over a sequential cell, at an address that
+    /// `cells` lists (`lang.md` 4.8, LUS4029).
+    fn admitted(&mut self, open: &mut Held, call: &Call, rec: u32) -> Result<(), CoreError> {
+        if open.refused {
+            return Ok(());
+        }
+        for held in open.open.clone() {
+            let Some(cells) = self.cells_of(&held.ty, rec)? else {
+                continue;
+            };
+            let statement = match &call.sequential {
+                None => Some(NOT_SEQUENTIAL),
+                Some((at, depth)) => match self.lists(cells, at, *depth, rec)? {
+                    true => None,
+                    false => Some(NOT_LISTED),
+                },
+            };
+            if let Some(statement) = statement {
+                open.refused = true;
+                self.errors.push(
+                    CheckError::new(call.origin, CheckCode::NotOfSequentialInvariant)
+                        .with("statement", Datum::Text(statement))
+                        .at(held.origin, held.what)
+                        .note(SEQUENTIAL_RULE),
+                );
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+
+    /// The `cells` of the type of an `Opened` whose kind is written
+    /// `.Sequential(cells)`.
+    fn cells_of(&mut self, ty: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
+        let builtins = *self.cx.signature().builtins();
+        let Value::Rigid(Head::Global(id), spine) = force_at(self.cx, ty.clone(), rec)? else {
+            return Ok(None);
+        };
+        let [Elim::App(args)] = spine.as_slice() else {
+            return Ok(None);
+        };
+        let Some(kind) = args.get(1).filter(|_| Some(id) == builtins.opened) else {
+            return Ok(None);
+        };
+        Ok(match force_at(self.cx, kind.clone(), rec)? {
+            Value::Ctor(ctor, fields) if Some(ctor) == builtins.kind_sequential => {
+                fields.last().cloned()
+            }
+            _ => None,
+        })
+    }
+
+    /// Whether `at` is one of the elements of the list `cells`, by
+    /// reduction. A list is its constructors applied: the last two fields
+    /// of a constructor with fields are an element and the rest.
+    fn lists(
+        &mut self,
+        mut cells: Value,
+        at: &Value,
+        depth: Lvl,
+        rec: u32,
+    ) -> Result<bool, CoreError> {
+        let conv = ConvAt {
+            depth,
+            mode: ConvMode::Full,
+            origin: Origin::CHECKER,
+        };
+        for _ in 0..MAX_DEPTH {
+            let Value::Ctor(_, fields) = force_at(self.cx, cells, rec)? else {
+                return Ok(false);
+            };
+            let [.., item, rest] = &fields[..] else {
+                return Ok(false);
+            };
+            let same = convert_at(self.cx, self.levels, conv, item, at, &mut NoSolving, rec)?;
+            if same.is_equal() {
+                return Ok(true);
+            }
+            cells = rest.clone();
+        }
+        Ok(false)
     }
 
     /// A call that runs and takes or gives an `Opened`. It is refused under

@@ -1,0 +1,300 @@
+//! Sequential cells (`lang.md` 4.10), from source over the real `std/`: what
+//! the checker accepts goes through the kernel, and each misuse is the error
+//! the rules name.
+//!
+//! A `SeqCell` is a token with no part, and it is objective. Only the
+//! instructions over a sequential cell take one, and none of them takes an
+//! order.
+
+use lus_core::ids::GlobalId;
+use lus_elab::{DiskFiles, Files, ReadError, collect, load, passes, top};
+use lus_testkit::{repo_root, with_big_stack};
+
+/// The path the program of a test is read at.
+const MAIN: &str = "main.lus";
+
+/// The names of the library a test writes.
+const NAMES: &str = "\
+atomic = std.atomic;
+invariant = std.invariant;
+(Name) = std.ghost;
+(Ref, Part, Access) = std.memory;
+(ThreadId, Mask, Invariant, Stake) = std.invariant;
+(SeqCell, Seen, View, In) = std.atomic;
+";
+
+/// The files of the disk, and one program that is not on it.
+struct WithMain {
+    text: String,
+}
+
+impl Files for WithMain {
+    fn read(&self, path: &str) -> Result<String, ReadError> {
+        match path == MAIN {
+            true => Ok(self.text.clone()),
+            false => DiskFiles.read(path),
+        }
+    }
+
+    fn identity(&self, path: &str) -> Option<String> {
+        match path == MAIN {
+            true => Some(MAIN.to_string()),
+            false => DiskFiles.identity(path),
+        }
+    }
+
+    fn list(&self, dir: &str) -> Option<Vec<String>> {
+        DiskFiles.list(dir)
+    }
+}
+
+/// What one program left: the code of each error of the checker, and what
+/// the kernel refuses of the program's own definitions when there is none.
+struct Out {
+    codes: Vec<String>,
+    text: String,
+    kernel: Vec<String>,
+}
+
+/// Checks one program over `std/`, and then its definitions by the kernel.
+fn run(text: &str) -> Out {
+    let files = WithMain {
+        text: format!("{NAMES}{text}"),
+    };
+    let std = repo_root().join("std");
+    with_big_stack(move || {
+        let roots = vec![("std".to_string(), std.to_string_lossy().into_owned())];
+        let inputs = vec![MAIN.to_string()];
+        let mut session = load(&files, &roots, &inputs);
+        collect(&mut session);
+        let phase_one: Vec<String> = session
+            .diagnostics()
+            .iter()
+            .map(|diag| format!("{}: {}", diag.code, diag.message))
+            .collect();
+        assert!(phase_one.is_empty(), "phase 1 reported {phase_one:?}");
+        let mut run = top::elaborate(&session);
+        let mut diagnostics = run.diagnostics().to_vec();
+        diagnostics.extend(passes::run(&mut run));
+        let codes: Vec<String> = diagnostics
+            .iter()
+            .map(|diag| diag.code.to_string())
+            .collect();
+        let text = diagnostics
+            .iter()
+            .map(|diag| diag.message.clone())
+            .collect::<Vec<String>>()
+            .join("\n");
+        if !codes.is_empty() {
+            return Out {
+                codes,
+                text,
+                kernel: Vec::new(),
+            };
+        }
+        let own: Vec<GlobalId> = run
+            .declared()
+            .iter()
+            .filter(|declared| !session.name_of(declared.module).starts_with("std"))
+            .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
+            .collect();
+        assert!(!own.is_empty(), "the program declares nothing");
+        let ctx = run.ctx();
+        let cx = ctx.cx();
+        let is_some_value = |name| ctx.text_of(name) == lus_core::term::SOME_VALUE;
+        let kernel = match lus_kernel::check_named(
+            cx.store(),
+            cx.signature(),
+            run.check_info(),
+            &own,
+            &is_some_value,
+        ) {
+            Ok(()) => Vec::new(),
+            Err(refusals) => refusals
+                .iter()
+                .map(|refusal| format!("{:?}", refusal.why))
+                .collect(),
+        };
+        Out {
+            codes,
+            text,
+            kernel,
+        }
+    })
+}
+
+/// A program the checker and the kernel accept.
+fn accepted(text: &str) {
+    let out = run(text);
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new());
+}
+
+/// A program with one error, of that code: its message.
+fn refused(text: &str, code: &str) -> String {
+    let out = run(text);
+    assert_eq!(out.codes, vec![code.to_string()], "{}", out.text);
+    out.text
+}
+
+/// The binders of a function that runs one instruction on the sequential
+/// cell at `at`: the cell, a part of its `Seen`, a view and the `Mask`.
+const BINDERS: &str = "\
+    at: Ref(u64), id: Name, value: 0 u64, part: Part, thread: ThreadId, bound: Nat, before: View,
+    cell: SeqCell(at, id, value), seen: Seen(at, id, part), saw: In(before),
+    mask: Mask(thread, bound),";
+
+/// A load gives the state of the cell, a store by any thread leaves its
+/// value, and an add gives the state and leaves the sum.
+#[test]
+fn the_instructions_over_a_sequential_cell_name_its_state() {
+    accepted(&format!(
+        "\
+read = function ({BINDERS}
+) -> (got: u64, same: Eq(got, value), cell, seen, mask) {{
+    (got, same = read, seen = lent, saw = here) = atomic.seq_load(at, saw = saw);
+    atomic.at_elim(saw = here, kept = lent);
+    (got, same = read)
+}};
+
+write = function ({BINDERS}
+) -> (cell: SeqCell(at, id, 7), seen, mask) {{
+    (seen = lent, saw = here) = atomic.seq_store(at, value = 7, saw = saw);
+    atomic.at_elim(saw = here, kept = lent);
+}};
+
+bump = function ({BINDERS}
+    small: Lt(nat(value), 10),
+) -> (old: u64, same: Eq(old, value), new: 0 u64, cell: SeqCell(at, id, new),
+      added: Eq(nat(new), add(nat(value), 1)), seen, mask) {{
+    (old, same = was, new = sum, added = grew, seen = lent, saw = here) = atomic.seq_fetch_add(
+        at,
+        by = 1,
+        saw = saw,
+    );
+    atomic.at_elim(saw = here, kept = lent);
+    (old, same = was, new = sum, added = grew)
+}};
+"
+    ));
+}
+
+/// A compare and exchange gives the state, and the cell holds `swapped`:
+/// the value desired where it found the one expected.
+#[test]
+fn a_compare_and_exchange_leaves_the_state_swapped() {
+    accepted(&format!(
+        "\
+take = function ({BINDERS}
+) -> (found: u64, ok: Dec(Eq(found, 0)), same: Eq(found, value),
+      cell: SeqCell(at, id, atomic.swapped(value, desired = 1, ok)), seen, mask) {{
+    (found, ok, same = was, seen = lent, saw = here) = atomic.seq_compare_exchange(
+        at,
+        expected = 0,
+        desired = 1,
+        saw = saw,
+    );
+    atomic.at_elim(saw = here, kept = lent);
+    (found, ok, same = was)
+}};
+"
+    ));
+}
+
+/// An instruction that takes an order takes a `Cell`: over a sequential
+/// cell there is no such token (LUS4018).
+#[test]
+fn an_instruction_with_an_order_is_not_written_on_a_sequential_cell() {
+    let shown = refused(
+        &format!(
+            "\
+read = function ({BINDERS}
+) -> (got: u64, cell, seen, mask) {{
+    (got, seen = lent, saw = here) = atomic.load(at, order = .Acquire, saw = saw);
+    atomic.at_elim(saw = here, kept = lent);
+    (got)
+}};
+"
+        ),
+        "LUS4018",
+    );
+    assert!(shown.contains("Cell"), "{shown}");
+}
+
+/// A `SeqCell` left at the `}` of its scope is a leak (LUS4001).
+#[test]
+fn a_sequential_cell_that_is_left_is_a_leak() {
+    refused(
+        "\
+drop = tracked function (at: Ref(u64), access: Access(at, 0)) -> (id: Name, seen: Seen(at, id, 1)) {
+    (id = made) = atomic.seq_share(at);
+    (id = made)
+};
+",
+        "LUS4001",
+    );
+}
+
+/// A `SeqCell` has no part, so an access whose content holds one is not
+/// split by part (LUS4019).
+#[test]
+fn an_access_that_holds_a_sequential_cell_is_not_split() {
+    let shown = refused(
+        "\
+Box = 1 type (at: Ref(u64), id: Name, value: u64) { Box(n: u64, cell: SeqCell(at, id, value)) };
+
+half = tracked function (
+    at: Ref(u64), id: Name, value: 0 u64,
+    place: Ref(Box(at, id, value)),
+    held: 0 Box(at, id, value),
+    piece: Access(place, held, 1/2),
+) -> (piece) { };
+
+both = tracked function (
+    at: Ref(u64), id: Name, value: 0 u64,
+    place: Ref(Box(at, id, value)),
+    held: 0 Box(at, id, value),
+    access: Access(place, held),
+) -> (access) {
+    half(at, place);
+};
+",
+        "LUS4019",
+    );
+    assert!(shown.contains("the content holds a `SeqCell`"), "{shown}");
+}
+
+/// A `SeqCell` is objective: it is the content of an invariant that any
+/// thread opens, of kind `.Atomic` or `.Sequential(cells)`.
+#[test]
+fn a_sequential_cell_is_the_content_of_an_invariant_that_any_thread_opens() {
+    for kind in [".Atomic", ".Sequential(.Cons(at, .Nil))"] {
+        accepted(&format!(
+            "\
+Inside = function (at: Ref(u64), id: Name) -> tracked Type {{
+    (value: 0 u64, cell: SeqCell(at, id, value))
+}};
+
+keep = tracked function (
+    at: Ref(u64),
+    id: Name,
+    thread: ThreadId,
+    bound: Nat,
+    above: Lt(1, bound),
+    cell: SeqCell(at, id, 0),
+    mask: Mask(thread, bound),
+) -> (name: Name, shared: Invariant(name, Inside(at, id), {kind}, 1), stake: Stake(name, 1), mask) {{
+    (name = made, handle = fact) = invariant.create(
+        P = function (name) {{ Inside(at, id) }},
+        Left = function (name) {{ Stake(name, 1) }},
+        Kept = (cell: SeqCell(at, id, 0)),
+        kind = {kind},
+        level = 1,
+        fill = function () {{ }},
+    );
+    (name = made, shared = fact)
+}};
+"
+        ));
+    }
+}

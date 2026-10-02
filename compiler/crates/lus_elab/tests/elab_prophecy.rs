@@ -4,8 +4,8 @@
 //!
 //! A `Prophecy` is a token with no part. It is used once: `resolve` takes it
 //! and gives the one of the rest, and `end` takes it. `resolve` runs, with a
-//! value in the program. A `Prophecy` is not objective (`lang.md` 3.8), and
-//! an access whose content holds one is not split by part (`lang.md` 3.7).
+//! value in the program. A `Prophecy` is objective (`lang.md` 3.8), and an
+//! access whose content holds one is not split by part (`lang.md` 3.7).
 
 use lus_core::ids::GlobalId;
 use lus_elab::{DiskFiles, Files, ReadError, collect, load, passes, top};
@@ -351,15 +351,11 @@ both = tracked function (
     assert!(shown.contains("the content holds a `Prophecy`"), "{shown}");
 }
 
-/// A `Prophecy` is not objective, so it is not the content of an invariant
-/// that any thread opens (LUS3007).
+/// A `Prophecy` is objective, so it is the content of an invariant that any
+/// thread opens, as it is (`lang.md` 3.8).
 #[test]
-fn a_prophecy_is_not_the_content_of_an_atomic_invariant() {
-    let shown = refused(&kept_in(".Atomic"), "LUS3007");
-    assert!(
-        shown.contains("the content holds `Prophecy(seer, values)`"),
-        "{shown}"
-    );
+fn a_prophecy_is_the_content_of_an_atomic_invariant() {
+    accepted(&kept_in(".Atomic"));
 }
 
 /// The content of a `.Local` invariant is any content: it holds a

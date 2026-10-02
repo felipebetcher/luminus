@@ -15,7 +15,8 @@
 //   prophecy.end();                                // the Prophecy goes
 //
 // A Prophecy has no part: it is not split, and a content that holds one is not
-// cut below part 1 (lang.md 3.7). It is not objective (lang.md 3.8).
+// cut below part 1 (lang.md 3.7). It is objective: it goes into the content of
+// an invariant that any thread opens as it is (lang.md 3.8).
 
 (Name) = std.ghost;
 

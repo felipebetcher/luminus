@@ -19,6 +19,7 @@ pub Eq = type (T: Type, left: T, right: T) {
     pub Refl: Self(left, left),
 };
 pub Flag = * type { pub Yes, pub No };
+pub List = 0 type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };
 ";
 
 /// The machine: `u64`, and a function that runs.
@@ -30,12 +31,13 @@ pub extern work: function (a: u64) -> u64;
 /// An invariant over one token: its kinds, its fact, its masks, and `open`
 /// and `close`.
 const INVARIANT: &str = "\
+(u64) = std.machine;
 pub extern ThreadId: 0 Type;
 pub extern Name: 0 Type;
 pub Kind = 0 type {
     pub Atomic,
     pub Local(thread: ThreadId),
-    pub Sequential(cells: Nat),
+    pub Sequential(cells: List(u64)),
 };
 pub extern Token: tracked Type;
 pub Held = tracked type { pub Held(token: Token) };
@@ -69,6 +71,8 @@ const ATOMIC: &str = "\
 (Token) = std.invariant;
 pub extern load: function (at: u64, inside: Token) -> (value: u64, inside: Token);
 pub extern store: function (at: u64, value: u64, inside: Token) -> (inside: Token);
+pub extern seq_load: function (at: u64, inside: Token) -> (value: u64, inside: Token);
+pub extern seq_store: function (at: u64, value: u64, inside: Token) -> (inside: Token);
 ";
 
 /// A prophecy, and `resolve`, which runs and compiles to nothing.
@@ -83,7 +87,7 @@ const NAMES: &str = "\
 (u64, work) = std.machine;
 (ThreadId, Name, Kind, Token, Held, Mask, Invariant, Opened, open, close, step, wrap, pass)
     = std.invariant;
-(load, store) = std.atomic;
+(load, store, seq_load, seq_store) = std.atomic;
 (Prophecy, resolve) = std.prophecy;
 ";
 
@@ -355,11 +359,64 @@ fn a_sequential_invariant_follows_the_same_rule() {
     both_refuse(
         "read",
         &around(
-            ".Sequential(level)",
-            "\x20   (value = found, inside = read) = load(at = cell, inside = held);\n\
-             \x20   (inside = after) = store(at = cell, value = found, inside = read);\n",
+            ".Sequential(.Cons(cell, .Nil))",
+            "\x20   (value = found, inside = read) = seq_load(at = cell, inside = held);\n\
+             \x20   (inside = after) = seq_store(at = cell, value = found, inside = read);\n",
         ),
     );
+}
+
+/// The checker gives LUS4029 once, and the kernel refuses `read` for the
+/// rule of a sequential invariant, and nothing else.
+#[track_caller]
+fn both_refuse_the_instruction(text: &str) {
+    let expected = (
+        vec!["LUS4029".to_string()],
+        vec![("read".to_string(), Why::Sequential)],
+    );
+    assert_eq!(judged(text), expected, "{text}");
+}
+
+/// A function `read` with one more address, `other`, that opens an
+/// invariant of kind `.Sequential(cells)` around one `seq_load` of `cell`.
+fn around_a_load(cells: &str) -> String {
+    format!(
+        "read = function (other: u64, {}) -> (value: u64, mask: Mask(thread, bound)) {{\n\
+         \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
+         \x20   (value = found, inside = after) = seq_load(at = cell, inside = held);\n\
+         \x20   (mask = back) = close(handle = shared, opened = key, inside = after, mask = low);\n\
+         \x20   (value = found, mask = back)\n\
+         }};\n",
+        binders(&format!(".Sequential({cells})"))
+    )
+}
+
+#[test]
+fn an_instruction_over_a_listed_cell_stands_under_a_sequential_invariant() {
+    both_accept(&around_a_load(".Cons(cell, .Nil)"));
+    both_accept(&around_a_load(".Cons(other, .Cons(cell, .Nil))"));
+}
+
+#[test]
+fn an_instruction_with_an_order_is_refused_under_a_sequential_invariant() {
+    both_refuse_the_instruction(&around(
+        ".Sequential(.Cons(cell, .Nil))",
+        "\x20   (value = found, inside = after) = load(at = cell, inside = held);\n",
+    ));
+}
+
+#[test]
+fn an_instruction_over_a_cell_that_is_not_listed_is_refused() {
+    both_refuse_the_instruction(&around_a_load(".Nil"));
+    both_refuse_the_instruction(&around_a_load(".Cons(other, .Nil)"));
+}
+
+#[test]
+fn an_atomic_invariant_admits_an_instruction_over_a_sequential_cell() {
+    both_accept(&around(
+        ".Atomic",
+        "\x20   (value = found, inside = after) = seq_load(at = cell, inside = held);\n",
+    ));
 }
 
 #[test]

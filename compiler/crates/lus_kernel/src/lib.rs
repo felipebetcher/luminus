@@ -192,6 +192,10 @@ pub enum Why {
     /// a second instruction, another call that runs, a `match` on a value in
     /// the program, a loop, or the frame of a local cell (`lang.md` 4.8).
     Atomic,
+    /// The one instruction that runs while the `Opened` of a
+    /// `.Sequential(cells)` invariant is held is not an instruction over a
+    /// sequential cell at an address that `cells` lists (`lang.md` 4.8).
+    Sequential,
     /// The `RootMask` of the first thread is mentioned other than as the
     /// value of the binding around the body of `main` (`lang.md` 4.2, 4.8).
     Root,
@@ -243,6 +247,9 @@ impl fmt::Display for Why {
             Why::Mend => "a mend is given a piece that the cut of its content does not give",
             Why::NoPart => "a content that holds a token with no part is cut below part 1",
             Why::Atomic => "more than one instruction runs while an atomic invariant is open",
+            Why::Sequential => {
+                "an instruction runs while a sequential invariant is open that is not over one of its cells"
+            }
             Why::Root => "the root mask of the first thread is mentioned outside the start of main",
             Why::Static => {
                 "a cell of static memory or its access is not what a definition at the top level makes"
@@ -816,6 +823,7 @@ mod tests {
             Why::Mend,
             Why::NoPart,
             Why::Atomic,
+            Why::Sequential,
             Why::Root,
             Why::Static,
             Why::Device,
@@ -856,12 +864,13 @@ mod tests {
                 | Why::Mend
                 | Why::NoPart
                 | Why::Atomic
+                | Why::Sequential
                 | Why::Root
                 | Why::Static
                 | Why::Device => 1,
             };
         }
-        assert_eq!(counted, 36);
+        assert_eq!(counted, 37);
         all
     }
 
