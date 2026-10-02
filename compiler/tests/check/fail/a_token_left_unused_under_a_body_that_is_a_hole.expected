@@ -1,0 +1,27 @@
+error[LUS4001]: usage of `name` does not match its type: `item` is used 0 times, and its binder says `1`
+  --> compiler/tests/check/fail/a_token_left_unused_under_a_body_that_is_a_hole/main.lus:11:42
+   |
+11 | pub lost = function (at: Ref(u64), item: Held(at), seven: u64) -> Valid(u64, to_bytes(seven)) { _ };   //~ ERROR LUS4001
+   |                                          ^^^^^^^^
+   = path: item
+   = mark: 1
+   = count: 0 times
+
+error[LUS4001]: usage of `name` does not match its type: `item` is used 0 times, and its binder says `1`
+  --> compiler/tests/check/fail/a_token_left_unused_under_a_body_that_is_a_hole/main.lus:12:49
+   |
+12 | pub lost_number = function (at: Ref(u64), item: Held(at)) -> Le(1, 2) { _ };   //~ ERROR LUS4001
+   |                                                 ^^^^^^^^
+   = path: item
+   = mark: 1
+   = count: 0 times
+
+error[LUS4001]: usage of `name` does not match its type: `access` is used 0 times, and its binder says `tracked`
+  --> compiler/tests/check/fail/a_token_left_unused_under_a_body_that_is_a_hole/main.lus:13:103
+   |
+13 | pub lost_access = function (at: Ref(u64), count: u64, access: Access(at, .Init(count))) -> Le(1, 2) { _ };   //~ ERROR LUS4001
+   |                                                                                                       ^
+   = path: access
+   = mark: tracked
+   = count: 0 times
+3 errors
