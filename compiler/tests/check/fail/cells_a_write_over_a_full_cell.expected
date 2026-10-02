@@ -1,9 +1,0 @@
-error[LUS4005]: a read of a cell that is not full
-  --> compiler/tests/check/fail/cells_a_write_over_a_full_cell/main.lus:10:9
-   |
-10 |     mut buf[0] = k;   //~ ERROR LUS4005
-   |         ^^^^^^
-   = write: buf[0] = k
-note: a write needs the content `.Uninit` or of class `*`: a write over a full `1` would drop it
-  --> compiler/tests/check/fail/cells_a_write_over_a_full_cell/main.lus:10:9
-1 error

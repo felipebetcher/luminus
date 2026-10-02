@@ -711,13 +711,22 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
 }
 
 /// LUS2011 for an index step on what is no array (`lang.md` 2.10). A base
-/// that has an error of its own gives that one.
+/// that has an error of its own gives that one. An array is indexed through
+/// its address, so a library with no `Ref` has no index: LUS1004.
 fn not_an_array(ctx: &mut Ctx, expr: ExprId, base: ExprId) -> ElabError {
     let ty = match infer(ctx, base) {
         Ok((_, ty)) => ty,
         Err(error) => return error,
     };
     let loc = ctx.expr_loc(expr);
+    if let Ok(Value::Array(_)) = ctx.force(&ty) {
+        return operator::unknown_builtin(
+            loc,
+            "Ref",
+            "memory",
+            "an element of an array is reached through its address, and `Ref` is of the module `memory`",
+        );
+    }
     let names = ctx.names();
     let shown = ctx.show(&ty, &names);
     ElabError::of(
