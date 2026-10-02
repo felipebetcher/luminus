@@ -589,6 +589,21 @@ Found by the sixth pass, and not fixed:
 - **Facts not stated yet**: `apart`, `agree`, `apart_ranges` (two tokens
   in one call; pairs are quadratic in the accesses).
 
+- **Where a fact is stated.** 4.6 says right after the binding that
+  brings the token into scope. The code states facts in front of the next
+  statement of a block, and skips a statement while a request of the one
+  before still waits: a token that arrives inside an expression or from a
+  move has no fact until then. The cure is a call of `stated` from
+  `with_tuple` in `memory.rs`. `below_frozen` does not find a `Frozen`
+  that is a field of a record. The bytes move writes its own `placed`
+  beside the stated one.
+- **`Valid`, left in the checker** (`lus_core/src/valid.rs`): a `type`
+  with a tag is LUS9001; the length is checked only where every count is
+  closed, and 3.5 now owes `Eq(length(bytes), size(T))` by 3.1; `to_bytes`
+  of a value with an address in a field reads full bytes where 3.5 now
+  says pieces. A `valid` left as a hole inside the content of a cell is
+  LUS9003 in `branch_hypotheses` (`check/typing.rs`).
+
 ## `compiler/`, taken by the next agent of the backend lane
 
 - **The tables of the library are keyed by file and name, with any root**

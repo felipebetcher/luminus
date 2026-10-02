@@ -335,9 +335,16 @@ Measured on the tree of this file, in the old language.
   function whose result is a type is erased whatever its binders are. The
   checker states `placed` of the accesses in scope, and `size` and
   `align` of a closed type are numbers in 3.1 for the checker and the
-  kernel. Left of slice 2: `words.lus` (the decision of `Valid` of 3.5,
-  in work). `table.lus` went to slice 6 with the checker's memory. Slice
-  3 has started (`halves.lus`, in work).
+  kernel; it states `bounded` and `below_frozen` too. The checker
+  decides `Valid` (3.5) but for a `type` with a tag, and `words.lus`
+  passes the checker. Left of slice 2: the kernel on `words.lus` (the
+  rule of `Valid` and a limit it reaches on `main`, in work).
+  `table.lus` went to slice 6 with the checker's memory. Slice 3:
+  `threads.lus` and `halves.lus` pass the checker; the kernel refuses
+  `main` of `halves.lus` (in work). Slice 4: the two internal errors of
+  `mutex.lus` and `flag.lus` are gone; the kernel refuses `settle` and
+  `lock` (its uses walk under a `match`, in work), and a `Stake` is not
+  found in `flag.lus` and `mutex_counter.lus` (in work).
 - The core and the elaborator have what the fifth pass of `lang.md` wrote:
   a mark before `match`, the class of a call and of a `match` that do not
   reduce, a `match` checked branch by branch, a mark read at each instance,
