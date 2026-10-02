@@ -235,6 +235,18 @@ fn one_constructor(
     (ctor.result_indices.is_empty() && given == params).then_some(ctor.fields)
 }
 
+/// The value and the parameters left out of a some-type, given its fields: a
+/// tuple type whose last field is named `self` and whose other fields are
+/// erased (`lang.md` 2.3, 2.13). No field of the source has that name, so a
+/// tuple written with erased fields and then one more is no some-type.
+fn some_type<'b>(kernel: &Kernel, fields: &'b [Binder]) -> Option<(&'b Binder, &'b [Binder])> {
+    let (last, left_out) = fields.split_last()?;
+    let erased = left_out
+        .iter()
+        .all(|binder| binder.written == Written::Ghost);
+    ((kernel.some_value)(last.name) && erased).then_some((last, left_out))
+}
+
 /// Reads the type of a cell as a record, or `None` when it has no fields.
 fn record_of(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<Option<Record>, Refusal> {
     let normal = whnf(kernel, ty)?;
@@ -244,17 +256,11 @@ fn record_of(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<Option<Rec
         Some(telescope) => telescope,
         None => return Ok(None),
     };
-    // A some-type: every binder but the last is written `0`, and the last is
-    // a value with fields.
+    // The cut of a cell of a some-type goes through to the fields of its
+    // value. Any other tuple type is a record, cut field by field.
     if let ValueKind::TupleTy(some, _) = normal.kind() {
         let list = binders(kernel, some, Origin::CHECKER)?;
-        if let Some((last, left_out)) = list.split_last()
-            && !left_out.is_empty()
-            && last.written != Written::Ghost
-            && left_out
-                .iter()
-                .all(|binder| binder.written == Written::Ghost)
-        {
+        if let Some((last, left_out)) = some_type(kernel, &list) {
             let mut opened = cx.clone();
             let mut vars = Vec::with_capacity(left_out.len());
             let mut types = Vec::with_capacity(left_out.len());
@@ -269,11 +275,13 @@ fn record_of(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<Option<Rec
             }
             let value_ty = binder_type(kernel, some, last, &vars)?;
             let value_ty = whnf(kernel, &value_ty)?;
-            if let Some(through) = telescope_of(kernel, &value_ty) {
-                telescope = through;
-                inner = opened;
-                outs = vars.into_iter().zip(types).collect();
-            }
+            // A value with no fields is no record: its cell is one cell.
+            let Some(through) = telescope_of(kernel, &value_ty) else {
+                return Ok(None);
+            };
+            telescope = through;
+            inner = opened;
+            outs = vars.into_iter().zip(types).collect();
         }
     }
     let fields = binders(kernel, &telescope, Origin::CHECKER)?;
@@ -479,8 +487,8 @@ fn count(length: usize) -> u32 {
 
 /// True when `candidate` is the type of the cell of field `number` of the
 /// record (`lang.md` 2.10): the type of the field when it mentions nothing,
-/// and otherwise the tuple type of what it mentions, each erased, in order,
-/// and of the field.
+/// and otherwise a some-type, the tuple type of what it mentions, each
+/// erased, in order, and of the field as its value.
 fn is_cell_type(
     kernel: &mut Kernel,
     record: &Record,
@@ -503,7 +511,7 @@ fn is_cell_type(
         return Ok(false);
     };
     let list = binders(kernel, telescope, Origin::CHECKER)?;
-    let Some((last, left_out)) = list.split_last() else {
+    let Some((last, left_out)) = some_type(kernel, &list) else {
         return Ok(false);
     };
     if left_out.len() != mentioned.len() {
@@ -516,9 +524,6 @@ fn is_cell_type(
         let Some((var, ty)) = record.slot(*slot) else {
             return Ok(false);
         };
-        if binder.written != Written::Ghost {
-            return Ok(false);
-        }
         let wanted = eval::substitute(kernel, ty, &renamed)?;
         let earlier = vars.get(..place).unwrap_or(&[]);
         let given = binder_type(kernel, telescope, binder, earlier)?;

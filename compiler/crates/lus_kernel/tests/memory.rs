@@ -118,7 +118,7 @@ fn the_address_of_a_field_in_the_program_is_the_address_of_its_cell() {
 
 #[test]
 fn the_cell_of_a_field_that_mentions_another_has_the_type_with_it_left_out() {
-    // data = function (p: Ref(Buf)) -> Ref((cap: 0 u64, data: Rows(cap))) {
+    // data = function (p: Ref(Buf)) -> Ref((cap: 0 u64, self: Rows(cap))) {
     //     at = p.data.ref; at
     // };
     let mut fm = Fm::new();
@@ -126,7 +126,7 @@ fn the_cell_of_a_field_that_mentions_another_has_the_type_with_it_left_out() {
     let cell_ty = E::TupleTy(vec![
         ("#cap".to_string(), Written::Ghost, u),
         (
-            "#data".to_string(),
+            "self".to_string(),
             Written::None,
             call(E::Global(fm.rows), &[v("#cap")]),
         ),

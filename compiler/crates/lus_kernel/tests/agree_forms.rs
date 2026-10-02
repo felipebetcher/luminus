@@ -845,6 +845,11 @@ fn a_record_built_in_its_cell_takes_its_tracked_field_at_the_mend() {
 /// The tuple type of a cell, and the fields its cut is said to give.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Shape {
+    /// `(k: 0 u64, self: Point)`, a some-type, cut to the fields of the
+    /// `Point`.
+    SomeThrough,
+    /// The same, cut to the one cell of its value.
+    SomeByField,
     /// `(k: 0 u64, v: Point)`, cut to the fields of the `Point`.
     GhostThenRecordThrough,
     /// The same, cut to the one cell `v`.
@@ -861,6 +866,9 @@ enum Shape {
     WordThenRecord,
     /// `(k: 0 u64, v: u64)`, cut to the one cell `v`.
     GhostThenWord,
+    /// `(k: 0 u64, self: u64)`, a some-type of a value with no fields, cut
+    /// to one cell.
+    SomeWord,
 }
 
 /// ```text
@@ -876,6 +884,14 @@ fn tuple_cell(shape: Shape) -> (Fm, GlobalId) {
     let point = E::Con(fm.point);
     let entry = |name: &str, written: Written, ty: &E| (name.to_string(), written, ty.clone());
     let (ty, fields, ghosts): (E, Vec<E>, Vec<Param>) = match shape {
+        Shape::SomeThrough | Shape::SomeByField => (
+            E::TupleTy(vec![
+                entry("#k", Written::Ghost, &u),
+                entry("self", Written::None, &point),
+            ]),
+            vec![v("k"), v("old")],
+            vec![ghost("k", u.clone()), ghost("old", point.clone())],
+        ),
         Shape::GhostThenRecordThrough | Shape::GhostThenRecordByField => (
             E::TupleTy(vec![
                 entry("#k", Written::Ghost, &u),
@@ -913,10 +929,18 @@ fn tuple_cell(shape: Shape) -> (Fm, GlobalId) {
             vec![v("a"), v("old")],
             vec![ghost("a", u.clone()), ghost("old", point.clone())],
         ),
-        Shape::GhostThenWord => (
+        Shape::GhostThenWord | Shape::SomeWord => (
             E::TupleTy(vec![
                 entry("#k", Written::Ghost, &u),
-                entry("#v", Written::None, &u),
+                entry(
+                    if shape == Shape::SomeWord {
+                        "self"
+                    } else {
+                        "#v"
+                    },
+                    Written::None,
+                    &u,
+                ),
             ]),
             vec![v("k"), v("a")],
             vec![ghost("k", u.clone()), ghost("a", u.clone())],
@@ -938,8 +962,12 @@ fn tuple_cell(shape: Shape) -> (Fm, GlobalId) {
         ]
     };
     let cells = match shape {
-        Shape::GhostThenRecordThrough | Shape::RecordThenGhostThrough => x_and_y(&fm),
-        Shape::GhostThenRecordByField => vec![("#v", piece(&fm, &point, 1, v("old")))],
+        Shape::SomeThrough | Shape::GhostThenRecordThrough | Shape::RecordThenGhostThrough => {
+            x_and_y(&fm)
+        }
+        Shape::SomeByField | Shape::GhostThenRecordByField => {
+            vec![("#v", piece(&fm, &point, 1, v("old")))]
+        }
         Shape::GhostThenTwoWords => vec![
             ("#a", piece(&fm, &u, 1, v("a"))),
             ("#b", piece(&fm, &u, 2, v("b"))),
@@ -953,7 +981,7 @@ fn tuple_cell(shape: Shape) -> (Fm, GlobalId) {
             ("#a", piece(&fm, &u, 0, v("a"))),
             ("#v", piece(&fm, &point, 1, v("old"))),
         ],
-        Shape::GhostThenWord => vec![("#v", piece(&fm, &u, 1, v("a")))],
+        Shape::GhostThenWord | Shape::SomeWord => vec![("#v", piece(&fm, &u, 1, v("a")))],
     };
     let mut pieces = vec![("#shell", fm.shell(ty.clone(), v("p"), old.clone(), whole()))];
     pieces.extend(cells);
@@ -978,13 +1006,35 @@ fn a_tuple_in_a_cell_is_cut_to_its_fields_in_the_program() {
 }
 
 #[test]
-fn a_tuple_of_erased_fields_and_then_a_record_is_cut_as_a_some_type_is() {
-    // A some-type is a tuple type in the core, the parameters left out and
-    // then the value, and its cut goes through to the fields of the value
-    // (`lang.md` 2.3, 2.13). The core has no other form for it, so both
-    // read `(k: 0 u64, v: Point)` as one.
-    both_accept(tuple_cell(Shape::GhostThenRecordThrough));
-    both_refuse(tuple_cell(Shape::GhostThenRecordByField), Why::Mismatch);
+fn a_some_type_in_a_cell_is_cut_to_the_fields_of_its_value() {
+    // A some-type is a tuple type whose last field is named `self` and
+    // whose other fields are erased, and its cut goes through to the fields
+    // of the value (`lang.md` 2.3, 2.10, 2.13).
+    both_accept(tuple_cell(Shape::SomeThrough));
+    both_refuse(tuple_cell(Shape::SomeByField), Why::Mismatch);
+    // A value with no fields is no record: it has no field with an address.
+    both_refuse(tuple_cell(Shape::SomeWord), Why::Cell);
+}
+
+#[test]
+fn a_tuple_of_erased_fields_and_then_a_record_is_cut_field_by_field() {
+    // No field of the source is named `self`, so `(k: 0 u64, v: Point)` is
+    // a record: its cut gives the shell and the cell of `v`, and does not
+    // go through to `x` and `y` (`lang.md` 2.3, 2.10). Read through, the
+    // first cell would be at `k`, an erased field, which has no address.
+    let (fm, id) = tuple_cell(Shape::GhostThenRecordByField);
+    assert_eq!(kernel_says(&fm, id), Ok(()));
+    let (fm, id) = tuple_cell(Shape::GhostThenRecordThrough);
+    assert_eq!(kernel_says(&fm, id), Err(vec![Why::Cell]));
+}
+
+#[test]
+#[ignore = "2.3, 2.10: a some-type is told by its field `self`; the checker tells it by its \
+            marks, and cuts every tuple of erased fields and one record through to the fields \
+            of the record"]
+fn a_tuple_of_erased_fields_and_then_a_record_is_where_the_checkers_differ() {
+    both_accept(tuple_cell(Shape::GhostThenRecordByField));
+    both_refuse(tuple_cell(Shape::GhostThenRecordThrough), Why::Cell);
 }
 
 #[test]
@@ -1009,6 +1059,9 @@ enum Mentions {
     Through,
     /// The same, with `a` read off the content and only `b` left out.
     ThroughOneLeftOut,
+    /// As `Through`, with the value of the cell type of `c` named `c` and
+    /// not `self`: a tuple type that is no some-type.
+    ThroughNamed,
     /// `Two(a: u64, b: u64, c: Grid(b, a))`: the cell of `c` leaves out `a`
     /// and then `b`.
     Both,
@@ -1043,7 +1096,12 @@ fn dependent_cell(how: Mentions) -> (Fm, GlobalId) {
         )
     };
     let (ty, mut cells, last, value) = match how {
-        Mentions::Through | Mentions::ThroughOneLeftOut => {
+        Mentions::Through | Mentions::ThroughOneLeftOut | Mentions::ThroughNamed => {
+            let value_name = if how == Mentions::ThroughNamed {
+                "#c"
+            } else {
+                "self"
+            };
             let link = fm.declare(
                 "Link",
                 &[plain("n", u.clone()), plain("r", rows(v("n")))],
@@ -1062,7 +1120,7 @@ fn dependent_cell(how: Mentions) -> (Fm, GlobalId) {
             );
             let b_cell = E::TupleTy(vec![
                 entry("#a", Written::Ghost, u.clone()),
-                entry("#b", Written::None, rows(v("#a"))),
+                entry("self", Written::None, rows(v("#a"))),
             ]);
             let b_value = tuple(b_cell.clone(), &[of("old", 0), of("old", 1)]);
             let b = fm.access(
@@ -1072,18 +1130,18 @@ fn dependent_cell(how: Mentions) -> (Fm, GlobalId) {
                 whole(),
             );
             let cells = vec![("#a", word(&fm, 0)), ("#b", b)];
-            let (last, value) = if how == Mentions::Through {
+            let (last, value) = if how != Mentions::ThroughOneLeftOut {
                 let last = E::TupleTy(vec![
                     entry("#a", Written::Ghost, u.clone()),
                     entry("#b", Written::Ghost, rows(v("#a"))),
-                    entry("#c", Written::None, link(v("#a"), v("#b"))),
+                    entry(value_name, Written::None, link(v("#a"), v("#b"))),
                 ]);
                 let value = tuple(last.clone(), &[of("old", 0), of("old", 1), of("old", 2)]);
                 (last, value)
             } else {
                 let last = E::TupleTy(vec![
                     entry("#b", Written::Ghost, rows(of("old", 0))),
-                    entry("#c", Written::None, link(of("old", 0), v("#b"))),
+                    entry("self", Written::None, link(of("old", 0), v("#b"))),
                 ]);
                 let value = tuple(last.clone(), &[of("old", 1), of("old", 2)]);
                 (last, value)
@@ -1116,7 +1174,7 @@ fn dependent_cell(how: Mentions) -> (Fm, GlobalId) {
             let last = E::TupleTy(vec![
                 entry(first.0, Written::Ghost, u.clone()),
                 entry(second.0, Written::Ghost, u.clone()),
-                entry("#c", Written::None, grid(v("#b"), v("#a"))),
+                entry("self", Written::None, grid(v("#b"), v("#a"))),
             ]);
             let value = tuple(
                 last.clone(),
@@ -1138,7 +1196,7 @@ fn dependent_cell(how: Mentions) -> (Fm, GlobalId) {
             let (last, value) = if how == Mentions::Erased {
                 let last = E::TupleTy(vec![
                     entry("#k", Written::Ghost, u.clone()),
-                    entry("#data", Written::None, rows(v("#k"))),
+                    entry("self", Written::None, rows(v("#k"))),
                 ]);
                 let value = tuple(last.clone(), &[of("old", 1), of("old", 2)]);
                 (last, value)
@@ -1185,6 +1243,22 @@ fn the_cell_of_a_field_leaves_out_every_field_its_type_mentions() {
     written_alike(dependent_cell(Mentions::Through));
 }
 
+#[test]
+fn the_cell_type_of_a_dependent_field_is_a_some_type() {
+    // The cell of a field whose type mentions other fields has a some-type,
+    // with its value in `self`: a tuple type that names the value otherwise
+    // is a record, and is not that type (`lang.md` 2.3, 2.10).
+    let (fm, id) = dependent_cell(Mentions::ThroughNamed);
+    assert_eq!(kernel_says(&fm, id), Err(vec![Why::Mismatch]));
+}
+
+#[test]
+#[ignore = "2.3, 2.10: the cell type of a dependent field is a some-type, told by its field \
+            `self`; the checker tells it by its marks and takes a value of any name"]
+fn the_name_of_the_value_of_a_dependent_cell_is_where_the_checkers_differ() {
+    both_refuse(dependent_cell(Mentions::ThroughNamed), Why::Mismatch);
+}
+
 /// The field whose address is taken, and the type the address is said to
 /// have.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1214,7 +1288,7 @@ fn field_address(how: Address) -> (Fm, GlobalId) {
         Address::DataLeftOut | Address::DataAtThree => {
             let left_out = E::TupleTy(vec![
                 entry("#cap", Written::Ghost, u.clone()),
-                entry("#data", Written::None, call(E::Global(rows), &[v("#cap")])),
+                entry("self", Written::None, call(E::Global(rows), &[v("#cap")])),
             ]);
             let declared = match how {
                 Address::DataLeftOut => left_out,
@@ -1226,14 +1300,14 @@ fn field_address(how: Address) -> (Fm, GlobalId) {
             let some = E::TupleTy(vec![
                 entry("#items", Written::Ghost, u.clone()),
                 entry(
-                    "#value",
+                    "self",
                     Written::None,
                     call(E::Con(fm.stack), &[v("#items")]),
                 ),
             ]);
             let left_out = E::TupleTy(vec![
                 entry("#items", Written::Ghost, u.clone()),
-                entry("#tag", Written::None, call(E::Global(tag), &[v("#items")])),
+                entry("self", Written::None, call(E::Global(tag), &[v("#items")])),
             ]);
             let declared = match how {
                 Address::TagLeftOut => left_out,
