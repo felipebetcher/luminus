@@ -16,6 +16,7 @@
 
 pub mod action;
 pub mod arith;
+pub mod atomic;
 pub mod cells;
 pub mod class;
 pub mod contents;
@@ -228,6 +229,12 @@ pub enum Why {
     /// An access below part 1 is cut or mended whose content holds a token
     /// with no part (`lang.md` 2.10, 3.7).
     NoPart,
+    /// Something that runs stands while the `Opened` of an `.Atomic` or a
+    /// `.Sequential` invariant is held, other than one atomic instruction:
+    /// a second instruction, another call that runs, a `match` on a value in
+    /// the program, a loop, a read or a write of a cell, or the frame of a
+    /// local cell (`lang.md` 4.8).
+    Atomic,
 }
 
 impl fmt::Display for Why {
@@ -280,6 +287,7 @@ impl fmt::Display for Why {
             Why::Cut => "an access is cut that is to no record, or whose content is not known",
             Why::Mend => "a mend is given a piece that the cut of its content does not give",
             Why::NoPart => "a content that holds a token with no part is cut below part 1",
+            Why::Atomic => "more than one instruction runs while an atomic invariant is open",
         };
         out.write_str(text)
     }
@@ -400,8 +408,8 @@ impl<'a> Kernel<'a> {
 /// Each global goes through typing (with its `match`es, holes and joins, and
 /// the type former it is bound to, whose class is checked there), then
 /// positivity and ending, its entry in the table of actions, then the uses of
-/// every binder by class and the rule of lends, and stops at its first
-/// refusal. Typing runs over every global before the
+/// every binder by class, the rule of an atomic invariant and the rule of
+/// lends, and stops at its first refusal. Typing runs over every global before the
 /// rest, since the rules of recursion of a cycle read what typing learned in
 /// the branches of each of its members. The levels of the whole program are
 /// checked once, after every global, since a cycle of levels may pass
@@ -506,8 +514,9 @@ fn check_types(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Positivity, recursion and ending, the table of actions, then marks, then
-/// lends, of one global that typing accepted. It stops at the first refusal.
+/// Positivity, recursion and ending, the table of actions, then marks, what
+/// stands while an atomic invariant is open, then lends, of one global that
+/// typing accepted. It stops at the first refusal.
 fn check_rest(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Result<(), Refusal> {
     kernel.global = id;
     kernel.cache.clear();
@@ -527,6 +536,7 @@ fn check_rest(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Res
     kernel.cache.clear();
     acted?;
     marks::check_marks(kernel, id)?;
+    atomic::check_atomic(kernel, id)?;
     lends::check_lends(kernel, id, cycles.cycle(id))?;
     contents::check_contents(kernel, id, cycles.cycle(id))
 }
@@ -790,6 +800,7 @@ mod tests {
             Why::Cut,
             Why::Mend,
             Why::NoPart,
+            Why::Atomic,
         ];
         let mut counted = 0;
         for why in &all {
@@ -838,10 +849,11 @@ mod tests {
                 | Why::Whole
                 | Why::Cut
                 | Why::Mend
-                | Why::NoPart => 1,
+                | Why::NoPart
+                | Why::Atomic => 1,
             };
         }
-        assert_eq!(counted, 45);
+        assert_eq!(counted, 46);
         all
     }
 

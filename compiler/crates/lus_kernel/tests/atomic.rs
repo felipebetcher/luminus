@@ -1,0 +1,547 @@
+//! The kernel beside the checker on what stands while an atomic invariant
+//! is open (`lang.md` 4.8), on programs written as source. Each program is
+//! elaborated over a small library, the passes over the core say what they
+//! refuse, and the kernel is asked about every definition whatever they
+//! said. The two share no code, so they agree by accident only when both
+//! are right.
+
+use lus_core::ids::GlobalId;
+use lus_elab::files::{Files, ReadError};
+use lus_elab::{collect, load};
+use lus_kernel::Why;
+use lus_testkit::memory_files::{self, MemoryFiles};
+
+/// The prelude: the numbers, equality, and a type with a tag.
+const PRELUDE: &str = "\
+pub Nat = type { pub Zero, pub Succ(pred: Self) };
+pub Unit = 0 type { pub Unit };
+pub Eq = type (T: Type, left: T, right: T) {
+    pub Refl: Self(left, left),
+};
+pub Flag = * type { pub Yes, pub No };
+";
+
+/// The machine: `u64`, and a function that runs.
+const MACHINE: &str = "\
+pub extern u64: * Type;
+pub extern work: function (a: u64) -> u64;
+";
+
+/// An invariant over one token: its kinds, its fact, its masks, and `open`
+/// and `close`.
+const INVARIANT: &str = "\
+pub extern ThreadId: 0 Type;
+pub extern Name: 0 Type;
+pub Kind = 0 type {
+    pub Atomic,
+    pub Local(thread: ThreadId),
+    pub Sequential(cells: Nat),
+};
+pub extern Token: tracked Type;
+pub Held = tracked type { pub Held(token: Token) };
+pub extern Mask: function (thread: ThreadId, bound: Nat) -> tracked Type;
+pub extern Invariant: function (name: Name, kind: Kind, level: Nat) -> 0 Type;
+pub extern Opened: function (name: Name, kind: Kind, thread: ThreadId, bound: Nat)
+    -> tracked Type;
+pub extern open: tracked function (
+    name: Name, kind: Kind, level: Nat, thread: ThreadId, bound: Nat,
+    handle: Invariant(name, kind, level),
+    mask: Mask(thread, bound),
+) -> (inside: Token, opened: Opened(name, kind, thread, bound), mask: Mask(thread, level));
+pub extern close: tracked function (
+    name: Name, kind: Kind, level: Nat, thread: ThreadId, bound: Nat,
+    handle: Invariant(name, kind, level),
+    opened: Opened(name, kind, thread, bound),
+    inside: Token,
+    mask: Mask(thread, level),
+) -> (mask: Mask(thread, bound));
+pub extern step: tracked function (inside: Token) -> (inside: Token);
+pub extern wrap: tracked function (inside: Token) -> (held: Held);
+pub extern pass: tracked function (
+    name: Name, kind: Kind, thread: ThreadId, bound: Nat,
+    opened: Opened(name, kind, thread, bound),
+) -> (opened: Opened(name, kind, thread, bound));
+";
+
+/// Two instructions of the target, which take and give the token of the
+/// cell they act on.
+const ATOMIC: &str = "\
+(Token) = std.invariant;
+pub extern load: function (at: u64, inside: Token) -> (value: u64, inside: Token);
+pub extern store: function (at: u64, value: u64, inside: Token) -> (inside: Token);
+";
+
+/// A prophecy, and `resolve`, which runs and compiles to nothing.
+const PROPHECY: &str = "\
+pub extern Prophecy: tracked Type;
+pub extern resolve: function (value: u64, prophecy: Prophecy) -> (prophecy: Prophecy);
+";
+
+/// The names of the library a test writes bare.
+const NAMES: &str = "\
+(Nat, Eq, Flag) = std.prelude;
+(u64, work) = std.machine;
+(ThreadId, Name, Kind, Token, Held, Mask, Invariant, Opened, open, close, step, wrap, pass)
+    = std.invariant;
+(load, store) = std.atomic;
+(Prophecy, resolve) = std.prophecy;
+";
+
+/// The files of a test, in memory.
+struct Memory {
+    map: MemoryFiles,
+}
+
+impl Files for Memory {
+    fn read(&self, path: &str) -> Result<String, ReadError> {
+        match self.map.get(path) {
+            Some(text) => Ok(text.to_string()),
+            None => Err(ReadError::NotFound),
+        }
+    }
+
+    fn identity(&self, path: &str) -> Option<String> {
+        self.map.get(path)?;
+        Some(memory_files::plain(path))
+    }
+
+    fn list(&self, dir: &str) -> Option<Vec<String>> {
+        let dir = memory_files::plain(dir);
+        let prefix = if dir.is_empty() {
+            String::new()
+        } else {
+            format!("{dir}/")
+        };
+        let below: Vec<&str> = self
+            .map
+            .paths()
+            .filter_map(|path| path.strip_prefix(prefix.as_str()))
+            .collect();
+        if below.is_empty() {
+            return None;
+        }
+        let mut found: Vec<String> = below
+            .into_iter()
+            .filter(|rest| rest.ends_with(".lus"))
+            .map(str::to_string)
+            .collect();
+        found.sort();
+        Some(found)
+    }
+}
+
+/// What the two say of `main.lus` holding `text` over the library: the
+/// codes of the errors of the elaborator and of the passes over the core,
+/// and the definitions the kernel refuses, each by its name with the
+/// reason.
+fn judged(text: &str) -> (Vec<String>, Vec<(String, Why)>) {
+    let main = format!("{NAMES}{text}");
+    let map = MemoryFiles::with(&[
+        ("lib/prelude.lus", PRELUDE),
+        ("lib/machine.lus", MACHINE),
+        ("lib/invariant.lus", INVARIANT),
+        ("lib/atomic.lus", ATOMIC),
+        ("lib/prophecy.lus", PROPHECY),
+        ("main.lus", &main),
+    ]);
+    let roots = vec![("std".to_string(), "lib".to_string())];
+    let inputs = vec!["main.lus".to_string()];
+    lus_testkit::with_big_stack(|| {
+        let mut session = load(&Memory { map }, &roots, &inputs);
+        collect(&mut session);
+        let mut run = lus_elab::elaborate(&session);
+        let mut diagnostics = session.diagnostics().to_vec();
+        diagnostics.extend(run.diagnostics().iter().cloned());
+        diagnostics.extend(lus_elab::passes::run(&mut run));
+        let codes: Vec<String> = diagnostics
+            .iter()
+            .map(|diag| diag.code.to_string())
+            .collect();
+        let globals: Vec<GlobalId> = run
+            .declared()
+            .iter()
+            .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
+            .collect();
+        let ctx = run.ctx();
+        let cx = ctx.cx();
+        // `self` is the name of the value of a some-type (`lang.md` 2.3).
+        let some_value = |name| ctx.text_of(name) == "self";
+        let answer = lus_kernel::check_named(
+            cx.store(),
+            cx.signature(),
+            run.check_info(),
+            &globals,
+            &some_value,
+        );
+        let refused = answer
+            .err()
+            .unwrap_or_default()
+            .iter()
+            .map(|refusal| {
+                let name = cx
+                    .signature()
+                    .global(refusal.global)
+                    .map_or_else(String::new, |decl| ctx.text_of(decl.name));
+                (name, refusal.why)
+            })
+            .collect();
+        (codes, refused)
+    })
+}
+
+/// The binders every function of a test takes: a cell, and an invariant of
+/// some kind with the `Mask` that opens it.
+fn binders(kind: &str) -> String {
+    format!(
+        "cell: u64, name: Name, level: Nat, thread: ThreadId, bound: Nat,\n\
+         \x20   shared: Invariant(name, {kind}, level), top: Mask(thread, bound)"
+    )
+}
+
+/// A function `read` that opens the invariant, runs `middle`, which leaves
+/// a `u64` named `found` and the token named `after`, and closes it.
+fn around(kind: &str, middle: &str) -> String {
+    format!(
+        "read = function ({}, flag: Flag) -> (value: u64, mask: Mask(thread, bound)) {{\n\
+         \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
+         {middle}\
+         \x20   (mask = back) = close(handle = shared, opened = key, inside = after, mask = low);\n\
+         \x20   (value = found, mask = back)\n\
+         }};\n",
+        binders(kind)
+    )
+}
+
+/// Both accept the program.
+#[track_caller]
+fn both_accept(text: &str) {
+    assert_eq!(judged(text), (Vec::new(), Vec::new()), "{text}");
+}
+
+/// The checker gives LUS4024 once, and the kernel refuses `name` for the
+/// rule of an atomic invariant, and nothing else.
+#[track_caller]
+fn both_refuse(name: &str, text: &str) {
+    let expected = (
+        vec!["LUS4024".to_string()],
+        vec![(name.to_string(), Why::Atomic)],
+    );
+    assert_eq!(judged(text), expected, "{text}");
+}
+
+/// The checker accepts the program, and the kernel refuses `name` for the
+/// rule of an atomic invariant, and nothing else.
+#[track_caller]
+fn only_the_kernel_refuses(name: &str, text: &str) {
+    let expected = (Vec::new(), vec![(name.to_string(), Why::Atomic)]);
+    assert_eq!(judged(text), expected, "{text}");
+}
+
+// ---- what stands ---------------------------------------------------------------
+
+#[test]
+fn one_instruction_stands_with_tracked_calls_and_erased_statements_around_it() {
+    both_accept(&format!(
+        "read = function ({}, same: Eq(cell, cell))\n\
+         \x20   -> (value: u64, mask: Mask(thread, bound)) {{\n\
+         \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
+         \x20   (inside = stepped) = step(inside = held);\n\
+         \x20   .Refl = same;\n\
+         \x20   depth: 0 Nat = level;\n\
+         \x20   (held = wrapped) = wrap(inside = stepped);\n\
+         \x20   .Held(token = inner) = wrapped;\n\
+         \x20   (value = found, inside = after) = load(at = cell, inside = inner);\n\
+         \x20   (inside = last) = step(inside = after);\n\
+         \x20   (mask = back) = close(handle = shared, opened = key, inside = last, mask = low);\n\
+         \x20   (value = found, mask = back)\n\
+         }};\n",
+        binders(".Atomic")
+    ));
+}
+
+/// `resolve` runs and compiles to nothing, so it is not a second
+/// instruction.
+#[test]
+fn resolve_stands_beside_the_one_instruction() {
+    both_accept(&format!(
+        "read = function ({}, prophecy: Prophecy)\n\
+         \x20   -> (value: u64, told: Prophecy, mask: Mask(thread, bound)) {{\n\
+         \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
+         \x20   (value = found, inside = after) = load(at = cell, inside = held);\n\
+         \x20   (prophecy = known) = resolve(value = found, prophecy = prophecy);\n\
+         \x20   (mask = back) = close(handle = shared, opened = key, inside = after, mask = low);\n\
+         \x20   (value = found, told = known, mask = back)\n\
+         }};\n",
+        binders(".Atomic")
+    ));
+}
+
+/// The `Opened` is held to the call that takes it, and no longer, though
+/// its name stays in scope.
+#[test]
+fn what_runs_before_the_open_and_after_the_close_is_not_under_the_invariant() {
+    both_accept(&format!(
+        "read = function ({}, flag: Flag) -> (value: u64, mask: Mask(thread, bound)) {{\n\
+         \x20   first = work(a = cell);\n\
+         \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
+         \x20   (value = found, inside = after) = load(at = first, inside = held);\n\
+         \x20   (mask = back) = close(handle = shared, opened = key, inside = after, mask = low);\n\
+         \x20   more = work(a = found);\n\
+         \x20   match flag {{\n\
+         \x20       .Yes {{ (value = more, mask = back) }}\n\
+         \x20       .No {{ (value = found, mask = back) }}\n\
+         \x20   }}\n\
+         }};\n",
+        binders(".Atomic")
+    ));
+}
+
+/// Nothing has to find a `.Local` invariant closed, so its `Opened` is held
+/// across any number of instructions.
+#[test]
+fn a_local_invariant_is_held_across_several_instructions() {
+    both_accept(&around(
+        ".Local(thread)",
+        "\x20   (value = found, inside = read) = load(at = cell, inside = held);\n\
+         \x20   moved = work(a = found);\n\
+         \x20   (inside = after) = store(at = cell, value = moved, inside = read);\n",
+    ));
+}
+
+/// An `.Atomic` invariant of a lower level is opened and closed while a
+/// `.Local` one is open, each time around one instruction.
+#[test]
+fn an_atomic_invariant_is_opened_twice_inside_a_local_one() {
+    both_accept(&format!(
+        "read = function ({}, inner: Name, deep: Nat, other: Invariant(inner, .Atomic, deep))\n\
+         \x20   -> (value: u64, mask: Mask(thread, bound)) {{\n\
+         \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
+         \x20   (inside = more, opened = second, mask = lower) = open(handle = other, mask = low);\n\
+         \x20   (value = found, inside = read) = load(at = cell, inside = held);\n\
+         \x20   (mask = mid) = close(handle = other, opened = second, inside = more, mask = lower);\n\
+         \x20   moved = work(a = found);\n\
+         \x20   (inside = again, opened = third, mask = lowest) = open(handle = other, mask = mid);\n\
+         \x20   (inside = after) = store(at = cell, value = moved, inside = read);\n\
+         \x20   (mask = last) = close(handle = other, opened = third, inside = again, mask = lowest);\n\
+         \x20   (mask = back) = close(handle = shared, opened = key, inside = after, mask = last);\n\
+         \x20   (value = found, mask = back)\n\
+         }};\n",
+        binders(".Local(thread)")
+    ));
+}
+
+// ---- what is refused -----------------------------------------------------------
+
+#[test]
+fn a_second_instruction_is_refused() {
+    both_refuse(
+        "read",
+        &around(
+            ".Atomic",
+            "\x20   (value = found, inside = read) = load(at = cell, inside = held);\n\
+             \x20   (inside = after) = store(at = cell, value = found, inside = read);\n",
+        ),
+    );
+}
+
+#[test]
+fn a_sequential_invariant_follows_the_same_rule() {
+    both_refuse(
+        "read",
+        &around(
+            ".Sequential(level)",
+            "\x20   (value = found, inside = read) = load(at = cell, inside = held);\n\
+             \x20   (inside = after) = store(at = cell, value = found, inside = read);\n",
+        ),
+    );
+}
+
+#[test]
+fn a_call_that_runs_is_refused() {
+    both_refuse(
+        "read",
+        &around(
+            ".Atomic",
+            "\x20   moved = work(a = cell);\n\
+             \x20   (value = found, inside = after) = load(at = moved, inside = held);\n",
+        ),
+    );
+}
+
+#[test]
+fn a_match_on_a_value_in_the_program_is_refused() {
+    both_refuse(
+        "read",
+        &around(
+            ".Atomic",
+            "\x20   chosen = match flag {\n\
+             \x20       .Yes { cell }\n\
+             \x20       .No { cell }\n\
+             \x20   };\n\
+             \x20   (value = found, inside = after) = load(at = chosen, inside = held);\n",
+        ),
+    );
+}
+
+#[test]
+fn a_loop_is_refused() {
+    both_refuse(
+        "read",
+        &around(
+            ".Atomic",
+            "\x20   counted = loop (go: Flag = flag) { cell };\n\
+             \x20   (value = found, inside = after) = load(at = counted, inside = held);\n",
+        ),
+    );
+}
+
+/// The rule is checked at every statement and not where the invariant is
+/// closed: a function that gives the `Opened` back is refused at its second
+/// instruction.
+#[test]
+fn code_that_never_closes_is_refused_at_its_second_instruction() {
+    both_refuse(
+        "leave",
+        &format!(
+            "leave = function ({})\n\
+             \x20   -> (inside: Token, opened: Opened(name, .Atomic, thread, bound),\n\
+             \x20       mask: Mask(thread, level)) {{\n\
+             \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
+             \x20   (value = found, inside = read) = load(at = cell, inside = held);\n\
+             \x20   (inside = after) = store(at = cell, value = found, inside = read);\n\
+             \x20   (inside = after, opened = key, mask = low)\n\
+             }};\n",
+            binders(".Atomic")
+        ),
+    );
+}
+
+/// A function holds an `Opened` among its binders from its first statement.
+#[test]
+fn an_opened_among_the_binders_is_held_from_the_first_statement() {
+    both_refuse(
+        "finish",
+        &format!(
+            "finish = function ({}, held: Token, key: Opened(name, .Atomic, thread, bound),\n\
+             \x20   low: Mask(thread, level))\n\
+             \x20   -> (value: u64, mask: Mask(thread, bound), top: Mask(thread, bound)) {{\n\
+             \x20   (value = found, inside = read) = load(at = cell, inside = held);\n\
+             \x20   (inside = after) = store(at = cell, value = found, inside = read);\n\
+             \x20   (mask = back) = close(handle = shared, opened = key, inside = after, mask = low);\n\
+             \x20   (value = found, mask = back, top = top)\n\
+             }};\n",
+            binders(".Atomic")
+        ),
+    );
+}
+
+// ---- where the two differ --------------------------------------------------------
+
+/// `leave` opens the invariant, runs one instruction and gives the
+/// `Opened` back; `finish` takes an `Opened` with what goes with it, runs
+/// one instruction and closes.
+fn leave_and_finish() -> String {
+    format!(
+        "leave = function ({})\n\
+         \x20   -> (value: u64, inside: Token, opened: Opened(name, .Atomic, thread, bound),\n\
+         \x20       mask: Mask(thread, level)) {{\n\
+         \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
+         \x20   (value = found, inside = read) = load(at = cell, inside = held);\n\
+         \x20   (value = found, inside = read, opened = key, mask = low)\n\
+         }};\n\
+         finish = function (cell: u64, name: Name, level: Nat, thread: ThreadId, bound: Nat,\n\
+         \x20   shared: Invariant(name, .Atomic, level), held: Token,\n\
+         \x20   key: Opened(name, .Atomic, thread, bound), low: Mask(thread, level))\n\
+         \x20   -> (value: u64, mask: Mask(thread, bound)) {{\n\
+         \x20   (value = found, inside = after) = load(at = cell, inside = held);\n\
+         \x20   (mask = back) = close(handle = shared, opened = key, inside = after, mask = low);\n\
+         \x20   (value = found, mask = back)\n\
+         }};\n",
+        binders(".Atomic")
+    )
+}
+
+/// An `Opened` whose kind is a parameter is one of an `.Atomic` invariant
+/// at some call, so the rule of `lang.md` 4.8 holds of it. The checker
+/// reads the rule of a kind that is a constructor only.
+#[test]
+fn an_opened_of_a_kind_that_is_a_parameter_is_where_the_checkers_differ() {
+    only_the_kernel_refuses(
+        "read",
+        &format!(
+            "read = function (kind: Kind, {})\n\
+             \x20   -> (value: u64, mask: Mask(thread, bound)) {{\n\
+             \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
+             \x20   (value = found, inside = read) = load(at = cell, inside = held);\n\
+             \x20   (inside = after) = store(at = cell, value = found, inside = read);\n\
+             \x20   (mask = back) = close(handle = shared, opened = key, inside = after, mask = low);\n\
+             \x20   (value = found, mask = back)\n\
+             }};\n",
+            binders("kind")
+        ),
+    );
+}
+
+/// `pass` takes the `Opened` and gives one in its place, and the invariant
+/// is open all along: no `close` stands between the two instructions. The
+/// checker starts a new count at the `Opened` that `pass` gives.
+#[test]
+fn an_opened_passed_through_a_tracked_call_is_where_the_checkers_differ() {
+    only_the_kernel_refuses(
+        "read",
+        &format!(
+            "read = function ({}) -> (value: u64, mask: Mask(thread, bound)) {{\n\
+             \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
+             \x20   (value = found, inside = read) = load(at = cell, inside = held);\n\
+             \x20   (opened = again) = pass(opened = key);\n\
+             \x20   (inside = after) = store(at = cell, value = found, inside = read);\n\
+             \x20   (mask = back) = close(handle = shared, opened = again, inside = after, mask = low);\n\
+             \x20   (value = found, mask = back)\n\
+             }};\n",
+            binders(".Atomic")
+        ),
+    );
+}
+
+/// A call that runs and gives an `Opened` ran its body while the invariant
+/// was open, and leaves it open: `leave` ran a load, and the caller runs a
+/// store before the `close`. The checker counts from the statement after
+/// the call.
+#[test]
+fn a_call_that_runs_and_gives_an_opened_is_where_the_checkers_differ() {
+    only_the_kernel_refuses(
+        "read",
+        &format!(
+            "{}read = function ({}) -> (value: u64, mask: Mask(thread, bound)) {{\n\
+             \x20   (value = found, inside = held, opened = key, mask = low)\n\
+             \x20       = leave(cell, shared = shared, top = top);\n\
+             \x20   (inside = after) = store(at = cell, value = found, inside = held);\n\
+             \x20   (mask = back) = close(handle = shared, opened = key, inside = after, mask = low);\n\
+             \x20   (value = found, mask = back)\n\
+             }};\n",
+            leave_and_finish(),
+            binders(".Atomic")
+        ),
+    );
+}
+
+/// A call that runs and takes an `Opened` runs its body while the invariant
+/// is open: the caller runs a load, and `finish` runs another before its
+/// `close`. The checker stops counting at the call.
+#[test]
+fn a_call_that_runs_and_takes_an_opened_is_where_the_checkers_differ() {
+    only_the_kernel_refuses(
+        "read",
+        &format!(
+            "{}read = function ({}) -> (value: u64, mask: Mask(thread, bound)) {{\n\
+             \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
+             \x20   (value = first, inside = read) = load(at = cell, inside = held);\n\
+             \x20   (value = found, mask = back)\n\
+             \x20       = finish(cell, shared = shared, held = read, key = key, low = low);\n\
+             \x20   (value = found, mask = back)\n\
+             }};\n",
+            leave_and_finish(),
+            binders(".Atomic")
+        ),
+    );
+}

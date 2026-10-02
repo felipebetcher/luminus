@@ -10,6 +10,7 @@
 //! are the only place the refusals are seen.
 
 mod actions;
+mod atomic;
 mod cells;
 mod constant;
 mod contents;
