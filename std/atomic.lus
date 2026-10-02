@@ -9,10 +9,12 @@
 // What the types say when the program runs:
 //   a function that runs   load, store, compare_exchange, fetch_add, fetch_sub
 //                          and fence: one instruction of the target each, for
-//                          its order (lang.md section 5)
+//                          its order (lang.md section 5). seq_load, seq_store,
+//                          seq_compare_exchange, seq_fetch_add and
+//                          seq_fetch_sub: the same instructions at seq_cst
 //   a tracked function     a move of tokens between views, the making and the
 //                          ending of an atomic cell: no code
-//   a type                 Cell, Seen, Turn, At, Pending and Released are
+//   a type                 Cell, SeqCell, Seen, Turn, At, Pending and Released are
 //                          tokens; View, Write and the facts have no bytes and
 //                          are not counted
 //
@@ -723,3 +725,188 @@ pub extern fetch_sub: function (
 // A compare and exchange, an add and a subtract move what the old state
 // guarded: their write carries the view of the write that they read, `above`.
 // A store carries no such view.
+
+// ---- A sequential cell -----------------------------------------------------
+// An atomic cell whose every access is at .Sequential. An access at that order
+// of such a cell reads its last write and puts its write after it, so the cell
+// has one state with no rule: the value that its last write wrote.
+//
+// SeqCell(at, id, value) is a token: the cell at `at` is atomic, every access
+// to it is at .Sequential, and it holds `value`. `id` is the name of the cell.
+// It is objective, so it is what the content of an invariant holds of a
+// sequential cell that threads share. It has no part.
+//
+// The instructions below are the only ones that take a SeqCell, and none
+// takes an order: each is the instruction of the target at seq_cst. No Cell,
+// Turn, Write or Wrote is of a sequential cell.
+pub extern SeqCell: function (at: Ref(u64), id: Name, value: u64) -> tracked Type;
+
+// Makes a cell sequential. It takes the whole access to the cell, and gives a
+// new name, the SeqCell and the whole Seen of the cell.
+pub extern seq_share: tracked function (at: Ref(u64), value: 0 u64, access: Access(at, value))
+    -> (id: Name, cell: SeqCell(at, id, value), seen: Seen(at, id, 1));
+
+// Ends a sequential cell: the SeqCell and the whole Seen give the access back,
+// with the state in it.
+pub extern seq_unshare: tracked function (
+    at: Ref(u64),
+    id: Name,
+    value: 0 u64,
+    cell: SeqCell(at, id, value),
+    seen: Seen(at, id, 1),
+) -> (access: Access(at, value));
+
+// Each instruction takes the SeqCell, a part of the Seen and a view that the
+// thread has seen. It gives `now`, the view of the thread after it, with
+// `saw: In(now)` and the part of the Seen at `now`. It gives no view of a
+// write: a sequential cell publishes nothing.
+
+// A load. It gives the state of the cell.
+pub extern seq_load: function (
+    at: Ref(u64),
+    id: Name,
+    value: 0 u64,
+    part: Part,
+    thread: ThreadId,
+    bound: Nat,
+    before: View,
+    cell: SeqCell(at, id, value),
+    seen: Seen(at, id, part),
+    saw: In(before),
+    mask: Mask(thread, bound),
+) -> (
+    got: u64,
+    same: Eq(got, value),
+    now: View,
+    cell,
+    seen: At(Seen(at, id, part), now),
+    saw: In(now),
+    after: ViewLe(before, now),
+    mask,
+);
+
+// A store, by any thread: its write is put after the last write, so the cell
+// holds `value`.
+pub extern seq_store: function (
+    at: Ref(u64),
+    value: u64,
+    id: Name,
+    old: 0 u64,
+    part: Part,
+    thread: ThreadId,
+    bound: Nat,
+    before: View,
+    cell: SeqCell(at, id, old),
+    seen: Seen(at, id, part),
+    saw: In(before),
+    mask: Mask(thread, bound),
+) -> (
+    now: View,
+    cell: SeqCell(at, id, value),
+    seen: At(Seen(at, id, part), now),
+    saw: In(now),
+    after: ViewLe(before, now),
+    mask,
+);
+
+// The state that a compare and exchange leaves: `desired` where it found the
+// value expected, and the state the cell had where it did not.
+pub swapped = function (
+    value: u64,
+    expected: 0 u64,
+    desired: u64,
+    found: 0 u64,
+    ok: Dec(Eq(found, expected)),
+) -> u64 {
+    match ok {
+        .Yes { desired }
+        .No { value }
+    }
+};
+
+// A compare and exchange. It gives `found`, which is the state, and `ok`,
+// whether it is the one expected.
+pub extern seq_compare_exchange: function (
+    at: Ref(u64),
+    expected: u64,
+    desired: u64,
+    id: Name,
+    value: 0 u64,
+    part: Part,
+    thread: ThreadId,
+    bound: Nat,
+    before: View,
+    cell: SeqCell(at, id, value),
+    seen: Seen(at, id, part),
+    saw: In(before),
+    mask: Mask(thread, bound),
+) -> (
+    found: u64,
+    same: Eq(found, value),
+    ok: Dec(Eq(found, expected)),
+    now: View,
+    cell: SeqCell(at, id, swapped(value, desired, ok)),
+    seen: At(Seen(at, id, part), now),
+    saw: In(now),
+    after: ViewLe(before, now),
+    mask,
+);
+
+// An add in place. It gives the value that was there, which is the state, and
+// the cell holds the sum. `fits` says that the sum fits, as `+` owes. There is
+// no rule and no Turn, so nothing is asked of one.
+pub extern seq_fetch_add: function (
+    at: Ref(u64),
+    by: u64,
+    id: Name,
+    value: 0 u64,
+    part: Part,
+    thread: ThreadId,
+    bound: Nat,
+    before: View,
+    fits: Lt(add(nat(value), nat(by)), pow2(64)),
+    cell: SeqCell(at, id, value),
+    seen: Seen(at, id, part),
+    saw: In(before),
+    mask: Mask(thread, bound),
+) -> (
+    old: u64,
+    same: Eq(old, value),
+    new: 0 u64,
+    added: Eq(nat(new), add(nat(value), nat(by))),
+    now: View,
+    cell: SeqCell(at, id, new),
+    seen: At(Seen(at, id, part), now),
+    saw: In(now),
+    after: ViewLe(before, now),
+    mask,
+);
+
+// A subtract in place: seq_fetch_add with a difference. `fits` says that the
+// state is at least `by`, as `-` owes.
+pub extern seq_fetch_sub: function (
+    at: Ref(u64),
+    by: u64,
+    id: Name,
+    value: 0 u64,
+    part: Part,
+    thread: ThreadId,
+    bound: Nat,
+    before: View,
+    fits: Le(nat(by), nat(value)),
+    cell: SeqCell(at, id, value),
+    seen: Seen(at, id, part),
+    saw: In(before),
+    mask: Mask(thread, bound),
+) -> (
+    old: u64,
+    same: Eq(old, value),
+    new: 0 u64,
+    taken: Eq(nat(new), sub(nat(value), nat(by))),
+    now: View,
+    cell: SeqCell(at, id, new),
+    seen: At(Seen(at, id, part), now),
+    saw: In(now),
+    after: ViewLe(before, now),
+    mask,
+);
