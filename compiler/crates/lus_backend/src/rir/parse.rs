@@ -8,7 +8,8 @@
 //!
 //! ```text
 //! program  ::= item*
-//! item     ::= variant | layout | symbol | string | data | function | main
+//! item     ::= variant | layout | symbol | string | data | function | export
+//!            | main
 //!
 //! variant  ::= "variant" [ "niche" ] NAME "{" (ctor ";")* "}"
 //!                                                     two constructors or more
@@ -16,6 +17,12 @@
 //! layout   ::= "layout" NAME "=" "struct" "{" [ lay {"," lay} ] "}"
 //! symbol   ::= "symbol" NAME "(" [ cty {"," cty} ] ")" [ "->" cty ]
 //! string   ::= "string" STRINGID "=" TEXT
+//!            | "string" STRINGID "=" "{" TEXT* "}"    the same over lines:
+//!                                                     `{` ends the first, each
+//!                                                     piece is a line, and `}`
+//!                                                     is the last, alone; the
+//!                                                     string is its pieces
+//!                                                     end to end
 //! data     ::= "data" DATAID ":" lay "=" "{" [ datum {"," datum} ] "}"
 //!                                                     a constant in read-only
 //!                                                     static data, one datum
@@ -34,6 +41,10 @@
 //!            | NAME "." NAME "(" [ datum {"," datum} ] ")"   a variant, nested
 //!                                                     at most
 //!                                                     `VARIANT_DEPTH_LIMIT` deep
+//! export   ::= "export" NAME "(" [ cty {"," cty} ] ")" [ "->" cty ] "=" NAME
+//!                                                     a function C calls under
+//!                                                     the first name, with
+//!                                                     these C types
 //! main     ::= "main" "=" NAME
 //!
 //! ty       ::= int | "byte" | "ptr" | "code" | NAME   a variant
@@ -131,7 +142,8 @@
 //! What the numbers mean:
 //!
 //! - a variant, a struct layout, a symbol and a function get their id from the
-//!   order of their definitions, and each name is defined once;
+//!   order of their definitions, and each name is defined once; so is the
+//!   name of an export, which may be the name of a symbol;
 //! - the strings are declared `s0`, `s1` and on, in order, and so are the
 //!   constants, `d0`, `d1` and on; a constant may name one declared later;
 //! - the blocks of a function are labelled `b0`, `b1` and on, in order, and
@@ -170,9 +182,9 @@ use std::collections::BTreeMap;
 
 use super::verify::VARIANT_DEPTH_LIMIT;
 use super::{
-    Block, CArg, CType, CheckedOp, Compare, CtorDef, DataDef, DataId, Datum, End, FuncId, Function,
-    FunctionFacts, Inst, IntOp, Lay, LayoutId, LeavesError, Op, Order, ParamFacts, Program,
-    StringId, StructDef, Symbol, SymbolId, Ty, ValueId, VariantDef, VariantId,
+    Block, CArg, CType, CheckedOp, Compare, CtorDef, DataDef, DataId, Datum, End, Export, FuncId,
+    Function, FunctionFacts, Inst, IntOp, Lay, LayoutId, LeavesError, Op, Order, ParamFacts,
+    Program, StringId, StructDef, Symbol, SymbolId, Ty, ValueId, VariantDef, VariantId,
 };
 
 /// What is wrong with one line of a text program, and where.
@@ -694,7 +706,15 @@ struct RawProgram {
     strings: Vec<RawString>,
     data: Vec<RawData>,
     functions: Vec<RawFunction>,
+    exports: Vec<RawExport>,
     main: Option<Named>,
+}
+
+struct RawExport {
+    name: Named,
+    params: Vec<RawTyAt>,
+    result: Option<RawTyAt>,
+    func: Named,
 }
 
 struct RawVariant {
@@ -977,6 +997,9 @@ enum State {
     /// Inside a constant written over lines. `None` when its first line was
     /// wrong: its rows are skipped up to the line that closes it.
     InData(Option<Box<RawData>>),
+    /// Inside a string written over lines. `None` when its first line was
+    /// wrong: its pieces are skipped up to the line that closes it.
+    InString(Option<Box<RawString>>),
 }
 
 /// Reads the whole file into a raw program, one line at a time.
@@ -1016,6 +1039,7 @@ fn read(text: &str, errors: &mut Errors) -> RawProgram {
             }
             State::InFunction(function) => read_in_function(&mut line, function, &mut raw, errors),
             State::InData(data) => read_in_data(&mut line, data, &mut raw, errors),
+            State::InString(string) => read_in_string(&mut line, string, &mut raw, errors),
         };
     }
     match state {
@@ -1024,6 +1048,7 @@ fn read(text: &str, errors: &mut Errors) -> RawProgram {
             format!("the function `{}` is not closed", function.name.name),
         ),
         State::InData(_) => errors.at(last, "the constant is not closed"),
+        State::InString(_) => errors.at(last, "the string is not closed"),
         State::Top | State::SkipFunction => {}
     }
     raw
@@ -1044,7 +1069,23 @@ fn read_top(line: &mut Line, raw: &mut RawProgram, errors: &mut Errors) -> State
         "variant" => push_item(&mut raw.variants, read_variant(line)),
         "layout" => push_item(&mut raw.layouts, read_layout(line)),
         "symbol" => push_item(&mut raw.symbols, read_symbol(line)),
-        "string" => push_item(&mut raw.strings, read_string(line)),
+        "string" => {
+            // As for a constant: a first line that is wrong still opens the
+            // pieces after it.
+            let opens = matches!(line.tokens.last(), Some(token) if token.tok == Tok::Punct("{"));
+            match read_string(line) {
+                Ok((string, false)) => {
+                    raw.strings.push(string);
+                    Ok(())
+                }
+                Ok((string, true)) => return State::InString(Some(Box::new(string))),
+                Err(found) if opens => {
+                    errors.push(found);
+                    return State::InString(None);
+                }
+                Err(found) => Err(found),
+            }
+        }
         "data" => {
             // The last token is read before the line is: a first line that
             // is wrong still opens the rows after it.
@@ -1062,6 +1103,7 @@ fn read_top(line: &mut Line, raw: &mut RawProgram, errors: &mut Errors) -> State
                 Err(found) => Err(found),
             }
         }
+        "export" => push_item(&mut raw.exports, read_export(line)),
         "main" => match read_main(line) {
             Ok(name) => {
                 raw.main = Some(name);
@@ -1150,13 +1192,50 @@ fn read_symbol(line: &mut Line) -> Result<RawSymbol, TextError> {
     })
 }
 
-/// `string s0 = "..."`
-fn read_string(line: &mut Line) -> Result<RawString, TextError> {
+/// `string s0 = "..."`, or `string s0 = {` and nothing more, the first line
+/// of a string written over lines. True for the second.
+fn read_string(line: &mut Line) -> Result<(RawString, bool), TextError> {
     let id = line.tagged('s', "the name of a string")?;
     line.punct("=")?;
+    if line.opens() {
+        let bytes = Vec::new();
+        return Ok((RawString { id, bytes }, true));
+    }
     let bytes = line.text()?;
     line.nothing_more("a string")?;
-    Ok(RawString { id, bytes })
+    Ok((RawString { id, bytes }, false))
+}
+
+/// Reads one line inside a string written over lines: one piece of its
+/// bytes, or the `}` that closes it.
+fn read_in_string(
+    line: &mut Line,
+    string: Option<Box<RawString>>,
+    raw: &mut RawProgram,
+    errors: &mut Errors,
+) -> State {
+    if line.eat_punct("}") {
+        if let Err(found) = line.nothing_more("a string") {
+            errors.push(found);
+        }
+        if let Some(string) = string {
+            raw.strings.push(*string);
+        }
+        return State::Top;
+    }
+    let Some(mut string) = string else {
+        return State::InString(None);
+    };
+    match line.text() {
+        Ok(piece) => {
+            string.bytes.extend(piece);
+            if let Err(found) = line.nothing_more("a piece of a string") {
+                errors.push(found);
+            }
+        }
+        Err(found) => errors.push(found),
+    }
+    State::InString(Some(string))
 }
 
 /// `data d0: lay = { datum, datum }`, or `data d0: lay = {` and nothing
@@ -1254,6 +1333,25 @@ fn read_datum(line: &mut Line, depth: u32) -> Result<RawDatum, TextError> {
             })
         }
     }
+}
+
+/// `export NAME(cty, cty) -> cty = NAME`
+fn read_export(line: &mut Line) -> Result<RawExport, TextError> {
+    let name = line.named()?;
+    let params = line.list("(", ")", read_cty)?;
+    let result = match line.eat_punct("->") {
+        true => Some(read_cty(line)?),
+        false => None,
+    };
+    line.punct("=")?;
+    let func = line.named()?;
+    line.nothing_more("an export")?;
+    Ok(RawExport {
+        name,
+        params,
+        result,
+        func,
+    })
 }
 
 /// `main = NAME`
@@ -1959,6 +2057,7 @@ fn resolve(raw: &RawProgram, errors: &mut Errors) -> Program {
     for (index, function) in raw.functions.iter().enumerate() {
         resolve_body(index, function, &names, &mut program, errors);
     }
+    resolve_exports(raw, &names, &mut program, errors);
     if let Some(main) = &raw.main {
         program.main = find(&names.functions, main, "function", errors);
     }
@@ -2301,6 +2400,39 @@ fn resolve_symbols(raw: &RawProgram, names: &Names, program: &mut Program, error
             .and_then(|result| resolve_ctype(result, names, errors));
         program.symbols.push(Symbol {
             name: item.name.name.clone(),
+            params,
+            result,
+        });
+    }
+}
+
+/// The exports, in the order they are written. One whose function is not
+/// defined is reported and left out.
+fn resolve_exports(raw: &RawProgram, names: &Names, program: &mut Program, errors: &mut Errors) {
+    let mut taken: Vec<&str> = Vec::new();
+    for item in &raw.exports {
+        if taken.contains(&item.name.name.as_str()) {
+            errors.at(
+                item.name.pos,
+                format!("an export is already named `{}`", item.name.name),
+            );
+        }
+        taken.push(&item.name.name);
+        let params = item
+            .params
+            .iter()
+            .filter_map(|param| resolve_ctype(param, names, errors))
+            .collect();
+        let result = item
+            .result
+            .as_ref()
+            .and_then(|result| resolve_ctype(result, names, errors));
+        let Some(func) = find(&names.functions, &item.func, "function", errors) else {
+            continue;
+        };
+        program.exports.push(Export {
+            name: item.name.name.clone(),
+            func,
             params,
             result,
         });

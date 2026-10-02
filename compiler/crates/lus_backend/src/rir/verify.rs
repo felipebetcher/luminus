@@ -1,8 +1,8 @@
 //! The verifier of the runtime IR. It runs on every program before it is
 //! emitted, and it reports every error it finds, never the first one only.
 //!
-//! The order is fixed: the variants, the layouts, the symbols, the constants
-//! and `main` first, then the functions in order, each by its blocks in order, each block
+//! The order is fixed: the variants, the layouts, the symbols, the constants,
+//! `main` and the exports first, then the functions in order, each by its blocks in order, each block
 //! by its parameters, its instructions in order, and how it ends.
 //!
 //! What each instruction wants of its operands. The type of the values an
@@ -76,6 +76,14 @@
 //! A function of the program is called with the plain convention
 //! of the emitter, C calls what it is given with its own, and LLVM makes a call
 //! under the wrong convention undefined, silently.
+//!
+//! An export names a function the program has, with no `cycle`, since C
+//! reaches it through an entry that calls it with the plain convention. Its
+//! C types are checked as a symbol's are, and their leaves, in order, are
+//! the parameters and the results of the function. Its name is a name of C,
+//! no other export has it, it is not `main` when the program has one, and
+//! a symbol of that name has the very C types of the export: the export is
+//! then the definition of what the program declares (`lang.md` 5).
 //!
 //! A constant in static data holds one value for each leaf of its layout, of
 //! the type of that leaf: a word for an `i64`; a number that fits its width
@@ -190,6 +198,32 @@ pub enum RirErrorKind {
         symbol: SymbolId,
         /// Which of its C types holds it.
         place: CPlace,
+    },
+    /// A C type of an export holds a code address, straight or inside a
+    /// struct.
+    CodeCrossesFromC {
+        /// The export, counted from zero.
+        export: u32,
+        /// Which of its C types holds it.
+        place: CPlace,
+    },
+    /// An export names a function that has a cycle.
+    ExportInACycle {
+        /// The export, counted from zero.
+        export: u32,
+    },
+    /// The leaves of the C types of an export are not the parameters and the
+    /// results of its function.
+    ExportTypes {
+        /// The export, counted from zero.
+        export: u32,
+    },
+    /// The name of an export is no name of C, or is another export's, or is
+    /// `main` in a program that has one, or is that of a symbol with other
+    /// C types.
+    ExportName {
+        /// The export, counted from zero.
+        export: u32,
     },
     /// The variant has fewer than two constructors.
     TooFewCtors(VariantId),
@@ -352,6 +386,7 @@ pub fn verify(program: &Program) -> Result<(), Vec<RirError>> {
     check_symbols(program, &mut errors);
     check_data(program, &mut errors);
     check_main(program, &mut errors);
+    check_exports(program, &mut errors);
     for (index, function) in program.functions.iter().enumerate() {
         let id = FuncId::new(as_index(index));
         check_function(program, id, function, &mut errors);
@@ -740,6 +775,16 @@ fn check_ctype(
     place: CPlace,
     errors: &mut Vec<RirError>,
 ) {
+    check_ctype_names(program, ctype, errors);
+    if holds(program, ctype, |ty| ty == Ty::Code) {
+        let at = Place::program();
+        report(errors, at, RirErrorKind::CodeCrossesToC { symbol, place });
+    }
+}
+
+/// What a C type names is there, and a struct it names is not past what
+/// crosses.
+fn check_ctype_names(program: &Program, ctype: CType, errors: &mut Vec<RirError>) {
     let at = Place::program();
     match ctype {
         CType::Int | CType::ConstPtr => {}
@@ -755,9 +800,77 @@ fn check_ctype(
             }
         }
     }
-    if holds(program, ctype, |ty| ty == Ty::Code) {
-        report(errors, at, RirErrorKind::CodeCrossesToC { symbol, place });
+}
+
+/// The exports: a function with no cycle, C types whose leaves are what the
+/// function takes and gives back, and a name C has for it alone.
+fn check_exports(program: &Program, errors: &mut Vec<RirError>) {
+    let at = Place::program();
+    for (index, export) in program.exports.iter().enumerate() {
+        let number = as_index(index);
+        for (param, ctype) in export.params.iter().enumerate() {
+            check_ctype_names(program, *ctype, errors);
+            if holds(program, *ctype, |ty| ty == Ty::Code) {
+                let place = CPlace::Param(as_index(param));
+                let kind = RirErrorKind::CodeCrossesFromC {
+                    export: number,
+                    place,
+                };
+                report(errors, at, kind);
+            }
+        }
+        if let Some(result) = export.result {
+            check_ctype_names(program, result, errors);
+            if holds(program, result, |ty| ty == Ty::Code) {
+                let kind = RirErrorKind::CodeCrossesFromC {
+                    export: number,
+                    place: CPlace::Result,
+                };
+                report(errors, at, kind);
+            }
+        }
+        let earlier = program.exports.get(..index).unwrap_or(&[]);
+        let taken = earlier.iter().any(|other| other.name == export.name)
+            || (program.main.is_some() && export.name == "main")
+            || program.symbols.iter().any(|symbol| {
+                symbol.name == export.name
+                    && (symbol.params != export.params || symbol.result != export.result)
+            });
+        if taken || !super::build::is_name(&export.name) {
+            report(errors, at, RirErrorKind::ExportName { export: number });
+        }
+        let Some(function) = program.function(export.func) else {
+            report(errors, at, RirErrorKind::UnknownFunction(export.func));
+            continue;
+        };
+        if function.cycle.is_some() {
+            report(errors, at, RirErrorKind::ExportInACycle { export: number });
+        }
+        let leaves = |ctypes: &mut dyn Iterator<Item = &CType>| -> Option<Vec<Ty>> {
+            let mut found = Vec::new();
+            for ctype in ctypes {
+                found.extend(program.ctype_leaves(*ctype)?);
+            }
+            Some(found)
+        };
+        let takes: Vec<Ty> = function.params().iter().map(|(_, ty)| *ty).collect();
+        let same = leaves(&mut export.params.iter()) == Some(takes)
+            && leaves(&mut export.result.iter()) == Some(function.results.clone());
+        if !same {
+            report(errors, at, RirErrorKind::ExportTypes { export: number });
+        }
     }
+}
+
+/// True when a C type may cross: it holds no code address, and a struct it
+/// names has no more leaves than cross.
+pub(crate) fn crosses(program: &Program, ctype: CType) -> bool {
+    if let CType::Struct(id) = ctype
+        && program.layout_leaves(id).is_err()
+    {
+        return false;
+    }
+    !holds(program, ctype, |ty| ty == Ty::Code)
 }
 
 /// One thing the walk for a code address still has to look into.
@@ -2175,6 +2288,26 @@ fn write_kind(
             "{place} of the symbol {} holds a code address, and a code address may not cross to C",
             symbol_text(names, *symbol)
         ),
+        RirErrorKind::CodeCrossesFromC { export, place } => write!(
+            out,
+            "{place} of the export {} holds a code address, and a code address may not cross to C",
+            export_text(names, *export)
+        ),
+        RirErrorKind::ExportInACycle { export } => write!(
+            out,
+            "the export {} names a function in a cycle, and C reaches a function through the plain convention",
+            export_text(names, *export)
+        ),
+        RirErrorKind::ExportTypes { export } => write!(
+            out,
+            "the C types of the export {} do not hold what its function takes and gives back",
+            export_text(names, *export)
+        ),
+        RirErrorKind::ExportName { export } => write!(
+            out,
+            "the name of the export {} is not one C has for it alone",
+            export_text(names, *export)
+        ),
         RirErrorKind::CodeInACycle(id) => write!(
             out,
             "the function {} is in a cycle, and the address of a function is called with the plain convention",
@@ -2394,6 +2527,12 @@ fn ctor_text(names: Option<&Program>, variant: VariantId, ctor: u32) -> String {
 fn layout_text(names: Option<&Program>, id: LayoutId) -> String {
     let found = names.and_then(|program| program.layout(id));
     id_text(names, id.index(), found.map(|def| def.name.as_str()))
+}
+
+/// How an export reads in a message.
+fn export_text(names: Option<&Program>, index: u32) -> String {
+    let found = names.and_then(|program| program.exports.get(index as usize));
+    id_text(names, index, found.map(|export| export.name.as_str()))
 }
 
 /// How a symbol reads in a message.

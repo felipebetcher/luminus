@@ -5,10 +5,11 @@
 //! program the verifier in `rir::verify` accepted; on one it did not it gives
 //! back [`EmitError::Broken`] with the place, and it never panics. A
 //! `callsymbol` that hands a struct over or takes one back crosses in the C
-//! ABI of [`crate::abi`].
+//! ABI of [`crate::abi`], and so does an export, which C calls.
 
 pub mod atomic;
 pub mod data;
+pub mod export;
 pub mod facts;
 pub mod func;
 pub mod intrinsic;
@@ -17,16 +18,17 @@ pub mod text;
 pub mod ty;
 pub mod variant;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use crate::layout::{LayoutError, Layouts, Target};
+use crate::llvm::export::{alias_text, entry_text};
 use crate::llvm::func::{Collected, convention, function_text};
 use crate::llvm::text::string_constant;
 use crate::llvm::ty::symbol_declaration;
 use crate::llvm::variant::spell_bytes;
 use crate::rir::build::is_name;
-use crate::rir::{FuncId, Program, SymbolId};
+use crate::rir::{Export, FuncId, Program, SymbolId};
 
 /// What the emitter may rely on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -116,6 +118,7 @@ pub fn emit_for(
         bodies.push('\n');
         bodies.push_str(&thread_entry(program, FuncId::new(*index))?);
     }
+    bodies.push_str(&exports(program, &layouts, dialect, &collected)?);
     if let Some(main) = program.main {
         bodies.push('\n');
         bodies.push_str(&c_main(program, main)?);
@@ -175,6 +178,15 @@ fn declarations(
                 symbol.name
             )));
         }
+        // An export of that name is its definition, and LLVM takes a name
+        // once.
+        if program
+            .exports
+            .iter()
+            .any(|export| export.name == symbol.name)
+        {
+            continue;
+        }
         if collected
             .intrinsics
             .c_names()
@@ -191,6 +203,51 @@ fn declarations(
             ));
         }
         let _ = writeln!(out, "{}", symbol_declaration(program, layouts, symbol)?);
+    }
+    Ok(out)
+}
+
+/// The exports, each with a blank line before it: the entry of the first of
+/// each function, and an alias of it for another of the same function with
+/// the same C types (`lang.md` 5).
+fn exports(
+    program: &Program,
+    layouts: &Layouts,
+    dialect: Dialect,
+    collected: &Collected,
+) -> Result<String, EmitError> {
+    let mut out = String::new();
+    let mut names = BTreeSet::new();
+    let mut entries: BTreeMap<u32, Vec<(&Export, String)>> = BTreeMap::new();
+    for export in &program.exports {
+        let name = export.name.as_str();
+        if !names.insert(name) {
+            return Err(EmitError::Broken(format!(
+                "two exports are called `{name}`"
+            )));
+        }
+        if program.main.is_some() && name == "main" {
+            return Err(EmitError::Broken(
+                "an export is called `main`, which is the entry point of the program".to_string(),
+            ));
+        }
+        if collected.intrinsics.c_names().any(|taken| taken == name) {
+            return Err(EmitError::Broken(format!(
+                "an export is called `{name}`, which the program calls as a function of C"
+            )));
+        }
+        out.push('\n');
+        let of_function = entries.entry(export.func.index()).or_default();
+        let same = of_function
+            .iter()
+            .find(|(first, _)| first.params == export.params && first.result == export.result);
+        if let Some((first, ty)) = same {
+            out.push_str(&alias_text(export, first, ty));
+            continue;
+        }
+        let entry = entry_text(program, layouts, dialect, export)?;
+        out.push_str(&entry.text);
+        of_function.push((export, entry.ty));
     }
     Ok(out)
 }

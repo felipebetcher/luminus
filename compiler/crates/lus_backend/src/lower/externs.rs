@@ -164,6 +164,7 @@ use super::erase::{Presence, open_fields};
 use super::leaves::{IntegerKey, LeafError, Leaves, integer_key};
 use super::{LowerError, NoLayout};
 use crate::rir::build::{BuildError, Builder, FunctionBuilder, is_name};
+use crate::rir::verify::crosses;
 use crate::rir::{
     BlockId, CArg, CType, CheckedOp, Compare, CtorDef, End, FuncId, IntOp, Lay, LayoutId, Op,
     Order, SymbolId, Ty, ValueId, VariantId, Wrap,
@@ -724,6 +725,9 @@ impl Row {
         })
     }
 }
+
+/// The C types a function takes and the one it gives back.
+pub type Prototype = (Vec<CType>, Option<CType>);
 
 /// One argument of a call of an extern, as the lowering of a body has it.
 #[derive(Clone, Debug)]
@@ -1334,6 +1338,46 @@ impl Externs {
         let result = ask.ctype(ask.call.result)?;
         let symbol = self.declare(ask, &name, ctypes, result)?;
         Ok(Kind::Symbol { symbol, params })
+    }
+
+    /// The C prototype of a definition C calls, read as the prototype of a
+    /// symbol is: one C type for each binder that holds a leaf, and the C
+    /// type of the result (`lang.md` 5). `call` holds the binders and the
+    /// result of the definition, and names it where an extern stands.
+    ///
+    /// `None` when the definition has no C type: it takes or gives back an
+    /// array by value, which C passes none of, or a code address, which C
+    /// would call with its own convention, or a struct of more leaves than
+    /// cross.
+    pub fn prototype(
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        names: &dyn Fn(Name) -> String,
+        leaves: &mut Leaves,
+        call: &ExternCall<'_>,
+    ) -> Result<Option<Prototype>, LowerError> {
+        let mut ask = Ask {
+            cx,
+            levels,
+            names,
+            leaves,
+            call,
+        };
+        let mut params = Vec::new();
+        for arg in call.args {
+            if arg.presence != Presence::Leaves {
+                continue;
+            }
+            match ask.crossing(&arg.ty)? {
+                Some(Some(ctype)) => params.push(ctype),
+                Some(None) => {}
+                None => return Ok(None),
+            }
+        }
+        let Some(result) = ask.crossing(call.result)? else {
+            return Ok(None);
+        };
+        Ok(Some((params, result)))
     }
 
     /// The symbol of one of the fixed C functions, declared the first time.
@@ -1952,6 +1996,32 @@ impl Ask<'_, '_> {
             id,
             def.ctors.iter().map(|ctor| ctor.fields.clone()).collect(),
         ))
+    }
+
+    /// The C type a value of a type crosses as when C calls the program:
+    /// `Some(None)` when it has no leaf and nothing crosses, and `None` when
+    /// it has no C type.
+    fn crossing(&mut self, ty: &Value) -> Result<Option<Option<CType>>, LowerError> {
+        if self.leaves_of(ty)?.is_empty() {
+            return Ok(Some(None));
+        }
+        let forced =
+            force(self.cx, ty.clone()).map_err(|_| self.internal("a type that is no type"))?;
+        if !matches!(forced, Value::Lent(..)) {
+            let lay = self.lay_of(ty)?;
+            let mut held = &lay;
+            while let Lay::Unaligned(of) = held {
+                held = of;
+            }
+            if matches!(held, Lay::Array { .. }) {
+                return Ok(None);
+            }
+        }
+        let Some(ctype) = self.ctype(ty)? else {
+            return Ok(Some(None));
+        };
+        let program = self.leaves.builder().program();
+        Ok(crosses(program, ctype).then_some(Some(ctype)))
     }
 
     /// The C type of a value of a type, or `None` when it has no leaf.

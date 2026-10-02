@@ -17,7 +17,7 @@ use std::time::Duration;
 use lus_backend::driver::{self, BuildJob, Clang, OptLevel};
 use lus_backend::layout::Target;
 use lus_backend::llvm::{EmitOptions, emit_for};
-use lus_backend::lower::lower;
+use lus_backend::lower::{Entries, Exported, lower_entries};
 use lus_backend::rir::Program;
 use lus_backend::rir::print::print_program;
 use lus_core::ids::{GlobalId, Name};
@@ -232,9 +232,36 @@ fn lowered(
             .unwrap_or_else(|| "_".to_string())
     };
     let info = run.check_info().clone();
+    // The `pub` definitions of the file that holds `main` are C symbols
+    // (`lang.md` 5): the lowering is told which they are, by name.
+    let public: Vec<(GlobalId, String)> = run
+        .definitions()
+        .iter()
+        .filter(|defined| defined.module == module.id)
+        .filter(|defined| {
+            session
+                .items(module.id)
+                .get(defined.item.index as usize)
+                .is_some_and(|item| item.is_pub)
+        })
+        .map(|defined| (defined.global, run.ctx().text_of(defined.name)))
+        .collect();
+    let exports: Vec<Exported<'_>> = public
+        .iter()
+        .map(|(global, name)| Exported {
+            global: *global,
+            name,
+        })
+        .collect();
+    let entries = Entries {
+        main: Some(main),
+        exports: &exports,
+        ..Entries::default()
+    };
     let lowered = {
         let (cx, levels) = run.ctx_mut().core_mut();
-        lower(cx, levels, &info, &names, &global_name, main, target)
+        lower_entries(cx, levels, &info, &names, &global_name, entries, target)
+            .map(|(program, _)| program)
     };
     clock.lap("lower");
     lowered.map_err(|errors| {

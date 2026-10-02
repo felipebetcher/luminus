@@ -8,7 +8,7 @@
 
 use super::parse::MOST_ARRAY_DEPTH;
 use super::{
-    Block, BlockId, CArg, CType, CtorDef, DataDef, DataId, Datum, End, FuncId, Function,
+    Block, BlockId, CArg, CType, CtorDef, DataDef, DataId, Datum, End, Export, FuncId, Function,
     FunctionFacts, Inst, Lay, LayoutId, Op, ParamFacts, Program, StringId, StructDef, Symbol,
     SymbolId, Ty, ValueId, VariantDef, VariantId,
 };
@@ -405,6 +405,40 @@ impl Builder {
         }
     }
 
+    /// Makes a function one that C calls under `name`, with these C types.
+    /// That the types are the function's is the verifier's to say.
+    pub fn export(
+        &mut self,
+        name: &str,
+        func: FuncId,
+        params: Vec<CType>,
+        result: Option<CType>,
+    ) -> Result<(), BuildError> {
+        if !is_name(name) {
+            return Err(BuildError::BadName {
+                what: "export",
+                name: name.to_string(),
+            });
+        }
+        if self.program.exports.iter().any(|taken| taken.name == name) {
+            return Err(BuildError::NameTaken {
+                what: "export",
+                name: name.to_string(),
+            });
+        }
+        self.check_func(func)?;
+        for ctype in params.iter().chain(result.iter()) {
+            self.check_ctype(*ctype)?;
+        }
+        self.program.exports.push(Export {
+            name: name.to_string(),
+            func,
+            params,
+            result,
+        });
+        Ok(())
+    }
+
     /// Says where the program starts.
     pub fn set_main(&mut self, func: FuncId) -> Result<(), BuildError> {
         self.check_func(func)?;
@@ -583,6 +617,14 @@ impl FunctionBuilder<'_> {
             op,
         });
         Ok(results)
+    }
+
+    /// The instructions of the open block so far, in order, or `None` when
+    /// no block is open.
+    pub fn open_insts(&self) -> Option<&[Inst]> {
+        self.blocks
+            .get(self.open?)
+            .map(|block| block.insts.as_slice())
     }
 
     /// Ends the open block and closes it.

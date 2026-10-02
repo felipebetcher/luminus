@@ -207,6 +207,40 @@ impl Instances {
         Ok(Instance { global, args: out })
     }
 
+    /// True when a global has one instance, the one that fixes nothing: no
+    /// binder of its signature is a `Type` binder, a family binder or a key.
+    /// Only such a definition has one C type (`lang.md` 5).
+    pub fn has_one_instance(&self, cx: &mut Cx, global: GlobalId) -> Result<bool, LowerError> {
+        let decl = *cx.signature().global(global).ok_or(internal(
+            Origin::CHECKER,
+            "a global the signature does not hold",
+        ))?;
+        let origin = origin_of(cx, decl.ty);
+        let fail = |error| core_error(origin, error);
+        let ty = force(cx, eval(cx, &Env::empty(), decl.ty).map_err(fail)?).map_err(fail)?;
+        let Value::Pi(closure, _) = ty else {
+            return Ok(true);
+        };
+        let written: Vec<bool> = cx
+            .store()
+            .telescope(closure.telescope)
+            .ok_or(internal(origin, "a telescope the store does not hold"))?
+            .iter()
+            .map(|binder| binder.key)
+            .collect();
+        let arity = cx.store().telescope_len(closure.telescope);
+        let fresh: Vec<Value> = (0..arity).map(|place| Value::var(Lvl(place))).collect();
+        let binders = open_telescope(cx, &closure, &fresh, 0).map_err(fail)?;
+        let depth = Lvl(arity);
+        for (binder, key) in binders.iter().zip(&written) {
+            let binder_ty = force(cx, binder.ty.clone()).map_err(fail)?;
+            if *key || is_type_or_family(cx, depth, &binder_ty).map_err(fail)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// Takes an instance a call asks for: its number, new or known, and onto
     /// the worklist when it is new.
     ///

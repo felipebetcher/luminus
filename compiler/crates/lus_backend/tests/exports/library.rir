@@ -1,0 +1,116 @@
+// library.rir
+// A program with no `main`: C has it, in caller.c beside this file, and
+// calls every export below.
+// What it shows: a function of the program under the name the linker sees,
+// taking what C hands it and giving back what C takes. A word, a signed
+// integer narrower than a register, and a variant with no field cross on
+// their own; a struct of two words crosses in registers and one of three
+// through memory, both ways; a struct narrower than a word crosses as the
+// bytes it has; a variant with fields crosses as its tag and its payload;
+// and an address is read through.
+// What it stands for: a `pub` definition of the root module is a C symbol,
+// and a second name of one function is an alias of the first (lang.md 5).
+
+variant Dec { yes; no; }
+variant Shape { dot; box(i64, i64); }
+layout Pair = struct { i64, i64 }
+layout Triple = struct { i64, i64, i64 }
+layout Small = struct { i8, i16 }
+layout Mixed = struct { ptr, i32, i8 }
+
+function add(v0: i64, v1: i64) -> (i64) {
+b0(v0: i64, v1: i64):
+    v2 = add v0, v1
+    return v2
+}
+
+function swap(v0: i64, v1: i64) -> (i64, i64) {
+b0(v0: i64, v1: i64):
+    return v1, v0
+}
+
+function rotate(v0: i64, v1: i64, v2: i64) -> (i64, i64, i64) {
+b0(v0: i64, v1: i64, v2: i64):
+    return v1, v2, v0
+}
+
+function bump(v0: i8, v1: i16) -> (i8, i16) {
+b0(v0: i8, v1: i16):
+    v2 = const i8 1
+    v3 = int add i8 v0, v2
+    v4 = const i16 1
+    v5 = int add i16 v1, v4
+    return v3, v5
+}
+
+function halve(v0: i16) -> (i16) {
+b0(v0: i16):
+    v1 = const i16 1
+    v2 = int ashr i16 v0, v1
+    return v2
+}
+
+function below(v0: i64, v1: i64) -> (Dec) {
+b0(v0: i64, v1: i64):
+    v2 = less v0, v1 : Dec
+    return v2
+}
+
+function pick(v0: Dec, v1: i64, v2: i64) -> (i64) {
+b0(v0: Dec, v1: i64, v2: i64):
+    switch v0 { yes => b1, no => b2 }
+b1():
+    return v1
+b2():
+    return v2
+}
+
+function area(v0: Shape) -> (i64) {
+b0(v0: Shape):
+    switch v0 { dot => b1, box => b2 }
+b1():
+    v1 = const 0
+    return v1
+b2(v2: i64, v3: i64):
+    v4 = mul v2, v3
+    return v4
+}
+
+function square(v0: i64) -> (Shape) {
+b0(v0: i64):
+    v1 = make Shape.box(v0, v0)
+    return v1
+}
+
+function through(v0: ptr, v1: i32, v2: i8) -> (ptr, i32, i8) {
+b0(v0: ptr, v1: i32, v2: i8):
+    v3 = load v0 : i64
+    v4 = convert i64 to i32 v3
+    v5 = int add i32 v1, v4
+    return v0, v5, v2
+}
+
+function seven(v0: i64, v1: i64, v2: i64, v3: i64, v4: i64, v5: i64, v6: i64, v7: i64) -> (i64) {
+b0(v0: i64, v1: i64, v2: i64, v3: i64, v4: i64, v5: i64, v6: i64, v7: i64):
+    v8 = sub v6, v7
+    return v8
+}
+
+function nothing() -> () {
+b0():
+    return
+}
+
+export lus_add(i64, i64) -> i64 = add
+export lus_sum(i64, i64) -> i64 = add
+export lus_swap(Pair) -> Pair = swap
+export lus_rotate(Triple) -> Triple = rotate
+export lus_bump(Small) -> Small = bump
+export lus_halve(signed i16) -> signed i16 = halve
+export lus_below(i64, i64) -> Dec = below
+export lus_pick(Dec, i64, i64) -> i64 = pick
+export lus_area(Shape) -> i64 = area
+export lus_square(i64) -> Shape = square
+export lus_through(Mixed) -> Mixed = through
+export lus_seven(i64, i64, i64, i64, i64, i64, Pair) -> i64 = seven
+export lus_nothing() = nothing
