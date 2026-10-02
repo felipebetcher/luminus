@@ -139,10 +139,6 @@ impl Rename {
                 let len = self.value(cx, depth, &parts.1, next)?;
                 Ok(add(cx, Term::Array(elem, len)))
             }
-            // Nothing the elaborator builds evaluates to one of these.
-            Value::Lent(..) | Value::Place(_) | Value::Rigid(Head::Memory(_), _) => {
-                Err(CoreError::Malformed.into())
-            }
             Value::Rigid(Head::Var(level), spine) => self.variable(cx, depth, *level, spine, next),
             Value::Rigid(Head::Global(id), spine) => {
                 let base = add(cx, Term::Global(*id));
@@ -410,7 +406,6 @@ impl Rename {
                 role: binder.role,
                 key: binder.key,
                 default,
-                twin_of: None,
             });
             level = Lvl(level.0.saturating_add(1));
         }
@@ -445,7 +440,6 @@ impl Rename {
             ty,
             value,
             body,
-            twin_of: None,
             ..data
         });
         Ok(add(cx, Term::Let(made)))

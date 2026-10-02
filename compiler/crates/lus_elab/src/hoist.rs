@@ -434,7 +434,6 @@ fn wrap(ctx: &mut Ctx, binding: &Binding, rest: TermId) -> Elab<TermId> {
         name: binding.name,
         ty: binding.ty,
         written: Written::None,
-        twin_of: None,
         value: binding.value,
         body,
     });
@@ -727,7 +726,6 @@ pub fn literal_half(
         name: hidden,
         ty,
         written: Written::None,
-        twin_of: None,
         value: call,
         body,
     });
@@ -949,7 +947,6 @@ fn literal_quotient(
         name: hidden,
         ty,
         written: Written::None,
-        twin_of: None,
         value: applied.term,
         body,
     });

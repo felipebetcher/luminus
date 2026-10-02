@@ -845,7 +845,7 @@ pub fn apply_constructor(
             _ => param.clone(),
         });
     }
-    let env = Env::empty().extend_cells(forced);
+    let env = Env::empty().extend(forced);
     let binders = Binders {
         env: env.clone(),
         telescope: decl.fields,

@@ -341,17 +341,6 @@ impl Currying<'_> {
     /// decided" rather than a term whose type nothing can state. A term the
     /// core could not read at all is another matter, and is reported.
     fn type_term(&mut self, term: TermId, rec: u32) -> Result<Option<TermId>, CoreError> {
-        // The content of a cell that a stuck memory term stands for names a
-        // cell the scope of the table may not hold, a field of a ghost most
-        // often (`lang.md` 2.10): it has no type here, and no proof is built
-        // about it.
-        if matches!(
-            self.cx.store().term(term),
-            Some(Term::Val(_) | Term::Read(_))
-        ) && type_of_at(self.cx, self.levels, self.locals, term, rec).is_err()
-        {
-            return Ok(None);
-        }
         let ty = match type_of_at(self.cx, self.levels, self.locals, term, rec) {
             Ok(ty) => ty,
             Err(fault @ (CoreError::TooDeep | CoreError::Malformed)) => return Err(fault),
@@ -627,16 +616,7 @@ fn mentions(cx: &Cx, term: TermId, ix: u32, rec: u32) -> Result<bool, CoreError>
         // The memory terms of `lang.md` 2.10 are not read here yet. One is
         // taken to mention every variable: a position read that way is no
         // congruence, which leaves a hole open and never makes a wrong proof.
-        Term::Array(..)
-        | Term::Ref(..)
-        | Term::Mut(..)
-        | Term::Lend(..)
-        | Term::Read(_)
-        | Term::Write(..)
-        | Term::Val(_)
-        | Term::Place(_)
-        | Term::List(..)
-        | Term::Repeat(..) => Ok(true),
+        Term::Array(..) | Term::List(..) | Term::Repeat(..) => Ok(true),
         // A `const` mentions what its term or its value form does (`lang.md`
         // 2.15).
         Term::Const(written, value) => mentions_any(cx, &[written, value], ix, next),

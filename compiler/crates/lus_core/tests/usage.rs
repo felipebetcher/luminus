@@ -25,7 +25,6 @@ use lus_core::eval::Cx;
 use lus_core::ids::{Class, CtorId, FixId, GlobalId, Ix, Mark, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::signature::GlobalKind;
-use lus_core::term::LendKind;
 use lus_core::term::{
     Binder, BranchData, FixData, FixKind, LetData, MatchData, PiClass, SortClass, Term, Unfold,
     Written,
@@ -75,7 +74,6 @@ fn let_at(
         name,
         ty,
         written: Written::None,
-        twin_of: None,
         value,
         body,
     });
@@ -800,7 +798,6 @@ fn a_binding_counts_its_value_by_its_class() {
         name,
         ty: s.heap,
         written: Written::Ghost,
-        twin_of: None,
         value: kept,
         body: rest,
     });
@@ -918,7 +915,6 @@ fn a_path_bound_to_a_name_written_one_is_one_use_of_the_path() {
             name,
             ty: s.num,
             written: y_written,
-            twin_of: None,
             value,
             body: rest,
         });
@@ -2944,7 +2940,6 @@ fn a_binding_written_zero_whose_value_may_not_end_drops_an_owned_value() {
             name,
             ty,
             written: Written::Ghost,
-            twin_of: None,
             value,
             body: rest,
         });
@@ -3897,15 +3892,6 @@ fn cells() -> Memory {
     m
 }
 
-/// `Unit`, applied to nothing.
-fn unit_of(m: &mut Memory) -> TermId {
-    let unit = m.b.signature.builtins().unit;
-    match unit {
-        Some(id) => m.b.type_con(id),
-        None => panic!("the fixture declares `Unit`"),
-    }
-}
-
 /// What the pass refuses in one body of the memory fixture.
 fn cell_errors(mut m: Memory, body: TermId) -> Vec<UsageError> {
     let mut levels = m.b.level_graph();
@@ -3915,254 +3901,6 @@ fn cell_errors(mut m: Memory, body: TermId) -> Vec<UsageError> {
         Ok(errors) => errors,
         Err(error) => panic!("the core said: {error}"),
     }
-}
-
-/// `a: 0 Place` and a binder of `Ptr(elem, heap, whole, a)`, with `elem`
-/// under `a`, written `written`.
-fn pointer_params(m: &mut Memory, elem: TermId, written: Written) -> Vec<Binder> {
-    let a = m.b.erased("a", m.place_ty);
-    let alloc = m.b.var(0);
-    let ptr = m.ptr_of(elem, m.heap, alloc);
-    let p = m.b.written(written, "p", ptr);
-    vec![a, p]
-}
-
-/// A tuple of two copies of the variable at `ix`, each of type `ty`, where
-/// `ty` and the one under the first field are given.
-fn twice(m: &mut Memory, ix: u32, (ty, ty_under_first): (TermId, TermId)) -> TermId {
-    let first = m.b.binder(Mark::Many, "first", ty);
-    let second = m.b.binder(Mark::Many, "second", ty_under_first);
-    let pair = m.b.tuple_ty(&[first, second]);
-    let one = var(&mut m.b, ix, 30);
-    let other = var(&mut m.b, ix, 31);
-    m.b.tuple(pair, &[one, other])
-}
-
-#[test]
-fn a_reader_is_used_any_number_of_times() {
-    let mut m = cells();
-    // function (a: 0 Place, r: ref u64 over a) { (r, r) }
-    let a = m.b.erased("a", m.place_ty);
-    let at = m.b.abstract_place(0);
-    let reader = m.b.ref_ty(m.u64_ty, at);
-    let r = m.b.binder(Mark::Many, "r", reader);
-    // The field types stand under `a` and `r`, and the second one under the
-    // first field too.
-    let at = m.b.abstract_place(1);
-    let field = m.b.ref_ty(m.u64_ty, at);
-    let at = m.b.abstract_place(2);
-    let later = m.b.ref_ty(m.u64_ty, at);
-    let body = twice(&mut m, 0, (field, later));
-    let body = m.b.lam(&[a, r], body);
-    assert_eq!(cell_errors(m, body), Vec::new());
-}
-
-#[test]
-fn a_writer_may_die_unused() {
-    let mut m = cells();
-    let a = m.b.erased("a", m.place_ty);
-    let at = m.b.abstract_place(0);
-    let writer = m.b.mut_ty(m.u64_ty, at);
-    let w = m.b.binder(Mark::Many, "w", writer);
-    let body = m.b.u64_lit(0);
-    let body = m.b.lam(&[a, w], body);
-    assert_eq!(cell_errors(m, body), Vec::new());
-}
-
-#[test]
-fn a_writer_is_used_at_most_once_whole() {
-    let mut m = cells();
-    let a = m.b.erased("a", m.place_ty);
-    let at = m.b.abstract_place(0);
-    let writer = m.b.mut_ty(m.u64_ty, at);
-    let w = m.b.binder(Mark::Many, "w", writer);
-    let at = m.b.abstract_place(1);
-    let field = m.b.mut_ty(m.u64_ty, at);
-    let at = m.b.abstract_place(2);
-    let later = m.b.mut_ty(m.u64_ty, at);
-    let body = twice(&mut m, 0, (field, later));
-    let body = m.b.lam(&[a, w], body);
-    let errors = cell_errors(m, body);
-    let error = only(&errors);
-    refused(error, CheckCode::Usage, 31, None);
-    assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
-}
-
-#[test]
-fn a_read_through_a_pointer_uses_no_value_of_it() {
-    let mut m = cells();
-    // function (a: 0 Place, p: Ptr(u64, heap, whole, a)) {
-    //     x = p.val; y = p.val; p
-    // }
-    let elem = m.u64_ty;
-    let params = pointer_params(&mut m, elem, Written::None);
-    let p = m.b.cell(0);
-    let pointee = m.b.val_place(p);
-    let first = m.b.read(pointee);
-    let p = m.b.cell(1);
-    let pointee = m.b.val_place(p);
-    let second = m.b.read(pointee);
-    let back = var(&mut m.b, 2, 20);
-    let inner = let_at(&mut m.b, 11, "y", m.u64_ty, second, back);
-    let body = let_at(&mut m.b, 10, "x", m.u64_ty, first, inner);
-    let body = m.b.lam(&params, body);
-    let errors = cell_errors(m, body);
-    // `x` and `y` are `u64`, which may go unused.
-    assert_eq!(errors, Vec::new());
-}
-
-#[test]
-fn a_read_through_a_ghost_pointer_is_a_runtime_use_of_an_erased_path() {
-    let mut m = cells();
-    let elem = m.u64_ty;
-    let params = pointer_params(&mut m, elem, Written::Ghost);
-    let p = m.b.cell(0);
-    let pointee = m.b.val_place(p);
-    let body = m.b.add_at(Term::Read(pointee), Origin(20));
-    let body = m.b.lam(&params, body);
-    let errors = cell_errors(m, body);
-    let error = only(&errors);
-    refused(error, CheckCode::Usage, 20, Some(ErasedKind::ErasedPath));
-    assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Erased));
-}
-
-/// `function (buf: [Heap; 1]) { body }`, with `body` made from the place of
-/// `buf[0]` under one binder more than `buf`.
-fn array_of_heaps(m: &mut Memory, body: impl Fn(&mut Memory) -> TermId) -> TermId {
-    let one = m.b.nat_lit(1);
-    let array = m.b.array(m.heap_ty, one);
-    let buf = m.b.binder(Mark::Many, "buf", array);
-    let body = body(m);
-    m.b.lam(&[buf], body)
-}
-
-/// `buf[0]`, with `buf` at `ix`.
-fn first_cell(m: &mut Memory, ix: u32) -> lus_core::ids::PlaceId {
-    let buf = m.b.cell(ix);
-    let zero = m.b.u64_lit(0);
-    m.b.index_place(buf, zero)
-}
-
-#[test]
-fn a_read_of_a_cell_of_an_array_mentions_the_array_and_uses_no_value_of_it() {
-    let mut m = cells();
-    // function (buf: [Heap; 1]) { buf[0] }: a cell of an array has a twin, so
-    // the read moves nothing out of `buf`, which is then never used
-    // (`lang.md` 2.10).
-    let body = array_of_heaps(&mut m, |m| {
-        let cell = first_cell(m, 0);
-        m.b.read(cell)
-    });
-    let errors = cell_errors(m, body);
-    assert_eq!(errors.len(), 1);
-    assert!(shows(&errors[0], "count") == &Datum::Text("0 times"));
-}
-
-#[test]
-fn two_reads_of_a_cell_of_an_array_are_no_two_uses_of_it() {
-    let mut m = cells();
-    // function (buf: [Heap; 1]) { h = buf[0]; buf[0] }: whether the second
-    // read finds the cell full is the content's to say, not the usage's.
-    let body = array_of_heaps(&mut m, |m| {
-        let cell = first_cell(m, 0);
-        let first = m.b.read(cell);
-        let cell = first_cell(m, 1);
-        let second = m.b.add_at(Term::Read(cell), Origin(21));
-        let heap = m.heap_ty;
-        let_at(&mut m.b, 10, "h", heap, first, second)
-    });
-    let errors = cell_errors(m, body);
-    // `h` is never used, and neither is `buf`.
-    assert_eq!(errors.len(), 2);
-    assert!(
-        errors
-            .iter()
-            .all(|error| shows(error, "count") != &Datum::Text("more than once"))
-    );
-}
-
-#[test]
-fn a_write_uses_the_value_it_writes() {
-    let mut m = cells();
-    // function (a: 0 Place, p: Ptr(Heap, heap, whole, a), h: Heap) {
-    //     p.val = h; p
-    // }
-    let elem = m.heap_ty;
-    let mut params = pointer_params(&mut m, elem, Written::None);
-    let h = m.b.binder(Mark::Many, "h", m.heap_ty);
-    params.push(h);
-    let p = m.b.cell(1);
-    let pointee = m.b.val_place(p);
-    let value = var(&mut m.b, 0, 12);
-    let write = m.b.write(pointee, value);
-    let back = var(&mut m.b, 2, 20);
-    let unit = unit_of(&mut m);
-    let body = let_at(&mut m.b, 10, "done", unit, write, back);
-    let body = m.b.lam(&params, body);
-    assert_eq!(cell_errors(m, body), Vec::new());
-}
-
-#[test]
-fn a_value_written_twice_is_used_twice() {
-    let mut m = cells();
-    let elem = m.heap_ty;
-    let mut params = pointer_params(&mut m, elem, Written::None);
-    let h = m.b.binder(Mark::Many, "h", m.heap_ty);
-    params.push(h);
-    let p = m.b.cell(1);
-    let pointee = m.b.val_place(p);
-    let value = var(&mut m.b, 0, 12);
-    let first = m.b.write(pointee, value);
-    let p = m.b.cell(2);
-    let pointee = m.b.val_place(p);
-    let value = var(&mut m.b, 1, 13);
-    let second = m.b.write(pointee, value);
-    let back = var(&mut m.b, 3, 20);
-    let unit = unit_of(&mut m);
-    let inner = let_at(&mut m.b, 11, "again", unit, second, back);
-    let unit = unit_of(&mut m);
-    let body = let_at(&mut m.b, 10, "done", unit, first, inner);
-    let body = m.b.lam(&params, body);
-    let errors = cell_errors(m, body);
-    let error = only(&errors);
-    assert_eq!(error.error.code, CheckCode::Usage);
-    assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
-}
-
-#[test]
-fn a_lend_moves_nothing_out_of_its_cell() {
-    let mut m = cells();
-    // function (h: Heap) { r = ref h; h }
-    let h = m.b.binder(Mark::Many, "h", m.heap_ty);
-    let cell = m.b.cell(0);
-    let lend = m.b.lend(LendKind::Ref, cell);
-    let cell = m.b.cell(0);
-    let reader = m.b.ref_ty(m.heap_ty, cell);
-    let back = var(&mut m.b, 1, 20);
-    let body = let_at(&mut m.b, 10, "r", reader, lend, back);
-    let body = m.b.lam(&[h], body);
-    assert_eq!(cell_errors(m, body), Vec::new());
-}
-
-#[test]
-fn a_lambda_that_reads_through_a_pointer_outside_captures_it() {
-    let mut m = cells();
-    // function (a: 0 Place, p: Ptr(u64, heap, whole, a)) {
-    //     f = function () { p.val }; p
-    // }
-    let elem = m.u64_ty;
-    let params = pointer_params(&mut m, elem, Written::None);
-    let p = m.b.cell(0);
-    let pointee = m.b.val_place(p);
-    let read = m.b.add_at(Term::Read(pointee), Origin(15));
-    let inner = lam_at(&mut m.b, 14, &[], read);
-    let returns = m.b.pi(&[], m.u64_ty);
-    let back = var(&mut m.b, 1, 20);
-    let body = let_at(&mut m.b, 10, "f", returns, inner, back);
-    let body = m.b.lam(&params, body);
-    let errors = cell_errors(m, body);
-    let error = only(&errors);
-    refused(error, CheckCode::CapturesARuntimeVariable, 15, None);
 }
 
 #[test]
@@ -4205,77 +3943,6 @@ fn a_list_uses_each_element_once() {
     assert_eq!(cell_errors(m, body), Vec::new());
 }
 
-#[test]
-fn the_content_of_a_cell_as_a_whole_body_is_a_use_of_an_erased_path() {
-    let mut m = cells();
-    let elem = m.u64_ty;
-    let params = pointer_params(&mut m, elem, Written::None);
-    let p = m.b.cell(0);
-    let val = m.b.add_at(Term::Val(p), Origin(15));
-    let body = m.b.lam(&params, val);
-    let errors = cell_errors(m, body);
-    // `p` is never used, and the content stands where a value runs.
-    assert!(errors.iter().any(
-        |error| error.error.origin == Origin(15) && error.kind == Some(ErasedKind::ErasedPath)
-    ));
-}
-
-/// `(first, second)` at the tuple type whose two fields have the type `ty`
-/// written under `a` at index `at`, and one more binder for the second.
-fn pair_of(m: &mut Memory, lent: bool, at: u32, (first, second): (TermId, TermId)) -> TermId {
-    let field = |m: &mut Memory, ix: u32| {
-        if lent {
-            let place = m.b.abstract_place(ix);
-            m.b.mut_ty(m.u64_ty, place)
-        } else {
-            let alloc = m.b.var(ix);
-            m.ptr_of(m.u64_ty, m.heap, alloc)
-        }
-    };
-    let one = field(m, at);
-    let other = field(m, at.saturating_add(1));
-    let one = m.b.binder(Mark::Many, "first", one);
-    let other = m.b.binder(Mark::Many, "second", other);
-    let pair = m.b.tuple_ty(&[one, other]);
-    m.b.tuple(pair, &[first, second])
-}
-
-#[test]
-fn a_read_of_a_local_with_no_twin_uses_it_at_the_class_of_its_content() {
-    // function (a: 0 Place, p: Ptr(u64, heap, whole, a)) { (read p, p) }
-    // `p` holds a `1` value and has no twin: the read moves it out, and the
-    // second mention is a second use.
-    let mut m = cells();
-    let elem = m.u64_ty;
-    let params = pointer_params(&mut m, elem, Written::None);
-    let p = m.b.cell(0);
-    let read = m.b.add_at(Term::Read(p), Origin(30));
-    let again = var(&mut m.b, 0, 31);
-    let body = pair_of(&mut m, false, 1, (read, again));
-    let body = m.b.lam(&params, body);
-    let errors = cell_errors(m, body);
-    let error = only(&errors);
-    refused(error, CheckCode::Usage, 31, None);
-    assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
-
-    // function (a: 0 Place, w: mut u64 over a) { (read w, read w) }: a read
-    // of a writer is a use of it, and a writer is used at most once.
-    let mut m = cells();
-    let a = m.b.erased("a", m.place_ty);
-    let at = m.b.abstract_place(0);
-    let writer = m.b.mut_ty(m.u64_ty, at);
-    let w = m.b.binder(Mark::Many, "w", writer);
-    let cell = m.b.cell(0);
-    let first = m.b.add_at(Term::Read(cell), Origin(30));
-    let cell = m.b.cell(0);
-    let second = m.b.add_at(Term::Read(cell), Origin(31));
-    let body = pair_of(&mut m, true, 1, (first, second));
-    let body = m.b.lam(&[a, w], body);
-    let errors = cell_errors(m, body);
-    let error = only(&errors);
-    refused(error, CheckCode::Usage, 31, None);
-}
-
 // ---- the fourth class ----------------------------------------------------------
 
 /// What the pass refuses in a definition of the type `ty` whose body is
@@ -4285,7 +3952,7 @@ fn defined(t: &mut Tokens, ty: TermId, body: TermId) -> (Vec<UsageError>, CheckI
     let mut levels = t.b.level_graph();
     let mut cx = t.b.take_cx();
     let mut info = CheckInfo::default();
-    match check_global(&mut cx, &mut levels, &mut info, &[id], id) {
+    match check_global(&mut cx, &mut levels, &mut info, id) {
         Ok(errors) => (errors, info),
         Err(error) => panic!("the core said: {error}"),
     }

@@ -119,7 +119,7 @@ fn token_type(b: &mut Builder, name: &str) -> (GlobalId, TermId) {
 }
 
 /// `extern name: function (T: Type) -> Type;`, a declared type former such as
-/// `Thread`, and in the backend's table when `in_table` says so, as `Ptr` is.
+/// `Thread`, and in the backend's table when `in_table` says so, as `Ref` is.
 fn one_parameter(b: &mut Builder, name: &str, in_table: bool) -> GlobalId {
     let sort = b.sort();
     let param = b.erased("T", sort);
@@ -127,7 +127,7 @@ fn one_parameter(b: &mut Builder, name: &str, in_table: bool) -> GlobalId {
     let ty = b.pi(&[param], result);
     let id = b.declare_global(name, ty, None, Unfold::Transparent, GlobalKind::Extern);
     if in_table {
-        b.signature.builtins_mut().ptr = Some(id);
+        b.signature.builtins_mut().ref_type = Some(id);
     }
     id
 }
@@ -839,8 +839,8 @@ fn family() -> Family {
     let ty = p.b.pi(&[a], sort);
     let one =
         p.b.declare_global("Q", ty, None, Unfold::Transparent, GlobalKind::Extern);
-    // `Q` stands where `Ptr` does in the backend's table, so it has a size.
-    p.b.signature.builtins_mut().ptr = Some(one);
+    // `Q` stands where `Ref` does in the backend's table, so it has a size.
+    p.b.signature.builtins_mut().ref_type = Some(one);
     Family {
         p,
         no_size,
@@ -1253,43 +1253,4 @@ fn an_array_has_no_size_when_its_element_has_none() {
     assert!(answer(&answers, 0).is_yes());
     // The array has a size because its element has one.
     assert!(matches!(why(answer(&answers, 1)), SizeReason::Extern(_)));
-}
-
-#[test]
-fn a_lend_is_one_word_and_nothing_for_a_token() {
-    let (_, answers) = memory_answers(|m| {
-        let at = m.b.abstract_place(0);
-        let read_number = m.b.ref_ty(m.u64_ty, at);
-        let write_number = m.b.mut_ty(m.u64_ty, at);
-        let read_heap = m.b.ref_ty(m.heap_ty, at);
-        let write_heap = m.b.mut_ty(m.heap_ty, at);
-        vec![read_number, write_number, read_heap, write_heap]
-    });
-    assert!(!answer(&answers, 0).is_yes());
-    assert!(!answer(&answers, 1).is_yes());
-    assert!(answer(&answers, 2).is_yes());
-    assert!(answer(&answers, 3).is_yes());
-}
-
-#[test]
-fn str_has_no_size_and_a_lend_of_it_is_one_word() {
-    let (m, answers) = memory_answers(|m| {
-        let text = m.b.global(m.str_type);
-        let at = m.b.abstract_place(0);
-        let text_again = m.b.global(m.str_type);
-        let lent = m.b.ref_ty(text_again, at);
-        vec![text, lent]
-    });
-    assert!(answer(&answers, 0).is_yes());
-    assert!(matches!(why(answer(&answers, 1)), SizeReason::Extern(id) if *id == m.ptr));
-}
-
-#[test]
-fn a_pointer_is_one_word_whatever_it_points_to() {
-    let (m, answers) = memory_answers(|m| {
-        let alloc = m.b.var(0);
-        let to_heap = m.ptr_of(m.heap_ty, m.heap, alloc);
-        vec![to_heap]
-    });
-    assert!(matches!(why(answer(&answers, 0)), SizeReason::Extern(id) if *id == m.ptr));
 }

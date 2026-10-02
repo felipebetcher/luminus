@@ -27,10 +27,9 @@ use std::fmt::Write as _;
 
 use crate::error::MAX_DEPTH;
 use crate::ids::{Class, CtorId, FixId, GlobalId, Ix, LetId, Mark, MatchId, MetaId, Name};
-use crate::ids::{PlaceId, TelescopeId, TermId, TypeConId};
+use crate::ids::{TelescopeId, TermId, TypeConId};
 use crate::signature::Signature;
 use crate::store::TermStore;
-use crate::term::Place as Path;
 use crate::term::Unfold;
 use crate::term::Written;
 use crate::term::{
@@ -314,11 +313,6 @@ enum Place {
 /// How many renamings the printer follows from one name to what it renames.
 const MAX_RENAMINGS: u32 = 64;
 
-/// The name the checker gives a binder it makes, which prints as `_`. A
-/// parameter of type `Place` under this name is the checker's, and one under
-/// any other is the program's.
-const NO_NAME: Name = Name(0);
-
 /// What a term that is nested past `MAX_DEPTH` prints as.
 const TOO_DEEP: &str = "...";
 
@@ -347,10 +341,6 @@ struct Slot {
     role: Role,
     name: Name,
     default: Option<TermId>,
-    /// True for a parameter the checker made, which the source never writes:
-    /// a twin, and a `Place` such as the allocation of a `Ptr` or the cell of
-    /// a lend field.
-    never: bool,
     /// True for a parameter that is a type: a some-type writes it, where it
     /// leaves any other implicit one to be found (`lang.md` 2.3).
     is_type: bool,
@@ -370,7 +360,6 @@ impl Slot {
             role,
             name: binder.name,
             default: binder.default,
-            never: false,
             is_type: false,
         }
     }
@@ -381,7 +370,6 @@ impl Slot {
             role: Role::Implicit,
             name: binder.name,
             default: None,
-            never: false,
             is_type: false,
         }
     }
@@ -574,8 +562,6 @@ impl<'a> Printer<'a> {
             }
             Term::Match(id) => self.match_term(id, next),
             Term::Fix(id) => self.fix(id, next),
-            // A concrete place is written as the path that names it.
-            Term::Place(place) => self.place(place, next),
             Term::Nat(id) => match self.store.nat(id) {
                 Some(value) => {
                     let _ = write!(self.out, "{value}");
@@ -607,20 +593,6 @@ impl<'a> Printer<'a> {
                 self.term(len, Place::Top, next);
                 self.out.push(')');
             }
-            Term::Ref(ty, place) => self.lend_type("Ref", ty, place, next),
-            Term::Mut(ty, place) => self.lend_type("Mut", ty, place, next),
-            Term::Lend(kind, place) => {
-                let _ = write!(self.out, "{} ", kind.as_str());
-                self.place(place, next);
-            }
-            Term::Read(place) => self.place(place, next),
-            Term::Write(place, value) => {
-                self.place(place, next);
-                self.out.push_str(" = ");
-                self.term(value, Place::Top, next);
-            }
-            // The content of a cell is written as the source reaches it.
-            Term::Val(pointer) => self.content(pointer, next),
             Term::List(_, items) => {
                 self.out.push('[');
                 for (at, item) in self.store.terms(items).to_vec().into_iter().enumerate() {
@@ -708,100 +680,6 @@ impl<'a> Printer<'a> {
             self.term(*part, Place::Top, depth);
         }
         self.out.push(')');
-    }
-
-    /// A lend type: `Ref e` and `Mut e` with the place `e` it names, `Ref
-    /// Const T` for static data, and `Ref T` where the place is a variable of
-    /// type `Place`, which the source writes as the type of the content of
-    /// any cell (`lang.md` 4.6).
-    fn lend_type(&mut self, word: &str, ty: TermId, place: PlaceId, depth: u32) {
-        self.out.push_str(word);
-        self.out.push(' ');
-        match self.store.place(place) {
-            Some(Path::Static) => {
-                self.out.push_str("Const ");
-                self.term(ty, Place::Head, depth);
-            }
-            Some(Path::Abstract(_)) | None => self.term(ty, Place::Head, depth),
-            Some(Path::Term(term)) => self.term(term, Place::Head, depth),
-            Some(named) => self.path(named, depth),
-        }
-    }
-
-    /// A place, as the source writes it: `p.deref` for the cell a pointer or
-    /// a lend points to, and `p.f` and `p[i]` with the one `deref` a path on
-    /// a pointer implies (`lang.md` 2.10).
-    fn place(&mut self, id: PlaceId, depth: u32) {
-        match self.store.place(id) {
-            Some(place) => self.path(place, depth),
-            None => {
-                let _ = write!(self.out, "<place #{}>", id.index());
-            }
-        }
-    }
-
-    fn path(&mut self, place: Path, depth: u32) {
-        if depth >= MAX_DEPTH {
-            self.out.push_str(TOO_DEEP);
-            return;
-        }
-        let next = depth.saturating_add(1);
-        match place {
-            Path::Cell(ix) | Path::Abstract(ix) => self.variable(ix),
-            Path::Val(inner) => self.content(inner, next),
-            // A place a term gives is that term: a `match` of places.
-            Path::Term(term) => self.term(term, Place::Top, next),
-            Path::Static => self.out.push_str("static"),
-            Path::Proj(inner, _, name) => {
-                self.implied(inner, next);
-                let field = (self.names)(name);
-                let _ = write!(self.out, ".{field}");
-            }
-            Path::Index(inner, index) => {
-                self.implied(inner, next);
-                self.out.push('[');
-                self.term(index, Place::Top, next);
-                self.out.push(']');
-            }
-        }
-    }
-
-    /// The cell the place holds a pointer or a lend to: `p.deref`. A lend is
-    /// a cell like any other, so its variable is written whole
-    /// (`lang.md` 2.10).
-    fn content(&mut self, pointer: PlaceId, depth: u32) {
-        self.place(pointer, depth);
-        self.out.push_str(".deref");
-    }
-
-    /// True for a binder the checker made and the source never writes: a twin,
-    /// which is named by its place, and a `Place` the checker added, which has
-    /// no name. A `Place` the program wrote has one, and is shown.
-    fn is_made_by_checker(&self, binder: &Binder) -> bool {
-        binder.twin_of.is_some() || (binder.name == NO_NAME && self.is_place_type(binder.ty))
-    }
-
-    /// The base of a field or of an index: the pointer itself when the base
-    /// is its content, since the source writes that `deref` once and implied.
-    fn implied(&mut self, id: PlaceId, depth: u32) {
-        match self.store.place(id) {
-            Some(Path::Val(pointer)) => self.place(pointer, depth),
-            _ => self.place(id, depth),
-        }
-    }
-
-    /// A place written on its own under the current scope.
-    fn path_text(&mut self, place: Path, depth: u32) -> String {
-        let around = std::mem::take(&mut self.out);
-        self.path(place, depth);
-        std::mem::replace(&mut self.out, around)
-    }
-
-    /// True when `ty` is the prelude's `Place`.
-    fn is_place_type(&self, ty: TermId) -> bool {
-        let place = self.signature.builtins().place;
-        place.is_some()
-            && matches!(self.store.term(ty), Some(Term::Global(id)) if Some(id) == place)
     }
 
     /// What a coercion the checker inserted stands for: `v` for `.Init(v)` and
@@ -929,7 +807,7 @@ impl<'a> Printer<'a> {
                 args.get(position).and_then(|arg| self.store.term(*arg)),
                 Some(Term::Var(ix)) if ix.0 < left
             );
-            let a_type = *how == Shown::Hidden && slot.is_type && !slot.never;
+            let a_type = *how == Shown::Hidden && slot.is_type;
             let later = *how == Shown::ByValue && after;
             if is_left {
                 *how = Shown::Hidden;
@@ -945,13 +823,7 @@ impl<'a> Printer<'a> {
     fn shown(&self, id: TermId, fun: TermId, texts: &[String]) -> Vec<Shown> {
         let slots = self.slots(fun);
         if self.options.implicits {
-            // A place is never written, not even with the implicit arguments.
-            return (0..texts.len())
-                .map(|position| match slots.get(position) {
-                    Some(slot) if slot.never => Shown::Hidden,
-                    _ => Shown::ByValue,
-                })
-                .collect();
+            return vec![Shown::ByValue; texts.len()];
         }
         // A runtime callee names its runtime binders, and an entry written
         // after them is written by name too (`lang.md` 2.3).
@@ -966,10 +838,6 @@ impl<'a> Printer<'a> {
                 shown.push(Shown::ByValue);
                 continue;
             };
-            if slot.never {
-                shown.push(Shown::Hidden);
-                continue;
-            }
             let how = match slot.role {
                 Role::Named => Shown::ByName(slot.name),
                 Role::Positional if left_out => Shown::After(slot.name),
@@ -1052,7 +920,6 @@ impl<'a> Printer<'a> {
                 .unwrap_or(&[])
                 .iter()
                 .map(|binder| Slot {
-                    never: self.is_made_by_checker(binder),
                     is_type: matches!(self.store.term(binder.ty), Some(Term::Sort(..))),
                     ..Slot::of(binder)
                 })
@@ -1266,13 +1133,6 @@ impl<'a> Printer<'a> {
             if implicit && !self.options.implicits {
                 continue;
             }
-            // An out twin is a field the source never writes.
-            if binders
-                .get(position)
-                .is_some_and(|binder| binder.twin_of.is_some())
-            {
-                continue;
-            }
             if written > 0 {
                 self.out.push_str(", ");
             }
@@ -1303,15 +1163,6 @@ impl<'a> Printer<'a> {
             let _ = write!(self.out, "<let #{}>", id.index());
             return;
         };
-        // A twin is the content of a cell, which the source names by its
-        // place: the binding is not written, and a mention of it is `p.deref`.
-        if let Some(place) = data.twin_of {
-            let text = self.path_text(place, depth);
-            self.scope.push(Entry::plain(text, None));
-            self.term(data.body, Place::Top, depth);
-            self.unbind(1);
-            return;
-        }
         self.out.push_str("{ ");
         let text = self.fresh(data.name);
         let _ = write!(self.out, "{text}: ");
@@ -1589,25 +1440,10 @@ impl<'a> Printer<'a> {
         let binders = self.store.telescope(id).unwrap_or(&[]).to_vec();
         self.out.push_str(prefix);
         self.out.push('(');
-        let mut written = 0;
         for (position, binder) in binders.iter().enumerate() {
-            // A twin and a place the checker added are binders the source
-            // never writes: a twin is named by its place, `p.deref`, and such a
-            // place not at all. A `Place` the program wrote is shown.
-            if let Some(place) = binder.twin_of {
-                let text = self.path_text(place, depth);
-                self.scope.push(Entry::plain(text, None));
-                continue;
-            }
-            if self.is_made_by_checker(binder) {
-                let text = self.fresh(binder.name);
-                self.scope.push(Entry::plain(text, None));
-                continue;
-            }
-            if written > 0 {
+            if position > 0 {
                 self.out.push_str(", ");
             }
-            written += 1;
             self.binder(*binder, depth, inferred.get(position).copied());
         }
         self.out.push(')');

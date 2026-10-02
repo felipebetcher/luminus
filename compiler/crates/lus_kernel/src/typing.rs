@@ -323,16 +323,6 @@ fn type_of_term(
     match node {
         Term::Form(_) => forms::type_of_form(kernel, cx, term, at),
         Term::Array(elem, len) => cells::array_type(kernel, cx, elem, len, at),
-        // An address is a value and the right to use it a token: a term
-        // that names a cell by a place is of no rule of the language
-        // (`lang.md` 2.10).
-        Term::Ref(..)
-        | Term::Mut(..)
-        | Term::Lend(..)
-        | Term::Read(_)
-        | Term::Write(..)
-        | Term::Val(_)
-        | Term::Place(_) => Err(kernel.refuse(at, Why::Malformed)),
         Term::List(elem, items) => {
             let items = store.terms(items).to_vec();
             cells::list_type(kernel, cx, elem, &items, at)
@@ -858,11 +848,6 @@ fn open_telescope(
     let mut inner = cx.clone();
     let mut levels = Vec::with_capacity(list.len());
     for binder in list {
-        // A binder is a variable and nothing more: one the core ties to a
-        // place is of no rule of the language (`lang.md` 2.10).
-        if binder.twin_of.is_some() {
-            return Err(kernel.refuse(place(kernel, binder.ty), Why::Malformed));
-        }
         let level = is_type(kernel, &inner.erased(), binder.ty)?;
         levels.push((level, place(kernel, binder.ty)));
         let ty = eval(kernel, inner.env(), binder.ty)?;
@@ -1237,11 +1222,6 @@ fn let_type(kernel: &mut Kernel, cx: &Context, id: LetId, at: Origin) -> Result<
     let Some(data) = kernel.store.let_data(id) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    // A binding binds a value and nothing more: one the core ties to a
-    // place is of no rule of the language (`lang.md` 2.7, 2.10).
-    if data.twin_of.is_some() {
-        return Err(kernel.refuse(at, Why::Malformed));
-    }
     is_type(kernel, &cx.erased(), data.ty)?;
     let ty = eval(kernel, cx.env(), data.ty)?;
     class::check_written(kernel, cx, data.written, &ty, place(kernel, data.ty))?;

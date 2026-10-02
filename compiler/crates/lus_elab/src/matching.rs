@@ -275,7 +275,6 @@ fn after_the_scrutinee(
             name,
             ty: ty_term,
             written: Written::None,
-            twin_of: None,
             value: subject.term,
             body: term,
         });
@@ -934,7 +933,6 @@ fn close_binding(ctx: &mut Ctx, shape: &Shape<'_>, term: TermId) -> Elab<TermId>
         name: shape.bound_name,
         ty: shape.outer_ty,
         written: Written::None,
-        twin_of: None,
         value: shape.subject.term,
         body: term,
     });
@@ -2013,7 +2011,6 @@ fn close_as(ctx: &mut Ctx, named: Option<Named>, body: TermId) -> Elab<TermId> {
         name: named.name,
         ty: named.ty,
         written: Written::None,
-        twin_of: None,
         value,
         body,
     });
@@ -2124,16 +2121,9 @@ impl Inline<'_> {
                 Term::Form(ctx.cx_mut().store_mut().add_form(made))
             }
             // The memory terms of `lang.md` 2.10 are not built here yet.
-            Term::Array(..)
-            | Term::Ref(..)
-            | Term::Mut(..)
-            | Term::Lend(..)
-            | Term::Read(_)
-            | Term::Write(..)
-            | Term::Val(_)
-            | Term::Place(_)
-            | Term::List(..)
-            | Term::Repeat(..) => return Err(ElabError::Core(CoreError::Malformed)),
+            Term::Array(..) | Term::List(..) | Term::Repeat(..) => {
+                return Err(ElabError::Core(CoreError::Malformed));
+            }
             Term::Const(written, value) => {
                 let (Some(written), Some(value)) = (
                     self.term(ctx, written, depth, mode, next)?,
@@ -2288,7 +2278,6 @@ impl Inline<'_> {
             name: self.name,
             ty,
             written: Written::None,
-            twin_of: None,
             value,
             body,
         });
@@ -2685,7 +2674,6 @@ fn catch_all(ctx: &mut Ctx, shape: &Shape<'_>, case: &Case, rest: Rest<'_, '_>) 
         name,
         ty,
         written: Written::None,
-        twin_of: None,
         value: shape.scrutinee,
         body,
     });

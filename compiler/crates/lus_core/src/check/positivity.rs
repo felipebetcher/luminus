@@ -82,8 +82,8 @@ const NOT_A_TYPE: &str = "in an argument of `f`, which is not a `Type`";
 /// its arguments.
 const IN_A_PARAMETER_OF_SELF: &str = "in a parameter of `D`, which is being defined";
 
-/// Rule 6 for the memory types: the occurrence is in the length of an array or
-/// in the cell a lend names, which are no types.
+/// Rule 6 for the array type: the occurrence is in the length of an array,
+/// which is no type.
 const NOT_AN_ELEMENT: &str =
     "in the length of an array or the cell of a lend, which is not a `Type`";
 
@@ -272,11 +272,9 @@ impl Run<'_> {
             }
             // Rule 6.
             Value::Rigid(Head::Global(id), spine) => self.in_declared(*id, spine, hit, at),
-            // Rule 6 for the memory types: an array and a lend hold their
-            // element as a `Ptr` holds what it points to (`lang.md` 2.10,
-            // 4.6).
+            // Rule 6 for the array type: an array holds its element
+            // (`lang.md` 2.10).
             Value::Array(parts) => self.in_memory(&parts.0, std::slice::from_ref(&parts.1), at),
-            Value::Lent(_, parts) => self.in_memory(&parts.0, &parts.1.values(), at),
             // Rule 7.
             _ => Ok(Some(Reason::new(hit, STUCK))),
         }
@@ -407,8 +405,8 @@ impl Run<'_> {
         Ok(None)
     }
 
-    /// Rule 6 for `[T; n]`, `ref T` and `mut T`: the element is checked, and
-    /// nothing may occur in the length or in the cell.
+    /// Rule 6 for `[T; n]`: the element is checked, and nothing may occur in
+    /// the length.
     fn in_memory(
         &self,
         elem: &Value,
@@ -451,13 +449,6 @@ impl Run<'_> {
                     && self.look.is_param(level)
                 {
                     return Ok(Some(Hit::Param));
-                }
-                // A memory operation that waits holds its place and what it
-                // writes.
-                if let Head::Memory(waits) = &head
-                    && let Some(hit) = self.occurs_in_all(&waits.values(), at)?
-                {
-                    return Ok(Some(hit));
                 }
                 // A built-in form of memory holds its parts.
                 if let Head::Form(form) = &head
@@ -504,19 +495,12 @@ impl Run<'_> {
                 }
                 Ok(None)
             }
-            Value::Place(place) => self.occurs_in_all(&place.values(), at),
             Value::Sort(..)
             | Value::Nat(_)
             | Value::U64(_)
             | Value::Integer(..)
             | Value::Str(_) => Ok(None),
             Value::Array(parts) => self.occurs_in_all(&[parts.0.clone(), parts.1.clone()], at),
-            Value::Lent(_, parts) => {
-                if let Some(hit) = self.occurs(parts.0.clone(), at)? {
-                    return Ok(Some(hit));
-                }
-                self.occurs_in_all(&parts.1.values(), at)
-            }
         }
     }
 

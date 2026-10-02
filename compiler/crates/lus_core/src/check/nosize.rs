@@ -2,13 +2,12 @@
 //! nothing at runtime.
 //!
 //! The five rules are read in the order 3.3 writes them, on the forced type. A
-//! declared type has a size when it is in the backend's table, `u64` and
-//! `Ptr`, and none otherwise; a tuple type has no size when every runtime field has none; a `type`
-//! has no size when every runtime field of every constructor has none and no
-//! two constructors have result types that unify; a function type has a size;
-//! an array `[T; n]` has none when `T` has none; a lend `ref T` or `mut T` is
-//! one word, and none when `T` has none, but a lend of `Str` is one word;
-//! anything else is unknown, which counts as having a size.
+//! declared type has a size when it is in the backend's table, `Integer` and
+//! `Ref`, and none otherwise; a tuple type has no size when every runtime
+//! field has none; a `type` has no size when every runtime field of every
+//! constructor has none and no two constructors have result types that
+//! unify; a function type has a size; an array `[T; n]` has none when `T` has
+//! none; anything else is unknown, which counts as having a size.
 //!
 //! The judgment is asked of an applied type, as `NoSize(Chain(head, items))`
 //! is, so the fields of a `type` are read under the parameters the application
@@ -252,16 +251,6 @@ fn judge(
         // An array is `n` times its element, so it has no size when its
         // element has none (`lang.md` 3.3).
         Value::Array(parts) => judge(cx, levels, depth, &parts.0, taken, rec),
-        // A lend is one word, the address, and none for a type with no size:
-        // a lend of a token is nothing. `Str` has no size of its own, and its
-        // bytes are held behind a lend (`lang.md` 3.3), which is then one
-        // word, as a `Ptr` is.
-        Value::Lent(_, parts) => {
-            if is_str(cx, &parts.0, rec)? {
-                return Ok(NoSize::No(lend_of_str(cx)));
-            }
-            judge(cx, levels, depth, &parts.0, taken, rec)
-        }
         // The frame mark of a cell is a token, and a token occupies nothing
         // (`lang.md` 2.10).
         Value::Rigid(Head::Form(form), spine)
@@ -687,9 +676,9 @@ impl Matcher {
 }
 
 /// Rule 1: a declared type has a size when it is in the backend's table,
-/// `u64` and `Ptr`, and none otherwise (`lang.md` 2.2, 3.3). `Str` is not in
-/// it: it has no size of its own, and its bytes are held behind a lend or a
-/// `Ptr`. A definition that is stuck never unfolds, so nothing of it can be
+/// `Integer` and `Ref`, and none otherwise (`lang.md` 2.2, 3.3). `Str` is not
+/// in it: it has no size of its own, and its bytes are held behind a `Ref`.
+/// A definition that is stuck never unfolds, so nothing of it can be
 /// read.
 fn declared(cx: &Cx, id: GlobalId) -> Result<NoSize, CoreError> {
     let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;
@@ -710,27 +699,6 @@ fn integer(cx: &Cx, ty: &Value, id: GlobalId, rec: u32) -> Result<NoSize, CoreEr
         Some(_) => NoSize::No(SizeReason::Extern(id)),
         None => NoSize::No(SizeReason::Unknown),
     })
-}
-
-/// Whether a type is the declared `Str`, which has no size of its own
-/// (`lang.md` 3.3).
-fn is_str(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
-    let Some(str_type) = cx.signature().builtins().str_type else {
-        return Ok(false);
-    };
-    Ok(matches!(
-        force_at(cx, ty.clone(), rec)?,
-        Value::Rigid(Head::Global(id), spine) if id == str_type && spine.is_empty()
-    ))
-}
-
-/// Why a lend of `Str` has a size: it is an address, one word, as a `Ptr` is,
-/// and `Ptr` is in the backend's table.
-fn lend_of_str(cx: &Cx) -> SizeReason {
-    match cx.signature().builtins().ptr {
-        Some(ptr) => SizeReason::Extern(ptr),
-        None => SizeReason::Unknown,
-    }
 }
 
 /// Whether a declared type is one the backend lays out (`lang.md` 2.2). A
@@ -1226,7 +1194,7 @@ impl Parts<'_> {
             Value::Array(parts) => self.judge(cx, levels, &parts.0, rec),
             // A function is code or nothing, an address is a word, and a
             // type is erased: none holds a token.
-            Value::Pi(..) | Value::Sort(..) | Value::Lent(..) => Ok(Splits::Yes),
+            Value::Pi(..) | Value::Sort(..) => Ok(Splits::Yes),
             // A type variable of `* Type` or of `0 Type` stands for types
             // that hold no token. Any other waits for a hypothesis.
             _ => Ok(match self.class(cx, &forced)? {

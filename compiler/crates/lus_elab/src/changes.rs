@@ -90,7 +90,6 @@ pub fn bind_rebinds(
             name,
             ty,
             written: Written::None,
-            twin_of: None,
             value,
             body: term,
         });

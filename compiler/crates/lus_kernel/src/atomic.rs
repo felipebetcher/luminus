@@ -281,15 +281,6 @@ impl<'k, 'a> Walk<'k, 'a> {
                 }
                 Ok(())
             }
-            // A term that names a cell by a place is of no rule of the
-            // language (`lang.md` 2.10).
-            Term::Read(_)
-            | Term::Write(..)
-            | Term::Place(_)
-            | Term::Ref(..)
-            | Term::Mut(..)
-            | Term::Lend(..)
-            | Term::Val(_) => Err(self.refuse(at, Why::Malformed)),
             Term::List(_, items) => {
                 for &item in store.terms(items) {
                     self.walk(cx, item, scale, state)?;

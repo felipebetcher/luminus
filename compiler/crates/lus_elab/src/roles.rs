@@ -400,8 +400,6 @@ fn formula_at(
         // A tag adds to a token only, and no binder is a token here.
         ClassFormula::Tag(inner) => formula_at(ctx, inner, args, types, next)?,
         ClassFormula::Takes(_) => Class4::Zero,
-        // A region parameter at its own variable is no `static`.
-        ClassFormula::ByRegion(_) => Class4::One,
         // An array holds nothing at length `0`, and a length that is one of
         // the parameters is not known here (`lang.md` 2.10).
         ClassFormula::NonEmpty(at, inner) => {

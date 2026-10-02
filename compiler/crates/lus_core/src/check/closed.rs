@@ -274,13 +274,6 @@ fn mentions(cx: &Cx, term: TermId) -> Result<(Vec<GlobalId>, bool), CoreError> {
             // A memory term or a `const` binds nothing: what it mentions is
             // what its parts mention.
             Term::Array(..)
-            | Term::Ref(..)
-            | Term::Mut(..)
-            | Term::Lend(..)
-            | Term::Read(_)
-            | Term::Write(..)
-            | Term::Val(_)
-            | Term::Place(_)
             | Term::List(..)
             | Term::Repeat(..)
             | Term::Form(_)
@@ -515,17 +508,7 @@ impl Walk<'_> {
         match self.cx.store().term(term).ok_or(CoreError::BadId)? {
             // A memory term and a built-in form of memory need a cell, which
             // no constant has (`lang.md` 2.15): each runs as written.
-            Term::Array(..)
-            | Term::Ref(..)
-            | Term::Mut(..)
-            | Term::Lend(..)
-            | Term::Read(_)
-            | Term::Write(..)
-            | Term::Val(_)
-            | Term::Place(_)
-            | Term::List(..)
-            | Term::Repeat(..)
-            | Term::Form(_) => Ok(Info {
+            Term::Array(..) | Term::List(..) | Term::Repeat(..) | Term::Form(_) => Ok(Info {
                 reaches: true,
                 ..Info::leaf(false)
             }),
@@ -604,10 +587,7 @@ impl Walk<'_> {
                 // A name bound to a value that mentions a runtime variable is
                 // one too (`lang.md` 2.7 and 2.15), and one bound to a value
                 // nothing could compute has no value the checker knows.
-                // A twin is keyed at its place, so a read of that place under
-                // the binding sees the content it was rebound to (`lang.md` 2.10).
-                self.locals
-                    .push_defined_twin(self.cx, ty, value, data.twin_of, next)?;
+                self.locals.push_defined(ty, value);
                 self.push_flags(
                     !value_info.closed() && class.in_program(),
                     value_info.ghostly,

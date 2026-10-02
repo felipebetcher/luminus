@@ -1266,7 +1266,6 @@ fn a_key_in_an_erased_position_is_not_looked_at() {
             name,
             ty,
             written: Written::Ghost,
-            twin_of: None,
             value,
             body,
         });
@@ -1537,7 +1536,6 @@ fn erased_arguments_fields_and_bindings_are_not_run() {
         name,
         ty: nat,
         written: Written::Ghost,
-        twin_of: None,
         value: long,
         body: three,
     });
@@ -2043,7 +2041,6 @@ fn a_binding_that_may_not_end_is_run_even_when_it_is_erased() {
             name,
             ty,
             written: Written::Ghost,
-            twin_of: None,
             value,
             body,
         });

@@ -271,13 +271,6 @@ pub struct Builtins {
     /// `At` of `atomic.lus`: a type as a thread that has seen a view holds
     /// it, which is objective whatever the type is.
     pub at: Option<GlobalId>,
-    /// `static`, the region of memory nothing frees: a `Ptr` into it is
-    /// copied freely (`lang.md` 2.10).
-    pub static_region: Option<GlobalId>,
-    /// `heap`, the region the allocator of the library hands out.
-    pub heap: Option<GlobalId>,
-    /// `stack`, the region of what a frame holds.
-    pub stack: Option<GlobalId>,
     /// `Content` of the prelude, what one cell holds.
     pub content: Option<TypeConId>,
     /// `contents` of the prelude, which reads a list of values as a list of
@@ -285,8 +278,6 @@ pub struct Builtins {
     pub contents: Option<GlobalId>,
     /// `array_len` of `memory.lus`, the length of the content of an array.
     pub array_len: Option<GlobalId>,
-    /// `Place` of the prelude, the type of an identity of a cell.
-    pub place: Option<GlobalId>,
     /// `Le` of the prelude, a `type`.
     pub le: Option<TypeConId>,
     /// `Lt` of the prelude, a function that gives `Le(succ(m), n)`.
@@ -320,7 +311,8 @@ pub struct Builtins {
     pub lex: Option<TypeConId>,
     /// `NoSize` of the prelude, a declared type former.
     pub no_size: Option<GlobalId>,
-    /// `Ptr` of `memory.lus`, an `extern`.
+    /// A declared type former the backend's table holds that no other entry
+    /// names: it has a size whatever it is applied to (`lang.md` 3.3).
     pub ptr: Option<GlobalId>,
     /// `.Uninit`, the constructor of an empty cell, of `Content`.
     pub uninit: Option<CtorId>,
@@ -972,8 +964,8 @@ impl Signature {
     }
 
     /// The names the checker treats specially, to set them as the prelude and
-    /// `machine.lus` are read. It empties every class formula: `Ptr`, `Str`
-    /// and `static` each decide a class.
+    /// `machine.lus` are read. It empties every class formula: `Str`
+    /// decides a class.
     pub fn builtins_mut(&mut self) -> &mut Builtins {
         self.forget_class_formulas();
         &mut self.builtins
@@ -1377,7 +1369,7 @@ mod tests {
         assert_eq!(signature.set_global_ty(id, other), Ok(()));
         assert_eq!(signature.class_formula(nat), None);
         signature.keep_class_formula(nat, kept.clone());
-        signature.builtins_mut().static_region = Some(id);
+        signature.builtins_mut().str_type = Some(id);
         assert_eq!(signature.class_formula(nat), None);
         // A body refused keeps what is there.
         signature.keep_class_formula(nat, kept.clone());

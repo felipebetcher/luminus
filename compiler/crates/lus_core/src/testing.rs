@@ -11,15 +11,15 @@ use num_bigint::BigUint;
 
 use crate::eval::Cx;
 use crate::ids::{Class, CtorId, FixId, GlobalId, Ix, LetId, LevelId, Mark};
-use crate::ids::{MatchId, MetaId, Name, Origin, PlaceId, TelescopeId, TermId, TypeConId};
+use crate::ids::{MatchId, MetaId, Name, Origin, TelescopeId, TermId, TypeConId};
 use crate::level::LevelGraph;
 use crate::meta::MetaStore;
 use crate::print::{PrintOptions, print_term_with};
 use crate::signature::{CtorDecl, GlobalDecl, GlobalKind, Signature, TypeConDecl};
 use crate::store::TermStore;
 use crate::term::{
-    Binder, BranchData, DecidedData, FixData, FixKind, Form, LendKind, LetData, MatchData, PiClass,
-    Place, Range, SortClass, Term, Unfold, Written,
+    Binder, BranchData, DecidedData, FixData, FixKind, Form, LetData, MatchData, PiClass, Range,
+    SortClass, Term, Unfold, Written,
 };
 
 /// One branch of a `match` a test writes.
@@ -260,107 +260,17 @@ impl Builder {
             name,
             ty,
             written,
-            twin_of: None,
             value,
             body,
         });
         self.add(Term::Let(id))
     }
 
-    /// A binding that is the twin of `place`: the content of that cell from
-    /// here on. The body is under it.
-    pub fn twin_let(&mut self, place: Place, ty: TermId, value: TermId, body: TermId) -> TermId {
-        let name = self.name("twin");
-        let id = self.store.add_let(LetData {
-            name,
-            ty,
-            written: Written::Ghost,
-            twin_of: Some(place),
-            value,
-            body,
-        });
-        self.add(Term::Let(id))
-    }
-
-    /// An erased binder that is the twin of `place`.
-    pub fn twin(&mut self, name: &str, ty: TermId, place: Place) -> Binder {
-        Binder {
-            twin_of: Some(place),
-            ..self.written(Written::Ghost, name, ty)
-        }
-    }
-
-    // ---- places and the memory terms -------------------------------------
-
-    /// A place, stored so that a term or a larger place can name it.
-    pub fn place(&mut self, place: Place) -> PlaceId {
-        self.store.add_place(place)
-    }
-
-    /// The cell of the local or parameter at `ix`.
-    pub fn cell(&mut self, ix: u32) -> PlaceId {
-        self.place(Place::Cell(Ix(ix)))
-    }
-
-    /// The abstract place the variable at `ix` of type `Place` stands for.
-    pub fn abstract_place(&mut self, ix: u32) -> PlaceId {
-        self.place(Place::Abstract(Ix(ix)))
-    }
-
-    /// The cell the pointer in `pointer` points to.
-    pub fn val_place(&mut self, pointer: PlaceId) -> PlaceId {
-        self.place(Place::Val(pointer))
-    }
-
-    /// The field of that number of the record in `base`.
-    pub fn proj_place(&mut self, base: PlaceId, field: u32, name: &str) -> PlaceId {
-        let name = self.name(name);
-        self.place(Place::Proj(base, field, name))
-    }
-
-    /// The cell at `index` of the array in `base`.
-    pub fn index_place(&mut self, base: PlaceId, index: TermId) -> PlaceId {
-        self.place(Place::Index(base, index))
-    }
-
-    /// The concrete place `place` as a term of `Place`.
-    pub fn place_term(&mut self, place: PlaceId) -> TermId {
-        self.add(Term::Place(place))
-    }
+    // ---- arrays and the built-in forms of memory -------------------------
 
     /// `[elem; len]` as a type.
     pub fn array(&mut self, elem: TermId, len: TermId) -> TermId {
         self.add(Term::Array(elem, len))
-    }
-
-    /// `ref ty` over the cell at `place`.
-    pub fn ref_ty(&mut self, ty: TermId, place: PlaceId) -> TermId {
-        self.add(Term::Ref(ty, place))
-    }
-
-    /// `mut ty` over the cell at `place`.
-    pub fn mut_ty(&mut self, ty: TermId, place: PlaceId) -> TermId {
-        self.add(Term::Mut(ty, place))
-    }
-
-    /// `ref place` or `mut place` as a value.
-    pub fn lend(&mut self, kind: LendKind, place: PlaceId) -> TermId {
-        self.add(Term::Lend(kind, place))
-    }
-
-    /// A runtime read of the cell at `place`.
-    pub fn read(&mut self, place: PlaceId) -> TermId {
-        self.add(Term::Read(place))
-    }
-
-    /// A write of `value` into the cell at `place`.
-    pub fn write(&mut self, place: PlaceId, value: TermId) -> TermId {
-        self.add(Term::Write(place, value))
-    }
-
-    /// The content of the cell the pointer in `pointer` points to.
-    pub fn val(&mut self, pointer: PlaceId) -> TermId {
-        self.add(Term::Val(pointer))
     }
 
     // ---- the built-in forms of memory ----------------------------------------
@@ -903,11 +813,9 @@ fn define_add(
     b.define("add", ty, value)
 }
 
-/// The declarations of `prelude.lus` and `memory.lus` that the memory terms
+/// The declarations of `prelude.lus` and `memory.lus` that arrays and lists
 /// are read against, each known to the checker by its name: `Nat`, `u64: *
-/// Type`, `Heap: 1 Type`, `Region` with `heap` and `static`, `Whole` with
-/// `whole`, `Place`, `Ptr(T, id, whole, alloc)` with its allocation as a
-/// fourth parameter, `Str`, `List(T)`, `Content(T)`, and `replicate` and
+/// Type`, `Heap: 1 Type`, `Str`, `List(T)`, `Content(T)`, and `replicate` and
 /// `contents` as externs, so that a call of either stays as it is written.
 pub struct Memory {
     /// The builder the declarations live in.
@@ -918,18 +826,6 @@ pub struct Memory {
     pub u64_ty: TermId,
     /// `Heap`, of class `1`.
     pub heap_ty: TermId,
-    /// `Region`.
-    pub region_ty: TermId,
-    /// The region `heap`.
-    pub heap: GlobalId,
-    /// The region `static`.
-    pub static_region: GlobalId,
-    /// `whole`, the one value of `Whole` a test writes.
-    pub whole: GlobalId,
-    /// `Place`, the type of an allocation or a lent cell.
-    pub place_ty: TermId,
-    /// `Ptr`.
-    pub ptr: GlobalId,
     /// `Str`.
     pub str_type: GlobalId,
     /// `List`.
@@ -973,29 +869,6 @@ impl Memory {
         let one = b.sort_of(SortClass::One);
         let heap_id = b.declare("Heap", one);
         let heap_ty = b.global(heap_id);
-        let zero_sort = b.sort_of(SortClass::Zero);
-        let region_id = b.declare("Region", zero_sort);
-        let region_ty = b.global(region_id);
-        let heap = b.declare("heap", region_ty);
-        let static_region = b.declare("static", region_ty);
-        let zero_sort = b.sort_of(SortClass::Zero);
-        let whole_id = b.declare("Whole", zero_sort);
-        let whole_ty = b.global(whole_id);
-        let whole = b.declare("whole", whole_ty);
-        let zero_sort = b.sort_of(SortClass::Zero);
-        let place_id = b.declare("Place", zero_sort);
-        let place_ty = b.global(place_id);
-
-        // Ptr: function (T: 1 Type, id: Region, whole: Whole, alloc: Place) -> 1 Type
-        let item = b.sort_of(SortClass::One);
-        let t = b.erased("T", item);
-        let id = b.erased("id", region_ty);
-        let w = b.erased("whole", whole_ty);
-        let no_name = b.no_name();
-        let alloc = Binder::new(no_name, place_ty, Written::Ghost, true);
-        let owned = b.sort_of(SortClass::One);
-        let ptr_ty = b.pi(&[t, id, w, alloc], owned);
-        let ptr = b.declare_global("Ptr", ptr_ty, None, Unfold::Transparent, GlobalKind::Extern);
         let many = b.sort_of(SortClass::Many);
         let str_type = b.declare_global("Str", many, None, Unfold::Transparent, GlobalKind::Extern);
 
@@ -1053,10 +926,6 @@ impl Memory {
         builtins.zero = Some(zero);
         builtins.succ = Some(succ);
         builtins.u64_type = Some(u64_id);
-        builtins.ptr = Some(ptr);
-        builtins.static_region = Some(static_region);
-        builtins.heap = Some(heap);
-        builtins.place = Some(place_id);
         builtins.str_type = Some(str_type);
         builtins.list = Some(list);
         builtins.nil = Some(nil);
@@ -1072,12 +941,6 @@ impl Memory {
             nat_ty,
             u64_ty,
             heap_ty,
-            region_ty,
-            heap,
-            static_region,
-            whole,
-            place_ty,
-            ptr,
             str_type,
             list,
             nil,
@@ -1088,15 +951,6 @@ impl Memory {
             replicate,
             cells,
         }
-    }
-
-    /// `Ptr(elem, region, whole, alloc)`: a pointer into `region` of the
-    /// allocation `alloc`, a term of type `Place`.
-    pub fn ptr_of(&mut self, elem: TermId, region: GlobalId, alloc: TermId) -> TermId {
-        let head = self.b.global(self.ptr);
-        let region = self.b.global(region);
-        let whole = self.b.global(self.whole);
-        self.b.app(head, &[elem, region, whole, alloc])
     }
 
     /// `Content(elem)`.
@@ -1804,7 +1658,6 @@ impl Cells {
         builtins.part_of = Some(part_of);
         builtins.access = Some(access);
         builtins.shell = Some(shell);
-        builtins.heap = Some(heap);
         builtins.alloc = Some(alloc);
         builtins.frozen = Some(frozen);
         builtins.read = Some(read);

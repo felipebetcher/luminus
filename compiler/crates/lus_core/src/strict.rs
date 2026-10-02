@@ -45,7 +45,7 @@ use crate::ids::{
 use crate::nat;
 use crate::quote::{QuoteMode, quote};
 use crate::signature::GlobalKind;
-use crate::term::{Binder, FixKind, PiClass, Place, Term, Unfold, Written};
+use crate::term::{Binder, FixKind, PiClass, Term, Unfold, Written};
 use crate::value::{Args, Closure, Elim, Env, Head, Lazy, UnfoldHead, Value};
 
 /// How many steps a `const` may take before it is cut short (`lang.md`
@@ -68,7 +68,7 @@ pub enum Stuck {
     MayNotEnd(GlobalId),
     /// An `unbounded` loop.
     Unbounded(FixId),
-    /// A function that takes a `mut` or a `Ptr`: it needs a cell, which no
+    /// A function whose type says it writes: it needs a cell, which no
     /// closed term has.
     Cell(GlobalId),
     /// An unknown the elaborator did not solve.
@@ -469,7 +469,7 @@ impl<'c, 's> Run<'c, 's> {
         if let Some(found) = self.free.get(&term) {
             return Ok(Rc::clone(found));
         }
-        let found: Rc<[u32]> = free_variables(self.cx, vec![(term, 0)], Vec::new())?
+        let found: Rc<[u32]> = free_variables(self.cx, vec![(term, 0)])?
             .into_iter()
             .collect();
         self.free.insert(term, Rc::clone(&found));
@@ -778,17 +778,10 @@ impl<'c, 's> Run<'c, 's> {
                 | Term::Integer(..)
                 | Term::Str(_)
                 | Term::Decided(_)
-                | Term::Place(_)
-                // A memory term and a built-in form of memory evaluate as
+                // An array type, a list and a built-in form of memory evaluate as
                 // erased evaluation has them: `lang.md` 2.10 gives them no
                 // closed value of their own. A `const` is its value form.
                 | Term::Array(..)
-                | Term::Ref(..)
-                | Term::Mut(..)
-                | Term::Lend(..)
-                | Term::Read(_)
-                | Term::Write(..)
-                | Term::Val(_)
                 | Term::List(..)
                 | Term::Repeat(..)
                 | Term::Form(_)
@@ -1049,7 +1042,7 @@ impl<'c, 's> Run<'c, 's> {
         }
         let decl = *self.cx.signature().global(id).ok_or(CoreError::BadId)?;
         let ty = self.global_type(id)?;
-        let Value::Pi(closure, class) = &ty else {
+        let Value::Pi(_, class) = &ty else {
             return Err(Stop::Core(CoreError::Malformed));
         };
         if self.erased_global(id, &ty)? {
@@ -1067,7 +1060,7 @@ impl<'c, 's> Run<'c, 's> {
                 values,
             )?));
         }
-        if *class == PiClass::Runs || self.takes_a_cell(closure, &args)? {
+        if *class == PiClass::Runs {
             return Err(Stop::Stuck(Stuck::Cell(id)));
         }
         if self.may_not_end(id)? {
@@ -1118,60 +1111,6 @@ impl<'c, 's> Run<'c, 's> {
         }
         let ty = self.global_type(id)?;
         Ok(!matches!(ty, Value::Pi(..) | Value::Sort(..)))
-    }
-
-    /// True when a binder of the function is a `Ptr`: a pointer is a cell,
-    /// which no closed term holds (`lang.md` 2.15). A binder whose type as
-    /// it is written cannot be a `Ptr` is not evaluated.
-    fn takes_a_cell(&mut self, closure: &Closure, args: &[Slot]) -> Result<bool, Stop> {
-        let Some(ptr) = self.cx.signature().builtins().ptr else {
-            return Ok(false);
-        };
-        let binders = self
-            .cx
-            .store()
-            .telescope(closure.telescope)
-            .ok_or(CoreError::BadId)?
-            .to_vec();
-        if binders.len() != args.len() {
-            return Ok(false);
-        }
-        let mut vars = Vars::over(closure.env.clone());
-        for (binder, arg) in binders.iter().zip(args) {
-            if self.may_be(ptr, binder.ty) {
-                let ty = self.lazy(&vars, binder.ty)?;
-                if let Value::Rigid(Head::Global(id), _) = force(self.cx, ty)?
-                    && id == ptr
-                {
-                    return Ok(true);
-                }
-            }
-            vars = vars.push(arg.clone());
-        }
-        Ok(false)
-    }
-
-    /// False when the type term `ty` cannot evaluate to `ptr` applied: its
-    /// head is a type former, a function type, a tuple type, a sort, or a
-    /// global with no body that is not `ptr`.
-    fn may_be(&self, ptr: GlobalId, ty: TermId) -> bool {
-        let store = self.cx.store();
-        let head = match store.term(ty) {
-            Some(Term::App(head, _)) => store.term(head),
-            other => other,
-        };
-        match head {
-            Some(Term::Global(id)) => {
-                id == ptr
-                    || self
-                        .cx
-                        .signature()
-                        .global(id)
-                        .is_none_or(|decl| decl.body.is_some())
-            }
-            Some(Term::TypeCon(_) | Term::Pi(..) | Term::TupleTy(..) | Term::Sort(..)) => false,
-            _ => true,
-        }
     }
 
     /// A field of a value that runs, a step: of a tuple, or
@@ -1509,8 +1448,7 @@ impl<'c, 's> Run<'c, 's> {
             | Value::Sort(..)
             | Value::Pi(..)
             | Value::TupleTy(..)
-            | Value::TypeCon(..)
-            | Value::Place(_) => Ok(()),
+            | Value::TypeCon(..) => Ok(()),
             // A function is a code address only when it captures no runtime
             // variable (`lang.md` 2.5, 2.15).
             Value::Lam(closure) => self.captures_of_lambda(&closure, todo),
@@ -1589,10 +1527,9 @@ impl<'c, 's> Run<'c, 's> {
     /// its environment that its binders or its body name.
     fn captures_of_lambda(&mut self, closure: &Closure, todo: &mut Vec<Look>) -> Result<(), Stop> {
         let mut roots = Vec::new();
-        let mut named = Vec::new();
-        let count = telescope_parts(self.cx, closure.telescope, 0, &mut roots, &mut named)?;
+        let count = telescope_parts(self.cx, closure.telescope, 0, &mut roots)?;
         roots.push((closure.body, count));
-        let free = free_variables(self.cx, roots, named)?;
+        let free = free_variables(self.cx, roots)?;
         for ix in free {
             let value = closure
                 .env
@@ -1613,11 +1550,10 @@ impl<'c, 's> Run<'c, 's> {
     ) -> Result<(), Stop> {
         let data = self.cx.store().fix_data(id).ok_or(CoreError::BadId)?;
         let mut roots = Vec::new();
-        let mut named = Vec::new();
-        let count = telescope_parts(self.cx, data.telescope, 0, &mut roots, &mut named)?;
+        let count = telescope_parts(self.cx, data.telescope, 0, &mut roots)?;
         roots.push((data.result, count));
         roots.push((data.body, count.saturating_add(1)));
-        let free = free_variables(self.cx, roots, named)?;
+        let free = free_variables(self.cx, roots)?;
         for ix in free {
             let value = made_in.lookup(crate::ids::Ix(ix)).ok_or(CoreError::BadId)?;
             todo.push(Look::Captured(value.clone()));
@@ -1721,7 +1657,7 @@ impl Parts {
             // The goal of a decided hole is closed.
             | Term::Decided(_) => {}
             Term::Pi(telescope, result, _) | Term::Lam(telescope, result) => {
-                let count = telescope_parts(cx, telescope, 0, &mut self.terms, &mut self.vars)?;
+                let count = telescope_parts(cx, telescope, 0, &mut self.terms)?;
                 self.terms.push((result, count));
             }
             Term::App(fun, args) => {
@@ -1732,13 +1668,10 @@ impl Parts {
                 let data = store.let_data(id).ok_or(CoreError::BadId)?;
                 self.terms.push((data.ty, 0));
                 self.terms.push((data.value, 0));
-                if let Some(place) = data.twin_of {
-                    place_parts(cx, place, 0, &mut self.terms, &mut self.vars)?;
-                }
                 self.terms.push((data.body, 1));
             }
             Term::TupleTy(telescope, _) => {
-                telescope_parts(cx, telescope, 0, &mut self.terms, &mut self.vars)?;
+                telescope_parts(cx, telescope, 0, &mut self.terms)?;
             }
             Term::Tuple(ty, fields) => {
                 self.terms.push((ty, 0));
@@ -1763,7 +1696,6 @@ impl Parts {
                         branch.hypotheses,
                         fields,
                         &mut self.terms,
-                        &mut self.vars,
                     )?;
                     self.terms.push((branch.body, fields.saturating_add(known)));
                 }
@@ -1773,31 +1705,13 @@ impl Parts {
             }
             Term::Fix(id) => {
                 let data = store.fix_data(id).ok_or(CoreError::BadId)?;
-                let count = telescope_parts(cx, data.telescope, 0, &mut self.terms, &mut self.vars)?;
+                let count = telescope_parts(cx, data.telescope, 0, &mut self.terms)?;
                 self.terms.push((data.result, count));
                 self.terms.push((data.body, count.saturating_add(1)));
-            }
-            Term::Place(place) => {
-                let place = store.place(place).ok_or(CoreError::BadId)?;
-                place_parts(cx, place, 0, &mut self.terms, &mut self.vars)?;
             }
             Term::Array(first, second) | Term::Const(first, second) => {
                 self.terms.push((first, 0));
                 self.terms.push((second, 0));
-            }
-            Term::Ref(ty, place) | Term::Mut(ty, place) => {
-                self.terms.push((ty, 0));
-                let place = store.place(place).ok_or(CoreError::BadId)?;
-                place_parts(cx, place, 0, &mut self.terms, &mut self.vars)?;
-            }
-            Term::Lend(_, place) | Term::Read(place) | Term::Val(place) => {
-                let place = store.place(place).ok_or(CoreError::BadId)?;
-                place_parts(cx, place, 0, &mut self.terms, &mut self.vars)?;
-            }
-            Term::Write(place, value) => {
-                let place = store.place(place).ok_or(CoreError::BadId)?;
-                place_parts(cx, place, 0, &mut self.terms, &mut self.vars)?;
-                self.terms.push((value, 0));
             }
             Term::List(elem, items) => {
                 self.terms.push((elem, 0));
@@ -1819,14 +1733,13 @@ impl Parts {
 }
 
 /// Adds the parts of a telescope that stands under `under` binders past a
-/// node: binder `i`'s type, default and place under `under + i`. Gives how
+/// node: binder `i`'s type and default under `under + i`. Gives how
 /// many binders it has.
 fn telescope_parts(
     cx: &Cx,
     telescope: TelescopeId,
     under: u32,
     terms: &mut Vec<(TermId, u32)>,
-    vars: &mut Vec<(u32, u32)>,
 ) -> Result<u32, Stop> {
     let binders = cx.store().telescope(telescope).ok_or(CoreError::BadId)?;
     let mut at = under;
@@ -1835,53 +1748,15 @@ fn telescope_parts(
         if let Some(default) = binder.default {
             terms.push((default, at));
         }
-        if let Some(place) = binder.twin_of {
-            place_parts(cx, place, at, terms, vars)?;
-        }
         at = at.saturating_add(1);
     }
     Ok(at.saturating_sub(under))
 }
 
-/// Adds the parts of a place under `under` binders past a node: the variable
-/// at its root and the index of each array cell.
-fn place_parts(
-    cx: &Cx,
-    place: Place,
-    under: u32,
-    terms: &mut Vec<(TermId, u32)>,
-    vars: &mut Vec<(u32, u32)>,
-) -> Result<(), Stop> {
-    let mut place = place;
-    // A place is a chain of ids the store made in order, so it ends; the
-    // bound keeps a malformed one from looping.
-    for _ in 0..MAX_DEPTH {
-        match place {
-            Place::Cell(ix) | Place::Abstract(ix) => {
-                vars.push((ix.0, under));
-                return Ok(());
-            }
-            Place::Val(inner) | Place::Proj(inner, _, _) => {
-                place = cx.store().place(inner).ok_or(CoreError::BadId)?;
-            }
-            Place::Index(inner, index) => {
-                terms.push((index, under));
-                place = cx.store().place(inner).ok_or(CoreError::BadId)?;
-            }
-            Place::Term(term) => {
-                terms.push((term, under));
-                return Ok(());
-            }
-            Place::Static => return Ok(()),
-        }
-    }
-    Err(Stop::CutShort)
-}
-
 /// The variables a term names, by their index where the term stands: the
 /// ones it does not bind itself.
 pub(crate) fn names(cx: &Cx, term: TermId) -> Result<BTreeSet<u32>, CoreError> {
-    free_variables(cx, vec![(term, 0)], Vec::new()).map_err(|stop| match stop {
+    free_variables(cx, vec![(term, 0)]).map_err(|stop| match stop {
         Stop::Core(error) => error,
         Stop::CutShort | Stop::Stuck(_) => CoreError::TooDeep,
     })
@@ -1962,24 +1837,16 @@ pub(crate) fn mentions_outside(
     Ok(found)
 }
 
-/// The variables that the terms `roots` and the variables `named` name, each
-/// with how many binders it stands under, by their index where the roots
-/// stand. The walk keeps its own list, and a part shared under the same
+/// The variables that the terms `roots` name, each with how many binders it
+/// stands under, by their index where the roots stand. The walk keeps its own list, and a part shared under the same
 /// binders is read once.
-fn free_variables(
-    cx: &Cx,
-    roots: Vec<(TermId, u32)>,
-    named: Vec<(u32, u32)>,
-) -> Result<BTreeSet<u32>, Stop> {
+fn free_variables(cx: &Cx, roots: Vec<(TermId, u32)>) -> Result<BTreeSet<u32>, Stop> {
     let mut found = BTreeSet::new();
     let note = |ix: u32, under: u32, found: &mut BTreeSet<u32>| {
         if let Some(free) = ix.checked_sub(under) {
             found.insert(free);
         }
     };
-    for (ix, under) in named {
-        note(ix, under, &mut found);
-    }
     let mut todo = roots;
     let mut seen = BTreeSet::new();
     let mut parts = Parts::default();

@@ -799,7 +799,6 @@ fn two_bindings(
             &mut checked.cx,
             &mut locals,
             bound,
-            None,
             0,
         ));
         let env = locals.env().clone();
@@ -871,7 +870,6 @@ fn a_binding_of_an_action_is_a_new_value_wherever_it_is_evaluated() {
         name: name_b,
         ty: heap,
         written: Written::None,
-        twin_of: None,
         value: second,
         body: pair,
     });
@@ -882,7 +880,6 @@ fn a_binding_of_an_action_is_a_new_value_wherever_it_is_evaluated() {
         name: name_a,
         ty: heap,
         written: Written::None,
-        twin_of: None,
         value: first,
         body: inner,
     });
@@ -1268,7 +1265,6 @@ fn typing_does_not_unfold_a_binding_of_an_action() {
         name,
         ty: heap,
         written: Written::None,
-        twin_of: None,
         value,
         body,
     });

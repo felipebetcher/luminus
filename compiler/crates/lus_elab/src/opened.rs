@@ -73,7 +73,6 @@ fn rebind_at(
         name,
         ty,
         written: Written::None,
-        twin_of: None,
         value,
         body,
     });

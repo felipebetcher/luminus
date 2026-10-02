@@ -433,7 +433,6 @@ fn projection(
         name,
         ty,
         written: Written::None,
-        twin_of: None,
         value: base,
         body,
     });

@@ -292,7 +292,6 @@ fn under_first_root(
         name,
         ty,
         written: Written::None,
-        twin_of: None,
         value,
         body,
     });
@@ -672,7 +671,6 @@ pub fn elab_binder_waiting(
         role: Role::Positional,
         key: prefix.key.is_some(),
         default,
-        twin_of: None,
     };
     Ok(MadeBinder {
         binder,
@@ -752,7 +750,6 @@ pub fn elab_binder_naming(
                 role: Role::Implicit,
                 key: false,
                 default: None,
-                twin_of: None,
             },
             ty,
         );
@@ -841,7 +838,6 @@ fn given_binder(ctx: &mut Ctx, written: &AstBinder, within: Option<LevelId>) -> 
             role: Role::Positional,
             key: false,
             default: None,
-            twin_of: None,
         },
         value: value.clone(),
         entry: Entry {

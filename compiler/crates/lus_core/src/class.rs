@@ -22,7 +22,7 @@
 //!   for it (`lang.md` 2.4).
 //! - A variable, or a declared former, applied or not, is the class of the
 //!   sort that ends its type: unknown for bare `Type`.
-//! - `Ptr(T, static)` is `*` and any other `Ptr` is `1`; `Str` is `*`.
+//! - `Str` is `*`.
 //! - A call of a definition that does not reduce is the class of the sort
 //!   its definition declares, and that comes before the `match` it unfolds
 //!   to.
@@ -61,13 +61,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::check::typing::field_type_at;
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{
-    Cx, Unfolding, bind_fields, close_body, ctor_binders, eval_at, force_at, force_at_with,
-};
+use crate::eval::{Cx, Unfolding, close_body, eval_at, force_at, force_at_with};
 use crate::ids::{Class, CtorId, GlobalId, Lvl, MatchId, Name, TermId, TypeConId};
 use crate::nat::BigUint;
 use crate::signature::GlobalKind;
-use crate::term::{Binder, BranchData, LendKind, PiClass, SortClass, Written};
+use crate::term::{Binder, BranchData, PiClass, SortClass, Written};
 use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
 
 /// The class of a type, or `Unknown` when nothing says it: a variable whose
@@ -148,9 +146,6 @@ pub enum ClassFormula {
     /// `0` when the inner formula is `0` and `*` otherwise: the class of a
     /// function type whose result waits on a parameter.
     Runs(Box<ClassFormula>),
-    /// `*` when the argument at this parameter is the region `static`, and
-    /// `1` otherwise: the class of `Ptr` (`lang.md` 2.10).
-    ByRegion(u32),
     /// `*` when the argument at this parameter, a length, is the closed number
     /// `0`, and the class of the inner formula otherwise: the class of `[T; n]`
     /// (`lang.md` 2.10), which holds nothing when `n` is `0`.
@@ -416,8 +411,8 @@ fn fields_class(cx: &Cx, id: TypeConId, fixpoint: &mut Fixpoint) -> Result<Sym, 
 /// A class that may still wait on the arguments of the former being
 /// computed: the join of `base`, of the classes of the arguments at
 /// `params`, of `Tag` of those at `tagged`, of `Runs` of those at `runs`, of
-/// `Takes` of those at `takes`, of `ByRegion` of those at `regions`, and of
-/// `NonEmpty` of the class in `arrays` at each length. It is kept in a normal
+/// `Takes` of those at `takes`, and of `NonEmpty` of the class in `arrays` at
+/// each length. It is kept in a normal
 /// form, so that two equal classes compare equal and the fixed point sees
 /// when nothing moves.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -427,7 +422,6 @@ struct Sym {
     tagged: BTreeSet<u32>,
     runs: BTreeSet<u32>,
     takes: BTreeSet<u32>,
-    regions: BTreeSet<u32>,
     /// The class of the elements of an array whose length is the parameter at
     /// the key: `*` when that length is `0`, this class otherwise.
     arrays: BTreeMap<u32, Sym>,
@@ -445,7 +439,6 @@ impl Sym {
             tagged: BTreeSet::new(),
             runs: BTreeSet::new(),
             takes: BTreeSet::new(),
-            regions: BTreeSet::new(),
             arrays: BTreeMap::new(),
         }
     }
@@ -464,19 +457,12 @@ impl Sym {
         sym
     }
 
-    fn region(index: u32) -> Sym {
-        let mut sym = Sym::zero();
-        sym.regions.insert(index);
-        sym
-    }
-
     fn join(mut self, other: Sym) -> Sym {
         self.base = self.base.join(other.base);
         self.params.extend(other.params);
         self.tagged.extend(other.tagged);
         self.runs.extend(other.runs);
         self.takes.extend(other.takes);
-        self.regions.extend(other.regions);
         // Two arrays of one length are `*` at zero and the join of their
         // classes elsewhere.
         for (length, elem) in other.arrays {
@@ -497,8 +483,8 @@ impl Sym {
         if self == Sym::zero() {
             return self;
         }
-        if self.base != Class4::Zero || !self.regions.is_empty() || !self.arrays.is_empty() {
-            // `ByRegion` is never `0`, and an array is `*` at length `0`.
+        if self.base != Class4::Zero || !self.arrays.is_empty() {
+            // An array is `*` at length `0`.
             return Sym::constant(Class4::Many);
         }
         let mut runs = self.runs;
@@ -513,8 +499,8 @@ impl Sym {
 
     /// What a part of this class adds to a type that tells its constructors
     /// apart by a tag: `1` where the class is `tracked`, since the tag is in
-    /// the program, and the class itself elsewhere (`lang.md` 2.4). `Runs`,
-    /// `Takes` and `ByRegion` are never `tracked`, and an array is tagged as
+    /// the program, and the class itself elsewhere (`lang.md` 2.4). `Runs`
+    /// and `Takes` are never `tracked`, and an array is tagged as
     /// its elements are.
     fn tag(mut self) -> Sym {
         if self.base == Class4::Tracked {
@@ -534,15 +520,14 @@ impl Sym {
     /// of this class: `*` when the binder is declared used once, which makes
     /// the function run, and `0` when it is not (`lang.md` 1.2). A binder
     /// declared `tracked` always does. One declared `1` does when whatever
-    /// the program holds once acts, `acts`; a pointer may be `1`, and so
-    /// does. A class that is not known is not declared, and does not.
+    /// the program holds once acts, `acts`. A class that is not known is not declared, and does not.
     fn takes(self, acts: bool) -> Sym {
         let once = match self.base {
             Class4::Tracked => true,
             Class4::One => acts,
             Class4::Zero | Class4::Many | Class4::Unknown => false,
         };
-        if once || (acts && !self.regions.is_empty()) {
+        if once {
             return Sym::constant(Class4::Many);
         }
         let mut found = Sym::zero();
@@ -605,11 +590,6 @@ impl Sym {
             self.takes
                 .iter()
                 .map(|index| ClassFormula::Takes(param(index))),
-        );
-        parts.extend(
-            self.regions
-                .iter()
-                .map(|&index| ClassFormula::ByRegion(index)),
         );
         parts.extend(
             self.arrays
@@ -758,8 +738,7 @@ impl<'a, 'f> Walk<'a, 'f> {
             | Value::Nat(_)
             | Value::U64(_)
             | Value::Integer(..)
-            | Value::Str(_)
-            | Value::Place(_) => Ok(self.taken(Class4::One)),
+            | Value::Str(_) => Ok(self.taken(Class4::One)),
             // `[T; n]` is the class of `T`, and `*` when it holds nothing.
             // Inside the computation of a former, a length that is one of its
             // parameters is not known: the class waits on it, as it does on
@@ -781,11 +760,6 @@ impl<'a, 'f> Walk<'a, 'f> {
                     _ => self.class(elem.clone(), next),
                 }
             }
-            // A reader is copied freely, the reader of static data included,
-            // which never dies; the owner of a cell for a while is one
-            // (`lang.md` 4.6).
-            Value::Lent(LendKind::Ref, _) => Ok(Sym::constant(Class4::Many)),
-            Value::Lent(LendKind::Mut, _) => Ok(Sym::constant(Class4::One)),
         }
     }
 
@@ -1229,32 +1203,6 @@ impl<'a, 'f> Walk<'a, 'f> {
                     _ => self.instance(inner, args, next),
                 }
             }
-            ClassFormula::ByRegion(param) => {
-                let Some(region) = args.get(*param as usize) else {
-                    return Ok(Sym::constant(Class4::One));
-                };
-                let region = force_at(self.cx, region.clone(), next)?;
-                if let Value::Rigid(Head::Var(level), spine) = &region
-                    && spine.is_empty()
-                    && let Some(index) = self.param_of(*level)
-                {
-                    return Ok(Sym::region(index));
-                }
-                let Some(static_region) = self.cx.signature().builtins().static_region else {
-                    // Which region is `static` is not known yet.
-                    self.taint();
-                    return Ok(Sym::constant(Class4::One));
-                };
-                let is_static = matches!(
-                    &region,
-                    Value::Rigid(Head::Global(id), spine) if *id == static_region && spine.is_empty()
-                );
-                Ok(Sym::constant(if is_static {
-                    Class4::Many
-                } else {
-                    Class4::One
-                }))
-            }
         }
     }
 
@@ -1288,9 +1236,7 @@ impl<'a, 'f> Walk<'a, 'f> {
                 }
             }
             Head::Global(id) => self.global(id, spine, rec),
-            Head::Fix(..) | Head::Decided(_) | Head::Memory(_) | Head::Bound(..) => {
-                Ok(self.taken(Class4::One))
-            }
+            Head::Fix(..) | Head::Decided(_) | Head::Bound(..) => Ok(self.taken(Class4::One)),
             // The frame mark of a cell is a token: it is counted, and it is
             // not in the program (`lang.md` 2.10). No other form is a type.
             Head::Form(form) => match &*form {
@@ -1374,20 +1320,13 @@ impl<'a, 'f> Walk<'a, 'f> {
         }
     }
 
-    /// A global applied to what the spine holds: `Ptr` and `Str` by their
-    /// rules, a declared former by its sort, a definition that does not
+    /// A global applied to what the spine holds: `Str` by its
+    /// rule, a declared former by its sort, a definition that does not
     /// unfold as `1`.
     fn global(&mut self, id: GlobalId, spine: &Spine, rec: u32) -> Result<Sym, CoreError> {
         let builtins = self.cx.signature().builtins();
         if builtins.str_type == Some(id) {
             return Ok(Sym::constant(Class4::Many));
-        }
-        if builtins.ptr == Some(id) {
-            let args: Vec<Value> = match spine.as_slice() {
-                [Elim::App(args)] => args.to_vec(),
-                _ => Vec::new(),
-            };
-            return self.instance(&ClassFormula::ByRegion(1), &args, rec);
         }
         let decl = self.cx.signature().global(id).ok_or(CoreError::BadId)?;
         if decl.body.is_some() {
@@ -1670,8 +1609,7 @@ pub(crate) fn branch_bodies(
             fresh.push(Value::var(Lvl(level)));
             level = level.saturating_add(1);
         }
-        let binders = ctor_binders(cx, branch.ctor);
-        let mut inner = bind_fields(cx, env, binders, &fresh, rec)?;
+        let mut inner = env.extend(fresh.iter().cloned());
         let hypotheses = cx.store().telescope(branch.hypotheses);
         for binder in hypotheses.ok_or(CoreError::BadId)? {
             inner = inner.push(Value::var(Lvl(level)));
@@ -1715,10 +1653,7 @@ fn does_not_reduce(forced: &Value) -> bool {
     match forced {
         Value::Rigid(head, spine) => {
             matches!(spine.last(), Some(Elim::Match(..)))
-                || matches!(
-                    head,
-                    Head::Fix(..) | Head::Decided(_) | Head::Memory(_) | Head::Bound(..)
-                )
+                || matches!(head, Head::Fix(..) | Head::Decided(_) | Head::Bound(..))
         }
         _ => false,
     }

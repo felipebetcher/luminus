@@ -110,7 +110,6 @@ fn let_at(p: &mut Prelude, text: &str, value: TermId, body: TermId, origin: Orig
         name,
         ty,
         written: Written::None,
-        twin_of: None,
         value,
         body,
     });

@@ -208,15 +208,6 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
             let len = eval(kernel, env, len)?;
             Value::new(ValueKind::Array(elem, len))
         }
-        // A term that names a cell by a place is of no rule of the language
-        // (`lang.md` 2.10).
-        Term::Ref(..)
-        | Term::Mut(..)
-        | Term::Lend(..)
-        | Term::Place(_)
-        | Term::Read(_)
-        | Term::Write(..)
-        | Term::Val(_) => return Err(kernel.refuse(at, Why::Malformed)),
         // `[a, b]` is the prelude's `List` of them.
         Term::List(elem, items) => {
             let elem = eval(kernel, env, elem)?;
@@ -685,11 +676,6 @@ pub fn binders(kernel: &Kernel, telescope: &Telescope, at: Origin) -> Result<Vec
             return Err(kernel.refuse(at, Why::Malformed));
         };
         all.extend_from_slice(rest);
-    }
-    // A binder is a variable and nothing more: one the core ties to a place
-    // is of no rule of the language (`lang.md` 2.10).
-    if all.iter().any(|binder| binder.twin_of.is_some()) {
-        return Err(kernel.refuse(at, Why::Malformed));
     }
     Ok(all)
 }

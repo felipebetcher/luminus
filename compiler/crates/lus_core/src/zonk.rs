@@ -26,10 +26,10 @@
 
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at};
-use crate::ids::{CtorId, FixId, Lvl, MatchId, MetaId, PlaceId, TelescopeId, TermId, TypeConId};
+use crate::ids::{CtorId, FixId, Lvl, MatchId, MetaId, TelescopeId, TermId, TypeConId};
 use crate::quote::{QuoteMode, quote_at};
 use crate::term::{
-    Binder, BranchData, DecidedData, FixData, Form, LetData, MatchData, Place, Range, Term,
+    Binder, BranchData, DecidedData, FixData, Form, LetData, MatchData, Range, Term,
 };
 use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
 
@@ -102,18 +102,15 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
             let data = cx.store().let_data(id).ok_or(CoreError::BadId)?;
             let ty = zonk_at(cx, depth, data.ty, next)?;
             let value = zonk_at(cx, depth, data.value, next)?;
-            let twin_of = zonk_twin(cx, depth, data.twin_of, next)?;
             // The rest of the block stands under the binding.
             let body = zonk_at(cx, one_more(depth), data.body, next)?;
-            if ty == data.ty && value == data.value && body == data.body && twin_of == data.twin_of
-            {
+            if ty == data.ty && value == data.value && body == data.body {
                 return Ok(term);
             }
             let made = cx.store_mut().add_let(LetData {
                 ty,
                 value,
                 body,
-                twin_of,
                 ..data
             });
             add_like(cx, term, Term::Let(made))
@@ -141,13 +138,6 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
             }
             add_like(cx, term, Term::Proj(zonked, field, name))
         }
-        Term::Place(place) => {
-            let zonked = zonk_place_at(cx, depth, place, next)?;
-            if zonked == place {
-                return Ok(term);
-            }
-            add_like(cx, term, Term::Place(zonked))
-        }
         Term::Array(elem, len) => {
             let zonked_elem = zonk_at(cx, depth, elem, next)?;
             let zonked_len = zonk_at(cx, depth, len, next)?;
@@ -155,44 +145,6 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
                 return Ok(term);
             }
             add_like(cx, term, Term::Array(zonked_elem, zonked_len))
-        }
-        Term::Ref(ty, place) | Term::Mut(ty, place) => {
-            let zonked_ty = zonk_at(cx, depth, ty, next)?;
-            let zonked_place = zonk_place_at(cx, depth, place, next)?;
-            if zonked_ty == ty && zonked_place == place {
-                return Ok(term);
-            }
-            let node = match node {
-                Term::Ref(..) => Term::Ref(zonked_ty, zonked_place),
-                _ => Term::Mut(zonked_ty, zonked_place),
-            };
-            add_like(cx, term, node)
-        }
-        Term::Lend(kind, place) => {
-            let zonked = zonk_place_at(cx, depth, place, next)?;
-            if zonked == place {
-                return Ok(term);
-            }
-            add_like(cx, term, Term::Lend(kind, zonked))
-        }
-        Term::Read(place) | Term::Val(place) => {
-            let zonked = zonk_place_at(cx, depth, place, next)?;
-            if zonked == place {
-                return Ok(term);
-            }
-            let node = match node {
-                Term::Read(_) => Term::Read(zonked),
-                _ => Term::Val(zonked),
-            };
-            add_like(cx, term, node)
-        }
-        Term::Write(place, value) => {
-            let zonked_place = zonk_place_at(cx, depth, place, next)?;
-            let zonked_value = zonk_at(cx, depth, value, next)?;
-            if zonked_place == place && zonked_value == value {
-                return Ok(term);
-            }
-            add_like(cx, term, Term::Write(zonked_place, zonked_value))
         }
         Term::List(elem, items) => {
             let zonked_elem = zonk_at(cx, depth, elem, next)?;
@@ -305,12 +257,10 @@ pub fn zonk_telescope_at(
             Some(default) => Some(zonk_at(cx, level, default, rec)?),
             None => None,
         };
-        let twin_of = zonk_twin(cx, level, binder.twin_of, rec)?;
-        changed |= ty != binder.ty || default != binder.default || twin_of != binder.twin_of;
+        changed |= ty != binder.ty || default != binder.default;
         binders.push(Binder {
             ty,
             default,
-            twin_of,
             ..*binder
         });
         level = one_more(level);
@@ -319,51 +269,6 @@ pub fn zonk_telescope_at(
         return Ok(telescope);
     }
     Ok(cx.store_mut().add_telescope(&binders))
-}
-
-/// The same for a place that stands under `depth` variables: only the index
-/// of an array cell holds a term. The same id comes back when nothing
-/// changed.
-pub fn zonk_place_at(cx: &mut Cx, depth: Lvl, id: PlaceId, rec: u32) -> Result<PlaceId, CoreError> {
-    let place = cx.store().place(id).ok_or(CoreError::BadId)?;
-    let zonked = zonk_place_parts(cx, depth, place, rec)?;
-    if zonked == place {
-        return Ok(id);
-    }
-    Ok(cx.store_mut().add_place(zonked))
-}
-
-/// The parts of a place, zonked.
-fn zonk_place_parts(cx: &mut Cx, depth: Lvl, place: Place, rec: u32) -> Result<Place, CoreError> {
-    if rec >= MAX_DEPTH {
-        return Err(CoreError::TooDeep);
-    }
-    let next = rec.saturating_add(1);
-    Ok(match place {
-        Place::Cell(_) | Place::Abstract(_) | Place::Static => place,
-        Place::Term(term) => Place::Term(zonk_at(cx, depth, term, next)?),
-        Place::Val(inner) => Place::Val(zonk_place_at(cx, depth, inner, next)?),
-        Place::Proj(inner, field, name) => {
-            Place::Proj(zonk_place_at(cx, depth, inner, next)?, field, name)
-        }
-        Place::Index(inner, index) => Place::Index(
-            zonk_place_at(cx, depth, inner, next)?,
-            zonk_at(cx, depth, index, next)?,
-        ),
-    })
-}
-
-/// The place a twin is the content of, zonked.
-fn zonk_twin(
-    cx: &mut Cx,
-    depth: Lvl,
-    twin_of: Option<Place>,
-    rec: u32,
-) -> Result<Option<Place>, CoreError> {
-    match twin_of {
-        Some(place) => Ok(Some(zonk_place_parts(cx, depth, place, rec)?)),
-        None => Ok(None),
-    }
 }
 
 /// How many binders the hypotheses of a decided hole stand under: the locals
@@ -660,7 +565,6 @@ fn unsolved_in_term(cx: &Cx, term: TermId, rec: u32) -> Option<MetaId> {
         Term::Tuple(ty, fields) => unsolved_in_term(cx, ty, next)
             .or_else(|| unsolved_in_terms(cx, cx.store().terms(fields), next)),
         Term::Proj(base, _, _) => unsolved_in_term(cx, base, next),
-        Term::Place(place) => unsolved_in_place(cx, place, next),
         // The goal of a decided hole is part of the term: a goal with an
         // unknown left in it is a hole nothing settled.
         Term::Decided(id) => {
@@ -688,15 +592,6 @@ fn unsolved_in_term(cx: &Cx, term: TermId, rec: u32) -> Option<MetaId> {
         Term::Array(elem, len) => {
             unsolved_in_term(cx, elem, next).or_else(|| unsolved_in_term(cx, len, next))
         }
-        Term::Ref(ty, place) | Term::Mut(ty, place) => {
-            unsolved_in_term(cx, ty, next).or_else(|| unsolved_in_place(cx, place, next))
-        }
-        Term::Lend(_, place) | Term::Read(place) | Term::Val(place) => {
-            unsolved_in_place(cx, place, next)
-        }
-        Term::Write(place, value) => {
-            unsolved_in_place(cx, place, next).or_else(|| unsolved_in_term(cx, value, next))
-        }
         Term::List(elem, items) => unsolved_in_term(cx, elem, next)
             .or_else(|| unsolved_in_terms(cx, cx.store().terms(items), next)),
         Term::Repeat(elem, item, count) => unsolved_in_term(cx, elem, next)
@@ -708,22 +603,6 @@ fn unsolved_in_term(cx: &Cx, term: TermId, rec: u32) -> Option<MetaId> {
         Term::Form(id) => {
             let parts = cx.store().form_parts(cx.store().form(id)?);
             unsolved_in_terms(cx, &parts, next)
-        }
-    }
-}
-
-/// The first unsolved meta of a place: only an index holds a term.
-fn unsolved_in_place(cx: &Cx, id: PlaceId, rec: u32) -> Option<MetaId> {
-    if rec >= MAX_DEPTH {
-        return None;
-    }
-    let next = rec.saturating_add(1);
-    match cx.store().place(id)? {
-        Place::Cell(_) | Place::Abstract(_) | Place::Static => None,
-        Place::Term(term) => unsolved_in_term(cx, term, next),
-        Place::Val(inner) | Place::Proj(inner, ..) => unsolved_in_place(cx, inner, next),
-        Place::Index(inner, index) => {
-            unsolved_in_place(cx, inner, next).or_else(|| unsolved_in_term(cx, index, next))
         }
     }
 }
@@ -779,7 +658,6 @@ fn unsolved_in_value(cx: &Cx, value: &Value, rec: u32) -> Option<MetaId> {
                     unsolved_in_term(cx, data.goal, next)
                         .or_else(|| unsolved_in_terms(cx, cx.store().terms(data.hypotheses), next))
                 }),
-                Head::Memory(stuck) => unsolved_in_values(cx, &stuck.values(), next),
                 Head::Form(form) => unsolved_in_values(cx, &form.values(), next),
             };
             inside.or_else(|| unsolved_in_spine(cx, spine, next))
@@ -804,11 +682,8 @@ fn unsolved_in_value(cx: &Cx, value: &Value, rec: u32) -> Option<MetaId> {
             unsolved_in_closure(cx, closure, next)
         }
         Value::Tuple(_, fields) => unsolved_in_values(cx, fields, next),
-        Value::Place(place) => unsolved_in_values(cx, &place.values(), next),
         Value::TypeCon(_, args) | Value::Ctor(_, args) => unsolved_in_values(cx, args, next),
         Value::Array(parts) => unsolved_in_values(cx, &[parts.0.clone(), parts.1.clone()], next),
-        Value::Lent(_, parts) => unsolved_in_value(cx, &parts.0, next)
-            .or_else(|| unsolved_in_values(cx, &parts.1.values(), next)),
     }
 }
 

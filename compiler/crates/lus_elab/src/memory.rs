@@ -684,7 +684,6 @@ pub(crate) fn binding(
         name,
         ty,
         written,
-        twin_of: None,
         value,
         body,
     });

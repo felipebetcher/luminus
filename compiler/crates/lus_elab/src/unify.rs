@@ -798,17 +798,7 @@ fn collect_metas(cx: &Cx, term: TermId, rec: u32, found: &mut Vec<MetaId>) {
         }
         // A memory term or a `const` binds nothing, so its parts are read as
         // they are.
-        Term::Array(..)
-        | Term::Ref(..)
-        | Term::Mut(..)
-        | Term::Lend(..)
-        | Term::Read(_)
-        | Term::Write(..)
-        | Term::Val(_)
-        | Term::Place(_)
-        | Term::List(..)
-        | Term::Repeat(..)
-        | Term::Const(..) => {
+        Term::Array(..) | Term::List(..) | Term::Repeat(..) | Term::Const(..) => {
             let parts = cx.store().flat_parts(node).unwrap_or_default();
             collect_in_terms(cx, &parts, next, found);
         }
