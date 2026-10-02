@@ -18,7 +18,7 @@ use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_core::arith::linear::{Linear, Unknown};
 use lus_core::arith::problem;
 use lus_core::arith::rational::Rational;
-use lus_core::ids::{DecidedId, Lvl, Origin};
+use lus_core::ids::{DecidedId, GlobalId, Lvl, Origin};
 use lus_core::integer::{Sign, Width};
 use lus_core::store::{Evidence, LexCase};
 use lus_decide::omega::{Decision, decide};
@@ -272,6 +272,23 @@ fn is_empty(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
     }
     let id = *id;
     Ok(kernel.signature.builtins().empty == Some(id))
+}
+
+/// The `P` of a goal `Not(P)`: of a call of `Not` as it is written, and of
+/// what computes to a function type from `P` to a type with no constructor.
+/// An order of `Int` is a goal where its call stands and is not computed
+/// (`lang.md` 3.1).
+fn premise(kernel: &mut Kernel, goal: &Value) -> Result<Option<Value>, Refusal> {
+    if is_not(kernel, goal)
+        && let ValueKind::Global(_, spine) = goal.kind()
+        && let [Elim::App(args)] = spine.as_slice()
+        && let [inner] = args.as_slice()
+    {
+        return Ok(Some(inner.clone()));
+    }
+    let builtins = *kernel.signature.builtins();
+    let normal = whnf_to(kernel, goal, &[builtins.int_le, builtins.int_lt])?;
+    negation(kernel, &normal)
 }
 
 /// True when `value` is a call of `Not` of the prelude.
@@ -1019,6 +1036,8 @@ struct Translation {
 /// goal is not of the fragment. A hypothesis that is not of the fragment
 /// states nothing. The goal `Empty` has nothing to negate: its problem is the
 /// hypotheses alone, and a certificate of it refutes them (`lang.md` 3.1).
+/// A goal `Not(P)` is a function type to `Empty`: its problem is the
+/// hypotheses and then `P`, read as one more of them, and nothing after it.
 fn translate(kernel: &mut Kernel, scope: &Scope, goal: &Value) -> Result<Option<Problem>, Refusal> {
     let mut work = Translation {
         problem: Problem::default(),
@@ -1032,15 +1051,18 @@ fn translate(kernel: &mut Kernel, scope: &Scope, goal: &Value) -> Result<Option<
             work.state(kernel, &prop)?;
         }
     }
-    if !is_empty(kernel, goal)? {
+    if let Some(premise) = premise(kernel, goal)? {
+        // `Not(P)` is a function type from `P` to `Empty`: `P` is a
+        // parameter, read as a hypothesis after the others, and `Empty` has
+        // nothing to negate (`lang.md` 3.1, "Numbering").
+        if let Some(prop) = proposition(kernel, &premise)? {
+            work.state(kernel, &prop)?;
+        }
+    } else if !is_empty(kernel, goal)? {
         let Some(prop) = proposition(kernel, goal)? else {
             return Ok(None);
         };
-        let negated = match prop {
-            Prop::Not(inner) => *inner,
-            other => Prop::Not(Box::new(other)),
-        };
-        work.state(kernel, &negated)?;
+        work.state(kernel, &Prop::Not(Box::new(prop)))?;
     }
     // Unknowns are numbered as they are met, so their order is the order
     // they were met.
@@ -1069,8 +1091,10 @@ fn translate(kernel: &mut Kernel, scope: &Scope, goal: &Value) -> Result<Option<
 /// `Nat`, `IntLe`, `IntLt`, `Eq` at `Int`, `PartLe`, `PartLt`, `Eq` at
 /// `Part`, and `Not` of one of those. The orders of `Int` are functions
 /// with a body, so each is read where its call stands, before it unfolds. An
-/// `Eq` at another type, and its `Not`, state no fact: the atoms they identify reach the hole as hypotheses
-/// `Eq(Nat, nat(a), nat(b))` with their proofs (`lang.md` 3.1, 3.2).
+/// `Eq` at another type, and its `Not`, state no fact. What they say of
+/// numbers is stated by hypotheses the checker makes, each with its proof:
+/// they are among the hypotheses the hole holds, after those of the scope,
+/// and are read here as any other is (`lang.md` 3.1).
 fn proposition(kernel: &mut Kernel, ty: &Value) -> Result<Option<Prop>, Refusal> {
     enter(kernel, Origin::CHECKER)?;
     let found = read_proposition(kernel, ty);
@@ -1370,6 +1394,13 @@ impl Translation {
 
     fn read_term(&mut self, kernel: &mut Kernel, value: &Value) -> Result<Lin, Refusal> {
         let builtins = *kernel.signature.builtins();
+        // A number first: a call all of whose arguments compute to closed
+        // numbers is the number it computes to, before any other rule.
+        if closed_call(kernel, value)?
+            && let Some(number) = closed_number(kernel, value)?
+        {
+            return Ok(Lin::constant(BigInt::from(number)));
+        }
         match value.kind() {
             ValueKind::Nat(number) => return Ok(Lin::constant(BigInt::from(number.clone()))),
             ValueKind::Ctor(id, args) if Some(*id) == builtins.succ => {
@@ -1420,23 +1451,16 @@ impl Translation {
                         // 2.11), and is read as that function is. With an
                         // `op` that is not closed it is an atom.
                         [op, a, b] if id == builtins.nat_op => {
-                            match integers::arith_op(kernel, op)? {
-                                Some(integers::Arith::Add) => {
-                                    let a = self.term(kernel, a)?;
-                                    let b = self.term(kernel, b)?;
-                                    return Ok(a.plus(&b));
-                                }
-                                Some(integers::Arith::Sub) => return self.sub(kernel, a, b),
-                                Some(integers::Arith::Mul) => {
-                                    return self.times(kernel, value, a, b);
-                                }
-                                Some(integers::Arith::Div) => {
-                                    return self.divided(kernel, value, a, b, Share::Quotient);
-                                }
-                                Some(integers::Arith::Rem) => {
-                                    return self.divided(kernel, value, a, b, Share::Remainder);
-                                }
-                                None => {}
+                            let named = match integers::arith_op(kernel, op)? {
+                                Some(integers::Arith::Add) => builtins.add,
+                                Some(integers::Arith::Sub) => builtins.sub,
+                                Some(integers::Arith::Mul) => builtins.mul,
+                                Some(integers::Arith::Div) => builtins.div,
+                                Some(integers::Arith::Rem) => builtins.rem,
+                                None => None,
+                            };
+                            if let Some(named) = named {
+                                return self.term(kernel, &call(named, a, b));
                             }
                         }
                         _ => {}
@@ -1445,22 +1469,37 @@ impl Translation {
             }
             _ => {}
         }
-        // What computes to a literal or to `succ` is read as that; anything
-        // else stays the atom it is written as.
-        let normal = whnf(kernel, value)?;
+        // No rule fits the head, so the term is computed, as far as a call
+        // of a function that has a rule. The result is read if it is a
+        // literal, a constructor or such a call; anything else stays the
+        // atom it is written as.
+        let heads = [
+            builtins.add,
+            builtins.sub,
+            builtins.half,
+            builtins.mul,
+            builtins.div,
+            builtins.rem,
+            builtins.int_mod,
+            builtins.nat_op,
+            builtins.size,
+            builtins.align,
+            builtins.nat_of_u64,
+        ];
+        // A call of one of those that no rule read is as it stands.
+        if is_call_of(value, &heads) {
+            return self.atom(kernel, value);
+        }
+        let normal = whnf_to(kernel, value, &heads)?;
         match normal.kind() {
             ValueKind::Nat(_) => self.term(kernel, &normal),
-            ValueKind::Ctor(id, _) if Some(*id) == builtins.succ || Some(*id) == builtins.zero => {
-                self.term(kernel, &normal)
-            }
-            // What computes to a call of `size` has the facts of that call,
-            // and what computes to a call of `align` is read as that call.
-            ValueKind::Global(id, spine)
-                if (Some(*id) == builtins.size || Some(*id) == builtins.align)
-                    && matches!(spine.as_slice(), [Elim::App(args)] if args.len() == 1) =>
+            ValueKind::Ctor(id, args)
+                if (Some(*id) == builtins.succ && args.len() == 1)
+                    || (Some(*id) == builtins.zero && args.is_empty()) =>
             {
                 self.term(kernel, &normal)
             }
+            _ if is_call_of(&normal, &heads) => self.term(kernel, &normal),
             _ => self.atom(kernel, value),
         }
     }
@@ -1699,6 +1738,13 @@ impl Translation {
 
     fn read_int(&mut self, kernel: &mut Kernel, value: &Value) -> Read {
         let builtins = *kernel.signature.builtins();
+        // A number first, as for a `Nat`: `int_floor(5, 0)` is the number
+        // the function gives.
+        if closed_call(kernel, value)?
+            && let Some(number) = closed_int(kernel, value)?
+        {
+            return Ok(Lin::constant(number));
+        }
         if let Some(read) = self.int_ctor(kernel, value)? {
             return Ok(read);
         }
@@ -1740,48 +1786,56 @@ impl Translation {
                 }
                 // The `op` of an `int_op` is written at each use, as the
                 // one of a `nat_op` is (`lang.md` 2.11).
-                [op, x, y] if id == builtins.int_op => match integers::arith_op(kernel, op)? {
-                    Some(integers::Arith::Add) => {
-                        let x = self.int(kernel, x)?;
-                        let y = self.int(kernel, y)?;
-                        return Ok(x.plus(&y));
+                [op, x, y] if id == builtins.int_op => {
+                    let named = match integers::arith_op(kernel, op)? {
+                        Some(integers::Arith::Add) => builtins.int_add,
+                        Some(integers::Arith::Sub) => builtins.int_sub,
+                        Some(integers::Arith::Mul) => builtins.int_mul,
+                        Some(integers::Arith::Div) => builtins.int_div,
+                        Some(integers::Arith::Rem) => builtins.int_rem,
+                        None => None,
+                    };
+                    if let Some(named) = named {
+                        return self.int(kernel, &call(named, x, y));
                     }
-                    Some(integers::Arith::Sub) => {
-                        let x = self.int(kernel, x)?;
-                        let y = self.int(kernel, y)?;
-                        return Ok(x.minus(&y));
-                    }
-                    Some(integers::Arith::Mul) => return self.int_times(kernel, value, x, y),
-                    Some(integers::Arith::Div) => {
-                        return self.towards_zero(kernel, value, x, y, Share::Quotient);
-                    }
-                    Some(integers::Arith::Rem) => {
-                        return self.towards_zero(kernel, value, x, y, Share::Remainder);
-                    }
-                    None => {}
-                },
+                }
                 _ => {}
             }
         }
-        // What computes to a literal, to `.NonNeg(n)` or to a call of `int`
-        // is read as that; anything else stays the atom it is written as.
-        let normal = whnf(kernel, value)?;
+        // No rule fits the head, so the term is computed, as far as a call
+        // of a function that has a rule. The result is read if it is a
+        // literal, a constructor or such a call; anything else stays the
+        // atom it is written as.
+        let heads = [
+            builtins.int_diff,
+            builtins.int_neg,
+            builtins.int_add,
+            builtins.int_sub,
+            builtins.int_mul,
+            builtins.int_div,
+            builtins.int_rem,
+            builtins.int_floor,
+            builtins.int_of,
+            builtins.int_op,
+        ];
+        // A call of one of those that no rule read is as it stands.
+        if is_call_of(value, &heads) {
+            return self.int_atom(kernel, value);
+        }
+        let normal = whnf_to(kernel, value, &heads)?;
         if let Some(read) = self.int_ctor(kernel, &normal)? {
             return Ok(read);
         }
-        if let ValueKind::Global(id, spine) = normal.kind()
-            && Some(*id) == builtins.int_of
-            && let [Elim::App(args)] = spine.as_slice()
-            && let [sign, width, x] = args.as_slice()
-        {
-            return self.machine_int(kernel, &normal, sign, width, x);
+        if is_call_of(&normal, &heads) {
+            return self.int(kernel, &normal);
         }
         self.int_atom(kernel, value)
     }
 
     /// The term of a constructor of `Int`: `.NonNeg(n)` is the term of `n`,
-    /// and `.Neg(p)` at a closed `p` is the literal `-(p + 1)`. `None` for
-    /// anything else, a `.Neg` that is no literal included.
+    /// and `.Neg(p)` is `-(p + 1)` over the term of `p`, whether or not
+    /// `n` and `p` are closed. Neither makes an unknown of its own
+    /// (`lang.md` 3.1). `None` for anything else.
     fn int_ctor(&mut self, kernel: &mut Kernel, value: &Value) -> Result<Option<Lin>, Refusal> {
         let builtins = *kernel.signature.builtins();
         let ValueKind::Ctor(id, args) = value.kind() else {
@@ -1793,10 +1847,9 @@ impl Translation {
         if Some(*id) == builtins.non_neg {
             return self.term(kernel, field).map(Some);
         }
-        if Some(*id) == builtins.neg
-            && let Some(pred) = closed_number(kernel, field)?
-        {
-            return Ok(Some(Lin::constant(-BigInt::from(pred) - 1u32)));
+        if Some(*id) == builtins.neg {
+            let pred = self.term(kernel, field)?;
+            return Ok(Some(Lin::default().minus(&pred).shifted(-1)));
         }
         Ok(None)
     }
@@ -1805,8 +1858,9 @@ impl Translation {
     /// is that literal. Of a signed type of `w` bits it is one unknown `u`
     /// less `2^(w - 1)`, and `u` has the bound `2^w - 1 - u >= 0`. Of an
     /// unsigned type it is the term of `nat(x)`, the same unknown with the
-    /// same bound. Where the sign or the width is not closed it is an atom
-    /// (`lang.md` 3.1).
+    /// same bound: at a width that is not closed it is that unknown still,
+    /// with no bound. Where the sign is not closed, and of a signed type
+    /// whose width is not closed, it is an atom (`lang.md` 3.1).
     fn machine_int(
         &mut self,
         kernel: &mut Kernel,
@@ -1818,20 +1872,18 @@ impl Translation {
         if let Some((ty, bits)) = integers::literal(kernel, x)? {
             return Ok(Lin::constant(integers::number(ty, bits)));
         }
-        let (Some(sign), Some(bits)) = (
-            integers::sign_of(kernel, sign)?,
-            integers::width_of(kernel, width)?,
-        ) else {
+        let Some(sign) = integers::sign_of(kernel, sign)? else {
             return self.int_atom(kernel, value);
         };
         if sign == Sign::Unsigned {
             let Some(nat) = kernel.signature.builtins().nat_of_u64 else {
                 return self.int_atom(kernel, value);
             };
-            let args = vec![width.clone(), x.clone()];
-            let unsigned = Value::new(ValueKind::Global(nat, vec![Elim::App(args)]));
-            return self.term(kernel, &unsigned);
+            return self.term(kernel, &call(nat, width, x));
         }
+        let Some(bits) = integers::width_of(kernel, width)? else {
+            return self.int_atom(kernel, value);
+        };
         let mut found = None;
         for (number, kind) in self.kinds.iter().enumerate() {
             if let Kind::Signed(earlier) = kind
@@ -2052,6 +2104,39 @@ type Read = Result<Lin, Refusal>;
 /// `u - v`, with `v` the unknown after `u` (`lang.md` 3.1).
 fn either_sign(first: u32) -> Lin {
     Lin::unknown(first).minus(&Lin::unknown(first.saturating_add(1)))
+}
+
+/// The call of `function` on two arguments.
+fn call(function: GlobalId, first: &Value, second: &Value) -> Value {
+    let args = vec![first.clone(), second.clone()];
+    Value::new(ValueKind::Global(function, vec![Elim::App(args)]))
+}
+
+/// True when `value` is a call of one of `heads`.
+fn is_call_of(value: &Value, heads: &[Option<GlobalId>]) -> bool {
+    matches!(
+        value.kind(),
+        ValueKind::Global(id, spine)
+            if heads.contains(&Some(*id)) && matches!(spine.as_slice(), [Elim::App(_)])
+    )
+}
+
+/// True when `value` is a call all of whose arguments compute to closed
+/// numbers, of type `Nat` or of type `Int`: such a call is read as the
+/// number it computes to (`lang.md` 3.1).
+fn closed_call(kernel: &mut Kernel, value: &Value) -> Result<bool, Refusal> {
+    let ValueKind::Global(_, spine) = value.kind() else {
+        return Ok(false);
+    };
+    let [Elim::App(args)] = spine.as_slice() else {
+        return Ok(false);
+    };
+    for arg in args {
+        if closed_number(kernel, arg)?.is_none() && closed_int(kernel, arg)?.is_none() {
+            return Ok(false);
+        }
+    }
+    Ok(!args.is_empty())
 }
 
 /// The number `value` stands for when it computes to a literal of `Int`:

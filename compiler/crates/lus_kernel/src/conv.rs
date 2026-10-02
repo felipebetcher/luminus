@@ -308,11 +308,7 @@ fn structural(
             spines(kernel, depth, s, t, mode)
         }
         (V::Decided(one, s), V::Decided(other, t)) => {
-            let goals = decided_goals(kernel, depth, *one, *other, mode)?;
-            if goals != Answer::Equal {
-                return Ok(goals);
-            }
-            spines(kernel, depth, s, t, mode)
+            decided(kernel, depth, (*one, s), (*other, t), mode)
         }
         (V::Array(one, n), V::Array(other, m)) => {
             let elems = compare(kernel, depth, one, other, mode)?;
@@ -630,25 +626,80 @@ fn matches(
     }
 }
 
-/// Two decided holes are one proof when their goals are convertible, whatever
-/// evidence each carries (`lang.md` 3.1).
-fn decided_goals(
+/// Two decided terms are one term when their goals convert, whatever each
+/// used and wherever each was decided: nothing else of the two is compared
+/// (`lang.md` 3.1). The goal of a decided term is its type at what it is
+/// applied to, so two holes of one fact under two scopes are one proof,
+/// though they are applied to the names of two scopes.
+///
+/// What is left of each spine after the arguments is no part of the decided
+/// term: it is what the proof is given to, and is compared as any spine is.
+fn decided(
     kernel: &mut Kernel,
     depth: Lvl,
-    one: DecidedId,
-    other: DecidedId,
+    (one, s): (DecidedId, &[Elim]),
+    (other, t): (DecidedId, &[Elim]),
     mode: Mode,
 ) -> Result<Answer, Refusal> {
-    if one == other {
-        return Ok(Answer::Equal);
-    }
-    let store = kernel.store;
-    let (Some(a), Some(b)) = (store.decided(one), store.decided(other)) else {
-        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    let goal = decided_goal(kernel, one, s)?;
+    let other_goal = decided_goal(kernel, other, t)?;
+    let (Some((goal, rest)), Some((other_goal, other_rest))) = (goal, other_goal) else {
+        // A term that has no type at its arguments is one term only with
+        // itself.
+        if one != other {
+            return Ok(Answer::Different);
+        }
+        return spines(kernel, depth, s, t, mode);
     };
-    let goal = eval::eval(kernel, &Env::new(), a.goal)?;
-    let other_goal = eval::eval(kernel, &Env::new(), b.goal)?;
-    compare(kernel, depth, &goal, &other_goal, mode)
+    let goals = compare(kernel, depth, &goal, &other_goal, mode)?;
+    if goals != Answer::Equal {
+        return Ok(goals);
+    }
+    spines(kernel, depth, rest, other_rest, mode)
+}
+
+/// The goal of the decided term `id` at `spine`: its type at the arguments
+/// it is applied to, and what of the spine comes after them. The stored goal
+/// is closed, and each list of arguments fills one function type of it. The
+/// proof of an equation of a machine extern has the type that equation gives
+/// at its literals (`lang.md` 2.15). `None` when the arguments do not fit
+/// the goal.
+fn decided_goal<'a>(
+    kernel: &mut Kernel,
+    id: DecidedId,
+    spine: &'a [Elim],
+) -> Result<Option<(Value, &'a [Elim])>, Refusal> {
+    let mut rest = spine;
+    let mut goal = match eval::equation_hole(kernel, id) {
+        Some(hole) => {
+            let Some((Elim::App(args), after)) = spine.split_first() else {
+                return Ok(None);
+            };
+            let Some(ty) = eval::hole_type(kernel, hole, args)? else {
+                return Ok(None);
+            };
+            rest = after;
+            ty
+        }
+        None => {
+            let Some(data) = kernel.store.decided(id) else {
+                return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+            };
+            eval::eval(kernel, &Env::new(), data.goal)?
+        }
+    };
+    while let Some((Elim::App(args), after)) = rest.split_first() {
+        let normal = whnf(kernel, &goal)?;
+        let ValueKind::Pi(telescope, closure, _) = normal.kind() else {
+            return Ok(None);
+        };
+        if binders(kernel, telescope, Origin::CHECKER)?.len() != args.len() {
+            return Ok(None);
+        }
+        goal = open(kernel, closure, args, Origin::CHECKER)?;
+        rest = after;
+    }
+    Ok(Some((goal, rest)))
 }
 
 #[cfg(test)]

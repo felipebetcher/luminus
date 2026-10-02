@@ -9,10 +9,17 @@
 //!   of an unsigned type it is the unknown of `nat(x)`;
 //! - a quotient by a literal is an unknown numbered after those of what is
 //!   divided, with its facts stated when it is made, before the facts of
-//!   the proposition that is being read.
+//!   the proposition that is being read;
+//! - `.NonNeg(n)` and `.Neg(p)` are read over the terms of their fields;
+//! - a call all of whose arguments compute to closed numbers is the number
+//!   it computes to, before any other rule;
+//! - a term no rule reads is computed, and the result is read if it is a
+//!   literal, a constructor or a call a rule reads;
+//! - the `P` of a goal `Not(P)` is a hypothesis read after the others, and
+//!   nothing is read after it.
 //!
 //! The functions are declared with no body: the translation reads each by
-//! its name.
+//! its name. A test that needs a body gives one.
 
 #[allow(dead_code)]
 #[path = "refuse/fixture.rs"]
@@ -1357,4 +1364,413 @@ fn a_quotient_of_literals_computes() {
     };
     holds(&rest, same_term());
     refused(&rest, sum(&[(u(0), 0)], end(d(0))));
+}
+
+// ---- a constructor of `Int` over a term -----------------------------------------------
+
+#[test]
+fn a_neg_of_what_is_not_closed_is_read_over_the_term_of_its_field() {
+    // `function (n: Nat) -> IntLt(.Neg(n), 0)`: `.Neg(n)` is `-n - 1` over
+    // the one unknown of `n`, so the negated goal is `-n - 1 >= 0`.
+    let below = |top: i64, strict: bool| {
+        move |ints: &mut Ints| {
+            let nat = ints.nat();
+            let n = ints.var(0);
+            let minus = ints.fx.ctor_app(ints.neg, &[n]);
+            let top = ints.int_lit(top);
+            let conclusion = if strict {
+                ints.int_lt(minus, top)
+            } else {
+                ints.int_le(minus, top)
+            };
+            (ints.under(&[nat], conclusion), Vec::new())
+        }
+    };
+    holds(&below(0, true), below_zero(&[p(0), u(0)]));
+    // It makes no unknown of its own: the problem has the one of `n`.
+    refused(
+        &below(0, true),
+        sum(&[(p(0), 1), (u(0), 1), (u(1), 0)], end(d(0))),
+    );
+    // `IntLe(.Neg(n), -2)` fails at `n = 0`: the negated goal is `-n >= 0`.
+    refused(&below(-2, false), below_zero(&[p(0), u(0)]));
+    // `Eq(Int, .Neg(add(n, 1)), int_sub(.Neg(n), 1))`: both are `-n - 2`.
+    let moved = |ints: &mut Ints| {
+        let nat = ints.nat();
+        let (n, one) = (ints.var(0), ints.lit(1));
+        let next = ints.call(ints.add, &[n, one]);
+        let left = ints.fx.ctor_app(ints.neg, &[next]);
+        let n = ints.var(0);
+        let minus = ints.fx.ctor_app(ints.neg, &[n]);
+        let one = ints.int_lit(1);
+        let right = ints.call(ints.int_sub, &[minus, one]);
+        let conclusion = ints.eq_int(left, right);
+        (ints.under(&[nat], conclusion), Vec::new())
+    };
+    holds(&moved, same_term());
+}
+
+// ---- `int(x)` of an unsigned type at any width ------------------------------------------
+
+/// `function (width: Width, x: Integer(.Unsigned, width)) -> conclusion`,
+/// where the conclusion is made from `int(x)` and `nat(x)`.
+fn unsigned_at_any_width(
+    conclusion: &'static dyn Fn(&mut Ints, TermId, TermId) -> TermId,
+) -> impl Fn(&mut Ints) -> Stated {
+    move |ints: &mut Ints| {
+        let Some(width) = ints.fx.b.signature.builtins().width else {
+            panic!("the fixture has Width");
+        };
+        let width = ints.fx.b.type_con(width);
+        let sign = ints.fx.ctor(ints.signs[UNSIGNED]);
+        let key = ints.var(0);
+        let word = ints.fx.call(ints.integer, &[sign, key]);
+        let sign = ints.fx.ctor(ints.signs[UNSIGNED]);
+        let (key, x) = (ints.var(1), ints.var(0));
+        let value = ints.fx.call(ints.int_of, &[sign, key, x]);
+        let (key, x) = (ints.var(1), ints.var(0));
+        let number = ints.fx.call(ints.nat_of, &[key, x]);
+        let conclusion = conclusion(ints, value, number);
+        (ints.under(&[width, word], conclusion), Vec::new())
+    }
+}
+
+#[test]
+fn an_int_of_an_unsigned_type_at_a_width_that_is_not_closed_is_the_unknown_of_its_nat() {
+    // `IntLe(0, int(x))`: `int(x)` is one unknown `u`, at least zero, so the
+    // negated goal is `-u - 1 >= 0`.
+    let at_least_zero = unsigned_at_any_width(&|ints, value, _| {
+        let zero = ints.int_lit(0);
+        ints.int_le(zero, value)
+    });
+    holds(&at_least_zero, below_zero(&[p(0), u(0)]));
+    // It is one unknown and not two.
+    refused(
+        &at_least_zero,
+        sum(&[(p(0), 1), (u(0), 1), (u(1), 0)], end(d(0))),
+    );
+    // `IntLe(int(x), .NonNeg(nat(x)))`: the two sides are the same unknown.
+    let same = unsigned_at_any_width(&|ints, value, number| {
+        let number = ints.non_neg(number);
+        ints.int_le(value, number)
+    });
+    holds(&same, end(p(0)));
+    // `IntLt(int(x), 256)`: the unknown has no bound, so the problem has
+    // the negated goal and no fact after it.
+    let below = unsigned_at_any_width(&|ints, value, _| {
+        let top = ints.int_lit(256);
+        ints.int_lt(value, top)
+    });
+    refused(&below, below_zero(&[p(0), p(1)]));
+    refused(&below, below_zero(&[p(0), u(0)]));
+}
+
+// ---- a number first ----------------------------------------------------------------------
+
+/// `function (a: Nat) -> Eq(Nat, call, expected)`, where the call names no
+/// local.
+fn is_the_number(call: fn(&mut Ints) -> TermId, expected: u64) -> impl Fn(&mut Ints) -> Stated {
+    move |ints: &mut Ints| {
+        let nat = ints.nat();
+        let computed = call(ints);
+        let expected = ints.lit(expected);
+        let conclusion = ints.eq_nat(computed, expected);
+        (ints.under(&[nat], conclusion), Vec::new())
+    }
+}
+
+/// `sub` of the fixture.
+fn sub_of(ints: &Ints) -> GlobalId {
+    let Some(sub) = ints.fx.b.signature.builtins().sub else {
+        panic!("the fixture has sub");
+    };
+    sub
+}
+
+#[test]
+fn a_call_on_closed_numbers_is_its_number_before_any_other_rule() {
+    // `sub(5, 3)` is `2`: no unknown stands for the difference, so the
+    // negated goal is the difference `0`, with no fact and no guarded fact.
+    let difference: fn(&mut Ints) -> TermId = |ints| {
+        let (five, three) = (ints.lit(5), ints.lit(3));
+        let sub = sub_of(ints);
+        ints.call(sub, &[five, three])
+    };
+    holds(&is_the_number(difference, 2), same_term());
+    refused(&is_the_number(difference, 3), same_term());
+    refused(
+        &is_the_number(difference, 2),
+        using(0, d(0), sum(&[], end(d(0)))),
+    );
+    // `sub(3, 5)` is truncated to `0`.
+    let truncated: fn(&mut Ints) -> TermId = |ints| {
+        let (three, five) = (ints.lit(3), ints.lit(5));
+        let sub = sub_of(ints);
+        ints.call(sub, &[three, five])
+    };
+    holds(&is_the_number(truncated, 0), same_term());
+    // `half(6)` is `3`, and `half(7)` is `3` too.
+    let half_of_six: fn(&mut Ints) -> TermId = |ints| {
+        let six = ints.lit(6);
+        ints.call(ints.half, &[six])
+    };
+    holds(&is_the_number(half_of_six, 3), same_term());
+    refused(&is_the_number(half_of_six, 2), same_term());
+    let half_of_seven: fn(&mut Ints) -> TermId = |ints| {
+        let seven = ints.lit(7);
+        ints.call(ints.half, &[seven])
+    };
+    holds(&is_the_number(half_of_seven, 3), same_term());
+    // `half(a)` of what is not closed is still an unknown with two facts.
+    let open = |ints: &mut Ints| {
+        let nat = ints.nat();
+        let a = ints.var(0);
+        let halved = ints.call(ints.half, &[a]);
+        let a = ints.var(0);
+        let conclusion = ints.le(halved, a);
+        (ints.under(&[nat], conclusion), Vec::new())
+    };
+    holds(&open, sum(&[(p(0), 1), (p(2), 2), (u(0), 1)], end(d(0))));
+}
+
+/// `int_floor` with a body in the place of the one of the fixture:
+/// `function (x: Int, m: Nat) -> Int { .NonNeg(add(m, 7)) }`.
+fn floor_with_a_body(ints: &mut Ints) -> GlobalId {
+    let (int, nat) = (ints.int(), ints.nat());
+    let x = ints.fx.erased("x", int);
+    let m = ints.fx.erased("m", nat);
+    let ty = ints.fx.b.pi(&[x, m], int);
+    let (m_in_body, seven) = (ints.var(0), ints.lit(7));
+    let more = ints.call(ints.add, &[m_in_body, seven]);
+    let value = ints.non_neg(more);
+    let body = ints.fx.b.lam(&[x, m], value);
+    let floor = ints.fx.define("int_floor", ty, body, true);
+    ints.fx.b.signature.builtins_mut().int_floor = Some(floor);
+    floor
+}
+
+#[test]
+fn an_int_floor_of_closed_numbers_by_zero_is_the_number_its_body_gives() {
+    // `Eq(Int, int_floor(5, 0), 7)`: the call is on closed numbers, so it is
+    // the number the function computes to, and the rule by zero is not
+    // asked.
+    let closed = |expected: i64| {
+        move |ints: &mut Ints| {
+            let floor = floor_with_a_body(ints);
+            let int = ints.int();
+            let five = ints.int_lit(5);
+            let q = by_nat(ints, floor, five, 0);
+            let expected = ints.int_lit(expected);
+            let conclusion = ints.eq_int(q, expected);
+            (ints.under(&[int], conclusion), Vec::new())
+        }
+    };
+    holds(&closed(7), same_term());
+    refused(&closed(0), same_term());
+    // `Eq(Int, int_floor(x, 0), 7)`: by zero, of what is not closed, the
+    // call is an atom, whatever body the function has.
+    let open = |ints: &mut Ints| {
+        let floor = floor_with_a_body(ints);
+        let int = ints.int();
+        let x = ints.var(0);
+        let q = by_nat(ints, floor, x, 0);
+        let seven = ints.int_lit(7);
+        let conclusion = ints.eq_int(q, seven);
+        (ints.under(&[int], conclusion), Vec::new())
+    };
+    refused(&open, same_term());
+}
+
+// ---- a term no rule reads is computed -------------------------------------------------
+
+/// A function of one `Nat`, `function (n: Nat) -> Nat { add(n, n) }` when
+/// `with_body` is true and declared with no body otherwise.
+fn double(ints: &mut Ints, with_body: bool) -> GlobalId {
+    let nat = ints.nat();
+    let n = ints.fx.erased("n", nat);
+    let ty = ints.fx.b.pi(&[n], nat);
+    if !with_body {
+        return ints.fx.b.declare("double", ty);
+    }
+    let (left, right) = (ints.var(0), ints.var(0));
+    let sum = ints.call(ints.add, &[left, right]);
+    let body = ints.fx.b.lam(&[n], sum);
+    ints.fx.define("double", ty, body, true)
+}
+
+/// A function of one `Int`, `function (x: Int) -> Int { int_add(x, x) }`
+/// when `with_body` is true and declared with no body otherwise.
+fn twice(ints: &mut Ints, with_body: bool) -> GlobalId {
+    let int = ints.int();
+    let x = ints.fx.erased("x", int);
+    let ty = ints.fx.b.pi(&[x], int);
+    if !with_body {
+        return ints.fx.b.declare("twice", ty);
+    }
+    let (left, right) = (ints.var(0), ints.var(0));
+    let sum = ints.call(ints.int_add, &[left, right]);
+    let body = ints.fx.b.lam(&[x], sum);
+    ints.fx.define("twice", ty, body, true)
+}
+
+#[test]
+fn a_call_that_computes_to_a_call_a_rule_reads_is_read_by_that_rule() {
+    // `function (n: Nat) -> Le(n, double(n))`: no rule fits `double`, so the
+    // call is computed, and `add(n, n)` is read as the sum. The negated goal
+    // is `n - 2n - 1 >= 0`, over the one unknown of `n`.
+    let below = |with_body: bool| {
+        move |ints: &mut Ints| {
+            let double = double(ints, with_body);
+            let nat = ints.nat();
+            let (n, of) = (ints.var(0), ints.var(0));
+            let doubled = ints.call(double, &[of]);
+            let conclusion = ints.le(n, doubled);
+            (ints.under(&[nat], conclusion), Vec::new())
+        }
+    };
+    holds(&below(true), below_zero(&[p(0), u(0)]));
+    // The call is no atom: the problem has no second unknown.
+    refused(
+        &below(true),
+        sum(&[(p(0), 1), (u(0), 1), (u(1), 0)], end(d(0))),
+    );
+    // With no body the call computes to nothing a rule reads: it is an
+    // atom, and nothing holds it above `n`.
+    refused(&below(false), below_zero(&[p(0), u(0)]));
+    refused(&below(false), below_zero(&[p(0), u(0), u(1)]));
+    // `function (x: Int) -> Eq(Int, twice(x), int_mul(2, x))`: the same over
+    // `Int`, where both sides are `2u - 2v`.
+    let equal = |with_body: bool| {
+        move |ints: &mut Ints| {
+            let twice = twice(ints, with_body);
+            let int = ints.int();
+            let of = ints.var(0);
+            let left = ints.call(twice, &[of]);
+            let x = ints.var(0);
+            let right = int_times(ints, 2, x);
+            let conclusion = ints.eq_int(left, right);
+            (ints.under(&[int], conclusion), Vec::new())
+        }
+    };
+    holds(&equal(true), same_term());
+    refused(&equal(false), same_term());
+}
+
+#[test]
+fn the_argument_of_a_half_met_again_is_read_through_what_it_computes_to() {
+    // `Le(half(add(a, b)), add(half(pair(a, b)), c))` with `pair` a function
+    // whose body is `add(a, b)`: the argument of the second `half` is read
+    // as the sum of `a` and `b` and makes no unknown, and the `half` is the
+    // one met before. So the unknowns are `a`, `b`, `h` and `c`, and the
+    // negated goal, fact 2, is `-c - 1 >= 0`.
+    let again = |ints: &mut Ints| {
+        let nat = ints.nat();
+        let x = ints.fx.erased("x", nat);
+        let y = ints.fx.erased("y", nat);
+        let ty = ints.fx.b.pi(&[x, y], nat);
+        let (left, right) = (ints.var(1), ints.var(0));
+        let sum = ints.call(ints.add, &[left, right]);
+        let body = ints.fx.b.lam(&[x, y], sum);
+        let pair = ints.fx.define("pair", ty, body, true);
+        let (a, b) = (ints.var(2), ints.var(1));
+        let written = ints.call(ints.add, &[a, b]);
+        let first = ints.call(ints.half, &[written]);
+        let (a, b) = (ints.var(2), ints.var(1));
+        let called = ints.call(pair, &[a, b]);
+        let second = ints.call(ints.half, &[called]);
+        let c = ints.var(0);
+        let more = ints.call(ints.add, &[second, c]);
+        let conclusion = ints.le(first, more);
+        (ints.under(&[nat, nat, nat], conclusion), Vec::new())
+    };
+    holds(&again, below_zero(&[p(2), u(3)]));
+    // The problem has no fifth unknown.
+    refused(&again, below_zero(&[p(2), u(4)]));
+}
+
+// ---- a goal `Not(P)` ------------------------------------------------------------------
+
+/// `function (a: Nat, h: hypothesis(a)) -> Not(premise(a))`, with `h` the
+/// one hypothesis the hole holds.
+fn not_under(
+    hypothesis: &'static dyn Fn(&mut Ints, TermId) -> TermId,
+    premise: &'static dyn Fn(&mut Ints, TermId) -> TermId,
+) -> impl Fn(&mut Ints) -> Stated {
+    move |ints: &mut Ints| {
+        let nat = ints.nat();
+        let a = ints.var(0);
+        let h = hypothesis(ints, a);
+        let a = ints.var(1);
+        let premise = premise(ints, a);
+        let conclusion = ints.not(premise);
+        let goal = ints.under(&[nat, h], conclusion);
+        (goal, vec![ints.var(0)])
+    }
+}
+
+/// `Le(a, 3)`.
+fn at_most_three(ints: &mut Ints, a: TermId) -> TermId {
+    let three = ints.lit(3);
+    ints.le(a, three)
+}
+
+#[test]
+fn the_premise_of_a_not_is_a_hypothesis_read_after_the_others() {
+    // With `h: Le(a, 3)`, `Not(Lt(3, a))`: fact 0 is `3 - a >= 0` and the
+    // premise, read after it, is fact 1, `a - 4 >= 0`. Nothing comes after.
+    let over = not_under(&at_most_three, &|ints, a| {
+        let three = ints.lit(3);
+        ints.lt(three, a)
+    });
+    holds(&over, below_zero(&[p(0), p(1)]));
+    refused(&over, sum(&[(p(0), 1), (p(1), 1), (p(2), 0)], end(d(0))));
+    // `Not(Lt(2, a))` does not follow: `a` may be `3`.
+    let under = not_under(&at_most_three, &|ints, a| {
+        let two = ints.lit(2);
+        ints.lt(two, a)
+    });
+    refused(&under, below_zero(&[p(0), p(1)]));
+}
+
+#[test]
+fn a_premise_that_is_a_not_is_read_as_the_hypothesis_it_is() {
+    // With `h: Le(a, 3)`, `Not(Not(Le(a, 3)))`: the premise is the
+    // hypothesis `Not(Le(a, 3))`, `a - 4 >= 0`, and what the function type
+    // ends in is `Empty`, which has nothing to negate.
+    let twice = not_under(&at_most_three, &|ints, a| {
+        let inner = at_most_three(ints, a);
+        ints.not(inner)
+    });
+    holds(&twice, below_zero(&[p(0), p(1)]));
+    refused(&twice, below_zero(&[p(0), u(0)]));
+    // With `h: Le(a, 4)` the two do not contradict each other.
+    let loose = not_under(
+        &|ints, a| {
+            let four = ints.lit(4);
+            ints.le(a, four)
+        },
+        &|ints, a| {
+            let inner = at_most_three(ints, a);
+            ints.not(inner)
+        },
+    );
+    refused(&loose, below_zero(&[p(0), p(1)]));
+}
+
+#[test]
+fn a_premise_that_is_no_goal_form_states_nothing() {
+    // With `h: Lt(a, 0)`, `Not(Nat)`: the premise states no fact, and the
+    // hypotheses contradict each other alone: fact 0 is `-a - 1 >= 0`.
+    let void = not_under(
+        &|ints, a| {
+            let zero = ints.lit(0);
+            ints.lt(a, zero)
+        },
+        &|ints, _| ints.nat(),
+    );
+    holds(&void, below_zero(&[p(0), u(0)]));
+    // With `h: Le(a, 3)` nothing is refuted.
+    let open = not_under(&at_most_three, &|ints, _| ints.nat());
+    refused(&open, below_zero(&[p(0), u(0)]));
+    refused(&open, below_zero(&[p(0), p(1)]));
 }

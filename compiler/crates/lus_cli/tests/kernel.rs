@@ -807,3 +807,57 @@ fn the_kernel_reads_the_parameters_of_a_goal_after_the_hypotheses() {
          kept: function (n: Nat, p: Lt(n, 3)) -> Lt(n, 5) = _;\n",
     );
 }
+
+/// Two `decided` terms with the same goal are the same term, wherever each
+/// was decided (`lang.md` 3.1). The read decides its bound under the scope
+/// of the result, and the `_` of `any_bound` is decided one line before,
+/// under a scope with one name less: both prove `Lt(nat(i),
+/// length(items))`, and that is what closes `same`.
+#[test]
+fn the_kernel_reads_two_holes_of_one_goal_under_two_scopes_as_one_term() {
+    accepted_over_the_library(
+        "one_goal_two_scopes",
+        "(Ref, Access) = std.memory;\n\
+         \n\
+         get = function (\n\
+         \x20   T: * Type,\n\
+         \x20   items: List(T),\n\
+         \x20   values: Ref(Array(T, length(items))),\n\
+         \x20   read: Access(values, items, part = _),\n\
+         \x20   i: u64,\n\
+         \x20   ok: Lt(nat(i), length(items)),\n\
+         ) -> (got: T, same: Eq(got, nth(items, nat(i), ok)), read) {\n\
+         \x20   any_bound = nth_same(items, nat(i), ok, _);\n\
+         \x20   (got = values[i])\n\
+         };\n",
+    );
+}
+
+/// Two holes whose goals differ are two terms (`lang.md` 3.1). The lemma is
+/// stated at `j` and the read is at `i`: its bound proves another fact, so
+/// nothing closes `same`, and the program is refused before the kernel is
+/// asked (LUS3002).
+#[test]
+fn two_holes_whose_goals_differ_close_nothing() {
+    let codes = lus_testkit::with_big_stack(|| {
+        codes_over_the_library(
+            "two_goals_one_read",
+            "(Ref, Access) = std.memory;\n\
+             \n\
+             get = function (\n\
+             \x20   T: * Type,\n\
+             \x20   items: List(T),\n\
+             \x20   values: Ref(Array(T, length(items))),\n\
+             \x20   read: Access(values, items, part = _),\n\
+             \x20   i: u64,\n\
+             \x20   j: u64,\n\
+             \x20   ok: Lt(nat(i), length(items)),\n\
+             \x20   other: Lt(nat(j), length(items)),\n\
+             ) -> (got: T, same: Eq(got, nth(items, nat(j), other)), read) {\n\
+             \x20   any_bound = nth_same(items, nat(j), other, _);\n\
+             \x20   (got = values[i])\n\
+             };\n",
+        )
+    });
+    assert_eq!(codes, vec!["LUS3002".to_string()]);
+}
