@@ -382,6 +382,123 @@ fn a_call_of_an_action_inside_an_expression_is_bound_in_front() {
     );
 }
 
+/// A value of class `1` makes an action as a token does (rule 6 of `lang.md`
+/// 1.3): a call that takes or gives one is bound in front of its statement
+/// as an argument, as the head of a path and as the scrutinee of a `match`.
+#[test]
+fn a_call_that_gives_a_value_of_class_one_is_bound_in_front() {
+    let out = accepted(
+        "a_call_that_gives_a_value_of_class_one_is_bound_in_front",
+        "extern Handle: 1 Type;\n\
+         extern open: function (x: u64) -> Handle;\n\
+         extern close: function (h: Handle) -> u64;\n\
+         extern both: function (x: u64) -> (h: Handle, n: u64);\n\
+         argument = function (x: u64) -> u64 { close(h = open(x)) };\n\
+         head = function (x: u64) -> u64 { close(h = both(x).h) };\n\
+         scrutinee = function (x: u64) -> u64 {\n\
+         \x20   match both(x) { (h = held, n = count) { close(h = held) } }\n\
+         };\n",
+    );
+    for bound in [
+        "{ open(x): Handle = open(x);",
+        "{ both(x): (h: Handle, n: u64) = both(x);",
+        "close(h = open(x)): u64 = close(open(x));",
+        "close(h = both(x).h): u64 = close(both(x).h);",
+    ] {
+        assert!(out.dump.contains(bound), "{bound}\n{}", out.dump);
+    }
+}
+
+/// A call through a function value that is not known is no term, and
+/// neither is a call that is given one where a code address is held (rule 6
+/// of `lang.md` 1.3). Each is bound in front of its statement, left to
+/// right, as an argument and as the scrutinee of a `match` (`lang.md` 2.7).
+#[test]
+fn a_call_through_a_function_value_inside_an_expression_is_bound_in_front() {
+    let out = accepted(
+        "a_call_through_a_function_value_inside_an_expression_is_bound_in_front",
+        "keep = function (a: u64, b: u64) -> u64 { a };\n\
+         apply = function (f: function (y: u64) -> u64, v: u64) -> u64 { f(y = v) };\n\
+         argument = function (f: function (y: u64) -> u64, v: u64) -> u64 {\n\
+         \x20   keep(a = f(y = v), b = f(y = one))\n\
+         };\n\
+         given = function (f: function (y: u64) -> u64, v: u64) -> u64 {\n\
+         \x20   keep(a = apply(f, v), b = v)\n\
+         };\n\
+         Side = * type { Up, Down };\n\
+         scrutinee = function (pick: function (y: u64) -> Side, v: u64) -> u64 {\n\
+         \x20   match pick(y = v) { .Up { v } .Down { one } }\n\
+         };\n",
+    );
+    for bound in [
+        "{ f(v): u64 = f(v); { f(one): u64 = f(one);",
+        "{ apply(f, v): u64 = apply(f, v);",
+        "{ pick(v): Side = pick(v);",
+    ] {
+        assert!(out.dump.contains(bound), "{bound}\n{}", out.dump);
+    }
+}
+
+/// A `type` is an erased callee whatever the class of its parameters
+/// (`lang.md` 2.3): a value parameter of a type used once is held at `0` in
+/// the type of the former, so the former is no action and stands in a type.
+#[test]
+fn a_type_former_with_a_parameter_used_once_is_an_erased_callee() {
+    let out = accepted(
+        "a_type_former_with_a_parameter_used_once_is_an_erased_callee",
+        "extern Handle: 1 Type;\n\
+         Kept = 0 type (h: Handle, n: u64) { Kept(same: Eq(n, n)) };\n\
+         keep = function (h: 0 Handle, n: u64, kept: Kept(h, n)) -> Kept(h, n) { kept };\n",
+    );
+    assert!(
+        out.dump
+            .contains("Kept : function (h: 0 Handle, n: u64) -> Type"),
+        "{}",
+        out.dump
+    );
+}
+
+/// A block with no statement only groups (`lang.md` 2.12): a call that is no
+/// term in it is bound in front of the statement the block stands in.
+#[test]
+fn a_call_in_a_block_with_no_statement_is_bound_in_front_of_the_statement() {
+    let out = accepted(
+        "a_call_in_a_block_with_no_statement_is_bound_in_front_of_the_statement",
+        "keep = function (a: u64, b: u64) -> u64 { a };\n\
+         grouped = function (f: function (y: u64) -> u64, v: u64) -> u64 {\n\
+         \x20   kept = keep(a = v, b = { f(y = v) });\n\
+         \x20   kept\n\
+         };\n",
+    );
+    assert!(
+        out.dump
+            .contains("{ f(v): u64 = f(v); { kept: u64 = keep(v, f(v));"),
+        "{}",
+        out.dump
+    );
+}
+
+/// A call through a function value that is not known, as an argument for a
+/// binder held at `0`: no binding in front of the statement makes it run
+/// (rule 6 of `lang.md` 1.3).
+#[test]
+fn a_call_through_a_function_value_in_an_erased_argument_is_refused() {
+    let out = refused(
+        "a_call_through_a_function_value_in_an_erased_argument_is_refused",
+        "LUS4021",
+        "show = function (x: 0 u64, y: u64) -> u64 { y };\n\
+         given = function (f: function (y: u64) -> u64, y: u64) -> u64 {\n\
+         \x20   show(y, x = f(y))\n\
+         };\n",
+    );
+    assert!(
+        out.text
+            .contains("stands in an argument for a binder held at `0`"),
+        "{}",
+        out.text
+    );
+}
+
 /// A binding with no mark whose value is a call that is no term is a call in
 /// code, whatever the class of what it gives (`lang.md` 2.7): `freeze` is
 /// tracked and gives a fact, and the binding uses the token.

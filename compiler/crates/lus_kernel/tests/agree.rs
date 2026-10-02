@@ -972,6 +972,12 @@ fn one_function(
     let inner = body(&mut p, &words);
     let value = p.b.lam(&[x], inner);
     let f = p.b.define("f", ty, value);
+    // A binder declared `1` makes `f` an action (`lang.md` 1.3, rule 6).
+    if mark == Mark::One {
+        p.b.signature
+            .set_action(f)
+            .unwrap_or_else(|_| panic!("the signature does not hold `f`"));
+    }
     let globals = vec![p.add, f];
     (p, f, globals)
 }

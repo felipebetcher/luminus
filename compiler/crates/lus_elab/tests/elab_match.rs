@@ -1695,7 +1695,9 @@ fn a_field_left_out_of_a_pattern_on_a_call_is_an_error_at_the_binding() {
     let out = checked(text);
     assert_eq!(all_codes(&out), vec!["LUS4001"], "{:?}", out.passes);
     let error = &out.passes[0];
-    assert_eq!(elab_lib::field(error, "path"), vec!["h"]);
+    // The call gives a value used once, so it is bound in front of the
+    // binding (`lang.md` 2.7): the path is on what the call gave.
+    assert_eq!(elab_lib::field(error, "path"), vec!["pair().h"]);
     // It stands at the binding.
     let at = error.loc.span.start as usize;
     assert!(

@@ -178,6 +178,7 @@ struct Tupled {
 }
 
 /// The type a block in front of its statement is checked against.
+#[derive(Clone)]
 enum Front {
     /// The type a binding declares.
     Declared(ExprId),
@@ -230,13 +231,8 @@ fn block_in_front(
     // `match` is (`lang.md` 2.12), and the statement's own point finds them
     // bound.
     if matches!(ctx.expr(block), Expr::Loop(_) | Expr::Match { .. }) {
-        let mut front = Some(front);
-        let mut inner = |ctx: &mut Ctx| {
-            let front = front
-                .take()
-                .ok_or(ElabError::Core(lus_core::error::CoreError::BadId))?;
-            in_front(ctx, block, front, body)
-        };
+        // The point may be elaborated again, with a call bound in front.
+        let mut inner = |ctx: &mut Ctx| in_front(ctx, block, front.clone(), body);
         return hoist::point(ctx, &[block], None, Some(whole), &mut inner);
     }
     in_front(ctx, block, front, body)

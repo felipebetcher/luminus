@@ -140,13 +140,6 @@ impl World {
         }
     }
 
-    /// The same, where whatever the program holds once acts.
-    fn acting() -> World {
-        let mut w = World::new();
-        w.t.b.signature.set_resources_act(true);
-        w
-    }
-
     /// `Wrap(term)`.
     fn wrap_of(&mut self, term: TermId) -> TermId {
         self.t.call(self.wrap, &[term])
@@ -463,32 +456,29 @@ fn a_cycle_that_reaches_an_action_is_made_of_actions() {
     assert!(!global_is_action(&info, quiet));
 }
 
-/// A binder declared `1` makes an action only where whatever the program
-/// holds once acts; one declared `tracked` always does.
+/// A binder or a result declared `1` makes an action, and so does one
+/// declared `tracked` (`lang.md` 1.3, rule 6).
 #[test]
-fn a_resource_makes_an_action_only_where_resources_act() {
-    for acts in [false, true] {
-        let mut w = World::new();
-        w.t.b.signature.set_resources_act(acts);
-        // extern stop: function (thread: Thread) -> u64;
-        let thread = w.t.b.written(Written::None, "thread", w.t.thread_ty);
-        let ty = w.t.b.pi(&[thread], w.t.u64_ty);
-        let stop = w.t.b.declare("stop", ty);
-        // extern start: function (x: u64) -> Thread;
-        let x = w.t.b.written(Written::None, "x", w.t.u64_ty);
-        let ty = w.t.b.pi(&[x], w.t.thread_ty);
-        let start = w.t.b.declare("start", ty);
-        // extern once: function (n: 1 u64) -> u64;
-        let n = w.t.b.written(Written::Once, "n", w.t.u64_ty);
-        let ty = w.t.b.pi(&[n], w.t.u64_ty);
-        let once = w.t.b.declare("once", ty);
-        let spend = w.t.spend;
-        let checked = w.check();
-        assert_eq!(checked.is_action(stop), acts);
-        assert_eq!(checked.is_action(start), acts);
-        assert_eq!(checked.is_action(once), acts);
-        assert!(checked.is_action(spend));
-    }
+fn a_resource_makes_an_action() {
+    let mut w = World::new();
+    // extern stop: function (thread: Thread) -> u64;
+    let thread = w.t.b.written(Written::None, "thread", w.t.thread_ty);
+    let ty = w.t.b.pi(&[thread], w.t.u64_ty);
+    let stop = w.t.b.declare("stop", ty);
+    // extern start: function (x: u64) -> Thread;
+    let x = w.t.b.written(Written::None, "x", w.t.u64_ty);
+    let ty = w.t.b.pi(&[x], w.t.thread_ty);
+    let start = w.t.b.declare("start", ty);
+    // extern once: function (n: 1 u64) -> u64;
+    let n = w.t.b.written(Written::Once, "n", w.t.u64_ty);
+    let ty = w.t.b.pi(&[n], w.t.u64_ty);
+    let once = w.t.b.declare("once", ty);
+    let spend = w.t.spend;
+    let checked = w.check();
+    assert!(checked.is_action(stop));
+    assert!(checked.is_action(start));
+    assert!(checked.is_action(once));
+    assert!(checked.is_action(spend));
 }
 
 /// "Declared of class `1` or `tracked`" is a class that is known: a binder
@@ -496,34 +486,31 @@ fn a_resource_makes_an_action_only_where_resources_act() {
 /// `absurd`, `cast` and an identity generic in `T` are no actions.
 #[test]
 fn a_binder_or_a_result_of_a_class_that_is_not_known_makes_no_action() {
-    for acts in [false, true] {
-        let mut w = World::new();
-        w.t.b.signature.set_resources_act(acts);
-        let empty = w.t.b.declare_type("Empty", &[], &[]);
-        let empty_ty = w.t.b.type_con(empty);
-        // extern absurd: function (T: Type, e: Empty) -> T;
-        let sort = w.t.b.sort();
+    let mut w = World::new();
+    let empty = w.t.b.declare_type("Empty", &[], &[]);
+    let empty_ty = w.t.b.type_con(empty);
+    // extern absurd: function (T: Type, e: Empty) -> T;
+    let sort = w.t.b.sort();
+    let param = w.t.b.erased("T", sort);
+    let e = w.t.b.written(Written::None, "e", empty_ty);
+    let result = w.t.b.var(1);
+    let ty = w.t.b.pi(&[param, e], result);
+    let absurd = w.t.b.declare("absurd", ty);
+    let mut generic = Vec::new();
+    for sort in [SortClass::Any, SortClass::One, SortClass::Tracked] {
+        // extern same: function (T: <sort>, x: T) -> T;
+        let sort = w.t.b.sort_of(sort);
         let param = w.t.b.erased("T", sort);
-        let e = w.t.b.written(Written::None, "e", empty_ty);
+        let t_var = w.t.b.var(0);
+        let x = w.t.b.written(Written::None, "x", t_var);
         let result = w.t.b.var(1);
-        let ty = w.t.b.pi(&[param, e], result);
-        let absurd = w.t.b.declare("absurd", ty);
-        let mut generic = Vec::new();
-        for sort in [SortClass::Any, SortClass::One, SortClass::Tracked] {
-            // extern same: function (T: <sort>, x: T) -> T;
-            let sort = w.t.b.sort_of(sort);
-            let param = w.t.b.erased("T", sort);
-            let t_var = w.t.b.var(0);
-            let x = w.t.b.written(Written::None, "x", t_var);
-            let result = w.t.b.var(1);
-            let ty = w.t.b.pi(&[param, x], result);
-            generic.push(w.t.b.declare("same", ty));
-        }
-        let checked = w.check();
-        assert!(!checked.is_action(absurd), "acts: {acts}");
-        for id in generic {
-            assert!(!checked.is_action(id), "acts: {acts}");
-        }
+        let ty = w.t.b.pi(&[param, x], result);
+        generic.push(w.t.b.declare("same", ty));
+    }
+    let checked = w.check();
+    assert!(!checked.is_action(absurd));
+    for id in generic {
+        assert!(!checked.is_action(id));
     }
 }
 
@@ -584,31 +571,28 @@ fn a_call_of_an_action_in_an_erased_function_is_refused() {
 /// action, so the call is a term and reduces.
 #[test]
 fn twice_of_a_known_function_reduces_in_a_type() {
-    for acts in [false, true] {
-        let mut w = World::new();
-        w.t.b.signature.set_resources_act(acts);
-        let mut checked = w.check();
-        let succ = checked.w.succ;
-        let twice = checked.w.twice;
-        let wrap = checked.w.wrap;
-        let handed = checked.add(Term::Global(succ));
-        let one = checked.add(Term::U64(1));
-        let call = checked.call(twice, &[handed, one]);
-        let written = checked.call(wrap, &[call]);
-        let three = checked.add(Term::U64(3));
-        let expected = checked.call(wrap, &[three]);
-        assert!(checked.same(written, expected), "acts: {acts}");
-        // And the call stands in a type: nothing is refused.
-        let found = ok(call_in_erased(&checked.cx, &Locals::new(), written, 0));
-        assert_eq!(found, None);
-    }
+    let w = World::new();
+    let mut checked = w.check();
+    let succ = checked.w.succ;
+    let twice = checked.w.twice;
+    let wrap = checked.w.wrap;
+    let handed = checked.add(Term::Global(succ));
+    let one = checked.add(Term::U64(1));
+    let call = checked.call(twice, &[handed, one]);
+    let written = checked.call(wrap, &[call]);
+    let three = checked.add(Term::U64(3));
+    let expected = checked.call(wrap, &[three]);
+    assert!(checked.same(written, expected));
+    // And the call stands in a type: nothing is refused.
+    let found = ok(call_in_erased(&checked.cx, &Locals::new(), written, 0));
+    assert_eq!(found, None);
 }
 
 /// A lambda is a code address that is closed: `twice(function (x) {
 /// succ_u64(x).sum }, 1)` is `3` too.
 #[test]
 fn twice_of_a_lambda_that_runs_no_action_reduces() {
-    let w = World::acting();
+    let w = World::new();
     let mut checked = w.check();
     let (twice, succ_u64, num) = (checked.w.twice, checked.w.succ_u64, checked.w.t.u64_ty);
     let arg = checked.add(Term::Var(Ix(0)));
@@ -643,8 +627,8 @@ fn twice_of_a_variable(checked: &mut Checked) -> (Value, bool) {
 /// `twice(g, 1)` with `g` a parameter does not reduce: a function value the
 /// program holds is not known, so the call is no term.
 #[test]
-fn twice_of_a_parameter_does_not_reduce_where_resources_act() {
-    let w = World::acting();
+fn twice_of_a_parameter_does_not_reduce() {
+    let w = World::new();
     let mut checked = w.check();
     let twice = checked.w.twice;
     // `g` is a variable of the program: a parameter held at `*`.
@@ -660,77 +644,58 @@ fn twice_of_a_parameter_does_not_reduce_where_resources_act() {
 /// `g(g(1))`. A lemma about `twice(f, n)` for every `f` rests on that.
 #[test]
 fn twice_of_an_erased_variable_reduces() {
-    let w = World::acting();
-    let mut checked = w.check();
-    let (value, term) = twice_of_a_variable(&mut checked);
-    assert!(term);
-    assert!(matches!(&value, Value::Rigid(Head::Var(Lvl(0)), _)));
-}
-
-/// Where what the program holds once does not act, a call through a function
-/// value that is not known is a term, as before.
-#[test]
-fn twice_of_a_parameter_reduces_where_resources_do_not_act() {
     let w = World::new();
     let mut checked = w.check();
-    checked.cx.hold_in_program(Lvl(0));
     let (value, term) = twice_of_a_variable(&mut checked);
     assert!(term);
     assert!(matches!(&value, Value::Rigid(Head::Var(Lvl(0)), _)));
-    checked.cx.leave_program(Lvl(0));
 }
 
-/// An argument that holds an action makes the call no term on either side:
-/// `twice(burn, 1)` never reduces.
+/// An argument that holds an action makes the call no term: `twice(burn, 1)`
+/// never reduces.
 #[test]
 fn a_call_that_is_given_an_action_never_reduces() {
-    for acts in [false, true] {
-        let mut w = World::new();
-        w.t.b.signature.set_resources_act(acts);
-        let x = w.t.b.written(Written::None, "x", w.t.u64_ty);
-        let ty = w.t.b.pi(&[x], w.t.u64_ty);
-        let arg = w.t.b.var(0);
-        let minted = w.t.call(w.mint, &[arg]);
-        let body = w.t.call(w.t.spend, &[minted]);
-        let body = w.t.b.lam(&[x], body);
-        let burn = w.t.b.define("burn", ty, body);
-        let mut checked = w.check();
-        let twice = checked.w.twice;
-        let handed = checked.add(Term::Global(burn));
-        let one = checked.add(Term::U64(1));
-        let call = checked.call(twice, &[handed, one]);
-        let value = ok(eval(&checked.cx, &Env::empty(), call));
-        let value = ok(force(&checked.cx, value));
-        assert!(
-            matches!(&value, Value::Rigid(Head::Global(id), _) if *id == twice),
-            "acts: {acts}"
-        );
-        // A lambda whose body runs an action is one too.
-        let (mint, spend, num) = (checked.w.mint, checked.w.t.spend, checked.w.t.u64_ty);
-        let arg = checked.add(Term::Var(Ix(0)));
-        let minted = checked.call(mint, &[arg]);
-        let body = checked.call(spend, &[minted]);
-        let name = checked.w.t.b.name("x");
-        let binder = lus_core::term::Binder::new(name, num, Written::None, false);
-        let telescope = checked.cx.store_mut().add_telescope(&[binder]);
-        let lambda = checked.add(Term::Lam(telescope, body));
-        let one = checked.add(Term::U64(1));
-        let call = checked.call(twice, &[lambda, one]);
-        let value = ok(eval(&checked.cx, &Env::empty(), call));
-        assert!(matches!(&value, Value::Rigid(Head::Global(id), _) if *id == twice));
-        // And the action itself never unfolds, though it has a body.
-        let one = checked.add(Term::U64(1));
-        let call = checked.call(burn, &[one]);
-        let value = ok(eval(&checked.cx, &Env::empty(), call));
-        assert!(matches!(&value, Value::Rigid(Head::Global(id), _) if *id == burn));
-    }
+    let mut w = World::new();
+    let x = w.t.b.written(Written::None, "x", w.t.u64_ty);
+    let ty = w.t.b.pi(&[x], w.t.u64_ty);
+    let arg = w.t.b.var(0);
+    let minted = w.t.call(w.mint, &[arg]);
+    let body = w.t.call(w.t.spend, &[minted]);
+    let body = w.t.b.lam(&[x], body);
+    let burn = w.t.b.define("burn", ty, body);
+    let mut checked = w.check();
+    let twice = checked.w.twice;
+    let handed = checked.add(Term::Global(burn));
+    let one = checked.add(Term::U64(1));
+    let call = checked.call(twice, &[handed, one]);
+    let value = ok(eval(&checked.cx, &Env::empty(), call));
+    let value = ok(force(&checked.cx, value));
+    assert!(matches!(&value, Value::Rigid(Head::Global(id), _) if *id == twice));
+    // A lambda whose body runs an action is one too.
+    let (mint, spend, num) = (checked.w.mint, checked.w.t.spend, checked.w.t.u64_ty);
+    let arg = checked.add(Term::Var(Ix(0)));
+    let minted = checked.call(mint, &[arg]);
+    let body = checked.call(spend, &[minted]);
+    let name = checked.w.t.b.name("x");
+    let binder = lus_core::term::Binder::new(name, num, Written::None, false);
+    let telescope = checked.cx.store_mut().add_telescope(&[binder]);
+    let lambda = checked.add(Term::Lam(telescope, body));
+    let one = checked.add(Term::U64(1));
+    let call = checked.call(twice, &[lambda, one]);
+    let value = ok(eval(&checked.cx, &Env::empty(), call));
+    assert!(matches!(&value, Value::Rigid(Head::Global(id), _) if *id == twice));
+    // And the action itself never unfolds, though it has a body.
+    let one = checked.add(Term::U64(1));
+    let call = checked.call(burn, &[one]);
+    let value = ok(eval(&checked.cx, &Env::empty(), call));
+    assert!(matches!(&value, Value::Rigid(Head::Global(id), _) if *id == burn));
 }
 
 /// `cast`-shaped and `absurd`-shaped functions are no actions, so a call of
 /// one is a term: it reduces, and it stands in a type.
 #[test]
 fn a_cast_and_an_absurd_reduce_in_a_type() {
-    let mut w = World::acting();
+    let mut w = World::new();
     // cast = function (T: Type, x: T) -> T { x }
     let sort = w.t.b.sort();
     let param = w.t.b.erased("T", sort);
@@ -898,17 +863,15 @@ fn a_binding_of_an_action_is_a_new_value_wherever_it_is_evaluated() {
 }
 
 /// A call through a function value that is not known is bound, and its name
-/// is a new value: `y = g(1)` with `g` a parameter, where resources act.
+/// is a new value: `y = g(1)` with `g` a parameter.
 #[test]
-fn a_call_through_a_parameter_is_bound_where_resources_act() {
-    for (acts, in_program, new) in [
-        (true, true, true),
+fn a_call_through_a_parameter_is_bound() {
+    for (in_program, new) in [
+        (true, true),
         // A variable held at `0` only mentions a function.
-        (true, false, false),
-        (false, true, false),
+        (false, false),
     ] {
-        let mut w = World::new();
-        w.t.b.signature.set_resources_act(acts);
+        let w = World::new();
         let mut checked = w.check();
         let twice = checked.w.twice;
         let g = checked.add(Term::Var(Ix(0)));
@@ -935,7 +898,7 @@ fn a_call_through_a_parameter_is_bound_where_resources_act() {
             assert_eq!(
                 ok(binds_a_new_value(&checked.cx, &locals, value, 0)),
                 new,
-                "acts: {acts}, in the program: {in_program}"
+                "in the program: {in_program}"
             );
         }
         checked.cx.leave_program(Lvl(0));
@@ -1079,7 +1042,7 @@ fn the_same_binding_written_zero_is_refused() {
 }
 
 /// A binding whose value is a term and whose type is of class `0` is an
-/// erased position, as before: its value counts nothing.
+/// erased position: its value counts nothing.
 #[test]
 fn a_binding_of_a_term_that_gives_a_fact_is_erased() {
     let (checked, subject) = with_a_heap(|w| {
@@ -1140,10 +1103,9 @@ fn a_call_of_a_tracked_function_in_a_tracked_function_is_accepted() {
 }
 
 /// `function (g: function (x: u64) -> u64, x: u64) -> u64 { <body> }`,
-/// checked where resources act or not, with the body built under `[g, x]`.
-fn with_a_function(acts: bool, build: impl FnOnce(&mut World) -> TermId) -> (Checked, GlobalId) {
+/// checked, with the body built under `[g, x]`.
+fn with_a_function(build: impl FnOnce(&mut World) -> TermId) -> (Checked, GlobalId) {
     let mut w = World::new();
-    w.t.b.signature.set_resources_act(acts);
     let g = function_binder(&mut w.t, "g");
     let x = w.t.b.written(Written::None, "x", w.t.u64_ty);
     let ty = w.t.b.pi(&[g, x], w.t.u64_ty);
@@ -1157,73 +1119,61 @@ fn with_a_function(acts: bool, build: impl FnOnce(&mut World) -> TermId) -> (Che
 /// call runs where it stands.
 #[test]
 fn twice_of_a_parameter_is_bound_in_code() {
-    for acts in [false, true] {
-        let (checked, subject) = with_a_function(acts, |w| {
-            // y = twice(g, 1); y
-            let g = w.t.b.var(1);
-            let one = w.t.b.u64_lit(1);
-            let value = w.t.call(w.twice, &[g, one]);
-            let rest = w.t.b.var(0);
-            let num = w.t.u64_ty;
-            w.t.b.let_in("y", num, value, rest)
-        });
-        assert!(checked.errors_of(subject).is_empty(), "acts: {acts}");
-        // It calls no action, so it is none itself.
-        assert!(!checked.is_action(subject));
-    }
+    let (checked, subject) = with_a_function(|w| {
+        // y = twice(g, 1); y
+        let g = w.t.b.var(1);
+        let one = w.t.b.u64_lit(1);
+        let value = w.t.call(w.twice, &[g, one]);
+        let rest = w.t.b.var(0);
+        let num = w.t.u64_ty;
+        w.t.b.let_in("y", num, value, rest)
+    });
+    assert!(checked.errors_of(subject).is_empty());
+    // It calls no action, so it is none itself.
+    assert!(!checked.is_action(subject));
 }
 
-/// The same call in a type is no term where resources act, and is refused;
-/// where they do not, it is a term, as before.
+/// The same call in a type is no term, and is refused (`lang.md` 1.3,
+/// rule 6).
 #[test]
-fn twice_of_a_parameter_in_a_type_is_refused_where_resources_act() {
-    for acts in [false, true] {
-        let (checked, subject) = with_a_function(acts, |w| {
-            // w: Wrap(twice(g, 1)) = any; x
-            let g = w.t.b.var(1);
-            let one = w.t.b.u64_lit(1);
-            let call = w.call_at(7, w.twice, &[g, one]);
-            let ty = w.wrap_of(call);
-            let value = w.t.b.u64_lit(0);
-            let rest = w.t.b.var(1);
-            w.t.b.let_in("w", ty, value, rest)
-        });
-        let twice = checked.w.twice;
-        match acts {
-            true => not_in_code(checked.only(subject), 7, Some(twice)),
-            false => assert!(checked.errors_of(subject).is_empty()),
-        }
-    }
+fn twice_of_a_parameter_in_a_type_is_refused() {
+    let (checked, subject) = with_a_function(|w| {
+        // w: Wrap(twice(g, 1)) = any; x
+        let g = w.t.b.var(1);
+        let one = w.t.b.u64_lit(1);
+        let call = w.call_at(7, w.twice, &[g, one]);
+        let ty = w.wrap_of(call);
+        let value = w.t.b.u64_lit(0);
+        let rest = w.t.b.var(1);
+        w.t.b.let_in("w", ty, value, rest)
+    });
+    let twice = checked.w.twice;
+    not_in_code(checked.only(subject), 7, Some(twice));
 }
 
 /// A call through the parameter itself in a type is no term either, and the
 /// error names no definition.
 #[test]
-fn a_call_through_a_parameter_in_a_type_is_refused_where_resources_act() {
-    for acts in [false, true] {
-        let (checked, subject) = with_a_function(acts, |w| {
-            // w: Wrap(g(1)) = any; x
-            let g = w.t.b.var(1);
-            let one = w.t.b.u64_lit(1);
-            let range = w.t.b.store.add_terms(&[one]);
-            let call = w.t.b.add_at(Term::App(g, range), Origin(7));
-            let ty = w.wrap_of(call);
-            let value = w.t.b.u64_lit(0);
-            let rest = w.t.b.var(1);
-            w.t.b.let_in("w", ty, value, rest)
-        });
-        match acts {
-            true => not_in_code(checked.only(subject), 7, None),
-            false => assert!(checked.errors_of(subject).is_empty()),
-        }
-    }
+fn a_call_through_a_parameter_in_a_type_is_refused() {
+    let (checked, subject) = with_a_function(|w| {
+        // w: Wrap(g(1)) = any; x
+        let g = w.t.b.var(1);
+        let one = w.t.b.u64_lit(1);
+        let range = w.t.b.store.add_terms(&[one]);
+        let call = w.t.b.add_at(Term::App(g, range), Origin(7));
+        let ty = w.wrap_of(call);
+        let value = w.t.b.u64_lit(0);
+        let rest = w.t.b.var(1);
+        w.t.b.let_in("w", ty, value, rest)
+    });
+    not_in_code(checked.only(subject), 7, None);
 }
 
 /// A function held at `0` only mentions a code address, as the `f` of
-/// `cong` does: a call through it in a type is a term on either side.
+/// `cong` does: a call through it in a type is a term.
 #[test]
 fn a_call_through_an_erased_parameter_in_a_type_is_a_term() {
-    let mut w = World::acting();
+    let mut w = World::new();
     // function (g: 0 function (x: u64) -> u64, x: u64) -> u64 {
     //     w: Wrap(twice(g, g(1))) = any; x
     // }

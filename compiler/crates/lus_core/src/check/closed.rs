@@ -766,7 +766,7 @@ impl Walk<'_> {
             let locals = &self.locals;
             let types = |level: crate::ids::Lvl| locals.ty(level).cloned();
             named.is_some_and(|id| self.cx.signature().is_action(id))
-                || super::action::acts_by_type(self.cx, locals.depth(), &types, &head_ty, true)?
+                || super::action::acts_by_type(self.cx, locals.depth(), &types, &head_ty)?
         };
         let combined = self.combine(parts, is_ctor)?;
         Ok(Info {

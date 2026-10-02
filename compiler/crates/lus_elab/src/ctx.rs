@@ -731,6 +731,14 @@ pub struct Ctx<'s> {
     /// front of the statement (`lang.md` 2.7). A call that is no term stands
     /// nowhere else (rule 6 of `lang.md` 1.3).
     in_code: BTreeSet<ExprId>,
+    /// The calls of the definition being elaborated that were found to be
+    /// no term where they stood inside an expression: each is bound in front
+    /// of its statement when the statement is elaborated again (`lang.md`
+    /// 2.7).
+    bind_first: BTreeSet<ExprId>,
+    /// The hoist points being elaborated, innermost last: the calls each
+    /// one can bind in front of it.
+    points: Vec<Vec<ExprId>>,
     /// The blocks being elaborated whose changes leave them in a tuple
     /// beside their value, innermost last.
     tuple_frames: Vec<crate::block::TupleFrame>,
@@ -827,6 +835,8 @@ impl<'s> Ctx<'s> {
             bound_parts: BTreeMap::new(),
             wanted: BTreeMap::new(),
             in_code: BTreeSet::new(),
+            bind_first: BTreeSet::new(),
+            points: Vec::new(),
             tuple_frames: Vec::new(),
             exit_frames: Vec::new(),
             meets: Vec::new(),
@@ -1901,6 +1911,38 @@ impl<'s> Ctx<'s> {
     /// Whether a call stands in code, where a binding holds what it gives.
     pub fn stands_in_code(&self, call: ExprId) -> bool {
         self.in_code.contains(&call)
+    }
+
+    /// Says that a call is bound in front of its statement: it was found to
+    /// be no term where it stood (`lang.md` 2.7).
+    pub fn bind_first(&mut self, call: ExprId) {
+        self.bind_first.insert(call);
+    }
+
+    /// Whether a call was found to be no term inside an expression.
+    pub fn binds_first(&self, call: ExprId) -> bool {
+        self.bind_first.contains(&call)
+    }
+
+    /// Starts a hoist point that can bind these calls in front of it.
+    pub fn enter_point(&mut self, calls: Vec<ExprId>) {
+        self.points.push(calls);
+    }
+
+    /// Ends the hoist point started last.
+    pub fn leave_point(&mut self) {
+        self.points.pop();
+    }
+
+    /// Whether the hoist point started last is the one that binds a call:
+    /// the call is one of its own, and of no point around it. A block with
+    /// no statement only groups, so a call in it belongs to the statement
+    /// the block stands in (`lang.md` 2.12).
+    pub fn point_binds(&self, call: ExprId) -> bool {
+        let Some((own, around)) = self.points.split_last() else {
+            return false;
+        };
+        own.contains(&call) && !around.iter().any(|point| point.contains(&call))
     }
 
     /// Asks to hear the types these expressions are checked against, and
@@ -3242,6 +3284,8 @@ impl<'s> Ctx<'s> {
         self.body_runs = true;
         self.parameters = None;
         self.in_code.clear();
+        self.bind_first.clear();
+        self.points.clear();
         self.memory = crate::memory::State::default();
         // The unknowns of a definition are one range of ids, and a reader
         // counts them from its first: an edit somewhere else in the run then

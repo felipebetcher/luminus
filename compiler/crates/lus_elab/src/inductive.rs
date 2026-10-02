@@ -25,7 +25,7 @@ use lus_core::ids::{Class, CtorId, GlobalId, LevelId, Lvl, Mark, Name, Origin};
 use lus_core::ids::{TelescopeId, TermId, TypeConId};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::{CtorDecl, GlobalDecl, GlobalKind, TypeConDecl};
-use lus_core::term::{Binder, PiClass, Role, SortClass, Term, Unfold};
+use lus_core::term::{Binder, PiClass, Role, SortClass, Term, Unfold, Written};
 use lus_core::value::{Args, Env, Value};
 use lus_core::zonk::zonk;
 use lus_diag::codes;
@@ -121,7 +121,22 @@ fn type_def(
     let level = ctx.fresh_level();
     let base = ctx.depth();
     let (binders, params) = parameters(ctx, data)?;
-    let all = ctx.cx_mut().store_mut().add_telescope(&binders);
+    // Every value parameter of a type former is erased there, whatever the
+    // class of its type (`lang.md` 2.3): one of a type known to be used once
+    // is held at `0` in the type of the former, so the former takes nothing
+    // that is counted and is no action (rule 6 of 1.3).
+    let mut held = binders.clone();
+    for (binder, param) in held.iter_mut().zip(&params) {
+        let once = match binder.written {
+            Written::Ghost => false,
+            Written::Once | Written::Tracked => true,
+            Written::None => roles::known_once(ctx, &param.ty)?,
+        };
+        if once {
+            binder.written = Written::Ghost;
+        }
+    }
+    let all = ctx.cx_mut().store_mut().add_telescope(&held);
 
     // The type of the self name is closed, so the parameters go away while it
     // is read, and come back behind the self name: a parameter of that name

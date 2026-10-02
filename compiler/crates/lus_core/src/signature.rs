@@ -613,9 +613,6 @@ pub struct Signature {
     /// The same, as a value held `tracked` reads its fields: there a
     /// `0 type` has the class its fields give (`lang.md` 2.4).
     held_formulas: Vec<OnceLock<ClassFormula>>,
-    /// Whether whatever the program holds once acts as a token does
-    /// (`lang.md` 1.2 and rule 6 of 1.3). See [`Signature::resources_act`].
-    resources_act: bool,
     /// The top-level definitions written `0 T`: ghost constants, erased
     /// whatever the class of `T`, with no place in code (`lang.md` 1.2).
     ghosts: BTreeSet<GlobalId>,
@@ -936,28 +933,6 @@ impl Signature {
         self.code_binders.clear();
         self.code_binders
             .resize_with(self.globals.len(), OnceLock::new);
-    }
-
-    // ---- what acts ---------------------------------------------------------
-
-    /// Whether whatever the program holds once acts as a token does: the
-    /// rules of `lang.md` 1.2 and of rule 6 of 1.3 that speak of class `1`
-    /// beside class `tracked`. When it is set, a binder declared `1` makes a
-    /// function with a fact for a result run, and makes its definition an
-    /// action; a binder of class `1` or `tracked` in a `0 function` writes
-    /// its `0`; and a call that hands over a code address that is not closed
-    /// is no term. When it is not, only what is declared `tracked` does the
-    /// first two, a `0 function` holds every binder at `0` with nothing
-    /// written, and such a call is a term.
-    pub fn resources_act(&self) -> bool {
-        self.resources_act
-    }
-
-    /// Sets whether whatever the program holds once acts as a token does. It
-    /// empties every class formula: the class of a function type reads it.
-    pub fn set_resources_act(&mut self, acts: bool) {
-        self.resources_act = acts;
-        self.forget_class_formulas();
     }
 
     // ---- builtins ----------------------------------------------------------
@@ -1480,11 +1455,5 @@ mod tests {
         assert_eq!(signature.code_binders(id), None);
         signature.keep_code_binders(id, vec![true, false]);
         assert_eq!(signature.code_binders(id), Some(&[true, false][..]));
-        // Whether a binder declared `1` makes a function run changes the
-        // class of a function type, and with it which binders hold a code
-        // address.
-        signature.set_resources_act(true);
-        assert_eq!(signature.code_binders(id), None);
-        assert!(signature.resources_act());
     }
 }

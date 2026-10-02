@@ -252,9 +252,11 @@ fn call(
 /// value it gives (`lang.md` 2.7 and rule 6 of 1.3). A call of an action by
 /// its name is bound in front of its statement before it is read, and the
 /// value a statement binds itself is bound by the statement. Any other call
-/// that turns out to be no term, one that is given an action or that runs
-/// one in an argument, has no binding of its own yet, which is LUS9001. In
-/// an erased position such a call is LUS4021.
+/// that turns out to be no term, one through a function value that is not
+/// known or one that is given a code address that is not closed, is found
+/// here: the statement it stands in is elaborated again with the call bound
+/// in front of it. Where no statement stands around it, it is LUS9001. In an
+/// erased position such a call is LUS4021.
 fn in_code(ctx: &mut Ctx, expr: ExprId, term: TermId) -> Elab<()> {
     let erased = ctx.position() == Position::Erased;
     if !erased && ctx.stands_in_code(expr) {
@@ -266,11 +268,21 @@ fn in_code(ctx: &mut Ctx, expr: ExprId, term: TermId) -> Elab<()> {
     if erased {
         return Err(action_not_in_code(ctx, expr));
     }
-    Err(ElabError::not_built_yet(
+    let otherwise = Diagnostic::new(
+        codes::NOT_BUILT_YET,
         ctx.expr_loc(expr),
-        "a call that is no term inside an expression, where it does not name an action as its callee: bind it first, `x = f(...);`",
-    ))
+        UNBOUND.to_string(),
+    )
+    .with_data("what", Data::str(UNBOUND));
+    Err(ElabError::Bind(Box::new(crate::error::Unbound {
+        call: expr,
+        otherwise,
+    })))
 }
+
+/// What LUS9001 says of a call that is no term where no statement can hold
+/// its binding.
+const UNBOUND: &str = "a call that is no term inside an expression that no statement stands in front of: bind it first, `x = f(...);`";
 
 /// LUS4021: a call that is no term written where nothing is counted, with
 /// the call and where it stands (rule 6 of `lang.md` 1.3).

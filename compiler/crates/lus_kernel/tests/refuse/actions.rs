@@ -112,12 +112,11 @@ fn a_declaration_is_an_action_exactly_when_its_type_says_so() {
 }
 
 /// `extern wait: function (t: Thread) -> u64;`: it takes a value of class
-/// `1`. That makes it an action only once whatever the program holds once
-/// acts as a token does.
+/// `1`, so it is an action (rule 6 of `lang.md` 1.3).
 #[test]
-fn a_resource_makes_an_action_once_resources_act() {
-    let build = |acting: bool, listed: bool| {
-        let mut tk = if acting { Tk::acting() } else { Tk::new() };
+fn a_resource_makes_an_action() {
+    let build = |listed: bool| {
+        let mut tk = Tk::new();
         let (thread_ty, u64) = (tk.t.thread_ty, tk.t.u64_ty);
         let thread = tk.plain("t", thread_ty);
         let wait_ty = tk.t.b.pi(&[thread], u64);
@@ -127,11 +126,8 @@ fn a_resource_makes_an_action_once_resources_act() {
         }
         (tk, wait)
     };
-    build(false, false).0.accepted();
-    let (tk, wait) = build(false, true);
-    tk.refused_for(wait, Why::Actions(wait));
-    build(true, true).0.accepted();
-    let (tk, wait) = build(true, false);
+    build(true).0.accepted();
+    let (tk, wait) = build(false);
     tk.refused_for(wait, Why::Actions(wait));
 }
 
@@ -449,22 +445,20 @@ fn a_call_of_an_action_never_unfolds() {
 /// action.
 #[test]
 fn a_call_through_a_known_function_that_is_no_action_reduces_in_a_type() {
-    for acting in [false, true] {
-        let mut tk = if acting { Tk::acting() } else { Tk::new() };
-        let u64 = tk.t.u64_ty;
-        let x = tk.plain("x", u64);
-        let body = tk.var(0);
-        let same = tk.function("same", &[x], u64, body, Kind::Runs);
-        let apply = apply(&mut tk);
-        let (given, one) = (tk.t.b.global(same), tk.lit(1));
-        let left = tk.call(apply, &[given, one]);
-        let right = tk.lit(1);
-        let proof_ty = tk.eq_of(u64, left, right);
-        let witness = tk.lit(1);
-        let proof = tk.refl_of(u64, witness);
-        tk.define("known", proof_ty, proof, Kind::Erased);
-        tk.accepted();
-    }
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    let x = tk.plain("x", u64);
+    let body = tk.var(0);
+    let same = tk.function("same", &[x], u64, body, Kind::Runs);
+    let apply = apply(&mut tk);
+    let (given, one) = (tk.t.b.global(same), tk.lit(1));
+    let left = tk.call(apply, &[given, one]);
+    let right = tk.lit(1);
+    let proof_ty = tk.eq_of(u64, left, right);
+    let witness = tk.lit(1);
+    let proof = tk.refl_of(u64, witness);
+    tk.define("known", proof_ty, proof, Kind::Erased);
+    tk.accepted();
 }
 
 /// `apply = function (f: function (x: u64) -> u64, n: u64) -> u64 { f(n) }`.
@@ -508,10 +502,10 @@ fn a_call_that_is_given_an_action_is_no_term() {
 
 /// `g = function (f: <0> function (x: u64) -> u64, same: Eq(u64, f(1), f(1)))
 /// -> u64 { 0 }`: a call through a function value that is not known is no
-/// term, so it cannot stand in a type, once whatever is held once acts. A
-/// function held at `0` is closed, so a call through it is a term.
-fn call_through_a_parameter(acting: bool, written: Written) -> (Tk, GlobalId) {
-    let mut tk = if acting { Tk::acting() } else { Tk::new() };
+/// term, so it cannot stand in a type. A function held at `0` is closed, so a
+/// call through it is a term.
+fn call_through_a_parameter(written: Written) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
     let u64 = tk.t.u64_ty;
     let x = tk.plain("x", u64);
     let f_ty = tk.t.b.pi(&[x], u64);
@@ -531,20 +525,109 @@ fn call_through_a_parameter(acting: bool, written: Written) -> (Tk, GlobalId) {
 }
 
 #[test]
-fn a_call_through_a_function_value_not_known_in_a_type_is_refused_once_resources_act() {
-    let (tk, g) = call_through_a_parameter(true, Written::None);
+fn a_call_through_a_function_value_not_known_in_a_type_is_refused() {
+    let (tk, g) = call_through_a_parameter(Written::None);
     tk.refused(g, Why::Action);
 }
 
 #[test]
-fn a_call_through_a_function_value_not_known_is_a_term_while_only_tokens_act() {
-    call_through_a_parameter(false, Written::None).0.accepted();
+fn a_call_through_a_function_held_at_zero_is_a_term() {
+    call_through_a_parameter(Written::Ghost).0.accepted();
+}
+
+/// `g = function (f: function (x: u64) -> u64, same: Eq(u64, f(1), f(1))) ->
+/// <result> { <body> }`: an erased function holds every binder at `0`, so
+/// the type of a binder may call through an earlier one, which is closed
+/// (`lang.md` 1.2, rule 6 of 1.3). With a fact for a result and no binder
+/// used once `g` is erased; with `u64` for a result it runs, and the call
+/// through `f` is no term.
+fn call_in_a_later_binder(erased: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let (u64, fact_ty) = (tk.t.u64_ty, tk.t.fact_ty);
+    let fact = tk.t.b.declare("fact", fact_ty);
+    let x = tk.plain("x", u64);
+    let f_ty = tk.t.b.pi(&[x], u64);
+    let f = tk.plain("f", f_ty);
+    let call = |tk: &mut Tk, here: bool| {
+        let (head, one) = (tk.var(0), tk.lit(1));
+        let call = tk.t.b.app(head, &[one]);
+        if here { tk.here(call) } else { call }
+    };
+    let left = call(&mut tk, true);
+    let right = call(&mut tk, false);
+    let same_ty = tk.eq_of(u64, left, right);
+    let same = tk.plain("same", same_ty);
+    let g = if erased {
+        let body = tk.t.b.global(fact);
+        tk.function("g", &[f, same], fact_ty, body, Kind::Erased)
+    } else {
+        let body = tk.lit(0);
+        tk.function("g", &[f, same], u64, body, Kind::Runs)
+    };
+    (tk, g)
 }
 
 #[test]
-fn a_call_through_a_function_held_at_zero_is_a_term() {
-    call_through_a_parameter(true, Written::Ghost).0.accepted();
-    call_through_a_parameter(false, Written::Ghost).0.accepted();
+fn a_call_through_a_binder_in_the_type_of_a_later_one_is_a_term_in_an_erased_function() {
+    call_in_a_later_binder(true).0.accepted();
+}
+
+#[test]
+fn a_call_through_a_binder_in_the_type_of_a_later_one_is_no_term_in_a_function_that_runs() {
+    let (tk, g) = call_in_a_later_binder(false);
+    tk.refused(g, Why::Action);
+}
+
+/// `Box = * type { mk(more: <field>) }` and `f = function (b: Box) -> u64 {
+/// match b { mk(more) => { held: 0 <result> = more(<argument>); 0 } } }`. A
+/// variable held at `0` is closed whatever bound it, a pattern too (`lang.md`
+/// 2.15). The field is a function type that is erased, of class `0`, or one
+/// that runs, of class `*`: a call through the first is a term in a binding
+/// written `0`, and a call through the second is no term.
+fn call_through_a_field(erased: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let (u64, fact_ty) = (tk.t.u64_ty, tk.t.fact_ty);
+    let fact = tk.t.b.declare("fact", fact_ty);
+    let (domain, range) = if erased {
+        (fact_ty, fact_ty)
+    } else {
+        (u64, u64)
+    };
+    let e = tk.plain("e", domain);
+    let field_ty = tk.t.b.pi(&[e], range);
+    let boxed =
+        tk.t.b
+            .declare_type_of("Box", &[], &[], Some(lus_core::ids::Class::Many));
+    let field = tk.plain("more", field_ty);
+    let mk = tk.t.b.declare_ctor(boxed, "mk", &[field], &[]);
+    let box_ty = tk.t.b.type_con(boxed);
+    let b = tk.plain("b", box_ty);
+    // Under [b, more].
+    let head = tk.var(0);
+    let arg = if erased {
+        tk.t.b.global(fact)
+    } else {
+        tk.lit(1)
+    };
+    let call = tk.t.b.app(head, &[arg]);
+    let call = tk.here(call);
+    let rest = tk.lit(0);
+    let branch = tk.binding(Written::Ghost, "held", range, call, rest);
+    let scrutinee = tk.var(0);
+    let body = tk.match_on(scrutinee, boxed, box_ty, u64, &[(mk, branch)]);
+    let f = tk.function("f", &[b], u64, body, Kind::Runs);
+    (tk, f)
+}
+
+#[test]
+fn a_call_through_a_field_of_class_zero_bound_by_a_pattern_is_a_term() {
+    call_through_a_field(true).0.accepted();
+}
+
+#[test]
+fn a_call_through_a_field_that_runs_bound_by_a_pattern_is_no_term() {
+    let (tk, f) = call_through_a_field(false);
+    tk.refused(f, Why::Action);
 }
 
 /// `extern cong: function (f: function (x: u64) -> u64, a: u64, b: u64, same:
@@ -554,37 +637,34 @@ fn a_call_through_a_function_held_at_zero_is_a_term() {
 /// result are terms.
 #[test]
 fn a_binder_of_an_erased_function_is_held_at_zero() {
-    for acting in [false, true] {
-        let mut tk = if acting { Tk::acting() } else { Tk::new() };
-        let u64 = tk.t.u64_ty;
-        let x = tk.plain("x", u64);
-        let f_ty = tk.t.b.pi(&[x], u64);
-        let f = tk.plain("f", f_ty);
-        let a = tk.plain("a", u64);
-        let b = tk.plain("b", u64);
-        let (left, right) = (tk.var(1), tk.var(0));
-        let same_ty = tk.eq_of(u64, left, right);
-        let same = tk.plain("same", same_ty);
-        // Under [f, a, b, same].
-        let (head, arg) = (tk.var(3), tk.var(2));
-        let left = tk.t.b.app(head, &[arg]);
-        let (head, arg) = (tk.var(3), tk.var(1));
-        let right = tk.t.b.app(head, &[arg]);
-        let result = tk.eq_of(u64, left, right);
-        let cong_ty = tk.t.b.pi(&[f, a, b, same], result);
-        tk.t.b.declare("cong", cong_ty);
-        tk.accepted();
-    }
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    let x = tk.plain("x", u64);
+    let f_ty = tk.t.b.pi(&[x], u64);
+    let f = tk.plain("f", f_ty);
+    let a = tk.plain("a", u64);
+    let b = tk.plain("b", u64);
+    let (left, right) = (tk.var(1), tk.var(0));
+    let same_ty = tk.eq_of(u64, left, right);
+    let same = tk.plain("same", same_ty);
+    // Under [f, a, b, same].
+    let (head, arg) = (tk.var(3), tk.var(2));
+    let left = tk.t.b.app(head, &[arg]);
+    let (head, arg) = (tk.var(3), tk.var(1));
+    let right = tk.t.b.app(head, &[arg]);
+    let result = tk.eq_of(u64, left, right);
+    let cong_ty = tk.t.b.pi(&[f, a, b, same], result);
+    tk.t.b.declare("cong", cong_ty);
+    tk.accepted();
 }
 
 /// `g = function (f: function (x: u64) -> u64, same: Eq(u64, apply(f, 1),
 /// apply(f, 1))) -> u64 { 0 }`: `apply` is no action, and the code address it
-/// is given is not closed, so the call is no term once whatever is held once
-/// acts.
+/// is given is not closed, so the call is no term.
 #[test]
-fn a_call_given_a_code_address_that_is_not_closed_is_no_term_once_resources_act() {
-    let build = |acting: bool| {
-        let mut tk = if acting { Tk::acting() } else { Tk::new() };
+fn a_call_given_a_code_address_that_is_not_closed_is_no_term() {
+    let build = || {
+        let mut tk = Tk::new();
         let u64 = tk.t.u64_ty;
         let apply = apply(&mut tk);
         let x = tk.plain("x", u64);
@@ -603,8 +683,7 @@ fn a_call_given_a_code_address_that_is_not_closed_is_no_term_once_resources_act(
         let g = tk.function("g", &[f, same], u64, body, Kind::Runs);
         (tk, g)
     };
-    build(false).0.accepted();
-    let (tk, g) = build(true);
+    let (tk, g) = build();
     tk.refused(g, Why::Action);
 }
 

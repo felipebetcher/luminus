@@ -17,15 +17,6 @@ error[LUS4001]: usage of `name` does not match its type: `inner` is used once, a
     = mark: 0
     = count: once
 
-error[LUS4021]: a call that takes or gives a value used once stands where nothing is counted: a call of `no_items`, which is no term
-   --> std/dlist.lus:403:5
-    |
-403 |     no_items(nodes = entries, chained = linked);
-    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    = definition: no_items
-note: an erased function runs nothing, so no call that is no term stands in it
-   --> std/dlist.lus:403:5
-
 error[LUS4006]: a cell that cannot die: `old.prev` holds a `Option(memory.Ref(Node))`: it cannot be dropped
    --> std/dlist.lus:448:17
     |
@@ -55,4 +46,4 @@ error[LUS9003]: an error inside the compiler: the compiler found its own data wr
 605 | pub pop_back = function (
     |     ^^^^^^^^
     = what: a core term that cannot be
-7 errors
+6 errors

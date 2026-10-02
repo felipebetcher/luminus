@@ -1,0 +1,8 @@
+extern Handle : 1 Type
+Kept : function (h: 0 Handle, n: u64) -> Type
+roles Kept(h positional, n positional)
+Kept = function (h: 0 Handle, n: u64) { Kept(h, n); }
+keep : function (h: 0 Handle, n: u64, kept: Kept(h, n)) -> Kept(h, n)
+roles keep(h implicit, n implicit, kept positional)
+keep = function (h: 0 Handle, n: u64, kept: Kept(h, n)) { kept; }
+roles Kept.Kept(same positional)

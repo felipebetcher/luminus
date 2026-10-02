@@ -14,12 +14,9 @@
 //! that may not end runs whatever its type (`lang.md` 2.8), and keeps every
 //! error; a tracked function ends, so there it is an error of the count.
 //!
-//! A binder is declared used once when it is declared `tracked`, and when it
-//! is declared `1` where whatever the program holds once acts
-//! (`Signature::resources_act`). There a binder of a type of class `1` or
-//! `tracked` in a `0 function` writes its `0`, which is LUS2018; where it
-//! does not act, a `0 function` holds every binder at `0` with nothing
-//! written. A binder is declared used once by a class that is known: one
+//! A binder is declared used once when it is declared `1` or `tracked`. A
+//! binder of a type of class `1` or `tracked` in a `0 function` writes its
+//! `0`, which is LUS2018. A binder is declared used once by a class that is known: one
 //! whose type is a variable, whatever its sort, is not.
 //!
 //! A declaration exists at runtime unless its type is of class `0`. A
@@ -546,8 +543,7 @@ pub(super) fn erased_by_type(cx: &Cx, ty: TermId) -> Result<bool, CoreError> {
 }
 
 /// The class a binder is declared of, when that class is used once and the
-/// declaration counts: `tracked` always, and `1` where whatever the program
-/// holds once acts (`lang.md` 1.2). Only a class that is known is declared:
+/// declaration counts: `1` or `tracked` (`lang.md` 1.2). Only a class that is known is declared:
 /// the mark of the binder, or the class of its type with no variable
 /// deciding it. `types` are the types of the variables the binder stands
 /// under.
@@ -557,21 +553,16 @@ pub(super) fn used_once(
     written: Written,
     ty: &Value,
 ) -> Result<Option<Mark>, CoreError> {
-    used_once_under(cx, class::Locals::Types(types), written, ty, false)
+    used_once_under(cx, class::Locals::Types(types), written, ty)
 }
 
 /// [`used_once`], with the types of the variables as a caller has them.
-/// `once` says whether a class known to be `1` is declared used once
-/// whatever the signature says: a token under a tag is a token, and
-/// `Option(Access(at, value))` is of class `1`.
 pub(super) fn used_once_under(
     cx: &Cx,
     locals: class::Locals<'_>,
     written: Written,
     ty: &Value,
-    once: bool,
 ) -> Result<Option<Mark>, CoreError> {
-    let acts = once || cx.signature().resources_act();
     let declared = match written {
         Written::Ghost => Class::Zero,
         Written::Once => Class::One,
@@ -580,21 +571,16 @@ pub(super) fn used_once_under(
     };
     Ok(match declared {
         Class::Tracked => Some(Mark::Tracked),
-        Class::One if acts => Some(Mark::One),
-        Class::Zero | Class::One | Class::Many => None,
+        Class::One => Some(Mark::One),
+        Class::Zero | Class::Many => None,
     })
 }
 
 /// LUS2018 for each binder of a `0 function` with nothing written whose type
 /// is of class `1` or `tracked`: an erased function counts nothing, so the
-/// binder writes its `0` (`lang.md` 1.2). Nothing where what the program
-/// holds once does not act: there a `0 function` holds every binder at `0`
-/// as it is written.
+/// binder writes its `0` (`lang.md` 1.2).
 fn unmarked(cx: &Cx, ty: TermId) -> Result<Vec<CheckError>, CoreError> {
     let mut found = Vec::new();
-    if !cx.signature().resources_act() {
-        return Ok(found);
-    }
     let value = eval_at(cx, &Env::empty(), ty, 0)?;
     let Opened::Function {
         binders,

@@ -4,6 +4,6 @@ extern empty : function (T: Type) -> Vec(T, one)
 roles empty(T implicit)
 first : function (T: Type, v: Vec(T, one)) -> T
 roles first(T implicit, v named)
-first = function (T: Type, v: Vec(T, one)) { first(T, v); }
+first = function (T: Type, v: Vec(T, one)) { { first(v): T = first(T, v); first(v); }; }
 n : Nat
 n = { x: Nat = twice(one, one); twice(x, one); }

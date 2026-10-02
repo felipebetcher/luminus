@@ -81,18 +81,3 @@ fn a_lambda_that_mentions_a_runtime_variable_outside_it_is_refused() {
     assert_eq!(out.codes(), Vec::<String>::new(), "{:?}", out.messages());
     assert_eq!(out.pass_codes(), vec!["LUS4004".to_string()]);
 }
-
-/// A `0 function` produces no code: called in runtime code it is nothing,
-/// and it may be called there when nothing it hands over has a size
-/// (`lang.md` 2.2). `Token` is owned and has no size, so `touch` moves it
-/// and costs nothing.
-#[test]
-fn a_zero_function_of_tokens_is_called_at_runtime() {
-    let out = elab_lib::main(
-        "Token = 1 type { Token };\n\
-         extern touch: 0 function (t: Token) -> Token;\n\
-         use_it = function (t: Token) -> Token { touch(t) };\n",
-    );
-    assert_eq!(out.codes(), Vec::<String>::new(), "{:?}", out.messages());
-    assert_eq!(out.pass_codes(), Vec::<String>::new());
-}

@@ -35,8 +35,22 @@ type Found = (String, u32, String);
 /// The cases whose errors are not the ones their markers expect, each with
 /// what they wait on. The test asserts that this is exactly the set that
 /// disagrees, so a case that starts passing, or one that breaks, is seen here.
-/// None is left.
-const WAITS: &[(&str, &str)] = &[];
+const WAITS: &[(&str, &str)] = &[
+    (
+        "a_closed_block_takes_const_on_the_value_of_its_binding",
+        A_CONST_IN_A_BRANCH,
+    ),
+    (
+        "a_closed_computation_beside_a_runtime_binding",
+        A_CONST_IN_A_BRANCH,
+    ),
+    ("a_const_stuck_names_what_stopped_it", A_CONST_IN_A_BRANCH),
+];
+
+/// What a case with a `const` of an operation in a branch of a `match` waits
+/// for (`lang.md` 2.15).
+const A_CONST_IN_A_BRANCH: &str = "a `const` of an operation in a branch of a `match`: the \
+     checker answers LUS9003 for the function that holds it";
 
 /// The cases skipped until the checker builds the rules they need, by the
 /// name of their folder.

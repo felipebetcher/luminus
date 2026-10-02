@@ -1,7 +1,7 @@
-// A key's argument is computed as `const` computes it (lang.md 2.15). `t` is
-// bound to a call of an extern with no equation, so it is closed and still
-// has no value the checker knows: the key is stuck at `make`. So no token
-// reaches a key of class `1`, and none is spent twice through one.
+// A key is given a closed term (lang.md 2.15). `make` gives a value used
+// once, so its call is no term, and `t`, bound to it, is a new value: it is
+// not closed (rule 6 of lang.md 1.3). So no token reaches a key of class `1`,
+// and none is spent twice through one.
 
 extern Tok: 1 Type;
 
@@ -13,6 +13,6 @@ use_key = function (x: u64, k: const Tok) -> u64 { spend(t = k) };
 
 twice = function (x: u64) -> u64 {
     t = make();
-    a = use_key(x, k = t);   //~ ERROR LUS2029
+    a = use_key(x, k = t);   //~ ERROR LUS2030
     spend(t)
 };
