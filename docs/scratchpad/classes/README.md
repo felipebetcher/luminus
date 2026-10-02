@@ -340,10 +340,18 @@ Measured on the tree of this file, in the old language.
   `Valid` (3.5) is decided by the checker and read by the kernel, but for
   a `type` with a tag; an `Alloc`, a `Stake` and a `Seen` are split and
   joined by part as an access is; the kernel counts uses in a branch with
-  what the branch says of the scrutinee. Slice 5 is open: `ghost.lus`
-  passes; `arc.lus` reports eight errors, `dlist.lus` three,
-  `arc_shared.lus` one (all in work). `table.lus` is in slice 6 with the
-  checker's memory.
+  what the branch says of the scrutinee. **Slice 5 passes the checker
+  whole**: `ghost.lus`, `dlist.lus` (checked in about a second),
+  `arc.lus` and `arc_shared.lus`; the kernel refuses `alive` of
+  `arc.lus` (two tuple types that differ by the role of a field, 2.13; in
+  work), and `arc_shared.lus` is not built yet. `Valid` reads a `type`
+  with a tag and the one-word shape, in the checker and in the kernel.
+  Slice 6 is open: a function with a `const` result runs in the checker,
+  in the strict evaluator with cells (the kernel does not run it yet, and
+  `.ref` of a constant is not built: both in work); the backend writes
+  `noalias`, `readonly` and `dereferenceable` from a walk of the core
+  (`lus_core/src/check/alias.rs`), and the loop of `binary_search.lus` is
+  still nine instructions a turn.
 - The core and the elaborator have what the fifth pass of `lang.md` wrote:
   a mark before `match`, the class of a call and of a `match` that do not
   reduce, a `match` checked branch by branch, a mark read at each instance,

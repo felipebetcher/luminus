@@ -618,6 +618,23 @@ Found by the sixth pass, and not fixed:
 - **The `.Error` branch of `halves.lus`** is checked and was never taken
   at run time.
 
+- **The checker's memory** (`lus_core/src/strict/memory.rs`): a cell
+  holds a value and not bytes, so casts and byte views do not run; not
+  read yet: the address of a field, `index` and `slice` addresses, the
+  allocators, `alloca`, `memory.checker_heap`, a local function with a
+  `const` result; an index write into an empty array cell is a core error
+  and not "stuck"; cells are not ended. Tokens inside the term a `const`
+  computes are not counted, so a `const { ... alloc ... }` that leaks
+  passes. LUS2034 in a `match` branch on a value of the program is not
+  detected. A 256-entry table takes about 2 s to run in a debug build.
+  `-> const Unit` is untested.
+- **2.2** says a top-level definition of class `1` is LUS2031, and
+  `table` at `Array(u64, 8)` is accepted. `cells[0]` in a file that does
+  not import `Ref` reports "LUS1004: `Ref` is not a name in scope".
+- **No direct test** for the stale unknown behind the LUS9003 of `clone`
+  in `arc.lus` (the asked part written out before the statement is
+  undone).
+
 ## `compiler/`, taken by the next agent of the backend lane
 
 - **The tables of the library are keyed by file and name, with any root**
@@ -669,6 +686,13 @@ Found by the sixth pass, and not fixed:
   and by compiling, since it does not run here; `b8` and `ptrtoaddr` run on
   no LLVM, the clang here is 21. **The interpreter** runs a thread to its
   end at its `spawn`.
+
+- **What the optimizer is not told yet**: nothing on results (a returned
+  `Ref` has no `nonnull`), nothing for an address inside a record
+  parameter (the pointer of a `Vec`), nothing from a `Frozen`, nothing
+  for parameters a cycle of calls goes through, no `dereferenceable`
+  where the size is not closed. No generator of programs exists for a
+  differential test.
 
 ## `compiler/`, taken by the next agent of the kernel lane
 
