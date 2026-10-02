@@ -199,6 +199,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A `match` and a `loop` whose type is unknown are checked after the other arguments.** They take their type from where they stand, as a constructor and a lambda do.
 
+**A lambda for a tracked function type whose type holds an unknown is checked after the tokens of its call.** The tokens of such a lambda are its binders, and the search reads a token by its type. In `at_step` and in `trade.make` only the kept part that is found says what the binder of `step` holds, so a body checked before it found nothing in a binder of no known type. A lambda captures no token, so checking it later changes no request of the call. Rejected: asking the call to write `P`, a type that the token in scope already states; and checking every lambda after the tokens, since an erased lambda is often the family that a request of the same call needs.
+
 **An equation that waits to the end is "cannot infer", not a mismatch.** Nothing showed its sides different, and "mismatch" sends the writer to repair a type that may be right. "Cannot infer", with the waiting equations, says what to write: the argument by name.
 
 **Two lambdas are the same when their binders are, and then their bodies.** The binders are the type. What changes what runs is compared; names, defaults and roles are how a call is written. Rejected: bodies only, which equates two functions of different types.
@@ -240,6 +242,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 **A lambda may mention a key.** A key has one value per copy of the definition, so nothing is captured. Refusing it makes `ord.less` unusable in a lambda, the case keys exist for.
 
 **No lambda captures a fact that is not objective.** A function value is objective (3.8) and goes to another thread, in a field, in the state of `spawn` or in a content. So what stands behind it has to be true at every view, and an `In`, an `Acquires` or a `Releases` is true of one thread. `step` of `at_step` is the sharpest case: it runs under the view of a stamp that its thread may not have seen, and a captured `In(v)` would take a token out there with `at_elim`. A lambda that needs such a fact takes it as a binder, and its caller gives its own. Rejected: naming the thread in `In(v, thread)` and asking the `Mask` at `at_intro` and `at_elim`. It makes every fact objective, but it puts a mask in every tracked helper, and `at_elim` is then the rule of an instruction in the model and not a move.
+
+**A hole decided inside a lambda mentions what it reads.** The term of a decided hole is closed over the scope it stands in, so read by its letter it mentions every variable around the lambda, and any hole in a body made a capture of an `In` that the body never names. What the proof rests on is its goal and the hypotheses it holds, so those are what it mentions. Rejected: asking the program to keep such a fact out of scope, which no lambda can do for a fact that a call before it left.
 
 **A lambda where an erased value is expected only mentions what is outside.** A family written at a call, `P = function (name) { Inside(block, id, name) }`, is a type: nothing of it runs, and a type mentions a variable of any class. The rule that a lambda captures no variable of the program is about a code address with nothing behind it, so it is for a lambda that runs. The text said this of a lambda for a tracked function type only, and by the letter refused a family that names a parameter of a function that runs.
 

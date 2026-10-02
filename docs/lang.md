@@ -1111,7 +1111,12 @@ stands, a constructor `.name`, a number, a lambda, a tuple, a `match` or a
 unknown. Implicit arguments written by name are checked before the other
 arguments, so in `cast(value = content, Family = function (x) { Vec(x) },
 eq = same)` the family is known when the type of `content` is compared with
-`Family(from)`.
+`Family(from)`. A lambda for a tracked function type whose type still holds
+an unknown after the other arguments is checked after the tokens of its call
+are found (section 4.6): its tokens are its binders, and a token that the
+call finds may be what fixes their types. In `atomic.at_step(Q = Guards(...),
+step = function () { ... })` the `kept` that is found fixes `P`, and the body
+of `step` then finds its tokens in `held: P`.
 
 **Unification.** Unification is higher-order pattern unification: an
 unknown applied to distinct bound variables is solved, and any other
@@ -1464,6 +1469,12 @@ of a variable, the capture needs the fact `Objective(P)` in scope. So what
 stands behind a function value is true at every view, and a function value
 is objective: it goes to another thread in a field, in the state of `spawn`
 or in a content, as it is.
+
+A hole that the checker decides inside a lambda mentions what its goal
+mentions and what the hypotheses it holds mention (section 3.1), and nothing
+else of the scope. So a fact of the thread that is in scope around a lambda
+is no capture where the body does not name it and no hole of the body holds
+it.
 
 ```
 // in scope: seen: In(v), and a token At(At(Inner, v), w)

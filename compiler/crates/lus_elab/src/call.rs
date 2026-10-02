@@ -9,7 +9,7 @@ use std::cell::Cell;
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::error::CoreError;
 use lus_core::ids::{Lvl, Mark, Origin, TelescopeId, TermId};
-use lus_core::term::{Binder, Role, Term};
+use lus_core::term::{Binder, PiClass, Role, Term};
 use lus_core::value::{Closure, Env, Head, Value};
 use lus_core::zonk::zonk;
 use lus_diag::codes;
@@ -665,7 +665,9 @@ fn match_with(
         if plan.runtime_holes.iter().any(|(hole, _)| *hole == at) {
             continue;
         }
-        if waits(ctx, binders, &metas, at, written.expr, binder)? {
+        if waits(ctx, binders, &metas, at, written.expr, binder)?
+            || waits_for_tokens(ctx, binders, &metas, at, written.expr, binder)?
+        {
             later.push((at, written));
             continue;
         }
@@ -684,10 +686,17 @@ fn match_with(
     // Then the ones that waited, in the order they were written, against the
     // binder types as the other arguments left them.
     later.sort_by_key(|(_, written)| written.place);
+    // A lambda for a tracked function type whose type still holds an unknown
+    // is checked after the tokens of the call are found (`lang.md` 2.3).
+    let mut after_tokens: Vec<(usize, Written)> = Vec::new();
     for (at, written) in later {
         let Some(binder) = list.get(at).copied() else {
             return Err(ElabError::Core(CoreError::BadId));
         };
+        if waits_for_tokens(ctx, binders, &metas, at, written.expr, binder)? {
+            after_tokens.push((at, written));
+            continue;
+        }
         given_by(
             ctx,
             binders,
@@ -731,6 +740,24 @@ fn match_with(
         call,
     )?;
     crate::tokens::settle_call(ctx, asked_before)?;
+    // What the tokens found fixed is known to the lambdas that waited for
+    // it. A request of such a lambda is asked inside its body, and is no
+    // request of this call.
+    for (at, written) in after_tokens {
+        let Some(binder) = list.get(at).copied() else {
+            return Err(ElabError::Core(CoreError::BadId));
+        };
+        given_by(
+            ctx,
+            binders,
+            &metas,
+            at,
+            written.expr,
+            &mut terms,
+            binder,
+            call,
+        )?;
+    }
     // The default of an implicit binder is what the call gets where nothing
     // fixed the binder: no argument, no token found and no expected type
     // (`lang.md` 2.3).
@@ -1860,6 +1887,32 @@ fn waits(
     }
     let ty = binder_type(ctx, binders, metas, at, binder)?;
     Ok(matches!(ctx.force(&ty)?, Value::Flex(..)))
+}
+
+/// Whether an argument waits for the tokens of its call: a lambda for a
+/// tracked function type whose type still holds an unknown. The tokens of
+/// such a lambda are its binders, so its body finds nothing in a binder
+/// whose type is not known, and a token that the call finds may be what
+/// fixes it (`lang.md` 2.3).
+fn waits_for_tokens(
+    ctx: &mut Ctx,
+    binders: &Binders,
+    metas: &[Value],
+    at: usize,
+    arg: ExprId,
+    binder: Binder,
+) -> Elab<bool> {
+    if !matches!(ctx.expr(arg), Expr::Lambda { .. }) {
+        return Ok(false);
+    }
+    let ty = binder_type(ctx, binders, metas, at, binder)?;
+    let ty = ctx.force(&ty)?;
+    if !matches!(ty, Value::Pi(_, PiClass::Tracked)) {
+        return Ok(false);
+    }
+    let depth = ctx.depth();
+    let (cx, _) = ctx.core_mut();
+    Ok(!crate::unify::mentioned_metas(cx, depth, &ty)?.is_empty())
 }
 
 /// Whether an expression has no type of its own, so that it can only be
