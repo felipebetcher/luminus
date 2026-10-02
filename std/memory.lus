@@ -40,11 +40,12 @@
 // monomorphization.
 
 // ---- Addresses -------------------------------------------------------------
-// One word, the address of a cell of T, never null: Option(Ref(T)) is one word
-// too, with .None the zero. It is of class `*` whatever T is. A Ref gives no
-// right: a read or a write through it asks an access to its cell. The checker
-// and the backend know it by name, for the address of a local and of a field
-// (lang.md 2.10).
+// One word, the address of a cell of T. Its number is above zero, and the cell
+// ends below 2^64: the number plus size(T) is below 2^64. So no address made
+// inside the cell is null, and Option(Ref(T)) is one word too, with .None the
+// zero. It is of class `*` whatever T is. A Ref gives no right: a read or a
+// write through it asks an access to its cell. The checker and the backend
+// know it by name, for the address of a local and of a field (lang.md 2.10).
 
 pub extern Ref: function (T: Type) -> * Type;
 
@@ -207,16 +208,25 @@ pub extern set_at: function (
 // There is no `+` on a Ref. at_cell and at_offset name the address of one cell
 // and of a range of an array, in types. index and slice make them: each is one
 // addition, takes no token, and so is a function of its arguments. `x[i].ref`
-// is `index(at = x.ref, i).cell`. `within` allows the address one past the end:
-// it is an address, and no access is at it. `count` of at_offset occurs in its
-// result, so a call gives it by name, or leaves it to the expected type.
+// is `index(at = x.ref, i).cell`. `inside` keeps the cell that `index` gives
+// inside the array, and `fits` the range that `slice` gives: each address is a
+// Ref whose cell ends where the array ends or before, so below 2^64. The
+// address one past the end is `slice(from = n, count = 0)`, the address of an
+// array of no cell, and no access is at it. `index` does not give it: a cell of
+// T there may end above 2^64, and the address of a field of it be zero.
+// `count` of at_offset occurs in its result, so a call gives it by name, or
+// leaves it to the expected type.
+//
+// at_cell and at_offset ask nothing of `i` and `from`. They are erased, so
+// what they name is no word of the program: a Ref that runs is made by `index`
+// or `slice`, which owe the bound.
 
 pub extern at_cell: 0 function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: Nat) -> Ref(T);
 
 pub extern at_offset: 0 function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), from: Nat, count: Nat)
     -> Ref(Array(T, count));
 
-pub extern index: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: u64, within: Le(nat(i), n))
+pub extern index: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: u64, inside: Lt(nat(i), n))
     -> (cell: Ref(T), same: Eq(cell, at_cell(at, nat(i))));
 
 pub extern slice: function (
@@ -275,11 +285,27 @@ pub extern address: function (T: Type, at: Ref(T)) -> u64;
 pub extern eq_ref: function (T: Type, a: Ref(T), b: Ref(T))
     -> Dec(Eq(address(at = a), address(at = b)));
 
+// The size of a T in bytes, and its alignment, by its layout (lang.md section
+// 5). Each is a closed number where T is closed, and an atom of the arithmetic
+// otherwise.
+pub extern size: function (T: Type) -> Nat;
+pub extern align: function (T: Type) -> Nat;
+
 // The address of the same allocation at another number: a byte offset by the
 // difference. It is how a tag is kept in the low bits of an address and taken
 // out again. No access is at `to` unless a law below says which address it is.
-pub extern with_address: function (T: Type, at: Ref(T), a: u64, not_null: Not(Eq(nat(a), 0)))
-    -> (to: Ref(T), same: Eq(address(at = to), a));
+//
+// It makes a Ref from a number, so it owes what a Ref says: `not_null`, the
+// number is not zero, and `fits`, a cell of T at it ends below 2^64. With
+// `not_null` alone a Ref to a record at 2^64 - 8 would be made, and the
+// address of its field at offset 8 is zero.
+pub extern with_address: function (
+    T: Type,
+    at: Ref(T),
+    a: u64,
+    not_null: Not(Eq(nat(a), 0)),
+    fits: Lt(add(nat(a), size(T)), pow2(64)),
+) -> (to: Ref(T), same: Eq(address(at = to), a));
 
 // The laws that bring an address back. An address at its own number is that
 // address, and two steps are the second one alone.
@@ -287,7 +313,8 @@ pub extern with_address_same: function (
     T: Type,
     at: Ref(T),
     not_null: Not(Eq(nat(address(at)), 0)),
-) -> Eq(with_address(at, a = address(at), not_null = not_null).to, at);
+    fits: Lt(add(nat(address(at)), size(T)), pow2(64)),
+) -> Eq(with_address(at, a = address(at), not_null = not_null, fits = fits).to, at);
 
 pub extern with_address_twice: function (
     T: Type,
@@ -295,10 +322,17 @@ pub extern with_address_twice: function (
     a: u64,
     b: u64,
     first: Not(Eq(nat(a), 0)),
+    first_fits: Lt(add(nat(a), size(T)), pow2(64)),
     second: Not(Eq(nat(b), 0)),
+    second_fits: Lt(add(nat(b), size(T)), pow2(64)),
 ) -> Eq(
-    with_address(at = with_address(at, a, not_null = first).to, a = b, not_null = second).to,
-    with_address(at, a = b, not_null = second).to,
+    with_address(
+        at = with_address(at, a, not_null = first, fits = first_fits).to,
+        a = b,
+        not_null = second,
+        fits = second_fits,
+    ).to,
+    with_address(at, a = b, not_null = second, fits = second_fits).to,
 );
 
 // So an address that was moved to the number `a`, and then to a number that is
@@ -309,11 +343,24 @@ pub with_address_back = function (
     a: u64,
     b: u64,
     first: Not(Eq(nat(a), 0)),
+    first_fits: Lt(add(nat(a), size(T)), pow2(64)),
     second: Not(Eq(nat(b), 0)),
+    second_fits: Lt(add(nat(b), size(T)), pow2(64)),
     same: Eq(nat(b), nat(address(at))),
-) -> Eq(with_address(at = with_address(at, a, not_null = first).to, a = b, not_null = second).to, at) {
+) -> Eq(
+    with_address(
+        at = with_address(at, a, not_null = first, fits = first_fits).to,
+        a = b,
+        not_null = second,
+        fits = second_fits,
+    ).to,
+    at,
+) {
     .Refl = nat_inj(same, a = b, b = address(at));
-    trans(with_address_twice(at, a, b, first, second), with_address_same(second, at = at))
+    trans(
+        with_address_twice(at, a, b, first, first_fits, second, second_fits),
+        with_address_same(second, second_fits, at = at),
+    )
 };
 
 // Exposed(at) is a fact: the number of `at` was given out with the right to
@@ -334,6 +381,10 @@ pub extern expose: function (
 
 // The only way from a number to an address: the number of an address that was
 // exposed gives that address back. `at` is erased, and the call names it.
+// It owes no bound of the number: `expose` took an access at `at`, so `at` is
+// the address of a cell, which is not null and ends below 2^64 (`placed`
+// below), and `back` is `at`. The cell may be gone by then, and its bound is
+// still the bound of the address.
 pub extern from_exposed: function (
     T: Type,
     a: u64,
@@ -755,13 +806,8 @@ pub extern thaw: tracked function (
 //
 // Each of the first four facts is of a cell that is not empty, `sized`. A cell
 // of no size is at any address, so an access to it holds at any part and with
-// any content, and none of the four follows from holding one.
-
-// The size of a T in bytes, and its alignment, by its layout (lang.md section
-// 5). Each is a closed number where T is closed, and an atom of the arithmetic
-// otherwise.
-pub extern size: function (T: Type) -> Nat;
-pub extern align: function (T: Type) -> Nat;
+// any content, and none of the four follows from holding one. `size` and
+// `align` are declared with the number of an address, above.
 
 // The part of an access is at most 1.
 pub extern bounded: tracked function (
@@ -848,8 +894,10 @@ pub Aligned = function (T: Type, U: Type, at: Ref(U)) -> 0 Type {
 };
 
 // The address of an access is aligned for its type, is not null, and is inside
-// its allocation: the cell ends at or before the end of the numbers of
-// addresses. It asks no `sized`: a cell of no size is at such an address too.
+// its allocation: the cell ends below 2^64, since no allocation ends at the
+// last number of an address. It is what the type of the address says
+// (lang.md 2.10), given as facts the arithmetic reads. It asks no `sized`: a
+// cell of no size is at such an address too.
 pub extern placed: tracked function (
     T: Type,
     at: Ref(T),
@@ -860,5 +908,5 @@ pub extern placed: tracked function (
     access,
     aligned: Aligned(T, at),
     not_null: Not(Eq(nat(address(at)), 0)),
-    inside: Le(add(nat(address(at)), size(T)), pow2(64)),
+    inside: Lt(add(nat(address(at)), size(T)), pow2(64)),
 );

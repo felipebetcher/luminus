@@ -815,10 +815,10 @@
       (binder i
         (type
           (name u64)))
-      (binder within
+      (binder inside
         (type
           (call
-            (name Le)
+            (name Lt)
             (arg
               (call
                 (name nat)
@@ -1141,6 +1141,22 @@
                   (name address)
                   (arg at
                     (name b)))))))))))
+(extern (pub) size
+  (type
+    (function
+      (binder T
+        (type
+          (type)))
+      (result
+        (name Nat)))))
+(extern (pub) align
+  (type
+    (function
+      (binder T
+        (type
+          (type)))
+      (result
+        (name Nat)))))
 (extern (pub) with_address
   (type
     (function
@@ -1170,6 +1186,28 @@
                       (name a))))
                 (arg
                   (number 0)))))))
+      (binder fits
+        (type
+          (call
+            (name Lt)
+            (arg
+              (call
+                (name add)
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (name a))))
+                (arg
+                  (call
+                    (name size)
+                    (arg
+                      (name T))))))
+            (arg
+              (call
+                (name pow2)
+                (arg
+                  (number 64)))))))
       (result
         (tuple_type
           (binder to
@@ -1218,6 +1256,31 @@
                           (name at))))))
                 (arg
                   (number 0)))))))
+      (binder fits
+        (type
+          (call
+            (name Lt)
+            (arg
+              (call
+                (name add)
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (call
+                        (name address)
+                        (arg
+                          (name at))))))
+                (arg
+                  (call
+                    (name size)
+                    (arg
+                      (name T))))))
+            (arg
+              (call
+                (name pow2)
+                (arg
+                  (number 64)))))))
       (result
         (call
           (name Eq)
@@ -1233,7 +1296,9 @@
                     (arg
                       (name at))))
                 (arg not_null
-                  (name not_null)))
+                  (name not_null))
+                (arg fits
+                  (name fits)))
               to))
           (arg
             (name at)))))))
@@ -1269,6 +1334,28 @@
                       (name a))))
                 (arg
                   (number 0)))))))
+      (binder first_fits
+        (type
+          (call
+            (name Lt)
+            (arg
+              (call
+                (name add)
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (name a))))
+                (arg
+                  (call
+                    (name size)
+                    (arg
+                      (name T))))))
+            (arg
+              (call
+                (name pow2)
+                (arg
+                  (number 64)))))))
       (binder second
         (type
           (call
@@ -1283,6 +1370,28 @@
                       (name b))))
                 (arg
                   (number 0)))))))
+      (binder second_fits
+        (type
+          (call
+            (name Lt)
+            (arg
+              (call
+                (name add)
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (name b))))
+                (arg
+                  (call
+                    (name size)
+                    (arg
+                      (name T))))))
+            (arg
+              (call
+                (name pow2)
+                (arg
+                  (number 64)))))))
       (result
         (call
           (name Eq)
@@ -1299,12 +1408,16 @@
                       (arg
                         (name a))
                       (arg not_null
-                        (name first)))
+                        (name first))
+                      (arg fits
+                        (name first_fits)))
                     to))
                 (arg a
                   (name b))
                 (arg not_null
-                  (name second)))
+                  (name second))
+                (arg fits
+                  (name second_fits)))
               to))
           (arg
             (path
@@ -1315,7 +1428,9 @@
                 (arg a
                   (name b))
                 (arg not_null
-                  (name second)))
+                  (name second))
+                (arg fits
+                  (name second_fits)))
               to)))))))
 (def (pub) with_address_back
   (function
@@ -1348,6 +1463,28 @@
                     (name a))))
               (arg
                 (number 0)))))))
+    (binder first_fits
+      (type
+        (call
+          (name Lt)
+          (arg
+            (call
+              (name add)
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name a))))
+              (arg
+                (call
+                  (name size)
+                  (arg
+                    (name T))))))
+          (arg
+            (call
+              (name pow2)
+              (arg
+                (number 64)))))))
     (binder second
       (type
         (call
@@ -1362,6 +1499,28 @@
                     (name b))))
               (arg
                 (number 0)))))))
+    (binder second_fits
+      (type
+        (call
+          (name Lt)
+          (arg
+            (call
+              (name add)
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name b))))
+              (arg
+                (call
+                  (name size)
+                  (arg
+                    (name T))))))
+          (arg
+            (call
+              (name pow2)
+              (arg
+                (number 64)))))))
     (binder same
       (type
         (call
@@ -1395,12 +1554,16 @@
                     (arg
                       (name a))
                     (arg not_null
-                      (name first)))
+                      (name first))
+                    (arg fits
+                      (name first_fits)))
                   to))
               (arg a
                 (name b))
               (arg not_null
-                (name second)))
+                (name second))
+              (arg fits
+                (name second_fits)))
             to))
         (arg
           (name at))))
@@ -1434,12 +1597,18 @@
                 (arg
                   (name first))
                 (arg
-                  (name second))))
+                  (name first_fits))
+                (arg
+                  (name second))
+                (arg
+                  (name second_fits))))
             (arg
               (call
                 (name with_address_same)
                 (arg
                   (name second))
+                (arg
+                  (name second_fits))
                 (arg at
                   (name at))))))))))
 (extern (pub) Exposed
@@ -3373,22 +3542,6 @@
                     (name content))
                   (arg
                     (name part)))))))))))
-(extern (pub) size
-  (type
-    (function
-      (binder T
-        (type
-          (type)))
-      (result
-        (name Nat)))))
-(extern (pub) align
-  (type
-    (function
-      (binder T
-        (type
-          (type)))
-      (result
-        (name Nat)))))
 (extern (pub) bounded
   (type
     (mark tracked
@@ -3956,7 +4109,7 @@
             (binder inside
               (type
                 (call
-                  (name Le)
+                  (name Lt)
                   (arg
                     (call
                       (name add)

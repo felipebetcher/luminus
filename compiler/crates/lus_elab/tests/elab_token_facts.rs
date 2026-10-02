@@ -168,15 +168,15 @@ fn the_address_of_an_access_is_not_null() {
     holds_by_the_token("", ANY, "Lt(0, nat(memory.address(at)))");
 }
 
-/// The cell of an access ends at or before the end of the numbers of
-/// addresses: with the eight bytes of a `u64`, one more than the number of
-/// its address is the number of an address.
+/// The cell of an access ends below `2^64` (`lang.md` 4.6): with the eight
+/// bytes of a `u64`, eight more than the number of its address is the
+/// number of an address.
 #[test]
 fn the_cell_of_an_access_is_inside_the_numbers_of_addresses() {
     holds_by_the_token(
         U64,
         AT_U64,
-        "Lt(add(nat(memory.address(at)), 1), 18446744073709551616)",
+        "Lt(add(nat(memory.address(at)), 8), 18446744073709551616)",
     );
 }
 
@@ -186,7 +186,20 @@ fn the_cell_of_an_access_of_any_type_is_inside() {
     holds_by_the_token(
         "",
         ANY,
-        "Le(add(nat(memory.address(at)), memory.size(T)), 18446744073709551616)",
+        "Lt(add(nat(memory.address(at)), memory.size(T)), 18446744073709551616)",
+    );
+}
+
+/// The cell of a `u64` is at a multiple of eight and ends below `2^64`, so
+/// it ends eight below `2^64` or more: a cell of `u64` one byte further
+/// still ends below `2^64`, which is what a tag in the low bit owes
+/// `with_address` (`lang.md` 2.10).
+#[test]
+fn a_cell_one_byte_into_an_aligned_cell_ends_inside() {
+    holds_by_the_token(
+        U64,
+        AT_U64,
+        "Lt(add(add(nat(memory.address(at)), 1), memory.size(T)), 18446744073709551616)",
     );
 }
 

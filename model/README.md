@@ -110,16 +110,16 @@ Names: `Ref` (a location), `Part` (`Qp`), `part_sum` (`+`), `part_half`
 | `write_at` | instruction | `write_at` | `instructions.v` | same | `empty` |
 | `set_at` | instruction | `set_at` | `instructions.v` | same | `T: * Type` |
 | `array_len` | fact | `array_len` | `access.v` | less | |
-| `index` | instruction | `index`, with `at_cell` | `instructions.v`, `types.v` | same | `within` |
+| `index` | instruction | `index`, with `at_cell` | `instructions.v`, `types.v` | same | `inside` |
 | `slice` | instruction | `slice`, with `at_offset` | `instructions.v`, `types.v` | same | `fits` |
 | `offset_of_offset` | fact | `at_offset_at_offset` | `access.v` | same | |
 | `cell_of_offset` | fact | `at_cell_at_offset` | `access.v` | same | |
 | `offset_whole` | fact | `at_offset_0` | `access.v` | same | |
 | `address` | instruction | `address_spec`, with `addr` | `numbers.v` | same | |
 | `eq_ref` | instruction | `eq_ref_spec`; of two live cells, `numbers_apart` | `numbers.v` | same | |
-| `with_address` | instruction | `with_address_spec` | `numbers.v` | same | `not_null` |
-| `with_address_same` | fact | `with_address_address` | `numbers.v` | same | `not_null` |
-| `with_address_twice` | fact | `with_address_with_address` | `numbers.v` | same | `first`, `second` |
+| `with_address` | instruction | `with_address_spec` | `numbers.v` | same | `not_null`, `fits` |
+| `with_address_same` | fact | `with_address_address` | `numbers.v` | same | `not_null`, `fits` |
+| `with_address_twice` | fact | `with_address_with_address` | `numbers.v` | same | `first`, `first_fits`, `second`, `second_fits` |
 | `expose` | instruction | `expose_spec` | `numbers.v` | same | |
 | `from_exposed` | instruction | `from_exposed_spec` | `numbers.v` | same | `exposed` |
 | `leak` | move | `leak` | `heap.v` | same | |
@@ -574,9 +574,12 @@ its cells where it has one, and are kept as facts where it has none. So
 address that has the three facts, and no longer at every address.
 
 *A `Ref`.* `address` gives a `u64`, so the number of a `Ref` is below
-`2^64`, and it is never zero. `with_address` keeps both: it takes a `u64`
-that is not zero. `index`, `slice` and the address of a field do not: see
-"What the library owes" below.
+`2^64`, and it is never zero. The library says more of a `Ref(T)`: its
+number plus `size(T)` is below `2^64` (`lang.md` 2.10). `with_address`
+keeps it: it takes a `u64` that is not zero and where a cell of `T` ends
+below `2^64`. `index`, `slice` and the address of a field keep it, since
+each gives an address inside the cell it is given: see "What the library
+owes" below.
 
 **What each file has to change.** Each step is costed by what stands on
 the part it changes.
@@ -598,17 +601,27 @@ machine still lets a word in a cell, which no type puts there. Step 7
 closes that.
 
 **What the library owes.** Two things found while the design was
-written. No extern was changed for them.
+written. The library was changed for the first, and no extern was
+changed for the second.
 
 - **`index`, `slice` and the address of a field take no access**, and
-  each adds to a number. `with_address(at, a)` gives a `Ref` at any `a`
+  each adds to a number. `with_address(at, a)` gave a `Ref` at any `a`
   that is not zero, so at `2^64 - 8`, and the field at offset 8 of a
   record there has the number `2^64`, which is zero in 64 bits. That
   `Ref` is null. `.Some` of it is the word of `.None` (the one-word
-  shape), so a `match` runs the branch the checker refuted. The model
-  proves `index` and `slice` as written only while a number has no
-  bound. With the bound they need one premise more: the address they
-  give is below `2^64`, which an access to the array gives.
+  shape), so a `match` runs the branch the checker refuted. The library
+  now says of every `Ref(T)` that its number plus `size(T)` is below
+  `2^64`. `with_address` asks it of the number it is given, `fits:
+  Lt(add(nat(a), size(T)), pow2(64))`, beside `not_null`, and its two
+  laws take the same premises. `index` asks `inside: Lt(nat(i), n)`
+  where it asked `Le`, so the cell it gives lies inside the array; one
+  past the end is the range of no cell that `slice` gives. `placed`
+  gives `inside` as a strict `Lt`. `from_exposed` asks nothing more: it
+  gives back an address that an access was at. The model does not say
+  this yet: a `Ref` there is a location with no bound, and the lemmas of
+  `index`, `slice` and `with_address` use none of the new premises. To
+  prove them with a bounded number, the reading of `Ref(T)` has to
+  carry the bound, which is not done.
 - **`as_bytes` and `as_uninit` at a part below 1** give a content spelled
   another way: `.Uninit` becomes `[.Uninit; size(T)]` and back. At `T =
   Array(Byte, n)` the cell and its bytes are one address and one type

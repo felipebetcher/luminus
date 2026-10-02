@@ -241,7 +241,7 @@ pub enum Row {
     ProphecyResolve,
     /// `address(T, at)` of `memory.lus`: `Address`.
     Address,
-    /// `with_address(T, at, a, _)` of `memory.lus`: `Offset` by the
+    /// `with_address(T, at, a, _, _)` of `memory.lus`: `Offset` by the
     /// difference of `a` and the number of `at`.
     WithAddress,
     /// `expose(T, at, ..)` of `memory.lus`: `Expose`.
@@ -600,8 +600,9 @@ impl Row {
             | Row::Pack
             | Row::Unpack => 2,
             Row::AllocArray | Row::EqRef => 3,
-            Row::FreeLibc | Row::Write | Row::ThreadSpawn | Row::WithAddress | Row::DeviceRead => 4,
+            Row::FreeLibc | Row::Write | Row::ThreadSpawn | Row::DeviceRead => 4,
             Row::Puts
+            | Row::WithAddress
             | Row::Free
             | Row::MoveOut
             | Row::Set
