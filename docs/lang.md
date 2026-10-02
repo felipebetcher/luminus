@@ -956,27 +956,62 @@ asks is LUS2020.
 binder is answered by the search of section 4.6, and by nothing else. An
 implicit binder is found by unification with the other arguments, with the
 tokens the search found and with the expected type, then, when its type is a
-goal form, by the sections of 3, and when its type is a fact that the
-search reads, by the search (section 4.6). One that is still open and has a
+goal form, by the sections of 3, when its type is a fact that the search
+reads, by the search (section 4.6), and when it is a proposition of the
+call, by a hypothesis in scope (below). One that is still open and has a
 default takes it (below). What is still open is the error "cannot infer
 `name`; write `name = ...`" (LUS2002). A named binder is never found.
 
-A binder whose type is `Unit` at the call is built: the checker gives it
-`.Unit`, the one value of `Unit`. So a call leaves out a binder whose type
-reduces to `Unit` there, an implicit one and one that a mark holds `tracked`
-alike (section 1.2). A field of a result whose type is `Unit` there is not
-given: a pattern leaves it out, and nothing comes into scope. `objective` of
-`create` under `.Local` and `held` of `fence(.Acquire)` are such binders
-(sections 4.8 and 4.10).
-Unification finds a binder where it stands as an argument of a constructor,
-of a `type` or of a declared former in the type of another argument or in
-the expected type: `T` in `Ref(Vec(T = T))`, and `held` in the access that
-answers `read`. Under a function it does not: a binder `k: 0 u64` of a
-counted callee that occurs only as `nat(k)` stays open, and the call writes
-it, `k = 1`. `contents` of the prelude is the one function it goes under
-(below): `items` in `read: Access(values, items, part = _)`, where the
-content is `contents(items)` (section 2.10), is found from the access that
-answers.
+**A proposition left out.** An implicit binder is a **proposition of its
+call** when three things hold. Each is read off the signature:
+
+- It is no key, and its type is of class `0`.
+- Its type is stated of values. It is a `type` or a declared former with a
+  parameter or an index that is no type, as `Chained(nodes, before, after,
+  items)`, `ViewLe(a, b)` and `Eq(a, b)`; or a `type` with no constructor,
+  as `Empty`; or a function type to one of these, as a `Not`. A type that
+  takes no value, `Nat`, `List(T)` or `Order`, is data: which value is given
+  says something, and it is never searched. A call that computes to a type
+  is read as that type, and one that is stuck is no proposition.
+- Nothing else in the signature mentions the binder: not the type or the
+  default of another binder and not the result type, under any function.
+  For a constructor the result is its indices, and a field of a tuple is
+  read against the fields after it.
+
+So the call has one type whichever proof it gets. Such a binder that the
+call leaves out, and that unification left open, is answered this way:
+
+- A type that is a goal form of section 3 and holds no unknown is decided
+  there. It is not searched: the decisions read the hypotheses themselves,
+  and the error is theirs.
+- Any other type that holds no unknown is answered where the call ends, by a
+  **hypothesis in scope** whose type converts with it: an erased variable, a
+  field of a record or of a tuple in scope, at any depth, or a fact that a
+  statement left with no name (section 2.7). Any proof says the same, so the
+  innermost is taken. Finding one uses nothing.
+- A type that still holds an unknown waits for the end of its statement.
+  There it is asked after the tokens (section 4.6): a hypothesis fixes only
+  what no argument, no token and no expected type fixed. The hypotheses that
+  unify with the type answer when they all state one proposition, and that
+  one fixes the unknown. Where they state several, nothing is chosen:
+  "cannot infer `fits`: `k`, `h` are each a `Fits(_, _)`; write `fits =
+  ...`" (LUS2002).
+- A binder that no hypothesis answers stays open: it takes its default, or
+  is "cannot infer".
+
+The checker writes the hypothesis as the argument, as the program would
+have: `fits = h`. `_` in the place of a positional binder of an erased
+callee asks the same.
+
+```
+extern at_mono: tracked function (P: tracked Type, a: View, b: View,
+                                  le: ViewLe(a, b), kept: At(P, a))
+    -> (kept: At(P, b));
+
+// carries: ViewLe(old, now), the only ViewLe(old, _) in scope
+atomic.at_mono(kept = seen);                     // `seen` fixes `a`; `carries` answers `le` and fixes `b`
+(kept = moved) = atomic.at_mono(le = carried);   // two `At` in scope: `le` says which view, and so which token
+```
 
 **Defaults.** A binder written `name: T = e` has a default: a call that
 leaves it out gets `e`. A default goes only on a binder that a call may
@@ -1151,8 +1186,9 @@ the error is "cannot infer" for the oldest unknown left, with the equations
 that wait on it.
 
 **Holes.** `_` in place of an expression is a hole: the checker finds the
-value as it finds a slot left out, by unification first and then by the
-sections of 3, and a hole that nothing fills is "cannot infer". It stands in
+value as it finds a slot left out, by unification first, then by the
+sections of 3, and in the place of a proposition of a call by a hypothesis
+in scope (above), and a hole that nothing fills is "cannot infer". It stands in
 an erased position only: a proof, an index, a type, a positional slot of an
 erased callee. In a position that runs or is tracked it is an error, and the
 message shows the value unification would give: "write `head` here"
@@ -4564,9 +4600,45 @@ scope, and the hypothesis `Eq(e, .C(fields))` of each branch (section 2.6).
   of that list by computation, and `cong` at `contents` proves the step.
 - No congruence is taken under a call that is no term (rule 6 of 1.3): its
   result is a new value, and two such calls with equal arguments are not equal.
+- The constructors of a `type` are injective. A hypothesis `Eq(.C(a), .C(b))`
+  between two values of one constructor says `Eq(a, b)` for each field whose
+  type does not depend on the other fields, and the same again of a field
+  that is itself written with a constructor: from `Eq(.Some(a), .Some(b))`
+  the closure has `Eq(a, b)`. One side is written with the constructor, and
+  the other is written with it or computes to it, as `first_or(.Cons(entry,
+  rest), .None)` computes to `.Some(entry.at)`. It is `cong` at the function
+  that takes the field out. 3.1 reads the equation of a field too.
+- The constructors of a `type` are disjoint. A hypothesis between two
+  values of two constructors, `Eq(.Cons(head, tail), .Nil)`, is a
+  **contradiction**: it gives `Empty`, by the `match` with no branch on it
+  (section 2.6). A contradiction in scope decides every goal of 3.1 and of
+  3.2 there.
+- Both hold of what the closure makes equal: where the hypotheses say
+  `Eq(e, .Some(a))` and `Eq(e, .Some(b))`, the two values written with a
+  constructor are equal, and their equation is read as a hypothesis is.
+- Both are of a `type` with no index, and of no other term. `Nat` and `Int`
+  are read by 3.1, which knows their constructors as numbers. A function
+  call is not injective: `Eq(f(a), f(b))` says nothing of `a` and `b`.
+- What the constructors say of a hypothesis of the scope is a fact of the
+  scope, with its proof: a `decided` term of 3.1 that reads it holds it as
+  it holds any hypothesis, so who checks the term reads the same problem.
+  A parameter of a goal that is a function type is read as it stands, and
+  its constructors say nothing more: no fact of the scope names a parameter.
+- The chain proves the goal at the type the goal is stated at. The closure
+  makes two terms equal whatever type a hypothesis states it at, and an
+  erased array is also a `List(Content(T))` (section 2.10): a hypothesis
+  between two arrays at that type proves nothing at `Array(T, n)`, and the
+  goal is not decided by it. `array_eq` of the prelude goes from one to the
+  other.
 - A call of `bitwise` is read as it is written, and is not computed: it is
   the atom that 3.1 reads it as. Two of them are equal when their arguments
   are.
+
+A contradiction decides goals and nothing else. A branch whose hypotheses
+are contradictory still gives a value of its type, and the program writes
+it: `match h { }` where `h` is the hypothesis between two constructors, and
+`none: Empty = _; match none { }` where the contradiction comes from several
+hypotheses. An empty branch body is not accepted.
 
 The outcome is a proof or an error, with no heuristic, and the error shows the
 two normal forms and the first place where they differ (LUS3002). The procedure
@@ -5438,6 +5510,12 @@ in scope, and among the facts that a statement left with no name (section
 `Invariant` and a `Permanent` by their name. A fact is copied, so finding
 one uses nothing. Where several facts answer, the search takes the first:
 each of them says what is asked, so a fact is never LUS4020.
+
+A proposition of a call is answered by a hypothesis in scope the same way
+(section 2.3). One whose type holds no unknown is asked with the tokens of
+its call. One whose type still holds an unknown is asked where its statement
+ends, after every token: a token fixes what its request leaves open before
+a hypothesis does.
 
 **The search.** A candidate **answers** a request when it has the type
 former of the request and each argument that the request fixes is proved the
@@ -7907,7 +7985,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS1012 | a label is never mentioned | The label, and the `function`, `type` or `loop` it names. `self` or `Self` names the innermost one. |
 | LUS1013 | a root that is not a directory, two roots with one name, one directory under two names, or a name that is a file and a folder | The `--root` arguments, or the path. |
 | LUS2001 | type mismatch | Both types in normal form, as they are written, implicit arguments left out, and the first argument where they differ. When the two would print the same, that argument by name on both sides: "expected `Vec(items, T = u64)`, found `Vec(items, T = Str)`". When section 3.4 was tried, the equation it could not prove, with what LUS3001 and LUS3002 show. When a scrutinee was abstracted, the entry of the context that stayed unrefined. |
-| LUS2002 | cannot infer | The expected type of the hole, the unknown that stayed open, and each equation that still waits on it. For a binder left out, "cannot infer `name`; write `name = ...`". |
+| LUS2002 | cannot infer | The expected type of the hole, the unknown that stayed open, and each equation that still waits on it. For a binder left out, "cannot infer `name`; write `name = ...`", with the hypotheses that each unify where several propositions do (section 2.3). |
 | LUS2003 | unreachable branch | The earlier branch that covers it. When no branch covers it and the indices rule the constructor out, the two indices that cannot be equal. |
 | LUS2004 | retired | Was "ambiguous constructor". A constructor is `.name` in the type the place expects, or `Type.name` (section 2.3). |
 | LUS2005 | retired | Was "cannot decide whether a constructor fits". An index equation that no rule decides is a hypothesis of the branch (section 2.6). |

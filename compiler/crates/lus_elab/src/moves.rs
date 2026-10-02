@@ -1630,6 +1630,7 @@ fn constructed(
                 .copied()
                 .ok_or(ElabError::Core(CoreError::BadId))?;
             let binders = Binders {
+                results: Vec::new(),
                 env: lus_core::value::Env::empty().extend(args.iter().cloned()),
                 telescope: decl.fields,
             };

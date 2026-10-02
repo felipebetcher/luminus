@@ -861,11 +861,12 @@ pub fn apply_constructor(
         });
     }
     let env = Env::empty().extend(forced);
+    let result_indices = ctx.cx().store().terms(decl.result_indices).to_vec();
     let binders = Binders {
+        results: result_indices.clone(),
         env: env.clone(),
         telescope: decl.fields,
     };
-    let result_indices = ctx.cx().store().terms(decl.result_indices).to_vec();
     // Between choosing the constructor and checking its fields: the indices of the constructor's
     // result meet the indices of the expected type. `refl` against
     // `Eq(T, a, b)` makes `a` and `b` equal here.

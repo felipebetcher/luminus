@@ -107,13 +107,12 @@ set = function (state: Setter, thread: ThreadId, host: Host, root: RootMask(thre
         value = 1,
         order = .Release,
         released = none,
-        saw = start_view,
         did = .Unit,
     );
     invariant.close(handle = fact);
     // The part of the Seen is the thread's again, and what is left of the Turn
     // is a Unit.
-    atomic.at_elim(saw = here, kept = lent);
+    atomic.at_elim(kept = lent);
     atomic.at_objective(kept = spent);
     invariant.give_mask();
 };
@@ -138,9 +137,9 @@ wait = function (
     loop () unbounded {
         invariant.open(handle = shared);
         // The one atomic instruction.
-        (got, saw = here) = atomic.load(at, order = .Acquire, saw = start_view);
+        (got, saw = here) = atomic.load(at, order = .Acquire);
         invariant.close(handle = shared);
-        atomic.at_elim(saw = here);
+        atomic.at_elim();
         match got == 0 {
             .Yes { self() }
             .No { }
