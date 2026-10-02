@@ -316,6 +316,8 @@ fn an_instance_listed_as_an_action_is_where_the_checkers_differ() {
 }
 
 #[test]
+#[ignore = "rule 6 of 1.3: the checker lists no instance as an action now, so the table it \
+            gives has no such entry for the kernel to refuse"]
 fn the_kernel_refuses_the_entry_of_an_instance_in_the_table_of_actions() {
     // `.Keeper(touch = odd_touch)` is a constructor applied to the name of
     // an action. It calls nothing, so the definition is no action (rule 6
@@ -433,6 +435,8 @@ fn a_repeat_of_a_count_that_is_no_number_is_the_content_of_an_array_of_that_leng
 }
 
 #[test]
+#[ignore = "2.10: the checker refuses this program now, with LUS2001, so it gives the kernel \
+            nothing to refuse"]
 fn a_list_of_a_length_nothing_decides_is_no_content_of_an_array() {
     // An `Array(T, n)` in an erased position is a list of contents of
     // length `n` (`lang.md` 2.10): a list whose length nothing decides
