@@ -14,7 +14,6 @@
 use lus_core::arith::layout::{Layout, layout};
 use lus_core::arith::rational::Rational;
 use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId};
-use lus_core::term::Term;
 use lus_core::value::{FormValue, Head, Value};
 
 use crate::call::{Entry, apply_named, converts_as_is};
@@ -74,6 +73,9 @@ pub struct Declared {
     /// The tokens a fact was not stated of, since the cell is not known to
     /// have a size there: the question is not asked of one twice.
     declined: Vec<(u64, GlobalId)>,
+    /// Whether the next tuple that is taken apart states nothing: it is
+    /// what a call that states a fact gives, or what `thaw` gives.
+    quiet: bool,
 }
 
 /// One fact that was stated: the token its call gave back, which is in
@@ -166,26 +168,60 @@ struct Pending {
 /// stated yet written in front of it (`lang.md` 4.6). `origin` is where the
 /// calls stand and `expected` the type of what `body` makes.
 pub fn stated(ctx: &mut Ctx, origin: Origin, expected: &Value, body: Rest<'_>) -> Elab<TermId> {
-    stated_but(ctx, origin, expected, body, &mut Vec::new())
+    stated_but(
+        ctx,
+        origin,
+        expected,
+        &mut Vec::new(),
+        &mut |ctx, _| body(ctx),
+        &mut Vec::new(),
+    )
+}
+
+/// The same right after a binding the checker wrote, whose fields are the
+/// locals `fields`. A call that states a fact takes a token and gives it
+/// back as a new local, so `body` is given the fields as they stand after
+/// the calls.
+pub fn stated_of(
+    ctx: &mut Ctx,
+    origin: Origin,
+    expected: &Value,
+    fields: &[Lvl],
+    body: &mut dyn FnMut(&mut Ctx, &[Lvl]) -> Elab<TermId>,
+) -> Elab<TermId> {
+    let mut fields = fields.to_vec();
+    stated_but(ctx, origin, expected, &mut fields, body, &mut Vec::new())
+}
+
+/// Says that the next tuple taken apart states nothing, and
+/// [`take_quiet`] reads it once.
+pub fn quiet(ctx: &mut Ctx) {
+    ctx.token_facts_mut().quiet = true;
+}
+
+/// Whether the tuple that is taken apart here states nothing.
+pub fn take_quiet(ctx: &mut Ctx) -> bool {
+    std::mem::take(&mut ctx.token_facts_mut().quiet)
 }
 
 fn stated_but(
     ctx: &mut Ctx,
     origin: Origin,
     expected: &Value,
-    body: Rest<'_>,
+    follow: &mut Vec<Lvl>,
+    body: &mut dyn FnMut(&mut Ctx, &[Lvl]) -> Elab<TermId>,
     left: &mut Vec<(Lvl, Vec<u32>)>,
 ) -> Elab<TermId> {
     if ctx.token_facts().none() {
-        return body(ctx);
+        return body(ctx, follow);
     }
     // A request of the statement before that still waits is answered by a
     // token as it stands: nothing is taken from under it.
     if !ctx.waiting_requests().is_empty() || !crate::tokens::holds_any(ctx) {
-        return body(ctx);
+        return body(ctx, follow);
     }
     let Some(pending) = pending(ctx, origin, left)? else {
-        return body(ctx);
+        return body(ctx, follow);
     };
     let fields: Vec<u32> = pending.steps.iter().map(|(number, _)| *number).collect();
     let callee = pending.fact.name();
@@ -214,7 +250,7 @@ fn stated_but(
             ctx.rewind(checkpoint);
             ctx.changes_back(changes);
             left.push((pending.root, fields));
-            return stated_but(ctx, origin, expected, body, left);
+            return stated_but(ctx, origin, expected, follow, body, left);
         }
     };
     // The token is given back under the name it had: a message writes it as
@@ -226,6 +262,7 @@ fn stated_but(
     };
     let name = ctx.made_name(&format!("{callee}({place})"));
     let labels = vec![place];
+    quiet(ctx);
     with_tuple(
         ctx,
         (called.term, called.result.clone()),
@@ -235,8 +272,13 @@ fn stated_but(
         Some(&labels),
         &mut |ctx, levels| {
             let Some(token) = levels.first().copied() else {
-                return body(ctx);
+                return body(ctx, follow);
             };
+            if pending.steps.is_empty() {
+                for held in follow.iter_mut().filter(|held| **held == pending.root) {
+                    *held = token;
+                }
+            }
             let pushed = ctx.local_at(token).map(|local| local.pushed());
             if let Some(pushed) = pushed {
                 ctx.token_facts_mut().stated.push(Stated {
@@ -260,7 +302,7 @@ fn stated_but(
             if let Some(sym) = named {
                 ctx.reached_by(token, sym);
             }
-            stated_but(ctx, origin, expected, body, left)
+            stated_but(ctx, origin, expected, follow, body, left)
         },
     )
 }
@@ -291,6 +333,8 @@ fn pending(ctx: &mut Ctx, origin: Origin, left: &[(Lvl, Vec<u32>)]) -> Elab<Opti
             fields_of(value, &mut held, 0);
         }
     }
+    // The `Frozen` facts in scope, read once where an access asks.
+    let mut frozen: Option<Vec<FrozenFact>> = None;
     for token in unspent(ctx)? {
         if own.is_some_and(|own| token.root < own) || held.contains(&token.root) {
             continue;
@@ -356,7 +400,11 @@ fn pending(ctx: &mut Ctx, origin: Origin, left: &[(Lvl, Vec<u32>)]) -> Elab<Opti
                     (vec![part.clone()], None)
                 }
                 Fact::BelowFrozen => {
-                    let Some(frozen) = frozen_at(ctx, at, origin)? else {
+                    if frozen.is_none() {
+                        frozen = Some(frozen_in_scope(ctx)?);
+                    }
+                    let known = frozen.as_deref().unwrap_or_default();
+                    let Some(frozen) = frozen_at(ctx, known, at, origin)? else {
                         continue;
                     };
                     (
@@ -440,40 +488,66 @@ fn sized(ctx: &mut Ctx, cell: &Value, origin: Origin) -> Elab<Option<(TermId, Va
     })
 }
 
-/// The `Frozen` of the cell at an address, when a local in scope is one:
-/// the local as a term, and its type.
-fn frozen_at(ctx: &mut Ctx, at: &Value, origin: Origin) -> Elab<Option<(TermId, Value)>> {
+/// A `Frozen` in scope: where it stands, its type and the address it is of.
+struct FrozenFact {
+    root: Lvl,
+    steps: Vec<(u32, Name)>,
+    ty: Value,
+    at: Value,
+}
+
+/// Every `Frozen` in scope: an erased variable, or a field of a record in
+/// scope at any depth, as the search reads them (`lang.md` 4.6).
+fn frozen_in_scope(ctx: &mut Ctx) -> Elab<Vec<FrozenFact>> {
     let Some(frozen) = ctx.cx().signature().builtins().frozen else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
-    let locals: Vec<(Lvl, Value)> = ctx
-        .locals()
-        .iter()
-        .skip(ctx.body_first())
-        .filter(|local| matches!(local.kind, LocalKind::Bound))
-        .map(|local| (local.level, local.ty.clone()))
-        .collect();
-    for (level, ty) in locals.into_iter().rev() {
-        let Some(args) = arguments_of(ctx, &ty, frozen, 3)? else {
+    let mut found = Vec::new();
+    for value in crate::tokens::every_value(ctx)? {
+        let Some(args) = arguments_of(ctx, &value.ty, frozen, 3)? else {
             continue;
         };
-        let Some(address) = args.get(1) else {
+        let Some(at) = args.get(1).cloned() else {
             continue;
         };
-        if !converts_as_is(ctx, address, at)? {
+        found.push(FrozenFact {
+            root: value.root,
+            steps: value.steps,
+            ty: value.ty,
+            at,
+        });
+    }
+    // The innermost one first.
+    found.reverse();
+    Ok(found)
+}
+
+/// The `Frozen` of the cell at an address, when one is in scope: the path
+/// to it as a term, and its type.
+fn frozen_at(
+    ctx: &mut Ctx,
+    known: &[FrozenFact],
+    at: &Value,
+    origin: Origin,
+) -> Elab<Option<(TermId, Value)>> {
+    for one in known {
+        if !converts_as_is(ctx, &one.at, at)? {
             continue;
         }
-        let Some(ix) = level.to_index(ctx.depth()) else {
-            continue;
-        };
-        let term = ctx.add(Term::Var(ix), origin);
-        return Ok(Some((term, ty)));
+        let (term, _, _) = at_path(ctx, one.root, &one.steps, origin)?;
+        return Ok(Some((term, one.ty.clone())));
     }
     Ok(None)
 }
 
 /// Whether a fact of this function is in scope for these arguments.
 fn in_scope(ctx: &mut Ctx, function: GlobalId, of: &[Value]) -> Elab<bool> {
+    Ok(in_scope_at(ctx, function, of)?.is_some())
+}
+
+/// The token that the call of this function gave back for these arguments,
+/// when its fact is in scope.
+fn in_scope_at(ctx: &mut Ctx, function: GlobalId, of: &[Value]) -> Elab<Option<Lvl>> {
     let stated = std::mem::take(&mut ctx.token_facts_mut().stated);
     let live: Vec<Stated> = stated
         .into_iter()
@@ -482,7 +556,7 @@ fn in_scope(ctx: &mut Ctx, function: GlobalId, of: &[Value]) -> Elab<bool> {
                 .is_some_and(|local| local.pushed() == one.pushed)
         })
         .collect();
-    let mut found = false;
+    let mut found = None;
     for one in &live {
         if one.function != function || one.of.len() != of.len() {
             continue;
@@ -495,10 +569,42 @@ fn in_scope(ctx: &mut Ctx, function: GlobalId, of: &[Value]) -> Elab<bool> {
             }
         }
         if same {
-            found = true;
+            found = Some(one.level);
             break;
         }
     }
     ctx.token_facts_mut().stated = live;
     Ok(found)
+}
+
+/// The `Aligned` that `placed` gave of the cell of this type at this
+/// address, when the fact is in scope: the local that holds it.
+pub fn aligned_in_scope(ctx: &mut Ctx, cell: &Value, at: &Value) -> Elab<Option<Lvl>> {
+    let Some(placed) = ctx.token_facts().placed else {
+        return Ok(None);
+    };
+    let of = [cell.clone(), at.clone()];
+    let Some(token) = in_scope_at(ctx, placed, &of)? else {
+        return Ok(None);
+    };
+    // The facts stand right after the token their call gave back.
+    let aligned = Lvl(token.0.saturating_add(1));
+    Ok(ctx.local_at(aligned).map(|local| local.level))
+}
+
+/// Says that `placed` was called outside this module, and gave back
+/// `token`: the fact is in scope, and is not stated again.
+pub fn placed_here(ctx: &mut Ctx, token: Lvl, cell: &Value, at: &Value) {
+    let (Some(function), Some(pushed)) = (
+        ctx.token_facts().placed,
+        ctx.local_at(token).map(|local| local.pushed()),
+    ) else {
+        return;
+    };
+    ctx.token_facts_mut().stated.push(Stated {
+        level: token,
+        pushed,
+        function,
+        of: vec![cell.clone(), at.clone()],
+    });
 }

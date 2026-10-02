@@ -2593,3 +2593,19 @@ pub(crate) fn unspent(ctx: &mut Ctx) -> Elab<Vec<Unspent>> {
         })
         .collect())
 }
+
+/// Every value in scope and every field of one that the search reaches,
+/// used or not: where a fact that the search reads may stand
+/// (`lang.md` 4.6).
+pub(crate) fn every_value(ctx: &mut Ctx) -> Elab<Vec<Unspent>> {
+    let scan = scan(ctx, ctx.locals_len(), None, true)?;
+    Ok(scan
+        .candidates
+        .into_iter()
+        .map(|candidate| Unspent {
+            root: candidate.root,
+            steps: candidate.steps,
+            ty: candidate.ty,
+        })
+        .collect())
+}

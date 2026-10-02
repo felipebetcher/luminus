@@ -3,6 +3,7 @@
 //! `memory`: a goal that holds by a fact of `placed`, and the same goal
 //! with no token in scope, which is refused with its counterexample.
 
+use lus_core::ids::GlobalId;
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, top};
 
@@ -79,7 +80,7 @@ fn run(text: &str) -> Left {
             .iter()
             .find(|module| session.sources.path(module.file) == path)
             .map(|module| module.id);
-        let errors = run
+        let mut errors: Vec<(String, String)> = run
             .diagnostics()
             .iter()
             .chain(passes.iter())
@@ -91,6 +92,32 @@ fn run(text: &str) -> Left {
                 )
             })
             .collect();
+        // A program with no error goes through the kernel, which checks
+        // each of its definitions again.
+        if errors.is_empty() {
+            let own: Vec<GlobalId> = run
+                .declared()
+                .iter()
+                .filter(|declared| Some(declared.module) == module)
+                .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
+                .collect();
+            let ctx = run.ctx();
+            let cx = ctx.cx();
+            let is_some_value = |name| ctx.text_of(name) == lus_core::term::SOME_VALUE;
+            if let Err(refusals) = lus_kernel::check_named(
+                cx.store(),
+                cx.signature(),
+                run.check_info(),
+                &own,
+                &is_some_value,
+            ) {
+                errors.extend(
+                    refusals
+                        .iter()
+                        .map(|refusal| ("kernel".to_string(), format!("{:?}", refusal.why))),
+                );
+            }
+        }
         let dump = match module {
             Some(module) => lus_elab::dump::print_module(&mut run, module),
             None => String::new(),
@@ -375,4 +402,95 @@ fn an_access_holds_what_the_frozen_of_its_cell_says() {
     assert_eq!(held.errors, Vec::new(), "{}", held.dump);
     let bare = run(&stating_with(binders, access, goal));
     assert_eq!(bare.errors.len(), 1, "{:?}", bare.errors);
+}
+
+/// A function that gives a new address with its access, and one that asks
+/// that the address it is given is not null.
+const SOURCE_AND_SINK: &str = "\
+pub source = function (at: Ref(u64), x: 0 u64, access: Access(at, x))
+    -> (to: Ref(u64), y: 0 u64, access: Access(to, y)) {
+    (to = at, y = x, access = access)
+};
+pub sink = function (to: Ref(u64), y: 0 u64, low: 0 Lt(0, nat(memory.address(at = to))),
+                     access: Access(to, y)) -> u64 {
+    pinned = memory.freeze(at = to);
+    0
+};
+";
+
+/// A token that a call inside an expression gives has its facts right
+/// after the binding the checker writes for the call (`lang.md` 4.6): the
+/// statement the call stands in reads them.
+#[test]
+fn a_token_that_arrives_inside_an_expression_has_its_facts_there() {
+    let held = run(&format!(
+        "{SOURCE_AND_SINK}\
+         pub probe = function (at: Ref(u64), x: 0 u64, access: Access(at, x)) -> u64 {{\n\
+         \x20   sink(to = source(at).to)\n\
+         }};\n"
+    ));
+    assert_eq!(held.errors, Vec::new(), "{}", held.dump);
+    assert_eq!(
+        held.dump.matches("= placed(u64, source(at).to").count(),
+        1,
+        "{}",
+        held.dump
+    );
+}
+
+/// The same address with no token given beside it: nothing says that it is
+/// not null.
+#[test]
+fn an_address_that_arrives_with_no_token_has_no_fact() {
+    let bare = run(
+        "pub source = function (at: Ref(u64)) -> (to: Ref(u64)) { (to = at) };\n\
+         pub sink = function (to: Ref(u64), low: 0 Lt(0, nat(memory.address(at = to)))) -> u64 { 0 };\n\
+         pub probe = function (at: Ref(u64)) -> u64 {\n\
+         \x20   sink(to = source(at).to)\n\
+         };\n",
+    );
+    assert_eq!(codes(&bare), ["LUS3001"], "{:?}", bare.errors);
+}
+
+/// The `Frozen` of the cell is found where it is a field of a record in
+/// scope, as the search finds it (`lang.md` 4.6).
+#[test]
+fn the_frozen_of_a_cell_is_found_in_a_field_of_a_record() {
+    let binders = "at: Ref(u64), x: 0 u64, y: 0 u64, p: 0 memory.Part";
+    let held = run(&stating_with(
+        &format!("{binders}, kept: (pinned: memory.Frozen(at, y), count: u64)"),
+        "access: Access(at, x, part = p)",
+        "memory.PartLt(p, 1)",
+    ));
+    assert_eq!(held.errors, Vec::new(), "{}", held.dump);
+    assert_eq!(
+        held.dump.matches("= below_frozen(").count(),
+        1,
+        "{}",
+        held.dump
+    );
+}
+
+/// The move from a cell to its bytes reads the `Aligned` that was stated
+/// of the access where it came into scope: `placed` is called once for the
+/// address of the cell.
+#[test]
+fn the_move_to_the_bytes_reads_the_fact_that_was_stated() {
+    let out = run("bytes = std.bytes;\n\
+         pub keep = function (at: Ref(Array(bytes.Byte, 8)), cells: 0 Array(bytes.Byte, 8),\n\
+         \x20                    access: Access(at, cells)) -> u64 {\n\
+         \x20   pinned = memory.freeze(at);\n\
+         \x20   0\n\
+         };\n\
+         pub over = function (word: Ref(u64), v: 0 u64, access: Access(word, v)) -> u64 {\n\
+         \x20   keep(at = bytes.bytes_of(at = word))\n\
+         };\n");
+    assert_eq!(out.errors, Vec::new(), "{}", out.dump);
+    assert!(out.dump.contains("= as_bytes("), "{}", out.dump);
+    assert_eq!(
+        out.dump.matches("= placed(u64, word").count(),
+        1,
+        "{}",
+        out.dump
+    );
 }
