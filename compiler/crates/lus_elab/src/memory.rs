@@ -1901,9 +1901,19 @@ pub fn write_statement(
                     None => None,
                 };
                 let content = held.and_then(|args| args.get(2).cloned());
+                // A cell whose bytes are held is written over them: a
+                // write reads no byte, so they are forgotten, whatever they
+                // are (`lang.md` 4.6).
+                let over_bytes = match (&content, builtins.bytes_of) {
+                    (None, Some(bytes_of)) => {
+                        let raw = applied(ctx, bytes_of, vec![place.cell.clone(), at.clone()])?;
+                        crate::tokens::token_at(ctx, access, &raw, origin)?.is_some()
+                    }
+                    _ => false,
+                };
                 let empty = match &content {
                     Some(content) => is_uninit(ctx, content)?,
-                    None => !copies,
+                    None => !copies || over_bytes,
                 };
                 let full = match &content {
                     Some(content) => held_value(ctx, content)?.is_some(),
@@ -3073,12 +3083,22 @@ pub fn pieces(
                 });
             }
         }
+        // The bytes of the record are held: they are the record first.
+        if let Some(kind) = crate::moves::bytes_move(ctx, &record, held, false)? {
+            return stop(kind);
+        }
         base = field_base(&record);
     }
+    let ends = request
+        .callee
+        .as_deref()
+        .is_some_and(|callee| callee.starts_with(END_OF));
     // A request at the bytes of a cell takes the access to the cell as the
     // access to its bytes, and a request at a cell whose bytes are held
-    // takes them as the access to the cell.
-    if let Some(kind) = crate::moves::bytes_move(ctx, &at, held)? {
+    // takes them as the access to the cell. One that asks the cell empty,
+    // and the end of the cell, read no byte: the bytes are forgotten.
+    let empties = ends || is_uninit(ctx, content)?;
+    if let Some(kind) = crate::moves::bytes_move(ctx, &at, held, empties)? {
         return stop(kind);
     }
     // A request at a cell or at a range of an array cuts the access that
@@ -3090,10 +3110,6 @@ pub fn pieces(
     // it asks any part, and what is read through is frozen again. A request
     // that fixes the part changes what it takes, and no `Frozen` answers it.
     // The end of a cell is no read.
-    let ends = request
-        .callee
-        .as_deref()
-        .is_some_and(|callee| callee.starts_with(END_OF));
     if let Some(frozen) = builtins.frozen
         && !ends
         && crate::tokens::open_access(ctx, request)?.is_some()

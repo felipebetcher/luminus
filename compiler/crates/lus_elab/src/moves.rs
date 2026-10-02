@@ -3890,8 +3890,11 @@ fn address_under(
 /// request at a cell whose bytes are held, at `value_at(raw)` or at the
 /// cell the bytes are `bytes_of`, takes them as the access to the cell:
 /// their pieces are mended first, and bytes that are `.Uninit` are spread.
+/// Where `empties` is set the request reads no byte, since it asks the cell
+/// empty or ends it: bytes that are full are forgotten first, as any
+/// content of class `*` is (`lang.md` 2.10), and owe no `Valid`.
 /// `Ok(None)` where no such move answers.
-pub fn bytes_move(ctx: &mut Ctx, at: &Value, held: &[Unused]) -> Elab<Option<Kind>> {
+pub fn bytes_move(ctx: &mut Ctx, at: &Value, held: &[Unused], empties: bool) -> Elab<Option<Kind>> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(access), Some(bytes_of)) = (builtins.access, builtins.bytes_of) else {
         return Ok(None);
@@ -3946,6 +3949,11 @@ pub fn bytes_move(ctx: &mut Ctx, at: &Value, held: &[Unused]) -> Elab<Option<Kin
                 token: Token::of(token),
             }));
         }
+        if empties && !no_byte_defined(ctx, &token.ty)? {
+            return Ok(Some(Kind::ForgetCells {
+                token: Token::of(token),
+            }));
+        }
         return Ok(Some(Kind::AsValue {
             token: Token::of(token),
             cell,
@@ -3953,6 +3961,28 @@ pub fn bytes_move(ctx: &mut Ctx, at: &Value, held: &[Unused]) -> Elab<Option<Kin
         }));
     }
     Ok(None)
+}
+
+/// Whether the access to an array, of this type, holds `[.Uninit; n]`: no
+/// cell of it is full.
+fn no_byte_defined(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
+    let Some(access) = ctx.cx().signature().builtins().access else {
+        return Ok(false);
+    };
+    let Some(args) = arguments_of(ctx, ty, access, 4)? else {
+        return Ok(false);
+    };
+    let [cells_ty, _, content, _] = args.as_slice() else {
+        return Ok(false);
+    };
+    let Some((elem, count)) = array_of(ctx, cells_ty)? else {
+        return Ok(false);
+    };
+    let empty = crate::memory::empty_cells(ctx, &elem, &count)?;
+    match crate::memory::held_value(ctx, content)? {
+        Some(cells) => crate::call::converts_as_is(ctx, &cells, &empty),
+        None => Ok(false),
+    }
 }
 
 /// The access to a cell as the access to its bytes (`as_bytes` of
@@ -4084,11 +4114,8 @@ fn as_value(
     let Some((byte, count)) = array_of(ctx, bytes_ty)? else {
         return Err(made.error());
     };
-    let empty = crate::memory::empty_cells(ctx, &byte, &count)?;
-    let nothing = match crate::memory::held_value(ctx, content)? {
-        Some(cells) => crate::call::converts_as_is(ctx, &cells, &empty)?,
-        None => false,
-    };
+    let _ = (byte, count, content);
+    let nothing = no_byte_defined(ctx, &ty)?;
     let (global, name) = match nothing {
         true => (as_uninit, "as_uninit"),
         false => (as_value, "as_value"),
@@ -4098,9 +4125,17 @@ fn as_value(
         ("T", Entry::Term(ctx.quote(cell)?, cell_ty)),
         ("access", Entry::Term(path, ty.clone())),
     ];
+    // The proof that the bytes are a value, where it was made here.
+    let mut proved = None;
     if !nothing && let Some(valid) = owed_valid(ctx, cell, content, origin)? {
+        // As a value: the term stands at this depth, and the law below is
+        // written under the binding of the access.
+        if let Entry::Term(term, _) = &valid {
+            proved = Some(ctx.eval(*term)?);
+        }
         entries.push(("valid", valid));
     }
+    let content = content.clone();
     let floor = ctx.request_floor();
     let called = match crate::call::apply_named(ctx, global, &entries, origin, name) {
         Ok(called) => called,
@@ -4128,33 +4163,148 @@ fn as_value(
         expected,
         Some(&labels),
         &mut |ctx, levels| {
-            let (Some(to), [given]) = (to, levels.as_slice()) else {
+            let [given] = levels.as_slice() else {
                 return body(ctx);
             };
-            // value_at(bytes_of(at)) is at.
-            let law = stated(
-                ctx,
-                builtins.value_at_bytes_of,
-                &[cell.clone(), to.clone()],
-                origin,
-            )?;
             let given_term = crate::memory::var(ctx, *given, origin)?;
             let given_ty = local_type(ctx, *given)?;
-            let Some(cast) = cast_token(
-                ctx,
-                origin,
-                given_term,
-                &given_ty,
-                (1, to),
-                Along::Argument(law.0),
-            )?
-            else {
-                return Err(made.error());
-            };
+            let mut token = (given_term, given_ty);
+            let mut changed = false;
+            // The bytes of a value of the type are that value.
+            if let Some(valid) = &proved
+                && let Some(same) = value_of_its_bytes(ctx, cell, &content, valid, origin)?
+            {
+                let Some(cast) = cast_token(
+                    ctx,
+                    origin,
+                    token.0,
+                    &token.1,
+                    (CONTENT, &same.0),
+                    Along::Argument(same.1),
+                )?
+                else {
+                    return Err(made.error());
+                };
+                token = cast;
+                changed = true;
+            }
+            if let Some(to) = to {
+                // value_at(bytes_of(at)) is at.
+                let law = stated(
+                    ctx,
+                    builtins.value_at_bytes_of,
+                    &[cell.clone(), to.clone()],
+                    origin,
+                )?;
+                let Some(cast) = cast_token(
+                    ctx,
+                    origin,
+                    token.0,
+                    &token.1,
+                    (1, to),
+                    Along::Argument(law.0),
+                )?
+                else {
+                    return Err(made.error());
+                };
+                token = cast;
+                changed = true;
+            }
+            if !changed {
+                return body(ctx);
+            }
             crate::tokens::used_by(ctx, given_term, loc, name);
-            bound_token(ctx, &place, cast, origin, &mut *body)
+            bound_token(ctx, &place, token, origin, &mut *body)
         },
     )
+}
+
+/// The place of the content among the arguments of `Access`.
+const CONTENT: usize = 2;
+
+/// Where the bytes held are `to_bytes(item)` of an `item` of the type of
+/// the cell, the content `.Init(item)` and the proof that the content
+/// `as_value` gives, `.Init(from_bytes(valid))`, is that one: `cong` of the
+/// prelude over the law `from_to_bytes` (`lang.md` 3.5). `None` for any
+/// other bytes.
+fn value_of_its_bytes(
+    ctx: &mut Ctx,
+    cell: &Value,
+    content: &Value,
+    valid: &Value,
+    origin: Origin,
+) -> Elab<Option<(Value, TermId)>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(to_bytes), Some(law), Some(cong), Some(held), Some(init)) = (
+        builtins.to_bytes,
+        builtins.from_to_bytes,
+        builtins.cong,
+        builtins.content,
+        builtins.init,
+    ) else {
+        return Ok(None);
+    };
+    let Some(bytes) = held_value(ctx, content)? else {
+        return Ok(None);
+    };
+    let Some((id, args)) = call_of(ctx, &bytes)? else {
+        return Ok(None);
+    };
+    let [of, item] = args.as_slice() else {
+        return Ok(None);
+    };
+    if id != to_bytes || !crate::call::converts_as_is(ctx, of, cell)? {
+        return Ok(None);
+    }
+    let law = stated(
+        ctx,
+        Some(law),
+        &[cell.clone(), item.clone(), valid.clone()],
+        origin,
+    )?;
+    // Eq(from_bytes(valid), item): its sides are what `cong` goes between.
+    let Value::TypeCon(_, sides) = ctx.force(&law.1)? else {
+        return Ok(None);
+    };
+    let [_, from, _] = sides.as_ref() else {
+        return Ok(None);
+    };
+    let held_ty = Value::TypeCon(held, std::rc::Rc::from(vec![cell.clone()]));
+    let cell_term = ctx.quote(cell)?;
+    // function (item: T) { .Init(item) }
+    let before = ctx.locals_len();
+    let name = ctx.no_name();
+    let level = ctx.push_bound(None, name, cell.clone(), Some(lus_core::ids::Mark::Erased));
+    let full = Value::Ctor(
+        init,
+        std::rc::Rc::from(vec![cell.clone(), Value::var(level)]),
+    );
+    let body = ctx.quote(&full);
+    ctx.truncate_locals(before);
+    let body = body?;
+    let telescope = ctx
+        .cx_mut()
+        .store_mut()
+        .add_telescope(&[lus_core::term::Binder::new(
+            name,
+            cell_term,
+            Written::None,
+            false,
+        )]);
+    let family = ctx.add(Term::Lam(telescope, body), origin);
+    let terms = vec![
+        cell_term,
+        ctx.quote(&held_ty)?,
+        family,
+        ctx.quote(from)?,
+        ctx.quote(item)?,
+        law.0,
+    ];
+    let head = ctx.add(Term::Global(cong), origin);
+    let range = ctx.cx_mut().store_mut().add_terms(&terms);
+    let proof = ctx.add(Term::App(head, range), origin);
+    let to = Value::Ctor(init, std::rc::Rc::from(vec![cell.clone(), item.clone()]));
+    Ok(Some((to, proof)))
 }
 
 /// The `Valid(T, bytes)` that `as_value` owes (`lang.md` 3.5), as the
