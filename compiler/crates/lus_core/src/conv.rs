@@ -720,6 +720,23 @@ impl Conversion<'_> {
         let Some(count) = left_arity.or(right_arity) else {
             return Ok(self.different(left, right));
         };
+        // A glued call beside a function hides what it is. Two values of one
+        // type take the same arguments, and whoever asks about two values of
+        // two types is owed an answer: a call that computes to a function of
+        // another count of binders, or to no function, is another value.
+        for (own, other) in [(left_arity, left), (right_arity, right)] {
+            if own.is_some() || !matches!(other, Value::Unfold(..)) {
+                continue;
+            }
+            let computed = force_at(self.cx, other.clone(), at.rec)?;
+            let fits = match self.arity(&computed) {
+                Some(found) => found == count,
+                None => takes_arguments(&computed),
+            };
+            if !fits {
+                return Ok(self.different(left, right));
+            }
+        }
         // A value that takes no argument is no function, whatever its type
         // says, and applying it would be an arity error and not an answer.
         if !takes_arguments(left) || !takes_arguments(right) {

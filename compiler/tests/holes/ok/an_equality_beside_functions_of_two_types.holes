@@ -1,0 +1,6 @@
+hole compiler/tests/holes/ok/an_equality_beside_functions_of_two_types/main.lus:33:5
+  goal Le(nat(a), nat(b))
+  hypothesis known: Eq(a, b)
+  hypothesis first: Eq(one, One(function (a'1: Nat) { a'1; }))
+  hypothesis second: Eq(two, Two(sum))
+  decided

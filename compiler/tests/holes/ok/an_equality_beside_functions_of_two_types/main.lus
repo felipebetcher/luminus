@@ -1,0 +1,34 @@
+// Two equalities in scope that hold functions of two types: a lambda of one
+// parameter and a definition of two. The closure asks whether the two are one
+// value, and the answer is no (lang.md 3.2).
+// The one hole is `small`, which the call leaves out. Its goal is
+// `Le(nat(a), nat(b))` and it reads `known`: `nat(a)` and `nat(b)` are one
+// unknown (lang.md 3.1).
+
+pub One = 0 type {
+    pub One(run: function (a: Nat) -> Nat),
+};
+
+pub Two = 0 type {
+    pub Two(run: function (a: Nat, b: Nat) -> Nat),
+};
+
+pub sum = function (a: Nat, b: Nat) -> Nat {
+    add(a, b)
+};
+
+order = function (a: u64, b: u64, small: Le(nat(a), nat(b))) -> u64 {
+    a
+};
+
+pub probe = function (
+    a: u64,
+    b: u64,
+    one: One,
+    two: Two,
+    known: Eq(a, b),
+    first: Eq(one, .One(function (x) { x })),
+    second: Eq(two, .Two(sum)),
+) -> u64 {
+    order(a, b)
+};
