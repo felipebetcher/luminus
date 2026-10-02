@@ -67,6 +67,7 @@ fn settle_one(ctx: &mut Ctx, table: &mut Table, site: &ConstSite) -> Elab<Option
     match run(ctx, table, term) {
         Ok(value) => {
             let written = strict::write_back(ctx.cx_mut(), depth, &value).map_err(stop_error)?;
+            let written = array_form(ctx, written, &site.ty)?;
             let value = ctx.eval(written)?;
             ctx.unify(origin, &site.stands_for, &value)?;
             // The core keeps the term and its value form: the value form
@@ -87,6 +88,44 @@ fn settle_one(ctx: &mut Ctx, table: &mut Table, site: &ConstSite) -> Elab<Option
         }
         Err(stop) => Err(stopped(ctx, site.loc, stop, subject(site.call))),
     }
+}
+
+/// The value form of an array is its literal (`lang.md` 2.15): where the
+/// type is `Array(T, n)`, the list of elements the checker computed is
+/// written `[a, b]`, and each element the same way. Any other form is kept.
+fn array_form(ctx: &mut Ctx, form: TermId, ty: &Value) -> Elab<TermId> {
+    let Value::Array(parts) = ctx.force(ty)? else {
+        return Ok(form);
+    };
+    let elem = parts.0.clone();
+    let builtins = ctx.cx().signature().builtins();
+    let (Some(nil), Some(cons)) = (builtins.nil, builtins.cons) else {
+        return Ok(form);
+    };
+    let mut items = Vec::new();
+    let mut rest = form;
+    loop {
+        let store = ctx.cx().store();
+        let Some(Term::App(head, args)) = store.term(rest) else {
+            return Ok(form);
+        };
+        match (store.term(head), store.terms(args)) {
+            (Some(Term::Ctor(ctor)), [_, item, tail]) if ctor == cons => {
+                items.push(*item);
+                rest = *tail;
+            }
+            (Some(Term::Ctor(ctor)), [_]) if ctor == nil => break,
+            _ => return Ok(form),
+        }
+    }
+    let mut written = Vec::with_capacity(items.len());
+    for item in items {
+        written.push(array_form(ctx, item, &elem)?);
+    }
+    let origin = ctx.cx().store().origin(form).unwrap_or(Origin::CHECKER);
+    let elem = ctx.quote(&elem)?;
+    let range = ctx.cx_mut().store_mut().add_terms(&written);
+    Ok(ctx.add(Term::List(elem, range), origin))
 }
 
 /// What an evaluation that is no argument of a key computes, in words.
