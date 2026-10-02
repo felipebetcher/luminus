@@ -186,13 +186,15 @@ Found by the sixth pass, and not fixed:
   with a `mut` parameter") are constructed by nothing. LUS4009 to LUS4013
   of `lus_diag` are raised by nothing; the LUS5004 text still says "the
   cell of a lend". `docs/compiler.md` section 4 still describes twins.
-- **3.1 in the checker, against the text**: the parameters of a hole of
-  function type are stored as hypotheses under another scope than the
-  rest (the kernel reads them itself, after the stored ones; `x / 3`
-  with a fact as the last local is LUS7001); `int(x)` at an unsigned sign
-  and an open width is two unknowns, and the text says the unknown of
-  `nat(x)`; the limit `MAX_ATOMS` on the pairs of atoms compared is not
-  in the text.
+- **3.1 in the checker, what is left**: the limit `MAX_ATOMS` (24) on
+  the atoms compared reads fewer made hypotheses when it is hit, with a
+  note shown only if the hole then fails; so a goal that 3.1 says holds
+  can be refused with a counterexample, against "complete". It should be
+  an error of a limit (LUS9006), or no limit. `Not(Not(P))` is taken for
+  an arithmetic goal by `holes.rs` and refused by the translation.
+  `main` of `widths.lus` is refused by the kernel as a mismatch when its
+  three conversions (`convert` to `.W64`, to `.W16`, `convert_checked` to
+  `.W8`, lines 124 to 137) stand together, and by none or two of them.
 - **Operators as calls, where they still fail** (each has a test or a
   fixture case kept aside with this reason):
   1. an operator in a lambda given to a key is LUS2016
@@ -690,6 +692,11 @@ The library states these, and the model proves another statement or none:
 
 ## `docs/lang.md`, waiting
 
+- **3.1, two more silences**: an atom that names a parameter of a goal
+  of function type cannot stand in a made hypothesis `Eq(s, t)`, which is
+  a term under the names in scope at the hole; the checker compares such
+  an atom with none, and makes no difference of a `Not(Eq(a, b))` that is
+  itself a parameter. The text should say so.
 - **3.1, what the kernel had to choose** (each wants a sentence): two
   terms are the same unknown when their arguments convert; a call whose
   arguments are closed is its number before it is a quotient (`div(7, 2)`
