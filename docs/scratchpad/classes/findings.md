@@ -962,6 +962,31 @@ The library states these, and the model proves another statement or none:
 - **`model/README.md`** lists a `mutex.lus` and an `arc.lus` that the rules
   of the language refuse. The files of `std` are the statement now.
 
+- **Where the model stands** (`model/README.md`, "The library against the
+  model"): it builds whole in 332 s with the opam switch `luminus-model`
+  (Rocq 9.2.0), 382 closed statements, no axiom. Of 162 assumed externs,
+  93 have a lemma of the extern's statement, 14 a lemma that differs, 24
+  (`machine.lus`, in `widths.v`) a lemma by name not yet read against the
+  extern, 31 none: the 17 of `bytes.lus`, 7 bit and shift operations, 4
+  of `effects.lus`, 2 of `device.lus`, `free_libc`.
+- **`placed` in the model** keeps `0 < ty_size T` and states neither
+  `aligned` nor `inside`: an access to a type of no cell holds at every
+  address there, and its numbers count cells with no bound. The library
+  is right by 2.10 (a `Ref` is never null, an access is at an aligned
+  address inside the address space); the model's reading of `access` has
+  to carry the address, and the bound and alignment need bytes.
+- **Model, other differences**: `create`, `open`, `open_permanent`,
+  `close`, `cancel` take one more token (`Lent`) and premise (`Under`) at
+  kinds other than `.Local`; `fence` has no lemma at `.Relaxed` or
+  `.AcquireRelease`; `prophecy.new` is an instruction and `resolve` wraps
+  an atomic instruction; `spawn` never refuses, has no `Host` and gives
+  one word; `array_len` is read off an access; `Trade` is a proposition
+  and not a code, so `bound` and `shallow` are unused.
+- **Model, next in order**: read the 24 `machine.lus` lemmas; bytes (the
+  cell as a byte), which gives alignment and widths; `fence` at the two
+  orders; `Trade` as a code; `open_heap`/`close_heap` with a `Host`;
+  `free_libc`; device; the bit operators.
+
 ## `docs/lang.md`, waiting
 
 - **2.15 and 2.10**: whether a top-level array constant mentioned in an
