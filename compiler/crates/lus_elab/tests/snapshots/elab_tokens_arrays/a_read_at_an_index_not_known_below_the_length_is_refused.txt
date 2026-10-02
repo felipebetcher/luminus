@@ -1,0 +1,6 @@
+error[LUS4005]: a read of a cell that is not full: `values[..]` is not known to be full
+ --> main.lus:8:9
+  |
+8 |     v = values[i];
+  |         ^^^^^^^^^
+  = path: values[..]
