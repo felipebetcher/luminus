@@ -11,18 +11,82 @@ are erased before codegen. The target writer is a language model.
 |---|---|
 | `docs/lang.md` | the language reference: the rules, the grammar, the errors. The source of truth |
 | `docs/rationale.md` | why each rule is what it is, under the same section numbers |
-| `docs/compiler.md` | what the compiler is: decisions, pipeline, checker, backend |
-| `docs/scratchpad/` | the working notes of a round of work, one folder per round, deleted when the round closes |
-| `std/` | the standard library in `.lus`: `prelude` and `machine`, always in scope; `memory`, `bytes`, `device` and `effects`; `ord`, `vec`, `chain` and `dlist`; `ghost`, `prophecy`, `trade`, `invariant`, `atomic`, `threads`, `mutex` and `arc` |
-| `examples/` | whole programs: `hello.lus`, `binary_search.lus` next to the C program it is measured against, and twelve more, one for each part of the library |
-| `compiler/` | the compiler `lus`, a Cargo workspace; its tests in `compiler/tests/` |
+| `docs/compiler.md` | what the compiler is: crates, pipeline, command line, errors, limits, tests |
+| `std/` | the standard library, in `.lus` |
+| `examples/` | whole programs |
+| `compiler/` | the compiler `lus`, a Cargo workspace: its crates in `compiler/crates/`, its test programs in `compiler/tests/` |
 | `model/` | the model in Rocq over Iris that proves what `std/` assumes of memory and of concurrency; `model/README.md` has the versions and the build |
 
-## Running the checker
+## The library
+
+`prelude.lus` and `machine.lus` are in scope in every file. Every other file
+is reached by a path, `std.vec`.
+
+| File | What it holds |
+|---|---|
+| `std/prelude.lus` | base types and lemmas that every other file assumes |
+| `std/machine.lus` | machine integers: one type for each sign and width, and their operations |
+| `std/memory.lus` | memory: an address is a `Ref(T)`, and the right to use it is a token |
+| `std/bytes.lus` | raw memory: a value in a cell is its bytes |
+| `std/device.lus` | the registers of the hardware |
+| `std/effects.lus` | the host, and what opens from it |
+| `std/ord.lus` | a total order, as a trait |
+| `std/vec.lus` | a growable array |
+| `std/chain.lus` | a linked stack of `u64` |
+| `std/dlist.lus` | a doubly linked list of `u64` |
+| `std/ghost.lus` | ghost state: tokens that stand for no memory |
+| `std/prophecy.lus` | a token for values the program has not computed yet |
+| `std/trade.lus` | a trade: whoever gives a `Give` gets a `Get`, once |
+| `std/invariant.lus` | a content that several holders share, each of whom opens it for a moment |
+| `std/atomic.lus` | cells that several threads read and write, each with one instruction |
+| `std/threads.lus` | threads: `spawn` and `join` |
+| `std/mutex.lus` | a mutex: a flag, and an invariant that holds what the flag guards |
+| `std/arc.lus` | a value shared by a count of handles |
+
+## The examples
+
+| File | What it shows |
+|---|---|
+| `examples/hello.lus` | a whole program: `main` takes the host and gives it back |
+| `examples/binary_search.lus` | binary search over an array, generic in the order, measured against `examples/binary_search.c` |
+| `examples/heap.lus` | a program that allocates |
+| `examples/counter.lus` | a counter in a cell of static memory |
+| `examples/table.lus` | a table the checker builds, read from two functions |
+| `examples/widths.lus` | one use of each integer type and of each operator |
+| `examples/words.lus` | a `u64` read as eight `u8`, and read as a `u64` again |
+| `examples/exposed.lus` | an address that goes through a number and comes back |
+| `examples/tagged.lus` | a tag in the low bit of an address |
+| `examples/files.lus` | C's files, through two declared functions |
+| `examples/halves.lus` | the two halves of an array, summed by two threads |
+| `examples/flag.lus` | a flag that one thread sets when it ends, and that another waits for |
+| `examples/mutex_counter.lus` | two threads add one to a counter, under a mutex |
+| `examples/arc_shared.lus` | one value, shared by four threads through an `Arc` |
+
+## Checking, building and running
+
+The compiler needs the Rust toolchain that `compiler/rust-toolchain.toml`
+names. Building a program needs `clang` on the path, or named in
+`LUS_CLANG`; `docs/compiler.md` says which version.
 
 ```
 cd compiler
-cargo run -p lus_cli -- check --root std=../std --root examples=../examples ../std ../examples
+cargo build
+
+# check the library and the examples
+target/debug/lus check --root std=../std --root examples=../examples ../std ../examples
+
+# run a program
+target/debug/lus run --root std=../std ../examples/hello.lus
+
+# build a program
+target/debug/lus build --root std=../std -o hello ../examples/hello.lus
+./hello
 ```
 
-`compiler/check.sh` runs format, lints and every test.
+`--root NAME=DIR` names a directory: `std.vec` is then `vec.lus` of the root
+`std`. `lus` with no argument prints every command.
+
+## Tests
+
+`compiler/check.sh` runs format, lints and every test. `LUS_BLESS=1` in the
+environment writes the snapshot files again.
