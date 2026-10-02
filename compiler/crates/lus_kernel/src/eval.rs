@@ -53,6 +53,10 @@ pub struct Cache {
     /// inside the other. The steps are counted from zero when the first one
     /// starts.
     busy: u32,
+    /// How many times the kernel went one step deeper or counted a step,
+    /// since it was made. It is never reset and no limit reads it: it says
+    /// how much work a check was, the same on every run.
+    work: u64,
     /// How many variables of closures have been handed out. It is never
     /// reset, so two closures never share one.
     placeholders: u32,
@@ -85,6 +89,13 @@ impl Cache {
         self.levels.clear();
         self.conv_nesting = 0;
         self.place = Origin::CHECKER;
+    }
+
+    /// How much work the kernel did since it was made: one for each time
+    /// evaluation, conversion, substitution or typing went one step deeper,
+    /// and one for each step counted against `MAX_STEPS`.
+    pub fn work(&self) -> u64 {
+        self.work
     }
 
     /// How many terms and environments have their weak head normal form kept.
@@ -138,6 +149,7 @@ pub(crate) fn enter(kernel: &mut Kernel, at: Origin) -> Result<(), Refusal> {
         return Err(kernel.refuse(at, Why::Limit));
     }
     kernel.cache.depth += 1;
+    kernel.cache.work = kernel.cache.work.saturating_add(1);
     Ok(())
 }
 
@@ -165,6 +177,7 @@ pub(crate) fn end(kernel: &mut Kernel) {
 /// it. A program the kernel cannot finish is not one it said yes to.
 pub(crate) fn step(kernel: &mut Kernel, at: Origin) -> Result<(), Refusal> {
     kernel.cache.steps = kernel.cache.steps.saturating_add(1);
+    kernel.cache.work = kernel.cache.work.saturating_add(1);
     if kernel.cache.steps > MAX_STEPS {
         return Err(kernel.refuse(at, Why::Limit));
     }
@@ -747,16 +760,22 @@ pub fn fresh(depth: Lvl, count: usize) -> Vec<Value> {
 // ---- substitution -------------------------------------------------------------
 
 /// What a substitution has done so far, by the address of what it was given,
-/// so a value shared in many places is rewritten once.
+/// so a value shared in many places is rewritten once. Each entry keeps what
+/// it was given, so its address names nothing else while the entry lives.
 struct Substitution<'m> {
     map: &'m BTreeMap<Lvl, Value>,
-    values: HashMap<usize, Value>,
-    envs: HashMap<usize, Env>,
+    values: HashMap<usize, (Value, Value)>,
+    envs: HashMap<usize, (Env, Env)>,
 }
 
 /// `value` with every variable of `map` replaced by what the map gives it,
 /// the eliminations waiting on it run on the replacement. The replacements are
 /// taken as they are: no variable inside them is replaced.
+///
+/// A part that mentions no variable of the map is given back as it is, the
+/// same value and not a copy, so what two values share they still share
+/// after it. Each value knows which variables it may mention, so a part
+/// that mentions none of the map is not read at all.
 ///
 /// It is how a `Closure::Value` is opened, how the type of a `Lam` is made one,
 /// and how a context whose variables got definitions is read again.
@@ -765,20 +784,35 @@ pub fn substitute(
     value: &Value,
     map: &BTreeMap<Lvl, Value>,
 ) -> Result<Value, Refusal> {
-    if map.is_empty() {
-        return Ok(value.clone());
+    Substituting::new(map).value(kernel, value)
+}
+
+/// One substitution over several values: what the values share is rewritten
+/// once, and they share it after as they did before.
+pub(crate) struct Substituting<'m>(Substitution<'m>);
+
+impl<'m> Substituting<'m> {
+    /// The substitution of `map`, with nothing rewritten yet.
+    pub(crate) fn new(map: &'m BTreeMap<Lvl, Value>) -> Self {
+        Substituting(Substitution {
+            map,
+            values: HashMap::new(),
+            envs: HashMap::new(),
+        })
     }
-    let mut work = Substitution {
-        map,
-        values: HashMap::new(),
-        envs: HashMap::new(),
-    };
-    // Running the eliminations on a replacement reduces, so a substitution
-    // counts its steps as an evaluation does.
-    begin(kernel);
-    let done = subst_value(kernel, &mut work, value);
-    end(kernel);
-    done
+
+    /// `value` under the substitution, as [`substitute`] gives it.
+    pub(crate) fn value(&mut self, kernel: &mut Kernel, value: &Value) -> Result<Value, Refusal> {
+        if self.0.map.is_empty() {
+            return Ok(value.clone());
+        }
+        // Running the eliminations on a replacement reduces, so a
+        // substitution counts its steps as an evaluation does.
+        begin(kernel);
+        let done = subst_value(kernel, &mut self.0, value);
+        end(kernel);
+        done
+    }
 }
 
 fn subst_value(
@@ -786,15 +820,59 @@ fn subst_value(
     work: &mut Substitution<'_>,
     value: &Value,
 ) -> Result<Value, Refusal> {
-    if let Some(done) = work.values.get(&value.address()) {
+    // A value that mentions no variable of the map is what it was, and
+    // nothing of it is read.
+    if !value.reach().may_mention_any(work.map) {
+        return Ok(value.clone());
+    }
+    if let Some((_, done)) = work.values.get(&value.address()) {
         return Ok(done.clone());
     }
     enter(kernel, Origin::CHECKER)?;
     let made = subst_kind(kernel, work, value);
     leave(kernel);
     let made = made?;
-    work.values.insert(value.address(), made.clone());
+    work.values
+        .insert(value.address(), (value.clone(), made.clone()));
     Ok(made)
+}
+
+/// True when each value of `made` is the value of `given` at its place, not
+/// a copy of it.
+fn same_values(made: &[Value], given: &[Value]) -> bool {
+    made.len() == given.len() && made.iter().zip(given).all(|(one, other)| one.same(other))
+}
+
+/// True when each elimination of `made` is the one of `given` at its place,
+/// over the same values and the same environment.
+fn same_spine(made: &[Elim], given: &[Elim]) -> bool {
+    made.len() == given.len()
+        && made.iter().zip(given).all(|pair| match pair {
+            (Elim::App(one), Elim::App(other)) => same_values(one, other),
+            (Elim::Proj(one), Elim::Proj(other)) => one == other,
+            (Elim::Match(one, env), Elim::Match(other, given)) => one == other && env.same(given),
+            _ => false,
+        })
+}
+
+/// True when the two telescopes are under the same environment and have
+/// the same made binders.
+fn same_telescope(made: &Telescope, given: &Telescope) -> bool {
+    made.env.same(&given.env)
+        && match (&made.made, &given.made) {
+            (None, None) => true,
+            (Some(one), Some(other)) => Rc::ptr_eq(one, other),
+            _ => false,
+        }
+}
+
+/// True when the two closures hold the same environment or the same value.
+fn same_closure(made: &Closure, given: &Closure) -> bool {
+    match (made, given) {
+        (Closure::Term { env, .. }, Closure::Term { env: given, .. }) => env.same(given),
+        (Closure::Value { value, .. }, Closure::Value { value: given, .. }) => value.same(given),
+        _ => false,
+    }
 }
 
 fn subst_kind(
@@ -804,14 +882,23 @@ fn subst_kind(
 ) -> Result<Value, Refusal> {
     let kind = match value.kind() {
         ValueKind::Var(lvl, spine) => {
-            let spine = subst_spine(kernel, work, spine)?;
+            let made = subst_spine(kernel, work, spine)?;
             if let Some(replacement) = work.map.get(lvl) {
                 let replacement = replacement.clone();
-                return replay(kernel, replacement, &spine, Origin::CHECKER);
+                return replay(kernel, replacement, &made, Origin::CHECKER);
             }
-            ValueKind::Var(*lvl, spine)
+            if same_spine(&made, spine) {
+                return Ok(value.clone());
+            }
+            ValueKind::Var(*lvl, made)
         }
-        ValueKind::Global(id, spine) => ValueKind::Global(*id, subst_spine(kernel, work, spine)?),
+        ValueKind::Global(id, spine) => {
+            let made = subst_spine(kernel, work, spine)?;
+            if same_spine(&made, spine) {
+                return Ok(value.clone());
+            }
+            ValueKind::Global(*id, made)
+        }
         ValueKind::Sort(..)
         | ValueKind::Nat(_)
         | ValueKind::U64(_)
@@ -822,36 +909,87 @@ fn subst_kind(
         | ValueKind::FrozenStr(_) => {
             return Ok(value.clone());
         }
-        ValueKind::Frame(at) => ValueKind::Frame(subst_value(kernel, work, at)?),
-        ValueKind::FieldAt(at, field) => ValueKind::FieldAt(subst_value(kernel, work, at)?, *field),
-        ValueKind::Pi(telescope, closure, class) => ValueKind::Pi(
-            subst_telescope(kernel, work, telescope)?,
-            subst_closure(kernel, work, closure)?,
-            *class,
-        ),
-        ValueKind::Lam(telescope, closure) => ValueKind::Lam(
-            subst_telescope(kernel, work, telescope)?,
-            subst_closure(kernel, work, closure)?,
-        ),
+        ValueKind::Frame(at) => {
+            let made = subst_value(kernel, work, at)?;
+            if made.same(at) {
+                return Ok(value.clone());
+            }
+            ValueKind::Frame(made)
+        }
+        ValueKind::FieldAt(at, field) => {
+            let made = subst_value(kernel, work, at)?;
+            if made.same(at) {
+                return Ok(value.clone());
+            }
+            ValueKind::FieldAt(made, *field)
+        }
+        ValueKind::Pi(telescope, closure, class) => {
+            let made = subst_telescope(kernel, work, telescope)?;
+            let under = subst_closure(kernel, work, closure)?;
+            if same_telescope(&made, telescope) && same_closure(&under, closure) {
+                return Ok(value.clone());
+            }
+            ValueKind::Pi(made, under, *class)
+        }
+        ValueKind::Lam(telescope, closure) => {
+            let made = subst_telescope(kernel, work, telescope)?;
+            let under = subst_closure(kernel, work, closure)?;
+            if same_telescope(&made, telescope) && same_closure(&under, closure) {
+                return Ok(value.clone());
+            }
+            ValueKind::Lam(made, under)
+        }
         ValueKind::TupleTy(telescope, class) => {
-            ValueKind::TupleTy(subst_telescope(kernel, work, telescope)?, *class)
+            let made = subst_telescope(kernel, work, telescope)?;
+            if same_telescope(&made, telescope) {
+                return Ok(value.clone());
+            }
+            ValueKind::TupleTy(made, *class)
         }
-        ValueKind::Tuple(fields) => ValueKind::Tuple(subst_values(kernel, work, fields)?),
-        ValueKind::TypeCon(id, args) => ValueKind::TypeCon(*id, subst_values(kernel, work, args)?),
+        ValueKind::Tuple(fields) => {
+            let made = subst_values(kernel, work, fields)?;
+            if same_values(&made, fields) {
+                return Ok(value.clone());
+            }
+            ValueKind::Tuple(made)
+        }
+        ValueKind::TypeCon(id, args) => {
+            let made = subst_values(kernel, work, args)?;
+            if same_values(&made, args) {
+                return Ok(value.clone());
+            }
+            ValueKind::TypeCon(*id, made)
+        }
         ValueKind::Ctor(id, args) => {
-            let args = subst_values(kernel, work, args)?;
-            return make_ctor(kernel, *id, args, Origin::CHECKER);
+            let made = subst_values(kernel, work, args)?;
+            if same_values(&made, args) {
+                return Ok(value.clone());
+            }
+            return make_ctor(kernel, *id, made, Origin::CHECKER);
         }
-        ValueKind::Fix(id, env, spine) => ValueKind::Fix(
-            *id,
-            subst_env(kernel, work, env)?,
-            subst_spine(kernel, work, spine)?,
-        ),
-        ValueKind::Decided(id, spine) => ValueKind::Decided(*id, subst_spine(kernel, work, spine)?),
-        ValueKind::Array(elem, len) => ValueKind::Array(
-            subst_value(kernel, work, elem)?,
-            subst_value(kernel, work, len)?,
-        ),
+        ValueKind::Fix(id, env, spine) => {
+            let under = subst_env(kernel, work, env)?;
+            let made = subst_spine(kernel, work, spine)?;
+            if under.same(env) && same_spine(&made, spine) {
+                return Ok(value.clone());
+            }
+            ValueKind::Fix(*id, under, made)
+        }
+        ValueKind::Decided(id, spine) => {
+            let made = subst_spine(kernel, work, spine)?;
+            if same_spine(&made, spine) {
+                return Ok(value.clone());
+            }
+            ValueKind::Decided(*id, made)
+        }
+        ValueKind::Array(elem, len) => {
+            let made = subst_value(kernel, work, elem)?;
+            let count = subst_value(kernel, work, len)?;
+            if made.same(elem) && count.same(len) {
+                return Ok(value.clone());
+            }
+            ValueKind::Array(made, count)
+        }
     };
     Ok(Value::new(kind))
 }
@@ -890,12 +1028,19 @@ fn subst_telescope(
     telescope: &Telescope,
 ) -> Result<Telescope, Refusal> {
     let made = match &telescope.made {
-        Some(made) => Some(Rc::new(Made {
-            binders: made.binders.clone(),
-            first: made.first,
-            types: subst_values(kernel, work, &made.types)?,
-            some: made.some,
-        })),
+        Some(made) => {
+            let types = subst_values(kernel, work, &made.types)?;
+            if same_values(&types, &made.types) {
+                Some(made.clone())
+            } else {
+                Some(Rc::new(Made {
+                    binders: made.binders.clone(),
+                    first: made.first,
+                    types,
+                    some: made.some,
+                }))
+            }
+        }
         None => None,
     };
     Ok(Telescope {
@@ -933,12 +1078,18 @@ fn subst_closure(
 
 /// The environment with every value substituted. It is rebuilt from the
 /// bottom in a loop, sharing the part below a cell already rebuilt, so a long
-/// environment costs no stack.
+/// environment costs no stack. A cell whose value and whose cells below are
+/// what they were is kept as it is.
 fn subst_env(kernel: &mut Kernel, work: &mut Substitution<'_>, env: &Env) -> Result<Env, Refusal> {
     let mut cells: Vec<&Env> = Vec::new();
     let mut at = env;
     let mut rebuilt = loop {
-        if let Some(done) = work.envs.get(&at.address()) {
+        // The cells from here down mention no variable of the map, and
+        // are kept as they are.
+        if !at.reach().may_mention_any(work.map) {
+            break at.clone();
+        }
+        if let Some((_, done)) = work.envs.get(&at.address()) {
             break done.clone();
         }
         match at.split() {
@@ -950,10 +1101,15 @@ fn subst_env(kernel: &mut Kernel, work: &mut Substitution<'_>, env: &Env) -> Res
         }
     };
     for cell in cells.into_iter().rev() {
-        if let Some((value, _)) = cell.split() {
-            let value = subst_value(kernel, work, value)?;
-            rebuilt = rebuilt.push(value);
-            work.envs.insert(cell.address(), rebuilt.clone());
+        if let Some((value, rest)) = cell.split() {
+            let made = subst_value(kernel, work, value)?;
+            rebuilt = if made.same(value) && rebuilt.same(rest) {
+                cell.clone()
+            } else {
+                rebuilt.push(made)
+            };
+            work.envs
+                .insert(cell.address(), (cell.clone(), rebuilt.clone()));
         }
     }
     Ok(rebuilt)
@@ -1539,15 +1695,6 @@ pub fn machine(kernel: &Kernel, id: GlobalId) -> Option<Machine> {
     ];
     let named = |global: &Option<GlobalId>| *global == Some(id);
     let arithmetic = [Operation::Add, Operation::Sub, Operation::Mul];
-    let checked = [
-        Operation::Add,
-        Operation::Sub,
-        Operation::Mul,
-        Operation::Div,
-        Operation::Rem,
-        Operation::Shl,
-        Operation::Shr,
-    ];
     let conversions = [Conversion::Exact, Conversion::Checked, Conversion::Wrap];
     let operation = Operation::ALL
         .into_iter()
@@ -2108,6 +2255,72 @@ mod tests {
         assert_eq!(refused.map(|refusal| refusal.why), Some(Why::Malformed));
         // The refusal stands where the term was written.
         assert_eq!(refused.map(|refusal| refusal.origin), Some(Origin(4)));
+    }
+
+    #[test]
+    fn a_substitution_keeps_what_mentions_none_of_its_variables() {
+        let program = Program::new();
+        let mut kernel = program.kernel();
+        let tuple = |fields: Vec<Value>| Value::new(ValueKind::Tuple(fields));
+        // `shared` mentions the variable 0 only, and stands twice.
+        let shared = tuple(vec![Value::var(Lvl(0))]);
+        let whole = tuple(vec![shared.clone(), Value::var(Lvl(1)), shared.clone()]);
+        let map = BTreeMap::from([(Lvl(1), Value::new(ValueKind::U64(7)))]);
+        let Ok(made) = substitute(&mut kernel, &whole, &map) else {
+            panic!("the substitution refused");
+        };
+        let ValueKind::Tuple(fields) = made.kind() else {
+            panic!("a tuple stays a tuple");
+        };
+        // The variable is replaced, and what did not mention it is the
+        // same value, not a copy.
+        assert!(!made.same(&whole));
+        assert!(matches!(
+            fields.as_slice(),
+            [first, middle, last]
+                if first.same(&shared)
+                    && last.same(&shared)
+                    && matches!(middle.kind(), ValueKind::U64(7))
+        ));
+        // A map that binds a variable the value does not mention changes
+        // nothing.
+        let other = BTreeMap::from([(Lvl(2), Value::new(ValueKind::U64(7)))]);
+        assert!(substitute(&mut kernel, &whole, &other).is_ok_and(|same| same.same(&whole)));
+    }
+
+    #[test]
+    fn one_substitution_over_two_values_keeps_what_they_share() {
+        let program = Program::new();
+        let mut kernel = program.kernel();
+        let env = Env::new().push(Value::var(Lvl(0))).push(Value::var(Lvl(1)));
+        let waiting = |env: &Env| {
+            Value::new(ValueKind::Fix(
+                lus_core::ids::FixId::new(0),
+                env.clone(),
+                Vec::new(),
+            ))
+        };
+        let (one, other) = (waiting(&env), waiting(&env));
+        let map = BTreeMap::from([(Lvl(0), Value::new(ValueKind::U64(7)))]);
+        let mut under = Substituting::new(&map);
+        let (Ok(one), Ok(other)) = (
+            under.value(&mut kernel, &one),
+            under.value(&mut kernel, &other),
+        ) else {
+            panic!("the substitution refused");
+        };
+        let (ValueKind::Fix(_, first, _), ValueKind::Fix(_, second, _)) =
+            (one.kind(), other.kind())
+        else {
+            panic!("a function stays one");
+        };
+        // The environment the two shared is rewritten once.
+        assert!(first.same(second));
+        assert!(!first.same(&env));
+        assert!(matches!(
+            first.get(Ix(1)).map(Value::kind),
+            Some(ValueKind::U64(7))
+        ));
     }
 
     #[test]
