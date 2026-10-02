@@ -178,6 +178,18 @@ pub(crate) fn array_literal(
     }
 }
 
+/// Whether a term stands for an array where a list of contents is asked, or
+/// the other way (`lang.md` 2.10).
+pub(crate) enum Stands {
+    /// It does, and is checked.
+    Checked,
+    /// It does not, and was not typed.
+    No,
+    /// It does not. Its type was found on the way, and is given so that the
+    /// term is not typed again.
+    Typed(Value),
+}
+
 /// Checks a list of contents against `Array(T, n)` in an erased position,
 /// and says whether `term` was one. There an array is the list of the
 /// contents of its cells, a `List(Content(T))` of length `n` (`lang.md`
@@ -186,39 +198,40 @@ pub(crate) fn array_literal(
 /// equality goes to conversion and then to the arithmetic of 3.1 with the
 /// facts in scope. A list whose length is not decided is `Why::Mismatch`.
 ///
-/// False for any other term: one of another type, one in a position that
-/// runs or is tracked, where a list of class `0` is no array.
+/// Any other term does not stand for the array: one of another type, one in
+/// a position that runs or is tracked, where a list of class `0` is no
+/// array.
 pub(crate) fn array_content(
     kernel: &mut Kernel,
     cx: &Context,
     term: TermId,
     expected: &Value,
-) -> Result<bool, Refusal> {
+) -> Result<Stands, Refusal> {
     if cx.position() != Position::Erased {
-        return Ok(false);
+        return Ok(Stands::No);
     }
     let expected = whnf(kernel, expected)?;
     let ValueKind::Array(elem_ty, len) = expected.kind() else {
-        return Ok(false);
+        return Ok(Stands::No);
     };
     let builtins = *kernel.signature.builtins();
     let (Some(content), Some(list)) = (builtins.content, builtins.list) else {
-        return Ok(false);
+        return Ok(Stands::No);
     };
     // What cannot be typed is refused where the term is typed against the
     // array itself.
-    let Ok(found) = type_of(kernel, cx, term) else {
-        return Ok(false);
+    let Ok(typed) = type_of(kernel, cx, term) else {
+        return Ok(Stands::No);
     };
-    let found = whnf(kernel, &found)?;
+    let found = whnf(kernel, &typed)?;
     let ValueKind::TypeCon(outer, args) = found.kind() else {
-        return Ok(false);
+        return Ok(Stands::Typed(typed));
     };
     let [cell] = args.as_slice() else {
-        return Ok(false);
+        return Ok(Stands::Typed(typed));
     };
     if *outer != list {
-        return Ok(false);
+        return Ok(Stands::Typed(typed));
     }
     let cell = whnf(kernel, cell)?;
     let held = match cell.kind() {
@@ -226,10 +239,10 @@ pub(crate) fn array_content(
         _ => None,
     };
     let Some(held) = held else {
-        return Ok(false);
+        return Ok(Stands::Typed(typed));
     };
     if !conv(kernel, cx.depth(), &held, elem_ty)? {
-        return Ok(false);
+        return Ok(Stands::Typed(typed));
     }
     let at = kernel.store.origin(term).unwrap_or(Origin::CHECKER);
     let decided = match term_length(kernel, cx, &cell, term)? {
@@ -249,7 +262,7 @@ pub(crate) fn array_content(
     if !decided {
         return Err(kernel.refuse(at, Why::Mismatch));
     }
-    Ok(true)
+    Ok(Stands::Checked)
 }
 
 /// Checks a term of an array type against `List(Content(T))` in an erased
@@ -257,29 +270,30 @@ pub(crate) fn array_content(
 /// list of the contents of its cells (`lang.md` 2.10), so a term of that
 /// type stands where that list is asked, whatever `n` is.
 ///
-/// False for any other term, and in a position that runs or is tracked.
+/// Any other term does not stand for the list, and none does in a position
+/// that runs or is tracked.
 pub(crate) fn content_list(
     kernel: &mut Kernel,
     cx: &Context,
     term: TermId,
     expected: &Value,
-) -> Result<bool, Refusal> {
+) -> Result<Stands, Refusal> {
     if cx.position() != Position::Erased {
-        return Ok(false);
+        return Ok(Stands::No);
     }
     let builtins = *kernel.signature.builtins();
     let (Some(content), Some(list)) = (builtins.content, builtins.list) else {
-        return Ok(false);
+        return Ok(Stands::No);
     };
     let expected = whnf(kernel, expected)?;
     let ValueKind::TypeCon(outer, args) = expected.kind() else {
-        return Ok(false);
+        return Ok(Stands::No);
     };
     let [cell] = args.as_slice() else {
-        return Ok(false);
+        return Ok(Stands::No);
     };
     if *outer != list {
-        return Ok(false);
+        return Ok(Stands::No);
     }
     let cell = whnf(kernel, cell)?;
     let held = match cell.kind() {
@@ -287,18 +301,21 @@ pub(crate) fn content_list(
         _ => None,
     };
     let Some(held) = held else {
-        return Ok(false);
+        return Ok(Stands::No);
     };
     // What cannot be typed is refused where the term is typed against the
     // list itself.
-    let Ok(found) = type_of(kernel, cx, term) else {
-        return Ok(false);
+    let Ok(typed) = type_of(kernel, cx, term) else {
+        return Ok(Stands::No);
     };
-    let found = whnf(kernel, &found)?;
+    let found = whnf(kernel, &typed)?;
     let ValueKind::Array(elem_ty, _) = found.kind() else {
-        return Ok(false);
+        return Ok(Stands::Typed(typed));
     };
-    conv(kernel, cx.depth(), elem_ty, &held)
+    Ok(match conv(kernel, cx.depth(), elem_ty, &held)? {
+        true => Stands::Checked,
+        false => Stands::Typed(typed),
+    })
 }
 
 /// The length of the list `value`, whose items are of type `elem`, as a
