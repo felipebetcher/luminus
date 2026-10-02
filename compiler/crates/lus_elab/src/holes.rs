@@ -1086,7 +1086,7 @@ impl Decide<'_> {
         (of, level): (&Value, &Value),
         closed: TermId,
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
-        let found = reaches(cx, lus_core::class::Locals::Types(&scope.types), of)?;
+        let found = reaches(cx, levels, lus_core::class::Locals::Types(&scope.types), of)?;
         if let [only] = &found[..]
             && !only.computed
             && only.under.is_empty()

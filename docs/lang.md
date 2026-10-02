@@ -4315,6 +4315,12 @@ pub extern depth: function (P: Type) -> Nat;
 - a `type`, a tuple type and an applied former reach what their parameters and
   the types of their fields reach. So an `At(P, v)`, a `Pending(P, thread)` and
   a `Released(P, thread)` reach what `P` reaches (section 4.10);
+- a `type` that holds itself reaches, at `Self` with all the same parameters,
+  nothing more than it already reaches, and at other parameters what it
+  reaches there, read where the field stands: with `Step(m: Mask(t, n),
+  other: Self(t, 9))`, `Far(t, 3)` reaches 3 and then 9. A reach that does
+  not end, as with `other: Self(t, .Succ(n))`, stops at a limit of the
+  compiler, and the hole is not decided (LUS9002);
 - a `match` that does not reduce reaches what each of its branches reaches,
   and a call of a definition that does not reduce what its body reaches;
 - a function type that is erased or tracked reaches what the types of its
@@ -4330,7 +4336,10 @@ pub extern depth: function (P: Type) -> Nat;
 `Lt(depth(P), level)` is a goal form: it is what the level of an invariant
 owes, a level above the depth of its content. A hole of that type is decided as
 one `Lt(bound, level)` for each bound that `P` reaches, each by 3.1, and `Lt(0,
-level)` when it reaches none. On a type variable `depth(P)` is an atom of 3.1,
+level)` when it reaches none. The bounds come in the order of the type: the
+fields in order, and the constructors in order. A bound that is a binder
+inside the type, the field `k` of `m: Mask(t, k)`, is never below a level. On
+a type variable `depth(P)` is an atom of 3.1,
 and so is `depth(R(value))` on an application of a variable. So a generic
 declaration takes the fact as a parameter, `deep: Lt(depth(P), level)`, and a
 call decides it at its `P`. `create` owes it of a content that is a family over

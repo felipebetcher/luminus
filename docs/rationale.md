@@ -669,6 +669,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A `match` reaches what each of its branches reaches.** What a state of an atomic cell guards is a `match` on the state (4.10). The depth is the largest bound that a type reaches, so it is taken over every branch, and over the body of a definition that does not reduce.
 
+**A `type` that holds itself is read again at every other parameter.** `Self` at the same parameters is the type that is being read, so it adds no bound. At other parameters it is another type: `Far(t, 3)` that holds a `Far(t, 9)` holds a `Mask(t, 9)`, and a level of 4 would let that mask open the invariant that holds it. A reach that never comes back to parameters it met has no largest bound, so it is a limit and no verdict. A bound that a field gives is a different number in every value, and the level is one number. Rejected: any application of the former inside itself reaches nothing, which lets that mask in, since a bound stands in a parameter; and a fixpoint over the parameters, which needs an order on them that the checker does not have.
+
 **The fact of an invariant reaches no `Mask`, whatever its level.** The depth is the largest bound of a `Mask` that a type reaches, and a fact takes no mask. So an invariant may hold the fact of an invariant of any level, its own included (4.8).
 
 ### 3.7 `Splits`

@@ -44,7 +44,12 @@ const NAMES: &str = "(Nat, Le, Lt, depth) = std.prelude;\n\
 
 /// The codes of the errors of one file over the library, and their text.
 fn run(text: &str) -> (Vec<String>, String) {
-    let main = format!("{NAMES}{text}");
+    run_under(NAMES, text)
+}
+
+/// The same, of a file that starts with `names`.
+fn run_under(names: &str, text: &str) -> (Vec<String>, String) {
+    let main = format!("{names}{text}");
     let session = elab_lib::session(&[
         ("lib/prelude.lus", PRELUDE),
         ("lib/machine.lus", MACHINE),
@@ -194,4 +199,105 @@ fn a_family_is_decided_under_its_parameter() {
          };\n",
     );
     assert!(text.contains("reaches: Mask(t, n)"), "{text}");
+}
+
+/// Four `type`s that hold themselves: at the same parameters, at other
+/// parameters that come back, at parameters that never do, and one whose
+/// `Mask` has the bound a field gives.
+const HELD: &str = "(Nat, Le, Lt, depth) = std.prelude;\n\
+     (ThreadId, Token, Mask, keep) = std.invariant;\n\
+     Chain = tracked type (t: ThreadId, n: Nat) {\n\
+     \x20   Halt,\n\
+     \x20   Step(m: Mask(t, n), other: Self(t, n)),\n\
+     };\n\
+     Far = tracked type (t: ThreadId, n: Nat) {\n\
+     \x20   Halt,\n\
+     \x20   Step(m: Mask(t, n), other: Self(t, 9)),\n\
+     };\n\
+     Grows = tracked type (t: ThreadId, n: Nat) {\n\
+     \x20   Halt,\n\
+     \x20   Step(m: Mask(t, n), other: Self(t, .Succ(n))),\n\
+     };\n\
+     Given = tracked type (t: ThreadId, n: Nat) {\n\
+     \x20   Halt,\n\
+     \x20   Step(k: Nat, m: Mask(t, k), other: Self(t, n)),\n\
+     };\n";
+
+/// The codes of one file over the library that declares those `type`s.
+fn held(text: &str) -> (Vec<String>, String) {
+    run_under(HELD, text)
+}
+
+/// `Self` at all the same parameters reaches nothing more than the type
+/// already reaches (`lang.md` 3.6): the one bound of `Chain(t, 3)` is 3.
+#[test]
+fn a_type_that_holds_itself_at_the_same_parameters_reaches_nothing_more() {
+    let (codes, shown) = held(
+        "above = tracked function (t: ThreadId, held: Chain(t, 3)) -> (held: Chain(t, 3)) {\n\
+         \x20   keep(level = 4, held = held)\n\
+         };\n",
+    );
+    assert_eq!(codes, Vec::<String>::new(), "{shown}");
+    let (codes, shown) = held(
+        "at = tracked function (t: ThreadId, held: Chain(t, 3)) -> (held: Chain(t, 3)) {\n\
+         \x20   keep(level = 3, held = held)\n\
+         };\n",
+    );
+    assert_eq!(codes, vec!["LUS3006".to_string()], "{shown}");
+}
+
+/// The former at other parameters reaches what it reaches there: `Far(t,
+/// 3)` holds a `Far(t, 9)`, which holds a `Mask(t, 9)`, so its bounds are 3
+/// and 9. A level between the two is refused, with the `Mask` and the fields
+/// that lead to it.
+#[test]
+fn a_type_that_holds_itself_at_other_parameters_reaches_what_it_reaches_there() {
+    let (codes, shown) = held(
+        "above = tracked function (t: ThreadId, held: Far(t, 3)) -> (held: Far(t, 3)) {\n\
+         \x20   keep(level = 10, held = held)\n\
+         };\n",
+    );
+    assert_eq!(codes, Vec::<String>::new(), "{shown}");
+    for level in [4, 9] {
+        let (codes, shown) = held(&format!(
+            "between = tracked function (t: ThreadId, held: Far(t, 3)) -> (held: Far(t, 3)) {{\n\
+             \x20   keep(level = {level}, held = held)\n\
+             }};\n"
+        ));
+        assert_eq!(codes, vec!["LUS3006".to_string()], "{shown}");
+        assert!(shown.contains("`Mask(t, 9)`"), "{shown}");
+        assert!(shown.contains("`other.m`"), "{shown}");
+    }
+    let (codes, shown) = held(
+        "first = tracked function (t: ThreadId, held: Far(t, 3)) -> (held: Far(t, 3)) {\n\
+         \x20   keep(level = 3, held = held)\n\
+         };\n",
+    );
+    assert_eq!(codes, vec!["LUS3006".to_string()], "{shown}");
+    assert!(shown.contains("`Mask(t, 3)`"), "{shown}");
+}
+
+/// A reach that does not end stops at a limit, and the hole is not decided
+/// (`lang.md` 3.6): no level is above every bound of `Grows(t, 3)`.
+#[test]
+fn a_reach_that_does_not_end_is_not_decided() {
+    let (codes, shown) = held(
+        "never = tracked function (t: ThreadId, held: Grows(t, 3)) -> (held: Grows(t, 3)) {\n\
+         \x20   keep(level = 1000, held = held)\n\
+         };\n",
+    );
+    assert_eq!(codes, vec!["LUS9002".to_string()], "{shown}");
+}
+
+/// A bound that is a binder inside the type is never below a level
+/// (`lang.md` 3.6): nothing in the scope of the hole compares it.
+#[test]
+fn a_bound_that_a_field_gives_is_below_no_level() {
+    let (codes, shown) = held(
+        "given = tracked function (t: ThreadId, held: Given(t, 3)) -> (held: Given(t, 3)) {\n\
+         \x20   keep(level = 1000, held = held)\n\
+         };\n",
+    );
+    assert_eq!(codes, vec!["LUS3006".to_string()], "{shown}");
+    assert!(shown.contains("whose bound a field gives"), "{shown}");
 }
