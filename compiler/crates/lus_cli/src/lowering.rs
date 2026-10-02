@@ -8,6 +8,8 @@
 use lus_backend::lower::{LowerError, NoLayout};
 use lus_backend::rir::{CType, Ty};
 use lus_core::ids::{GlobalId, Origin, TermId};
+use lus_core::signature::GlobalKind;
+use lus_core::term::{SortClass, Term};
 use lus_diag::codes::{self, Code};
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::{FileId, Loc, Span};
@@ -81,6 +83,79 @@ fn item_name_loc(session: &Session, item: ItemRef) -> Option<Loc> {
     let file = session.module(item.module)?.file;
     let found = session.items(item.module).get(item.index as usize)?;
     Some(Loc::new(file, found.name.span))
+}
+
+/// LUS6009 for each declared type or former of class `*` or `1` that the
+/// backend has no layout for, at its declaration (`lang.md` 2.2). A value
+/// of such a type would be in the program with bytes nobody knows, so the
+/// declaration is refused whether or not the program has such a value. A
+/// declaration that already gave an error gives no second one.
+pub(crate) fn declared_types_with_no_layout(
+    session: &Session,
+    run: &Elaboration,
+    global_name: &dyn Fn(GlobalId) -> String,
+) -> Vec<Diagnostic> {
+    let cx = run.ctx().cx();
+    let mut found = Vec::new();
+    for declared in run.declared() {
+        for index in declared.globals.0..declared.globals.1 {
+            let id = GlobalId::new(index);
+            let Some(decl) = cx.signature().global(id) else {
+                continue;
+            };
+            if decl.kind != GlobalKind::Extern {
+                continue;
+            }
+            let Some(class) = declared_class(run, decl.ty) else {
+                continue;
+            };
+            if lus_backend::lower::leaves::in_table(cx, id, &global_name(id)) {
+                continue;
+            }
+            let Some(item) = run.ctx().item_of_global(id) else {
+                continue;
+            };
+            if run.failed(item) {
+                continue;
+            }
+            let Some(loc) = item_name_loc(session, item) else {
+                continue;
+            };
+            let name = run.ctx().text_of(decl.name);
+            found.push(
+                Diagnostic::new(
+                    codes::DECLARED_TYPE_UNKNOWN_TO_THE_BACKEND,
+                    loc,
+                    format!(
+                        "`{name}` is declared `{class} Type` and the backend has no layout for \
+                         it: declare a token `tracked Type`, or an opaque type `0 Type` held \
+                         behind a `Ref`, or define a `type` with its fields"
+                    ),
+                )
+                .with_data("declaration", Data::str(name))
+                .with_data("class", Data::str(class)),
+            );
+        }
+    }
+    found
+}
+
+/// The class a declaration gives the type or the former it declares, when
+/// it is one of the two that are in the program: `*` or `1`. The type of a
+/// former is a function type whose last result is the sort.
+fn declared_class(run: &Elaboration, ty: TermId) -> Option<&'static str> {
+    let store = run.ctx().cx().store();
+    let mut at = ty;
+    // A function type nests no deeper than the parser reads.
+    for _ in 0..512 {
+        match store.term(at)? {
+            Term::Pi(_, result, _) => at = result,
+            Term::Sort(_, SortClass::Many) => return Some("*"),
+            Term::Sort(_, SortClass::One) => return Some("1"),
+            _ => return None,
+        }
+    }
+    None
 }
 
 /// The name of a constructor, as the source wrote it.

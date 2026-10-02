@@ -1107,7 +1107,8 @@ for its `* ghost` and the changes of D61 to D82; step 1 writes each.
 ### Errors
 
 - Retired: LUS4007, LUS4009, LUS4010, LUS4011, LUS4012, LUS4013, LUS4015,
-  LUS4016, LUS4017, LUS9004. Their rows stay, marked retired.
+  LUS4017, LUS9004. Their rows stay, marked retired. LUS4016 stays: a
+  write of another layout raises it.
 - New:
 
   | Code | Error |

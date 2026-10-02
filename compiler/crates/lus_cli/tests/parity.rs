@@ -7,8 +7,8 @@
 //! Luminus function should be no longer than the loop of the C function, with
 //! no call, no trap and no bounds check in it. This test holds it to that.
 //!
-//! The program `compiler/tests/parity/binary_search/main.lus` searches an
-//! empty `Vec`. Its data is known, so at `-O2` it folds to one `puts`, and the
+//! The program `compiler/tests/parity/binary_search/main.lus` searches a
+//! local array of two numbers. Its data is known, so at `-O2` it folds to one `puts`, and the
 //! function is read on its own: `lus build --emit-ir` writes the IR, the word
 //! `internal` is dropped from the `define` of the function, and `clang -O2 -S`
 //! makes the assembly. The C file goes through the same `clang`. Each

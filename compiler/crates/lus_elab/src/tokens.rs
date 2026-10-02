@@ -2026,7 +2026,7 @@ fn same_argument(
             crate::memory::Same::Apart => Answer::No,
             crate::memory::Same::Waits => Answer::Unknown,
             crate::memory::Same::NotKnown(doubt) => {
-                fit.doubt = Some(doubt);
+                fit.doubt = Some(*doubt);
                 Answer::NotKnown
             }
         },

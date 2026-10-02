@@ -1817,20 +1817,24 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
         return ctx.unify(origin, &proof, &unknown);
     }
     let names = lus_decide::cells::ContentNames::from_builtins(ctx.cx().signature().builtins());
-    let proof = match names {
+    let (proof, limit) = match names {
         Some(names) => {
             let mut facts = hypotheses_in_scope(ctx)?;
             facts.extend(length_of_cells(ctx, made, origin)?);
             let mut locals = ctx.scope_locals();
             let (cx, levels) = ctx.core_mut();
             let mut scope = lus_decide::cells::Scope::new(cx, &names, levels, &mut locals, &facts)?;
-            lus_decide::full::decide(cx, &mut scope, &goal)?
+            let proof = lus_decide::full::decide(cx, &mut scope, &goal)?;
+            (proof, scope.limit().map(<[(Value, Value)]>::to_vec))
         }
-        None => None,
+        None => (None, None),
     };
     if let Some(proof) = proof {
         let proof = ctx.eval(proof)?;
         return ctx.unify(origin, &proof, &unknown);
+    }
+    if let Some(pairs) = limit {
+        return Err(split_too_often(ctx, &goal, &pairs, origin));
     }
     let loc = ctx.loc(origin);
     let empty = match made.argument(ctx, "content") {
@@ -1864,6 +1868,40 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
     Err(ElabError::of(
         Diagnostic::new(codes::CELL_NOT_FULL, loc, message).with_data("path", Data::str(text)),
     ))
+}
+
+/// LUS9006: a read whose content takes more splits on an undecided
+/// equality of two indices than the checker makes (`lang.md` 3.1).
+fn split_too_often(
+    ctx: &mut Ctx,
+    goal: &Value,
+    pairs: &[(Value, Value)],
+    origin: Origin,
+) -> ElabError {
+    let names = ctx.names();
+    let goal = ctx.show(goal, &names);
+    let mut indices = Vec::with_capacity(pairs.len());
+    for (left, right) in pairs {
+        let (left, right) = (ctx.show(left, &names), ctx.show(right, &names));
+        indices.push(format!("{left} = {right}"));
+    }
+    let most = lus_decide::cells::MAX_SPLITS;
+    let last = indices.last().cloned().unwrap_or_default();
+    ElabError::of(
+        Diagnostic::new(
+            codes::CONTENT_SPLIT_TOO_OFTEN,
+            ctx.loc(origin),
+            format!(
+                "the read needs more than {most} splits on two indices: I do not know whether \
+                 `{last}`; a lemma or a test that decides it removes a split"
+            ),
+        )
+        .with_data("goal", Data::str(goal))
+        .with_data(
+            "indices",
+            Data::List(indices.iter().map(Data::str).collect()),
+        ),
+    )
 }
 
 /// What the checker knows of the content of the array a read at an index
@@ -2717,7 +2755,7 @@ pub enum Same {
     /// They are proved apart.
     Apart,
     /// Neither is proved: what the checker has to say of it.
-    NotKnown(Doubt),
+    NotKnown(Box<Doubt>),
     /// One of them still mentions an unknown.
     Waits,
 }
@@ -2734,6 +2772,27 @@ pub struct Doubt {
     /// The question that was not decided: the equation of the two
     /// addresses, and the address of the candidate.
     pub question: (Value, Value),
+    /// The scrutinees the address that is asked is stuck on, the innermost
+    /// first: it is a `match` on each, and reduces under none
+    /// (`lang.md` 4.6).
+    pub scrutinees: Vec<String>,
+}
+
+/// The scrutinees an address is stuck on: each `match` that waits on a
+/// value that is no constructor, the innermost first.
+fn stuck_scrutinees(ctx: &mut Ctx, at: &Value) -> Elab<Vec<Value>> {
+    let Value::Rigid(head, spine) = ctx.force(at)? else {
+        return Ok(Vec::new());
+    };
+    Ok(spine
+        .iter()
+        .enumerate()
+        .filter(|(_, elim)| matches!(elim, Elim::Match(..)))
+        .map(|(at, _)| {
+            let before = spine.get(..at).unwrap_or_default().to_vec();
+            Value::Rigid(head.clone(), before)
+        })
+        .collect())
 }
 
 /// Whether an address that is asked is the address of a candidate, where
@@ -2842,7 +2901,11 @@ pub fn same_address(
         None => None,
     };
     let names = ctx.names();
-    Ok(Same::NotKnown(Doubt {
+    let scrutinees = stuck_scrutinees(ctx, asked)?
+        .iter()
+        .map(|scrutinee| ctx.show(scrutinee, &names))
+        .collect();
+    Ok(Same::NotKnown(Box::new(Doubt {
         held: ctx.show(held, &names),
         asked: ctx.show(asked, &names),
         counterexample,
@@ -2850,7 +2913,8 @@ pub fn same_address(
             Value::TypeCon(eq, Rc::from(vec![ty.clone(), held.clone(), asked.clone()])),
             held.clone(),
         ),
-    }))
+        scrutinees,
+    })))
 }
 
 /// What an address is inside of, when it is inside static memory: a cell
@@ -2985,8 +3049,12 @@ pub fn not_known(ctx: &Ctx, request: &Request, doubt: &Doubt) -> ElabError {
         held,
         asked,
         counterexample,
+        scrutinees,
         ..
     } = doubt;
+    if !scrutinees.is_empty() {
+        return stuck_on_scrutinees(ctx, request, asked, scrutinees);
+    }
     let message = match counterexample {
         Some(found) => format!("I do not know that `{held}` is `{asked}`: {found}"),
         None => format!("I do not know that `{held}` is `{asked}`"),
@@ -3003,6 +3071,39 @@ pub fn not_known(ctx: &Ctx, request: &Request, doubt: &Doubt) -> ElabError {
         diagnostic = diagnostic.with_data("counterexample", Data::str(found));
     }
     ElabError::of(diagnostic)
+}
+
+/// LUS9001: a request whose address is a `match` on a value that is no
+/// constructor (`lang.md` 4.6). The rule answers it under each constructor
+/// of the scrutinee, and that search is not built: the program is not
+/// wrong, and a `match` written around the statement is the way through.
+fn stuck_on_scrutinees(
+    ctx: &Ctx,
+    request: &Request,
+    asked: &str,
+    scrutinees: &[String],
+) -> ElabError {
+    let listed = scrutinees
+        .iter()
+        .map(|scrutinee| format!("`{scrutinee}`"))
+        .collect::<Vec<String>>()
+        .join(", ");
+    ElabError::of(
+        Diagnostic::new(
+            codes::NOT_BUILT_YET,
+            ctx.loc(request.origin),
+            format!(
+                "the address `{asked}` is a `match`, and a request is not answered under each \
+                 case yet: write a `match` on {listed} around the statement"
+            ),
+        )
+        .with_data("binder", Data::str(&request.name))
+        .with_data("request", Data::str(asked))
+        .with_data(
+            "scrutinees",
+            Data::List(scrutinees.iter().map(Data::str).collect()),
+        ),
+    )
 }
 
 /// What stands between a request for an `Access` and the candidate that its

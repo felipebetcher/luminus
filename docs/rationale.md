@@ -1218,3 +1218,9 @@ reason is given once, in the section of its rule, and other sections cite it.
 **What the checker evaluates for one definition has a limit too, under LUS9002.** A type or a goal may call a function that ends and takes `2^64` steps, such as a power written with two calls of itself, and a depth does not catch it: the calls are side by side. So the calls are counted, and past the count the definition is refused as a limit of the compiler. Rejected: a code of its own, since the repair is the same as for a depth, a lemma or a closed number in place of the call; and no limit, which is a checker that does not end.
 
 **The evaluation of a `const` has a limit, LUS9005.** A proof of termination says nothing of time: `const build(2^40)` ends in years. So the checker stops after a fixed number of steps and names the `const`, as a limit of the compiler. Zig cuts at a branch quota; Lean's kernel has no cut.
+
+**A limit that is met has a code that starts with 9, or a note.** A read that needs a ninth split is not "a cell that is not full": that message sends the writer to initialize a cell that is full. So the limit has its own error, with the indices a lemma would decide. A hole that fails after 128 hypotheses keeps LUS3001, with a note: its counterexample is still what the writer needs, and most such holes fail for the reason it shows. Rejected: a code of its own for the hole, which would hide the counterexample behind a limit that rarely is the cause.
+
+**A declared type with no layout is refused at its declaration, on every run.** The lowering would find it only where a value of the type is laid out, far from the declaration and only on a build. A check that says nothing and a build that fails is two answers for one program.
+
+**The codes of lends are retired, not reused.** A cell is reached through an address and an access (section 2.10), so nothing raises them. Their rows stay: a code is never used again.

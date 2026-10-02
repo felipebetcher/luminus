@@ -4,7 +4,7 @@
 // nothing else (lang.md 3.4): the error is the ordinary type mismatch, and the
 // note says to write the `cast` and its `Family`.
 
-extern Room: function (n: Nat, ok: Le(n, n)) -> * Type;
+Room = * type (n: Nat, ok: Le(n, n)) { Room(size: u64) };
 
 extern room_of: function (n: Nat, ok: Le(n, n), r: Room(ok)) -> u64;
 

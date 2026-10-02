@@ -1119,9 +1119,10 @@ impl<'a> Walk<'a> {
         tail: Tail,
         depth: u32,
     ) -> Result<(), CoreError> {
-        // A hole is a goal applied to everything in scope: what stands in the
-        // arguments is the scope the elaborator handed it and not something
-        // the source wrote, so no name in there is an occurrence and no call
+        // A hole is a goal closed over the locals it and its hypotheses
+        // mention, applied to them (`lang.md` section 3): what stands in the
+        // arguments is what the elaborator handed it and not something the
+        // source wrote, so no name in there is an occurrence and no call
         // in there is a recursive call.
         if matches!(
             self.cx.store().term(fun),

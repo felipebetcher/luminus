@@ -1,0 +1,16 @@
+error[LUS6009]: a declared type in the program that the backend does not know: `Colour` is declared `* Type` and the backend has no layout for it: declare a token `tracked Type`, or an opaque type `0 Type` held behind a `Ref`, or define a `type` with its fields
+ --> compiler/tests/check/fail/a_declared_type_the_backend_does_not_know/main.lus:7:8
+  |
+7 | extern Colour: * Type;   //~ ERROR LUS6009
+  |        ^^^^^^
+  = declaration: Colour
+  = class: *
+
+error[LUS6009]: a declared type in the program that the backend does not know: `Crate` is declared `1 Type` and the backend has no layout for it: declare a token `tracked Type`, or an opaque type `0 Type` held behind a `Ref`, or define a `type` with its fields
+ --> compiler/tests/check/fail/a_declared_type_the_backend_does_not_know/main.lus:9:8
+  |
+9 | extern Crate: function (T: Type) -> 1 Type;   //~ ERROR LUS6009
+  |        ^^^^^
+  = declaration: Crate
+  = class: 1
+2 errors
