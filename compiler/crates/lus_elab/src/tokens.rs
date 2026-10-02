@@ -275,7 +275,7 @@ fn settle(ctx: &mut Ctx, from: usize, last: bool) -> Elab<()> {
 /// The address a request asks an `Access` at, when it leaves the part open:
 /// the part is an unknown of a binder its own call leaves out, which only
 /// the token found fixes (`lang.md` 4.6).
-fn open_access(ctx: &mut Ctx, request: &Request) -> Elab<Option<Value>> {
+pub(crate) fn open_access(ctx: &mut Ctx, request: &Request) -> Elab<Option<Value>> {
     if request.fact || !crate::memory::addresses_are_values(ctx) {
         return Ok(None);
     }

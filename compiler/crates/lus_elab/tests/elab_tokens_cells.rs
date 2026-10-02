@@ -460,25 +460,6 @@ fn the_address_of_a_local_that_ended_reads_nothing() {
     );
 }
 
-/// A read through the `Frozen` of a string literal is a move of the
-/// checker that is not built: `puts` asks an access that it gives back, and
-/// only the fact is in scope (`lang.md` 4.6).
-#[test]
-fn a_read_through_the_frozen_of_a_literal_is_not_built() {
-    let out = refused(
-        "a_read_through_the_frozen_of_a_literal_is_not_built",
-        "LUS9001",
-        "pub say = function (host: Host) -> (host) {\n\
-         \x20   puts(text = \"hello\");\n\
-         };\n",
-    );
-    assert!(
-        out.text.contains("reading through a `Frozen`"),
-        "{}",
-        out.text
-    );
-}
-
 /// A read of a cell that nothing wrote is LUS4005 (`lang.md` 2.10).
 #[test]
 fn a_read_of_an_empty_cell_is_refused() {

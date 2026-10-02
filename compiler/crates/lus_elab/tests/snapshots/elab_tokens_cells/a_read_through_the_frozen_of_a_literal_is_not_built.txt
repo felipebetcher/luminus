@@ -1,6 +1,0 @@
-error[LUS9001]: this compiler cannot check this yet: reading through a `Frozen`, which `read` asks here
- --> main.lus:5:5
-  |
-5 |     puts(text = "hello");
-  |     ^^^^^^^^^^^^^^^^^^^^
-  = what: reading through a `Frozen`, which `read` asks here

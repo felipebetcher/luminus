@@ -49,6 +49,12 @@ pub const SPLIT: &str = "split_part";
 /// `join_part` of `memory.lus`.
 pub const JOIN: &str = "join_part";
 
+/// `thaw` of `memory.lus`, as a message names what gave a token.
+pub const THAW: &str = "thaw";
+
+/// `freeze` of `memory.lus`.
+pub const FREEZE: &str = "freeze";
+
 /// A token in scope, by its path.
 #[derive(Clone)]
 pub struct Token {
@@ -163,6 +169,12 @@ pub enum Kind {
         /// The address of the array.
         at: Value,
     },
+    /// A cell is read through its `Frozen` (`lang.md` 4.6): the fact gives
+    /// an access of some part, which is frozen again after the read.
+    Thaw {
+        /// The fact, which is a local.
+        frozen: Token,
+    },
 }
 
 impl Move {
@@ -181,6 +193,7 @@ impl Move {
             }
             Kind::MendArray { .. } => Vec::new(),
             Kind::Mend { shell, .. } => vec![shell],
+            Kind::Thaw { frozen } => vec![frozen],
             Kind::Join { left, right } => vec![left, right],
         }
     }
@@ -196,8 +209,11 @@ impl Move {
 /// content forgotten, or a token cut, mended, split or joined stops the
 /// elaboration of `body`, which is undone, and `body` is elaborated again
 /// under the move. `expected` is the type of what `body` makes.
+///
+/// What a read through a `Frozen` gave back is in scope here, where the
+/// call that read is done: it is frozen again first.
 pub fn retried(ctx: &mut Ctx, expected: &Value, body: Rest<'_>) -> Elab<TermId> {
-    retried_at(ctx, expected, body, 0)
+    frozen_again(ctx, &mut |ctx| retried_at(ctx, expected, &mut *body, 0))
 }
 
 fn retried_at(ctx: &mut Ctx, expected: &Value, body: Rest<'_>, moves: u32) -> Elab<TermId> {
@@ -317,6 +333,7 @@ fn make(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> Elab<Te
             cut_cell(ctx, made, token, (index, to), expected, body)
         }
         Kind::MendArray { at } => restore(ctx, made, at, 0, expected, body),
+        Kind::Thaw { frozen } => thaw(ctx, made, frozen, expected, body),
     }
 }
 
@@ -1383,6 +1400,153 @@ fn join(
         Some(&labels),
         &mut |ctx, _| body(ctx),
     )
+}
+
+// ---- a read through a `Frozen` ---------------------------------------------------
+
+/// A read through a `Frozen` (`thaw` of `memory.lus`), around what `body`
+/// makes: an access of some part to the cell the fact is of, with the
+/// content it says (`lang.md` 4.6). The request that asked takes it, and
+/// what its call gives back is frozen again by [`frozen_again`]. `thaw`
+/// asks `Splits(T)` (`lang.md` 3.7), decided here: a content that holds a
+/// token with no part is not read through its `Frozen` (LUS4019).
+fn thaw(
+    ctx: &mut Ctx,
+    made: &Move,
+    frozen: &Token,
+    expected: &Value,
+    body: Rest<'_>,
+) -> Elab<TermId> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(former), Some(thaw)) = (builtins.frozen, builtins.thaw) else {
+        return Err(made.error());
+    };
+    let origin = made.at;
+    let loc = ctx.loc(origin);
+    let (fact, _, ty) = crate::tokens::at_path(ctx, frozen.root, &frozen.steps, origin)?;
+    let Some(args) = arguments_of(ctx, &ty, former, 3)? else {
+        return Err(made.error());
+    };
+    let [cell, at, _] = args.as_slice() else {
+        return Err(made.error());
+    };
+    let place = address_text(ctx, at);
+    let mut entries = vec![("frozen", Entry::Term(fact, ty.clone()))];
+    if let Some(splits) = builtins.splits {
+        let goal = applied(ctx, splits, vec![cell.clone()])?;
+        match ctx.ask(&goal, origin)? {
+            crate::holes::Asked::Proved(proof) => {
+                entries.push(("splits", Entry::Term(proof, goal)));
+            }
+            crate::holes::Asked::Waits(_) => {}
+            crate::holes::Asked::Refuted(error) => {
+                let binder = &made.binder;
+                let mut found = crate::holes::diagnostic(loc, &error);
+                found.code = codes::ACCESS_NOT_WHOLE;
+                found.message = format!(
+                    "`{binder}` reads `{place}` through its `Frozen`, and what it holds is not shared: {}",
+                    error.message
+                );
+                return Err(ElabError::of(found.with_data("binder", Data::str(binder))));
+            }
+        }
+    }
+    let floor = ctx.request_floor();
+    let called = crate::call::apply_named(ctx, thaw, &entries, origin, THAW)?;
+    crate::tokens::settle_statement(ctx, floor)?;
+    let labels = vec![format!("{place}.part"), place.clone()];
+    let name = ctx.made_name(&format!("{place}.{THAW}"));
+    with_tuple(
+        ctx,
+        (called.term, called.result),
+        name,
+        origin,
+        expected,
+        Some(&labels),
+        &mut |ctx, levels| {
+            let [part, access] = levels.as_slice() else {
+                return Err(ElabError::Core(CoreError::Malformed));
+            };
+            let read = crate::memory::Thawed {
+                part: *part,
+                access: *access,
+                origin,
+            };
+            crate::memory::in_thawed(ctx, read, &mut *body)
+        },
+    )
+}
+
+/// What `body` makes, with each access that a read through a `Frozen` gave
+/// back frozen again in front of it (`freeze` of `memory.lus`, `lang.md`
+/// 4.6). Such an access is one of the part `thaw` gave, in scope and not
+/// used, once the request took the access `thaw` itself gave. What `freeze`
+/// gives is the fact, in scope with no name.
+fn frozen_again(ctx: &mut Ctx, body: Rest<'_>) -> Elab<TermId> {
+    let reads = crate::memory::thawed(ctx);
+    if reads.is_empty() {
+        return body(ctx);
+    }
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(access), Some(freeze)) = (builtins.access, builtins.freeze) else {
+        return body(ctx);
+    };
+    let held = crate::tokens::unused(ctx)?;
+    let mut back = None;
+    for read in &reads {
+        // The request has not taken what `thaw` gave: nothing was read yet.
+        if held
+            .iter()
+            .any(|token| token.root == read.access && token.steps.is_empty())
+        {
+            continue;
+        }
+        for token in &held {
+            let Some(args) = arguments_of(ctx, &token.ty, access, 4)? else {
+                continue;
+            };
+            let Some(part) = args.get(3) else {
+                continue;
+            };
+            if matches!(
+                ctx.force(part)?,
+                Value::Rigid(Head::Var(level), spine) if level == read.part && spine.is_empty()
+            ) {
+                back = Some((token.clone(), read.origin));
+                break;
+            }
+        }
+        if back.is_some() {
+            break;
+        }
+    }
+    let Some((token, origin)) = back else {
+        return body(ctx);
+    };
+    let loc = ctx.loc(origin);
+    let (path, _, ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
+    let entries = [("access", Entry::Term(path, ty))];
+    let floor = ctx.request_floor();
+    let called = crate::call::apply_named(ctx, freeze, &entries, origin, FREEZE)?;
+    crate::tokens::settle_statement(ctx, floor)?;
+    crate::tokens::used_by(ctx, path, loc, FREEZE);
+    let here = ctx.locals_len();
+    let name = ctx.no_name();
+    let ty_term = ctx.quote(&called.result)?;
+    ctx.push_bound(None, name, called.result, None);
+    // A fact with no name is listed by where it was stated.
+    ctx.set_anonymous(crate::hypotheses::Anonymous::Statement(loc));
+    let rest = frozen_again(ctx, body);
+    ctx.truncate_locals(here);
+    Ok(binding(
+        ctx,
+        name,
+        ty_term,
+        Written::None,
+        called.term,
+        rest?,
+        origin,
+    ))
 }
 
 // ---- arrays ----------------------------------------------------------------------

@@ -228,6 +228,35 @@ pub struct State {
     /// The path a read or a write that is being elaborated names, as a
     /// message writes it.
     asking: Option<String>,
+    /// The reads through a `Frozen` whose scope is open, innermost last
+    /// (`lang.md` 4.6).
+    thawed: Vec<Thawed>,
+}
+
+/// One read through a `Frozen` (`lang.md` 4.6): what `thaw` gave, which is
+/// frozen again where the call that read through it gave it back.
+#[derive(Clone)]
+pub struct Thawed {
+    /// The part `thaw` gave: an access of that part is one it gave.
+    pub part: Lvl,
+    /// The access `thaw` gave, which the request takes.
+    pub access: Lvl,
+    /// The request that was answered.
+    pub origin: Origin,
+}
+
+/// The reads through a `Frozen` whose scope is open.
+pub fn thawed(ctx: &Ctx) -> Vec<Thawed> {
+    ctx.memory_now().thawed.clone()
+}
+
+/// What `body` makes in the scope of one read through a `Frozen`.
+pub fn in_thawed(ctx: &mut Ctx, thawed: Thawed, body: Rest<'_>) -> Elab<TermId> {
+    let known = ctx.memory_now().thawed.len();
+    ctx.memory().thawed.push(thawed);
+    let made = body(ctx);
+    ctx.memory().thawed.truncate(known);
+    made
 }
 
 /// The path of the source whose read or write asks an access now, when one
@@ -2033,7 +2062,7 @@ pub fn binds(ctx: &mut Ctx, expr: ExprId) -> bool {
 pub fn bind(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) -> Elab<TermId> {
     let origin = ctx.origin_of_expr(expr);
     match ctx.expr(expr) {
-        Expr::Str(_) => frozen_literal(ctx, expr, rest),
+        Expr::Str(_) => frozen_literal(ctx, expr, expected, rest),
         Expr::AddressOf(inner) => with_place(ctx, inner, Some(expected), &mut |ctx, place| {
             materialized(ctx, place, origin, Some(expected), &mut |ctx, place| {
                 let here = ctx.locals_len();
@@ -2102,7 +2131,7 @@ pub fn bind(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) -> El
 /// A string literal has `Frozen(literal, bytes)` (`lang.md` 2.11): the fact
 /// is bound in front of the statement the literal stands in, where the
 /// search reads it.
-fn frozen_literal(ctx: &mut Ctx, expr: ExprId, rest: Rest<'_>) -> Elab<TermId> {
+fn frozen_literal(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) -> Elab<TermId> {
     let origin = ctx.origin_of_expr(expr);
     let Some(id) = crate::operator::literal(ctx, expr) else {
         return rest(ctx);
@@ -2119,7 +2148,9 @@ fn frozen_literal(ctx: &mut Ctx, expr: ExprId, rest: Rest<'_>) -> Elab<TermId> {
     ctx.push_defined(None, name, ty, value);
     ctx.set_position(was);
     ctx.set_anonymous(Anonymous::Statement(ctx.expr_loc(expr)));
-    let body = rest(ctx);
+    // A request of what follows may be answered by the fact: the read
+    // through it is written under it (`lang.md` 4.6).
+    let body = crate::moves::retried(ctx, expected, rest);
     ctx.truncate_locals(here);
     Ok(binding(
         ctx,
@@ -2818,7 +2849,6 @@ pub fn forget(ctx: &mut Ctx, forgetting: &Forgetting, body: Rest<'_>) -> Elab<Te
 //
 // Each of the following is one thing the checker does to the tokens in scope
 // to answer a request (`lang.md` 4.6), with the one place it is done from.
-// None is built: a program that needs one is refused with LUS9001.
 
 /// Looks at a request for an `Access` that no candidate answers, and says
 /// which move of the checker answers it: a cut or a mend by field, by
@@ -2915,7 +2945,9 @@ pub fn pieces(
     if let Some(kind) = crate::moves::array_move(ctx, &at, held, request.origin)? {
         return stop(kind);
     }
-    // A request that only reads is answered by a `Frozen` at its address.
+    // A request that only reads is answered by a `Frozen` at its address:
+    // it asks any part, and what is read through is frozen again. A request
+    // that fixes the part changes what it takes, and no `Frozen` answers it.
     // The end of a cell is no read.
     let ends = request
         .callee
@@ -2923,19 +2955,25 @@ pub fn pieces(
         .is_some_and(|callee| callee.starts_with(END_OF));
     if let Some(frozen) = builtins.frozen
         && !ends
+        && crate::tokens::open_access(ctx, request)?.is_some()
     {
-        let locals: Vec<Value> = ctx
+        let locals: Vec<(Lvl, Value)> = ctx
             .locals()
             .iter()
             .filter(|local| local.kind.binds())
-            .map(|local| local.ty.clone())
+            .map(|local| (local.level, local.ty.clone()))
             .collect();
-        for ty in locals {
+        for (level, ty) in locals.into_iter().rev() {
             if let Some(found) = arguments_of(ctx, &ty, frozen, 3)?
                 && let Some(address) = found.get(1)
                 && crate::call::converts_as_is(ctx, address, &at)?
             {
-                return Err(through_a_frozen(ctx, request));
+                return stop(crate::moves::Kind::Thaw {
+                    frozen: crate::moves::Token {
+                        root: level,
+                        steps: Vec::new(),
+                    },
+                });
             }
         }
     }
@@ -3007,20 +3045,6 @@ fn field_base(at: &Value) -> Option<Value> {
         (FormValue::Field(base, ..), true) => Some(base.clone()),
         _ => None,
     }
-}
-
-/// LUS9001 for one move of the checker that is not built.
-fn not_built(ctx: &Ctx, request: &Request, what: &str) -> ElabError {
-    ElabError::not_built_yet(
-        ctx.loc(request.origin),
-        &format!("{what}, which `{}` asks here", request.name),
-    )
-}
-
-/// A request that only reads, answered by a `Frozen` at its address: `thaw`
-/// in front of the call and `freeze` after it.
-fn through_a_frozen(ctx: &Ctx, request: &Request) -> ElabError {
-    not_built(ctx, request, "reading through a `Frozen`")
 }
 
 /// The five facts the checker knows of the tokens it holds (`lang.md` 4.6):
