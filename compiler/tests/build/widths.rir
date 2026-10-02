@@ -1,0 +1,426 @@
+variant Dec { Yes; No; }
+variant Option_i8 { None; Some(i8); }
+variant i8_checked { value(i8); overflow; }
+variant Result_i8 { Ok(i8); Error; }
+symbol puts(const ptr) -> int
+string s0 = "u8 is wrong"
+string s1 = "u16 is wrong"
+string s2 = "u32 is wrong"
+string s3 = "u64 is wrong"
+string s4 = "i8 is wrong"
+string s5 = "i16 is wrong"
+string s6 = "i32 is wrong"
+string s7 = "i64 is wrong"
+string s8 = "convert to a wider type is wrong"
+string s9 = "convert to a narrower type is wrong"
+string s10 = "convert_checked is wrong"
+string s11 = "convert to another sign is wrong"
+string s12 = "convert_checked of a value below zero is wrong"
+string s13 = "convert_wrap is wrong"
+string s14 = "add_wrap is wrong"
+string s15 = "add_checked is wrong"
+string s16 = "every width was used"
+
+function examples_dwidths_dmain() -> () total {
+b0():
+    v0 = const i8 202
+    v1 = const i8 15
+    v2 = const i8 250
+    v3 = slot [i8; 3]
+    v4 = const 0
+    v5 = elemaddr inbounds v3, i8, v4
+    store v5, v0
+    v6 = const 1
+    v7 = elemaddr inbounds v3, i8, v6
+    store v7, v1
+    v8 = const 2
+    v9 = elemaddr inbounds v3, i8, v8
+    store v9, v2
+    v10 = const i16 4660
+    v11 = slot [i16; 1]
+    v12 = const 0
+    v13 = elemaddr inbounds v11, i16, v12
+    store v13, v10
+    v14 = const i32 1234567
+    v15 = slot [i32; 1]
+    v16 = const 0
+    v17 = elemaddr inbounds v15, i32, v16
+    store v17, v14
+    v18 = const 10
+    v19 = const 20
+    v20 = const 300
+    v21 = slot [i64; 3]
+    v22 = const 0
+    v23 = elemaddr inbounds v21, i64, v22
+    store v23, v18
+    v24 = const 1
+    v25 = elemaddr inbounds v21, i64, v24
+    store v25, v19
+    v26 = const 2
+    v27 = elemaddr inbounds v21, i64, v26
+    store v27, v20
+    v28 = const i8 251
+    v29 = slot [i8; 1]
+    v30 = const 0
+    v31 = elemaddr inbounds v29, i8, v30
+    store v31, v28
+    v32 = const i16 65236
+    v33 = const i16 7
+    v34 = slot [i16; 2]
+    v35 = const 0
+    v36 = elemaddr inbounds v34, i16, v35
+    store v36, v32
+    v37 = const 1
+    v38 = elemaddr inbounds v34, i16, v37
+    store v38, v33
+    v39 = const i32 4294967289
+    v40 = const i32 7
+    v41 = slot [i32; 2]
+    v42 = const 0
+    v43 = elemaddr inbounds v41, i32, v42
+    store v43, v39
+    v44 = const 1
+    v45 = elemaddr inbounds v41, i32, v44
+    store v45, v40
+    v46 = const 0
+    v47 = elemaddr inbounds v3, i8, v46
+    v48 = load v47 : i8
+    v49 = const 1
+    v50 = elemaddr inbounds v3, i8, v49
+    v51 = load v50 : i8
+    v52 = call examples_dwidths_dmix(v48, v51)
+    v53 = const i8 207
+    v54 = compare eq i8 v52, v53 : Dec
+    switch v54 { Yes => b1, No => b2 }
+b1():
+    jump b3()
+b2():
+    v55 = string s0
+    v56 = callsymbol puts(v55)
+    jump b3()
+b3():
+    v57 = const 0
+    v58 = elemaddr inbounds v11, i16, v57
+    v59 = load v58 : i16
+    v60 = call examples_dwidths_dswap(v59)
+    v61 = const i16 13330
+    v62 = compare eq i16 v60, v61 : Dec
+    switch v62 { Yes => b4, No => b5 }
+b4():
+    jump b6()
+b5():
+    v63 = string s1
+    v64 = callsymbol puts(v63)
+    jump b6()
+b6():
+    v65 = const 0
+    v66 = elemaddr inbounds v15, i32, v65
+    v67 = load v66 : i32
+    v68 = call examples_dwidths_dwhole(v67)
+    v69 = const i32 1234567
+    v70 = compare eq i32 v68, v69 : Dec
+    switch v70 { Yes => b7, No => b8 }
+b7():
+    jump b9()
+b8():
+    v71 = string s2
+    v72 = callsymbol puts(v71)
+    jump b9()
+b9():
+    v73 = const 0
+    v74 = elemaddr inbounds v21, i64, v73
+    v75 = load v74 : i64
+    v76 = const 1
+    v77 = elemaddr inbounds v21, i64, v76
+    v78 = load v77 : i64
+    v79 = call examples_dwidths_dmiddle(v75, v78)
+    v80 = const 15
+    v81 = compare eq i64 v79, v80 : Dec
+    switch v81 { Yes => b10, No => b11 }
+b10():
+    jump b12()
+b11():
+    v82 = string s3
+    v83 = callsymbol puts(v82)
+    jump b12()
+b12():
+    v84 = const 0
+    v85 = elemaddr inbounds v29, i8, v84
+    v86 = load v85 : i8
+    v87 = call examples_dwidths_dnegate(v86)
+    v88 = const i8 5
+    v89 = compare eq i8 v87, v88 : Dec
+    switch v89 { Yes => b13, No => b14 }
+b13():
+    jump b15()
+b14():
+    v90 = string s4
+    v91 = callsymbol puts(v90)
+    jump b15()
+b15():
+    v92 = const 0
+    v93 = elemaddr inbounds v34, i16, v92
+    v94 = load v93 : i16
+    v95 = const 1
+    v96 = elemaddr inbounds v34, i16, v95
+    v97 = load v96 : i16
+    v98 = call examples_dwidths_dlarger(v94, v97)
+    v99 = const i16 7
+    v100 = compare eq i16 v98, v99 : Dec
+    switch v100 { Yes => b16, No => b17 }
+b16():
+    jump b18()
+b17():
+    v101 = string s5
+    v102 = callsymbol puts(v101)
+    jump b18()
+b18():
+    v103 = const 0
+    v104 = elemaddr inbounds v41, i32, v103
+    v105 = load v104 : i32
+    v106 = call examples_dwidths_dhalf__up(v105)
+    v107 = const i32 4294967292
+    v108 = compare eq i32 v106, v107 : Dec
+    switch v108 { Yes => b19, No => b20 }
+b19():
+    jump b21()
+b20():
+    v109 = string s6
+    v110 = callsymbol puts(v109)
+    jump b21()
+b21():
+    v111 = const 0
+    v112 = elemaddr inbounds v41, i32, v111
+    v113 = load v112 : i32
+    v114 = call examples_dwidths_ddouble(v113)
+    v115 = const 18446744073709551602
+    v116 = compare eq i64 v114, v115 : Dec
+    switch v116 { Yes => b22, No => b23 }
+b22():
+    jump b24()
+b23():
+    v117 = string s7
+    v118 = callsymbol puts(v117)
+    jump b24()
+b24():
+    v119 = const 0
+    v120 = elemaddr inbounds v3, i8, v119
+    v121 = load v120 : i8
+    v122 = convert i8 to i64 v121
+    v123 = const 202
+    v124 = compare eq i64 v122, v123 : Dec
+    switch v124 { Yes => b25, No => b26 }
+b25():
+    jump b27()
+b26():
+    v125 = string s8
+    v126 = callsymbol puts(v125)
+    jump b27()
+b27():
+    v127 = const 2
+    v128 = elemaddr inbounds v21, i64, v127
+    v129 = load v128 : i64
+    v130 = convert i64 to i16 v129
+    v131 = const i16 300
+    v132 = compare eq i16 v130, v131 : Dec
+    switch v132 { Yes => b28, No => b29 }
+b28():
+    jump b30()
+b29():
+    v133 = string s9
+    v134 = callsymbol puts(v133)
+    jump b30()
+b30():
+    v135 = const 2
+    v136 = elemaddr inbounds v21, i64, v135
+    v137 = load v136 : i64
+    v138 = convert checked i64 to i8 v137 : i8_checked
+    switch v138 { value => b31, overflow => b32 }
+b31(v139: i8):
+    v141 = make Option_i8.Some(v139)
+    jump b33(v141)
+b32():
+    v142 = make Option_i8.None()
+    jump b33(v142)
+b33(v140: Option_i8):
+    switch v140 { None => b34, Some => b35 }
+b34():
+    jump b36()
+b35(v143: i8):
+    v144 = string s10
+    v145 = callsymbol puts(v144)
+    jump b36()
+b36():
+    v146 = const 1
+    v147 = elemaddr inbounds v41, i32, v146
+    v148 = load v147 : i32
+    v149 = call examples_dwidths_dindex__of(v148)
+    v150 = const 7
+    v151 = compare eq i64 v149, v150 : Dec
+    switch v151 { Yes => b37, No => b38 }
+b37():
+    jump b39()
+b38():
+    v152 = string s11
+    v153 = callsymbol puts(v152)
+    jump b39()
+b39():
+    v154 = const 0
+    v155 = elemaddr inbounds v41, i32, v154
+    v156 = load v155 : i32
+    v157 = convert checked signed i32 to i8 v156 : i8_checked
+    switch v157 { value => b40, overflow => b41 }
+b40(v158: i8):
+    v160 = make Option_i8.Some(v158)
+    jump b42(v160)
+b41():
+    v161 = make Option_i8.None()
+    jump b42(v161)
+b42(v159: Option_i8):
+    switch v159 { None => b43, Some => b44 }
+b43():
+    jump b45()
+b44(v162: i8):
+    v163 = string s12
+    v164 = callsymbol puts(v163)
+    jump b45()
+b45():
+    v165 = const 0
+    v166 = elemaddr inbounds v41, i32, v165
+    v167 = load v166 : i32
+    v168 = convert signed i32 to i8 v167
+    v169 = const i8 249
+    v170 = compare eq i8 v168, v169 : Dec
+    switch v170 { Yes => b46, No => b47 }
+b46():
+    jump b48()
+b47():
+    v171 = string s13
+    v172 = callsymbol puts(v171)
+    jump b48()
+b48():
+    v173 = const 2
+    v174 = elemaddr inbounds v3, i8, v173
+    v175 = load v174 : i8
+    v176 = const 1
+    v177 = elemaddr inbounds v3, i8, v176
+    v178 = load v177 : i8
+    v179 = int add i8 v175, v178
+    v180 = const i8 9
+    v181 = compare eq i8 v179, v180 : Dec
+    switch v181 { Yes => b49, No => b50 }
+b49():
+    jump b51()
+b50():
+    v182 = string s14
+    v183 = callsymbol puts(v182)
+    jump b51()
+b51():
+    v184 = const 2
+    v185 = elemaddr inbounds v3, i8, v184
+    v186 = load v185 : i8
+    v187 = const 1
+    v188 = elemaddr inbounds v3, i8, v187
+    v189 = load v188 : i8
+    v190 = checked add i8 v186, v189 : i8_checked
+    switch v190 { value => b52, overflow => b53 }
+b52(v191: i8):
+    v193 = make Result_i8.Ok(v191)
+    jump b54(v193)
+b53():
+    v194 = make Result_i8.Error()
+    jump b54(v194)
+b54(v192: Result_i8):
+    switch v192 { Ok => b55, Error => b56 }
+b55(v195: i8):
+    v196 = string s15
+    v197 = callsymbol puts(v196)
+    jump b57()
+b56():
+    jump b57()
+b57():
+    v198 = string s16
+    v199 = callsymbol puts(v198)
+    return
+}
+
+function examples_dwidths_dmix(v0: i8, v1: i8) -> (i8) total {
+b0(v0: i8, v1: i8):
+    v2 = int and i8 v0, v1
+    v3 = int xor i8 v0, v1
+    v4 = int or i8 v2, v3
+    return v4
+}
+
+function examples_dwidths_dswap(v0: i16) -> (i16) total {
+b0(v0: i16):
+    v1 = const i16 8
+    v2 = int shl i16 v0, v1
+    v3 = const i16 8
+    v4 = int lshr i16 v0, v3
+    v5 = int or i16 v2, v4
+    return v5
+}
+
+function examples_dwidths_dwhole(v0: i32) -> (i32) total {
+b0(v0: i32):
+    v1 = const i32 10
+    v2 = int udiv i32 v0, v1
+    v3 = const i32 10
+    v4 = int mulnuw i32 v2, v3
+    v5 = const i32 10
+    v6 = int urem i32 v0, v5
+    v7 = int addnuw i32 v4, v6
+    return v7
+}
+
+function examples_dwidths_dmiddle(v0: i64, v1: i64) -> (i64) total {
+b0(v0: i64, v1: i64):
+    v2 = int subnuw i64 v1, v0
+    v3 = const 2
+    v4 = int udiv i64 v2, v3
+    v5 = int addnuw i64 v0, v4
+    return v5
+}
+
+function examples_dwidths_dnegate(v0: i8) -> (i8) total {
+b0(v0: i8):
+    v1 = const i8 0
+    v2 = int subnsw i8 v1, v0
+    return v2
+}
+
+function examples_dwidths_dlarger(v0: i16, v1: i16) -> (i16) total {
+b0(v0: i16, v1: i16):
+    v2 = compare slt i16 v0, v1 : Dec
+    switch v2 { Yes => b1, No => b2 }
+b1():
+    return v1
+b2():
+    return v0
+}
+
+function examples_dwidths_dhalf__up(v0: i32) -> (i32) total {
+b0(v0: i32):
+    v1 = const i32 2
+    v2 = int sdiv i32 v0, v1
+    v3 = const i32 2
+    v4 = int srem i32 v0, v3
+    v5 = int addnsw i32 v2, v4
+    return v5
+}
+
+function examples_dwidths_ddouble(v0: i32) -> (i64) total {
+b0(v0: i32):
+    v1 = convert signed i32 to i64 v0
+    v2 = int addnsw i64 v1, v1
+    return v2
+}
+
+function examples_dwidths_dindex__of(v0: i32) -> (i64) total {
+b0(v0: i32):
+    v1 = convert signed i32 to i64 v0
+    return v1
+}
+
+main = examples_dwidths_dmain

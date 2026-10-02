@@ -2759,8 +2759,15 @@ impl<'s> Ctx<'s> {
     fn rename(&mut self, value: &Value, abstraction: &Abstraction, depth: Lvl) -> Elab<TermId> {
         let here = self.depth;
         let term = quote(&mut self.cx, here, value, QuoteMode::Folded)?;
-        let moved = eval(&self.cx, &abstraction.env, term)?;
-        Ok(quote(&mut self.cx, depth, &moved, QuoteMode::Folded)?)
+        // The new variables are numbered from zero, and so are the locals a
+        // branch defined. Under those definitions a new variable would read
+        // as the local of the same number and take its value, so the type is
+        // moved and written with none in force (`lang.md` 2.6).
+        let defs = self.cx.swap_defs(SavedDefs::default());
+        let written = eval(&self.cx, &abstraction.env, term)
+            .and_then(|moved| quote(&mut self.cx, depth, &moved, QuoteMode::Folded));
+        self.cx.swap_defs(defs);
+        Ok(written?)
     }
 
     // ---- unification -------------------------------------------------------

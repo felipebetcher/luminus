@@ -28,9 +28,6 @@ const LIMIT: Duration = Duration::from_secs(30);
 /// The files that do not end within [`LIMIT`], known.
 const ENDLESS: &[&str] = &[];
 
-/// The reason of a refusal for a type that is not the one its place asks.
-const MISMATCH: &str = "the type of this term is not the type its place asks for";
-
 /// The reason of a refusal for a binder that is used as its class does not
 /// allow.
 const USES: &str = "the uses of a binder do not fit the class of its type";
@@ -45,28 +42,12 @@ const CONST: &str = "a constant is not a value form its term computes to";
 /// on that `Dec`: the kernel reads a use of `turn` that the class of its
 /// type does not allow (`lang.md` 1.3).
 ///
-/// `main` of `widths.lus` converts a value read from one array and then one
-/// read from another. The hole of what the second `convert` owes holds the
-/// hypotheses of its scope, and its goal is a function of the locals they
-/// mention, each binder with the type of its local. Two of those types are
-/// not the ones the locals have. The `same` that `(to = small)` leaves out
-/// is an `Eq(Int, int(small), 300)`, and the goal writes the value of
-/// another local where `int(small)` stands. The hypothesis of a branch that
-/// took a pair `(to, same)` apart is an `Eq` at the type of the pair, whose
-/// `same` mentions its `to`, and the goal writes a literal for that `to`.
-/// A hypothesis is a term under the names in scope at the hole (`lang.md`
-/// 3.1), and what a branch learned defines a local of the context, never
-/// the field of a tuple type or another local (2.6). So the kernel refuses
-/// the argument given for such a binder, and the term the checker made is
-/// the one that is wrong.
-///
 /// `drain` of `chain.lus` calls `pop` with `A = A`, the allocator it took as
 /// a key itself: the kernel does not read a key given a key as a value form
 /// (`lang.md` 2.15).
 const KNOWN: &[(&str, &str, &str)] = &[
     ("std/arc.lus", "no_turn", USES),
     ("std/chain.lus", "drain", CONST),
-    ("examples/widths.lus", "main", MISMATCH),
 ];
 
 /// One refusal of the kernel: the file under the library, the declaration,
