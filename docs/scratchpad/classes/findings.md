@@ -1001,6 +1001,26 @@ The library states these, and the model proves another statement or none:
   orders; `Trade` as a code; `open_heap`/`close_heap` with a `Host`;
   `free_libc`; device; the bit operators.
 
+- **Model, bytes** (`model/README.md`, "Bytes", has the design in eight
+  costed steps): the route is the copied machine with the byte as the
+  cell of ORC11. Done: a block ends strictly below `2^64` and an
+  allocation may give no block; `load_int` over loads of one byte
+  (`wide.v`). Next, in order: `Alloc` takes its alignment; the store of
+  several bytes and the load and store of an address; `FreezeOp`;
+  `types.v` in bytes with the layout of section 5 and the facts of the
+  address in `access` (where `placed` loses `sized`); atomic access over
+  2, 4, 8 cells (`atomic_ops.v` is 2465 lines over one cell); a store has
+  a step only for a byte; the 17 lemmas of `bytes.lus` and the widths.
+- **Model obstacle, not a proven hole**: `as_bytes` and `as_uninit` at a
+  part below 1 cannot both hold beside `agree` where `bytes_of` and
+  `value_at` are the identity (`T = Array(Byte, n)`): half of an access to
+  `[.Uninit; n]` goes through `as_uninit`, the other half stays, and
+  `agree` equates `.Uninit` with a list. No law of the library makes
+  `value_at(raw)` and `raw` one term, so no derivation is known. The
+  README proposes the two moves as entailments only where marks and part
+  agree byte by byte, and as updates at part 1 elsewhere. To decide: ask
+  part 1 of `as_bytes`/`as_uninit`/`as_value` in the library.
+
 ## `docs/lang.md`, waiting
 
 - **2.15 and 2.10**: whether a top-level array constant mentioned in an
