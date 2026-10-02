@@ -455,3 +455,33 @@ pub held = function (o: Option(u64)) -> u64 {
 ";
     assert_eq!(own_errors(text), Vec::<String>::new());
 }
+
+#[test]
+fn a_const_in_a_branch_beside_a_value_used_once_is_stuck_at_the_name_of_the_pattern() {
+    // The operation is a call whose type is read inside the branch, where
+    // `value` is defined, with `fd`, of class `1`, in scope (`lang.md` 2.6,
+    // 2.15, and rule 6 of 1.3).
+    let text = "\
+pub Fd = 1 type { Fd(raw: u64) };
+
+pub held = function (fd: Fd, o: Option(u64)) -> (fd: Fd, n: u64) {
+    n = match o {
+        .Some(value) { const div_exact(a = value, b = 2).quotient }
+        .None { 0 }
+    };
+    (fd, n)
+};
+
+pub plain = function (fd: Fd, o: Option(u64)) -> (fd: Fd, n: u64) {
+    n = match o {
+        .Some(value) { value / 2 }
+        .None { 0 }
+    };
+    (fd, n)
+};
+";
+    assert_eq!(
+        own_errors(text),
+        vec!["LUS2029: this `const` is stuck at `value`, a name a pattern binds".to_string()]
+    );
+}

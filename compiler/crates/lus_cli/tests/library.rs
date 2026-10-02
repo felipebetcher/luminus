@@ -89,9 +89,9 @@ const STILL_REPORTS: &[(&str, &[Owed])] = &[
         &[
             ("LUS4001", "std/dlist.lus:320"),
             ("LUS4001", "std/dlist.lus:374"),
-            ("LUS4006", "std/dlist.lus:448"),
+            ("LUS4023", "std/dlist.lus:451"),
             ("LUS4023", "std/dlist.lus:507"),
-            ("LUS4006", "std/dlist.lus:560"),
+            ("LUS4008", "std/dlist.lus:563"),
             ("LUS4023", "std/dlist.lus:672"),
         ],
     ),
@@ -104,34 +104,25 @@ const STILL_REPORTS: &[(&str, &[Owed])] = &[
             ("LUS4018", "std/vec.lus:413"),
         ],
     ),
-    (
-        "arc_shared",
-        &[
-            ("LUS4001", "examples/arc_shared.lus:21"),
-            ("LUS4021", "examples/arc_shared.lus:32"),
-        ],
-    ),
+    ("arc_shared", &[("LUS2013", "examples/arc_shared.lus:80")]),
     ("counter", &[("LUS9001", "examples/counter.lus:20")]),
     (
         "flag",
         &[
-            ("LUS4001", "examples/flag.lus:90"),
-            ("LUS4021", "examples/flag.lus:97"),
+            ("LUS9003", "examples/flag.lus:96"),
+            ("LUS4018", "examples/flag.lus:157"),
         ],
     ),
     (
         "halves",
         &[
-            ("LUS4001", "examples/halves.lus:59"),
-            ("LUS4021", "examples/halves.lus:64"),
+            ("LUS2002", "examples/halves.lus:67"),
+            ("LUS4018", "examples/halves.lus:80"),
         ],
     ),
     (
         "mutex_counter",
-        &[
-            ("LUS4001", "examples/mutex_counter.lus:40"),
-            ("LUS4021", "examples/mutex_counter.lus:47"),
-        ],
+        &[("LUS4018", "examples/mutex_counter.lus:70")],
     ),
     (
         "table",

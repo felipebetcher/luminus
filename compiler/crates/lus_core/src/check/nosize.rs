@@ -353,7 +353,9 @@ pub fn covers(
 /// Whether a type is a hypothesis about sizes: `NoSize(X)`, or a function
 /// type whose result is one, through any number of parameter lists.
 pub fn is_hypothesis(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
-    Ok(open_hypothesis(cx, Lvl(0), ty, rec)?.is_some())
+    // A closed type is read inside a branch too: its binders are opened
+    // past every local a branch defined (`lang.md` 2.6).
+    Ok(open_hypothesis(cx, cx.past_defs(), ty, rec)?.is_some())
 }
 
 /// A hypothesis with its parameters opened: the level of the first unknown,

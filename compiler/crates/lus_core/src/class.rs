@@ -178,9 +178,19 @@ pub enum Locals<'a> {
 }
 
 impl Locals<'_> {
-    /// No variable: the type is closed.
+    /// No variable: the type is closed, and its binders are opened from the
+    /// first level. It is for a reader that runs with no definition of a
+    /// branch in force; any other takes [`Locals::closed_in`].
     pub fn closed() -> Locals<'static> {
         Locals::Types(&[])
+    }
+
+    /// The locals of a closed type: none has a type, and the binders of
+    /// the type are opened past every local a branch defined. A closed type
+    /// is read inside a branch too, and a binder opened at the level of a
+    /// local the branch defined would be read as that local (`lang.md` 2.6).
+    pub fn closed_in(cx: &Cx) -> Locals<'static> {
+        Locals::Lookup(cx.past_defs(), &no_local)
     }
 
     /// How many variables there are.
@@ -198,6 +208,11 @@ impl Locals<'_> {
             Locals::Lookup(_, lookup) => lookup(level),
         }
     }
+}
+
+/// The type of no local: a closed type stands under none.
+fn no_local(_: Lvl) -> Option<Value> {
+    None
 }
 
 /// The class of a type that stands under `locals`. The type is forced
@@ -382,7 +397,7 @@ fn fields_class(cx: &Cx, id: TypeConId, fixpoint: &mut Fixpoint) -> Result<Sym, 
         .to_vec();
     let ctors = decl.ctors.clone();
     let held = fixpoint.held;
-    let mut walk = Walk::new(cx, Locals::closed(), Some(fixpoint));
+    let mut walk = Walk::new(cx, Locals::closed_in(cx), Some(fixpoint));
     walk.held = held;
     walk.own = Some(id);
     walk.params = count(params.len());
@@ -852,8 +867,8 @@ impl<'a, 'f> Walk<'a, 'f> {
         Ok(false)
     }
 
-    /// A function type: its written kind, or `0` when its result is of
-    /// class `0` or a sort and no binder is declared used once, and `*`
+    /// A function type: its written kind, or `0` when its result is a sort,
+    /// or is of class `0` and no binder is declared used once, and `*`
     /// otherwise (`lang.md` 1.2). A result that waits on a parameter of the
     /// former gives `Runs` of it, so that the function type is `0` at an
     /// instance where that parameter is `0`; a binder that waits on one
@@ -888,7 +903,12 @@ impl<'a, 'f> Walk<'a, 'f> {
         fresh: &[Value],
         rec: u32,
     ) -> Result<Sym, CoreError> {
-        let result = close_body(self.cx, closure, fresh, rec)?;
+        let result = force_at(self.cx, close_body(self.cx, closure, fresh, rec)?, rec)?;
+        // A function whose result is a type is a type former: no code makes
+        // a type, so it is erased whatever its binders are.
+        if matches!(result, Value::Sort(..)) {
+            return Ok(Sym::zero());
+        }
         let mut found = self.class(result, rec)?.runs();
         if found == Sym::constant(Class4::Many) {
             return Ok(found);

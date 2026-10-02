@@ -1919,6 +1919,32 @@ fn a_resource_for_a_fact_runs() {
     assert!(errors_of(&answer, done).is_empty());
 }
 
+/// A function whose result is a type is erased whatever its binders are: it
+/// only mentions them (`lang.md` 1.2). Its binder declared `1` is held at
+/// `0`, so a body that never uses it reports nothing.
+#[test]
+fn a_function_to_a_type_is_erased_whatever_it_takes() {
+    // Read = function (thread: Thread) -> Type { u64 };
+    let mut t = Tokens::new();
+    let thread = t.b.written(Written::None, "thread", t.thread_ty);
+    let sort = t.b.sort();
+    let ty = t.b.pi(&[thread], sort);
+    let body = t.b.lam(&[thread], t.u64_ty);
+    let read = t.b.define("Read", ty, body);
+    // Curried = function (thread: Thread) -> function (x: u64) -> Type: the
+    // result is a function of class `0`, and a binder is used once, so it
+    // runs.
+    let x = t.b.written(Written::None, "x", t.u64_ty);
+    let sort = t.b.sort();
+    let inner = t.b.pi(&[x], sort);
+    let curried_ty = t.b.pi(&[thread], inner);
+    let curried = t.b.declare("Curried", curried_ty);
+    let (answer, info) = kinds(&mut t, &[read, curried]);
+    assert_eq!(kind_of(&info, read), Kind::Erased);
+    assert!(errors_of(&answer, read).is_empty());
+    assert_eq!(kind_of(&info, curried), Kind::Runs);
+}
+
 /// `0 function (<binder>) -> u64 { size }`, with the type of the binder at
 /// origin 7. Its result is of class `*`, so only the `0` erases it.
 fn zero_function(t: &mut Tokens, written: Written, ty: TermId) -> GlobalId {
