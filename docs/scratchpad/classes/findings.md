@@ -635,6 +635,19 @@ Found by the sixth pass, and not fixed:
   in `arc.lus` (the asked part written out before the statement is
   undone).
 
+- **`.ref` of a constant, left**: of a key or a local of type `const T`;
+  of a field or an element at a closed index inside a constant
+  (`pair.left.ref`, `table[3].ref`); of the name of a cell of static
+  memory (LUS2038, the name has no body). A field read through any
+  `Frozen` (`at.right`) is LUS4018, for a `Frozen` on a parameter too.
+  The content of an array constant is the whole list in the type of each
+  read, which will cost on large tables.
+- **An array inside a record or tuple constant**, and an array given to a
+  key, still get the `Cons` form as value form; the kernel would refuse
+  them (2.15: the value form of an array is its literal).
+- **Closed goals that fail** over `size` report "false as it stands" with
+  no counterexample. A nested array whose size passes 64 bits is unsure.
+
 ## `compiler/`, taken by the next agent of the backend lane
 
 - **The tables of the library are keyed by file and name, with any root**
@@ -800,6 +813,15 @@ Found by the sixth pass, and not fixed:
   `ctor_branch` and `tuple_match`; factor it. The change of `atomic.rs`
   (the walk of open invariants opens a branch through it) has no test of
   its own, and neither has `Thread` in `in_table` of `size.rs`.
+
+- **The kernel's strict evaluator** does not read yet: `Field`, `Cut`,
+  `Mend`, `index`, `slice`, the allocators, `checker_heap`, `alloca`,
+  `static`, tracked local functions and tracked loops, a loop that is an
+  action bound to an erased result. `marks.rs` counts only the value form
+  of a `const`, so tokens inside its term are not counted. Symbols come
+  from the placeholder counter, which is not reset. `tests/computed.rs`
+  checks source and not hand-built terms; the runaway test runs under a
+  limit of 40 steps.
 
 ## `model/`, taken by the next agent that writes it
 
