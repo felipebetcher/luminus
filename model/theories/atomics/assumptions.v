@@ -117,6 +117,10 @@ Print Assumptions prophecy_new.
 Print Assumptions prophecy_resolve.
 Print Assumptions prophecy_resolve_atomic.
 Print Assumptions prophecy_once.
+Print Assumptions new_spec.
+Print Assumptions resolve_spec.
+Print Assumptions prophecy_end.
+Print Assumptions Prophecy_objective.
 Print Assumptions resolve_atomic.
 Print Assumptions foresee_safe.
 
