@@ -5,7 +5,10 @@
 //! infers nothing.
 //!
 //! It is trusted after the checker, and it shares no code with the checker's
-//! evaluation, conversion or passes: it reads the core as data only. A
+//! evaluation, conversion or passes: it reads the core as data only. Where
+//! a rule gives a goal to the arithmetic of 3.1 and no hole stands for it,
+//! the decision procedure proposes a certificate and the kernel's own
+//! checker of certificates runs it. A
 //! definition the checker accepted and the kernel refuses is a bug in the
 //! compiler, never an error of the program.
 
@@ -319,6 +322,10 @@ pub struct Kernel<'a> {
     /// sort (`lang.md` 1.3, rule 2). An entry stands while its `match` is
     /// checked.
     pub sorts_asked: BTreeMap<MatchId, SortClass>,
+    /// The equations about the length of a list that the library was asked
+    /// for so far, each with whether it states it (`lang.md` 2.10). It reads
+    /// the signature only, so it holds for the whole run.
+    pub laws: BTreeMap<cells::Law, bool>,
     /// True of the name of the value among the fields of a some-type, `self`
     /// (`lang.md` 2.3, 2.13). The core carries a name as a number, and what
     /// made the terms knows its text.
@@ -351,6 +358,7 @@ impl<'a> Kernel<'a> {
             tracked_functions: Vec::new(),
             code_bindings: BTreeSet::new(),
             sorts_asked: BTreeMap::new(),
+            laws: BTreeMap::new(),
             some_value: &no_name,
         }
     }

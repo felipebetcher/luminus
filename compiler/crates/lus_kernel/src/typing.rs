@@ -505,6 +505,9 @@ fn check_in(
     if cells::array_content(kernel, cx, term, expected)? {
         return Ok(());
     }
+    if cells::content_list(kernel, cx, term, expected)? {
+        return Ok(());
+    }
     if cells::array_value(kernel, cx, term, expected)? {
         return Ok(());
     }

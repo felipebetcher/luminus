@@ -10,10 +10,10 @@ workspace = true
 
 [dependencies]
 lus_core = { workspace = true }
+lus_decide = { workspace = true }
 num-bigint = { workspace = true }
 
 [dev-dependencies]
 lus_core = { workspace = true, features = ["testing"] }
-lus_decide = { workspace = true }
 lus_elab = { workspace = true }
 lus_testkit = { workspace = true }
