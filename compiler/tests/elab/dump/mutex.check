@@ -1,8 +1,19 @@
 exit 1
-error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
-   --> std/mutex.lus:133:1
+error[LUS7001]: the kernel refuses a definition the checker accepted: this term is malformed
+   --> std/mutex.lus:171:13
     |
-133 | settle = tracked function (
-    | ^^^^^^
-    = what: a core term that cannot be
-1 error
+171 |             (
+    |             ^
+    = definition: std.mutex.settle
+note: this is a bug in the compiler: the file that shows it is worth reporting
+   --> std/mutex.lus:133:1
+
+error[LUS7001]: the kernel refuses a definition the checker accepted: this term is malformed
+   --> std/mutex.lus:258:17
+    |
+258 |                 (inner = data, guard = key) = taken;
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = definition: std.mutex.lock
+note: this is a bug in the compiler: the file that shows it is worth reporting
+   --> std/mutex.lus:207:5
+2 errors

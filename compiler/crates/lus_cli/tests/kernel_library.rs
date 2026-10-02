@@ -32,13 +32,26 @@ const ENDLESS: &[&str] = &[];
 /// allow.
 const USES: &str = "the uses of a binder do not fit the class of its type";
 
+/// The reason of a refusal for a term the kernel cannot read.
+const MALFORMED: &str = "this term is malformed";
+
 /// The refusals that are known: the file, the declaration and the reason.
 ///
 /// `no_turn` of `arc.lus` takes a `turn` whose type is an `At` of a `match`
 /// on a `Dec`, and gives it to `at_objective` under each branch of a `match`
 /// on that `Dec`: the kernel reads a use of `turn` that the class of its
 /// type does not allow (`lang.md` 1.3).
-const KNOWN: &[(&str, &str, &str)] = &[("std/arc.lus", "no_turn", USES)];
+///
+/// `settle` and `lock` of `mutex.lus` take apart, under a branch of a
+/// `match` on a `Dec`, a value whose type is a `match` on that `Dec`. The
+/// type is a tuple there (`lang.md` 2.6, 2.10), and the kernel counts the
+/// uses of the branch without what the branch says the scrutinee is, so it
+/// reads a pattern on a value that is no record.
+const KNOWN: &[(&str, &str, &str)] = &[
+    ("std/arc.lus", "no_turn", USES),
+    ("std/mutex.lus", "settle", MALFORMED),
+    ("std/mutex.lus", "lock", MALFORMED),
+];
 
 /// One refusal of the kernel: the file under the library, the declaration,
 /// and the reason as LUS7001 words it.

@@ -1,11 +1,4 @@
 exit 1
-error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
-   --> std/mutex.lus:133:1
-    |
-133 | settle = tracked function (
-    | ^^^^^^
-    = what: a core term that cannot be
-
 error[LUS4018]: there is no access here: no `invariant.Stake(mutex.make(flag = flag.ref, P = Counter(counter.ref), level = 1).name, 1/2)` is in scope for `stake`
   --> examples/mutex_counter.lus:70:17
    |
@@ -13,4 +6,4 @@ error[LUS4018]: there is no access here: no `invariant.Stake(mutex.make(flag = f
    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = binder: stake
    = request: invariant.Stake(mutex.make(flag = flag.ref, P = Counter(counter.ref), level = 1).name, 1/2)
-2 errors
+1 error
