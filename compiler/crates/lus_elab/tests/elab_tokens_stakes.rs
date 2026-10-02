@@ -235,3 +235,24 @@ fn more_than_the_part_held_is_refused() {
          };\n",
     );
 }
+
+/// The half of a part that is a variable is split off as a literal is
+/// (`lang.md` 4.6): what is held is the sum of its two halves, which the
+/// arithmetic of 3.1 proves, and the other half is the rest.
+#[test]
+fn a_half_of_a_part_that_is_a_variable_is_split_off() {
+    let out = passes(
+        "a_half_of_a_part_that_is_a_variable_is_split_off",
+        "pub extern keep: tracked function (name: Name, q: Part, stake: Stake(name, q));\n\
+         pub halve = tracked function (name: Name, mine: Part, stake: Stake(name, mine))\n\
+         \x20   -> (rest: Stake(name, memory.part_half(mine))) {\n\
+         \x20   keep(name = name, q = memory.part_half(mine));\n\
+         };\n",
+    );
+    assert!(
+        out.dump
+            .contains("split_stake(name, part_half(mine), part_half(mine),"),
+        "{}",
+        out.dump
+    );
+}

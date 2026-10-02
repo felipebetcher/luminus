@@ -5276,7 +5276,10 @@ taken first, and the others are asked again after them.
 
 - A request whose part is fixed takes exactly that part and leaves the rest.
   The part is fixed by a literal, `1` or `1/2`, or by a binder that the call
-  writes or that another argument fixes. A write asks 1.
+  writes or that another argument fixes. A write asks 1. The rest is the
+  difference of two literals, the other part where what is held is a
+  `part_sum` of the part asked, and `part_half(p)` where `part_half(p)` is
+  asked of a `p`.
 - A request whose part is open takes all that is held. The part is open when
   it is `part = _`, or a binder that only the token found fixes, as `part`
   of `read` is (section 2.10).

@@ -765,6 +765,13 @@ fn another_part(
         return Err(ElabError::Core(CoreError::Malformed));
     };
     let otherwise = not_whole(ctx, request, asked, (&wanted, Some(&held)), scan)?;
+    // The move is made after the statement is taken back, where an unknown
+    // of this call stands for nothing: the part asked is written with what
+    // each unknown was solved to.
+    let wanted = {
+        let written = ctx.quote(&wanted)?;
+        ctx.eval(written)?
+    };
     Ok(match crate::moves::rest_of(ctx, &wanted, &held)? {
         Some(rest) => moved(
             request,
