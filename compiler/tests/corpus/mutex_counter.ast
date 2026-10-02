@@ -240,9 +240,7 @@
               (name mutex)
               lock)
             (arg
-              (name flag))
-            (arg shared
-              (name fact))))
+              (name flag))))
         (let
           (name old)
           (deref
@@ -353,9 +351,7 @@
                     (name flag)))
                 (arg counter
                   (address_of
-                    (name counter)))
-                (arg shared
-                  (name fact))))
+                    (name counter)))))
             (arg run
               (name add_one)))
           (else
@@ -384,9 +380,7 @@
                     (name flag)))
                 (arg counter
                   (address_of
-                    (name counter)))
-                (arg shared
-                  (name fact))))
+                    (name counter)))))
             (arg run
               (name add_one)))
           (else

@@ -745,9 +745,7 @@
                       (field_pat
                         (name more))
                       (field_pat item
-                        (name head))
-                      (field_pat tail
-                        (name others))))
+                        (name head))))
                   (name chained))
                 (let
                   (name moved)
@@ -803,9 +801,7 @@
                         (arg
                           (name more))
                         (arg
-                          (name holds))
-                        (arg init
-                          (name rest))))))))))))))
+                          (name holds))))))))))))))
 (def Ended
   (mark 0
     (type_def
@@ -1004,9 +1000,7 @@
                       (field_pat
                         (name holds))
                       (field_pat
-                        (name more))
-                      (field_pat item
-                        (name only))))
+                        (name more))))
                   (name chained))
                 (let
                   (ctor Done)
@@ -1021,9 +1015,7 @@
                     (arg
                       (name holds))
                     (arg front
-                      (ctor Nil))
-                    (arg item
-                      (name only))))))
+                      (ctor Nil))))))
             (branch
               (ctor Cons
                 (fields
@@ -1040,9 +1032,7 @@
                       (field_pat
                         (name more))
                       (field_pat item
-                        (name head))
-                      (field_pat tail
-                        (name others))))
+                        (name head))))
                   (name chained))
                 (let
                   (ctor Ended
@@ -1054,17 +1044,11 @@
                       (field_pat
                         (name holds))
                       (field_pat front
-                        (name shorter))
-                      (field_pat item
-                        (name final))))
+                        (name shorter))))
                   (call
                     (self_fn)
                     (arg
-                      (name more))
-                    (arg init
-                      (name rest))
-                    (arg last
-                      (name last))))
+                      (name more))))
                 (let
                   (name moved)
                   (call
@@ -1141,9 +1125,7 @@
                         (arg
                           (name head))
                         (arg
-                          (name shorter))))
-                    (arg item
-                      (name final))))))))))))
+                          (name shorter))))))))))))))
 (def add_last
   (mark tracked
     (function
@@ -1219,15 +1201,11 @@
                   (let
                     (tuple
                       (field_pat nodes
-                        (name longer))
-                      (field_pat same
-                        (name grown)))
+                        (name longer)))
                     (call
                       (self_fn)
                       (arg
-                        (name last))
-                      (arg init
-                        (name rest))))
+                        (name last))))
                   (tail
                     (tuple
                       (arg nodes
@@ -1322,15 +1300,11 @@
                       (field_pat last
                         (name final))
                       (field_pat init
-                        (name shorter))
-                      (field_pat same
-                        (name split)))
+                        (name shorter)))
                     (call
                       (self_fn)
                       (arg first
-                        (name second))
-                      (arg rest
-                        (name others))))
+                        (name second))))
                   (tail
                     (tuple
                       (arg last
@@ -1796,9 +1770,7 @@
                         (field_pat
                           (name further))
                         (field_pat item
-                          (name found))
-                        (field_pat tail
-                          (name later))))
+                          (name found))))
                     (name chained))
                   (let
                     (ctor Refl)
@@ -1810,8 +1782,6 @@
                     (tuple
                       (arg item
                         (name found))
-                      (arg tail
-                        (name later))
                       (arg rest
                         (name others))
                       (arg more
@@ -2011,9 +1981,7 @@
                     (call
                       (name split_last)
                       (arg
-                        (name first))
-                      (arg rest
-                        (name others))))
+                        (name first))))
                   (let
                     (name moved)
                     (call
@@ -2048,8 +2016,6 @@
                           (name inner))
                         (field_pat
                           (name holds))
-                        (field_pat front
-                          (name kept))
                         (field_pat item
                           (name found))))
                     (call
@@ -2057,9 +2023,7 @@
                       (arg
                         (name moved))
                       (arg init
-                        (name shorter))
-                      (arg last
-                        (name final))))
+                        (name shorter))))
                   (let
                     (name end_same)
                     (call
@@ -2149,14 +2113,8 @@
                     (tuple
                       (arg init
                         (name shorter))
-                      (arg front
-                        (name kept))
                       (arg item
                         (name found))
-                      (arg same
-                        (name parts))
-                      (arg starts
-                        (name begins))
                       (arg more
                         (name inner)))))))))))))
 (def (pub) DList
@@ -2284,16 +2242,12 @@
         (let
           (ctor DList
             (fields
-              (field_pat nodes
-                (name entries))
               (field_pat chained
                 (name linked))))
           (name list))
         (expr
           (call
             (name no_items)
-            (arg nodes
-              (name entries))
             (arg chained
               (name linked))))))))
 (def (pub) push_front
@@ -2405,10 +2359,6 @@
                 (name tail))
               (field_pat nodes
                 (name entries))
-              (field_pat first
-                (name begins))
-              (field_pat last
-                (name ends))
               (field_pat chained
                 (name linked))))
           (name list))
@@ -2439,9 +2389,6 @@
                       (name entries))
                     (arg chained
                       (name linked))))
-                (let
-                  (ctor Refl)
-                  (name none))
                 (tail
                   (tuple
                     (arg pushed
@@ -2489,8 +2436,6 @@
                       (name others))
                     (field_pat same
                       (name split))
-                    (field_pat ends
-                      (name keeps))
                     (field_pat more
                       (name beyond)))
                   (call
@@ -2630,12 +2575,6 @@
                 (name head))
               (field_pat
                 (name tail))
-              (field_pat nodes
-                (name entries))
-              (field_pat first
-                (name begins))
-              (field_pat last
-                (name ends))
               (field_pat chained
                 (name linked))))
           (name list))
@@ -2655,8 +2594,6 @@
                       (name none)))
                   (call
                     (name no_first)
-                    (arg nodes
-                      (name entries))
                     (arg chained
                       (name linked))))
                 (tail
@@ -2668,16 +2605,12 @@
               (name others))
             (field_pat same
               (name split))
-            (field_pat ends
-              (name keeps))
             (field_pat more
               (name beyond)))
           (call
             (name take_first)
             (arg at
               (name p))
-            (arg nodes
-              (name entries))
             (arg chained
               (name linked))))
         (let
@@ -2716,9 +2649,6 @@
                       (name others))
                     (arg chained
                       (name beyond))))
-                (let
-                  (ctor Refl)
-                  (name none))
                 (tail
                   (tuple
                     (arg
@@ -2746,8 +2676,6 @@
                       (name beyond_second))
                     (field_pat same
                       (name split_second))
-                    (field_pat ends
-                      (name keeps_second))
                     (field_pat more
                       (name further)))
                   (call
@@ -2906,10 +2834,6 @@
                 (name tail))
               (field_pat nodes
                 (name entries))
-              (field_pat first
-                (name begins))
-              (field_pat last
-                (name ends))
               (field_pat chained
                 (name linked))))
           (name list))
@@ -2988,14 +2912,8 @@
                   (tuple
                     (field_pat init
                       (name shorter))
-                    (field_pat front
-                      (name kept))
-                    (field_pat item
-                      (name old_item))
                     (field_pat same
                       (name split))
-                    (field_pat starts
-                      (name keeps))
                     (field_pat more
                       (name inner)))
                   (call
@@ -3043,28 +2961,20 @@
                       (name p))))
                 (let
                   (tuple
-                    (field_pat nodes
-                      (name middle))
                     (field_pat same
                       (name one)))
                   (call
                     (name add_last)
                     (arg last
-                      (name old_entry))
-                    (arg init
-                      (name shorter))))
+                      (name old_entry))))
                 (let
                   (tuple
-                    (field_pat nodes
-                      (name whole))
                     (field_pat same
                       (name two)))
                   (call
                     (name add_last)
                     (arg last
-                      (name new_entry))
-                    (arg init
-                      (name middle))))
+                      (name new_entry))))
                 (let
                   (name joined)
                   (call
@@ -3109,9 +3019,7 @@
                       (call
                         (ctor Some)
                         (arg value
-                          (name p))))
-                    (arg item
-                      (name old_item))))
+                          (name p))))))
                 (let
                   (name old_last)
                   (call
@@ -3133,9 +3041,7 @@
                     (arg
                       (hole))
                     (arg after
-                      (ctor None))
-                    (arg item
-                      (name item))))
+                      (ctor None))))
                 (let
                   (name relinked)
                   (call
@@ -3262,8 +3168,6 @@
                                 (ctor Some)
                                 (arg value
                                   (name p))))
-                            (arg nodes
-                              (name whole))
                             (arg chained
                               (name relinked))))))))))))))))
 (def (pub) pop_back
@@ -3354,10 +3258,6 @@
                 (name tail))
               (field_pat nodes
                 (name entries))
-              (field_pat first
-                (name begins))
-              (field_pat last
-                (name ends))
               (field_pat chained
                 (name linked))))
           (name list))
@@ -3377,8 +3277,6 @@
                       (name none)))
                   (call
                     (name no_last)
-                    (arg nodes
-                      (name entries))
                     (arg chained
                       (name linked))))
                 (let
@@ -3393,10 +3291,6 @@
               (name shorter))
             (field_pat front
               (name kept))
-            (field_pat same
-              (name split))
-            (field_pat starts
-              (name keeps))
             (field_pat more
               (name inner)))
           (call
@@ -3470,14 +3364,8 @@
                   (tuple
                     (field_pat init
                       (name least))
-                    (field_pat front
-                      (name fewer))
-                    (field_pat item
-                      (name second_item))
                     (field_pat same
                       (name split_second))
-                    (field_pat starts
-                      (name keeps_second))
                     (field_pat more
                       (name innermost)))
                   (call
@@ -3510,16 +3398,12 @@
                       (name second))))
                 (let
                   (tuple
-                    (field_pat nodes
-                      (name whole))
                     (field_pat same
                       (name joined)))
                   (call
                     (name add_last)
                     (arg last
-                      (name second_entry))
-                    (arg init
-                      (name least))))
+                      (name second_entry))))
                 (let
                   (name link)
                   (call
@@ -3531,9 +3415,7 @@
                     (arg
                       (hole))
                     (arg after
-                      (ctor None))
-                    (arg item
-                      (name second_item))))
+                      (ctor None))))
                 (let
                   (name relinked)
                   (call
@@ -3634,9 +3516,5 @@
                             (ctor Some)
                             (arg value
                               (name second))))
-                        (arg nodes
-                          (name whole))
                         (arg chained
-                          (name relinked))))
-                    (arg front
-                      (name kept))))))))))))
+                          (name relinked))))))))))))))

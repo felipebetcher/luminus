@@ -30,7 +30,7 @@ sum_of = function (
     items: List(u64),
     values: Ref(Array(u64, n)),
     long: Eq(length(items), n),
-    read: Access(values, items, part = _),
+    read: Access(values, items),
     count: u64,
     count_ok: Eq(nat(count), n),
     host: Host,
@@ -85,7 +85,6 @@ main = function (host: Host) -> (host) {
             // No thread was made. `back` is the state that was given, so its
             // access is the access to `left`: the fields of `back` are the
             // ones of that state.
-            .Refl = same;
             (values) = back;
             (total = a) = sum_of(values, count = 4);
             (total = b) = sum_of(values = right, count = 4);

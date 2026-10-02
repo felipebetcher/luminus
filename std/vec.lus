@@ -96,9 +96,9 @@ pub size = function (
     A: 0 Allocator(id),
     vector: Ref(Vec(T = T, A = A)),
     held: 0 Vec(T = T, A = A),
-    read: Access(vector, held, part = _),
+    read: Access(vector, held),
 ) -> (count: u64, same: Eq(nat(count), length(held.items)), read) {
-    (count = vector.len, same = held.len_ok)
+    (count = vector.len)
 };
 
 // ---- get and set -----------------------------------------------------------
@@ -116,7 +116,7 @@ pub get = function (
     A: 0 Allocator(id),
     vector: Ref(Vec(T = T, A = A)),
     held: 0 Vec(T = T, A = A),
-    read: Access(vector, held, part = _),
+    read: Access(vector, held),
     index: u64,
     in_bounds: Lt(nat(index), length(held.items)),
 ) -> (got: T, same: Eq(got, nth(held.items, nat(index), in_bounds)), read) {
@@ -237,7 +237,7 @@ pub grow = function (
             mut vector.buf = to;
             (room = .Yes)
         }
-        .Error(reason = old) {
+        .Error {
             // `old` holds the access to the old block and its Alloc, as they
             // were. Each is found below by its address.
             .Some(value = (at = fresh)) = A.alloc_array(count = bigger, T = T).made else {
@@ -247,7 +247,7 @@ pub grow = function (
             // take the old block; the others stay empty.
             fresh_front = take_replicate(.Uninit, _, T = Content(T), m = nat(cap), n = nat(bigger));
             fresh_back = drop_replicate(nat(cap), nat(bigger), .Uninit, T = Content(T));
-            (piece = front, same = front_at) = memory.slice(at = fresh, from = 0, count = cap);
+            (piece = front) = memory.slice(at = fresh, from = 0, count = cap);
             // The source is the access proved at `buf`, and the target the
             // piece of the new block proved at `front`. Nothing says of a T of
             // no size that the two are apart, and nothing has to: a token
@@ -398,7 +398,7 @@ pub lend = function (
     back: Trade(Access(element, nth(held.items, nat(index), in_bounds)), Access(vector, held)),
 ) {
     buf = vector.buf;
-    (cell = element, same = cell_at) = memory.index(at = buf, i = index);
+    (cell = element) = memory.index(at = buf, i = index);
     item: 0 T = nth(held.items, nat(index), in_bounds);
     cells = append(contents(held.items), [.Uninit; sub(nat(held.cap), nat(held.len))]);
     // The cell at `index` holds the item, as in `get`. It comes back holding

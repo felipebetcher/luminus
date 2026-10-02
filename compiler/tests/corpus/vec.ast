@@ -275,9 +275,7 @@
           (arg
             (name vector))
           (arg
-            (name held))
-          (arg part
-            (hole)))))
+            (name held)))))
     (result
       (tuple_type
         (binder count
@@ -307,11 +305,7 @@
             (arg count
               (path
                 (name vector)
-                len))
-            (arg same
-              (path
-                (name held)
-                len_ok))))))))
+                len))))))))
 (def (pub) get
   (function
     (binder T
@@ -355,9 +349,7 @@
           (arg
             (name vector))
           (arg
-            (name held))
-          (arg part
-            (hole)))))
+            (name held)))))
     (binder index
       (type
         (name u64)))
@@ -904,10 +896,7 @@
                     (arg room
                       (ctor Yes))))))
             (branch
-              (ctor Error
-                (fields
-                  (field_pat reason
-                    (name old))))
+              (ctor Error)
               (block
                 (let
                   (ctor Some
@@ -981,9 +970,7 @@
                 (let
                   (tuple
                     (field_pat piece
-                      (name front))
-                    (field_pat same
-                      (name front_at)))
+                      (name front)))
                   (call
                     (path
                       (name memory)
@@ -1713,9 +1700,7 @@
         (let
           (tuple
             (field_pat cell
-              (name element))
-            (field_pat same
-              (name cell_at)))
+              (name element)))
           (call
             (path
               (name memory)

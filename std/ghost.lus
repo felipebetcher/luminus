@@ -132,8 +132,8 @@ pub copy = tracked function (
     token: Own(algebra, name, value),
 ) -> (token, core: Own(algebra, name, algebra.core(value))) {
     same = algebra.core_left(a = value);
-    (left = copied, right = whole) = cut(a = algebra.core(value), b = value, own = token);
-    (token = whole, core = copied)
+    (right = whole) = cut(own = token);
+    (token = whole)
 };
 
 // ---- A state machine -------------------------------------------------------
@@ -210,7 +210,7 @@ pub algebra = function (S: 0 Type, law: Law(S)) -> Algebra(S) {
         function (a, b) { law.empty },
         law.assoc,
         law.comm,
-        function (a, b, valid) { fits_part(b, valid, law = law, a = a) },
+        function (a, b, valid) { fits_part(b, valid) },
         law.unit,
         function (a) { .Refl },
         function (a, b) { sym(law.unit(a = law.empty)) },
@@ -228,8 +228,8 @@ pub Token = function (S: 0 Type, law: Law(S), name: Name, piece: S) -> tracked T
 pub start = tracked function (S: 0 Type, law: Law(S), state: S, holds: law.Inv(state))
     -> (name: Name, token: Token(law, name, state)) {
     alone = trans(law.comm(state, law.empty), law.unit(a = state));
-    whole = cast(value = holds, Family = law.Inv, eq = sym(alone));
-    (name = made) = make(algebra = algebra(law), value = state, valid = .Fits(law.empty, whole));
+    whole = cast(value = holds, Family = law.Inv);
+    (name = made) = make(algebra = algebra(law), valid = .Fits(law.empty, whole));
     (name = made)
 };
 
@@ -247,10 +247,7 @@ pub step = tracked function (
     token: Token(law, name, from),
 ) -> (token: Token(law, name, to)) {
     (own = moved) = update(
-        algebra = algebra(law),
-        b = to,
-        framed = function (frame, valid) { fits_step(from, to, frame, by, valid, law = law) },
-        own = token,
+        framed = function (frame, valid) { fits_step(from, to, frame, by, valid) },
     );
     (token = moved)
 };

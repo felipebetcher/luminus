@@ -98,7 +98,7 @@ pub binary_search = function (
     T: * Type,
     items: List(T),
     values: Ref(Array(T, length(items))),
-    read: Access(values, items, part = _),
+    read: Access(values, items),
     count: u64,
     count_ok: Eq(nat(count), length(items)),
     key: T,

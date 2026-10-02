@@ -628,29 +628,16 @@
                 (name value))))
           (let
             (tuple
-              (field_pat left
-                (name copied))
               (field_pat right
                 (name whole)))
             (call
               (name cut)
-              (arg a
-                (call
-                  (path
-                    (name algebra)
-                    core)
-                  (arg
-                    (name value))))
-              (arg b
-                (name value))
               (arg own
                 (name token))))
           (tail
             (tuple
               (arg token
-                (name whole))
-              (arg core
-                (name copied)))))))))
+                (name whole)))))))))
 (def (pub) Law
   (mark 0
     (type_def
@@ -1172,11 +1159,7 @@
                         (arg
                           (name b))
                         (arg
-                          (name valid))
-                        (arg law
-                          (name law))
-                        (arg a
-                          (name a))))))))
+                          (name valid))))))))
             (arg
               (path
                 (name law)
@@ -1316,12 +1299,7 @@
               (arg Family
                 (path
                   (name law)
-                  Inv))
-              (arg eq
-                (call
-                  (name sym)
-                  (arg
-                    (name alone))))))
+                  Inv))))
           (let
             (tuple
               (field_pat name
@@ -1333,8 +1311,6 @@
                   (name algebra)
                   (arg
                     (name law))))
-              (arg value
-                (name state))
               (arg valid
                 (call
                   (ctor Fits)
@@ -1423,13 +1399,6 @@
                 (name moved)))
             (call
               (name update)
-              (arg algebra
-                (call
-                  (name algebra)
-                  (arg
-                    (name law))))
-              (arg b
-                (name to))
               (arg framed
                 (lambda
                   (field_pat
@@ -1450,11 +1419,7 @@
                           (arg
                             (name by))
                           (arg
-                            (name valid))
-                          (arg law
-                            (name law))))))))
-              (arg own
-                (name token))))
+                            (name valid))))))))))
           (tail
             (tuple
               (arg token

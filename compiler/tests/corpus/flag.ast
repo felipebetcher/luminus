@@ -240,9 +240,7 @@
               (field_pat w
                 (name written))
               (field_pat published
-                (name nothing))
-              (field_pat turn
-                (name held)))
+                (name nothing)))
             (call
               (path
                 (name atomic)
@@ -260,12 +258,7 @@
                 at_objective)
               (arg kept
                 (name nothing))))
-          (let
-            (tuple
-              (field_pat name
-                (name made))
-              (field_pat handle
-                (name fact)))
+          (expr
             (call
               (path
                 (name invariant)
@@ -323,15 +316,7 @@
           (tail
             (tuple
               (arg id
-                (name flag_id))
-              (arg name
-                (name made))
-              (arg first
-                (name written))
-              (arg shared
-                (name fact))
-              (arg turn
-                (name held)))))))))
+                (name flag_id)))))))))
 (def Setter
   (tuple_type
     (binder at
@@ -662,8 +647,6 @@
                   (tuple
                     (field_pat
                       (name got))
-                    (field_pat seen
-                      (name lent))
                     (field_pat saw
                       (name here)))
                   (call
@@ -689,9 +672,7 @@
                       (name atomic)
                       at_elim)
                     (arg saw
-                      (name here))
-                    (arg kept
-                      (name lent))))
+                      (name here))))
                 (tail
                   (match
                     (binary ==
@@ -730,8 +711,6 @@
               (number 2))))
         (let
           (tuple
-            (field_pat first
-              (name written))
             (field_pat shared
               (name fact)))
           (call
@@ -752,11 +731,7 @@
               (tuple
                 (arg at
                   (address_of
-                    (name done)))
-                (arg first
-                  (name written))
-                (arg shared
-                  (name fact))))
+                    (name done)))))
             (arg run
               (name set)))
           (else
@@ -774,9 +749,7 @@
             (name wait)
             (arg at
               (address_of
-                (name done)))
-            (arg shared
-              (name fact))))
+                (name done)))))
         (expr
           (call
             (path

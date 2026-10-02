@@ -189,7 +189,7 @@ moves_keep = function (
     inv: Sound(pieces_join(from, rest)),
 ) -> Sound(pieces_join(to, rest)) {
     match step {
-        .Clone(handles = h, out = o, q = p) {
+        .Clone {
             match rest {
                 .Pieces(count, units) {
                     match count {
@@ -211,7 +211,7 @@ moves_keep = function (
                 }
             }
         }
-        .Drop(others = k, rest = s, q = p) {
+        .Drop {
             match rest {
                 .Pieces(count, units) {
                     match count {
@@ -233,7 +233,7 @@ moves_keep = function (
                 }
             }
         }
-        .Last(out = o, q = p) {
+        .Last {
             match rest {
                 .Pieces(count, units) {
                     match count {
@@ -343,25 +343,24 @@ weigh = tracked function (
     both: ghost.Token(counts, id, .Pieces(.Held(.Total(handles, out)), .Units(0, q))),
     told: With(handles, out, q),
 ) {
-    (own = joined) = ghost.join(left = count, right = handle);
-    (own = checked, fact = fits) = ghost.valid(own = joined);
-    (both = checked, told = together(fits))
+    (own = joined) = ghost.join(left = count);
+    (fact = fits) = ghost.valid(own = joined);
+    (told = together(fits))
 };
 
 // A new count, of one handle.
 count_new = tracked function () -> (id: Name, count: Count(id, 1, 1), handle: Handle(id, 1)) {
-    (name = made, token = whole) = ghost.start(
+    (name = made) = ghost.start(
         law = counts,
         state = .Pieces(.Held(.Total(1, 1)), .Units(0, 1)),
         holds = .Both(.Refl, .Refl),
     );
-    (left = first, right = unit) = ghost.cut(
+    ghost.cut(
         algebra = ghost.algebra(counts),
         a = .Pieces(.Held(.Total(1, 1)), .Nothing),
         b = .Pieces(.Free, .Units(0, 1)),
-        own = whole,
     );
-    (id = made, count = first, handle = unit)
+    (id = made)
 };
 
 // A handle is cut in two: one handle more, and the parts sum to what they did.
@@ -379,25 +378,22 @@ count_clone = tracked function (
     first: Handle(id, part_half(q)),
     second: Handle(id, part_half(q)),
 ) {
-    (own = both) = ghost.join(left = count, right = handle);
-    (token = more) = ghost.step(
+    ghost.join(left = count);
+    ghost.step(
         law = counts,
-        by = .Clone(handles = handles, out = out, q = q),
-        token = both,
+        by = .Clone,
     );
-    (left = grown, right = pair) = ghost.cut(
+    (right = pair) = ghost.cut(
         algebra = ghost.algebra(counts),
         a = .Pieces(.Held(.Total(.Succ(handles), out)), .Nothing),
         b = .Pieces(.Free, .Units(1, q)),
-        own = more,
     );
-    (left = one, right = other) = ghost.cut(
-        algebra = ghost.algebra(counts),
+    (left = one) = ghost.cut(
         a = .Pieces(.Free, .Units(0, part_half(q))),
         b = .Pieces(.Free, .Units(0, part_half(q))),
         own = pair,
     );
-    (count = grown, first = one, second = other)
+    (first = one)
 };
 
 // A handle is given up while others are out: `rest` is the sum of their parts.
@@ -410,17 +406,17 @@ count_drop = tracked function (
     count: Count(id, handles, out),
     handle: Handle(id, q),
 ) -> (rest: Part, sum: Eq(out, part_sum(q, rest)), count: Count(id, sub(handles, 1), rest)) {
-    (both = joined, told = said) = weigh(count = count, handle = handle);
+    (both = joined, told = said) = weigh(count = count);
     .Others(others, left, many, parts) = said else {
         .Only(one, all) { match absurd(T = Empty) { } }
     };
     (token = fewer) = ghost.step(
         law = counts,
         from = .Pieces(.Held(.Total(.Succ(.Succ(others)), part_sum(q, left))), .Units(0, q)),
-        by = .Drop(others = others, rest = left, q = q),
+        by = .Drop,
         token = joined,
     );
-    (rest = left, sum = parts, count = fewer)
+    (rest = left, count = fewer)
 };
 
 // The one handle that is out is given up: its part is all there is, and the
@@ -432,12 +428,12 @@ count_last = tracked function (
     count: Count(id, 1, out),
     handle: Handle(id, q),
 ) -> (same: Eq(out, q), count: Count(id, 0, out)) {
-    (both = joined, told = said) = weigh(count = count, handle = handle);
+    (told = said) = weigh(count = count);
     .Only(one, all) = said else {
         .Others(others, left, many, parts) { match absurd(T = Empty) { } }
     };
-    (token = over) = ghost.step(law = counts, by = .Last(out = out, q = q), token = joined);
-    (same = all, count = over)
+    ghost.step(law = counts, by = .Last);
+    (same = all)
 };
 
 // A handle says that the count is not over.
@@ -449,14 +445,13 @@ count_some = tracked function (
     count: Count(id, handles, out),
     handle: Handle(id, q),
 ) -> (count, handle, some: Lt(0, handles)) {
-    (both = joined, told = said) = weigh(count = count, handle = handle);
-    (left = first, right = unit) = ghost.cut(
+    (told = said) = weigh(count = count);
+    ghost.cut(
         algebra = ghost.algebra(counts),
         a = .Pieces(.Held(.Total(handles, out)), .Nothing),
         b = .Pieces(.Free, .Units(0, q)),
-        own = joined,
     );
-    (count = first, handle = unit, some = positive(said))
+    (some = positive(said))
 };
 
 // A count that is over is given up: `forget` ends its ghost state.
@@ -490,7 +485,6 @@ open_above = function (value: u64, zero: Dec(Eq(value, 0)), some: Lt(0, nat(valu
     -> Eq(phase_of(zero), .Open) {
     match zero {
         .Yes(proof = is_zero) {
-            .Refl = is_zero;
             absurd()
         }
         .No { .Refl }
@@ -673,7 +667,7 @@ start = tracked function (
     // The kept part is the Cell and what `share` published. `fill` makes what
     // the state 1 guards from it, under the same stamp: no handle has gone.
     // The whole Stake is what is left.
-    (name = made, handle = fact) = invariant.create(
+    invariant.create(
         P = function (name) { Inside(block, cell_id, count_id, name, value) },
         Left = function (name) { Stake(name, 1) },
         Kept = (
@@ -689,7 +683,7 @@ start = tracked function (
             );
         },
     );
-    (id = cell_id, handles = count_id, name = made, shared = fact)
+    (id = cell_id)
 };
 
 // Allocation can fail, so `new` can: `.None` means no memory, and the value is
@@ -790,13 +784,12 @@ one_more = tracked function (
 ) {
     match ok {
         .Yes {
-            (same = was, next = written, above = carried, turn = turned) = outcome;
-            .Refl = was;
+            (same = was, next = written, above = carried) = outcome;
             // A handle is ghost state, which is objective: it goes under any
             // stamp, and comes out of any (lang.md 3.8).
-            (kept = unit_at) = atomic.at_plain(P = Handle(handles, mine), v = view(written));
-            (kept = held_at) = atomic.at_mono(le = carried, kept = held);
-            (kept = both) = atomic.at_pair(left = held_at, right = unit_at);
+            atomic.at_plain(P = Handle(handles, mine), v = view(written));
+            (kept = held_at) = atomic.at_mono(le = carried);
+            (kept = both) = atomic.at_pair(left = held_at);
             (kept = stepped) = atomic.at_step(
                 Q = (
                     left: Guards(block, id, handles, name, value, more),
@@ -806,35 +799,33 @@ one_more = tracked function (
                     ),
                 ),
                 kept = both,
-                step = function (held = (left = guards, right = unit)) {
+                step = function (held = (left = guards)) {
                     match guards {
                         // The state is above zero, so the count is not over.
                         .Over { match absurd(T = Empty) { } }
-                        .Live(count = counted, left = dropped) {
-                            (count = grown, first = one, second = other) = count_clone(
+                        .Live(count = counted) {
+                            (count = grown, first = one) = count_clone(
                                 count = counted,
-                                handle = unit,
                             );
                             (got = (
-                                left = .Live(count = grown, left = dropped),
-                                right = (left = one, right = other),
+                                left = .Live(count = grown),
+                                right = (left = one),
                             ))
                         }
                     }
                 },
             );
-            (left = fresh, right = pair_at) = atomic.at_unpair(kept = stepped);
+            (right = pair_at) = atomic.at_unpair(kept = stepped);
             (left = one_at, right = other_at) = atomic.at_unpair(kept = pair_at);
             (held = one) = atomic.at_objective(kept = one_at);
-            (held = other) = atomic.at_objective(kept = other_at);
+            atomic.at_objective(kept = other_at);
             no_turn(
                 at = block.count.ref,
                 id = id,
                 w = written,
                 zero = eq(a = more, b = 0),
-                turn = turned,
             );
-            (held = fresh, got = (first = one, second = other))
+            (got = (first = one))
         }
         .No {
             (got = (handle))
@@ -876,11 +867,6 @@ pub clone = function (
                 (
                     first = .Arc(
                         block,
-                        id = cell_id,
-                        handles = count_id,
-                        name = inv,
-                        q = mine,
-                        shared = fact,
                     ),
                     second = .None,
                 )
@@ -891,25 +877,18 @@ pub clone = function (
                 (
                     first = .Arc(
                         block,
-                        id = cell_id,
-                        handles = count_id,
-                        name = inv,
-                        q = mine,
-                        shared = fact,
                     ),
                     second = .None,
                 )
             }
         };
-        (inside = (w = last, held = guarded)) = invariant.open(handle = fact);
+        (inside = (w = last)) = invariant.open(handle = fact);
         // The one atomic instruction.
         (
             found,
             ok,
             now = here,
-            seen = lent,
             saw = seen_here,
-            outcome = result,
         ) = atomic.compare_exchange(
             at = block.count.ref,
             expected = guess,
@@ -924,37 +903,25 @@ pub clone = function (
         (held = fresh, got = taken) = one_more(
             ok,
             thread = thread,
-            last = last,
             more = more,
             here = here,
-            held = guarded,
-            outcome = result,
         );
         invariant.close(handle = fact, inside = (held = fresh));
-        atomic.at_elim(saw = seen_here, kept = lent);
+        atomic.at_elim(saw = seen_here);
         match ok {
             .Yes {
-                (first = one, second = other) = taken;
+                (first = one) = taken;
                 // Each Arc takes a half of the Stake, of the Seen, of the
                 // access to the value and of the Alloc.
                 (
                     first = .Arc(
                         block,
                         id = cell_id,
-                        handles = count_id,
                         name = inv,
-                        q = part_half(mine),
-                        shared = fact,
                         handle = one,
                     ),
                     second = .Some(value = .Arc(
                         block,
-                        id = cell_id,
-                        handles = count_id,
-                        name = inv,
-                        q = part_half(mine),
-                        shared = fact,
-                        handle = other,
                     )),
                 )
             }
@@ -1003,8 +970,8 @@ alive = tracked function (
     held: At(Guards(block, id, handles, name, value, count), view(last)),
     handle: Handle(handles, mine),
 ) -> (held, handle, some: Lt(0, nat(count))) {
-    (kept = unit_at) = atomic.at_plain(P = Handle(handles, mine), v = view(last));
-    (kept = both) = atomic.at_pair(left = held, right = unit_at);
+    atomic.at_plain(P = Handle(handles, mine));
+    atomic.at_pair(left = held);
     (kept = told) = atomic.at_step(
         Q = (
             left: (
@@ -1013,19 +980,18 @@ alive = tracked function (
             ),
             right: Lt(0, nat(count)),
         ),
-        kept = both,
-        step = function (held = (left = guards, right = unit)) {
+        step = function (held = (left = guards)) {
             match guards {
                 .Over(count = dead) {
-                    count_some(count = dead, handle = unit);
+                    count_some(count = dead);
                     match absurd(T = Empty) { }
                 }
-                .Live as whole { (got = (left = (left = whole, right = unit))) }
+                .Live as whole { (got = (left = (left = whole))) }
             }
         },
     );
-    (left = same, right = fact_at) = atomic.at_unpair(kept = told);
-    (left = held_back, right = unit_back) = atomic.at_unpair(kept = same);
+    (left = same, right = fact_at) = atomic.at_unpair();
+    (right = unit_back) = atomic.at_unpair();
     atomic.at_objective(kept = unit_back);
     atomic.at_objective(kept = fact_at);
 };
@@ -1074,22 +1040,22 @@ one_less = tracked function (
 ) {
     .Refl = same;
     (le = reaches) = atomic.le_trans(left = grew, right = carries);
-    (kept = gift_at) = atomic.at_mono(le = reaches, kept = gift);
-    (kept = seen_at) = atomic.at_mono(le = carries, kept = seen);
-    (kept = held_at) = atomic.at_mono(le = above, kept = held);
+    (kept = gift_at) = atomic.at_mono(le = reaches);
+    atomic.at_mono(le = carries, kept = seen);
+    (kept = held_at) = atomic.at_mono(le = above);
     (kept = two) = atomic.at_pair(left = held_at, right = gift_at);
-    (kept = three) = atomic.at_pair(left = two, right = seen_at);
+    (kept = three) = atomic.at_pair(left = two);
     (kept = stepped) = atomic.at_step(
         Q = (
             left: Guards(block, id, handles, name, value, after),
             right: Out(block, id, name, value, old),
         ),
         kept = three,
-        step = function (held = (left = (left = guards, right = given), right = part)) {
+        step = function (held = (left = (left = guards))) {
             match guards {
                 .Over(count = dead) {
                     // A handle is out, so the count is not over.
-                    count_some(count = dead, handle = given.handle);
+                    count_some(count = dead);
                     match absurd(T = Empty) { }
                 }
                 .Live(count = counted, left = dropped) {
@@ -1099,16 +1065,15 @@ one_less = tracked function (
                             // The part of this handle is the sum of the parts
                             // that are out: with what the handles gone left,
                             // it is the whole.
-                            (count = over) = count_last(count = counted, handle = given.handle);
+                            count_last(count = counted);
                             match dropped {
-                                .Whole { (got = (left = .Over(count = over), right = .Last)) }
-                                .Dropped { (got = (left = .Over(count = over), right = .Last)) }
+                                .Whole { (got = (left = .Over, right = .Last)) }
+                                .Dropped { (got = (left = .Over, right = .Last)) }
                             }
                         }
                         .No(refutation = more) {
                             (rest = others, count = fewer) = count_drop(
                                 count = counted,
-                                handle = given.handle,
                             );
                             match dropped {
                                 .Whole {
@@ -1116,7 +1081,7 @@ one_less = tracked function (
                                         left = .Live(
                                             out = others,
                                             count = fewer,
-                                            left = .Dropped(rest = mine),
+                                            left = .Dropped,
                                         ),
                                         right = .More(more = more),
                                     ))
@@ -1138,15 +1103,14 @@ one_less = tracked function (
             }
         },
     );
-    (left = fresh, right = out_at) = atomic.at_unpair(kept = stepped);
+    (left = fresh) = atomic.at_unpair(kept = stepped);
     no_turn(
         at = block.count.ref,
         id = id,
         w = next,
         zero = eq(a = after, b = 0),
-        turn = turned,
     );
-    (held = fresh, got = out_at)
+    (held = fresh)
 };
 
 // The count was 1: every part of the Arc, and the shell of the block.
@@ -1180,7 +1144,6 @@ not_last = tracked function (
 ) {
     (kept = nothing) = atomic.at_step(
         Q = Unit,
-        kept = got,
         step = function (held = out) {
             match out {
                 .Last(last = is_last) { match more(is_last) { } }
@@ -1213,7 +1176,6 @@ finish = tracked function (
 ) -> (cell) {
     (fact = is_last) = atomic.wrote_last(at = block.count.ref, wrote = wrote);
     (_, zeroed) = is_last(final_at(eq(a = after, b = 0), at_zero));
-    .Refl = zeroed;
     match guards {
         .Live { match absurd(T = Empty) { } }
         .Over(count = dead) { count_end(count = dead); }
@@ -1236,28 +1198,21 @@ pub drop = function (
     above: Lt(1, bound),
     mask: Mask(thread, bound),
 ) -> (state, mask) {
-    .Arc(block, id = cell_id, handles = count_id, name = inv, q = mine, shared = fact) = arc;
-    (inside = (state = count, w = last, held = guarded)) = invariant.open(handle = fact);
+    .Arc(block, handles = count_id, name = inv, q = mine, shared = fact) = arc;
+    (inside = (state = count, w = last)) = invariant.open(handle = fact);
     // The state is above zero: the subtract fits, and the state is .Open.
-    (held = live) = alive(last = last, held = guarded);
+    alive(last = last);
     // What the handle gives up goes under a view that the thread has seen,
     // which the subtract takes as the view before it.
-    (v = shown, saw = seen_shown, kept = given) = atomic.at_intro(
+    (saw = seen_shown) = atomic.at_intro(
         P = Mine(block, count_id, inv, value, mine),
     );
     // The one atomic instruction.
     (
         old,
-        same = was,
-        new = left,
-        taken = took,
-        next = written,
-        now = here,
-        seen = lent,
         after = grew,
         above = over,
         wrote = final_write,
-        turn = spent,
         carries = carried,
         read = acquires,
     ) = atomic.fetch_sub(
@@ -1271,39 +1226,30 @@ pub drop = function (
         did = .Unit,
     );
     // What the handle held goes under the view of the write, before the close.
-    (held = fresh, got = out_at) = one_less(
-        last = last,
-        after = left,
-        next = written,
-        same = was,
-        taken = took,
+    (held = fresh) = one_less(
         above = over,
         grew = grew,
         carries = carried,
-        held = live,
-        gift = given,
-        seen = lent,
-        turned = spent,
     );
     invariant.close(handle = fact, inside = (held = fresh));
     match old == 1 {
         .Yes(proof = is_last) {
             // The subtract did not acquire: what its write holds is pending.
-            (pending = waiting) = atomic.pending_at(will = acquires, kept = out_at);
-            (got = out) = atomic.fence(order = .Acquire, pending = waiting);
-            claim(last = is_last, got = out);
-            (inside = (state = final, held = stale)) = invariant.cancel(handle = fact);
+            atomic.pending_at(will = acquires);
+            atomic.fence(order = .Acquire);
+            claim(last = is_last);
+            (inside = (state = final)) = invariant.cancel(handle = fact);
             // The whole Seen has seen the last write of the count.
             (saw = seen_end) = atomic.whole_seen(at = block.count.ref);
-            (held = ended) = atomic.at_elim(saw = seen_end, kept = stale);
-            finish(wrote = final_write, guards = ended);
+            atomic.at_elim(saw = seen_end);
+            finish(wrote = final_write);
             atomic.unshare(at = block.count.ref);
             // The block is mended from its shell and its two cells, and its
             // content is forgotten: both fields are copyable.
             memory.free(at = block);
         }
         .No(refutation = more) {
-            not_last(more = more, got = out_at);
+            not_last(more = more);
         }
     }
 };
