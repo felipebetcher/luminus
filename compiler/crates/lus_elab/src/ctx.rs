@@ -814,7 +814,7 @@ pub struct Ctx<'s> {
 impl<'s> Ctx<'s> {
     /// A context over a session whose modules and items are built.
     pub fn new(session: &'s Session) -> Ctx<'s> {
-        Ctx {
+        let mut ctx = Ctx {
             session,
             module: ModuleId::new(0),
             statement: 0,
@@ -885,7 +885,12 @@ impl<'s> Ctx<'s> {
             // The name zero is what a binding the checker made is written as.
             texts: vec!["_".to_string()],
             by_text: BTreeMap::new(),
-        }
+        };
+        // The core tells a some-type by the name of its value
+        // (`lang.md` 2.13).
+        let value = ctx.made_name(lus_core::term::SOME_VALUE);
+        ctx.cx.signature_mut().builtins_mut().some_value = Some(value);
+        ctx
     }
 
     // ---- the session -------------------------------------------------------

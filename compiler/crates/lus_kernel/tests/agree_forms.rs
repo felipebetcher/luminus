@@ -1038,9 +1038,6 @@ fn a_tuple_of_erased_fields_and_then_a_record_is_where_the_checkers_differ() {
 }
 
 #[test]
-#[ignore = "2.10: a tuple is a record, cut into one access for each field in the program; the \
-            checker reads every tuple of erased fields and one more as a some-type, and \
-            finds no record in a `u64`"]
 fn a_tuple_of_an_erased_field_and_a_word_is_where_the_checkers_differ() {
     // `(k: 0 u64, v: u64)` in a cell is cut to the shell and the cell of
     // `v`. The kernel gives them. The checker refuses the cut as malformed.

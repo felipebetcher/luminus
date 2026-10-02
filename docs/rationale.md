@@ -467,6 +467,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A some-type is a tuple type.** The parameters left out and the value are a tuple, packing is building it, and going through to the value is a projection. So the core gains nothing for it.
 
+**A some-type is told by its value field, `self`, not by its marks.** A program may write a tuple type whose fields are all erased but the last, `(k: 0 u64, v: Point)`, and a result often is one, `(_: 0 X, piece: T)`. Told by its marks, such a tuple in a cell was read as a some-type: its field `v` had no cell, and a tuple of an erased field and a word was no record at all. `self` is a word of the language, so only the checker names a field so, and the two never meet. The cell type of a field that mentions others names its value `self` too, so that there is one rule. Rejected: a form of its own in the core, which the tuple makes needless; a mark on the tuple type, which is one more thing to write and to compare.
+
 **`{ e }` groups, and `(e)` in a value is an error.** `(` opens a list and nothing else. Rejected: `(e)` as grouping, which Rust has beside `{ e }`, a third reading of `(`.
 
 **As a value, `(name)` is the tuple whose field `name` is the variable `name`.** A bare name is the pun on a named binder (2.3), and a tuple value of several entries writes it: `(got, stack = rest)`. A tuple of one written entry was the one place that had to write `name = name`. Where a tuple with that field is expected `(name)` has one reading, and it is a list, not a grouping: any other `(e)` stays the error. Only the expected type tells that tuple from a grouping, so the error for `(name)` where no such tuple is expected is the checker's, under the code of the syntax error.

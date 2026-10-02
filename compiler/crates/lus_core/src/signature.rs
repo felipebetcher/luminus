@@ -91,6 +91,10 @@ pub struct Builtins {
     /// `pow2` of the prelude, which a closed width makes a closed number
     /// (`lang.md` 2.11).
     pub pow2: Option<GlobalId>,
+    /// The name of the value among the fields of a some-type, `self`
+    /// (`lang.md` 2.3 and 2.13): a tuple type is one when its last field has
+    /// this name.
+    pub some_value: Option<Name>,
     /// `u64` of `machine.lus`.
     pub u64_type: Option<GlobalId>,
     /// `nat` of `machine.lus`, which reads a `u64` as a `Nat`.

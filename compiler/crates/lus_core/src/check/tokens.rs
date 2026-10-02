@@ -18,8 +18,9 @@
 //!
 //! **A record in a cell.** A cell of a `type` of one constructor that
 //! refines no index, or of a tuple type, is the cells of its fields. A tuple
-//! type whose fields are all written `0` but the last is a value with the
-//! parameters of its type left out (`lang.md` 2.3): its cell is the cell of
+//! type whose last field is named `self`, with every other field erased, is
+//! a value with the parameters of its type left out (`lang.md` 2.3 and
+//! 2.13), a some-type: its cell is the cell of
 //! that value, so its fields are those of the type of the value, when that
 //! is a record, and it is no record when that is none. The parameters left
 //! out on the way stand before the fields, as variables their types name.
@@ -30,8 +31,9 @@
 //!
 //! **The type of the cell of a field** is the type of the field when that
 //! type names no other field and no parameter left out. When it does, it is
-//! the tuple type of what it names, erased, in the order it is declared, and
-//! then of the field itself: `(cap: 0 u64, buf: Ref(Array(T, nat(cap))))`.
+//! the some-type of what it names, erased, in the order it is declared, and
+//! then of the field itself as its value: `(cap: 0 u64, self:
+//! Ref(Array(T, nat(cap))))`.
 //! What one of those names is among them. A type names a field or a
 //! parameter that occurs in it as it stands under them, with no call of a
 //! definition unfolded.
@@ -393,8 +395,21 @@ struct Record {
     params: usize,
 }
 
-/// True for the binders of a tuple type that is a value with parameters of
-/// its type left out: every field is written `0` but the last.
+/// True for the binders of a some-type, a value with parameters of its
+/// type left out (`lang.md` 2.3 and 2.13): its last field is the value,
+/// named `self`, and every other field is erased. No field of the source
+/// has that name, so a tuple type written by hand, `(k: 0 u64, v: Point)`,
+/// is a record whatever its marks.
+pub fn is_some_type(cx: &Cx, binders: &[Binder]) -> bool {
+    let Some(value) = cx.signature().builtins().some_value else {
+        return false;
+    };
+    binders.last().is_some_and(|last| last.name == value) && leaves_out(binders)
+}
+
+/// True for binders that have the marks of a some-type: every field is
+/// written `0` but the last. The marks alone do not tell one: a tuple type
+/// written by hand may have them, and [`is_some_type`] reads the name.
 pub fn leaves_out(binders: &[Binder]) -> bool {
     match binders.split_last() {
         Some((last, left)) => {
@@ -420,7 +435,7 @@ fn record_of(cx: &Cx, ty: &Value, under: Under<'_>, rec: u32) -> Result<Option<R
         let (env, binders) = match force_at(cx, current, rec)? {
             Value::TupleTy(closure, _) => {
                 let binders = telescope(closure.telescope).ok_or(CoreError::BadId)?;
-                if leaves_out(&binders) {
+                if is_some_type(cx, &binders) {
                     // The cell is the cell of the value: its fields are
                     // those of the type of the value.
                     let mut env = closure.env.clone();
@@ -597,16 +612,23 @@ fn cell_of(
         let ty = named.field(field)?.ty.clone();
         return Ok(CellType { left_out, ty });
     }
+    let value = cx
+        .signature()
+        .builtins()
+        .some_value
+        .ok_or(CoreError::BadId)?;
     let mut binders = Vec::with_capacity(left_out.len().saturating_add(1));
     for (place, at) in left_out.iter().copied().chain([own]).enumerate() {
         let entry = named.entries.get(at).ok_or(CoreError::Malformed)?;
         let under = Lvl(depth.0.saturating_add(count(place)));
         let ty = quote_at(cx, under, &entry.ty, QuoteMode::Folded, rec)?;
-        let written = match at == own {
-            true => entry.written,
-            false => Written::Ghost,
+        // The field is the value of the some-type, under the name every
+        // some-type has for it.
+        let (name, written) = match at == own {
+            true => (value, entry.written),
+            false => (entry.name, Written::Ghost),
         };
-        binders.push(Binder::new(entry.name, ty, written, false));
+        binders.push(Binder::new(name, ty, written, false));
     }
     let telescope = cx.store_mut().add_telescope(&binders);
     let term = cx

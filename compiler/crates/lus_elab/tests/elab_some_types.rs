@@ -693,6 +693,55 @@ fn a_value_of_another_former_is_not_packed() {
     );
 }
 
+/// A tuple type written by hand is a record whatever its marks: no field of
+/// the source is named `self`, so `(k: 0 u64, v: Point)` is no some-type
+/// (`lang.md` 2.13). In a cell its field `v` is field 1, with a cell and an
+/// address of its own, and the fields of `v` are reached from there.
+#[test]
+fn a_tuple_with_an_erased_field_written_by_hand_is_a_record() {
+    let out = accepted(
+        "a_tuple_with_an_erased_field_written_by_hand_is_a_record",
+        "pub Point = type { pub Point(x: u64, y: u64) };\n\
+         pub demo = function (p: Ref((k: 0 u64, v: Point))) -> u64 {\n\
+         \x20   whole: Ref(Point) = p.v.ref;\n\
+         \x20   second: Ref(u64) = p.v.y.ref;\n\
+         \x20   0\n\
+         };\n",
+    );
+    assert!(
+        out.dump.contains("p.v.ref: Ref(Point) = p.v.ref;"),
+        "{}",
+        out.dump
+    );
+    assert!(
+        out.dump.contains("p.v.y.ref: Ref(u64) = p.v.ref.y.ref;"),
+        "{}",
+        out.dump
+    );
+}
+
+/// The cell of a field whose type names another field has a some-type,
+/// with the field as its value (`lang.md` 2.10): the address of `data` is a
+/// `Ref` of `Rows` at some `cap`.
+#[test]
+fn the_cell_of_a_field_that_names_another_is_of_a_some_type() {
+    let out = accepted(
+        "the_cell_of_a_field_that_names_another_is_of_a_some_type",
+        "pub Rows = type (n: u64) { pub Rows(count: u64) };\n\
+         pub Buf = type { pub Buf(cap: u64, data: Rows(cap)) };\n\
+         pub demo = function (p: Ref(Buf)) -> u64 {\n\
+         \x20   a = p.data.ref;\n\
+         \x20   0\n\
+         };\n",
+    );
+    assert!(
+        out.dump
+            .contains("a: Ref((cap: 0 u64, self: Rows(cap))) = p.data.ref;"),
+        "{}",
+        out.dump
+    );
+}
+
 /// A constructor that goes through a some-type has to say which value it
 /// builds: with nothing that fixes the parameter left out, it is not found.
 #[test]

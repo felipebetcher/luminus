@@ -2264,7 +2264,8 @@ checker does both, where a field or the whole is asked (section 4.6):
 - A read or a write of `p.f` asks the access to the cell of `f`, and cuts the
   access to `p` to get it. A field is written while the others stand.
 - The cell of a field whose type mentions other fields has the type of the
-  field with those fields left out, a some-type (section 2.3). In a `Vec`,
+  field with those fields left out, a some-type with the field as its value
+  (sections 2.3 and 2.13). In a `Vec`,
   `buf: Ref(Array(T, nat(cap)))` mentions `cap`, so the cell of `buf` takes a
   `Ref(Array(T, nat(c)))` at any `c`, and `mut vector.buf = to;` is accepted
   whatever the cell of `cap` holds then. The mend checks the fields against
@@ -2866,7 +2867,13 @@ function gives back several things, a value, a fact about it and a token:
 - **A some-type** is a tuple type: the parameters left out, in the order of the
   declaration, then the value (section 2.3). Packing a value is building that
   tuple, and a path, a pattern or a constructor that goes through to the value
-  is a projection of it. The core has no other form for it (section 5).
+  is a projection of it. The core has no other form for it (section 5). The
+  value is the field named `self`, and every other field is erased. `self` is
+  a word of the language (section 2.1), so no field of a program has that
+  name, and no tuple type written in a program is a some-type: `(k: 0 u64, v:
+  Point)` is a record whatever its marks. In a cell it is cut field by field,
+  and `p.v.ref` is the address of its field `v`. So is a result `(_: 0 X,
+  piece: T)`.
 
 Whether a parenthesized list is a tuple type, a tuple value or a pattern is
 read off its tokens, by the rule of `(` in section 2.1.
