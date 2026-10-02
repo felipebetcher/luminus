@@ -578,6 +578,17 @@ Found by the sixth pass, and not fixed:
   two forms for one thing. The core term of a call that found a token
   names the call before it, so a name grew with the body.
 
+- **The capture check reads a fact `Objective` through a private field.**
+  `objective_facts` in `lus_core/src/check/usage.rs` reads the fields of
+  every record in scope with no constructor visibility, where the hole of
+  the elaborator follows the path rule of 2.10. It accepts more, never
+  less. Carry visibility into `lus_core` or say in 3.8 that the fact is
+  read whatever the visibility.
+- **The layout of a closed record or tuple** is not read by the checker's
+  arithmetic (`lus_core/src/arith/layout.rs`), and the kernel reads it.
+- **Facts not stated yet**: `apart`, `agree`, `apart_ranges` (two tokens
+  in one call; pairs are quadratic in the accesses).
+
 ## `compiler/`, taken by the next agent of the backend lane
 
 - **The tables of the library are keyed by file and name, with any root**

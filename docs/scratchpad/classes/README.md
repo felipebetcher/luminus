@@ -327,17 +327,17 @@ Measured on the tree of this file, in the old language.
   integers on literals, reads every declaration from the signature and
   has the leave rule of `main`. Rule 6 of 1.3 holds for a value of class
   `1` as for a token: the flag that kept it off is gone.
-  Slice 2 is open. Seven programs build from source and run: `hello`,
-  `binary_search`, `exposed`, `files`, `counter`, `widths` and `heap`.
-  **`vec.lus` and `chain.lus` pass the checker and the kernel whole.** A
-  cell of static memory is a data symbol, and `bump` is a load, an add
-  and a store at a fixed address. A function whose result is a type is
-  erased whatever its binders are. Left of slice 2: `tagged.lus` (the
-  facts the checker states of a cell, in work) and `words.lus` (the bytes
-  of a cell: the moves are built; it waits for `size` as a number in 3.1,
-  for the decision of `Valid` of 3.5, and for the kernel on
-  `content_bytes`). `table.lus` went to slice 6 with the checker's
-  memory.
+  Slice 2 is open. Eight programs build from source and run: `hello`,
+  `binary_search`, `exposed`, `files`, `counter`, `widths`, `heap` and
+  `tagged`. **`vec.lus`, `chain.lus`, `bytes.lus` and `ghost.lus` pass the
+  checker and the kernel whole.** A cell of static memory is a data
+  symbol, and `bump` is a load, an add and a store at a fixed address. A
+  function whose result is a type is erased whatever its binders are. The
+  checker states `placed` of the accesses in scope, and `size` and
+  `align` of a closed type are numbers in 3.1 for the checker and the
+  kernel. Left of slice 2: `words.lus` (the decision of `Valid` of 3.5,
+  in work). `table.lus` went to slice 6 with the checker's memory. Slice
+  3 has started (`halves.lus`, in work).
 - The core and the elaborator have what the fifth pass of `lang.md` wrote:
   a mark before `match`, the class of a call and of a `match` that do not
   reduce, a `match` checked branch by branch, a mark read at each instance,
