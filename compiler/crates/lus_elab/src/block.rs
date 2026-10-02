@@ -769,6 +769,9 @@ pub(crate) fn settled(ctx: &mut Ctx, ty: &Value, depth: Lvl, rec: u32) -> Elab<O
             let below = match head {
                 Head::Var(level) => *level < depth,
                 Head::Global(_) => true,
+                // A part written as a literal names nothing: the part of a
+                // whole access is one.
+                Head::Form(form) => matches!(&**form, lus_core::value::FormValue::Part(_)),
                 _ => false,
             };
             if !below {

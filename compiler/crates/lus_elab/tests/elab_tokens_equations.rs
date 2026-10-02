@@ -217,3 +217,22 @@ fn an_address_with_no_equation_is_not_known_to_be_the_one_held() {
     );
     assert!(out.text.contains("is `q`"), "{}", out.text);
 }
+
+/// A branch of a `match` that reads a cell through a whole access leaves
+/// the access the read gives back (`lang.md` 2.6): its part is the literal
+/// `1`, which names nothing of the branch, so the token leaves it.
+#[test]
+fn a_branch_that_reads_through_a_whole_access_gives_it_back() {
+    passes(
+        "a_branch_that_reads_through_a_whole_access_gives_it_back",
+        "pub peek = function (at: Ref(u64), x: 0 u64, n: u64, access: Access(at, x))\n\
+         \x20   -> (value: u64, access) {\n\
+         \x20   value: u64 = match std.machine.eq_u64(a = n, b = n) {\n\
+         \x20       .Yes { at.deref }\n\
+         \x20       .No { n }\n\
+         \x20   };\n\
+         \x20   (value)\n\
+         };\n",
+        &[],
+    );
+}
