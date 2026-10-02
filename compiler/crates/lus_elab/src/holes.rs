@@ -41,10 +41,10 @@
 //! proposition keeps its own parameters there, since the goal speaks of them.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use lus_core::arith::certificate::{Certificate, check};
+use lus_core::arith::certificate::{Certificate, EndAt, FactRef, check};
 use lus_core::arith::rational::Rational;
 use lus_core::arith::translate::{
     Kind, NotInFragment, Translated, int_order, is_int, is_part, translate, translate_empty,
@@ -925,7 +925,7 @@ impl Decide<'_> {
         let mut locals = locals_of(scope, scope.depth);
         let found = {
             // A condition of a step is decided as a `Nat` leaf of 3.2 is:
-            // closed over the binders it needs where a branch defined some.
+            // closed over the binders it reads.
             let here: &Scope = scope;
             let mut close =
                 |cx: &mut Cx, goal: &Value, terms: &[TermId], evidence: Evidence| match closing(
@@ -2036,7 +2036,33 @@ impl Decide<'_> {
                 }
             }
         };
-        self.settle(cx, scope, goal, &translated, facts)
+        let (certificate, facts) = match self.settle(cx, scope, goal, &translated, facts)? {
+            Refuted::Proved(certificate, facts) => (certificate, facts),
+            failed => return Ok(failed),
+        };
+        // The decided hole holds the hypotheses its certificate names and no
+        // other (`lang.md` section 3). The problem is read again from those
+        // alone, and the certificate of that reading is the one it holds.
+        let named = named_hypotheses(&translated, &certificate);
+        let kept: Facts = facts
+            .iter()
+            .zip(0u32..)
+            .filter(|(_, at)| named.contains(at))
+            .map(|(fact, _)| fact.clone())
+            .collect();
+        if kept.len() == facts.len() {
+            return Ok(Refuted::Proved(certificate, facts));
+        }
+        // A reading that drops a hypothesis the certificate does not name
+        // has a refutation too. Where the search does not find it within
+        // its budget, the first reading stands with all it read.
+        let was = scope.unexplained.replace(true);
+        let again = self.refute_under(cx, levels, scope, goal, kept);
+        scope.unexplained.set(was);
+        Ok(match again? {
+            Refuted::Proved(certificate, kept) => Refuted::Proved(certificate, kept),
+            Refuted::Failed(_) => Refuted::Proved(certificate, facts),
+        })
     }
 
     /// Refutes the negation of one goal under exactly these facts, adding
@@ -3271,6 +3297,58 @@ fn read_of(scope: &Scope, held: &Facts) -> Facts {
     read
 }
 
+/// The hypotheses a certificate names: those that stated a fact or a
+/// difference a step or an end of it reads, each by its place in the list
+/// the problem was read from (`lang.md` 3.1).
+fn named_hypotheses(translated: &Translated, certificate: &Certificate) -> BTreeSet<u32> {
+    let mut found = BTreeSet::new();
+    let fact = |named: &FactRef, found: &mut BTreeSet<u32>| {
+        if let FactRef::Problem(at) = named
+            && let Some(Some(from)) = translated.facts.get(*at as usize)
+        {
+            found.insert(*from);
+        }
+    };
+    let mut todo = vec![certificate];
+    while let Some(step) = todo.pop() {
+        match step {
+            Certificate::Add { parts, then } => {
+                parts.iter().for_each(|(named, _)| fact(named, &mut found));
+                todo.push(then);
+            }
+            Certificate::AddRational { parts, then } => {
+                parts.iter().for_each(|(named, _)| fact(named, &mut found));
+                todo.push(then);
+            }
+            Certificate::Divide {
+                fact: named, then, ..
+            } => {
+                fact(named, &mut found);
+                todo.push(then);
+            }
+            Certificate::Use { guard, then, .. } => {
+                fact(guard, &mut found);
+                todo.push(then);
+            }
+            Certificate::Split { low, high, .. } | Certificate::SplitRational { low, high, .. } => {
+                todo.push(low);
+                todo.push(high);
+            }
+            Certificate::End(EndAt::Negative(named) | EndAt::NotPositive(named)) => {
+                fact(named, &mut found);
+            }
+            Certificate::End(EndAt::Differ { differ, up, down }) => {
+                if let Some(Some(from)) = translated.differ_from.get(*differ as usize) {
+                    found.insert(*from);
+                }
+                fact(up, &mut found);
+                fact(down, &mut found);
+            }
+        }
+    }
+    found
+}
+
 /// The proof terms of some facts, in order.
 fn terms_of(facts: &Facts) -> Vec<TermId> {
     facts.iter().map(|(term, _)| *term).collect()
@@ -3961,8 +4039,8 @@ fn pi_over(cx: &mut Cx, binders: &[Binder], result: TermId) -> TermId {
     )
 }
 
-/// A goal closed over only the locals it needs, for a hole under a branch
-/// that defined a name of the context (`lang.md` 2.6).
+/// A goal closed over only the locals it reads (`lang.md` section 3). A
+/// local that a branch defined is read as its definition (2.6).
 struct Closing {
     /// The goal, a closed `Pi` over the kept locals, or the goal itself when
     /// none is kept.
@@ -3992,6 +4070,10 @@ pub fn binder_order(mentions: &BTreeMap<Lvl, Vec<Lvl>>) -> Option<Vec<Lvl>> {
 /// with each definition itself read the same way. One round reads one more
 /// layer of definitions, and a chain of them is no longer than the scope.
 fn unfolding_env(cx: &mut Cx, depth: Lvl) -> Result<Env, CoreError> {
+    // With no definition every local reads as itself.
+    if !(0..depth.0).any(|at| cx.def(Lvl(at)).is_some()) {
+        return Ok(fresh_env(depth));
+    }
     let mut current: Vec<Value> = (0..depth.0)
         .map(|at| {
             cx.def(Lvl(at))
@@ -4089,8 +4171,8 @@ fn unfolded(cx: &mut Cx, depth: Lvl, unfold: &Env, value: &Value) -> Result<Term
     quote(cx, depth, &read, QuoteMode::Folded)
 }
 
-/// The goal of a hole closed over the locals it needs, when a branch defined
-/// a name of the context below `depth`, and `None` when none did.
+/// The goal of a hole closed over the locals it reads (`lang.md` section 3),
+/// and `None` when it cannot be written so.
 ///
 /// The goal and the proofs it reads are written with every definition
 /// unfolded, so a defined name is no binder. The binders are the locals they
@@ -4113,9 +4195,6 @@ fn closing(
     goal: &Value,
     hypotheses: &[TermId],
 ) -> Result<Option<Closing>, CoreError> {
-    if !(0..depth.0).any(|at| cx.def(Lvl(at)).is_some()) {
-        return Ok(None);
-    }
     // The definitions of the branches, the proofs of the scope and the types
     // of its binders are the same for every goal closed at this depth, so
     // each is read once.
@@ -4327,9 +4406,8 @@ fn decided_kept(
 }
 
 /// The value a metavariable of a decided hole takes, over the scope of the
-/// hole. Under a branch that defined a name it is a function of every binder
-/// of the metavariable that applies the decided hole to the locals its goal
-/// needs alone.
+/// hole. It is a function of every binder of the metavariable that applies
+/// the decided hole to the locals it reads alone (`lang.md` section 3).
 fn decided_meta(
     cx: &mut Cx,
     scope: &Scope,
@@ -4341,6 +4419,10 @@ fn decided_meta(
         return decided_value(cx, closed, terms, evidence);
     };
     let body = decided_kept(cx, &closing, evidence, scope.arity)?;
+    // Under no binder the metavariable is the term itself.
+    if scope.arity.0 == 0 {
+        return eval_at(cx, &Env::empty(), body, 0);
+    }
     let binders = scope_binders(cx, scope, scope.arity)?;
     let telescope = cx.store_mut().add_telescope(&binders);
     let function = cx

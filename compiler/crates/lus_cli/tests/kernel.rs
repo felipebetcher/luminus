@@ -565,6 +565,23 @@ fn accepted_over_the_library(name: &'static str, main: &'static str) {
     assert_eq!(codes, Vec::<String>::new());
 }
 
+/// A function of three hundred statements with a hole at each: every hole
+/// holds the hypotheses its certificate names and is closed over the locals
+/// they mention (`lang.md` section 3), so the kernel reads at each one what
+/// that hole proves and not the scope around it.
+#[test]
+fn the_kernel_checks_three_hundred_holes_of_one_function() {
+    let mut main =
+        String::from("steps = function (start: u64, small: 0 Lt(nat(start), 1000)) -> u64 {\n");
+    for at in 1..=300 {
+        main.push_str(&format!("    p{at}: Lt(nat(start), {}) = _;\n", 1000 + at));
+    }
+    main.push_str("    start\n};\n");
+    let codes =
+        lus_testkit::with_big_stack(move || codes_over_the_library("three_hundred_holes", &main));
+    assert_eq!(codes, Vec::<String>::new());
+}
+
 /// `nat(x)` and `int(x)` of a literal are that literal as a `Nat` and as an
 /// `Int`, at every width and at either sign (`lang.md` 2.11): each equation
 /// holds by `.Refl`, for the kernel as for the checker.

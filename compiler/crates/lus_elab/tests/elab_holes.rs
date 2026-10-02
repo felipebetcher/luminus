@@ -1242,9 +1242,10 @@ fn every_hole_of_the_binary_search_loop_is_decided() {
 
 #[test]
 fn a_hypothesis_bound_to_a_decided_hole_is_stored_with_that_hole_solved() {
-    // `fits` is bound to a hole, and the second hole reads it. What the
-    // second hole stores is a term of the core, which is fully explicit, so
-    // the unknown `fits` was made of is written as the decision it became.
+    // `fits` is bound to a hole, and the second hole reads it. What a hole
+    // stores is a term of the core, which is fully explicit, so no unknown
+    // is left in it. The second hole holds the one hypothesis its
+    // certificate names (`lang.md` section 3).
     let out = run("\
 pub extern lemma: function (a: Nat, b: Nat, proof: Lt(a, b)) -> u64;
 pub use_it = function (a: Nat, b: Nat, known: Lt(a, b)) -> u64 {
@@ -1262,7 +1263,7 @@ pub use_it = function (a: Nat, b: Nat, known: Lt(a, b)) -> u64 {
         .collect();
     assert!(with_meta.is_empty(), "{with_meta:#?}");
     let last = out.stored.last().map(|stored| stored.hypotheses.clone());
-    assert_eq!(last, Some(vec!["known".to_string(), "_".to_string()]));
+    assert_eq!(last, Some(vec!["known".to_string()]));
 }
 
 #[test]
@@ -1294,7 +1295,7 @@ pub use_it = function (n: u64, differ: Not(Eq(n, 0))) -> Nat {
     assert_eq!(
         found,
         vec![(
-            "function (_: 0 Eq(nat(n), nat(0))) { differ(nat_inj(_)); }".to_string(),
+            "function (_: 0 Eq(nat(n), 0)) { differ(nat_inj(_)); }".to_string(),
             Some("function (_: 0 Eq(nat(n), 0)) -> Empty".to_string()),
         )]
     );
@@ -1321,7 +1322,8 @@ fn a_lex_hole_whose_cases_read_different_facts_stores_them_all_once() {
     // The case that the first measure stays needs `nat(x)` and `nat(y)` to be
     // one, which the closure finds from `same` (`lang.md` 3.2); the case that
     // the second goes down needs `less` alone. Both certificates number the
-    // one list the hole stores, which holds each fact once.
+    // one list the hole stores, which holds each fact once: the equation the
+    // closure made of `same`, then `less`.
     let out = run("\
 pub use_it = function (x: u64, y: u64, a: Nat, b: Nat, same: Eq(x, y), less: Lt(a, b)) -> Nat {
     goes_down: Lex(Lt, Lt, (first = nat(y), second = a), (first = nat(x), second = b)) = _;
@@ -1337,7 +1339,12 @@ pub use_it = function (x: u64, y: u64, a: Nat, b: Nat, same: Eq(x, y), less: Lt(
     unique.sort();
     unique.dedup();
     assert_eq!(unique.len(), last.hypotheses.len(), "{last:#?}");
-    assert_eq!(last.hypotheses.first().map(String::as_str), Some("same"));
+    assert!(
+        last.hypotheses
+            .first()
+            .is_some_and(|term| term.contains("same")),
+        "{last:#?}"
+    );
     assert!(
         last.hypotheses.iter().any(|term| term == "less"),
         "{last:#?}"
