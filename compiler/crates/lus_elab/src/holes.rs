@@ -55,7 +55,7 @@ use lus_core::conv::{Conv, ConvAt, ConvMode, NoSolving, convert};
 use lus_core::depth::{Reach, depth_of, reaches};
 use lus_core::error::CoreError;
 use lus_core::eval::{
-    Cx, Unfolding, close_body, eval_at, force, force_at_with, open_telescope, project,
+    Cx, SavedDefs, Unfolding, close_body, eval_at, force, force_at_with, open_telescope, project,
 };
 use lus_core::ids::{
     CtorId, DecidedId, GlobalId, Ix, Lvl, Mark, MetaId, Name, Origin, TermId, TypeConId,
@@ -3341,11 +3341,18 @@ fn depends_on(
         return Ok(Vec::new());
     };
     let count = cx.store().telescope_len(closure.telescope);
-    let here: Vec<Value> = (0..count).map(|at| Value::var(Lvl(at))).collect();
+    // The type is closed and a branch may have defined a local of the hole:
+    // its parameters are opened past every such local, so none of them reads
+    // as one (`lang.md` 2.6).
+    let base = cx.past_defs().0;
+    let here: Vec<Value> = (0..count)
+        .map(|at| Value::var(Lvl(base.saturating_add(at))))
+        .collect();
+    let changed = base.saturating_add(count);
     let at = ConvAt {
         // The parameter that is changed takes a variable of its own, one past
         // the parameters themselves.
-        depth: Lvl(count.saturating_add(1)),
+        depth: Lvl(changed.saturating_add(1)),
         mode: ConvMode::Full,
         origin: Origin::CHECKER,
     };
@@ -3353,7 +3360,7 @@ fn depends_on(
     for number in 0..count {
         let mut other = here.clone();
         if let Some(slot) = other.get_mut(number as usize) {
-            *slot = Value::var(Lvl(count));
+            *slot = Value::var(Lvl(changed));
         }
         found.push(mentions(cx, levels, at, &closure, &here, &other, number)?);
     }
@@ -3417,15 +3424,27 @@ fn closed_goal(cx: &mut Cx, scope: &Scope, goal: &Value) -> Result<TermId, CoreE
 /// ones before it.
 fn scope_binders(cx: &mut Cx, scope: &Scope, count: Lvl) -> Result<Vec<Binder>, CoreError> {
     let mut binders: Vec<Binder> = Vec::with_capacity(count.0 as usize);
+    // A type is written under the binders before its own, so a binder it
+    // opens takes the number of a later local. What a branch said of that
+    // local is not said of the binder (`lang.md` 2.6): the types are written
+    // with no definition in force.
+    let held = cx.swap_defs(SavedDefs::default());
+    let mut written = Ok(());
     for at in 0..count.0 {
-        let ty = scope
-            .types
-            .get(at as usize)
-            .ok_or(CoreError::BadId)?
-            .clone();
-        let ty = quote(cx, Lvl(at), &ty, QuoteMode::Folded)?;
-        binders.push(binder_of(scope, at, ty));
+        let Some(ty) = scope.types.get(at as usize).cloned() else {
+            written = Err(CoreError::BadId);
+            break;
+        };
+        match quote(cx, Lvl(at), &ty, QuoteMode::Folded) {
+            Ok(ty) => binders.push(binder_of(scope, at, ty)),
+            Err(error) => {
+                written = Err(error);
+                break;
+            }
+        }
     }
+    cx.swap_defs(held);
+    written?;
     Ok(binders)
 }
 
@@ -3697,6 +3716,55 @@ fn closing(
     let Some(kept) = binder_order(&needs) else {
         return Ok(None);
     };
+    // The kept locals are numbered again from zero, and so are the locals
+    // the branches defined. Read under those definitions, a kept local would
+    // take what a branch said of the local that had its new number, and so
+    // would a field of a tuple type opened there (`lang.md` 2.6). Every
+    // definition is unfolded already, so the terms are moved with none in
+    // force.
+    let moving = Moving {
+        depth,
+        inner,
+        types: &types,
+        goal: goal_term,
+        proofs: &proofs,
+    };
+    let held = cx.swap_defs(SavedDefs::default());
+    let moved = moved_onto(cx, scope, &kept, &moving);
+    cx.swap_defs(held);
+    let (goal, written) = moved?;
+    Ok(Some(Closing {
+        goal,
+        hypotheses: written,
+        kept,
+    }))
+}
+
+/// What `closing` moves onto the kept locals: each written at `depth`, or at
+/// `inner` for a proof that names a parameter of the goal.
+struct Moving<'a> {
+    depth: Lvl,
+    inner: Lvl,
+    types: &'a BTreeMap<Lvl, TermId>,
+    goal: TermId,
+    proofs: &'a [(TermId, bool)],
+}
+
+/// The closed goal over the kept locals and the proofs under them. The
+/// caller puts every definition of a branch away first.
+fn moved_onto(
+    cx: &mut Cx,
+    scope: &Scope,
+    kept: &[Lvl],
+    moving: &Moving,
+) -> Result<(TermId, Vec<TermId>), CoreError> {
+    let Moving {
+        depth,
+        inner,
+        types,
+        goal: goal_term,
+        proofs,
+    } = *moving;
     // Each term is read again with the locals kept at the places they now
     // have; the others are never mentioned.
     let mut places: Vec<Value> = (0..depth.0).map(|_| Value::var(Lvl(0))).collect();
@@ -3724,7 +3792,7 @@ fn closing(
     });
     let under_inner = Lvl(under.0.saturating_add(inner.0.saturating_sub(depth.0)));
     let mut written = Vec::with_capacity(proofs.len());
-    for (proof, names_parameter) in proofs {
+    for &(proof, names_parameter) in proofs {
         let (places, under) = match names_parameter {
             true => (&places_inner, under_inner),
             false => (&places, under),
@@ -3737,11 +3805,7 @@ fn closing(
     } else {
         pi_over(cx, &binders, goal)
     };
-    Ok(Some(Closing {
-        goal,
-        hypotheses: written,
-        kept,
-    }))
+    Ok((goal, written))
 }
 
 /// A decided hole as a term of a scope, applied to the locals its closed goal
@@ -3994,7 +4058,12 @@ pub(crate) fn decides_a_hole(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> 
         return None;
     };
     let count = cx.store().telescope_len(closure.telescope);
-    let fresh: Vec<Value> = (0..count).map(|at| Value::var(Lvl(at))).collect();
+    // They are opened past every local a branch defined, so the head is
+    // never read as what a branch said of a local (`lang.md` 2.6).
+    let base = cx.past_defs().0;
+    let fresh: Vec<Value> = (0..count)
+        .map(|at| Value::var(Lvl(base.saturating_add(at))))
+        .collect();
     let result = close_body(cx, &closure, &fresh, 0).ok()?;
     decides_a_hole(cx, &result, rec.saturating_add(1))
 }

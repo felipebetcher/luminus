@@ -133,7 +133,6 @@ const STILL_REPORTS: &[(&str, &[Owed])] = &[
         ],
     ),
     ("tagged", &[("LUS3001", "examples/tagged.lus:37")]),
-    ("widths", &[("LUS7001", "examples/widths.lus:79")]),
     ("words", &[("LUS4018", "examples/words.lus:28")]),
 ];
 
