@@ -172,6 +172,17 @@ Found by the sixth pass, and not fixed:
 
 ## `compiler/`, taken by the next agent of the core lane
 
+- **Static memory, left by the code**: a cell whose value is an array
+  literal passes the checker and is LUS7001 in the kernel, as any key
+  given an array literal is (`pick(i = 1, table = [1, 2, 3])` with
+  `table: const Array(u32, 3)`): the checker wraps it as a `const` whose
+  value form is a list of contents. An operator inside the value
+  (`value = 4000 + 96`) is LUS2002. A field step through the name of a
+  cell (`mut point.y = 9;`) is LUS2011. A cell that fails to elaborate
+  makes `main` report LUS4018 where "not checked" is due. The closure of
+  3.2 can still emit a `cong` over a bare list under `Init(Array, x)`
+  where the goal itself is an equation between two contents of an array;
+  no cast asks that goal now.
 - **From the reads through a record at a part**: `known_at_index`
   defines `got` before the pattern, trusting that the core solves the
   same equation; the closed pass binds every `Let` with `push_defined`
@@ -797,6 +808,17 @@ The library states these, and the model proves another statement or none:
   of the language refuse. The files of `std` are the statement now.
 
 ## `docs/lang.md`, waiting
+
+- **Static memory, decided and not written** (2.2, 2.15, 4.2, 3.2, 8):
+  a call of `memory.static` that is not the whole value of a definition
+  at the top level is LUS2029, "stuck at `static`", and so is a bare
+  mention of `memory.static`; two cells of static memory are apart, a
+  fact the checker states of the two names with no token asked, so a
+  read of one through the access to the other is LUS4018 and not
+  LUS4008; `main` may leave any token at an address inside a cell of
+  static memory, an access to a field or a range of it and its `Shell`
+  included; `const T` on a binder of a function the checker runs makes a
+  binder written by name, not a key (the checker does so now).
 
 - **2.15 and the row of LUS2029** list three ways a `const` is stuck and
   none for an operation whose operands do not meet what it owes; the

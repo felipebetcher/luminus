@@ -327,18 +327,17 @@ Measured on the tree of this file, in the old language.
   integers on literals, reads every declaration from the signature and
   has the leave rule of `main`. Rule 6 of 1.3 holds for a value of class
   `1` as for a token: the flag that kept it off is gone.
-  Slice 2 is open. `exposed.lus` and `files.lus` build and run.
-  `chain.lus` passes the checker (the kernel refuses `drain`, a key given
-  a key). Of `vec.lus` everything passes the checker but `grow` (a result
-  left out at a nested exit) and `lend` (the mend inside the lambda of
-  the trade); the kernel refuses `set`, `push` and `free`, rightly: the
-  elaborator lifts an equation of lists to arrays by a `cong` where 2.10
-  asks `array_eq`. `tagged.lus` waits for the facts the checker states of
-  a cell (`placed`, section 4.6): none is stated yet. `counter.lus` waits
-  for `static`, in work; `table.lus` for a table that is a closed
-  computation; `words.lus` for the bytes of a cell; `widths.lus` for the
-  kernel (time, and a refusal of its `main`). `heap.lus` follows
-  `vec.lus`.
+  Slice 2 is open. `exposed.lus`, `files.lus` and `counter.lus` build
+  and run: a cell of static memory is a data symbol, and `bump` is a
+  load, an add and a store at a fixed address. `chain.lus` passes the
+  checker (the kernel refuses `drain`, a key given a key). Of `vec.lus`
+  everything passes the checker and the kernel but `grow` (a result left
+  out at a nested exit) and `lend` (the mend inside the lambda of the
+  trade), in work. A function whose result is a type is erased whatever
+  its binders are, in the text, the checker and the kernel. In work:
+  the facts the checker states of a cell (`tagged.lus`), a table computed
+  by the checker (`table.lus`), the bytes of a cell (`words.lus`), the
+  kernel on `widths.lus`. `heap.lus` follows `vec.lus`.
 - The core and the elaborator have what the fifth pass of `lang.md` wrote:
   a mark before `match`, the class of a call and of a `match` that do not
   reduce, a `match` checked branch by branch, a mark read at each instance,
