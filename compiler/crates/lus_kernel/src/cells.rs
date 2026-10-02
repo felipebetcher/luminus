@@ -756,7 +756,7 @@ pub(crate) fn content_list(
 ///
 /// | The list | Its length | The equation |
 /// |---|---|---|
-/// | `replicate(k, e)`, which `[e; k]` is | `k` | `length_replicate` |
+/// | `replicate(k, e)` | `k` | `length_replicate` |
 /// | `append(a, b)` | `add` of the two lengths | `length_append` |
 /// | `take(k, a)`, where `k` is decided at most the length of `a` | `k` | `length_take` |
 /// | `drop(k, a)` | `sub(length(a), k)`: it truncates | `length_drop` |
@@ -885,6 +885,16 @@ fn read_term_length(
         if let Some(read) = call_length(kernel, cx, id, &values, &mut inner)? {
             return Ok(read);
         }
+    }
+    // A literal is as long as it is written: `[a, b]` has its items, and
+    // `[e; k]` has `k` of them (`lang.md` 2.11).
+    match store.term(term) {
+        Some(Term::Repeat(_, _, count)) => return eval(kernel, cx.env(), count).map(Some),
+        Some(Term::List(_, items)) => {
+            let items = store.terms(items).len();
+            return Ok(Some(Value::new(ValueKind::Nat(items.into()))));
+        }
+        _ => {}
     }
     // What cannot be typed is refused where the whole list is typed.
     if let Ok(ty) = type_of(kernel, cx, term)
