@@ -1,9 +1,10 @@
 exit 1
-error[LUS4018]: there is no access here: no `memory.Access(back, _, _)` is in scope for `access`
-  --> examples/tagged.lus:53:13
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `Eq(rem(nat(address(at = cell'1.ref)), 2), 0)`, and these numbers break it
+  --> examples/tagged.lus:37:40
    |
-53 |     value = back.deref;
-   |             ^^^^^^^^^^
-   = binder: access
-   = request: memory.Access(back, _, _)
+37 |     free: Eq(rem(nat(number), 2), 0) = _;
+   |                                        ^
+   = goal: Eq(rem(nat(address(at = cell'1.ref)), 2), 0)
+   = hypotheses: 
+   = counterexample: nat(address(at = cell'1.ref)) = 1
 1 error

@@ -1,9 +1,1 @@
-exit 1
-error[LUS4018]: there is no access here: no `memory.Access(back, _, _)` is in scope for `access`
-  --> examples/exposed.lus:32:13
-   |
-32 |     value = back.deref;
-   |             ^^^^^^^^^^
-   = binder: access
-   = request: memory.Access(back, _, _)
-1 error
+exit 0

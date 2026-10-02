@@ -102,14 +102,13 @@ const STILL_REPORTS: &[(&str, &[Owed])] = &[
         "vec",
         &[
             ("LUS9003", "std/vec.lus:113"),
-            ("LUS4018", "std/vec.lus:255"),
+            ("LUS9002", "std/vec.lus:183"),
             ("LUS2001", "std/vec.lus:364"),
             ("LUS4018", "std/vec.lus:412"),
         ],
     ),
     ("arc_shared", &[("LUS9001", "examples/arc_shared.lus:68")]),
     ("counter", &[("LUS9001", "examples/counter.lus:20")]),
-    ("exposed", &[("LUS4018", "examples/exposed.lus:32")]),
     (
         "flag",
         &[
@@ -121,7 +120,7 @@ const STILL_REPORTS: &[(&str, &[Owed])] = &[
         "halves",
         &[
             ("LUS2002", "examples/halves.lus:67"),
-            ("LUS4018", "examples/halves.lus:77"),
+            ("LUS9001", "examples/halves.lus:77"),
         ],
     ),
     ("heap", &[("LUS4018", "examples/heap.lus:24")]),
@@ -138,7 +137,7 @@ const STILL_REPORTS: &[(&str, &[Owed])] = &[
             ("LUS2038", "examples/table.lus:66"),
         ],
     ),
-    ("tagged", &[("LUS4018", "examples/tagged.lus:53")]),
+    ("tagged", &[("LUS3001", "examples/tagged.lus:37")]),
     ("widths", &[("LUS7001", "examples/widths.lus:79")]),
     ("words", &[("LUS4018", "examples/words.lus:28")]),
 ];

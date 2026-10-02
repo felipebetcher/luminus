@@ -49,11 +49,13 @@ use lus_core::arith::translate::{
     Kind, NotInFragment, Translated, int_order, is_int, is_part, translate, translate_empty,
 };
 use lus_core::check::nosize::{NoSize, SizeReason, covers, is_hypothesis, no_size};
-use lus_core::check::typing::{Locals, type_of};
+use lus_core::check::typing::{Locals, field_type, type_of};
 use lus_core::conv::{Conv, ConvAt, ConvMode, NoSolving, convert};
 use lus_core::depth::{Reach, depth_of, reaches};
 use lus_core::error::CoreError;
-use lus_core::eval::{Cx, Unfolding, close_body, eval_at, force, force_at_with, open_telescope};
+use lus_core::eval::{
+    Cx, Unfolding, close_body, eval_at, force, force_at_with, open_telescope, project,
+};
 use lus_core::ids::{
     CtorId, DecidedId, GlobalId, Ix, Lvl, Mark, MetaId, Name, Origin, TermId, TypeConId,
 };
@@ -1988,8 +1990,106 @@ impl Decide<'_> {
             let at = u32::try_from(run.reasons.hypotheses.len()).unwrap_or(u32::MAX);
             run.reasons.hypotheses.push(fact.term);
             run.closure.merge(one, two, Reason::Hypothesis(at));
+            self.fields_of_an_equation(
+                cx,
+                levels,
+                scope,
+                &mut run,
+                (&ty, &left, &right),
+                fact.term,
+            )?;
         }
         Ok(run)
+    }
+
+    /// What an equation says of the fields of its two sides, where one side
+    /// is written with its fields: `Eq(e, (a, b))`, the hypothesis of the
+    /// branch that took `e` apart (`lang.md` 2.6), says that `e.first` is
+    /// `a`. It is congruence at the field (`lang.md` 3.2), and the field of
+    /// the side written out is the value by computation, so the equation of
+    /// the two is merged with `cong` of the hypothesis as its proof.
+    ///
+    /// A field whose type depends on the value it is a field of is left
+    /// out: `cong` proves nothing there.
+    fn fields_of_an_equation(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        run: &mut Run,
+        (ty, left, right): (&Value, &Value, &Value),
+        proof: TermId,
+    ) -> Result<(), CoreError> {
+        let Some(cong) = cx.signature().builtins().cong else {
+            return Ok(());
+        };
+        let written = |value: &Value| matches!(value, Value::Tuple(..) | Value::Ctor(..));
+        let one = force_at_with(cx, left.clone(), 0, Unfolding::No)?;
+        let two = force_at_with(cx, right.clone(), 0, Unfolding::No)?;
+        if !written(&one) && !written(&two) {
+            return Ok(());
+        }
+        let Some(names) = names_of_fields(cx, ty)? else {
+            return Ok(());
+        };
+        let depth = run.depth;
+        let fresh = Value::var(depth);
+        let at = ConvAt {
+            depth: Lvl(depth.0.saturating_add(1)),
+            mode: ConvMode::Full,
+            origin: Origin::CHECKER,
+        };
+        for (number, name) in names.into_iter().enumerate() {
+            let number = u32::try_from(number).unwrap_or(u32::MAX);
+            let (Ok((_, here)), Ok((_, there))) = (
+                field_type(cx, left, ty, number),
+                field_type(cx, &fresh, ty, number),
+            ) else {
+                continue;
+            };
+            if !convert(cx, levels, at, &here, &there, &mut NoSolving)?.is_equal() {
+                continue;
+            }
+            let (Ok(first), Ok(second)) = (
+                project(cx, left.clone(), number, name),
+                project(cx, right.clone(), number, name),
+            ) else {
+                continue;
+            };
+            let (Some(a), Some(b)) = (
+                self.curried(cx, levels, scope, run, &first)?,
+                self.curried(cx, levels, scope, run, &second)?,
+            ) else {
+                continue;
+            };
+            if a == b {
+                continue;
+            }
+            // cong(T, F, function (x: T) { x.field }, left, right, proof)
+            let whole = quote(cx, depth, ty, QuoteMode::Folded)?;
+            let part = quote(cx, depth, &here, QuoteMode::Folded)?;
+            let bound = cx.store_mut().add(Term::Var(Ix(0)), Origin::CHECKER);
+            let body = cx
+                .store_mut()
+                .add(Term::Proj(bound, number, name), Origin::CHECKER);
+            let telescope =
+                cx.store_mut()
+                    .add_telescope(&[Binder::new(name, whole, Written::None, false)]);
+            let family = cx
+                .store_mut()
+                .add(Term::Lam(telescope, body), Origin::CHECKER);
+            let from = quote(cx, depth, left, QuoteMode::Folded)?;
+            let to = quote(cx, depth, right, QuoteMode::Folded)?;
+            let args = cx
+                .store_mut()
+                .add_terms(&[whole, part, family, from, to, proof]);
+            let head = cx.store_mut().add(Term::Global(cong), Origin::CHECKER);
+            let term = cx.store_mut().add(Term::App(head, args), Origin::CHECKER);
+            let reason = u32::try_from(run.reasons.hypotheses.len()).unwrap_or(u32::MAX);
+            run.reasons.hypotheses.push(term);
+            run.closure.merge(a, b, Reason::Hypothesis(reason));
+        }
+        Ok(())
     }
 
     /// Merges the `Nat` terms that linear arithmetic proves equal
@@ -2781,6 +2881,31 @@ fn sides_of_equation(cx: &mut Cx, ty: &Value) -> Result<Option<(Value, Value, Va
         return Ok(None);
     };
     Ok(Some((at.clone(), left.clone(), right.clone())))
+}
+
+/// The names of the fields of a type that a path reads: a tuple type, or a
+/// type with one constructor (`lang.md` 2.10).
+fn names_of_fields(cx: &mut Cx, ty: &Value) -> Result<Option<Vec<Name>>, CoreError> {
+    let telescope = match force_at_with(cx, ty.clone(), 0, Unfolding::Yes)? {
+        Value::TupleTy(closure, _) => closure.telescope,
+        Value::TypeCon(id, _) => {
+            let Some(decl) = cx.signature().type_con(id) else {
+                return Ok(None);
+            };
+            let [only] = decl.ctors.as_slice() else {
+                return Ok(None);
+            };
+            match cx.signature().ctor(*only) {
+                Some(ctor) => ctor.fields,
+                None => return Ok(None),
+            }
+        }
+        _ => return Ok(None),
+    };
+    Ok(cx
+        .store()
+        .telescope(telescope)
+        .map(|binders| binders.iter().map(|binder| binder.name).collect()))
 }
 
 /// The type and the two sides of a hypothesis that refutes an equality.

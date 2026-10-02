@@ -6,13 +6,11 @@ error[LUS9003]: an error inside the compiler: the compiler found its own data wr
     |     ^^^
     = what: a core term that cannot be
 
-error[LUS4018]: there is no access here: no `memory.Access(front, replicate(nat(vector.buf.got.cap), Uninit))` is in scope for `to`
-   --> std/vec.lus:255:13
+error[LUS9002]: a term is too deep for the checker: this definition is deeper than the checker goes, or evaluates more calls than it counts
+   --> std/vec.lus:183:5
     |
-255 |             memory.move_array(count = cap, source = buf, target = front);
-    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    = binder: to
-    = request: memory.Access(front, replicate(nat(vector.buf.got.cap), Uninit))
+183 | pub grow = function (
+    |     ^^^^
 
 error[LUS2001]: type mismatch: expected `Array(T, index)`, found `List(Content(T))`
    --> std/vec.lus:364:13
