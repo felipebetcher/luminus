@@ -615,6 +615,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **Other precedents.** Rust's `const` is inlined and has no address, unlike `static`. Zig's `const` is comptime-known, and Zig has no code before `main`. C 6.6 and C23 `constexpr` evaluate during translation. Go's untyped constants have arbitrary precision, and Ada's static expressions are "evaluated at compile time, exactly". Lean's kernel reduces a definition.
 
+**`.ref` of the name of a cell of static memory is the address of a word that holds the address.** The name is the address of the cell, a value like any top-level name, and `.ref` of a top-level value is the address of that value in read-only static data. One rule covers `limit.ref`, `first.ref` with `first = counter;`, and `counter.ref`: a name and its alias mean the same. A writer who wanted the cell gets a `Ref(Ref(u64))` where a `Ref(u64)` is asked, and the mismatch names both types. Rejected: an error that says "the name is the address already". It would make `counter.ref` an error and `first.ref` a value, and it would leave no way to write what C writes `&ptr` for a pointer in static data.
+
 ## 3. Proofs
 
 **Lemmas are proved, not assumed.** An unproved lemma is a declaration in disguise.

@@ -7,6 +7,10 @@
 // constant. `current` is a cell that holds an address, and the program
 // writes another address into it.
 //
+// `first` is another name of `one`: its value is that address, so
+// `first.ref` is the address of a word of read-only static data that holds
+// the address of the cell.
+//
 // `main` reads each address from the table at run time and follows it: it
 // writes the cells through the addresses it read, and reads the constant
 // through its `Frozen`, which is in scope where the address of the element
@@ -26,11 +30,12 @@ table: Array(u64, 4) = [1, 2, 4, 8];
 
 places: Array(memory.Ref(u64), 4) = [one, two, cell.right.ref, table[3].ref];
 current = memory.static(value = two, T = memory.Ref(u64));
+first = one;
 
 main = function (host: Host) -> (host) {
-    first_at = places[0].ref;
-    first = first_at.deref;
-    mut first.deref = 11;
+    start_at = places[0].ref;
+    start = start_at.deref;
+    mut start.deref = 11;
 
     field_at = places[2].ref;
     field = field_at.deref;
@@ -47,6 +52,10 @@ main = function (host: Host) -> (host) {
     mut current.deref = one;
     again = current.deref;
     eleven = again.deref;
+
+    word_at = first.ref;
+    through = word_at.deref;
+    mut through.deref = 12;
 
     match before == 6 {
         .Yes { puts(text = "the addresses in the table are followed"); }

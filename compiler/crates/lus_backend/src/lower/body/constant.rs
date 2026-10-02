@@ -24,7 +24,7 @@ use lus_core::value::Value;
 
 use super::super::leaves::Leaves;
 use super::super::{LowerError, NoLayout};
-use super::{Lowering, Out, Tail, Walk, alias_target, disagree, internal};
+use super::{Lowering, Out, Tail, Walk, alias_target, alias_target_once, disagree, internal};
 use crate::rir::{Block, DataId, Datum, End, Lay, Op, Ty};
 
 impl Lowering<'_> {
@@ -120,7 +120,7 @@ impl Lowering<'_> {
         origin: Origin,
         rec: u32,
     ) -> Result<DataId, LowerError> {
-        let global = alias_target(self.cx, global);
+        let global = self.constant_target(global);
         if let Some(found) = self.constants.get(&global) {
             return Ok(*found);
         }
@@ -140,6 +140,28 @@ impl Lowering<'_> {
             .map_err(|_| internal(origin, "the runtime IR refused a constant"))?;
         self.constants.insert(global, made);
         Ok(made)
+    }
+
+    /// The definition whose value the constant `global` is: the one its
+    /// aliases end at. A name with no value, the name of a cell of static
+    /// memory or a declared value, is an address and not a definition, so
+    /// the alias of one is itself the constant: its value is that address
+    /// (`lang.md` 2.15).
+    fn constant_target(&self, global: GlobalId) -> GlobalId {
+        let mut at = global;
+        // A name is in scope after its definition, so the aliases end.
+        loop {
+            let next = alias_target_once(self.cx, at);
+            let defined = self
+                .cx
+                .signature()
+                .global(next)
+                .is_some_and(|decl| decl.body.is_some());
+            if next == at || !defined {
+                return at;
+            }
+            at = next;
+        }
     }
 
     /// What a place of static data that holds a closed value form of the

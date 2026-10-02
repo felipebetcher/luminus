@@ -403,7 +403,7 @@ fn write_move(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> E
             params,
         } => mend(ctx, made, shell, (asked.as_ref(), params), expected, body),
         Kind::CutDevice { token, to } => cut_device(ctx, made, token, to.as_ref(), expected, body),
-        Kind::MendDevice { at } => mend_device(ctx, made, at, 0, expected, body),
+        Kind::MendDevice { at } => mend_device(ctx, made, at, 0, body),
         Kind::Halve { token } => split(ctx, made, token, None, expected, body),
         Kind::Split { token, part, rest } => {
             split(ctx, made, token, Some((part, rest)), expected, body)
@@ -816,7 +816,6 @@ fn mend_device(
     made: &Move,
     at: &Value,
     nested: u32,
-    expected: &Value,
     body: Rest<'_>,
 ) -> Elab<TermId> {
     let Some(device) = ctx.cx().signature().builtins().device else {
@@ -867,8 +866,8 @@ fn mend_device(
         if device_inside(ctx, address)? {
             let inner = address.clone();
             let next = nested.saturating_add(1);
-            return mend_device(ctx, made, &inner, next, expected, &mut |ctx| {
-                mend_device(ctx, made, at, next, expected, &mut *body)
+            return mend_device(ctx, made, &inner, next, &mut |ctx| {
+                mend_device(ctx, made, at, next, &mut *body)
             });
         }
         let binder = &made.binder;

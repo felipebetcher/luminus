@@ -723,7 +723,7 @@ fn check_datum(
             }
             Datum::Field { .. } | Datum::Elem { .. } => {
                 if want != Ty::Ptr {
-                    report(errors, at, wrong.clone());
+                    report(errors, at, wrong);
                 }
                 // Each step inwards names a struct and a field it has, or
                 // what an element holds, and the walk ends at a symbol.

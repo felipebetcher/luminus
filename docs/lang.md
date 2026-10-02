@@ -3620,6 +3620,18 @@ memory has such an address: a declared value, the name of a cell of static
 memory (section 2.2), `.ref` of a constant. As a key it compiles the body once
 per address.
 
+Such an address is a value form, so a constant or a cell of static memory
+may hold one: `places: Array(Ref(u64), 2) = [counter, table[3].ref];` is a
+table of two address constants, which the linker resolves (section 5).
+
+The name of a cell of static memory, and a declared value of type `Ref(T)`,
+is the address already: `counter` is the address of the cell, and no step
+is written to get it. The name is a constant whose value is that address,
+as `first = counter;` is. So `.ref` of it is `.ref` of a constant:
+`counter.ref` and `first.ref` are a `Ref(Ref(u64))`, the address of a word
+of read-only static data that holds the address of the cell, with its
+`Frozen`. Neither is the address of the cell.
+
 **A closed computation.** A maximal subterm of code that runs, of class `1` or
 `*` in a position that runs, that is closed and is not a value form is a
 **closed computation**. Without `const` it is an error at that subterm

@@ -292,12 +292,12 @@ pub main = function (host: Host) -> (host) {
 };
 ";
 
+/// What stands in the place of a mend, given its address and its parts.
+type Mended<'a> = &'a dyn Fn(&mut TermStore, TermId, Vec<TermId>) -> (TermId, Vec<TermId>);
+
 /// Rewrites every mend of the program: `change` is given the address and
 /// the parts of one, and gives those of what stands in its place.
-fn rewrite_mends(
-    store: &mut TermStore,
-    change: &dyn Fn(&mut TermStore, TermId, Vec<TermId>) -> (TermId, Vec<TermId>),
-) {
+fn rewrite_mends(store: &mut TermStore, change: Mended) {
     let mut found = 0;
     for number in 0..store.term_count() {
         let term = TermId::new(number);
