@@ -140,7 +140,7 @@ fn an_address_whose_field_would_be_null_is_refused() {
          \x20   (to = top) = memory.with_address(at, a = 18446744073709551608);\n\
          \x20   (found = .Some(value = top.second.ref))\n\
          };\n",
-        "Lt(add(18446744073709551608, size(Pair)), 18446744073709551616)",
+        "Lt(18446744073709551624, 18446744073709551616)",
     );
 }
 
@@ -213,7 +213,7 @@ fn a_tag_with_no_access_in_scope_is_refused() {
          \x20   (to) = memory.with_address(at, a = memory.address(at) + 1);\n\
          \x20   (to)\n\
          };\n",
-        "size(u64)",
+        "Lt(add(nat(sum), 8), 18446744073709551616)",
     );
 }
 

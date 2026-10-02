@@ -455,6 +455,93 @@ fn names_a_local(
     Ok(false)
 }
 
+/// The first level of the variables that stand for the fields of a tuple
+/// type while `names_a_variable` reads it. No local is that deep.
+const FIELDS: u32 = 1 << 30;
+
+/// The layout of the type `ty` where conversion computes `size(ty)` and
+/// `align(ty)` (`lang.md` 2.10): `ty` is closed and section 5 states its
+/// layout. Conversion knows no context, so a type is closed here when it
+/// names no variable at all, and its fields are read under no local.
+///
+/// A declared type that is asked inside its own layout holds itself, and
+/// has none.
+pub(crate) fn closed_layout(kernel: &mut Kernel, ty: &Value) -> Result<Option<Layout>, Refusal> {
+    let ty = whnf(kernel, ty)?;
+    if names_a_variable(kernel, Lvl(FIELDS), &ty, LAYOUT_DEPTH)? {
+        return Ok(None);
+    }
+    let former = match ty.kind() {
+        ValueKind::TypeCon(id, _) => Some(*id),
+        _ => None,
+    };
+    if let Some(id) = former {
+        if kernel.sizing.contains(&id) {
+            return Ok(None);
+        }
+        kernel.sizing.push(id);
+    }
+    let mut left = LAYOUT_TYPES;
+    let found = lay(kernel, &Context::new(), &ty, LAYOUT_DEPTH, &mut left);
+    if former.is_some() {
+        kernel.sizing.pop();
+    }
+    found
+}
+
+/// Whether a type names a variable as it is written (`lang.md` 3.1): in an
+/// argument, in an element or a length, or in the type of a field of a
+/// tuple type. The fields of a tuple type are read one by one, the fields
+/// before each standing as variables from `above` on, which are no local.
+/// A part that is read no further names a variable when it holds one.
+fn names_a_variable(
+    kernel: &mut Kernel,
+    above: Lvl,
+    ty: &Value,
+    depth: u32,
+) -> Result<bool, Refusal> {
+    if ty.reach().mentions_none() {
+        return Ok(false);
+    }
+    let Some(depth) = depth.checked_sub(1) else {
+        return Ok(true);
+    };
+    let ty = whnf(kernel, ty)?;
+    let parts: Vec<Value> = match ty.kind() {
+        ValueKind::Var(lvl, spine) => {
+            return Ok(!(spine.is_empty() && (FIELDS..above.0).contains(&lvl.0)));
+        }
+        ValueKind::TupleTy(telescope, _) => {
+            let list = binders(kernel, telescope, Origin::CHECKER)?;
+            let fields = fresh(above, list.len());
+            let count = u32::try_from(list.len()).unwrap_or(u32::MAX);
+            let past = Lvl(above.0.saturating_add(count));
+            for (at, binder) in list.iter().enumerate() {
+                let before = fields.get(..at).unwrap_or(&[]);
+                let field = eval::binder_type(kernel, telescope, binder, before)?;
+                if names_a_variable(kernel, past, &field, depth)? {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        }
+        ValueKind::Array(elem, len) => vec![elem.clone(), len.clone()],
+        ValueKind::TypeCon(_, args) => args.to_vec(),
+        ValueKind::Global(_, spine) => match spine.as_slice() {
+            [] => return Ok(false),
+            [Elim::App(args)] => args.to_vec(),
+            _ => return Ok(true),
+        },
+        _ => return Ok(true),
+    };
+    for part in &parts {
+        if names_a_variable(kernel, above, part, depth)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// The layout of the type `ty` as `layout` reads it, with no look at the
 /// locals it mentions: a type written under locals holds them even where no
 /// field of it reads one, and a part that does read one has no layout by

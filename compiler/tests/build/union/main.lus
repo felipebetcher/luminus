@@ -1,0 +1,48 @@
+// A union: one cell of eight bytes, read as a `u64` and as two `u32`
+// (lang.md 2.10).
+//
+// There is no union type. A union is a cell of bytes: `bytes_of` gives the
+// address of the bytes of a cell, and `value_at` the address of a cell of
+// another type over the same bytes. `size(u64)` and `size(Halves)` are both
+// 8, so the two cells stand over one `Array(Byte, 8)` and no cast is
+// written. The checker goes from the access to one cell to the access to
+// its bytes, and from there to the other cell, where each is asked.
+//
+// The bytes are frozen first: eight numbers are a `u64`, and two `u32`. The
+// order of the bytes is the target's, so the checker knows no value read
+// through the other view, and the sums below wrap by name.
+//
+// The cell is written as a `u64` and read as two `u32`, then written as
+// two `u32` and read as a `u64`. Where the low byte is first, the program
+// exits with 1 + 2 + 4 + 3.
+
+(Host, exit) = std.effects;
+bytes = std.bytes;
+
+Halves = type {
+    Halves(low: u32, high: u32),
+};
+
+main = function (host: Host) -> (host) {
+    // 0x0000000200000001: the low half holds 1 and the high half 2.
+    word: u64 = 8589934593;
+    raw = bytes.bytes_of(at = word.ref);
+    (values) = bytes.freeze_bytes(count = 8, at = raw);
+    halves = bytes.value_at(raw, T = Halves);
+
+    // Written as a u64, read as two u32.
+    (to = low) = convert(x = halves.low, sign = .Unsigned, width = .W64);
+    (to = high) = convert(x = halves.high, sign = .Unsigned, width = .W64);
+
+    // Written as two u32, read as a u64: 0x0000000300000004.
+    mut halves.low = 4;
+    mut halves.high = 3;
+    whole = word;
+    (result = top) = shr(a = whole, b = 32);
+    (result = bottom) = and(a = whole, b = 255);
+
+    (sum = first) = add_wrap(a = low, b = high);
+    (sum = second) = add_wrap(a = top, b = bottom);
+    (sum = status) = add_wrap(a = first, b = second);
+    exit(status);
+};

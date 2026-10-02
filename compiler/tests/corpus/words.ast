@@ -147,15 +147,6 @@
                     (arg text
                       (str "the eight bytes fold to another number"))))))))
         (let
-          (name same_address)
-          (call
-            (path
-              (name bytes)
-              value_at_bytes_of)
-            (arg at
-              (address_of
-                (name word)))))
-        (let
           (name back)
           (name word))
         (expr

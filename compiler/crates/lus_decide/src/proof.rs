@@ -490,6 +490,15 @@ const MAX_CALLS: u64 = 1_000_000;
 ///
 /// It is public so that the reading can be tested on its own.
 pub fn computed(cx: &Cx, value: Value, rec: u32) -> Result<Value, CoreError> {
+    // A `bitwise` is kept where it stands, as 3.1 keeps it (`lang.md` 3.1):
+    // its body counts down a closed width, and each step names both
+    // arguments twice, so what it unfolds to is a tree of `pow2` of the
+    // width nodes.
+    if let Value::Unfold(UnfoldHead::Global(id), _, _) = &value
+        && cx.signature().builtins().bitwise == Some(*id)
+    {
+        return Ok(value);
+    }
     // A definition that calls itself twice at each step is not deep and
     // never ends, so the calls of one reading are counted too.
     let allowed = cx.work_left();

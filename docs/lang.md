@@ -2671,9 +2671,17 @@ pub array_eq = function (T: Type, n: Nat, a: 0 Array(T, n), b: 0 Array(T, n),
 
 **Size and alignment.** `size(T)` of `memory.lus` is the size of `T` in bytes
 by the layout of section 5, a `Nat`, and `align(T)` beside it is the alignment
-of `T` in bytes. Each is an erased function. 3.1 reads each as a closed number
-when `T` is closed, and as an atom otherwise. `Lt(0, size(T))` says that a cell
-of `T` has a size. `size(Array(T, n))` is above zero exactly when `n` and
+of `T` in bytes. Each is an erased function. At a closed `T` (section 3.1)
+whose layout section 5 states, each computes to its number, in conversion as
+in arithmetic: `size(u64)` is `8`, as `add(4, 4)` is. So `Array(Byte,
+size(u64))`, `Array(Byte, 8)` and `Array(Byte, size(Halves))`, with `Halves`
+a record of two `u32`, are one type, and no cast goes between them. At a `T`
+that is not closed the call is stuck: it is no number to conversion, and an
+atom to 3.1. `size(Ref(T))` with `T` a parameter is stuck too. A substitution
+that closes `T` lets it compute. A `size(T)` or an `align(T)` that the layout
+of `T` itself asks is stuck: a type that holds itself has no layout (section
+5). Both checkers compute the same layout from section 5. `Lt(0, size(T))`
+says that a cell of `T` has a size. `size(Array(T, n))` is above zero exactly when `n` and
 `size(T)` are, and 3.1 knows it for a `T` and an `n` that are not closed.
 
 **Parts.** `Part` is the positive rationals, a declared type of class `0`.
@@ -4001,7 +4009,8 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   not closed, an `int(x)` of a signed type whose width is not closed, an
   `int_mul` of two terms that are not literals, an
   `int_op` whose `op` is not closed. `size(T)` and `align(T)` at a closed `T` are
-  the closed numbers the layouts of section 5 give, and atoms where `T` is
+  the closed numbers the layouts of section 5 give, the numbers they
+  compute to in conversion, and atoms where `T` is
   not closed (section 2.10). A type is closed when it names no local as
   it is written: in an argument, in the element or the length of an array,
   or in the type of a field of a tuple type. So `(low: u8, high: u64)` is
@@ -4515,6 +4524,9 @@ scope, and the hypothesis `Eq(e, .C(fields))` of each branch (section 2.6).
   of that list by computation, and `cong` at `contents` proves the step.
 - No congruence is taken under a call that is no term (rule 6 of 1.3): its
   result is a new value, and two such calls with equal arguments are not equal.
+- A call of `bitwise` is read as it is written, and is not computed: it is
+  the atom that 3.1 reads it as. Two of them are equal when their arguments
+  are.
 
 The outcome is a proof or an error, with no heuristic, and the error shows the
 two normal forms and the first place where they differ (LUS3002). The procedure
@@ -5777,6 +5789,17 @@ Where the bytes are `to_bytes(value)` of a `value` of `T`, the content is
 `value`, by the law `from_to_bytes`: what `copy_bytes` leaves in a cell is the
 value that was copied. A request at a field of the cell takes the bytes as the
 cell first.
+`raw` may be a range of an array of bytes. The access that covers the range
+is cut at it first, as a request at the range cuts it, and the access to the
+range is the bytes of the cell.
+The way back is the same move. Where the access to a cell at `value_at(raw)`
+is held, and a request is at `raw`, at the array `raw` is a range of or at
+another range of it, at another cell over those bytes, or at the cell they
+are the `bytes_of`, the checker takes the cell as its bytes first: `as_bytes`,
+then the law `bytes_of_value_at`, which brings the access to `raw`. A cell
+that was cut by field is mended first. So two cells of two types over the
+same bytes are read and written in turn, with no call: that is a union
+(section 2.10).
 Where the bytes are all `.Uninit` the move is `as_uninit`: it owes
 `Aligned(T, raw)` and no `Valid`, and the content is `.Uninit`. A request
 that asks the cell `.Uninit`, and the end of the cell of a local, read no

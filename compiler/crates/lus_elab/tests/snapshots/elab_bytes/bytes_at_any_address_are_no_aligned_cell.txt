@@ -4,5 +4,5 @@ error[LUS3001]: an arithmetic hole fails: this hole has to prove `Aligned(u32, r
 18 |     (count) = peek_half(at = bytes.value_at(raw, T = u32));
    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = goal: Aligned(u32, raw)
-   = hypotheses: 
+   = hypotheses: placed(access).aligned, placed(access).inside
    = counterexample: nat(address(at = raw)) = 1

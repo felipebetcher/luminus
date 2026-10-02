@@ -1,0 +1,29 @@
+// A `u32` at an odd offset of a buffer of bytes (lang.md 2.10).
+//
+// `Unaligned(u32)` is a `u32` at alignment 1, so a cell of it stands at any
+// address: here over the four bytes from offset 1 of a buffer of eight.
+// `size(Unaligned(u32))` is 4, so the range of four bytes is the bytes of
+// the cell and no cast is written. The checker cuts the access to the
+// buffer at the range and takes those bytes as the cell, where the cell is
+// written and where it is read. The store and the load are at alignment 1.
+//
+// The four bytes are frozen first: they are numbers, so they are a `u32`
+// where the cell is asked. What is read back is what was packed, the law
+// `unpack_pack`, and the program exits with it: 30.
+
+(Host, exit) = std.effects;
+memory = std.memory;
+bytes = std.bytes;
+(Unaligned) = std.bytes;
+
+main = function (host: Host) -> (host) {
+    word: u64 = 0;
+    buffer = bytes.bytes_of(at = word.ref);
+    (piece) = memory.slice(at = buffer, from = 1, count = 4);
+    (values) = bytes.freeze_bytes(count = 4, at = piece);
+    field = bytes.value_at(raw = piece, T = Unaligned(u32));
+    mut field.deref = bytes.pack(item = 30);
+    length = bytes.unpack(item = field.deref);
+    (to = status) = convert(x = length, sign = .Unsigned, width = .W64);
+    exit(status);
+};

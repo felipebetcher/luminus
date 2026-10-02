@@ -1167,6 +1167,7 @@ pub fn reducible(kernel: &Kernel, value: &Value) -> bool {
                 || (machine(kernel, *id).is_some() && matches!(spine.first(), Some(Elim::App(_))))
                 || (part_function(kernel, *id).is_some()
                     && matches!(spine.first(), Some(Elim::App(_))))
+                || (layout_function(kernel, *id) && matches!(spine.first(), Some(Elim::App(_))))
         }
         ValueKind::Fix(id, _, spine) => {
             kernel
@@ -1225,6 +1226,8 @@ fn unfold_head(
                 } else if let Some(computed) = literal_rule(kernel, *id, spine)? {
                     computed
                 } else if let Some(computed) = part_rule(kernel, *id, spine)? {
+                    computed
+                } else if let Some(computed) = layout_rule(kernel, *id, spine)? {
                     computed
                 } else {
                     match unfold_global(kernel, *id, spine)? {
@@ -1334,6 +1337,47 @@ enum Builtin {
 /// limit of the compiler: the number would not fit the memory of the
 /// kernel.
 pub const MAX_POW2: u32 = 1 << 16;
+
+/// True of `size` and `align` of `memory.lus`.
+fn layout_function(kernel: &Kernel, id: GlobalId) -> bool {
+    let builtins = kernel.signature.builtins();
+    builtins.size == Some(id) || builtins.align == Some(id)
+}
+
+/// `size(T)` or `align(T)` of a closed type, as the number the layout of
+/// section 5 gives it (`lang.md` 2.10), with the rest of the spine run on
+/// the result. `None` when the global is neither, or the type is not closed
+/// or has no layout: the call is then stuck, since each is declared with no
+/// body.
+fn layout_rule(
+    kernel: &mut Kernel,
+    id: GlobalId,
+    spine: &[Elim],
+) -> Result<Option<Value>, Refusal> {
+    if !layout_function(kernel, id) {
+        return Ok(None);
+    }
+    let Some((Elim::App(args), rest)) = spine.split_first() else {
+        return Ok(None);
+    };
+    let [of] = args.as_slice() else {
+        return Ok(None);
+    };
+    let Some(layout) = crate::size::closed_layout(kernel, of)? else {
+        return Ok(None);
+    };
+    let number = match kernel.signature.builtins().size == Some(id) {
+        true => layout.size,
+        false => layout.align,
+    };
+    replay(
+        kernel,
+        Value::new(ValueKind::Nat(number)),
+        rest,
+        Origin::CHECKER,
+    )
+    .map(Some)
+}
 
 /// Which literal rule computes a call of this global, if one does.
 fn builtin(kernel: &Kernel, id: GlobalId) -> Option<Builtin> {
