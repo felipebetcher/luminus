@@ -88,19 +88,29 @@ Section cells.
 
   (** Every cell an allocation makes is marked, for ever, with the first
       cell of the allocation and its length. So a cell says where it is.
-      The first cell of an allocation is at offset 0 of its block: the
-      machine allocates no other. The mark also names the ghost state of
-      the block and of the cell. *)
+      The first cell of an allocation is at offset 0 of its block, and the
+      block ends below [2^64]: the machine allocates no other. The mark
+      also names the ghost state of the block and of the cell. *)
   Definition in_block c : vProp :=
     ∃ (base : loc) (n : nat) (γ γc γt : gname),
       meta c memN (base, n, γ, γc, γt) ∗
-      ⌜c.1 = base.1 ∧ (base.2 ≤ c.2 < base.2 + n)%Z ∧ base.2 = 0%Z⌝.
+      ⌜c.1 = base.1 ∧ (base.2 ≤ c.2 < base.2 + n)%Z ∧ base.2 = 0%Z ∧
+       (addr base + n < 2 ^ 64)%Z⌝.
 
   (** A marked cell is at an offset that is not negative, so its number is
       the number of the first cell of its block plus its offset, and it is
       not the zero. *)
   Lemma in_block_offset c : in_block c ⊢ ⌜(0 ≤ c.2)%Z⌝.
   Proof. iIntros "(%base & %n & %γ & %γc & %γt & _ & %H)". iPureIntro. lia. Qed.
+
+  (** Its number is above zero and below [2^64], and so is the number of
+      the address one past it, but for the zero. *)
+  Lemma in_block_number c : in_block c ⊢ ⌜(0 < addr c ∧ addr c + 1 < 2 ^ 64)%Z⌝.
+  Proof.
+    iIntros "(%base & %n & %γ & %γc & %γt & _ & %H)". iPureIntro.
+    destruct H as (Hb & Hin & H0 & Hend). pose proof (place_pos base.1).
+    rewrite /addr in Hend. rewrite /addr Hb. lia.
+  Qed.
 
   (** The part [q] of the cell [c], which holds the word [w]. *)
   Definition cell c q w : vProp := c ↦{q} w ∗ in_block c.
@@ -709,7 +719,7 @@ Section cells.
   Proof.
     iIntros (? Φ) "_ Post". iApply wp_fupd.
     wp_apply (wp_new_offset with "[//]"); [done|lia|].
-    iIntros (l) "(Hf & Hl & Hm)". rewrite Nat2Z.id.
+    iIntros (l) "(%Hnum & Hf & Hl & Hm)". rewrite Nat2Z.id.
     destruct n as [|n].
     { iApply "Post". by rewrite /rests /= cells_nil fills_nil. }
     iDestruct "Hf" as "[[Hf %Hl0]|%]"; [|done].
@@ -728,7 +738,7 @@ Section cells.
         [done|].
       iModIntro. iSplit; [by iExists γc, γt|]. iSplitR; [|iSplitL "Hc"].
       - iExists l, (S n), γ, γc, γt. iFrame "Hm". iPureIntro. simpl.
-        split; [done|]. split; [lia|done].
+        split; [done|]. split; [lia|]. split; [done|]. lia.
       - iExists l, (S n), γ, γc, γt. by iFrame.
       - iExists l, (S n), γ, γc, γt. by iFrame. }
     rewrite !big_sepL_sep. iDestruct "Hm" as "(#Hm & #Hb & Hc & Ht)".

@@ -130,24 +130,30 @@ Section numbers.
     - iIntros "(H1 & H2 & Post) !>". iApply ("Post" with "H1 H2").
   Qed.
 
-  (** [placed]: the address of an access to a cell is not null, it is
-      inside its allocation, and its number is the number of the first cell
-      of its allocation plus its index there. The first cell of an
-      allocation is at offset 0 of its block, so its number is [place] of
-      the block, and the index of a cell is its offset. The address is
-      aligned for every type: a number counts cells. *)
+  (** [placed]: the address of an access to a cell is not null, the cell
+      ends below [2^64], it is inside its allocation, and its number is the
+      number of the first cell of its allocation plus its index there. The
+      first cell of an allocation is at offset 0 of its block, so its number
+      is [place] of the block, and the index of a cell is its offset. The
+      address is aligned for every type: a number counts cells. *)
   Lemma placed T l (c : content T) q :
     (0 < ty_size T)%nat →
     access T l c q ⊢
-    ⌜(0 < addr l)%Z ∧ (0 ≤ l.2)%Z ∧ addr l = (place l.1 + l.2)%Z⌝ ∗
+    ⌜(0 < addr l)%Z ∧ (addr l + ty_size T < 2 ^ 64)%Z ∧ (0 ≤ l.2)%Z ∧
+     addr l = (place l.1 + l.2)%Z⌝ ∗
     ⌜#l ≠ #0⌝ ∗ [∗ list] k ∈ seq 0 (ty_size T), in_block (l >> k).
   Proof.
     iIntros (?) "H". iDestruct (access_in_block with "H") as "[% #Hb]".
     iDestruct (big_sepL_lookup _ _ O O with "Hb") as "H0".
     { apply lookup_seq. split; [done|lia]. }
+    iDestruct (big_sepL_lookup _ _ (ty_size T - 1) (ty_size T - 1)%nat
+      with "Hb") as "H1".
+    { apply lookup_seq. split; [done|lia]. }
     rewrite shift_lblock_0. iDestruct (in_block_offset with "H0") as %?.
+    iDestruct (in_block_number with "H1") as %[_ Hend].
+    rewrite addr_shift in Hend.
     iSplit; [|by iSplit]. iPureIntro.
-    pose proof (place_pos l.1). rewrite /addr. lia.
+    pose proof (place_pos l.1). rewrite /addr in Hend |- *. lia.
   Qed.
 
   (** ** A program *)
