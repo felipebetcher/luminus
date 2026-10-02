@@ -498,6 +498,26 @@ The library states these, and the model proves another statement or none:
   `Rmw` reads only numbers; a cell of an address becomes eight cells of the
   pieces of one address or eight zeros; `NumOp` has no step on poison;
   which byte is first is a choice of the load and store programs.
+- **Bytes, second step done**: `LitPart l k` is the partial address, so a
+  `LitPiece` is a byte or nothing. A piece is equal to itself and
+  comparable with nothing else; poison is comparable with nothing: an
+  answer would expose the number of the address, and `NumOp` is where it
+  is exposed. The update is `RmwAt w`: `Rmw` on a word as before, `RmwB` on
+  a byte, modulo 256, with `iwp_rmw_byte_sc`; nothing above the base rule
+  uses `RmwB` yet.
+- **Bytes, the next step: an allocation chooses its number.** Today
+  `place b = Z.pos b`: the number of a block is its block id, new blocks go
+  above every address ever used, and a freed number is never given again,
+  which the real machine does. Decided: the number of a block is chosen
+  when it is allocated, any number that is a multiple of 16, ends at or
+  below `2^64` and overlaps no live block, kept in a map beside the state;
+  and `Alloc` may fail whenever, as `malloc` does, giving zero.
+  `alloc_fresh_base_step`, `iwp_alloc`, `wp_alloc_offset`, `wp_new_offset`
+  and adequacy are restated, `new` gets its failure branch, and the callers
+  in `std/` and `invariants/` follow. `addr l < 2^64` for a live cell comes
+  from an invariant of the memory kept by each step. Sizes still count
+  cells of words: the bound is stated so that the change of unit is one
+  definition.
 - **Bytes** are not in the machine: the cell of ORC11 becomes the byte, an
   access that is not atomic is a program over byte accesses, and an atomic
   access of 2, 4 or 8 bytes is one step over that many cells with one stamp
