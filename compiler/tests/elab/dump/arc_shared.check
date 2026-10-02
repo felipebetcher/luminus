@@ -1,15 +1,4 @@
 exit 1
-error[LUS4028]: a lambda captures a fact that is not objective: nothing says that `S`, in the type of `from`, is objective: the lambda takes `from` as a binder, or a fact `Objective` of that type is in scope
-   --> std/ghost.lus:252:54
-    |
-252 |         framed = function (frame, valid) { fits_step(from, to, frame, by, valid, law = law) },
-    |                                                      ^^^^
-    = variable: from
-    = objective: not decided
-    = part: S
-note: the function that captures it
-   --> std/ghost.lus:252:18
-
 error[LUS3002]: an equality hole fails: this hole has to prove `units_join(units_join(Units(m, p), Units(n, q)), Units(k, r))` equal to `units_join(Units(m, p), units_join(Units(n, q), Units(k, r)))`
   --> std/arc.lus:89:40
    |
@@ -108,4 +97,4 @@ error[LUS2013]: a match on a value whose type has no constructors to look at: th
    = what: a type the checker has not worked out yet
    = type: ?43(host, root, open_heap(), invariant.take_mask(bound = 2), arc.new(value = 7, T = u64), one, _'10, arc.clone(arc = one), two, spare_b, arc.clone(arc = one).mask, _'9, handle_or_end(second = spare_b), b, handle_or_end(second = spare_b).host, _'8, arc.clone(arc = two), three, spare_c, arc.clone(arc = two).mask, _'7, handle_or_end(second = spare_c), c, handle_or_end(second = spare_c).host, _'6, arc.clone(arc = three), a, spare_d, arc.clone(arc = three).mask, _'5, handle_or_end(second = spare_d), d, handle_or_end(second = spare_d).host, _'4)((a))
 not checked: std.arc.clone (mentions one_more)
-11 errors
+10 errors
