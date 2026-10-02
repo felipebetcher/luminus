@@ -237,8 +237,10 @@ pub fn in_scope(ctx: &mut Ctx, site: &HoleSite, goal: Option<&Value>) -> InScope
                 // What a call used as a statement gives stays in scope, and
                 // each fact of it is a hypothesis (`lang.md` 2.7), listed
                 // by the call and the field.
-                if let Anonymous::Statement(at) = origin {
-                    facts_of_a_statement(ctx, site, &mut found, &local, at);
+                if let Anonymous::Statement(loc) = origin
+                    && fields_hold_a_fact(ctx, at, &local, &defs)
+                {
+                    facts_of_a_statement(ctx, site, &mut found, &local, loc);
                 }
                 continue;
             }
@@ -431,6 +433,27 @@ fn speaks_of(
         }
         // A function type or a function is read where it is applied.
         Value::Pi(..) | Value::Lam(..) | Value::TupleTy(..) => false,
+    })
+}
+
+/// Whether a field of what a statement left in scope is a fact: with none,
+/// [`facts_of_a_statement`] finds nothing.
+fn fields_hold_a_fact(ctx: &mut Ctx, at: usize, local: &Local, defs: &crate::tokens::Defs) -> bool {
+    let value = match &local.kind {
+        LocalKind::Bound => Value::var(local.level),
+        LocalKind::Defined(value) => value.clone(),
+        _ => return true,
+    };
+    crate::tokens::holds_a_fact(ctx, at, local, defs, &value, &mut |ctx| {
+        let Ok(forced) = ctx.force(&local.ty) else {
+            return false;
+        };
+        let Ok(Some(fields)) = fields_of(ctx, &forced, &value) else {
+            return false;
+        };
+        fields
+            .iter()
+            .any(|field| decides_a_hole(ctx.cx(), &field.ty, 0).is_some())
     })
 }
 

@@ -4242,7 +4242,7 @@ pub fn binder_order(mentions: &BTreeMap<Lvl, Vec<Lvl>>) -> Option<Vec<Lvl>> {
 
 /// The environment that reads every local as what a branch defined it to be,
 /// with each definition itself read the same way. One round reads one more
-/// layer of definitions, and a chain of them is no longer than the scope.
+/// layer of definitions.
 fn unfolding_env(cx: &mut Cx, depth: Lvl) -> Result<Env, CoreError> {
     // With no definition every local reads as itself.
     if !(0..depth.0).any(|at| cx.def(Lvl(at)).is_some()) {
@@ -4255,7 +4255,11 @@ fn unfolding_env(cx: &mut Cx, depth: Lvl) -> Result<Env, CoreError> {
                 .unwrap_or_else(|| Value::var(Lvl(at)))
         })
         .collect();
-    for _ in 0..depth.0 {
+    // A definition does not mention what it defines (`lang.md` 2.6), so a
+    // chain of them is no longer than their number: one round for each
+    // reads every layer.
+    let defined = (0..depth.0).filter(|at| cx.def(Lvl(*at)).is_some()).count();
+    for _ in 0..defined {
         let env = env_of(&current);
         for at in 0..current.len() {
             let level = Lvl(u32::try_from(at).unwrap_or(u32::MAX));

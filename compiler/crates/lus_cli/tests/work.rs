@@ -96,21 +96,21 @@ fn compared(count: usize) -> String {
 
 /// The most calls each statement of [`compared`] may take, at twenty, forty,
 /// one hundred and sixty and three hundred and twenty statements. They take
-/// about 1,350, 1,560, 2,820 and 4,500.
+/// about 1,150, 1,170, 1,290 and 1,450.
 ///
-/// Each statement asks for the token of `host` again. What the search read
-/// under a local it keeps with the local (`lang.md` 4.6), so a request reads
-/// what came into scope since the one before it, and three hundred and
-/// twenty statements take about 1,440,000 calls where reading the scope
-/// again for each request took 6,430,000.
+/// Each statement asks for the token of `host` again, and for the access to
+/// its literal. What is read of a local is kept with the local: the tokens
+/// under it (`lang.md` 4.6), whether it is a hypothesis and whether a field
+/// of it is one (`lang.md` 3.1). The block is read once for what is closed
+/// (`lang.md` 2.15). Reading the scope again for each request, each goal
+/// and each binding took 20,100 calls for each of three hundred and twenty
+/// statements.
 ///
-/// What still grows with the statements before is read once for each
-/// statement: the block after a call that gives a new value is typed again
-/// from that call to find what is closed (`lang.md` 2.15), each goal the
-/// checker asks for the literal is decided under the hypotheses in scope,
-/// and each unknown is closed over the binders in scope.
+/// What still grows is one call for each access in scope at each request
+/// for an access that no candidate answers: where the address of each
+/// stands in its array is read again.
 const CALLS_PER_COMPARISON: [(usize, u64); 4] =
-    [(20, 1_600), (40, 1_800), (160, 3_000), (320, 4_600)];
+    [(20, 1_400), (40, 1_400), (160, 1_550), (320, 1_750)];
 
 /// Statements that each end in a `match` are checked one after the other,
 /// and not once for each path through the ones before: a check that read
