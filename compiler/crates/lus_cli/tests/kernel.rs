@@ -530,3 +530,141 @@ fn the_kernel_lets_main_leave_the_root_mask_of_the_first_thread() {
     let codes = lus_testkit::with_big_stack(|| codes_of("root_given_back", &MASKS, &given_back));
     assert_eq!(codes, Vec::<String>::new());
 }
+
+/// The variable that says where the library written in the language of
+/// `lang.md` as it stands sits, from the root of the repository. With none
+/// set there is nothing to read.
+const LIBRARY: &str = "LUS_LIBRARY";
+
+/// The codes `lus check` reports on one file over the library that
+/// [`LIBRARY`] names, or `None` when it names none.
+fn codes_over_the_library(name: &str, main: &str) -> Option<Vec<String>> {
+    let library = std::env::var(LIBRARY).ok()?;
+    let std = lus_testkit::repo_root().join(library).join("std");
+    let dir = std::env::temp_dir().join(format!("lus_{name}_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a directory for the file");
+    let path = dir.join("main.lus");
+    std::fs::write(&path, main).expect("the file to check");
+    let args = vec![
+        "check".to_string(),
+        "--root".to_string(),
+        format!("std={}", std.to_string_lossy()),
+        "--format".to_string(),
+        "json".to_string(),
+        path.to_string_lossy().into_owned(),
+    ];
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let status = lus_cli::run(&args, &mut out, &mut err);
+    let out = String::from_utf8_lossy(&out).into_owned();
+    assert!(status <= 1, "{args:?}: status {status}\n{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+    Some(
+        out.lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter_map(|diag| diag.get("code").and_then(Value::as_str).map(str::to_string))
+            .collect(),
+    )
+}
+
+/// The kernel accepts `main` over the library, as the checker does.
+fn accepted_over_the_library(name: &'static str, main: &'static str) {
+    let codes = lus_testkit::with_big_stack(move || codes_over_the_library(name, main));
+    assert_eq!(codes.unwrap_or_default(), Vec::<String>::new());
+}
+
+/// `nat(x)` and `int(x)` of a literal are that literal as a `Nat` and as an
+/// `Int`, at every width and at either sign (`lang.md` 2.11): each equation
+/// holds by `.Refl`, for the kernel as for the checker.
+#[test]
+fn the_kernel_reads_nat_and_int_of_a_literal() {
+    accepted_over_the_library(
+        "literal_values",
+        "byte: Eq(nat(5, width = .W8), 5) = .Refl;\n\
+         short: Eq(nat(65535, width = .W16), 65535) = .Refl;\n\
+         word: Eq(nat(4294967295, width = .W32), 4294967295) = .Refl;\n\
+         long: Eq(nat(18446744073709551615, width = .W64), 18446744073709551615) = .Refl;\n\
+         minus: Eq(int(-5, sign = .Signed, width = .W8), -5) = .Refl;\n\
+         lowest: Eq(int(-9223372036854775808, sign = .Signed, width = .W64), int_low(.W64))\n\
+         \x20   = .Refl;\n\
+         plus: Eq(int(7, sign = .Unsigned, width = .W16), 7) = .Refl;\n\
+         same: Eq(int(7, sign = .Unsigned, width = .W16), .NonNeg(nat(7, width = .W16)))\n\
+         \x20   = .Refl;\n",
+    );
+}
+
+/// Closed numbers compute in binary (`lang.md` 2.11): `pow2` of the bits
+/// of a width is one number, and a difference of two `Int` far from zero
+/// is one step.
+#[test]
+fn the_kernel_computes_closed_numbers_in_binary() {
+    accepted_over_the_library(
+        "closed_numbers",
+        "top: Eq(pow2(bits(.W64)), 18446744073709551616) = .Refl;\n\
+         high: Eq(int_high(.W64), 9223372036854775808) = .Refl;\n\
+         far: Eq(int_sub(.NonNeg(5), .NonNeg(18446744073709551616)),\n\
+         \x20   .Neg(18446744073709551610)) = .Refl;\n\
+         product: Eq(mul(40, 40), 1600) = .Refl;\n\
+         quotient: Eq(div(1000, 3), 333) = .Refl;\n\
+         remainder: Eq(rem(1000, 3), 1) = .Refl;\n\
+         bits_of: Eq(bitwise(.Xor, 8, 202, 15), 197) = .Refl;\n",
+    );
+}
+
+/// `eq` and `lt` on two literals are one side of their `Dec` (`lang.md`
+/// 2.11), so a `match` on one takes its branch: each way, and by the
+/// values on a signed type.
+#[test]
+fn the_kernel_takes_the_branch_of_a_comparison_of_two_literals() {
+    accepted_over_the_library(
+        "literal_comparisons",
+        "zero = function (v: u8) -> Nat { match eq(a = v, b = 0) { .Yes { 1 } .No { 2 } } };\n\
+         equal: Eq(zero(0), 1) = .Refl;\n\
+         other: Eq(zero(3), 2) = .Refl;\n\
+         negative = function (v: i8) -> Nat {\n\
+         \x20   match lt(a = v, b = 0) { .Yes { 1 } .No { 2 } }\n\
+         };\n\
+         below: Eq(negative(-1), 1) = .Refl;\n\
+         above: Eq(negative(0), 2) = .Refl;\n",
+    );
+}
+
+/// An operation on two literals of one type reduces to the value its
+/// equation names (`lang.md` 2.11, 2.15): the sum, the product and the bits
+/// are literals, and `.Refl` proves what each is.
+#[test]
+fn the_kernel_reduces_an_operation_on_two_literals() {
+    accepted_over_the_library(
+        "literal_operations",
+        "sum = function (v: u8, w: u8, room: Lt(add(nat(v), nat(w)), 256)) -> Nat {\n\
+         \x20   nat(add_exact(a = v, b = w).sum)\n\
+         };\n\
+         seven: Eq(sum(3, 4, _), 7) = .Refl;\n\
+         product = function (v: u32, w: u32, room: Lt(mul(nat(v), nat(w)), pow2(32))) -> Nat {\n\
+         \x20   nat(mul_exact(a = v, b = w).product)\n\
+         };\n\
+         million: Eq(product(1000, 1000, _), 1000000) = .Refl;\n\
+         mixed = function (v: u8, w: u8) -> Nat { nat(xor(a = v, b = w).result) };\n\
+         bits_of: Eq(mixed(202, 15), 197) = .Refl;\n",
+    );
+}
+
+/// A sum of two integers owes that it is below `pow2` of the bits of its
+/// width (`lang.md` 2.12). The kernel reads that bound as a closed number
+/// at every width, and the `nat_op` of the goal as the sum it names, so the
+/// certificate of the hole checks: at 64 bits as at 8.
+#[test]
+fn the_kernel_checks_that_a_sum_fits_at_every_width() {
+    accepted_over_the_library(
+        "sums_that_fit",
+        "long = function (x: u64, y: u64, room: Lt(add(nat(x), nat(y)), 100)) -> u64 {\n\
+         \x20   x + y\n\
+         };\n\
+         byte = function (x: u8, y: u8, room: Lt(add(nat(x), nat(y)), 100)) -> u8 {\n\
+         \x20   x + y\n\
+         };\n\
+         gap = function (x: u64, y: u64, ordered: Le(nat(y), nat(x))) -> u64 {\n\
+         \x20   x - y\n\
+         };\n",
+    );
+}
