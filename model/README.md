@@ -466,23 +466,150 @@ which keeps the invariant at each step of memory), `base_logic/weakestpre.v`
 (the start memory has `numbers_inv`), `logic/lifting.v` (`wp_alloc_offset`,
 `wp_eq_addr_live`) and `logic/new_delete.v` (`wp_new_offset`).
 
-**Bytes.** Not done. A cell of this machine is a word with no width. What
-the language has needs three things, each a change of the copy and none
-of ORC11, whose cell and whose value are its parameters.
+**Bytes.** The design, and how far it is done. The route is the one of the
+table above: the copy is changed until the cell of ORC11 is the byte. A
+layer that reads a word cell as eight bytes is refused, for four things it
+cannot say:
 
-- The cell of ORC11 is the byte, and its value a byte: a number, a piece
-  of an address, or poison. A cell is then cut by range and its bytes go
-  to different threads, which a word of eight bytes with one history does
-  not allow: two stores to two bytes of one word would race.
-- A load or a store of several bytes that is not atomic is a program over
-  the machine, as `loads` and `stores` are today, with a pure operator
-  that makes a value of its bytes. No rule of the logic changes for it.
-- An atomic access of 2, 4 or 8 bytes is one step over that many cells,
-  whose writes go together: one stamp in each cell. It is a new
-  instruction of `lang.v` over several steps of ORC11, as `SCPre` wraps
-  one, with its base rule and the rules of `atomic_ops.v` for a run of
-  cells. This is the part that is new work and not a change of a rule
-  that exists.
+- two threads that store to two bytes of one word do not race, and a
+  word cell has one history;
+- `copy_bytes` copies a run where some bytes are poison and some are
+  pieces of an address, and a word cell is poison as a whole or not at all;
+- an atomic cell of 1, 2 or 4 bytes is a cell of the machine;
+- the number of an address counts bytes, so alignment and the bound
+  `2^64` are facts of the placement, which is the machine's.
+
+ORC11 is not copied for it: its cell and its value are parameters, and
+the value of the copy already has the byte.
+
+*A cell.* A cell is one byte: poison, a number below 256, or a piece
+`LitPiece l k` with `k` below 8 (`is_byte`). Poison is the byte nothing
+defined: a new cell, and padding. A value the program holds outside
+memory is still a word, `LitInt` or `LitLoc`: a register has no bytes.
+A store, a compare-and-exchange and an update in place have a step only
+where what they write is a byte. A load gives the byte, poison too.
+
+*A load and a store that are not atomic.* A program over byte steps, as
+`loads` and `stores` are today: `k` loads then the join of the bytes
+(`JoinIntOp`, or `HighOp` and `JoinRefOp`), or `ByteOp` `k` times then `k`
+stores. The lowest byte is first. A load of an integer takes `NumOp` of
+each byte, so it reads a piece as that byte of the number of its address.
+A load of an address joins eight pieces of one address and has no step on
+anything else. Poison in a byte the load reads is poison in the word, and
+the first operator on it is stuck. No rule of the logic changes for it.
+
+*An atomic access.* At 1 byte it is the instruction that is there. At 2,
+4 and 8 bytes it is one step of the language over that many cells, made
+of that many steps of ORC11, as `SCPre` wraps one. The writes go
+together: one stamp, the same in each cell, and one view. A load reads
+the writes of one stamp. Where the cells have no stamp in common that
+the thread may read, the step is stuck: the cells were written at
+another width, which is undefined. A compare-and-exchange joins the bytes
+it read and compares them as one value: a number, or the eight pieces of
+one address.
+
+*Races.* They are those of ORC11, cell by cell, so byte by byte. A load
+that is not atomic races with a store to the same byte and with no
+other. An access of several bytes races where one of its bytes does.
+
+*`freeze`.* One operator more, `FreezeOp`: a number stays, a piece gives
+that byte of the number of its address, and poison gives any number below
+256. It is not deterministic, so it is a step with a rule of its own, as
+`NdInt` is. `freeze_bytes` is a loop of a load, `FreezeOp` and a store,
+and `copy_bytes` a loop of a load and a store.
+
+*The layout.* `types.v` computes it, as `lang.md` section 5 gives it,
+and takes no layout as a parameter any more. A `type` gains `ty_align`, a
+power of two that divides `ty_size`, and `ty_bytes`, the bytes of a
+value, with no byte for padding.
+
+| Type | Size | Alignment | Bytes |
+|---|---|---|---|
+| `Integer(sign, width)` | `width / 8` | its size | the number modulo `2 ^ width`, lowest byte first |
+| `Byte` | 1 | 1 | itself |
+| `Ref(T)` | 8 | 8 | the pieces 0 to 7 of the address |
+| `Array(T, n)` | `n * size(T)` | that of `T` | those of each element; none for an empty cell |
+| a record, a tuple | each field at the next offset its alignment divides, then rounded up to the alignment | the largest of the fields, 1 with none | those of the fields; none in the padding |
+| a type with a tag | the offset of the fields plus the largest constructor, rounded up | the largest of 8 and the fields' | the number of the constructor in 8 bytes, then its fields; none elsewhere |
+| the one-word shape | 8 | 8 | the pieces of the address, or eight zeros |
+| `Unaligned(T)` | that of `T` | 1 | those of `T` |
+
+A field held at `0` or `tracked` and a field of no size have no bytes.
+The cells of padding hold any byte, and the shell of a record owns them.
+`Valid T bs` says that there is a value whose bytes `bs` are: `bs` has
+`ty_size T` entries, each byte of the value is in `bs` with one reading
+(a piece at an integer type is read as its number), and the bytes of
+padding are free. `from_bytes` is that value, and it is one: `ty_bytes`
+is injective up to padding. At a type with an erased or a tracked field
+no bytes are `Valid`.
+
+*The placement.* `place b` stays `Z.pos b`, and `addr l` counts bytes. An
+allocation names its alignment, a constant of the instruction, as the
+order of a load is. The block it gives starts at offset 0, at a number
+the alignment divides, no live cell has one of its numbers, and it ends
+below `2^64`: the address one past its end is still a number of 64 bits
+and is not zero. Where no block fits, and at any other time, the
+allocation gives the word of zero and no block, as `malloc` does. `new`
+tries again until it has a block, so the cell of a local is there or the
+program does not go on: a stack that is full is no undefined behaviour.
+A block of no cell has no step of the machine. `new` gives for it the
+address whose number is the alignment.
+
+*The access.* `access T l c q` says, beside what it says today, three
+facts of its address: its number is above zero, `ty_align T` divides it,
+and it plus `ty_size T` is not above `2^64`. They come from the block of
+its cells where it has one, and are kept as facts where it has none. So
+`placed` asks no `sized`. An access to a type of no cell holds at every
+address that has the three facts, and no longer at every address.
+
+*A `Ref`.* `address` gives a `u64`, so the number of a `Ref` is below
+`2^64`, and it is never zero. `with_address` keeps both: it takes a `u64`
+that is not zero. `index`, `slice` and the address of a field do not: see
+"What the library owes" below.
+
+**What each file has to change.** Each step is costed by what stands on
+the part it changes.
+
+| Step | Changed | Stands on it, proved again |
+|---|---|---|
+| 1. The placement: the bound, the failure of an allocation | `lang.v` (`alloc_fits`, `AllocS`, `AllocFailS`), `iwp_alloc`, `wp_alloc`, `new`, `in_block` | Nothing above `new_spec`: `new` still gives a block. `placed` gains `inside`. |
+| 2. The alignment of an allocation | `Alloc` takes a constant: `lang.v`, `tactics.v`, the three rules above, `new` | The callers of `new`: `local_begin`, `alloca`, `alloc_cells`, `resize`, and the programs of the examples. |
+| 3. A load and a store of several bytes | Two programs in `machine.v`, with their rules over `cells` | Nothing: they are new. `loads` and `stores` are stated over them in step 5. |
+| 4. `FreezeOp` | `lang.v`, one base rule | Nothing. |
+| 5. `types.v` in bytes | `type` gains `ty_align` and `ty_bytes`; `word` is a run of bytes; `record` computes its offsets and owns its padding; `access` has the three facts | `access.v`, `instructions.v`, `heap.v`, `frozen.v`, `builtin.v`, `numbers.v`: 2400 lines whose statements stay and whose proofs read `ty_size` and `tiles`. `invariants/tokens.v` for the codes of the types. |
+| 6. An atomic access of several cells | Four instructions in `lang.v`, their base rules over the lemmas of `history.v` used once for each cell, and `atomic_preds.v` and `atomic_ops.v` for a run of cells with one history | `atomics/cell.v` and `atomics/shared.v`, 1200 lines, restated on a run of 8 cells. Above them only the size of a block changes: `mutex.v`, `arc.v`, `counter.v`, `spawn.v`, `sequential.v`. This is the largest step: `atomic_ops.v` is 2465 lines over one cell. |
+| 7. A cell holds a byte only | `WriteS`, `CasSucS` and `RmwS` ask `is_byte`; one premise more in each base rule of a write | Nothing, once steps 5 and 6 are done: no rule stores a word then. It is last because every file that stores a word today breaks on it. |
+| 8. `bytes.lus` and the widths | `as_bytes`, `as_value`, `as_uninit` over `ty_bytes`; `copy_bytes`, `freeze_bytes`; an integer of each width in its cells | New lemmas. `widths.v` keeps its arithmetic: a register is a word. |
+
+Steps 1 to 4 keep a cell a word: they are true of both machines, and the
+model builds after each. Step 5 moves the types to bytes while the
+machine still lets a word in a cell, which no type puts there. Step 7
+closes that.
+
+**What the library owes.** Two things found while the design was
+written. No extern was changed for them.
+
+- **`index`, `slice` and the address of a field take no access**, and
+  each adds to a number. `with_address(at, a)` gives a `Ref` at any `a`
+  that is not zero, so at `2^64 - 8`, and the field at offset 8 of a
+  record there has the number `2^64`, which is zero in 64 bits. That
+  `Ref` is null. `.Some` of it is the word of `.None` (the one-word
+  shape), so a `match` runs the branch the checker refuted. The model
+  proves `index` and `slice` as written only while a number has no
+  bound. With the bound they need one premise more: the address they
+  give is below `2^64`, which an access to the array gives.
+- **`as_bytes` and `as_uninit` at a part below 1** give a content spelled
+  another way: `.Uninit` becomes `[.Uninit; size(T)]` and back. At `T =
+  Array(Byte, n)` the cell and its bytes are one address and one type
+  here, since `bytes_of` and `value_at` give the word they are given.
+  Half of an access goes through `as_uninit` and the other half stays,
+  and `agree` then equates `.Uninit` with a list. In the library the two
+  addresses are two terms and no law makes them one, so nothing is
+  derived there. In the model the two moves are entailments at any part
+  only where the marks and the erased part of each byte are the same on
+  both sides, and are updates at part 1 elsewhere.
+
+**How far.** None of the eight steps is done.
 
 What is there: the values and the operators, and no cell holds them yet.
 A literal `LitPiece l k` is byte `k` of the address `l`, and `is_byte`
