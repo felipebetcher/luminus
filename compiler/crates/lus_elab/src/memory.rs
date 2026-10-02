@@ -1816,7 +1816,7 @@ fn hypotheses_in_scope(ctx: &mut Ctx) -> Elab<Vec<(TermId, Value)>> {
         .filter(|local| matches!(local.kind, LocalKind::Bound | LocalKind::Defined(_)))
         // What the checker states of a token speaks of an address and of a
         // layout (`lang.md` 4.6), and no step of the contents asks of those.
-        .filter(|local| local.anonymous != Some(Anonymous::Token))
+        .filter(|local| !matches!(local.anonymous, Some(Anonymous::Token(_))))
         .map(|local| (local.level, local.ty.clone()))
         .collect();
     let mut facts = Vec::new();

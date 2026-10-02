@@ -221,3 +221,145 @@ fn a_goal_of_other_numbers_holds_beside_the_facts_of_a_token() {
     assert_eq!(out.errors, Vec::new(), "{}", out.dump);
     assert!(out.dump.contains("placed("), "{}", out.dump);
 }
+
+/// One function that states `goal` with a hole, under these binders.
+fn stating(binders: &str, goal: &str) -> String {
+    format!(
+        "pub probe = function ({binders})\n\
+         \x20   -> (fact: {goal}) {{\n\
+         \x20   fact: {goal} = _;\n\
+         \x20   (fact)\n\
+         }};\n"
+    )
+}
+
+/// The same with the access among the binders, which the function gives
+/// back.
+fn stating_with(binders: &str, access: &str, goal: &str) -> String {
+    format!(
+        "pub probe = function ({binders}, {access})\n\
+         \x20   -> (fact: {goal}, access) {{\n\
+         \x20   fact: {goal} = _;\n\
+         \x20   (fact)\n\
+         }};\n"
+    )
+}
+
+/// The codes a run left.
+fn codes(left: &Left) -> Vec<&str> {
+    left.errors.iter().map(|(code, _)| code.as_str()).collect()
+}
+
+/// The part of an access to a cell that has a size is at most 1
+/// (`bounded`), and nothing says so of a part that no token is held at.
+#[test]
+fn the_part_of_an_access_is_at_most_one() {
+    let binders = "at: Ref(u64), x: 0 u64, p: 0 memory.Part";
+    let goal = "memory.PartLe(p, 1)";
+    let held = run(&stating_with(
+        binders,
+        "access: Access(at, x, part = p)",
+        goal,
+    ));
+    assert_eq!(held.errors, Vec::new(), "{}", held.dump);
+    assert_eq!(held.dump.matches("= bounded(").count(), 1, "{}", held.dump);
+    let bare = run(&stating(
+        &format!("{binders}, access: 0 Access(at, x, part = p)"),
+        goal,
+    ));
+    assert_eq!(codes(&bare), ["LUS3001"], "{:?}", bare.errors);
+    assert!(
+        bare.errors
+            .iter()
+            .any(|(_, text)| text.contains("counterexample")),
+        "{:?}",
+        bare.errors
+    );
+}
+
+/// `bounded` is of a cell that is not empty: at a type that nothing says
+/// has a size the fact is not stated, and with `Lt(0, size(T))` in scope it
+/// is.
+#[test]
+fn the_part_is_bounded_only_where_the_cell_has_a_size() {
+    let goal = "memory.PartLe(p, 1)";
+    let access = "access: Access(at, x, part = p)";
+    let any = "T: Type, at: Ref(T), x: 0 T, p: 0 memory.Part";
+    let unsized_cell = run(&stating_with(any, access, goal));
+    assert_eq!(
+        codes(&unsized_cell),
+        ["LUS3001"],
+        "{:?}",
+        unsized_cell.errors
+    );
+    assert!(
+        !unsized_cell.dump.contains("bounded("),
+        "{}",
+        unsized_cell.dump
+    );
+    let sized = run(&stating_with(
+        &format!("{any}, sized: Lt(0, memory.size(T))"),
+        access,
+        goal,
+    ));
+    assert_eq!(sized.errors, Vec::new(), "{}", sized.dump);
+    assert!(sized.dump.contains("bounded("), "{}", sized.dump);
+}
+
+/// A whole access states no `bounded`: 1 is at most 1 with no fact.
+#[test]
+fn a_whole_access_states_no_bound() {
+    let out = run(&stating_with(
+        "at: Ref(u64), x: 0 u64",
+        "access: Access(at, x)",
+        "memory.PartLe(1, 1)",
+    ));
+    assert_eq!(out.errors, Vec::new(), "{}", out.dump);
+    assert!(!out.dump.contains("bounded("), "{}", out.dump);
+}
+
+/// An access to a cell that is frozen is below 1 (`below_frozen`), and
+/// with no `Frozen` in scope nothing says so.
+#[test]
+fn an_access_beside_the_frozen_of_its_cell_is_below_one() {
+    let binders = "at: Ref(u64), x: 0 u64, y: 0 u64, p: 0 memory.Part";
+    let access = "access: Access(at, x, part = p)";
+    let goal = "memory.PartLt(p, 1)";
+    let held = run(&stating_with(
+        &format!("{binders}, pinned: memory.Frozen(at, y)"),
+        access,
+        goal,
+    ));
+    assert_eq!(held.errors, Vec::new(), "{}", held.dump);
+    assert_eq!(
+        held.dump.matches("= below_frozen(").count(),
+        1,
+        "{}",
+        held.dump
+    );
+    let bare = run(&stating_with(binders, access, goal));
+    assert_eq!(codes(&bare), ["LUS3001"], "{:?}", bare.errors);
+    assert!(
+        bare.errors
+            .iter()
+            .any(|(_, text)| text.contains("counterexample")),
+        "{:?}",
+        bare.errors
+    );
+}
+
+/// The access holds what the `Frozen` says: the two contents are one.
+#[test]
+fn an_access_holds_what_the_frozen_of_its_cell_says() {
+    let binders = "at: Ref(u64), x: 0 u64, y: 0 u64, p: 0 memory.Part";
+    let access = "access: Access(at, x, part = p)";
+    let goal = "Eq(.Init(x), .Init(y), T = Content(u64))";
+    let held = run(&stating_with(
+        &format!("{binders}, pinned: memory.Frozen(at, y)"),
+        access,
+        goal,
+    ));
+    assert_eq!(held.errors, Vec::new(), "{}", held.dump);
+    let bare = run(&stating_with(binders, access, goal));
+    assert_eq!(bare.errors.len(), 1, "{:?}", bare.errors);
+}
