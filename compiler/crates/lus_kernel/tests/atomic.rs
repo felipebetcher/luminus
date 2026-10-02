@@ -229,11 +229,17 @@ fn both_refuse(name: &str, text: &str) {
     assert_eq!(judged(text), expected, "{text}");
 }
 
-/// The checker accepts the program, and the kernel refuses `name` for the
-/// rule of an atomic invariant, and nothing else.
+/// The kernel refuses `name`, and nothing else, for a call that runs and
+/// takes or gives an `Opened`. The checker gives LUS4024 there, and once
+/// more for each of `leave` and `finish`, which run with an `Opened` in the
+/// result or among the binders: it refuses such a function where it is
+/// declared (`lang.md` 4.8), and the kernel only where it is called.
 #[track_caller]
-fn only_the_kernel_refuses(name: &str, text: &str) {
-    let expected = (Vec::new(), vec![(name.to_string(), Why::Atomic)]);
+fn both_refuse_the_call(name: &str, text: &str) {
+    let expected = (
+        vec!["LUS4024".to_string(); 3],
+        vec![(name.to_string(), Why::Atomic)],
+    );
     assert_eq!(judged(text), expected, "{text}");
 }
 
@@ -435,7 +441,7 @@ fn an_opened_among_the_binders_is_held_from_the_first_statement() {
     );
 }
 
-// ---- where the two differ --------------------------------------------------------
+// ---- an `Opened` that is passed on ---------------------------------------------
 
 /// `leave` opens the invariant, runs one instruction and gives the
 /// `Opened` back; `finish` takes an `Opened` with what goes with it, runs
@@ -482,11 +488,10 @@ fn an_opened_of_a_kind_that_is_a_parameter_follows_the_rule() {
 }
 
 /// `pass` takes the `Opened` and gives one in its place, and the invariant
-/// is open all along: no `close` stands between the two instructions. The
-/// checker starts a new count at the `Opened` that `pass` gives.
+/// is open all along: no `close` stands between the two instructions.
 #[test]
-fn an_opened_passed_through_a_tracked_call_is_where_the_checkers_differ() {
-    only_the_kernel_refuses(
+fn a_tracked_call_that_takes_an_opened_and_gives_one_keeps_the_count() {
+    both_refuse(
         "read",
         &format!(
             "read = function ({}) -> (value: u64, mask: Mask(thread, bound)) {{\n\
@@ -504,11 +509,10 @@ fn an_opened_passed_through_a_tracked_call_is_where_the_checkers_differ() {
 
 /// A call that runs and gives an `Opened` ran its body while the invariant
 /// was open, and leaves it open: `leave` ran a load, and the caller runs a
-/// store before the `close`. The checker counts from the statement after
-/// the call.
+/// store before the `close`. Only a tracked function gives one.
 #[test]
-fn a_call_that_runs_and_gives_an_opened_is_where_the_checkers_differ() {
-    only_the_kernel_refuses(
+fn a_call_that_runs_and_gives_an_opened_is_refused() {
+    both_refuse_the_call(
         "read",
         &format!(
             "{}read = function ({}) -> (value: u64, mask: Mask(thread, bound)) {{\n\
@@ -526,10 +530,10 @@ fn a_call_that_runs_and_gives_an_opened_is_where_the_checkers_differ() {
 
 /// A call that runs and takes an `Opened` runs its body while the invariant
 /// is open: the caller runs a load, and `finish` runs another before its
-/// `close`. The checker stops counting at the call.
+/// `close`. Only a tracked function takes one.
 #[test]
-fn a_call_that_runs_and_takes_an_opened_is_where_the_checkers_differ() {
-    only_the_kernel_refuses(
+fn a_call_that_runs_and_takes_an_opened_is_refused() {
+    both_refuse_the_call(
         "read",
         &format!(
             "{}read = function ({}) -> (value: u64, mask: Mask(thread, bound)) {{\n\
