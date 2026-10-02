@@ -269,6 +269,16 @@ Measured on the tree of this file, in the old language.
   instructions of prophecies and of `from_exposed` are erased is not
   proved. A prophecy is resolved beside the atomic instruction, with the
   invariant open.
+- `lang.md` and `rationale.md` have their sixth pass, from the library:
+  the integers as one former, `Int`, the three conversions, ghost state by
+  its signatures, `Runs`, the content of an array as an erased array with
+  how its length is read, `Aligned` as an equation of numbers, a some-type
+  told by `self`, rule 6 of 1.3 by the type of the callee. Decided after
+  it and not in the text yet: no class is objective by itself, and no type
+  variable is decided, so generic code takes `Objective(T)`; a literal owes
+  that it is in the range of its type, a goal of 3.1; an `Int` unknown
+  carries no bound; `size` and `align` at a closed type are numbers in
+  both checkers.
 - The core and the elaborator have what the fifth pass of `lang.md` wrote:
   a mark before `match`, the class of a call and of a `match` that do not
   reduce, a `match` checked branch by branch, a mark read at each instance,
