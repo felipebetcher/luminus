@@ -11,7 +11,7 @@ use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
 use lus_core::ids::{GlobalId, LevelId, Lvl, Mark, Name, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::signature::{GlobalDecl, GlobalKind};
-use lus_core::term::{Binder, PiClass, Role, SortClass, Term, Unfold, Written};
+use lus_core::term::{Binder, LetData, PiClass, Role, SortClass, Term, Unfold, Written};
 use lus_core::value::{Env, Head, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_diag::codes;
@@ -239,9 +239,24 @@ pub fn infer_function_of_class(
     // A parameter whose address the body takes is a cell from the start of
     // the body (`lang.md` 2.10).
     let nodes = [lus_syntax::ast::NodeId::Expr(body)];
-    let body = crate::memory::with_cells(ctx, first_parameter, &nodes, body, origin, &mut |ctx| {
-        check(ctx, body, &result_ty)
-    });
+    let root = match self_as == SelfAs::Definition && signature.runs {
+        true => first_root_of_main(ctx),
+        false => None,
+    };
+    let body =
+        crate::memory::with_cells(
+            ctx,
+            first_parameter,
+            &nodes,
+            body,
+            origin,
+            &mut |ctx| match root {
+                Some(root) => {
+                    under_first_root(ctx, root, origin, &mut |ctx| check(ctx, body, &result_ty))
+                }
+                None => check(ctx, body, &result_ty),
+            },
+        );
     crate::writers::leave(ctx, entered);
     ctx.set_stale(saved);
     ctx.leave_body(around);
@@ -252,6 +267,48 @@ pub fn infer_function_of_class(
     ctx.truncate_locals(outer);
     let term = ctx.add(Term::Lam(signature.telescope, body), origin);
     Ok((term, pi_value))
+}
+
+/// The `RootMask` of the first thread, when the definition being elaborated
+/// is `main` and the library that declares that token is read (`lang.md`
+/// 4.2 and 4.8).
+fn first_root_of_main(ctx: &Ctx) -> Option<GlobalId> {
+    let definition = ctx.definition()?;
+    if ctx.text(definition.sym) != "main" {
+        return None;
+    }
+    ctx.cx().signature().builtins().first_root
+}
+
+/// The body of `main`, with the `RootMask` of the first thread in scope from
+/// its first statement, with no name (`lang.md` 4.8): a binding around the
+/// body, which the search finds by its type.
+fn under_first_root(
+    ctx: &mut Ctx,
+    root: GlobalId,
+    origin: Origin,
+    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
+    let Some(ty) = ctx.cx().signature().global(root).map(|decl| decl.ty) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let ty_value = ctx.eval_in(&Env::empty(), ty)?;
+    let value = ctx.add(Term::Global(root), origin);
+    let name = ctx.made_name("root");
+    let outer = ctx.locals_len();
+    ctx.push_bound(None, name, ty_value, None);
+    let body = body(ctx);
+    ctx.truncate_locals(outer);
+    let body = body?;
+    let id = ctx.cx_mut().store_mut().add_let(LetData {
+        name,
+        ty,
+        written: Written::None,
+        twin_of: None,
+        value,
+        body,
+    });
+    Ok(ctx.add(Term::Let(id), origin))
 }
 
 /// Elaborates the binders and the result of a `function`, and leaves the

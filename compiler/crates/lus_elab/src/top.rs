@@ -14,8 +14,8 @@ use lus_core::check::closed::Table;
 use lus_core::check::recursion::{self, Unproved};
 use lus_core::class::{Class4, Locals};
 use lus_core::error::CoreError;
-use lus_core::ids::{CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
-use lus_core::signature::GlobalKind;
+use lus_core::ids::{CtorId, GlobalId, Lvl, Name, Origin, TermId, TypeConId};
+use lus_core::signature::{GlobalDecl, GlobalKind};
 use lus_core::term::{PiClass, SortClass, Term, Unfold, Written};
 use lus_core::value::{Env, Head, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk, zonk_type_con};
@@ -845,6 +845,10 @@ fn check_classes(ctx: &mut Ctx) -> Elab<()> {
         }
         let term = zonk(ctx.cx_mut(), depth, check.arg)?;
         let arg = ctx.eval_in(&env, term)?;
+        if let Some(kept) = check.kept {
+            never_stored(ctx, (&check.types, &check.names), &arg, check.loc, kept)?;
+            continue;
+        }
         // A `match` that does not reduce is checked branch by branch, and
         // the branch the sort does not hold is what is shown (rule 2 of
         // `lang.md` 1.3).
@@ -874,6 +878,48 @@ fn check_classes(ctx: &mut Ctx) -> Elab<()> {
         ));
     }
     Ok(())
+}
+
+/// Why LUS4025 stands (`lang.md` 4.8).
+const NEVER_STORED: &str =
+    "a mask or an open invariant is a binder or a result of a function, and nothing else";
+
+/// LUS4025: a type that is kept mentions a `Mask`, a `RootMask`, an `Above`
+/// or an `Opened`, which are binders and results of functions and nothing
+/// else (`lang.md` 4.8). `scope` is the types and the names of the variables
+/// `ty` stands under, and `kept` says where it is kept.
+pub fn never_stored(
+    ctx: &mut Ctx,
+    scope: (&[Value], &[Name]),
+    ty: &Value,
+    loc: Loc,
+    kept: &str,
+) -> Elab<()> {
+    let (types, names) = scope;
+    let (cx, levels) = ctx.core_mut();
+    let Some(found) = lus_core::depth::stored(cx, levels, Locals::Types(types), ty)? else {
+        return Ok(());
+    };
+    let mention = ctx.show_under(&found.ty, names, &found.under);
+    let whole = ctx.show_under(ty, names, &[]);
+    let path: Vec<String> = found.path.iter().map(|name| ctx.text_of(*name)).collect();
+    let mut diagnostic = Diagnostic::new(
+        codes::MASK_OR_OPEN_INVARIANT_STORED,
+        loc,
+        match mention == whole {
+            true => format!("`{whole}` is {kept}: {NEVER_STORED}"),
+            false => {
+                format!("`{whole}` is {kept}, and it mentions `{mention}`: {NEVER_STORED}")
+            }
+        },
+    )
+    .with_data("type", Data::str(whole))
+    .with_data("mention", Data::str(mention))
+    .with_data("where", Data::str(kept));
+    if !path.is_empty() {
+        diagnostic = diagnostic.with_data("path", Data::str(path.join(".")));
+    }
+    Err(ElabError::of(diagnostic))
 }
 
 /// Replaces every solved unknown in the declared type of a global. A hole in
@@ -1032,6 +1078,33 @@ fn zonked(ctx: &mut Ctx, term: TermId) -> Elab<TermId> {
     Ok(zonk(ctx.cx_mut(), depth, term)?)
 }
 
+/// Declares the `RootMask` of the first thread, `RootMask(invariant.first)`,
+/// once the library has declared both names. No name of a program reaches
+/// it: it is bound around the body of `main`, and nowhere else (`lang.md`
+/// 4.2 and 4.8). It is a token, so nothing of it is in the program.
+fn declare_first_root(ctx: &mut Ctx, root_mask: GlobalId) {
+    let Some(first) = ctx.cx().signature().builtins().first else {
+        return;
+    };
+    let origin = Origin::CHECKER;
+    let former = ctx.add(Term::Global(root_mask), origin);
+    let thread = ctx.add(Term::Global(first), origin);
+    let range = ctx.cx_mut().store_mut().add_terms(&[thread]);
+    let ty = ctx.add(Term::App(former, range), origin);
+    let name = ctx.made_name("RootMask(invariant.first)");
+    let global = ctx.declare_global(
+        None,
+        GlobalDecl {
+            name,
+            ty,
+            body: None,
+            unfold: Unfold::Transparent,
+            kind: GlobalKind::Extern,
+        },
+    );
+    ctx.cx_mut().signature_mut().builtins_mut().first_root = Some(global);
+}
+
 /// What the checker knows by name (`lang.md` 2.11).
 pub enum Builtin {
     /// A definition, an `extern` or an `axiom`.
@@ -1088,12 +1161,25 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
             ctx.cx_mut().signature_mut().set_objective(id, answer);
         }
     }
+    if let (("std.invariant", "RootMask"), Builtin::Global(id)) =
+        ((module.as_str(), name.as_str()), &what)
+    {
+        declare_first_root(ctx, *id);
+    }
     let builtins = ctx.cx_mut().signature_mut().builtins_mut();
     match (module.as_str(), name.as_str(), what) {
         ("std.prelude", "Objective", Builtin::Global(id)) => builtins.objective = Some(id),
         ("std.atomic", "At", Builtin::Global(id)) => builtins.at = Some(id),
         ("std.prelude", "depth", Builtin::Global(id)) => builtins.depth = Some(id),
         ("std.invariant", "Mask", Builtin::Global(id)) => builtins.mask = Some(id),
+        ("std.invariant", "RootMask", Builtin::Global(id)) => builtins.root_mask = Some(id),
+        ("std.invariant", "Above", Builtin::Global(id)) => builtins.above = Some(id),
+        ("std.invariant", "first", Builtin::Global(id)) => builtins.first = Some(id),
+        // What is given to each of these to keep mentions no mask
+        // (`lang.md` 4.8).
+        ("std.threads", "spawn", Builtin::Global(id)) => builtins.spawn = Some(id),
+        ("std.invariant", "create", Builtin::Global(id)) => builtins.create = Some(id),
+        ("std.trade", "make", Builtin::Global(id)) => builtins.trade_make = Some(id),
         ("std.invariant", "Invariant", Builtin::Global(id)) => builtins.invariant = Some(id),
         // What the rule of an atomic invariant reads (`lang.md` 4.8): the
         // `Opened`, the kind, the instructions of `lang.md` 4.10 and

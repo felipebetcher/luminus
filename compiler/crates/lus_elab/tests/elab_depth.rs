@@ -22,15 +22,21 @@ const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
 /// The machine: `u64`.
 const MACHINE: &str = "pub extern u64: * Type;\n";
 
+/// A trade, which records a bound as a `Mask` does and is what a field
+/// holds of the two: a `Mask` is never stored (`lang.md` 4.8).
+const TRADE: &str =
+    "pub extern Trade: function (Give: Type, Get: Type, bound: Nat) -> tracked Type;\n";
+
 /// The masks, the fact of an invariant, a former over a type, and two
 /// functions that owe that a level is above the depth of a content.
-const INVARIANT: &str = "pub extern ThreadId: 0 Type;\n\
+const INVARIANT: &str = "(Trade) = std.trade;\n\
+     pub extern ThreadId: 0 Type;\n\
      pub extern Token: tracked Type;\n\
      pub extern Mask: function (thread: ThreadId, bound: Nat) -> tracked Type;\n\
      pub extern Invariant: function (P: tracked Type, level: Nat) -> 0 Type;\n\
      pub extern Wrap: function (P: tracked Type) -> tracked Type;\n\
      pub Both = tracked type (t: ThreadId) {\n\
-     \x20   Both(token: Token, mask: Mask(t, 2)),\n\
+     \x20   Both(token: Token, trade: Trade(Nat, Nat, 2)),\n\
      };\n\
      pub extern keep: tracked function (P: tracked Type, level: Nat, deep: Lt(depth(P), level),\n\
      \x20   held: P) -> (held: P);\n\
@@ -53,6 +59,7 @@ fn run_under(names: &str, text: &str) -> (Vec<String>, String) {
     let session = elab_lib::session(&[
         ("lib/prelude.lus", PRELUDE),
         ("lib/machine.lus", MACHINE),
+        ("lib/trade.lus", TRADE),
         ("lib/invariant.lus", INVARIANT),
         ("main.lus", &main),
     ]);
@@ -114,10 +121,10 @@ fn a_level_above_every_bound_is_decided() {
     );
 }
 
-/// A `Mask` whose bound is the level, or above it, fails the hole: the
-/// error names it and the field it stands in.
+/// A bound that is the level, or above it, fails the hole: the error names
+/// what records it and the field it stands in.
 #[test]
-fn a_mask_at_the_level_fails_the_hole() {
+fn a_bound_at_the_level_fails_the_hole() {
     let text = fails(
         "LUS3006",
         "bad = tracked function (t: ThreadId, held: Both(t)) -> (held: Both(t)) {\n\
@@ -126,8 +133,8 @@ fn a_mask_at_the_level_fails_the_hole() {
     );
     assert!(text.contains("type: Both(t)"), "{text}");
     assert!(text.contains("level: 2"), "{text}");
-    assert!(text.contains("reaches: Mask(t, 2)"), "{text}");
-    assert!(text.contains("field: mask"), "{text}");
+    assert!(text.contains("reaches: Trade(Nat, Nat, 2)"), "{text}");
+    assert!(text.contains("field: trade"), "{text}");
 }
 
 /// The level of an invariant is above `0` even when its content reaches no
@@ -203,24 +210,25 @@ fn a_family_is_decided_under_its_parameter() {
 
 /// Four `type`s that hold themselves: at the same parameters, at other
 /// parameters that come back, at parameters that never do, and one whose
-/// `Mask` has the bound a field gives.
+/// `Trade` has the bound a field gives.
 const HELD: &str = "(Nat, Le, Lt, depth) = std.prelude;\n\
      (ThreadId, Token, Mask, keep) = std.invariant;\n\
+     (Trade) = std.trade;\n\
      Chain = tracked type (t: ThreadId, n: Nat) {\n\
      \x20   Halt,\n\
-     \x20   Step(m: Mask(t, n), other: Self(t, n)),\n\
+     \x20   Step(m: Trade(Nat, Nat, n), other: Self(t, n)),\n\
      };\n\
      Far = tracked type (t: ThreadId, n: Nat) {\n\
      \x20   Halt,\n\
-     \x20   Step(m: Mask(t, n), other: Self(t, 9)),\n\
+     \x20   Step(m: Trade(Nat, Nat, n), other: Self(t, 9)),\n\
      };\n\
      Grows = tracked type (t: ThreadId, n: Nat) {\n\
      \x20   Halt,\n\
-     \x20   Step(m: Mask(t, n), other: Self(t, .Succ(n))),\n\
+     \x20   Step(m: Trade(Nat, Nat, n), other: Self(t, .Succ(n))),\n\
      };\n\
      Given = tracked type (t: ThreadId, n: Nat) {\n\
      \x20   Halt,\n\
-     \x20   Step(k: Nat, m: Mask(t, k), other: Self(t, n)),\n\
+     \x20   Step(k: Nat, m: Trade(Nat, Nat, k), other: Self(t, n)),\n\
      };\n";
 
 /// The codes of one file over the library that declares those `type`s.
@@ -247,8 +255,8 @@ fn a_type_that_holds_itself_at_the_same_parameters_reaches_nothing_more() {
 }
 
 /// The former at other parameters reaches what it reaches there: `Far(t,
-/// 3)` holds a `Far(t, 9)`, which holds a `Mask(t, 9)`, so its bounds are 3
-/// and 9. A level between the two is refused, with the `Mask` and the fields
+/// 3)` holds a `Far(t, 9)`, which holds a `Trade` of bound 9, so its bounds are 3
+/// and 9. A level between the two is refused, with the `Trade` and the fields
 /// that lead to it.
 #[test]
 fn a_type_that_holds_itself_at_other_parameters_reaches_what_it_reaches_there() {
@@ -265,7 +273,7 @@ fn a_type_that_holds_itself_at_other_parameters_reaches_what_it_reaches_there() 
              }};\n"
         ));
         assert_eq!(codes, vec!["LUS3006".to_string()], "{shown}");
-        assert!(shown.contains("`Mask(t, 9)`"), "{shown}");
+        assert!(shown.contains("`Trade(Nat, Nat, 9)`"), "{shown}");
         assert!(shown.contains("`other.m`"), "{shown}");
     }
     let (codes, shown) = held(
@@ -274,7 +282,7 @@ fn a_type_that_holds_itself_at_other_parameters_reaches_what_it_reaches_there() 
          };\n",
     );
     assert_eq!(codes, vec!["LUS3006".to_string()], "{shown}");
-    assert!(shown.contains("`Mask(t, 3)`"), "{shown}");
+    assert!(shown.contains("`Trade(Nat, Nat, 3)`"), "{shown}");
 }
 
 /// A reach that does not end stops at a limit, and the hole is not decided

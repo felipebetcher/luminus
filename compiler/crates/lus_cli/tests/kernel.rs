@@ -291,6 +291,11 @@ fn the_kernel_checks_a_hole_of_objective() {
     assert_eq!(codes, Vec::<String>::new());
 }
 
+/// A trade, which records a bound as a `Mask` does and is what a field holds
+/// of the two: a `Mask` is never stored (`lang.md` 4.8).
+const TRADE: &str =
+    "pub extern Trade: function (Give: Type, Get: Type, bound: Nat) -> tracked Type;\n";
+
 /// A hole of type `Lt(depth(P), level)` is decided as one `Lt(bound, level)`
 /// for each bound that `P` reaches (`lang.md` 3.6), and its evidence holds
 /// one proof for each, in the order the type gives them.
@@ -309,13 +314,15 @@ fn the_kernel_checks_a_hole_on_depth() {
              pub extern depth: function (P: Type) -> Nat;\n",
         ),
         ("machine.lus", "pub extern u64: * Type;\n"),
+        ("trade.lus", TRADE),
         (
             "invariant.lus",
-            "pub extern ThreadId: 0 Type;\n\
+            "(Trade) = std.trade;\n\
+             pub extern ThreadId: 0 Type;\n\
              pub extern Token: tracked Type;\n\
              pub extern Mask: function (thread: ThreadId, bound: Nat) -> tracked Type;\n\
              pub Both = tracked type (t: ThreadId) {\n\
-             \x20   Both(token: Token, mask: Mask(t, 2)),\n\
+             \x20   Both(token: Token, trade: Trade(Nat, Nat, 2)),\n\
              };\n\
              pub extern keep: tracked function (P: tracked Type, level: Nat,\n\
              \x20   deep: Lt(depth(P), level), held: P) -> (held: P);\n",
@@ -351,13 +358,15 @@ fn the_kernel_checks_the_depth_of_a_type_that_holds_itself() {
              pub extern depth: function (P: Type) -> Nat;\n",
         ),
         ("machine.lus", "pub extern u64: * Type;\n"),
+        ("trade.lus", TRADE),
         (
             "invariant.lus",
-            "pub extern ThreadId: 0 Type;\n\
+            "(Trade) = std.trade;\n\
+             pub extern ThreadId: 0 Type;\n\
              pub extern Mask: function (thread: ThreadId, bound: Nat) -> tracked Type;\n\
              pub Far = tracked type (t: ThreadId, n: Nat) {\n\
              \x20   Halt,\n\
-             \x20   Step(m: Mask(t, n), other: Self(t, 9)),\n\
+             \x20   Step(m: Trade(Nat, Nat, n), other: Self(t, 9)),\n\
              };\n\
              pub extern keep: tracked function (P: tracked Type, level: Nat,\n\
              \x20   deep: Lt(depth(P), level), held: P) -> (held: P);\n",

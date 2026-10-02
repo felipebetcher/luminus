@@ -314,6 +314,16 @@ fn constructor(
         let mark = made.mark();
         let runtime = made.entry.class != lus_core::class::Class4::Zero;
         let ty = made.value.clone();
+        // A field holds no mask and no open invariant (`lang.md` 4.8).
+        let types: Vec<Value> = ctx
+            .locals()
+            .iter()
+            .filter(|local| local.kind.binds())
+            .map(|local| local.ty.clone())
+            .collect();
+        let names = ctx.names().to_vec();
+        let loc = ctx.expr_loc(binder.ty);
+        top::never_stored(ctx, (&types, &names), &ty, loc, "a field of a `type`")?;
         ctx.push_bound(
             Some(binder.name.sym),
             made.binder.name,
