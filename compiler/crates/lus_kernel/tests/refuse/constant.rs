@@ -280,3 +280,39 @@ fn a_key_given_a_closed_computation_is_refused() {
 fn a_key_given_a_const_passes() {
     closed_argument(false).accepted();
 }
+
+// ---- a key given on as a key -------------------------------------------------
+
+/// `run = function (x: u64, n: const Bool) -> u64 { use_key(x, k = const n) }`,
+/// where the `const` carries `n` itself: each copy of `run` has the value form
+/// of its key there. Against `n: Bool`, a variable of the program.
+fn key_given_on(broken: bool) -> Case {
+    let mut fx = Fx::new();
+    let bool_ty = fx.b.type_con(fx.boolean);
+    let (_, use_key) = through_a_key(&mut fx, bool_ty, false);
+    let u64 = fx.u64_ty();
+    let x = fx.many("x", u64);
+    let n = if broken {
+        fx.many("n", bool_ty)
+    } else {
+        key(&mut fx, "n", bool_ty)
+    };
+    let (written, form) = (fx.var(0), fx.var(0));
+    let given = fx.b.const_of(written, form);
+    let given = fx.here(given);
+    let x_var = fx.var(1);
+    let body = fx.call(use_key, &[x_var, given]);
+    let run = function(&mut fx, "run", &[x, n], u64, body);
+    let info = fx.info();
+    fx.case(info, run)
+}
+
+#[test]
+fn a_key_given_the_key_of_its_caller_passes() {
+    key_given_on(false).accepted();
+}
+
+#[test]
+fn a_const_that_carries_a_variable_of_the_program_is_refused() {
+    key_given_on(true).refused(Why::Const);
+}

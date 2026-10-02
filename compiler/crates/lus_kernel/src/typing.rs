@@ -1515,6 +1515,11 @@ fn is_over_keys(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool,
 /// term. A term that is not closed, that is stuck or that computes to
 /// another value is `Why::Const`, and one cut short `Why::Limit`. The type
 /// is the type of the term.
+///
+/// A key is a closed value of its type inside the body, and what is stuck
+/// only at the keys of the definition is computed in each copy. So a term
+/// that is a key carries that key: this is a key given on as the key of a
+/// call, and each copy has its value form there.
 fn const_type(
     kernel: &mut Kernel,
     cx: &Context,
@@ -1524,6 +1529,17 @@ fn const_type(
 ) -> Result<Value, Refusal> {
     let ty = type_of(kernel, &cx.erased(), written)?;
     check(kernel, cx, form, &ty)?;
+    if let (Some(Term::Var(term)), Some(Term::Var(carried))) =
+        (kernel.store.term(written), kernel.store.term(form))
+        && term == carried
+    {
+        let Some(lvl) = Lvl::of_index(cx.depth(), term) else {
+            return Err(kernel.refuse(at, Why::Malformed));
+        };
+        if matches!(cx.closedness(lvl), Closedness::Key) {
+            return Ok(ty);
+        }
+    }
     if !is_closed(kernel, cx, written)? {
         return Err(kernel.refuse(at, Why::Const));
     }

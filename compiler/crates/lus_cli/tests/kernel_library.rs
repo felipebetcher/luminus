@@ -32,22 +32,14 @@ const ENDLESS: &[&str] = &[];
 /// allow.
 const USES: &str = "the uses of a binder do not fit the class of its type";
 
-/// The reason of a refusal for what a key is given that is no value form.
-const CONST: &str = "a constant is not a value form its term computes to";
-
 /// The refusals that are known: the file, the declaration and the reason.
 ///
 /// `no_turn` of `arc.lus` takes a `turn` whose type is an `At` of a `match`
 /// on a `Dec`, and gives it to `at_objective` under each branch of a `match`
 /// on that `Dec`: the kernel reads a use of `turn` that the class of its
 /// type does not allow (`lang.md` 1.3).
-///
-/// `drain` of `chain.lus` calls `pop` with `A = A`, the allocator it took as
-/// a key itself: the kernel does not read a key given a key as a value form
-/// (`lang.md` 2.15).
 const KNOWN: &[(&str, &str, &str)] = &[
     ("std/arc.lus", "no_turn", USES),
-    ("std/chain.lus", "drain", CONST),
 ];
 
 /// One refusal of the kernel: the file under the library, the declaration,
