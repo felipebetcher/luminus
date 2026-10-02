@@ -1,0 +1,39 @@
+// prophecy.lus
+// A token for values that the program has not computed yet (lang.md 4.9).
+// prelude.lus is in scope.
+//
+// Prophecy(name, values) holds the values that it will be resolved with, in
+// order. The list is erased, and a proof reads it before the program has the
+// values: a function says in its type what it will do, with the first value of
+// the list, and where the program has that value `resolve` says that it is the
+// one.
+//
+//   (values = future) = prophecy.new(V = u64);     // the Prophecy is in scope
+//   ...                                            // proofs speak of `future`
+//   prophecy.resolve(value = got);                 // the first of `future` is `got`
+//
+// A Prophecy has no part: it is not split, and a content that holds one is not
+// cut below part 1 (lang.md 3.7). It is not objective (lang.md 3.8).
+
+(Name) = std.ghost;
+
+pub extern Prophecy: function (V: Type, name: Name, values: List(V)) -> tracked Type;
+
+// A new prophecy. Nothing fixes `V` but the call, which writes it. The name and
+// the list are new: only the type of the Prophecy speaks of them.
+pub extern new: tracked function (V: Type)
+    -> (name: Name, values: List(V), prophecy: Prophecy(name, values));
+
+// Resolves the next value: it is `value`. It runs, and it is no instruction:
+// `value` is in the program, so the program computed it, and nothing in the
+// program reads an erased value. A tracked function would take any erased
+// `value`, one that reads the prophecy too, and `next` would be whatever a
+// proof wants.
+pub extern resolve: function (
+    V: * Type,
+    name: Name,
+    next: 0 V,
+    rest: List(V),
+    value: V,
+    prophecy: Prophecy(name, .Cons(next, rest)),
+) -> (same: Eq(next, value), prophecy: Prophecy(name, rest));
