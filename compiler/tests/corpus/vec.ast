@@ -1494,16 +1494,18 @@
                           (name sub)
                           (arg
                             (call
-                              (name nat)
+                              (name sub)
                               (arg
-                                (path
-                                  (name held)
-                                  cap))))
+                                (call
+                                  (name nat)
+                                  (arg
+                                    (path
+                                      (name held)
+                                      cap))))
+                              (arg
+                                (name index))))
                           (arg
-                            (call
-                              (ctor Succ)
-                              (arg
-                                (name index))))))))
+                            (number 1))))))
                   (arg
                     (call
                       (name drop)
@@ -1614,6 +1616,17 @@
                 (path
                   (name held)
                   items)))))))
+    (binder flat
+      (type
+        (call
+          (name Lt)
+          (arg
+            (call
+              (name depth)
+              (arg
+                (name T))))
+          (arg
+            (number 1)))))
     (result
       (tuple_type
         (binder element
