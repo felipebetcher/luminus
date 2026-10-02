@@ -352,6 +352,47 @@ pub struct Computation {
     pub origin: Origin,
 }
 
+/// Whether a term is an address inside static memory, written as a value
+/// form (`lang.md` 2.15): a declared value or the name of a cell of static
+/// memory, `.ref` of a constant, or the address of a field or of an
+/// element at a number inside one of those three. The linker resolves it:
+/// a symbol and a constant offset.
+pub fn is_static_address(cx: &Cx, term: TermId) -> bool {
+    let store = cx.store();
+    let mut at = term;
+    for _ in 0..MAX_DEPTH {
+        match store.term(at) {
+            Some(Term::Global(id)) => {
+                return cx.signature().global(id).is_some_and(|decl| {
+                    decl.kind == GlobalKind::Extern
+                        && decl.body.is_none()
+                        && !matches!(store.term(decl.ty), Some(Term::Pi(..)))
+                });
+            }
+            Some(Term::Form(form)) => match store.form(form) {
+                Some(crate::term::Form::ConstantRef(_)) => return true,
+                Some(crate::term::Form::Field(base, ..)) => at = base,
+                _ => return false,
+            },
+            Some(Term::App(head, args)) => {
+                let at_cell = cx.signature().builtins().at_cell;
+                let Some(Term::Global(id)) = store.term(head) else {
+                    return false;
+                };
+                let &[_, _, base, index] = store.terms(args) else {
+                    return false;
+                };
+                if Some(id) != at_cell || !matches!(store.term(index), Some(Term::Nat(_))) {
+                    return false;
+                }
+                at = base;
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// What one subterm is, for the rule of `lang.md` 2.15.
 #[derive(Clone, Default)]
 struct Info {

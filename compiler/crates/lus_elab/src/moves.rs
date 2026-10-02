@@ -234,7 +234,9 @@ impl Move {
 /// What a read through a `Frozen` gave back is in scope here, where the
 /// call that read is done: it is frozen again first.
 pub fn retried(ctx: &mut Ctx, expected: &Value, body: Rest<'_>) -> Elab<TermId> {
-    frozen_again(ctx, &mut |ctx| retried_at(ctx, expected, &mut *body, 0))
+    frozen_again(ctx, expected, &mut |ctx| {
+        retried_at(ctx, expected, &mut *body, 0)
+    })
 }
 
 fn retried_at(ctx: &mut Ctx, expected: &Value, body: Rest<'_>, moves: u32) -> Elab<TermId> {
@@ -326,6 +328,18 @@ fn moved(ctx: &mut Ctx, made: Move, expected: &Value, body: Rest<'_>, moves: u32
     if made.tokens().iter().any(|token| token.root >= depth) {
         return Err(ElabError::Move(Box::new(made)));
     }
+    // A move on what a read through a `Frozen` gave cuts it: the read is
+    // of a piece, and the pieces are looked at again under the move.
+    let mut cut = Vec::new();
+    for token in made.tokens() {
+        let Ok((_, _, ty)) = crate::tokens::at_path(ctx, token.root, &token.steps, made.at) else {
+            continue;
+        };
+        if let Some(part) = part_variable(ctx, &ty)? {
+            cut.push(part);
+        }
+    }
+    crate::memory::pieces_changed(ctx, &cut);
     let mut again = |ctx: &mut Ctx| retried_at(ctx, expected, &mut *body, moves);
     if !matches!(made.kind, Kind::Mend { .. }) || moves >= MAX_MOVES {
         return make(ctx, &made, expected, &mut again);
@@ -348,8 +362,23 @@ fn moved(ctx: &mut Ctx, made: Move, expected: &Value, body: Rest<'_>, moves: u32
     moved(ctx, *first, expected, body, moves.saturating_add(1))
 }
 
-/// Writes one move around what `body` makes.
+/// Writes one move around what `body` makes. Nothing is frozen again
+/// between the steps of the move. Under it, the pieces of each read through
+/// a `Frozen` are looked at as the move left them, before `body` reads.
 fn make(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> Elab<TermId> {
+    let was = crate::memory::set_moving(ctx, 1);
+    let made = write_move(ctx, made, expected, &mut |ctx| {
+        let inside = crate::memory::set_moving(ctx, was);
+        crate::memory::pieces_changed(ctx, &[]);
+        let under = frozen_again(ctx, expected, &mut *body);
+        crate::memory::set_moving(ctx, inside);
+        under
+    });
+    crate::memory::set_moving(ctx, was);
+    made
+}
+
+fn write_move(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> Elab<TermId> {
     match &made.kind {
         Kind::Cut { token, to } => cut(ctx, made, token, to.as_ref(), expected, body),
         Kind::Mend {
@@ -1841,6 +1870,9 @@ fn thaw(
                 part: *part,
                 access: *access,
                 origin,
+                cut: false,
+                pieces: None,
+                done: false,
             };
             crate::memory::in_thawed(ctx, read, &mut *body)
         },
@@ -1852,17 +1884,22 @@ fn thaw(
 /// 4.6). Such an access is one of the part `thaw` gave, in scope and not
 /// used, once the request took the access `thaw` itself gave. What `freeze`
 /// gives is the fact, in scope with no name.
-fn frozen_again(ctx: &mut Ctx, body: Rest<'_>) -> Elab<TermId> {
+fn frozen_again(ctx: &mut Ctx, expected: &Value, body: Rest<'_>) -> Elab<TermId> {
     let reads = crate::memory::thawed(ctx);
-    if reads.is_empty() {
+    if reads.is_empty() || crate::memory::is_moving(ctx) {
         return body(ctx);
     }
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(access), Some(freeze)) = (builtins.access, builtins.freeze) else {
+    let Some(freeze) = builtins.freeze else {
         return body(ctx);
     };
     let held = crate::tokens::unused(ctx)?;
+    // What `thaw` gave may have been cut, by field or by cell: the request
+    // read a piece. The pieces are frozen once a request took one and gave
+    // it back, and a record is mended first, the innermost first: the fact
+    // is of the whole record.
     let mut back = None;
+    let mut mending: Option<(usize, Token, Origin)> = None;
     for read in &reads {
         // The request has not taken what `thaw` gave: nothing was read yet.
         if held
@@ -1871,24 +1908,58 @@ fn frozen_again(ctx: &mut Ctx, body: Rest<'_>) -> Elab<TermId> {
         {
             continue;
         }
+        let mut pieces = Vec::new();
+        let mut shells = Vec::new();
+        let mut first = None;
         for token in &held {
-            let Some(args) = arguments_of(ctx, &token.ty, access, 4)? else {
+            if part_variable(ctx, &token.ty)? != Some(read.part) {
                 continue;
-            };
-            let Some(part) = args.get(3) else {
-                continue;
-            };
-            if matches!(
-                ctx.force(part)?,
-                Value::Rigid(Head::Var(level), spine) if level == read.part && spine.is_empty()
-            ) {
-                back = Some((token.clone(), read.origin));
-                break;
+            }
+            pieces.push((token.root, token.fields()));
+            match builtins.shell {
+                Some(shell) if let Some(args) = arguments_of(ctx, &token.ty, shell, 4)? => {
+                    let depth = match args.get(1) {
+                        Some(at) => field_depth(ctx, at)?,
+                        None => 0,
+                    };
+                    shells.push((depth, Token::of(token)));
+                }
+                _ if first.is_none() => first = Some(token.clone()),
+                _ => {}
             }
         }
-        if back.is_some() {
+        if read.cut && !crate::memory::pieces_moved(ctx, read.part, pieces) {
+            continue;
+        }
+        for (depth, shell) in shells {
+            if mending.as_ref().is_none_or(|(known, ..)| depth > *known) {
+                mending = Some((depth, shell, read.origin));
+            }
+        }
+        if mending.is_some() {
             break;
         }
+        if let Some(token) = first {
+            back = Some((token, read.origin));
+            break;
+        }
+    }
+    if let Some((_, shell, origin)) = mending {
+        let made = Move {
+            kind: Kind::Mend {
+                shell: shell.clone(),
+                asked: None,
+                params: Vec::new(),
+            },
+            at: origin,
+            binder: FREEZE.to_string(),
+            otherwise: Diagnostic::new(
+                codes::NO_ACCESS_HERE,
+                ctx.loc(origin),
+                "the record that was read through its `Frozen` is not whole again",
+            ),
+        };
+        return make(ctx, &made, expected, body);
     }
     let Some((token, origin)) = back else {
         return body(ctx);
@@ -1906,7 +1977,7 @@ fn frozen_again(ctx: &mut Ctx, body: Rest<'_>) -> Elab<TermId> {
     ctx.push_bound(None, name, called.result, None);
     // A fact with no name is listed by where it was stated.
     ctx.set_anonymous(crate::hypotheses::Anonymous::Statement(loc));
-    let rest = frozen_again(ctx, body);
+    let rest = frozen_again(ctx, expected, body);
     ctx.truncate_locals(here);
     Ok(binding(
         ctx,
@@ -1917,6 +1988,44 @@ fn frozen_again(ctx: &mut Ctx, body: Rest<'_>) -> Elab<TermId> {
         rest?,
         origin,
     ))
+}
+
+/// The local that is the part of an `Access` or of a `Shell`, when its
+/// part is a variable: the part a `thaw` gave is one.
+fn part_variable(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Lvl>> {
+    let builtins = *ctx.cx().signature().builtins();
+    for former in [builtins.access, builtins.shell].into_iter().flatten() {
+        let Some(args) = arguments_of(ctx, ty, former, 4)? else {
+            continue;
+        };
+        let Some(part) = args.get(3) else {
+            continue;
+        };
+        if let Value::Rigid(Head::Var(level), spine) = ctx.force(part)?
+            && spine.is_empty()
+        {
+            return Ok(Some(level));
+        }
+    }
+    Ok(None)
+}
+
+/// How many field steps an address is under: `at.f.g` is two.
+fn field_depth(ctx: &mut Ctx, at: &Value) -> Elab<usize> {
+    let mut depth = 0;
+    let mut at = ctx.force(at)?;
+    loop {
+        let Value::Rigid(Head::Form(form), spine) = &at else {
+            return Ok(depth);
+        };
+        let (lus_core::value::FormValue::Field(base, ..), true) = (&**form, spine.is_empty())
+        else {
+            return Ok(depth);
+        };
+        let base = ctx.force(base)?;
+        depth += 1;
+        at = base;
+    }
 }
 
 // ---- arrays ----------------------------------------------------------------------

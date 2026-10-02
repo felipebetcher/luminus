@@ -592,6 +592,10 @@ impl<'a> Walk<'a> {
                 self.erased_position(term, next)?;
                 Ok(Flow::Normal)
             }
+            // The address of an element at a number inside static memory
+            // is a value form, as a literal is (`lang.md` 2.15): `at_cell`
+            // is not called, and nothing is counted.
+            Term::App(..) if super::closed::is_static_address(self.cx, term) => Ok(Flow::Normal),
             Term::App(fun, args) => self.app(term, (fun, args), scale, next),
             Term::Tuple(ty, fields) => {
                 self.tuple(ty, fields, scale, next)?;
@@ -1736,19 +1740,17 @@ impl<'a> Walk<'a> {
             // The access to a cell of static memory, whatever the cell holds
             // now and whatever its part: the cell does not end
             // (`lang.md` 4.2).
-            Value::Rigid(Head::Global(id), spine) if Some(id) == builtins.access => {
+            // So does a field, a cell or a range of it, and its `Shell`.
+            Value::Rigid(Head::Global(id), spine)
+                if Some(id) == builtins.access || Some(id) == builtins.shell =>
+            {
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok(false);
                 };
                 let [_, at, _, _] = &args[..] else {
                     return Ok(false);
                 };
-                let at = force_at(self.cx, at.clone(), rec)?;
-                Ok(matches!(
-                    at,
-                    Value::Rigid(Head::Global(cell), ref spine)
-                        if spine.is_empty() && self.cx.signature().static_cell(cell).is_some()
-                ))
+                inside_static(self.cx, at, rec)
             }
             // A `Device`, whatever its address and its part: a register
             // does not end (`lang.md` 4.2).
@@ -2752,6 +2754,38 @@ fn either(left: Flow, right: Flow) -> Flow {
         (Flow::Neutral, Flow::Neutral) => Flow::Neutral,
         _ => Flow::Normal,
     }
+}
+
+/// Whether an address is that of a cell of static memory, or of a field, a
+/// cell or a range inside one (`lang.md` 4.2).
+fn inside_static(cx: &Cx, at: &Value, rec: u32) -> Result<bool, CoreError> {
+    let builtins = *cx.signature().builtins();
+    let mut at = force_at(cx, at.clone(), rec)?;
+    for _ in 0..MAX_DEPTH {
+        let inner = match &at {
+            Value::Rigid(Head::Global(cell), spine) if spine.is_empty() => {
+                return Ok(cx.signature().static_cell(*cell).is_some());
+            }
+            Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &**form {
+                crate::value::FormValue::Field(base, ..) => base.clone(),
+                _ => return Ok(false),
+            },
+            Value::Rigid(Head::Global(id), spine)
+                if Some(*id) == builtins.at_cell || Some(*id) == builtins.at_offset =>
+            {
+                let [Elim::App(args)] = spine.as_slice() else {
+                    return Ok(false);
+                };
+                match args.get(2) {
+                    Some(base) => base.clone(),
+                    None => return Ok(false),
+                }
+            }
+            _ => return Ok(false),
+        };
+        at = force_at(cx, inner, rec)?;
+    }
+    Ok(false)
 }
 
 /// The leaves a check reads. When control never gets past the body, one thing
