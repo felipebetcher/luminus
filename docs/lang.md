@@ -5386,12 +5386,52 @@ value of the loop is made. One that differs is LUS4023, and so is a local
 with no address from outside that the body of a loop rebinds.
 
 **What the checker knows of the tokens it holds.** Five facts hold of the
-tokens in scope. The checker states each itself: where a token comes into
-scope beside the others, it writes a call of the `tracked function` of
-`memory.lus` that assumes the fact. The call takes the tokens and gives them
-back with the fact. So it is counted as any call is, and a token that was
-used gives no fact. From there on the facts are hypotheses of 3.1 and of
-3.2.
+tokens in scope. The checker states each itself, by a call of the `tracked
+function` of `memory.lus` that assumes the fact. The call takes the tokens
+and gives them back with the fact. So it is counted as any call is, and a
+token that was used gives no fact. From there on the facts are hypotheses of
+3.1 and of 3.2.
+
+**Where a fact is stated.** The call stands right after the binding that
+brings the token into scope beside the others, as a statement of its own:
+a parameter at the start of its body, a binding of the program, a binding
+the checker writes in front of a statement for a call that is no term
+(section 2.7), and what a move gives. A token it gives back has the name the
+token had, so the program names it as before.
+
+- A fact is stated once for what it speaks of. `placed` speaks of the type
+  and the address: the access that a read, a write or a move gives back at
+  that address states nothing again while the fact is in scope. `bounded`
+  speaks of the part, and is not stated where the part is the literal `1`.
+- A fact is stated in the scope its token comes into. A branch of a `match`
+  and the body of a loop state none of a token from around them: they leave
+  it as they found it (sections 2.6 and 2.14), and its facts are in scope
+  already.
+- An access that `thaw` gave is frozen again as it is, and states no fact:
+  what holds of it is what the `Frozen` says.
+- A token that the program reaches only by a path through a name, `r.access`
+  with `r` a tuple it bound, states no fact there. The call would take the
+  field from under the path. It states them where it is bound to a name of
+  its own.
+
+**Which holes read a fact.** A fact the checker states is a hypothesis of a
+hole where the hole speaks of what the fact speaks of. The hole speaks of a
+name when its goal mentions it, or when a hypothesis in scope that the
+checker did not state of a token mentions it, read through the definitions
+that unfold. A goal that still holds an unknown speaks of every name.
+
+| The fact | Is read where the hole speaks of |
+|---|---|
+| the three of `placed` | `address`, `size`, `align` or `Aligned` |
+| `fact` of `bounded`, `fact` of `below_frozen` | `Part`, `PartLe`, `PartLt`, `part_sum`, `part_half` or `part_of` |
+| `same` of `below_frozen`, `fact` of `agree`, `fact` of `apart` and of `apart_ranges` | anything: every hole reads them |
+
+A fact of the first two rows is a fact of arithmetic about the number of an
+address, the size of a type or a part. Where the goal and the other
+hypotheses mention none of those, it shares no unknown with them, and 3.1
+decides the goal the same with it or without. So the rule takes no proof
+away, and a reader tells from the goal and the scope which facts a hole
+holds.
 
 | Declared | Of | The fact |
 |---|---|---|
