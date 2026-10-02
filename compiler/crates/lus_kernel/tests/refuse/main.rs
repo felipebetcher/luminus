@@ -24,6 +24,7 @@ mod levels;
 mod marks;
 mod matching;
 mod memory;
+mod operations;
 mod positivity;
 mod root;
 #[allow(dead_code)]

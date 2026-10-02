@@ -25,9 +25,10 @@ use lus_core::term::{Binder, FixKind, Form, PiClass, Range, SortClass, Term, Unf
 
 use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf, whnf_term};
 use crate::level::Level;
+use crate::matching;
 use crate::strict;
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
-use crate::{Kernel, Refusal, Why, action, arith, cells, class, ending, forms, matching};
+use crate::{Kernel, Refusal, Why, action, arith, cells, class, ending, forms, integers};
 
 /// One local in scope: its type, and its value when it is defined, as a
 /// `let` is or as a `match` defines the variables its unification bound
@@ -1159,11 +1160,14 @@ enum Callee {
 }
 
 /// The proof an equation of a machine extern gives, applied to `args`
-/// (`lang.md` 2.15). Each argument is a `u64` whose value is a literal, and
-/// the kernel decides the equation at the two literals itself: the type is
-/// the one the equation gives there, read off the extern's own result type,
-/// never off the goal the hole carries. Literals that do not satisfy the
-/// equation, or an argument that is no literal, are `Why::Evidence`.
+/// (`lang.md` 2.15). The arguments are those of the extern that are no
+/// proof: two integers, after the two keys of their type when the extern is
+/// declared for the eight types. Each is checked against its binder, the
+/// two integers are literals, and the kernel decides the equation at them
+/// itself: the type is the one the equation gives there, read off the
+/// extern's own result type, never off the goal the hole carries. Literals
+/// that do not satisfy the equation, or an integer that is no literal, are
+/// `Why::Evidence`.
 fn equation_proof_type(
     kernel: &mut Kernel,
     cx: &Context,
@@ -1171,26 +1175,38 @@ fn equation_proof_type(
     args: Range<TermId>,
     at: Origin,
 ) -> Result<Value, Refusal> {
-    let Some(word) = kernel.signature.builtins().u64_type else {
-        return Err(kernel.refuse(at, Why::Malformed));
-    };
-    let word = Value::new(ValueKind::Global(word, Vec::new()));
-    let &[a, b] = kernel.store.terms(args) else {
+    let args = kernel.store.terms(args);
+    let Some(decl) =
+        eval::hole_extern(kernel, hole, args.len()).and_then(|id| kernel.signature.global(id))
+    else {
         return Err(kernel.refuse(at, Why::Arity));
     };
+    let declared = eval(kernel, &Env::new(), decl.ty)?;
+    let declared = whnf(kernel, &declared)?;
+    let ValueKind::Pi(telescope, _, _) = declared.kind() else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    // The binders of the extern after these are the proofs it is owed,
+    // which its equation never reads.
+    let list = binders(kernel, telescope, at)?;
+    if list.len() < args.len() {
+        return Err(kernel.refuse(at, Why::Arity));
+    }
     // A proof stands in an erased position, and so do its arguments.
     let erased = cx.erased();
-    let mut literals = [0u64; 2];
-    for (slot, arg) in literals.iter_mut().zip([a, b]) {
-        check(kernel, &erased, arg, &word)?;
-        let value = eval(kernel, cx.env(), arg)?;
-        match whnf(kernel, &value)?.kind() {
-            ValueKind::U64(number) => *slot = *number,
-            _ => return Err(kernel.refuse_at(arg, Why::Evidence)),
+    let mut values = Vec::with_capacity(args.len());
+    for (binder, &arg) in list.iter().zip(args) {
+        let wanted = binder_type(kernel, telescope, binder, &values)?;
+        check(kernel, &erased, arg, &wanted)?;
+        values.push(eval(kernel, cx.env(), arg)?);
+    }
+    let keys = values.len().saturating_sub(2);
+    for (value, &arg) in values.iter().zip(args).skip(keys) {
+        if integers::literal(kernel, value)?.is_none() {
+            return Err(kernel.refuse_at(arg, Why::Evidence));
         }
     }
-    let [a, b] = literals;
-    match eval::hole_type(kernel, hole, a, b)? {
+    match eval::hole_type(kernel, hole, &values)? {
         Some(ty) => Ok(ty),
         None => Err(kernel.refuse(at, Why::Evidence)),
     }

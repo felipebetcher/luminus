@@ -24,6 +24,7 @@ pub mod depth;
 pub mod ending;
 pub mod eval;
 pub mod forms;
+pub mod integers;
 pub mod level;
 pub mod marks;
 pub mod matching;

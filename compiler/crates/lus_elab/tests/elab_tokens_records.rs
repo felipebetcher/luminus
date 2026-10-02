@@ -4,7 +4,7 @@
 
 mod memory_lib;
 
-use memory_lib::{Out, accepted, accepted_but, refused, refused_beside};
+use memory_lib::{Out, accepted, refused, refused_beside};
 
 const FILE: &str = "elab_tokens_records";
 
@@ -13,19 +13,8 @@ const POINT: &str = "\
 pub Point = type { Point(x: u64, y: u64) };
 ";
 
-/// What the kernel says of a definition whose type mentions `pow2(64)`:
-/// it has no rule that computes it in binary.
-const POW2: &str = "Limit at `function (w: Nat) -> Nat {\n    match w {\n        .Zero { 1 }\n        \
-                    .Succ(w1) { add(self(w1), self(w1)) }\n    }\n}`";
-
 fn passes(name: &str, text: &str) -> Out {
     accepted(FILE, name, &format!("{POINT}{text}"))
-}
-
-/// A program the kernel refuses where the elaborator accepts it, with what
-/// the kernel says.
-fn passes_but(name: &str, text: &str, refusals: &[&str]) -> Out {
-    accepted_but(FILE, name, &format!("{POINT}{text}"), refusals)
 }
 
 fn fails(name: &str, code: &str, text: &str) -> Out {
@@ -119,15 +108,13 @@ fn a_function_takes_the_address_of_one_field_and_writes_it() {
 /// write left, and `moved` from the equation of `+`.
 #[test]
 fn a_field_is_read_and_written_and_the_result_finds_what_it_holds() {
-    passes_but(
+    passes(
         "a_field_is_read_and_written_and_the_result_finds_what_it_holds",
         "pub move_right = function (p: Ref(Point), old: 0 Point, write: Access(p, old),\n\
          \x20                      fits: Lt(add(nat(old.x), 1), pow2(64)))\n\
          \x20   -> (x: 0 u64, moved: Eq(nat(x), add(nat(old.x), 1)), write: Access(p, .Point(x, y = old.y))) {\n\
          \x20   mut p.x = p.x + 1;\n\
          };\n",
-        // The kernel counts `pow2(64)` in unary, and stops at its limit.
-        &[POW2],
     );
 }
 

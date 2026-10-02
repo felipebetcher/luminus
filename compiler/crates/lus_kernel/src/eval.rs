@@ -15,14 +15,15 @@ use std::rc::Rc;
 
 use lus_core::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, MatchId, Origin};
 use lus_core::ids::{TermId, TypeConId};
+use lus_core::integer::{Operation, Sign};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, FixKind, Form, Term, Unfold, Written};
-use num_bigint::BigUint;
+use num_bigint::{BigInt, BigUint};
 
 use crate::level::Level;
 use crate::value::{Closure, Elim, Env, FIRST_PLACEHOLDER, Spine};
 use crate::value::{Made, Telescope, Value, ValueKind};
-use crate::{Kernel, Refusal, Why};
+use crate::{Kernel, Refusal, Why, integers};
 
 /// How many steps one outermost `eval`, `whnf` or `conv` may take. A step is
 /// a reduction (an unfolding of a global or a `Fix`, a beta step, a `match`
@@ -319,8 +320,9 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
         },
         Term::U64(number) => Value::new(ValueKind::U64(number)),
         // A literal of an integer type is a value as it stands
-        // (`lang.md` 2.11).
-        Term::Integer(ty, bits) => Value::new(ValueKind::Integer(ty, bits)),
+        // (`lang.md` 2.11). One of `u64` is the same value however it is
+        // written.
+        Term::Integer(ty, bits) => integers::literal_value(ty, bits),
         Term::Str(id) => Value::new(ValueKind::Str(id)),
         Term::Decided(id) => Value::new(ValueKind::Decided(id, Vec::new())),
     };
@@ -994,8 +996,7 @@ pub fn reducible(kernel: &Kernel, value: &Value) -> bool {
     match value.kind() {
         ValueKind::Global(id, spine) => {
             unfoldable(kernel, *id)
-                || (literal_arity(kernel, *id).is_some()
-                    && matches!(spine.first(), Some(Elim::App(_))))
+                || (builtin(kernel, *id).is_some() && matches!(spine.first(), Some(Elim::App(_))))
                 || (machine(kernel, *id).is_some() && matches!(spine.first(), Some(Elim::App(_))))
                 || (part_function(kernel, *id).is_some()
                     && matches!(spine.first(), Some(Elim::App(_))))
@@ -1135,14 +1136,28 @@ fn unfold_fix(
 
 // ---- closed numbers -----------------------------------------------------------
 
-/// The builtins a literal rule computes (`lang.md` 2.11).
+/// The builtins a literal rule computes (`lang.md` 2.11): the functions of
+/// `Nat` that count, the one function of `Int` that does, and the value of
+/// a machine integer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Builtin {
     Add,
     Sub,
     Half,
+    Pow2,
+    Mul,
+    Div,
+    Rem,
+    Bitwise,
+    IntDiff,
     Nat,
+    Int,
 }
+
+/// The widest number `pow2` builds, in bits. A closed width past it is a
+/// limit of the compiler: the number would not fit the memory of the
+/// kernel.
+pub const MAX_POW2: u32 = 1 << 16;
 
 /// Which literal rule computes a call of this global, if one does.
 fn builtin(kernel: &Kernel, id: GlobalId) -> Option<Builtin> {
@@ -1151,7 +1166,14 @@ fn builtin(kernel: &Kernel, id: GlobalId) -> Option<Builtin> {
         (builtins.add, Builtin::Add),
         (builtins.sub, Builtin::Sub),
         (builtins.half, Builtin::Half),
+        (builtins.pow2, Builtin::Pow2),
+        (builtins.mul, Builtin::Mul),
+        (builtins.div, Builtin::Div),
+        (builtins.rem, Builtin::Rem),
+        (builtins.bitwise, Builtin::Bitwise),
+        (builtins.int_diff, Builtin::IntDiff),
         (builtins.nat_of_u64, Builtin::Nat),
+        (builtins.int_of, Builtin::Int),
     ];
     known
         .iter()
@@ -1159,19 +1181,11 @@ fn builtin(kernel: &Kernel, id: GlobalId) -> Option<Builtin> {
         .map(|&(_, which)| which)
 }
 
-/// How many arguments the builtin a literal rule computes takes, when this
-/// global is one.
-fn literal_arity(kernel: &Kernel, id: GlobalId) -> Option<usize> {
-    builtin(kernel, id).map(|which| match which {
-        Builtin::Add | Builtin::Sub => 2,
-        Builtin::Half | Builtin::Nat => 1,
-    })
-}
-
-/// A call of `add`, `sub`, `half` or `nat` whose arguments read as closed
-/// numbers, computed in binary (`lang.md` 2.11, 2.12), with the rest of the
-/// spine run on the result. `None` when the global is none of those builtins
-/// or an argument is not closed: the call then unfolds through its body.
+/// A call of a builtin whose arguments read as closed numbers, or as a
+/// literal for `nat` and `int`, computed in binary (`lang.md` 2.11), with
+/// the rest of the spine run on the result. `None` when the global is none
+/// of those builtins or an argument is not closed: the call then unfolds
+/// through its body, when it has one.
 fn literal_rule(
     kernel: &mut Kernel,
     id: GlobalId,
@@ -1183,35 +1197,91 @@ fn literal_rule(
     let Some((Elim::App(args), rest)) = spine.split_first() else {
         return Ok(None);
     };
-    let Some(computed) = compute(kernel, which, args)? else {
+    let Some(value) = compute(kernel, which, args)? else {
         return Ok(None);
     };
-    let value = Value::new(ValueKind::Nat(computed));
     replay(kernel, value, rest, Origin::CHECKER).map(Some)
 }
 
-/// A builtin on its arguments, when each reads as a closed number (a `u64`
-/// literal for `nat`). `sub` truncates at zero. The rule is one step.
-fn compute(
-    kernel: &mut Kernel,
-    which: Builtin,
-    args: &[Value],
-) -> Result<Option<BigUint>, Refusal> {
+/// A builtin on its arguments, when each reads as a closed number, or as a
+/// literal of an integer type for `nat` and `int`. The rule is one step.
+///
+/// `sub` truncates at zero. `div` by zero is zero and `rem` by zero is the
+/// dividend. `nat` and `int` read their last argument: the ones before it
+/// are the keys of its type, which the literal has itself. `nat` computes on
+/// a literal of an unsigned type only.
+fn compute(kernel: &mut Kernel, which: Builtin, args: &[Value]) -> Result<Option<Value>, Refusal> {
+    let number = |n: BigUint| Some(Value::new(ValueKind::Nat(n)));
     let computed = match (which, args) {
-        (Builtin::Nat, [machine]) => closed_u64(kernel, machine)?.map(BigUint::from),
-        (Builtin::Half, [number]) => closed_number(kernel, number)?.map(|n| n >> 1u32),
-        (Builtin::Add | Builtin::Sub, [a, b]) => {
+        (Builtin::Nat, [.., machine]) => match integers::literal(kernel, machine)? {
+            Some((ty, bits)) if ty.sign == Sign::Unsigned => number(BigUint::from(bits)),
+            _ => None,
+        },
+        (Builtin::Int, [.., machine]) => match integers::literal(kernel, machine)? {
+            Some((ty, bits)) => integers::int_value(kernel, &integers::number(ty, bits)),
+            None => None,
+        },
+        (Builtin::Half, [of]) => closed_number(kernel, of)?.and_then(|n| number(n >> 1u32)),
+        (Builtin::Pow2, [width]) => match closed_number(kernel, width)? {
+            Some(width) => match u32::try_from(&width) {
+                Ok(width) if width <= MAX_POW2 => number(BigUint::from(1u32) << width),
+                _ => return Err(kernel.refuse(Origin::CHECKER, Why::Limit)),
+            },
+            None => None,
+        },
+        (
+            Builtin::Add
+            | Builtin::Sub
+            | Builtin::Mul
+            | Builtin::Div
+            | Builtin::Rem
+            | Builtin::IntDiff,
+            [a, b],
+        ) => {
             let Some(a) = closed_number(kernel, a)? else {
                 return Ok(None);
             };
             let Some(b) = closed_number(kernel, b)? else {
                 return Ok(None);
             };
-            Some(match which {
-                Builtin::Add => a + b,
-                _ if a >= b => a - b,
-                _ => BigUint::ZERO,
-            })
+            let zero = BigUint::ZERO;
+            match which {
+                Builtin::Add => number(a + b),
+                Builtin::Sub if a >= b => number(a - b),
+                Builtin::Sub => number(zero),
+                Builtin::Mul => number(a * b),
+                Builtin::Div if b == zero => number(zero),
+                Builtin::Div => number(a / b),
+                Builtin::Rem if b == zero => number(a),
+                Builtin::Rem => number(a % b),
+                _ => integers::int_value(kernel, &(BigInt::from(a) - BigInt::from(b))),
+            }
+        }
+        (Builtin::Bitwise, [op, width, a, b]) => {
+            let Some(op) = integers::bitwise_op(kernel, op)? else {
+                return Ok(None);
+            };
+            let Some(width) = closed_number(kernel, width)? else {
+                return Ok(None);
+            };
+            let Some(a) = closed_number(kernel, a)? else {
+                return Ok(None);
+            };
+            let Some(b) = closed_number(kernel, b)? else {
+                return Ok(None);
+            };
+            let all = match op {
+                integers::Bits::And => a & b,
+                integers::Bits::Or => a | b,
+                integers::Bits::Xor => a ^ b,
+            };
+            // The low `width` bits. A width past the bits of the number
+            // cuts nothing, so no mask that wide is built.
+            let low = match u64::try_from(&width) {
+                Ok(width) if width < all.bits() => all & ((BigUint::from(1u32) << width) - 1u32),
+                _ => all,
+            };
+            number(low)
         }
         _ => None,
     };
@@ -1222,15 +1292,14 @@ fn compute(
 }
 
 /// The number `value` stands for when it reads as a closed number: a `Nat`
-/// literal, `zero`, `succ` of a closed number, a transparent global of no
-/// parameter (named bare, or called with `()`, `lang.md` 2.3) whose weak head
-/// normal form is a closed number, a call of `add`, `sub` or `half` on
-/// closed numbers, or `nat` of what `closed_u64` reads. Anything else is
-/// `None`.
+/// literal, `zero`, `succ` of a closed number, a call of a builtin of `Nat`
+/// on closed numbers, `nat` of a literal, or anything else whose weak head
+/// normal form is one of those. Anything else is `None`.
 ///
-/// The walk peels and computes. It never unfolds `add`, `sub` or `half`
-/// through their bodies, which count in unary: that is what keeps a sum of a
-/// big literal and a constant one step (`lang.md` 2.11).
+/// The walk peels and computes. It never unfolds a builtin through its
+/// body, which counts in unary: that is what keeps a sum of a big literal
+/// and a constant one step, and `pow2(bits(.W64))` one number (`lang.md`
+/// 2.11).
 pub(crate) fn closed_number(
     kernel: &mut Kernel,
     value: &Value,
@@ -1265,15 +1334,24 @@ fn read_closed(kernel: &mut Kernel, value: &Value) -> Result<Option<BigUint>, Re
                     let [Elim::App(args)] = spine.as_slice() else {
                         return Ok(None);
                     };
-                    return Ok(compute(kernel, which, args)?.map(|n| n + peeled));
+                    return Ok(match compute(kernel, which, args)? {
+                        Some(computed) => match computed.kind() {
+                            ValueKind::Nat(number) => Some(number + peeled),
+                            _ => None,
+                        },
+                        None => None,
+                    });
                 }
-                if !constant(kernel, *id, spine) {
+                // Any other call is read by what it computes to: a constant,
+                // `bits` of a width, a function of the program on closed
+                // arguments.
+                if !reducible(kernel, &at) {
                     return Ok(None);
                 }
                 let unfolded = whnf(kernel, &at)?;
                 // A global left by `whnf` is stuck: an axiom, an opaque
                 // definition, or a builtin on what is not closed. So the walk
-                // never reads the same constant twice.
+                // never reads the same call twice.
                 if matches!(unfolded.kind(), ValueKind::Global(..)) {
                     return Ok(None);
                 }
@@ -1298,18 +1376,6 @@ fn closed_u64(kernel: &mut Kernel, value: &Value) -> Result<Option<u64>, Refusal
         ValueKind::U64(machine) => Some(*machine),
         _ => None,
     })
-}
-
-/// True when this global with this spine is a transparent global of no
-/// parameter: named bare, or a function of no parameter called with `()`
-/// (`lang.md` 2.3).
-fn constant(kernel: &Kernel, id: GlobalId, spine: &[Elim]) -> bool {
-    let bare = match spine {
-        [] => true,
-        [Elim::App(args)] => args.is_empty(),
-        _ => false,
-    };
-    bare && unfoldable(kernel, id)
 }
 
 // ---- closed parts ---------------------------------------------------------------
@@ -1396,17 +1462,46 @@ pub enum Machine {
     Eq,
     /// `add_u64_checked(a, b)`: `.Ok` of the sum and `.Refl`, or `.Error`.
     AddChecked,
+    /// An operation an operator stands for, declared once for the eight
+    /// integer types (`lang.md` 2.12).
+    Operation(Operation),
+    /// A wrapping form: the sum, the difference or the product modulo
+    /// `pow2` of the width (`lang.md` 2.11).
+    Wrapping(Operation),
+    /// A checked form: `.Ok` of what its operator gives where the literals
+    /// satisfy what the operator owes.
+    Checked(Operation),
+    /// A conversion from one integer type to another.
+    Conversion(Conversion),
+}
+
+/// The three conversions of `machine.lus` (`lang.md` 2.11).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Conversion {
+    /// `convert`: the value, where the target holds it.
+    Exact,
+    /// `convert_checked`: `.Some` of the value where the target holds it,
+    /// and `.None` where it does not.
+    Checked,
+    /// `convert_wrap`: the value modulo `pow2` of the width of the target.
+    Wrap,
 }
 
 impl Machine {
-    /// How many arguments a call gives, and how many of the first ones are
-    /// machine integers. The rest are proofs, which the equation never reads.
-    fn arity(self) -> (usize, usize) {
+    /// How many arguments a call of an extern over `u64` gives, and how
+    /// many of the first ones are machine integers. The rest are proofs,
+    /// which the equation never reads. An operation of the eight types has
+    /// the binders its declaration gives it.
+    fn arity(self) -> Option<(usize, usize)> {
         match self {
-            Machine::Add | Machine::Sub => (3, 2),
-            Machine::Half => (1, 1),
-            Machine::Succ => (2, 1),
-            Machine::Lt | Machine::Eq | Machine::AddChecked => (2, 2),
+            Machine::Add | Machine::Sub => Some((3, 2)),
+            Machine::Half => Some((1, 1)),
+            Machine::Succ => Some((2, 1)),
+            Machine::Lt | Machine::Eq | Machine::AddChecked => Some((2, 2)),
+            Machine::Operation(_)
+            | Machine::Wrapping(_)
+            | Machine::Checked(_)
+            | Machine::Conversion(_) => None,
         }
     }
 }
@@ -1423,10 +1518,45 @@ pub fn machine(kernel: &Kernel, id: GlobalId) -> Option<Machine> {
         (builtins.eq_u64, Machine::Eq),
         (builtins.add_u64_checked, Machine::AddChecked),
     ];
-    known
-        .iter()
-        .find(|(global, _)| *global == Some(id))
-        .map(|&(_, which)| which)
+    let named = |global: &Option<GlobalId>| *global == Some(id);
+    let arithmetic = [Operation::Add, Operation::Sub, Operation::Mul];
+    let checked = [
+        Operation::Add,
+        Operation::Sub,
+        Operation::Mul,
+        Operation::Div,
+        Operation::Rem,
+        Operation::Shl,
+        Operation::Shr,
+    ];
+    let conversions = [Conversion::Exact, Conversion::Checked, Conversion::Wrap];
+    let operation = Operation::ALL
+        .into_iter()
+        .zip(builtins.operations)
+        .find(|(_, global)| named(global))
+        .map(|(operation, _)| Machine::Operation(operation));
+    let wrapping = || {
+        let at = builtins.wrapping.iter().position(named)?;
+        arithmetic.get(at).copied().map(Machine::Wrapping)
+    };
+    let checked = || {
+        let at = builtins.checked.iter().position(named)?;
+        checked.get(at).copied().map(Machine::Checked)
+    };
+    let conversion = || {
+        let at = builtins.conversions.iter().position(named)?;
+        conversions.get(at).copied().map(Machine::Conversion)
+    };
+    let of_the_eight = operation
+        .or_else(wrapping)
+        .or_else(checked)
+        .or_else(conversion);
+    of_the_eight.or_else(|| {
+        known
+            .iter()
+            .find(|(global, _)| *global == Some(id))
+            .map(|&(_, which)| which)
+    })
 }
 
 /// A call of a machine extern whose integers read as literals, reduced to the
@@ -1472,7 +1602,22 @@ pub fn equation(
     id: GlobalId,
     args: &[Value],
 ) -> Result<Option<Value>, Refusal> {
-    let (arity, numbers) = which.arity();
+    match which {
+        Machine::Operation(operation) => {
+            return integers::operation(kernel, operation, id, args);
+        }
+        Machine::Wrapping(operation) => {
+            return integers::wrapping(kernel, operation, id, args);
+        }
+        Machine::Checked(operation) => return integers::checked(kernel, operation, id, args),
+        Machine::Conversion(conversion) => {
+            return integers::conversion(kernel, conversion, id, args);
+        }
+        _ => {}
+    }
+    let Some((arity, numbers)) = which.arity() else {
+        return Ok(None);
+    };
     if args.len() != arity {
         return Ok(None);
     }
@@ -1490,16 +1635,16 @@ pub fn equation(
     let held = |hole: Option<DecidedId>| hole.map(|hole| applied_hole(hole, &literals));
     match (which, literals.as_slice()) {
         (Machine::Add, [a, b]) => match a.checked_add(*b) {
-            Some(sum) => refl_pair(kernel, &result, sum),
+            Some(sum) => refl_pair(kernel, &result, word(sum)),
             None => Ok(None),
         },
         (Machine::Sub, [a, b]) => match a.checked_sub(*b) {
-            Some(diff) => refl_pair(kernel, &result, diff),
+            Some(diff) => refl_pair(kernel, &result, word(diff)),
             None => Ok(None),
         },
-        (Machine::Half, [x]) => refl_pair(kernel, &result, x >> 1),
+        (Machine::Half, [x]) => refl_pair(kernel, &result, word(x >> 1)),
         (Machine::Succ, [x]) => match x.checked_add(1) {
-            Some(next) => refl_pair(kernel, &result, next),
+            Some(next) => refl_pair(kernel, &result, word(next)),
             None => Ok(None),
         },
         (Machine::Lt, [a, b]) if a < b => decide(kernel, &result, true, held(equations.lt_yes)),
@@ -1552,30 +1697,71 @@ pub fn equation_hole(kernel: &Kernel, id: DecidedId) -> Option<Hole> {
         .map(|&(_, which)| which)
 }
 
-/// The type of the proof `hole` applied to the literals `a` and `b`: the
-/// field of the answer the equation gives at them, read off the extern's own
-/// result type (`lang.md` 2.15). The kernel decides the equation first:
-/// `None` when the literals do not satisfy it, so that the proof would state
+/// The extern whose equation gives the proof `hole`, by how many arguments
+/// the proof is applied to: two for an extern over `u64`, and four, the two
+/// keys first, for an operation of the eight types (`lang.md` 2.11).
+pub fn hole_extern(kernel: &Kernel, hole: Hole, count: usize) -> Option<GlobalId> {
+    let builtins = kernel.signature.builtins();
+    let of = |operation: Operation| {
+        Operation::ALL
+            .into_iter()
+            .zip(builtins.operations)
+            .find(|(one, _)| *one == operation)
+            .and_then(|(_, global)| global)
+    };
+    match (hole, count) {
+        (Hole::LtYes | Hole::LtNo, 2) => builtins.lt_u64,
+        (Hole::EqNo, 2) => builtins.eq_u64,
+        (Hole::NoRoom, 2) => builtins.add_u64_checked,
+        (Hole::LtYes | Hole::LtNo, 4) => of(Operation::Lt),
+        (Hole::EqNo, 4) => of(Operation::Eq),
+        _ => None,
+    }
+}
+
+/// The type of the proof `hole` applied to `args`, whose last two are the
+/// literals `a` and `b`: the field of the answer the equation gives at
+/// them, read off the extern's own result type (`lang.md` 2.15). The kernel
+/// decides the equation first: `None` when an argument is no literal, when
+/// the literals do not satisfy the equation, so that the proof would state
 /// what is false, or when the extern is not declared as `machine.lus`
 /// declares it.
 pub fn hole_type(
     kernel: &mut Kernel,
     hole: Hole,
-    a: u64,
-    b: u64,
+    args: &[Value],
 ) -> Result<Option<Value>, Refusal> {
-    let builtins = kernel.signature.builtins();
-    let (extern_id, holds) = match hole {
-        Hole::LtYes => (builtins.lt_u64, a < b),
-        Hole::LtNo => (builtins.lt_u64, a >= b),
-        Hole::EqNo => (builtins.eq_u64, a != b),
-        Hole::NoRoom => (builtins.add_u64_checked, a.checked_add(b).is_none()),
-    };
-    let Some(id) = extern_id.filter(|_| holds) else {
+    let Some(id) = hole_extern(kernel, hole, args.len()) else {
         return Ok(None);
     };
-    let args = [Value::new(ValueKind::U64(a)), Value::new(ValueKind::U64(b))];
-    let Some(result) = result_type(kernel, id, &args)? else {
+    let holds = match args {
+        [a, b] => {
+            let (Some(a), Some(b)) = (closed_u64(kernel, a)?, closed_u64(kernel, b)?) else {
+                return Ok(None);
+            };
+            match hole {
+                Hole::LtYes => a < b,
+                Hole::LtNo => a >= b,
+                Hole::EqNo => a != b,
+                Hole::NoRoom => a.checked_add(b).is_none(),
+            }
+        }
+        _ => {
+            let Some((_, a, b)) = integers::operands(kernel, args)? else {
+                return Ok(None);
+            };
+            match hole {
+                Hole::LtYes => a < b,
+                Hole::LtNo => a >= b,
+                Hole::EqNo => a != b,
+                Hole::NoRoom => false,
+            }
+        }
+    };
+    if !holds {
+        return Ok(None);
+    }
+    let Some(result) = result_type(kernel, id, args)? else {
         return Ok(None);
     };
     Ok(match hole {
@@ -1587,7 +1773,7 @@ pub fn hole_type(
 
 /// The result type of the extern `id` at `args`, in weak head normal form, or
 /// `None` when its type is not a function of that many binders.
-fn result_type(
+pub(crate) fn result_type(
     kernel: &mut Kernel,
     id: GlobalId,
     args: &[Value],
@@ -1607,9 +1793,18 @@ fn result_type(
     whnf(kernel, &result).map(Some)
 }
 
-/// The pair of `number` and `.Refl`, when `ty` is a tuple type of two fields
-/// whose second, at `number`, is an equality whose sides convert.
-fn refl_pair(kernel: &mut Kernel, ty: &Value, number: u64) -> Result<Option<Value>, Refusal> {
+/// The literal of `u64` of that number.
+fn word(number: u64) -> Value {
+    Value::new(ValueKind::U64(number))
+}
+
+/// The pair of `first` and `.Refl`, when `ty` is a tuple type of two fields
+/// whose second, at `first`, is an equality whose sides convert.
+pub(crate) fn refl_pair(
+    kernel: &mut Kernel,
+    ty: &Value,
+    first: Value,
+) -> Result<Option<Value>, Refusal> {
     let ValueKind::TupleTy(telescope, _) = ty.kind() else {
         return Ok(None);
     };
@@ -1617,7 +1812,6 @@ fn refl_pair(kernel: &mut Kernel, ty: &Value, number: u64) -> Result<Option<Valu
     let [_, second] = list.as_slice() else {
         return Ok(None);
     };
-    let first = Value::new(ValueKind::U64(number));
     let equality = binder_type(kernel, telescope, second, std::slice::from_ref(&first))?;
     let equality = whnf(kernel, &equality)?;
     Ok(refl_of(kernel, &equality)?.map(|refl| Value::new(ValueKind::Tuple(vec![first, refl]))))
@@ -1665,12 +1859,12 @@ fn refl_of(kernel: &mut Kernel, ty: &Value) -> Result<Option<Value>, Refusal> {
 
 /// One constructor of one field, with the type of that field at the
 /// parameters, in weak head normal form.
-type Answer = (CtorId, Value);
+pub(crate) type Answer = (CtorId, Value);
 
 /// A type former of two constructors of one field each and no index, applied
 /// in `ty`: its parameters as given, and each constructor with its field's
 /// type at them.
-fn two_answers(
+pub(crate) fn two_answers(
     kernel: &mut Kernel,
     ty: &Value,
 ) -> Result<Option<(Vec<Value>, Answer, Answer)>, Refusal> {
@@ -1735,7 +1929,7 @@ fn decision(
 
 /// `.Yes(proof)` when `holds`, `.No(proof)` otherwise, of the decision `ty`,
 /// or `None` when there is no proof to put in it.
-fn decide(
+pub(crate) fn decide(
     kernel: &mut Kernel,
     ty: &Value,
     holds: bool,
@@ -1752,7 +1946,7 @@ fn decide(
 
 /// `.Yes(.Refl)` of the decision `ty` whose proposition is an equality of two
 /// equal literals: `.Refl` is built only when its sides convert.
-fn decide_same(kernel: &mut Kernel, ty: &Value) -> Result<Option<Value>, Refusal> {
+pub(crate) fn decide_same(kernel: &mut Kernel, ty: &Value) -> Result<Option<Value>, Refusal> {
     let Some((params, yes, _)) = decision(kernel, ty)? else {
         return Ok(None);
     };
@@ -1770,7 +1964,7 @@ fn decide_same(kernel: &mut Kernel, ty: &Value) -> Result<Option<Value>, Refusal
 
 /// The result `ty` of a checked sum: its parameters, then `.Ok`, the
 /// constructor whose field is a pair, and `.Error`, the other.
-fn sum_or_not(
+pub(crate) fn sum_or_not(
     kernel: &mut Kernel,
     ty: &Value,
 ) -> Result<Option<(Vec<Value>, Answer, Answer)>, Refusal> {
@@ -1797,7 +1991,7 @@ fn checked(
         return Ok(None);
     };
     let (ctor, field) = match (sum, proof) {
-        (Some(sum), _) => match refl_pair(kernel, &ok.1, sum)? {
+        (Some(sum), _) => match refl_pair(kernel, &ok.1, word(sum))? {
             Some(value) => (ok.0, value),
             None => return Ok(None),
         },
@@ -1828,9 +2022,9 @@ pub(crate) fn apart<'a, T>(
     done
 }
 
-/// A call of `add`, `sub`, `half` or `nat` on arguments that read as closed
-/// numbers, computed in binary, or `None` when the global is none of those or
-/// an argument does not read so (`lang.md` 2.11).
+/// A call of a builtin a literal rule computes, on arguments that read as
+/// closed numbers or as literals, computed in binary, or `None` when the
+/// global is none of those or an argument does not read so (`lang.md` 2.11).
 pub(crate) fn literal_call(
     kernel: &mut Kernel,
     id: GlobalId,
@@ -1839,11 +2033,11 @@ pub(crate) fn literal_call(
     let Some(which) = builtin(kernel, id) else {
         return Ok(None);
     };
-    Ok(compute(kernel, which, args)?.map(|number| Value::new(ValueKind::Nat(number))))
+    compute(kernel, which, args)
 }
 
-/// True when a literal rule computes calls of this global: `add`, `sub`,
-/// `half` or `nat`.
+/// True when a literal rule computes calls of this global: a function of
+/// `Nat` that counts, `int_diff`, `nat` or `int`.
 pub(crate) fn is_literal_builtin(kernel: &Kernel, id: GlobalId) -> bool {
     builtin(kernel, id).is_some()
 }
