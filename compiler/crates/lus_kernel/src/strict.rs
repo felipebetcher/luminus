@@ -24,9 +24,21 @@
 //! extern on what is not a literal, a definition that may not end, an
 //! `unbounded` loop, or a function that takes a cell (`lang.md` 2.8, 2.15).
 //!
+//! A call that is no term runs here, in the order of its block (`lang.md`
+//! 2.15, rule 6 of 1.3): a binding whose value is one is never erased. The
+//! machine has memory of its own for it (`memory`): the cell of a local with
+//! an address, an array in it, and the reads and writes of `memory.lus`,
+//! whole and at an index. An address and a token are symbols: variables of
+//! the kernel's own, which no value form holds. A function that is tracked
+//! emits no code, so a call of one gives tokens and runs nothing. A read or
+//! a write at an address that is no cell of this memory is stuck at its
+//! extern.
+//!
 //! One step is one reduction: a function called on its arguments, a global
 //! unfolded, a `match` that takes a branch, a projection, a rule on literals.
-//! At most `MAX_NESTING` evaluations wait on one another.
+//! A cell of an array read, written or built is a step too, so the steps
+//! bound what the run holds. At most `MAX_NESTING` evaluations wait on one
+//! another, and the cells alive hold at most `memory::MAX_SLOTS` slots.
 //!
 //! The kernel adds no term to the store, so the result is not quoted to a
 //! term: it is a value whose runtime part is a value form all the way down,
@@ -34,16 +46,20 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use lus_core::ids::{FixId, GlobalId, Lvl, MatchId, Origin, TermId};
+use lus_core::check::Kind;
+use lus_core::ids::{Class, FixId, GlobalId, Lvl, MatchId, Origin, TermId};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Range, Term, Unfold, Written};
+use lus_core::term::{Form, Range, Term, Unfold, Written};
 use num_bigint::BigUint;
 
 use crate::class::{self, Class4};
 use crate::eval::{self, apart};
+use crate::memory::Memory;
 use crate::typing::Context;
-use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
+use crate::value::{Closure, Elim, Env, FIRST_PLACEHOLDER, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
+
+mod cells;
 
 /// How many steps one strict evaluation may take (`lang.md` 2.15). A `const`
 /// cut short there is refused with `Why::Limit`: a limit of the compiler, not
@@ -110,6 +126,8 @@ pub fn normalize_within(
         globals: BTreeMap::new(),
         types: BTreeMap::new(),
         classes: BTreeMap::new(),
+        tracked: BTreeMap::new(),
+        memory: Memory::default(),
         steps: 0,
         limit,
         at,
@@ -460,6 +478,20 @@ enum Frame {
     },
     /// The value is the body of this constant, kept for its next mention.
     Global(GlobalId),
+    /// The value is the next element of `[a, b]`, of that element type.
+    Item {
+        elem: Value,
+        done: Vec<Value>,
+        items: Range<TermId>,
+        env: Env,
+    },
+    /// The value is the element of `[e; n]`, of that element type and that
+    /// count.
+    Repeat {
+        elem: Value,
+        count: Value,
+        at: Origin,
+    },
 }
 
 impl Frame {
@@ -485,6 +517,17 @@ impl Frame {
                 }
             }
             Frame::Match { env, .. } => env_values(env, envs, out),
+            Frame::Item {
+                elem, done, env, ..
+            } => {
+                out.push(elem.clone());
+                out.extend(done.iter().cloned());
+                env_values(env, envs, out);
+            }
+            Frame::Repeat { elem, count, .. } => {
+                out.push(elem.clone());
+                out.push(count.clone());
+            }
             Frame::Proj { .. } | Frame::Global(_) => {}
         }
     }
@@ -510,6 +553,10 @@ struct Machine<'k, 'a, 'c> {
     /// Whether a type written as a global alone is of class `0`: the type of
     /// most binders, read once.
     classes: BTreeMap<TermId, bool>,
+    /// Whether each global the run called is a tracked function.
+    tracked: BTreeMap<GlobalId, bool>,
+    /// The cells the run made.
+    memory: Memory,
     steps: u64,
     limit: u64,
     /// Where a refusal of the whole evaluation stands.
@@ -527,6 +574,7 @@ impl Drop for Machine<'_, '_, '_> {
             frame.values(&mut envs, &mut values);
         }
         values.extend(std::mem::take(&mut self.globals).into_values());
+        self.memory.values_into(&mut values);
         discard(values);
     }
 }
@@ -534,7 +582,12 @@ impl Drop for Machine<'_, '_, '_> {
 impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
     /// Counts one reduction against the limit.
     fn tick(&mut self) -> Result<(), Refusal> {
-        self.steps = self.steps.saturating_add(1);
+        self.spend(1)
+    }
+
+    /// Counts `steps` reductions against the limit.
+    fn spend(&mut self, steps: u64) -> Result<(), Refusal> {
+        self.steps = self.steps.saturating_add(steps);
         if self.steps > self.limit {
             return Err(self.kernel.refuse(self.at, Why::Limit));
         }
@@ -607,7 +660,9 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
                     return Err(self.malformed(at));
                 };
                 let ty = self.lazy(&env, data.ty)?;
-                if self.erased(data.written, data.ty, &ty)? {
+                // A call that is no term runs where it is written, whatever
+                // it gives (`lang.md` 2.15).
+                if !self.acts(data.value) && self.erased(data.written, data.ty, &ty)? {
                     // A binding whose value may not end runs where it is
                     // written whatever its class, so it is not erased, and
                     // what reaches it is stuck there (`lang.md` 2.8).
@@ -673,6 +728,22 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
             // A `const` is its value form, which typing checked against its
             // term (`lang.md` 2.15).
             Term::Const(_, form) => Control::Eval(form, env),
+            Term::List(elem, items) => {
+                let elem = self.lazy(&env, elem)?;
+                return self.next_item(elem, Vec::new(), items, env);
+            }
+            Term::Repeat(elem, item, count) => {
+                let elem = self.lazy(&env, elem)?;
+                let count = self.lazy(&env, count)?;
+                self.push(Frame::Repeat { elem, count, at })?;
+                Control::Eval(item, env)
+            }
+            Term::Form(id) => match store.form(id) {
+                Some(Form::Cell(_)) => return self.cell(at),
+                Some(Form::End(frame, _)) => return self.end(frame, &env, at),
+                Some(_) => Control::Return(self.lazy(&env, term)?),
+                None => return Err(self.malformed(at)),
+            },
             // The rest computes nothing: a type, a function, a literal, a
             // constructor with no argument yet, a hole, a permission.
             _ => Control::Return(self.lazy(&env, term)?),
@@ -787,14 +858,13 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
         Ok(Next::Go(Control::Eval(body, Env::new())))
     }
 
-    /// The body of a global that reduces: a transparent definition with a
-    /// body that may end and that is no action, which never reduces
-    /// (`lang.md` 2.8, 2.15, rule 6 of 1.3).
+    /// The body of a global that runs here: a transparent definition with a
+    /// body that may end (`lang.md` 2.8, 2.15). One whose call is no term
+    /// runs as any other does (rule 6 of 1.3).
     fn body(&self, id: GlobalId) -> Option<TermId> {
         let decl = self.kernel.signature.global(id)?;
         let reduces = decl.kind == GlobalKind::Def
             && decl.unfold == Unfold::Transparent
-            && !self.kernel.signature.is_action(id)
             && !self.may_not_end(id);
         if reduces { decl.body } else { None }
     }
@@ -1053,7 +1123,7 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
                         .is_some_and(|(params, fields)| args.len() == params + fields),
                     _ => false,
                 };
-                if !full {
+                if !full && symbol(&value).is_none() {
                     return Ok(Next::Stuck(self.head(&value)));
                 }
                 self.tick()?;
@@ -1081,6 +1151,31 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
             Frame::Global(id) => {
                 self.globals.insert(id, value.clone());
                 Control::Return(value)
+            }
+            Frame::Item {
+                elem,
+                mut done,
+                items,
+                env,
+            } => {
+                done.push(value);
+                return self.next_item(elem, done, items, env);
+            }
+            Frame::Repeat { elem, count, at } => {
+                let count = apart(self.kernel, |kernel| eval::whnf(kernel, &count))?;
+                let ValueKind::Nat(count) = count.kind() else {
+                    return Ok(Next::Stuck(self.head(&count)));
+                };
+                // A count no word holds is past every limit.
+                let Ok(count) = u64::try_from(count) else {
+                    return Err(self.kernel.refuse(at, Why::Limit));
+                };
+                self.spend(count)?;
+                let mut list = self.nil(&elem, at)?;
+                for _ in 0..count {
+                    list = self.cons(&elem, value.clone(), list, at)?;
+                }
+                Control::Return(list)
             }
         };
         Ok(Next::Go(control))
@@ -1145,6 +1240,9 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
         args: Vec<Value>,
         at: Origin,
     ) -> Result<Next, Refusal> {
+        if let Some(next) = self.memory_call(id, &args, at)? {
+            return Ok(next);
+        }
         let kernel = &*self.kernel;
         if let Some(which) = eval::machine(kernel, id) {
             let computed = apart(self.kernel, |kernel| {
@@ -1168,6 +1266,12 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
             // `whnf` runs it.
         }
         let ty = self.global_type(id)?;
+        if self.is_tracked(id, &ty)? {
+            // A tracked function emits no code: what it gives is tokens.
+            self.tick()?;
+            let tokens = self.tokens(&ty, &args, at)?;
+            return Ok(Next::Go(Control::Return(tokens)));
+        }
         let cx = self.cx;
         if apart(self.kernel, |kernel| class::class_of(kernel, cx, &ty))? == Class4::Zero {
             // A `0 function` or a function to a type is the checker's: its
@@ -1212,6 +1316,13 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
             return Err(self.malformed(at));
         };
         let branches = store.branches(data.branches);
+        // What still waits here is erased: a proof, as the fuel of a loop
+        // is. It is read as the checker reads erased code (`lang.md` 2.15).
+        let scrutinee = if waits(&scrutinee) && symbol(&scrutinee).is_none() {
+            apart(self.kernel, |kernel| eval::whnf(kernel, &scrutinee))?
+        } else {
+            scrutinee
+        };
         let taken = match scrutinee.kind() {
             ValueKind::Ctor(ctor, args) => {
                 let Some((params, _)) = eval::ctor_shape(self.kernel, *ctor) else {
@@ -1248,7 +1359,13 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
                     .iter()
                     .find(|branch| branch.ctor == Some(ctor))
                     .map(|branch| (branch, Vec::new())),
-                None => return Ok(Next::Stuck(self.head(&scrutinee))),
+                None => match self.token_fields(data.type_con, &scrutinee, at)? {
+                    Some((ctor, fields)) => branches
+                        .iter()
+                        .find(|branch| branch.ctor == Some(ctor))
+                        .map(|branch| (branch, fields)),
+                    None => return Ok(Next::Stuck(self.head(&scrutinee))),
+                },
             },
         };
         self.tick()?;
@@ -1281,6 +1398,36 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
         };
         let fields = self.kernel.signature.ctor(only)?.fields;
         (self.kernel.store.telescope_len(fields) == 0).then_some(only)
+    }
+
+    /// The fields of a scrutinee with nothing to read, of a type of one
+    /// constructor: a token, or a proof of a type declared `0` that did not
+    /// reduce, as the fuel of a loop past its first turn (`lang.md` 2.8).
+    /// Nothing of either is in the program (rule 5 of 1.3), so each field
+    /// is a symbol of its own, and the run goes on in the only branch.
+    fn token_fields(
+        &mut self,
+        type_con: Option<lus_core::ids::TypeConId>,
+        scrutinee: &Value,
+        at: Origin,
+    ) -> Result<Option<(lus_core::ids::CtorId, Vec<Value>)>, Refusal> {
+        let Some(decl) = type_con.and_then(|id| self.kernel.signature.type_con(id)) else {
+            return Ok(None);
+        };
+        if symbol(scrutinee).is_none() && decl.class != Some(Class::Zero) {
+            return Ok(None);
+        }
+        let &[only] = decl.ctors.as_slice() else {
+            return Ok(None);
+        };
+        let Some((_, count)) = eval::ctor_shape(self.kernel, only) else {
+            return Err(self.malformed(at));
+        };
+        let mut fields = Vec::with_capacity(count);
+        for _ in 0..count {
+            fields.push(eval::new_value(self.kernel, at)?);
+        }
+        Ok(Some((only, fields)))
     }
 
     /// The head that keeps a stuck value from reducing. A builtin or a
@@ -1456,6 +1603,23 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
             }
         }
         Ok(parts)
+    }
+}
+
+/// The variable at the head of a symbol: an address or a token the machine
+/// made, or a part of one. No context is as deep as its level.
+fn symbol(value: &Value) -> Option<Lvl> {
+    match value.kind() {
+        ValueKind::Var(lvl, _) if lvl.0 >= FIRST_PLACEHOLDER => Some(*lvl),
+        _ => None,
+    }
+}
+
+/// The variable an address is: a symbol with nothing waiting on it.
+fn address(value: &Value) -> Option<Lvl> {
+    match value.kind() {
+        ValueKind::Var(lvl, spine) if lvl.0 >= FIRST_PLACEHOLDER && spine.is_empty() => Some(*lvl),
+        _ => None,
     }
 }
 

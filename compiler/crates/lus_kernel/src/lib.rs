@@ -28,6 +28,7 @@ pub mod integers;
 pub mod level;
 pub mod marks;
 pub mod matching;
+pub mod memory;
 pub mod objective;
 pub mod positivity;
 pub mod root;
