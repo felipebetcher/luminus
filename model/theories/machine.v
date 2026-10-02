@@ -18,8 +18,8 @@ From iris.algebra.lib Require Import dfrac_agree.
 From iris.bi Require Import fractional.
 From iris.proofmode Require Import proofmode.
 From iris.base_logic.lib Require Import ghost_var.
-From gpfsl.base_logic Require Import meta_data.
-From gpfsl.logic Require Import lifting proofmode new_delete.
+From luminus.gpfsl.base_logic Require Import meta_data.
+From luminus.gpfsl.logic Require Import lifting proofmode new_delete.
 From iris.prelude Require Import options.
 
 (** One namespace holds everything the model keeps in an invariant or in
@@ -88,11 +88,19 @@ Section cells.
 
   (** Every cell an allocation makes is marked, for ever, with the first
       cell of the allocation and its length. So a cell says where it is.
-      The mark also names the ghost state of the block and of the cell. *)
+      The first cell of an allocation is at offset 0 of its block: the
+      machine allocates no other. The mark also names the ghost state of
+      the block and of the cell. *)
   Definition in_block c : vProp :=
     ∃ (base : loc) (n : nat) (γ γc γt : gname),
       meta c memN (base, n, γ, γc, γt) ∗
-      ⌜c.1 = base.1 ∧ (base.2 ≤ c.2 < base.2 + n)%Z⌝.
+      ⌜c.1 = base.1 ∧ (base.2 ≤ c.2 < base.2 + n)%Z ∧ base.2 = 0%Z⌝.
+
+  (** A marked cell is at an offset that is not negative, so its number is
+      the number of the first cell of its block plus its offset, and it is
+      not the zero. *)
+  Lemma in_block_offset c : in_block c ⊢ ⌜(0 ≤ c.2)%Z⌝.
+  Proof. iIntros "(%base & %n & %γ & %γc & %γt & _ & %H)". iPureIntro. lia. Qed.
 
   (** The part [q] of the cell [c], which holds the word [w]. *)
   Definition cell c q w : vProp := c ↦{q} w ∗ in_block c.
@@ -700,11 +708,11 @@ Section cells.
         rests l n ∗ block l n 1 }}}.
   Proof.
     iIntros (? Φ) "_ Post". iApply wp_fupd.
-    wp_apply (wp_new with "[//]"); [done|lia|].
+    wp_apply (wp_new_offset with "[//]"); [done|lia|].
     iIntros (l) "(Hf & Hl & Hm)". rewrite Nat2Z.id.
     destruct n as [|n].
     { iApply "Post". by rewrite /rests /= cells_nil fills_nil. }
-    iDestruct "Hf" as "[Hf|%]"; [|done].
+    iDestruct "Hf" as "[[Hf %Hl0]|%]"; [|done].
     iMod (own_alloc (●□ share_full ⋅ ◯ share 1 true)) as (γ) "[Ha Hs]".
     { by apply auth_both_dfrac_valid_discrete. }
     iAssert (|==> [∗ list] i ∈ seq 0 (S n),
@@ -719,7 +727,8 @@ Section cells.
       iMod (meta_set _ _ (l, S n, γ, γc, γt) memN with "Hm") as "#Hm";
         [done|].
       iModIntro. iSplit; [by iExists γc, γt|]. iSplitR; [|iSplitL "Hc"].
-      - iExists l, (S n), γ, γc, γt. iFrame "Hm". iPureIntro. simpl. lia.
+      - iExists l, (S n), γ, γc, γt. iFrame "Hm". iPureIntro. simpl.
+        split; [done|]. split; [lia|done].
       - iExists l, (S n), γ, γc, γt. by iFrame.
       - iExists l, (S n), γ, γc, γt. by iFrame. }
     rewrite !big_sepL_sep. iDestruct "Hm" as "(#Hm & #Hb & Hc & Ht)".

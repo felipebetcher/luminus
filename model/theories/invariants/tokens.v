@@ -17,8 +17,8 @@ From iris.bi Require Import monpred.
 From iris.proofmode Require Import proofmode monpred.
 From luminus.invariants Require Export weak props.
 From luminus.atomics Require Export cell.
-From gpfsl.logic Require Export atomics.
-From gpfsl.logic Require Import lifting proofmode.
+From luminus.gpfsl.logic Require Export atomics.
+From luminus.gpfsl.logic Require Import lifting proofmode.
 From luminus Require Export instructions heap.
 From luminus.invariants Require Import world.
 From iris.prelude Require Import options.
@@ -57,6 +57,8 @@ Inductive token : Type :=
   (** [Cell(at, id, rule, value, w)]: an atomic cell with its state. *)
   | TCell (l : loc) (γ : cell_name) (rule : Z → phase) (z : Z) (t : time)
       (V : view)
+  (** An atomic cell whose every access is at [SeqCst], with its value. *)
+  | TSeqCell (l : loc) (γ : cell_name) (z : Z)
   (** [Seen(at, id, part)]. *)
   | TShare (l : loc) (γ : cell_name) (q : Qp)
   (** [Turn(at, id, w)]. *)
@@ -70,7 +72,8 @@ Inductive token : Type :=
 (** The tokens that do not depend on what a thread has seen. *)
 Definition token_objective (a : token) : Prop :=
   match a with
-  | TAlloc _ _ _ | TCell _ _ _ _ _ _ | TWrote _ _ _ _ _ | TCount _ _
+  | TAlloc _ _ _ | TCell _ _ _ _ _ _ | TSeqCell _ _ _ | TWrote _ _ _ _ _
+  | TCount _ _
   | THandle _ _ => True
   | _ => False
   end.
@@ -111,6 +114,7 @@ Section tokens.
     | TSeen l γ ζ => AtomicSeen l γ ζ
     | TIn V => ⊒V
     | TCell l γ rule z t V => acell l γ rule z t V
+    | TSeqCell l γ z => seqcell l γ z
     | TShare l γ q => aseen l γ q
     | TTurn l γ t => turn l γ t
     | TWrote l γ t z V => wrote l γ t z V

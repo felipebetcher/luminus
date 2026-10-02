@@ -129,7 +129,7 @@ codes! {
     KEY_NOT_CLOSED = 2030, "a key given a term that is not closed";
     /// A declared or top-level value whose type is used once: of class `1`
     /// or `tracked`.
-    TOP_LEVEL_VALUE_OF_CLASS_ONE = 2031, "a declared or top-level value of class `1`";
+    TOP_LEVEL_VALUE_OF_CLASS_ONE = 2031, "a declared value that nothing can give";
     /// A binding whose name is already bound in its scope: a change is
     /// written `mut x = e`, and there is no shadowing.
     NAME_ALREADY_BOUND = 2032, "a binding takes a name already in scope";
@@ -162,6 +162,9 @@ codes! {
     /// A type that reaches a `Mask` whose bound is not below the level that
     /// section 3.6 asks.
     DEPTH_NOT_BELOW_A_LEVEL = 3006, "the depth of a type is not below a level";
+    /// A hole of type `Objective(P)` at a `P` that holds what depends on
+    /// what a thread has seen, or that nothing decides.
+    OBJECTIVE_FAILS = 3007, "`Objective` fails";
     /// A variable used more or fewer times than the class of its type allows.
     USAGE_DOES_NOT_MATCH = 4001, "usage of `name` does not match its type";
     /// A runtime mention of a definition that only works erased, or of a
@@ -227,6 +230,9 @@ codes! {
     /// state given to `spawn`, of the content of an invariant or of the kept
     /// part of a `Trade`.
     MASK_OR_OPEN_INVARIANT_STORED = 4025, "a mask or an open invariant is stored";
+    /// A mention inside a lambda of a variable of the enclosing scope whose
+    /// type is of class `0` and is not objective.
+    CAPTURES_A_FACT_NOT_OBJECTIVE = 4028, "a lambda captures a fact that is not objective";
     /// A recursive call that no argument makes smaller.
     RECURSION_NOT_STRUCTURAL = 5001, "recursion is not structural";
     /// A call to a loop that something runs after.

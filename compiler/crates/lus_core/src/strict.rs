@@ -1881,6 +1881,81 @@ pub(crate) fn names(cx: &Cx, term: TermId) -> Result<BTreeSet<u32>, CoreError> {
     })
 }
 
+/// Every lambda inside a term, the term itself included: its telescope, its
+/// body, how many binders of the term it stands under, and its place.
+pub(crate) fn lambdas_in(
+    cx: &Cx,
+    term: TermId,
+) -> Result<Vec<(TelescopeId, TermId, u32, crate::ids::Origin)>, CoreError> {
+    let mut found = Vec::new();
+    let mut todo = vec![(term, 0u32)];
+    let mut seen = BTreeSet::new();
+    let mut parts = Parts::default();
+    while let Some((term, under)) = todo.pop() {
+        if !seen.insert((term, under)) {
+            continue;
+        }
+        if let Some(Term::Lam(telescope, body)) = cx.store().term(term) {
+            let origin = cx
+                .store()
+                .origin(term)
+                .unwrap_or(crate::ids::Origin::CHECKER);
+            found.push((telescope, body, under, origin));
+        }
+        parts.clear();
+        parts.of_term(cx, term).map_err(|stop| match stop {
+            Stop::Core(error) => error,
+            Stop::CutShort | Stop::Stuck(_) => CoreError::TooDeep,
+        })?;
+        for &(part, past) in &parts.terms {
+            todo.push((part, under.saturating_add(past)));
+        }
+    }
+    Ok(found)
+}
+
+/// The variables bound outside that the term `body` names, where it stands
+/// under `under` binders of its own: each by its index past those binders,
+/// with the place of a node that names it. Every mention counts, the ones
+/// inside a type and inside an erased argument too.
+pub(crate) fn mentions_outside(
+    cx: &Cx,
+    body: TermId,
+    under: u32,
+) -> Result<BTreeMap<u32, crate::ids::Origin>, CoreError> {
+    let mut found = BTreeMap::new();
+    let mut todo = vec![(body, under)];
+    let mut seen = BTreeSet::new();
+    let mut parts = Parts::default();
+    while let Some((term, under)) = todo.pop() {
+        if !seen.insert((term, under)) {
+            continue;
+        }
+        parts.clear();
+        parts.of_term(cx, term).map_err(|stop| match stop {
+            Stop::Core(error) => error,
+            Stop::CutShort | Stop::Stuck(_) => CoreError::TooDeep,
+        })?;
+        let origin = cx
+            .store()
+            .origin(term)
+            .unwrap_or(crate::ids::Origin::CHECKER);
+        for &(ix, past) in &parts.vars {
+            if let Some(free) = ix.checked_sub(under.saturating_add(past)) {
+                let at = found.entry(free).or_insert(origin);
+                // A place the source wrote is what a reader is shown.
+                if at.is_checker() {
+                    *at = origin;
+                }
+            }
+        }
+        for &(part, past) in &parts.terms {
+            todo.push((part, under.saturating_add(past)));
+        }
+    }
+    Ok(found)
+}
+
 /// The variables that the terms `roots` and the variables `named` name, each
 /// with how many binders it stands under, by their index where the roots
 /// stand. The walk keeps its own list, and a part shared under the same

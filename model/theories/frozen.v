@@ -6,7 +6,7 @@
     takes the whole. *)
 
 From iris.proofmode Require Import proofmode.
-From gpfsl.logic Require Import lifting proofmode invariants.
+From luminus.gpfsl.logic Require Import lifting proofmode invariants.
 From luminus Require Export access.
 From iris.prelude Require Import options.
 

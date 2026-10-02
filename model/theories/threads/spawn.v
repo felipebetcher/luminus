@@ -27,7 +27,7 @@ From iris.bi Require Import monpred.
 From iris.proofmode Require Import proofmode monpred.
 From iris.base_logic.lib Require Import ghost_var.
 From luminus.atomics Require Export shared.
-From gpfsl.logic Require Import lifting proofmode new_delete.
+From luminus.gpfsl.logic Require Import lifting proofmode new_delete.
 From luminus Require Import builtin.
 From luminus.invariants Require Import world.
 From iris.prelude Require Import options.

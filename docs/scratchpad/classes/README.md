@@ -244,6 +244,49 @@ Measured on the tree of this file, in the old language.
   rows of `bytes.lus`, each run both ways from core terms. On arm64 a read
   whose order does not acquire is followed by a branch on its value. The
   core gives `Thread`, the other widths and `Byte` no size yet.
+- The kernel reads the new library: `lus_cli/tests/kernel_library.rs` asks
+  it about every declaration the elaborator and the core accepted, 400 of
+  some 700, and lists what it refuses. The gate is run with
+  `LUS_LIBRARY=docs/scratchpad/classes/lib`. It refuses 21: 18 give a bare
+  list as the content of an array. Decided from it: the content of an
+  array is written `cells: 0 Array(T, n)`, and a list given for one owes
+  its length, read through the list functions of the prelude and decided
+  by 3.1; a call is an action by the type of its callee, whatever its head,
+  a function held at `0` included; an instance of a trait is no action.
+  The kernel tells a some-type by the field `self`, and the driver tells
+  it which name that is.
+- The machine of the model is a copy of the language and the logic of
+  gpfsl, changed: a compare-and-exchange that gives the value found, an
+  update in place (`fetch_add` is one instruction), prophecies, accesses at
+  `.Sequential`, and a number for an address with `expose`, `from_exposed`
+  and `==`. ORC11 itself is still the installed one. Bytes are not in it
+  yet. Built from clean: 262 statements closed under the global context,
+  no axiom, in under four minutes. Found by it: `fetch_add` needs a rule with no `.Held` value; the
+  `.Sequential` of the model is stronger than `stlr` and `ldar` give on
+  Arm in one case, so until the model states the `seq_cst` of RC11 the
+  backend owes a full barrier after a `.Sequential` store on arm64, and
+  the barrier goes when the weaker statement is proved; that the
+  instructions of prophecies and of `from_exposed` are erased is not
+  proved. A prophecy is resolved beside the atomic instruction, with the
+  invariant open.
+- `lang.md` and `rationale.md` have their sixth pass, from the library:
+  the integers as one former, `Int`, the three conversions, ghost state by
+  its signatures, `Runs`, the content of an array as an erased array with
+  how its length is read, `Aligned` as an equation of numbers, a some-type
+  told by `self`, rule 6 of 1.3 by the type of the callee. Decided after
+  it and not in the text yet: no class is objective by itself, and no type
+  variable is decided, so generic code takes `Objective(T)`; a literal owes
+  that it is in the range of its type, a goal of 3.1; an `Int` unknown
+  carries no bound; `size` and `align` at a closed type are numbers in
+  both checkers.
+- The core and the elaborator have what the fifth pass of `lang.md` wrote:
+  a mark before `match`, the class of a call and of a `match` that do not
+  reduce, a `match` checked branch by branch, a mark read at each instance,
+  a binder of type `Unit` built, a default on an implicit binder, LUS4028,
+  a declared value of type `Empty` refused. No `LUS2019` is left on the
+  library. The judgment `Objective` is in the core as a function over
+  types; a hole of it is not decided yet. Decided from it: only a type of
+  class `*` is objective by its class, since a `1 type` may hold a token.
 
 ## Decided, not written yet
 
@@ -1057,7 +1100,19 @@ Step 0 writes each of these.
   the gate itself, reads every diff, merges, and keeps "Where it stands"
   and `findings.md` true. `opus` agents write: documents, library, code,
   proofs. `sonnet` agents check what is mechanical: that each D has its
-  rule, a count, a `grep`. No agent starts another.
+  rule, a count, a `grep`.
+- **A task is small.** One subject, one or two items, a commit or a few:
+  what an agent ends in well under an hour. A list of six items is six
+  tasks, or three, given one after the other on the lane, each from what
+  the one before reported. A task that has to be long, a proof that
+  changes the machine of the model, is cut at each point where the tree
+  builds, and reports there.
+- **An agent starts another only where it pays**: a part of its task that
+  depends on nothing else in it and that it can state in a few lines, a
+  search or a mechanical change handed to `sonnet`, a second lemma that
+  shares no file with the first. Never by default, never to review its own
+  work, and never more than two at once. It says in its report what it
+  handed over.
 - **One agent, one part of a step.** What an agent is asked is written when
   it starts, from the tree as it is then and from what the agent before it
   reported. Nothing is written ahead. It always says what to read first,

@@ -1183,6 +1183,9 @@ pub fn mark_on(ctx: &mut Ctx, prefix: &Prefix, ty: &Value, class: Class4) -> Ela
                 class,
                 "a token is not in the program, and it is used once already",
             )),
+            // What a sort says a class counts as is not known: the mark is
+            // checked at each instance.
+            Class4::One if !roles::known_once(ctx, ty)? => Ok(Written::Once),
             Class4::One => Err(prefix_error(ctx, at, ty, class, "the `1` says nothing")),
             Class4::Zero => Err(prefix_error(
                 ctx,
@@ -1202,6 +1205,9 @@ pub fn mark_on(ctx: &mut Ctx, prefix: &Prefix, ty: &Value, class: Class4) -> Ela
                 );
                 Err(prefix_error(ctx, at, ty, class, &why))
             }
+            // A type that counts as `tracked` is of a class not known: the
+            // mark is read at each instance.
+            Class4::Tracked if !roles::known_once(ctx, ty)? => Ok(Written::Tracked),
             Class4::Tracked => Err(prefix_error(
                 ctx,
                 at,

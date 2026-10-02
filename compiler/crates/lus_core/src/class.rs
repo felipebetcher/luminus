@@ -13,6 +13,8 @@
 //!   (`lang.md` 1.2).
 //! - A tuple type is the class written in front of it, or the class its
 //!   fields give: used once when a field is, in the program when a field is.
+//!   A field written `tracked` whose type is of class `0` where the type
+//!   stands holds a fact, and adds nothing (`lang.md` 1.2).
 //! - A type former applied to its arguments is its declared class, or the
 //!   structural fixed point over its constructors with the parameters
 //!   replaced by the arguments. One that is used once and has more than one
@@ -21,8 +23,13 @@
 //! - A variable, or a declared former, applied or not, is the class of the
 //!   sort that ends its type: unknown for bare `Type`.
 //! - `Ptr(T, static)` is `*` and any other `Ptr` is `1`; `Str` is `*`.
-//! - A definition, a `match` or a projection that does not reduce is `1`:
-//!   what is not known is treated as owned.
+//! - A call of a definition that does not reduce is the class of the sort
+//!   its definition declares, and that comes before the `match` it unfolds
+//!   to.
+//! - A `match` that does not reduce is the class its branches share, and
+//!   not known where they differ.
+//! - Any other projection that does not reduce is `1`: what is not known is
+//!   treated as owned.
 //!
 //! A whole has both answers of its parts, so `1` is above every class and
 //! `0` below every class, and `*` with `tracked` gives `1`. An unknown class
@@ -54,12 +61,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::check::typing::field_type_at;
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, close_body, eval_at, force_at};
-use crate::ids::{Class, CtorId, GlobalId, Lvl, TypeConId};
+use crate::eval::{
+    Cx, Unfolding, bind_fields, close_body, ctor_binders, eval_at, force_at, force_at_with,
+};
+use crate::ids::{Class, CtorId, GlobalId, Lvl, MatchId, Name, TermId, TypeConId};
 use crate::nat::BigUint;
 use crate::signature::GlobalKind;
-use crate::term::{Binder, LendKind, PiClass, SortClass, Written};
-use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, Value};
+use crate::term::{Binder, BranchData, LendKind, PiClass, SortClass, Written};
+use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
 
 /// The class of a type, or `Unknown` when nothing says it: a variable whose
 /// type ends in bare `Type`, or a type that is still an unknown of the
@@ -204,6 +213,37 @@ pub fn class_of(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Class4, CoreE
     let found = walk.class(ty.clone(), 0)?;
     // No parameter is an unknown here, so the formula holds none.
     Ok(found.base)
+}
+
+/// A type that a sort does not hold, where a type of that sort is expected.
+#[derive(Clone, Debug)]
+pub struct Misfit {
+    /// The type: the one that was asked about, or a branch of it when it is
+    /// a `match` that does not reduce.
+    pub ty: Value,
+    /// Its class.
+    pub class: Class4,
+    /// The names of the variables the branch stands under, past the ones
+    /// the type that was asked about stands under, the outermost first.
+    pub under: Vec<Name>,
+    /// The body of the branch, when it is one.
+    pub term: Option<TermId>,
+}
+
+/// The first type the sort `sort` does not hold in a type that stands under
+/// `locals`, or `None` when the type is a member of the sort (rule 2 of
+/// `lang.md` 1.3). Membership is decided by the class of the type, and a
+/// `match` that does not reduce belongs to the sort when each of its
+/// branches does (`lang.md` 1.4): it is checked branch by branch, and the
+/// branch the sort does not hold is what is given.
+pub fn misfit(
+    cx: &Cx,
+    locals: Locals<'_>,
+    ty: &Value,
+    sort: SortClass,
+) -> Result<Option<Misfit>, CoreError> {
+    let mut walk = Walk::new(cx, locals, None);
+    walk.misfit(ty.clone(), sort, &[], None, 0)
 }
 
 /// The class of a type as far as it is known: what rule 2 of `lang.md` 1.3
@@ -355,7 +395,7 @@ fn fields_class(cx: &Cx, id: TypeConId, fixpoint: &mut Fixpoint) -> Result<Sym, 
     for binder in &params {
         let ty = eval_at(cx, &env, binder.ty, 0)?;
         env = env.push(Value::var(walk.level()));
-        walk.inner.push(ty);
+        walk.inner.push(Some(ty));
     }
     let mut found = Sym::zero();
     for ctor in ctors {
@@ -590,7 +630,9 @@ impl Sym {
 struct Walk<'a, 'f> {
     cx: &'a Cx,
     outer: Locals<'a>,
-    inner: Vec<Value>,
+    /// `None` for a variable whose type the walk does not have: a field or
+    /// a hypothesis a branch of a `match` binds.
+    inner: Vec<Option<Value>>,
     params: u32,
     fixpoint: Option<&'f mut Fixpoint>,
     /// Whether the type is read as a value held `tracked` reads its fields:
@@ -602,6 +644,10 @@ struct Walk<'a, 'f> {
     /// Whether only what is known counts: a class that is taken and not
     /// known adds nothing ([`known_class_of`]).
     known: bool,
+    /// The `match`es whose branches the walk is reading, the outermost
+    /// first: a branch that is one of them again adds nothing to what the
+    /// other branches share.
+    matches: Vec<MatchId>,
 }
 
 impl<'a, 'f> Walk<'a, 'f> {
@@ -615,6 +661,7 @@ impl<'a, 'f> Walk<'a, 'f> {
             held: false,
             own: None,
             known: false,
+            matches: Vec::new(),
         }
     }
 
@@ -645,7 +692,11 @@ impl<'a, 'f> Walk<'a, 'f> {
     fn type_of(&self, level: Lvl) -> Option<Value> {
         let depth = self.outer.depth();
         if level.0 >= depth {
-            return self.inner.get((level.0 - depth) as usize).cloned();
+            return self
+                .inner
+                .get((level.0 - depth) as usize)
+                .cloned()
+                .flatten();
         }
         self.outer.type_of(level)
     }
@@ -671,7 +722,18 @@ impl<'a, 'f> Walk<'a, 'f> {
             return Err(CoreError::TooDeep);
         }
         let next = rec.saturating_add(1);
-        let forced = force_at(self.cx, ty, rec)?;
+        let glued = force_at_with(self.cx, ty, rec, Unfolding::No)?;
+        let call = a_call(&glued);
+        let forced = force_at(self.cx, glued, rec)?;
+        // A call of a definition that does not reduce has the class of the
+        // sort its definition declares, and that comes before the class of
+        // the `match` it unfolds to.
+        if let Some((id, spine)) = call
+            && does_not_reduce(&forced)
+            && let Some(found) = self.declared(id, &spine, next)?
+        {
+            return Ok(found);
+        }
         match forced {
             Value::Sort(..) => Ok(Sym::zero()),
             Value::Pi(closure, class) => self.function(&closure, class, next),
@@ -810,7 +872,7 @@ impl<'a, 'f> Walk<'a, 'f> {
                 return Ok(true);
             }
             env = env.push(Value::var(self.level()));
-            self.inner.push(ty);
+            self.inner.push(Some(ty));
             *pushed = pushed.saturating_add(1);
         }
         Ok(false)
@@ -870,6 +932,7 @@ impl<'a, 'f> Walk<'a, 'f> {
                         .inner
                         .get(first.saturating_add(at))
                         .cloned()
+                        .flatten()
                         .ok_or(CoreError::BadId)?;
                     self.known_class(ty, rec)?
                 }
@@ -911,15 +974,29 @@ impl<'a, 'f> Walk<'a, 'f> {
             let class = match binder.written {
                 Written::Ghost => Sym::zero(),
                 Written::Once => Sym::constant(Class4::One),
-                Written::Tracked => Sym::constant(Class4::Tracked),
+                Written::Tracked => self.marked_tracked(ty.clone(), rec)?,
                 Written::None => self.class(ty.clone(), rec)?,
             };
             found = found.join(class);
             env = env.push(Value::var(self.level()));
-            self.inner.push(ty);
+            self.inner.push(Some(ty));
             *pushed = pushed.saturating_add(1);
         }
         Ok(found)
+    }
+
+    /// What a field written `tracked` adds: `tracked`, and nothing where its
+    /// type is of class `0` here and holds nothing used once, since a mark
+    /// is read at each instance and the field holds a fact there (`lang.md`
+    /// 1.2).
+    fn marked_tracked(&mut self, ty: Value, rec: u32) -> Result<Sym, CoreError> {
+        let around = std::mem::replace(&mut self.held, true);
+        let found = self.class(ty, rec);
+        self.held = around;
+        Ok(match found? == Sym::zero() {
+            true => Sym::zero(),
+            false => Sym::constant(Class4::Tracked),
+        })
     }
 
     /// A type former applied to its arguments: its declared class, or what
@@ -1180,9 +1257,12 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// A value stuck on a variable, a global with no body, or a definition
     /// that does not unfold.
     fn stuck(&mut self, head: Head, spine: &Spine, rec: u32) -> Result<Sym, CoreError> {
+        // A `match` that does not reduce has the class its branches share.
+        if let Some(Elim::Match(id, env)) = spine.last() {
+            return self.branches(*id, env, rec);
+        }
         // A projection to a field whose type is a marked sort has the class
-        // that sort says; any other one, and a `match` that does not
-        // reduce, is `1`.
+        // that sort says; any other one is `1`.
         if spine.iter().any(|elim| !matches!(elim, Elim::App(_))) {
             return self.projection(head, spine, rec);
         }
@@ -1307,7 +1387,9 @@ impl<'a, 'f> Walk<'a, 'f> {
         }
         let decl = self.cx.signature().global(id).ok_or(CoreError::BadId)?;
         if decl.body.is_some() {
-            return Ok(self.taken(Class4::One));
+            // A definition that never unfolds is a call that does not reduce.
+            let declared = self.declared(id, spine, rec)?;
+            return Ok(declared.unwrap_or_else(|| self.taken(Class4::One)));
         }
         if decl.kind == GlobalKind::Def {
             // A definition declared ahead of its body: once the body comes it
@@ -1347,6 +1429,170 @@ impl<'a, 'f> Walk<'a, 'f> {
         })
     }
 
+    /// The class of a call of a definition that does not reduce: the class
+    /// of the sort its definition declares, as an application of a variable
+    /// has (rule 2 of `lang.md` 1.3). `0 Type` and `* Type` say the class;
+    /// `1 Type`, `tracked Type` and bare `Type` say what it counts as, which
+    /// is not known. `None` when the declared type ends in no sort there.
+    fn declared(
+        &mut self,
+        id: GlobalId,
+        spine: &Spine,
+        rec: u32,
+    ) -> Result<Option<Sym>, CoreError> {
+        let decl = self.cx.signature().global(id).ok_or(CoreError::BadId)?;
+        let ty = eval_at(self.cx, &Env::empty(), decl.ty, rec)?;
+        let mut current = force_at(self.cx, ty, rec)?;
+        for elim in spine {
+            let (Elim::App(args), Value::Pi(closure, _)) = (elim, &current) else {
+                return Ok(None);
+            };
+            let result = close_body(self.cx, closure, args, rec)?;
+            current = force_at(self.cx, result, rec)?;
+        }
+        Ok(match current {
+            Value::Sort(_, SortClass::Any) => Some(self.taken(Class4::Unknown)),
+            Value::Sort(_, SortClass::Zero) => Some(Sym::zero()),
+            Value::Sort(_, SortClass::Many) => Some(Sym::constant(Class4::Many)),
+            Value::Sort(_, SortClass::One) => Some(self.taken(Class4::One)),
+            Value::Sort(_, SortClass::Tracked) => Some(self.taken(Class4::Tracked)),
+            Value::Flex(..) => {
+                self.taint();
+                None
+            }
+            _ => None,
+        })
+    }
+
+    /// The class of a `match` that does not reduce: the class its branches
+    /// share, and where they differ a class that is not known, which counts
+    /// as `1` (rule 2 of `lang.md` 1.3). A branch that is the same `match`
+    /// again is read at the class the others share, so it adds nothing.
+    fn branches(&mut self, id: MatchId, env: &Env, rec: u32) -> Result<Sym, CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        let mut shared: Option<Sym> = None;
+        let mut differ = false;
+        self.matches.push(id);
+        let bodies = branch_bodies(self.cx, self.level(), id, env, next);
+        let mut failed = None;
+        for body in bodies? {
+            let opened = body.under.len();
+            self.inner.extend(body.under.iter().map(|_| None));
+            let found = match self.is_open_match(&body.value, next) {
+                Ok(true) => Ok(None),
+                Ok(false) => self.class(body.value, next).map(Some),
+                Err(error) => Err(error),
+            };
+            self.close(opened);
+            match found {
+                Ok(None) => {}
+                Ok(Some(class)) => match &shared {
+                    Some(other) if *other != class => differ = true,
+                    Some(_) => {}
+                    None => shared = Some(class),
+                },
+                Err(error) => {
+                    failed = Some(error);
+                    break;
+                }
+            }
+        }
+        self.matches.pop();
+        if let Some(error) = failed {
+            return Err(error);
+        }
+        Ok(match shared {
+            Some(class) if !differ => class,
+            _ => self.taken(Class4::Unknown),
+        })
+    }
+
+    /// Whether a type is, once forced, one of the `match`es whose branches
+    /// the walk is reading.
+    fn is_open_match(&self, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+        Ok(match force_at(self.cx, ty.clone(), rec)? {
+            Value::Rigid(_, spine) => matches!(
+                spine.last(),
+                Some(Elim::Match(id, _)) if self.matches.contains(id)
+            ),
+            _ => false,
+        })
+    }
+
+    /// The first type a sort does not hold, in `ty` (rules 2 of `lang.md`
+    /// 1.3 and 1.4). A `match` that does not reduce and is no call of a
+    /// definition belongs to the sort when each of its branches does, so it
+    /// is read branch by branch, and what is given is the branch. `under`
+    /// are the names of the variables the walk opened to reach `ty`, and
+    /// `term` the branch it is the body of.
+    fn misfit(
+        &mut self,
+        ty: Value,
+        sort: SortClass,
+        under: &[Name],
+        term: Option<TermId>,
+        rec: u32,
+    ) -> Result<Option<Misfit>, CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        let glued = force_at_with(self.cx, ty.clone(), rec, Unfolding::No)?;
+        let call = a_call(&glued).is_some();
+        let forced = force_at(self.cx, glued, rec)?;
+        let (id, env) = match &forced {
+            Value::Rigid(_, spine) if !call => match spine.last() {
+                Some(Elim::Match(id, env)) => (*id, env.clone()),
+                _ => return self.whole_misfit(ty, sort, under, term, rec),
+            },
+            _ => return self.whole_misfit(ty, sort, under, term, rec),
+        };
+        self.matches.push(id);
+        let bodies = branch_bodies(self.cx, self.level(), id, &env, next);
+        let mut found = Ok(None);
+        for body in bodies? {
+            let mut names = under.to_vec();
+            names.extend(body.under.iter().copied());
+            let opened = body.under.len();
+            self.inner.extend(body.under.iter().map(|_| None));
+            found = match self.is_open_match(&body.value, next) {
+                Ok(true) => Ok(None),
+                Ok(false) => self.misfit(body.value, sort, &names, Some(body.term), next),
+                Err(error) => Err(error),
+            };
+            self.close(opened);
+            if !matches!(found, Ok(None)) {
+                break;
+            }
+        }
+        self.matches.pop();
+        found
+    }
+
+    /// The type itself as what a sort does not hold, by its class.
+    fn whole_misfit(
+        &mut self,
+        ty: Value,
+        sort: SortClass,
+        under: &[Name],
+        term: Option<TermId>,
+        rec: u32,
+    ) -> Result<Option<Misfit>, CoreError> {
+        let class = self.class(ty.clone(), rec)?.base;
+        if fits(class, sort) {
+            return Ok(None);
+        }
+        Ok(Some(Misfit {
+            ty,
+            class,
+            under: under.to_vec(),
+            term,
+        }))
+    }
+
     /// Opens a telescope over fresh variables, with the type of each in
     /// scope for the ones after it, and gives the variables. The caller
     /// closes as many as it got.
@@ -1370,7 +1616,7 @@ impl<'a, 'f> Walk<'a, 'f> {
             let var = Value::var(self.level());
             env = env.push(var.clone());
             fresh.push(var);
-            self.inner.push(ty);
+            self.inner.push(Some(ty));
         }
         Ok(fresh)
     }
@@ -1379,6 +1625,98 @@ impl<'a, 'f> Walk<'a, 'f> {
     fn close(&mut self, opened: usize) {
         let keep = self.inner.len().saturating_sub(opened);
         self.inner.truncate(keep);
+    }
+}
+
+/// The body of one branch of a `match` under fresh variables.
+pub(crate) struct Body {
+    pub(crate) value: Value,
+    /// The names of the variables the branch binds, the outermost first.
+    pub(crate) under: Vec<Name>,
+    /// The body as the `match` holds it.
+    pub(crate) term: TermId,
+}
+
+/// The body of each branch of a `match`, and of its catch-all, each under
+/// fresh variables for the fields of its constructor and then for its
+/// hypotheses (`lang.md` 2.6), the first at `level`.
+pub(crate) fn branch_bodies(
+    cx: &Cx,
+    level: Lvl,
+    id: MatchId,
+    env: &Env,
+    rec: u32,
+) -> Result<Vec<Body>, CoreError> {
+    let data = cx.store().match_data(id).ok_or(CoreError::BadId)?;
+    let branches: Vec<BranchData> = cx.store().branches(data.branches).to_vec();
+    let mut found = Vec::with_capacity(branches.len().saturating_add(1));
+    for branch in branches {
+        let mut under: Vec<Name> = match branch.ctor {
+            Some(ctor) => {
+                let decl = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
+                let fields = cx.store().telescope(decl.fields);
+                let fields = fields.ok_or(CoreError::BadId)?;
+                fields.iter().map(|binder| binder.name).collect()
+            }
+            None => cx.store().names(branch.names).to_vec(),
+        };
+        let mut level = level.0;
+        let mut fresh = Vec::with_capacity(under.len());
+        for _ in &under {
+            fresh.push(Value::var(Lvl(level)));
+            level = level.saturating_add(1);
+        }
+        let binders = ctor_binders(cx, branch.ctor);
+        let mut inner = bind_fields(cx, env, binders, &fresh, rec)?;
+        let hypotheses = cx.store().telescope(branch.hypotheses);
+        for binder in hypotheses.ok_or(CoreError::BadId)? {
+            inner = inner.push(Value::var(Lvl(level)));
+            level = level.saturating_add(1);
+            under.push(binder.name);
+        }
+        found.push(Body {
+            value: eval_at(cx, &inner, branch.body, rec)?,
+            under,
+            term: branch.body,
+        });
+    }
+    // A catch-all stands under no binder.
+    if let Some(body) = data.default {
+        found.push(Body {
+            value: eval_at(cx, env, body, rec)?,
+            under: Vec::new(),
+            term: body,
+        });
+    }
+    Ok(found)
+}
+
+/// The definition a glued value is a call of, with its arguments, when
+/// nothing but arguments waits on it.
+fn a_call(glued: &Value) -> Option<(GlobalId, Spine)> {
+    match glued {
+        Value::Unfold(UnfoldHead::Global(id), spine, _)
+            if spine.iter().all(|elim| matches!(elim, Elim::App(_))) =>
+        {
+            Some((*id, spine.clone()))
+        }
+        _ => None,
+    }
+}
+
+/// Whether what a call unfolded to did not reduce: it waits on a `match`,
+/// or on a loop, a decided hole, a memory operation or a bound call, none
+/// of which is a type.
+fn does_not_reduce(forced: &Value) -> bool {
+    match forced {
+        Value::Rigid(head, spine) => {
+            matches!(spine.last(), Some(Elim::Match(..)))
+                || matches!(
+                    head,
+                    Head::Fix(..) | Head::Decided(_) | Head::Memory(_) | Head::Bound(..)
+                )
+        }
+        _ => false,
     }
 }
 

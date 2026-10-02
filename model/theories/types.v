@@ -9,7 +9,7 @@
 
 From iris.bi Require Import fractional.
 From iris.proofmode Require Import proofmode.
-From gpfsl.logic Require Import lifting proofmode.
+From luminus.gpfsl.logic Require Import lifting proofmode.
 From luminus Require Export machine.
 From iris.prelude Require Import options.
 

@@ -3,8 +3,9 @@
 //
 // A count of handles, the state of a protocol, a promise: each is a token whose
 // values are those of an algebra, and which is cut and joined along the join of
-// that algebra (lang.md 4.9). Own is the one former, and its four moves are all
-// that is assumed of it: five tracked externs, since the cut has its way back.
+// that algebra (lang.md 4.9). Own is the one former, and its moves are all
+// that is assumed of it: six tracked externs. A value is made, cut and joined
+// back, read as valid, changed, and given up.
 // Everything else here is a definition: the
 // record of an algebra, the record of a state machine, the algebra of a state
 // machine with its laws proved, and the token of one.
@@ -110,6 +111,17 @@ pub extern update: tracked function (
     own: Own(algebra, name, a),
 ) -> (own: Own(algebra, name, b));
 
+// An Own is given up. Ghost state is no resource of the machine: nothing is
+// freed, and what the other holders have stays valid, since a part of what is
+// valid is valid (`valid_part`). Nothing else ends an Own.
+pub extern forget: tracked function (
+    M: 0 Type,
+    algebra: Algebra(M),
+    name: Name,
+    value: M,
+    own: Own(algebra, name, value),
+);
+
 // The core of a value is copied: it is cut from the value, which stays as it
 // was. Nothing more is assumed for it.
 pub copy = tracked function (
@@ -207,7 +219,7 @@ pub algebra = function (S: 0 Type, law: Law(S)) -> Algebra(S) {
 
 // Token(law, name, piece) is the Own of that algebra: a token that changes only
 // as the transitions allow. It is cut and joined by `cut` and `join`, at
-// `algebra(law)`, and `valid` gives its Fits.
+// `algebra(law)`, `valid` gives its Fits, and `forget` ends it.
 pub Token = function (S: 0 Type, law: Law(S), name: Name, piece: S) -> tracked Type {
     Own(algebra(law), name, piece)
 };

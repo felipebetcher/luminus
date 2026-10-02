@@ -1,7 +1,7 @@
 //! What the core knows about top-level things. The elaborator
 //! fills it as it goes; evaluation only reads it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 use crate::class::ClassFormula;
@@ -132,6 +132,22 @@ pub struct Builtins {
     pub host: Option<GlobalId>,
     /// `Unit` of the prelude, the type of what gives no value.
     pub unit: Option<TypeConId>,
+    /// `Objective` of the prelude, which says that a type does not depend
+    /// on what a thread has seen (`lang.md` 3.8).
+    pub objective: Option<GlobalId>,
+    /// `depth` of the prelude, the largest bound of a `Mask` a type reaches
+    /// (`lang.md` 3.6).
+    pub depth: Option<GlobalId>,
+    /// `Mask` of `invariant.lus`, the right of a thread to open the
+    /// invariants below a bound (`lang.md` 4.8).
+    pub mask: Option<GlobalId>,
+    /// `Invariant` of `invariant.lus`, the fact of an invariant.
+    pub invariant: Option<GlobalId>,
+    /// `Trade` of `trade.lus`, which records a bound as a `Mask` does.
+    pub trade: Option<GlobalId>,
+    /// `At` of `atomic.lus`: a type as a thread that has seen a view holds
+    /// it, which is objective whatever the type is.
+    pub at: Option<GlobalId>,
     /// `static`, the region of memory nothing frees: a `Ptr` into it is
     /// copied freely (`lang.md` 2.10).
     pub static_region: Option<GlobalId>,
@@ -454,6 +470,10 @@ pub struct Signature {
     /// The actions: a call of one is no term, so evaluation never unfolds
     /// it (rule 6 of `lang.md` 1.3).
     actions: BTreeSet<GlobalId>,
+    /// The declared types of the library that `Objective` answers by name,
+    /// each with its answer (`lang.md` 3.8). Any other declared type is
+    /// answered by its class.
+    objective: BTreeMap<GlobalId, bool>,
     /// For each global whose type is a function type, which of its binders
     /// may hold a code address: the arguments a call is read at to know
     /// whether it is a term. Computed the first time a call asks, and
@@ -565,6 +585,18 @@ impl Signature {
         }
         self.actions.insert(id);
         Ok(())
+    }
+
+    /// Says whether a declared type of the library is objective, where its
+    /// class alone does not say it (`lang.md` 3.8).
+    pub fn set_objective(&mut self, id: GlobalId, objective: bool) {
+        self.objective.insert(id, objective);
+    }
+
+    /// Whether a declared type is objective, when the library says it by
+    /// name.
+    pub fn objective_by_name(&self, id: GlobalId) -> Option<bool> {
+        self.objective.get(&id).copied()
     }
 
     /// True when the global is an action.
@@ -842,6 +874,8 @@ impl Signature {
             .retain(|id| (id.index() as usize) < mark.globals);
         self.actions
             .retain(|id| (id.index() as usize) < mark.globals);
+        self.objective
+            .retain(|id, _| (id.index() as usize) < mark.globals);
         self.type_cons.truncate(mark.type_cons);
         self.ctors.truncate(mark.ctors);
         self.builtins = mark.builtins;

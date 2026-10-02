@@ -380,7 +380,16 @@ fn kernel(session: &Session, run: &Elaboration, passes: &[Diagnostic]) -> Vec<Di
     }
     let globals = kernel_globals(run);
     let cx = run.ctx().cx();
-    match lus_kernel::check(cx.store(), cx.signature(), run.check_info(), &globals) {
+    let ctx = run.ctx();
+    let some_value = |name| ctx.text_of(name) == lus_core::term::SOME_VALUE;
+    let answer = lus_kernel::check_named(
+        cx.store(),
+        cx.signature(),
+        run.check_info(),
+        &globals,
+        &some_value,
+    );
+    match answer {
         Ok(()) => Vec::new(),
         Err(refusals) => {
             let global_name = build::qualified_names(session, run);

@@ -10,14 +10,14 @@
 From iris.bi Require Import monpred.
 From iris.proofmode Require Import proofmode monpred.
 From luminus.atomics Require Export shared.
-From gpfsl.logic Require Import lifting proofmode new_delete relacq.
+From luminus.gpfsl.logic Require Import lifting proofmode new_delete relacq.
 From luminus Require Import builtin.
 From luminus.invariants Require Import world.
 From iris.prelude Require Import options.
 #[local] Open Scope nat_scope.
 
 Definition bump : val :=
-  λ: ["c"], fetch_add Relaxed Relaxed ["c"; #1].
+  λ: ["c"], fetch_add Relaxed Relaxed "c" #1.
 
 Definition peek : val :=
   λ: ["c"], !ʳˡˣ"c".

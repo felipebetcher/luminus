@@ -860,6 +860,27 @@ pub length_take = function (
     }
 };
 
+// The same with nothing owed: `count`, or the whole length where the list is
+// shorter. `sub` is truncated, so one equation says both, and the arithmetic
+// of the checker reads it. It is how the length of a `take` is read where a
+// list is given for the content of an array (lang.md 2.10). The two holes are
+// arithmetic: a number less itself, and one more on both sides.
+pub length_take_any = function (T: Type, items: List(T), count: Nat)
+    -> Eq(length(take(count, items)), sub(length(items), sub(length(items), count))) {
+    match count {
+        .Zero { _ }
+        .Succ(count1) {
+            match items {
+                .Nil { .Refl }
+                .Cons(_, tail) {
+                    shorter = self(tail, count1);
+                    _
+                }
+            }
+        }
+    }
+};
+
 // Truncated: past the end, drop gives .Nil and the length is zero.
 pub length_drop = function (T: Type, items: List(T), count: Nat)
     -> Eq(length(drop(count, items)), sub(length(items), count)) {
@@ -1022,6 +1043,12 @@ pub drop_past = function (T: Type, list: List(T), n: Nat, item: T, past: Le(leng
 // List(Content(T)) of length n. Programs write .Uninit, in types and in
 // [.Uninit; n], and never .Init: a T where a Content(T) is expected is its
 // .Init, and a List(T) where a List(Content(T)) is expected is its `contents`.
+//
+// An erased value of Array(T, n) is such a list, and its length is known to be
+// `n`. A list given where one is expected owes that length. The checker reads
+// `length` through the functions of this file by the lemmas of this file:
+// length_append, length_replicate, length_take_any, length_drop, length_update
+// and length_contents. It decides the rest by arithmetic (lang.md 2.10).
 //
 // content_at and update read and write one content of a list. Both are total:
 // out of range content_at is .Uninit and update changes nothing. The checker

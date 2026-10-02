@@ -1,0 +1,237 @@
+//! What a lambda mentions of the enclosing scope (`lang.md` 2.5), from
+//! source: a lambda that runs captures erased variables only, a lambda
+//! where an erased value is expected only mentions the variables of the
+//! scope, and no lambda captures a fact that is not objective (`lang.md`
+//! 3.8).
+
+mod elab_lib;
+
+use lus_diag::text::render_text;
+use lus_elab::{passes, top};
+
+/// The prelude, with `Objective` as the library declares it.
+const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
+     pub Unit = 0 type { pub Unit };\n\
+     pub extern Objective: function (P: tracked Type) -> 0 Type;\n";
+
+/// The machine: `u64` and a sum.
+const MACHINE: &str = "pub extern u64: * Type;\n\
+     pub extern add: function (a: u64, b: u64) -> u64;\n";
+
+/// The views of the library: `In(v)` says what its thread has seen, so it
+/// is not objective; `ViewLe` is a fact of no thread; `At(Q, v)` is `Q` as
+/// a thread that has seen `v` holds it, and `at_step` works under a stamp.
+const ATOMIC: &str = "pub extern View: 0 Type;\n\
+     pub extern Token: tracked Type;\n\
+     pub extern Fact: 0 Type;\n\
+     pub extern In: function (v: View) -> 0 Type;\n\
+     pub extern ViewLe: function (a: View, b: View) -> 0 Type;\n\
+     pub extern At: function (P: tracked Type, v: View) -> tracked Type;\n\
+     pub extern at_elim: tracked function (Q: tracked Type, v: View, saw: In(v), kept: At(Q, v))\n\
+     \x20   -> (held: Q);\n\
+     pub extern at_step: tracked function (\n\
+     \x20   Q: tracked Type,\n\
+     \x20   R: tracked Type,\n\
+     \x20   v: View,\n\
+     \x20   w: View,\n\
+     \x20   held: At(At(Q, v), w),\n\
+     \x20   step: tracked function (held: At(Q, v)) -> (given: R),\n\
+     ) -> (given: At(R, w));\n\
+     pub extern Inside: function (at: u64, n: Nat) -> tracked Type;\n\
+     pub extern family: tracked function (F: function (n: Nat) -> tracked Type) -> Fact;\n\
+     pub extern apply: function (f: 0 function (v: u64) -> u64, a: u64) -> u64;\n\
+     pub extern run: function (f: function (v: u64) -> u64, a: u64) -> u64;\n\
+     pub extern lemma: tracked function (v: View, f: function (n: Nat) -> In(v)) -> Fact;\n";
+
+/// The names of the library a test writes bare.
+const NAMES: &str = "(Nat, Objective) = std.prelude;\n\
+     (u64, add) = std.machine;\n\
+     (View, Token, Fact, In, ViewLe, At, at_elim, at_step) = std.atomic;\n\
+     (Inside, family, apply, run, lemma) = std.atomic;\n";
+
+/// The codes of the errors of one file over the library, and their text.
+fn run(text: &str) -> (Vec<String>, String) {
+    let main = format!("{NAMES}{text}");
+    let session = elab_lib::session(&[
+        ("lib/prelude.lus", PRELUDE),
+        ("lib/machine.lus", MACHINE),
+        ("lib/atomic.lus", ATOMIC),
+        ("main.lus", &main),
+    ]);
+    let phase_one: Vec<String> = session
+        .diagnostics()
+        .iter()
+        .map(|diag| render_text(diag, &session.sources))
+        .collect();
+    assert!(phase_one.is_empty(), "phase 1 reported {phase_one:?}");
+    let mut run = top::elaborate(&session);
+    let mut diagnostics = run.diagnostics().to_vec();
+    diagnostics.extend(passes::run(&mut run));
+    let codes = diagnostics
+        .iter()
+        .map(|diag| diag.code.to_string())
+        .collect();
+    let text = diagnostics
+        .iter()
+        .map(|diag| render_text(diag, &session.sources))
+        .collect::<Vec<String>>()
+        .join("\n");
+    (codes, text)
+}
+
+/// One run that has to pass.
+fn passes(text: &str) {
+    let (codes, shown) = run(text);
+    assert_eq!(codes, Vec::<String>::new(), "{shown}");
+}
+
+/// One run that gives one error of that code, and its text.
+fn fails(code: &str, text: &str) -> String {
+    let (codes, shown) = run(text);
+    assert_eq!(codes, vec![code.to_string()], "{shown}");
+    shown
+}
+
+// ---- a lambda where an erased value is expected -------------------------------
+
+/// A lambda that is a family of types only mentions the variables of the
+/// enclosing scope, of any class: `x` runs, and it is mentioned as it is in
+/// any type.
+#[test]
+fn a_lambda_that_is_a_family_mentions_a_variable_that_runs() {
+    passes(
+        "typed = function (x: u64) -> u64 {\n\
+         \x20   seen = family(F = function (n) { Inside(x, n) });\n\
+         \x20   x\n\
+         };\n",
+    );
+}
+
+/// A lambda given for a binder held at `0` whose type is a function type
+/// that runs is erased too, and LUS4004 is not for it.
+#[test]
+fn a_lambda_for_a_binder_held_at_zero_mentions_a_variable_that_runs() {
+    passes(
+        "erased = function (x: u64, y: u64) -> u64 {\n\
+         \x20   apply(a = y, f = function (v) { add(a = v, b = x) })\n\
+         };\n",
+    );
+}
+
+/// The same lambda where it runs captures `x`: LUS4004.
+#[test]
+fn a_lambda_that_runs_captures_no_variable_that_runs() {
+    let text = fails(
+        "LUS4004",
+        "real = function (x: u64, y: u64) -> u64 {\n\
+         \x20   run(f = function (v) { add(a = v, b = x) }, a = y)\n\
+         };\n",
+    );
+    assert!(text.contains("variable: x"), "{text}");
+}
+
+// ---- what no lambda captures ----------------------------------------------------
+
+/// `step` of `at_step` runs under the view of its stamp, which need not be
+/// above `v`: with `seen: In(v)` captured it would give an `At(Token, w)`
+/// that says nothing of the writes of `v`.
+#[test]
+fn a_lambda_for_a_tracked_function_type_captures_no_fact_of_its_thread() {
+    let text = fails(
+        "LUS4028",
+        "bad = tracked function (v: View, w: View, seen: In(v), stamped: At(At(Token, v), w))\n\
+         \x20   -> (given: At(Token, w)) {\n\
+         \x20   at_step(held = stamped, step = function (held = inner) {\n\
+         \x20       (held = out) = at_elim(saw = seen, kept = inner);\n\
+         \x20       (given = out)\n\
+         \x20   });\n\
+         };\n",
+    );
+    assert!(text.contains("variable: seen"), "{text}");
+    assert!(text.contains("main.lus:8:"), "{text}");
+}
+
+/// An erased lambda captures none either.
+#[test]
+fn an_erased_lambda_captures_no_fact_of_its_thread() {
+    let text = fails(
+        "LUS4028",
+        "bad = tracked function (v: View, seen: In(v)) -> Fact {\n\
+         \x20   lemma(f = function (n) { seen })\n\
+         };\n",
+    );
+    assert!(text.contains("variable: seen"), "{text}");
+    assert!(text.contains("part: In"), "{text}");
+}
+
+/// A local function is a function value too, and captures none.
+#[test]
+fn a_local_function_captures_no_fact_of_its_thread() {
+    let text = fails(
+        "LUS4028",
+        "bad = tracked function (v: View, seen: In(v)) -> Fact {\n\
+         \x20   inner = function (n: Nat) -> In(v) { seen };\n\
+         \x20   lemma(f = inner)\n\
+         };\n",
+    );
+    assert!(text.contains("variable: seen"), "{text}");
+}
+
+/// The error shows the part of the type that is not objective, and the
+/// field it stands in.
+#[test]
+fn the_error_shows_the_part_that_is_not_objective() {
+    let text = fails(
+        "LUS4028",
+        "bad = tracked function (v: View, both: (le: ViewLe(v, v), saw: In(v))) -> Fact {\n\
+         \x20   lemma(f = function (n) { both.saw })\n\
+         };\n",
+    );
+    assert!(text.contains("variable: both"), "{text}");
+    assert!(text.contains("part: In"), "{text}");
+    assert!(text.contains("field: saw"), "{text}");
+}
+
+/// A fact that is objective is captured: a `ViewLe` and any other declared
+/// type of class `0` are the same for every thread.
+#[test]
+fn a_lambda_captures_a_fact_that_is_objective() {
+    passes(
+        "fine = tracked function (v: View, w: View, le: ViewLe(v, w), known: Fact,\n\
+         \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
+         \x20   at_step(held = stamped, step = function (held = inner) {\n\
+         \x20       shown: ViewLe(v, w) = le;\n\
+         \x20       also: Fact = known;\n\
+         \x20       (given = inner)\n\
+         \x20   });\n\
+         };\n",
+    );
+}
+
+/// Where `Objective` is not decided for the type of the variable, a type
+/// variable of sort `0 Type`, the capture needs the fact `Objective(P)` in
+/// scope.
+#[test]
+fn a_capture_of_a_type_that_is_not_decided_needs_the_fact_in_scope() {
+    let text = fails(
+        "LUS4028",
+        "open = tracked function (P: 0 Type, v: View, w: View, p: P,\n\
+         \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
+         \x20   at_step(held = stamped, step = function (held = inner) {\n\
+         \x20       again: P = p;\n\
+         \x20       (given = inner)\n\
+         \x20   });\n\
+         };\n",
+    );
+    assert!(text.contains("variable: p"), "{text}");
+    assert!(text.contains("objective: not decided"), "{text}");
+    passes(
+        "closed = tracked function (P: 0 Type, objective: Objective(P), v: View, w: View, p: P,\n\
+         \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
+         \x20   at_step(held = stamped, step = function (held = inner) {\n\
+         \x20       again: P = p;\n\
+         \x20       (given = inner)\n\
+         \x20   });\n\
+         };\n",
+    );
+}

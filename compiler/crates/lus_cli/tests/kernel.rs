@@ -167,3 +167,171 @@ fn the_kernel_has_a_lap_of_its_own_and_the_library_checks_within_its_budget() {
         assert!(total < 1000.0, "{err}");
     }
 }
+
+/// The codes `lus check` reports on one file over a library of its own,
+/// written under a fresh directory.
+fn codes_of(name: &str, library: &[(&str, &str)], main: &str) -> Vec<String> {
+    let dir = std::env::temp_dir().join(format!("lus_{name}_{}", std::process::id()));
+    let std = dir.join("std");
+    std::fs::create_dir_all(&std).expect("a directory for the library");
+    for (file, text) in library {
+        std::fs::write(std.join(file), text).expect("a file of the library");
+    }
+    let path = dir.join("main.lus");
+    std::fs::write(&path, main).expect("the file to check");
+    let args = vec![
+        "check".to_string(),
+        "--root".to_string(),
+        format!("std={}", std.to_string_lossy()),
+        "--format".to_string(),
+        "json".to_string(),
+        path.to_string_lossy().into_owned(),
+    ];
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let status = lus_cli::run(&args, &mut out, &mut err);
+    let out = String::from_utf8_lossy(&out).into_owned();
+    assert!(status <= 1, "{args:?}: status {status}\n{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+    out.lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter_map(|diag| diag.get("code").and_then(Value::as_str).map(str::to_string))
+        .collect()
+}
+
+/// A mark on a type of a class not known is read at each instance
+/// (`lang.md` 1.2): `y: tracked T` with `T: Type` is a token at `T = Token`,
+/// and at `T = Fact` the field holds a fact and nothing is counted. The
+/// type of the result at each call is that tuple type with `T` replaced,
+/// and it is no type that the source wrote.
+#[test]
+#[ignore = "waits for the kernel to read a mark on a type of a class not known at each instance (lang.md 1.2)"]
+fn the_kernel_reads_a_mark_at_each_instance() {
+    let library = [
+        ("prelude.lus", "pub Unit = 0 type { pub Unit };\n"),
+        ("machine.lus", "pub extern u64: * Type;\n"),
+        (
+            "tokens.lus",
+            "pub extern Token: tracked Type;\n\
+             pub extern Fact: 0 Type;\n\
+             pub extern give: function (T: Type, x: tracked T) -> (y: tracked T);\n",
+        ),
+    ];
+    let main = "(u64) = std.machine;\n\
+         (Token, Fact, give) = std.tokens;\n\
+         token = function (t: Token) -> (y: Token) {\n\
+         \x20   (y = out) = give(x = t);\n\
+         \x20   (y = out)\n\
+         };\n\
+         fact = function (t: Fact, x: u64) -> u64 {\n\
+         \x20   (y = out) = give(x = t);\n\
+         \x20   x\n\
+         };\n";
+    let codes = lus_testkit::with_big_stack(|| codes_of("marks", &library, main));
+    assert_eq!(codes, Vec::<String>::new());
+}
+
+/// The body of a former that declares its sort is checked branch by branch
+/// against the sort (rule 2 of `lang.md` 1.3): a fact and a token are both
+/// members of `tracked Type`. The scrutinee is a call, which the core binds
+/// in front of the `match`; on a variable the same `match` is accepted.
+#[test]
+#[ignore = "waits for the kernel to check a match under the binding of its scrutinee branch by branch (lang.md 1.3)"]
+fn the_kernel_checks_a_match_on_a_call_branch_by_branch() {
+    let library = [
+        ("prelude.lus", "pub Unit = 0 type { pub Unit };\n"),
+        ("machine.lus", "pub extern u64: * Type;\n"),
+        (
+            "tokens.lus",
+            "pub extern Token: tracked Type;\n\
+             pub extern Fact: 0 Type;\n\
+             pub Side = 0 type { pub Left, pub Right };\n\
+             pub extern side: function (x: u64) -> Side;\n",
+        ),
+    ];
+    let main = "(u64) = std.machine;\n\
+         (Token, Fact, Side, side) = std.tokens;\n\
+         OnVariable = function (s: Side) -> tracked Type {\n\
+         \x20   match s { .Left { Fact } .Right { Token } }\n\
+         };\n\
+         OnCall = function (x: u64) -> tracked Type {\n\
+         \x20   match side(x) { .Left { Fact } .Right { Token } }\n\
+         };\n";
+    let codes = lus_testkit::with_big_stack(|| codes_of("branches", &library, main));
+    assert_eq!(codes, Vec::<String>::new());
+}
+
+/// A hole of type `Objective(P)` is decided by looking at `P` (`lang.md`
+/// 3.8), and its evidence says so: it is checked again by running the
+/// judgment under the facts `Objective` the decision stored.
+#[test]
+#[ignore = "waits for the kernel to check the evidence of an `Objective` goal (lang.md 3.8)"]
+fn the_kernel_checks_a_hole_of_objective() {
+    let library = [
+        (
+            "prelude.lus",
+            "pub Unit = 0 type { pub Unit };\n\
+             pub extern Objective: function (P: tracked Type) -> 0 Type;\n",
+        ),
+        ("machine.lus", "pub extern u64: * Type;\n"),
+        (
+            "atomic.lus",
+            "pub extern View: 0 Type;\n\
+             pub extern Token: tracked Type;\n\
+             pub extern At: function (P: tracked Type, v: View) -> tracked Type;\n\
+             pub extern share: tracked function (P: tracked Type, objective: Objective(P), held: P)\n\
+             \x20   -> (held: P);\n",
+        ),
+    ];
+    let main = "(View, Token, At, share) = std.atomic;\n\
+         stamped = tracked function (v: View, held: At(Token, v)) -> (held: At(Token, v)) {\n\
+         \x20   share(held = held)\n\
+         };\n\
+         generic = tracked function (P: tracked Type, known: Objective(P), held: P) -> (held: P) {\n\
+         \x20   share(held = held)\n\
+         };\n";
+    let codes = lus_testkit::with_big_stack(|| codes_of("objective", &library, main));
+    assert_eq!(codes, Vec::<String>::new());
+}
+
+/// A hole of type `Lt(depth(P), level)` is decided as one `Lt(bound, level)`
+/// for each bound that `P` reaches (`lang.md` 3.6), and its evidence holds
+/// one proof for each, in the order the type gives them.
+#[test]
+#[ignore = "waits for the kernel to check the evidence of a goal on `depth` (lang.md 3.6)"]
+fn the_kernel_checks_a_hole_on_depth() {
+    let library = [
+        (
+            "prelude.lus",
+            "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
+             pub Unit = 0 type { pub Unit };\n\
+             pub Le = type (m: Nat, n: Nat) {\n\
+             \x20   pub LeRefl: Self(m, m),\n\
+             \x20   pub LeStep(k: Nat, rest: Self(m, k)): Self(m, .Succ(k)),\n\
+             };\n\
+             pub Lt = function (m: Nat, n: Nat) -> Type { Le(.Succ(m), n) };\n\
+             pub extern depth: function (P: Type) -> Nat;\n",
+        ),
+        ("machine.lus", "pub extern u64: * Type;\n"),
+        (
+            "invariant.lus",
+            "pub extern ThreadId: 0 Type;\n\
+             pub extern Token: tracked Type;\n\
+             pub extern Mask: function (thread: ThreadId, bound: Nat) -> tracked Type;\n\
+             pub Both = tracked type (t: ThreadId) {\n\
+             \x20   Both(token: Token, mask: Mask(t, 2)),\n\
+             };\n\
+             pub extern keep: tracked function (P: tracked Type, level: Nat,\n\
+             \x20   deep: Lt(depth(P), level), held: P) -> (held: P);\n",
+        ),
+    ];
+    let main = "(ThreadId, Token, Mask, Both, keep) = std.invariant;\n\
+         none = tracked function (held: Token) -> (held: Token) {\n\
+         \x20   keep(level = 1, held = held)\n\
+         };\n\
+         fields = tracked function (t: ThreadId, held: Both(t)) -> (held: Both(t)) {\n\
+         \x20   keep(level = 3, held = held)\n\
+         };\n";
+    let codes = lus_testkit::with_big_stack(|| codes_of("depth", &library, main));
+    assert_eq!(codes, Vec::<String>::new());
+}

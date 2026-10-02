@@ -50,7 +50,7 @@ add_one = function (state: Worker, thread: ThreadId, host: Host, root: RootMask(
     // The access to the counter and the guard are in scope, with no name.
     mutex.lock(flag, shared = fact);
     old = counter.deref;
-    next: u64 = match add_u64_checked(a = old, b = 1) {
+    next: u64 = match add_checked(a = old, b = 1) {
         .Ok(value = (sum = more)) { more }
         .Error { old }
     };
