@@ -11,7 +11,7 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 |---|---|
 | `ground.v` | One small lemma against each thing the model stands on. If it builds, the toolchain is whole. |
 | `machine.v` | The machine: a cell, a run of cells, a load, a store, an allocation, a free, and the ghost state of a cell. |
-| `wide.v` | A load of an integer of several bytes, as a program over loads of one byte. |
+| `wide.v` | A load and a store of an integer and of an address over several cells of one byte, as programs over loads and stores of one byte. |
 | `types.v` | The reading of a type, of a content, of `Access`, `Alloc` and `Heap`. |
 | `access.v` | The tracked moves and the tracked facts of an access. |
 | `instructions.v` | The reads and the writes, and the addresses inside an array. |
@@ -53,18 +53,18 @@ extern:
 | | Externs | Names | The checker | Assumed | same | less | none |
 |---|---|---|---|---|---|---|---|
 | `memory.lus` | 73 | 20 | 3 | 50 | 47 | 2 | 1 |
-| `atomic.lus` | 52 | 16 | | 36 | 36 | | |
+| `atomic.lus` | 60 | 17 | | 43 | 43 | | |
 | `invariant.lus` | 19 | 9 | | 10 | 5 | 5 | |
 | `ghost.lus` | 8 | 2 | | 6 | 6 | | |
 | `prophecy.lus` | 4 | 1 | | 3 | 1 | 2 | |
 | `threads.lus` | 3 | 1 | | 2 | | 2 | |
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
-| `device.lus` | 3 | 1 | | 2 | | | 2 |
+| `device.lus` | 5 | 1 | | 4 | | 2 | 2 |
 | `effects.lus` | 6 | 2 | | 4 | 2 | | 2 |
-| `bytes.lus` | 23 | 6 | | 17 | | | 17 |
+| `bytes.lus` | 27 | 6 | | 21 | | | 21 |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
 | `prelude.lus` | 5 | 5 | | | | | |
-| all | 233 | 67 | 3 | 163 | 130 | 11 | 22 |
+| all | 247 | 68 | 3 | 176 | 137 | 13 | 26 |
 
 ### Where a statement of the library is not proved as written
 
@@ -86,6 +86,9 @@ Each of these is an extern whose lemma asks more, or gives less.
 - **`prophecy.new`** is an instruction here and a tracked function in the
   library. **`prophecy.resolve`** takes a value of one word. In the
   library it takes one value of any type of class `*`.
+- **`split_device` and `join_device` of `device.lus`** are proved of every
+  reading of `Device` that is fractional in its part. The model fixes no
+  reading: its machine has no register.
 - **`threads.spawn`** never refuses, has no `Host`, and its result is one
   word. **`threads.join`** gives one word.
 
@@ -110,7 +113,7 @@ Names: `Ref` (a location), `Part` (`Qp`), `part_sum` (`+`), `part_half`
 | `write_at` | instruction | `write_at` | `instructions.v` | same | `empty` |
 | `set_at` | instruction | `set_at` | `instructions.v` | same | `T: * Type` |
 | `array_len` | fact | `array_len` | `access.v` | less | |
-| `index` | instruction | `index`, with `at_cell` | `instructions.v`, `types.v` | same | `inside` |
+| `index` | instruction | `index`, with `at_cell` | `instructions.v`, `types.v` | same | `inside`, a strict bound |
 | `slice` | instruction | `slice`, with `at_offset` | `instructions.v`, `types.v` | same | `fits` |
 | `offset_of_offset` | fact | `at_offset_at_offset` | `access.v` | same | |
 | `cell_of_offset` | fact | `at_cell_at_offset` | `access.v` | same | |
@@ -157,7 +160,9 @@ Names: `Ref` (a location), `Part` (`Qp`), `part_sum` (`+`), `part_half`
 Names: `View` (a view), `none` (`∅`), `join` (`⊔`), `ViewLe` (`⊑`), `In`
 (`⊒V`), `Acquires`, `Releases`, `At` (`@{V} P`), `Pending`, `Released`,
 `Write` (a stamp and a view), `view`, `Cell` (`acell`), `Seen` (`aseen`),
-`Turn` (`turn`), `Wrote` (`wrote`).
+`Turn` (`turn`), `Wrote` (`wrote`), `SeqCell` (`seqcell`, which is
+objective: `seqcell_objective`). `swapped` is a function of the library,
+and `swapped` of `std/atomic.v` is the same function.
 
 The lemmas of `std/atomic.v` name the thread and take the `Mask`. An
 instruction is stated once for the orders of the machine, and the order of
@@ -188,6 +193,12 @@ the library is read by cases: `Reads(order)` is `AcqRel ⊑ or` and
 | `store` | instruction | `store_thread`, over `cell_store` | `std/atomic.v` | same |
 | `compare_exchange` | instruction | `compare_exchange_thread`, over `cell_cas` | `std/atomic.v` | same |
 | `fetch_add`, `fetch_sub` | instruction | `rmw_thread`, over `cell_rmw` | `std/atomic.v` | same |
+| `seq_share` | move | `seqcell_make` | `atomics/sequential.v` | same |
+| `seq_unshare` | move | `seqcell_unmake` | `atomics/sequential.v` | same |
+| `seq_load` | instruction | `seq_load_thread`, over `seqcell_load` | `std/atomic.v` | same |
+| `seq_store` | instruction | `seq_store_thread`, over `seqcell_store` | `std/atomic.v` | same |
+| `seq_compare_exchange` | instruction | `seq_compare_exchange_thread`, over `seqcell_cas` | `std/atomic.v` | same |
+| `seq_fetch_add`, `seq_fetch_sub` | instruction | `seq_fetch_add_thread`, `seq_fetch_sub_thread`, over `seqcell_rmw` | `std/atomic.v` | same |
 
 `fence` is one lemma for each order. At `.Acquire`, `.Release` and
 `.Sequential` it is one instruction of the machine. At `.Relaxed` it is no
@@ -195,6 +206,14 @@ step: it takes the `Mask` and gives it back. At `.AcquireRelease` it is
 the two fences, `FenceAcq` then `FenceRel`, and takes and gives what
 `.Sequential` does. These two are stated of a program (`thread_wp`), and
 not of one instruction (`instr`).
+
+`fetch_add` and `fetch_sub` take `never_held` and `open`, which
+`rmw_thread` takes as `∀ x, rule x ≠ Held` and `rule z = Open`. An
+instruction of a `SeqCell` names no order: it is the instruction of the
+machine at `SeqCst`. `seq_compare_exchange` gives the state of the cell
+and leaves the cell at `swapped z e d`. `fits` of `seq_fetch_add` and of
+`seq_fetch_sub` is a premise of the lemma and is not used: an integer of
+the machine has no width.
 
 ### `invariant.lus`
 
@@ -264,14 +283,16 @@ tokens and any masks.
 
 `open_heap` and `close_heap` of `effects.lus` are `open_heap` and
 `close_heap` of `heap.v`, the same: `Heap` is `True`, and `Host` has no
-reading, so the two hold whatever `Host` is. No other extern of these
-files has a lemma. The section "The machine" says what the
+reading, so the two hold whatever `Host` is. `split_device` and
+`join_device` of `device.lus` are the two lemmas of those names in
+`std/device.v`, for every reading of `Device` that is fractional in its
+part. No other extern of these files has a lemma. The section "The machine" says what the
 machine has of bytes: the values and the operators, and no cell of a byte.
 
 | File | Names | Instructions | Calls to C | Facts | Moves |
 |---|---|---|---|---|---|
-| `bytes.lus` | `Byte`, `piece`, `to_bytes`, `Valid`, `from_bytes`, `Unaligned` | `number`, `value`, `bytes_of`, `value_at`, `freeze_bytes` | `copy_bytes` | `value_number`, `bytes_len`, `from_to_bytes`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `unaligned_size`, `unaligned_align` | `as_bytes`, `as_value`, `as_uninit` |
-| `device.lus` | `Device` | `read`, `write` | | | |
+| `bytes.lus` | `Byte`, `piece`, `to_bytes`, `Valid`, `from_bytes`, `Unaligned` | `number`, `value`, `bytes_of`, `value_at`, `freeze_bytes`, `pack`, `unpack` | `copy_bytes` | `value_number`, `bytes_len`, `from_to_bytes`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `unaligned_size`, `unaligned_align`, `unpack_pack`, `pack_unpack` | `as_bytes`, `as_value`, `as_uninit` |
+| `device.lus` | `Device` | `read`, `write` | | | `split_device`, `join_device` |
 | `effects.lus` | `Host`, `Str` | | `puts`, `exit` | | `open_heap`, `close_heap` |
 
 ### `machine.lus`, `prelude.lus`
@@ -355,6 +376,8 @@ other files of `logic/` are not used and not copied.
 |---|---|
 | `lang/lang.v` | The operators on bits `AndOp`, `OrOp` and `XorOp`, and the shifts `ShlOp` and `ShrOp`, each a case of `bin_op_eval`. |
 | `base_logic/base_lifting.v` | New: `pure_and`, `pure_or`, `pure_xor`, `pure_shl`, `pure_shr`. |
+| `lang/lang.v` | The operator `FreezeOp`, two cases of `un_op_eval`: it is not a function of its operand on poison. |
+| `base_logic/base_lifting.v`, `logic/lifting.v` | New: `pure_freeze_int`, `pure_freeze_piece`, and the rule of the case that is not deterministic, `iwp_freeze_poison` and `wp_freeze_poison`. |
 | `lang/lang.v` | `CAS` gives the value it read, in both cases: `CasFailS`, `CasSucS`. `update_base_step` says so. A new expression, `RmwAt w op e1 e2 or ow`, the update in place, with its two contexts, its step `RmwS`, `rmw_eval`, and its progress lemma `rmw_base_step`. `Rmw` is its form on a word and `RmwB` its form on a byte (see "Bytes"). |
 | `lang/tactics.v` | `RmwAt` in the reified expressions and in `reshape_expr`. |
 | `base_logic/base_lifting.v` | `iwp_cas` gives the value read. New: `rmw_base_reducible`, `iwp_rmw`, and for the two forms `iwp_rmw_at_sc`, `iwp_rmw_byte_sc`. |
@@ -443,17 +466,21 @@ the block `b`, a function fixed once, as the layout is: `Z.pos b`. `addr
 l` is `place l.1 + l.2`. Numbers count cells, since a cell of this machine
 is one word, so every address is aligned.
 
-- An allocation gives a block that starts at offset 0, that ends below
-  `2^64`, and whose numbers no live cell has (`alloc_fits`, a premise of
-  `AllocS`). So the address one past the end of a block is a number of 64
+- An allocation names its alignment, `Alloc a n`, a constant of the
+  instruction as the order of a load is. It gives a block that starts at
+  offset 0, at a number that `a` divides, that ends below `2^64`, and
+  whose numbers no live cell has (`alloc_fits`, a premise of `AllocS`). So the address one past the end of a block is a number of 64
   bits and is not zero. The numbers of a block that was freed are given
   again.
 - An allocation may give no block: it gives the word of zero then
   (`AllocFailS`), as `malloc` does. It is the step the machine always has
-  (`alloc_fail_base_step`). Where the numbers above every address of the
-  memory have room, it has the other too (`alloc_fresh_base_step`). `new`
-  asks again until it has a block, so the rule of `new` is the one it had,
-  and a program that finds no room for a local does not go on.
+  (`alloc_fail_base_step`). Where the first multiple of the alignment
+  above every address of the memory has room after it, it has the other
+  too (`alloc_fresh_base_step`, `fresh_number_above`). `new_at a` asks
+  again until it has a block, and gives for a block of no cell the address
+  whose number is `a` (`wp_new_at_offset`). `new` is `new_at 1`, so the
+  rule of `new` is the one it had, and a program that finds no room for a
+  local does not go on.
 - Four operators are pure steps. `AddrOp` gives the number of an address.
   `WithAddrOp` gives the address of the same block at another number.
   `EqAddrOp` compares the numbers of two addresses, and does not read the
@@ -465,8 +492,9 @@ is one word, so every address is aligned.
   (`base_step_numbers_inv`).
 
 The files changed for it: `lang/lang.v` (`place`, `addr`, `with_address`,
-the operators, `alloc_fits`, `AllocFailS`, `numbers_inv`, and
-`alloc_fresh_base_step`, which names another block), `lang/notation.v`,
+the operators, `Alloc` with its alignment, `alloc_fits`, `AllocFailS`,
+`numbers_inv`, and `alloc_fresh_base_step`, which names another block),
+`lang/tactics.v` (`Alloc` in the reified expressions), `lang/notation.v`,
 `base_logic/history.v` (the state interpretation holds `numbers_inv`),
 `base_logic/base_lifting.v` (the four `PureExec` instances,
 `wp_lift_atomic_mem_step_fupd_numbers`, which keeps the invariant at each
@@ -474,8 +502,8 @@ step of memory, and `iwp_alloc`, which gives the zero or a block with the
 facts of its address), `base_logic/adequacy.v` (the start memory has
 `numbers_inv`), `logic/lifting.v` (`wp_alloc`, the same, and
 `wp_eq_addr_live`), `logic/proofmode.v` (the tactic `wp_alloc` is gone)
-and `logic/new_delete.v` (`new` is a loop, and `wp_new_offset` gives the
-facts).
+and `logic/new_delete.v` (`new_at` is a loop, and `wp_new_at_offset` and
+`wp_new_offset` give the facts).
 
 **Bytes.** The design, and how far it is done. The route is the one of the
 table above: the copy is changed until the cell of ORC11 is the byte. A
@@ -525,8 +553,8 @@ other. An access of several bytes races where one of its bytes does.
 
 *`freeze`.* One operator more, `FreezeOp`: a number stays, a piece gives
 that byte of the number of its address, and poison gives any number below
-256. It is not deterministic, so it is a step with a rule of its own, as
-`NdInt` is. `freeze_bytes` is a loop of a load, `FreezeOp` and a store,
+256. It is not deterministic on poison, so that case is a step with a rule
+of its own, as `NdInt` is. `freeze_bytes` is a loop of a load, `FreezeOp` and a store,
 and `copy_bytes` a loop of a load and a store.
 
 *The layout.* `types.v` computes it, as `lang.md` section 5 gives it,
@@ -587,7 +615,7 @@ the part it changes.
 | Step | Changed | Stands on it, proved again |
 |---|---|---|
 | 1. The placement: the bound, the failure of an allocation | `lang.v` (`alloc_fits`, `AllocS`, `AllocFailS`), `iwp_alloc`, `wp_alloc`, `new`, `in_block` | Nothing above `new_spec`: `new` still gives a block. `placed` gains `inside`. |
-| 2. The alignment of an allocation | `Alloc` takes a constant: `lang.v`, `tactics.v`, the three rules above, `new` | The callers of `new`: `local_begin`, `alloca`, `alloc_cells`, `resize`, and the programs of the examples. |
+| 2. The alignment of an allocation | `Alloc` takes a constant: `lang.v`, `tactics.v`, the three rules above, `new_at` | Nothing yet: `new` is `new_at 1`. The callers of `new` name the alignment of their type in step 5: `local_begin`, `alloca`, `alloc_cells`, `resize`, and the programs of the examples. |
 | 3. A load and a store of several bytes | Two programs in `machine.v`, with their rules over `cells` | Nothing: they are new. `loads` and `stores` are stated over them in step 5. |
 | 4. `FreezeOp` | `lang.v`, one base rule | Nothing. |
 | 5. `types.v` in bytes | `type` gains `ty_align` and `ty_bytes`; `word` is a run of bytes; `record` computes its offsets and owns its padding; `access` has the three facts | `access.v`, `instructions.v`, `heap.v`, `frozen.v`, `builtin.v`, `numbers.v`: 2400 lines whose statements stay and whose proofs read `ty_size` and `tiles`. `invariants/tokens.v` for the codes of the types. |
@@ -600,9 +628,9 @@ model builds after each. Step 5 moves the types to bytes while the
 machine still lets a word in a cell, which no type puts there. Step 7
 closes that.
 
-**What the library owes.** Two things found while the design was
+**What the library owes.** Three things found while the design was
 written. The library was changed for the first, and no extern was
-changed for the second.
+changed for the other two.
 
 - **`index`, `slice` and the address of a field take no access**, and
   each adds to a number. `with_address(at, a)` gave a `Ref` at any `a`
@@ -623,24 +651,67 @@ changed for the second.
   prove them with a bounded number, the reading of `Ref(T)` has to
   carry the bound, which is not done.
 - **`as_bytes` and `as_uninit` at a part below 1** give a content spelled
-  another way: `.Uninit` becomes `[.Uninit; size(T)]` and back. At `T =
-  Array(Byte, n)` the cell and its bytes are one address and one type
-  here, since `bytes_of` and `value_at` give the word they are given.
-  Half of an access goes through `as_uninit` and the other half stays,
-  and `agree` then equates `.Uninit` with a list. In the library the two
-  addresses are two terms and no law makes them one, so nothing is
-  derived there. In the model the two moves are entailments at any part
-  only where the marks and the erased part of each byte are the same on
-  both sides, and are updates at part 1 elsewhere.
+  another way: `.Uninit` becomes `[.Uninit; size(T)]` and back. The
+  library derives nothing false from it: the two accesses are at
+  `at` and at `bytes_of(at)`, two terms, and no law makes them one. The
+  laws that give an equation of addresses are `value_at_bytes_of`,
+  `bytes_of_value_at`, `offset_whole`, `offset_of_offset`,
+  `cell_of_offset`, the two of `with_address` and `from_exposed`, and
+  none relates `bytes_of(at)` to `at`. Here a `Ref` is its word, so at
+  `T = Array(Byte, n)` the two are one address at one type. Half of an
+  access to `.Uninit` goes through `as_bytes`, the other half stays, and
+  `agree` equates `.Uninit` with `[.Uninit; n]`. So in the model the two
+  moves are entailments at any part only where the marks and the erased
+  part of each byte are the same on both sides: where no cell of an
+  array type is `.Uninit` as a whole, at any depth. Elsewhere they are
+  updates at part 1. The library is proved as written only if it asks
+  part 1 of `as_uninit`, and of `as_bytes` where the content, or a cell
+  of an array type inside it, is `.Uninit`. An empty cell below part 1
+  is neither read nor written, so no program loses a use.
+- **`Valid` at `Ref(T)` does not ask the type of the address** whose
+  pieces the bytes are (`lang.md` 3.5), and the bound of a `Ref(T)`
+  names `size(T)`. `with_address` gives a `Ref(Byte)` at `2^64 - 8`:
+  `fits` holds, since a byte there ends below `2^64`. It is written in a
+  cell, the cell is taken as its bytes, and the bytes are `Valid` at
+  `Ref(P)` with `P` a record of two `u64`. The `Ref(P)` read back has
+  the number `2^64 - 8`, and the address of its second field is zero.
+  The model will ask, in the reading of `Valid` at `Ref(T)`, that a cell
+  of `T` at the number of the address ends below `2^64`, which the
+  library does not give.
 
-**How far.** Step 1 is done. `in_block`, the mark of a cell, says that
-its block ends below `2^64` (`in_block_number`), and `placed` gives the
-bound of a cell that has a size. Of step 3 the load of an integer is
-done: `load_int`, in `wide.v`, joins `k` bytes read highest first, and
-`load_int_spec` gives the number that the bytes are, lowest first
-(`le_num`), from any part of them, a piece read as that byte of the
-number of its address. The store, and the load and the store of an
-address, are not done, nor are the other six steps.
+**How far.** Steps 1 to 4 are done. `in_block`, the mark of a cell, says
+that its block ends below `2^64` (`in_block_number`), and `placed` gives
+the bound of a cell that has a size. `Alloc` takes its alignment, and
+`new_at a` gives an address whose number `a` divides. Every program of the
+model allocates with `new`, at the alignment 1: a cell is still a word,
+and the alignment of a type comes with step 5. Step 3 is done, in `wide.v`, over the
+points-to of the machine:
+
+- `load_int` joins `k` bytes read highest first, and `load_int_spec`
+  gives the number that the bytes are, lowest first (`le_num`), from any
+  part of them, a piece read as that byte of the number of its address.
+- `store_word` stores byte `j` of a word for each `j` below `k`.
+  `store_int_spec` leaves the `k` low bytes of a number, `mem_int z k`,
+  and `store_ref_spec` the eight pieces of an address, `mem_loc l 8`.
+  Each takes the whole of the cells, whatever they hold.
+- `load_ref` joins eight bytes with `HighOp` and `JoinRefOp`.
+  `load_ref_spec` gives the address from any part of its eight pieces,
+  and `load_ref_zero` gives the zero from eight zeros. On other bytes it
+  has no step (`join_ref_loc_inv` of `bytes.v`).
+- `mem_int_nums`, `mem_loc_nums` and `le_num_bytes` say that a load of an
+  integer reads back what a store left, modulo `256 ^ k`, and reads the
+  pieces of an address as its number.
+
+They are not stated over `cells` yet: `loads` and `stores` of `machine.v`
+are stated over them in step 5.
+
+Step 4: `FreezeOp` is an operator of one operand whose evaluation is a
+relation. On a number below 256 and on a piece it is a pure step. On
+poison it gives any number below 256, by a rule of its own
+(`wp_freeze_poison`). `freeze_spec`, in `wide.v`, is the one statement
+over every byte: the result is below 256, and it is the number of the
+byte where the byte has one. The loops `freeze_bytes` and `copy_bytes`
+come with step 8. Steps 5 to 8 are not done.
 
 What is there: the values and the operators, and no cell holds them yet.
 A literal `LitPiece l k` is byte `k` of the address `l`, and `is_byte`
@@ -2738,11 +2809,11 @@ pub extern SeqCell: function (at: Ref(u64), id: Name, value: u64) -> tracked Typ
 | The library | Lemma, in `sequential.v` |
 |---|---|
 | `SeqCell(at, id, value)` | `seqcell l γ z`, defined in `cell.v`; the token `TSeqCell` of `tokens.v` |
-| the whole access makes the cell, and the whole `Seen` gives it back | `seqcell_make`, `seqcell_unmake` |
-| `load` at `.Sequential` gives `value` | `seqcell_load` |
-| `store` at `.Sequential`, by any thread | `seqcell_store` |
-| `compare_exchange` at `.Sequential` gives `value`, and wrote where it is the one expected | `seqcell_cas` |
-| `fetch_add`, `fetch_sub` at `.Sequential` give `value` | `seqcell_rmw` |
+| `seq_share`, `seq_unshare`: the whole access makes the cell, and the whole `Seen` gives it back | `seqcell_make`, `seqcell_unmake` |
+| `seq_load` gives `value` | `seqcell_load` |
+| `seq_store`, by any thread | `seqcell_store` |
+| `seq_compare_exchange` gives `value`, and leaves `swapped(value, desired, ok)` | `seqcell_cas` |
+| `seq_fetch_add`, `seq_fetch_sub` give `value` | `seqcell_rmw` |
 
 There is no rule, no `Turn` and no `Wrote`: a load gives the value of the
 cell and not the value of some write, and any thread stores. Each

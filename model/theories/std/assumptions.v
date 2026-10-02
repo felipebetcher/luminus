@@ -2,7 +2,7 @@
     under the global context": no axiom, and nothing admitted. *)
 
 From luminus.std Require Import invariant atomic moves.
-From luminus.std Require ghost trade.
+From luminus.std Require ghost trade device.
 From luminus.invariants Require Import world.
 
 (** The thread that runs. *)
@@ -61,6 +61,13 @@ Print Assumptions compare_exchange_thread.
 Print Assumptions rmw_thread.
 Print Assumptions load_open_thread.
 
+(** The instructions on a sequential cell. *)
+Print Assumptions seq_load_thread.
+Print Assumptions seq_store_thread.
+Print Assumptions seq_compare_exchange_thread.
+Print Assumptions seq_fetch_add_thread.
+Print Assumptions seq_fetch_sub_thread.
+
 (** The moves of an invariant, over every kind. *)
 Print Assumptions opened_agree.
 Print Assumptions split_stake.
@@ -92,3 +99,7 @@ Print Assumptions trade.use.
 Print Assumptions trade.trade_below.
 Print Assumptions trade.trade_depth.
 Print Assumptions trade.trade_local.
+
+(** The parts of a [Device]. *)
+Print Assumptions device.split_device.
+Print Assumptions device.join_device.

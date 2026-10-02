@@ -224,7 +224,7 @@ Section instructions.
   (** [index]: the address of the cell [i] of an array of [n]. It is an
       addition. The bound is not used: the machine adds any offset. *)
   Lemma index T n tid E l i :
-    ↑histN ⊆ E → (i ≤ n)%nat →
+    ↑histN ⊆ E → (i < n)%nat →
     {{{ True }}}
       #l +ₗ #(i * ty_size T)%nat @ tid; E
     {{{ RET #(at_cell T l i); True }}}.
