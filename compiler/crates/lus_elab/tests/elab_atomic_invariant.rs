@@ -172,7 +172,7 @@ fn one_instruction_passes_with_tracked_calls_and_erased_statements_around_it() {
          \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
          \x20   (inside = stepped) = step(inside = held);\n\
          \x20   .Refl = same;\n\
-         \x20   depth: 0 Nat = level;\n\
+         \x20   depth: Nat = level;\n\
          \x20   (held = wrapped) = wrap(inside = stepped);\n\
          \x20   .Held(token = inner) = wrapped;\n\
          \x20   (value = found, inside = after) = load(at = cell, inside = inner);\n\

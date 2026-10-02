@@ -133,7 +133,7 @@ fn a_statement_is_checked_once_whatever_the_branches_before_it() {
 /// asks the checker for one more bound of the same number.
 fn decided(count: usize) -> String {
     let mut text =
-        String::from("steps = function (start: u64, small: 0 Lt(nat(start), 1000)) -> u64 {\n");
+        String::from("steps = function (start: u64, small: Lt(nat(start), 1000)) -> u64 {\n");
     for at in 1..=count {
         text.push_str(&format!("    p{at}: Lt(nat(start), {}) = _;\n", 1000 + at));
     }

@@ -5,7 +5,7 @@
 
 pub zero: Nat = .Zero;
 
-pub f: function (x: u64, p: 0 Eq(zero, loop (n: Nat = .Succ(.Zero)) {
+pub f: function (x: u64, p: Eq(zero, loop (n: Nat = .Succ(.Zero)) {
     match n {
         .Zero { n }
         .Succ(m) { self(n = half(n)) }

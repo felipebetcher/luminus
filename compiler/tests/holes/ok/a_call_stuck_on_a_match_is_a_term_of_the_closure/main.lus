@@ -18,7 +18,7 @@ first_or = 0 function (nodes: List(Ref(Node)), after: Option(Ref(Node)))
 
 ends = function (
     at: Ref(Node),
-    nodes: 0 List(Ref(Node)),
+    nodes: List(Ref(Node)),
     item: 0 u64,
     access: Access(at, .Node(item, next = first_or(nodes, .None))),
 ) -> (access: Access(at, .Node(item, next = first_or(nodes, .None))), last: u64) {
@@ -42,7 +42,7 @@ last_or = 0 function (before: Option(Ref(Node)), nodes: List(Ref(Node)))
 
 starts = function (
     at: Ref(Node),
-    nodes: 0 List(Ref(Node)),
+    nodes: List(Ref(Node)),
     item: 0 u64,
     access: Access(at, .Node(item, next = last_or(.None, nodes))),
 ) -> (access: Access(at, .Node(item, next = last_or(.None, nodes))), first: u64) {

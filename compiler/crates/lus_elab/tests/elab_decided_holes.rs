@@ -254,7 +254,7 @@ pub direct = function (x: u64) -> u64 {
         .No { x }
     }
 };
-pub through = function (x: u64, y: 0 u64, was: Eq(x, y), n: 0 Nat, taken: Eq(n, sub(nat(y), 1))) -> u64 {
+pub through = function (x: u64, y: 0 u64, was: Eq(x, y), n: Nat, taken: Eq(n, sub(nat(y), 1))) -> u64 {
     match x == 1 {
         .Yes {
             shown: Eq(n, 0) = _;

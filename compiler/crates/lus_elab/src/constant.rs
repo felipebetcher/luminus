@@ -737,7 +737,7 @@ fn not_closed(ctx: &mut Ctx, site: &KeySite, level: Lvl) -> ElabError {
 /// stands in are none, and a binding is read through. The parts of a
 /// decided hole are closed on their own. The walk keeps its own list, so a
 /// deep term costs no stack.
-fn runtime_variable(ctx: &mut Ctx, term: TermId) -> Elab<Option<Lvl>> {
+pub(crate) fn runtime_variable(ctx: &mut Ctx, term: TermId) -> Elab<Option<Lvl>> {
     let depth = ctx.depth();
     let mut todo: Vec<(TermId, u32)> = vec![(term, 0)];
     let mut read: BTreeSet<Lvl> = BTreeSet::new();
@@ -811,8 +811,14 @@ fn parts(ctx: &Ctx, node: Term) -> Vec<(TermId, u32)> {
         Term::App(fun, args) => {
             // A decided hole is applied to every binder of its scope by
             // construction; what it proves is closed on its own (`lang.md`
-            // 3.1).
-            if !matches!(store.term(fun), Some(Term::Decided(_))) {
+            // 3.1). So is what stands for a `const` or for a call the
+            // checker runs: the value the checker computes (`lang.md` 2.15).
+            let computed = match store.term(fun) {
+                Some(Term::Decided(_)) => true,
+                Some(Term::Meta(_)) => ctx.stands_for_a_constant(fun),
+                _ => false,
+            };
+            if !computed {
                 out.push((fun, 0));
                 out.extend(store.terms(args).iter().map(|arg| (*arg, 0)));
             }

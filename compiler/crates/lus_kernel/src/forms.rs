@@ -943,6 +943,9 @@ pub(crate) fn type_of_form(
 /// The type of the constant `global` (`lang.md` 2.15): a top-level definition
 /// that is a value in the program. So it has a value, it is no function, and
 /// its type is of class `1` or `*`: what is erased is not in static data.
+/// The name of a cell of static memory, and a declared value of type
+/// `Ref(T)`, is a constant whose value is the address it names: it is
+/// declared with no body, and its type is a `Ref`.
 fn constant_type(
     kernel: &mut Kernel,
     cx: &Context,
@@ -952,7 +955,11 @@ fn constant_type(
     let Some(decl) = kernel.signature.global(global) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    if decl.kind != GlobalKind::Def || decl.body.is_none() {
+    let defined = decl.kind == GlobalKind::Def && decl.body.is_some();
+    let named = decl.kind == GlobalKind::Extern
+        && decl.body.is_none()
+        && crate::statics::points_to(kernel, global)?.is_some();
+    if !defined && !named {
         return Err(kernel.refuse(at, Why::Mismatch));
     }
     crate::ending::mention_in(kernel, cx, global, at)?;

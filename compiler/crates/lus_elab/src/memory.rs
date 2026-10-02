@@ -2261,7 +2261,7 @@ pub fn binds(ctx: &mut Ctx, expr: ExprId) -> bool {
         Expr::Str(_) => ctx.cx().signature().builtins().frozen.is_some(),
         Expr::AddressOf(inner) => {
             (!matches!(ctx.expr(inner), Expr::Name(_)) && is_memory(ctx, inner))
-                || constant_of(ctx, inner).is_some()
+                || ref_constant_of(ctx, inner).is_some()
                 || in_constant(ctx, inner).is_some()
         }
         Expr::Name(_) | Expr::Path { .. } => {
@@ -2305,7 +2305,7 @@ pub fn bind(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) -> El
         {
             frozen_fact(ctx, expr, Form::ConstantFrozen(global), expected, rest)
         }
-        Expr::AddressOf(inner) if let Some(global) = constant_of(ctx, inner) => {
+        Expr::AddressOf(inner) if let Some(global) = ref_constant_of(ctx, inner) => {
             frozen_fact(ctx, expr, Form::ConstantFrozen(global), expected, rest)
         }
         // A place inside a constant: the `Frozen` of the constant holds
@@ -2485,7 +2485,7 @@ pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Valu
         // A top-level definition that is a value in the program is a
         // constant, and `.ref` of it is the address of its value in static
         // data (`lang.md` 2.15): it is a place.
-        if let Some(global) = constant_of(ctx, inner) {
+        if let Some(global) = ref_constant_of(ctx, inner) {
             let form = Form::ConstantRef(global);
             let ty = form_type(ctx, form)?;
             let form = ctx.cx_mut().store_mut().add_form(form);
@@ -2623,15 +2623,29 @@ fn constant_place(ctx: &mut Ctx, expr: ExprId, text: String) -> Elab<Option<Plac
 /// function type (`lang.md` 2.15). It is a constant, and `.ref` of it is
 /// the address of its value in static data.
 fn constant_of(ctx: &mut Ctx, expr: ExprId) -> Option<GlobalId> {
+    constant_named(ctx, expr, false)
+}
+
+/// The constant whose address `.ref` of `expr` is: [`constant_of`], or the
+/// name of a cell of static memory or of a declared value. Such a name has
+/// no body, and its value is the address it names, so `.ref` of it is the
+/// address of a word of static data that holds that address (`lang.md`
+/// 2.15). A step on such a name goes through the address it names, so only
+/// `.ref` reads it as a constant.
+fn ref_constant_of(ctx: &mut Ctx, expr: ExprId) -> Option<GlobalId> {
+    constant_named(ctx, expr, true)
+}
+
+/// The one reading behind both: `named` admits a declared name with no body.
+fn constant_named(ctx: &mut Ctx, expr: ExprId, named: bool) -> Option<GlobalId> {
     let (term, ty) = top_global(ctx, expr)?;
     let Some(Term::Global(global)) = ctx.cx().store().term(term) else {
         return None;
     };
-    let defined = ctx
-        .cx()
-        .signature()
-        .global(global)
-        .is_some_and(|decl| decl.body.is_some());
+    // A forward declaration has no body either, and is no value yet.
+    let defined = ctx.cx().signature().global(global).is_some_and(|decl| {
+        decl.body.is_some() || (named && decl.kind == lus_core::signature::GlobalKind::Extern)
+    });
     if !defined || matches!(ctx.force(&ty), Ok(Value::Pi(..)) | Err(_)) {
         return None;
     }

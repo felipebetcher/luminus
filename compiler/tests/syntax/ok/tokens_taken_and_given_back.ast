@@ -138,11 +138,10 @@
   (function
     (binder items
       (type
-        (mark 0
-          (call
-            (name List)
-            (arg
-              (name u64))))))
+        (call
+          (name List)
+          (arg
+            (name u64)))))
     (binder id
       (type
         (name Region)))

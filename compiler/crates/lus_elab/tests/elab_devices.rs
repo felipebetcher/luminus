@@ -149,7 +149,7 @@ fn a_function_takes_the_device_and_gives_it_back() {
         "pub send = function (byte: u64, held: Device(UART0)) -> (held) {\n\
          \x20   device.write(at = UART0, value = byte);\n\
          };\n\
-         pub peek = function (part: 0 Part, held: Device(UART0, part)) -> (got: u64, held) {\n\
+         pub peek = function (part: Part, held: Device(UART0, part)) -> (got: u64, held) {\n\
          \x20   seen = device.read(at = UART0).got;\n\
          \x20   device.write(at = UART0, value = seen);\n\
          \x20   (got = seen)\n\

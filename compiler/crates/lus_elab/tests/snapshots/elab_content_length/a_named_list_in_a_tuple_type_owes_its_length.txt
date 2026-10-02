@@ -1,8 +1,8 @@
 error[LUS3001]: an arithmetic hole fails: this list is given as the content of `Array(u64, 8)` and owes that its length is `8`: its length is `length(items)`, and these numbers break the equation
- --> main.lus:5:45
+ --> main.lus:5:43
   |
-5 |     (items: 0 List(u64), access: Access(at, items))
-  |                                             ^^^^^
+5 |     (items: List(u64), access: Access(at, items))
+  |                                           ^^^^^
   = goal: Eq(length(items), 8)
   = hypotheses: 
   = counterexample: length(items) = 0

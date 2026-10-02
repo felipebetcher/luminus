@@ -11,6 +11,7 @@ data d3: [i64; 4] = { 1, 2, 4, 8 }
 data d4: [ptr; 4] = { data d0, data d1, fieldaddr(data d2, Pair, 1), elemaddr(data d3, i64, 3) }
 cell d5: ptr = { data d1 }
 data d6: ptr = { data d0 }
+data d7: ptr = { data d1 }
 
 function main_dmain() -> () {
 b0():
@@ -49,30 +50,34 @@ b0():
     v28 = load v27 : ptr
     v29 = const 12
     store v28, v29
-    v30 = const 6
-    v31 = compare eq i64 v9, v30 : Dec
-    switch v31 { Yes => b1, No => b2 }
+    v30 = data d7
+    v31 = load v30 : ptr
+    v32 = const 21
+    store v31, v32
+    v33 = const 6
+    v34 = compare eq i64 v9, v33 : Dec
+    switch v34 { Yes => b1, No => b2 }
 b1():
-    v32 = string s0
-    v33 = callsymbol puts(v32)
+    v35 = string s0
+    v36 = callsymbol puts(v35)
     jump b3()
 b2():
-    v34 = string s1
-    v35 = callsymbol puts(v34)
+    v37 = string s1
+    v38 = callsymbol puts(v37)
     jump b3()
 b3():
-    v36 = data d0
-    v37 = load v36 : i64
-    v38 = data d1
-    v39 = load v38 : i64
-    v40 = int add i64 v37, v39
-    v41 = data d2
-    v42 = fieldaddr v41, Pair, 1
-    v43 = load v42 : i64
-    v44 = int add i64 v43, v18
-    v45 = int add i64 v40, v44
-    v46 = int add i64 v45, v26
-    callsymbol exit(v46)
+    v39 = data d0
+    v40 = load v39 : i64
+    v41 = data d1
+    v42 = load v41 : i64
+    v43 = int add i64 v40, v42
+    v44 = data d2
+    v45 = fieldaddr v44, Pair, 1
+    v46 = load v45 : i64
+    v47 = int add i64 v46, v18
+    v48 = int add i64 v43, v47
+    v49 = int add i64 v48, v26
+    callsymbol exit(v49)
     unreachable
 }
 

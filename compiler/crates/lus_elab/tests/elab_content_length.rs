@@ -97,7 +97,7 @@ fn a_named_list_in_a_tuple_type_owes_its_length() {
         "a_named_list_in_a_tuple_type_owes_its_length",
         "LUS3001",
         "pub Held = function (at: Ref(Array(u64, 8))) -> tracked Type {\n\
-         \x20   (items: 0 List(u64), access: Access(at, items))\n\
+         \x20   (items: List(u64), access: Access(at, items))\n\
          };\n",
     );
     assert!(
@@ -115,7 +115,7 @@ fn a_named_list_in_a_tuple_type_has_the_length_an_entry_states() {
     passes(
         "a_named_list_in_a_tuple_type_has_the_length_an_entry_states",
         "pub Held = function (at: Ref(Array(u64, 8))) -> tracked Type {\n\
-         \x20   (items: 0 List(u64), full: Eq(length(items), 8), access: Access(at, items))\n\
+         \x20   (items: List(u64), full: Eq(length(items), 8), access: Access(at, items))\n\
          };\n",
         &[],
     );

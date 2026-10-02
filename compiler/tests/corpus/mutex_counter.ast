@@ -418,7 +418,11 @@
             (arg shared
               (name fact))))
         (let
-          (name freed)
+          (tuple
+            (field_pat inner
+              (tuple
+                (field_pat value
+                  (name total)))))
           (match
             (binary ==
               (name flag)
@@ -440,13 +444,6 @@
                       (name abort)
                       (arg status
                         (number 1)))))))))
-        (let
-          (tuple
-            (field_pat inner
-              (tuple
-                (field_pat value
-                  (name total)))))
-          (name freed))
         (expr
           (call
             (path

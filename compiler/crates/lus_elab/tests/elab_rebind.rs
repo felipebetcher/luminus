@@ -38,10 +38,10 @@ pub Outer = type { pub Outer(inner: Pair(Two, Two), tail: Two) };
 
 pub Holder = type { pub Holder(inner: (first: Nat, second: Nat), tag: Nat) };
 
-pub extern four: Nat;
-pub extern five: Nat;
+pub four: Nat = .Succ(pred = .Zero);
+pub five: Nat = .Succ(pred = four);
 pub extern four_is_four: Eq(four, four);
-pub extern a_bag: Bag(Nat);
+pub a_bag: Bag(Nat) = .Bag(size = four);
 pub extern pair: function () -> (first: Nat, second: Nat);
 pub extern maybe: function () -> Option(Nat);
 ";

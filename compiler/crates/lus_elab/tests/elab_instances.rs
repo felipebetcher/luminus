@@ -17,7 +17,7 @@ const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
      pub Unit = 0 type { pub Unit };\n";
 
 /// The machine: `u64` and one value of it.
-const MACHINE: &str = "pub extern u64: * Type;\npub extern one: u64;\n";
+const MACHINE: &str = "pub extern u64: * Type;\npub one: u64 = 1;\n";
 
 /// The library. `Token` is a token and `Fact` a fact. `Pending(P)` and
 /// `Released(Q)` are tokens over a type that is not in the program.

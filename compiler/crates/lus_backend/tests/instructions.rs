@@ -2019,9 +2019,9 @@ impl Registers {
         let written = hand.tuple_ty(&[("device", Token)]);
         let write = hand.declare_of("device.write", &binders, written);
 
-        // pub extern resolve: function (V: * Type, name: Name, values: 0 List(V),
+        // pub extern resolve: function (V: * Type, name: Name, values: List(V),
         //     value: V, prophecy: Prophecy(name, values))
-        //     -> (rest: 0 List(V), same: Eq(values, .Cons(value, rest)),
+        //     -> (rest: List(V), same: Eq(values, .Cons(value, rest)),
         //         prophecy: Prophecy(name, rest));
         let sort = hand.b.sort();
         let mut binders = vec![hand.b.written(Written::None, "V", sort)];

@@ -1,4 +1,4 @@
-extern keep : function (at: Ref(u64), c: 0 Content(u64), access: Access(u64, at, c, 1)) -> Unit
+extern keep : function (at: Ref(u64), c: Content(u64), access: Access(u64, at, c, 1)) -> Unit
 roles keep(at named, c implicit, access found)
 around : function (n: Nat, buf: Ref(Array(u64, n)), cells: 0 Array(u64, n), access: Access(Array(u64, n), buf, Init(Array(u64, n), cells), 1), i: u64, inside: Lt(nat(i), n)) -> (front: Access(Array(u64, nat(i)), at_offset(u64, n, buf, 0, nat(i)), Init(Array(u64, nat(i)), take(Content(u64), nat(i), cells)), 1), back: Access(Array(u64, sub(sub(n, nat(i)), 1)), at_offset(u64, sub(n, nat(i)), at_offset(u64, n, buf, nat(i), sub(n, nat(i))), 1, sub(sub(n, nat(i)), 1)), Init(Array(u64, sub(sub(n, nat(i)), 1)), drop(Content(u64), Succ(nat(i)), cells)), 1))
 roles around(n implicit, buf named, cells implicit, access found, i named, inside implicit)

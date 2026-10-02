@@ -1,3 +1,3 @@
 Held : function (at: Ref(Array(u64, 8))) -> tracked Type
 roles Held(at positional)
-Held = function (at: Ref(Array(u64, 8))) { (items: 0 List(u64), full: Eq(Nat, length(u64, items), 8), access: Access(Array(u64, 8), at, Init(Array(u64, 8), contents(u64, items)), 1)); }
+Held = function (at: Ref(Array(u64, 8))) { (items: List(u64), full: Eq(Nat, length(u64, items), 8), access: Access(Array(u64, 8), at, Init(Array(u64, 8), contents(u64, items)), 1)); }

@@ -217,7 +217,7 @@ pub fn is_address_form(kernel: &mut Kernel, term: TermId) -> Result<bool, Refusa
 }
 
 /// The type `T` when the declared type of the global `id` is `Ref(T)`.
-fn points_to(kernel: &mut Kernel, id: GlobalId) -> Result<Option<Value>, Refusal> {
+pub(crate) fn points_to(kernel: &mut Kernel, id: GlobalId) -> Result<Option<Value>, Refusal> {
     let signature = kernel.signature;
     let (Some(decl), Some(reference)) = (signature.global(id), signature.builtins().ref_type)
     else {

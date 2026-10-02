@@ -25,7 +25,7 @@ pub extern join_stake: tracked function (name: Name, p: Part, q: Part,
 pub extern keep_half: tracked function (name: Name, stake: Stake(name, 1/2));
 pub extern open: tracked function (name: Name, stake: Stake(name, _)) -> (stake);
 pub extern cancel: tracked function (name: Name, stake: Stake(name, 1));
-pub extern send: tracked function (name: Name, state: (count: 0 Nat, stake: Stake(name, 1/2)));
+pub extern send: tracked function (name: Name, state: (count: Nat, stake: Stake(name, 1/2)));
 ";
 
 /// The `Seen` of an atomic cell with its two moves, as `atomic.lus` declares

@@ -9,7 +9,7 @@ pub next = function (x: u64, small: Lt(nat(x), nat(limit))) -> u64 {
 };
 
 // A ghost constant may be computed from other erased values.
-pub twice: 0 Nat = add(nat(limit), nat(limit));
+pub twice: Nat = add(nat(limit), nat(limit));
 
 pub below = function (x: u64, small: Lt(nat(x), twice)) -> u64 {
     x + 1

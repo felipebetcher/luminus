@@ -22,7 +22,10 @@
   (number 4))
 (extern (pub) size
   (type
-    (name u64)))
+    (call
+      (name Ref)
+      (arg
+        (name u64)))))
 (extern assumed
   (type
     (mark 0

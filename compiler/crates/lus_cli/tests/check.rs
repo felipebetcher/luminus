@@ -343,22 +343,19 @@ fn dump_core_writes_every_definition_of_the_file() {
     write_lib(&dir);
     write(
         &dir.join("main.lus"),
-        "pub flip = 0 function (b: Bit) -> Bit {\n    match b {\n        .off { .on }\n        .on { .off }\n    }\n};\npub extern always: Bit;\npub extern outside: function (b: Bit) -> Bit;\n",
+        "pub flip = 0 function (b: Bit) -> Bit {\n    match b {\n        .off { .on }\n        .on { .off }\n    }\n};\npub extern outside: function (b: Bit) -> Bit;\n",
     );
 
     let (status, out, err) = dump("core", &dir, "main.lus");
     assert_eq!(status, 0, "{err}");
     assert!(err.is_empty(), "{err}");
     snapshot(&snapshot_path("dump_core.txt"), &out);
-    // The two that have no body write their type alone, with the word that
-    // declares them. `always` is a declared value of a type with a size, so
-    // it is a symbol and is not erased (`lang.md` 2.2); `flip` is a
-    // `0 function`, erased whatever its result (`lang.md` 1.2).
-    assert!(out.contains("extern always : Bit\n"), "{out}");
-    assert!(!out.contains("always erased"), "{out}");
+    // The one that has no body writes its type alone, with the word that
+    // declares it. `flip` is a `0 function`, erased whatever its result
+    // (`lang.md` 1.2).
     assert!(out.contains("flip erased : "), "{out}");
-    assert!(!out.contains("always ="), "{out}");
     assert!(out.contains("extern outside : "), "{out}");
+    assert!(!out.contains("outside ="), "{out}");
 }
 
 #[test]
@@ -588,7 +585,10 @@ fn dump_holes_writes_every_hole_of_the_file() {
 
 #[test]
 fn dump_holes_of_a_file_with_no_hole_writes_nothing() {
-    let dir = with_le("dump_holes_none", "pub extern n: Nat;\n");
+    let dir = with_le(
+        "dump_holes_none",
+        "pub extern next: function (n: Nat) -> Nat;\n",
+    );
 
     let (status, out, err) = dump("holes", &dir, "main.lus");
     assert_eq!(status, 0, "{err}");
@@ -1114,4 +1114,275 @@ pub through = function (start: u64) -> u64 {
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
     assert!(dump.contains("kept: * u64"), "{dump}");
+}
+
+// ---- a block that is the value of a pattern binding -----------------------------
+
+/// A `match` that is the whole value of a binding runs before the pattern
+/// takes its value apart, so a branch that never returns leaves nothing to
+/// the rest of the block, as under a plain name (`lang.md` 2.6 and 2.7).
+#[test]
+fn a_pattern_binds_a_match_whose_other_branch_never_returns() {
+    let text = "\
+(Host, abort, exit) = std.effects;
+pair = function (n: u64) -> (a: u64, b: u64) { (a = n, b = n) };
+main = function (host: Host) -> (host) {
+    n: u64 = 3;
+    (a = x) = match lt(a = n, b = 9) {
+        .Yes { pair(n) }
+        .No { match abort(status = 1) { } }
+    };
+    exit(status = x);
+};
+";
+    let (status, out, _) = check_on_the_library("pattern_over_match", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+}
+
+/// The same with an `else`: its branches run after the `match` gave its
+/// value.
+#[test]
+fn a_pattern_with_exits_binds_a_match_whose_other_branch_never_returns() {
+    let text = "\
+(Host, abort, exit) = std.effects;
+find = function (n: u64) -> Option(u64) { .Some(value = n) };
+main = function (host: Host) -> (host) {
+    n: u64 = 3;
+    .Some(value = x) = match lt(a = n, b = 9) {
+        .Yes { find(n) }
+        .No { match abort(status = 1) { } }
+    } else {
+        .None { match abort(status = 2) { } }
+    };
+    exit(status = x);
+};
+";
+    let (status, out, _) = check_on_the_library("pattern_with_exits_over_match", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+}
+
+// ---- `0` on a type that holds nothing to erase ----------------------------------
+
+/// `0` on a binder whose type is of class `0` says nothing (`lang.md` 1.2):
+/// `Nat`, a proposition, and a list of copyable values are erased by their
+/// class, on a parameter and on a binding alike.
+#[test]
+fn a_zero_mark_on_a_type_of_class_zero_is_refused() {
+    for (name, text) in [
+        (
+            "zero_on_nat",
+            "pub f = function (n: 0 Nat, x: u64) -> u64 { x };\n",
+        ),
+        (
+            "zero_on_a_proposition",
+            "pub f = function (x: u64, small: 0 Lt(nat(x), 9)) -> u64 { x };\n",
+        ),
+        (
+            "zero_on_a_list_of_numbers",
+            "pub f = function (items: 0 List(u64), x: u64) -> u64 { x };\n",
+        ),
+        (
+            "zero_on_a_binding_of_nat",
+            "pub f = function (x: u64) -> u64 {\n    n: 0 Nat = nat(x);\n    x\n};\n",
+        ),
+    ] {
+        let (status, out, _) = check_on_the_library(name, text);
+        assert_eq!(status, 1, "{name}: {out}");
+        assert!(out.contains("error[LUS2018]"), "{name}: {out}");
+        assert!(out.contains("the `0` says nothing"), "{name}: {out}");
+        assert!(out.ends_with("1 error\n"), "{name}: {out}");
+    }
+}
+
+/// The mark is written where it changes how the binder holds the value
+/// (`lang.md` 1.2): on a type of class `*`, and on a list whose items are of
+/// a class not known, which may be tokens at an instance.
+#[test]
+fn a_zero_mark_on_a_type_that_may_hold_something_is_accepted() {
+    let text = "\
+pub f = function (held: 0 u64, x: u64, same: Eq(x, held)) -> u64 { x };
+pub g = function (T: Type, items: 0 List(T), x: u64) -> u64 { x };
+pub h = function (n: Nat, items: List(u64), x: u64) -> u64 {
+    m: Nat = .Succ(n);
+    x
+};
+";
+    let (status, out, _) = check_on_the_library("zero_where_it_says_something", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+}
+
+// ---- a declared value in the program ---------------------------------------------
+
+/// A declared value in the program is an address, which the linker gives
+/// (`lang.md` 2.2): one of any other type of class `*` would be a load from
+/// a symbol at each mention.
+#[test]
+fn a_declared_value_in_the_program_that_is_no_address_is_refused() {
+    for (name, text) in [
+        ("declared_number", "pub extern ticks: u64;\n"),
+        (
+            "declared_record",
+            "pub extern both: (first: u64, second: u64);\n",
+        ),
+        ("declared_option", "pub extern maybe: Option(u64);\n"),
+    ] {
+        let (status, out, _) = check_on_the_library(name, text);
+        assert_eq!(status, 1, "{name}: {out}");
+        assert!(out.contains("error[LUS2031]"), "{name}: {out}");
+        assert!(out.contains("declare its address"), "{name}: {out}");
+        assert!(out.ends_with("1 error\n"), "{name}: {out}");
+    }
+}
+
+/// The address of what a symbol holds, an erased constant and a function
+/// are what a declaration gives (`lang.md` 2.2).
+#[test]
+fn a_declared_address_an_erased_constant_and_a_function_are_accepted() {
+    let text = "\
+(Ref) = std.memory;
+pub extern ticks: Ref(u64);
+pub extern limit: Nat;
+pub extern step: function (x: u64) -> u64;
+pub below = function (x: u64, small: Lt(nat(x), limit)) -> u64 { step(x) };
+";
+    let (status, out, _) = check_on_the_library("declared_address", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+}
+
+// ---- `.ref` of a name that is an address ------------------------------------------
+
+/// The name of a cell of static memory is a constant whose value is the
+/// address of the cell, so `.ref` of it is the address of a word of
+/// read-only static data that holds that address (`lang.md` 2.15). The
+/// word is read through its `Frozen`, and the cell is written through the
+/// address read.
+#[test]
+fn the_address_of_the_name_of_a_static_cell_is_a_word_that_holds_its_address() {
+    let text = "\
+memory = std.memory;
+(Host, exit) = std.effects;
+pub counter = memory.static(value = 40, T = u64);
+pub main = function (host: Host) -> (host) {
+    at = counter.ref;
+    cell = at.deref;
+    mut cell.deref = 42;
+    exit(status = counter.deref);
+};
+";
+    let (status, out, dump) = check_on_the_library("ref_of_a_static_cell", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+    assert!(dump.contains("at: * Ref(Ref(u64)) = counter.ref"), "{dump}");
+}
+
+/// The same for a declared value of type `Ref(T)`.
+#[test]
+fn the_address_of_a_declared_value_is_a_word_that_holds_its_address() {
+    let text = "\
+(Ref) = std.memory;
+(Host, exit) = std.effects;
+pub extern UART0: Ref(u64);
+pub main = function (host: Host) -> (host) {
+    at = UART0.ref;
+    port: Ref(u64) = at.deref;
+    exit(status = 0);
+};
+";
+    let (status, out, dump) = check_on_the_library("ref_of_a_declared_value", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+    assert!(dump.contains("at: * Ref(Ref(u64)) = UART0.ref"), "{dump}");
+}
+
+/// The word is read-only: a write through its address finds no access.
+#[test]
+fn the_word_that_holds_the_address_of_a_static_cell_is_not_written() {
+    let text = "\
+memory = std.memory;
+(Host, exit) = std.effects;
+pub counter = memory.static(value = 40, T = u64);
+pub other = memory.static(value = 1, T = u64);
+pub main = function (host: Host) -> (host) {
+    at = counter.ref;
+    mut at.deref = other;
+    exit(status = 0);
+};
+";
+    let (status, out, _) = check_on_the_library("ref_of_a_static_cell_written", text);
+    assert_eq!(status, 1, "{out}");
+    assert!(out.ends_with("1 error\n"), "{out}");
+}
+
+// ---- a call the checker runs on a path it does not decide -------------------------
+
+/// A function the checker runs is called on a path the checker decides
+/// (`lang.md` 2.15): a branch of a `match` on a value of the program is
+/// none, and a branch of a `match` on a key is one.
+#[test]
+fn a_call_the_checker_runs_in_a_branch_on_a_value_of_the_program_is_refused() {
+    let text = "\
+half = function (n: const u64) -> const u64 { n / 2 };
+pub run = function (count: u64) -> u64 {
+    match count == 3 {
+        .Yes { half(n = 12) }
+        .No { count }
+    }
+};
+";
+    let (status, out, _) = check_on_the_library("checker_call_in_a_branch", text);
+    assert_eq!(status, 1, "{out}");
+    assert!(out.contains("error[LUS2034]"), "{out}");
+    assert!(
+        out.contains("a branch of a `match` on a value of the program"),
+        "{out}"
+    );
+    assert!(out.ends_with("1 error\n"), "{out}");
+}
+
+#[test]
+fn a_call_the_checker_runs_before_the_match_or_in_a_branch_on_a_key_is_accepted() {
+    let text = "\
+half = function (n: const u64) -> const u64 { n / 2 };
+pub before = function (count: u64) -> u64 {
+    six = half(n = 12);
+    match count == 3 {
+        .Yes { six }
+        .No { count }
+    }
+};
+pub on_key = function (count: u64, n: const u64) -> u64 {
+    match const { n == 3 } {
+        .Yes { half(n = 12) }
+        .No { count }
+    }
+};
+";
+    let (status, out, _) = check_on_the_library("checker_call_on_a_decided_path", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+}
+
+// ---- the class of a top-level array ------------------------------------------------
+
+/// An array has the class of its items (`lang.md` 2.10), so an array of
+/// numbers at the top level is a constant of class `*`, and an array of a
+/// `1 type` is a value of class `1` from nothing (`lang.md` 2.2).
+#[test]
+fn a_top_level_array_has_the_class_of_its_items() {
+    let text = "pub table: Array(u64, 8) = [0; 8];\n";
+    let (status, out, _) = check_on_the_library("top_level_array_of_numbers", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+    let text = "\
+pub Fd = 1 type { pub Fd(raw: u64) };
+pub pair: Array(Fd, 2) = [.Fd(raw = 1), .Fd(raw = 2)];
+";
+    let (status, out, _) = check_on_the_library("top_level_array_of_resources", text);
+    assert_eq!(status, 1, "{out}");
+    assert!(out.contains("error[LUS2031]"), "{out}");
+    assert!(out.ends_with("1 error\n"), "{out}");
 }

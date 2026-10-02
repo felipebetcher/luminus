@@ -9,5 +9,5 @@ typed: u64 = 2;
 pub exported = 3;
 forward: u64;
 forward = 4;
-pub extern size: u64;
+pub extern size: Ref(u64);
 extern assumed: 0 Type;

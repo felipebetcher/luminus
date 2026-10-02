@@ -24,7 +24,7 @@ pub Stack = tracked type Stack(items: List(u64), id: Region) {
 };
 
 pub push = function (
-    items: 0 List(u64),
+    items: List(u64),
     id: Region,
     A: const Allocator(id),
     state: A.State,

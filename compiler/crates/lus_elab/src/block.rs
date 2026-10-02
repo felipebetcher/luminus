@@ -193,14 +193,9 @@ enum Front {
 /// (`lang.md` 2.7).
 fn front_of(ctx: &Ctx, stmt: StmtId) -> Option<(ExprId, Front)> {
     let (value, front) = match ctx.stmt(stmt) {
-        Stmt::Let {
-            pat,
-            ty,
-            value,
-            exits: None,
-        } if matches!(ctx.pat(pat), Pat::Name(_) | Pat::Wildcard) => {
-            (value, ty.map_or(Front::Inferred, Front::Declared))
-        }
+        // A pattern takes the value apart after the block gave it, and the
+        // `else` branches run after it too.
+        Stmt::Let { ty, value, .. } => (value, ty.map_or(Front::Inferred, Front::Declared)),
         Stmt::Write { target, value } if matches!(ctx.expr(target), Expr::Name(_)) => {
             (value, Front::Inferred)
         }

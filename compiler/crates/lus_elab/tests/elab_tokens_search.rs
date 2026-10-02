@@ -38,7 +38,7 @@ const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
      };\n";
 
 /// The machine: `u64` and one value of it.
-const MACHINE: &str = "pub extern u64: * Type;\npub extern one: u64;\n";
+const MACHINE: &str = "pub extern u64: * Type;\npub one: u64 = 1;\n";
 
 /// The library of tokens.
 ///
@@ -71,9 +71,9 @@ const TOKENS: &str = "pub extern Token: tracked Type;\n\
      pub extern spend: function (token: Token, x: u64) -> u64;\n\
      pub extern keep: function (x: u64, token: Token) -> (got: u64, token);\n\
      pub pass = tracked function (token: Token) -> (token) { (token) };\n\
-     pub extern stake: tracked function (n: 0 Nat) -> (stake: Stake(n));\n\
-     pub extern claim: tracked function (n: 0 Nat, stake: Stake(n));\n\
-     pub extern claim_next: tracked function (n: 0 Nat, stake: Stake(.Succ(n)));\n\
+     pub extern stake: tracked function (n: Nat) -> (stake: Stake(n));\n\
+     pub extern claim: tracked function (n: Nat, stake: Stake(n));\n\
+     pub extern claim_next: tracked function (n: Nat, stake: Stake(.Succ(n)));\n\
      pub Pair = tracked type { pub Pair(token: Token, other: Other) };\n\
      pub extern take_pair: tracked function (pair: Pair);\n\
      pub Holds = tracked type (full: Bool) {\n\
@@ -100,10 +100,10 @@ const TOKENS: &str = "pub extern Token: tracked Type;\n\
      pub extern unpair: tracked function (P: tracked Type, Q: tracked Type, deal: Deal((left: P, right: Q)))\n\
      \x20   -> (left: Deal(P), right: Deal(Q));\n\
      pub extern Seat: function (n: Nat) -> tracked Type;\n\
-     pub extern sit_next: tracked function (n: 0 Nat, seat: Seat(.Succ(n)));\n\
+     pub extern sit_next: tracked function (n: Nat, seat: Seat(.Succ(n)));\n\
      pub extern Frozen: function (n: Nat) -> 0 Type;\n\
-     pub extern freeze: tracked function (n: 0 Nat, stake: Stake(n)) -> Frozen(n);\n\
-     pub extern peek: function (n: 0 Nat, frozen: Frozen(n), x: u64) -> u64;\n";
+     pub extern freeze: tracked function (n: Nat, stake: Stake(n)) -> Frozen(n);\n\
+     pub extern peek: function (n: Nat, frozen: Frozen(n), x: u64) -> u64;\n";
 
 /// The names of the library a test writes bare.
 const NAMES: &str = "(Token, Other, Stake, make, make_other, take, both, spend, keep, pass, stake, claim, \
@@ -356,7 +356,7 @@ fn a_variant_is_built_where_its_index_leaves_one_constructor() {
         "fill = tracked function (token: Token) {\n\
          \x20   take_holds(full = .True);\n\
          };\n\
-         none = tracked function (n: 0 Nat) {\n\
+         none = tracked function (n: Nat) {\n\
          \x20   take_holds(full = .False);\n\
          };\n",
     );
@@ -432,7 +432,7 @@ fn a_token_is_found_by_the_argument_its_request_fixes() {
 fn an_open_argument_is_found_from_the_token() {
     accepted(
         "an_open_argument_is_found_from_the_token",
-        "any = tracked function (n: 0 Nat, held: Stake(n)) {\n\
+        "any = tracked function (n: Nat, held: Stake(n)) {\n\
          \x20   claim();\n\
          };\n",
     );

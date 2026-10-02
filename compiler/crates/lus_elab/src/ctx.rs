@@ -713,6 +713,9 @@ pub struct Ctx<'s> {
     inside_const: u32,
     /// True in the body of a function the checker runs (`lang.md` 2.15).
     checker_body: bool,
+    /// How many branches of a `match` on a value of the program the
+    /// expression being elaborated stands in (`lang.md` 2.15).
+    branches_on_input: u32,
     /// The value of the top-level definition being elaborated, while a call
     /// of `memory.static` may still stand there (`lang.md` 2.2).
     static_site: Option<ExprId>,
@@ -865,6 +868,7 @@ impl<'s> Ctx<'s> {
             key_sites: Vec::new(),
             inside_const: 0,
             checker_body: false,
+            branches_on_input: 0,
             static_site: None,
             erased_as: ErasedAs::Type,
             body_runs: true,
@@ -2945,6 +2949,22 @@ impl<'s> Ctx<'s> {
     }
 
     /// The `const` sites of the definition, taken off the context.
+    /// Whether the unknown `meta`, a term, is the head of what stands for a
+    /// `const` or a call the checker runs until the checker computes it.
+    pub fn stands_for_a_constant(&self, meta: TermId) -> bool {
+        let store = self.cx.store();
+        let head = |node: TermId| match store.term(node) {
+            Some(Term::App(fun, _)) => store.term(fun),
+            other => other,
+        };
+        let Some(Term::Meta(wanted)) = store.term(meta) else {
+            return false;
+        };
+        self.const_sites
+            .iter()
+            .any(|site| matches!(head(site.node), Some(Term::Meta(found)) if found == wanted))
+    }
+
     pub fn take_const_sites(&mut self) -> Vec<ConstSite> {
         std::mem::take(&mut self.const_sites)
     }
@@ -2991,6 +3011,19 @@ impl<'s> Ctx<'s> {
     /// back.
     pub fn set_checker_body(&mut self, runs: bool) -> bool {
         std::mem::replace(&mut self.checker_body, runs)
+    }
+
+    /// Sets how many branches of a `match` on a value of the program the
+    /// expression stands in, and gives what was set before.
+    pub fn set_branches_on_input(&mut self, count: u32) -> u32 {
+        std::mem::replace(&mut self.branches_on_input, count)
+    }
+
+    /// How many branches of a `match` on a value of the program the
+    /// expression being elaborated stands in: a path the checker does not
+    /// decide when it is one or more (`lang.md` 2.15).
+    pub fn branches_on_input(&self) -> u32 {
+        self.branches_on_input
     }
 
     /// True in the body of a function the checker runs (`lang.md` 2.15).
@@ -3523,6 +3556,7 @@ impl<'s> Ctx<'s> {
         self.position = Position::Runtime;
         self.body_runs = true;
         self.checker_body = false;
+        self.branches_on_input = 0;
         self.parameters = None;
         self.in_code.clear();
         self.bind_first.clear();

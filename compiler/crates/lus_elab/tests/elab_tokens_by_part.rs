@@ -87,7 +87,7 @@ fn a_part_that_is_a_variable_is_halved_and_joined() {
         FILE,
         "a_part_that_is_a_variable_is_halved_and_joined",
         &format!(
-            "{READERS}pub twice = function (p: Ref(u64), x: 0 u64, part: 0 Part, read: Access(p, x, part)) -> (got: u64, read) {{\n\
+            "{READERS}pub twice = function (p: Ref(u64), x: 0 u64, part: Part, read: Access(p, x, part)) -> (got: u64, read) {{\n\
              \x20   (first = seen) = both(a = p, b = p);\n\
              \x20   (got = seen)\n\
              }};\n"

@@ -2352,12 +2352,12 @@ impl<'a> Lowering<'a> {
                 let leaves = w.one(Op::ConstDeclared(declared), origin)?;
                 self.finish_value(w, tail, leaves, origin)
             }
-            // A declared value of any other type with a size is a symbol
-            // too (`lang.md` 2.2), which the runtime IR has no form for yet.
-            (GlobalKind::Extern, _, _) => Err(LowerError::NotBuilt {
+            // A declared value in the program is an address and nothing
+            // else (`lang.md` 2.2), so no checked program reaches here.
+            (GlobalKind::Extern, _, _) => Err(internal(
                 origin,
-                what: "a declared value with a size that is no address",
-            }),
+                "a declared value with a size that is no address",
+            )),
             // The walk of aliases stops at another global only on a cycle,
             // which no checked program has.
             (GlobalKind::Def, _, Some((_, Term::Global(_)))) => Err(internal(

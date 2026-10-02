@@ -248,8 +248,8 @@ pub unsigned = function (x: u64) -> u64 {
     y: u64 = 7;
     sum = const { y + 4 };
     mixed = const { { { y * 6 } / 4 % 4 } ^ { { y << 3 } >> 1 ^ 5 } };
-    one: 0 Eq(sum, 11, T = u64) = .Refl;
-    two: 0 Eq(mixed, 27, T = u64) = .Refl;
+    one: Eq(sum, 11, T = u64) = .Refl;
+    two: Eq(mixed, 27, T = u64) = .Refl;
     sum ^ x
 };
 
@@ -257,8 +257,8 @@ pub signed = function (x: i8) -> i8 {
     y: i8 = -7;
     sum = const { y + 2 };
     shifted = const { y >> 1 };
-    one: 0 Eq(sum, -5, T = i8) = .Refl;
-    two: 0 Eq(shifted, -4, T = i8) = .Refl;
+    one: Eq(sum, -5, T = i8) = .Refl;
+    two: Eq(shifted, -4, T = i8) = .Refl;
     sum ^ x
 };
 ";
@@ -274,8 +274,8 @@ pub signed = function (x: i8) -> i8 {
     y: i8 = -7;
     quotient = const { y / 2 };
     remainder = const { y % 2 };
-    one: 0 Eq(quotient, -3, T = i8) = .Refl;
-    two: 0 Eq(remainder, -1, T = i8) = .Refl;
+    one: Eq(quotient, -3, T = i8) = .Refl;
+    two: Eq(remainder, -1, T = i8) = .Refl;
     quotient ^ x
 };
 ";
@@ -343,7 +343,7 @@ fn const_computes_a_wrapping_form_modulo_the_width() {
 pub unsigned = function (x: u8) -> u8 {
     y: u8 = 250;
     sum = const { add_wrap(a = y, b = 10).sum };
-    one: 0 Eq(sum, 4, T = u8) = .Refl;
+    one: Eq(sum, 4, T = u8) = .Refl;
     sum ^ x
 };
 
@@ -351,8 +351,8 @@ pub signed = function (x: i8) -> i8 {
     y: i8 = -128;
     diff = const { sub_wrap(a = y, b = 1).diff };
     product = const { mul_wrap(a = y, b = 3).product };
-    one: 0 Eq(diff, 127, T = i8) = .Refl;
-    two: 0 Eq(product, -128, T = i8) = .Refl;
+    one: Eq(diff, 127, T = i8) = .Refl;
+    two: Eq(product, -128, T = i8) = .Refl;
     diff ^ x
 };
 ";
@@ -400,8 +400,8 @@ pub conversions = function (x: i8) -> i8 {
     low: u8 = 7;
     wrapped: i8 = const { convert_wrap(x = y, sign = .Signed, width = .W8).to };
     kept: i8 = const { convert(x = low, sign = .Signed, width = .W8).to };
-    one: 0 Eq(wrapped, -6, T = i8) = .Refl;
-    two: 0 Eq(kept, 7, T = i8) = .Refl;
+    one: Eq(wrapped, -6, T = i8) = .Refl;
+    two: Eq(kept, 7, T = i8) = .Refl;
     wrapped ^ x
 };
 

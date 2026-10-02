@@ -55,7 +55,7 @@ fn a_read_at_an_index_is_the_item_of_the_list_at_that_index() {
         "a_read_at_an_index_is_the_item_of_the_list_at_that_index",
         "pub get = function (T: * Type, items: List(T), values: Ref(Array(T, length(items))),\n\
          \x20                   read: Access(values, items, part = _), i: u64, inside: Lt(nat(i), length(items)))\n\
-         \x20   -> (got: T, bound: 0 Lt(nat(i), length(items)), same: Eq(got, nth(items, nat(i), bound)), read) {\n\
+         \x20   -> (got: T, bound: Lt(nat(i), length(items)), same: Eq(got, nth(items, nat(i), bound)), read) {\n\
          \x20   v = values[i];\n\
          \x20   (got = v, same = .Refl)\n\
          };\n",
@@ -76,7 +76,7 @@ fn a_read_through_the_items_is_the_item_under_a_bound_left_out() {
          };\n\
          pub get = function (T: * Type, items: List(T), values: Ref(Array(T, length(items))),\n\
          \x20                   read: Access(values, items, part = _), i: u64, inside: Lt(nat(i), length(items)))\n\
-         \x20   -> (got: T, holds: 0 Holds(items, got, i), read) {\n\
+         \x20   -> (got: T, holds: Holds(items, got, i), read) {\n\
          \x20   v = values[i];\n\
          \x20   (got = v, holds = .Holds(_, .Refl))\n\
          };\n",
@@ -226,7 +226,7 @@ fn an_empty_array_is_spread_into_its_cells_and_gathered() {
 
 /// A function that takes the access to one cell and keeps it.
 const KEEP: &str =
-    "pub extern keep: function (at: Ref(u64), c: 0 Content(u64), access: Access(at, c));\n";
+    "pub extern keep: function (at: Ref(u64), c: Content(u64), access: Access(at, c));\n";
 
 /// `buf[i].ref` is the address of one cell of an array, and a request at
 /// it cuts the access to the array around the cell (`lang.md` 4.6): the
@@ -261,7 +261,7 @@ fn the_address_of_an_element_cuts_the_array_around_one_cell() {
 }
 
 /// A function that writes 7 in a cell.
-const SEVEN: &str = "pub extern seven: function (at: Ref(u64), old: 0 Content(u64), access: Access(at, old))\n\
+const SEVEN: &str = "pub extern seven: function (at: Ref(u64), old: Content(u64), access: Access(at, old))\n\
                      \x20   -> (access: Access(at, 7));\n";
 
 /// The address of an element given to a call that writes it, and the whole
@@ -427,7 +427,7 @@ fn two_indices_neither_equal_nor_apart_are_refused() {
         "two_indices_neither_equal_nor_apart_are_refused",
         "LUS4008",
         &format!(
-            "{KEEP}pub other = function (n: Nat, buf: Ref(Array(u64, n)), x: 0 Content(u64), i: u64, j: u64,\n\
+            "{KEEP}pub other = function (n: Nat, buf: Ref(Array(u64, n)), x: Content(u64), i: u64, j: u64,\n\
              \x20                     within: Le(nat(j), n), access: Access(at_cell(buf, nat(i)), x)) {{\n\
              \x20   keep(at = buf[j].ref);\n\
              }};\n"

@@ -1038,7 +1038,8 @@ fn before_the_type(ctx: &mut Ctx, prefix: &Prefix) -> Elab<()> {
 }
 
 /// What the mark at the head of a binder's type writes, once the class of
-/// the type is known (the table of `lang.md` 1.2): `0` fits every type, `1`
+/// the type is known (the table of `lang.md` 1.2): `0` fits every type but one
+/// of class `0` with no field that may be used once, `1`
 /// fits a type of class `*`, `tracked` fits a type of class `1` and a
 /// `0 type` whose fields may be used once, and `*` fits no type but `Type`
 /// and `type`. A type of a class not known takes `1` and `tracked`.
@@ -1047,7 +1048,19 @@ pub fn mark_on(ctx: &mut Ctx, prefix: &Prefix, ty: &Value, class: Class4) -> Ela
         return Ok(Written::None);
     };
     match mark {
-        AstMark::Zero => Ok(Written::Ghost),
+        AstMark::Zero => match class {
+            // A `0 type` whose fields may be used once is held `tracked` by a
+            // binder of a tracked value: there the `0` says that the binder
+            // holds no token (`lang.md` 2.4).
+            Class4::Zero if !roles::held_once(ctx, ty)? => Err(prefix_error(
+                ctx,
+                at,
+                ty,
+                class,
+                "the `0` says nothing: the type holds nothing to erase",
+            )),
+            _ => Ok(Written::Ghost),
+        },
         AstMark::One => match class {
             // A type whose class is not known counts as `1`, and at an
             // instance of class `*` the mark consumes it once.

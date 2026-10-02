@@ -132,7 +132,7 @@ look = function (
     id: Name,
     name: Name,
     seer: Name,
-    values: 0 List(u64),
+    values: List(u64),
     thread: ThreadId,
     bound: Nat,
     shared: Invariant(name, Flag(at, id), .Atomic, 1),
@@ -143,7 +143,7 @@ look = function (
     mask: Mask(thread, bound),
 ) -> (
     got: u64,
-    rest: 0 List(u64),
+    rest: List(u64),
     told: Eq(values, .Cons(got, rest)),
     stake,
     seen,
@@ -185,7 +185,7 @@ main = function (host: Host) -> (host) {
     // The load: 0 where it comes before the store, 7 where it comes after.
     (got, rest = later, told = said) = look(at = done.ref, shared = fact);
     // Whichever it is, it is `will`.
-    as_said: 0 Eq(will, got) = kept(said);
+    as_said: Eq(will, got) = kept(said);
     prophecy.end();
     threads.join(thread = worker);
     invariant.cancel(handle = fact);
