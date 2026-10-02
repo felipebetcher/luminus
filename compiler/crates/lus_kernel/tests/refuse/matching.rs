@@ -682,6 +682,96 @@ fn a_decided_hole_with_its_certificate_passes() {
     no_evidence(false).accepted();
 }
 
+// ---- the goal of a hole is a type where the hole stands -----------------------
+
+/// A hole whose goal names a term that has its type only under what a
+/// `match` refined (`lang.md` 2.6, 3.1):
+///
+/// ```text
+/// pick = function (m: Nat, n: Nat, p: Eq(Nat, m, n)) -> Type { Nat };
+/// lemma = function (a: Nat, b: Nat, e: Eq(Nat, a, b)) -> Le(a, a) {
+///     match e { refl => hole(a, b, e, a) }
+/// };
+/// ```
+///
+/// The goal of the hole is `Le(a, a)` under `a`, `b`, `e` and
+/// `k: pick(a, b, refl(Nat, a))`. `refl(Nat, a)` is an `Eq(Nat, a, b)` in
+/// the branch, where `b` is `a`, and nowhere else: with `outside`, the hole
+/// stands in place of the `match`. That proof is at `HERE`.
+fn goal_under_a_refinement(outside: bool) -> Case {
+    let mut fx = Fx::new();
+    let Some(eq) = fx.b.signature.builtins().eq else {
+        panic!("the fixture has Eq");
+    };
+    let Some(refl) =
+        fx.b.signature
+            .type_con(eq)
+            .and_then(|decl| decl.ctors.first().copied())
+    else {
+        panic!("Eq has refl");
+    };
+    let nat = fx.nat_ty();
+    // pick, whose body is under [m, n, p].
+    let m = fx.erased("m", nat);
+    let n = fx.erased("n", nat);
+    let (m_in_p, n_in_p) = (fx.var(1), fx.var(0));
+    let p_ty = fx.eq_of(nat, m_in_p, n_in_p);
+    let p = fx.erased("p", p_ty);
+    let sort = fx.sort();
+    let pick_ty = fx.b.pi(&[m, n, p], sort);
+    let pick_value = fx.b.lam(&[m, n, p], nat);
+    let pick = fx.define("pick", pick_ty, pick_value, true);
+
+    let a = fx.erased("a", nat);
+    let b = fx.erased("b", nat);
+    let (a_in_e, b_in_e) = (fx.var(1), fx.var(0));
+    let e_ty = fx.eq_of(nat, a_in_e, b_in_e);
+    let e = fx.erased("e", e_ty);
+    // `k` stands under [a, b, e].
+    let (a_in_k, b_in_k) = (fx.var(2), fx.var(1));
+    let proof = fx.ctor_app(refl, &[nat, a_in_k]);
+    let proof = fx.here(proof);
+    let k_ty = fx.call(pick, &[a_in_k, b_in_k, proof]);
+    let k = fx.erased("k", k_ty);
+    // The goal stands under [a, b, e, k], and its negation is `-1 >= 0`.
+    let a_in_goal = fx.var(3);
+    let conclusion = fx.le_of(a_in_goal, a_in_goal);
+    let goal = fx.b.pi(&[a, b, e, k], conclusion);
+    let hole = fx.decided(goal, &[], Some(Evidence::Arithmetic(at_once())));
+    // The call stands under [a, b, e].
+    let (a_arg, b_arg, e_arg) = (fx.var(2), fx.var(1), fx.var(0));
+    let call = fx.b.app(hole, &[a_arg, b_arg, e_arg, a_arg]);
+    let body = if outside {
+        call
+    } else {
+        // The motive stands under [a, b, e, scrutinee].
+        let a_in_motive = fx.var(3);
+        let motive = fx.le_of(a_in_motive, a_in_motive);
+        let matched = fx.b.match_on(e_arg, eq, motive, &[(refl, call)]);
+        // The type of the scrutinee stands where the `match` does.
+        let (a_here, b_here) = (fx.var(2), fx.var(1));
+        let scrutinee_ty = fx.eq_of(nat, a_here, b_here);
+        fx.with_eq(matched, scrutinee_ty)
+    };
+    let a_in_result = fx.var(2);
+    let result = fx.le_of(a_in_result, a_in_result);
+    let ty = fx.b.pi(&[a, b, e], result);
+    let value = fx.b.lam(&[a, b, e], body);
+    let lemma = fx.define("lemma", ty, value, true);
+    let info = fx.info();
+    fx.case(info, lemma)
+}
+
+#[test]
+fn the_goal_of_a_hole_is_a_type_under_what_a_match_around_it_refined() {
+    goal_under_a_refinement(false).accepted();
+}
+
+#[test]
+fn the_goal_of_a_hole_that_is_no_type_where_the_hole_stands_is_refused() {
+    goal_under_a_refinement(true).refused(Why::Mismatch);
+}
+
 // ---- the certificate refutes the negation of its own goal -------------------
 
 /// `function (x: Nat, y: Nat, h: Le(x, y)) -> Le(y, x)`, decided with the
