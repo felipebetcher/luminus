@@ -40,6 +40,17 @@ const MISMATCH: &str = "the type of this term is not the type its place asks for
 /// allow.
 const USES: &str = "the uses of a binder do not fit the class of its type";
 
+/// The reason of a refusal for a `match` whose branches are not the
+/// constructors the kernel reads as fitting.
+const BRANCHES: &str = "the branches of a match are not exactly the constructors that fit";
+
+/// The reason of a refusal for a decided hole whose evidence the kernel does
+/// not read as a proof of its goal.
+const EVIDENCE: &str = "the evidence of a decided hole does not prove its goal";
+
+/// The reason of a refusal for a term the kernel has no rule for.
+const NOT_YET: &str = "the kernel does not check this rule yet";
+
 /// The refusals that are known: the file, the declaration and the reason.
 ///
 /// Three give a list for an array whose length the kernel does not read
@@ -58,12 +69,43 @@ const USES: &str = "the uses of a binder do not fit the class of its type";
 /// on a `Dec`, and gives it to `at_objective` under each branch of a `match`
 /// on that `Dec`: the kernel reads a use of `turn` that the class of its
 /// type does not allow (`lang.md` 1.3).
+///
+/// The others are the integers of `lang.md` 2.11, which the kernel does not
+/// read yet as the checker does. `nat(x)` of a literal is that literal as a
+/// `Nat`, with the width of the integer as the first argument of `nat`, and
+/// `eq` on two literals is one side of its `Dec`. The kernel leaves both
+/// stuck, so what holds by computing them does not hold to it:
+///
+/// - A type that is another once they compute: `open_above` and `final_at`
+///   of `arc.lus`, which refute a fact of `nat(value)` where `value` is `0`,
+///   `new` of `vec.lus`, whose `sub(nat(cap), nat(0))` empty cells are
+///   `nat(cap)` of them, and `start` of `flag.lus`, whose cell holds the
+///   phase of `0`, a `match` on `eq` of two literals.
+/// - A `match` on what a state guards, where the state is a literal and
+///   one constructor fits: `was_held` and `was_free` of `mutex.lus`. `make`
+///   there gives a token whose type is such a `match`, and the kernel reads
+///   a use that the class of the type does not allow.
+/// - A hole whose goal is the phase of a literal: `unlock` of `mutex.lus`,
+///   which stores `0`.
+///
+/// And a literal of an integer type that is not `u64` carries its type,
+/// which the kernel has no rule for: `swap` of `widths.lus`, whose counts
+/// are literals of `u16`.
 const KNOWN: &[(&str, &str, &str)] = &[
+    ("std/arc.lus", "open_above", MISMATCH),
+    ("std/arc.lus", "final_at", MISMATCH),
     ("std/arc.lus", "no_turn", USES),
     ("std/memory.lus", "resize_array", MISMATCH),
     ("std/memory.lus", "Allocator", MISMATCH),
+    ("std/mutex.lus", "make", USES),
+    ("std/mutex.lus", "was_held", BRANCHES),
+    ("std/mutex.lus", "unlock", EVIDENCE),
+    ("std/mutex.lus", "was_free", BRANCHES),
+    ("std/vec.lus", "new", MISMATCH),
     ("std/vec.lus", "size", MISMATCH),
+    ("examples/flag.lus", "start", MISMATCH),
     ("examples/halves.lus", "Summed", MISMATCH),
+    ("examples/widths.lus", "swap", NOT_YET),
 ];
 
 /// The refusals of [`KNOWN`] that are left where the kernel is told the
@@ -72,9 +114,18 @@ const KNOWN: &[(&str, &str, &str)] = &[
 /// (`lang.md` 2.10). The list of `Summed` is no `take`: its length is a
 /// field of the record it is a field of.
 const KNOWN_WHEN_TOLD: &[(&str, &str, &str)] = &[
+    ("std/arc.lus", "open_above", MISMATCH),
+    ("std/arc.lus", "final_at", MISMATCH),
     ("std/arc.lus", "no_turn", USES),
+    ("std/mutex.lus", "make", USES),
+    ("std/mutex.lus", "was_held", BRANCHES),
+    ("std/mutex.lus", "unlock", EVIDENCE),
+    ("std/mutex.lus", "was_free", BRANCHES),
+    ("std/vec.lus", "new", MISMATCH),
     ("std/vec.lus", "size", MISMATCH),
+    ("examples/flag.lus", "start", MISMATCH),
     ("examples/halves.lus", "Summed", MISMATCH),
+    ("examples/widths.lus", "swap", NOT_YET),
 ];
 
 /// One refusal of the kernel: the file under the library, the declaration,
