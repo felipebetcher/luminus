@@ -450,11 +450,15 @@ fn check_in(
 ) -> Result<(), Refusal> {
     // In an erased position an array is the list of the contents of its
     // cells (`lang.md` 2.10).
-    if cells::array_content(kernel, cx, term, expected)? {
-        return Ok(());
-    }
-    if cells::content_list(kernel, cx, term, expected)? {
-        return Ok(());
+    // Each of the two types the term only against the one type it reads,
+    // so at most one of them gives a type, which is not found again below.
+    let mut typed = None;
+    for stands in [cells::array_content, cells::content_list] {
+        match stands(kernel, cx, term, expected)? {
+            cells::Stands::Checked => return Ok(()),
+            cells::Stands::Typed(found) => typed = Some(found),
+            cells::Stands::No => {}
+        }
     }
     if cells::array_value(kernel, cx, term, expected)? {
         return Ok(());
@@ -465,7 +469,7 @@ fn check_in(
         return Ok(());
     }
     let asked = ask_sorts(kernel, cx.depth(), term, expected)?;
-    let checked = check_asked(kernel, cx, term, expected);
+    let checked = check_asked(kernel, cx, term, expected, typed);
     for id in asked {
         kernel.sorts_asked.remove(&id);
     }
@@ -556,14 +560,16 @@ fn under_bindings(kernel: &Kernel, term: TermId) -> (TermId, u32) {
 }
 
 /// [`check_in`], once the sorts `expected` asks of a `match` are noted.
+/// `typed` is the type of `term` in `cx`, when it was found already.
 fn check_asked(
     kernel: &mut Kernel,
     cx: &Context,
     term: TermId,
     expected: &Value,
+    typed: Option<Value>,
 ) -> Result<(), Refusal> {
-    let found = match written_function(kernel, term) {
-        true => {
+    let found = match (written_function(kernel, term), typed) {
+        (true, _) => {
             // A function written where a function type is expected is of the
             // kind of that type: its binders are held as that kind holds
             // them, and the body of a tracked one counts its tokens wherever
@@ -576,7 +582,8 @@ fn check_asked(
             }
             type_of(kernel, &cx.opening(kind), term)?
         }
-        false => type_of(kernel, cx, term)?,
+        (false, Some(found)) => found,
+        (false, None) => type_of(kernel, cx, term)?,
     };
     let found = function_class(kernel, term, found, expected)?;
     let at = place(kernel, term);

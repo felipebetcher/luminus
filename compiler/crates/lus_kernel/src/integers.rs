@@ -8,9 +8,10 @@
 //! value its equation names. An operation an operator stands for gives its
 //! result with `.Refl`, or one side of a `Dec`. A wrapping form gives the
 //! result modulo `pow2` of the width. A checked form gives `.Ok` of what
-//! its operator gives. A conversion gives the value in the target, and
-//! `convert_checked` `.Some` of it or `.None`. A call whose literals break
-//! what it owes has no equation there, and stays stuck.
+//! its operator gives, and `.Error` where the literals break what the
+//! operator owes. A conversion gives the value in the target, and
+//! `convert_checked` `.Some` of it or `.None`. A call of any other whose
+//! literals break what it owes has no equation there, and stays stuck.
 //!
 //! The value a call gives is built from the extern's own result type at
 //! the arguments, so it is of that type by construction: `.Refl` is built
@@ -282,6 +283,12 @@ fn computed(operation: Operation, ty: IntegerType, a: i128, b: i128) -> Option<u
     bits_in(ty, number)
 }
 
+/// True when two values of `ty` break what `operation` owes, so that its
+/// checked form is `.Error` at them (`lang.md` 2.11, 2.15).
+pub(crate) fn misses(operation: Operation, ty: IntegerType, a: i128, b: i128) -> bool {
+    computed(operation, ty, a, b).is_none()
+}
+
 /// The value the equation of the operation `id`, which is `operation`,
 /// names on `args` (`lang.md` 2.11, 2.15), or `None` when the call has no
 /// equation that applies: an operand that is no literal, two literals of
@@ -360,9 +367,11 @@ pub fn wrapping(
 }
 
 /// The checked form of `operation`, `id`, on `args`: `.Ok` of the result
-/// with `.Refl` where the literals satisfy what the operator owes
-/// (`lang.md` 2.11). Where they do not, the `.Error` carries a refutation
-/// that no declaration names a proof of, and the call stays stuck.
+/// with `.Refl` where the literals satisfy what the operator owes, and
+/// `.Error` where they do not (`lang.md` 2.11, 2.15). The proof the
+/// `.Error` holds is the decided hole of `Builtins.equations` for that form,
+/// applied to the keys and the operands, which typing accepts on literals
+/// that break what the operator owes only.
 pub fn checked(
     kernel: &mut Kernel,
     operation: Operation,
@@ -372,21 +381,29 @@ pub fn checked(
     let Some((ty, a, b)) = operands(kernel, args)? else {
         return Ok(None);
     };
-    let Some(bits) = computed(operation, ty, a, b) else {
-        return Ok(None);
-    };
     let Some(result) = eval::result_type(kernel, id, args)? else {
         return Ok(None);
     };
-    let Some((params, ok, _)) = eval::sum_or_not(kernel, &result)? else {
+    let Some((params, ok, error)) = eval::sum_or_not(kernel, &result)? else {
         return Ok(None);
     };
-    let Some(pair) = eval::refl_pair(kernel, &ok.1, literal_value(ty, bits))? else {
-        return Ok(None);
+    let (ctor, field) = match computed(operation, ty, a, b) {
+        Some(bits) => match eval::refl_pair(kernel, &ok.1, literal_value(ty, bits))? {
+            Some(pair) => (ok.0, pair),
+            None => return Ok(None),
+        },
+        None => {
+            let (Some(hole), Some(applied)) = (eval::misses_hole(kernel, operation), args.get(..4))
+            else {
+                return Ok(None);
+            };
+            let proof = ValueKind::Decided(hole, vec![Elim::App(applied.to_vec())]);
+            (error.0, Value::new(proof))
+        }
     };
     let mut all = params;
-    all.push(pair);
-    Ok(Some(Value::new(ValueKind::Ctor(ok.0, all))))
+    all.push(field);
+    Ok(Some(Value::new(ValueKind::Ctor(ctor, all))))
 }
 
 /// The conversion `id` on `args`: the keys of the source, the keys of the

@@ -2,6 +2,8 @@
 //! closures. They are simpler than the checker's: no glued forms, no
 //! metavariables, and a stuck `match` is an elimination waiting in a spine.
 
+use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use lus_core::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, Lvl, MatchId, StrId};
@@ -14,17 +16,232 @@ use crate::level::Level;
 
 /// A value, shared. Cloning one copies a pointer.
 #[derive(Clone, Debug)]
-pub struct Value(Rc<ValueKind>);
+pub struct Value(Rc<Node>);
+
+/// The shape of a value, and which variables it mentions once that was
+/// asked. A value never changes, so the answer is kept.
+#[derive(Debug)]
+struct Node {
+    kind: ValueKind,
+    reach: Cell<Option<Reach>>,
+}
+
+/// Which variables a value or an environment may mention, as two bounds: a
+/// variable outside them is not mentioned, and one inside them may be.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Reach {
+    /// One past the highest variable of a context mentioned, a level below
+    /// [`FIRST_PLACEHOLDER`]; zero when none is.
+    context: u32,
+    /// The lowest and the highest variable of a closure mentioned, levels
+    /// from [`FIRST_PLACEHOLDER`] on; `None` when none is.
+    closures: Option<(u32, u32)>,
+}
+
+impl Reach {
+    /// What mentions the variable `lvl` alone.
+    fn of(lvl: Lvl) -> Self {
+        if lvl.0 < FIRST_PLACEHOLDER {
+            Reach {
+                context: lvl.0.saturating_add(1),
+                closures: None,
+            }
+        } else {
+            Reach {
+                context: 0,
+                closures: Some((lvl.0, lvl.0)),
+            }
+        }
+    }
+
+    /// What mentions the variables of both.
+    fn join(self, other: Reach) -> Self {
+        let closures = match (self.closures, other.closures) {
+            (Some((low, high)), Some((also_low, also_high))) => {
+                Some((low.min(also_low), high.max(also_high)))
+            }
+            (one, other) => one.or(other),
+        };
+        Reach {
+            context: self.context.max(other.context),
+            closures,
+        }
+    }
+
+    /// False when no variable that `map` binds is mentioned. True says
+    /// nothing, as for one variable.
+    pub fn may_mention_any<T>(self, map: &BTreeMap<Lvl, T>) -> bool {
+        let context = map.range(..Lvl(self.context)).next().is_some();
+        let closures = self
+            .closures
+            .is_some_and(|(low, high)| map.range(Lvl(low)..=Lvl(high)).next().is_some());
+        context || closures
+    }
+
+    /// False when the variable `lvl` is not mentioned. True says nothing:
+    /// the variable is inside the bounds, and may be mentioned or not.
+    pub fn may_mention(self, lvl: Lvl) -> bool {
+        if lvl.0 < FIRST_PLACEHOLDER {
+            lvl.0 < self.context
+        } else {
+            self.closures
+                .is_some_and(|(low, high)| low <= lvl.0 && lvl.0 <= high)
+        }
+    }
+}
+
+/// A value or an environment whose reach is being found.
+#[derive(Clone, Copy)]
+enum Part<'v> {
+    Value(&'v Value),
+    Env(&'v Env),
+}
+
+impl Part<'_> {
+    /// The reach of the part, when it is known already.
+    fn known(&self) -> Option<Reach> {
+        match self {
+            Part::Value(value) => value.0.reach.get(),
+            Part::Env(env) => match &env.0 {
+                None => Some(Reach::default()),
+                Some(cell) => cell.reach.get(),
+            },
+        }
+    }
+}
+
+/// Gives `visit` each value and each environment that `spine` holds.
+fn spine_parts<'v>(spine: &'v [Elim], visit: &mut dyn FnMut(Part<'v>)) {
+    for elim in spine {
+        match elim {
+            Elim::App(args) => args.iter().for_each(|arg| visit(Part::Value(arg))),
+            Elim::Proj(_) => {}
+            Elim::Match(_, env) => visit(Part::Env(env)),
+        }
+    }
+}
+
+/// Gives `visit` each value and each environment that `telescope` holds.
+fn telescope_parts<'v>(telescope: &'v Telescope, visit: &mut dyn FnMut(Part<'v>)) {
+    visit(Part::Env(&telescope.env));
+    if let Some(made) = &telescope.made {
+        made.types.iter().for_each(|ty| visit(Part::Value(ty)));
+    }
+}
+
+/// Gives `visit` the environment or the value that `closure` holds.
+fn closure_parts<'v>(closure: &'v Closure, visit: &mut dyn FnMut(Part<'v>)) {
+    match closure {
+        Closure::Term { env, .. } => visit(Part::Env(env)),
+        Closure::Value { value, .. } => visit(Part::Value(value)),
+    }
+}
+
+/// Gives `visit` each value and each environment that a value of this
+/// shape holds directly, and gives back the variable at its head, when it
+/// has one.
+fn kind_parts<'v>(kind: &'v ValueKind, visit: &mut dyn FnMut(Part<'v>)) -> Option<Lvl> {
+    match kind {
+        ValueKind::Var(lvl, spine) => {
+            spine_parts(spine, visit);
+            return Some(*lvl);
+        }
+        ValueKind::Global(_, spine) | ValueKind::Decided(_, spine) => spine_parts(spine, visit),
+        ValueKind::Sort(..)
+        | ValueKind::Nat(_)
+        | ValueKind::U64(_)
+        | ValueKind::Integer(..)
+        | ValueKind::Str(_)
+        | ValueKind::Part(..)
+        | ValueKind::Bytes(_)
+        | ValueKind::FrozenStr(_) => {}
+        ValueKind::Pi(telescope, closure, _) | ValueKind::Lam(telescope, closure) => {
+            telescope_parts(telescope, visit);
+            closure_parts(closure, visit);
+        }
+        ValueKind::TupleTy(telescope, _) => telescope_parts(telescope, visit),
+        ValueKind::Tuple(args) | ValueKind::TypeCon(_, args) | ValueKind::Ctor(_, args) => {
+            args.iter().for_each(|arg| visit(Part::Value(arg)));
+        }
+        ValueKind::Fix(_, env, spine) => {
+            visit(Part::Env(env));
+            spine_parts(spine, visit);
+        }
+        ValueKind::Array(elem, len) => {
+            visit(Part::Value(elem));
+            visit(Part::Value(len));
+        }
+        ValueKind::Frame(at) | ValueKind::FieldAt(at, _) => visit(Part::Value(at)),
+    }
+    None
+}
+
+/// Finds and keeps the reach of `part` and of everything it holds. It keeps
+/// its own stack, so a deep value and a long environment cost none of the
+/// program's.
+fn find_reach<'v>(part: Part<'v>) -> Reach {
+    let mut stack: Vec<Part<'v>> = vec![part];
+    let mut last = Reach::default();
+    while let Some(&top) = stack.last() {
+        if let Some(known) = top.known() {
+            last = known;
+            stack.pop();
+            continue;
+        }
+        // The parts whose reach is not known yet are found first. When
+        // every one is known, the reach of this one is their join.
+        let mut reach = Reach::default();
+        let mut missing: Vec<Part<'v>> = Vec::new();
+        let mut visit = |part: Part<'v>| match part.known() {
+            Some(known) => reach = reach.join(known),
+            None => missing.push(part),
+        };
+        match top {
+            Part::Value(value) => {
+                let head = kind_parts(&value.0.kind, &mut visit);
+                if let Some(lvl) = head {
+                    reach = reach.join(Reach::of(lvl));
+                }
+                if missing.is_empty() {
+                    value.0.reach.set(Some(reach));
+                }
+            }
+            Part::Env(env) => {
+                if let Some(cell) = &env.0 {
+                    visit(Part::Value(&cell.value));
+                    visit(Part::Env(&cell.rest));
+                    if missing.is_empty() {
+                        cell.reach.set(Some(reach));
+                    }
+                }
+            }
+        }
+        stack.extend(missing);
+    }
+    last
+}
 
 impl Value {
     /// A value of this shape.
     pub fn new(kind: ValueKind) -> Self {
-        Value(Rc::new(kind))
+        Value(Rc::new(Node {
+            kind,
+            reach: Cell::new(None),
+        }))
     }
 
     /// The shape of the value.
     pub fn kind(&self) -> &ValueKind {
-        &self.0
+        &self.0.kind
+    }
+
+    /// Which variables the value may mention: in its spines, its arguments,
+    /// and the environments of its closures.
+    pub fn reach(&self) -> Reach {
+        match self.0.reach.get() {
+            Some(known) => known,
+            None => find_reach(Part::Value(self)),
+        }
     }
 
     /// The variable at level `lvl`, with nothing waiting on it.
@@ -239,6 +456,9 @@ struct EnvCell {
     value: Value,
     rest: Env,
     len: u32,
+    /// Which variables the values of this environment may mention, once
+    /// that was asked.
+    reach: Cell<Option<Reach>>,
 }
 
 impl Env {
@@ -254,7 +474,16 @@ impl Env {
             value,
             rest: self.clone(),
             len,
+            reach: Cell::new(None),
         })))
+    }
+
+    /// Which variables the values of this environment may mention.
+    pub fn reach(&self) -> Reach {
+        match Part::Env(self).known() {
+            Some(known) => known,
+            None => find_reach(Part::Env(self)),
+        }
     }
 
     /// How many variables are in scope.
@@ -417,6 +646,61 @@ mod tests {
         assert!(one.same(&one.clone()));
         assert!(!one.same(&other));
         assert_eq!(one.address(), one.clone().address());
+    }
+
+    #[test]
+    fn a_value_knows_which_variables_it_may_mention() {
+        let closed = Value::new(ValueKind::Tuple(vec![number(1), number(2)]));
+        assert!(!closed.reach().may_mention(Lvl(0)));
+        assert!(!closed.reach().may_mention(Lvl(FIRST_PLACEHOLDER)));
+        // A variable in an argument of a spine, and one in an environment.
+        let applied = Value::new(ValueKind::Var(
+            Lvl(2),
+            vec![Elim::App(vec![Value::var(Lvl(5))])],
+        ));
+        assert!(applied.reach().may_mention(Lvl(2)));
+        assert!(applied.reach().may_mention(Lvl(5)));
+        assert!(!applied.reach().may_mention(Lvl(6)));
+        let env = Env::new().push(number(0)).push(Value::var(Lvl(7)));
+        assert!(env.reach().may_mention(Lvl(7)));
+        assert!(!env.reach().may_mention(Lvl(8)));
+        assert!(!Env::new().reach().may_mention(Lvl(0)));
+        let waiting = Value::new(ValueKind::Global(
+            GlobalId::new(0),
+            vec![Elim::Match(MatchId::new(0), env)],
+        ));
+        assert!(waiting.reach().may_mention(Lvl(7)));
+        assert!(!waiting.reach().may_mention(Lvl(8)));
+    }
+
+    #[test]
+    fn a_variable_of_a_closure_is_apart_from_the_variables_of_a_context() {
+        let own = Value::var(Lvl(FIRST_PLACEHOLDER + 4));
+        let pair = Value::new(ValueKind::Tuple(vec![Value::var(Lvl(1)), own]));
+        let reach = pair.reach();
+        assert!(reach.may_mention(Lvl(1)));
+        assert!(reach.may_mention(Lvl(FIRST_PLACEHOLDER + 4)));
+        // No variable of a context above the highest one is mentioned, and
+        // no variable of a closure outside the two it has.
+        assert!(!reach.may_mention(Lvl(2)));
+        assert!(!reach.may_mention(Lvl(FIRST_PLACEHOLDER + 3)));
+        assert!(!reach.may_mention(Lvl(FIRST_PLACEHOLDER + 5)));
+        let map: BTreeMap<Lvl, ()> = BTreeMap::from([(Lvl(2), ()), (Lvl(9), ())]);
+        assert!(!reach.may_mention_any(&map));
+        let map: BTreeMap<Lvl, ()> = BTreeMap::from([(Lvl(0), ())]);
+        assert!(reach.may_mention_any(&map));
+        let map: BTreeMap<Lvl, ()> = BTreeMap::from([(Lvl(FIRST_PLACEHOLDER + 4), ())]);
+        assert!(reach.may_mention_any(&map));
+    }
+
+    #[test]
+    fn the_reach_of_a_long_environment_is_found_without_a_deep_stack() {
+        let mut env = Env::new().push(Value::var(Lvl(3)));
+        for n in 0..200_000 {
+            env = env.push(number(n));
+        }
+        assert!(env.reach().may_mention(Lvl(3)));
+        assert!(!env.reach().may_mention(Lvl(4)));
     }
 
     #[test]

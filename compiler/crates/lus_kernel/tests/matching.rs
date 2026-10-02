@@ -1172,3 +1172,67 @@ fn a_bound_tuple_matched_ties_its_names_to_its_fields() {
     let (fx, global) = bound_pair(true);
     refused(&fx, global, Why::Mismatch);
 }
+
+// ---- the work of a run of statements ----------------------------------------------
+
+/// `function (0 p: Bool) -> Bool { ...; yes }` with `count` statements
+/// before the result, each of the three bindings
+/// `g: function (0 y: Bool) -> Bool = function (y) { y };`,
+/// `v: Bool = p;` and `r: Bool = match v { yes => yes, no => no };`. The
+/// function `g` holds every binding before it, and each branch defines `v`
+/// in the whole context (`lang.md` 2.6).
+fn statements(count: u32) -> (Fx, GlobalId) {
+    let mut fx = Fx::new();
+    let boolean = fx.b.type_con(fx.boolean);
+    let p = fx.erased("p", boolean);
+    let ty = fx.b.pi(&[p], boolean);
+    // Built from the last statement to the first: each stands under the
+    // three bindings of every statement before it.
+    let mut body = fx.ctor(fx.yes);
+    for at in (0..count).rev() {
+        // Under [p, (g, v, r) of each statement before, g, v].
+        let scrutinee = fx.var(0);
+        let (yes, no) = (fx.ctor(fx.yes), fx.ctor(fx.no));
+        let matched = fx.b.match_on(
+            scrutinee,
+            fx.boolean,
+            boolean,
+            &[(fx.yes, yes), (fx.no, no)],
+        );
+        let matched = fx.with_eq(matched, boolean);
+        let bound = fx.b.let_in("r", boolean, matched, body);
+        // Under [p, ..., g]: `p` is the first binder of all.
+        let p_var = fx.var(3 * at + 1);
+        let bound = fx.b.let_in("v", boolean, p_var, bound);
+        let y = fx.erased("y", boolean);
+        let y_var = fx.var(0);
+        let function = fx.b.lam(&[y], y_var);
+        let function_ty = fx.b.pi(&[y], boolean);
+        body = fx.b.let_in("g", function_ty, function, bound);
+    }
+    let lam = fx.b.lam(&[p], body);
+    let global = fx.define("statements", ty, lam, true);
+    (fx, global)
+}
+
+/// How much work typing the run of `count` statements is.
+fn work_of(count: u32) -> u64 {
+    let (fx, global) = statements(count);
+    let info = fx.info();
+    let mut kernel = Kernel::new(&fx.b.store, &fx.b.signature, &info);
+    let before = kernel.cache.work();
+    assert_eq!(check_global(&mut kernel, global), Ok(()));
+    kernel.cache.work() - before
+}
+
+#[test]
+fn the_work_of_a_run_of_statements_grows_with_their_number() {
+    // A branch that defines a local reads again what mentions that local
+    // and nothing else, so each statement costs what the one before did.
+    let (short, long) = (work_of(40), work_of(80));
+    assert!(short > 0);
+    assert!(
+        long <= short * 2 + short / 4,
+        "twice the statements took {long} after {short}"
+    );
+}

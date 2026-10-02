@@ -774,15 +774,18 @@ fn refine(
     if !map.keys().any(|lvl| *lvl < depth) {
         return Ok(cx.clone());
     }
+    // One substitution reads every local, so what two locals share is read
+    // once and they share it after.
+    let mut under = eval::Substituting::new(map);
     let mut refined = cx.emptied();
     for level in 0..depth.0 {
         let Some(local) = cx.at_level(Lvl(level)).cloned() else {
             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
         };
-        let ty = eval::substitute(kernel, &local.ty, map)?;
+        let ty = under.value(kernel, &local.ty)?;
         let definition = match (map.get(&Lvl(level)), &local.definition) {
             (Some(value), _) => Some(value.clone()),
-            (None, Some(value)) => Some(eval::substitute(kernel, value, map)?),
+            (None, Some(value)) => Some(under.value(kernel, value)?),
             (None, None) => None,
         };
         refined = refined.push(Local { ty, definition });
@@ -1120,7 +1123,8 @@ fn rigid_in(kernel: &mut Kernel, term: &Value, lvl: Lvl) -> Result<bool, Refusal
 
 /// True when the variable `lvl` occurs anywhere in `value`: in its spines,
 /// its arguments, or the environments of its closures. The walk keeps its own
-/// stack and visits a shared part once.
+/// stack, visits a shared part once, and leaves out a part that knows it
+/// does not mention the variable.
 pub(crate) fn mentions(value: &Value, lvl: Lvl) -> bool {
     enum Item {
         Value(Value),
@@ -1146,7 +1150,7 @@ pub(crate) fn mentions(value: &Value, lvl: Lvl) -> bool {
             Item::Env(env) => {
                 let mut at = env;
                 while let Some((value, rest)) = at.split() {
-                    if !seen.insert(at.address()) {
+                    if !at.reach().may_mention(lvl) || !seen.insert(at.address()) {
                         break;
                     }
                     stack.push(Item::Value(value.clone()));
@@ -1155,7 +1159,7 @@ pub(crate) fn mentions(value: &Value, lvl: Lvl) -> bool {
                 }
             }
             Item::Value(value) => {
-                if !seen.insert(value.address()) {
+                if !value.reach().may_mention(lvl) || !seen.insert(value.address()) {
                     continue;
                 }
                 match value.kind() {
