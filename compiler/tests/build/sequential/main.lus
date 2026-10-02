@@ -1,0 +1,211 @@
+// A counter that two threads add one to, each access at .Sequential.
+//
+// The counter is a local of main, made atomic. Every value of it is .Open:
+// any thread writes, by a compare and exchange that expects the value it
+// found (lang.md 4.10). The Cell of the counter is in the content of an
+// invariant of kind .Sequential(cells), the kind of an invariant over cells
+// that are accessed with .Sequential only (lang.md 4.8). It is opened as an
+// .Atomic invariant is: around one instruction.
+//
+// Each thread holds a half of the Stake of the invariant and a half of the
+// Seen of the counter. It adds one in a loop: a compare and exchange of the
+// value it last found for that value plus one, until one succeeds. After the
+// two joins main loads the counter, ends the invariant, and the counter is a
+// plain cell again.
+//
+// Each instruction is the one of the target at seq_cst (lang.md section 5).
+//
+// The program exits with what main loaded, 2.
+
+atomic = std.atomic;
+threads = std.threads;
+invariant = std.invariant;
+(Name) = std.ghost;
+(Ref, Access) = std.memory;
+(Host, exit, abort) = std.effects;
+(ThreadId, RootMask, Mask, Kind, Invariant, Stake) = std.invariant;
+(Phase, Write, View, Cell, Seen, Exchanged, none) = std.atomic;
+
+// The rule of the counter: any thread writes after any value.
+any = function (value: u64) -> Phase {
+    .Open
+};
+
+// The kind of the invariant: its one cell is the counter.
+Only = function (at: Ref(u64)) -> Kind {
+    .Sequential(.Cons(at, .Nil))
+};
+
+// The content of the invariant: the counter, with its state and its last
+// write.
+Counter = function (at: Ref(u64), id: Name) -> tracked Type {
+    (value: 0 u64, w: Write, cell: Cell(at, id, any, value, w))
+};
+
+// Makes the counter atomic and puts it in a new invariant. Nothing here runs.
+start = tracked function (
+    at: Ref(u64),
+    thread: ThreadId,
+    bound: Nat,
+    above: Lt(1, bound),
+    access: Access(at, 0),
+    mask: Mask(thread, bound),
+) -> (
+    id: Name,
+    name: Name,
+    shared: Invariant(name, Counter(at, id), Only(at), 1),
+    stake: Stake(name, 1),
+    seen: Seen(at, id, 1),
+    mask,
+) {
+    // A write of an .Open value leaves no Turn, and nothing is published.
+    (id = counter_id, w = written, published = nothing) = atomic.share(at, rule = any, P = Unit);
+    atomic.at_objective(kept = nothing);
+    (name = made, handle = fact) = invariant.create(
+        P = function (name) { Counter(at, counter_id) },
+        Left = function (name) { Stake(name, 1) },
+        Kept = (cell: Cell(at, counter_id, any, 0, written)),
+        kind = Only(at),
+        level = 1,
+        fill = function () { },
+    );
+    (id = counter_id, name = made, shared = fact)
+};
+
+// The two cases of the compare and exchange, before the invariant is closed:
+// the Cell that goes back into the content. Where the exchange succeeded it
+// is the Cell of the new write, and where it failed the Cell as it was.
+settle = tracked function (
+    at: Ref(u64),
+    id: Name,
+    thread: ThreadId,
+    old: 0 u64,
+    last: Write,
+    guess: 0 u64,
+    more: 0 u64,
+    here: View,
+    found: 0 u64,
+    ok: Dec(Eq(found, guess)),
+    outcome: tracked Exchanged(
+        at,
+        id,
+        any,
+        old,
+        last,
+        more,
+        .Sequential,
+        .Sequential,
+        thread,
+        none,
+        here,
+        ok,
+    ),
+) -> (value: 0 u64, w: Write, cell: Cell(at, id, any, value, w)) {
+    match ok {
+        .Yes {
+            (next = written, cell = fresh, turn = spent) = outcome;
+            // An .Open value leaves no Turn: what is under the stamp is a Unit.
+            atomic.at_objective(kept = spent);
+            (value = more, w = written, cell = fresh)
+        }
+        .No {
+            (cell = same) = outcome;
+            (value = old, w = last, cell = same)
+        }
+    }
+};
+
+// What a thread is spawned with: the address, the fact of the invariant, and
+// a half of what opens it.
+Worker = (
+    at: Ref(u64),
+    id: Name,
+    name: Name,
+    shared: Invariant(name, Counter(at, id), Only(at), 1),
+    stake: Stake(name, 1/2),
+    seen: Seen(at, id, 1/2),
+);
+
+Back = function (state: Worker) -> Type {
+    (stake: Stake(state.name, 1/2), seen: Seen(state.at, state.id, 1/2))
+};
+
+// Adds one to the counter. The loop has no bound: a turn fails only where
+// another thread wrote, and it takes the value that was found as its next
+// guess. A counter that is full stays as it is.
+add_one = function (state: Worker, thread: ThreadId, host: Host, root: RootMask(thread))
+    -> (host, root, result: Back(state)) {
+    (at = counter, id = counter_id, shared = fact) = state;
+    invariant.take_mask(bound = 2);
+    (saw = start_view) = atomic.in_none();
+    loop (guess: u64 = 0) unbounded {
+        .Ok(value = (sum = more)) = add_checked(a = guess, b = 1) else {
+            .Error { }
+        };
+        (inside = (w = last)) = invariant.open(handle = fact);
+        // The one atomic instruction.
+        (found, ok, now = here, seen = lent, saw = seen_here, outcome = result) = atomic.compare_exchange(
+            at = counter,
+            expected = guess,
+            desired = more,
+            success = .Sequential,
+            failure = .Sequential,
+            released = none,
+            saw = start_view,
+            did = .Unit,
+        );
+        (cell = fresh) = settle(
+            at = counter,
+            ok,
+            id = counter_id,
+            thread = thread,
+            last = last,
+            outcome = result,
+        );
+        invariant.close(handle = fact, inside = (cell = fresh));
+        // The part of the Seen is the thread's again.
+        atomic.at_elim(saw = seen_here, kept = lent);
+        match ok {
+            .Yes { }
+            .No { self(guess = found) }
+        }
+    };
+    invariant.give_mask();
+};
+
+main = function (host: Host) -> (host) {
+    counter: u64 = 0;
+    invariant.take_mask(bound = 2);
+    // The access to `counter` goes into the atomic cell.
+    (shared = fact) = start(at = counter.ref);
+    .Ok(value = first) = threads.spawn(
+        state = (at = counter.ref, shared = fact),
+        run = add_one,
+    ) else {
+        .Error { match abort(status = 1) { } }
+    };
+    .Ok(value = second) = threads.spawn(
+        state = (at = counter.ref, shared = fact),
+        run = add_one,
+    ) else {
+        .Error { match abort(status = 1) { } }
+    };
+    threads.join(thread = first);
+    threads.join(thread = second);
+    // A load, with the invariant open around it.
+    (saw = start_view) = atomic.in_none();
+    invariant.open(handle = fact);
+    (got, seen = lent, saw = here) = atomic.load(
+        at = counter.ref,
+        order = .Sequential,
+        saw = start_view,
+    );
+    invariant.close(handle = fact);
+    atomic.at_elim(saw = here, kept = lent);
+    // The two halves are back: the invariant ends, and the whole Seen gives
+    // the access to `counter` again.
+    invariant.cancel(handle = fact);
+    atomic.unshare(at = counter.ref);
+    invariant.give_mask();
+    exit(status = got);
+};
