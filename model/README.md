@@ -61,10 +61,10 @@ extern:
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
 | `device.lus` | 5 | 1 | | 4 | | 2 | 2 |
 | `effects.lus` | 6 | 2 | | 4 | 2 | | 2 |
-| `bytes.lus` | 27 | 6 | | 21 | | | 21 |
+| `bytes.lus` | 28 | 6 | | 22 | | | 22 |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
 | `prelude.lus` | 5 | 5 | | | | | |
-| all | 247 | 68 | 3 | 176 | 137 | 13 | 26 |
+| all | 248 | 68 | 3 | 177 | 137 | 13 | 27 |
 
 ### Where a statement of the library is not proved as written
 
@@ -291,7 +291,7 @@ machine has of bytes: the values and the operators, and no cell of a byte.
 
 | File | Names | Instructions | Calls to C | Facts | Moves |
 |---|---|---|---|---|---|
-| `bytes.lus` | `Byte`, `piece`, `to_bytes`, `Valid`, `from_bytes`, `Unaligned` | `number`, `value`, `bytes_of`, `value_at`, `freeze_bytes`, `pack`, `unpack` | `copy_bytes` | `value_number`, `bytes_len`, `from_to_bytes`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `unaligned_size`, `unaligned_align`, `unpack_pack`, `pack_unpack` | `as_bytes`, `as_value`, `as_uninit` |
+| `bytes.lus` | `Byte`, `piece`, `to_bytes`, `Valid`, `from_bytes`, `Unaligned` | `number`, `value`, `bytes_of`, `value_at`, `freeze_bytes`, `pack`, `unpack` | `copy_bytes` | `value_number`, `bytes_len`, `from_to_bytes`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `unaligned_size`, `unaligned_align`, `unpack_pack`, `pack_unpack` | `as_bytes`, `as_full_bytes`, `as_value`, `as_uninit` |
 | `device.lus` | `Device` | `read`, `write` | | | `split_device`, `join_device` |
 | `effects.lus` | `Host`, `Str` | | `puts`, `exit` | | `open_heap`, `close_heap` |
 
@@ -650,7 +650,7 @@ second and the fourth, and the rule of `Valid` for the third.
   `index`, `slice` and `with_address` use none of the new premises. To
   prove them with a bounded number, the reading of `Ref(T)` has to
   carry the bound, which is not done.
-- **`as_bytes` and `as_uninit` at a part below 1** give a content spelled
+- **`as_bytes` and `as_uninit` at a part below 1** gave a content spelled
   another way: `.Uninit` becomes `[.Uninit; size(T)]` and back. The
   library derives nothing false from it: the two accesses are at
   `at` and at `bytes_of(at)`, two terms, and no law makes them one. The
@@ -667,7 +667,12 @@ second and the fourth, and the rule of `Valid` for the third.
   updates at part 1. The library is proved as written only if it asks
   part 1 of `as_uninit`, and of `as_bytes` where the content, or a cell
   of an array type inside it, is `.Uninit`. An empty cell below part 1
-  is neither read nor written, so no program loses a use.
+  is neither read nor written, so no program loses a use. The library
+  now asks part 1 of `as_uninit`, and of `as_bytes`, which takes any
+  content; below part 1 the move is `as_full_bytes`, which takes a
+  content `.Init(item)` (`lang.md` 4.6). A cell of an array type inside
+  `item` that is `.Uninit`, an element of an array of arrays, is not
+  asked yet: `as_full_bytes` takes it at any part.
 - **`Valid` at `Ref(T)` did not ask the type of the address** whose
   pieces the bytes are (`lang.md` 3.5), and the bound of a `Ref(T)`
   names `size(T)`. `with_address` gives a `Ref(Byte)` at `2^64 - 8`:

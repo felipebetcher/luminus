@@ -5909,7 +5909,13 @@ Where a request asks the bytes of a cell, an access at `bytes_of(at)` or at
 a range of it, and the access to the cell at `at` is held, the checker gives
 the bytes for it, at the same part, by `as_bytes` of `bytes.lus`. What they
 hold is `content_bytes` of the content of the cell: `to_bytes` of its value,
-and `[.Uninit; size(T)]` where the content is `.Uninit`. Where a request asks
+and `[.Uninit; size(T)]` where the content is `.Uninit`. An empty cell and
+its bytes spell one state two ways, `.Uninit` and `[.Uninit; size(T)]`, so the
+move goes between them at part 1 only: `as_bytes` takes the whole access, and
+below part 1 the move is `as_full_bytes`, which takes a content `.Init(value)`.
+A content that is not known to be `.Init` below part 1 is LUS4019, the error a
+write gives there. An empty cell below part 1 is neither read nor written, so
+nothing is lost. Where a request asks
 the cell, an access at `value_at(raw)`, and the access at `raw` is held,
 `as_value` gives the access to the cell. It owes `Valid(T, bytes)` (section
 3.5) and `Aligned(T, raw)`, and the content is then `from_bytes(valid)`.
@@ -5929,7 +5935,8 @@ that was cut by field is mended first. So two cells of two types over the
 same bytes are read and written in turn, with no call: that is a union
 (section 2.10).
 Where the bytes are all `.Uninit` the move is `as_uninit`: it owes
-`Aligned(T, raw)` and no `Valid`, and the content is `.Uninit`. A request
+`Aligned(T, raw)` and no `Valid`, and the content is `.Uninit`. It takes the
+whole access, as `as_bytes` does, and below part 1 it is LUS4019. A request
 that asks the cell `.Uninit`, and the end of the cell of a local, read no
 byte: bytes that are full are forgotten first, as any content of class `*` is
 (section 2.10), and the move is `as_uninit`. A write to a cell whose bytes
@@ -5968,7 +5975,7 @@ built in, and are no declaration.
 | `split_seen`, `join_seen` | splits a `Seen` by part, and joins two parts. These two are of `atomic.lus` (section 4.10) |
 | `cut`, `mend` | cuts an access to an array by range, and mends it |
 | `as_cell`, `as_array` | goes between the access to an array of one cell and the access to that cell |
-| `as_bytes`, `as_value`, `as_uninit` | goes between the access to a cell and the access to its bytes. These three are of `bytes.lus` |
+| `as_bytes`, `as_full_bytes`, `as_value`, `as_uninit` | goes between the access to a cell and the access to its bytes. These four are of `bytes.lus` |
 | `freeze`, `thaw` | makes a `Frozen`, and reads through one |
 | `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen`, `placed` | states the five facts |
 | `offset_of_offset`, `cell_of_offset`, `offset_whole` | states the laws of addresses where it cuts (section 2.10). These three are erased functions |
@@ -7813,7 +7820,7 @@ All of it is `extern` declarations plus definitions. The library is in
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
 | `atomic.lus` | `Order`, `Reads`, `Writes`; `View`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add`, `seq_fetch_sub` (section 4.10) |
-| `bytes.lus` | `Byte`, `number`, `piece`, `value`, `value_number`; `to_bytes`, `bytes_len`, `content_bytes`, `Valid`, `from_bytes`, `from_to_bytes`, `Plain`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the three moves of the checker `as_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`, `freeze_bytes`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
+| `bytes.lus` | `Byte`, `number`, `piece`, `value`, `value_number`; `to_bytes`, `bytes_len`, `content_bytes`, `Valid`, `from_bytes`, `from_to_bytes`, `Plain`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`, `freeze_bytes`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
 | `device.lus` | `Device`, `read`, `write`, `split_device`, `join_device` (section 4.2) |
 | `dlist.lus` | a doubly linked list of `u64`: `DList`, with `empty`, `free`, `push_front`, `pop_front`, `push_back` and `pop_back`. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the `Alloc` of every node are in a list that the header holds `tracked`, so the header is two words and a node three |
 | `mutex.lus` | a mutex over a flag and a cell. The flag is an atomic cell whose rule makes 0 `.Open` and every other value `.Held`. Its `Cell` is in an `.Atomic` invariant, with what the mutex protects, a token of some type `P`, under the view of the write of 0, while the mutex is free. `rule`, the rule of the flag; `Guarded`, what a state of the flag guards; `Inside`, the content of the invariant; `Guard`, the `Turn` of the flag with the `In` of the write that took the mutex; `make`; `lock`, a compare and exchange at `.Acquire` in a loop, which gives the `P` and the guard; `unlock`, which takes the guard and the `P`, and is a store at `.Release`; `cancel`, which takes the whole `Stake` and the whole `Seen`, and gives the access to the flag back, with what it guarded; `was_free` and `was_taken`, which take that apart by whether the flag held 0 (section 4.10) |
@@ -8050,7 +8057,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS4016 | the `U` of a `mut` does not fit the cell | The two types, and where their layouts differ: "`U` does not fit the cell of `T`". A write `mut x = e` whose `e` has another layout is the same error. |
 | LUS4017 | a lend type names no cell where it must | The result or the field, and its type: a `Ref T` or a `Mut T` whose operand is a type, "name the cell: `-> Ref p.deref`" (section 4.6). |
 | LUS4018 | there is no access here | The request, and where the token went: "there is no access to `b` here: `read_b` went to `spawn` at line 12, and comes back at the `join`". An access to the cell of a local that the result asks: "it went to the `}` of `x`" (section 2.10). A token of any other type that no candidate answers is the same error. So are a read through an address and a second `free`, after a `free` (section 4.6). |
-| LUS4019 | an access is not whole | The address, the part that is asked, and where each part went: "`data` needs part 1: 1/2 is here, 1/2 went to `keep_half` at line 8". The cell of a local whose access is not whole at its `}`. A content that is cut below 1 and holds a token with no part, and a split by part of an access whose type does not split: "the content holds a `Prophecy`" (sections 2.10, 3.7 and 4.6). Any other token that has a part and is asked whole: `unshare` asks the whole `Seen` (section 4.10). |
+| LUS4019 | an access is not whole | The address, the part that is asked, and where each part went: "`data` needs part 1: 1/2 is here, 1/2 went to `keep_half` at line 8". The cell of a local whose access is not whole at its `}`. A content that is cut below 1 and holds a token with no part, and a split by part of an access whose type does not split: "the content holds a `Prophecy`" (sections 2.10, 3.7 and 4.6). Any other token that has a part and is asked whole: `unshare` asks the whole `Seen` (section 4.10). An empty cell taken as its bytes, or empty bytes taken as the cell, below part 1 (section 4.6). |
 | LUS4020 | several tokens answer a request | The request and the candidates that answer it. The call names the one it means: `access = mine`. |
 | LUS4021 | a call that takes or gives a value used once stands where nothing is counted | The call, and where it stands: a type, a binding written `0`, an erased function. A call through a function value that is not known is the same, unless the value is held at `0` and its type neither takes nor gives a value used once. So is a call of an action that runs in the body of a tracked function (rule 6 of 1.3). |
 | LUS4022 | a value that holds tokens is opened outside its module | The request, the content it would open, and the module that sees its constructor: "the access to the buffer is inside a `Vec`, which only `vec.lus` opens". A `tracked` value that the search would open or build outside the module of its constructor is the same error (section 4.6). |

@@ -4469,8 +4469,30 @@ fn no_byte_defined(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
     }
 }
 
-/// The access to a cell as the access to its bytes (`as_bytes` of
-/// `bytes.lus`), around what `body` makes. `placed` of `memory.lus` says
+/// LUS4019: an empty cell and its bytes are one access to the other at part
+/// 1 only (`lang.md` 2.10).
+fn empty_below_whole(ctx: &mut Ctx, made: &Move, place: &str, part: &Value) -> ElabError {
+    let names = ctx.names();
+    let shown = ctx.show(part, &names);
+    let binder = &made.binder;
+    ElabError::of(
+        Diagnostic::new(
+            codes::ACCESS_NOT_WHOLE,
+            ctx.loc(made.at),
+            format!(
+                "`{binder}` asks `{place}`, which is not known to hold a value, as its bytes \
+                 or as the cell over them, and its access is below part 1: {shown} is here"
+            ),
+        )
+        .with_data("binder", Data::str(binder))
+        .with_data("part", Data::str(shown)),
+    )
+}
+
+/// The access to a cell as the access to its bytes, around what `body`
+/// makes: `as_bytes` of `bytes.lus` at part 1, and `as_full_bytes` below it,
+/// where the cell holds a value. A cell that may be empty is its bytes at
+/// part 1 only. `placed` of `memory.lus` says
 /// first that the address of the cell is aligned for its type, and
 /// `aligned_bytes` states the same of the address of its bytes, so the
 /// way back finds its `Aligned` (`lang.md` 4.6).
@@ -4482,10 +4504,11 @@ fn as_bytes(
     body: Rest<'_>,
 ) -> Elab<TermId> {
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(access), Some(placed), Some(as_bytes), Some(aligned_bytes)) = (
+    let (Some(access), Some(placed), Some(whole_bytes), Some(full_bytes), Some(aligned_bytes)) = (
         builtins.access,
         builtins.placed,
         builtins.as_bytes,
+        builtins.as_full_bytes,
         builtins.aligned_bytes,
     ) else {
         return Err(made.error());
@@ -4496,10 +4519,17 @@ fn as_bytes(
     let Some(args) = arguments_of(ctx, &ty, access, 4)? else {
         return Err(made.error());
     };
-    let [cell, at, _, _] = args.as_slice() else {
+    let [cell, at, content, part] = args.as_slice() else {
         return Err(made.error());
     };
     let place = address_text(ctx, at);
+    let as_bytes = if crate::memory::is_whole(ctx, part)? {
+        whole_bytes
+    } else if held_value(ctx, content)?.is_some() {
+        full_bytes
+    } else {
+        return Err(empty_below_whole(ctx, made, &place, part));
+    };
     // What follows the fact: `held` is the access `placed` gave back here,
     // and none where the fact was stated already and the token stands as
     // it did.
@@ -4669,7 +4699,7 @@ fn as_value(
     let Some(args) = arguments_of(ctx, &ty, access, 4)? else {
         return Err(made.error());
     };
-    let [bytes_ty, raw, content, _] = args.as_slice() else {
+    let [bytes_ty, raw, content, part] = args.as_slice() else {
         return Err(made.error());
     };
     let Some((byte, count)) = array_of(ctx, bytes_ty)? else {
@@ -4677,6 +4707,10 @@ fn as_value(
     };
     let _ = (byte, count, content);
     let nothing = no_byte_defined(ctx, &ty)?;
+    if nothing && !crate::memory::is_whole(ctx, part)? {
+        let place = address_text(ctx, raw);
+        return Err(empty_below_whole(ctx, made, &place, part));
+    }
     let (global, name) = match nothing {
         true => (as_uninit, "as_uninit"),
         false => (as_value, "as_value"),

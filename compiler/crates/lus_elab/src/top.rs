@@ -1441,6 +1441,9 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.bytes", "number", Builtin::Global(id)) => builtins.byte_number = Some(id),
         ("std.bytes", "piece", Builtin::Global(id)) => builtins.byte_piece = Some(id),
         ("std.bytes", "as_bytes", Builtin::Global(id)) => builtins.as_bytes = Some(id),
+        ("std.bytes", "as_full_bytes", Builtin::Global(id)) => {
+            builtins.as_full_bytes = Some(id);
+        }
         ("std.bytes", "as_value", Builtin::Global(id)) => builtins.as_value = Some(id),
         ("std.bytes", "as_uninit", Builtin::Global(id)) => builtins.as_uninit = Some(id),
         // The type of an array, which the checker knows as it knows `Ref`

@@ -514,6 +514,7 @@ impl Walk<'_> {
             b.placed,
             b.below_frozen,
             b.as_bytes,
+            b.as_full_bytes,
             b.as_value,
             b.as_uninit,
         ]

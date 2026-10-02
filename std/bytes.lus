@@ -128,20 +128,36 @@ pub aligned_bytes = function (T: Type, at: Ref(T), aligned: Aligned(T, at))
 // ---- The moves of the checker ----------------------------------------------
 // Where a request asks the bytes of a cell, an access at bytes_of(at) or at a
 // range of it, and the access to the cell is held, the checker writes
-// `as_bytes`. Where a request asks the cell, an access at value_at(raw), and
-// the access at `raw` is held, it writes `as_value`, or `as_uninit` where the
-// bytes are all .Uninit. None is code, and a program has no need to call one.
-// The access to the bytes of a cell is the access to an array of Byte: it is
-// cut by range, split by part and found by its address as any access is.
+// `as_bytes`, or `as_full_bytes` below part 1. Where a request asks the cell,
+// an access at value_at(raw), and the access at `raw` is held, it writes
+// `as_value`, or `as_uninit` where the bytes are all .Uninit. None is code,
+// and a program has no need to call one. The access to the bytes of a cell is
+// the access to an array of Byte: it is cut by range, split by part and found
+// by its address as any access is.
+//
+// An empty cell and its bytes spell one state two ways: .Uninit, and
+// [.Uninit; size(T)]. So an empty cell goes to its bytes, and back, through
+// its whole access only: part 1 (lang.md 2.10). An empty cell below part 1 is
+// neither read nor written.
 
-// The access to a cell is the access to its bytes, at the same part.
+// The whole access to a cell is the whole access to its bytes, whatever the
+// cell holds.
 pub extern as_bytes: tracked function (
     T: Type,
     at: Ref(T),
     content: Content(T),
+    access: Access(at, content),
+) -> (bytes: Access(bytes_of(at), content_bytes(content)));
+
+// The access to a cell that holds a value is the access to its bytes, at the
+// same part.
+pub extern as_full_bytes: tracked function (
+    T: Type,
+    at: Ref(T),
+    item: 0 T,
     part: Part,
-    access: Access(at, content, part),
-) -> (bytes: Access(bytes_of(at), content_bytes(content), part));
+    access: Access(at, .Init(item), part),
+) -> (bytes: Access(bytes_of(at), content_bytes(.Init(item), T = T), part));
 
 // The access to bytes that are a value of T, at an address aligned for T, is
 // the access to a cell of T that holds that value.
@@ -155,14 +171,14 @@ pub extern as_value: tracked function (
     access: Access(raw, bytes, part),
 ) -> (cell: Access(value_at(raw, T = T), from_bytes(valid), part));
 
-// Bytes that nothing defined are an empty cell again, and owe no Valid.
+// Bytes that nothing defined are an empty cell again, and owe no Valid. The
+// access is whole.
 pub extern as_uninit: tracked function (
     T: Type,
     raw: Ref(Array(Byte, size(T))),
-    part: Part,
     aligned: Aligned(T, raw),
-    access: Access(raw, [.Uninit; size(T)], part),
-) -> (cell: Access(value_at(raw, T = T), .Uninit, part));
+    access: Access(raw, [.Uninit; size(T)]),
+) -> (cell: Access(value_at(raw, T = T), .Uninit));
 
 // ---- Copying and freezing --------------------------------------------------
 

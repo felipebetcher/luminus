@@ -625,6 +625,9 @@ pub struct Builtins {
     /// `as_bytes` of `bytes.lus`, the move from the access to a cell to the
     /// access to its bytes (`lang.md` 4.6).
     pub as_bytes: Option<GlobalId>,
+    /// `as_full_bytes` of `bytes.lus`, the same move below part 1, from a
+    /// cell that holds a value.
+    pub as_full_bytes: Option<GlobalId>,
     /// `as_value` of `bytes.lus`, the move from the access to bytes that
     /// are a value to the access to the cell.
     pub as_value: Option<GlobalId>,
