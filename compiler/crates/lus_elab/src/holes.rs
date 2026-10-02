@@ -3697,8 +3697,40 @@ fn closing(
     let Some(kept) = binder_order(&needs) else {
         return Ok(None);
     };
-    // Each term is read again with the locals kept at the places they now
-    // have; the others are never mentioned.
+    // The terms are written with every definition unfolded, and the places
+    // below are new numbers for the locals kept: a definition of a branch is
+    // by the level of its local, so it would be read as said of whatever
+    // local took that number. None is in force while the terms are moved.
+    let aside = cx.swap_defs(lus_core::eval::SavedDefs::default());
+    let moved = at_their_places(
+        cx,
+        scope,
+        (depth, inner),
+        &kept,
+        &types,
+        (goal_term, proofs),
+    );
+    cx.swap_defs(aside);
+    let (goal, written) = moved?;
+    Ok(Some(Closing {
+        goal,
+        hypotheses: written,
+        kept,
+    }))
+}
+
+/// The goal of a closed hole and the proofs it reads, each written with the
+/// locals kept at the places they have as binders of the goal: `kept` in
+/// order, and the parameters of the goal after them. The others are never
+/// mentioned.
+fn at_their_places(
+    cx: &mut Cx,
+    scope: &Scope,
+    (depth, inner): (Lvl, Lvl),
+    kept: &[Lvl],
+    types: &BTreeMap<Lvl, TermId>,
+    (goal_term, proofs): (TermId, Vec<(TermId, bool)>),
+) -> Result<(TermId, Vec<TermId>), CoreError> {
     let mut places: Vec<Value> = (0..depth.0).map(|_| Value::var(Lvl(0))).collect();
     for (place, level) in kept.iter().enumerate() {
         if let Some(slot) = places.get_mut(level.0 as usize) {
@@ -3737,11 +3769,7 @@ fn closing(
     } else {
         pi_over(cx, &binders, goal)
     };
-    Ok(Some(Closing {
-        goal,
-        hypotheses: written,
-        kept,
-    }))
+    Ok((goal, written))
 }
 
 /// A decided hole as a term of a scope, applied to the locals its closed goal
