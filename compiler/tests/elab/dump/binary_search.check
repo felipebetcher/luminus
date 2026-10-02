@@ -1,10 +1,1 @@
-exit 1
-error[LUS2001]: type mismatch: expected `Eq(nth(items, nat(mid), ?52(T, items, values, _'13, read'2, count, count_ok, key, ord, sorted, lower, upper, upper_ok, read, _'12, proof, _'10, _'9, diff, same'3, _'8, _'7, quotient, same'2, _'6, _'5, mid, same'1, _'4, values[..], values[..].got, values[..].same, values[..].access, _'3, _'2, _'1, same, _)), key)`, found `Eq(values[..].got, key)`
-   --> examples/binary_search.lus:120:63
-    |
-120 |                 .Some(value = (index = mid, holds = .Holds(_, same)))
-    |                                                               ^^^^
-    = expected: Eq(nth(items, nat(mid), ?52(T, items, values, _'13, read'2, count, count_ok, key, ord, sorted, lower, upper, upper_ok, read, _'12, proof, _'10, _'9, diff, same'3, _'8, _'7, quotient, same'2, _'6, _'5, mid, same'1, _'4, values[..], values[..].got, values[..].same, values[..].access, _'3, _'2, _'1, same, _)), key)
-    = found: Eq(values[..].got, key)
-    = difference: at = argument 1, the scrutinee, expected = items, found = values[..].got
-1 error
+exit 0

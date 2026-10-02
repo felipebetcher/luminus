@@ -1,73 +1,10 @@
 exit 1
-error[LUS7001]: the kernel refuses a definition the checker accepted: the evidence of a decided hole does not prove its goal
-  --> examples/widths.lus:38:1
-   |
-38 | swap = function (x: u16) -> u16 {
-   | ^^^^
-   = definition: widths.swap
-note: this is a bug in the compiler: the file that shows it is worth reporting
-  --> examples/widths.lus:38:1
-
-error[LUS7001]: the kernel refuses a definition the checker accepted: the evidence of a decided hole does not prove its goal
-  --> examples/widths.lus:42:1
-   |
-42 | whole = function (x: u32) -> u32 {
-   | ^^^^^
-   = definition: widths.whole
-note: this is a bug in the compiler: the file that shows it is worth reporting
-  --> examples/widths.lus:42:1
-
-error[LUS7001]: the kernel refuses a definition the checker accepted: the evidence of a decided hole does not prove its goal
-  --> examples/widths.lus:46:1
-   |
-46 | middle = function (low: u64, high: u64, ordered: Le(nat(low), nat(high))) -> u64 {
-   | ^^^^^^
-   = definition: widths.middle
-note: this is a bug in the compiler: the file that shows it is worth reporting
-  --> examples/widths.lus:46:1
-
-error[LUS7001]: the kernel refuses a definition the checker accepted: the evidence of a decided hole does not prove its goal
-  --> examples/widths.lus:50:1
-   |
-50 | negate = function (x: i8, above: IntLt(int_low(.W8), int(x))) -> i8 {
-   | ^^^^^^
-   = definition: widths.negate
-note: this is a bug in the compiler: the file that shows it is worth reporting
-  --> examples/widths.lus:50:1
-
-error[LUS7001]: the kernel refuses a definition the checker accepted: the evidence of a decided hole does not prove its goal
-  --> examples/widths.lus:61:1
-   |
-61 | half_up = function (x: i32) -> i32 {
-   | ^^^^^^^
-   = definition: widths.half_up
-note: this is a bug in the compiler: the file that shows it is worth reporting
-  --> examples/widths.lus:61:1
-
-error[LUS7001]: the kernel refuses a definition the checker accepted: the evidence of a decided hole does not prove its goal
-  --> examples/widths.lus:67:1
-   |
-67 | double = function (x: i32) -> i64 {
-   | ^^^^^^
-   = definition: widths.double
-note: this is a bug in the compiler: the file that shows it is worth reporting
-  --> examples/widths.lus:67:1
-
-error[LUS7001]: the kernel refuses a definition the checker accepted: the evidence of a decided hole does not prove its goal
-  --> examples/widths.lus:74:1
-   |
-74 | index_of = function (count: i32, some: IntLe(0, int(count))) -> u64 {
-   | ^^^^^^^^
-   = definition: widths.index_of
-note: this is a bug in the compiler: the file that shows it is worth reporting
-  --> examples/widths.lus:74:1
-
 error[LUS7001]: the kernel refuses a definition the checker accepted: the type of this term is not the type its place asks for
-  --> examples/widths.lus:80:5
+  --> examples/widths.lus:79:1
    |
-80 |     bytes: Array(u8, 3) = [202, 15, 250];
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+79 | main = function (host: Host) -> (host) {
+   | ^^^^
    = definition: widths.main
 note: this is a bug in the compiler: the file that shows it is worth reporting
   --> examples/widths.lus:79:1
-8 errors
+1 error

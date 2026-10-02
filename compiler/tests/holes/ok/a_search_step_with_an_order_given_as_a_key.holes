@@ -1,22 +1,29 @@
 hole compiler/tests/holes/ok/a_search_step_with_an_order_given_as_a_key/main.lus:21:21
-  goal Le(nat(lower), nat(upper))
-  hypothesis the `proof` that `.Yes` leaves out at line 18: Lt(nat(lower), nat(upper))
-  hypothesis the hypothesis of the branch `.Yes` at line 18: Eq(lt_u64(a = lower, b = upper), Yes)
+  goal Fits(Sub, upper, lower)
+  hypothesis the `proof` that `.Yes` leaves out at line 18: Less(lower, upper)
+  hypothesis the hypothesis of the branch `.Yes` at line 18: Eq(lt(a = lower, b = upper), Yes)
+  decided
+hole compiler/tests/holes/ok/a_search_step_with_an_order_given_as_a_key/main.lus:21:21
+  goal NotZero(2)
+  hypothesis the `proof` that `.Yes` leaves out at line 18: Less(lower, upper)
+  hypothesis the hypothesis of the branch `.Yes` at line 18: Eq(lt(a = lower, b = upper), Yes)
+  hypothesis the `same` of `upper - lower` at line 21: Is(Sub, diff, upper, lower)
+  hypothesis proof: Eq(2, 0)
   decided
 hole compiler/tests/holes/ok/a_search_step_with_an_order_given_as_a_key/main.lus:21:11
-  goal Lt(add(nat(lower), nat(h)), pow2_64)
-  hypothesis the `proof` that `.Yes` leaves out at line 18: Lt(nat(lower), nat(upper))
-  hypothesis the hypothesis of the branch `.Yes` at line 18: Eq(lt_u64(a = lower, b = upper), Yes)
-  hypothesis the `eq` of `upper - lower` at line 21: Eq(nat(diff), sub(nat(upper), nat(lower)))
-  hypothesis the `eq` of `upper - lower } / 2` at line 21: Eq(nat(h), half(nat(diff)))
+  goal Fits(Add, lower, quotient)
+  hypothesis the `proof` that `.Yes` leaves out at line 18: Less(lower, upper)
+  hypothesis the hypothesis of the branch `.Yes` at line 18: Eq(lt(a = lower, b = upper), Yes)
+  hypothesis the `same` of `upper - lower` at line 21: Is(Sub, diff, upper, lower)
+  hypothesis the `same` of `upper - lower } / 2` at line 21: Is(Div, quotient, diff, 2)
   decided
 hole compiler/tests/holes/ok/a_search_step_with_an_order_given_as_a_key/main.lus:28:37
-  goal Lt(add(nat(mid), 1), pow2_64)
-  hypothesis the `proof` that `.Yes` leaves out at line 18: Lt(nat(lower), nat(upper))
-  hypothesis the hypothesis of the branch `.Yes` at line 18: Eq(lt_u64(a = lower, b = upper), Yes)
-  hypothesis the `eq` of `upper - lower` at line 21: Eq(nat(diff), sub(nat(upper), nat(lower)))
-  hypothesis the `eq` of `upper - lower } / 2` at line 21: Eq(nat(h), half(nat(diff)))
-  hypothesis the `eq` of `lower + { upper - lower } / 2` at line 21: Eq(nat(mid), add(nat(lower), nat(h)))
+  goal Fits(Add, mid, 1)
+  hypothesis the `proof` that `.Yes` leaves out at line 18: Less(lower, upper)
+  hypothesis the hypothesis of the branch `.Yes` at line 18: Eq(lt(a = lower, b = upper), Yes)
+  hypothesis the `same` of `upper - lower` at line 21: Is(Sub, diff, upper, lower)
+  hypothesis the `same` of `upper - lower } / 2` at line 21: Is(Div, quotient, diff, 2)
+  hypothesis the `same` of `lower + { upper - lower } / 2` at line 21: Is(Add, mid, lower, quotient)
   hypothesis the `refutation` that `.No` leaves out at line 25: Not(Eq(at(mid), key))
   hypothesis the hypothesis of the branch `.No` at line 25: Eq(ord.eq(at(mid), key), No)
   hypothesis the `refutation` that `.No` leaves out at line 28: Not(ord.less(key, at(mid)))

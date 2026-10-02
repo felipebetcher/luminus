@@ -1,6 +1,12 @@
+hole compiler/tests/holes/ok/a_forward_declared_function_with_an_inferred_measure/main.lus:11:15
+  goal NotZero(2)
+  hypothesis more: Less(0, n)
+  hypothesis the hypothesis of the branch `.Yes(proof = more)` at line 10: Eq(lt(a = 0, b = n), Yes)
+  hypothesis proof: Eq(2, 0)
+  decided
 hole compiler/tests/holes/ok/a_forward_declared_function_with_an_inferred_measure/main.lus:11:5
-  goal Lt(sub(nat(h), 0), sub(nat(n), 0))
-  hypothesis more: Lt(0, nat(n))
-  hypothesis the hypothesis of the branch `.Yes(proof = more)` at line 10: Eq(lt_u64(a = 0, b = n), Yes)
-  hypothesis the `eq` of `n / 2` at line 11: Eq(nat(h), half(nat(n)))
+  goal Lt(sub(nat(quotient), 0), sub(nat(n), 0))
+  hypothesis more: Less(0, n)
+  hypothesis the hypothesis of the branch `.Yes(proof = more)` at line 10: Eq(lt(a = 0, b = n), Yes)
+  hypothesis the `same` of `n / 2` at line 11: Is(Div, quotient, n, 2)
   decided

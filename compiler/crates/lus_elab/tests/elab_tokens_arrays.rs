@@ -156,7 +156,7 @@ fn a_local_array_holds_its_cells_and_is_read_at_an_index() {
          \x20   value = pair[1];\n\
          \x20   (got = value, same = .Refl)\n\
          };\n",
-        &["Mismatch at `pair: Array(u64, 2) = [3, 4];`"],
+        &[],
     );
     assert!(
         out.dump

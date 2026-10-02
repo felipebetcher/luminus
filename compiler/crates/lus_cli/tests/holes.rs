@@ -47,10 +47,6 @@ const WAITS_OK: &[(&str, &str)] = &[
     ),
     ("a_const_in_runtime_code", A_CONST_OF_TWO_LITERALS),
     (
-        "a_forward_declared_function_with_an_inferred_measure",
-        THE_KERNEL_ON_A_QUOTIENT,
-    ),
-    (
         "a_measure_after_a_test_that_does_not_go_down",
         THE_KERNEL_ON_A_DIVISION_IN_A_BRANCH,
     ),
@@ -58,16 +54,7 @@ const WAITS_OK: &[(&str, &str)] = &[
         "a_measure_from_a_u64_state",
         THE_KERNEL_ON_A_DIVISION_IN_A_BRANCH,
     ),
-    (
-        "a_search_step_with_an_order_given_as_a_key",
-        "the kernel to accept the evidence of a hole decided over `Int`: it refuses the laws of \
-         the signed instances of `ord.lus` (`lang.md` 3.1)",
-    ),
     ("a_sum_over_a_binding_of_a_million", A_CONST_OF_A_SUM),
-    (
-        "an_outer_loop_whose_second_candidate_goes_down",
-        THE_KERNEL_ON_A_QUOTIENT,
-    ),
     (
         "an_unknown_function_of_no_parameter_from_its_call",
         A_CONST_OF_A_SUM,
@@ -85,11 +72,6 @@ const A_DIVISION_IN_A_BRANCH: &str = "a division in a branch of a `match`: the c
 /// and 2.12).
 const THE_KERNEL_ON_A_DIVISION_IN_A_BRANCH: &str = "the kernel to accept a division after a \
      binding with exits: it refuses the function, LUS7001";
-
-/// What a case whose hole reads the equation a `/` leaves waits for
-/// (`lang.md` 2.12 and 3.1).
-const THE_KERNEL_ON_A_QUOTIENT: &str = "the kernel to accept the evidence of a hole that reads \
-     the equation of a quotient by a literal: it refuses it, LUS7001";
 
 /// What a case that writes `const { 4000 + 96 }` waits for (`lang.md` 2.11
 /// and 2.15).

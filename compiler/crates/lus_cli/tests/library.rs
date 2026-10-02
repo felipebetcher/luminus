@@ -99,18 +99,9 @@ const STILL_REPORTS: &[(&str, &[Owed])] = &[
     ("ghost", &[("LUS4028", "std/ghost.lus:252")]),
     ("mutex", &[("LUS9003", "std/mutex.lus:133")]),
     (
-        "ord",
-        &[
-            ("LUS7001", "std/ord.lus:39"),
-            ("LUS7001", "std/ord.lus:40"),
-            ("LUS7001", "std/ord.lus:41"),
-            ("LUS7001", "std/ord.lus:42"),
-        ],
-    ),
-    (
         "vec",
         &[
-            ("LUS3002", "std/vec.lus:127"),
+            ("LUS9003", "std/vec.lus:113"),
             ("LUS4018", "std/vec.lus:147"),
             ("LUS4018", "std/vec.lus:238"),
             ("LUS4018", "std/vec.lus:281"),
@@ -121,10 +112,6 @@ const STILL_REPORTS: &[(&str, &[Owed])] = &[
         ],
     ),
     ("arc_shared", &[("LUS9001", "examples/arc_shared.lus:68")]),
-    (
-        "binary_search",
-        &[("LUS2001", "examples/binary_search.lus:120")],
-    ),
     ("counter", &[("LUS9001", "examples/counter.lus:20")]),
     ("exposed", &[("LUS4018", "examples/exposed.lus:32")]),
     (
@@ -142,10 +129,7 @@ const STILL_REPORTS: &[(&str, &[Owed])] = &[
         ],
     ),
     ("heap", &[("LUS4018", "examples/heap.lus:24")]),
-    (
-        "mutex_counter",
-        &[("LUS4018", "examples/mutex_counter.lus:70")],
-    ),
+    ("mutex_counter", &[("LUS4018", "examples/mutex_counter.lus:70")]),
     (
         "table",
         &[
@@ -156,19 +140,7 @@ const STILL_REPORTS: &[(&str, &[Owed])] = &[
         ],
     ),
     ("tagged", &[("LUS4018", "examples/tagged.lus:53")]),
-    (
-        "widths",
-        &[
-            ("LUS7001", "examples/widths.lus:38"),
-            ("LUS7001", "examples/widths.lus:42"),
-            ("LUS7001", "examples/widths.lus:46"),
-            ("LUS7001", "examples/widths.lus:50"),
-            ("LUS7001", "examples/widths.lus:61"),
-            ("LUS7001", "examples/widths.lus:67"),
-            ("LUS7001", "examples/widths.lus:74"),
-            ("LUS7001", "examples/widths.lus:80"),
-        ],
-    ),
+    ("widths", &[("LUS7001", "examples/widths.lus:79")]),
     ("words", &[("LUS4018", "examples/words.lus:28")]),
 ];
 

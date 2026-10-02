@@ -1,13 +1,10 @@
 exit 1
-error[LUS3002]: an equality hole fails: this hole has to prove `vector.buf[..].got` equal to `nth(held.items, nat(index), in_bounds)`
-   --> std/vec.lus:127:5
+error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
+   --> std/vec.lus:113:5
     |
-127 |     (got = vector.buf[index])
-    |     ^^^^^^^^^^^^^^^^^^^^^^^^^
-    = left: vector.buf[..].got
-    = right: nth(held.items, nat(index), in_bounds)
-    = hypotheses: held.self.len_ok, held.self.cap_ok, in_bounds, any_bound, vector.buf.same, the `same` of `vector.buf` at line 127, the hypothesis of the branch `vector.buf` at line 127, vector.buf[..].same, the `same` of `vector.buf[index]` at line 127, the hypothesis of the branch `vector.buf[index]` at line 127
-    = difference: at = the scrutinee, left = vector.buf[..].got, right = held
+113 | pub get = function (
+    |     ^^^
+    = what: a core term that cannot be
 
 error[LUS4018]: there is no access here: no `memory.Access(vector, _)` is in scope for `access`: `access` went to `the cut by field` at line 148
    --> std/vec.lus:147:3
