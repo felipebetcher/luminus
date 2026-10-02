@@ -78,7 +78,6 @@ const STILL_REPORTS: &[(&str, &[Owed])] = &[
             ("LUS4018", "std/arc.lus:672"),
             ("LUS2018", "std/arc.lus:770"),
             ("LUS4023", "std/arc.lus:1005"),
-            ("LUS4018", "std/arc.lus:1086"),
             ("LUS3001", "std/arc.lus:1280"),
         ],
     ),
@@ -101,12 +100,7 @@ const STILL_REPORTS: &[(&str, &[Owed])] = &[
         ],
     ),
     ("arc_shared", &[("LUS3001", "examples/arc_shared.lus:85")]),
-    ("flag", &[("LUS4018", "examples/flag.lus:157")]),
     ("halves", &[("LUS7001", "examples/halves.lus:71")]),
-    (
-        "mutex_counter",
-        &[("LUS4018", "examples/mutex_counter.lus:70")],
-    ),
     (
         "table",
         &[
