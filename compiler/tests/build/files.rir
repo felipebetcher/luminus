@@ -1,0 +1,39 @@
+variant niche Option_ptr { None; Some(ptr); }
+variant Dec { Yes; No; }
+symbol fopen(ptr, ptr) -> Option_ptr
+symbol puts(const ptr) -> int
+symbol fclose(ptr) -> i32
+string s0 = "/dev/null"
+string s1 = "r"
+string s2 = "cannot open /dev/null"
+string s3 = "opened and closed /dev/null"
+string s4 = "cannot close /dev/null"
+
+function examples_dfiles_dmain() -> () {
+b0():
+    v0 = string s0
+    v1 = string s1
+    v2 = callsymbol fopen(v0, v1)
+    switch v2 { None => b1, Some => b2 }
+b1():
+    v4 = string s2
+    v5 = callsymbol puts(v4)
+    return
+b2(v3: ptr):
+    v6 = callsymbol fclose(v3)
+    v7 = const i32 0
+    v8 = compare eq i32 v6, v7 : Dec
+    switch v8 { Yes => b3, No => b4 }
+b3():
+    v9 = string s3
+    v10 = callsymbol puts(v9)
+    jump b5()
+b4():
+    v11 = string s4
+    v12 = callsymbol puts(v11)
+    jump b5()
+b5():
+    return
+}
+
+main = examples_dfiles_dmain
