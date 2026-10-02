@@ -331,3 +331,106 @@ fn the_kernel_checks_a_hole_on_depth() {
     let codes = lus_testkit::with_big_stack(|| codes_of("depth", &library, main));
     assert_eq!(codes, Vec::<String>::new());
 }
+
+/// While the `Opened` of an `.Atomic` invariant is held, tracked calls, a
+/// statement on an erased value, a binding with a pattern that one
+/// constructor fits, one instruction and `resolve` stand (`lang.md` 4.8),
+/// and what runs after the `close` is not under the invariant. The checker
+/// and the kernel both walk the function, and both accept it. With a
+/// second instruction before the `close` the checker gives LUS4024, and
+/// the kernel is not asked about a definition with an error.
+#[test]
+fn the_kernel_admits_what_stands_while_an_atomic_invariant_is_open() {
+    let library = [
+        (
+            "prelude.lus",
+            "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
+             pub Unit = 0 type { pub Unit };\n\
+             pub Eq = type (T: Type, left: T, right: T) {\n\
+             \x20   pub Refl: Self(left, left),\n\
+             };\n",
+        ),
+        (
+            "machine.lus",
+            "pub extern u64: * Type;\n\
+             pub extern work: function (a: u64) -> u64;\n",
+        ),
+        (
+            "invariant.lus",
+            "pub extern ThreadId: 0 Type;\n\
+             pub extern Name: 0 Type;\n\
+             pub Kind = 0 type {\n\
+             \x20   pub Atomic,\n\
+             \x20   pub Local(thread: ThreadId),\n\
+             \x20   pub Sequential,\n\
+             };\n\
+             pub extern Token: tracked Type;\n\
+             pub Held = tracked type { pub Held(token: Token) };\n\
+             pub extern Mask: function (thread: ThreadId, bound: Nat) -> tracked Type;\n\
+             pub extern Invariant: function (name: Name, kind: Kind, level: Nat) -> 0 Type;\n\
+             pub extern Opened: function (name: Name, kind: Kind, thread: ThreadId, bound: Nat)\n\
+             \x20   -> tracked Type;\n\
+             pub extern open: tracked function (\n\
+             \x20   name: Name, kind: Kind, level: Nat, thread: ThreadId, bound: Nat,\n\
+             \x20   handle: Invariant(name, kind, level), mask: Mask(thread, bound),\n\
+             ) -> (inside: Token, opened: Opened(name, kind, thread, bound),\n\
+             \x20     mask: Mask(thread, level));\n\
+             pub extern close: tracked function (\n\
+             \x20   name: Name, kind: Kind, level: Nat, thread: ThreadId, bound: Nat,\n\
+             \x20   handle: Invariant(name, kind, level),\n\
+             \x20   opened: Opened(name, kind, thread, bound),\n\
+             \x20   inside: Token, mask: Mask(thread, level),\n\
+             ) -> (mask: Mask(thread, bound));\n\
+             pub extern step: tracked function (inside: Token) -> (inside: Token);\n\
+             pub extern wrap: tracked function (inside: Token) -> (held: Held);\n",
+        ),
+        (
+            "atomic.lus",
+            "(Token) = std.invariant;\n\
+             pub extern load: function (at: u64, inside: Token) -> (value: u64, inside: Token);\n\
+             pub extern store: function (at: u64, value: u64, inside: Token)\n\
+             \x20   -> (inside: Token);\n",
+        ),
+        (
+            "prophecy.lus",
+            "pub extern Prophecy: tracked Type;\n\
+             pub extern resolve: function (value: u64, prophecy: Prophecy)\n\
+             \x20   -> (prophecy: Prophecy);\n",
+        ),
+    ];
+    let names = "(Nat, Eq) = std.prelude;\n\
+         (u64, work) = std.machine;\n\
+         (ThreadId, Name, Token, Held, Mask, Invariant, Opened, open, close, step, wrap)\n\
+         \x20   = std.invariant;\n\
+         (load, store) = std.atomic;\n\
+         (Prophecy, resolve) = std.prophecy;\n";
+    let read = |second: &str| {
+        format!(
+            "{names}\
+             read = function (cell: u64, name: Name, level: Nat, thread: ThreadId, bound: Nat,\n\
+             \x20   shared: Invariant(name, .Atomic, level), top: Mask(thread, bound),\n\
+             \x20   same: Eq(cell, cell), prophecy: Prophecy)\n\
+             \x20   -> (value: u64, told: Prophecy, mask: Mask(thread, bound)) {{\n\
+             \x20   first = work(a = cell);\n\
+             \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
+             \x20   (inside = stepped) = step(inside = held);\n\
+             \x20   .Refl = same;\n\
+             \x20   depth: 0 Nat = level;\n\
+             \x20   (held = wrapped) = wrap(inside = stepped);\n\
+             \x20   .Held(token = inner) = wrapped;\n\
+             \x20   (value = found, inside = after) = load(at = first, inside = inner);\n\
+             \x20   (prophecy = known) = resolve(value = found, prophecy = prophecy);\n\
+             {second}\
+             \x20   (mask = back) = close(handle = shared, opened = key, inside = last, mask = low);\n\
+             \x20   more = work(a = found);\n\
+             \x20   (value = more, told = known, mask = back)\n\
+             }};\n"
+        )
+    };
+    let one = read("\x20   (inside = last) = step(inside = after);\n");
+    let codes = lus_testkit::with_big_stack(|| codes_of("atomic_one", &library, &one));
+    assert_eq!(codes, Vec::<String>::new());
+    let two = read("\x20   (inside = last) = store(at = first, value = found, inside = after);\n");
+    let codes = lus_testkit::with_big_stack(|| codes_of("atomic_two", &library, &two));
+    assert_eq!(codes, vec!["LUS4024".to_string()]);
+}
