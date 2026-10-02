@@ -147,7 +147,20 @@ fn check_depth(lay: &Lay) -> Result<(), BuildError> {
 /// True when the text form can write this name: a letter or `_`, then letters,
 /// digits and `_`, and not one of the words that name a type.
 pub fn is_name(name: &str) -> bool {
-    if matches!(name, "i64" | "i8" | "byte" | "ptr" | "code" | "int") {
+    if matches!(
+        name,
+        "i64"
+            | "i32"
+            | "i16"
+            | "i8"
+            | "byte"
+            | "ptr"
+            | "code"
+            | "int"
+            | "const"
+            | "signed"
+            | "unaligned"
+    ) {
         return false;
     }
     let mut bytes = name.bytes();
@@ -280,7 +293,7 @@ impl Builder {
         let mut todo: Vec<&Datum> = leaves.iter().collect();
         while let Some(datum) = todo.pop() {
             match datum {
-                Datum::I64(_) | Datum::Null => {}
+                Datum::I64(_) | Datum::Int { .. } | Datum::Null => {}
                 Datum::String(id) => {
                     if self.program.string(*id).is_none() {
                         return Err(unknown("string", id.index()));
@@ -451,7 +464,7 @@ impl Builder {
         match lay.innermost().0 {
             Lay::Leaf(ty) => self.check_ty(*ty),
             Lay::Struct(id) => self.check_layout(*id),
-            Lay::Array { .. } => Ok(()),
+            Lay::Array { .. } | Lay::Unaligned(_) => Ok(()),
         }
     }
 
@@ -469,7 +482,7 @@ impl Builder {
     /// Says that a C type names only what the program has.
     fn check_ctype(&self, ctype: CType) -> Result<(), BuildError> {
         match ctype {
-            CType::Int | CType::ConstPtr => Ok(()),
+            CType::Int | CType::ConstPtr | CType::Signed(_) => Ok(()),
             CType::Leaf(ty) => self.check_ty(ty),
             CType::Struct(id) => self.check_layout(id),
         }
@@ -702,6 +715,11 @@ impl FunctionBuilder<'_> {
             },
             Op::SizeOf(lay) | Op::Slot(lay) | Op::Alloca { of: lay, .. } => self.check_lay(lay),
             Op::Add { .. } | Op::Sub { .. } | Op::Mul { .. } | Op::ShiftRight { .. } => Ok(()),
+            Op::Const { .. } | Op::Int { .. } | Op::Convert { .. } => Ok(()),
+            Op::IntChecked { option, .. } | Op::ConvertChecked { option, .. } => {
+                self.check_variant(*option)
+            }
+            Op::IntCompare { dec, .. } => self.check_variant(*dec),
             Op::AddChecked { option, .. } | Op::MulChecked { option, .. } => {
                 self.check_variant(*option)
             }
@@ -738,8 +756,6 @@ impl FunctionBuilder<'_> {
             | Op::Offset { .. }
             | Op::Expose { .. }
             | Op::FromExposed { .. }
-            | Op::Narrow { .. }
-            | Op::Widen { .. }
             | Op::ByteOf { .. }
             | Op::NumberOf { .. }
             | Op::Freeze { .. }
@@ -811,7 +827,7 @@ impl FunctionBuilder<'_> {
         match lay.innermost().0 {
             Lay::Leaf(ty) => self.check_ty(*ty),
             Lay::Struct(id) => self.check_layout(*id),
-            Lay::Array { .. } => Ok(()),
+            Lay::Array { .. } | Lay::Unaligned(_) => Ok(()),
         }
     }
 
@@ -944,6 +960,7 @@ mod tests {
                 to: params[0],
                 value: sum[0],
                 volatile: false,
+                unaligned: false,
             })
             .expect("store has no result");
         assert!(nothing.is_empty());

@@ -1,7 +1,8 @@
 //! Size, alignment and field offsets of a layout, per target.
 //!
 //! `lang.md` section 5: a struct is laid out as the C compiler of the target
-//! does, and `[T; n]` is `n` times `T` with the alignment of `T`. Everything
+//! does, `[T; n]` is `n` times `T` with the alignment of `T`, and what is
+//! marked as at alignment 1 has the size it has and that alignment. Everything
 //! here comes from one table of scalars ([`Target::scalar`]) and one struct
 //! rule ([`struct_layout`]), so a scalar of another size is one new row in
 //! that table and nothing else.
@@ -41,10 +42,13 @@ impl Target {
     }
 
     /// The size and alignment of one scalar, or `None` for a variant, whose
-    /// layout needs the program. A new scalar (`I8`, `I32`) is one new row.
+    /// layout needs the program. An integer has its width, and its alignment
+    /// is its size on both targets (`lang.md` 5).
     pub fn scalar(self, ty: Ty) -> Option<SizeAlign> {
         let (arm64_apple, x86_64_linux) = match ty {
             Ty::I64 => (SizeAlign::new(8, 8), SizeAlign::new(8, 8)),
+            Ty::I32 => (SizeAlign::new(4, 4), SizeAlign::new(4, 4)),
+            Ty::I16 => (SizeAlign::new(2, 2), SizeAlign::new(2, 2)),
             Ty::I8 | Ty::Byte => (SizeAlign::new(1, 1), SizeAlign::new(1, 1)),
             Ty::Ptr => (SizeAlign::new(8, 8), SizeAlign::new(8, 8)),
             Ty::Code => (SizeAlign::new(8, 8), SizeAlign::new(8, 8)),
@@ -275,15 +279,18 @@ impl Layouts {
 
     /// The size and alignment of what a place in memory holds. An array is its
     /// element as many times as it has elements, with the element's alignment;
-    /// one whose size does not fit in a machine word has none.
+    /// one whose size does not fit in a machine word has none. What is at
+    /// alignment 1 has the size it has, and that alignment.
     pub fn of_lay(&self, lay: impl std::borrow::Borrow<Lay>) -> Option<SizeAlign> {
-        let (inner, times) = lay.borrow().innermost();
+        let lay = lay.borrow();
+        let (inner, times) = lay.innermost();
         let one = match inner {
             Lay::Leaf(ty) => self.of_ty(*ty)?,
             Lay::Struct(id) => self.of_layout(*id)?,
-            Lay::Array { .. } => return None,
+            Lay::Array { .. } | Lay::Unaligned(_) => return None,
         };
-        Some(SizeAlign::new(one.size.checked_mul(times?)?, one.align))
+        let align = if lay.is_unaligned() { 1 } else { one.align };
+        Some(SizeAlign::new(one.size.checked_mul(times?)?, align))
     }
 
     /// The fields of a struct layout, or `None` when no layout has that id.
@@ -302,6 +309,8 @@ impl Layouts {
 pub enum Scalar {
     /// A machine word: a number, or the tag of a variant.
     Word(u64),
+    /// An integer of another width, as its bits.
+    Int(Ty, u64),
     /// The null address.
     Null,
     /// The address of a string constant.
@@ -317,6 +326,7 @@ impl Scalar {
     pub fn ty(self) -> Ty {
         match self {
             Scalar::Word(_) => Ty::I64,
+            Scalar::Int(ty, _) => ty,
             Scalar::Null | Scalar::String(_) | Scalar::Data(_) => Ty::Ptr,
             Scalar::Code(_) => Ty::Code,
         }
@@ -357,6 +367,7 @@ impl Layouts {
                     }
                 }
                 Work::One(Lay::Array { of, count }, at) => work.push(Work::Many(of, *count, at)),
+                Work::One(Lay::Unaligned(of), at) => work.push(Work::One(of, at)),
                 // An element with no leaf is not walked, however many there
                 // are.
                 Work::Many(of, left, at) => {
@@ -391,6 +402,10 @@ impl Layouts {
                 let (variant, ctor, fields) = match datum {
                     Datum::I64(word) => {
                         out.push((at, Scalar::Word(*word)));
+                        continue;
+                    }
+                    Datum::Int { ty, bits } => {
+                        out.push((at, Scalar::Int(*ty, *bits)));
                         continue;
                     }
                     Datum::Null => {
@@ -486,7 +501,7 @@ impl<'a> Walk<'a> {
                     // A variant is a value of its own, laid out before the
                     // struct that holds it.
                     Lay::Leaf(Ty::Variant(id)) => kids.push(variant_node(*id, layout_count)),
-                    Lay::Leaf(_) | Lay::Array { .. } => {}
+                    Lay::Leaf(_) | Lay::Array { .. } | Lay::Unaligned(_) => {}
                     Lay::Struct(id) => {
                         let index = id.index() as usize;
                         if index >= layout_count {
@@ -612,12 +627,14 @@ impl<'a> Walk<'a> {
                 Lay::Leaf(ty) => self.of_ty(*ty)?,
                 Lay::Struct(id) => self.laid_out_layout(*id)?,
                 // `innermost` never stops at an array.
-                Lay::Array { .. } => return Err(LayoutError::Overflow),
+                Lay::Array { .. } | Lay::Unaligned(_) => return Err(LayoutError::Overflow),
             };
             let size = times
                 .and_then(|times| one.size.checked_mul(times))
                 .ok_or(LayoutError::Overflow)?;
-            sizes.push(SizeAlign::new(size, one.align));
+            // A field at alignment 1 sits right after the one before it.
+            let align = if field.is_unaligned() { 1 } else { one.align };
+            sizes.push(SizeAlign::new(size, align));
         }
         let found = struct_layout(&sizes)?;
         self.put_layout(index, found.size_align(), Some(found))

@@ -50,6 +50,20 @@ Found by the sixth pass, and not fixed:
   `Nat` and carries `x >= 0`, or for an `Int` and carries nothing, and the
   problem says which. **`size(T)` and `align(T)`** at a closed `T` are
   numbers in both checkers, by the layouts of section 5.
+- **2.13**: a some-type and a record of the same fields are two types;
+  equality "up to renaming of fields" does not rename `self`. **2.10**: the
+  cell of a local stands only as a binding, which gives its frame mark an
+  end, and a cut taken apart is bound first. **Rule 6 of 1.3**: `x: tracked
+  T` with `T: Type` makes its function an action by type. **3.8**: a
+  declared type of class `*` or `0` that the list does not name is
+  objective; 3.8 and the row of LUS4028 still say "class `*`" and "`0
+  Type`" where the rule is any sort; "a call of a definition that does not
+  reduce when its body is" is not what the checkers do (not decided, in
+  3.8; an atom, in 3.6). **3.6**: for a `type` only its fields reach, for a
+  declared former its type parameters; a `Mask` whose bound is an earlier
+  field is refused (LUS3006). LUS3006 is a content that reaches a `Mask` at
+  or above the level, not "an invariant of its own level". **Section 8**
+  has no LUS4027, and needs none: `Runs` says it with a type.
 - **4.9, a prophecy is resolved beside the instruction.** `prophecy.resolve`
   stands between `open` and `close` with the one atomic instruction and is
   not counted by LUS4024. **4.10**: `fetch_add` and `fetch_sub` owe that
@@ -62,6 +76,9 @@ Found by the sixth pass, and not fixed:
 
 ## `docs/scratchpad/classes/lib/`, taken by the next agent that writes it
 
+- **`ghost.lus:252`, `step`** captures `from: S` with `S: 0 Type` and no
+  `Objective(S)` in scope (LUS4028, reported in every file that imports
+  it): the lambda takes `from` as a binder, or the fact is in scope.
 - **`atomic.lus`, `fetch_add` and `fetch_sub`** owe that the rule has no
   `.Held` value, `no_turn`, and not only that the present value is `.Open`:
   an update may land right after a `.Held` write that is not the last. The
@@ -143,11 +160,19 @@ Found by the sixth pass, and not fixed:
   are no cells yet: `.ref` of one is LUS9001. A constructor through a
   some-type whose parameter nothing fixes says "cannot work out `?1`".
   The CLI holds the lock of stderr while the worker runs.
-- **`lus_core/src/objective.rs`** takes a type known to be of class `1`
-  as objective. A `1 type` that holds a token is not: `Vec` holds an
-  `Access`. No class is objective by itself (`Dec(In(v))` is of class
-  `*`): a `type` is read field by field, erased fields too, and no type
-  variable is decided.
+- **The rules of invariants, not started**: LUS4024 while an `.Atomic` or
+  `.Sequential` invariant is open (the check has to follow the use of the
+  `Opened`, in `check/usage.rs`, since after `close` the variable is still
+  in scope; `prophecy.resolve` stands beside the instruction); LUS4025, a
+  `Mask`, `RootMask`, `Opened` or `Above` stored (the walk of `depth.rs` is
+  a model for "mentions"; the last three need builtins); LUS4026, the
+  orders an instruction admits (no constant, no row); the `RootMask` of
+  `main`. LUS4027 is not needed: `Runs` says it.
+- **`Objective` and `depth`, left**: a call of a definition that does not
+  reduce is not decided, and an atom for `depth`; `depth(P)` outside
+  `Lt(depth(P), level)` is an atom; the check of LUS4028 reads variables in
+  scope and not fields of records; a loop is not checked as a lambda is.
+  A hole of `Splits` is not decided in `holes.rs`.
 - **The integers of the new `machine.lus`**: `Integer(sign, width)` as a
   declared, injective former with `u8` to `i64` unfolded; the keys of an
   operation found from an operand; the operators mapped to `add_exact` and
@@ -157,10 +182,6 @@ Found by the sixth pass, and not fixed:
   3.1, `div` and `rem` by any literal, `mul` by a literal, the `Int`
   functions, `Int` unknowns with no bound, `int(x)` of an unsigned `x` as
   `nat(x)`, `size` and `align` closed where layouts are known.
-- **A hole of `Objective(P)`** is not decided (LUS3007 is not raised): it
-  needs a kind of evidence the kernel accepts. `mutex.lus` waits for it.
-  LUS4028 shows the variable and not the part of its type that is not
-  objective; a local function's captures are not checked.
 - **Marks and defaults, left**: `x: tracked T` at an instance of class `*`
   is still counted, and is a mention; `x: 1 T` is not checked at each
   instance; a default on an implicit binder of an erased callee goes in
@@ -284,39 +305,39 @@ Found by the sixth pass, and not fixed:
 
 ## `compiler/`, taken by the next agent of the kernel lane
 
-- **A list given for an array**: the kernel takes a length that converts or
-  an `Eq(length(v), n)` in scope. The rule reads `length` through `.Nil`,
-  `.Cons`, `[e; k]`, `append`, `take`, `drop`, `update`, `contents` and a
-  term of type `Array(T, m)`, and gives the equality to 3.1.
-- **`copy` of `ghost.lus`** is refused: `algebra.core(value)` in its result
-  type, a call through a field of a binder of a type of class `0`, is "a
-  call that is no term". Who is wrong is not settled.
-- **A cell, a cut, or the address of a dependent field** is typed only
-  where its place states the type; as the direct body of a function, a
-  scrutinee or a call head it is refused as malformed. The elaborator has
-  to bind each. **The old passes of lends and contents** still walk bodies
-  with forms, and type terms again in a context with no definition of a
-  branch; only the binding of a call is fixed. **The frame mark** is told
-  by its place only in typing; the marks walk is looser. **The core carries
-  no visibility**, so the kernel cuts any type of one constructor; LUS4022
-  is the elaborator's alone.
-- **`lus_cli/tests/kernel_library.rs`** runs the kernel on every accepted
-  declaration of the library named by `LUS_LIBRARY`, and lists the
-  refusals it expects: 21 today, 18 of them a list for an array that the
-  library still writes as a bare list, `malloc` (the core's table),
-  `Rest` of `vec.lus` (the elaborator names the value of a dependent cell
-  by its field), `copy`. With the variable unset it reads nothing.
+- **`Evidence::Objective` and `Evidence::Depth`** are refused: one arm in
+  `arith.rs` that implements no rule. For the first, run the judgment of
+  3.8 on `P` with the `X` of every stored hypothesis `Objective(X)` as
+  known. For the second, compute what `P` reaches by 3.6 in order (fields,
+  constructors, a former's type parameters, `Give`, `Get` then the bound
+  of a `Trade`) and check case `i` against `Lt(bound_i, level)`; with no
+  reach, one case for `Lt(0, level)`. Two tests in `lus_cli/tests/kernel.rs`
+  are ignored for them. Whether the kernel has the rule of what a lambda
+  captures at all (LUS4028) is not checked.
 - **`size(T)` and `align(T)`** at a closed `T` are atoms; they are numbers,
   by the layouts of section 5. `1` on a type known to be used once is
   LUS2018 in the text.
-- **`check` with no name** is what `mutants.rs`, `evidence.rs` and
-  `strict.rs` call; it reads every tuple as a record. `tests/source.rs`
-  filters the refusals of the three instances of its library; it flips
-  when the core's table is fixed. `matching::refine` pushes a twin without
-  the content `push_twin_holding` keeps.
-- **Left by the writer of the classes**: a call is read before its caller
-  unfolds it, and no caller was audited; a `match` under a `let` in result
-  position is not checked branch by branch.
+- **The length of a `take`** is read as its count only where 3.1 decides
+  `Le(count, length(items))`; the prelude now proves `length_take_any`,
+  with no premise. `Array` lengths in conversion are compared by
+  conversion only, where 3.4 asks 3.1. No hand-built core test has a
+  variable of type `Array(T, m)` under a list function.
+- **The passes that evaluate `binder.ty` directly** (`tuple_type`,
+  `memory_field`, parts of `marks`, `lends`, `contents`) refuse a computed
+  tuple type as malformed; they go through `eval::binder_type`.
+  `matching::refine` pushes a twin without the content `push_twin_holding`
+  keeps (`Context::push` in `typing.rs`); the three failing tests of
+  `tests/contents.rs` may show it. **The old passes of lends and
+  contents** still walk bodies with forms. **The frame mark** is told by
+  its place only in typing. **The core carries no visibility**, so the
+  kernel cuts any type of one constructor; LUS4022 is the elaborator's.
+- **`lus_cli/tests/kernel_library.rs`** expects 17 refusals: 15 for a list
+  given for an array (the elaborator still writes a binder `0 Array(T, n)`
+  into the core as a bare list), `malloc` (the core's table) and `Rest` of
+  `vec.lus` (the elaborator names the value of a dependent cell by its
+  field).
+- **`lus_decide` is a dependency of the kernel** now: it proposes the
+  certificate of a length, and the kernel's own checker runs it.
 
 ## `model/`, taken by the next agent that writes it
 

@@ -20,6 +20,7 @@ use lus_core::arith::linear::{BigInt, Linear, Unknown};
 use lus_core::ids::{GlobalId, Mark, Origin, TermId};
 use lus_core::signature::GlobalKind;
 use lus_core::store::{Evidence, LexCase};
+use lus_core::term::SOME_VALUE;
 use lus_elab::{DiskFiles, collect, load};
 use lus_kernel::typing::check_global;
 use lus_kernel::{Kernel, Refusal, Why};
@@ -1017,8 +1018,17 @@ fn through_the_checker(name: &str, text: &str) -> Result<(), Vec<Refusal>> {
             .iter()
             .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
             .collect();
-        let cx = run.ctx().cx();
-        lus_kernel::check(cx.store(), cx.signature(), run.check_info(), &globals)
+        let ctx = run.ctx();
+        let cx = ctx.cx();
+        // `self` is the name of the value of a some-type (`lang.md` 2.3).
+        let some_value = |name| ctx.text_of(name) == SOME_VALUE;
+        lus_kernel::check_named(
+            cx.store(),
+            cx.signature(),
+            run.check_info(),
+            &globals,
+            &some_value,
+        )
     });
     let _ = std::fs::remove_dir_all(&dir);
     answer

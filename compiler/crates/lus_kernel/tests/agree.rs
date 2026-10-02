@@ -20,8 +20,8 @@ use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConI
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{FixKind, PiClass, SortClass, Term, Unfold};
-use lus_core::testing::{Arm, Prelude};
+use lus_core::term::{FixKind, PiClass, SOME_VALUE, SortClass, Term, Unfold};
+use lus_core::testing::{Arm, Builder, Prelude};
 use lus_core::value::{Env as CoreEnv, Value as CoreValue};
 use lus_kernel::conv::conv;
 use lus_kernel::eval::{eval, whnf};
@@ -904,8 +904,11 @@ fn refused_by_both(
     info: &CheckInfo,
     globals: &[GlobalId],
     core_refuses: bool,
+    names: &Builder,
 ) {
-    let kernel = lus_kernel::check(cx.store(), cx.signature(), info, globals);
+    // `self` is the name of the value of a some-type (`lang.md` 2.3).
+    let some_value = |name| names.text(name) == SOME_VALUE;
+    let kernel = lus_kernel::check_named(cx.store(), cx.signature(), info, globals, &some_value);
     match (core_refuses, kernel) {
         (true, Err(_)) | (false, Ok(())) => {}
         (true, Ok(())) => {
@@ -1012,7 +1015,7 @@ fn passes(findings: &mut Findings) {
         let mut cx = p.b.take_cx();
         let mut info = answers(&cx, add);
         let core_refuses = usage_refuses(&mut cx, &mut levels, &mut info, &globals);
-        refused_by_both(findings, case, &cx, &info, &globals, core_refuses);
+        refused_by_both(findings, case, &cx, &info, &globals, core_refuses, &p.b);
     }
 
     // Usage of what is erased: a runtime `match` on a ghost boolean, which
@@ -1048,7 +1051,7 @@ fn passes(findings: &mut Findings) {
         let mut cx = p.b.take_cx();
         let mut info = answers(&cx, add);
         let core_refuses = usage_refuses(&mut cx, &mut levels, &mut info, &globals);
-        refused_by_both(findings, case, &cx, &info, &globals, core_refuses);
+        refused_by_both(findings, case, &cx, &info, &globals, core_refuses, &p.b);
     }
     for (case, erased) in [
         ("a_runtime_mention_of_an_erased_definition", true),
@@ -1084,7 +1087,7 @@ fn passes(findings: &mut Findings) {
             false => lus_core::check::Kind::Runs,
         };
         let core_refuses = usage_refuses(&mut cx, &mut levels, &mut info, &[f]);
-        refused_by_both(findings, case, &cx, &info, &[add, e, f], core_refuses);
+        refused_by_both(findings, case, &cx, &info, &[add, e, f], core_refuses, &p.b);
     }
 
     // Recursion: `f(x) = f(x)` is not structural, `f(x) = match x { zero =>
@@ -1123,7 +1126,15 @@ fn passes(findings: &mut Findings) {
             .unwrap_or_else(|error| panic!("{error}"));
         let mut info = answers(&cx, p.add);
         info.erased[f.index() as usize] = lus_core::check::Kind::Erased;
-        refused_by_both(findings, case, &cx, &info, &[p.add, f], !errors.is_empty());
+        refused_by_both(
+            findings,
+            case,
+            &cx,
+            &info,
+            &[p.add, f],
+            !errors.is_empty(),
+            &p.b,
+        );
     }
 
     // Ending: a definition with an unbounded loop, with the table the
@@ -1157,7 +1168,7 @@ fn passes(findings: &mut Findings) {
         if turned {
             info.may_not_end[g.index() as usize] = false;
         }
-        refused_by_both(findings, case, &cx, &info, &[p.add, g], turned);
+        refused_by_both(findings, case, &cx, &info, &[p.add, g], turned, &p.b);
     }
 
     // Positivity: a type left of an arrow in its own field, and as the
@@ -1195,7 +1206,15 @@ fn passes(findings: &mut Findings) {
             lus_core::check::positivity::check(&cx, &[own], &mut info)
                 .unwrap_or_else(|error| panic!("{error}")),
         );
-        refused_by_both(findings, case, &cx, &info, &[p.add, g], !errors.is_empty());
+        refused_by_both(
+            findings,
+            case,
+            &cx,
+            &info,
+            &[p.add, g],
+            !errors.is_empty(),
+            &p.b,
+        );
     }
 }
 

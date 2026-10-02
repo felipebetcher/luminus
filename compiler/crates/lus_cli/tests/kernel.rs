@@ -205,7 +205,6 @@ fn codes_of(name: &str, library: &[(&str, &str)], main: &str) -> Vec<String> {
 /// type of the result at each call is that tuple type with `T` replaced,
 /// and it is no type that the source wrote.
 #[test]
-#[ignore = "waits for the kernel to read a mark on a type of a class not known at each instance (lang.md 1.2)"]
 fn the_kernel_reads_a_mark_at_each_instance() {
     let library = [
         ("prelude.lus", "pub Unit = 0 type { pub Unit };\n"),
@@ -236,7 +235,6 @@ fn the_kernel_reads_a_mark_at_each_instance() {
 /// members of `tracked Type`. The scrutinee is a call, which the core binds
 /// in front of the `match`; on a variable the same `match` is accepted.
 #[test]
-#[ignore = "waits for the kernel to check a match under the binding of its scrutinee branch by branch (lang.md 1.3)"]
 fn the_kernel_checks_a_match_on_a_call_branch_by_branch() {
     let library = [
         ("prelude.lus", "pub Unit = 0 type { pub Unit };\n"),

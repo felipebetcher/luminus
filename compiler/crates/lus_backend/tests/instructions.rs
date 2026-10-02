@@ -2,7 +2,8 @@
 //! (`lang.md` 5), on core terms made by hand with `lus_core::testing`: the
 //! atomic instructions of `atomic.lus` (`lang.md` 4.10), `spawn` and `join`
 //! of `threads.lus` (`lang.md` 4.2), the numbers of addresses of
-//! `memory.lus` and the bytes of `bytes.lus` (`lang.md` 2.10).
+//! `memory.lus`, the bytes of `bytes.lus` (`lang.md` 2.10) and the integers
+//! of `machine.lus` (`lang.md` 2.11).
 //!
 //! The programs are written in the core with no library under them. `u64`,
 //! `Ref`, a token, a fact and `Dec` are declared here, and each extern of the
@@ -41,7 +42,8 @@ use lus_backend::rir::parse::parse_program;
 use lus_backend::rir::print::print_program;
 use lus_backend::rir::verify::verify;
 use lus_backend::rir::{
-    BlockId, CArg, CType, CtorDef, End, Function, Lay, Op, Order, Program, Ty, ValueId, VariantId,
+    BlockId, CArg, CType, CheckedOp, Compare, CtorDef, End, Function, IntOp, Lay, Op, Order,
+    Program, Ty, ValueId, VariantId, Wrap,
 };
 use lus_core::check::CheckInfo;
 use lus_core::eval::{Cx, eval};
@@ -2161,7 +2163,7 @@ symbol exit(int)
 
 function low(v0: i64) -> (i8) {
 b0(v0: i64):
-    v1 = narrow v0
+    v1 = convert i64 to i8 v0
     return v1
 }
 
@@ -2169,7 +2171,7 @@ function keep(v0: ptr, v1: i8) -> (i64) {
 b0(v0: ptr, v1: i8):
     store v0, v1
     v2 = load v0 : i8
-    v3 = widen v2
+    v3 = convert i8 to i64 v2
     return v3
 }
 
@@ -2181,7 +2183,7 @@ b1(v2: i8):
     return v2
 b2():
     v3 = const 0
-    v4 = narrow v3
+    v4 = convert i64 to i8 v3
     return v4
 }
 
@@ -2212,18 +2214,18 @@ b0():
     v7 = make OptionI8.some(v3)
     store v6, v7
     v8 = call pick(v6)
-    v9 = widen v8
+    v9 = convert i8 to i64 v8
     v10 = const 2
     v11 = call piece(v0, v10)
     v12 = numberof v11
-    v13 = widen v12
+    v13 = convert i8 to i64 v12
     v14 = const 9
-    v15 = narrow v14
+    v15 = convert i64 to i8 v14
     v16 = byteof v15
     call put(v0, v16)
     v17 = load v0 : i64
-    v18 = narrow v17
-    v19 = widen v18
+    v18 = convert i64 to i8 v17
+    v19 = convert i8 to i64 v18
     v20 = add v5, v9
     v21 = add v20, v13
     v22 = add v21, v19
@@ -2691,6 +2693,7 @@ fn bytes_program() -> Program {
                 from,
                 ty,
                 volatile: false,
+                unaligned: false,
             },
         )
     };
@@ -2699,6 +2702,7 @@ fn bytes_program() -> Program {
             to,
             value,
             volatile: false,
+            unaligned: false,
         })
         .expect("a store");
     };
@@ -2725,10 +2729,26 @@ fn bytes_program() -> Program {
     ];
     let (byte, _) = call(&plans.read_at, f, at, &args);
     let (second, _) = call(&plans.value, f, at, &[byte]);
-    let second = one(f, Op::Widen { a: second[0] });
+    let second = one(
+        f,
+        Op::Convert {
+            from: Ty::I8,
+            signed: false,
+            to: Ty::I64,
+            a: second[0],
+        },
+    );
     // mut raw[0] = number(171).
     let wide = one(f, Op::ConstI64(171));
-    let narrow = one(f, Op::Narrow { a: wide });
+    let narrow = one(
+        f,
+        Op::Convert {
+            from: Ty::I64,
+            signed: false,
+            to: Ty::I8,
+            a: wide,
+        },
+    );
     let (byte, _) = call(&plans.number, f, at, &[vec![narrow]]);
     let first = one(f, Op::ConstI64(0));
     let set = |index: ValueId, raw: &[ValueId], byte: &[ValueId]| {
@@ -2800,8 +2820,24 @@ fn bytes_program() -> Program {
     let address = load(f, landed, Ty::Ptr);
     let through = load(f, address, Ty::I64);
     // The status.
-    let low = one(f, Op::Narrow { a: copied });
-    let low = one(f, Op::Widen { a: low });
+    let low = one(
+        f,
+        Op::Convert {
+            from: Ty::I64,
+            signed: false,
+            to: Ty::I8,
+            a: copied,
+        },
+    );
+    let low = one(
+        f,
+        Op::Convert {
+            from: Ty::I8,
+            signed: false,
+            to: Ty::I64,
+            a: low,
+        },
+    );
     let status = one(
         f,
         Op::Add {
@@ -2950,15 +2986,375 @@ fn the_interpreter_refuses_a_memcpy_between_two_ranges_that_overlap() {
 }
 
 #[test]
-fn a_c_symbol_that_takes_a_u8_or_a_byte_is_refused_where_it_is_called() {
+fn a_c_symbol_takes_a_u8_as_a_number_of_eight_bits_and_a_byte_as_a_byte() {
     let mut rows = Rows::new();
-    for name in ["u8", "Byte"] {
-        let found = rows.try_plan("hand.putc", &[rows.runtime(name)]);
-        assert!(
-            matches!(&found, Err(LowerError::Internal { what, .. }) if what.contains("cross to C")),
-            "{name}: {found:?}"
-        );
+    let found = rows.try_plan("hand.putc", &[rows.runtime("u8")]);
+    assert!(found.is_ok(), "{found:?}");
+    let params = |rows: &Rows| {
+        let program = rows.table.builder().program();
+        let symbol = program
+            .symbols
+            .iter()
+            .find(|symbol| symbol.name == "putc")
+            .expect("the symbol is declared");
+        symbol.params.clone()
+    };
+    assert_eq!(params(&rows), vec![CType::Leaf(Ty::I8)]);
+    // A `Byte` is another C type, and C has one prototype for a name.
+    let found = rows.try_plan("hand.putc", &[rows.runtime("Byte")]);
+    assert!(
+        matches!(&found, Err(LowerError::SymbolHasTwoTypes { second, .. })
+            if second.0 == [CType::Leaf(Ty::Byte)]),
+        "{found:?}"
+    );
+    assert_eq!(params(&rows), vec![CType::Leaf(Ty::I8)]);
+}
+
+// ---- the integers of machine.lus, generic in their sign and width -----------------------------
+
+/// The integers as `machine.lus` declares them (`lang.md` 2.11): `Sign` and
+/// `Width`, `Integer(sign, width)`, and four of its externs with the binders
+/// the file gives each, generic in their keys.
+///
+/// The checker gives a declared type a size when it knows it by name
+/// (`lang.md` 3.3), and of the integer types it knows one, so `Integer`
+/// stands here as that one.
+struct Machine {
+    /// `Integer`, the former.
+    integer: GlobalId,
+    sign: TypeConId,
+    width: TypeConId,
+    keys: BTreeMap<&'static str, CtorId>,
+    add_exact: GlobalId,
+    lt: GlobalId,
+    div_checked: GlobalId,
+    convert_wrap: GlobalId,
+}
+
+impl Machine {
+    fn new(hand: &mut Hand) -> Machine {
+        let b = &mut hand.b;
+        let sign = b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
+        let width = b.declare_type_of("Width", &[], &[], Some(Class::Zero));
+        let mut keys = BTreeMap::new();
+        for name in ["Unsigned", "Signed"] {
+            keys.insert(name, b.declare_ctor(sign, name, &[], &[]));
+        }
+        for name in ["W8", "W16", "W32", "W64"] {
+            keys.insert(name, b.declare_ctor(width, name, &[], &[]));
+        }
+        let (sign_ty, width_ty) = (b.type_con(sign), b.type_con(width));
+        let params = [
+            b.written(Written::None, "sign", sign_ty),
+            b.written(Written::None, "width", width_ty),
+        ];
+        let many = b.sort_of(SortClass::Many);
+        let former_ty = b.pi(&params, many);
+        let integer = b.declare("Integer", former_ty);
+        hand.names.insert(integer, "machine.Integer".to_string());
+        hand.b.signature.builtins_mut().u64_type = Some(integer);
+        let mut machine = Machine {
+            integer,
+            sign,
+            width,
+            keys,
+            add_exact: integer,
+            lt: integer,
+            div_checked: integer,
+            convert_wrap: integer,
+        };
+        let fact = hand.fact_ty;
+        // add_exact(sign: const Sign, width: const Width, a: Integer(sign,
+        // width), b: Integer(sign, width), fits: 0 Fact, under: 0 Fact)
+        //     -> (sum: Integer(sign, width), same: 0 Fact)
+        let mut binders = machine.keyed(hand, &["sign", "width"]);
+        binders.push(machine.operand(hand, "a", 1, 0));
+        binders.push(machine.operand(hand, "b", 2, 1));
+        binders.push(hand.b.erased("fits", fact));
+        binders.push(hand.b.erased("under", fact));
+        let sum = machine.operand(hand, "sum", 5, 4);
+        let same = hand.b.erased("same", fact);
+        let result = hand.b.tuple_ty(&[sum, same]);
+        machine.add_exact = hand.function_of("machine.add_exact", &binders, result);
+        // lt(sign, width, a, b) -> Dec
+        let dec = hand.dec_ty();
+        machine.lt = hand.function_of("machine.lt", &binders[..4], dec);
+        // div_checked(sign, width, a, b) -> Result(Integer(sign, width), Fact)
+        let quotient = machine.of(hand, 3, 2);
+        let result = hand.result_of(quotient, fact);
+        machine.div_checked = hand.function_of("machine.div_checked", &binders[..4], result);
+        // convert_wrap(from_sign, from_width, to_sign, to_width, x:
+        // Integer(from_sign, from_width))
+        //     -> (bits: Integer(to_sign, to_width), same: 0 Fact)
+        let mut binders = machine.keyed(hand, &["from_sign", "from_width", "to_sign", "to_width"]);
+        binders.push(machine.operand(hand, "x", 3, 2));
+        let bits = machine.operand(hand, "bits", 2, 1);
+        let same = hand.b.erased("same", fact);
+        let result = hand.b.tuple_ty(&[bits, same]);
+        machine.convert_wrap = hand.function_of("machine.convert_wrap", &binders, result);
+        machine
     }
-    // A word crosses.
-    assert!(rows.try_plan("hand.putc", &[rows.runtime("u64")]).is_ok());
+
+    /// The keys of a declaration: a `const Sign` and a `const Width` by
+    /// turns.
+    fn keyed(&self, hand: &mut Hand, names: &[&str]) -> Vec<Binder> {
+        let mut binders = Vec::new();
+        for (index, name) in names.iter().enumerate() {
+            let ty = match index % 2 {
+                0 => hand.b.type_con(self.sign),
+                _ => hand.b.type_con(self.width),
+            };
+            let mut binder = hand.b.written(Written::None, name, ty);
+            binder.key = true;
+            binders.push(binder);
+        }
+        binders
+    }
+
+    /// `Integer(sign, width)` of two variables in scope, by their indices.
+    fn of(&self, hand: &mut Hand, sign: u32, width: u32) -> TermId {
+        let head = hand.b.global(self.integer);
+        let args = [hand.b.var(sign), hand.b.var(width)];
+        hand.b.app(head, &args)
+    }
+
+    /// A binder of the type `Integer(sign, width)` of two variables.
+    fn operand(&self, hand: &mut Hand, name: &str, sign: u32, width: u32) -> Binder {
+        let ty = self.of(hand, sign, width);
+        hand.b.written(Written::None, name, ty)
+    }
+
+    /// A key, a value: `.Signed`, `.W16`.
+    fn key(&self, hand: &mut Hand, name: &str) -> TermId {
+        hand.b.ctor(*self.keys.get(name).expect("a key"))
+    }
+
+    /// `Integer(sign, width)` of two closed keys.
+    fn ty(&self, hand: &mut Hand, sign: &str, width: &str) -> TermId {
+        let head = hand.b.global(self.integer);
+        let args = [self.key(hand, sign), self.key(hand, width)];
+        hand.b.app(head, &args)
+    }
+}
+
+/// The roots `INTEGERS_START` calls, each one call of an extern of
+/// `machine.lus` at closed keys:
+///
+/// ```text
+/// sum = function (a: i16, b: i16) -> i16 {
+///     add_exact(a, b, sign = .Signed, width = .W16).sum
+/// }
+/// below = function (a: i16, b: i16) -> Dec { lt(a, b, sign = .Signed, width = .W16) }
+/// over = function (a: u8, b: u8) -> Result(u8, Fact) {
+///     div_checked(a, b, sign = .Unsigned, width = .W8)
+/// }
+/// bits = function (x: i8) -> u32 {
+///     convert_wrap(x, from_sign = .Signed, from_width = .W8, to_sign =
+///     .Unsigned, to_width = .W32).bits
+/// }
+/// ```
+fn integers_roots() -> Program {
+    let mut hand = Hand::new();
+    let machine = Machine::new(&mut hand);
+    let i16_ty = machine.ty(&mut hand, "Signed", "W16");
+    let u8_ty = machine.ty(&mut hand, "Unsigned", "W8");
+    let i8_ty = machine.ty(&mut hand, "Signed", "W8");
+    let u32_ty = machine.ty(&mut hand, "Unsigned", "W32");
+    let fact = hand.fact_ty;
+    let keys = |hand: &mut Hand, names: &[&str]| -> Vec<TermId> {
+        names.iter().map(|name| machine.key(hand, name)).collect()
+    };
+    let mut roots = Vec::new();
+    // sum
+    let mut body = Body::default();
+    hand.param(&mut body, "a", Is::Of(i16_ty));
+    hand.param(&mut body, "b", Is::Of(i16_ty));
+    let mut args = keys(&mut hand, &["Signed", "W16"]);
+    args.extend([hand.v(&body, "a"), hand.v(&body, "b")]);
+    args.extend([hand.erased(), hand.erased()]);
+    let call = hand.call(machine.add_exact, &args);
+    let summed = hand.tuple_ty(&[("sum", Is::Of(i16_ty)), ("same", Is::Erased)]);
+    hand.bind(&mut body, "added", summed, call);
+    let sum = hand.field(&body, "added", 0);
+    roots.push(hand.define("sum", body, i16_ty, sum));
+    // below
+    let mut body = Body::default();
+    hand.param(&mut body, "a", Is::Of(i16_ty));
+    hand.param(&mut body, "b", Is::Of(i16_ty));
+    let mut args = keys(&mut hand, &["Signed", "W16"]);
+    args.extend([hand.v(&body, "a"), hand.v(&body, "b")]);
+    let call = hand.call(machine.lt, &args);
+    let dec = hand.dec_ty();
+    roots.push(hand.define("below", body, dec, call));
+    // over
+    let mut body = Body::default();
+    hand.param(&mut body, "a", Is::Of(u8_ty));
+    hand.param(&mut body, "b", Is::Of(u8_ty));
+    let mut args = keys(&mut hand, &["Unsigned", "W8"]);
+    args.extend([hand.v(&body, "a"), hand.v(&body, "b")]);
+    let call = hand.call(machine.div_checked, &args);
+    let result = hand.result_of(u8_ty, fact);
+    roots.push(hand.define("over", body, result, call));
+    // bits
+    let mut body = Body::default();
+    hand.param(&mut body, "x", Is::Of(i8_ty));
+    let mut args = keys(&mut hand, &["Signed", "W8", "Unsigned", "W32"]);
+    args.push(hand.v(&body, "x"));
+    let call = hand.call(machine.convert_wrap, &args);
+    let cut = hand.tuple_ty(&[("bits", Is::Of(u32_ty)), ("same", Is::Erased)]);
+    hand.bind(&mut body, "converted", cut, call);
+    let bits = hand.field(&body, "converted", 0);
+    roots.push(hand.define("bits", body, u32_ty, bits));
+    hand.lower(&roots)
+}
+
+/// Calls the four roots: -7 + 4 is -3; -3 is below 4; 200 / 7 is 28 and
+/// 200 / 0 is refused; -3 as a `u32` is 4294967293. The status is 3 + 28,
+/// and 1 where an answer is another.
+const INTEGERS_START: &str = "symbol exit(int)
+variant Same { yes; no; }
+
+function start() -> () {
+b0():
+    v0 = const i16 65529
+    v1 = const i16 4
+    v2 = call hand_dsum(v0, v1)
+    v3 = const i16 65533
+    v4 = compare eq i16 v2, v3 : Same
+    switch v4 { yes => b1, no => b9 }
+b1():
+    v5 = call hand_dbelow(v2, v1)
+    switch v5 { Yes => b2, No => b9 }
+b2():
+    v6 = const i8 200
+    v7 = const i8 7
+    v8 = call hand_dover(v6, v7)
+    switch v8 { Ok => b3, Error => b9 }
+b3(v9: i8):
+    v10 = const i8 0
+    v11 = call hand_dover(v6, v10)
+    switch v11 { Ok => b4, Error => b5 }
+b4(v12: i8):
+    jump b9()
+b5():
+    v13 = convert signed i16 to i8 v2
+    v14 = call hand_dbits(v13)
+    v15 = const i32 4294967293
+    v16 = compare eq i32 v14, v15 : Same
+    switch v16 { yes => b6, no => b9 }
+b6():
+    v17 = convert i8 to i64 v9
+    v18 = const 3
+    v19 = add v17, v18
+    callsymbol exit(v19)
+    unreachable
+b9():
+    v20 = const 1
+    callsymbol exit(v20)
+    unreachable
+}
+";
+
+/// The text of `INTEGERS_START` with its last block numbered after the
+/// others, as the text form wants them.
+fn integers_start() -> String {
+    INTEGERS_START.replace("b9", "b7")
+}
+
+#[test]
+fn a_call_of_an_extern_of_the_integers_is_the_instruction_of_its_keys() {
+    with_big_stack(|| {
+        let program = integers_roots();
+        let sum = function(&program, "sum");
+        assert_eq!(param_types(sum), vec![Ty::I16, Ty::I16]);
+        assert_eq!(sum.results, vec![Ty::I16]);
+        let (a, b) = (sum.params()[0].0, sum.params()[1].0);
+        // The keys are nothing at the call, and the facts are erased.
+        assert_eq!(
+            ops_of(sum),
+            vec![Op::Int {
+                op: IntOp::Add(Wrap::NotSigned),
+                ty: Ty::I16,
+                a,
+                b
+            }]
+        );
+        let below = function(&program, "below");
+        assert!(matches!(
+            ops_of(below).as_slice(),
+            [Op::IntCompare {
+                op: Compare::LessSigned,
+                ty: Ty::I16,
+                ..
+            }]
+        ));
+        let over = function(&program, "over");
+        assert_eq!(param_types(over), vec![Ty::I8, Ty::I8]);
+        assert!(matches!(
+            ops_of(over).first(),
+            Some(Op::IntChecked {
+                op: CheckedOp::Div,
+                signed: false,
+                ty: Ty::I8,
+                ..
+            })
+        ));
+        let bits = function(&program, "bits");
+        let x = bits.params()[0].0;
+        assert_eq!(bits.results, vec![Ty::I32]);
+        assert_eq!(
+            ops_of(bits),
+            vec![Op::Convert {
+                from: Ty::I8,
+                signed: true,
+                to: Ty::I32,
+                a: x
+            }]
+        );
+    });
+}
+
+#[test]
+fn the_externs_of_the_integers_give_the_same_interpreted_and_built() {
+    with_big_stack(|| {
+        let program = with_start(&integers_roots(), &integers_start());
+        assert_eq!(ran_both_ways(&program, "integers"), "exit 31\n");
+    });
+}
+
+#[test]
+fn each_extern_of_the_integers_is_one_instruction_of_llvm() {
+    with_big_stack(|| {
+        let program = integers_roots();
+        let module = llvm(&program, Target::X8664Linux);
+        let line = |name: &str| llvm_lines(&module, name).join("\n");
+        assert_eq!(
+            line("hand_dsum"),
+            "b0:\n%v2 = add nsw i16 %v0, %v1\nret i16 %v2"
+        );
+        assert_eq!(
+            line("hand_dbelow"),
+            "b0:\n%v2 = icmp sge i16 %v0, %v1\nret i1 %v2"
+        );
+        assert_eq!(
+            line("hand_dbits"),
+            "b0:\n%v1 = sext i8 %v0 to i32\nret i32 %v1"
+        );
+        let over = llvm_lines(&module, "hand_dover");
+        assert_eq!(
+            over[1..5],
+            [
+                "%t.0 = icmp eq i8 %v1, 0",
+                "%v2.0 = or i1 %t.0, false",
+                "%t.1 = select i1 %v2.0, i8 1, i8 %v1",
+                "%v2.1 = udiv i8 %v0, %t.1",
+            ]
+        );
+        // Without the facts of the proofs the sum carries none.
+        let plain = match emit(&program, Target::X8664Linux, EmitOptions { facts: false }) {
+            Ok(module) => module,
+            Err(error) => panic!("the program has no LLVM IR: {error:?}"),
+        };
+        assert!(plain.contains("%v2 = add i16 %v0, %v1"), "{plain}");
+    });
 }

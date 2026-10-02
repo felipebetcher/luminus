@@ -33,6 +33,24 @@ pub const BIT: &str = "i1";
 /// The LLVM type of a number of eight bits.
 pub const OCTET: &str = "i8";
 
+/// The LLVM type of a number of sixteen bits.
+pub const SHORT: &str = "i16";
+
+/// The LLVM type of a number of thirty-two bits.
+pub const HALF: &str = "i32";
+
+/// The LLVM type of an integer of the runtime IR, or `None` for a type that
+/// is no integer.
+pub fn integer_kind(ty: Ty) -> Option<&'static str> {
+    match ty {
+        Ty::I64 => Some(WORD),
+        Ty::I32 => Some(HALF),
+        Ty::I16 => Some(SHORT),
+        Ty::I8 => Some(OCTET),
+        Ty::Byte | Ty::Ptr | Ty::Code | Ty::Variant(_) => None,
+    }
+}
+
 /// The type of a byte of memory, under a name of its own: no text of a
 /// module holds it but as that type, since a name of the program is letters,
 /// digits and `_`, and a string constant writes what is not printable in
@@ -222,7 +240,7 @@ fn held_by(def: &VariantDef) -> Vec<VariantId> {
 }
 
 /// The LLVM types a scalar can have, as places in a small table.
-const KINDS: [&str; 5] = [BIT, WORD, ADDRESS, OCTET, BYTE];
+const KINDS: [&str; 7] = [BIT, WORD, ADDRESS, OCTET, BYTE, SHORT, HALF];
 
 /// Where one LLVM type sits in that table.
 fn kind_index(kind: &str) -> usize {
@@ -231,6 +249,8 @@ fn kind_index(kind: &str) -> usize {
         WORD => 1,
         OCTET => 3,
         BYTE => 4,
+        SHORT => 5,
+        HALF => 6,
         _ => 2,
     }
 }
@@ -305,6 +325,8 @@ fn assign(def: &VariantDef, done: &BTreeMap<u32, Slots>) -> Result<Slots, EmitEr
 fn scalars_of_field(ty: Ty, done: &BTreeMap<u32, Slots>) -> Result<Vec<&'static str>, EmitError> {
     match ty {
         Ty::I64 => Ok(vec![WORD]),
+        Ty::I32 => Ok(vec![HALF]),
+        Ty::I16 => Ok(vec![SHORT]),
         Ty::I8 => Ok(vec![OCTET]),
         Ty::Byte => Ok(vec![BYTE]),
         Ty::Ptr | Ty::Code => Ok(vec![ADDRESS]),

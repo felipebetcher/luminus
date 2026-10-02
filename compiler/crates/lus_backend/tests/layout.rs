@@ -347,6 +347,59 @@ fn an_option_of_one_address_is_one_word_with_null_for_the_other() {
 }
 
 #[test]
+fn a_field_at_alignment_one_sits_right_after_the_one_before_it() {
+    let program = read(
+        "layout Node = struct { i64, ptr }
+layout Packed = struct { i8, unaligned i32, i16 }
+layout Tight = struct { unaligned i32, i8, unaligned i64, unaligned Node }
+layout Cells = struct { i8, [unaligned i16; 3], unaligned [i32; 2], i32 }
+",
+    );
+    for target in [Target::Arm64Apple, Target::X8664Linux] {
+        let found = layouts(&program, target);
+        // The tail keeps its own alignment, and so does the struct.
+        let packed = struct_named(&program, &found, "Packed");
+        assert_eq!(packed.offsets, vec![0, 1, 6]);
+        assert_eq!(packed.size_align(), SizeAlign::new(8, 2));
+        // Every field at alignment 1, or of one byte: no padding at all.
+        let tight = struct_named(&program, &found, "Tight");
+        assert_eq!(tight.offsets, vec![0, 4, 5, 13]);
+        assert_eq!(tight.size_align(), SizeAlign::new(29, 1));
+        // An array of what is at alignment 1 is, and so is what is marked
+        // around an array.
+        let cells = struct_named(&program, &found, "Cells");
+        assert_eq!(cells.offsets, vec![0, 1, 7, 16]);
+        assert_eq!(cells.size_align(), SizeAlign::new(20, 4));
+        let half = Lay::unaligned(Lay::Leaf(Ty::I32));
+        assert_eq!(found.of_lay(&half), Some(SizeAlign::new(4, 1)));
+        assert_eq!(
+            found.of_lay(Lay::array(half, 3)),
+            Some(SizeAlign::new(12, 1))
+        );
+        let node = Lay::Struct(layout_named(&program, "Node"));
+        assert_eq!(found.of_lay(&node), Some(SizeAlign::new(16, 8)));
+        assert_eq!(
+            found.of_lay(Lay::unaligned(node)),
+            Some(SizeAlign::new(16, 1))
+        );
+        // The leaves of a struct sit where its fields do.
+        let places = found
+            .leaf_offsets(&program, &Lay::Struct(layout_named(&program, "Tight")), 16)
+            .expect("the leaves of the struct");
+        assert_eq!(
+            places,
+            vec![
+                (0, Ty::I32),
+                (4, Ty::I8),
+                (5, Ty::I64),
+                (13, Ty::I64),
+                (21, Ty::Ptr)
+            ]
+        );
+    }
+}
+
+#[test]
 fn an_array_in_a_struct_is_its_elements_in_a_row() {
     let program = read(MEMORY);
     let found = layouts(&program, Target::X8664Linux);

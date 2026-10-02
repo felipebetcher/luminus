@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 pub mod build;
+pub mod int;
 pub mod interp;
 pub mod parse;
 pub mod print;
@@ -60,12 +61,18 @@ define_id! {
     DataId,
 }
 
-/// A runtime type: a machine word, an address, a code address, a number of
-/// eight bits, a byte of memory, or a variant.
+/// A runtime type: a machine integer of one of four widths, a byte of
+/// memory, an address, a code address, or a variant. An integer has a width
+/// and no sign: the sign is in the instruction that reads it (`lang.md` 2.11
+/// and 5).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Ty {
     /// A 64 bit machine integer.
     I64,
+    /// A 32 bit machine integer.
+    I32,
+    /// A 16 bit machine integer.
+    I16,
     /// An 8 bit machine integer: a number, and never a piece of an address.
     I8,
     /// One byte of memory: a number, or one byte of an address (`lang.md`
@@ -78,6 +85,236 @@ pub enum Ty {
     Code,
     /// A value of a variant type.
     Variant(VariantId),
+}
+
+impl Ty {
+    /// The four integer types, from the narrowest.
+    pub const INTEGERS: [Ty; 4] = [Ty::I8, Ty::I16, Ty::I32, Ty::I64];
+
+    /// How many bits an integer type has, or `None` for a type that is no
+    /// integer.
+    pub fn bits(self) -> Option<u32> {
+        match self {
+            Ty::I8 => Some(8),
+            Ty::I16 => Some(16),
+            Ty::I32 => Some(32),
+            Ty::I64 => Some(64),
+            Ty::Byte | Ty::Ptr | Ty::Code | Ty::Variant(_) => None,
+        }
+    }
+
+    /// True for one of the four integer types.
+    pub fn is_integer(self) -> bool {
+        self.bits().is_some()
+    }
+
+    /// The integer type of that many bits, if there is one.
+    pub fn of_bits(bits: u32) -> Option<Ty> {
+        Ty::INTEGERS.into_iter().find(|ty| ty.bits() == Some(bits))
+    }
+
+    /// How the text form writes an integer type, or `None` for a type that
+    /// is no integer.
+    pub fn integer_text(self) -> Option<&'static str> {
+        match self {
+            Ty::I8 => Some("i8"),
+            Ty::I16 => Some("i16"),
+            Ty::I32 => Some("i32"),
+            Ty::I64 => Some("i64"),
+            Ty::Byte | Ty::Ptr | Ty::Code | Ty::Variant(_) => None,
+        }
+    }
+
+    /// The integer type the text form writes so, if it is one.
+    pub fn of_integer_text(text: &str) -> Option<Ty> {
+        Ty::INTEGERS
+            .into_iter()
+            .find(|ty| ty.integer_text() == Some(text))
+    }
+}
+
+/// What a proof says of an `add`, a `sub` or a `mul` of two integers.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Wrap {
+    /// Nothing: the result is the value modulo two to the width.
+    May,
+    /// The result fits, read as unsigned numbers.
+    NotUnsigned,
+    /// The result fits, read as signed numbers.
+    NotSigned,
+}
+
+/// What an [`Op::Int`] computes of two integers of one width. The sign is
+/// here and not in the type (`lang.md` 2.12 and 5).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum IntOp {
+    /// `a + b`.
+    Add(Wrap),
+    /// `a - b`.
+    Sub(Wrap),
+    /// `a * b`.
+    Mul(Wrap),
+    /// `a / b`, of two unsigned numbers. A proof says `b` is not zero.
+    DivUnsigned,
+    /// `a / b`, of two signed numbers, rounded towards zero. A proof says
+    /// `b` is not zero and the quotient fits.
+    DivSigned,
+    /// `a % b`, of two unsigned numbers. A proof says `b` is not zero.
+    RemUnsigned,
+    /// `a % b`, of two signed numbers, with the sign of `a`. A proof says
+    /// `b` is not zero and the quotient fits.
+    RemSigned,
+    /// `a & b`.
+    And,
+    /// `a | b`.
+    Or,
+    /// `a ^ b`.
+    Xor,
+    /// `a << b`. A proof says `b`, read unsigned, is below the width.
+    ShiftLeft,
+    /// `a >> b` with zeroes from above. A proof says `b`, read unsigned, is
+    /// below the width.
+    ShiftRightLogical,
+    /// `a >> b` with the sign from above. A proof says `b`, read unsigned,
+    /// is below the width.
+    ShiftRightArithmetic,
+}
+
+impl IntOp {
+    /// Every operation, in the order above.
+    pub const ALL: [IntOp; 19] = [
+        IntOp::Add(Wrap::May),
+        IntOp::Add(Wrap::NotUnsigned),
+        IntOp::Add(Wrap::NotSigned),
+        IntOp::Sub(Wrap::May),
+        IntOp::Sub(Wrap::NotUnsigned),
+        IntOp::Sub(Wrap::NotSigned),
+        IntOp::Mul(Wrap::May),
+        IntOp::Mul(Wrap::NotUnsigned),
+        IntOp::Mul(Wrap::NotSigned),
+        IntOp::DivUnsigned,
+        IntOp::DivSigned,
+        IntOp::RemUnsigned,
+        IntOp::RemSigned,
+        IntOp::And,
+        IntOp::Or,
+        IntOp::Xor,
+        IntOp::ShiftLeft,
+        IntOp::ShiftRightLogical,
+        IntOp::ShiftRightArithmetic,
+    ];
+
+    /// How the text form writes it.
+    pub fn text(self) -> &'static str {
+        match self {
+            IntOp::Add(Wrap::May) => "add",
+            IntOp::Add(Wrap::NotUnsigned) => "addnuw",
+            IntOp::Add(Wrap::NotSigned) => "addnsw",
+            IntOp::Sub(Wrap::May) => "sub",
+            IntOp::Sub(Wrap::NotUnsigned) => "subnuw",
+            IntOp::Sub(Wrap::NotSigned) => "subnsw",
+            IntOp::Mul(Wrap::May) => "mul",
+            IntOp::Mul(Wrap::NotUnsigned) => "mulnuw",
+            IntOp::Mul(Wrap::NotSigned) => "mulnsw",
+            IntOp::DivUnsigned => "udiv",
+            IntOp::DivSigned => "sdiv",
+            IntOp::RemUnsigned => "urem",
+            IntOp::RemSigned => "srem",
+            IntOp::And => "and",
+            IntOp::Or => "or",
+            IntOp::Xor => "xor",
+            IntOp::ShiftLeft => "shl",
+            IntOp::ShiftRightLogical => "lshr",
+            IntOp::ShiftRightArithmetic => "ashr",
+        }
+    }
+
+    /// The operation the text form writes so, if it is one.
+    pub fn of_text(text: &str) -> Option<IntOp> {
+        IntOp::ALL.into_iter().find(|op| op.text() == text)
+    }
+}
+
+/// What an [`Op::IntChecked`] computes, when its operands allow it.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum CheckedOp {
+    /// `a + b`, when the sum fits.
+    Add,
+    /// `a - b`, when the difference fits.
+    Sub,
+    /// `a * b`, when the product fits.
+    Mul,
+    /// `a / b`, when `b` is not zero and the quotient fits.
+    Div,
+    /// `a % b`, when `b` is not zero and the quotient fits.
+    Rem,
+    /// `a << b`, when `b`, read unsigned, is below the width. The sign
+    /// changes nothing.
+    ShiftLeft,
+    /// `a >> b`, when `b`, read unsigned, is below the width: logical on
+    /// unsigned numbers, arithmetic on signed ones.
+    ShiftRight,
+}
+
+impl CheckedOp {
+    /// Every operation, in the order above.
+    pub const ALL: [CheckedOp; 7] = [
+        CheckedOp::Add,
+        CheckedOp::Sub,
+        CheckedOp::Mul,
+        CheckedOp::Div,
+        CheckedOp::Rem,
+        CheckedOp::ShiftLeft,
+        CheckedOp::ShiftRight,
+    ];
+
+    /// How the text form writes it.
+    pub fn text(self) -> &'static str {
+        match self {
+            CheckedOp::Add => "add",
+            CheckedOp::Sub => "sub",
+            CheckedOp::Mul => "mul",
+            CheckedOp::Div => "div",
+            CheckedOp::Rem => "rem",
+            CheckedOp::ShiftLeft => "shl",
+            CheckedOp::ShiftRight => "shr",
+        }
+    }
+
+    /// The operation the text form writes so, if it is one.
+    pub fn of_text(text: &str) -> Option<CheckedOp> {
+        CheckedOp::ALL.into_iter().find(|op| op.text() == text)
+    }
+}
+
+/// What an [`Op::IntCompare`] asks of two integers of one width.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Compare {
+    /// `a < b`, of two unsigned numbers.
+    LessUnsigned,
+    /// `a < b`, of two signed numbers.
+    LessSigned,
+    /// `a == b`.
+    Equal,
+}
+
+impl Compare {
+    /// Every comparison, in the order above.
+    pub const ALL: [Compare; 3] = [Compare::LessUnsigned, Compare::LessSigned, Compare::Equal];
+
+    /// How the text form writes it.
+    pub fn text(self) -> &'static str {
+        match self {
+            Compare::LessUnsigned => "ult",
+            Compare::LessSigned => "slt",
+            Compare::Equal => "eq",
+        }
+    }
+
+    /// The comparison the text form writes so, if it is one.
+    pub fn of_text(text: &str) -> Option<Compare> {
+        Compare::ALL.into_iter().find(|op| op.text() == text)
+    }
 }
 
 /// The memory order of an atomic instruction: the orders of C11 (`lang.md`
@@ -175,8 +412,8 @@ pub struct CtorDef {
     pub fields: Vec<Ty>,
 }
 
-/// What a place in memory holds: one leaf, a struct that has a name, or an
-/// array of a fixed count.
+/// What a place in memory holds: one leaf, a struct that has a name, an
+/// array of a fixed count, or one of those at alignment 1.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Lay {
     /// One scalar or one variant.
@@ -191,6 +428,10 @@ pub enum Lay {
         /// How many elements there are.
         count: u64,
     },
+    /// What `of` holds, the same bytes, at alignment 1: it sits at any
+    /// address, and a struct lays it out with no padding before it
+    /// (`lang.md` 2.10 and 5).
+    Unaligned(Box<Lay>),
 }
 
 impl Lay {
@@ -202,29 +443,54 @@ impl Lay {
         }
     }
 
-    /// How many arrays are written one inside the other here: `[[i64; 3]; 2]`
-    /// is two deep, and a place that is no array is zero.
+    /// What `of` holds, at alignment 1.
+    pub fn unaligned(of: Lay) -> Lay {
+        Lay::Unaligned(Box::new(of))
+    }
+
+    /// How many arrays and marks of alignment 1 are written one inside the
+    /// other here: `[[i64; 3]; 2]` is two deep, and a leaf or a struct is
+    /// zero.
     pub fn array_depth(&self) -> usize {
         let mut lay = self;
         let mut depth = 0usize;
-        while let Lay::Array { of, .. } = lay {
+        while let Lay::Array { of, .. } | Lay::Unaligned(of) = lay {
             depth = depth.saturating_add(1);
             lay = of;
         }
         depth
     }
 
-    /// What the array holds under every array, and how many of it there are:
-    /// `[[i64; 3]; 2]` is `i64` six times. A place that is no array is itself
-    /// once. The count is `None` when it does not fit in 64 bits.
+    /// What the place holds under every array and every mark of alignment
+    /// 1, a leaf or a struct, and how many of it there are: `[[i64; 3]; 2]`
+    /// is `i64` six times. A leaf or a struct is itself once. The count is
+    /// `None` when it does not fit in 64 bits.
     pub fn innermost(&self) -> (&Lay, Option<u64>) {
         let mut lay = self;
         let mut times = Some(1u64);
-        while let Lay::Array { of, count } = lay {
-            times = times.and_then(|sofar| sofar.checked_mul(*count));
-            lay = of;
+        loop {
+            match lay {
+                Lay::Array { of, count } => {
+                    times = times.and_then(|sofar| sofar.checked_mul(*count));
+                    lay = of;
+                }
+                Lay::Unaligned(of) => lay = of,
+                Lay::Leaf(_) | Lay::Struct(_) => return (lay, times),
+            }
         }
-        (lay, times)
+    }
+
+    /// True when the place is at alignment 1: it is marked so, or it is an
+    /// array of what is.
+    pub fn is_unaligned(&self) -> bool {
+        let mut lay = self;
+        loop {
+            match lay {
+                Lay::Unaligned(_) => return true,
+                Lay::Array { of, .. } => lay = of,
+                Lay::Leaf(_) | Lay::Struct(_) => return false,
+            }
+        }
     }
 }
 
@@ -256,6 +522,14 @@ pub struct DataDef {
 pub enum Datum {
     /// A 64 bit word.
     I64(u64),
+    /// An integer of another width, as its bits: nothing is set above the
+    /// width.
+    Int {
+        /// The integer type.
+        ty: Ty,
+        /// The bits.
+        bits: u64,
+    },
     /// The null address.
     Null,
     /// The address of a string constant.
@@ -287,12 +561,17 @@ pub struct Symbol {
     pub result: Option<CType>,
 }
 
-/// A type that crosses the C boundary: one leaf, a `const` pointer, a struct
-/// by value, or C's `int`.
+/// A type that crosses the C boundary: one leaf, a signed integer, a `const`
+/// pointer, a struct by value, or C's `int`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum CType {
-    /// One scalar or variant.
+    /// One scalar or variant. An integer is an unsigned one, `uint8_t` to
+    /// `uint64_t`, and a `byte` is an `unsigned char`.
     Leaf(Ty),
+    /// A signed integer, `int8_t` to `int64_t`: a leaf of that width. The C
+    /// ABI extends an integer narrower than a register by its sign, so the
+    /// sign crosses with the type.
+    Signed(Ty),
     /// A pointer C reads through and never writes, `const T *`: the C
     /// prototype of a `Ref T` (`lang.md` 5). It crosses as a `ptr` leaf.
     ConstPtr,
@@ -380,6 +659,14 @@ pub struct Inst {
 pub enum Op {
     /// A 64 bit constant.
     ConstI64(u64),
+    /// A constant of an integer type, as its bits: nothing is set above the
+    /// width.
+    Const {
+        /// The integer type.
+        ty: Ty,
+        /// The bits.
+        bits: u64,
+    },
     /// The null address.
     ConstNull,
     /// The address of a string constant.
@@ -461,6 +748,78 @@ pub enum Op {
         /// The variant it gives back.
         dec: VariantId,
     },
+    /// One operation on two integers of the type `ty`, which gives a third
+    /// (`lang.md` 2.12).
+    Int {
+        /// What is computed.
+        op: IntOp,
+        /// The integer type of both operands and of the result.
+        ty: Ty,
+        /// The left operand.
+        a: ValueId,
+        /// The right operand.
+        b: ValueId,
+    },
+    /// One operation on two integers of the type `ty` that decides, when
+    /// the program runs, what the operation owes: constructor 0 holds the
+    /// result, constructor 1 holds nothing (`lang.md` 2.11).
+    IntChecked {
+        /// What is computed.
+        op: CheckedOp,
+        /// The operands are signed numbers.
+        signed: bool,
+        /// The integer type of both operands and of the result.
+        ty: Ty,
+        /// The left operand.
+        a: ValueId,
+        /// The right operand.
+        b: ValueId,
+        /// The variant it gives back.
+        option: VariantId,
+    },
+    /// A comparison of two integers of the type `ty`: constructor 0 when it
+    /// holds.
+    IntCompare {
+        /// What is asked.
+        op: Compare,
+        /// The integer type of both operands.
+        ty: Ty,
+        /// The left operand.
+        a: ValueId,
+        /// The right operand.
+        b: ValueId,
+        /// The variant it gives back.
+        dec: VariantId,
+    },
+    /// The bits of an integer at another width: cut from above when `to` is
+    /// narrower, extended with zeroes or with the sign of the source when it
+    /// is wider, and the same bits when it is as wide.
+    Convert {
+        /// The integer type of `a`.
+        from: Ty,
+        /// `a` is a signed number: a wider type takes its sign.
+        signed: bool,
+        /// The integer type of the result.
+        to: Ty,
+        /// The integer.
+        a: ValueId,
+    },
+    /// The number an integer is, at another integer type, when that type
+    /// has it: constructor 0 holds it, constructor 1 holds nothing.
+    ConvertChecked {
+        /// The integer type of `a`.
+        from: Ty,
+        /// `a` is a signed number.
+        from_signed: bool,
+        /// The integer type of the result.
+        to: Ty,
+        /// The result is a signed number.
+        to_signed: bool,
+        /// The integer.
+        a: ValueId,
+        /// The variant it gives back.
+        option: VariantId,
+    },
     /// Makes a variant value from the leaves of one constructor.
     Make {
         /// The variant type.
@@ -499,6 +858,9 @@ pub enum Op {
         /// The read is one the machine does, every time and in order: the
         /// memory may change under the program.
         volatile: bool,
+        /// The address may be any: nothing says the alignment of the leaf
+        /// divides it (`lang.md` 2.10).
+        unaligned: bool,
     },
     /// Writes one leaf to memory.
     Store {
@@ -508,6 +870,9 @@ pub enum Op {
         value: ValueId,
         /// The write is one the machine does, every time and in order.
         volatile: bool,
+        /// The address may be any: nothing says the alignment of the leaf
+        /// divides it.
+        unaligned: bool,
     },
     /// Reads the `i64` of an atomic cell, in one instruction (`lang.md` 4.10
     /// and 5).
@@ -568,16 +933,6 @@ pub enum Op {
     Fence {
         /// The order.
         order: Order,
-    },
-    /// The low eight bits of an `i64`, an `i8`.
-    Narrow {
-        /// The word.
-        a: ValueId,
-    },
-    /// An `i8` as an `i64`, with zeroes above it.
-    Widen {
-        /// The number.
-        a: ValueId,
     },
     /// The byte that is a number: an `i8` as a `byte`. It is nothing on the
     /// machine (`lang.md` 5).
@@ -875,7 +1230,7 @@ impl Program {
                         Lay::Struct(id) => {
                             counts.get(id.index() as usize).copied().flatten().flatten()
                         }
-                        Lay::Array { .. } => None,
+                        Lay::Array { .. } | Lay::Unaligned(_) => None,
                     };
                     let added = match (one, times) {
                         (Some(0), _) => Some(0),
@@ -906,7 +1261,7 @@ impl Program {
         let one = match inner {
             Lay::Leaf(_) => 1,
             Lay::Struct(id) => counts.get(id.index() as usize).copied().flatten()?,
-            Lay::Array { .. } => return None,
+            Lay::Array { .. } | Lay::Unaligned(_) => return None,
         };
         if one == 0 {
             return Some(0);
@@ -939,6 +1294,7 @@ impl Program {
                     work.extend(def.fields.iter().rev().map(Work::One));
                 }
                 Work::One(Lay::Array { of, count }) => work.push(Work::Many(of, *count)),
+                Work::One(Lay::Unaligned(of)) => work.push(Work::One(of)),
                 // An element with no leaf is not walked, however many there
                 // are.
                 Work::Many(of, left) => {
@@ -995,7 +1351,9 @@ impl Program {
                 },
                 Lay::Leaf(ty) => vec![*ty],
                 // `innermost` never stops at an array.
-                Lay::Array { .. } => return Err(LeavesError::Unknown(current)),
+                Lay::Array { .. } | Lay::Unaligned(_) => {
+                    return Err(LeavesError::Unknown(current));
+                }
             };
             // An element with no leaf adds nothing however many times it is
             // repeated, and a count near 2^64 must not be walked.
@@ -1062,7 +1420,7 @@ impl Program {
         let one = match inner {
             Lay::Leaf(ty) => vec![*ty],
             Lay::Struct(id) => self.layout_leaves(*id)?,
-            Lay::Array { .. } => Vec::new(),
+            Lay::Array { .. } | Lay::Unaligned(_) => Vec::new(),
         };
         // An element with no leaf gives none, and its count is not walked.
         if one.is_empty() {
@@ -1088,7 +1446,7 @@ impl Program {
     /// emitter sign extends it.
     pub fn ctype_leaves(&self, ctype: CType) -> Option<Vec<Ty>> {
         match ctype {
-            CType::Leaf(ty) => Some(vec![ty]),
+            CType::Leaf(ty) | CType::Signed(ty) => Some(vec![ty]),
             CType::ConstPtr => Some(vec![Ty::Ptr]),
             CType::Int => Some(vec![Ty::I64]),
             CType::Struct(id) => self.layout_leaves(id).ok(),
@@ -1101,6 +1459,12 @@ impl Program {
         let one = |ty: Ty| Some(vec![ty]);
         match op {
             Op::ConstI64(_) | Op::SizeOf(_) => one(Ty::I64),
+            Op::Const { ty, .. } | Op::Int { ty, .. } => one(*ty),
+            Op::Convert { to, .. } => one(*to),
+            Op::IntChecked { option, .. } | Op::ConvertChecked { option, .. } => {
+                one(Ty::Variant(*option))
+            }
+            Op::IntCompare { dec, .. } => one(Ty::Variant(*dec)),
             Op::ConstNull | Op::ConstString(_) | Op::ConstData(_) => one(Ty::Ptr),
             Op::ConstCode(_) => one(Ty::Code),
             Op::Add { .. } | Op::Sub { .. } | Op::Mul { .. } | Op::ShiftRight { .. } => {
@@ -1117,8 +1481,8 @@ impl Program {
             Op::Load { ty, .. } => one(*ty),
             Op::Store { .. } => Some(Vec::new()),
             Op::AtomicLoad { .. } | Op::AtomicAdd { .. } | Op::AtomicSub { .. } => one(Ty::I64),
-            Op::Address { .. } | Op::Expose { .. } | Op::Widen { .. } => one(Ty::I64),
-            Op::Narrow { .. } | Op::NumberOf { .. } => one(Ty::I8),
+            Op::Address { .. } | Op::Expose { .. } => one(Ty::I64),
+            Op::NumberOf { .. } => one(Ty::I8),
             Op::ByteOf { .. } | Op::Freeze { .. } => one(Ty::Byte),
             Op::Offset { .. } | Op::FromExposed { .. } => one(Ty::Ptr),
             Op::AtomicStore { .. } | Op::Fence { .. } | Op::ThreadJoin { .. } => Some(Vec::new()),
@@ -1357,6 +1721,7 @@ mod tests {
                 to: ValueId::new(0),
                 value: ValueId::new(1),
                 volatile: false,
+                unaligned: false,
             }),
             Some(Vec::new())
         );
@@ -1365,6 +1730,7 @@ mod tests {
                 from: ValueId::new(0),
                 ty: Ty::Code,
                 volatile: false,
+                unaligned: false,
             }),
             Some(vec![Ty::Code])
         );

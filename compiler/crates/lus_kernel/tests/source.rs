@@ -84,9 +84,177 @@ pub replicate = function (T: Type, count: Nat, item: T) -> List(T) {
         .Succ(rest) { .Cons(item, self(rest, item)) }
     }
 };
+pub sym = function (T: Type, a: T, b: T, eq: Eq(a, b)) -> Eq(b, a) {
+    match eq {
+        .Refl { .Refl }
+    }
+};
+pub trans = function (T: Type, a: T, b: T, c: T, ab: Eq(a, b), bc: Eq(b, c)) -> Eq(a, c) {
+    match bc {
+        .Refl { ab }
+    }
+};
+pub cast = function (
+    T: Type,
+    from: 0 T,
+    to: 0 T,
+    Family: function (x: T) -> Type,
+    value: Family(from),
+    eq: Eq(from, to),
+) -> Family(to) {
+    match eq {
+        .Refl { value }
+    }
+};
+pub cong = function (A: Type, B: Type, f: 0 function (x: A) -> B, a: A, b: A, eq: Eq(a, b))
+    -> Eq(f(a), f(b)) {
+    match eq {
+        .Refl { .Refl }
+    }
+};
+pub le_of_succ_le = function (m: Nat, n: Nat, le: Le(.Succ(m), n)) -> Le(m, n) {
+    match le {
+        .LeRefl { .LeStep(.LeRefl) }
+        .LeStep(rest) { .LeStep(self(rest)) }
+    }
+};
+pub le_pred_both = function (m: Nat, n: Nat, le: Le(.Succ(m), .Succ(n))) -> Le(m, n) {
+    match le {
+        .LeRefl { .LeRefl }
+        .LeStep(rest) { le_of_succ_le(rest) }
+    }
+};
+pub append = function (T: Type, left: List(T), right: List(T)) -> List(T) {
+    match left {
+        .Nil { right }
+        .Cons(head, tail) { .Cons(head, self(tail, right)) }
+    }
+};
+pub take = function (T: Type, count: Nat, items: List(T)) -> List(T) {
+    match count {
+        .Zero { .Nil }
+        .Succ(count1) {
+            match items {
+                .Nil { .Nil }
+                .Cons(head, tail) { .Cons(head, self(count1, tail)) }
+            }
+        }
+    }
+};
+pub drop = function (T: Type, count: Nat, items: List(T)) -> List(T) {
+    match count {
+        .Zero { items }
+        .Succ(count1) {
+            match items {
+                .Nil { .Nil }
+                .Cons(_, tail) { self(count1, tail) }
+            }
+        }
+    }
+};
+pub set_nth = function (T: Type, items: List(T), i: Nat, value: T) -> List(T) {
+    match items {
+        .Nil { .Nil }
+        .Cons(head, tail) {
+            match i {
+                .Zero { .Cons(value, tail) }
+                .Succ(i1) { .Cons(head, self(tail, i1, value)) }
+            }
+        }
+    }
+};
+pub length_append = function (T: Type, left: List(T), right: List(T))
+    -> Eq(length(append(left, right)), add(length(left), length(right))) {
+    match left {
+        .Nil { .Refl }
+        .Cons(_, tail) { cong(function (n) { .Succ(n) }, self(tail, right)) }
+    }
+};
+pub length_replicate = function (T: Type, count: Nat, item: T)
+    -> Eq(length(replicate(count, item)), count) {
+    match count {
+        .Zero { .Refl }
+        .Succ(count1) { cong(function (n) { .Succ(n) }, self(item, count = count1)) }
+    }
+};
+pub length_take = function (T: Type, items: List(T), count: Nat, fits: Le(count, length(items)))
+    -> Eq(length(take(count, items)), count) {
+    match count {
+        .Zero { .Refl }
+        .Succ(count1) {
+            match items {
+                .Nil { match fits { } }
+                .Cons(_, tail) {
+                    cong(function (n) { .Succ(n) }, self(tail, le_pred_both(fits)))
+                }
+            }
+        }
+    }
+};
+pub length_drop = function (T: Type, items: List(T), count: Nat)
+    -> Eq(length(drop(count, items)), sub(length(items), count)) {
+    match count {
+        .Zero { .Refl }
+        .Succ(count1) {
+            match items {
+                .Nil { .Refl }
+                .Cons(_, tail) { self(tail, count1) }
+            }
+        }
+    }
+};
+pub length_set_nth = function (T: Type, items: List(T), i: Nat, value: T)
+    -> Eq(length(set_nth(items, i, value)), length(items)) {
+    match items {
+        .Nil { .Refl }
+        .Cons(_, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) { cong(function (n) { .Succ(n) }, self(tail, i1, value)) }
+            }
+        }
+    }
+};
 pub Content = 0 type (T: Type) {
     pub Uninit,
     pub Init(value: T),
+};
+pub contents = function (T: Type, items: List(T)) -> List(Content(T)) {
+    match items {
+        .Nil { .Nil }
+        .Cons(head, tail) { .Cons(.Init(head), self(tail)) }
+    }
+};
+pub update = function (T: Type, c: List(Content(T)), i: Nat, value: Content(T))
+    -> List(Content(T)) {
+    match c {
+        .Nil { .Nil }
+        .Cons(head, tail) {
+            match i {
+                .Zero { .Cons(value, tail) }
+                .Succ(i1) { .Cons(head, self(tail, i1, value)) }
+            }
+        }
+    }
+};
+pub length_update = function (T: Type, c: List(Content(T)), i: Nat, value: Content(T))
+    -> Eq(length(update(c, i, value)), length(c)) {
+    match c {
+        .Nil { .Refl }
+        .Cons(_, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) { cong(function (n) { .Succ(n) }, self(tail, i1, value)) }
+            }
+        }
+    }
+};
+pub length_contents = function (T: Type, items: List(T))
+    -> Eq(length(contents(items)), length(items)) {
+    match items {
+        .Nil { .Refl }
+        .Cons(_, tail) { cong(function (n) { .Succ(n) }, self(tail)) }
+    }
 };
 pub Full = 0 type (T: Type, content: Content(T)) {
     pub Full(value: T): Self(.Init(value)),
@@ -233,9 +401,14 @@ impl Files for Memory {
 /// definitions it refuses, each by its name with the reason. The elaborator
 /// and the passes over the core accept the program, or the test stops.
 fn kernel_says(text: &str) -> Vec<(String, Why)> {
+    kernel_says_over(PRELUDE, text)
+}
+
+/// [`kernel_says`], over a library whose prelude is `prelude`.
+fn kernel_says_over(prelude: &str, text: &str) -> Vec<(String, Why)> {
     let main = format!("{NAMES}{text}");
     let map = MemoryFiles::with(&[
-        ("lib/prelude.lus", PRELUDE),
+        ("lib/prelude.lus", prelude),
         ("lib/machine.lus", MACHINE),
         ("lib/memory.lus", MEMORY),
         ("lib/shelf.lus", SHELF),
@@ -447,5 +620,280 @@ fn a_list_of_a_length_nothing_decides_is_no_content_of_an_array() {
              \x20   cells: List(Content(T)), access: Access(at, cells)) -> (access);\n",
         ),
         vec![("stale".to_string(), Why::Mismatch)]
+    );
+}
+
+/// A declared function over `T`, `n` and a list `cells` of `n` contents of
+/// `T`, with `rest` for its other binders and its result.
+fn over_cells(rest: &str) -> String {
+    format!(
+        "pub extern f: function (T: 1 Type, n: Nat, cells: List(Content(T)),\n\
+         \x20   whole: Eq(length(cells), n), {rest};\n"
+    )
+}
+
+/// The kernel refuses `f` of the program for a type that is not the one its
+/// place asks for, and nothing else.
+#[track_caller]
+fn wrong_length(text: &str) {
+    assert_eq!(
+        beside_the_instances(text),
+        vec![("f".to_string(), Why::Mismatch)]
+    );
+}
+
+#[test]
+fn a_list_whose_length_a_fact_in_scope_states_is_the_content_of_an_array() {
+    accepted(&over_cells(
+        "at: Ref(Array(T, n)), access: Access(at, cells)) -> (access)",
+    ));
+}
+
+#[test]
+fn a_list_written_out_onto_a_list_is_one_longer_for_each_item() {
+    // `length` computes through `.Cons` (`lang.md` 2.10). `two_more` is no
+    // function the checker knows: its call unfolds to the list it writes.
+    let two_more = |rest: &str| {
+        format!(
+            "pub two_more = function (T: Type, rest: List(Content(T))) -> List(Content(T)) {{\n\
+             \x20   .Cons(.Uninit, .Cons(.Uninit, rest))\n\
+             }};\n{}",
+            over_cells(rest)
+        )
+    };
+    accepted(&two_more(
+        "at: Ref(Array(T, .Succ(.Succ(n)))), access: Access(at, two_more(cells))) -> (access)",
+    ));
+    wrong_length(&two_more(
+        "at: Ref(Array(T, .Succ(n))), access: Access(at, two_more(cells))) -> (access)",
+    ));
+}
+
+#[test]
+fn an_append_is_as_long_as_its_two_lists() {
+    accepted(&over_cells(
+        "m: Nat, more: List(Content(T)), other: Eq(length(more), m),\n\
+         \x20   at: Ref(Array(T, add(m, n))), access: Access(at, append(cells, more))) -> (access)",
+    ));
+    wrong_length(&over_cells(
+        "m: Nat, more: List(Content(T)), other: Eq(length(more), m),\n\
+         \x20   at: Ref(Array(T, add(n, n))), access: Access(at, append(cells, more))) -> (access)",
+    ));
+}
+
+#[test]
+fn a_repeat_is_as_long_as_its_count() {
+    accepted(&over_cells(
+        "k: Nat, at: Ref(Array(T, add(n, k))),\n\
+         \x20   access: Access(at, append(cells, [.Uninit; k]))) -> (access)",
+    ));
+    wrong_length(&over_cells(
+        "k: Nat, at: Ref(Array(T, n)), access: Access(at, [.Uninit; k])) -> (access)",
+    ));
+}
+
+#[test]
+fn a_take_that_fits_is_as_long_as_its_count() {
+    // The prelude proves the length of a `take` whose count is at most the
+    // length it takes from, so the count has to be decided so.
+    accepted(&over_cells(
+        "k: Nat, fits: Le(k, n), at: Ref(Array(T, k)),\n\
+         \x20   access: Access(at, take(k, cells))) -> (access)",
+    ));
+    wrong_length(&over_cells(
+        "k: Nat, at: Ref(Array(T, k)), access: Access(at, take(k, cells))) -> (access)",
+    ));
+}
+
+#[test]
+fn a_drop_is_as_long_as_what_is_left_and_truncates() {
+    accepted(&over_cells(
+        "k: Nat, at: Ref(Array(T, sub(n, k))),\n\
+         \x20   access: Access(at, drop(k, cells))) -> (access)",
+    ));
+    // With `k` at most `n`, what is left and `k` make `n`.
+    accepted(&over_cells(
+        "k: Nat, r: Nat, fits: Le(k, n), sum: Eq(add(r, k), n), at: Ref(Array(T, r)),\n\
+         \x20   access: Access(at, drop(k, cells))) -> (access)",
+    ));
+    // Past the end nothing is left, so no `r` with `r + k = n` is the
+    // length without the order.
+    wrong_length(&over_cells(
+        "k: Nat, at: Ref(Array(T, n)), access: Access(at, drop(k, cells))) -> (access)",
+    ));
+}
+
+#[test]
+fn an_update_is_as_long_as_the_list_it_changes() {
+    accepted(&over_cells(
+        "i: Nat, at: Ref(Array(T, n)),\n\
+         \x20   access: Access(at, update(cells, i, .Uninit))) -> (access)",
+    ));
+    wrong_length(&over_cells(
+        "i: Nat, at: Ref(Array(T, .Succ(n))),\n\
+         \x20   access: Access(at, update(cells, i, .Uninit))) -> (access)",
+    ));
+}
+
+#[test]
+fn the_contents_of_a_list_with_one_item_set_are_as_long_as_the_list() {
+    let over_items = |rest: &str| {
+        format!(
+            "pub extern f: function (T: 1 Type, n: Nat, items: List(T),\n\
+             \x20   whole: Eq(length(items), n), i: Nat, value: T, {rest};\n"
+        )
+    };
+    accepted(&over_items(
+        "at: Ref(Array(T, n)),\n\
+         \x20   access: Access(at, contents(set_nth(items, i, value)))) -> (access)",
+    ));
+    wrong_length(&over_items(
+        "at: Ref(Array(T, .Succ(n))),\n\
+         \x20   access: Access(at, contents(set_nth(items, i, value)))) -> (access)",
+    ));
+}
+
+#[test]
+fn a_range_of_an_array_is_a_take_of_a_drop() {
+    // The content of the range of `count` cells from `from` (`lang.md`
+    // 2.10): what is left after `from` holds `count` cells, by the order.
+    accepted(&over_cells(
+        "from: Nat, count: Nat, fits: Le(add(from, count), n), at: Ref(Array(T, count)),\n\
+         \x20   access: Access(at, take(count, drop(from, cells)))) -> (access)",
+    ));
+    wrong_length(&over_cells(
+        "from: Nat, count: Nat, at: Ref(Array(T, count)),\n\
+         \x20   access: Access(at, take(count, drop(from, cells)))) -> (access)",
+    ));
+}
+
+#[test]
+fn an_array_mended_with_a_range_changed_keeps_its_length() {
+    // `append(take(from, cells), append(r, drop(add(from, count), cells)))`
+    // (`lang.md` 2.10): `from`, `count` and what is left make `n`.
+    let mended = "append(take(from, cells), append(range, drop(add(from, count), cells)))";
+    let binders = "from: Nat, count: Nat, range: List(Content(T)), \
+                   other: Eq(length(range), count)";
+    accepted(&over_cells(&format!(
+        "{binders}, fits: Le(add(from, count), n),\n\
+         \x20   at: Ref(Array(T, n)), access: Access(at, {mended})) -> (access)"
+    )));
+    wrong_length(&over_cells(&format!(
+        "{binders}, fits: Le(add(from, count), n),\n\
+         \x20   at: Ref(Array(T, add(n, count))), access: Access(at, {mended})) -> (access)"
+    )));
+}
+
+#[test]
+fn a_list_a_function_the_checker_does_not_know_gives_has_no_length_but_by_a_fact() {
+    let shuffled = |rest: &str| {
+        format!(
+            "pub extern shuffle: function (T: Type, items: List(T)) -> List(T);\n{}",
+            over_cells(rest)
+        )
+    };
+    wrong_length(&shuffled(
+        "at: Ref(Array(T, n)), access: Access(at, shuffle(cells))) -> (access)",
+    ));
+    accepted(&shuffled(
+        "same: Eq(length(shuffle(cells)), n), at: Ref(Array(T, n)),\n\
+         \x20   access: Access(at, shuffle(cells))) -> (access)",
+    ));
+}
+
+/// What the kernel refuses of the program over a library whose prelude is
+/// `prelude`, beside the entries of the instances in the table of actions.
+fn refused_over(prelude: &str, text: &str) -> Vec<(String, Why)> {
+    kernel_says_over(prelude, text)
+        .into_iter()
+        .filter(|(name, why)| {
+            !(INSTANCES.contains(&name.as_str()) && matches!(why, Why::Actions(_)))
+        })
+        .collect()
+}
+
+#[test]
+fn a_length_is_read_by_an_equation_only_where_the_library_states_it() {
+    // The kernel reads the length of an `append` by `length_append`. A
+    // prelude that proves that equation under another name states no law
+    // the kernel knows, and the list is then one of a length nothing
+    // decides.
+    let text = over_cells(
+        "m: Nat, more: List(Content(T)), other: Eq(length(more), m),\n\
+         \x20   at: Ref(Array(T, add(n, m))), access: Access(at, append(cells, more))) -> (access)",
+    );
+    accepted(&text);
+    let unnamed = PRELUDE.replace("pub length_append =", "pub append_long =");
+    assert_ne!(unnamed, PRELUDE);
+    assert_eq!(
+        refused_over(&unnamed, &text),
+        vec![("f".to_string(), Why::Mismatch)]
+    );
+}
+
+#[test]
+fn a_declaration_that_states_another_equation_is_no_law_of_a_length() {
+    // `length_update` here says that an update is one longer than its list.
+    // It is declared, so the checker trusts it, and it is not the equation
+    // the reading of a length uses: the kernel reads no `update` by it.
+    let start = PRELUDE.find("pub length_update =").unwrap_or(0);
+    let end = PRELUDE.find("pub length_contents =").unwrap_or(0);
+    assert!(start < end);
+    let other = format!(
+        "{}pub extern length_update: function (T: Type, c: List(Content(T)), i: Nat,\n\
+         \x20   value: Content(T)) -> Eq(length(update(c, i, value)), .Succ(length(c)));\n{}",
+        &PRELUDE[..start],
+        &PRELUDE[end..]
+    );
+    let text = over_cells(
+        "i: Nat, at: Ref(Array(T, n)),\n\
+         \x20   access: Access(at, update(cells, i, .Uninit))) -> (access)",
+    );
+    accepted(&text);
+    assert_eq!(
+        refused_over(&other, &text),
+        vec![("f".to_string(), Why::Mismatch)]
+    );
+    // Nor is the false equation used: no array is one longer by it.
+    let longer = over_cells(
+        "i: Nat, at: Ref(Array(T, .Succ(n))),\n\
+         \x20   access: Access(at, update(cells, i, .Uninit))) -> (access)",
+    );
+    assert_eq!(
+        refused_over(&other, &longer),
+        vec![("f".to_string(), Why::Mismatch)]
+    );
+}
+
+// ---- a tracked function ---------------------------------------------------------
+
+#[test]
+fn a_cast_of_a_token_in_a_tracked_function_is_a_term() {
+    // `cut` asks an `Own` of a join, and `token` is one by the law
+    // `core_left`: the checker writes a `cast` of the token. `cast` runs and
+    // is no action, since neither its binders nor its result are known to
+    // be used once, so its call in the body of a tracked function is a
+    // term, as it is in a type (rule 6 of `lang.md` 1.3). `algebra.core` is
+    // a field of a value of a type of class `0`: a function value held at
+    // `0`, and a call through it is a term too.
+    accepted(
+        "pub Algebra = 0 type (M: 0 Type) {\n\
+         \x20   pub Algebra(\n\
+         \x20       join: function (a: M, b: M) -> M,\n\
+         \x20       core: function (a: M) -> M,\n\
+         \x20       core_left: function (a: M) -> Eq(join(core(a), a), a),\n\
+         \x20   ),\n\
+         };\n\
+         pub extern Own: function (M: 0 Type, algebra: Algebra(M), value: M) -> tracked Type;\n\
+         pub extern cut: tracked function (M: 0 Type, algebra: Algebra(M), a: M, b: M,\n\
+         \x20   own: Own(algebra, algebra.join(a, b)))\n\
+         \x20   -> (left: Own(algebra, a), right: Own(algebra, b));\n\
+         pub copy = tracked function (M: 0 Type, algebra: Algebra(M), value: M,\n\
+         \x20   token: Own(algebra, value))\n\
+         \x20   -> (token, core: Own(algebra, algebra.core(value))) {\n\
+         \x20   same = algebra.core_left(a = value);\n\
+         \x20   (left = copied, right = whole) = cut(a = algebra.core(value), b = value, own = token);\n\
+         \x20   (token = whole, core = copied)\n\
+         };\n",
     );
 }

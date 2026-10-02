@@ -44,10 +44,15 @@
 //! **Declared types** (`lang.md` 2.2 and 5). A declared type of class `*` or
 //! `1` has the layout the backend's table gives it. `u64`, `Ref`, `Array`
 //! and `Str` are the ones the checker knows by name. The table here has the
-//! others, each found by its qualified name: `u8` of `machine.lus` is a
-//! number of eight bits, `Byte` of `bytes.lus` one byte of memory, and
-//! `Thread(R)` of `threads.lus` one word. The table answers before the rules
-//! of size are asked, since it is what gives a declared type its size.
+//! others, each found by its qualified name: the integer types of
+//! `machine.lus` have their width, `u8` to `i64` each under its own name and
+//! all eight as `Integer(sign, width)`, whose two arguments are closed at an
+//! instance (`lang.md` 2.11 and 2.15); `Byte` of `bytes.lus` is one byte of
+//! memory, `Unaligned(T)` of the same file the layout of `T` at alignment 1,
+//! with the leaves of `T`, and `Thread(R)` of `threads.lus` one word. A runtime type has a
+//! width and no sign, so `u8` and `i8` are one leaf: the sign is in the
+//! instruction. The table answers before the rules of size are asked, since
+//! it is what gives a declared type its size.
 //!
 //! **Keys.** Every type is asked with the depth of its scope, and its key
 //! folds the variables of that scope (`types.rs`): the leaves of a type do
@@ -145,11 +150,18 @@ pub enum Declared {
     /// `Thread(R)` of `threads.lus`: one word, the address of the block that
     /// holds the state and the result of the thread.
     Thread,
-    /// `u8` of `machine.lus`: one byte as a number.
-    U8,
+    /// One of the eight integer types of `machine.lus` under its own name,
+    /// `u8` to `i64`: whether it is signed, and its width.
+    Integer(bool, Ty),
+    /// `Integer(sign, width)` of `machine.lus`, the former of the eight: its
+    /// arguments say which.
+    IntegerOf,
     /// `Byte` of `bytes.lus`: one byte of memory, a number or a piece of an
     /// address.
     Byte,
+    /// `Unaligned(T)` of `bytes.lus`: `T` at alignment 1, the same bytes at
+    /// any address (`lang.md` 2.10).
+    Unaligned,
 }
 
 impl Declared {
@@ -158,8 +170,17 @@ impl Declared {
     pub fn of_name(qualified: &str) -> Option<Declared> {
         match qualified {
             "threads.Thread" => Some(Declared::Thread),
-            "machine.u8" => Some(Declared::U8),
+            "machine.u8" => Some(Declared::Integer(false, Ty::I8)),
+            "machine.u16" => Some(Declared::Integer(false, Ty::I16)),
+            "machine.u32" => Some(Declared::Integer(false, Ty::I32)),
+            "machine.u64" => Some(Declared::Integer(false, Ty::I64)),
+            "machine.i8" => Some(Declared::Integer(true, Ty::I8)),
+            "machine.i16" => Some(Declared::Integer(true, Ty::I16)),
+            "machine.i32" => Some(Declared::Integer(true, Ty::I32)),
+            "machine.i64" => Some(Declared::Integer(true, Ty::I64)),
+            "machine.Integer" => Some(Declared::IntegerOf),
             "bytes.Byte" => Some(Declared::Byte),
+            "bytes.Unaligned" => Some(Declared::Unaligned),
             _ => None,
         }
     }
@@ -229,6 +250,8 @@ enum Shape {
     /// `[T; n]`: the element type and the length, a `Nat` that has to be
     /// closed for the array to have a layout (`lang.md` 2.10).
     Array { of: Value, length: Value },
+    /// `Unaligned(T)`: what `T` is made of, at alignment 1.
+    Unaligned { of: Value },
     /// A tuple type, or a type of one constructor: its fields in order.
     Record {
         former: Option<TypeConId>,
@@ -287,6 +310,31 @@ impl Leaves {
                 self.declared.get(id).copied()
             }
             _ => None,
+        }
+    }
+
+    /// The sign and the width of a type that is one of the integer types of
+    /// `machine.lus`: true for a signed one, and the runtime type of its
+    /// width. `None` for any other type.
+    pub fn integer_of(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        names: &dyn Fn(Name) -> String,
+        ty: &Value,
+    ) -> Result<Option<(bool, Ty)>, LeafError> {
+        let mut ask = Ask { cx, levels, names };
+        let forced = force(ask.cx, ty.clone())?;
+        let Value::Rigid(Head::Global(id), spine) = &forced else {
+            return Ok(None);
+        };
+        match self.declared_of(&forced) {
+            Some(Declared::Integer(signed, ty)) if spine.is_empty() => Ok(Some((signed, ty))),
+            Some(Declared::IntegerOf) => integer_of_keys(&mut ask, spine).map(Some),
+            _ => {
+                let word = ask.cx.signature().builtins().u64_type == Some(*id);
+                Ok((word && spine.is_empty()).then_some((false, Ty::I64)))
+            }
         }
     }
 
@@ -583,6 +631,17 @@ impl Leaves {
                 self.stack.pop();
                 found
             }
+            // The same value, so the same leaves.
+            Shape::Unaligned { of } => {
+                self.stack.push(Stacked {
+                    former: None,
+                    key,
+                    args: Vec::new(),
+                });
+                let found = self.leaves_at(ask, depth, &of);
+                self.stack.pop();
+                found
+            }
             Shape::Record {
                 former,
                 args,
@@ -753,6 +812,16 @@ impl Leaves {
                 self.stack.pop();
                 found
             }
+            Shape::Unaligned { of } => {
+                self.stack.push(Stacked {
+                    former: None,
+                    key,
+                    args: Vec::new(),
+                });
+                let found = self.lay_at(ask, depth, &of);
+                self.stack.pop();
+                found.map(Lay::unaligned)
+            }
             // A variant is one leaf, which its leaves make.
             Shape::Variant { .. } => match self.leaves_at(ask, depth, forced)?.as_slice() {
                 [one] => Ok(Lay::Leaf(*one)),
@@ -851,8 +920,24 @@ impl Leaves {
                     // `Thread(R)` is one word whatever `R` is: the address
                     // of the block of the thread (`lang.md` 5).
                     Some(Declared::Thread) => return Ok(Shape::Scalar(Ty::Ptr)),
-                    Some(Declared::U8) => return Ok(Shape::Scalar(Ty::I8)),
+                    Some(Declared::Integer(_, ty)) => return Ok(Shape::Scalar(ty)),
+                    Some(Declared::IntegerOf) => {
+                        let (_, ty) = integer_of_keys(ask, spine)?;
+                        return Ok(Shape::Scalar(ty));
+                    }
                     Some(Declared::Byte) => return Ok(Shape::Scalar(Ty::Byte)),
+                    Some(Declared::Unaligned) => {
+                        let of = match spine.as_slice() {
+                            [Elim::App(args)] => args.first().cloned(),
+                            _ => None,
+                        };
+                        return match of {
+                            Some(of) => Ok(Shape::Unaligned { of }),
+                            None => Err(LeafError::Internal(
+                                "`Unaligned` stands as a type with no type under it",
+                            )),
+                        };
+                    }
                     None => {}
                 }
                 let builtins = *ask.cx.signature().builtins();
@@ -1052,6 +1137,8 @@ impl Leaves {
         match leaf {
             Ty::I64 => "i64".to_string(),
             Ty::I8 => "i8".to_string(),
+            Ty::I16 => "i16".to_string(),
+            Ty::I32 => "i32".to_string(),
             Ty::Byte => "byte".to_string(),
             Ty::Ptr => "ptr".to_string(),
             Ty::Code => "code".to_string(),
@@ -1091,6 +1178,71 @@ impl Leaves {
             )),
             Err(error) => Err(error.into()),
         }
+    }
+}
+
+/// What a closed value of `Sign` or of `Width` of `machine.lus` says: its
+/// constructor, read by its name.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum IntegerKey {
+    /// `.Unsigned` or `.Signed`: true for the signed one.
+    Sign(bool),
+    /// `.W8`, `.W16`, `.W32` or `.W64`: the runtime type of that width.
+    Width(Ty),
+}
+
+/// The key a value is, when it is a constructor of `Sign` or of `Width`
+/// with no field. `None` for anything else, a key that is not closed too.
+pub fn integer_key(
+    cx: &mut Cx,
+    names: &dyn Fn(Name) -> String,
+    value: &Value,
+) -> Result<Option<IntegerKey>, CoreError> {
+    let Value::Ctor(ctor, fields) = force(cx, value.clone())? else {
+        return Ok(None);
+    };
+    if !fields.is_empty() {
+        return Ok(None);
+    }
+    let decl = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
+    Ok(match names(decl.name).as_str() {
+        "Unsigned" => Some(IntegerKey::Sign(false)),
+        "Signed" => Some(IntegerKey::Sign(true)),
+        "W8" => Some(IntegerKey::Width(Ty::I8)),
+        "W16" => Some(IntegerKey::Width(Ty::I16)),
+        "W32" => Some(IntegerKey::Width(Ty::I32)),
+        "W64" => Some(IntegerKey::Width(Ty::I64)),
+        _ => None,
+    })
+}
+
+/// The sign and the width `Integer` of `machine.lus` is applied to: one
+/// `Sign` and one `Width`, each closed, since a layout is asked at an
+/// instance and both are keys there (`lang.md` 2.15 and 5).
+fn integer_of_keys(ask: &mut Ask<'_>, spine: &[Elim]) -> Result<(bool, Ty), LeafError> {
+    let mut sign = None;
+    let mut width = None;
+    let mut count = 0usize;
+    for elim in spine {
+        let Elim::App(args) = elim else {
+            return Err(LeafError::Internal(
+                "an integer type is taken apart where a type stands",
+            ));
+        };
+        for arg in args.iter() {
+            count = count.saturating_add(1);
+            match integer_key(ask.cx, ask.names, arg)? {
+                Some(IntegerKey::Sign(signed)) => sign = Some(signed),
+                Some(IntegerKey::Width(ty)) => width = Some(ty),
+                None => {}
+            }
+        }
+    }
+    match (sign, width, count) {
+        (Some(signed), Some(ty), 2) => Ok((signed, ty)),
+        _ => Err(LeafError::Internal(
+            "an integer type whose sign and width are not closed at its instance",
+        )),
     }
 }
 

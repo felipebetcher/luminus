@@ -7,7 +7,7 @@
 use lus_core::check::CheckInfo;
 use lus_core::ids::{Class, CtorId, DecidedId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, FixKind, LetData, SortClass, Term, Unfold, Written};
+use lus_core::term::{Binder, FixKind, LetData, SOME_VALUE, SortClass, Term, Unfold, Written};
 use lus_core::testing::{Arm, Builder, Prelude};
 use lus_kernel::conv::conv;
 use lus_kernel::eval::{self, Machine, eval, whnf};
@@ -1928,8 +1928,17 @@ fn through_the_checker(name: &str, text: &str) -> Result<(), Vec<Refusal>> {
             .iter()
             .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
             .collect();
-        let cx = run.ctx().cx();
-        lus_kernel::check(cx.store(), cx.signature(), run.check_info(), &globals)
+        let ctx = run.ctx();
+        let cx = ctx.cx();
+        // `self` is the name of the value of a some-type (`lang.md` 2.3).
+        let some_value = |name| ctx.text_of(name) == SOME_VALUE;
+        lus_kernel::check_named(
+            cx.store(),
+            cx.signature(),
+            run.check_info(),
+            &globals,
+            &some_value,
+        )
     });
     let _ = std::fs::remove_dir_all(&dir);
     answer

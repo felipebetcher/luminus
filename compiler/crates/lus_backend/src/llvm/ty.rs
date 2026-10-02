@@ -8,7 +8,7 @@ use crate::abi::{
 };
 use crate::layout::Layouts;
 use crate::llvm::EmitError;
-use crate::llvm::variant::{ADDRESS, BIT, BYTE, OCTET, WORD, slots_of};
+use crate::llvm::variant::{ADDRESS, BIT, BYTE, HALF, OCTET, SHORT, WORD, integer_kind, slots_of};
 use crate::rir::{CType, Function, Program, Symbol, Ty, VariantDef, VariantId};
 
 /// The name of the address a function of a cycle writes its results to. No
@@ -76,6 +76,8 @@ pub fn variant_def(program: &Program, id: VariantId) -> Result<&VariantDef, Emit
 pub fn scalar_types(program: &Program, ty: Ty) -> Result<Vec<&'static str>, EmitError> {
     match ty {
         Ty::I64 => Ok(vec![WORD]),
+        Ty::I32 => Ok(vec![HALF]),
+        Ty::I16 => Ok(vec![SHORT]),
         Ty::I8 => Ok(vec![OCTET]),
         Ty::Byte => Ok(vec![BYTE]),
         Ty::Ptr | Ty::Code => Ok(vec![ADDRESS]),
@@ -171,10 +173,28 @@ pub fn ctype_text(program: &Program, ctype: CType) -> Result<&'static str, EmitE
             VariantKind::Niche => Ok(ADDRESS),
             VariantKind::Fields => aggregate("variant with fields"),
         },
+        // A byte crosses as the `unsigned char` it is to C, a number.
+        CType::Leaf(Ty::Byte) => Ok(OCTET),
         CType::Leaf(ty) => ty_text(program, ty),
+        CType::Signed(ty) => integer_kind(ty).ok_or_else(|| {
+            EmitError::Broken(format!(
+                "a signed integer of C is of the type {ty:?}, which is no integer"
+            ))
+        }),
         CType::ConstPtr => Ok(ADDRESS),
         CType::Int => Ok("i32"),
         CType::Struct(_) => aggregate("struct"),
+    }
+}
+
+/// How the C ABI extends a leaf that crosses on its own to a register: an
+/// integer of 8 or of 16 bits by its sign, and a byte as the `unsigned char`
+/// it is. A wider one, and anything else, is not extended.
+pub fn ctype_extension(ctype: CType) -> &'static str {
+    match ctype {
+        CType::Leaf(Ty::I8 | Ty::I16 | Ty::Byte) => "zeroext",
+        CType::Signed(Ty::I8 | Ty::I16) => "signext",
+        _ => "",
     }
 }
 
@@ -203,7 +223,7 @@ pub fn no_code_across_c(program: &Program, symbol: &Symbol) -> Result<(), EmitEr
     let holds_code = |ctype: CType| -> Result<bool, EmitError> {
         match ctype {
             CType::Leaf(ty) => Ok(ty == Ty::Code),
-            CType::Int | CType::ConstPtr => Ok(false),
+            CType::Int | CType::ConstPtr | CType::Signed(_) => Ok(false),
             CType::Struct(id) => {
                 let leaves = program.layout_leaves(id).map_err(|error| {
                     EmitError::Broken(format!(
@@ -263,12 +283,17 @@ pub fn symbol_declaration(
     let mut list: Vec<String> = Vec::new();
     let mut ret = "void".to_string();
     match (symbol.result, found.abi.result, &found.result) {
-        (Some(ctype), Some(Pass::Direct), _) => ret = ctype_text(program, ctype)?.to_string(),
+        (Some(ctype), Some(Pass::Direct), _) => {
+            ret = match ctype_extension(ctype) {
+                "" => ctype_text(program, ctype)?.to_string(),
+                extension => format!("{extension} {}", ctype_text(program, ctype)?),
+            };
+        }
         (Some(_), Some(pass), Some(result)) => match struct_result(target, pass, result) {
             Some(text) => ret = text,
             // A result that comes back through memory is the first argument,
             // and the function itself is `void`.
-            None => list.push(sret_parameter(result.size)),
+            None => list.push(sret_parameter(result.size, result.align)),
         },
         _ => {}
     }
@@ -279,7 +304,7 @@ pub fn symbol_declaration(
         .zip(&found.params)
     {
         if *pass == Pass::Direct {
-            list.push(format!("{} noundef", ctype_text(program, *ctype)?));
+            list.push(direct_parameter(program, *ctype)?);
         } else {
             list.extend(struct_parameters(target, *pass, crossing));
         }
@@ -287,6 +312,16 @@ pub fn symbol_declaration(
     let mut out = String::from("declare ");
     let _ = write!(out, "{ret} @{}({})", symbol.name, list.join(", "));
     Ok(out)
+}
+
+/// A parameter that crosses on its own, with its attributes and without its
+/// value: its type, `noundef`, and how the C ABI extends it.
+pub fn direct_parameter(program: &Program, ctype: CType) -> Result<String, EmitError> {
+    let ty = ctype_text(program, ctype)?;
+    Ok(match ctype_extension(ctype) {
+        "" => format!("{ty} noundef"),
+        extension => format!("{ty} noundef {extension}"),
+    })
 }
 
 /// The tag of a variant, as LLVM holds it. It is the one scalar of a variant

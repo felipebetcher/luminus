@@ -11,9 +11,9 @@ use std::collections::BTreeMap;
 
 use lus_core::check::{CheckInfo, Kind};
 use lus_core::ids::{Class, CtorId, GlobalId, Origin, TermId, TypeConId};
-use lus_core::term::{Binder, PiClass, Written};
+use lus_core::term::{Binder, PiClass, SOME_VALUE, Written};
 use lus_core::testing::Tokens;
-use lus_kernel::{Refusal, Why, check};
+use lus_kernel::{Refusal, Why, check_named};
 
 /// The place of the one term a test breaks a rule with.
 pub const HERE: Origin = Origin(7);
@@ -316,7 +316,15 @@ impl Tk {
         let globals: Vec<GlobalId> = (0..self.t.b.signature.global_count())
             .map(GlobalId::new)
             .collect();
-        check(&self.t.b.store, &self.t.b.signature, &self.info(), &globals)
+        // `self` is the name of the value of a some-type (`lang.md` 2.3).
+        let some_value = |name| self.t.b.text(name) == SOME_VALUE;
+        check_named(
+            &self.t.b.store,
+            &self.t.b.signature,
+            &self.info(),
+            &globals,
+            &some_value,
+        )
     }
 
     /// The kernel says yes.

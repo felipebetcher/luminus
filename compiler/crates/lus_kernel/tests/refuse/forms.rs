@@ -15,7 +15,7 @@ use lus_core::check::{CheckInfo, Kind};
 use lus_core::ids::{CtorId, GlobalId, Origin, TermId, TypeConId};
 use lus_core::store::Evidence;
 use lus_core::term::{Binder, DecidedData, PiClass, SortClass, Written};
-use lus_core::testing::{Cells, Scope};
+use lus_core::testing::{Arm, Cells, Scope};
 use lus_kernel::{Refusal, Why, check_named};
 
 /// The place of the one term a test breaks a rule with.
@@ -54,6 +54,9 @@ pub enum E {
     /// hypothesis of its branch, that the scrutinee is that value
     /// (`lang.md` 2.6).
     Match(Box<E>, Box<E>, TypeConId, Box<E>, Vec<(CtorId, E, E)>),
+    /// A `match` on a tuple: the scrutinee, the motive, the name of each
+    /// field, and the body under them.
+    Fields(Box<E>, Box<E>, Vec<String>, Box<E>),
     /// The cell of a local of that type.
     Cell(Box<E>),
     /// The type of the frame mark of the cell at that address.
@@ -138,6 +141,12 @@ pub fn block(bindings: &[(&str, E, E)], result: E) -> E {
                 Box::new(body),
             )
         })
+}
+
+/// `match scrutinee { (names) { body } }`, of the type `motive`.
+pub fn fields(scrutinee: E, motive: E, names: &[&str], body: E) -> E {
+    let names = names.iter().map(|name| (*name).to_string()).collect();
+    E::Fields(Box::new(scrutinee), Box::new(motive), names, Box::new(body))
 }
 
 pub fn cell(ty: E) -> E {
@@ -455,6 +464,26 @@ impl Fm {
                     matched = self.c.b.with_hypotheses(matched, number, &[same]);
                 }
                 matched
+            }
+            E::Fields(scrutinee, motive, names, body) => {
+                let scrutinee = self.term(scope, scrutinee);
+                scope.push("#scrutinee");
+                let motive = self.term(scope, motive);
+                scope.truncate(scope.len() - 1);
+                for name in names {
+                    scope.push(name);
+                }
+                let body = self.term(scope, body);
+                scope.truncate(scope.len() - names.len());
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                let arm = Arm {
+                    ctor: None,
+                    names: &names,
+                    body,
+                };
+                self.c
+                    .b
+                    .match_full(scrutinee, None, "#scrutinee", motive, &[arm], None)
             }
             E::Cell(ty) => {
                 let ty = self.term(scope, ty);
