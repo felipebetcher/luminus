@@ -69,13 +69,7 @@ type Owed = (&'static str, &'static str);
 /// gives none.
 const STILL_REPORTS: &[(&str, &[Owed])] = &[
     ("arc", &[("LUS7001", "std/arc.lus:1011")]),
-    (
-        "table",
-        &[
-            ("LUS9001", "examples/table.lus:43"),
-            ("LUS9001", "examples/table.lus:50"),
-        ],
-    ),
+    ("table", &[("LUS7001", "examples/table.lus:39")]),
 ];
 
 #[test]
