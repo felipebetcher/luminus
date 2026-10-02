@@ -1865,3 +1865,113 @@ fn a_function_that_runs_takes_apart_a_token_of_one_constructor() {
     tk.action(open);
     tk.accepted();
 }
+
+// ---- a function whose result is a type ------------------------------------------
+
+/// `Read = function (state: Token) -> Type { Eq(Token, state, state) };`,
+/// with the place of its value at `HERE`.
+fn type_former(fx: &mut Fx) -> GlobalId {
+    let token = fx.token_ty();
+    let state = fx.plain("state", token);
+    let sort = fx.b.sort();
+    let ty = fx.b.pi(&[state], sort);
+    let left = fx.var(0);
+    let right = fx.var(0);
+    let body = fx.eq_of(token, left, right);
+    let value = fx.b.lam(&[state], body);
+    let value = fx.at(value, HERE);
+    fx.b.define("Read", ty, value)
+}
+
+/// A function whose result is a type is erased whatever its binders are
+/// (`lang.md` 1.2): `state` is of a type used once, and a table that says
+/// `Read` runs is refused. Erased, it holds `state` at `0`, so the two
+/// occurrences in its body are mentions.
+#[test]
+fn a_function_to_a_type_with_a_binder_used_once_is_erased() {
+    let mut fx = Fx::new();
+    let read = type_former(&mut fx);
+    assert_eq!(fx.check(read), refused(read, Why::Erased));
+    fx.erased.push(read);
+    assert_eq!(fx.check(read), Ok(()));
+}
+
+/// `user = function (t: Token, p: 0 Read(t)) -> Token { t }`: the call of
+/// `Read` stands in a type, where `t` is mentioned and not used (`lang.md`
+/// 1.3, rule 1), and `t` is still there to give.
+#[test]
+fn a_call_of_a_function_to_a_type_stands_in_a_type() {
+    let mut fx = Fx::new();
+    let read = type_former(&mut fx);
+    fx.erased.push(read);
+    let token = fx.token_ty();
+    let t = fx.plain("t", token);
+    let head = fx.b.global(read);
+    let t_use = fx.var(0);
+    let read_of = fx.b.app(head, &[t_use]);
+    let p = fx.ghost("p", read_of);
+    let body = fx.var(1);
+    let user = fx.function("user", &[t, p], token, body);
+    assert_eq!(fx.check(user), Ok(()));
+}
+
+/// `user = function (t: Token) -> Token { y: 0 Type = Read(t); t }` passes,
+/// and `function (t: Token) -> Token { y: Type = Read(t); t }` too: a type
+/// is of class `0` and its binding is erased with nothing written.
+#[test]
+fn a_call_of_a_function_to_a_type_bound_in_a_body_uses_nothing() {
+    for written in [Written::Ghost, Written::None] {
+        let mut fx = Fx::new();
+        let read = type_former(&mut fx);
+        fx.erased.push(read);
+        let token = fx.token_ty();
+        let t = fx.plain("t", token);
+        let head = fx.b.global(read);
+        let t_use = fx.var(0);
+        let call = fx.b.app(head, &[t_use]);
+        let sort = fx.b.sort();
+        let rest = fx.var(1);
+        let body = fx.binding(written, sort, call, rest);
+        let user = fx.function("user", &[t], token, body);
+        assert_eq!(fx.check(user), Ok(()));
+    }
+}
+
+/// `fact = function (state: Token) -> Eq(Unit, unit, unit) { y: Unit =
+/// drop(state); refl };`: its result is of class `0` and is no type, and
+/// `state` is of a type used once, so it runs (`lang.md` 1.2) and a table
+/// that says it is erased is refused. It counts `state`: the body that
+/// leaves it, `{ refl }`, is refused.
+#[test]
+fn a_function_to_a_fact_with_a_binder_used_once_still_runs() {
+    let build = |takes: bool| {
+        let mut fx = Fx::new();
+        let token = fx.token_ty();
+        let unit = fx.unit_ty();
+        let state = fx.plain("state", token);
+        let left = fx.unit_value();
+        let right = fx.unit_value();
+        let fact = fx.eq_of(unit, left, right);
+        let ty = fx.b.pi(&[state], fact);
+        let refl = fx.b.ctor(fx.refl);
+        let of = fx.unit_value();
+        let proof = fx.b.app(refl, &[unit, of]);
+        let body = if takes {
+            let state_use = fx.var(0);
+            let taken = fx.drop_of(state_use);
+            fx.binding(Written::None, unit, taken, proof)
+        } else {
+            proof
+        };
+        let value = fx.b.lam(&[state], body);
+        let value = fx.at(value, HERE);
+        let id = fx.b.define("fact", ty, value);
+        (fx, id)
+    };
+    let (fx, fact) = build(true);
+    assert_eq!(fx.check(fact), Ok(()));
+    let (mut fx, fact) = build(false);
+    assert_eq!(why(fx.check(fact)), Some(Why::Marks));
+    fx.erased.push(fact);
+    assert_eq!(fx.check(fact), refused(fact, Why::Erased));
+}

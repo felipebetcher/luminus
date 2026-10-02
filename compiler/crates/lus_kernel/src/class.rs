@@ -372,7 +372,8 @@ enum ByType {
 
 /// Reads the kind off a definition's type (`lang.md` 1.2, 2.5). `0 function`
 /// is erased and `tracked function` is tracked. A function type with a
-/// binder declared of a type known to be used once runs. Any other is read
+/// result is a type is erased whatever its binders are. Any other with a
+/// binder declared of a type known to be used once runs. The rest is read
 /// down its chain of results: it is erased when what it finally gives is of
 /// class `0` or is a type.
 fn by_type(kernel: &mut Kernel, ty: &Value) -> Result<ByType, Refusal> {
@@ -399,17 +400,28 @@ fn by_type(kernel: &mut Kernel, ty: &Value) -> Result<ByType, Refusal> {
             PiClass::Tracked if function => return Ok(ByType::Known(Kind::Erased)),
             PiClass::Tracked => return Ok(ByType::Known(Kind::Tracked)),
             PiClass::Runs => return Ok(ByType::Known(Kind::Runs)),
-            PiClass::Computed => {
-                if walk.takes_once(&cx, telescope)? {
-                    return Ok(ByType::Known(Kind::Runs));
-                }
-            }
+            PiClass::Computed => {}
+        }
+        let once = walk.takes_once(&cx, telescope)?;
+        let (inner, vars) = open_binders(walk.kernel, &cx, telescope)?;
+        let result = open(walk.kernel, closure, &vars, Origin::CHECKER)?;
+        // A function whose result is a type is erased whatever its binders
+        // are (`lang.md` 1.2).
+        if is_sort(walk.kernel, &result)? {
+            return Ok(ByType::Known(Kind::Erased));
+        }
+        if once {
+            return Ok(ByType::Known(Kind::Runs));
         }
         function = true;
-        let (inner, vars) = open_binders(walk.kernel, &cx, telescope)?;
-        ty = open(walk.kernel, closure, &vars, Origin::CHECKER)?;
+        ty = result;
         cx = inner;
     }
+}
+
+/// True when `ty` is a sort: what is of it is a type.
+fn is_sort(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
+    Ok(matches!(whnf(kernel, ty)?.kind(), ValueKind::Sort(..)))
 }
 
 /// The kind a definition's type states (`lang.md` 1.2, 2.5): erased, tracked,
@@ -871,11 +883,16 @@ impl Walk<'_, '_> {
             PiClass::Tracked => Ok(Kind::Tracked),
             PiClass::Runs => Ok(Kind::Runs),
             PiClass::Computed => {
+                let (inner, vars) = open_binders(self.kernel, cx, telescope)?;
+                let result = open(self.kernel, closure, &vars, Origin::CHECKER)?;
+                // A function whose result is a type is a type former: it
+                // is erased whatever its binders are (`lang.md` 1.2, 2.5).
+                if is_sort(self.kernel, &result)? {
+                    return Ok(Kind::Erased);
+                }
                 if self.takes_once(cx, telescope)? {
                     return Ok(Kind::Runs);
                 }
-                let (inner, vars) = open_binders(self.kernel, cx, telescope)?;
-                let result = open(self.kernel, closure, &vars, Origin::CHECKER)?;
                 Ok(match self.class_of(&inner, &result)? {
                     Class4::Zero => Kind::Erased,
                     _ => Kind::Runs,
@@ -2752,6 +2769,10 @@ mod tokens {
         let thread = t.b.written(Written::None, "t", t.thread_ty);
         let waits = t.b.pi(&[thread], t.fact_ty);
         assert_eq!(class(&t, waits), Class4::Many);
+        // A function to a type is erased whatever it takes.
+        let sort = t.b.sort();
+        let former = t.b.pi(&[thread], sort);
+        assert_eq!(class(&t, former), Class4::Zero);
     }
 
     #[test]
@@ -2767,6 +2788,9 @@ mod tokens {
             (t.b.pi(&[heap], t.heap_ty), Some(Kind::Runs)),
             (t.b.pi(&[heap], t.fact_ty), Some(Kind::Runs)),
             (t.b.pi(&[word], t.fact_ty), Some(Kind::Erased)),
+            // A function whose result is a type is erased whatever its
+            // binders are.
+            (t.b.pi(&[heap], sort), Some(Kind::Erased)),
             (
                 t.b.pi_of(&[word], t.u64_ty, PiClass::Zero),
                 Some(Kind::Erased),
