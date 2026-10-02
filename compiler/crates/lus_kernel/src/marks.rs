@@ -1065,6 +1065,10 @@ impl<'k, 'a> Walk<'k, 'a> {
             Term::Lam(telescope, body) => {
                 self.count_function(scope, telescope, None, body, scale, at)
             }
+            // The address of an element at a number inside static memory
+            // is a value form (`lang.md` 2.15): `at_cell` names it and is
+            // not called, so nothing is used and nothing erased runs.
+            Term::App(..) if statics::is_address_form(self.kernel, term)? => Ok(Flow::empty()),
             Term::App(fun, args) => self.count_app(scope, fun, args, scale, at),
             Term::Let(id) => {
                 let Some(data) = store.let_data(id) else {
@@ -1951,7 +1955,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             return Ok(Left::Nothing);
         }
         if root::is_first_root(self.kernel, scope.depth(), &node.ty)?
-            || statics::is_access(self.kernel, &node.ty)?
+            || statics::is_inside(self.kernel, &node.ty)?
             || devices::is_device(self.kernel, &node.ty)?
         {
             return Ok(Left::Root);
