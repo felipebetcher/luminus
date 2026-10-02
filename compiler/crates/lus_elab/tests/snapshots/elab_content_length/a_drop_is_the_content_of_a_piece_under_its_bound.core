@@ -1,0 +1,3 @@
+Right : function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), cells: 0 Array(T, n), k: Nat, m: Nat, whole: Eq(Nat, add(k, m), n)) -> tracked Type
+roles Right(T implicit, n implicit, at positional, cells positional, k positional, m positional, whole positional)
+Right = function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), cells: 0 Array(T, n), k: Nat, m: Nat, whole: Eq(Nat, add(k, m), n)) { (right: Access(Array(T, m), at_offset(T, n, at, k, m), Init(Array(T, m), drop(Content(T), k, cells)), 1)); }

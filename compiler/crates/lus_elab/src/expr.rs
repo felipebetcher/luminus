@@ -26,6 +26,7 @@ use crate::inductive;
 use crate::lambda;
 use crate::loops;
 use crate::matching;
+use crate::memory::Length;
 use crate::names::{self, Resolved, constructor_of};
 use crate::opened;
 use crate::operator;
@@ -304,12 +305,34 @@ fn array_of_length(
     {
         return check_against(ctx, term, &found, expected, origin);
     }
-    if crate::memory::has_the_length(ctx, term, cells, len, origin)? {
-        return Ok(term);
+    match crate::memory::has_the_length(ctx, term, cells, len, origin)? {
+        Length::Held => Ok(term),
+        // The length that is owed, and how it fails (`lang.md` 2.10 and 3.1).
+        Length::Owed(read, error) => {
+            let names = ctx.names();
+            let read = ctx.show(&read, &names);
+            let asked = ctx.show(len, &names);
+            let array = ctx.show(expected, &names);
+            let loc = ctx.loc(origin);
+            let mut found = crate::holes::diagnostic(loc, &error);
+            let why = match error.code == codes::ARITHMETIC_HOLE_FAILS {
+                true => "and these numbers break the equation",
+                false => "and the two are not decided equal",
+            };
+            found.message = format!(
+                "this list is given as the content of `{array}` and owes that its length is `{asked}`: \
+                 its length is `{read}`, {why}"
+            );
+            Err(ElabError::of(
+                found
+                    .with_data("length", Data::str(read))
+                    .with_data("owed", Data::str(asked)),
+            ))
+        }
+        Length::Unknown => Err(ElabError::Mismatch(
+            ctx.equation_at(origin, cells, expected),
+        )),
     }
-    Err(ElabError::Mismatch(
-        ctx.equation_at(origin, cells, expected),
-    ))
 }
 
 /// An array literal where an `Array(T, n)` is asked for: each element a `T`,

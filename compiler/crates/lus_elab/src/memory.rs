@@ -172,6 +172,19 @@ pub fn array_as_content(ctx: &mut Ctx, term: TermId, found: &Value) -> Elab<Opti
     Ok(Some(Value::TypeCon(list, Rc::from(vec![cell]))))
 }
 
+/// What a list given where an `Array(T, n)` is asked answers about its
+/// length (`lang.md` 2.10).
+pub enum Length {
+    /// It has `n` items.
+    Held,
+    /// Its length is read and is not decided equal to `n`: the length as it
+    /// was read, and the error of 3.1 with its counterexample.
+    Owed(Value, Box<crate::holes::HoleError>),
+    /// Nothing is settled: the list is no list this library reads, or the
+    /// equation waits for an unknown.
+    Unknown,
+}
+
 /// Whether a list given where an `Array(T, n)` is asked has `n` items
 /// (`lang.md` 2.10). Its length is read through what builds it, and is `n`
 /// when the two convert, when a proof in scope says so, or when the decided
@@ -183,9 +196,9 @@ pub fn has_the_length(
     cells: &Value,
     len: &Value,
     origin: Origin,
-) -> Elab<bool> {
+) -> Elab<Length> {
     let Some(item) = crate::content::list_elem(ctx, cells)? else {
-        return Ok(false);
+        return Ok(Length::Unknown);
     };
     let list = ctx.eval(term)?;
     let mut locals = ctx.scope_locals();
@@ -194,26 +207,30 @@ pub fn has_the_length(
         typing::content_length(cx, levels, &mut locals, &list, &item, 0)?
     };
     let Some(read) = read else {
-        return Ok(false);
+        return Ok(Length::Unknown);
     };
     // A length still unknown is the length of the list given.
     if let Value::Flex(..) = ctx.force(len)? {
-        return ctx.unify(origin, &read, len).map(|()| true);
+        return ctx.unify(origin, &read, len).map(|()| Length::Held);
     }
     let decided = {
         let (cx, levels) = ctx.core_mut();
         typing::has_length(cx, levels, &mut locals, &list, &item, len, 0)?
     };
     if decided {
-        return Ok(true);
+        return Ok(Length::Held);
     }
     let builtins = *ctx.cx().signature().builtins();
     let (Some(eq), Some(nat)) = (builtins.eq, builtins.nat) else {
-        return Ok(false);
+        return Ok(Length::Unknown);
     };
     let nat = Value::TypeCon(nat, Rc::from(Vec::new()));
-    let goal = Value::TypeCon(eq, Rc::from(vec![nat, read, len.clone()]));
-    Ok(matches!(ctx.ask(&goal, origin)?, Asked::Proved(_)))
+    let goal = Value::TypeCon(eq, Rc::from(vec![nat, read.clone(), len.clone()]));
+    Ok(match ctx.ask(&goal, origin)? {
+        Asked::Proved(_) => Length::Held,
+        Asked::Refuted(error) => Length::Owed(read, error),
+        Asked::Waits(_) => Length::Unknown,
+    })
 }
 
 // ---- the locals with an address ----------------------------------------------------
