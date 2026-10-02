@@ -255,6 +255,14 @@ Measured on the tree of this file, in the old language.
   a function held at `0` included; an instance of a trait is no action.
   The kernel tells a some-type by the field `self`, and the driver tells
   it which name that is.
+- The core and the elaborator have what the fifth pass of `lang.md` wrote:
+  a mark before `match`, the class of a call and of a `match` that do not
+  reduce, a `match` checked branch by branch, a mark read at each instance,
+  a binder of type `Unit` built, a default on an implicit binder, LUS4028,
+  a declared value of type `Empty` refused. No `LUS2019` is left on the
+  library. The judgment `Objective` is in the core as a function over
+  types; a hole of it is not decided yet. Decided from it: only a type of
+  class `*` is objective by its class, since a `1 type` may hold a token.
 
 ## Decided, not written yet
 

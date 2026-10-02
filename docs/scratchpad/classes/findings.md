@@ -168,20 +168,25 @@ Everything found before the fifth pass is written, but these:
 - **A some-type is told by its marks** in the core and the elaborator, so
   `(k: 0 u64, v: u64)` in a cell is malformed to the core where the kernel
   cuts it. It is told by the field `self` (the entry of `lang.md` above).
-- **"Known to be used once"** (D7) is not what the core's `class.rs` tests:
-  it asks the class to be known. The kernel has it. Nor has the core the
-  class of a call and of a `match` that do not reduce, or a `match` checked
-  branch by branch against a sort.
 - **A variable that a branch of a `match` binds, and a lambda parameter**,
   are no cells yet: `.ref` of one is LUS9001. A constructor through a
   some-type whose parameter nothing fixes says "cannot work out `?1`".
   The CLI holds the lock of stderr while the worker runs.
-- **What the fifth pass of `lang.md` wrote and no crate has**: `0 match`
-  and `1 match` in the parser; a mark on a type of a class not known read
-  at the instance; a binder of type `Unit` built and left out; a default on
-  an implicit binder taken after unification; LUS4028 for a lambda that
-  captures a fact that is not objective, and LUS4004 only for a lambda that
-  runs; a declared function to `Empty` accepted; `-> const Unit`.
+- **`lus_core/src/objective.rs`** takes a type known to be of class `1`
+  as objective. A `1 type` that holds a token is not: `Vec` holds an
+  `Access`. Only class `*` is objective by its class; a `type` of another
+  class is read field by field, and `T: 1 Type` is not decided.
+- **A hole of `Objective(P)`** is not decided (LUS3007 is not raised): it
+  needs a kind of evidence the kernel accepts. `mutex.lus` waits for it.
+  LUS4028 shows the variable and not the part of its type that is not
+  objective; a local function's captures are not checked.
+- **Marks and defaults, left**: `x: tracked T` at an instance of class `*`
+  is still counted, and is a mention; `x: 1 T` is not checked at each
+  instance; a default on an implicit binder of an erased callee goes in
+  before unification; a request that waits for the end of its statement
+  sees a default already put in; a binder whose type becomes `Unit` only
+  when a waiting request is answered is not built. The parser takes a mark
+  before the old words `Ref`, `Mut` and `Const`.
 - **`check/usage.rs`, `result_position`**: a function that runs with a
   result of class `0` counts its body at `1`, so `{ pinned = freeze(token =
   t); pinned }` is LUS4001. **`branch`**: the types of hypotheses are read
