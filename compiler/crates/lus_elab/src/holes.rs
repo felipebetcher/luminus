@@ -51,7 +51,7 @@ use lus_core::arith::translate::{
 };
 use lus_core::check::nosize::{NoSize, SizeReason, covers, is_hypothesis, no_size};
 use lus_core::check::typing::{Locals, field_type, type_of};
-use lus_core::conv::{Conv, ConvAt, ConvMode, NoSolving, convert};
+use lus_core::conv::{Conv, ConvAt, ConvMode, NoSolving, convert, full_cells};
 use lus_core::depth::{Reach, depth_of, reaches};
 use lus_core::error::CoreError;
 use lus_core::eval::{
@@ -1126,6 +1126,35 @@ impl Decide<'_> {
         goal: (&Value, &Value, &Value),
         parts: &Parts,
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
+        let term = match self.equality_proof(cx, levels, scope, goal, parts)? {
+            Ok(term) => term,
+            Err(why) => match self.under_contents(cx, levels, scope, goal, parts)? {
+                Some(term) => term,
+                None => return Ok(Err(why)),
+            },
+        };
+        // The metavariable stands for a function of its binders, so the
+        // term goes under a lambda over them.
+        let term = match parts.telescope {
+            Some(telescope) if !parts.names.is_empty() => cx
+                .store_mut()
+                .add(Term::Lam(telescope, term), Origin::CHECKER),
+            _ => term,
+        };
+        Ok(Ok(eval_at(cx, &Env::empty(), term, 0)?))
+    }
+
+    /// The proof of an equality goal, as a term under the binders of the
+    /// scope: the goal read computed, and read again folded when that
+    /// reading went too deep.
+    fn equality_proof(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        goal: (&Value, &Value, &Value),
+        parts: &Parts,
+    ) -> Result<Result<TermId, Box<HoleError>>, CoreError> {
         let noted = scope.notes.borrow().len();
         if let Some(made) = self.equality_reading(cx, levels, scope, goal, parts, Terms::new())? {
             return Ok(made);
@@ -1137,6 +1166,83 @@ impl Decide<'_> {
             Some(made) => Ok(made),
             None => Ok(Err(self.difference(cx, levels, scope, goal)?)),
         }
+    }
+
+    /// A goal between `contents(x)` and a list whose cells are all `.Init`,
+    /// which is `contents` of the list of their values by computation: it
+    /// holds when `x` is that list, by congruence at `contents`
+    /// (`lang.md` 3.2). The closure does not compute, so it never meets the
+    /// call the list of cells came from, and the goal is read here as the
+    /// goal between the two lists of values, with `cong` of its proof.
+    fn under_contents(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        goal: (&Value, &Value, &Value),
+        parts: &Parts,
+    ) -> Result<Option<TermId>, CoreError> {
+        let builtins = *cx.signature().builtins();
+        let (Some(contents), Some(cong), Some(list)) =
+            (builtins.contents, builtins.cong, builtins.list)
+        else {
+            return Ok(None);
+        };
+        let (ty, left, right) = goal;
+        let called = |cx: &mut Cx, value: &Value| -> Result<Option<(Value, Value)>, CoreError> {
+            let Value::Unfold(UnfoldHead::Global(id), spine, _) =
+                force_at_with(cx, value.clone(), 0, Unfolding::No)?
+            else {
+                return Ok(None);
+            };
+            let [Elim::App(args)] = spine.as_slice() else {
+                return Ok(None);
+            };
+            Ok(match args.as_ref() {
+                [elem, items] if id == contents => Some((elem.clone(), items.clone())),
+                _ => None,
+            })
+        };
+        let (elem, from, to) = if let Some((elem, items)) = called(cx, left)?
+            && let Some(values) = full_cells(cx, right, 0)?
+        {
+            (elem, items, values)
+        } else if let Some((elem, items)) = called(cx, right)?
+            && let Some(values) = full_cells(cx, left, 0)?
+        {
+            (elem, values, items)
+        } else {
+            return Ok(None);
+        };
+        let of = Value::TypeCon(list, Rc::from(vec![elem.clone()]));
+        let Ok(inner) = self.equality_proof(cx, levels, scope, (&of, &from, &to), parts)? else {
+            return Ok(None);
+        };
+        // cong(List(T), List(Content(T)), function (items: List(T)) { contents(T, items) }, from, to, inner)
+        let depth = scope.depth;
+        let values = quote(cx, depth, &of, QuoteMode::Folded)?;
+        let cells = quote(cx, depth, ty, QuoteMode::Folded)?;
+        let under = Lvl(depth.0.saturating_add(1));
+        let elem = quote(cx, under, &elem, QuoteMode::Folded)?;
+        let bound = cx.store_mut().add(Term::Var(Ix(0)), Origin::CHECKER);
+        let head = cx.store_mut().add(Term::Global(contents), Origin::CHECKER);
+        let args = cx.store_mut().add_terms(&[elem, bound]);
+        let body = cx.store_mut().add(Term::App(head, args), Origin::CHECKER);
+        let telescope =
+            cx.store_mut()
+                .add_telescope(&[Binder::new(NO_NAME, values, Written::None, false)]);
+        let family = cx
+            .store_mut()
+            .add(Term::Lam(telescope, body), Origin::CHECKER);
+        let from = quote(cx, depth, &from, QuoteMode::Folded)?;
+        let to = quote(cx, depth, &to, QuoteMode::Folded)?;
+        let args = cx
+            .store_mut()
+            .add_terms(&[values, cells, family, from, to, inner]);
+        let head = cx.store_mut().add(Term::Global(cong), Origin::CHECKER);
+        Ok(Some(
+            cx.store_mut().add(Term::App(head, args), Origin::CHECKER),
+        ))
     }
 
     /// One reading of an equality goal, with the table it is read into. It
@@ -1151,7 +1257,7 @@ impl Decide<'_> {
         goal: (&Value, &Value, &Value),
         parts: &Parts,
         terms: Terms,
-    ) -> Result<Option<Result<Value, Box<HoleError>>>, CoreError> {
+    ) -> Result<Option<Result<TermId, Box<HoleError>>>, CoreError> {
         let (ty, left, right) = goal;
         let mut run = self.closure_of(cx, levels, scope, true, terms)?;
         let from = self.curried(cx, levels, scope, &mut run, left)?;
@@ -1181,19 +1287,12 @@ impl Decide<'_> {
                 scope.depth,
             )?
         {
-            // The metavariable stands for a function of its binders, so the
-            // term goes under a lambda over them. A goal that is a function
-            // type to an equality would need the parameters of that type as
-            // well, which nothing writes.
+            // The term stands under the binders of the metavariable. A goal
+            // that is a function type to an equality would need the
+            // parameters of that type as well, which nothing writes.
             let arity = u32::try_from(parts.names.len()).unwrap_or(u32::MAX);
             if scope.depth == Lvl(arity) {
-                let term = match parts.telescope {
-                    Some(telescope) if arity > 0 => cx
-                        .store_mut()
-                        .add(Term::Lam(telescope, term), Origin::CHECKER),
-                    _ => term,
-                };
-                return Ok(Some(Ok(eval_at(cx, &Env::empty(), term, 0)?)));
+                return Ok(Some(Ok(term)));
             }
         }
         if run.cut() {

@@ -434,62 +434,7 @@ impl Conversion<'_> {
     /// is the one list whose `contents` the value is (`lang.md` 2.3). A tail
     /// that is itself a call of `contents` gives the list it is called with.
     fn full_cells(&mut self, at: At, list: &Value) -> Result<Option<Value>, CoreError> {
-        let builtins = *self.cx.signature().builtins();
-        let (Some(nil), Some(cons), Some(init)) = (builtins.nil, builtins.cons, builtins.init)
-        else {
-            return Ok(None);
-        };
-        let mut heads: Vec<(Value, Value)> = Vec::new();
-        let mut rest = list.clone();
-        let mut end = loop {
-            if let Value::Unfold(UnfoldHead::Global(id), spine, _) = &rest
-                && Some(*id) == builtins.contents
-                && let [Elim::App(args)] = spine.as_slice()
-                && let [_, items] = args.as_ref()
-            {
-                break items.clone();
-            }
-            match force_at(self.cx, rest, at.rec)? {
-                Value::Ctor(id, args) if id == nil => {
-                    let [content] = args.as_ref() else {
-                        return Ok(None);
-                    };
-                    // The cells are of `Content(T)`, and the values of `T`.
-                    let Value::TypeCon(former, of) = force_at(self.cx, content.clone(), at.rec)?
-                    else {
-                        return Ok(None);
-                    };
-                    let [elem] = of.as_ref() else {
-                        return Ok(None);
-                    };
-                    if Some(former) != builtins.content {
-                        return Ok(None);
-                    }
-                    break Value::Ctor(nil, Args::from(vec![elem.clone()]));
-                }
-                Value::Ctor(id, args) if id == cons => {
-                    let [_, head, tail] = args.as_ref() else {
-                        return Ok(None);
-                    };
-                    let Value::Ctor(full, cell) = force_at(self.cx, head.clone(), at.rec)? else {
-                        return Ok(None);
-                    };
-                    let [elem, value] = cell.as_ref() else {
-                        return Ok(None);
-                    };
-                    if full != init {
-                        return Ok(None);
-                    }
-                    heads.push((elem.clone(), value.clone()));
-                    rest = tail.clone();
-                }
-                _ => return Ok(None),
-            }
-        };
-        for (elem, value) in heads.into_iter().rev() {
-            end = Value::Ctor(cons, Args::from(vec![elem, value, end]));
-        }
-        Ok(Some(end))
+        full_cells(self.cx, list, at.rec)
     }
 
     /// A speculative attempt, in `Rigid` mode. An answer that is not `Equal`
@@ -1533,6 +1478,67 @@ fn fresh_values(depth: Lvl, count: u32) -> Args {
 /// A place in a list as a `u32`. A run never makes more of anything than that.
 fn index(place: usize) -> u32 {
     u32::try_from(place).unwrap_or(u32::MAX)
+}
+
+/// The list of the values of a list of contents whose cells are all
+/// `.Init`, and `None` for any other list. `contents` is injective, so it
+/// is the one list whose `contents` the value is (`lang.md` 2.3). A tail
+/// that is itself a call of `contents` gives the list it is called with.
+pub fn full_cells(cx: &Cx, list: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
+    let builtins = *cx.signature().builtins();
+    let (Some(nil), Some(cons), Some(init)) = (builtins.nil, builtins.cons, builtins.init) else {
+        return Ok(None);
+    };
+    let mut heads: Vec<(Value, Value)> = Vec::new();
+    let mut rest = list.clone();
+    let mut end = loop {
+        if let Value::Unfold(UnfoldHead::Global(id), spine, _) = &rest
+            && Some(*id) == builtins.contents
+            && let [Elim::App(args)] = spine.as_slice()
+            && let [_, items] = args.as_ref()
+        {
+            break items.clone();
+        }
+        match force_at(cx, rest, rec)? {
+            Value::Ctor(id, args) if id == nil => {
+                let [content] = args.as_ref() else {
+                    return Ok(None);
+                };
+                // The cells are of `Content(T)`, and the values of `T`.
+                let Value::TypeCon(former, of) = force_at(cx, content.clone(), rec)? else {
+                    return Ok(None);
+                };
+                let [elem] = of.as_ref() else {
+                    return Ok(None);
+                };
+                if Some(former) != builtins.content {
+                    return Ok(None);
+                }
+                break Value::Ctor(nil, Args::from(vec![elem.clone()]));
+            }
+            Value::Ctor(id, args) if id == cons => {
+                let [_, head, tail] = args.as_ref() else {
+                    return Ok(None);
+                };
+                let Value::Ctor(full, cell) = force_at(cx, head.clone(), rec)? else {
+                    return Ok(None);
+                };
+                let [elem, value] = cell.as_ref() else {
+                    return Ok(None);
+                };
+                if full != init {
+                    return Ok(None);
+                }
+                heads.push((elem.clone(), value.clone()));
+                rest = tail.clone();
+            }
+            _ => return Ok(None),
+        }
+    };
+    for (elem, value) in heads.into_iter().rev() {
+        end = Value::Ctor(cons, Args::from(vec![elem, value, end]));
+    }
+    Ok(Some(end))
 }
 
 #[cfg(test)]

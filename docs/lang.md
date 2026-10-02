@@ -4350,6 +4350,10 @@ scope, and the hypothesis `Eq(e, .C(fields))` of each branch (section 2.6).
   `Eq(e.f, a)` for each field `f` whose type does not depend on the value, by
   the same `cong`. It is what a result taken apart leaves in scope: `(to =
   back) = with_address(..)` makes `back` the field `to` of the call.
+- A goal between `contents(x)` and a list whose cells are all `.Init` is
+  decided as the goal between `x` and the list of their values, as
+  unification reads the two (section 2.3): the list of cells is `contents`
+  of that list by computation, and `cong` at `contents` proves the step.
 - No congruence is taken under a call that is no term (rule 6 of 1.3): its
   result is a new value, and two such calls with equal arguments are not equal.
 
