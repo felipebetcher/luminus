@@ -14,113 +14,6 @@
   (path
     (name std)
     memory))
-(def update_contents
-  (function
-    (binder T
-      (type
-        (type)))
-    (binder items
-      (type
-        (call
-          (name List)
-          (arg
-            (name T)))))
-    (binder i
-      (type
-        (name Nat)))
-    (binder value
-      (type
-        (name T)))
-    (result
-      (call
-        (name Eq)
-        (arg
-          (call
-            (name update)
-            (arg
-              (call
-                (name contents)
-                (arg
-                  (name items))))
-            (arg
-              (name i))
-            (arg
-              (call
-                (ctor Init)
-                (arg
-                  (name value))))))
-        (arg
-          (call
-            (name contents)
-            (arg
-              (call
-                (name set_nth)
-                (arg
-                  (name items))
-                (arg
-                  (name i))
-                (arg
-                  (name value))))))))
-    (body
-      (block
-        (tail
-          (match
-            (name items)
-            (branch
-              (ctor Nil)
-              (block
-                (tail
-                  (ctor Refl))))
-            (branch
-              (ctor Cons
-                (fields
-                  (field_pat
-                    (name head))
-                  (field_pat
-                    (name tail))))
-              (block
-                (tail
-                  (match
-                    (name i)
-                    (branch
-                      (ctor Zero)
-                      (block
-                        (tail
-                          (ctor Refl))))
-                    (branch
-                      (ctor Succ
-                        (fields
-                          (field_pat
-                            (name i1))))
-                      (block
-                        (tail
-                          (call
-                            (name cong)
-                            (arg
-                              (lambda
-                                (field_pat
-                                  (name rest))
-                                (body
-                                  (block
-                                    (tail
-                                      (call
-                                        (ctor Cons)
-                                        (arg
-                                          (call
-                                            (ctor Init)
-                                            (arg
-                                              (name head))))
-                                        (arg
-                                          (name rest))))))))
-                            (arg
-                              (call
-                                (self_fn)
-                                (arg
-                                  (name tail))
-                                (arg
-                                  (name i1))
-                                (arg
-                                  (name value))))))))))))))))))
 (def powers
   (function
     (result
@@ -214,38 +107,13 @@
                     (name cells)
                     (name i))
                   (name bit))
-                (let
-                  (name written)
-                  (call
-                    (name update_contents)
-                    (arg
-                      (name items))
-                    (arg
-                      (call
-                        (name nat)
-                        (arg
-                          (name i))))
-                    (arg
-                      (name bit))))
                 (tail
                   (call
                     (self_fn)
                     (arg i
                       (binary +
                         (name i)
-                        (number 1)))
-                    (arg items
-                      (call
-                        (name set_nth)
-                        (arg
-                          (name items))
-                        (arg
-                          (call
-                            (name nat)
-                            (arg
-                              (name i))))
-                        (arg
-                          (name bit))))))))))
+                        (number 1)))))))))
         (tail
           (name cells))))))
 (def table

@@ -52,9 +52,18 @@ const CONST: &str = "a constant is not a value form its term computes to";
 /// `drain` of `chain.lus` calls `pop` with `A = A`, the allocator it took as
 /// a key itself: the kernel does not read a key given a key as a value form
 /// (`lang.md` 2.15).
+///
+/// `powers` of `table.lus` reads a local array whole after a loop whose
+/// states all start at closed values, and whose value names the content of
+/// the array. The loop takes the access to the array, so its call is no
+/// term (rule 6 of `lang.md` 1.3) and what it gives is a new value. The
+/// kernel takes the call of a loop for a term and unfolds it, so the `match`
+/// on the equation of the read meets a content that is no variable. The
+/// same function is accepted where one state starts at a parameter.
 const KNOWN: &[(&str, &str, &str)] = &[
     ("std/arc.lus", "no_turn", USES),
     ("std/chain.lus", "drain", CONST),
+    ("examples/table.lus", "powers", MISMATCH),
     ("examples/widths.lus", "main", MISMATCH),
 ];
 
