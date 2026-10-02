@@ -322,6 +322,16 @@ fn walk(
             .filter(|level| Lvl::of_index(ctx.depth(), ix) == Some(*level)),
         _ => None,
     };
+    // A name a binding gave a value stands for that value, and so does the
+    // binding the checker makes of any other scrutinee. A parameter does
+    // not, nor a field of a pattern, whatever a branch said it is.
+    let named_value = match ctx.cx().store().term(subject.term) {
+        Some(Term::Var(ix)) => Lvl::of_index(ctx.depth(), ix).is_some_and(|level| {
+            !matches!(&outer_value, Value::Rigid(Head::Var(found), spine)
+                if *found == level && spine.is_empty())
+        }),
+        _ => false,
+    };
     let outer_ty = ctx.quote(&subject.ty)?;
     // The scrutinee as the source wrote it: the name of the binding of a call,
     // which a mismatch in a branch prints, and the head of the path of a field
@@ -392,6 +402,7 @@ fn walk(
         bound_name,
         learns,
         bound,
+        binding: named_value || bound.is_some(),
         inner_value,
         value: outer_value.clone(),
         outer_ty,
@@ -877,6 +888,10 @@ struct Shape<'a> {
     learns: Option<Lvl>,
     /// The level of the binding the checker made, when it made one.
     bound: Option<Lvl>,
+    /// True when the scrutinee is a binding: a name bound to a value, or the
+    /// binding the checker made. A pattern on it takes apart the value it
+    /// was given (`lang.md` 2.7).
+    binding: bool,
     /// The scrutinee as a value, where the `Match` stands.
     inner_value: Value,
     /// The value the scrutinee had before the `match`: the call itself for
@@ -1550,6 +1565,7 @@ fn branch(
         let applied = Value::Ctor(ctor, whole.into());
         let (known, owed) = match answer {
             Answer::Yes => {
+                fields_of_the_value(ctx, shape, Some(ctor), &opened.values)?;
                 let known = define_scrutinee(ctx, shape, applied.clone());
                 let owed = Owed {
                     ty: shape.subject.ty.clone(),
@@ -1894,6 +1910,52 @@ fn with_left_out(
         local: root,
         fields,
     }
+}
+
+/// A binding is its value (`lang.md` 2.7). Where the value of the binding a
+/// pattern takes apart is the constructor of the pattern applied to its
+/// fields, or a tuple, each field the pattern binds is that field of the
+/// value: the branch defines it so, and it is no new value. A closed `Nat`
+/// above zero counts as `.Succ` of the number before it (`lang.md` 2.6).
+/// A value that is no such application defines nothing, and neither does a
+/// scrutinee that is no binding: there the fields are known by the
+/// hypothesis of the branch alone.
+fn fields_of_the_value(
+    ctx: &mut Ctx,
+    shape: &Shape<'_>,
+    ctor: Option<CtorId>,
+    fields: &[Value],
+) -> Elab<()> {
+    if !shape.binding {
+        return Ok(());
+    }
+    let succ = ctx.cx().signature().builtins().succ;
+    let given: Vec<Value> = match (ctx.force(&shape.value)?, ctor) {
+        (Value::Tuple(_, elements), None) => elements.to_vec(),
+        (Value::Ctor(found, args), Some(ctor)) if found == ctor => {
+            let params = args.len().saturating_sub(fields.len());
+            args.iter().skip(params).cloned().collect()
+        }
+        (Value::Nat(number), Some(ctor)) if succ == Some(ctor) => {
+            match lus_core::nat::pred(&number) {
+                Some(before) => vec![Value::Nat(before)],
+                None => return Ok(()),
+            }
+        }
+        _ => return Ok(()),
+    };
+    if given.len() != fields.len() {
+        return Ok(());
+    }
+    for (field, value) in fields.iter().zip(given) {
+        if let Value::Rigid(Head::Var(level), spine) = field
+            && spine.is_empty()
+            && ctx.cx().def(*level).is_none()
+        {
+            ctx.cx_mut().push_def(*level, value);
+        }
+    }
+    Ok(())
 }
 
 /// A `Bound` scrutinee that nothing has defined learns what this branch says
@@ -2764,6 +2826,7 @@ fn tuple_branch(
         let ty = shape.subject.ty.clone();
         let fields: Rc<[Value]> = opened.values.clone().into();
         let applied = Value::Tuple(Lazy::ready(ty), fields);
+        fields_of_the_value(ctx, shape, None, &opened.values)?;
         let known = define_scrutinee(ctx, shape, applied.clone());
         let expected = shape.expected(ctx, &known)?;
         let owed = Owed {

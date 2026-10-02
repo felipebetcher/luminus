@@ -8,8 +8,11 @@ string s0 = "the first field is after the tag"
 string s1 = "the first field is elsewhere"
 string s2 = "the second field is after the first"
 string s3 = "the second field is elsewhere"
-string s4 = "the link of no node is a zero word"
-string s5 = "the link of no node is another word"
+string s4 = "the cell is empty"
+string s5 = "the cell is narrow again"
+string s6 = "the cell is wide"
+string s7 = "the link of no node is a zero word"
+string s8 = "the link of no node is another word"
 
 function main_dmain() -> () {
 b0():
@@ -72,56 +75,71 @@ b9():
     v37 = const i8 5
     v38 = make Shape_i8_i64_i64.Narrow(v37)
     store v3, v38
-    v39 = make Link_ptr.End()
-    v40 = slot Link_ptr
-    store v40, v39
-    v41 = const 8
-    v43 = const 0
-    jump b10(v43)
-b10(v42: i64):
-    v44 = compare ult i64 v42, v41 : ptr_test
-    switch v44 { equal => b11, differ => b12 }
-b11():
-    v45 = elemaddr inbounds v40, byte, v42
-    v46 = load v45 : byte
-    v47 = freeze v46
-    store v45, v47
-    v48 = const 1
-    v49 = int addnuw i64 v42, v48
-    jump b10(v49)
-b12():
-    v50 = const 0
-    v51 = const i8 0
-    jump b13(v50, v51)
-b13(v52: i64, v53: i8):
-    v54 = const 8
-    v55 = compare ult i64 v52, v54 : Dec
-    switch v55 { Yes => b14, No => b15 }
-b14():
-    v56 = elemaddr inbounds v40, byte, v52
-    v57 = load v56 : byte
-    v58 = numberof v57
-    v59 = const 1
-    v60 = int addnuw i64 v52, v59
-    v61 = int or i8 v53, v58
-    jump b13(v60, v61)
+    v39 = load v3 : Shape_i8_i64_i64
+    switch v39 { Empty => b10, Narrow => b11, Wide => b12 }
+b10():
+    v43 = string s4
+    v44 = callsymbol puts(v43)
+    jump b13()
+b11(v40: i8):
+    v45 = string s5
+    v46 = callsymbol puts(v45)
+    jump b13()
+b12(v41: i64, v42: i64):
+    v47 = string s6
+    v48 = callsymbol puts(v47)
+    jump b13()
+b13():
+    v49 = make Link_ptr.End()
+    v50 = slot Link_ptr
+    store v50, v49
+    v51 = const 8
+    v53 = const 0
+    jump b14(v53)
+b14(v52: i64):
+    v54 = compare ult i64 v52, v51 : ptr_test
+    switch v54 { equal => b15, differ => b16 }
 b15():
-    jump b16(v53)
-b16(v62: i8):
-    v63 = const i8 0
-    v64 = compare eq i8 v62, v63 : Dec
-    switch v64 { Yes => b17, No => b18 }
-b17():
-    v65 = string s4
-    v66 = callsymbol puts(v65)
-    jump b19()
+    v55 = elemaddr inbounds v50, byte, v52
+    v56 = load v55 : byte
+    v57 = freeze v56
+    store v55, v57
+    v58 = const 1
+    v59 = int addnuw i64 v52, v58
+    jump b14(v59)
+b16():
+    v60 = const 0
+    v61 = const i8 0
+    jump b17(v60, v61)
+b17(v62: i64, v63: i8):
+    v64 = const 8
+    v65 = compare ult i64 v62, v64 : Dec
+    switch v65 { Yes => b18, No => b19 }
 b18():
-    v67 = string s5
-    v68 = callsymbol puts(v67)
-    jump b19()
+    v66 = elemaddr inbounds v50, byte, v62
+    v67 = load v66 : byte
+    v68 = numberof v67
+    v69 = const 1
+    v70 = int addnuw i64 v62, v69
+    v71 = int or i8 v63, v68
+    jump b17(v70, v71)
 b19():
-    v69 = convert i8 to i64 v16
-    callsymbol exit(v69)
+    jump b20(v63)
+b20(v72: i8):
+    v73 = const i8 0
+    v74 = compare eq i8 v72, v73 : Dec
+    switch v74 { Yes => b21, No => b22 }
+b21():
+    v75 = string s7
+    v76 = callsymbol puts(v75)
+    jump b23()
+b22():
+    v77 = string s8
+    v78 = callsymbol puts(v77)
+    jump b23()
+b23():
+    v79 = convert i8 to i64 v16
+    callsymbol exit(v79)
     unreachable
 }
 

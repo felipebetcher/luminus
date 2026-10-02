@@ -7,4 +7,4 @@ line 7: proved
   _
   goal: function (i: u64, n: u64, low: Less(Unsigned, W64, i, n)) -> Lt(nat(W64, i), add(nat(W64, n), 1))
   hypotheses: #0
-  certificate: Some(Arithmetic(Add { parts: [(Problem(0), 1), (Problem(1), 1)], then: End(Negative(Derived(0))) }))
+  certificate: Some(Refuted(Refutation { problem: Problem { unknowns: 2, rational: {}, facts: [Linear { constant: -1, terms: [(Unknown(0), -1), (Unknown(1), 1)] }, Linear { constant: -1, terms: [(Unknown(0), 1), (Unknown(1), -1)] }, Linear { constant: 18446744073709551615, terms: [(Unknown(0), -1)] }, Linear { constant: 18446744073709551615, terms: [(Unknown(1), -1)] }], strict: {}, differ: [], guarded: [] }, certificate: Add { parts: [(Problem(0), 1), (Problem(1), 1)], then: End(Negative(Derived(0))) } }))

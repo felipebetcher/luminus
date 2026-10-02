@@ -1649,6 +1649,13 @@ fn open_branch(
         Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Some(*level),
         _ => None,
     };
+    // A name a binding gave a value stands for that value. A parameter does
+    // not, nor a field of a pattern, whatever a branch said it is.
+    let outer = locals.depth();
+    let binding = match cx.store().term(data.scrutinee) {
+        Some(Term::Var(ix)) => Lvl::of_index(outer, ix).is_some_and(|own| variable != Some(own)),
+        _ => false,
+    };
     let subject = Subject {
         written,
         forced,
@@ -1665,6 +1672,9 @@ fn open_branch(
         // the value the scrutinee had or the name the branch refines: under
         // the definition pushed here the two convert.
         Taken::Whole(applied) => {
+            if binding {
+                fields_of_the_value(cx, outer, &scrutinee, &applied, rec)?;
+            }
             let owed = Owed {
                 ty: subject.written.clone(),
                 left: scrutinee,
@@ -1689,6 +1699,49 @@ fn open_branch(
             .collect(),
     };
     branch_hypotheses(cx, levels, locals, branch.hypotheses, owed, entered, rec)
+}
+
+/// A binding is its value (`lang.md` 2.7). Where the value of the binding a
+/// pattern takes apart is the constructor of the pattern applied to its
+/// fields, or a tuple, each field the pattern binds is that field of the
+/// value: the branch defines it so. A closed `Nat` above zero counts as
+/// `.Succ` of the number before it (`lang.md` 2.6). `applied` is what the
+/// branch takes the scrutinee to be, over the fields it bound past `outer`.
+fn fields_of_the_value(
+    cx: &mut Cx,
+    outer: Lvl,
+    scrutinee: &Value,
+    applied: &Value,
+    rec: u32,
+) -> Result<(), CoreError> {
+    let succ = cx.signature().builtins().succ;
+    let pairs: Vec<(Value, Value)> = match (force_at(cx, scrutinee.clone(), rec)?, applied) {
+        (Value::Tuple(_, given), Value::Tuple(_, bound)) if given.len() == bound.len() => {
+            bound.iter().cloned().zip(given.iter().cloned()).collect()
+        }
+        (Value::Ctor(found, given), Value::Ctor(ctor, bound))
+            if found == *ctor && given.len() == bound.len() =>
+        {
+            bound.iter().cloned().zip(given.iter().cloned()).collect()
+        }
+        (Value::Nat(number), Value::Ctor(ctor, bound)) if succ == Some(*ctor) => {
+            match (crate::nat::pred(&number), bound.as_ref()) {
+                (Some(before), [only]) => vec![(only.clone(), Value::Nat(before))],
+                _ => Vec::new(),
+            }
+        }
+        _ => Vec::new(),
+    };
+    for (bound, given) in pairs {
+        if let Value::Rigid(Head::Var(level), spine) = &bound
+            && spine.is_empty()
+            && *level >= outer
+            && cx.def(*level).is_none()
+        {
+            cx.push_def(*level, given);
+        }
+    }
+    Ok(())
 }
 
 /// What a branch takes the scrutinee to be.

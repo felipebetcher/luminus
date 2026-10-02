@@ -67,7 +67,7 @@ use lus_core::objective::{Objective, Part, objective, objective_of};
 use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::Builtins;
-use lus_core::store::{Evidence, LexCase};
+use lus_core::store::{Evidence, LexCase, Refutation};
 use lus_core::strict::variables_named;
 use lus_core::term::{Binder, DecidedData, PiClass, SortClass, Term, Written};
 use lus_core::valid::{Fails, Found, Leaf, Length, Valid, Why, valid, valid_of};
@@ -1102,7 +1102,7 @@ impl Decide<'_> {
             return self.lex(cx, levels, scope, &args, rec);
         }
         Ok(match self.refute(cx, levels, scope, goal)? {
-            Refuted::Proved(certificate, facts) => Ok((Evidence::Arithmetic(certificate), facts)),
+            Refuted::Proved(found, facts) => Ok((Evidence::Refuted(found), facts)),
             Refuted::Failed(error) => Err(error),
         })
     }
@@ -1965,6 +1965,7 @@ impl Decide<'_> {
                 // Both certificates number the one list the hole stores, so a
                 // fact read by both cases is stored once.
                 let facts = union(scope, facts, rest);
+                let same = Evidence::Refuted(same);
                 let case = Box::new(LexCase::Second { same, smaller });
                 Ok(Ok((Evidence::Lex(case), facts)))
             }
@@ -2036,14 +2037,14 @@ impl Decide<'_> {
                 }
             }
         };
-        let (certificate, facts) = match self.settle(cx, scope, goal, &translated, facts)? {
-            Refuted::Proved(certificate, facts) => (certificate, facts),
+        let (found, facts) = match self.settle(cx, scope, goal, &translated, facts)? {
+            Refuted::Proved(found, facts) => (found, facts),
             failed => return Ok(failed),
         };
         // The decided hole holds the hypotheses its certificate names and no
         // other (`lang.md` section 3). The problem is read again from those
         // alone, and the certificate of that reading is the one it holds.
-        let named = named_hypotheses(&translated, &certificate);
+        let named = named_hypotheses(&translated, &found.certificate);
         let kept: Facts = facts
             .iter()
             .zip(0u32..)
@@ -2051,7 +2052,7 @@ impl Decide<'_> {
             .map(|(fact, _)| fact.clone())
             .collect();
         if kept.len() == facts.len() {
-            return Ok(Refuted::Proved(certificate, facts));
+            return Ok(Refuted::Proved(found, facts));
         }
         // A reading that drops a hypothesis the certificate does not name
         // has a refutation too. Where the search does not find it within
@@ -2060,8 +2061,8 @@ impl Decide<'_> {
         let again = self.refute_under(cx, levels, scope, goal, kept);
         scope.unexplained.set(was);
         Ok(match again? {
-            Refuted::Proved(certificate, kept) => Refuted::Proved(certificate, kept),
-            Refuted::Failed(_) => Refuted::Proved(certificate, facts),
+            Refuted::Proved(found, kept) => Refuted::Proved(found, kept),
+            Refuted::Failed(_) => Refuted::Proved(found, facts),
         })
     }
 
@@ -2135,7 +2136,14 @@ impl Decide<'_> {
                         "the checker refused a certificate of a decided hole: {wrong:?}"
                     )))));
                 }
-                Ok(Refuted::Proved(certificate, facts))
+                // The problem goes with the certificate, so that whoever
+                // checks it can tell that it read the same one (`lang.md`
+                // 3.1).
+                let found = Box::new(Refutation {
+                    problem: translated.problem.clone(),
+                    certificate,
+                });
+                Ok(Refuted::Proved(found, facts))
             }
             Decision::Counterexample(_) if scope.unexplained.get() => {
                 Ok(Refuted::Failed(Box::new(unexplained())))
@@ -2714,11 +2722,11 @@ impl Decide<'_> {
                 let was = scope.unexplained.replace(true);
                 let refuted = self.refute(cx, levels, scope, &goal);
                 scope.unexplained.set(was);
-                let Refuted::Proved(certificate, facts) = refuted? else {
+                let Refuted::Proved(found, facts) = refuted? else {
                     continue;
                 };
                 let terms = terms_of(&facts);
-                let evidence = Evidence::Arithmetic(certificate);
+                let evidence = Evidence::Refuted(found);
                 let term = match closing(cx, scope, scope.depth, &goal, &terms)? {
                     Some(closing) => decided_kept(cx, &closing, evidence, scope.depth)?,
                     None => {
@@ -3402,10 +3410,10 @@ fn union(scope: &Scope, first: Facts, second: Facts) -> Facts {
 
 /// What refuting one goal of linear arithmetic left.
 enum Refuted {
-    /// The certificate, and the hypotheses the decided hole holds, in the
-    /// order the translation numbered them. The parameters of the goal were
-    /// read after them and are not among them.
-    Proved(Certificate, Facts),
+    /// The certificate with the problem it refutes, and the hypotheses the
+    /// decided hole holds, in the order the translation numbered them. The
+    /// parameters of the goal were read after them and are not among them.
+    Proved(Box<Refutation>, Facts),
     /// Why it was not refuted.
     Failed(Box<HoleError>),
 }

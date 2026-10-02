@@ -1570,6 +1570,21 @@ unrefined. The types in scope keep `e`: the hypothesis below covers them.
 Inside the branch the binding is not unfolded: its value there is the
 constructor.
 
+**A pattern on a value that is known.** A binding is its value (section
+2.7). Where the scrutinee is a binding, a name bound to a value or the
+binding with no name above, and that value computes to the constructor of
+the branch applied to its fields, or to a tuple, each field the branch binds
+is that field of the value. It is no new value: after `(to = wide) =
+convert(x = 3, sign = .Unsigned, width = .W64);` the name `wide` is `3`
+wherever it stands, in a type and in a goal of 3.1, and after `s =
+Nat.Succ(x);` the branch `.Succ(p)` of `match s` has `p` as `x`. A closed
+`Nat` above zero is `.Succ` of the number before it. The hypothesis of the
+branch is still there, and says what computation already does. A scrutinee
+that is no binding, a parameter or a name an enclosing branch refined, binds
+its fields as new values, known by the hypothesis alone. So does a binding
+whose value computes to no constructor: a call that is no term, or a call
+stuck on a variable.
+
 **The hypothesis of a branch.** Every branch has a hypothesis with no name,
 `Eq(e, .C(fields))`, between the scrutinee and the constructor it matched:
 `Eq(length(items), .Succ(n))` in the branch `.Succ(n)` of
@@ -1806,7 +1821,10 @@ form needs none, `limit = 4096;`, and neither does a call that is no term,
 
 **Patterns in a binding.** A statement may bind a pattern instead of a name.
 Both forms are defined by `match`, so indices refine, the branch hypothesis
-is in scope, and usage and tokens are counted exactly as in 2.6.
+is in scope, and usage and tokens are counted exactly as in 2.6. A pattern on
+a value that computes to a constructor or a tuple binds the fields of that
+value, and no new values (section 2.6): the binding stays transparent
+through the pattern.
 
 - **Irrefutable binding.** `pattern = e; rest` is `match e { pattern { rest
   } }`. It is accepted when exactly one constructor can unify with the type
@@ -3972,7 +3990,8 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   `int_floor(5, 0)` is the number the function of the prelude gives. The
   rules by a literal and by zero below are for a call whose other argument is
   not closed. `nat(x)` and `int(x)` of a literal are that literal (section
-  2.11). `mul` by a literal is
+  2.11), and a name that a binding or a pattern on a known value made a
+  number is that number (sections 2.6 and 2.7): no unknown stands for it. `mul` by a literal is
   the term of its other argument times the literal. `div(a, k)` and `rem(a,
   k)` by a literal `k` above zero are read through one quotient (below). By
   zero, `div(a, 0)` is `0` and `a` is not read, and `rem(a, 0)` is the term of
@@ -4417,6 +4436,27 @@ nothing else of them. So `nth(items, index, _)` written twice is one value,
 and so is the bound a read at an index decides and the `_` of a lemma that
 asks the same fact one line before. It produces no code, like every other
 proof.
+
+**The reading is compared.** A certificate names unknowns, facts,
+differences and guarded facts by number, so it means something only over the
+problem it was found for. The `decided` term holds that problem beside each
+certificate: the number of unknowns, the unknowns of the rational sort, the
+facts with the strict ones marked, the differences and the guarded facts, as
+the checker read them. Who checks the term reads the problem again, from the
+goal and the hypotheses the term holds and from nothing else, and runs the
+certificate on its own reading. The problem the term holds proves nothing
+and is never run on: it is compared with that reading, before any step. The
+two are the same when they have the same facts in the same order, strict in
+the same places, the same differences, the same guarded facts, the same
+number of unknowns and the same unknowns of the rational sort. When they
+differ the term is refused, whether or not the certificate would hold on
+either one, and the refusal is its own (LUS7001, "reads another problem"):
+it names the first statement that differs, a fact, a difference or a guarded
+fact by its number, what it was read from, the hypothesis of that number,
+the goal or the bounds, and how many unknowns each reading has. Where every
+statement is the same it names the first unknown that differs. So two
+readers that number the unknowns apart are told at the first difference,
+and no certificate holds by naming only the unknowns they agree on.
 
 **Contents.** The content of an array is the list of the contents of its cells
 (section 2.10), and what a read needs is the content at an index. Before a goal
