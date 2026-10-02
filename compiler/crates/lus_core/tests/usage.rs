@@ -4285,7 +4285,7 @@ fn defined(t: &mut Tokens, ty: TermId, body: TermId) -> (Vec<UsageError>, CheckI
     let mut levels = t.b.level_graph();
     let mut cx = t.b.take_cx();
     let mut info = CheckInfo::default();
-    match check_global(&mut cx, &mut levels, &mut info, &[id], id) {
+    match check_global(&mut cx, &mut levels, &mut info, id) {
         Ok(errors) => (errors, info),
         Err(error) => panic!("the core said: {error}"),
     }

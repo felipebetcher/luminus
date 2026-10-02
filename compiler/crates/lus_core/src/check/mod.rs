@@ -1,7 +1,6 @@
 //! The passes over the core: typing of terms, positivity, recursion,
-//! what may not end, actions, usage, erased definitions, lends, contents,
-//! the built-in forms of memory, and what stands while an atomic invariant
-//! is open.
+//! what may not end, actions, usage, erased definitions, the built-in forms
+//! of memory, and what stands while an atomic invariant is open.
 //!
 //! A pass reads core terms and nothing else, and never changes one. What it
 //! infers goes into [`CheckInfo`]. What it refuses is a [`CheckError`], which
@@ -10,11 +9,9 @@
 pub mod action;
 pub mod atomic;
 pub mod closed;
-pub mod contents;
 pub mod count;
 pub mod ends;
 pub mod erased;
-pub mod lends;
 pub mod nosize;
 pub mod positivity;
 pub mod recursion;
@@ -86,17 +83,6 @@ pub enum CheckCode {
     CellNotFull,
     /// LUS4006: a cell dies, or is forgotten, holding a `1` content.
     CellCannotDie,
-    /// LUS4009: two lends of one cell in one call beside a `mut`.
-    LendDoesNotMatch,
-    /// LUS4010: a reader is written, moved out of, or lent by `mut`.
-    ReaderWritten,
-    /// LUS4011: a writer's cell is left empty, or with a content its type
-    /// does not promise, when the lend ends.
-    WriterLeftEmpty,
-    /// LUS4012: a cell is used while a live value cites it.
-    CellUsedWhileLent,
-    /// LUS4013: a lend of a local leaves its frame.
-    LeavesItsFrame,
     /// LUS4019: an access is not whole where part 1 is asked, or a content
     /// that holds a token with no part is cut below part 1.
     AccessNotWhole,
@@ -136,11 +122,6 @@ impl CheckCode {
             CheckCode::CapturesARuntimeVariable => 4004,
             CheckCode::CellNotFull => 4005,
             CheckCode::CellCannotDie => 4006,
-            CheckCode::LendDoesNotMatch => 4009,
-            CheckCode::ReaderWritten => 4010,
-            CheckCode::WriterLeftEmpty => 4011,
-            CheckCode::CellUsedWhileLent => 4012,
-            CheckCode::LeavesItsFrame => 4013,
             CheckCode::AccessNotWhole => 4019,
             CheckCode::ActionNotInCode => 4021,
             CheckCode::MoreThanOneInstruction => 4024,

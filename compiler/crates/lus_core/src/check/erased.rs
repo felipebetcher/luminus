@@ -244,7 +244,7 @@ pub fn check_group(
             if member.body.is_none() || erased_global(info, member.id) {
                 continue;
             }
-            let errors = check_global(cx, levels, info, group, member.id)?;
+            let errors = check_global(cx, levels, info, member.id)?;
             // No error: it runs. Only errors of an erased kind, in a
             // definition whose result is of a class not known: it is erased
             // and they are dropped (`lang.md` 1.2).

@@ -189,24 +189,10 @@ pub fn check_body(
     info: &mut CheckInfo,
     body: TermId,
 ) -> Result<Vec<UsageError>, CoreError> {
-    check_definition(cx, levels, info, &[], body)
+    check_typed(cx, levels, info, body, None)
 }
 
-/// Counts the body of a definition, as [`check_body`] does. `cycle` is the
-/// definition and the others of its cycle of forward declarations, which
-/// the rule of lends reads: a tail call of one of them reuses the frame
-/// (`lang.md` 5). A body that is no definition's has an empty cycle.
-pub fn check_definition(
-    cx: &mut Cx,
-    levels: &mut LevelGraph,
-    info: &mut CheckInfo,
-    cycle: &[GlobalId],
-    body: TermId,
-) -> Result<Vec<UsageError>, CoreError> {
-    check_typed(cx, levels, info, cycle, body, None)
-}
-
-/// Counts the body of a global, as [`check_definition`] does, reading its
+/// Counts the body of a global, as [`check_body`] does, reading its
 /// declared type too: the type says whether the function is tracked, and at
 /// which class its result is held (`lang.md` 1.2). A global with no body
 /// has nothing to count.
@@ -214,12 +200,11 @@ pub fn check_global(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     info: &mut CheckInfo,
-    cycle: &[GlobalId],
     id: GlobalId,
 ) -> Result<Vec<UsageError>, CoreError> {
     let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
     match decl.body {
-        Some(body) => check_typed(cx, levels, info, cycle, body, Some(decl.ty)),
+        Some(body) => check_typed(cx, levels, info, body, Some(decl.ty)),
         None => Ok(Vec::new()),
     }
 }
@@ -229,7 +214,6 @@ fn check_typed(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     info: &mut CheckInfo,
-    cycle: &[GlobalId],
     body: TermId,
     declared: Option<TermId>,
 ) -> Result<Vec<UsageError>, CoreError> {
@@ -244,13 +228,6 @@ fn check_typed(
     // their binders; none is left in scope when it is done.
     cx.leave_program(Lvl(0));
     counted?;
-    // The rule of lends reads the uses as counted, so it runs on a body whose
-    // count holds (`lang.md` 4.6).
-    if errors.is_empty() {
-        for error in super::lends::check_body(cx, levels, cycle, body)? {
-            errors.push(UsageError { error, kind: None });
-        }
-    }
     for error in atomic::check(cx, levels, &seen, body)? {
         errors.push(UsageError { error, kind: None });
     }
