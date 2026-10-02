@@ -45,8 +45,7 @@ pub fn infer_tuple_type_of_class(
     let level = ctx.fresh_level();
     // Everything inside a type is erased.
     let was = ctx.set_position(Position::Erased);
-    let erased = class == Some(Class::Zero);
-    let made = fields(ctx, &written, level, erased);
+    let made = fields(ctx, &written, level);
     ctx.set_position(was);
     ctx.truncate_locals(outer);
     let (mut binders, entries, hidden) = made?;
@@ -62,7 +61,8 @@ pub fn infer_tuple_type_of_class(
     };
     let found = roles::findable(ctx, &binders, &[]);
     roles::assign(ctx, callee, &mut binders, &entries, &found)?;
-    // A twin is never written: the value or the pattern finds it.
+    // A field with no name is never written: the value or the pattern
+    // finds it.
     for at in hidden {
         if let Some(binder) = binders.get_mut(at) {
             binder.role = Role::Implicit;
@@ -84,16 +84,10 @@ pub fn infer_tuple_type_of_class(
 
 /// The fields of a tuple type, left to right. Every field's level is at most
 /// the level of the whole (`lang.md` 1.4).
-///
-/// A `Ptr` field whose content a later field states is followed by the
-/// hidden twin of its pointee, so that the statement reads it (`lang.md`
-/// 2.10); its place is given with the fields. An erased tuple holds no cell,
-/// so its fields have no twin.
 fn fields(
     ctx: &mut Ctx,
     written: &[AstBinder],
     level: LevelId,
-    erased: bool,
 ) -> Elab<(Vec<Binder>, Vec<Entry>, Vec<usize>)> {
     let mut binders: Vec<Binder> = Vec::with_capacity(written.len());
     let mut entries = Vec::with_capacity(written.len());
@@ -131,22 +125,8 @@ fn fields(
             made.value.clone(),
             Some(mark),
         );
-        let runtime = made.entry.class != Class4::Zero;
         binders.push(made.binder);
         entries.push(made.entry);
-        if erased || !runtime {
-            continue;
-        }
-        let stated = crate::twins::stated_depths(ctx, field.name.sym, written);
-        if let Some(twin) = crate::twins::field_twin(ctx, &made.value, &stated)? {
-            hidden.push(binders.len());
-            binders.push(twin.binder);
-            entries.push(Entry {
-                class: Class4::Zero,
-                default_at: None,
-                ty: twin.ty,
-            });
-        }
     }
     Ok((binders, entries, hidden))
 }

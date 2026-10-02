@@ -15,8 +15,10 @@
             (loop_state seen)
             (loop_state host
               (type
-                (Ref
-                  (name Host))))
+                (call
+                  (name Ref)
+                  (arg
+                    (name Host)))))
             (body
               (block
                 (tail

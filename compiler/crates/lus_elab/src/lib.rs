@@ -14,9 +14,10 @@
 
 pub mod block;
 pub mod call;
-pub mod cells;
+pub mod changes;
 pub mod closest;
 pub mod constant;
+pub mod content;
 pub mod ctx;
 pub mod dump;
 pub mod equal_types;
@@ -32,8 +33,6 @@ pub mod hypotheses;
 pub mod inductive;
 pub mod items;
 pub mod lambda;
-pub mod lends;
-pub mod lent_pattern;
 mod literal;
 pub mod lookup;
 pub mod loops;
@@ -49,7 +48,6 @@ pub mod operator;
 pub mod passes;
 pub mod path;
 pub mod pattern;
-pub mod places;
 pub mod print;
 pub mod pub_signature;
 pub mod roles;
@@ -59,9 +57,7 @@ pub mod some;
 pub mod tokens;
 pub mod top;
 pub mod tuple;
-pub mod twins;
 pub mod unify;
-pub mod writers;
 
 pub use ctx::{Ctx, ErasedAs, Local, LocalKind, Opened, OpenedField, Position, SelfFunction};
 pub use error::{Elab, ElabError, NotCheckedBecause};

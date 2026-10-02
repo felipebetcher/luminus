@@ -1041,7 +1041,7 @@ fn held_of_local(local: &crate::ctx::Local) -> Option<Held> {
     if local.tracked {
         return Some(Held::Tracked);
     }
-    if local.key || local.twin_of.is_some() {
+    if local.key {
         return None;
     }
     local.once.then_some(Held::Program)
@@ -1951,7 +1951,7 @@ pub(crate) fn path_text(ctx: &Ctx, root: Lvl, steps: &[(u32, Name)]) -> String {
     let mut text = match ctx.local_at(root) {
         // The tuple a `match` or a loop left has no name: a token in it is
         // named as its field is.
-        Some(local) if local.name == crate::twins::HIDDEN && !steps.is_empty() => String::new(),
+        Some(local) if local.name == crate::content::HIDDEN && !steps.is_empty() => String::new(),
         Some(local) => ctx.text_of(local.name),
         None => "_".to_string(),
     };

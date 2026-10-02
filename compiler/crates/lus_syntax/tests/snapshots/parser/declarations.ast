@@ -7,8 +7,10 @@
     (function
       (binder host
         (type
-          (Ref
-            (name Host))))
+          (call
+            (name Ref)
+            (arg
+              (name Host)))))
       (binder status
         (type
           (name u64))))))

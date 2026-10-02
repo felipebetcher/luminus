@@ -12,11 +12,23 @@ std/prelude.lus
   Result: erased
   Dec: erased
   Maybe: erased
+  Bool: erased
   NoSize: not erased
+  Splits: not erased
+  Objective: not erased
   Nat: erased
   add: erased
   sub: erased
   half: erased
+  pow2: erased
+  mul: erased
+  div_count: erased
+  rem_count: erased
+  div: erased
+  rem: erased
+  Bitwise: erased
+  bit: erased
+  bitwise: erased
   Le: erased
   Lt: erased
   le_zero: erased
@@ -30,6 +42,20 @@ std/prelude.lus
   sub_succ: erased
   eq_succ: erased
   eq_nat: erased
+  Int: erased
+  int_diff: erased
+  int_neg: erased
+  magnitude: erased
+  int_add: erased
+  int_sub: erased
+  int_mul: erased
+  int_div: erased
+  int_rem: erased
+  int_floor: erased
+  int_mod: erased
+  IntLe: erased
+  IntLt: erased
+  depth: erased
   Acc: erased
   acc_below: erased
   wf_nat: erased
@@ -52,18 +78,20 @@ std/prelude.lus
   length_append_one: erased
   length_replicate: erased
   length_take: erased
+  length_take_any: erased
   length_drop: erased
   length_set_nth: erased
   replicate_split: erased
   take_append: erased
   drop_append: erased
+  append_take_drop: erased
   take_replicate: erased
   drop_replicate: erased
   take_past: erased
   drop_past: erased
-  Place: not erased
   Array: not erased
   Content: erased
+  Full: erased
   contents: erased
   content_at: erased
   update: erased
@@ -80,16 +108,81 @@ std/prelude.lus
   set_nth_append: erased
   update_snoc: erased
   snoc_spare: erased
+  take_take: erased
+  drop_take: erased
+  drop_drop: erased
+  drop_one: erased
+  drop_at: erased
+  take_one: erased
+  mend_range: erased
+  mend_cell: erased
+  mend_update: erased
+  update_same: erased
+  array_eq: erased
 std/machine.lus
-  u64: not erased
+  Sign: erased
+  Width: erased
+  bits: erased
+  Integer: not erased
+  u8: erased
+  u16: erased
+  u32: erased
+  u64: erased
+  i8: erased
+  i16: erased
+  i32: erased
+  i64: erased
   nat: erased
-  pow2_64: erased
-  u64_bound: erased
+  int: erased
+  int_nat: erased
+  int_low: erased
+  int_high: erased
+  range_low: erased
+  range_high: erased
+  nat_bound: erased
+  int_bound_low: erased
+  int_bound_high: erased
   nat_inj: erased
-  lt_u64: not erased
-  eq_u64: not erased
-  succ_u64: not erased
-  sub_u64: not erased
-  half_u64: not erased
-  add_u64: not erased
-  add_u64_checked: not erased
+  int_inj: erased
+  pattern: erased
+  Arith: erased
+  nat_op: erased
+  int_op: erased
+  Is: erased
+  Fits: erased
+  Under: erased
+  Misses: erased
+  Less: erased
+  NotZero: erased
+  Divides: erased
+  DivisionMisses: erased
+  Counts: erased
+  Shifts: erased
+  ShiftMisses: erased
+  shift: erased
+  ShiftedRight: erased
+  add_exact: not erased
+  sub_exact: not erased
+  mul_exact: not erased
+  div_exact: not erased
+  rem_exact: not erased
+  and: not erased
+  or: not erased
+  xor: not erased
+  shl: not erased
+  shr: not erased
+  lt: not erased
+  eq: not erased
+  add_wrap: not erased
+  sub_wrap: not erased
+  mul_wrap: not erased
+  add_checked: not erased
+  sub_checked: not erased
+  mul_checked: not erased
+  div_checked: not erased
+  rem_checked: not erased
+  shl_checked: not erased
+  shr_checked: not erased
+  convert: not erased
+  convert_checked: not erased
+  convert_wrap: not erased

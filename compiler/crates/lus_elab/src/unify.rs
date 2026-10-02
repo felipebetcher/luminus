@@ -1111,36 +1111,6 @@ fn solution_value(
     Ok(Value::Lam(lus_core::value::Closure { body, ..closure }))
 }
 
-/// Solves the unknown `meta` stands for with `value`, whichever of the two
-/// was made first: an unknown whose type was read before the entries of its
-/// call were known stands for one read after them. Nothing when `meta` is
-/// no unknown applied to its scope, or when the value does not fit its
-/// scope.
-pub fn solve_older(
-    cx: &mut Cx,
-    depth: Lvl,
-    meta: &Value,
-    value: &Value,
-) -> Result<bool, CoreError> {
-    let Value::Flex(id, spine) = force(cx, meta.clone())? else {
-        return Ok(false);
-    };
-    let Some(pattern) = pattern_of(cx, &spine)? else {
-        return Ok(false);
-    };
-    if pattern.called || cx.metas().is_solved(id) {
-        return Ok(false);
-    }
-    let body = match rename(cx, id, depth, &pattern.levels, value) {
-        Ok(body) => body,
-        Err(RenameError::Blocked(_)) => return Ok(false),
-        Err(RenameError::Core(error)) => return Err(error),
-    };
-    let solution = solution_value(cx, id, pattern.levels.len(), body)?;
-    cx.metas_mut().solve(id, solution)?;
-    Ok(true)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -41,11 +41,8 @@ pub struct Binders {
 }
 
 impl Binders {
-    /// The environment under the first binders, given these values: a twin
-    /// among them is known as the content of its cell, so that a later
-    /// binder's statement about that cell reads it (`lang.md` 2.10). A value
-    /// that unification solved to a place is that place, so a lend type that
-    /// names it names the cell (`lang.md` 4.6).
+    /// The environment under the first binders, given these values. An
+    /// unknown that was solved to a variable is that variable.
     pub fn under(&self, ctx: &Ctx, values: &[Value]) -> Elab<Env> {
         let mut forced = Vec::with_capacity(values.len());
         for value in values {
@@ -54,21 +51,13 @@ impl Binders {
                 other => other.clone(),
             };
             forced.push(match seen {
-                place @ Value::Place(_) => place,
-                // A variable given to a binder names its cell there too.
                 Value::Rigid(Head::Var(level), spine) if spine.is_empty() => {
                     Value::Rigid(Head::Var(level), spine)
                 }
                 _ => value.clone(),
             });
         }
-        Ok(lus_core::eval::bind_telescope_cells(
-            ctx.cx(),
-            &self.env,
-            self.telescope,
-            &forced,
-            0,
-        )?)
+        Ok(self.env.extend(forced))
     }
 
     /// The binders of a function type or of a tuple type.
@@ -147,27 +136,14 @@ fn call(
     if calls_a_loop(ctx, callee) {
         return loops::call_of_self(ctx, expr, callee, args, expected);
     }
-    // A call that writes a cell, bound in front of its statement, is the
-    // value field of the tuple it left there (`lang.md` 2.7).
-    if let Some((term, found)) = crate::writers::in_front_use(ctx, expr)? {
-        return match expected {
-            Some(expected) => {
-                let origin = ctx.origin_of_expr(expr);
-                let term = crate::expr::check_against(ctx, term, &found, expected, origin)?;
-                Ok((term, expected.clone()))
-            }
-            None => Ok((term, found)),
-        };
-    }
     let origin = ctx.origin_of_expr(expr);
-    crate::cells::lends_of_one_array(ctx, args)?;
     let (fun, fun_ty) = infer(ctx, callee)?;
     let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
         return Err(not_a_function(ctx, callee, &fun_ty));
     };
-    // A stack allocation in a loop body would grow the frame at every turn
+    // An `alloca` in a loop body would grow the frame at every turn
     // (`lang.md` 4.2).
-    if crate::block::innermost_loop(ctx).is_some() && allocates_on_the_stack(ctx, &closure) {
+    if crate::block::innermost_loop(ctx).is_some() && is_alloca(ctx, fun) {
         let loc = ctx.expr_loc(expr);
         return Err(ElabError::of(
             Diagnostic::new(
@@ -181,14 +157,6 @@ fn call(
             ),
         ));
     }
-    // The result of a callee with writers is the tuple of what it leaves in
-    // their cells and of its value, so the type the place asks for is met
-    // by the value once the tuple is bound (`lang.md` 2.3).
-    let out = crate::writers::out_shape(ctx, &closure);
-    let expected = match out {
-        Some(_) => None,
-        None => expected,
-    };
     // A function whose result is `Const U` runs in the checker, which has no
     // memory yet (`lang.md` 2.15).
     if let Some(Term::Global(global)) = ctx.cx().store().term(fun)
@@ -260,14 +228,8 @@ fn call(
         }
         None => match_entries(ctx, &binders, &written, origin, "this call", &call, None)?,
     };
-    static_pointer(ctx, fun, &matched, origin);
     never_stored(ctx, fun, binders.telescope, &matched, origin);
     let range = ctx.cx_mut().store_mut().add_terms(&matched.terms);
-    if let Some(shape) = out {
-        let app = ctx.add(Term::App(fun, range), origin);
-        let tuple = ctx.close(&closure, &matched.values)?;
-        return crate::writers::at_call(ctx, expr, shape, app, tuple, &matched.given);
-    }
     let mut term = match array_parts(ctx, fun, &matched) {
         Some((elem, len)) => ctx.add(Term::Array(elem, len), origin),
         None => ctx.add(Term::App(fun, range), origin),
@@ -540,8 +502,7 @@ pub fn match_tuple(
 /// took where the telescope was written (`lang.md` 2.3).
 ///
 /// First the entries are read: of a runtime callee, a named binder is
-/// written `name = e`, as the bare `name`, or as `ref name` or `mut name`,
-/// and a binder that is left out may be written `name = e` after them; of an
+/// written `name = e` or as the bare `name`, and a binder that is left out may be written `name = e` after them; of an
 /// erased callee, the positional binders and the ones with a default take
 /// the entries by position, and a binder that is left out may be written by
 /// name after them. Then every binder takes a fresh metavariable; `between`
@@ -612,12 +573,9 @@ fn match_with(
     let mut values: Vec<Value> = Vec::with_capacity(list.len());
     let mut terms: Vec<Option<TermId>> = Vec::with_capacity(list.len());
     let mut metas: Vec<Value> = Vec::with_capacity(list.len());
-    let mut first_types: Vec<Value> = Vec::with_capacity(list.len());
     for (at, binder) in list.iter().enumerate() {
         let env = binders.under(ctx, &values)?;
         let ty = ctx.eval_in(&env, binder.ty)?;
-        let ty = reread(ctx, ty)?;
-        first_types.push(ty.clone());
         let left_out = plan.given.get(at).copied().flatten().is_none();
         // A positional binder of a former written with none is a variable
         // from here on: the binders after it stand under it.
@@ -636,15 +594,7 @@ fn match_with(
             true => ctx.set_erased(ErasedAs::Argument),
             false => position_of(ctx, *binder, &ty)?,
         };
-        // A cell is found where the call stands, a binding among the locals
-        // it may name, and so is a lend of it (`lang.md` 4.6).
-        let names_cells =
-            crate::lends::is_place_type(ctx, &ty)? || matches!(ctx.force(&ty)?, Value::Lent(..));
-        let made = if names_cells {
-            ctx.fresh_term_meta(&ty, origin)
-        } else {
-            ctx.fresh_meta(&ty, origin)
-        };
+        let made = ctx.fresh_meta(&ty, origin);
         ctx.set_position(was);
         let (term, value) = made?;
         if asked && let Value::Flex(meta, _) = &value {
@@ -669,9 +619,6 @@ fn match_with(
         between(ctx, &values)?;
     }
 
-    // What each argument given is, as it was checked: the cell an argument
-    // hands over is read off it, not off the unknown that stood for it.
-    let mut known = metas.clone();
     // Hold back an argument that would have to guess its type,
     // with the binder it goes to.
     let mut later: Vec<(usize, Written)> = Vec::new();
@@ -701,7 +648,7 @@ fn match_with(
             later.push((at, written));
             continue;
         }
-        let value = given_by(
+        given_by(
             ctx,
             binders,
             &metas,
@@ -711,12 +658,6 @@ fn match_with(
             binder,
             call,
         )?;
-        if let Some(slot) = known.get_mut(at) {
-            *slot = value;
-        }
-        // The twin of the cell this argument hands over is known now, so an
-        // argument after it that states that cell's content reads it.
-        crate::twins::fill_twins(ctx, &list, &known, origin)?;
     }
 
     // Then the ones that waited, in the order they were written, against the
@@ -726,7 +667,7 @@ fn match_with(
         let Some(binder) = list.get(at).copied() else {
             return Err(ElabError::Core(CoreError::BadId));
         };
-        let value = given_by(
+        given_by(
             ctx,
             binders,
             &metas,
@@ -736,17 +677,7 @@ fn match_with(
             binder,
             call,
         )?;
-        if let Some(slot) = known.get_mut(at) {
-            *slot = value;
-        }
-        // The twin of the cell this argument hands over is known now, so an
-        // argument after it that states that cell's content reads it.
-        crate::twins::fill_twins(ctx, &list, &known, origin)?;
     }
-
-    // The twin of a cell the call hands over is the caller's twin of that
-    // cell (`lang.md` 2.10).
-    crate::twins::fill_twins(ctx, &list, &known, origin)?;
 
     // A default the call left out is put in once the other entries are
     // known, and checked against its binder's type at this call. A binder
@@ -767,14 +698,6 @@ fn match_with(
     }
     let left_out: Vec<bool> = plan.given.iter().map(Option::is_none).collect();
     build_units(ctx, binders, &list, &metas, &left_out, origin)?;
-    stale_holes(
-        ctx,
-        binders,
-        &list,
-        (&metas, &first_types, &plan.given),
-        origin,
-        call,
-    )?;
     // A token the call leaves out is asked of the tokens in scope, now that
     // the other entries fixed what they fix (`lang.md` 2.3 and 4.6). What the
     // token found fixes is known to the slots decided below.
@@ -1211,70 +1134,6 @@ fn is_asked(binder: &Binder, call: &Call) -> bool {
     }
 }
 
-/// A hole, written `_` or left out, whose type was read before the other
-/// entries fixed a binder its type goes through to a cell: read now, that
-/// cell is the one of the local the binder was given, whose twin the caller
-/// has (`lang.md` 2.10 and 4.6). Such a hole stands for a new one of the
-/// type read now.
-fn stale_holes(
-    ctx: &mut Ctx,
-    binders: &Binders,
-    list: &[Binder],
-    (metas, firsts, given): (&[Value], &[Value], &[Option<Written>]),
-    origin: Origin,
-    call: &Call,
-) -> Elab<()> {
-    for (at, binder) in list.iter().enumerate() {
-        let written = given.get(at).copied().flatten();
-        let hole = match written {
-            Some(written) => matches!(ctx.expr(written.expr), Expr::Hole),
-            None => is_asked(binder, call),
-        };
-        if !hole {
-            continue;
-        }
-        let Some(meta) = metas.get(at) else {
-            continue;
-        };
-        let Value::Flex(..) = ctx.force(meta)? else {
-            continue;
-        };
-        // Only a type that names the content of a cell can read another way.
-        let Some(first) = firsts.get(at).filter(|ty| names_a_content(ty, 0)).cloned() else {
-            continue;
-        };
-        let ty = binder_type(ctx, binders, metas, at, *binder)?;
-        if crate::holes::decides_a_hole(ctx.cx(), &ty, 0).is_none()
-            || converts_as_is(ctx, &first, &ty)?
-        {
-            continue;
-        }
-        let fresh = match written {
-            Some(written) => {
-                let here = ctx.origin_of_expr(written.expr);
-                ctx.hole(&ty, here)?.1
-            }
-            None => {
-                let was = ctx.set_position(Position::Erased);
-                let made = ctx.fresh_term_meta(&ty, origin);
-                ctx.set_position(was);
-                let fresh = made?.1;
-                if let Value::Flex(made, _) = &fresh {
-                    let slot = left_out_slot(ctx, binder, &ty, call.inside)?;
-                    ctx.note_left_out(*made, slot);
-                }
-                fresh
-            }
-        };
-        let depth = ctx.depth();
-        let stale = ctx.force(meta)?;
-        if !crate::unify::solve_older(ctx.cx_mut(), depth, &stale, &fresh)? {
-            ctx.unify(origin, meta, &fresh)?;
-        }
-    }
-    Ok(())
-}
-
 /// Whether two types convert as they stand, with nothing solved.
 pub(crate) fn converts_as_is(ctx: &mut Ctx, one: &Value, other: &Value) -> Elab<bool> {
     let at = lus_core::conv::ConvAt {
@@ -1319,56 +1178,14 @@ struct Plan {
     runtime_holes: Vec<(usize, ExprId)>,
 }
 
-/// Whether a callee gives a fresh `Ptr(T, stack)`: its result names the
-/// region `stack`, which no parameter of it holds (`lang.md` 4.2).
-fn allocates_on_the_stack(ctx: &Ctx, closure: &lus_core::value::Closure) -> bool {
-    let Some(stack) = ctx.cx().signature().builtins().stack else {
+/// Whether a callee is `alloca` of `memory.lus`, read through what its name
+/// stands for (`lang.md` 4.2).
+fn is_alloca(ctx: &mut Ctx, fun: TermId) -> bool {
+    let Some(alloca) = ctx.cx().signature().builtins().alloca else {
         return false;
     };
-    let given = ctx
-        .cx()
-        .store()
-        .telescope(closure.telescope)
-        .is_some_and(|binders| {
-            binders
-                .iter()
-                .any(|binder| mentions_global(ctx, binder.ty, stack, 0))
-        });
-    !given && mentions_global(ctx, closure.body, stack, 0)
-}
-
-/// Whether a term mentions a global, read through applications, tuples and
-/// their binders.
-fn mentions_global(ctx: &Ctx, term: TermId, global: lus_core::ids::GlobalId, rec: u32) -> bool {
-    if rec > 64 {
-        return false;
-    }
-    let store = ctx.cx().store();
-    match store.term(term) {
-        // A name of the module may stand for the global (`lang.md` 2.9).
-        Some(Term::Global(id)) => {
-            id == global
-                || lus_core::eval::eval(ctx.cx(), &lus_core::value::Env::empty(), term)
-                    .and_then(|value| lus_core::eval::force(ctx.cx(), value))
-                    .is_ok_and(|value| {
-                        matches!(value, Value::Rigid(Head::Global(found), ref spine)
-                            if found == global && spine.is_empty())
-                    })
-        }
-        Some(Term::App(head, args)) => {
-            mentions_global(ctx, head, global, rec + 1)
-                || store
-                    .terms(args)
-                    .iter()
-                    .any(|arg| mentions_global(ctx, *arg, global, rec + 1))
-        }
-        Some(Term::TupleTy(telescope, _)) => store.telescope(telescope).is_some_and(|binders| {
-            binders
-                .iter()
-                .any(|binder| mentions_global(ctx, binder.ty, global, rec + 1))
-        }),
-        _ => false,
-    }
+    let head = ctx.eval(fun).and_then(|head| ctx.force(&head)).ok();
+    matches!(head, Some(Value::Rigid(Head::Global(id), ref spine)) if id == alloca && spine.is_empty())
 }
 
 /// Reads the entries of a call against the roles of the binders, and
@@ -1675,15 +1492,11 @@ fn check_order(ctx: &Ctx, list: &[Binder], order: &[(usize, bool, Loc)], kind: C
     Ok(())
 }
 
-/// The name an entry with no name fills: `x`, `ref x` or `mut x` is the
-/// pun on the binder named `x` (`lang.md` 2.3).
+/// The name an entry with no name fills: `x` is the pun on the binder
+/// named `x` (`lang.md` 2.3).
 fn pun_of(ctx: &Ctx, expr: ExprId) -> Option<Symbol> {
     match ctx.expr(expr) {
         Expr::Name(name) => Some(name.sym),
-        Expr::Ref(inner) | Expr::Mut { inner, .. } => match ctx.expr(inner) {
-            Expr::Name(name) => Some(name.sym),
-            _ => None,
-        },
         _ => None,
     }
 }
@@ -1906,7 +1719,6 @@ fn note_class_checks(
             sort,
             types,
             names,
-            when_static: None,
             kept: None,
         });
     }
@@ -1914,7 +1726,7 @@ fn note_class_checks(
 }
 
 /// The element type and the length of `Array(T, n)`: the prelude's former is
-/// the checker's own term, as `Ptr` is its own type (`lang.md` 2.10). The head
+/// the checker's own term (`lang.md` 2.10). The head
 /// is read through what it stands for, so `Array = prelude.Array;` is `Array`.
 fn array_parts(ctx: &mut Ctx, fun: TermId, matched: &Matched) -> Option<(TermId, TermId)> {
     let array = ctx.cx().signature().builtins().array?;
@@ -1929,34 +1741,6 @@ fn array_parts(ctx: &mut Ctx, fun: TermId, matched: &Matched) -> Option<(TermId,
     }
 }
 
-/// `Ptr(T, static)` needs `T` of class `*`: a static cell is shared by every
-/// mention (`lang.md` 2.10). The region may still be an unknown here, so the
-/// check waits for the end of the definition with the rest.
-fn static_pointer(ctx: &mut Ctx, fun: TermId, matched: &Matched, origin: Origin) {
-    let ptr = ctx.cx().signature().builtins().ptr;
-    // The head is read through what it stands for: `Ptr = memory.Ptr;` is `Ptr`.
-    let head = ctx.eval(fun).and_then(|head| ctx.force(&head)).ok();
-    let is_ptr = matches!(head, Some(Value::Rigid(Head::Global(id), ref spine)) if Some(id) == ptr && spine.is_empty());
-    if !is_ptr {
-        return;
-    }
-    let (Some(pointee), Some(region)) = (matched.terms.first(), matched.terms.get(1)) else {
-        return;
-    };
-    let loc = ctx.loc(origin);
-    let types = scope_types(ctx);
-    let names = ctx.names().to_vec();
-    ctx.note_class_check(ClassCheck {
-        loc,
-        arg: *pointee,
-        sort: lus_core::term::SortClass::Many,
-        types,
-        names,
-        when_static: Some(*region),
-        kept: None,
-    });
-}
-
 /// The state given to `spawn`, the content given to `create` and the kept
 /// part given to `trade.make` mention no `Mask`, no `RootMask`, no `Above`
 /// and no `Opened` (`lang.md` 4.8). The type may still be an unknown here,
@@ -1969,7 +1753,7 @@ fn never_stored(
     origin: Origin,
 ) {
     let builtins = *ctx.cx().signature().builtins();
-    // The head is read through what it stands for, as that of a `Ptr` is.
+    // The head is read through what it stands for.
     let head = ctx.eval(fun).and_then(|head| ctx.force(&head)).ok();
     let Some(Value::Rigid(Head::Global(id), spine)) = head else {
         return;
@@ -2008,7 +1792,6 @@ fn never_stored(
         sort: lus_core::term::SortClass::Any,
         types,
         names,
-        when_static: None,
         kept: Some(kept),
     });
 }
@@ -2091,52 +1874,7 @@ fn binder_type(
     binder: Binder,
 ) -> Elab<Value> {
     let env = binders.under(ctx, metas.get(..at).unwrap_or_default())?;
-    let ty = ctx.eval_in(&env, binder.ty)?;
-    reread(ctx, ty)
-}
-
-/// A proposition read where the call stands: the content of a cell that a
-/// binder names through a local given to it is that local's twin here, and
-/// the binders' own environment has none (`lang.md` 2.10 and 4.6). Any other
-/// type is as it was read.
-fn reread(ctx: &mut Ctx, ty: Value) -> Elab<Value> {
-    if crate::holes::decides_a_hole(ctx.cx(), &ty, 0).is_none() {
-        return Ok(ty);
-    }
-    // A type that names no content of a cell reads the same, and keeps the
-    // form it was read in.
-    if !names_a_content(&ty, 0) {
-        return Ok(ty);
-    }
-    match ctx.quote(&ty) {
-        Ok(term) => ctx.eval(term),
-        Err(_) => Ok(ty),
-    }
-}
-
-/// Whether a value holds the content of a cell that no twin gave, as it
-/// stands: the arguments of formers, constructors and calls are looked at,
-/// and nothing is forced.
-fn names_a_content(value: &Value, rec: u32) -> bool {
-    use lus_core::value::{Elim, MemoryHead};
-    if rec > 64 {
-        return false;
-    }
-    let all = |list: &[Value]| list.iter().any(|one| names_a_content(one, rec + 1));
-    let spine = |spine: &[Elim]| {
-        spine.iter().any(|elim| match elim {
-            Elim::App(args) => all(args),
-            _ => false,
-        })
-    };
-    match value {
-        Value::Rigid(Head::Memory(operation), rest) => {
-            matches!(&**operation, MemoryHead::Val(_) | MemoryHead::ValAt(..)) || spine(rest)
-        }
-        Value::Rigid(_, rest) | Value::Flex(_, rest) | Value::Unfold(_, rest, _) => spine(rest),
-        Value::TypeCon(_, args) | Value::Ctor(_, args) => all(args),
-        _ => false,
-    }
+    ctx.eval_in(&env, binder.ty)
 }
 
 /// One argument, as [`given`] checks it. A token written by name for a
@@ -2177,15 +1915,7 @@ fn given(
 ) -> Elab<Value> {
     let ty = binder_type(ctx, binders, metas, at, binder)?;
     let was = position_of(ctx, binder, &ty)?;
-    // A writer the caller holds, given bare where a lend is asked for, is
-    // lent on and stays the caller's (`lang.md` 4.6).
-    let term = match crate::lends::lent_on(ctx, arg, &ty)? {
-        Some((term, found)) => {
-            let origin = ctx.origin_of_expr(arg);
-            crate::expr::check_against(ctx, term, &found, &ty, origin)?
-        }
-        None => check(ctx, arg, &ty)?,
-    };
+    let term = check(ctx, arg, &ty)?;
     let value = ctx.eval(term)?;
     ctx.set_position(was);
 

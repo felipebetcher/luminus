@@ -5,8 +5,10 @@
         (name Content)))
     (binder cell
       (type
-        (Mut
-          (name Slot))))
+        (call
+          (name Ref)
+          (arg
+            (name Slot)))))
     (result
       (name u64))
     (body
@@ -57,7 +59,7 @@
           (call
             (name read)
             (arg cell
-              (ref
+              (address_of
                 (path
                   (name cell)
                   value)))))

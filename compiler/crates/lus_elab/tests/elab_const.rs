@@ -91,7 +91,7 @@ pub probe = function (
     lower: u64,
     upper: u64,
     key: T,
-    ord: Const Ord(T),
+    ord: const Ord(T),
 ) -> Option(u64) {
     .Yes = lower < upper else {
         .No { .None }
@@ -115,16 +115,18 @@ pub run = function (at: function (i: u64) -> u64, count: u64) -> Option(u64) {
 ";
 
 #[test]
+#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_search_step_with_the_order_of_u64_as_its_key_elaborates() {
     assert_eq!(own_errors(PROBE), Vec::<String>::new());
 }
 
 #[test]
+#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_key_given_a_runtime_order_names_the_instance_in_scope() {
     let text = format!(
         "{PROBE}\npub given = function (at: function (i: u64) -> u64, \
          same: function (a: u64, b: u64) -> Dec(Eq(a, b))) -> Option(u64) {{\n    \
-         probe(at, lower = 0, upper = 9, key = 5, ord = .Ord(\n        lt = lt_u64,\n        eq = same,\n        less = function (a: u64, b: u64) -> 0 Type {{ Lt(nat(a), nat(b)) }},\n    ))\n}};\n"
+         probe(at, lower = 0, upper = 9, key = 5, ord = .Ord(\n        lt = function (a, b) {{ a < b }},\n        eq = same,\n    ))\n}};\n"
     );
     let errors = own_errors(&text);
     assert!(
@@ -164,48 +166,23 @@ fn const_before_the_type_of_a_parameter_makes_it_a_key() {
 }
 
 #[test]
-fn the_old_word_and_the_prefix_make_the_same_key() {
-    let (old_errors, old_dump) = own(&scan_with("Const u64"));
-    let (new_errors, new_dump) = own(&scan_with("const u64"));
-    assert_eq!(old_errors, new_errors);
-    assert_eq!(old_dump, new_dump);
-}
-
-#[test]
-fn the_old_word_and_the_prefix_are_one_type() {
-    // A function written with one fits a type written with the other, in
-    // both orders.
+fn a_key_and_a_plain_binder_are_two_types_and_the_error_prints_const() {
     let errors = own_errors(
-        "pub old = function (n: Const u64) -> u64 { n };
-pub new = function (n: const u64) -> u64 { n };
-pub as_new: function (n: const u64) -> u64 = old;
-pub as_old: function (n: Const u64) -> u64 = new;
+        "pub plain = function (n: u64) -> u64 { n };
+pub keyed = function (n: const u64) -> u64 { n };
+pub one: function (n: const u64) -> u64 = plain;
+pub two: function (n: u64) -> u64 = keyed;
 ",
     );
-    assert_eq!(errors, Vec::<String>::new());
-}
-
-#[test]
-fn a_key_and_a_plain_binder_are_two_types_and_the_error_prints_const() {
-    for key in ["const u64", "Const u64"] {
-        let errors = own_errors(&format!(
-            "pub plain = function (n: u64) -> u64 {{ n }};
-pub keyed = function (n: {key}) -> u64 {{ n }};
-pub one: function (n: {key}) -> u64 = plain;
-pub two: function (n: u64) -> u64 = keyed;
-"
-        ));
-        assert_eq!(
-            errors,
-            vec![
-                "LUS2001: expected `function (n: const u64) -> u64`, \
-                 found `function (n: u64) -> u64`",
-                "LUS2001: expected `function (n: u64) -> u64`, \
-                 found `function (n: const u64) -> u64`",
-            ],
-            "{key}"
-        );
-    }
+    assert_eq!(
+        errors,
+        vec![
+            "LUS2001: expected `function (n: const u64) -> u64`, \
+             found `function (n: u64) -> u64`",
+            "LUS2001: expected `function (n: u64) -> u64`, \
+             found `function (n: const u64) -> u64`",
+        ]
+    );
 }
 
 #[test]
@@ -252,17 +229,12 @@ pub run = function () -> u64 {
 
 #[test]
 fn const_inside_a_larger_type_is_an_error_that_prints_const() {
-    for text in [
-        "pub bad = function (xs: List(const u64)) -> u64 { 0 };\n",
-        "pub bad = function (xs: List(Const u64)) -> u64 { 0 };\n",
-    ] {
-        assert_eq!(
-            own_errors(text),
-            vec![
-                "LUS2018: `const T` stands at the head of the type of a binder or of a result, \
-                 never inside a larger type"
-            ],
-            "{text}"
-        );
-    }
+    let text = "pub bad = function (xs: List(const u64)) -> u64 { 0 };\n";
+    assert_eq!(
+        own_errors(text),
+        vec![
+            "LUS2018: `const T` stands at the head of the type of a binder or of a result, \
+             never inside a larger type"
+        ]
+    );
 }

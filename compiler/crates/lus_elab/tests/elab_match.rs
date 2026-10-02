@@ -1332,14 +1332,6 @@ fn a_pattern_with_no_entry_is_written_bare() {
 }
 
 #[test]
-fn a_lent_scrutinee_is_not_checked_yet() {
-    let out = typed(
-        "f = function (o: Option(Nat)) -> Nat {\n    match ref o {\n        .None { .Zero }\n        .Some { .Zero }\n    }\n};\n",
-    );
-    assert_eq!(out.codes(), vec!["LUS9001"]);
-}
-
-#[test]
 fn a_scrutinee_that_is_not_a_path_is_abstracted_in_the_expected_type() {
     // Each branch is checked against `Is` of its constructor, which only the
     // abstraction of `add(a, b)` gives.
@@ -1798,16 +1790,4 @@ fn a_branch_covered_by_one_with_as_is_named_once() {
         "{}",
         out.message()
     );
-}
-
-#[test]
-fn a_lent_scrutinee_or_a_binding_that_lends_is_not_checked_yet() {
-    let out = typed(
-        "f = function (o: Option(Nat)) -> Nat {\n    match mut o {\n        .None { .Zero }\n        .Some { .Zero }\n    }\n};\n",
-    );
-    assert_eq!(out.codes(), vec!["LUS9001"]);
-    let out = typed(
-        "f = function (o: Option(Nat)) -> Nat {\n    .Some(value) = ref o else { .None { .Zero } };\n    .Zero\n};\n",
-    );
-    assert_eq!(out.codes(), vec!["LUS9001"]);
 }

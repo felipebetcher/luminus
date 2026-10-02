@@ -5,6 +5,6 @@
 
 measured = walk(node = next, fuel = fuel.below(shorter(tail)));
 
-made = vec.new(state = mut heap, cap = 16, T = u64);
+made = vec.new(state = heap, cap = 16, T = u64);
 
 bound = function (rest, k = j) { rest };

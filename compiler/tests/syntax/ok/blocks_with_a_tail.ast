@@ -75,16 +75,17 @@
   (function
     (binder host
       (type
-        (Ref
-          (name Host))))
+        (call
+          (name Ref)
+          (arg
+            (name Host)))))
     (body
       (block
         (expr
           (call
             (name puts)
             (arg
-              (ref
-                (name host)))
+              (name host))
             (arg text
               (str "a"))))
         (expr
@@ -93,8 +94,7 @@
               (call
                 (name puts)
                 (arg
-                  (ref
-                    (name host)))
+                  (name host))
                 (arg text
                   (str "b"))))))))))
 (def (pub) two

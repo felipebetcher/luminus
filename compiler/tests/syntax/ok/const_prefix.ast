@@ -1,0 +1,140 @@
+(extern (pub) sum
+  (type
+    (function
+      (binder items
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name u64))
+                (arg
+                  (number 4)))))))
+      (binder count
+        (type
+          (name u64)))
+      (result
+        (name u64)))))
+(extern (pub) crc_step
+  (type
+    (function
+      (binder crc
+        (type
+          (name u64)))
+      (result
+        (name u64)))))
+(extern (pub) crc_table
+  (type
+    (function
+      (result
+        (const
+          (call
+            (name Array)
+            (arg
+              (name u64))
+            (arg
+              (number 256))))))))
+(def (pub) total
+  (function
+    (binder buf
+      (type
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Array)
+              (arg
+                (name u64))
+              (arg
+                (number 4)))))))
+    (binder grid
+      (type
+        (tuple_type
+          (binder rows
+            (type
+              (call
+                (name Array)
+                (arg
+                  (name u64))
+                (arg
+                  (number 4)))))
+          (binder count
+            (type
+              (name u64))))))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (name s)
+          (call
+            (name sum)
+            (arg items
+              (name buf))
+            (arg count
+              (number 4))))
+        (let
+          (name first)
+          (address_of
+            (index
+              (path
+                (name grid)
+                rows)
+              (number 0))))
+        (tail
+          (binary +
+            (name s)
+            (path
+              (name grid)
+              count)))))))
+(def (pub) scan
+  (function
+    (binder input
+      (type
+        (name u64)))
+    (binder n
+      (type
+        (const
+          (name u64))))
+    (binder table
+      (type
+        (mark 0
+          (const
+            (call
+              (name Array)
+              (arg
+                (name u64))
+              (arg
+                (number 256)))))))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (name step)
+          (const
+            (call
+              (name crc_step)
+              (arg crc
+                (number 255)))))
+        (let
+          (name next)
+          (call
+            (name crc_step)
+            (arg crc
+              (name input))))
+        (let
+          (name made)
+          (const
+            (call
+              (name crc_table))))
+        (tail
+          (binary +
+            (name next)
+            (const
+              (call
+                (name crc_step)
+                (arg crc
+                  (number 1))))))))))

@@ -3,8 +3,7 @@
 //! address, and a read and a write through an address.
 //!
 //! Everything here is taken where the library declares `Ref` in
-//! `std.memory`. A library that declares none keeps the cells, the lends and
-//! the twins of `places.rs`.
+//! `std.memory`. A library that declares none has no memory.
 //!
 //! An address gives no right: a read and a write through it are calls of the
 //! externs of `memory.lus`, written here as any call is, whose access is a
@@ -185,7 +184,7 @@ pub fn has_the_length(
     len: &Value,
     origin: Origin,
 ) -> Elab<bool> {
-    let Some(item) = crate::twins::list_elem(ctx, cells)? else {
+    let Some(item) = crate::content::list_elem(ctx, cells)? else {
         return Ok(false);
     };
     let list = ctx.eval(term)?;
@@ -999,7 +998,7 @@ fn with_place(
     then: Then<'_, Place>,
 ) -> Elab<TermId> {
     let origin = ctx.origin_of_expr(expr);
-    let text = crate::places::text_of(ctx, expr);
+    let text = crate::path::text_of(ctx, expr);
     match ctx.expr(expr) {
         Expr::Name(_) => {
             let Some(cell) = cell_of_name(ctx, expr) else {
@@ -1037,7 +1036,7 @@ fn with_place(
         }),
         Expr::Path { base, field } => {
             if let Expr::Deref(pointer) = ctx.expr(base) {
-                let path = crate::places::text_of(ctx, pointer);
+                let path = crate::path::text_of(ctx, pointer);
                 let name = ctx.text(field.sym).to_string();
                 let span = crate::path::deref_span(
                     ctx.ast()
@@ -1146,7 +1145,7 @@ fn points_to_nothing(ctx: &mut Ctx, base: ExprId, deref: ExprId, ty: &Value) -> 
         ctx.ast()
             .map_or(lus_diag::span::Span::empty(0), |ast| ast.expr_span(deref)),
     );
-    let path = crate::places::text_of(ctx, base);
+    let path = crate::path::text_of(ctx, base);
     let names = ctx.names();
     let shown = ctx.show(ty, &names);
     ElabError::of(
@@ -1190,7 +1189,7 @@ fn with_base(ctx: &mut Ctx, base: ExprId, front: Front<'_>, then: Then<'_, Place
             through(ctx, place, origin, front, &mut *then)
         });
     }
-    let text = crate::places::text_of(ctx, base);
+    let text = crate::path::text_of(ctx, base);
     let (at, at_ty) = infer(ctx, base)?;
     let Some(cell) = pointee(ctx, &at_ty)? else {
         return Err(ElabError::Core(CoreError::Malformed));
@@ -2025,7 +2024,7 @@ fn written_content(ctx: &mut Ctx, global: GlobalId, made: &Applied, cell: &Value
     let Some(slot) = values.get_mut(at) else {
         return Ok(made.result.clone());
     };
-    *slot = crate::twins::contents(ctx, parts.0.clone(), slot.clone())?;
+    *slot = crate::content::contents(ctx, parts.0.clone(), slot.clone())?;
     ctx.close(&closure, &values)
 }
 
@@ -2187,7 +2186,7 @@ pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Valu
         ));
     }
     if !is_memory(ctx, inner) {
-        let text = crate::places::text_of(ctx, inner);
+        let text = crate::path::text_of(ctx, inner);
         // A local of the program whose `.ref` is taken is a cell from its
         // binding. One that is none is held at `0`, or is bound where no
         // cell is made for it.
@@ -2237,7 +2236,7 @@ pub fn read(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<(TermId, Value)>> {
         return Ok(None);
     }
     let origin = ctx.origin_of_expr(expr);
-    let text = crate::places::text_of(ctx, expr);
+    let text = crate::path::text_of(ctx, expr);
     if ctx.position() != Position::Erased {
         return Err(no_statement(ctx, origin, &text));
     }

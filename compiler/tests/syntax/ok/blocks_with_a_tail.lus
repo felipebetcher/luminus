@@ -16,10 +16,10 @@ pub clamp = function (x: u64, top: u64) -> u64 {
     x
 };
 
-pub log = function (host: Ref Host) {
-    puts(ref host, text = "a");
+pub log = function (host: Ref(Host)) {
+    puts(host, text = "a");
     {
-        puts(ref host, text = "b");
+        puts(host, text = "b");
     };
 };
 

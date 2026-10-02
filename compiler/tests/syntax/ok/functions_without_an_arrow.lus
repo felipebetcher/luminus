@@ -5,13 +5,13 @@
 // or its type, and `()` then anything but `->` or `{` is the type
 // `function ()`. A named `function name () {` has no value.
 
-pub report = function (host: Ref Host, code: u64) {
-    puts(ref host, text = "done");
-    exit(ref host, status = code);
+pub report = function (host: Ref(Host), code: u64) {
+    puts(host, text = "done");
+    exit(host, status = code);
 };
 
 pub start = function begin () {
-    again = function (host: Ref Host) { begin(); };
+    again = function (host: Ref(Host)) { begin(); };
 };
 
 pub one = function () -> u64 {
@@ -19,6 +19,6 @@ pub one = function () -> u64 {
 };
 
 pub Unary = function (a: u64) -> u64;
-pub Action = function (host: Ref Host);
+pub Action = function (host: Ref(Host));
 pub Thunk = function ();
 pub Make = function () -> u64;

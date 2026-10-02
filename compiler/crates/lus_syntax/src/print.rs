@@ -7,12 +7,11 @@
 //! - The head of a node is the name of its variant or of its struct in lower
 //!   snake case: `def`, `let`, `call`, `function`, `type_def`, `field_pat`.
 //!   An `Error` node of any kind is `(error)`. Some heads are the words of
-//!   the language instead: a mark is `(mark 0 ...)`, a lend `(ref ...)` or
-//!   `(mut ...)`, a key `(const ...)`, a constructor `(ctor Name ...)`, and
-//!   `self` and `Self` are `(self_fn)` and `(self_type)`. The three types
-//!   keep their capital: `(Ref ...)`, `(Mut ... (to ...))` and `(Const ...)`.
-//!   The step `.deref` is `(deref ...)`, the step `.ref` is `(address_of
-//!   ...)` and a write is `(write target value)`.
+//!   the language instead: a mark is `(mark 0 ...)`, `const e` is `(const
+//!   ...)`, a constructor `(ctor Name ...)`, and `self` and `Self` are
+//!   `(self_fn)` and `(self_type)`. The step `.deref` is `(deref ...)`, the
+//!   step `.ref` is `(address_of ...)` and a write is `(write target
+//!   value)`.
 //! - Children come in source order.
 //! - An atom is a name as it is written, a number as its digits, a string as
 //!   its literal with its `-` when it is negative, a mark (`0`, `1`,
@@ -23,7 +22,7 @@
 //! - An optional part that is missing prints nothing, and so does a list
 //!   that is empty. A part that has a label prints inside it: `(label NAME)`,
 //!   `(type ...)`, `(default ...)`, `(result ...)`, `(body ...)`,
-//!   `(tail ...)`, `(to ...)`, `(else ...)`, `(params ...)`, `(fields ...)`
+//!   `(tail ...)`, `(else ...)`, `(params ...)`, `(fields ...)`
 //!   and `(pub)`. A label is a level, so its content is on the next line.
 //! - A bare entry of the tuple type of a result is `(given NAME)`, where a
 //!   binder would be.
@@ -275,17 +274,7 @@ impl<'a> Printer<'a> {
                 self.child(level + 1, inner);
                 self.close();
             }
-            Expr::Ref(inner) => self.wrap(level, "ref", inner),
             Expr::Const(inner) => self.wrap(level, "const", inner),
-            Expr::Mut { inner } => self.wrap(level, "mut", inner),
-            Expr::RefType(inner) => self.wrap(level, "Ref", inner),
-            Expr::ConstType(inner) => self.wrap(level, "Const", inner),
-            Expr::MutType { inner, to } => {
-                self.open("Mut");
-                self.child(level + 1, inner);
-                self.labelled_opt(level + 1, "to", to);
-                self.close();
-            }
             Expr::Deref(inner) => self.wrap(level, "deref", inner),
             Expr::AddressOf(inner) => self.wrap(level, "address_of", inner),
             // Its binder prints it with the name. Anywhere else no parse
@@ -828,8 +817,8 @@ mod tests {
     }
 
     #[test]
-    fn marks_lends_and_keys() {
-        // [0 T, ref const v, mut ys]
+    fn marks_and_keys() {
+        // [0 T, const v]
         let mut t = Tree::new();
         let inner = t.name("T");
         let zero = t.expr(Expr::Marked {
@@ -838,10 +827,7 @@ mod tests {
         });
         let v = t.name("v");
         let key = t.expr(Expr::Const(v));
-        let reader = t.expr(Expr::Ref(key));
-        let ys = t.name("ys");
-        let writer = t.expr(Expr::Mut { inner: ys });
-        let elems = t.builder.add_expr_list(&[zero, reader, writer]);
+        let elems = t.builder.add_expr_list(&[zero, key]);
         let list = t.expr(Expr::List(elems));
         assert_eq!(
             t.print_value(list),
@@ -850,11 +836,8 @@ mod tests {
   (list
     (mark 0
       (name T))
-    (ref
-      (const
-        (name v)))
-    (mut
-      (name ys))))
+    (const
+      (name v))))
 "
         );
     }
@@ -1312,7 +1295,7 @@ mod tests {
 
     #[test]
     fn a_lambda_and_a_match() {
-        // function (p, k = q) { match ref p { .A { 0 } _ { 1 } } }
+        // function (p, k = q) { match p { .A { 0 } _ { 1 } } }
         let mut t = Tree::new();
         let p = t.pat_name("p");
         let q = t.pat_name("q");
@@ -1330,7 +1313,6 @@ mod tests {
             },
         ]);
         let scrutinee = t.name("p");
-        let scrutinee = t.expr(Expr::Ref(scrutinee));
         let a = t.ident("A");
         let empty = t.builder.add_field_pats(&[]);
         let a = t.pat(Pat::Ctor {
@@ -1372,8 +1354,7 @@ mod tests {
       (block
         (tail
           (match
-            (ref
-              (name p))
+            (name p)
             (branch
               (ctor A)
               (block

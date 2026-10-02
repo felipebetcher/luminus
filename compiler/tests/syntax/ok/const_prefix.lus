@@ -1,0 +1,23 @@
+// const_prefix.lus
+// The prefixes are a mark, then `const`, each at most once (lang.md 2.1). A
+// prefix binds tighter than an operator and looser than a postfix:
+// `next + const crc_step(crc = 1)` adds a constant to `next`. `const` before
+// a type is the type of its computed values: a key is written
+// `n: const u64`.
+
+pub extern sum: function (items: Ref(Array(u64, 4)), count: u64) -> u64;
+pub extern crc_step: function (crc: u64) -> u64;
+pub extern crc_table: function () -> const Array(u64, 256);
+
+pub total = function (buf: Ref(Array(u64, 4)), grid: (rows: Array(u64, 4), count: u64)) -> u64 {
+    s = sum(items = buf, count = 4);
+    first = grid.rows[0].ref;
+    s + grid.count
+};
+
+pub scan = function (input: u64, n: const u64, table: 0 const Array(u64, 256)) -> u64 {
+    step = const crc_step(crc = 255);
+    next = crc_step(crc = input);
+    made = const crc_table();
+    next + const crc_step(crc = 1)
+};

@@ -219,30 +219,11 @@ pub enum Expr {
         /// What it is written on.
         inner: ExprId,
     },
-    /// `ref e`.
-    Ref(ExprId),
-    /// `mut e`.
-    Mut {
-        /// What it is written on.
-        inner: ExprId,
-    },
     /// `const e`: the value the checker computes, and before a type the type
     /// of its computed values.
     Const(ExprId),
-    /// `Ref e`, the type of a reader. The operand is a type or a cell.
-    RefType(ExprId),
-    /// `Mut e`, and `Mut e -> to` when the writer changes the type.
-    MutType {
-        /// The type or the cell the writer is on.
-        inner: ExprId,
-        /// The type the cell holds when the writer is done, when it was
-        /// written.
-        to: Option<ExprId>,
-    },
-    /// `Const e`, the type of a value the checker computed.
-    ConstType(ExprId),
-    /// `base.deref`: the cell a `Ptr` or a lend points to. In the target of
-    /// a write it is a step like a field or an index.
+    /// `base.deref`: the cell an address points to. In the target of a
+    /// write it is a step like a field or an index.
     Deref(ExprId),
     /// `base.ref`: the address of the place `base` names. It is no step of
     /// the target of a write.
@@ -794,17 +775,9 @@ impl Ast {
             | Expr::Given
             | Expr::Ctor(_) => {}
             Expr::Marked { inner, .. }
-            | Expr::Ref(inner)
             | Expr::Const(inner)
-            | Expr::RefType(inner)
-            | Expr::ConstType(inner)
-            | Expr::Mut { inner }
             | Expr::Deref(inner)
             | Expr::AddressOf(inner) => out.expr(inner),
-            Expr::MutType { inner, to } => {
-                out.expr(inner);
-                out.opt_expr(to);
-            }
             Expr::Path { base, .. } => out.expr(base),
             Expr::Index { base, index } => {
                 out.expr(base);
@@ -1275,12 +1248,7 @@ mod tests {
                 Expr::Hole => "hole",
                 Expr::Ctor(_) => "ctor",
                 Expr::Marked { .. } => "marked",
-                Expr::Ref(_) => "ref",
-                Expr::Mut { .. } => "mut",
                 Expr::Const(_) => "const",
-                Expr::RefType(_) => "ref type",
-                Expr::MutType { .. } => "mut type",
-                Expr::ConstType(_) => "const type",
                 Expr::Deref(_) => "deref",
                 Expr::AddressOf(_) => "address of",
                 Expr::Given => "given",
@@ -1317,7 +1285,7 @@ mod tests {
     }
 
     /// Every kind `kind` can give, but the missing step.
-    const KINDS: [&str; 52] = [
+    const KINDS: [&str; 47] = [
         "stmt error",
         "def",
         "extern",
@@ -1335,12 +1303,7 @@ mod tests {
         "hole",
         "ctor",
         "marked",
-        "ref",
-        "mut",
         "const",
-        "ref type",
-        "mut type",
-        "const type",
         "deref",
         "address of",
         "given",
@@ -1429,8 +1392,7 @@ mod tests {
             mark: Mark::One,
             inner: self_type,
         });
-        let referred = t.expr(Expr::Ref(self_fn));
-        let written = t.expr(Expr::Mut { inner: number });
+        let referred = t.expr(Expr::AddressOf(self_fn));
         let constant = t.expr(Expr::Const(string));
         let field = t.ident("f");
         let path = t.expr(Expr::Path { base: ctor, field });
@@ -1456,7 +1418,7 @@ mod tests {
         let call = t.expr(Expr::Call { head, args });
         let binary = t.expr(Expr::Binary {
             op: BinOp::Add,
-            lhs: written,
+            lhs: number,
             rhs: constant,
         });
 
@@ -1630,14 +1592,7 @@ mod tests {
         let stmt_error = t.stmt(Stmt::Error);
         let cell = t.name("w");
         let target = t.expr(Expr::Deref(cell));
-        let held = t.name("h");
-        let lent_to = t.name("V");
-        let held = t.expr(Expr::MutType {
-            inner: held,
-            to: Some(lent_to),
-        });
-        let held = t.expr(Expr::ConstType(held));
-        let value = t.expr(Expr::RefType(held));
+        let value = t.name("h");
         let write = t.stmt(Stmt::Write { target, value });
         let stmts = t.builder.add_stmt_list(&[used, bind, write, stmt_error]);
         let body = t.expr(Expr::Block {

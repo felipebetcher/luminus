@@ -25,10 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::check::action::fill_actions;
 use lus_core::check::ends::fill_may_not_end;
-use lus_core::check::typing::Locals;
-use lus_core::check::{
-    CheckCode, CheckError, Datum, contents, erased, nosize, positivity, recursion,
-};
+use lus_core::check::{CheckCode, CheckError, Datum, erased, nosize, positivity, recursion};
 use lus_core::error::CoreError;
 use lus_core::eval::Cx;
 use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TelescopeId, TermId, TypeConId};
@@ -37,7 +34,6 @@ use lus_core::print::PrintOptions;
 use lus_core::store::TermStore;
 use lus_core::term::{BranchData, Range, Term};
 use lus_core::value::Value;
-use lus_decide::cells::{ContentNames, Scope, full_cell};
 use lus_diag::codes::{self, Code};
 use lus_diag::diagnostic::{Data, Diagnostic, sort};
 use lus_diag::span::Loc;
@@ -214,36 +210,6 @@ fn one_group(run: &mut Elaboration, group: &[GlobalId], found: &mut Vec<Found>) 
         erased::check_group(cx, levels, info, group, &no_size)
     };
     match counted {
-        Ok(errors) => {
-            for (id, errors) in errors {
-                let whose = run.ctx().item_of_global(id);
-                let here = item_loc(run.ctx(), whose);
-                push(run, errors, whose, here, found);
-            }
-        }
-        Err(error) => found.push(Found {
-            item: member,
-            at,
-            what: Refused::Fault(error),
-        }),
-    }
-    // The content discipline reads which definitions run, which the count
-    // decided (`lang.md` 2.10). Fullness is 3.2 with the steps of the
-    // contents over the facts in scope.
-    let full = |cx: &mut Cx, levels: &mut LevelGraph, locals: &mut Locals, content: &Value| {
-        let Some(names) = ContentNames::from_builtins(cx.signature().builtins()) else {
-            return Ok(false);
-        };
-        let facts = contents::hypotheses(cx, locals)?;
-        let mut scope = Scope::new(cx, &names, levels, locals, &facts)?;
-        Ok(full_cell(cx, &mut scope, content)?.is_some())
-    };
-    let filled = {
-        let (ctx, info) = run.checking();
-        let (cx, levels) = ctx.core_mut();
-        contents::check_group(cx, levels, info, group, &full)
-    };
-    match filled {
         Ok(errors) => {
             for (id, errors) in errors {
                 let whose = run.ctx().item_of_global(id);

@@ -20,7 +20,6 @@
 //! environment of the `Fix`'s own binders and written out there, which is
 //! what [`open_binders`] does.
 
-use crate::places::PlacePath;
 use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, LevelId, Lvl, Mark, Name, Origin, TermId};
 use lus_core::signature::GlobalKind;
@@ -36,7 +35,7 @@ use lus_syntax::ast::{LoopData, LoopId, LoopState, Range};
 use lus_syntax::intern::Symbol;
 
 use crate::call::{self, Binders, Call, Matched};
-use crate::ctx::{Ctx, LocalKind, Position, SelfLoopData, Stale, StaleKind, StaleWhat};
+use crate::ctx::{Ctx, LocalKind, Position, SelfLoopData, Stale, StaleKind};
 use crate::error::{Elab, ElabError};
 use crate::expr::{check, infer, value_of_bare_name};
 use crate::function;
@@ -58,12 +57,6 @@ struct Declared {
     /// binders before it. Loop state carries no mark, so it is `0` until the
     /// usage pass infers it (`lang.md` 1.2).
     binder: Binder,
-    /// The cell whose twin a hidden state carries, which the body knows as
-    /// the content of that cell (`lang.md` 2.10 and 2.14).
-    twin: Option<PlacePath>,
-    /// Whether that state holds the value inside the full cell, so that the
-    /// twin is `.Init` of it (`lang.md` 2.14).
-    holds: bool,
 }
 
 /// Everything the `Fix` of a `loop` or of a fuelled `function` is built from,
@@ -101,7 +94,7 @@ struct Plan {
 struct Exit {
     /// The result alone, under the binders.
     value: TermId,
-    /// The locals and twins from outside that the body changes.
+    /// The locals from outside that the body changes.
     carried: Vec<Carried>,
     /// The expressions in tail position of the body that leave the loop.
     leaves: Vec<ExprId>,
@@ -195,7 +188,7 @@ struct Pass {
     /// The result alone, when the type is that tuple.
     value_ty: Option<Value>,
     /// The changes the body left to cells and locals from outside it.
-    changes: Vec<crate::twins::Rebind>,
+    changes: Vec<crate::changes::Rebind>,
     /// The tokens from outside that the body used, when the pass carried
     /// none.
     captured: Vec<Leaving>,
@@ -327,13 +320,10 @@ fn loop_pass(
         declared.push(Declared {
             sym: Some(state.name.sym),
             binder,
-            twin: None,
-            holds: false,
         });
     }
 
-    // The locals and twins from outside that the body changes are hidden
-    // states after the written ones: each turn sees its own, with no fact
+    // The locals from outside that the body changes are hidden states after the written ones: each turn sees its own, with no fact
     // from the turns before (`lang.md` 2.14 "Writes").
     for one in carried {
         ctx.truncate_locals(outer);
@@ -351,33 +341,19 @@ fn loop_pass(
             ty: one.ty.clone(),
             ty_term,
             value: value.clone(),
-            // A twin is erased, and so is the value a full cell is carried
-            // by.
-            written: match one.sym {
-                Some(_) => Written::None,
-                None => Written::Ghost,
-            },
+            written: Written::None,
         });
         firsts.push(first);
         first_values.push(value);
-        let zero = match one.sym {
-            Some(_) => crate::roles::class_here(ctx, &one.ty)? == Class4::Zero,
-            None => true,
-        };
-        let written = match one.sym {
-            Some(_) => Written::None,
-            None => Written::Ghost,
-        };
-        let mut binder = Binder::new(one.name, ty, written, zero);
+        let zero = crate::roles::class_here(ctx, &one.ty)? == Class4::Zero;
+        let mut binder = Binder::new(one.name, ty, Written::None, zero);
         binder.role = match zero {
             true => Role::Implicit,
             false => Role::Named,
         };
         declared.push(Declared {
-            sym: one.sym,
+            sym: Some(one.sym),
             binder,
-            twin: one.place.clone(),
-            holds: one.holds,
         });
     }
 
@@ -418,12 +394,7 @@ fn loop_pass(
         first_values.push(value);
         let mut binder = Binder::new(one.name, ty, written, false);
         binder.role = Role::Found;
-        declared.push(Declared {
-            sym: None,
-            binder,
-            twin: None,
-            holds: false,
-        });
+        declared.push(Declared { sym: None, binder });
     }
 
     // 2. The result type, with the state in scope.
@@ -580,8 +551,8 @@ fn loop_pass(
     })
 }
 
-/// The loop, with a hidden state for each local and twin from outside it
-/// that its body changes (`lang.md` 2.14 "Writes"). The body is elaborated
+/// The loop, with a hidden state for each local from outside it that its
+/// body changes (`lang.md` 2.14 "Writes"). The body is elaborated
 /// once to find them, and again with them. A loop that is the whole value
 /// of a statement gives the tuple of its value and of those, which the
 /// statement binds; anywhere else it gives its value, and a read of what it
@@ -666,41 +637,16 @@ fn loop_term(
     // value of the loop they jump to, and a jump stays a jump (`lang.md`
     // 2.14).
     let wraps = !jumps_out(ctx, data, depth);
-    // A cell full where the loop starts is carried as the value inside it,
-    // so each turn knows it full; when a turn or an exit leaves it not
-    // full, the loop is elaborated again with the twin as the state, which
-    // knows nothing (`lang.md` 2.14).
-    let held = held_at_entry(ctx, &carried)?;
-    let (made, carried) = loop {
+    let made = loop {
         let again = ctx.checkpoint();
         let again_marks = ctx.changes_mark();
-        let made = match held.iter().any(|one| one.holds) {
-            true => {
-                let checkpoint = ctx.checkpoint();
-                let marks = ctx.changes_mark();
-                match loop_pass(ctx, expr, data, expected, (&held, wraps), &tokens) {
-                    Ok(made) => (made, held.clone()),
-                    Err(_) => {
-                        ctx.rewind(checkpoint);
-                        ctx.changes_back(marks);
-                        (
-                            loop_pass(ctx, expr, data, expected, (&carried, wraps), &tokens)?,
-                            carried.clone(),
-                        )
-                    }
-                }
-            }
-            false => (
-                loop_pass(ctx, expr, data, expected, (&carried, wraps), &tokens)?,
-                carried.clone(),
-            ),
-        };
+        let made = loop_pass(ctx, expr, data, expected, (&carried, wraps), &tokens)?;
         let mut known = true;
         for ((back, took), seen) in tokens
             .back
             .iter_mut()
             .zip(tokens.took.iter_mut())
-            .zip(&made.0.took)
+            .zip(&made.took)
         {
             if *back && seen.is_some() {
                 *back = false;
@@ -724,13 +670,13 @@ fn loop_term(
         return Ok((made.term, value_ty, false));
     }
     for rebind in made.changes {
-        if !is_carried(ctx, &carried, &rebind) {
+        if !is_carried(&carried, &rebind) {
             ctx.note_rebind(rebind);
         }
     }
     let mut fields = Vec::with_capacity(carried.len());
     for one in &carried {
-        fields.push(one.as_twin(ctx)?.rebind());
+        fields.push(one.rebind());
     }
     if wraps && crate::block::front_made(ctx, expr, made.ty.clone(), fields) {
         return Ok((made.term, made.ty, true));
@@ -752,43 +698,27 @@ fn loop_term(
     let at = ctx.expr_loc(expr);
     for one in &carried {
         // A local the body only uses is no change to leave behind.
-        if one.sym.is_some_and(|sym| used.contains(&sym)) {
+        if used.contains(&one.sym) {
             continue;
         }
-        let (root, what) = match (one.sym, &one.place) {
-            (Some(sym), _) => {
-                let level = ctx
-                    .lookup_local(sym)
-                    .and_then(|at| ctx.local(at))
-                    .map(|local| local.level);
-                let Some(level) = level else {
-                    continue;
-                };
-                (Some(sym), StaleWhat::Local(level))
-            }
-            (None, Some(path)) => {
-                let key = ctx.resolved_place(crate::twins::place_value(path));
-                (crate::twins::root_of(ctx, path.head), StaleWhat::Cell(key))
-            }
-            (None, None) => continue,
+        let level = ctx
+            .lookup_local(one.sym)
+            .and_then(|at| ctx.local(at))
+            .map(|local| local.level);
+        let Some(level) = level else {
+            continue;
         };
         ctx.note_stale(Stale {
-            what,
+            local: level,
             kind: StaleKind::Statement,
             why: LOOP_INSIDE,
         });
-        let ty = match one.holds {
-            true => crate::twins::content_type(ctx, one.ty.clone())?,
-            false => one.ty.clone(),
-        };
-        ctx.note_rebind(crate::twins::Rebind {
+        ctx.note_rebind(crate::changes::Rebind {
             name: one.name,
-            ty: ty.clone(),
-            value: ty,
-            place: one.place.clone(),
-            branch: Some(crate::twins::Branched {
+            ty: one.ty.clone(),
+            value: one.ty.clone(),
+            branch: Some(crate::changes::Branched {
                 at,
-                root,
                 why: LOOP_INSIDE,
             }),
             local: one.sym,
@@ -806,7 +736,7 @@ fn loop_term(
     let name = ctx.no_name();
     let read = ctx.add(Term::Proj(var, 0, name), origin);
     let id = ctx.cx_mut().store_mut().add_let(LetData {
-        name: crate::twins::HIDDEN,
+        name: crate::content::HIDDEN,
         ty,
         written: Written::None,
         twin_of: None,
@@ -816,55 +746,31 @@ fn loop_term(
     Ok((ctx.add(Term::Let(id), origin), value_ty, false))
 }
 
-/// Where a cell a loop carries as its value is not full: the loop is
-/// elaborated again with the twin of the cell as its state.
-const NOT_HELD: &str = "a cell carried as its value that is not full here";
-
 /// What a read after a loop inside an expression that changed what it
 /// reads says is not built.
 pub(crate) const LOOP_INSIDE: &str =
-    "a loop inside an expression that changes a local or a cell the block reads after";
+    "a loop inside an expression that changes a local the block reads after";
 
-/// A local or a twin from outside a loop that its body changes, which the
-/// loop carries as a hidden state (`lang.md` 2.14 "Writes").
+/// A local from outside a loop that its body changes, which the loop
+/// carries as a hidden state (`lang.md` 2.14 "Writes").
 #[derive(Clone, Debug)]
 pub struct Carried {
     /// The local, by its name.
-    pub(crate) sym: Option<Symbol>,
-    /// The cell whose twin it is.
-    pub(crate) place: Option<PlacePath>,
+    pub(crate) sym: Symbol,
     /// The name its binder prints with.
     pub(crate) name: Name,
-    /// Its type where the loop stands: the type of the cell for a twin
-    /// carried as the value of the full cell.
+    /// Its type where the loop stands.
     pub(crate) ty: Value,
-    /// Whether it is the twin of a cell full at the loop's entry and at
-    /// every turn, carried as the value inside it, so that the body knows
-    /// it full (`lang.md` 2.14).
-    pub(crate) holds: bool,
 }
 
 impl Carried {
-    /// The same state as the twin of its cell: a cell carried as its value
-    /// leaves the loop as its content, `Content(T)`, which each exit decides
-    /// (`lang.md` 2.14).
-    pub(crate) fn as_twin(&self, ctx: &Ctx) -> Elab<Carried> {
-        let mut twin = self.clone();
-        if self.holds {
-            twin.holds = false;
-            twin.ty = crate::twins::content_type(ctx, self.ty.clone())?;
-        }
-        Ok(twin)
-    }
-
     /// The change a tuple field of this carries, as a rebind to bind from
     /// that field.
-    pub(crate) fn rebind(&self) -> crate::twins::Rebind {
-        crate::twins::Rebind {
+    pub(crate) fn rebind(&self) -> crate::changes::Rebind {
+        crate::changes::Rebind {
             name: self.name,
             ty: self.ty.clone(),
             value: self.ty.clone(),
-            place: self.place.clone(),
             branch: None,
             local: self.sym,
             from: None,
@@ -950,85 +856,31 @@ impl ExitFrame {
     }
 }
 
-/// The hidden states of a loop with each twin of a cell that is full where
-/// the loop starts carried as the value inside it (`lang.md` 2.14). An array
-/// keeps its twin: its cells are full one by one.
-fn held_at_entry(ctx: &mut Ctx, carried: &[Carried]) -> Elab<Vec<Carried>> {
-    let mut held = Vec::with_capacity(carried.len());
-    for one in carried {
-        let mut one = one.clone();
-        if let (None, Some(path)) = (one.sym, &one.place)
-            && let Some(elem) = crate::twins::content_elem(ctx, &one.ty)?
-            && let Some(now) = crate::twins::twin_now(ctx, path)
-            && crate::places::held_value(ctx, &now)?.is_some()
-        {
-            one.ty = elem;
-            one.holds = true;
-        }
-        held.push(one);
-    }
-    Ok(held)
-}
-
-/// The changes a body left that its loop carries: an outer local it wrote,
-/// and the twin of an outer cell that has one where the loop starts. A cell
-/// with no twin there is full by what its parameter says, and a write keeps
-/// it full.
+/// The changes a body left that its loop carries: an outer local it wrote.
 pub(crate) fn carried_changes(
     ctx: &mut Ctx,
     depth: Lvl,
     written: &[Symbol],
-    changes: &[crate::twins::Rebind],
+    changes: &[crate::changes::Rebind],
 ) -> Elab<Vec<Carried>> {
     let mut carried: Vec<Carried> = Vec::new();
-    let named = written.iter().map(|&sym| crate::twins::Rebind {
-        name: crate::twins::HIDDEN,
-        ty: Value::var(depth),
-        value: Value::var(depth),
-        place: None,
-        branch: None,
-        local: Some(sym),
-        from: None,
-    });
-    let named: Vec<crate::twins::Rebind> = named.collect();
-    for rebind in named.iter().chain(changes) {
-        if is_carried(ctx, &carried, rebind) {
+    let named = written.iter().copied();
+    for sym in named.chain(changes.iter().map(|rebind| rebind.local)) {
+        if carried.iter().any(|one| one.sym == sym) {
             continue;
         }
-        match (&rebind.place, rebind.local) {
-            (Some(path), _) => {
-                if path.head >= depth || crate::twins::twin_now(ctx, path).is_none() {
-                    continue;
-                }
-                if ctx.quote(&rebind.ty).is_err() || path.place(ctx).is_err() {
-                    continue;
-                }
-                carried.push(Carried {
-                    sym: None,
-                    place: Some(path.clone()),
-                    name: crate::twins::HIDDEN,
-                    ty: rebind.ty.clone(),
-                    holds: false,
-                });
-            }
-            (None, Some(sym)) => {
-                let Some(local) = ctx.lookup_local(sym).and_then(|at| ctx.local(at)) else {
-                    continue;
-                };
-                if !local.kind.binds() || local.level >= depth {
-                    continue;
-                }
-                let ty = local.ty.clone();
-                carried.push(Carried {
-                    sym: Some(sym),
-                    place: None,
-                    name: ctx.name(sym),
-                    ty,
-                    holds: false,
-                });
-            }
-            (None, None) => {}
+        let Some(local) = ctx.lookup_local(sym).and_then(|at| ctx.local(at)) else {
+            continue;
+        };
+        if !local.kind.binds() || local.level >= depth {
+            continue;
         }
+        let ty = local.ty.clone();
+        carried.push(Carried {
+            sym,
+            name: ctx.name(sym),
+            ty,
+        });
     }
     Ok(carried)
 }
@@ -1114,74 +966,26 @@ fn used_ones(ctx: &Ctx, data: &LoopData, depth: Lvl) -> Elab<Vec<Symbol>> {
 }
 
 /// Whether a change is one of the hidden states.
-pub(crate) fn is_carried(ctx: &Ctx, carried: &[Carried], rebind: &crate::twins::Rebind) -> bool {
-    carried.iter().any(|one| match (&one.place, &rebind.place) {
-        (Some(one), Some(other)) => {
-            let one = ctx.resolved_place(crate::twins::place_value(one));
-            let other = ctx.resolved_place(crate::twins::place_value(other));
-            one.same_cell(&other)
-        }
-        (None, None) => one.sym.is_some() && one.sym == rebind.local,
-        _ => false,
-    })
+pub(crate) fn is_carried(carried: &[Carried], rebind: &crate::changes::Rebind) -> bool {
+    carried.iter().any(|one| one.sym == rebind.local)
 }
 
-/// A hidden state as it stands here: the local of its name, or the twin of
-/// its cell (`lang.md` 2.10).
+/// A hidden state as it stands here: the local of its name.
 pub(crate) fn carried_now(ctx: &mut Ctx, one: &Carried, origin: Origin) -> Elab<TermId> {
-    match (one.sym, &one.place) {
-        (Some(sym), _) => {
-            let at = ctx.lookup_local(sym).ok_or(CoreError::BadId)?;
-            let level = ctx.local(at).map(|local| local.level);
-            // A record with a field rebound is its fields as they are now
-            // (`lang.md` 2.10).
-            if let Some(level) = level
-                && let Some((term, _)) = crate::opened::read_whole(ctx, origin, level, None)?
-            {
-                return Ok(term);
-            }
-            Ok(ctx.local_use(at, origin)?.0)
-        }
-        (None, Some(path)) => {
-            // A twin the statement being elaborated rebinds is newer than
-            // the one in scope.
-            let pending = ctx.take_rebinds(0);
-            let key = ctx.resolved_place(crate::twins::place_value(path));
-            let newer = pending
-                .iter()
-                .rev()
-                .find(|rebind| {
-                    rebind.branch.is_none()
-                        && rebind.place.as_ref().is_some_and(|other| {
-                            let other = ctx.resolved_place(crate::twins::place_value(other));
-                            key.same_cell(&other)
-                        })
-                })
-                .map(|rebind| rebind.value.clone());
-            for rebind in pending {
-                ctx.note_rebind(rebind);
-            }
-            let Some(now) = newer.or_else(|| crate::twins::twin_now(ctx, path)) else {
-                return Err(ElabError::not_built_yet(
-                    ctx.loc(origin),
-                    "a loop exit where a cell it carries has no twin",
-                ));
-            };
-            if !one.holds {
-                return ctx.quote(&now);
-            }
-            // A cell carried as its value is full at every turn.
-            match crate::places::held_value(ctx, &now)? {
-                Some(value) => ctx.quote(&value),
-                None => Err(ElabError::not_built_yet(ctx.loc(origin), NOT_HELD)),
-            }
-        }
-        (None, None) => Err(ElabError::Core(CoreError::BadId)),
+    let at = ctx.lookup_local(one.sym).ok_or(CoreError::BadId)?;
+    let level = ctx.local(at).map(|local| local.level);
+    // A record with a field rebound is its fields as they are now
+    // (`lang.md` 2.10).
+    if let Some(level) = level
+        && let Some((term, _)) = crate::opened::read_whole(ctx, origin, level, None)?
+    {
+        return Ok(term);
     }
+    Ok(ctx.local_use(at, origin)?.0)
 }
 
 /// The tuple type of a loop with hidden states: its result, then each
-/// state, the twins as erased fields. Written under the state binders.
+/// state. Written under the state binders.
 pub(crate) fn carried_tuple(
     ctx: &mut Ctx,
     value_ty: TermId,
@@ -1192,17 +996,12 @@ pub(crate) fn carried_tuple(
     let locals = ctx.locals_len();
     let first = ctx.eval(value_ty)?;
     let mut binders = vec![Binder::new(ctx.no_name(), value_ty, Written::None, false)];
-    ctx.push_bound(None, crate::twins::HIDDEN, first, None);
+    ctx.push_bound(None, crate::content::HIDDEN, first, None);
     let mut made = Ok(());
     for one in carried {
-        let one = one.as_twin(ctx)?;
         match ctx.quote(&one.ty) {
             Ok(ty) => {
-                let written = match one.sym {
-                    Some(_) => Written::None,
-                    None => Written::Ghost,
-                };
-                binders.push(Binder::new(one.name, ty, written, false));
+                binders.push(Binder::new(one.name, ty, Written::None, false));
                 ctx.push_bound(None, one.name, one.ty.clone(), None);
             }
             Err(error) => {
@@ -1417,8 +1216,7 @@ fn exit_tuple(
 ) -> Elab<TermId> {
     let mut rest = Vec::with_capacity(frame.carried.len() + tokens.len());
     for one in &frame.carried {
-        let one = one.as_twin(ctx)?;
-        rest.push(carried_now(ctx, &one, origin)?);
+        rest.push(carried_now(ctx, one, origin)?);
     }
     rest.extend_from_slice(tokens);
     let ty = ctx.quote(&frame.tuple)?;
@@ -1452,7 +1250,7 @@ pub(crate) fn value_first(
     }
     let ty = ctx.quote(value_ty)?;
     let locals = ctx.locals_len();
-    ctx.push_bound(None, crate::twins::HIDDEN, value_ty.clone(), None);
+    ctx.push_bound(None, crate::content::HIDDEN, value_ty.clone(), None);
     let made = (|| -> Elab<TermId> {
         let mut terms = Vec::with_capacity(values.len() + 1);
         terms.push(ctx.add(Term::Var(lus_core::ids::Ix(0)), origin));
@@ -1466,7 +1264,7 @@ pub(crate) fn value_first(
     ctx.truncate_locals(locals);
     let body = made?;
     let id = ctx.cx_mut().store_mut().add_let(LetData {
-        name: crate::twins::HIDDEN,
+        name: crate::content::HIDDEN,
         ty,
         written: Written::None,
         twin_of: None,
@@ -1734,8 +1532,6 @@ pub fn function_with_fuel_named(
         declared.push(Declared {
             sym: local.sym,
             binder: *binder,
-            twin: None,
-            holds: false,
         });
     }
 
@@ -2002,24 +1798,9 @@ fn open_binders(
             }
             None => None,
         };
-        let (level, twin_of) = match &one.twin {
-            Some(path) => {
-                let id = path.place(ctx)?;
-                let place = ctx.cx().store().place(id).ok_or(CoreError::BadId)?;
-                let level = match one.holds {
-                    true => ctx.push_twin_holding(binder.name, ty, place)?,
-                    false => ctx.push_twin(binder.name, ty, None, place)?,
-                };
-                (level, Some(place))
-            }
-            None => (
-                ctx.push_bound(one.sym, binder.name, ty, Some(binder.mark_shim())),
-                binder.twin_of,
-            ),
-        };
+        let level = ctx.push_bound(one.sym, binder.name, ty, Some(binder.mark_shim()));
         values.push(Value::var(level));
-        let mut binder = binder.with_ty(written).with_default(default);
-        binder.twin_of = twin_of;
+        let binder = binder.with_ty(written).with_default(default);
         binders.push(binder);
     }
     Ok((binders, values))

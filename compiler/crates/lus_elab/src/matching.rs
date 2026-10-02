@@ -42,7 +42,7 @@ use lus_core::zonk::has_unsolved_meta;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::{Loc, Span};
-use lus_syntax::ast::{Branch, Expr, ExprId, FieldPat, Ident, Pat, PatId, Range};
+use lus_syntax::ast::{Branch, ExprId, FieldPat, Ident, Pat, PatId, Range};
 
 use crate::closest::closest;
 use crate::ctx::{Ctx, Opened as CtxOpened, OpenedField};
@@ -143,41 +143,6 @@ fn elaborate_match(
         })
         .collect();
     let at = ctx.origin_of_expr(expr);
-    // `match ref path` and `match mut path` lend the scrutinee and take
-    // apart the record in its cell (`lang.md` 2.6 and 4.6).
-    let lent = match ctx.expr(scrutinee) {
-        Expr::Ref(inner) => Some((lus_core::term::LendKind::Ref, inner)),
-        Expr::Mut { inner } => Some((lus_core::term::LendKind::Mut, inner)),
-        _ => None,
-    };
-    if let Some((kind, inner)) = lent {
-        let found = crate::places::resolve(ctx, inner)?;
-        let Some(mut cell) = found.filter(|cell| cell.path.in_memory()) else {
-            return Err(ElabError::not_built_yet(
-                ctx.expr_loc(scrutinee),
-                "a lent scrutinee that is not a cell in memory",
-            ));
-        };
-        if kind == lus_core::term::LendKind::Mut
-            && let Some(reader) = &cell.reader
-        {
-            return Err(ElabError::of(
-                Diagnostic::new(
-                    codes::LEND_OF_NO_CELL,
-                    ctx.expr_loc(scrutinee),
-                    format!("`{reader}` is a reader: its cell is not written"),
-                )
-                .with_data("reason", Data::str(format!("`{reader}` is a reader"))),
-            ));
-        }
-        if kind == lus_core::term::LendKind::Ref && cell.reader.is_none() {
-            cell.reader = Some(crate::places::text_of(ctx, inner));
-        }
-        let made =
-            crate::lent_pattern::on_lend(ctx, (cell, kind, None), &cases, at, expected, &mut None);
-        branches_done(ctx);
-        return made;
-    }
     let origin = ctx.origin_of_expr(scrutinee);
     let (term, ty) = crate::expr::infer(ctx, scrutinee)?;
     let subject = Subject {
@@ -200,45 +165,6 @@ pub(crate) fn run(
     expected: Option<&Value>,
     rest: Rest<'_, '_>,
 ) -> Elab<(TermId, Value)> {
-    // A pattern goes through a lend as a field step does (`lang.md` 2.10, "A
-    // pattern on a lend"): it takes apart the record in the cell lent.
-    if let Value::Lent(kind, parts) = ctx.force(&subject.ty)? {
-        let depth = ctx.depth();
-        let level = match ctx.cx().store().term(subject.term) {
-            Some(Term::Var(ix)) => Lvl::of_index(depth, ix),
-            _ => None,
-        };
-        let Some(level) = level else {
-            return Err(ElabError::not_built_yet(
-                ctx.loc(subject.origin),
-                "a pattern on a lend that is not a variable",
-            ));
-        };
-        let reader = match kind {
-            lus_core::term::LendKind::Ref => ctx
-                .locals()
-                .iter()
-                .find(|local| local.level == level)
-                .map(|local| ctx.text_of(local.name)),
-            lus_core::term::LendKind::Mut => None,
-        };
-        let cell = crate::places::CellPath {
-            path: crate::places::PlacePath::of(level).with(crate::places::Step::Val),
-            ty: parts.0.clone(),
-            origin: subject.origin,
-            reader,
-        };
-        let made = crate::lent_pattern::on_lend(
-            ctx,
-            (cell, kind, Some(subject.term)),
-            cases,
-            at,
-            expected,
-            rest,
-        );
-        branches_done(ctx);
-        return made;
-    }
     // A constructor pattern on a some-type goes through to the value
     // (`lang.md` 2.3).
     let subject = crate::path::value_of_some(ctx, subject, cases)?;
@@ -249,9 +175,9 @@ pub(crate) fn run(
             names_once(ctx, case.pat)?;
         }
     }
-    // What ran before the branches, the scrutinee included, changed cells
-    // whose twins are not bound yet: the branches read them as it left them
-    // (`lang.md` 2.10).
+    // What ran before the branches, the scrutinee included, changed locals
+    // that are not bound again yet: the branches read them as it left them
+    // (`lang.md` 2.7).
     if !subject.from_field {
         let before = ctx.take_rebinds(0);
         if !before.is_empty() {
@@ -292,14 +218,14 @@ fn branches_done(ctx: &mut Ctx) {
     }
 }
 
-/// A `match` whose scrutinee changed cells: the scrutinee runs into a binder
-/// of its own, the twins it left are bound after it, and the `match` takes
+/// A `match` whose scrutinee changed locals: the scrutinee runs into a binder
+/// of its own, the values it left are bound after it, and the `match` takes
 /// that binder apart. The changes stay queued for the statement that holds
-/// the `match`, which binds them after it as well (`lang.md` 2.10).
+/// the `match`, which binds them after it as well (`lang.md` 2.7).
 fn after_the_scrutinee(
     ctx: &mut Ctx,
     subject: Subject,
-    before: Vec<crate::twins::Rebind>,
+    before: Vec<crate::changes::Rebind>,
     cases: &[Case],
     at: Origin,
     expected: Option<&Value>,
@@ -316,18 +242,13 @@ fn after_the_scrutinee(
             let name = ctx.no_name();
             let ty = ctx.quote(&subject.ty)?;
             let made = ctx.eval(subject.term)?;
-            // A runtime read of a cell has no value the checker knows.
-            let level = if crate::twins::is_memory(&made) {
-                ctx.push_bound(None, name, subject.ty.clone(), None)
-            } else {
-                ctx.push_defined(None, name, subject.ty.clone(), made)
-            };
+            let level = ctx.push_defined(None, name, subject.ty.clone(), made);
             (level, Some((name, ty)))
         }
     };
     let (level, binder) = named;
     let mut found = None;
-    let made = crate::twins::bind_rebinds(ctx, before.clone(), origin, &mut |ctx| {
+    let made = crate::changes::bind_rebinds(ctx, before.clone(), origin, &mut |ctx| {
         let ix = level
             .to_index(ctx.depth())
             .ok_or(ElabError::Core(CoreError::BadId))?;
@@ -2072,8 +1993,7 @@ fn bind_as(ctx: &mut Ctx, name: Ident, ty: &Value, whole: &Value) -> Elab<Named>
 /// of anything (`lang.md` 2.6). A field used both through the name and by
 /// itself is then used twice, which the usage pass reports at the field.
 ///
-/// A body with a binder that is the twin of a cell keeps the name as a
-/// binding: a twin names its cell by index, and those are not moved here.
+/// A body too deep for the walk keeps the name as a binding.
 fn close_as(ctx: &mut Ctx, named: Option<Named>, body: TermId) -> Elab<TermId> {
     let Some(named) = named else {
         return Ok(body);
@@ -2168,7 +2088,7 @@ impl Inline<'_> {
     }
 
     /// `term`, which stands under `depth` binders, the one taken out among
-    /// them, as it reads once rewritten. `None` when it holds a twin.
+    /// them, as it reads once rewritten. `None` when it is too deep.
     fn term(
         &self,
         ctx: &mut Ctx,
@@ -2289,9 +2209,6 @@ impl Inline<'_> {
                 let Some(data) = ctx.cx().store().let_data(id) else {
                     return Err(ElabError::Core(CoreError::BadId));
                 };
-                if data.twin_of.is_some() {
-                    return Ok(None);
-                }
                 let (Some(ty), Some(value)) = (
                     self.term(ctx, data.ty, depth, mode, next)?,
                     self.term(ctx, data.value, depth, mode, next)?,
@@ -2419,9 +2336,6 @@ impl Inline<'_> {
         let mut made = Vec::with_capacity(written.len());
         let mut here = depth;
         for binder in written {
-            if binder.twin_of.is_some() {
-                return Ok(None);
-            }
             let Some(ty) = self.term(ctx, binder.ty, here, mode, rec)? else {
                 return Ok(None);
             };
@@ -2547,12 +2461,12 @@ fn one_more(depth: Lvl) -> Lvl {
     Lvl(depth.0.saturating_add(1))
 }
 
-/// The body of a branch, and what it changed in cells that outlive it.
+/// The body of a branch, and what it changed in locals that outlive it.
 ///
-/// Only this branch made those changes, so they are no twins of the cells
-/// after the `match`: they are queued marked as a branch's, and the block
-/// that reads such a cell after the `match` is refused until the twin after a
-/// `match` is built (`lang.md` 2.10).
+/// Only this branch made those changes, so they are not the values of the
+/// locals after the `match`: they are queued marked as a branch's, and the
+/// block that reads such a local after the `match` is refused until its
+/// value after a `match` is built (`lang.md` 2.7).
 fn body_of(
     ctx: &mut Ctx,
     shape: &Shape<'_>,
@@ -2561,7 +2475,6 @@ fn body_of(
     rest: Rest<'_, '_>,
 ) -> Elab<TermId> {
     use crate::ctx::StaleKind;
-    let depth = ctx.depth();
     let aside = ctx.take_rebinds(0);
     let used = ctx.token_uses_len();
     // What the branches before this one changed is not on its path. What
@@ -2617,18 +2530,9 @@ fn body_of(
         ctx.note_stale(stale);
     }
     for mut rebind in changed {
-        // A cell of the branch ends with it.
-        if rebind.place.as_ref().is_some_and(|path| path.head >= depth) {
-            continue;
-        }
-        let root = match (&rebind.place, rebind.local) {
-            (Some(path), _) => crate::twins::root_of(ctx, path.head),
-            (None, Some(sym)) => Some(sym),
-            (None, None) => continue,
-        };
         if rebind.branch.is_none() {
-            let why = crate::twins::IN_A_BRANCH;
-            rebind.branch = Some(crate::twins::Branched { at, root, why });
+            let why = crate::changes::IN_A_BRANCH;
+            rebind.branch = Some(crate::changes::Branched { at, why });
         }
         ctx.note_rebind(rebind);
     }
@@ -3051,13 +2955,7 @@ fn open_fields(
             BoundAs::Variable(sym, name) => (sym, name),
             BoundAs::Nested(_) => (None, ctx.no_name()),
         };
-        // A twin field is bound as the twin of the cell of the field before
-        // it, so that a read of that cell and a fact about it see it
-        // (`lang.md` 2.10).
-        let level = match binder.twin_of {
-            Some(place) => ctx.push_twin(name, ty.clone(), None, place)?,
-            None => ctx.push_bound(sym, name, ty.clone(), Some(binder.mark_shim())),
-        };
+        let level = ctx.push_bound(sym, name, ty.clone(), Some(binder.mark_shim()));
         // A field matched with `_` or left out is still a fact a hole reads
         // (`lang.md` 3.1), named by where the pattern is.
         if let BoundAs::Variable(None, _) = &bound {
@@ -3070,13 +2968,7 @@ fn open_fields(
             });
         }
         let value = Value::var(level);
-        env = match binder.twin_of {
-            Some(place) => {
-                let place = lus_core::eval::place_value(ctx.cx(), &env, place, 0)?;
-                env.push_twin(value.clone(), place)
-            }
-            None => env.push(value.clone()),
-        };
+        env = env.push(value.clone());
         values.push(value);
         names.push(name);
         if found.is_none() {
@@ -3294,7 +3186,6 @@ fn no_field_of_that_name(ctx: &mut Ctx, name: Ident, binders: &[Binder]) -> Elab
     let text = ctx.text(name.sym).to_string();
     let fields: Vec<String> = binders
         .iter()
-        .filter(|binder| binder.twin_of.is_none())
         .map(|binder| ctx.text_of(binder.name))
         .filter(|field| field != "_")
         .collect();

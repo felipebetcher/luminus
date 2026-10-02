@@ -156,7 +156,7 @@
         (name heap)))
     (binder A
       (type
-        (Const
+        (const
           (call
             (name Allocator)
             (arg

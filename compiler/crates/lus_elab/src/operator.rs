@@ -90,23 +90,25 @@ pub fn string(ctx: &mut Ctx, expr: ExprId, expected: Option<&Value>) -> Elab<(Te
     // body gives and not a stuck global.
     let named = ctx.add(Term::Global(global), origin);
     let ty = ctx.eval(named)?;
-    // Where an address is a value, a string literal is a `Ref(Str)`, the
-    // address of its bytes, and in an erased position it is those bytes, a
-    // `Str` (`lang.md` 2.11).
-    if crate::memory::addresses_are_values(ctx) {
-        if ctx.position() == Position::Erased {
-            let form = ctx
-                .cx_mut()
-                .store_mut()
-                .add_form(lus_core::term::Form::Bytes(id));
-            return Ok((ctx.add(Term::Form(form), origin), ty));
-        }
-        let address = lus_core::check::tokens::ref_of(ctx.cx(), ty, 0)?;
-        return Ok((term, address));
+    // A string literal is a `Ref(Str)`, the address of its bytes, and in an
+    // erased position it is those bytes, a `Str` (`lang.md` 2.11).
+    if !crate::memory::addresses_are_values(ctx) {
+        return Err(unknown_builtin(
+            ctx.expr_loc(expr),
+            "Ref",
+            "memory",
+            "a string literal has the type `Ref(Str)`, and `Ref` is of the module `memory`",
+        ));
     }
-    // A string literal is a reader of static data, `Ref Const Str`
-    // (`lang.md` 2.11 and 4.6).
-    Ok((term, crate::lends::string_type(ty)))
+    if ctx.position() == Position::Erased {
+        let form = ctx
+            .cx_mut()
+            .store_mut()
+            .add_form(lus_core::term::Form::Bytes(id));
+        return Ok((ctx.add(Term::Form(form), origin), ty));
+    }
+    let address = lus_core::check::tokens::ref_of(ctx.cx(), ty, 0)?;
+    Ok((term, address))
 }
 
 /// The bytes of a string literal, as the store holds them.

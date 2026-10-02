@@ -19,8 +19,7 @@
       (name vec)
       new)
     (arg state
-      (mut
-        (name heap)))
+      (name heap))
     (arg cap
       (number 16))
     (arg T

@@ -2,8 +2,10 @@
   (function
     (binder host
       (type
-        (Ref
-          (name Host))))
+        (call
+          (name Ref)
+          (arg
+            (name Host)))))
     (binder heap
       (type
         (name Heap)))

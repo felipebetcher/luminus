@@ -526,12 +526,6 @@ const STD_PRELUDE: &str = include_str!("../../../../std/prelude.lus");
 /// The machine module of the library.
 const STD_MACHINE: &str = include_str!("../../../../std/machine.lus");
 
-/// `memory` as far as a pointee needs it: the regions and the pointer.
-const POINTERS: &str = "pub extern Region: 0 Type;\n\
-     pub extern heap: Region;\n\
-     pub extern static: Region;\n\
-     pub extern Ptr: function (T: 1 Type, id: Region = heap) -> 1 Type;\n";
-
 /// `memory` as far as a local with an address needs it: the address, the
 /// access to its cell, and a function that takes them.
 const ADDRESSES: &str = "pub extern Ref: function (T: Type) -> * Type;\n\
@@ -585,11 +579,6 @@ fn around_cell(before: &str, middle: &str, end: &str) -> String {
     )
 }
 
-/// The same over a pointer.
-fn pointee(before: &str, middle: &str, end: &str) -> String {
-    format!("Kept = Ptr(u64);\n{}", around_cell(before, middle, end))
-}
-
 /// The same with nothing kept but a number.
 fn local(before: &str, middle: &str, end: &str) -> String {
     format!("Kept = u64;\n{}", around_cell(before, middle, end))
@@ -600,40 +589,6 @@ fn cell_fails(memory: &'static str, names: &str, text: &str) -> String {
     let (codes, shown) = cells(memory, names, text);
     assert_eq!(codes, vec!["LUS4024".to_string()], "{shown}");
     shown
-}
-
-/// A read of a cell runs, and is no instruction of `lang.md` 4.10.
-#[test]
-fn a_read_of_a_cell_is_refused() {
-    let shown = cell_fails(
-        POINTERS,
-        "Ptr",
-        &pointee(
-            "",
-            "\x20   seen = p.deref;\n\
-         \x20   (value = found, inside = after) = load(at = seen, inside = held);\n",
-            "",
-        ),
-    );
-    assert!(shown.contains("a read of a cell"), "{shown}");
-    stands_at(&shown, "p.deref");
-}
-
-/// A write through an address runs too.
-#[test]
-fn a_write_of_a_cell_is_refused() {
-    let shown = cell_fails(
-        POINTERS,
-        "Ptr",
-        &pointee(
-            "",
-            "\x20   (value = found, inside = after) = load(at = cell, inside = held);\n\
-         \x20   mut p.deref = found;\n",
-            "",
-        ),
-    );
-    assert!(shown.contains("a write of a cell"), "{shown}");
-    stands_at(&shown, "mut p.deref = found");
 }
 
 /// A local with an address has a frame, which is made where it is bound:
@@ -660,22 +615,6 @@ fn the_frame_of_a_local_cell_is_refused() {
             "\x20   slot = cell;\n",
             "\x20   (value = found, inside = after) = load(at = cell, inside = held);\n",
             "\x20   (count = seen) = peek(at = slot.ref);\n",
-        ),
-    );
-    assert_eq!(codes, Vec::<String>::new(), "{shown}");
-}
-
-/// Before the `open` and after the `close` a cell is read and written as
-/// anywhere.
-#[test]
-fn a_cell_is_read_and_written_outside_the_invariant() {
-    let (codes, shown) = cells(
-        POINTERS,
-        "Ptr",
-        &pointee(
-            "\x20   seen = p.deref;\n",
-            "\x20   (value = found, inside = after) = load(at = seen, inside = held);\n",
-            "\x20   mut p.deref = found;\n",
         ),
     );
     assert_eq!(codes, Vec::<String>::new(), "{shown}");

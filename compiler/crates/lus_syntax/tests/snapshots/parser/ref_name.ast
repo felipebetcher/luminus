@@ -28,15 +28,6 @@
       Ref)
     (arg
       (name T))))
-(def c
-  (Ref
-    (name T)))
-(def d
-  (Ref
-    (tuple_type
-      (binder x
-        (type
-          (name T))))))
 (def e
   (mark 1
     (call
@@ -53,7 +44,9 @@
             (name u64)))))
     (binder old
       (type
-        (Ref
-          (name u64))))
+        (call
+          (name Ref)
+          (arg
+            (name u64)))))
     (body
       (block))))

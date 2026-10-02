@@ -925,7 +925,7 @@ fn the_library_of_the_repository_is_read_from_the_disk() {
             .map(|diag| (diag.code.to_string(), session.sources.path(diag.loc.file)))
             .collect::<Vec<_>>()
     );
-    assert_eq!(session.modules().len(), 9, "{:?}", names(&session));
+    assert_eq!(session.modules().len(), 32, "{:?}", names(&session));
     assert_eq!(names(&session).first().copied(), Some("std.prelude"));
     assert_eq!(names(&session).get(1).copied(), Some("std.machine"));
     assert!(

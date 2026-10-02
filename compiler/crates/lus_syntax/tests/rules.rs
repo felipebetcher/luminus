@@ -84,9 +84,11 @@ fn a_mark_before_each_token_that_takes_one() {
         "a = 1 (x: T, y: T);",
         "(def a (mark 1 (tuple_type (binder x (type (name T))) (binder y (type (name T))))))",
     );
-    same("a = 1 Ref x;", "(def a (mark 1 (Ref (name x))))");
-    same("a = 1 Mut x;", "(def a (mark 1 (Mut (name x))))");
-    same("a = 0 Const x;", "(def a (mark 0 (Const (name x))))");
+    same(
+        "a = 1 Ref(x);",
+        "(def a (mark 1 (call (name Ref) (arg (name x)))))",
+    );
+    same("a = 0 const x;", "(def a (mark 0 (const (name x))))");
     same("a = * Self;", "(def a (mark * (self_type)))");
 }
 
@@ -164,27 +166,27 @@ fn a_star_after_an_operand_is_the_product() {
 
 #[test]
 fn the_prefixes_come_in_their_order() {
-    same("a = ref const x;", "(def a (ref (const (name x))))");
-    same("a = mut const x;", "(def a (mut (const (name x))))");
+    same("a = 1 const x;", "(def a (mark 1 (const (name x))))");
+    same(
+        "a = tracked const x;",
+        "(def a (mark tracked (const (name x))))",
+    );
+    same("a = * const T;", "(def a (mark * (const (name T))))");
 }
 
 #[test]
 fn a_prefix_out_of_order_says_the_order() {
-    syntax("a = const ref x;", "write `ref const e`");
-    syntax("a = const mut x;", "write `mut const e`");
-    syntax("a = ref 1 x;", "write `1 ref e`");
+    syntax("a = const tracked x;", "write `tracked const e`");
+    syntax("a = const 1 x;", "write `1 const e`");
     syntax("a = const 0 x;", "write `0 const e`");
+    syntax("a = const * T;", "write `* const e`");
 }
 
 #[test]
 fn a_prefix_written_twice_is_an_ordinary_error() {
     syntax(
-        "a = ref ref x;",
-        "found `ref`, expected `const` or an expression",
-    );
-    syntax(
-        "a = mut ref x;",
-        "found `ref`, expected `const` or an expression",
+        "a = tracked tracked x;",
+        "found `tracked`, expected `const` or an expression",
     );
     syntax(
         "a = const const x;",
@@ -197,52 +199,36 @@ fn a_prefix_written_twice_is_an_ordinary_error() {
 #[test]
 fn a_prefix_binds_looser_than_a_postfix_and_tighter_than_an_operator() {
     same(
-        "a = ref x.f[i];",
-        "(def a (ref (index (path (name x) f) (name i))))",
+        "a = const x.f[i];",
+        "(def a (const (index (path (name x) f) (name i))))",
     );
     same(
         "a = const f(x) + y;",
         "(def a (binary + (const (call (name f) (arg (name x)))) (name y)))",
     );
     same(
-        "a = x + ref y;",
-        "(def a (binary + (name x) (ref (name y))))",
+        "a = x + const y;",
+        "(def a (binary + (name x) (const (name y))))",
     );
 }
 
-// ---- rule 3: `Mut X -> Y` -----------------------------------------------------
-
-#[test]
-fn an_arrow_after_mut_belongs_to_the_mut() {
-    same("a = Mut x -> y;", "(def a (Mut (name x) (to (name y))))");
-    same(
-        "a = Mut v -> Vec(T).x;",
-        "(def a (Mut (name v) (to (path (call (name Vec) (arg (name T))) x))))",
-    );
-    // The value `mut e` takes no arrow: the type the writer leaves is
-    // written on its type.
-    syntax("a = mut x -> y;", "found `->`, expected `;`");
-}
+// ---- rule 3: the arrow of a function -------------------------------------------
 
 #[test]
 fn the_arrow_of_a_function_follows_its_parenthesis() {
     same(
-        "F = function (v: Mut X) -> R;",
-        "(def F (function (binder v (type (Mut (name X)))) (result (name R))))",
-    );
-    same(
-        "F = function (v: Mut X -> Y) -> R;",
-        "(def F (function (binder v (type (Mut (name X) (to (name Y))))) (result (name R))))",
+        "F = function (v: Ref(X)) -> R;",
+        "(def F (function (binder v (type (call (name Ref) (arg (name X))))) (result (name R))))",
     );
     syntax(
-        "F = function (v: mut X -> Y) -> R;",
+        "F = function (v: X -> Y) -> R;",
         "found `->`, expected `,` or `)`",
     );
 }
 
 #[test]
 fn an_arrow_after_any_other_prefix_is_an_error() {
-    syntax("a = ref x -> y;", "found `->`, expected `;`");
+    syntax("a = const x -> y;", "found `->`, expected `;`");
     syntax("a = x -> y;", "found `->`, expected `;`");
 }
 
@@ -710,10 +696,13 @@ fn a_statement_of_the_top_level_that_starts_with_a_name_is_a_definition() {
 
 #[test]
 fn a_scrutinee_takes_its_prefixes() {
-    same("a = match ref v { };", "(def a (match (ref (name v))))");
     same(
-        "a = match mut v.x { };",
-        "(def a (match (mut (path (name v) x))))",
+        "a = match v.ref { };",
+        "(def a (match (address_of (name v))))",
+    );
+    same(
+        "a = match const v.x { };",
+        "(def a (match (const (path (name v) x))))",
     );
     same(
         "a = match f(x) == 0 { };",
@@ -850,7 +839,7 @@ fn the_comparisons_do_not_chain() {
     );
 }
 
-// ---- more cases of rules 1, 3, 5, 8, 15 and 17 -----------------------------------
+// ---- more cases of rules 1, 5, 8, 15 and 17 -----------------------------------
 
 #[test]
 fn a_number_before_a_token_that_takes_no_mark_is_a_number() {
@@ -859,12 +848,6 @@ fn a_number_before_a_token_that_takes_no_mark_is_a_number() {
     syntax("a = 0 { x };", "found `{`, expected `;`");
     syntax("a = 0 \"s\";", "found a string, expected `;`");
     same("a = 0 .A;", "(def a (path (number 0) A))");
-}
-
-#[test]
-fn the_type_after_the_arrow_of_mut_is_an_operand() {
-    syntax("a = Mut a -> b -> c;", "found `->`, expected `;`");
-    syntax("a = Mut a -> ref b;", "found `ref`, expected an expression");
 }
 
 #[test]
@@ -935,14 +918,11 @@ fn a_bracket_at_the_top_level_gives_the_message_of_a_list_pattern() {
 
 #[test]
 fn place_words_are_reserved() {
-    // 1. `Const`, `Mut` and `deref` are reserved words, and so is `Ref`
-    // where an operand may follow it.
+    // 1. `deref`, `ref` and `mut` are reserved words.
     let message = "found `deref`, expected a statement";
     syntax("deref = 1;", message);
-    syntax("Const = 1;", "found `Const`, expected a statement");
-    syntax("Ref x = 1;", "found `Ref`, expected a statement");
-    syntax("Mut = 1;", "found `Mut`, expected a statement");
-    syntax("a = f(Mut = 1);", "found `=`, expected an expression");
+    syntax("ref = 1;", "found `ref`, expected a statement");
+    syntax(&in_block("mut = 1;"), "found `=`, expected a name");
     syntax(
         "a = type { A(deref: T) };",
         "found `deref`, expected a name",
@@ -954,82 +934,31 @@ fn place_words_are_reserved() {
     // The near words are names.
     same("Refs = 1;", "(def Refs (number 1))");
     same("derefs = Mutt;", "(def derefs (name Mutt))");
-}
-
-#[test]
-fn a_lend_type_is_a_primary_that_takes_an_operand() {
-    // 2. `Ref operand`, `Mut operand [-> operand]`, `Const operand`.
-    same("a = Ref T;", "(def a (Ref (name T)))");
-    same("a = Mut T;", "(def a (Mut (name T)))");
-    same("a = Const T;", "(def a (Const (name T)))");
+    // `Ref`, `Mut` and `Const` are names.
+    same("Ref = 1;", "(def Ref (number 1))");
+    same("Mut = 1;", "(def Mut (number 1))");
+    same("Const = 1;", "(def Const (number 1))");
     same(
-        "a = Ref buf.rows[i];",
-        "(def a (Ref (index (path (name buf) rows) (name i))))",
-    );
-    same(
-        "a = Ref f(x).deref;",
-        "(def a (Ref (deref (call (name f) (arg (name x))))))",
-    );
-    same(
-        "a = Mut Vec(T) -> Vec(T);",
-        "(def a (Mut (call (name Vec) (arg (name T))) (to (call (name Vec) (arg (name T))))))",
+        "a = f(Mut = 1);",
+        "(def a (call (name f) (arg Mut (number 1))))",
     );
 }
 
 #[test]
-fn lend_types_nest() {
-    same("a = Ref Const Str;", "(def a (Ref (Const (name Str))))");
-    same("a = Const Ref T;", "(def a (Const (Ref (name T))))");
-    same("a = Ref Ref T;", "(def a (Ref (Ref (name T))))");
-    same("a = 0 Ref Str;", "(def a (mark 0 (Ref (name Str))))");
-    same("a = Mut Const T;", "(def a (Mut (Const (name T))))");
-}
-
-#[test]
-fn an_arrow_after_a_mut_type_and_its_operand_belongs_to_it() {
-    same(
-        "a = function (v: Mut T -> U) -> V;",
-        "(def a (function (binder v (type (Mut (name T) (to (name U))))) (result (name V))))",
-    );
-    // The `->` of a function type follows its `)`, so a `Mut` in the result
-    // takes the next one.
-    same(
-        "a = function (x: T) -> Mut A -> B;",
-        "(def a (function (binder x (type (name T))) (result (Mut (name A) (to (name B))))))",
-    );
-    // `Ref` and `Const` take no arrow.
-    syntax("a = Ref T -> U;", "found `->`, expected `;`");
-    syntax("a = Const T -> U;", "found `->`, expected `;`");
-    syntax("a = Mut T ->;", "found `;`, expected an expression");
-}
-
-#[test]
-fn a_lend_type_needs_an_operand() {
-    syntax("a = Ref;", "found `;`, expected an expression");
-    syntax("a = Mut;", "found `;`, expected an expression");
-    syntax("a = Const ;", "found `;`, expected an expression");
-    syntax("a = Ref -> T;", "found `->`, expected an expression");
-}
-
-#[test]
-fn a_mark_goes_before_a_lend_type_and_const_and_not_before_a_list_or_a_lend() {
-    // 3. A mark before `Ref`, `Mut` and `Const`.
-    same("a = 1 Ref T;", "(def a (mark 1 (Ref (name T))))");
-    same("a = * Mut T;", "(def a (mark * (Mut (name T))))");
-    same("a = 0 Const T;", "(def a (mark 0 (Const (name T))))");
-    // Before `[`, `ref` and `mut` a digit is a number: a list is a value,
-    // and a lend is a value, not a type.
-    syntax("a = 1 ref x;", "found `ref`, expected `;`");
-    syntax("a = 1 mut x;", "found `mut`, expected `;`");
-    // `const` before a type is a type, so a mark goes before it.
+fn a_mark_goes_before_const_and_not_before_a_list() {
+    // 3. `const` before a type is a type, so a mark goes before it.
     same("a = 0 const x;", "(def a (mark 0 (const (name x))))");
     same("a = * const x;", "(def a (mark * (const (name x))))");
+    // Before `[`, `ref` and `mut` a digit is a number: a list is a value,
+    // and `ref` and `mut` start no operand.
+    syntax("a = 1 ref x;", "found `ref`, expected `;`");
+    syntax("a = 1 mut x;", "found `mut`, expected `;`");
     same("a = 1 [x];", "(def a (index (number 1) (name x)))");
     syntax("a = 0 [T; n];", "found `;`, expected `]`");
     // A number before a token that takes no mark stays a number.
     same(
-        "a = 1 + Ref T;",
-        "(def a (binary + (number 1) (Ref (name T))))",
+        "a = 1 + const T;",
+        "(def a (binary + (number 1) (const (name T))))",
     );
 }
 
@@ -1064,19 +993,25 @@ fn a_write_is_a_statement_of_its_own() {
         "(def f (lambda (body (block (write (path (deref (index (path (name x) f) (name i))) g) (name e))))))",
     );
     same(
-        &in_block("mut w = ref y;"),
-        "(def f (lambda (body (block (write (name w) (ref (name y)))))))",
+        &in_block("mut w = y.ref;"),
+        "(def f (lambda (body (block (write (name w) (address_of (name y)))))))",
     );
-    // A statement that starts with `mut` and has no `=` is an expression.
-    same(
-        &in_block("mut x;"),
-        "(def f (lambda (body (block (expr (mut (name x)))))))",
+    // A statement that starts with `mut` is a write, and `mut` stands
+    // nowhere else.
+    syntax(&in_block("mut x;"), "found `;`, expected `=`");
+    syntax(
+        &in_block("mut x -> T;"),
+        "a write goes to a path: a name and its steps",
     );
-    syntax(&in_block("mut x -> T;"), "found `->`, expected `;`");
+    syntax("a = mut x;", "found `mut`, expected an expression");
+    syntax(
+        &in_block("f(mut x);"),
+        "found `mut`, expected an expression",
+    );
     // An `=` inside a bracket is a label of an argument, not a write.
     same(
-        &in_block("f(mut x, n = 1);"),
-        "(def f (lambda (body (block (expr (call (name f) (arg (mut (name x))) (arg n (number 1))))))))",
+        &in_block("f(x.ref, n = 1);"),
+        "(def f (lambda (body (block (expr (call (name f) (arg (address_of (name x))) (arg n (number 1))))))))",
     );
 }
 
@@ -1147,26 +1082,6 @@ fn a_list_or_an_array_is_a_value_the_parser_reads_in_any_place() {
     );
 }
 
-#[test]
-fn a_statement_that_starts_with_a_lend_type_is_an_expression() {
-    same(
-        &in_block("Ref T;"),
-        "(def f (lambda (body (block (expr (Ref (name T)))))))",
-    );
-    not_allowed("Ref T;", "an expression is not allowed at the top level");
-}
-
-#[test]
-fn nesting_of_a_lend_type_counts() {
-    let mut source = String::from("a = ");
-    for _ in 0..300 {
-        source.push_str("Ref ");
-    }
-    source.push_str("T;");
-    let diag = only_error(&source);
-    assert_eq!(diag.code, codes::NESTING_TOO_DEEP);
-}
-
 // ---- the mark `tracked` ---------------------------------------------------------
 
 #[test]
@@ -1203,11 +1118,11 @@ fn tracked_is_always_a_mark() {
     syntax("a = const tracked T;", "write `tracked const e`");
     syntax(
         "a = tracked tracked T;",
-        "found `tracked`, expected `ref`, `mut`, `const` or an expression",
+        "found `tracked`, expected `const` or an expression",
     );
     syntax(
         "a = tracked 0 T;",
-        "found `0`, expected `ref`, `mut`, `const` or an expression",
+        "found `0`, expected `const` or an expression",
     );
     // It binds looser than a postfix and tighter than an operator.
     same(
@@ -1324,31 +1239,21 @@ fn ref_is_no_step_of_a_pattern() {
 }
 
 #[test]
-fn the_name_ref_and_the_step_ref_stand_beside_the_old_word_and_the_old_lend() {
-    // `Ref` right before a `(` is the name of the library applied, and
-    // before an operand it is the old word.
+fn the_name_ref_and_the_step_ref_stand_side_by_side() {
+    // `Ref` is the name of the library, applied like any name.
     same("a = Ref(T);", "(def a (call (name Ref) (arg (name T))))");
-    same("a = Ref T;", "(def a (Ref (name T)))");
-    same(
-        "a = Ref Ref(T);",
-        "(def a (Ref (call (name Ref) (arg (name T)))))",
-    );
-    same(
-        "a = Ref { (x: T) };",
-        "(def a (Ref (tuple_type (binder x (type (name T))))))",
-    );
-    // `.ref` after an operand is the step, and `ref` before one the old lend.
+    // `.ref` after an operand is the step, and `ref` stands after a dot
+    // only.
     same("a = p.ref;", "(def a (address_of (name p)))");
-    same("a = ref p;", "(def a (ref (name p)))");
-    same("a = ref p.ref;", "(def a (ref (address_of (name p))))");
+    syntax("a = ref p;", "found `ref`, expected an expression");
     same(
-        &in_block("at: Ref(u64) = x.ref; r: Ref u64 = ref x;"),
-        "(def f (lambda (body (block (let (name at) (type (call (name Ref) (arg (name u64)))) (address_of (name x))) (let (name r) (type (Ref (name u64))) (ref (name x)))))))",
+        &in_block("at: Ref(u64) = x.ref;"),
+        "(def f (lambda (body (block (let (name at) (type (call (name Ref) (arg (name u64)))) (address_of (name x)))))))",
     );
 }
 
 #[test]
-fn ref_is_a_name_before_five_tokens_and_after_a_dot() {
+fn ref_is_a_name_and_a_step_after_a_dot() {
     same("a = Ref(T);", "(def a (call (name Ref) (arg (name T))))");
     same(
         "pub extern Ref: function (T: Type) -> * Type;",
@@ -1373,16 +1278,9 @@ fn ref_is_a_name_before_five_tokens_and_after_a_dot() {
         "a = 0 Ref(T);",
         "(def a (mark 0 (call (name Ref) (arg (name T)))))",
     );
-    // Anywhere else it is the old word, which takes an operand.
-    syntax("a = Ref;", "found `;`, expected an expression");
-    syntax("a = [Ref];", "found `]`, expected an expression");
-    // `Mut` and `Const` are words everywhere.
-    // Its operand there is one bare name in parentheses, a tuple value.
-    same("a = Mut(T);", "(def a (Mut (tuple (arg (name T)))))");
-    syntax(
-        "(Mut, Const) = std.memory;",
-        "found `Mut`, expected a pattern",
-    );
+    // Alone it is a name too.
+    same("a = Ref;", "(def a (name Ref))");
+    same("a = [Ref];", "(def a (list (name Ref)))");
 }
 
 // ---- `const` before a type ---------------------------------------------------------
@@ -1396,11 +1294,6 @@ fn const_stands_before_a_type() {
     same(
         "f: function () -> const Heap;",
         "(def f (type (function (result (const (name Heap))))))",
-    );
-    // The old word is read beside it.
-    same(
-        "f: function (n: Const u64, m: const u64);",
-        "(def f (type (function (binder n (type (Const (name u64)))) (binder m (type (const (name u64)))))))",
     );
 }
 

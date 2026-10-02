@@ -25,7 +25,8 @@ use lus_diag::span::{Loc, Span};
 use lus_syntax::ast::{Ast, BinOp, Expr, ExprId, Ident, NodeId, Pat, Range, Stmt, StmtId};
 use lus_syntax::intern::Symbol;
 
-use crate::ctx::{Ctx, ErasedAs, Position, Stale, StaleKind, StaleWhat};
+use crate::changes::Branched;
+use crate::ctx::{Ctx, ErasedAs, Position, Stale, StaleKind};
 use crate::error::{Elab, ElabError};
 use crate::expr::{check, check_against, infer};
 use crate::hoist;
@@ -35,7 +36,6 @@ use crate::opened;
 use crate::operator;
 use crate::path::Selector;
 use crate::pattern;
-use crate::twins::Branched;
 use lus_core::ids::Lvl;
 
 /// `{ stmts tail }` against the type its place asks for. The expected type
@@ -54,8 +54,8 @@ pub fn check_block(
     let list = ctx.stmt_list(stmts);
     let outer = ctx.locals_len();
     let depth = ctx.depth();
-    // The twins a statement outside rebinds are bound after that statement,
-    // so the block sets them aside. What that statement changed before the
+    // What a statement outside rebinds is bound after that statement, so
+    // the block sets it aside. What that statement changed before the
     // block stays unbound for the whole block, past its own statements.
     let aside = ctx.take_rebinds(0);
     let aside_stale = ctx.take_stale(StaleKind::Statement);
@@ -96,28 +96,19 @@ pub fn check_block(
         ctx.note_stale(stale);
     }
     let made = made?;
-    // The twin of a cell after the block is the one the block left, every
-    // rebind inside it included, and so is the value of a local from
-    // outside it the block wrote (`lang.md` 2.7 and 2.10): they go on to
-    // the statement that holds the block, which binds them after it.
+    // The value of a local from outside the block that the block wrote is
+    // the one the block left (`lang.md` 2.7): it goes on to the statement
+    // that holds the block, which binds it after it.
     let looped = innermost_loop(ctx);
     let at = ctx.expr_loc(expr);
     for mut rebind in written.into_iter().chain(left) {
-        if in_the_tuple(ctx, &carried, &rebind) {
+        if in_the_tuple(&carried, &rebind) {
             continue;
         }
-        let head = match (&rebind.place, rebind.local) {
-            (Some(path), _) => path.head,
-            (None, Some(sym)) => match local_level(ctx, sym) {
-                Some(level) => level,
-                None => continue,
-            },
-            (None, None) => {
-                ctx.note_rebind(rebind);
-                continue;
-            }
+        let Some(head) = local_level(ctx, rebind.local) else {
+            continue;
         };
-        // A cell of the block is gone with it.
+        // A local of the block is gone with it.
         if head >= depth {
             continue;
         }
@@ -127,35 +118,22 @@ pub fn check_block(
             // as a branch's is.
             rebind.branch = Some(Branched {
                 at,
-                root: rebind.local.or_else(|| crate::twins::root_of(ctx, head)),
-                why: crate::twins::IN_A_BRANCH,
+                why: crate::changes::IN_A_BRANCH,
             });
         }
         if rebind.branch.is_none() && !reads_outside(ctx, &rebind)? {
-            // The new content names a local of the block, which the
-            // statement after it cannot bind: the cell or the local after
-            // the block is not read until that is built.
+            // The new value names a local of the block, which the
+            // statement after it cannot bind: the local after the block is
+            // not read until that is built.
             rebind.branch = Some(Branched {
                 at,
-                root: rebind.local.or_else(|| crate::twins::root_of(ctx, head)),
-                why: if rebind.local.is_some() {
-                    NOT_A_COPY
-                } else {
-                    "a twin after a block that names a local of the block"
-                },
+                why: NOT_A_COPY,
             });
         }
         // The rest of the statement around the block runs before the
         // statement binds the change (`lang.md` 2.7).
-        let what = match &rebind.place {
-            Some(path) => {
-                let key = ctx.resolved_place(crate::twins::place_value(path));
-                StaleWhat::Cell(key)
-            }
-            None => StaleWhat::Local(head),
-        };
         ctx.note_stale(Stale {
-            what,
+            local: head,
             kind: StaleKind::Statement,
             why: STALE_IN_A_STATEMENT,
         });
@@ -169,7 +147,7 @@ pub fn check_block(
 const STALE_IN_A_STATEMENT: &str =
     "a change inside an expression that a later part of the statement reads";
 
-/// A block whose changes to locals and twins from outside it leave it in a
+/// A block whose changes to locals from outside it leave it in a
 /// hidden tuple beside its value, which the statement that holds it binds
 /// (`lang.md` 2.7).
 #[derive(Clone)]
@@ -178,15 +156,12 @@ pub struct TupleFrame {
     pub block: ExprId,
     /// The locals in scope where it starts.
     outer: usize,
-    /// The depth where it starts: a cell under it is the block's own.
+    /// The depth where it starts: a local under it is the block's own.
     depth: Lvl,
-    /// The twins of cells from outside the block that its statements
-    /// rebound, in order.
-    twins: Vec<crate::twins::Rebind>,
     /// What its value made, once it is reached.
     made: Option<Tupled>,
-    /// For a `match` and for each of its branches: the locals and twins
-    /// every branch leaves in its tuple, in order.
+    /// For a `match` and for each of its branches: the locals every branch
+    /// leaves in its tuple, in order.
     fixed: Option<Vec<crate::loops::Carried>>,
     /// For a `match`: the bodies of its branches.
     branches: Vec<ExprId>,
@@ -199,7 +174,7 @@ pub struct TupleFrame {
 #[derive(Clone)]
 struct Tupled {
     ty: Value,
-    fields: Vec<crate::twins::Rebind>,
+    fields: Vec<crate::changes::Rebind>,
 }
 
 /// The type a block in front of its statement is checked against.
@@ -231,13 +206,6 @@ fn front_of(ctx: &Ctx, stmt: StmtId) -> Option<(ExprId, Front)> {
         Stmt::Expr(value) => (value, Front::Inferred),
         _ => return None,
     };
-    // A `match` on a lent scrutinee takes one record apart, and its changes
-    // leave it as a statement's do (`lang.md` 2.10).
-    if let Expr::Match { scrutinee, .. } = ctx.expr(value)
-        && matches!(ctx.expr(scrutinee), Expr::Ref(_) | Expr::Mut { .. })
-    {
-        return None;
-    }
     matches!(
         ctx.expr(value),
         Expr::Block { .. } | Expr::Loop(_) | Expr::Match { .. }
@@ -246,10 +214,10 @@ fn front_of(ctx: &Ctx, stmt: StmtId) -> Option<(ExprId, Front)> {
 }
 
 /// Elaborates a block in front of what `body` makes, which stands where the
-/// block is written. When the block changes locals or twins from outside
-/// it, its term is the tuple of its value and of those, bound to a hidden
-/// local; each is then bound again from its field, so it runs once, and the
-/// use of the block is the first field (`lang.md` 2.7 and 2.10). When it
+/// block is written. When the block changes locals from outside it, its
+/// term is the tuple of its value and of those, bound to a hidden local;
+/// each is then bound again from its field, so it runs once, and the use of
+/// the block is the first field (`lang.md` 2.7). When it
 /// changes none, it is elaborated where it stands.
 fn block_in_front(
     ctx: &mut Ctx,
@@ -321,14 +289,13 @@ fn in_front(
         block,
         outer: ctx.locals_len(),
         depth: ctx.depth(),
-        twins: Vec::new(),
         made: None,
         fixed: None,
         branches: Vec::new(),
         left: Vec::new(),
     };
     // Each branch of a `match` leaves the same tuple: its value and every
-    // local and twin from outside that any branch changes, as it leaves
+    // local from outside that any branch changes, as it leaves
     // them (`lang.md` 2.6 and 2.7).
     let mut asked = expected.clone();
     let mut carried = None;
@@ -397,7 +364,7 @@ fn in_front(
     if let Some(carried) = &carried {
         let left = ctx.take_rebinds(pending);
         for rebind in left {
-            if !crate::loops::is_carried(ctx, carried, &rebind) {
+            if !crate::loops::is_carried(carried, &rebind) {
                 ctx.note_rebind(rebind);
             }
         }
@@ -421,19 +388,19 @@ fn in_front(
     };
     let value = ctx.eval(term)?;
     let locals = ctx.locals_len();
-    // What a loop leaves is opaque: after it, a local or a cell it changed
-    // has no fact (`lang.md` 2.14 "Writes").
+    // What a loop leaves is opaque: after it, a local it changed has no
+    // fact (`lang.md` 2.14 "Writes").
     // A `match` or a block that runs an action gives a new value, which
     // only its type speaks of (rule 6 of `lang.md` 1.3).
     let tuple = match ctx.expr(block) {
-        Expr::Loop(_) => ctx.push_bound(None, crate::twins::HIDDEN, ty, None),
-        _ => bring(ctx, None, crate::twins::HIDDEN, ty, term, value)?,
+        Expr::Loop(_) => ctx.push_bound(None, crate::content::HIDDEN, ty, None),
+        _ => bring(ctx, None, crate::content::HIDDEN, ty, term, value)?,
     };
     ctx.set_block_value(block, Some((tuple, expected)));
     let mut rebinds = Vec::with_capacity(fields.len());
     for (at, mut rebind) in fields.into_iter().enumerate() {
-        // Every branch of a `match` left the same content: it is that
-        // content after the `match` (`lang.md` 2.10).
+        // Every branch of a `match` left the same value: it is that value
+        // after the `match` (`lang.md` 2.7).
         if rebind.from.is_some() {
             rebind.from = None;
             rebinds.push(rebind);
@@ -447,29 +414,12 @@ fn in_front(
         rebind.from = Some((tuple, field));
         rebinds.push(rebind);
     }
-    // A twin the tuple hands out is a change of the block that holds the
-    // statement too, as a twin a statement rebinds is: a loop body carries
-    // it to the next turn, and a block around hands it out in its own tuple
-    // (`lang.md` 2.10 and 2.14).
-    let passed: Vec<crate::twins::Rebind> = rebinds
-        .iter()
-        .filter(|rebind| rebind.place.is_some())
-        .cloned()
-        .collect();
-    if let Some(frame) = ctx.tuple_frames().last_mut() {
-        frame.twins.extend(passed.iter().cloned());
-    }
-    let pending = ctx.changes_mark().0;
-    let made = crate::twins::bind_rebinds(ctx, rebinds, origin, body);
-    let later = ctx.take_rebinds(pending);
-    for rebind in passed.into_iter().chain(later) {
-        ctx.note_rebind(rebind);
-    }
+    let made = crate::changes::bind_rebinds(ctx, rebinds, origin, body);
     ctx.set_block_value(block, None);
     ctx.truncate_locals(locals);
     let rest = made?;
     let id = ctx.cx_mut().store_mut().add_let(LetData {
-        name: crate::twins::HIDDEN,
+        name: crate::content::HIDDEN,
         ty: ty_term,
         written: Written::None,
         twin_of: None,
@@ -496,12 +446,10 @@ fn agreed(ctx: &mut Ctx, frame: &mut TupleFrame) -> Elab<()> {
     for (place, rebind) in made.fields.iter_mut().enumerate() {
         // A value of class `1` moves into the tuple, and only the field
         // holds it after.
-        if rebind.local.is_some()
-            && !matches!(
-                crate::roles::class_here(ctx, &rebind.ty)?,
-                lus_core::class::Class4::Many | lus_core::class::Class4::Zero
-            )
-        {
+        if !matches!(
+            crate::roles::class_here(ctx, &rebind.ty)?,
+            lus_core::class::Class4::Many | lus_core::class::Class4::Zero
+        ) {
             continue;
         }
         let mut values = frame.left.iter().map(|left| left.get(place).cloned());
@@ -541,8 +489,8 @@ fn agreed(ctx: &mut Ctx, frame: &mut TupleFrame) -> Elab<()> {
     Ok(())
 }
 
-/// The locals and twins from outside a `match` that its branches change, found
-/// by elaborating it once and undoing that (`lang.md` 2.7 and 2.10).
+/// The locals from outside a `match` that its branches change, found by
+/// elaborating it once and undoing that (`lang.md` 2.7).
 ///
 /// The same walk finds the tokens the branches leave (`lang.md` 2.6), where
 /// there is a token to leave: one in scope where the `match` starts, or one
@@ -563,8 +511,7 @@ fn match_changes(
     Ok((carried, found))
 }
 
-/// One walk of a `match` that is then undone: the locals and twins it
-/// changes, what its branches leave when `probes` asks, and whether it
+/// One walk of a `match` that is then undone: the locals it changes, what its branches leave when `probes` asks, and whether it
 /// brought a token into scope.
 fn match_walk(
     ctx: &mut Ctx,
@@ -635,7 +582,6 @@ pub fn enter_branch(ctx: &mut Ctx, body: Option<ExprId>, expected: &Value) -> El
         block: body,
         outer: ctx.locals_len(),
         depth: ctx.depth(),
-        twins: Vec::new(),
         made: None,
         fixed: Some(fixed),
         branches: Vec::new(),
@@ -695,8 +641,8 @@ enum Part {
 }
 
 /// Elaborates what `body` makes, and when a block, a `match` or a `loop`
-/// deeper in the value of the statement changes a local or a twin from
-/// outside it that a later part reads, elaborates it again in textual
+/// deeper in the value of the statement changes a local from outside it
+/// that a later part reads, elaborates it again in textual
 /// order (`lang.md` 2.7): each part written before that block is bound in
 /// front of the statement, then the block, whose changes are bound after
 /// it, then the rest. The parts before it read what was there before it,
@@ -721,9 +667,7 @@ fn nested_in_front(
             _ => None,
         })
         .collect();
-    // A call that writes a cell is found where it is elaborated, and a part
-    // with no call holds none.
-    if nested.is_empty() && !parts.iter().any(|part| holds_a_call(ctx, *part)) {
+    if nested.is_empty() {
         return body(ctx);
     }
     let checkpoint = ctx.checkpoint();
@@ -749,7 +693,6 @@ fn nested_in_front(
     }
     ctx.rewind(checkpoint);
     ctx.changes_back(marks);
-    // A call this run found to write a cell is a part of its own now.
     let parts = statement_parts(ctx, roots);
     let mut before = Vec::new();
     for part in parts {
@@ -760,19 +703,6 @@ fn nested_in_front(
             }
             Part::Nested(expr) => expr,
         };
-        if crate::writers::is_known(ctx, expr) {
-            if done.contains(&expr) {
-                before.push(expr);
-                continue;
-            }
-            let ty = types
-                .iter()
-                .find(|(found, _)| *found == expr)
-                .map(|(_, ty)| ty.clone());
-            let mut done = done.to_vec();
-            done.push(expr);
-            return bind_in_order(ctx, &before, (expr, ty.as_ref()), (roots, &done), body);
-        }
         let ty = types
             .iter()
             .find(|(found, _)| *found == expr)
@@ -787,7 +717,7 @@ fn nested_in_front(
         }
         let mut done = done.to_vec();
         done.push(expr);
-        return bind_in_order(ctx, &before, (expr, Some(&ty)), (roots, &done), body);
+        return bind_in_order(ctx, &before, (expr, &ty), (roots, &done), body);
     }
     Err(error)
 }
@@ -808,35 +738,6 @@ fn statement_parts(ctx: &mut Ctx, roots: &[ExprId]) -> Vec<Part> {
     parts
 }
 
-/// Whether a part holds a call where its statement runs it: only a call
-/// may write a cell (`lang.md` 4.6).
-fn holds_a_call(ctx: &Ctx, part: Part) -> bool {
-    let (Part::Value(expr) | Part::Nested(expr)) = part;
-    let Some(ast) = ctx.ast() else {
-        return false;
-    };
-    let mut todo = vec![NodeId::Expr(expr)];
-    // The walk is bounded by the size of the tree the parser made.
-    let mut left = 1usize << 20;
-    while let Some(node) = todo.pop() {
-        left = left.saturating_sub(1);
-        if left == 0 {
-            return false;
-        }
-        if let NodeId::Expr(at) = node {
-            match *ast.expr(at) {
-                Expr::Lambda { .. } | Expr::Function(_) => continue,
-                Expr::Call { head, .. } if !matches!(ast.expr(head), Expr::Ctor(_)) => {
-                    return true;
-                }
-                _ => {}
-            }
-        }
-        todo.extend(ast.children(node));
-    }
-    false
-}
-
 /// Whether an error is the refusal of a read of what a block, a `match` or
 /// a `loop` inside an expression changed.
 fn is_a_stale_read(error: &ElabError) -> bool {
@@ -845,9 +746,8 @@ fn is_a_stale_read(error: &ElabError) -> bool {
     };
     [
         STALE_IN_A_STATEMENT,
-        crate::twins::IN_A_BRANCH,
+        crate::changes::IN_A_BRANCH,
         crate::loops::LOOP_INSIDE,
-        crate::writers::WRITER_IN_PLACE,
     ]
     .iter()
     .any(|why| diagnostic.message.ends_with(why))
@@ -924,20 +824,12 @@ fn settled_all(ctx: &mut Ctx, list: &[Value], depth: Lvl, rec: u32) -> Elab<Opti
 fn bind_in_order(
     ctx: &mut Ctx,
     before: &[ExprId],
-    (nested, ty): (ExprId, Option<&Value>),
+    (nested, ty): (ExprId, &Value),
     (roots, done): (&[ExprId], &[ExprId]),
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
 ) -> Elab<TermId> {
     let Some((&first, rest)) = before.split_first() else {
         let mut after = |ctx: &mut Ctx| nested_in_front(ctx, roots, done, body);
-        // A call that writes a cell leaves its changes in its tuple, as a
-        // block does (`lang.md` 2.7).
-        if crate::writers::is_known(ctx, nested) {
-            return crate::writers::call_in_front(ctx, nested, ty, &mut after);
-        }
-        let Some(ty) = ty else {
-            return Err(ElabError::Core(lus_core::error::CoreError::BadId));
-        };
         return block_in_front(ctx, (nested, ty), Front::Expected(ty.clone()), &mut after);
     };
     if ctx.bound_part(first).is_some() {
@@ -948,14 +840,21 @@ fn bind_in_order(
     let ty_term = ctx.quote(&found)?;
     let value = ctx.eval(term)?;
     let locals = ctx.locals_len();
-    let level = bring(ctx, None, crate::twins::HIDDEN, found.clone(), term, value)?;
+    let level = bring(
+        ctx,
+        None,
+        crate::content::HIDDEN,
+        found.clone(),
+        term,
+        value,
+    )?;
     ctx.set_bound_part(first, Some((level, found)));
     let made = bind_in_order(ctx, rest, (nested, ty), (roots, done), body);
     ctx.set_bound_part(first, None);
     ctx.truncate_locals(locals);
     let inner = made?;
     let id = ctx.cx_mut().store_mut().add_let(LetData {
-        name: crate::twins::HIDDEN,
+        name: crate::content::HIDDEN,
         ty: ty_term,
         written: Written::None,
         twin_of: None,
@@ -965,8 +864,8 @@ fn bind_in_order(
     Ok(ctx.add(Term::Let(id), origin))
 }
 
-/// Whether a block, a `match` or a `loop` changes a local or a twin from
-/// outside it, found by elaborating it once and undoing that.
+/// Whether a block, a `match` or a `loop` changes a local from outside
+/// it, found by elaborating it once and undoing that.
 fn changes_outside(ctx: &mut Ctx, expr: ExprId, ty: &Value) -> Elab<bool> {
     let checkpoint = ctx.checkpoint();
     let marks = ctx.changes_mark();
@@ -986,10 +885,9 @@ fn is_nested(ast: &Ast, expr: ExprId) -> bool {
     }
 }
 
-/// Whether an expression holds one of [`is_nested`], or a call known to
-/// write a cell, where its statement runs it: not in a lambda or a
-/// function, which run elsewhere.
-fn holds_nested(ctx: &Ctx, ast: &Ast, expr: ExprId) -> bool {
+/// Whether an expression holds one of [`is_nested`] where its statement
+/// runs it: not in a lambda or a function, which run elsewhere.
+fn holds_nested(ast: &Ast, expr: ExprId) -> bool {
     let mut todo = vec![NodeId::Expr(expr)];
     // The walk is bounded by the size of the tree the parser made.
     let mut left = 1usize << 20;
@@ -999,7 +897,7 @@ fn holds_nested(ctx: &Ctx, ast: &Ast, expr: ExprId) -> bool {
             return false;
         }
         if let NodeId::Expr(at) = node {
-            if is_nested(ast, at) || ctx.writer_is_known(at) {
+            if is_nested(ast, at) {
                 return true;
             }
             if matches!(ast.expr(at), Expr::Lambda { .. } | Expr::Function(_)) {
@@ -1023,22 +921,7 @@ fn parts_of(ctx: &Ctx, ast: &Ast, expr: ExprId, found: &mut Vec<Part>) {
     if ctx.operator(expr).is_some() {
         return;
     }
-    // A call that writes a cell runs its arguments, then is bound in front
-    // of its statement as a block is (`lang.md` 2.7).
-    if ctx.writer_is_known(expr) {
-        if let Expr::Call { args, .. } = *ast.expr(expr) {
-            for arg in ast.args(args) {
-                if holds_nested(ctx, ast, arg.value) {
-                    parts_of(ctx, ast, arg.value, found);
-                }
-            }
-        }
-        found.push(Part::Nested(expr));
-        return;
-    }
     match *ast.expr(expr) {
-        // A lend reads nothing: it names a cell.
-        Expr::Ref(_) | Expr::Mut { .. } => {}
         Expr::Number(_)
         | Expr::Negative(_)
         | Expr::Str(_)
@@ -1069,7 +952,7 @@ fn parts_of(ctx: &Ctx, ast: &Ast, expr: ExprId, found: &mut Vec<Part>) {
             stmts,
             tail: Some(tail),
         } if stmts.is_empty() => parts_of(ctx, ast, tail, found),
-        _ if !holds_nested(ctx, ast, expr) => found.push(Part::Value(expr)),
+        _ if !holds_nested(ast, expr) => found.push(Part::Value(expr)),
         Expr::Call { args, .. } => {
             for arg in ast.args(args) {
                 parts_of(ctx, ast, arg.value, found);
@@ -1087,9 +970,8 @@ fn parts_of(ctx: &Ctx, ast: &Ast, expr: ExprId, found: &mut Vec<Part>) {
 }
 
 /// The value of a block whose changes leave in a tuple: the tuple of `value`
-/// and of the locals and twins from outside it as it leaves them, the twins
-/// as erased fields (`lang.md` 2.7 and 2.10). Any other block's value is
-/// `value` itself.
+/// and of the locals from outside it as it leaves them (`lang.md` 2.7). Any
+/// other block's value is `value` itself.
 fn tupled(ctx: &mut Ctx, block: ExprId, value: TermId, expected: &Value) -> Elab<TermId> {
     let Some(frame) = ctx
         .tuple_frames()
@@ -1104,7 +986,7 @@ fn tupled(ctx: &mut Ctx, block: ExprId, value: TermId, expected: &Value) -> Elab
         return branch_tuple(ctx, value, expected, fixed, origin);
     }
     let at = ctx.expr_loc(block);
-    let mut fields: Vec<(crate::twins::Rebind, TermId)> = Vec::new();
+    let mut fields: Vec<(crate::changes::Rebind, TermId)> = Vec::new();
     for (mut rebind, term) in written_outside(ctx, (frame.outer, frame.depth), &[], at)? {
         // A record left invalid in the middle of a change is no value: it
         // leaves as before, and a read of it after is refused.
@@ -1112,38 +994,6 @@ fn tupled(ctx: &mut Ctx, block: ExprId, value: TermId, expected: &Value) -> Elab
             continue;
         };
         rebind.branch = None;
-        fields.push((rebind, term));
-    }
-    // The twins the value itself rebinds are the block's last change.
-    let mut twins = frame.twins;
-    for rebind in ctx.take_rebinds(0) {
-        let outside = rebind
-            .place
-            .as_ref()
-            .is_some_and(|path| path.head < frame.depth);
-        if rebind.branch.is_none() && outside {
-            twins.push(rebind.clone());
-        }
-        ctx.note_rebind(rebind);
-    }
-    let mut seen: Vec<lus_core::value::PlaceValue> = Vec::new();
-    for mut rebind in twins.into_iter().rev() {
-        let Some(path) = rebind.place.clone() else {
-            continue;
-        };
-        if path.head >= frame.depth {
-            continue;
-        }
-        let key = ctx.resolved_place(crate::twins::place_value(&path));
-        if seen.iter().any(|other| other.same_cell(&key)) {
-            continue;
-        }
-        seen.push(key);
-        if let Some(now) = crate::twins::twin_now(ctx, &path) {
-            rebind.value = now;
-        }
-        rebind.branch = None;
-        let term = ctx.quote(&rebind.value)?;
         fields.push((rebind, term));
     }
     if fields.is_empty() {
@@ -1155,7 +1005,7 @@ fn tupled(ctx: &mut Ctx, block: ExprId, value: TermId, expected: &Value) -> Elab
     let first = ctx.quote(expected)?;
     binders.push(Binder::new(ctx.no_name(), first, Written::None, false));
     terms.push(value);
-    ctx.push_bound(None, crate::twins::HIDDEN, expected.clone(), None);
+    ctx.push_bound(None, crate::content::HIDDEN, expected.clone(), None);
     // Each field's type is read under the fields before it, as a telescope's
     // binder is.
     let mut made = Ok(());
@@ -1167,11 +1017,7 @@ fn tupled(ctx: &mut Ctx, block: ExprId, value: TermId, expected: &Value) -> Elab
                 break;
             }
         };
-        let written = match rebind.local {
-            Some(_) => Written::None,
-            None => Written::Ghost,
-        };
-        binders.push(Binder::new(rebind.name, ty, written, false));
+        binders.push(Binder::new(rebind.name, ty, Written::None, false));
         terms.push(*term);
         ctx.push_bound(None, rebind.name, rebind.ty.clone(), None);
     }
@@ -1194,8 +1040,8 @@ fn tupled(ctx: &mut Ctx, block: ExprId, value: TermId, expected: &Value) -> Elab
     Ok(tuple)
 }
 
-/// The tuple a branch of a `match` leaves: its value, then each local and
-/// twin the branches change as this one leaves it (`lang.md` 2.7).
+/// The tuple a branch of a `match` leaves: its value, then each local the
+/// branches change as this one leaves it (`lang.md` 2.7).
 fn branch_tuple(
     ctx: &mut Ctx,
     value: TermId,
@@ -1237,12 +1083,12 @@ fn branch_tuple(
 
 /// Gives the frame of a loop in front of its statement the tuple the loop
 /// leaves: its type, and what each field after the value is the new
-/// content of. False when the loop is not in front of its statement.
+/// value of. False when the loop is not in front of its statement.
 pub fn front_made(
     ctx: &mut Ctx,
     expr: ExprId,
     ty: Value,
-    fields: Vec<crate::twins::Rebind>,
+    fields: Vec<crate::changes::Rebind>,
 ) -> bool {
     match ctx
         .tuple_frames()
@@ -1258,22 +1104,8 @@ pub fn front_made(
 }
 
 /// Whether a change a block leaves is one its tuple carries.
-fn in_the_tuple(
-    ctx: &Ctx,
-    carried: &[crate::twins::Rebind],
-    rebind: &crate::twins::Rebind,
-) -> bool {
-    carried
-        .iter()
-        .any(|field| match (&field.place, &rebind.place) {
-            (Some(one), Some(other)) => {
-                let one = ctx.resolved_place(crate::twins::place_value(one));
-                let other = ctx.resolved_place(crate::twins::place_value(other));
-                one.same_cell(&other)
-            }
-            (None, None) => field.local.is_some() && field.local == rebind.local,
-            _ => false,
-        })
+fn in_the_tuple(carried: &[crate::changes::Rebind], rebind: &crate::changes::Rebind) -> bool {
+    carried.iter().any(|field| field.local == rebind.local)
 }
 
 /// What a read after a value written inside a block to a local from
@@ -1295,9 +1127,9 @@ fn local_level(ctx: &Ctx, sym: Symbol) -> Option<Lvl> {
 fn written_outside(
     ctx: &mut Ctx,
     (outer, depth): (usize, Lvl),
-    left: &[crate::twins::Rebind],
+    left: &[crate::changes::Rebind],
     at: Loc,
-) -> Elab<Vec<(crate::twins::Rebind, Option<TermId>)>> {
+) -> Elab<Vec<(crate::changes::Rebind, Option<TermId>)>> {
     let mut found: Vec<Symbol> = Vec::new();
     let inner = ctx.locals().get(outer..).unwrap_or_default().to_vec();
     for local in inner.iter().rev() {
@@ -1323,7 +1155,7 @@ fn written_outside(
     let opened = ctx.opened_since(outer);
     let mut made = Vec::new();
     for sym in found.into_iter().rev() {
-        if left.iter().any(|rebind| rebind.local == Some(sym)) {
+        if left.iter().any(|rebind| rebind.local == sym) {
             continue;
         }
         let Some(index) = ctx.lookup_local(sym) else {
@@ -1354,7 +1186,7 @@ fn written_outside(
             .iter()
             .map(|(rebind, _)| rebind)
             .chain(left)
-            .any(|rebind| rebind.local == Some(sym))
+            .any(|rebind| rebind.local == sym)
         {
             continue;
         }
@@ -1381,7 +1213,6 @@ fn written_outside(
         if copy.is_none() {
             rebind.branch = Some(Branched {
                 at,
-                root: Some(sym),
                 why: NOT_A_COPY,
             });
         }
@@ -1400,20 +1231,18 @@ fn local_rebind(
     (ty, value): (Value, Value),
     depth: Lvl,
     at: Loc,
-) -> crate::twins::Rebind {
+) -> crate::changes::Rebind {
     let name = ctx.name(sym);
     let branch = (!copies(&value, depth)).then_some(Branched {
         at,
-        root: Some(sym),
         why: NOT_A_COPY,
     });
-    crate::twins::Rebind {
+    crate::changes::Rebind {
         name,
         ty,
         value,
-        place: None,
         branch,
-        local: Some(sym),
+        local: sym,
         from: None,
     }
 }
@@ -1438,10 +1267,10 @@ fn copies(value: &Value, depth: Lvl) -> bool {
     }
 }
 
-/// Whether the type and the value of a twin read only what is in scope
-/// here: a twin a block left can name a local of that block, which the
+/// Whether the type and the value of a change read only what is in scope
+/// here: a value a block left can name a local of that block, which the
 /// statement after it cannot bind.
-fn reads_outside(ctx: &mut Ctx, rebind: &crate::twins::Rebind) -> Elab<bool> {
+fn reads_outside(ctx: &mut Ctx, rebind: &crate::changes::Rebind) -> Elab<bool> {
     let fits = |ctx: &mut Ctx, value: &Value| match ctx.quote(value) {
         Ok(_) => Ok(true),
         Err(ElabError::Core(lus_core::error::CoreError::BadId)) => Ok(false),
@@ -1511,9 +1340,8 @@ fn statements_in_scope(
     // unknown is found now (`lang.md` 4.6).
     let floor = ctx.request_floor();
     crate::tokens::settle_statement(ctx, floor)?;
-    // The twins the statement before rebinds, and the proofs it owes, are
-    // bound right after it (`lang.md` 2.10), and what it changed is read
-    // again from here.
+    // What the statement before rebinds is bound right after it
+    // (`lang.md` 2.7), and what it changed is read again from here.
     ctx.take_stale(StaleKind::Statement);
     let rebinds = ctx.take_rebinds(0);
     if !rebinds.is_empty() {
@@ -1521,58 +1349,28 @@ fn statements_in_scope(
         let mut passed = Vec::new();
         for rebind in rebinds {
             let Some(branched) = rebind.branch else {
-                if rebind.place.is_some() {
-                    passed.push(rebind.clone());
-                }
                 bound.push(rebind);
                 continue;
             };
-            // A branch changed the cell, and which branch ran is known at run
-            // time only (`lang.md` 2.10).
-            match (branched.root, ctx.ast()) {
-                (Some(root), Some(ast)) => {
-                    if mentioned_after(ast, root, stmts, tail) {
-                        return Err(ElabError::not_built_yet(branched.at, branched.why));
-                    }
-                }
-                // No name the source can write starts the place: the rest of
-                // the block may reach the cell by another, so a read of it is
-                // refused where it stands.
-                _ => {
-                    if let Some(path) = &rebind.place {
-                        let key = ctx.resolved_place(crate::twins::place_value(path));
-                        ctx.note_stale(Stale {
-                            what: StaleWhat::Cell(key),
-                            kind: StaleKind::Block(block),
-                            why: branched.why,
-                        });
-                    }
-                }
+            // A branch changed the local, and which branch ran is known at
+            // run time only (`lang.md` 2.7).
+            if let Some(ast) = ctx.ast()
+                && mentioned_after(ast, rebind.local, stmts, tail)
+            {
+                return Err(ElabError::not_built_yet(branched.at, branched.why));
             }
             passed.push(rebind);
-        }
-        if let Some(frame) = ctx
-            .tuple_frames()
-            .last_mut()
-            .filter(|frame| frame.block == block)
-        {
-            frame.twins.extend(
-                passed
-                    .iter()
-                    .filter(|rebind| rebind.branch.is_none() && rebind.place.is_some())
-                    .cloned(),
-            );
         }
         let origin = ctx.origin_of_expr(block);
         let made = if bound.is_empty() {
             statements(ctx, block, stmts, tail, expected)
         } else {
-            crate::twins::bind_rebinds(ctx, bound, origin, &mut |ctx| {
+            crate::changes::bind_rebinds(ctx, bound, origin, &mut |ctx| {
                 statements(ctx, block, stmts, tail, expected)
             })
         };
-        // The twins stay the cell's past the end of the block, before the
-        // ones the statements after rebind.
+        // The changes of a branch stay past the end of the block, before
+        // the ones the statements after rebind.
         let later = ctx.take_rebinds(0);
         for rebind in passed.into_iter().chain(later) {
             ctx.note_rebind(rebind);
@@ -1588,34 +1386,27 @@ fn statements_in_scope(
                 if let Some(made) = crate::loops::exit_no_value(ctx, block, expected, &mut unit)? {
                     return Ok(made);
                 }
-                if let Some(made) = crate::writers::exit_no_value(ctx, block, &mut unit)? {
-                    return Ok(made);
-                }
                 let made = no_value(ctx, block, expected)?;
                 crate::tokens::settle_statement(ctx, floor)?;
                 tupled(ctx, block, made, expected)
             });
         };
-        let origin = ctx.origin_of_expr(tail);
         let mut inner = |ctx: &mut Ctx| {
-            crate::places::bounds_before(ctx, &[tail], origin, &mut |ctx| {
-                nested_in_front(ctx, &[tail], &[], &mut |ctx| {
-                    // The cells of the locals whose scope gives its value
-                    // here end before it is given (`lang.md` 2.10).
-                    crate::memory::end_cells(ctx, tail, &mut |ctx| {
-                        let made = tail_value(ctx, tail, expected)?;
-                        // The value of the block is an exit: what it asks is
-                        // found here (`lang.md` 2.5 and 4.6).
-                        let floor = ctx.request_floor();
-                        crate::tokens::settle_statement(ctx, floor)?;
-                        tupled(ctx, block, made, expected)
-                    })
+            nested_in_front(ctx, &[tail], &[], &mut |ctx| {
+                // The cells of the locals whose scope gives its value here
+                // end before it is given (`lang.md` 2.10).
+                crate::memory::end_cells(ctx, tail, &mut |ctx| {
+                    let made = tail_value(ctx, tail, expected)?;
+                    // The value of the block is an exit: what it asks is
+                    // found here (`lang.md` 2.5 and 4.6).
+                    let floor = ctx.request_floor();
+                    crate::tokens::settle_statement(ctx, floor)?;
+                    tupled(ctx, block, made, expected)
                 })
             })
         };
-        let mut body = |ctx: &mut Ctx| hoist::point(ctx, &[tail], None, Some(expected), &mut inner);
         let mut whole =
-            |ctx: &mut Ctx| crate::places::bounds_before(ctx, &[tail], origin, &mut body);
+            |ctx: &mut Ctx| hoist::point(ctx, &[tail], None, Some(expected), &mut inner);
         let front = Front::Expected(expected.clone());
         return block_in_front(ctx, (tail, expected), front, &mut whole);
     };
@@ -1629,70 +1420,17 @@ fn statements_in_scope(
         roots = parts;
     }
     let names = operator_binding(ctx, stmt);
-    let runs = runs_of(ctx, stmt);
-    let origin = ctx.origin_of_stmt(stmt);
-    // The bound of an index runs in front of the statement (`lang.md`
-    // 2.10): an index that is a name or a number is bound before the
-    // operators of the statement, which may read it, and an index that is
-    // an operator right after that operator.
     let mut inner = |ctx: &mut Ctx| {
-        crate::places::bounds_before(ctx, &runs, origin, &mut |ctx| {
-            nested_in_front(ctx, &roots, &[], &mut |ctx| {
-                one_statement(ctx, block, stmt, rest, tail, expected)
-            })
+        nested_in_front(ctx, &roots, &[], &mut |ctx| {
+            one_statement(ctx, block, stmt, rest, tail, expected)
         })
     };
     let own = own_value(ctx, stmt);
-    let mut body =
-        |ctx: &mut Ctx| hoist::point_of(ctx, &roots, names, own, Some(expected), &mut inner);
-    let mut bounded = |ctx: &mut Ctx| crate::places::bounds_before(ctx, &runs, origin, &mut body);
-    let target = match ctx.stmt(stmt) {
-        Stmt::Write { target, .. } => Some(target),
-        _ => None,
-    };
     let mut whole =
-        |ctx: &mut Ctx| crate::cells::forgets_before(ctx, &runs, target, origin, &mut bounded);
+        |ctx: &mut Ctx| hoist::point_of(ctx, &roots, names, own, Some(expected), &mut inner);
     match front_of(ctx, stmt) {
         Some((value, front)) => block_in_front(ctx, (value, expected), front, &mut whole),
         None => whole(ctx),
-    }
-}
-
-/// A local array is a row of cells, and its twin is bound right after it:
-/// the contents of the value it was made with, each cell full (`lang.md`
-/// 2.10). Its cells are then read and written as a parameter's are.
-fn local_array_twin(ctx: &mut Ctx, level: lus_core::ids::Lvl, ty: &Value, made: Value) -> Elab<()> {
-    // Where an address is a value, a local array is a local with an address.
-    if crate::memory::addresses_are_values(ctx) {
-        return Ok(());
-    }
-    let Some(crate::twins::Twinned::Many(elem)) = crate::twins::twinned_content(ctx, ty)? else {
-        return Ok(());
-    };
-    let builtins = ctx.cx().signature().builtins();
-    if builtins.content.is_none() || builtins.contents.is_none() {
-        return Ok(());
-    }
-    let twinned = crate::twins::Twinned::Many(elem.clone());
-    let twin_ty = twinned.twin_type(ctx)?;
-    let value = crate::twins::contents(ctx, elem, made)?;
-    ctx.note_rebind(crate::twins::Rebind {
-        name: crate::twins::HIDDEN,
-        ty: twin_ty,
-        value,
-        place: Some(crate::places::PlacePath::of(level)),
-        branch: None,
-        local: None,
-        from: None,
-    });
-    Ok(())
-}
-
-/// What a statement runs: its value, and the target of a write.
-fn runs_of(ctx: &Ctx, stmt: StmtId) -> Vec<ExprId> {
-    match ctx.stmt(stmt) {
-        Stmt::Write { target, value } => vec![target, value],
-        _ => roots_of(ctx, stmt),
     }
 }
 
@@ -2063,23 +1801,7 @@ fn one_statement(
             let text = ctx.name(bound.sym);
             let ty = ctx.quote(&scrutinee_ty)?;
             let made = ctx.eval(scrutinee)?;
-            // A runtime read of a cell has no value the checker knows: the
-            // name stands for what was read (`lang.md` 2.10).
-            if crate::twins::is_memory(&made) {
-                ctx.push_bound(Some(bound.sym), text, scrutinee_ty, None);
-            } else {
-                let level = bring(
-                    ctx,
-                    Some(bound.sym),
-                    text,
-                    scrutinee_ty.clone(),
-                    scrutinee,
-                    made.clone(),
-                )?;
-                if written != Written::Ghost {
-                    local_array_twin(ctx, level, &scrutinee_ty, made)?;
-                }
-            }
+            bring(ctx, Some(bound.sym), text, scrutinee_ty, scrutinee, made)?;
             // A local whose address is taken in the rest of the block, or
             // that holds an array, is a cell from here (`lang.md` 2.10).
             let first = ctx.locals_len().saturating_sub(1);
@@ -2124,30 +1846,6 @@ fn one_statement(
             {
                 return Ok(made);
             }
-            // A path that goes through a `Ptr` or into an array names a cell
-            // in memory, and the write is a `Write` of it (`lang.md` 2.10).
-            if let Some(found) = crate::places::resolve(ctx, target)?
-                && found.path.in_memory()
-            {
-                let write = crate::places::write_cell(ctx, &found, value)?;
-                let loc = ctx.loc(origin);
-                let (unit, _) = unit_of(ctx, loc)?;
-                let unit_ty = Value::TypeCon(unit, lus_core::value::Args::from(Vec::new()));
-                let ty = ctx.quote(&unit_ty)?;
-                let made = ctx.eval(write)?;
-                ctx.push_defined(None, crate::twins::HIDDEN, unit_ty, made);
-                let body = statements(ctx, block, rest, tail, expected)?;
-                let name = crate::twins::HIDDEN;
-                return Ok(binding_term(
-                    ctx,
-                    name,
-                    ty,
-                    Written::None,
-                    write,
-                    body,
-                    origin,
-                ));
-            }
             let loc = ctx.loc(origin);
             let (base, steps) = match write_target(ctx, target) {
                 Target::Path(base, steps) => (base, steps),
@@ -2165,8 +1863,8 @@ fn one_statement(
                 let written = (scrutinee, &scrutinee_ty);
                 return opened::rebind_target(ctx, stmt, (base, &steps), written, &mut body);
             }
-            // The type of a cell may change by a write, and its layout may
-            // not (`lang.md` 2.7 and 4.6).
+            // The type of a local may change by a write, and its layout may
+            // not (`lang.md` 2.7 and 2.10).
             let before = ctx
                 .lookup_local(base.sym)
                 .and_then(|at| ctx.local(at))
@@ -2176,10 +1874,10 @@ fn one_statement(
                 .map(|local| local.ty.clone());
             if let Some(before) = before
                 && crate::roles::class_here(ctx, &before)? != lus_core::class::Class4::Zero
-                && !crate::cells::fits(ctx, &before, &scrutinee_ty)?
+                && !fits(ctx, &before, &scrutinee_ty)?
             {
                 let at = ctx.expr_loc(value);
-                return Err(crate::cells::does_not_fit(ctx, at, &before, &scrutinee_ty));
+                return Err(does_not_fit(ctx, at, &before, &scrutinee_ty));
             }
             let text = ctx.name(base.sym);
             let ty = ctx.quote(&scrutinee_ty)?;
@@ -2206,6 +1904,36 @@ fn one_statement(
             ))
         }
     }
+}
+
+/// Whether a value of type `to` fits a local of type `from`: the two have one
+/// layout (`lang.md` 2.10), as 3.1 decides the lengths of their arrays. A type
+/// that still holds an unknown fits, and its check is left to the core.
+fn fits(ctx: &mut Ctx, from: &Value, to: &Value) -> Elab<bool> {
+    let mut locals = ctx.scope_locals();
+    let (cx, levels) = ctx.core_mut();
+    match lus_core::check::typing::same_layout(cx, levels, &mut locals, from, to) {
+        Ok(answer) => Ok(answer),
+        Err(lus_core::error::CoreError::Malformed | lus_core::error::CoreError::BadId) => Ok(true),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// LUS4016: a value written to a local whose type has another layout
+/// (`lang.md` 2.10).
+fn does_not_fit(ctx: &mut Ctx, at: Loc, from: &Value, to: &Value) -> ElabError {
+    let names = ctx.names();
+    let from = ctx.show(from, &names);
+    let to = ctx.show(to, &names);
+    ElabError::of(
+        Diagnostic::new(
+            codes::MUT_TYPE_DOES_NOT_FIT,
+            at,
+            format!("`{to}` does not fit the cell of `{from}`"),
+        )
+        .with_data("from", Data::str(from))
+        .with_data("to", Data::str(to)),
+    )
 }
 
 /// The rest of a block after one of its statements: the scope of what the

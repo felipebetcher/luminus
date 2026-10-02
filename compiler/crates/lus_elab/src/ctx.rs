@@ -201,28 +201,19 @@ pub struct Opened {
     pub fields: Vec<OpenedField>,
 }
 
-/// A cell or a local that a change made, where its new content is not
-/// bound yet (`lang.md` 2.7 and 2.10).
+/// A local that a change made, where its new value is not bound yet
+/// (`lang.md` 2.7).
 #[derive(Clone, Debug)]
 pub struct Stale {
-    /// What changed.
-    pub what: StaleWhat,
-    /// How long the new content stays unbound.
+    /// The local that changed, by its level.
+    pub local: Lvl,
+    /// How long the new value stays unbound.
     pub kind: StaleKind,
     /// What the refusal of a read of it says is not built.
     pub why: &'static str,
 }
 
-/// What a change made that is not bound where the checker goes on.
-#[derive(Clone, Debug)]
-pub enum StaleWhat {
-    /// A local, by its level, and every cell whose place starts at it.
-    Local(Lvl),
-    /// A cell, as a twin in scope keys it.
-    Cell(lus_core::value::PlaceValue),
-}
-
-/// How long the new content of a change stays unbound.
+/// How long the new value of a change stays unbound.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum StaleKind {
     /// Until the end of the statement: a block inside an expression changed
@@ -234,26 +225,6 @@ pub enum StaleKind {
     /// Until the end of that block: a branch changed it, and the source
     /// names it by no name the block can look for.
     Block(ExprId),
-    /// Until the end of that `loop` body: the body changes it from outside,
-    /// and a turn reads it as the turn before left it.
-    Loop(ExprId),
-}
-
-/// The local a place starts at, when it starts at one.
-fn place_head(place: &lus_core::value::PlaceValue) -> Option<Lvl> {
-    use lus_core::value::PlaceValue;
-    let mut current = place;
-    // A place is as deep as the path that wrote it.
-    for _ in 0..crate::path::MAX_PATH {
-        current = match current {
-            PlaceValue::Val(inner) | PlaceValue::Proj(inner, ..) | PlaceValue::Index(inner, _) => {
-                inner
-            }
-            PlaceValue::Cell(level) => return Some(*level),
-            PlaceValue::Abstract(_) | PlaceValue::Term(_) | PlaceValue::Static => return None,
-        };
-    }
-    None
 }
 
 /// One name in scope.
@@ -279,16 +250,6 @@ pub struct Local {
     /// True for a parameter that is a key (`lang.md` 2.15): closed, though
     /// it is a variable.
     pub key: bool,
-    /// The cell this local is the twin of, when it is one (`lang.md` 2.10).
-    pub twin_of: Option<lus_core::value::PlaceValue>,
-    /// For a parameter of the function around, the depths of `.deref` under
-    /// it whose content a fact of the parameter list states: a pointee at
-    /// any other depth is full on entry (`lang.md` 2.10).
-    pub stated: Option<Rc<[u32]>>,
-    /// True for a binding whose cell was lent: a type after it may name that
-    /// cell, so an unknown made after it takes it as an argument
-    /// (`lang.md` 4.6).
-    pub lent: bool,
     /// True for a variable of the program: a binder held at `1` or `*` and
     /// no key (`lang.md` 2.15). Evaluation is told of each, since a function
     /// value stuck on one is not closed (rule 6 of `lang.md` 1.3).
@@ -442,9 +403,8 @@ pub struct DeferredCast {
     pub waiting: Option<u32>,
 }
 
-/// An argument given to a binder of type `c Type`, or the type a
-/// `Ptr(T, static)` points to, whose class is checked once the holes of the
-/// definition are decided (`lang.md` 1.3 and 2.10).
+/// An argument given to a binder of type `c Type`, whose class is checked
+/// once the holes of the definition are decided (`lang.md` 1.3).
 #[derive(Clone)]
 pub struct ClassCheck {
     /// Where the argument stands.
@@ -458,9 +418,6 @@ pub struct ClassCheck {
     pub types: Vec<Value>,
     /// Their names, for the message.
     pub names: Vec<Name>,
-    /// A region: the check holds only when it is `static`. `None` for a
-    /// binder of type `c Type`, whose check always holds.
-    pub when_static: Option<TermId>,
     /// Where the argument is kept, when it is a type given to `spawn`, to
     /// `create` or to `trade.make`: it is then checked to mention no mask
     /// and no open invariant (`lang.md` 4.8), and not by class.
@@ -773,8 +730,8 @@ pub struct Ctx<'s> {
     /// The blocks being elaborated whose changes leave them in a tuple
     /// beside their value, innermost last.
     tuple_frames: Vec<crate::block::TupleFrame>,
-    /// The loops being elaborated that carry changes to locals and twins
-    /// from outside them as hidden states, innermost last.
+    /// The loops being elaborated that carry changes to locals from outside
+    /// them as hidden states, innermost last.
     exit_frames: Vec<crate::loops::ExitFrame>,
     /// The places being elaborated where paths of control meet, innermost
     /// last: what each path has to leave there (`lang.md` 4.6).
@@ -782,9 +739,6 @@ pub struct Ctx<'s> {
     /// How many tokens came into scope so far: a `match` that brings none
     /// in, with none around it, has none to leave.
     tokens_made: u32,
-    /// The bodies with writers being elaborated, and the calls that write a
-    /// cell (`lang.md` 2.3 and 4.6).
-    writers: crate::writers::State,
     /// The locals with an address in scope (`lang.md` 2.10).
     memory: crate::memory::State,
     /// Each opened record with the number of locals there were when it was
@@ -794,12 +748,12 @@ pub struct Ctx<'s> {
     /// never dropped: a loop reads which locals from outside it its body
     /// rebinds a field of (`lang.md` 2.14 "Writes").
     opened_roots: Vec<Lvl>,
-    /// The twins the reads of the statement being elaborated rebind, bound
-    /// after it by the block (`lang.md` 2.10).
-    rebinds: Vec<crate::twins::Rebind>,
-    /// The cells and locals a change made earlier than where the checker
-    /// stands, whose new content is not bound yet: a read of one here would
-    /// see the old content, so it is refused (`lang.md` 2.7 and 2.10).
+    /// What the statement being elaborated rebinds, bound after it by the
+    /// block (`lang.md` 2.7).
+    rebinds: Vec<crate::changes::Rebind>,
+    /// The locals a change made earlier than where the checker stands, whose
+    /// new value is not bound yet: a read of one here would see the old
+    /// value, so it is refused (`lang.md` 2.7).
     stale: Vec<Stale>,
     types: BTreeMap<TypeConId, TypeInfo>,
     ctors_by_name: BTreeMap<Symbol, Vec<(TypeConId, CtorId)>>,
@@ -873,7 +827,6 @@ impl<'s> Ctx<'s> {
             exit_frames: Vec::new(),
             meets: Vec::new(),
             tokens_made: 0,
-            writers: crate::writers::State::default(),
             memory: crate::memory::State::default(),
             opened: Vec::new(),
             opened_roots: Vec::new(),
@@ -1264,9 +1217,6 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::Bound,
             anonymous: None,
             key: false,
-            twin_of: None,
-            stated: None,
-            lent: false,
             in_program,
             tracked,
             once,
@@ -1374,9 +1324,6 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::Defined(value),
             anonymous: None,
             key: false,
-            twin_of: None,
-            stated: None,
-            lent: false,
             in_program: false,
             tracked,
             once,
@@ -1403,9 +1350,6 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::SelfFunction(what),
             anonymous: None,
             key: false,
-            twin_of: None,
-            stated: None,
-            lent: false,
             in_program: false,
             tracked: false,
             once: false,
@@ -1434,9 +1378,6 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::SelfLoop(data),
             anonymous: None,
             key: false,
-            twin_of: None,
-            stated: None,
-            lent: false,
             in_program: false,
             tracked: false,
             once: false,
@@ -1458,9 +1399,6 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::FromModule(target),
             anonymous: None,
             key: false,
-            twin_of: None,
-            stated: None,
-            lent: false,
             in_program: false,
             tracked: false,
             once: false,
@@ -1476,103 +1414,6 @@ impl<'s> Ctx<'s> {
         }
     }
 
-    /// Brings a hidden binder into scope that is the twin of a place: the
-    /// environment knows it as the content of that cell from here on
-    /// (`lang.md` 2.10). The place is read under the binders before it. With
-    /// a value it is a transparent binding, and a rigid variable otherwise.
-    pub fn push_twin(
-        &mut self,
-        name: Name,
-        ty: Value,
-        value: Option<Value>,
-        place: lus_core::term::Place,
-    ) -> Elab<Lvl> {
-        let env_before = self.env.clone();
-        let place = lus_core::eval::place_value(&self.cx, &env_before, place, 0)?;
-        // A twin is written as the cell it is the content of, `p.deref`, and
-        // never `_` (`lang.md` 2.10).
-        let name = match (name, self.place_text(&place, 0)) {
-            (crate::twins::HIDDEN, Some(text)) => self.made_name(&text),
-            (name, _) => name,
-        };
-        let level = match value.clone() {
-            Some(value) => self.push_defined(None, name, ty, value),
-            None => self.push_bound(None, name, ty, Some(Mark::Erased)),
-        };
-        let content = value.unwrap_or_else(|| Value::var(level));
-        let place = env_before.resolved(&place).unwrap_or(place);
-        if let Some(local) = self.locals.last_mut() {
-            local.twin_of = Some(place.clone());
-        }
-        self.env = env_before.push_twin(content, place);
-        Ok(level)
-    }
-
-    /// Brings into scope an erased binder of type `T` that holds the value
-    /// of a full cell: the twin of the cell is then `.Init` of it, a state a
-    /// loop carries a full cell by (`lang.md` 2.14).
-    pub fn push_twin_holding(
-        &mut self,
-        name: Name,
-        ty: Value,
-        place: lus_core::term::Place,
-    ) -> Elab<Lvl> {
-        let env_before = self.env.clone();
-        let place = lus_core::eval::place_value(&self.cx, &env_before, place, 0)?;
-        let name = match (name, self.place_text(&place, 0)) {
-            (crate::twins::HIDDEN, Some(text)) => self.made_name(&text),
-            (name, _) => name,
-        };
-        let level = self.push_bound(None, name, ty.clone(), Some(Mark::Erased));
-        let content = crate::twins::init(self, ty, Value::var(level))?;
-        let place = env_before.resolved(&place).unwrap_or(place);
-        if let Some(local) = self.locals.last_mut() {
-            local.twin_of = Some(place.clone());
-        }
-        self.env = env_before.push_twin_holding(Value::var(level), content, place);
-        Ok(level)
-    }
-
-    /// A place as a message writes it: a field or an index step goes
-    /// through a pointer with no `.deref` before it (`lang.md` 2.10).
-    pub fn text_of_place(&self, place: &lus_core::value::PlaceValue) -> Option<String> {
-        let text = self.place_text(place, 0)?;
-        Some(text.replace(".deref.", ".").replace(".deref[", "["))
-    }
-
-    /// A place as the source writes it, from the names of the locals: the
-    /// variable, then `.deref`, `.field` and `[_]` for each step. `None` for
-    /// a place no local names.
-    fn place_text(&self, place: &lus_core::value::PlaceValue, rec: u32) -> Option<String> {
-        use lus_core::value::PlaceValue;
-        if rec > 64 {
-            return None;
-        }
-        Some(match place {
-            PlaceValue::Cell(level) => {
-                let local = self
-                    .locals
-                    .iter()
-                    .rev()
-                    .find(|local| local.level == *level && local.kind.binds())?;
-                if local.name == crate::twins::HIDDEN {
-                    return None;
-                }
-                self.text_of(local.name)
-            }
-            PlaceValue::Val(inner) => format!("{}.deref", self.place_text(inner, rec + 1)?),
-            PlaceValue::Proj(inner, _, name) => {
-                format!(
-                    "{}.{}",
-                    self.place_text(inner, rec + 1)?,
-                    self.text_of(*name)
-                )
-            }
-            PlaceValue::Index(inner, _) => format!("{}[_]", self.place_text(inner, rec + 1)?),
-            _ => return None,
-        })
-    }
-
     /// How many rebinds and stale entries are noted, to go back to.
     pub fn changes_mark(&self) -> (usize, usize) {
         (self.rebinds.len(), self.stale.len())
@@ -1585,21 +1426,21 @@ impl<'s> Ctx<'s> {
         self.stale.truncate(stale);
     }
 
-    /// Notes a twin that the statement being elaborated rebinds after it.
-    pub fn note_rebind(&mut self, rebind: crate::twins::Rebind) {
+    /// Notes what the statement being elaborated rebinds after it.
+    pub fn note_rebind(&mut self, rebind: crate::changes::Rebind) {
         self.rebinds.push(rebind);
     }
 
-    /// The twins noted since `from`, taken out.
-    pub fn take_rebinds(&mut self, from: usize) -> Vec<crate::twins::Rebind> {
+    /// The rebinds noted since `from`, taken out.
+    pub fn take_rebinds(&mut self, from: usize) -> Vec<crate::changes::Rebind> {
         if from >= self.rebinds.len() {
             return Vec::new();
         }
         self.rebinds.split_off(from)
     }
 
-    /// Notes a cell or a local whose new content is not bound where the
-    /// checker goes on.
+    /// Notes a local whose new value is not bound where the checker goes
+    /// on.
     pub fn note_stale(&mut self, stale: Stale) {
         self.stale.push(stale);
     }
@@ -1621,42 +1462,7 @@ impl<'s> Ctx<'s> {
             .stale
             .iter()
             .filter(|stale| stale.kind != StaleKind::Branch);
-        let found = live.find(|stale| match &stale.what {
-            StaleWhat::Local(at) => *at == level,
-            StaleWhat::Cell(_) => false,
-        });
-        match found {
-            Some(stale) => Err(ElabError::not_built_yet(self.loc(origin), stale.why)),
-            None => Ok(()),
-        }
-    }
-
-    /// Refuses a read of the cell at that place when a change not bound here
-    /// made it, a cell inside it or a cell around it, or wrote the local it
-    /// starts at.
-    ///
-    /// A write of a field reads the record it is in, but not what a `loop`
-    /// body changes from outside: the body keeps a record full, since a move
-    /// out of it is a read.
-    pub fn read_of_cell(
-        &self,
-        place: &lus_core::value::PlaceValue,
-        origin: Origin,
-        write: bool,
-    ) -> Elab<()> {
-        let place = self.resolved_place(place.clone());
-        // A branch's change is not on the path of the branches after it.
-        let mut live = self.stale.iter().filter(|stale| match stale.kind {
-            StaleKind::Branch => false,
-            StaleKind::Loop(_) => !write,
-            StaleKind::Statement | StaleKind::Block(_) => true,
-        });
-        let found = live.find(|stale| match &stale.what {
-            StaleWhat::Local(at) => place_head(&place) == Some(*at),
-            StaleWhat::Cell(other) => {
-                other.same_cell(&place) || other.is_under(&place) || place.is_under(other)
-            }
-        });
+        let found = live.find(|stale| stale.local == level);
         match found {
             Some(stale) => Err(ElabError::not_built_yet(self.loc(origin), stale.why)),
             None => Ok(()),
@@ -1683,19 +1489,6 @@ impl<'s> Ctx<'s> {
     /// Puts back the stale entries a caller saved.
     pub fn set_stale(&mut self, stale: Vec<Stale>) {
         self.stale = stale;
-    }
-
-    /// The place as a twin in scope keys it.
-    pub fn resolved_place(
-        &self,
-        place: lus_core::value::PlaceValue,
-    ) -> lus_core::value::PlaceValue {
-        self.env.resolved(&place).unwrap_or(place)
-    }
-
-    /// How many twins are noted: where a statement starts noting its own.
-    pub fn rebinds_len(&self) -> usize {
-        self.rebinds.len()
     }
 
     /// Leaves a scope: every local past `len` goes away, and so does every
@@ -2156,12 +1949,6 @@ impl<'s> Ctx<'s> {
         self.tokens_made
     }
 
-    /// What the elaborator knows of writers: the bodies with writers being
-    /// elaborated and the calls that write a cell.
-    pub fn writers(&mut self) -> &mut crate::writers::State {
-        &mut self.writers
-    }
-
     /// The locals with an address in scope (`lang.md` 2.10).
     pub fn memory(&mut self) -> &mut crate::memory::State {
         &mut self.memory
@@ -2170,23 +1957,6 @@ impl<'s> Ctx<'s> {
     /// The same, to read.
     pub fn memory_now(&self) -> &crate::memory::State {
         &self.memory
-    }
-
-    /// Notes that the cell of the local at that level is lent.
-    pub fn note_lent(&mut self, level: Lvl) {
-        if let Some(local) = self
-            .locals
-            .iter_mut()
-            .rev()
-            .find(|local| local.level == level && local.kind.binds())
-        {
-            local.lent = true;
-        }
-    }
-
-    /// Whether a call is known to write a cell (`lang.md` 4.6).
-    pub fn writer_is_known(&self, expr: ExprId) -> bool {
-        self.writers.is_known(expr)
     }
 
     /// The innermost local of that name, so that a rebind hides the one before
@@ -2350,15 +2120,7 @@ impl<'s> Ctx<'s> {
             // The marks of the context ride along for printing. Resource checking reads
             // the term a meta was solved with, never this type.
             let written = Written::from_mark(local.mark.unwrap_or(Mark::Many));
-            let mut binder = Binder::new(local.name, ty, written, false);
-            // A twin of the context stays the twin of its cell in the
-            // solution, so that a read in it waits on the same twin where the
-            // solution is read again (`lang.md` 2.10).
-            binder.twin_of = match &local.twin_of {
-                Some(place) => self.place_over(place, &abstraction.levels, at),
-                None => None,
-            };
-            binders.push(binder);
+            binders.push(Binder::new(local.name, ty, written, false));
         }
         let result = self.rename(ty, abstraction, Lvl(arity))?;
         if binders.is_empty() {
@@ -2366,36 +2128,6 @@ impl<'s> Ctx<'s> {
         }
         let telescope = self.cx.store_mut().add_telescope(&binders);
         Ok(self.add(Term::Pi(telescope, result, PiClass::Computed), origin))
-    }
-
-    /// A place of the context as a place under the binders of a metavariable
-    /// over `levels`, at binder `at`: `None` when it names a variable the
-    /// metavariable is no function of, or an index.
-    fn place_over(
-        &mut self,
-        place: &lus_core::value::PlaceValue,
-        levels: &[Lvl],
-        at: usize,
-    ) -> Option<lus_core::term::Place> {
-        use lus_core::term::Place;
-        use lus_core::value::PlaceValue;
-        let made = match place {
-            PlaceValue::Cell(level) => {
-                let position = levels.iter().position(|one| one == level)?;
-                let back = at.checked_sub(position.checked_add(1)?)?;
-                Place::Cell(lus_core::ids::Ix(u32::try_from(back).ok()?))
-            }
-            PlaceValue::Val(inner) => {
-                let inner = self.place_over(inner, levels, at)?;
-                Place::Val(self.cx.store_mut().add_place(inner))
-            }
-            PlaceValue::Proj(inner, field, name) => {
-                let inner = self.place_over(inner, levels, at)?;
-                Place::Proj(self.cx.store_mut().add_place(inner), *field, *name)
-            }
-            _ => return None,
-        };
-        Some(made)
     }
 
     /// A fresh metavariable that stands for a type: its own type is `Type` at
@@ -2778,7 +2510,7 @@ impl<'s> Ctx<'s> {
             // function is a rigid variable of the term too: a solution may
             // mention it (`apply(inner, k)` inside `inner`), so it is an
             // argument like any `Bound` local.
-            if (with_defined || local.lent) && matches!(local.kind, LocalKind::Defined(_))
+            if with_defined && matches!(local.kind, LocalKind::Defined(_))
                 || matches!(
                     local.kind,
                     LocalKind::Bound
@@ -2787,9 +2519,7 @@ impl<'s> Ctx<'s> {
                 )
             {
                 let place = Lvl(u32::try_from(levels.len()).unwrap_or(u32::MAX));
-                // A cell of the local is the cell of the variable it becomes
-                // (`lang.md` 4.6).
-                env = env.push_cell_of(Value::var(place), place);
+                env = env.push(Value::var(place));
                 levels.push(local.level);
             } else {
                 env = env.push(Value::var(OUT_OF_SCOPE));
@@ -2901,19 +2631,6 @@ impl<'s> Ctx<'s> {
     /// How many `const` the expression being elaborated stands inside.
     pub fn inside_const(&self) -> u32 {
         self.inside_const
-    }
-
-    /// Marks the local at that level as a parameter, with the depths of its
-    /// pointee whose content a fact states.
-    pub fn set_stated(&mut self, level: Lvl, depths: Rc<[u32]>) {
-        if let Some(local) = self
-            .locals
-            .iter_mut()
-            .rev()
-            .find(|local| local.level == level)
-        {
-            local.stated = Some(depths);
-        }
     }
 
     /// Marks the local at that level as a key.

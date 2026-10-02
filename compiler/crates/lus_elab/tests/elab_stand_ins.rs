@@ -23,31 +23,9 @@ fn one(code: &str, by: &str) -> Vec<(String, String)> {
 }
 
 #[test]
-fn a_lend_is_no_value_of_its_content() {
-    // `ref x` is a reader of the cell of `x`, never a `Nat` (`lang.md` 4.6).
-    assert_eq!(
-        owed("pub f = function (x: Nat) -> Nat { ref x };\n"),
-        one("LUS2001", "")
-    );
-}
-
-#[test]
-fn a_lend_type_of_a_type_is_the_lend_a_parameter_takes() {
-    assert_eq!(
-        owed("pub f = function (x: Ref Nat) -> Nat { .zero };\n"),
-        one("LUS9001", "a lend in a library with no `Place`")
-    );
-    assert_eq!(
-        owed("pub f = function (x: Mut Nat -> Nat) -> Nat { .zero };\n"),
-        one("LUS9001", "a lend in a library with no `Place`")
-    );
-}
-
-#[test]
 fn a_constant_type_away_from_the_head_of_a_binder_is_a_prefix_out_of_place() {
     // `const T` stands at the head of a binder's type or of a result
     // (`lang.md` 2.15).
-    assert_eq!(owed("pub Fixed = Const Nat;\n"), one("LUS2018", ""));
     assert_eq!(owed("pub Fixed = const Nat;\n"), one("LUS2018", ""));
 }
 
@@ -83,7 +61,7 @@ fn a_mark_at_the_head_of_a_binder_is_its_mark() {
 #[test]
 fn a_key_and_a_default_are_elaborated() {
     assert_eq!(
-        owed("pub f = function (n: Const Nat) -> Nat { n };\n"),
+        owed("pub f = function (n: const Nat) -> Nat { n };\n"),
         Vec::new()
     );
     assert_eq!(
@@ -253,12 +231,6 @@ fn star_on_a_type_that_is_not_type_is_a_prefix_that_does_not_fit() {
         owed("pub T = type { pub A(x: * Nat) };\n"),
         one("LUS2018", "")
     );
-}
-
-#[test]
-fn a_not_implemented_error_says_what_it_is_once() {
-    let out = main("pub f = function (x: Ref Nat) -> Nat { .zero };\n");
-    assert_eq!(out.messages(), vec!["a lend in a library with no `Place`"]);
 }
 
 /// The errors of a run whose prelude declares `Unit` as a `type`, so that a

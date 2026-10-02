@@ -65,9 +65,6 @@ fn a_mark_goes_before(kind: TokenKind) -> bool {
             | TokenKind::KwMatch
             | TokenKind::LParen
             | TokenKind::KwConst
-            | TokenKind::KwRefType
-            | TokenKind::KwMutType
-            | TokenKind::KwConstType
             | TokenKind::KwSelfType
     )
 }
@@ -77,22 +74,17 @@ fn a_mark_goes_before(kind: TokenKind) -> bool {
 enum Prefix {
     /// `0`, `1`, `tracked` or `*`.
     Mark(Mark),
-    /// `ref`
-    Ref,
-    /// `mut`
-    Mut,
     /// `const`
     Const,
 }
 
 impl Prefix {
-    /// Where the prefix stands among the others: a mark, then `ref` or `mut`,
-    /// then `const` (`lang.md` 2.1).
+    /// Where the prefix stands among the others: a mark, then `const`
+    /// (`lang.md` 2.1).
     fn rank(self) -> u8 {
         match self {
             Prefix::Mark(_) => 0,
-            Prefix::Ref | Prefix::Mut => 1,
-            Prefix::Const => 2,
+            Prefix::Const => 1,
         }
     }
 
@@ -103,8 +95,6 @@ impl Prefix {
             Prefix::Mark(Mark::One) => "1",
             Prefix::Mark(Mark::Tracked) => "tracked",
             Prefix::Mark(Mark::Many) => "*",
-            Prefix::Ref => "ref",
-            Prefix::Mut => "mut",
             Prefix::Const => "const",
         }
     }
@@ -112,8 +102,7 @@ impl Prefix {
     /// What may still come after this prefix, for the ordinary message.
     fn what_may_follow(self) -> &'static [&'static str] {
         match self {
-            Prefix::Mark(_) => &["`ref`", "`mut`", "`const`", AN_EXPRESSION],
-            Prefix::Ref | Prefix::Mut => &["`const`", AN_EXPRESSION],
+            Prefix::Mark(_) => &["`const`", AN_EXPRESSION],
             Prefix::Const => &[AN_EXPRESSION],
         }
     }
@@ -162,8 +151,6 @@ impl Parser<'_> {
     fn prefix_here(&self) -> Option<Prefix> {
         match self.peek() {
             TokenKind::KwTracked => Some(Prefix::Mark(Mark::Tracked)),
-            TokenKind::KwRef => Some(Prefix::Ref),
-            TokenKind::KwMut => Some(Prefix::Mut),
             TokenKind::KwConst => Some(Prefix::Const),
             TokenKind::Star if a_mark_goes_before(self.peek_ahead(1)) => {
                 Some(Prefix::Mark(Mark::Many))
@@ -202,19 +189,10 @@ impl Parser<'_> {
             let span = start.join(parser.builder.expr_span(inner));
             let expr = match prefix {
                 Prefix::Mark(mark) => Expr::Marked { mark, inner },
-                Prefix::Ref => Expr::Ref(inner),
                 Prefix::Const => Expr::Const(inner),
-                Prefix::Mut => return parser.writer(start, inner),
             };
             Ok(parser.builder.add_expr(expr, span))
         })
-    }
-
-    /// `mut e`: a writer of the cell `e` names. Its type is `Mut e -> U`
-    /// (`lang.md` 2.1), so no `->` follows the value.
-    fn writer(&mut self, start: Span, inner: ExprId) -> Parsed<ExprId> {
-        let span = start.join(self.builder.expr_span(inner));
-        Ok(self.builder.add_expr(Expr::Mut { inner }, span))
     }
 
     /// A primary and every `( args )`, `. name`, `. deref`, `. ref` and
@@ -333,9 +311,6 @@ impl Parser<'_> {
             TokenKind::KwFunction => self.function(),
             TokenKind::KwMatch => self.match_expr(),
             TokenKind::KwLoop => self.loop_expr(),
-            TokenKind::KwRefType | TokenKind::KwMutType | TokenKind::KwConstType => {
-                self.lend_type()
-            }
             _ => Err(self.syntax_error(&[AN_EXPRESSION])),
         }
     }
@@ -346,32 +321,6 @@ impl Parser<'_> {
         self.at_kind(TokenKind::Minus)
             && self.peek_ahead(1) == TokenKind::Number
             && self.here().end == self.span_ahead(1).start
-    }
-
-    /// `Ref operand`, `Mut operand [-> operand]` and `Const operand`. They
-    /// nest, and after `Mut` and its operand a `->` belongs to the `Mut`
-    /// (`lang.md` 2.1).
-    fn lend_type(&mut self) -> Parsed<ExprId> {
-        self.nested(|parser| {
-            let head = parser.bump();
-            let inner = parser.operand()?;
-            let mut span = head.span.join(parser.builder.expr_span(inner));
-            let expr = match head.kind {
-                TokenKind::KwRefType => Expr::RefType(inner),
-                TokenKind::KwConstType => Expr::ConstType(inner),
-                _ => {
-                    let to = if parser.eat(TokenKind::Arrow).is_some() {
-                        let to = parser.operand()?;
-                        span = span.join(parser.builder.expr_span(to));
-                        Some(to)
-                    } else {
-                        None
-                    };
-                    Expr::MutType { inner, to }
-                }
-            };
-            Ok(parser.builder.add_expr(expr, span))
-        })
     }
 
     /// `(` as a primary. The first entry decides: `name :` starts a tuple type,
@@ -716,7 +665,7 @@ impl Parser<'_> {
     }
 
     /// `match e { branch* }`. The scrutinee is an expression with its
-    /// prefixes, so `match ref v` lends it.
+    /// prefixes.
     fn match_expr(&mut self) -> Parsed<ExprId> {
         let start = self.bump().span;
         let scrutinee = self.expression()?;

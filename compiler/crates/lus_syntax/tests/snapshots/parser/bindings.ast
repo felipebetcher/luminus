@@ -26,21 +26,16 @@
         (let
           (name w)
           (type
-            (Mut
-              (call
-                (name Vec)
-                (arg
-                  (name T))
-                (arg
-                  (name items)))
-              (to
+            (call
+              (name Ref)
+              (arg
                 (call
                   (name Vec)
                   (arg
                     (name T))
                   (arg
-                    (ctor Nil))))))
-          (mut
+                    (name items))))))
+          (address_of
             (name v)))
         (let
           (ctor Yes

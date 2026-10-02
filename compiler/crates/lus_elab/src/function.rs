@@ -7,12 +7,11 @@
 //! is where it is answered once.
 
 use lus_core::class::Class4;
-use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
-use lus_core::ids::{GlobalId, LevelId, Lvl, Mark, Name, Origin, TelescopeId, TermId, TypeConId};
+use lus_core::ids::{GlobalId, LevelId, Mark, Name, Origin, TelescopeId, TermId};
 use lus_core::signature::{GlobalDecl, GlobalKind};
 use lus_core::term::{Binder, LetData, PiClass, Role, SortClass, Term, Unfold, Written};
-use lus_core::value::{Env, Head, Value};
+use lus_core::value::{Env, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -52,11 +51,6 @@ pub struct SignatureLocal {
     pub ty: Value,
     /// Its mark.
     pub mark: Mark,
-    /// The cell whose content it is, for a hidden twin (`lang.md` 2.10).
-    pub twin_of: Option<lus_core::term::Place>,
-    /// For a parameter, the depths of its pointee a fact states (`lang.md`
-    /// 2.10).
-    pub stated: Option<std::rc::Rc<[u32]>>,
 }
 
 /// A function type as elaboration produces it. The binders are in scope when this is
@@ -76,9 +70,6 @@ pub struct FunctionSignature {
     pub outer: usize,
     /// The binders as locals, so that a caller can bring them back.
     pub locals: Vec<SignatureLocal>,
-    /// The writers whose out twins head the result, in order (`lang.md`
-    /// 2.3): the body leaves each at every exit.
-    pub writers: Vec<crate::writers::ExitWriter>,
     /// Whether the function runs: an erased function and a tracked one hold
     /// no binder in the program (`lang.md` 1.2).
     pub runs: bool,
@@ -225,7 +216,6 @@ pub fn infer_function_of_class(
             SelfFunction::Definition(global),
         );
     }
-    let base = ctx.depth();
     let ran = ctx.set_body_runs(signature.runs);
     let around = ctx.enter_body(signature.tracked);
     let first_parameter = ctx.locals_len();
@@ -235,7 +225,6 @@ pub fn infer_function_of_class(
     // is unbound in it, and nothing it changes is unbound after it.
     let saved = ctx.stale_now();
     ctx.set_stale(Vec::new());
-    let entered = crate::writers::enter(ctx, base, &signature.writers, &result_ty, body);
     // A parameter whose address the body takes is a cell from the start of
     // the body (`lang.md` 2.10).
     let nodes = [lus_syntax::ast::NodeId::Expr(body)];
@@ -257,7 +246,6 @@ pub fn infer_function_of_class(
                 None => check(ctx, body, &result_ty),
             },
         );
-    crate::writers::leave(ctx, entered);
     ctx.set_stale(saved);
     ctx.leave_body(around);
     ctx.set_body_runs(ran);
@@ -341,7 +329,7 @@ pub fn signature_of_class(
     let made = binders_and_result(ctx, expr, &list, data.result, level, written);
     ctx.set_parameters(outside);
     ctx.set_position(was);
-    let (mut binders, entries, locals, result, result_ty, class, pending, hidden, writers) = made?;
+    let (mut binders, entries, locals, result, result_ty, class, pending, hidden) = made?;
     let callee = match class {
         PiClass::Zero => Callee::Erased,
         // A tracked function is a counted callee, as one that runs is
@@ -383,7 +371,6 @@ pub fn signature_of_class(
         level,
         outer,
         locals,
-        writers,
         runs: callee == Callee::Runtime && class != PiClass::Tracked,
         tracked: class == PiClass::Tracked,
     })
@@ -391,8 +378,7 @@ pub fn signature_of_class(
 
 /// What [`binders_and_result`] gives: the binders, what their roles are read
 /// from, the binders as locals, the result and its value, the class of the
-/// function type, the first error of a default, the hidden binders and the
-/// writers.
+/// function type, the first error of a default and the hidden binders.
 type Signed = (
     Vec<Binder>,
     Vec<Entry>,
@@ -402,7 +388,6 @@ type Signed = (
     PiClass,
     Option<ElabError>,
     Vec<usize>,
-    Vec<crate::writers::ExitWriter>,
 );
 
 /// The binders of a signature, each pushed as it is read, and the result.
@@ -415,55 +400,13 @@ fn binders_and_result(
     written: PiClass,
 ) -> Elab<Signed> {
     let origin = ctx.origin_of_expr(expr);
-    let first = ctx.depth();
     let from = ctx.locals_len();
     let mut binders = Vec::with_capacity(list.len());
     let mut entries = Vec::with_capacity(list.len());
     let mut locals = Vec::with_capacity(list.len());
-    let mut writes = false;
     let mut pending = None;
     let mut hidden = Vec::new();
-    let mut params: Vec<Lvl> = Vec::with_capacity(list.len());
     for binder in list {
-        // Each lend type of the parameter whose operand is a type is a cell
-        // of its own, a hidden `Place` binder in front of the parameter that
-        // the call finds by unification (`lang.md` 4.6).
-        let lends = crate::lends::type_operands(ctx, binder.ty)?;
-        for lend in &lends {
-            let place_ty = crate::lends::place_type(ctx)?;
-            let term = ctx.quote(&place_ty)?;
-            let at = ctx.push_bound(
-                None,
-                crate::twins::HIDDEN,
-                place_ty.clone(),
-                Some(Mark::Erased),
-            );
-            ctx.set_operator(*lend, at);
-            hidden.push(binders.len());
-            locals.push(SignatureLocal {
-                sym: None,
-                name: crate::twins::HIDDEN,
-                ty: place_ty.clone(),
-                mark: Mark::Erased,
-                twin_of: None,
-                stated: None,
-            });
-            binders.push(Binder {
-                name: crate::twins::HIDDEN,
-                ty: term,
-                written: Written::Ghost,
-                implicit: true,
-                role: Role::Implicit,
-                key: false,
-                default: None,
-                twin_of: None,
-            });
-            entries.push(Entry {
-                class: lus_core::class::Class4::Zero,
-                default_at: None,
-                ty: place_ty,
-            });
-        }
         // Each `_` in the place of an argument of the parameter's type is a
         // binder with no name in front of the parameter, which the call
         // finds by unification (`lang.md` 2.3).
@@ -474,8 +417,6 @@ fn binders_and_result(
                 name: nameless.name,
                 ty: ty.clone(),
                 mark: Mark::Erased,
-                twin_of: None,
-                stated: None,
             });
             binders.push(nameless);
             entries.push(Entry {
@@ -484,142 +425,55 @@ fn binders_and_result(
                 ty,
             });
         });
-        if !lends.is_empty() {
-            let mut table = ctx.swap_operators(std::collections::BTreeMap::new());
-            for lend in &lends {
-                table.remove(lend);
-            }
-            ctx.swap_operators(table);
-        }
         let mut made = made?;
         pending = pending.or(made.pending.take());
-        writes = writes || made.writes;
         let name = made.binder.name;
         let mark = made.mark();
-        let param = ctx.push_bound(Some(binder.name.sym), name, made.value.clone(), Some(mark));
-        params.push(param);
-        let depths = crate::twins::stated_depths(ctx, binder.name.sym, list);
-        let stated: std::rc::Rc<[u32]> = std::rc::Rc::from(depths);
-        ctx.set_stated(param, stated.clone());
+        ctx.push_bound(Some(binder.name.sym), name, made.value.clone(), Some(mark));
         locals.push(SignatureLocal {
             sym: Some(binder.name.sym),
             name,
             ty: made.value.clone(),
             mark,
-            twin_of: None,
-            stated: Some(stated.clone()),
         });
         binders.push(made.binder);
         entries.push(made.entry);
-        // A parameter of a cell type is followed by the twin of its content
-        // and, unless a fact states that content, what makes it full on
-        // entry (`lang.md` 2.10).
-        // An erased array is its content already: it is no cell.
-        let content = made.binder.written == Written::Ghost
-            && matches!(ctx.force(&made.value)?, Value::Array(_));
-        let twins = match content {
-            true => Vec::new(),
-            false => crate::twins::parameter_twins(ctx, &made.value, &stated)?,
-        };
-        for made in twins {
-            hidden.push(binders.len());
-            locals.push(SignatureLocal {
-                sym: None,
-                name: made.binder.name,
-                ty: made.ty.clone(),
-                mark: Mark::Erased,
-                twin_of: made.binder.twin_of,
-                stated: None,
-            });
-            binders.push(made.binder);
-            entries.push(Entry {
-                class: lus_core::class::Class4::Zero,
-                default_at: None,
-                ty: made.ty,
-            });
-        }
     }
     let of_result = ctx.fresh_level();
-    // A result names the cell it lends: nothing of it is read off a body
-    // (`lang.md` 4.6).
-    if let Some(written) = written_result
-        && let Some(lend) = crate::lends::type_operands(ctx, written)?.first()
-    {
-        return Err(crate::lends::names_no_cell(ctx, *lend));
-    }
     // A bare entry of the result names one of the parameters, which stand
     // from here among the locals (`lang.md` 2.5).
     let around = ctx.set_parameters(Some((from, ctx.locals_len())));
-    let read = result_type(ctx, expr, list, &params, written_result, of_result, first);
+    let result = result_type(ctx, expr, written_result, of_result);
     ctx.set_parameters(around);
-    let (result, writers) = read?;
+    let result = result?;
     ctx.level_le(of_result, level, origin)?;
     let result_ty = ctx.eval(result)?;
-    // A function type with a `mut` parameter writes, so it runs even when
-    // its result is a fact about what it wrote (`lang.md` 2.5).
-    let class = match written {
-        PiClass::Computed if writes => PiClass::Runs,
-        other => other,
-    };
     Ok((
-        binders, entries, locals, result, result_ty, class, pending, hidden, writers,
+        binders, entries, locals, result, result_ty, written, pending, hidden,
     ))
 }
 
-/// The result of a signature, with its binders in scope, and the writers
-/// whose out twins head it.
+/// The result of a signature, with its binders in scope.
 fn result_type(
     ctx: &mut Ctx,
     expr: ExprId,
-    list: &[AstBinder],
-    params: &[Lvl],
     written_result: Option<ExprId>,
     of_result: LevelId,
-    first: Lvl,
-) -> Elab<(TermId, Vec<crate::writers::ExitWriter>)> {
-    // Each writer leaves a content in its cell: its out twin heads the
-    // result (`lang.md` 2.3 and 4.6).
-    let found = crate::writers::writers_of(ctx, list, params)?;
-    let mut writers = Vec::with_capacity(found.len());
-    let with_twins = match found.is_empty() {
-        true => None,
-        false => {
-            let (result, exits) = crate::writers::result_with_out_twins(
-                ctx,
-                expr,
-                &found,
-                written_result,
-                of_result,
-            )?;
-            for (level, stated, many, sym) in exits {
-                writers.push(crate::writers::ExitWriter {
-                    position: level.0.saturating_sub(first.0) as usize,
-                    stated,
-                    many,
-                    sym,
-                });
-            }
-            Some(result)
+) -> Elab<TermId> {
+    match written_result {
+        // `const U` at the head of a result says the function runs in the
+        // checker; the type of what it gives is `U` (`lang.md` 2.15).
+        Some(written) => {
+            let written = match ctx.ast() {
+                Some(ast) => under_const(ast, written).unwrap_or(written),
+                None => written,
+            };
+            check(ctx, written, &Value::Sort(of_result, SortClass::Any))
         }
-    };
-    let result = match (with_twins, written_result) {
-        (Some(result), _) => result,
-        (None, written_result) => match written_result {
-            // `const U` at the head of a result says the function runs in the
-            // checker; the type of what it gives is `U` (`lang.md` 2.15).
-            Some(written) => {
-                let written = match ctx.ast() {
-                    Some(ast) => under_const(ast, written).unwrap_or(written),
-                    None => written,
-                };
-                check(ctx, written, &Value::Sort(of_result, SortClass::Any))?
-            }
-            // A function with no `->` has no value: its result is `Unit`
-            // (`lang.md` 2.5).
-            None => unit_type(ctx, expr)?,
-        },
-    };
-    Ok((result, writers))
+        // A function with no `->` has no value: its result is `Unit`
+        // (`lang.md` 2.5).
+        None => unit_type(ctx, expr),
+    }
 }
 
 /// Brings the binders of a signature back into scope, as they were.
@@ -633,18 +487,9 @@ pub fn open_signature(ctx: &mut Ctx, signature: &FunctionSignature) {
         .map(|binders| binders.iter().map(|binder| binder.key).collect())
         .unwrap_or_default();
     for (at, local) in signature.locals.iter().enumerate() {
-        let level = match local.twin_of {
-            Some(place) => match ctx.push_twin(local.name, local.ty.clone(), None, place) {
-                Ok(level) => level,
-                Err(_) => ctx.push_bound(local.sym, local.name, local.ty.clone(), Some(local.mark)),
-            },
-            None => ctx.push_bound(local.sym, local.name, local.ty.clone(), Some(local.mark)),
-        };
+        let level = ctx.push_bound(local.sym, local.name, local.ty.clone(), Some(local.mark));
         if keys.get(at).copied().unwrap_or(false) {
             ctx.set_key(level);
-        }
-        if let Some(stated) = &local.stated {
-            ctx.set_stated(level, stated.clone());
         }
     }
 }
@@ -652,15 +497,13 @@ pub fn open_signature(ctx: &mut Ctx, signature: &FunctionSignature) {
 // ---- the prefixes of a binder's type ----------------------------------------
 
 /// What the words at the head of a binder's type say, in the order they
-/// stand: a mark, `Ref` or `Mut`, `const` (`lang.md` 2.1 and 4.6).
+/// stand: a mark, then `const` (`lang.md` 2.1).
 #[derive(Clone, Copy, Debug)]
 pub struct Prefix {
     /// The mark and the expression it heads, when one is written. A mark
     /// before `Type`, `type`, `function` or a tuple type with `0` is part of
     /// that type and no mark of the binder.
     pub mark: Option<(AstMark, ExprId)>,
-    /// `Ref` or `Mut`, with the expression it heads. True for `Mut`.
-    pub lend: Option<(bool, ExprId)>,
     /// `const`, which makes the binder a key, with the expression it heads.
     pub key: Option<ExprId>,
     /// The type to elaborate.
@@ -672,7 +515,6 @@ pub struct Prefix {
 pub fn read_prefix(ast: &Ast, ty: ExprId) -> Prefix {
     let mut prefix = Prefix {
         mark: None,
-        lend: None,
         key: None,
         ty,
     };
@@ -682,20 +524,13 @@ pub fn read_prefix(ast: &Ast, ty: ExprId) -> Prefix {
         prefix.mark = Some((mark, ty));
         prefix.ty = inner;
     }
-    match *ast.expr(prefix.ty) {
-        // A lend is elaborated whole: its prefixes are the lend's.
-        Expr::RefType(_) => prefix.lend = Some((false, prefix.ty)),
-        Expr::MutType { .. } => prefix.lend = Some((true, prefix.ty)),
-        _ => {
-            // `const T` at the head is a key, and `const Type` is `Type`,
-            // whose binder is a key without the word (`lang.md` 2.15).
-            if let Some(inner) = under_const(ast, prefix.ty) {
-                if !matches!(ast.expr(inner), Expr::Type) {
-                    prefix.key = Some(prefix.ty);
-                }
-                prefix.ty = inner;
-            }
+    // `const T` at the head is a key, and `const Type` is `Type`, whose
+    // binder is a key without the word (`lang.md` 2.15).
+    if let Some(inner) = under_const(ast, prefix.ty) {
+        if !matches!(ast.expr(inner), Expr::Type) {
+            prefix.key = Some(prefix.ty);
         }
+        prefix.ty = inner;
     }
     prefix
 }
@@ -704,12 +539,10 @@ pub fn read_prefix(ast: &Ast, ty: ExprId) -> Prefix {
 /// no `const` at its head (`lang.md` 2.15).
 ///
 /// It is asked where a type is written, so the `const` there stands before a
-/// type: the type of its computed values, and never a computation. The word
-/// has two spellings while the old one is still read, the prefix `const` and
-/// `Const`, and the two are one type.
+/// type: the type of its computed values, and never a computation.
 pub fn under_const(ast: &Ast, written: ExprId) -> Option<ExprId> {
     match *ast.expr(written) {
-        Expr::Const(inner) | Expr::ConstType(inner) => Some(inner),
+        Expr::Const(inner) => Some(inner),
         _ => None,
     }
 }
@@ -717,21 +550,6 @@ pub fn under_const(ast: &Ast, written: ExprId) -> Option<ExprId> {
 /// Whether an expression is `const Type`, which is `Type` (`lang.md` 2.15).
 pub fn is_const_of_type(ast: &Ast, expr: ExprId) -> bool {
     under_const(ast, expr).is_some_and(|inner| matches!(ast.expr(inner), Expr::Type))
-}
-
-/// Whether an expression is written as a cell and not as a type: a path
-/// with an index or a `.deref` step in it (`lang.md` 2.10).
-pub fn is_place_form(ast: &Ast, expr: ExprId) -> bool {
-    let mut at = expr;
-    // A path is as deep as the parser allows, which is far less than this.
-    for _ in 0..MAX_WALK {
-        match *ast.expr(at) {
-            Expr::Deref(_) | Expr::Index { .. } => return true,
-            Expr::Path { base, .. } => at = base,
-            _ => return false,
-        }
-    }
-    false
 }
 
 /// Whether a written type is a function whose result is `const U`, which
@@ -770,8 +588,6 @@ pub struct MadeBinder {
     pub value: Value,
     /// What its role is read from.
     pub entry: Entry,
-    /// True when its type is a `mut` lend: the function writes, so it runs.
-    pub writes: bool,
     /// The error its default gave, which waits for the role: a default on a
     /// binder the call cannot leave out is that error first (`lang.md` 2.3).
     pub pending: Option<ElabError>,
@@ -829,17 +645,6 @@ pub fn elab_binder_waiting(
     let value = ctx.eval(ty)?;
     let class = roles::class_here(ctx, &value)?;
     let written_mark = mark_on(ctx, &prefix, &value, class)?;
-    if let Some(key) = prefix.key
-        && holds_a_cell(ctx, &value)?
-    {
-        return Err(prefix_error(
-            ctx,
-            key,
-            &value,
-            class,
-            "a cell is allocated, never known",
-        ));
-    }
     let (default, default_at, pending) = match written.default {
         Some(default) => {
             let at = Some(ctx.expr_loc(default));
@@ -877,7 +682,6 @@ pub fn elab_binder_waiting(
             default_at,
             ty: value,
         },
-        writes: matches!(prefix.lend, Some((true, _))),
         pending,
     })
 }
@@ -973,7 +777,7 @@ fn argument_holes(ast: &Ast, expr: ExprId, found: &mut Vec<ExprId>, depth: u32) 
     }
     let next = depth.saturating_add(1);
     match *ast.expr(expr) {
-        Expr::Marked { inner, .. } | Expr::Const(inner) | Expr::ConstType(inner) => {
+        Expr::Marked { inner, .. } | Expr::Const(inner) => {
             argument_holes(ast, inner, found, next);
         }
         Expr::Call { args, .. } => {
@@ -1045,7 +849,6 @@ fn given_binder(ctx: &mut Ctx, written: &AstBinder, within: Option<LevelId>) -> 
             default_at: None,
             ty: value,
         },
-        writes: false,
         pending: None,
     })
 }
@@ -1083,8 +886,8 @@ pub fn bare_entry_out_of_place(ctx: &Ctx, expr: ExprId) -> ElabError {
 /// The declared type of a binding, of a block or of the top level, and the
 /// mark written at its head (`lang.md` 1.2): `x: 0 Option(Heap) = e;` is a
 /// ghost, `1` before a type of class `*` counts the value once, and `*` fits
-/// no type of a value. A lend and a mark inside the type are the type's own
-/// and are elaborated with it.
+/// no type of a value. A mark inside the type is the type's own and is
+/// elaborated with it.
 ///
 /// `const T` at the head is the type of a computed `T` (`lang.md` 2.15): the
 /// binding has the type `T`, and its value is one the checker computes. Here
@@ -1097,13 +900,11 @@ pub fn binding_type(ctx: &mut Ctx, declared: ExprId) -> Elab<(TermId, Written)> 
     let mut prefix = match *ast.expr(declared) {
         Expr::Marked { mark, inner } if !is_class_form(ast, mark, inner) => Prefix {
             mark: Some((mark, declared)),
-            lend: None,
             key: None,
             ty: inner,
         },
         _ => Prefix {
             mark: None,
-            lend: None,
             key: None,
             ty: declared,
         },
@@ -1168,36 +969,14 @@ fn value_of_binding(ast: &Ast, declared: ExprId) -> Option<ExprId> {
 }
 
 /// The errors of the prefixes that the type itself has no part in
-/// (`lang.md` 4.6): a mark on a lend and a mark on a key.
+/// (`lang.md` 1.2 and 2.15): a mark on a tuple type and a mark on a key.
 fn before_the_type(ctx: &mut Ctx, prefix: &Prefix) -> Elab<()> {
     let Some(ast) = ctx.ast() else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    // A `const` on a lend is a reader whose address the checker knows, which
-    // is not built (`lang.md` 2.15).
-    if let Some(key) = prefix.key
-        && let Expr::RefType(_) | Expr::MutType { .. } = ast.expr(prefix.ty)
-    {
-        return Err(ElabError::not_built_yet(
-            ctx.expr_loc(key),
-            "`const` before the type of a lend",
-        ));
-    }
     let Some((mark, at)) = prefix.mark else {
         return Ok(());
     };
-    if let Some((writes, _)) = prefix.lend {
-        let why = match mark {
-            AstMark::Zero => return Ok(()),
-            // `1 Ref T` counts a copyable lend once, as `1 u64` counts a
-            // `u64` (`lang.md` 4.6).
-            AstMark::One if !writes => return Ok(()),
-            AstMark::One => "a `mut` lend is used once already: the `1` says nothing",
-            AstMark::Tracked => "a lend is an address, which is in the program: write `0`",
-            AstMark::Many => "a lend is `*` by itself or cannot be",
-        };
-        return Err(plain_prefix_error(ctx, at, why));
-    }
     // `0 (a: T, ...)` is part of the tuple type and never reaches here.
     // `tracked` holds a tuple out of the program as it holds any type, by
     // the class of the tuple (`lang.md` 1.2). Any other mark before a tuple
@@ -1320,126 +1099,6 @@ pub fn plain_prefix_error(ctx: &Ctx, at: ExprId, why: &str) -> ElabError {
         Diagnostic::new(codes::PREFIX_DOES_NOT_FIT, loc, why.to_string())
             .with_data("reason", Data::str(why)),
     )
-}
-
-/// Whether a type is a `Ptr` or holds one in a field, through its
-/// constructors and its tuple fields (`lang.md` 2.15): a cell is allocated,
-/// so no key names one.
-fn holds_a_cell(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
-    let depth = ctx.depth().0;
-    holds_a_cell_at(ctx, ty, depth, 0, &mut Vec::new())
-}
-
-/// An instance of a type former the walk of [`holds_a_cell`] went into
-/// already: the former and its arguments.
-type Instance = (TypeConId, Vec<Value>);
-
-/// The walk of [`holds_a_cell`]. `depth` is the first level no variable of
-/// `ty` has: the fields of a constructor are opened from there. A former is
-/// gone into once for each instance, since one instance may hold a `Ptr` that
-/// another does not: `Option(u64)` and `Option(Ptr(u64))`.
-fn holds_a_cell_at(
-    ctx: &mut Ctx,
-    ty: &Value,
-    depth: u32,
-    rec: u32,
-    seen: &mut Vec<Instance>,
-) -> Elab<bool> {
-    if rec >= MAX_WALK {
-        return Ok(false);
-    }
-    let next = rec.saturating_add(1);
-    let ptr = ctx.cx().signature().builtins().ptr;
-    match ctx.force(ty)? {
-        Value::Rigid(Head::Global(global), _) => Ok(Some(global) == ptr),
-        Value::TupleTy(closure, _) => {
-            let (types, depth) = open_from(ctx, &closure.env, closure.telescope, depth)?;
-            for field in &types {
-                if holds_a_cell_at(ctx, field, depth, next, seen)? {
-                    return Ok(true);
-                }
-            }
-            Ok(false)
-        }
-        Value::TypeCon(type_con, args) => {
-            let args: Vec<Value> = args.iter().cloned().collect();
-            if seen_already(ctx, seen, type_con, &args, depth)? {
-                return Ok(false);
-            }
-            seen.push((type_con, args.clone()));
-            let Some(decl) = ctx.cx().signature().type_con(type_con) else {
-                return Ok(false);
-            };
-            let count = ctx.cx().store().telescope_len(decl.params) as usize;
-            let env = Env::empty().extend(args.iter().take(count).cloned());
-            for ctor in decl.ctors.clone() {
-                let Some(fields) = ctx.cx().signature().ctor(ctor).map(|found| found.fields) else {
-                    continue;
-                };
-                let (types, depth) = open_from(ctx, &env, fields, depth)?;
-                for field in &types {
-                    if holds_a_cell_at(ctx, field, depth, next, seen)? {
-                        return Ok(true);
-                    }
-                }
-            }
-            Ok(false)
-        }
-        _ => Ok(false),
-    }
-}
-
-/// Whether the walk went into this instance of the former already: the same
-/// former at arguments that convert, with no unknown solved.
-fn seen_already(
-    ctx: &mut Ctx,
-    seen: &[Instance],
-    type_con: TypeConId,
-    args: &[Value],
-    depth: u32,
-) -> Elab<bool> {
-    let at = ConvAt {
-        depth: Lvl(depth),
-        mode: ConvMode::Full,
-        origin: Origin::CHECKER,
-    };
-    for (former, earlier) in seen {
-        if *former != type_con || earlier.len() != args.len() {
-            continue;
-        }
-        let mut same = true;
-        for (one, two) in earlier.iter().zip(args) {
-            let (cx, levels) = ctx.core_mut();
-            if !convert(cx, levels, at, one, two, &mut NoSolving)?.is_equal() {
-                same = false;
-                break;
-            }
-        }
-        if same {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// The types of a telescope under `env`, each binder a fresh variable from
-/// level `depth` on, and the first level left free after them.
-fn open_from(ctx: &Ctx, env: &Env, telescope: TelescopeId, depth: u32) -> Elab<(Vec<Value>, u32)> {
-    let binders = ctx
-        .cx()
-        .store()
-        .telescope(telescope)
-        .ok_or(CoreError::BadId)?
-        .to_vec();
-    let mut env = env.clone();
-    let mut types = Vec::with_capacity(binders.len());
-    let mut level = depth;
-    for binder in &binders {
-        types.push(ctx.eval_in(&env, binder.ty)?);
-        env = env.push(Value::var(Lvl(level)));
-        level = level.saturating_add(1);
-    }
-    Ok((types, level))
 }
 
 /// A default, elaborated under the binders before it (`lang.md` 2.3). Its
@@ -1567,17 +1226,9 @@ fn mentions(ast: &Ast, expr: ExprId, looking: Looking, depth: u32) -> bool {
         Expr::Name(name) => name.sym == sym,
         Expr::Path { base, .. } => mentions(ast, base, looking, next),
         Expr::Marked { inner, .. }
-        | Expr::Ref(inner)
         | Expr::Const(inner)
-        | Expr::RefType(inner)
-        | Expr::ConstType(inner)
-        | Expr::Mut { inner }
         | Expr::Deref(inner)
         | Expr::AddressOf(inner) => mentions(ast, inner, looking, next),
-        Expr::MutType { inner, to } => {
-            mentions(ast, inner, looking, next)
-                || to.is_some_and(|to| mentions(ast, to, looking, next))
-        }
         Expr::Index { base, index } => {
             mentions(ast, base, looking, next) || mentions(ast, index, looking, next)
         }

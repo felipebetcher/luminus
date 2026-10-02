@@ -17,12 +17,9 @@
           (call
             (name g)
             (arg
-              (mut
+              (address_of
                 (name buf)))
             (arg n
               (number 1))))
-        (expr
-          (mut
-            (name x)))
         (tail
           (name x))))))

@@ -2,6 +2,6 @@
 // The target of a write is a name and its steps (lang.md 2.1): no call and
 // no other expression stands there.
 
-f = function (p: Mut Buf) {
+f = function (p: Ref(Buf)) {
     mut g(p).count = 1;   //~ ERROR LUS0001 a write goes to a path: a name and its steps
 };

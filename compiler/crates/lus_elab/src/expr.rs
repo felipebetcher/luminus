@@ -9,7 +9,7 @@ use lus_core::ids::Origin;
 use lus_core::ids::TermId;
 use lus_core::ids::{Class, GlobalId};
 use lus_core::nat::BigUint;
-use lus_core::term::{LendKind, PiClass, SortClass, Term};
+use lus_core::term::{PiClass, SortClass, Term};
 use lus_core::value::{Env, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -17,6 +17,7 @@ use lus_syntax::ast::{Expr, ExprId, Ident, Mark as AstMark};
 
 use crate::block;
 use crate::call;
+use crate::content::Coercion;
 use crate::ctx::{ClassCheck, Ctx, DeferredCast, Position};
 use crate::equal_types::{self, Cast};
 use crate::error::{CastFailure, Elab, ElabError};
@@ -30,7 +31,6 @@ use crate::opened;
 use crate::operator;
 use crate::path;
 use crate::tuple;
-use crate::twins::Coercion;
 use crate::unify::Mismatch;
 
 /// Elaborates an expression against the type its place asks for.
@@ -40,9 +40,6 @@ use crate::unify::Mismatch;
 /// type of class `1` is no member of `0 Type`, wherever it stands.
 pub fn check(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
     if let Some(term) = crate::loops::exit_leaf(ctx, expr, expected)? {
-        return Ok(term);
-    }
-    if let Some(term) = crate::writers::exit_leaf(ctx, expr)? {
         return Ok(term);
     }
     if let Some((term, found)) = crate::block::bound_part_use(ctx, expr)? {
@@ -69,7 +66,6 @@ pub fn check(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
             sort,
             types,
             names,
-            when_static: None,
             kept: None,
         });
     }
@@ -106,12 +102,12 @@ fn check_form(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
     }
     // A value of `T` where a `Content(T)` is asked is its `.Init`, and so is
     // a constructor of `T` there (`lang.md` 2.10).
-    if let Some(elem) = crate::twins::content_elem(ctx, expected)? {
+    if let Some(elem) = crate::content::content_elem(ctx, expected)? {
         match value_for_content(ctx, expr, expected)? {
             ForContent::Wrap => {
                 let origin = ctx.origin_of_expr(expr);
                 let term = check(ctx, expr, &elem)?;
-                return crate::twins::init_term(ctx, &elem, term, origin);
+                return crate::content::init_term(ctx, &elem, term, origin);
             }
             ForContent::Infer => {
                 let (term, found) = infer(ctx, expr)?;
@@ -258,7 +254,7 @@ fn check_list(ctx: &mut Ctx, expr: ExprId, literal: Literal, expected: &Value) -
             "a list literal takes its type from where it is used: write the type",
         ));
     }
-    let elem = match crate::twins::list_elem(ctx, &forced)? {
+    let elem = match crate::content::list_elem(ctx, &forced)? {
         Some(elem) => elem,
         None => ctx.fresh_type_meta(origin)?.1,
     };
@@ -278,14 +274,14 @@ fn check_list(ctx: &mut Ctx, expr: ExprId, literal: Literal, expected: &Value) -
         }
         Literal::Repeat(value, count) => {
             let item = check(ctx, value, &elem)?;
-            let nat = crate::twins::nat_type(ctx)?;
+            let nat = crate::content::nat_type(ctx)?;
             let was = ctx.set_position(Position::Erased);
             let count = check(ctx, count, &nat);
             ctx.set_position(was);
             ctx.add(Term::Repeat(elem_term, item, count?), origin)
         }
     };
-    let found = crate::twins::list_type(ctx, elem)?;
+    let found = crate::content::list_type(ctx, elem)?;
     check_against(ctx, term, &found, expected, origin)
 }
 
@@ -344,7 +340,7 @@ fn check_array(
         }
         Literal::Repeat(value, count) => {
             let item = check(ctx, value, &elem)?;
-            let nat = crate::twins::nat_type(ctx)?;
+            let nat = crate::content::nat_type(ctx)?;
             let was = ctx.set_position(Position::Erased);
             let count = check(ctx, count, &nat);
             ctx.set_position(was);
@@ -376,9 +372,6 @@ pub fn check_against(
     expected: &Value,
     origin: Origin,
 ) -> Elab<TermId> {
-    // A lend type asked for whose cell is still to be found takes the cell of
-    // the lend given (`lang.md` 4.6).
-    let expected = &crate::lends::settled_expected(ctx, found, expected, origin)?;
     // An array in an erased position is the list of the contents of its
     // cells (`lang.md` 2.10), so a list stands there for one.
     if let Some((cells, len)) = crate::memory::content_of_array(ctx, expected)?
@@ -398,16 +391,16 @@ pub fn check_against(
     if let Some(packed) = crate::some::pack_found(ctx, term, found, expected, origin)? {
         return Ok(packed);
     }
-    match crate::twins::coercion(ctx, found, expected)? {
+    match crate::content::coercion(ctx, found, expected)? {
         Coercion::Itself => {}
         Coercion::Init(elem) => {
             let term = check_against(ctx, term, found, &elem, origin)?;
-            return crate::twins::init_term(ctx, &elem, term, origin);
+            return crate::content::init_term(ctx, &elem, term, origin);
         }
         Coercion::Contents(elem) => {
-            let list = crate::twins::list_type(ctx, elem.clone())?;
+            let list = crate::content::list_type(ctx, elem.clone())?;
             let term = check_against(ctx, term, found, &list, origin)?;
-            return crate::twins::contents_term(ctx, &elem, term, origin);
+            return crate::content::contents_term(ctx, &elem, term, origin);
         }
     }
     let failed = match ctx.unify(origin, found, expected) {
@@ -585,9 +578,7 @@ fn marked(ctx: &mut Ctx, expr: ExprId, mark: AstMark, inner: ExprId) -> Elab<(Te
     match (mark, ctx.expr(inner)) {
         (_, Expr::Type) => sort_of_class(ctx, expr, sort_class(mark)),
         // `c const Type` is `c Type` (`lang.md` 2.15).
-        (_, Expr::Const(under) | Expr::ConstType(under))
-            if matches!(ctx.expr(under), Expr::Type) =>
-        {
+        (_, Expr::Const(under)) if matches!(ctx.expr(under), Expr::Type) => {
             sort_of_class(ctx, expr, sort_class(mark))
         }
         (_, Expr::TypeDef(id)) => {
@@ -661,28 +652,20 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
         // that type; anywhere else it stands inside a larger type, since the
         // head of a binder's type reads its own (`lang.md` 1.2 and 4.6).
         Expr::Marked { mark, inner } => marked(ctx, expr, mark, inner),
-        // A lend of a cell, and the type of one (`lang.md` 4.6).
-        Expr::Ref(inner) => crate::lends::infer_lend(ctx, expr, LendKind::Ref, inner),
-        Expr::Mut { inner } => crate::lends::infer_lend(ctx, expr, LendKind::Mut, inner),
         // `const` before a type is the type of its computed values, and
         // before any other expression it computes it (`lang.md` 2.15). The
         // type stands at the head of a binder's type or of a result, which
         // read it themselves, so here it is `const Type`, which is `Type`,
         // or it stands inside a larger type.
-        Expr::Const(inner) | Expr::ConstType(inner) if matches!(ctx.expr(inner), Expr::Type) => {
-            infer(ctx, inner)
-        }
+        Expr::Const(inner) if matches!(ctx.expr(inner), Expr::Type) => infer(ctx, inner),
         Expr::Const(inner) => constant(ctx, expr, inner, None),
-        Expr::RefType(inner) => crate::lends::lend_type(ctx, expr, inner, LendKind::Ref, None),
-        Expr::MutType { inner, to } => crate::lends::lend_type(ctx, expr, inner, LendKind::Mut, to),
-        Expr::ConstType(_) => Err(function::plain_prefix_error(ctx, expr, CONST_AT_THE_HEAD)),
         Expr::Deref(base) => match memory_path(ctx, expr)? {
             Some(found) => Ok(found),
             None => path::infer_deref(ctx, expr, base),
         },
-        Expr::Index { .. } => match memory_path(ctx, expr)? {
+        Expr::Index { base, .. } => match memory_path(ctx, expr)? {
             Some(found) => Ok(found),
-            None => Err(ElabError::not_implemented(ctx.expr_loc(expr), "an index")),
+            None => Err(not_an_array(ctx, expr, base)),
         },
         Expr::List(_) | Expr::Repeat { .. } => Err(ElabError::cannot_infer(
             ctx.expr_loc(expr),
@@ -727,14 +710,33 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
     }
 }
 
-/// A path that names a cell in memory, read: where an address is a value by
-/// the rules of `memory.rs`, and by those of `places.rs` in a library that
-/// declares no `Ref` (`lang.md` 2.10).
+/// LUS2011 for an index step on what is no array (`lang.md` 2.10). A base
+/// that has an error of its own gives that one.
+fn not_an_array(ctx: &mut Ctx, expr: ExprId, base: ExprId) -> ElabError {
+    let ty = match infer(ctx, base) {
+        Ok((_, ty)) => ty,
+        Err(error) => return error,
+    };
+    let loc = ctx.expr_loc(expr);
+    let names = ctx.names();
+    let shown = ctx.show(&ty, &names);
+    ElabError::of(
+        Diagnostic::new(
+            codes::NO_SUCH_FIELD,
+            loc,
+            format!("this value has no cells to index: its type is `{shown}`"),
+        )
+        .with_data("type", Data::str(shown)),
+    )
+}
+
+/// A path that names a cell in memory, read (`lang.md` 2.10). A library that
+/// declares no `Ref` has no such path.
 fn memory_path(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<(TermId, Value)>> {
     if crate::memory::addresses_are_values(ctx) {
         return crate::memory::read(ctx, expr);
     }
-    crate::places::read_path(ctx, expr)
+    Ok(None)
 }
 
 /// A name in `check`. A bare name is never a constructor (`lang.md` 2.3).

@@ -111,9 +111,9 @@ pub fn check_lambda(
 
     let outer = ctx.locals_len();
     // What the statement around the lambda changes is bound after that
-    // statement. A lambda captures erased variables only and no lend
-    // (`lang.md` 2.5), so every cell its body changes is its own, and
-    // what the body changed or owes ends with it.
+    // statement. A lambda captures erased variables only (`lang.md` 2.5),
+    // so every local its body changes is its own, and what the body
+    // changed or owes ends with it.
     let aside = ctx.take_rebinds(0);
     let ran = ctx.set_body_runs(runs);
     let around = ctx.enter_body(tracked);

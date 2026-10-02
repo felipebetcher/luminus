@@ -107,7 +107,7 @@ fn shown(diagnostics: &[Diagnostic]) -> Vec<String> {
 }
 
 /// The names the checker knows by name (`lang.md` 2.11) are found in the
-/// real library: what an operator, a fuel, a cell and a string literal stand
+/// real library: what a fuel, a cell, an address and a string literal stand
 /// for, each set when its module defines it.
 #[test]
 fn the_names_the_checker_knows_are_found_in_the_library() {
@@ -129,11 +129,6 @@ fn the_names_the_checker_knows_are_found_in_the_library() {
             ("wf_lex", builtins.wf_lex.is_some()),
             ("Lex", builtins.lex.is_some()),
             ("Lt", builtins.lt.is_some()),
-            ("add_u64", builtins.add_u64.is_some()),
-            ("sub_u64", builtins.sub_u64.is_some()),
-            ("half_u64", builtins.half_u64.is_some()),
-            ("lt_u64", builtins.lt_u64.is_some()),
-            ("eq_u64", builtins.eq_u64.is_some()),
             ("Str", builtins.str_type.is_some()),
             ("Host", builtins.host.is_some()),
             ("sym", builtins.sym.is_some()),
@@ -141,15 +136,16 @@ fn the_names_the_checker_knows_are_found_in_the_library() {
             ("cong", builtins.cong.is_some()),
             ("cast", builtins.cast.is_some()),
             ("nat_inj", builtins.nat_inj.is_some()),
-            ("Ptr", builtins.ptr.is_some()),
             ("Content", builtins.content.is_some()),
             ("contents", builtins.contents.is_some()),
-            ("Place", builtins.place.is_some()),
             ("Uninit", builtins.uninit.is_some()),
             ("Init", builtins.init.is_some()),
-            ("static", builtins.static_region.is_some()),
-            ("heap", builtins.heap.is_some()),
-            ("stack", builtins.stack.is_some()),
+            ("Full", builtins.full.is_some()),
+            ("Ref", builtins.ref_type.is_some()),
+            ("Part", builtins.part.is_some()),
+            ("Access", builtins.access.is_some()),
+            ("read", builtins.read.is_some()),
+            ("write", builtins.write.is_some()),
         ];
         let missing: Vec<&str> = set
             .iter()

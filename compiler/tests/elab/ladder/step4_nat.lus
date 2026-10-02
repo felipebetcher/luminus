@@ -4,24 +4,31 @@
 // This file and machine.lus are in scope in every file: their `pub` names are
 // bare, below the file's own names.
 //
-// Every type has a class: `0` exists only for the checker, `1` is used exactly
-// once at runtime, `*` is copied freely. A declared type writes its class. A
-// `type` has the largest class of its fields, or the class written before the
-// word `type`. A function whose result is of class `0` or is a type is erased:
-// a lemma, a spec function or a type former. `nth` returns a bare `T`, so it is
-// written `0 function` to be erased whatever `T` is.
+// Every type has a class (lang.md 1.1): `*` is in the program and copied, `1`
+// is in the program and used once, `tracked` is used once and has no bytes,
+// `0` exists only for the checker. A declared type writes its class. A `type`
+// has the class its fields give, or the class written before the word `type`.
+// A function whose result is of class `0` or is a type, and that takes nothing
+// used once, is erased: a lemma, a spec function or a type former. `nth`
+// returns a bare `T`, so it is written `0 function` to be erased whatever `T`
+// is.
 //
 // A call of an erased function is positional. A parameter whose name occurs in
 // the type of a later parameter or in the result, bare or under a constructor
 // or a type, is implicit: the checker finds it, and the call names it when it
 // cannot. An occurrence under a defined function does not count: `index` in
 // `Lt(index, length(items))` stays positional. A call of a function that runs
-// names its runtime arguments and finds its erased ones.
+// names its binders in the program, and its tokens and its erased binders are
+// found (lang.md 2.3).
 //
 // Every lemma here has a body. The only assumptions of the library are its
 // `extern` declarations.
 
-pub Unit = * type { pub Unit };
+// Unit has one value, which holds nothing. It is of class `0`, and `0` before
+// `type` says so of a type with no field: where a type is chosen by a `match`,
+// the branch that holds no token and no fact is Unit, and a binder of that
+// type takes nothing and gives nothing (lang.md 4.8, 4.10).
+pub Unit = 0 type { pub Unit };
 pub Empty = type { };
 
 // Not(P) is the type of functions from a proof of P to the empty type.
@@ -69,8 +76,8 @@ pub cong = function (
 };
 
 // Transport: give `value` the type Family(to) using a proof that from = to.
-// Eq has one constructor and no fields, so matching an erased Eq is allowed in
-// runtime code. It compiles to `value`.
+// Eq has one constructor and no fields, so code that runs may match on an
+// erased Eq (lang.md 1.3, rule 5). It compiles to `value`.
 pub cast = function (
     T: Type,
     from: 0 T,
@@ -86,8 +93,10 @@ pub cast = function (
 
 // ---- Option and decisions --------------------------------------------------
 // Option and Result have the class of what they hold: Option(u64) is copied,
-// Option(Heap) is used once, Option(Lt(a, b)) is erased. Dec and Maybe are of
-// class `*` whatever they hold: their tag runs and their proofs are erased.
+// Option(Lt(a, b)) is erased, and an Option of a token is used once and is in
+// the program, since only its tag says which of the two it is (lang.md 2.4).
+// Dec and Maybe are of class `*` whatever they hold: their tag runs and their
+// proofs are erased.
 
 pub Option = type (T: Type) {
     pub None,
@@ -101,29 +110,49 @@ pub Result = type (T: Type, E: Type) {
     pub Error(reason: E),
 };
 
-// A runtime decision about an erased proposition. Both fields are erased, and
-// `*` before `type` says that the tag runs: at runtime Dec(P) is a boolean
-// whose meaning the checker remembers.
+// A decision that runs about an erased proposition. Both fields are erased,
+// and `*` before `type` says that the tag runs: in the program Dec(P) is a
+// boolean whose meaning the checker remembers.
 pub Dec = * type (P: 0 Type) {
     pub Yes(proof: P),
     pub No(refutation: Not(P)),
 };
 
-// A proof that a runtime test may give, or not. An Option of a proof is erased
-// with the proof, so a runtime `match` cannot take it apart. `*` before `type`
-// says that the tag runs, as it does for Dec. `.No` carries nothing: the test
-// failed, and that refutes nothing.
+// A proof that a test that runs may give, or not. An Option of a proof is
+// erased with the proof, so a `match` that runs cannot take it apart. `*`
+// before `type` says that the tag runs, as it does for Dec. `.No` carries
+// nothing: the test failed, and that refutes nothing.
 pub Maybe = * type (P: 0 Type) {
     pub Yes(proof: P),
     pub No,
 };
 
+// A yes or a no of the specification. It is of class `0`: a function to Bool
+// says something of an erased value, as Reads and Writes of atomic.lus say
+// what a memory order has in it, and a type chooses by a `match` on it. A test
+// that runs gives a Dec or a Maybe.
+pub Bool = 0 type { pub Yes, pub No };
+
 // ---- No size ---------------------------------------------------------------
-// NoSize(T) says that a T occupies nothing at runtime. A hole fills it by
-// looking at T (lang.md 3.3). A declaration whose content is generic states it
-// of that content.
+// NoSize(T) says that a T occupies nothing when the program runs. A hole fills
+// it by looking at T (lang.md 3.3). A type of class `tracked` or `0` has no
+// size, so a generic declaration says it of a type variable by its sort,
+// `P: tracked Type`, and takes no proof.
 
 pub extern NoSize: function (T: Type) -> 0 Type;
+
+// Splits(T) says that every token a T holds has a part, so that a T may be
+// held by two at once: an access to a cell of T is split by part only under it
+// (memory.lus). A hole fills it by looking at T, as it fills NoSize.
+pub extern Splits: function (T: Type) -> 0 Type;
+
+// Objective(P) says that a P does not depend on what a thread has seen: what
+// one thread holds of it, any other thread holds as it is (lang.md 3.8). It is
+// what the content of an invariant that any thread opens has to be, and what
+// moves between two threads with no memory order (invariant.lus, atomic.lus).
+// A hole fills it by looking at P, as it fills NoSize. `P: tracked Type`: only
+// what has no bytes is asked.
+pub extern Objective: function (P: tracked Type) -> 0 Type;
 
 // ---- Natural numbers -------------------------------------------------------
 // Nat is the number the checker reasons with. It is of class `0`: it only ever
@@ -131,8 +160,9 @@ pub extern NoSize: function (T: Type) -> 0 Type;
 // declared unary and the checker keeps closed values in binary, so `3` and
 // .Succ(.Succ(.Succ(.Zero))) are the same value.
 //
-// add, sub and half are the functions a hole `_` interprets (lang.md 3.1). The
-// lemmas about Le below are proved by hand. New code writes `_`.
+// add, sub and half are the functions a hole `_` interprets (lang.md 3.1), with
+// div and rem by a literal, and pow2 at a closed width is a closed number to
+// it. The lemmas about Le below are proved by hand. New code writes `_`.
 
 pub Nat = type {
     pub Zero,
@@ -160,7 +190,7 @@ pub sub = function (a: Nat, b: Nat) -> Nat {
     }
 };
 
-// n / 2, rounded down. Recursion is two steps at a time. The spec of half_u64.
+// n / 2, rounded down. Recursion is two steps at a time.
 pub half = function (n: Nat) -> Nat {
     match n {
         .Zero { .Zero }
@@ -172,3 +202,109 @@ pub half = function (n: Nat) -> Nat {
         }
     }
 };
+
+// 2 to the power w: one past the largest value of an unsigned integer of width
+// w. `w` occurs nowhere else, so it is positional: pow2(64). On a closed width
+// the checker computes it in binary, so pow2(64) is the literal
+// 18446744073709551616 (lang.md 2.11).
+pub pow2 = function (w: Nat) -> Nat {
+    match w {
+        .Zero { 1 }
+        .Succ(w1) { add(self(w1), self(w1)) }
+    }
+};
+
+// The product. It is the spec of `*`, and a product of two numbers that are
+// not closed is an atom to a hole (lang.md 3.1).
+pub mul = function (a: Nat, b: Nat) -> Nat {
+    match a {
+        .Zero { .Zero }
+        .Succ(a1) { add(b, self(a1, b)) }
+    }
+};
+
+// One step of a division by d + 1 for each unit of `a`. `u` counts down from
+// `d`, and each time it is at zero one more quotient is counted and it starts
+// again. div_count gives the quotients counted, and rem_count what `u` is at
+// the end: `d` less the remainder.
+div_count = function (a: Nat, d: Nat, q: Nat, u: Nat) -> Nat {
+    match a {
+        .Zero { q }
+        .Succ(a1) {
+            match u {
+                .Zero { self(a1, d, .Succ(q), d) }
+                .Succ(u1) { self(a1, d, q, u1) }
+            }
+        }
+    }
+};
+
+rem_count = function (a: Nat, d: Nat, u: Nat) -> Nat {
+    match a {
+        .Zero { u }
+        .Succ(a1) {
+            match u {
+                .Zero { self(a1, d, d) }
+                .Succ(u1) { self(a1, d, u1) }
+            }
+        }
+    }
+};
+
+// The quotient, rounded down, and the remainder. Both are total: div(a, 0) is
+// 0 and rem(a, 0) is `a`. What divides on the machine owes that the divisor is
+// not zero (machine.lus).
+pub div = function (a: Nat, b: Nat) -> Nat {
+    match b {
+        .Zero { .Zero }
+        .Succ(d) { div_count(a, d, .Zero, d) }
+    }
+};
+
+pub rem = function (a: Nat, b: Nat) -> Nat {
+    match b {
+        .Zero { a }
+        .Succ(d) { sub(d, rem_count(a, d, d)) }
+    }
+};
+
+// The three operations on bits, and one of them on two bits: `a` and `b` are 0
+// or 1.
+pub Bitwise = type { pub And, pub Or, pub Xor };
+
+bit = function (op: Bitwise, a: Nat, b: Nat) -> Nat {
+    match op {
+        .And {
+            match a {
+                .Zero { .Zero }
+                .Succ(_) { b }
+            }
+        }
+        .Or {
+            match a {
+                .Zero { b }
+                .Succ(_) { 1 }
+            }
+        }
+        .Xor {
+            match a {
+                .Zero { b }
+                .Succ(_) { sub(1, b) }
+            }
+        }
+    }
+};
+
+// The operation on the low `w` bits of two numbers, bit by bit. It is the spec
+// of `&`, `|` and `^`. It is an atom to a hole: what a program needs of it is
+// a lemma.
+pub bitwise = function (op: Bitwise, w: Nat, a: Nat, b: Nat) -> Nat {
+    match w {
+        .Zero { .Zero }
+        .Succ(w1) {
+            rest = self(op, w1, half(a), half(b));
+            add(bit(op, rem(a, 2), rem(b, 2)), add(rest, rest))
+        }
+    }
+};
+
