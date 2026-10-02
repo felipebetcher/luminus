@@ -331,6 +331,51 @@ pub fn cast_along(
     Ok(Some((made, made_ty)))
 }
 
+/// A term of the type `family(from)` as a term of the type `family(to)`,
+/// along a proof that the two are equal (`lang.md` 3.4): a call of `cast`
+/// of the prelude, whose family is written here from what `family` gives
+/// at a variable. It is the cast of a token along an equation that no one
+/// argument of its type former holds: the length of an array stands in the
+/// type of its cell and in its address at once. `None` where the prelude
+/// has no `cast`.
+pub fn cast_over(
+    ctx: &mut Ctx,
+    origin: Origin,
+    term: TermId,
+    ty: &Value,
+    (from, to): (&Value, &Value),
+    family: &dyn Fn(&mut Ctx, &Value) -> Elab<Value>,
+    proof: TermId,
+) -> Elab<Option<TermId>> {
+    let Some(cast) = ctx.cx().signature().builtins().cast else {
+        return Ok(None);
+    };
+    let ty_term = ctx.quote(ty)?;
+    let from_term = ctx.quote(from)?;
+    let to_term = ctx.quote(to)?;
+    // The body of the family stands under one binder more.
+    let here = ctx.locals_len();
+    let name = ctx.no_name();
+    let level = ctx.push_bound(None, name, ty.clone(), Some(Mark::Erased));
+    let body = family(ctx, &Value::var(level)).and_then(|value| ctx.quote(&value));
+    ctx.truncate_locals(here);
+    let body = body?;
+    let (mark, implicit) = family_binder(ctx, cast);
+    let telescope = ctx.cx_mut().store_mut().add_telescope(&[Binder::new(
+        name,
+        ty_term,
+        Written::from_mark(mark),
+        implicit,
+    )]);
+    let family = ctx.add(Term::Lam(telescope, body), origin);
+    Ok(Some(call(
+        ctx,
+        cast,
+        &[ty_term, from_term, to_term, family, term, proof],
+        origin,
+    )))
+}
+
 /// The step of each differing position, left to right, or what makes the
 /// checker try nothing else at one of them.
 ///

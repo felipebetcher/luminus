@@ -1,0 +1,6 @@
+error[LUS4005]: a read of a cell that is not full: `access` asks `p` whole, and `p.y` is uninit: a record is whole when each of its fields holds a value
+ --> main.lus:5:111
+  |
+5 | pub half = function (p: Ref(Point), access: Access(p, .Uninit)) -> (after: 0 Point, access: Access(p, after)) {
+  |                                                                                                               ^
+  = path: p.y

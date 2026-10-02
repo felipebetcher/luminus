@@ -1,0 +1,8 @@
+error[LUS4022]: a value that holds tokens is opened outside its module: the cell of `wide` is inside `s`, a `shapes.Size`, which only `shapes.lus` opens
+ --> main.lus:6:15
+  |
+6 |     value = s.wide;
+  |               ^^^^
+  = binder: wide
+  = content: s
+  = module: shapes.lus

@@ -1,0 +1,7 @@
+error[LUS4019]: an access is not whole: `half` needs part 1/2: 1/4 is here
+  --> main.lus:12:5
+   |
+12 |     keep_half(at = p);
+   |     ^^^^^^^^^^^^^^^^^
+   = binder: half
+   = part: 1/4

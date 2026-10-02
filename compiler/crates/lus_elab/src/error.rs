@@ -56,6 +56,12 @@ pub enum ElabError {
     /// elaborated again with the content forgotten in front of it; where no
     /// statement stands around it, it is the error it carries.
     Forget(Box<crate::memory::Forgetting>),
+    /// A request for a token that a move of the checker answers: a cut, a
+    /// mend, a split or a join of the tokens in scope (`lang.md` 4.6). The
+    /// statement it stands in is elaborated again with the move in front
+    /// of it; where no statement stands around it, it is the error it
+    /// carries.
+    Move(Box<crate::moves::Move>),
 }
 
 /// A cast of `lang.md` 3.4 whose equation did not hold: the mismatch the value
@@ -164,6 +170,7 @@ impl Ctx<'_> {
             ElabError::NotChecked(_) => None,
             ElabError::Open(opening) => Some(opening.otherwise.clone()),
             ElabError::Forget(forgetting) => Some(forgetting.otherwise.clone()),
+            ElabError::Move(made) => Some(made.otherwise.clone()),
         }
     }
 

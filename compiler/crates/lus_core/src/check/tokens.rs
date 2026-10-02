@@ -1184,6 +1184,80 @@ pub fn form_type_owing(
     Ok(judged.map_err(|refused| (refused, owed)))
 }
 
+/// One piece of the cut of an access to a record by field.
+#[derive(Clone, Debug)]
+pub struct CutPiece {
+    /// The number of its field.
+    pub field: u32,
+    /// The name of its field.
+    pub name: Name,
+    /// Its type: the access to the cell of the field, or the token the
+    /// field is.
+    pub ty: Value,
+    /// True for the access to the cell of a field in the program.
+    pub cell: bool,
+    /// How many fields the type of that cell leaves out: the cell holds
+    /// the tuple of them and then of the field.
+    pub left_out: u32,
+}
+
+/// What the cut of a token of type `access`, an `Access` to a record, gives
+/// for each field that is not erased, in order, under the binders of
+/// `locals`. It is what a mend to that content takes after the shell.
+pub fn cut_pieces(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    access: &Value,
+    rec: u32,
+) -> Result<Result<Vec<CutPiece>, Refused>, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let names = Names::of(cx)?;
+    let mut at = At {
+        cx,
+        levels,
+        locals,
+        names,
+        rec: rec.saturating_add(1),
+        owed: None,
+    };
+    let whole = token(at.cx, access, names.access, at.rec)?;
+    if record_of(at.cx, &whole.ty, Under::Fresh(at.depth()), at.rec)?.is_none() {
+        return Err(CoreError::Malformed);
+    }
+    let pieces = match at.pieces(&whole)? {
+        Ok(pieces) => pieces,
+        Err(refused) => return Ok(Err(refused)),
+    };
+    let mut out = Vec::with_capacity(pieces.len());
+    for piece in &pieces {
+        let ty = at.piece_type(piece, &whole.part)?;
+        let (field, name, cell) = match piece {
+            Piece::Cell { field, name, .. } => (*field, *name, true),
+            Piece::Token { field, name, .. } => (*field, *name, false),
+        };
+        let left_out = match cell {
+            true => {
+                let depth = at.depth();
+                cell_of(at.cx, depth, &whole.ty, field, at.rec)?
+                    .left_out
+                    .len()
+            }
+            false => 0,
+        };
+        out.push(CutPiece {
+            field: count(field),
+            name,
+            ty,
+            cell,
+            left_out: count(left_out),
+        });
+    }
+    Ok(Ok(out))
+}
+
 /// The type of the cell of a field of the record a cell of type `cell`
 /// holds, under `depth` variables: the type of the field, or the tuple type
 /// of what it names and of the field. `None` when the cell holds no record,
@@ -1202,6 +1276,27 @@ pub fn cell_type(
         return Ok(None);
     }
     cell_of(cx, depth, cell, field as usize, rec).map(|cell| Some(cell.ty))
+}
+
+/// Whether the cell of a field of the record a cell of type `cell` holds
+/// leaves other fields out (`lang.md` 2.10): the type of the field names
+/// them, so the type of its cell is the some-type [`cell_type`] gives, and
+/// the field is the value of it. `false` when the cell holds no record, or
+/// one with no such field.
+pub fn names_others(
+    cx: &mut Cx,
+    depth: Lvl,
+    cell: &Value,
+    field: u32,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    let Some(record) = record_of(cx, cell, Under::Fresh(depth), rec)? else {
+        return Ok(false);
+    };
+    if record.fields() <= field as usize {
+        return Ok(false);
+    }
+    Ok(!record.left_out(cx, depth, field as usize, rec)?.is_empty())
 }
 
 /// Whether a path names the frame mark of a cell: the field a `Cell` gives

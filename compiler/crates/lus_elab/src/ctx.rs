@@ -1857,6 +1857,22 @@ impl<'s> Ctx<'s> {
         self.requests.push(request);
     }
 
+    /// The requests that wait.
+    pub fn waiting_requests(&self) -> &[crate::tokens::Request] {
+        &self.requests
+    }
+
+    /// Lets every request that waits see the locals from `from` on: what a
+    /// move of the checker brings into scope after the request was made is
+    /// a candidate for it (`lang.md` 4.6).
+    pub fn requests_see_from(&mut self, from: usize) {
+        for request in &mut self.requests {
+            if request.after.is_none() {
+                request.after = Some(from);
+            }
+        }
+    }
+
     /// Counts one more token that a call asked.
     pub fn count_asked_token(&mut self) {
         self.asked_tokens = self.asked_tokens.saturating_add(1);

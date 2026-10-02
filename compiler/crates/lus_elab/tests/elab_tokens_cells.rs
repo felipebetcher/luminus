@@ -648,22 +648,22 @@ fn a_write_over_a_value_used_once_is_refused() {
 
 /// A field step goes through a `Ref` (`lang.md` 2.10): `p.x` is the cell of
 /// the field `x` inside the cell `p` points to, and its read asks the
-/// access to that cell. Cutting the access to the record by field is a move
-/// of the checker that is not built.
+/// access to that cell. The access to the record is cut by field, and
+/// mended where the result asks it.
 #[test]
-fn a_field_through_an_address_asks_a_cut_that_is_not_built() {
-    let out = refused(
-        "a_field_through_an_address_asks_a_cut_that_is_not_built",
-        "LUS9001",
+fn a_field_through_an_address_is_read_through_a_cut() {
+    let out = accepted(
+        "a_field_through_an_address_is_read_through_a_cut",
         "Point = type { Point(x: u64, y: u64) };\n\
-         pub get = function (p: Ref(Point), old: 0 Point, access: Access(p, old)) -> (got: u64, access) {\n\
+         get = function (p: Ref(Point), old: 0 Point, access: Access(p, old)) -> (got: u64, access) {\n\
          \x20   value = p.x;\n\
          \x20   (got = value)\n\
          };\n",
     );
+    assert!(out.dump.contains("= cut(access)"), "{}", out.dump);
     assert!(
-        out.text.contains("cutting an access by field"),
+        out.dump.contains("= mend(Init(Point, old),"),
         "{}",
-        out.text
+        out.dump
     );
 }

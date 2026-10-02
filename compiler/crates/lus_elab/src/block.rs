@@ -1477,10 +1477,10 @@ pub fn infer_block(
 
 /// The statements of a block, in order.
 ///
-/// A request of the first statement may need a token in scope taken apart
-/// (`lang.md` 4.6). That is a pattern binding in front of the statement, so
-/// the statement is elaborated again under it, from the scope as it stood
-/// before the first attempt.
+/// A request of the first statement may need a token in scope taken apart,
+/// or a move of the checker (`lang.md` 4.6). That is written in front of
+/// the statement, so the statement is elaborated again under it, from the
+/// scope as it stood before the first attempt.
 fn statements(
     ctx: &mut Ctx,
     block: ExprId,
@@ -1488,30 +1488,9 @@ fn statements(
     tail: Option<ExprId>,
     expected: &Value,
 ) -> Elab<TermId> {
-    if !crate::tokens::holds_any(ctx) {
-        return statements_in_scope(ctx, block, stmts, tail, expected);
-    }
-    let checkpoint = ctx.checkpoint();
-    let changes = ctx.changes_mark();
-    match statements_in_scope(ctx, block, stmts, tail, expected) {
-        Err(ElabError::Open(opening)) => {
-            ctx.rewind(checkpoint);
-            ctx.changes_back(changes);
-            crate::tokens::open(ctx, &opening, expected, &mut |ctx| {
-                statements(ctx, block, stmts, tail, expected)
-            })
-        }
-        // A content that a request asks empty is forgotten in front of the
-        // statement, which is elaborated again after it (`lang.md` 2.10).
-        Err(ElabError::Forget(forgetting)) => {
-            ctx.rewind(checkpoint);
-            ctx.changes_back(changes);
-            crate::memory::forget(ctx, &forgetting, &mut |ctx| {
-                statements(ctx, block, stmts, tail, expected)
-            })
-        }
-        other => other,
-    }
+    crate::moves::retried(ctx, expected, &mut |ctx| {
+        statements_in_scope(ctx, block, stmts, tail, expected)
+    })
 }
 
 /// The statements of a block, in the scope as it stands. Each one is a

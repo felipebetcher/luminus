@@ -1,0 +1,9 @@
+Point : Type
+Point = Point
+seven : function (at: Ref(u64), old: 0 u64, access: Access(u64, at, Init(u64, old), 1)) -> (access'1: Access(u64, at, Init(u64, 7), 1))
+roles seven(at named, old implicit, access found)
+seven = function (at: Ref(u64), old: 0 u64, access: Access(u64, at, Init(u64, old), 1)) { { at.deref: (access'1: Access(u64, at, Init(u64, 7), 1)) = set(u64, at, Init(u64, old), access, 7); (at.deref.access); }; }
+caller : function (p: Ref(Point), old: 0 Point, access: Access(Point, p, Init(Point, old), 1)) -> (access'1: Access(Point, p, Init(Point, Point(7, old.y)), 1))
+roles caller(p named, old implicit, access found)
+caller = function (p: Ref(Point), old: 0 Point, access: Access(Point, p, Init(Point, old), 1)) { match old as _ return (access'1: Access(Point, p, Init(Point, Point(7, old.y)), 1)) { Point(old.x, old.y) with (_: 0 Eq(Point, old, Point(old.x, old.y))) => { p.cut: (_'1: Shell(Point, p, Init(Point, old), 1), x: Access(u64, p.x.ref, Init(u64, old.x), 1), y: Access(u64, p.y.ref, Init(u64, old.y), 1)) = cut(access); match p.cut as _'1 return (access'1: Access(Point, p, Init(Point, Point(7, old.y)), 1)) { (the shell of p, p.x, p.y) with (_'1: 0 Eq((_'1: Shell(Point, p, Init(Point, old), 1), x: Access(u64, p.x.ref, Init(u64, old.x), 1), y: Access(u64, p.y.ref, Init(u64, old.y), 1)), p.cut, (the shell of p, p.x, p.y))) => { p.x.ref: Ref(u64) = p.x.ref; { seven(at = p.x.ref): (access'1: Access(u64, p.x.ref, Init(u64, 7), 1)) = seven(p.x.ref, old.x, p.x); { p.access: Access(Point, p, Init(Point, Point(7, old.y)), 1) = mend(Init(Point, Point(7, old.y)), the shell of p, seven(at = p.x.ref).access, p.y); (p.access); }; }; }, }; }, }; }
+roles Point.Point(x named, y named)

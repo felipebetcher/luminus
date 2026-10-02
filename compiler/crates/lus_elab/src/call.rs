@@ -1010,6 +1010,7 @@ fn requests(
             within: ctx.building().map(str::to_string),
             own: own.clone(),
             fact,
+            after: None,
         });
     }
     Ok(())
@@ -1067,6 +1068,44 @@ pub fn apply_named(
         return Err(ElabError::Core(CoreError::Malformed));
     };
     let binders = Binders::of(&closure);
+    let given = apply_binders(ctx, &binders, entries, origin, name)?;
+    let fun = ctx.add(Term::Global(global), origin);
+    let range = ctx.cx_mut().store_mut().add_terms(&given.terms);
+    let term = ctx.add(Term::App(fun, range), origin);
+    let result = ctx.close(&closure, &given.values)?;
+    Ok(Applied {
+        term,
+        result,
+        binders: given.binders,
+        values: given.values,
+        types: given.types,
+    })
+}
+
+/// What the binders of a telescope were given by [`apply_binders`].
+pub struct Given {
+    /// The binders, in order.
+    pub binders: Vec<Binder>,
+    /// The argument of each binder, as a term.
+    pub terms: Vec<TermId>,
+    /// The argument of each binder.
+    pub values: Vec<Value>,
+    /// The type of each binder under the arguments before it.
+    pub types: Vec<Value>,
+}
+
+/// The arguments of a telescope that the checker fills itself: the binders
+/// of a declared function, or the fields of a constructor or of a tuple
+/// that the checker writes (`lang.md` 4.6). The entries are given by name,
+/// every other binder is left out, a token that is left out is a request
+/// asked where the telescope ends, and a proof that is left out is a hole.
+pub fn apply_binders(
+    ctx: &mut Ctx,
+    binders: &Binders,
+    entries: &[(&str, Entry)],
+    origin: Origin,
+    name: &str,
+) -> Elab<Given> {
     let list = ctx
         .cx()
         .store()
@@ -1123,7 +1162,7 @@ pub fn apply_named(
     }
     requests(
         ctx,
-        &binders,
+        binders,
         &list,
         (&values, &terms, &left_out),
         origin,
@@ -1142,23 +1181,18 @@ pub fn apply_named(
         if !matches!(meta, Value::Flex(..)) {
             continue;
         }
-        let ty = binder_type(ctx, &binders, &values, at, *binder)?;
+        let ty = binder_type(ctx, binders, &values, at, *binder)?;
         if crate::holes::decides_a_hole(ctx.cx(), &ty, 0).is_some() {
             ctx.hole_for_left_out(&meta, origin);
         }
     }
     drain_casts(ctx, waiting)?;
     let given_at = vec![None; list.len()];
-    note_class_checks(ctx, &binders, &list, &values, &terms, &given_at, origin)?;
+    note_class_checks(ctx, binders, &list, &values, &terms, &given_at, origin)?;
     let terms = terms.into_iter().flatten().collect::<Vec<TermId>>();
-    let fun = ctx.add(Term::Global(global), origin);
-    let range = ctx.cx_mut().store_mut().add_terms(&terms);
-    let term = ctx.add(Term::App(fun, range), origin);
-    let result = ctx.close(&closure, &values)?;
-    Ok(Applied {
-        term,
-        result,
+    Ok(Given {
         binders: list,
+        terms,
         values,
         types,
     })
