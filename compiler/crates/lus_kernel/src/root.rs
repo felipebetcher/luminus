@@ -6,8 +6,9 @@
 //! thread, and is refused.
 //!
 //! `main` has the type `function (host: Host) -> (host)` and no other
-//! (4.2). The core carries a name as a number, so the kernel reads `main` by
-//! that type and by the binding its body starts with, and not by its name.
+//! (4.2). The core carries a name as a number, so the kernel is told which
+//! global is `main`, and reads the binding in that global only: another
+//! function of that type that started with the same binding is refused.
 
 use std::collections::BTreeSet;
 
@@ -21,14 +22,18 @@ use crate::value::{Elim, Env, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
 /// The binding that puts the `RootMask` of the first thread in scope in the
-/// global `id`, when its body is a function of the type of `main` whose body
-/// starts with that binding: its id, the term it is, and its value.
+/// global `id`, when it is `main` and its body is a function of the type of
+/// `main` whose body starts with that binding: its id, the term it is, and
+/// its value.
 fn binding(kernel: &mut Kernel, id: GlobalId) -> Result<Option<(LetId, TermId, TermId)>, Refusal> {
     let store = kernel.store;
     let builtins = kernel.signature.builtins();
     let (Some(first_root), Some(host)) = (builtins.first_root, builtins.host) else {
         return Ok(None);
     };
+    if !kernel.is_main(id) {
+        return Ok(None);
+    }
     let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body) else {
         return Ok(None);
     };

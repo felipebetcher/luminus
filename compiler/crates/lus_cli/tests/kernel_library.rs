@@ -38,9 +38,7 @@ const USES: &str = "the uses of a binder do not fit the class of its type";
 /// on a `Dec`, and gives it to `at_objective` under each branch of a `match`
 /// on that `Dec`: the kernel reads a use of `turn` that the class of its
 /// type does not allow (`lang.md` 1.3).
-const KNOWN: &[(&str, &str, &str)] = &[
-    ("std/arc.lus", "no_turn", USES),
-];
+const KNOWN: &[(&str, &str, &str)] = &[("std/arc.lus", "no_turn", USES)];
 
 /// One refusal of the kernel: the file under the library, the declaration,
 /// and the reason as LUS7001 words it.
@@ -194,12 +192,21 @@ fn read(library: &Path, file: &str) -> Read {
     left.asked = asked.len();
     let ctx = run.ctx();
     let some_value = |name| ctx.text_of(name) == SOME_VALUE;
-    let answer = lus_kernel::check_named(
+    // Each definition named `main` is the `main` of its program
+    // (`lang.md` 4.2).
+    let mains: Vec<GlobalId> = run
+        .definitions()
+        .iter()
+        .filter(|defined| ctx.text_of(defined.name) == "main")
+        .map(|defined| defined.global)
+        .collect();
+    let answer = lus_kernel::check_program(
         cx.store(),
         cx.signature(),
         run.check_info(),
         &asked,
         &some_value,
+        &mains,
     );
     for refusal in answer.err().unwrap_or_default() {
         let declaration = cx

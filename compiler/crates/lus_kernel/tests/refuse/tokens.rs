@@ -13,7 +13,7 @@ use lus_core::check::{CheckInfo, Kind};
 use lus_core::ids::{Class, CtorId, GlobalId, Origin, TermId, TypeConId};
 use lus_core::term::{Binder, PiClass, SOME_VALUE, Written};
 use lus_core::testing::Tokens;
-use lus_kernel::{Refusal, Why, check_named};
+use lus_kernel::{Refusal, Why, check_program};
 
 /// The place of the one term a test breaks a rule with.
 pub const HERE: Origin = Origin(7);
@@ -309,12 +309,22 @@ impl Tk {
             .collect();
         // `self` is the name of the value of a some-type (`lang.md` 2.3).
         let some_value = |name| self.t.b.text(name) == SOME_VALUE;
-        check_named(
+        // The definition named `main` is `main` (`lang.md` 4.2).
+        let mains: Vec<GlobalId> = globals
+            .iter()
+            .copied()
+            .filter(|id| {
+                let decl = self.t.b.signature.global(*id);
+                decl.is_some_and(|decl| self.t.b.text(decl.name) == "main")
+            })
+            .collect();
+        check_program(
             &self.t.b.store,
             &self.t.b.signature,
             &self.info(),
             &globals,
             &some_value,
+            &mains,
         )
     }
 
