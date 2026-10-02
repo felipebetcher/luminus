@@ -6,32 +6,13 @@ error[LUS9003]: an error inside the compiler: the compiler found its own data wr
     |     ^^^
     = what: a core term that cannot be
 
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `Le(length(append(held.items, replicate(sub(nat(held.cap), nat(held.len)), Uninit))), nat(bigger))`, and these numbers break it
-   --> std/vec.lus:214:49
+error[LUS4018]: there is no access here: no `memory.Access(front, replicate(nat(vector.buf.got.cap), Uninit))` is in scope for `to`
+   --> std/vec.lus:255:13
     |
-214 |     nothing_dropped = drop_past(cells, .Uninit, _, n = nat(bigger));
-    |                                                 ^
-    = goal: Le(length(append(held.items, replicate(sub(nat(held.cap), nat(held.len)), Uninit))), nat(bigger))
-    = hypotheses: held.self.len_ok, held.self.cap_ok, the `refutation` that `.No` leaves out at line 199, the `same` that `(sum = double)` leaves out at line 204, the `same` of `double + 1` at line 207
-    = counterexample: nat(held.len) = 0, length(held.items) = 0, nat(held.cap) = 0, nat(Ok(value = (_'1))) = 0, nat(bigger) = 1, length(append(held.items, replicate(sub(nat(held.cap), nat(held.len)), Uninit))) = 2
-
-error[LUS3002]: an equality hole fails: this hole has to prove `content_at(append(held.items, replicate(sub(nat(held.cap), nat(held.len)), Uninit)), nat(held.len))` equal to `Uninit`
-   --> std/vec.lus:283:5
-    |
-283 |     mut vector.buf[len] = item;
-    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    = left: content_at(append(held.items, replicate(sub(nat(held.cap), nat(held.len)), Uninit)), nat(held.len))
-    = right: Uninit
-    = hypotheses: held.self.len_ok, held.self.cap_ok, room, vector.len.same, the `same` of `vector.len` at line 282, the hypothesis of the branch `vector.len` at line 282, vector.buf.same, the `same` of `vector.buf` at line 283, the hypothesis of the branch `vector.buf` at line 283
-    = difference: at = the whole type, left = match (match (match held.items { .Nil { Nil } .Cons(head, tail) { Cons(head, tail) } }) { .Nil { replicate(sub(nat(held.cap), nat(held.len)), Uninit) } .Cons(head, tail) { Cons(head, append(tail, replicate(sub(nat(held.cap), nat(held.len)), Uninit))) } }) { .Nil { Uninit } .Cons(head, tail) { match nat(held.len) { .Zero { head } .Succ(i1) { content_at(tail, i1) } } } }, right = Uninit
-
-error[LUS3002]: an equality hole fails: `access` asks the cell to hold `replicate(nat(vector.cap), Uninit)`, and `vector.buf_access` says it holds `append(Nil, replicate(sub(nat(vector.cap), nat(vector.len)), Uninit))`
-   --> std/vec.lus:327:5
-    |
-327 |     A.free_array(at = buf);
-    |     ^^^^^^^^^^^^^^^^^^^^^^
-    = left: append(Nil, replicate(sub(nat(vector.cap), nat(vector.len)), Uninit))
-    = right: replicate(nat(vector.cap), Uninit)
+255 |             memory.move_array(count = cap, source = buf, target = front);
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = binder: to
+    = request: memory.Access(front, replicate(nat(vector.buf.got.cap), Uninit))
 
 error[LUS2001]: type mismatch: expected `Array(T, index)`, found `List(Content(T))`
    --> std/vec.lus:364:13
@@ -48,4 +29,4 @@ error[LUS4018]: there is no access here: no `memory.Access(vector, held)` is in 
     |                            ^^^
     = binder: get
     = request: memory.Access(vector, held)
-6 errors
+4 errors

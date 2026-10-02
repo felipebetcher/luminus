@@ -247,7 +247,20 @@ pub struct Scope<'a> {
     outer: Lvl,
     /// How many hypotheses it had then.
     outer_facts: usize,
+    /// How a condition decided under the binders the scope was made with is
+    /// written, when the caller closes its decided terms itself.
+    close: Option<Close<'a>>,
 }
+
+/// Writes the decided term of a goal in the scope of the caller: the goal,
+/// the terms of the hypotheses it was decided under, and its evidence.
+///
+/// A decided term holds its goal closed over the binders it stands under
+/// (`lang.md` 3.1). Where a `match` branch defined some of them, the types
+/// of the others may hold only under those definitions (`lang.md` 2.6), and
+/// who knows the definitions closes the goal over the binders it needs.
+pub type Close<'a> =
+    &'a mut dyn FnMut(&mut Cx, &Value, &[TermId], Evidence) -> Result<TermId, CoreError>;
 
 impl<'a> Scope<'a> {
     /// A scope over `locals`, with the hypotheses given as a proof term of
@@ -272,7 +285,14 @@ impl<'a> Scope<'a> {
             hypotheses: read,
             outer,
             outer_facts,
+            close: None,
         })
+    }
+
+    /// The same scope, whose decided terms the caller writes.
+    pub fn closed_by(mut self, close: Close<'a>) -> Scope<'a> {
+        self.close = Some(close);
+        self
     }
 
     /// How many binders are in scope.
@@ -1099,6 +1119,12 @@ impl Run<'_, '_> {
             return Ok(None);
         };
         let terms: Vec<TermId> = hypotheses.iter().map(|(term, _)| *term).collect();
+        if depth == self.scope.outer
+            && let Some(close) = self.scope.close.as_mut()
+        {
+            let evidence = Evidence::Arithmetic(certificate);
+            return Ok(Some(close(self.cx, goal, &terms, evidence)?));
+        }
         Ok(Some(decided(
             self.cx,
             self.scope.locals,
@@ -1596,6 +1622,112 @@ fn chain(
         Some(term) => Ok(Some(term)),
         None => refl(cx, scope, &whole_ty, from),
     }
+}
+
+// ---- the reads of a goal ----------------------------------------------------------
+
+/// What the steps prove of every `content_at` and every `length` under
+/// `values`, the outermost ones (`lang.md` 3.1, "Contents"): the read as it
+/// was written, the equation `Eq(A, read, normal)` between it and what the
+/// steps bring it to, and the term of that equation, a chain of lemmas of the
+/// prelude. A read the steps leave as it is gives nothing, and a read that
+/// stands in two values gives one equation.
+///
+/// It is what a goal that is no read is decided under: the equations are
+/// hypotheses like any other, so 3.1 reads `length(append(l, r))` as the sum
+/// it is, and 3.2 a `content_at` as the cell the steps reach.
+pub fn equations(
+    cx: &mut Cx,
+    scope: &mut Scope<'_>,
+    values: &[Value],
+) -> Result<Vec<(Value, Value, TermId)>, CoreError> {
+    let Some(eq) = cx.signature().builtins().eq else {
+        return Ok(Vec::new());
+    };
+    let names = *scope.names;
+    let mut reads = Vec::new();
+    for value in values {
+        reads_in(cx, &names, value, &mut reads, 0)?;
+    }
+    let mut seen: Vec<Value> = Vec::new();
+    let mut found = Vec::new();
+    for read in reads {
+        let mut known = false;
+        for other in &seen {
+            if convertible(cx, scope, &read, other)? {
+                known = true;
+                break;
+            }
+        }
+        if known {
+            continue;
+        }
+        seen.push(read.clone());
+        let normal = normalize(cx, scope, &read)?;
+        if normal.steps.is_empty() {
+            continue;
+        }
+        let Some(proof) = proof_of(cx, scope, &normal)? else {
+            continue;
+        };
+        let ty = type_of_value(cx, scope, &read)?;
+        let equation = Value::TypeCon(eq, vec![ty, read.clone(), normal.term].into());
+        found.push((read, equation, proof));
+    }
+    Ok(found)
+}
+
+/// Every call of `content_at` and of `length` of a content in a value,
+/// outermost first.
+/// What stands inside one of them is the steps' to walk.
+fn reads_in(
+    cx: &Cx,
+    names: &ContentNames,
+    value: &Value,
+    into: &mut Vec<Value>,
+    rec: u32,
+) -> Result<(), CoreError> {
+    if rec >= MAX_WALK {
+        return Ok(());
+    }
+    let next = rec.saturating_add(1);
+    let forced = force_at_with(cx, value.clone(), rec, Unfolding::No)?;
+    let args: Vec<Value> = match &forced {
+        Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) => {
+            match spine.as_slice() {
+                [Elim::App(_)] if *id == names.content_at => {
+                    into.push(forced.clone());
+                    return Ok(());
+                }
+                [Elim::App(args)] if *id == names.length && of_a_content(cx, names, args)? => {
+                    into.push(forced.clone());
+                    return Ok(());
+                }
+                [Elim::App(args)] => args.to_vec(),
+                _ => Vec::new(),
+            }
+        }
+        Value::Ctor(_, args) | Value::TypeCon(_, args) => args.to_vec(),
+        _ => Vec::new(),
+    };
+    for arg in args {
+        reads_in(cx, names, &arg, into, next)?;
+    }
+    Ok(())
+}
+
+/// Whether the arguments of a `length` are those of the length of a content:
+/// a list of `Content(T)`, or the items of a content after a write, a
+/// `set_nth`. The length of any other list is an atom, and what ties it to
+/// another is a lemma in scope (`lang.md` 3.2).
+fn of_a_content(cx: &Cx, names: &ContentNames, args: &[Value]) -> Result<bool, CoreError> {
+    let [element, list] = args else {
+        return Ok(false);
+    };
+    if matches!(force_at(cx, element.clone(), 0)?, Value::TypeCon(id, _) if id == names.content) {
+        return Ok(true);
+    }
+    Ok(call_of(cx, list, names.set_nth)?.is_some())
 }
 
 // ---- splits ---------------------------------------------------------------------

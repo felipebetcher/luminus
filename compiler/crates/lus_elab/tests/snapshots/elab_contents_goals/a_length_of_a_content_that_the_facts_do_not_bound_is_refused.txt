@@ -1,0 +1,8 @@
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `Le(length(append(items, replicate(sub(nat(cap), nat(len)), Uninit))), nat(bigger))`, and these numbers break it
+ --> main.lus:9:23
+  |
+9 |     (kept = take_past(_, list = append(contents(items), [.Uninit; sub(nat(cap), nat(len))]), n = nat(bigger)))
+  |                       ^
+  = goal: Le(length(append(items, replicate(sub(nat(cap), nat(len)), Uninit))), nat(bigger))
+  = hypotheses: len_ok, cap_ok, more, the steps of the contents on `length(append(items, replicate(sub(nat(cap), nat(len)), Uninit)))`
+  = counterexample: nat(len) = 0, length(items) = 0, nat(cap) = 2, nat(bigger) = 1, length(append(items, replicate(sub(nat(cap), nat(len)), Uninit))) = 2

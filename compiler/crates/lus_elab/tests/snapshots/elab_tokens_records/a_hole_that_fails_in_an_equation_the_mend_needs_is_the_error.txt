@@ -4,5 +4,5 @@ error[LUS3001]: an arithmetic hole fails: this hole has to prove `Lt(nat(index),
 20 |     stored = set_nth_append(held.items, [.Uninit; sub(nat(held.cap), nat(held.len))], nat(index), value, _);
    |                                                                                                          ^
    = goal: Lt(nat(index), length(held.items))
-   = hypotheses: held.self.len_ok, held.self.cap_ok, in_cap, same_len
+   = hypotheses: held.self.len_ok, held.self.cap_ok, in_cap, same_len, the steps of the contents on `length(set_nth(held.items, nat(index), value))`
    = counterexample: nat(held.len) = 0, length(held.items) = 0, nat(held.cap) = 1, nat(index) = 0, length(set_nth(held.items, nat(index), value)) = 0
