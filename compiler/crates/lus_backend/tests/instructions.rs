@@ -1,9 +1,10 @@
 //! The instructions of the library that the backend has in its table
 //! (`lang.md` 5), on core terms made by hand with `lus_core::testing`: the
 //! atomic instructions of `atomic.lus` (`lang.md` 4.10), `spawn` and `join`
-//! of `threads.lus` (`lang.md` 4.2), the numbers of addresses of
-//! `memory.lus`, the bytes of `bytes.lus` (`lang.md` 2.10) and the integers
-//! of `machine.lus` (`lang.md` 2.11).
+//! of `threads.lus` (`lang.md` 4.2), the registers of `device.lus`
+//! (`lang.md` 4.2), `resolve` of `prophecy.lus` (`lang.md` 4.9), the numbers
+//! of addresses of `memory.lus`, the bytes of `bytes.lus` (`lang.md` 2.10)
+//! and the integers of `machine.lus` (`lang.md` 2.11).
 //!
 //! The programs are written in the core with no library under them. `u64`,
 //! `Ref`, a token, a fact and `Dec` are declared here, and each extern of the
@@ -1965,6 +1966,365 @@ fn the_interpreter_refuses_a_second_join_of_one_thread() {
     let program = parse_program(JOINED_TWICE).expect("the program reads");
     let found = run_with(&program, target(), Steps::DEFAULT, Strict::Yes);
     assert_eq!(found, Err(InterpError::NoThread { handle: 1 }));
+}
+
+// ---- the registers of the hardware, and a prophecy --------------------------------------------
+
+/// `read` and `write` of `device.lus` (`lang.md` 4.2) and `resolve` of
+/// `prophecy.lus` (`lang.md` 4.9), with the binders each file gives them.
+struct Registers {
+    read: GlobalId,
+    write: GlobalId,
+    resolve: GlobalId,
+    /// `(device)`, what `write` gives.
+    written: TermId,
+    /// `(same, prophecy)`, what `resolve` gives.
+    resolved: TermId,
+    /// `(low: u64, high: u64)`, a block of two registers.
+    pair: TermId,
+}
+
+impl Registers {
+    fn new(hand: &mut Hand) -> Registers {
+        use Is::{Erased, Token, Word};
+        // `T: Type, at: Ref(T), part: Part, device: Device(at, part)`.
+        let head = |hand: &mut Hand| {
+            let sort = hand.b.sort();
+            let param = hand.b.written(Written::None, "T", sort);
+            let under = hand.b.var(0);
+            let at = hand.ref_of(under);
+            vec![
+                param,
+                hand.b.written(Written::None, "at", at),
+                hand.binder("part", Erased),
+                hand.binder("device", Token),
+            ]
+        };
+        // pub extern read: function (T: * Type, at: Ref(T), part: Part,
+        //     device: Device(at, part)) -> (got: T, device);
+        let binders = head(hand);
+        let under = hand.b.var(3);
+        let got = hand.b.written(Written::None, "got", under);
+        let device = hand.binder("device", Token);
+        let result = hand.b.tuple_ty(&[got, device]);
+        let read = hand.declare_of("device.read", &binders, result);
+
+        // pub extern write: function (T: * Type, at: Ref(T), part: Part,
+        //     device: Device(at, part), value: T) -> (device);
+        let mut binders = head(hand);
+        let under = hand.b.var(3);
+        binders.push(hand.b.written(Written::None, "value", under));
+        let written = hand.tuple_ty(&[("device", Token)]);
+        let write = hand.declare_of("device.write", &binders, written);
+
+        // pub extern resolve: function (V: * Type, name: Name, next: 0 V,
+        //     rest: List(V), value: V, prophecy: Prophecy(name, .Cons(next, rest)))
+        //     -> (same: Eq(next, value), prophecy: Prophecy(name, rest));
+        let sort = hand.b.sort();
+        let mut binders = vec![hand.b.written(Written::None, "V", sort)];
+        binders.extend(hand.binders(&[("name", Erased), ("next", Erased), ("rest", Erased)]));
+        let under = hand.b.var(3);
+        binders.push(hand.b.written(Written::None, "value", under));
+        binders.push(hand.binder("prophecy", Token));
+        let resolved = hand.tuple_ty(&[("same", Erased), ("prophecy", Token)]);
+        let resolve = hand.declare_of("prophecy.resolve", &binders, resolved);
+        let pair = hand.tuple_ty(&[("low", Word), ("high", Word)]);
+        Registers {
+            read,
+            write,
+            resolve,
+            written,
+            resolved,
+            pair,
+        }
+    }
+}
+
+impl Hand {
+    /// `(got: of, device: Token)`, what `read` gives at `of`.
+    fn got_ty(&mut self, of: TermId) -> TermId {
+        self.tuple_ty(&[("got", Is::Of(of)), ("device", Is::Token)])
+    }
+
+    /// `name = device.read(of, at, held);`, of the address `at` in scope.
+    fn read_register(&mut self, registers: &Registers, body: &mut Body, name: &str, of: TermId) {
+        let args = [of, self.v(body, "at"), self.erased(), self.v(body, "held")];
+        let call = self.call(registers.read, &args);
+        let ty = self.got_ty(of);
+        self.bind(body, name, ty, call);
+    }
+
+    /// `peek = function (at: Ref(of), held: Token) -> of {
+    ///     device.read(of, at, held).got
+    /// }`
+    fn peek(&mut self, registers: &Registers, name: &str, of: TermId) -> GlobalId {
+        let mut body = Body::default();
+        let cell = self.ref_of(of);
+        self.param(&mut body, "at", Is::Of(cell));
+        self.param(&mut body, "held", Is::Token);
+        self.read_register(registers, &mut body, "read", of);
+        let got = self.field(&body, "read", 0);
+        self.define(name, body, of, got)
+    }
+
+    /// `poke = function (at: Ref(of), value: of, held: Token) -> Token {
+    ///     device.write(of, at, held, value).device
+    /// }`
+    fn poke(&mut self, registers: &Registers, name: &str, of: TermId) -> GlobalId {
+        let mut body = Body::default();
+        let cell = self.ref_of(of);
+        self.param(&mut body, "at", Is::Of(cell));
+        self.param(&mut body, "value", Is::Of(of));
+        self.param(&mut body, "held", Is::Token);
+        let args = [
+            of,
+            self.v(&body, "at"),
+            self.erased(),
+            self.v(&body, "held"),
+            self.v(&body, "value"),
+        ];
+        let call = self.call(registers.write, &args);
+        self.bind(&mut body, "wrote", registers.written, call);
+        let device = self.field(&body, "wrote", 0);
+        self.define(name, body, self.token, device)
+    }
+
+    /// `twice = function (at: Ref(u64), held: Token) -> (first: u64, second: u64) {
+    ///     first = device.read(u64, at, held);
+    ///     second = device.read(u64, at, held);
+    ///     (first = first.got, second = second.got)
+    /// }`
+    fn twice(&mut self, registers: &Registers) -> GlobalId {
+        let mut body = Body::default();
+        self.param(&mut body, "at", Is::Cell);
+        self.param(&mut body, "held", Is::Token);
+        self.read_register(registers, &mut body, "first", self.word);
+        self.read_register(registers, &mut body, "second", self.word);
+        let fields = [
+            self.field(&body, "first", 0),
+            self.field(&body, "second", 0),
+        ];
+        let value = self.b.tuple(registers.pair, &fields);
+        self.define("twice", body, registers.pair, value)
+    }
+
+    /// `told = function (at: Ref(u64), held: Token) -> Token {
+    ///     read = device.read(u64, at, held);
+    ///     prophecy.resolve(u64, value = read.got, held).prophecy
+    /// }`
+    fn told(&mut self, registers: &Registers) -> GlobalId {
+        let mut body = Body::default();
+        self.param(&mut body, "at", Is::Cell);
+        self.param(&mut body, "held", Is::Token);
+        self.read_register(registers, &mut body, "read", self.word);
+        let args = [
+            self.word,
+            self.erased(),
+            self.erased(),
+            self.erased(),
+            self.field(&body, "read", 0),
+            self.v(&body, "held"),
+        ];
+        let call = self.call(registers.resolve, &args);
+        self.bind(&mut body, "did", registers.resolved, call);
+        let prophecy = self.field(&body, "did", 1);
+        self.define("told", body, self.token, prophecy)
+    }
+
+    /// `known = function (value: u64, held: Token) -> Token {
+    ///     prophecy.resolve(u64, value = value, held).prophecy
+    /// }`
+    fn known(&mut self, registers: &Registers) -> GlobalId {
+        let mut body = Body::default();
+        self.param(&mut body, "value", Is::Word);
+        self.param(&mut body, "held", Is::Token);
+        let args = [
+            self.word,
+            self.erased(),
+            self.erased(),
+            self.erased(),
+            self.v(&body, "value"),
+            self.v(&body, "held"),
+        ];
+        let call = self.call(registers.resolve, &args);
+        self.bind(&mut body, "did", registers.resolved, call);
+        let prophecy = self.field(&body, "did", 1);
+        self.define("known", body, self.token, prophecy)
+    }
+}
+
+/// The roots of the registers and of the prophecy, lowered.
+fn registers_roots() -> Program {
+    let mut hand = Hand::new();
+    let registers = Registers::new(&mut hand);
+    let (word, pair) = (hand.word, registers.pair);
+    let roots = [
+        hand.peek(&registers, "peek", word),
+        hand.poke(&registers, "poke", word),
+        hand.peek(&registers, "peeks", pair),
+        hand.poke(&registers, "pokes", pair),
+        hand.twice(&registers),
+        hand.told(&registers),
+        hand.known(&registers),
+    ];
+    hand.lower(&roots)
+}
+
+/// `start` for the roots of the registers: a cell of the frame stands for a
+/// register, since the interpreter has no hardware. It holds 40, is read,
+/// written 7 and read twice, and a block of two is written 3 and 5 and read.
+/// The status is the sum, 62.
+const REGISTERS_START: &str = "symbol exit(int)
+
+function start() -> () {
+b0():
+    v0 = slot i64
+    v1 = const 40
+    store v0, v1
+    v2 = call hand_dpeek(v0)
+    v3 = const 7
+    call hand_dpoke(v0, v3)
+    v4, v5 = call hand_dtwice(v0)
+    call hand_dtold(v0)
+    call hand_dknown(v3)
+    v6 = slot [i64; 2]
+    v7 = const 3
+    v8 = const 5
+    call hand_dpokes(v6, v7, v8)
+    v9, v10 = call hand_dpeeks(v6)
+    v11 = add v2, v4
+    v12 = add v11, v5
+    v13 = add v12, v9
+    v14 = add v13, v10
+    callsymbol exit(v14)
+    unreachable
+}
+";
+
+#[test]
+fn a_register_is_read_and_written_by_volatile_loads_and_stores_of_its_leaves() {
+    with_big_stack(|| {
+        let program = registers_roots();
+        // The part is erased and the `Device` is a token: the address and
+        // the value are all that is passed.
+        let peek = function(&program, "peek");
+        assert_eq!(param_types(peek), vec![Ty::Ptr]);
+        assert_eq!(peek.results, vec![Ty::I64]);
+        assert_eq!(
+            ops_of(peek),
+            vec![Op::Load {
+                from: peek.params()[0].0,
+                ty: Ty::I64,
+                volatile: true,
+                unaligned: false,
+            }]
+        );
+        let poke = function(&program, "poke");
+        assert_eq!(param_types(poke), vec![Ty::Ptr, Ty::I64]);
+        assert_eq!(poke.results, vec![]);
+        assert_eq!(
+            ops_of(poke),
+            vec![Op::Store {
+                to: poke.params()[0].0,
+                value: poke.params()[1].0,
+                volatile: true,
+                unaligned: false,
+            }]
+        );
+        // A block of registers is one record: each leaf is one access.
+        let volatile = |name: &str| {
+            let ops = ops_of(function(&program, name));
+            let loads = ops
+                .iter()
+                .filter(|op| matches!(op, Op::Load { volatile: true, .. }))
+                .count();
+            let stores = ops
+                .iter()
+                .filter(|op| matches!(op, Op::Store { volatile: true, .. }))
+                .count();
+            let plain = ops.iter().any(|op| {
+                matches!(
+                    op,
+                    Op::Load {
+                        volatile: false,
+                        ..
+                    } | Op::Store {
+                        volatile: false,
+                        ..
+                    }
+                )
+            });
+            assert!(!plain, "{name}: {ops:?}");
+            (loads, stores)
+        };
+        assert_eq!(volatile("peeks"), (2, 0));
+        assert_eq!(volatile("pokes"), (0, 2));
+        assert_eq!(volatile("twice"), (2, 0));
+        assert!(program.symbols.is_empty(), "{:?}", program.symbols);
+    });
+}
+
+#[test]
+fn resolve_is_no_instruction_and_its_value_is_computed() {
+    with_big_stack(|| {
+        let program = registers_roots();
+        // The name, the list and the fact are erased and the `Prophecy` is
+        // a token: the value is passed, and nothing is done with it.
+        let known = function(&program, "known");
+        assert_eq!(param_types(known), vec![Ty::I64]);
+        assert_eq!(known.results, vec![]);
+        assert_eq!(ops_of(known), vec![]);
+        // The read that computes the value stays where it is written.
+        let told = function(&program, "told");
+        assert_eq!(
+            ops_of(told),
+            vec![Op::Load {
+                from: told.params()[0].0,
+                ty: Ty::I64,
+                volatile: true,
+                unaligned: false,
+            }]
+        );
+        assert!(program.symbols.is_empty(), "{:?}", program.symbols);
+    });
+}
+
+#[test]
+fn the_registers_and_the_prophecy_give_the_same_interpreted_and_built() {
+    with_big_stack(|| {
+        let program = with_start(&registers_roots(), REGISTERS_START);
+        assert_eq!(ran_both_ways(&program, "registers"), "exit 62\n");
+    });
+}
+
+#[test]
+fn each_access_of_a_register_is_kept_by_llvm_at_o2() {
+    with_big_stack(|| {
+        let program = with_start(&registers_roots(), REGISTERS_START);
+        let module = llvm(&program, Target::Arm64Apple);
+        let count = |name: &str, access: &str| {
+            llvm_lines(&module, name)
+                .iter()
+                .filter(|line| line.contains(access))
+                .count()
+        };
+        assert_eq!(count("hand_dpeek", "load volatile i64"), 1);
+        assert_eq!(count("hand_dpoke", "store volatile i64"), 1);
+        assert_eq!(count("hand_dtwice", "load volatile i64"), 2);
+        assert_eq!(count("hand_dtold", "load volatile i64"), 1);
+        // Two reads of one register may differ, and a read whose value
+        // nothing uses is a read all the same.
+        let module = module.replace("define internal fastcc", "define");
+        let text = assembly(&module, Target::Arm64Apple, "arm_registers");
+        let loads = |name: &str| {
+            assembly_of(&text, &format!("_f.hand_d{name}"))
+                .iter()
+                .filter(|line| line.starts_with("ldr") || line.starts_with("ldp"))
+                .count()
+        };
+        assert_eq!(loads("twice"), 2);
+        assert_eq!(loads("told"), 1);
+    });
 }
 
 // ---- the numbers of addresses -------------------------------------------------------------
