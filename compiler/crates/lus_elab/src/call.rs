@@ -207,6 +207,7 @@ fn call(
         name: callee_name(ctx, callee),
         inside: from_inside(ctx, callee, fun),
         one_entry: OneEntry::No,
+        constructor: false,
     };
     // Whether the result type differs from the one the place asks for at an
     // argument of one and the same former, which is a cast of `lang.md` 3.4
@@ -453,6 +454,10 @@ pub struct Call {
     /// Whether the entries are the one entry of a tuple value, and how it is
     /// written (`lang.md` 2.3 and 2.13).
     pub one_entry: OneEntry,
+    /// True when what is called is a constructor: its entries are the
+    /// fields of the value it builds, each counted at the class the field
+    /// is held at there (`lang.md` 2.4).
+    pub constructor: bool,
 }
 
 /// The one entry of a tuple value. It gives one field of the tuple, of any
@@ -482,6 +487,7 @@ pub fn match_constructor(
 ) -> Elab<Matched> {
     let call = Call {
         callee: Some(Callee::of_class(crate::roles::former_class(ctx, type_con)?)),
+        constructor: true,
         ..Call::default()
     };
     match_entries(
@@ -613,7 +619,7 @@ fn match_with(
         // (`lang.md` 2.3). Its class may still wait on an unknown here.
         let was = match asked {
             true => ctx.set_erased(ErasedAs::Argument),
-            false => position_of(ctx, *binder, &ty)?,
+            false => position_of(ctx, *binder, &ty, call)?,
         };
         let made = ctx.fresh_meta(&ty, origin);
         ctx.set_position(was);
@@ -1062,6 +1068,7 @@ pub fn apply_binders(
         name: Some(name.to_string()),
         inside: false,
         one_entry: OneEntry::No,
+        constructor: false,
     };
     let asked_before = ctx.requests_len();
     let waiting = ctx.deferred_casts();
@@ -1080,7 +1087,7 @@ pub fn apply_binders(
                 (term, ctx.eval(term)?)
             }
             Some((_, Entry::Expr(expr))) => {
-                let was = position_of(ctx, *binder, &ty)?;
+                let was = position_of(ctx, *binder, &ty, &call)?;
                 let made = check(ctx, *expr, &ty);
                 ctx.set_position(was);
                 let term = made?;
@@ -1917,7 +1924,7 @@ fn given_by(
     call: &Call,
 ) -> Elab<Value> {
     let used = ctx.token_uses_len();
-    let value = given(ctx, binders, metas, at, arg, terms, binder)?;
+    let value = given(ctx, binders, metas, at, arg, terms, binder, call)?;
     if binder.role == Role::Found
         && let Some(name) = &call.name
     {
@@ -1929,6 +1936,7 @@ fn given_by(
 /// One argument, by name or by position: it is checked against the type of
 /// its binder, under the values of the binders before it, and made equal to
 /// the metavariable that stood for it.
+#[allow(clippy::too_many_arguments)]
 fn given(
     ctx: &mut Ctx,
     binders: &Binders,
@@ -1937,9 +1945,10 @@ fn given(
     arg: ExprId,
     terms: &mut [Option<TermId>],
     binder: Binder,
+    call: &Call,
 ) -> Elab<Value> {
     let ty = binder_type(ctx, binders, metas, at, binder)?;
-    let was = position_of(ctx, binder, &ty)?;
+    let was = position_of(ctx, binder, &ty, call)?;
     let term = check(ctx, arg, &ty)?;
     let value = ctx.eval(term)?;
     ctx.set_position(was);
@@ -1960,7 +1969,13 @@ fn given(
 /// An erased binder takes its argument in an erased position (`lang.md` 2.3):
 /// one written `0`, a key, and one whose type is of class `0` (`lang.md`
 /// 1.1). The caller puts back what this gives.
-fn position_of(ctx: &mut Ctx, binder: Binder, ty: &Value) -> Elab<Position> {
+///
+/// A field of a constructor of a `0 type` is the exception. Such a value is
+/// built where the program runs only for a binder that holds it `tracked`,
+/// and there a field with no mark whose type is a `0 type` that may hold
+/// tokens is held `tracked` in its turn: its argument is counted
+/// (`lang.md` 2.4).
+fn position_of(ctx: &mut Ctx, binder: Binder, ty: &Value, call: &Call) -> Elab<Position> {
     // A binder written `tracked` holds a token, and its argument is counted.
     // The mark is read at each instance: where the type is of class `0`
     // here the binder holds a fact, as one with nothing written does
@@ -1970,7 +1985,14 @@ fn position_of(ctx: &mut Ctx, binder: Binder, ty: &Value) -> Elab<Position> {
         true => !crate::roles::held_once(ctx, ty)?,
         false => crate::roles::class_here(ctx, ty)? == lus_core::class::Class4::Zero,
     };
-    let erased = binder.written == lus_core::term::Written::Ghost || binder.key || fact;
+    let held_in_turn = fact
+        && call.constructor
+        && call.callee == Some(Callee::Erased)
+        && binder.written == lus_core::term::Written::None
+        && ctx.position() == Position::Runtime
+        && crate::roles::held_once(ctx, ty)?;
+    let erased =
+        binder.written == lus_core::term::Written::Ghost || binder.key || (fact && !held_in_turn);
     Ok(if erased {
         ctx.set_erased(ErasedAs::Argument)
     } else {

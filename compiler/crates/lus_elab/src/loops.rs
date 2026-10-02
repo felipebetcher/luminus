@@ -1776,6 +1776,7 @@ fn state_arguments(
         name: None,
         inside: true,
         one_entry: crate::call::OneEntry::No,
+        constructor: false,
     };
     call::match_entries(
         ctx,
