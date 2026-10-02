@@ -178,7 +178,11 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
         Term::Form(id) => {
             let form = cx.store().form(id).ok_or(CoreError::BadId)?;
             let zonked = match form {
-                Form::Part(..) | Form::Bytes(_) | Form::Frozen(_) => form,
+                Form::Part(..)
+                | Form::Bytes(_)
+                | Form::Frozen(_)
+                | Form::ConstantRef(_)
+                | Form::ConstantFrozen(_) => form,
                 Form::Cell(ty) => Form::Cell(zonk_at(cx, depth, ty, next)?),
                 Form::Frame(at) => Form::Frame(zonk_at(cx, depth, at, next)?),
                 Form::End(frame, access) => Form::End(

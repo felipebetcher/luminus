@@ -341,6 +341,17 @@ impl Builder {
         self.form(Form::Frozen(id))
     }
 
+    /// `.ref` of the constant `global`: the address of its value in static
+    /// data.
+    pub fn constant_ref(&mut self, global: GlobalId) -> TermId {
+        self.form(Form::ConstantRef(global))
+    }
+
+    /// The fact `Frozen` that holds of the address of the constant `global`.
+    pub fn constant_frozen(&mut self, global: GlobalId) -> TermId {
+        self.form(Form::ConstantFrozen(global))
+    }
+
     /// `[items]` with elements of type `elem`.
     pub fn list(&mut self, elem: TermId, items: &[TermId]) -> TermId {
         let range = self.store.add_terms(items);

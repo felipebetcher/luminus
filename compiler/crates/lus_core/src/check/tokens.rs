@@ -1118,6 +1118,51 @@ impl At<'_> {
         )
         .map(Ok)
     }
+
+    /// The address of a constant, a `Ref` of its type, and the fact that
+    /// holds of it: `Frozen` of that address and of the value of the
+    /// constant (`lang.md` 2.15 and 4.6). A constant is a definition with a
+    /// value that is in the program: its type is no function type, and is
+    /// of class `1` or `*`. The content of an array is the list of its full
+    /// cells (`lang.md` 2.10).
+    fn constant(&mut self, form: Form, global: GlobalId) -> Result<Judged, CoreError> {
+        let decl = *self.cx.signature().global(global).ok_or(CoreError::BadId)?;
+        if decl.body.is_none() {
+            return Err(CoreError::Malformed);
+        }
+        let ty = eval_at(self.cx, &Env::empty(), decl.ty, self.rec)?;
+        let forced = force_at(self.cx, ty.clone(), self.rec)?;
+        if matches!(forced, Value::Pi(..)) {
+            return Err(CoreError::Malformed);
+        }
+        let class = class_of(self.cx, class::Locals::Types(&[]), &ty)?;
+        if !matches!(class, Class4::One | Class4::Many) {
+            return Err(CoreError::Malformed);
+        }
+        let at = form_value(FormValue::ConstantRef(global));
+        match form {
+            Form::ConstantRef(_) => {
+                return applied(self.cx, self.names.ref_type, vec![ty], self.rec).map(Ok);
+            }
+            Form::ConstantFrozen(_) => {}
+            _ => return Err(CoreError::Malformed),
+        }
+        let builtins = *self.cx.signature().builtins();
+        let frozen = builtins.frozen.ok_or(CoreError::BadId)?;
+        let value = global_value(self.cx, global)?;
+        let held = match forced {
+            // The list is written out: `contents` takes a list, and the
+            // name of the constant is an array.
+            Value::Array(parts) => {
+                let contents = builtins.contents.ok_or(CoreError::BadId)?;
+                let items = force_at(self.cx, value, self.rec)?;
+                applied(self.cx, contents, vec![parts.0.clone(), items], self.rec)?
+            }
+            _ => value,
+        };
+        let content = self.content(&ty, Some(&held));
+        applied(self.cx, frozen, vec![ty, at, content], self.rec).map(Ok)
+    }
 }
 
 /// The type of a built-in form of memory under the binders of `locals`, or
@@ -1179,6 +1224,7 @@ pub fn form_type_owing(
             at.mend(content, &parts)
         }
         Form::Part(..) | Form::Bytes(_) | Form::Frozen(_) => at.literal(form),
+        Form::ConstantRef(global) | Form::ConstantFrozen(global) => at.constant(form, global),
     }?;
     let owed = at.owed.take();
     Ok(judged.map_err(|refused| (refused, owed)))

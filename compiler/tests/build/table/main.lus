@@ -1,0 +1,57 @@
+// A table written at the top level is a constant, and `table.ref` is the
+// address of its value in read-only static data (lang.md 2.15). The address
+// comes with `Frozen(table.ref, table)` wherever it is made, so `power` and
+// `second` read through it and no access is passed (lang.md 4.6).
+//
+// In the program the table is four words of data, there once, and each read
+// is one load at an offset. A constant of one word and a record are read in
+// place the same way.
+
+(Host, puts, exit) = std.effects;
+
+Pair = type {
+    Pair(left: u64, right: u64),
+};
+
+table: Array(u64, 4) = [1, 2, 4, 8];
+limit: u64 = 20;
+pair: Pair = .Pair(left = 3, right = 4);
+
+power = function (index: u64, inside: Lt(nat(index), 4)) -> u64 {
+    entry = table.ref;
+    entry[index]
+};
+
+second = function () -> u64 {
+    entry = table.ref;
+    entry[1]
+};
+
+bound = function () -> u64 {
+    at = limit.ref;
+    at.deref
+};
+
+whole = function () -> Pair {
+    at = pair.ref;
+    at.deref
+};
+
+// The index is read from an array in the frame, so the call of `power` is no
+// closed computation: it runs.
+main = function (host: Host) -> (host) {
+    inputs: Array(u64, 2) = [3, 0];
+    high = power(index = inputs[0]);
+    low = power(index = inputs[1]);
+    match high == 8 {
+        .Yes { puts(text = "the table is read in place"); }
+        .No { puts(text = "the table is wrong"); }
+    };
+    .Pair(left, right) = whole();
+    (sum = powers) = add_wrap(a = high, b = low);
+    (sum = table_sum) = add_wrap(a = powers, b = second());
+    (sum = pair_sum) = add_wrap(a = left, b = right);
+    (sum = with_limit) = add_wrap(a = pair_sum, b = bound());
+    (sum = status) = add_wrap(a = table_sum, b = with_limit);
+    exit(status);
+};

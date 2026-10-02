@@ -131,6 +131,10 @@ pub enum FormValue {
     Bytes(StrId),
     /// The fact `Frozen` of a string literal.
     Frozen(StrId),
+    /// The address of a constant in read-only static data.
+    ConstantRef(GlobalId),
+    /// The fact `Frozen` of the address of a constant.
+    ConstantFrozen(GlobalId),
 }
 
 impl FormValue {
@@ -138,7 +142,11 @@ impl FormValue {
     /// looks for a variable or a meta reads these.
     pub fn values(&self) -> Vec<Value> {
         match self {
-            FormValue::Part(_) | FormValue::Bytes(_) | FormValue::Frozen(_) => Vec::new(),
+            FormValue::Part(_)
+            | FormValue::Bytes(_)
+            | FormValue::Frozen(_)
+            | FormValue::ConstantRef(_)
+            | FormValue::ConstantFrozen(_) => Vec::new(),
             FormValue::Cell(part)
             | FormValue::Frame(part)
             | FormValue::Field(part, ..)

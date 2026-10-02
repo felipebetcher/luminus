@@ -346,7 +346,9 @@ impl Walker<'_, '_> {
             | ValueKind::Str(_)
             | ValueKind::Part(..)
             | ValueKind::Bytes(_)
-            | ValueKind::FrozenStr(_) => Ok(false),
+            | ValueKind::FrozenStr(_)
+            | ValueKind::ConstantAt(_)
+            | ValueKind::FrozenConstant(_) => Ok(false),
             ValueKind::Pi(telescope, closure, _) | ValueKind::Lam(telescope, closure) => {
                 let binders = binders(self.kernel, telescope, Origin::CHECKER)?;
                 if self.occurs_telescope(&telescope.env, &binders)? {

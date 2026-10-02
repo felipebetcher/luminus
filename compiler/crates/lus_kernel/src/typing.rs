@@ -921,7 +921,7 @@ fn open_telescope(
 
 /// A global's declared type, evaluated closed. A definition with no body yet
 /// is `Why::NoBody`; an `extern` and an `axiom` have none by nature.
-fn global_type(kernel: &mut Kernel, id: GlobalId, at: Origin) -> Result<Value, Refusal> {
+pub(crate) fn global_type(kernel: &mut Kernel, id: GlobalId, at: Origin) -> Result<Value, Refusal> {
     let Some(decl) = kernel.signature.global(id).copied() else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
@@ -1677,8 +1677,10 @@ pub fn is_value_form(
             | Term::Pi(..)
             | Term::TupleTy(..) => {}
             // `m/n` where a `Part` is expected is one literal (`lang.md`
-            // 2.11).
-            Term::Form(id) if matches!(store.form(id), Some(Form::Part(..))) => {}
+            // 2.11), and `.ref` of a constant is an address the linker
+            // resolves (2.15).
+            Term::Form(id)
+                if matches!(store.form(id), Some(Form::Part(..) | Form::ConstantRef(_))) => {}
             // A local function is a code address; a loop runs.
             Term::Fix(id) => {
                 let function = store.fix_data(id).is_some_and(|data| {

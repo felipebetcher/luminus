@@ -223,7 +223,9 @@ fn children_of(value: &Value, envs: &mut BTreeSet<usize>, out: &mut Vec<Value>) 
         | ValueKind::Str(_)
         | ValueKind::Part(..)
         | ValueKind::Bytes(_)
-        | ValueKind::FrozenStr(_) => {}
+        | ValueKind::FrozenStr(_)
+        | ValueKind::ConstantAt(_)
+        | ValueKind::FrozenConstant(_) => {}
         ValueKind::Array(..) | ValueKind::Frame(_) | ValueKind::FieldAt(..) => {
             out.extend(value.memory_parts());
         }

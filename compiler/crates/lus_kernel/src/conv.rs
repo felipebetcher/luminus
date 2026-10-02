@@ -355,6 +355,10 @@ fn structural(
         (V::Bytes(one), V::Bytes(other)) | (V::FrozenStr(one), V::FrozenStr(other)) => {
             Ok(Answer::of(one == other))
         }
+        // Two mentions of `.ref` of one constant are one address
+        // (`lang.md` 2.15).
+        (V::ConstantAt(one), V::ConstantAt(other))
+        | (V::FrozenConstant(one), V::FrozenConstant(other)) => Ok(Answer::of(one == other)),
         // A tuple against anything but a tuple is not equal: there is no eta
         // for tuples (`lang.md` 2.10).
         _ => Ok(Answer::Different),

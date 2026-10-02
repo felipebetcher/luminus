@@ -1,15 +1,10 @@
 exit 1
-error[LUS9001]: this compiler cannot check this yet: `.ref` of a constant
-  --> examples/table.lus:43:13
+error[LUS7001]: the kernel refuses a definition the checker accepted: a call that is no term stands where no code is
+  --> examples/table.lus:39:9
    |
-43 |     entry = table.ref;
-   |             ^^^^^^^^^
-   = what: `.ref` of a constant
-
-error[LUS9001]: this compiler cannot check this yet: `.ref` of a constant
-  --> examples/table.lus:50:13
-   |
-50 |     entry = table.ref;
-   |             ^^^^^^^^^
-   = what: `.ref` of a constant
-2 errors
+39 | table = powers();
+   |         ^^^^^^^^
+   = definition: table.table
+note: this is a bug in the compiler: the file that shows it is worth reporting
+  --> examples/table.lus:39:1
+1 error

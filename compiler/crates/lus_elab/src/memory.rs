@@ -2059,7 +2059,8 @@ pub fn binds(ctx: &mut Ctx, expr: ExprId) -> bool {
     match ctx.expr(expr) {
         Expr::Str(_) => ctx.cx().signature().builtins().frozen.is_some(),
         Expr::AddressOf(inner) => {
-            !matches!(ctx.expr(inner), Expr::Name(_)) && is_memory(ctx, inner)
+            (!matches!(ctx.expr(inner), Expr::Name(_)) && is_memory(ctx, inner))
+                || constant_of(ctx, inner).is_some()
         }
         Expr::Name(_) | Expr::Path { .. } | Expr::Deref(_) | Expr::Index { .. } => {
             is_memory(ctx, expr)
@@ -2075,6 +2076,9 @@ pub fn bind(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) -> El
     let origin = ctx.origin_of_expr(expr);
     match ctx.expr(expr) {
         Expr::Str(_) => frozen_literal(ctx, expr, expected, rest),
+        Expr::AddressOf(inner) if let Some(global) = constant_of(ctx, inner) => {
+            frozen_fact(ctx, expr, Form::ConstantFrozen(global), expected, rest)
+        }
         Expr::AddressOf(inner) => with_place(ctx, inner, Some(expected), &mut |ctx, place| {
             materialized(ctx, place, origin, Some(expected), &mut |ctx, place| {
                 let here = ctx.locals_len();
@@ -2144,11 +2148,23 @@ pub fn bind(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) -> El
 /// is bound in front of the statement the literal stands in, where the
 /// search reads it.
 fn frozen_literal(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) -> Elab<TermId> {
-    let origin = ctx.origin_of_expr(expr);
     let Some(id) = crate::operator::literal(ctx, expr) else {
         return rest(ctx);
     };
-    let form = Form::Frozen(id);
+    frozen_fact(ctx, expr, Form::Frozen(id), expected, rest)
+}
+
+/// Binds a `Frozen` that holds with nothing written, of a string literal
+/// or of the address of a constant, in front of the statement `expr` stands
+/// in (`lang.md` 4.6).
+fn frozen_fact(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    form: Form,
+    expected: &Value,
+    rest: Rest<'_>,
+) -> Elab<TermId> {
+    let origin = ctx.origin_of_expr(expr);
     let ty = form_type(ctx, form)?;
     let form = ctx.cx_mut().store_mut().add_form(form);
     let term = ctx.add(Term::Form(form), origin);
@@ -2219,8 +2235,12 @@ pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Valu
         // A top-level definition that is a value in the program is a
         // constant, and `.ref` of it is the address of its value in static
         // data (`lang.md` 2.15): it is a place.
-        if is_top_level_constant(ctx, inner)? {
-            return Err(ElabError::not_built_yet(loc, "`.ref` of a constant"));
+        if let Some(global) = constant_of(ctx, inner) {
+            let form = Form::ConstantRef(global);
+            let ty = form_type(ctx, form)?;
+            let form = ctx.cx_mut().store_mut().add_form(form);
+            let origin = ctx.origin_of_expr(expr);
+            return Ok((ctx.add(Term::Form(form), origin), ty));
         }
         return Err(ElabError::of(
             Diagnostic::new(
@@ -2246,35 +2266,35 @@ pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Valu
     Ok((term, ty))
 }
 
-/// Whether `expr` is the bare name of a top-level definition that is a value
-/// in the program: one with a body, of a type of class `1` or `*` that is no
-/// function type (`lang.md` 2.15).
-fn is_top_level_constant(ctx: &mut Ctx, expr: ExprId) -> Elab<bool> {
+/// The top-level definition `expr` names, when it is a value in the
+/// program: one with a body, of a type of class `1` or `*` that is no
+/// function type (`lang.md` 2.15). It is a constant, and `.ref` of it is
+/// the address of its value in static data.
+fn constant_of(ctx: &mut Ctx, expr: ExprId) -> Option<GlobalId> {
     let Expr::Name(name) = ctx.expr(expr) else {
-        return Ok(false);
+        return None;
     };
     if ctx.lookup_local(name.sym).is_some() {
-        return Ok(false);
+        return None;
     }
     let checkpoint = ctx.checkpoint();
-    let found = infer(ctx, expr);
-    let Ok((term, ty)) = found else {
+    let Ok((term, ty)) = infer(ctx, expr) else {
         ctx.rewind(checkpoint);
-        return Ok(false);
+        return None;
     };
     let Some(Term::Global(global)) = ctx.cx().store().term(term) else {
-        return Ok(false);
+        return None;
     };
     let defined = ctx
         .cx()
         .signature()
         .global(global)
         .is_some_and(|decl| decl.body.is_some());
-    if !defined || matches!(ctx.force(&ty)?, Value::Pi(..)) {
-        return Ok(false);
+    if !defined || matches!(ctx.force(&ty), Ok(Value::Pi(..)) | Err(_)) {
+        return None;
     }
-    let class = crate::roles::class_here(ctx, &ty)?;
-    Ok(matches!(class, Class4::One | Class4::Many))
+    let class = crate::roles::class_here(ctx, &ty).ok()?;
+    matches!(class, Class4::One | Class4::Many).then_some(global)
 }
 
 /// A path that names a cell in memory, where no hoist point bound its read.

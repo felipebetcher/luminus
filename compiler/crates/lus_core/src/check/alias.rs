@@ -637,9 +637,13 @@ impl Walk<'_> {
 
     fn form(&mut self, form: Form, rec: u32) -> Abs {
         match form {
-            Form::Part(..) | Form::Cell(_) | Form::Frame(_) | Form::Bytes(_) | Form::Frozen(_) => {
-                Abs::Clean
-            }
+            Form::Part(..)
+            | Form::Cell(_)
+            | Form::Frame(_)
+            | Form::Bytes(_)
+            | Form::Frozen(_)
+            | Form::ConstantRef(_)
+            | Form::ConstantFrozen(_) => Abs::Clean,
             Form::End(frame, access) => {
                 let frame = self.abs(frame, rec);
                 let access = self.abs(access, rec);

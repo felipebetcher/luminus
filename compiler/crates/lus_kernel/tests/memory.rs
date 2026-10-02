@@ -8,7 +8,7 @@
 mod forms;
 
 use forms::{
-    E, Fm, Local, Point, Proof, Resource, TwoCells, block, call, field, frame, half, plain, v,
+    E, Fm, Local, Point, Proof, Resource, TwoCells, block, call, field, frame, half, lit, plain, v,
     whole,
 };
 use lus_core::store::Evidence;
@@ -150,6 +150,26 @@ fn a_string_literal_is_an_address_its_bytes_and_a_fact() {
     let content = fm.init(text.clone(), E::Bytes(hello()));
     let frozen = call(E::Global(fm.c.frozen), &[text, E::Str(hello()), content]);
     fm.fact("frozen", frozen, E::Frozen(hello()));
+    fm.accepted();
+}
+
+#[test]
+fn the_address_of_a_constant_is_a_value_form_and_comes_with_its_fact() {
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let limit = fm.value("limit", u.clone(), lit(20));
+    let address = || E::ConstantRef(limit);
+    fm.function("address", &[], fm.ref_of(u.clone()), address());
+    // Two mentions are one address.
+    let place = fm.ref_of(u.clone());
+    let same = fm.eq(place.clone(), address(), address());
+    fm.fact("same", same, fm.refl(place, address()));
+    // The cell holds the value of the constant, by its name or written out.
+    for (name, value) in [("named", E::Global(limit)), ("written", lit(20))] {
+        let content = fm.init(u.clone(), value);
+        let frozen = call(E::Global(fm.c.frozen), &[u.clone(), address(), content]);
+        fm.fact(name, frozen, E::ConstantFrozen(limit));
+    }
     fm.accepted();
 }
 

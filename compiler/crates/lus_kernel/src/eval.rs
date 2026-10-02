@@ -362,6 +362,8 @@ fn eval_form(kernel: &mut Kernel, env: &Env, form: Form, at: Origin) -> Result<V
         }
         Form::Bytes(id) => Value::new(ValueKind::Bytes(id)),
         Form::Frozen(id) => Value::new(ValueKind::FrozenStr(id)),
+        Form::ConstantRef(id) => Value::new(ValueKind::ConstantAt(id)),
+        Form::ConstantFrozen(id) => Value::new(ValueKind::FrozenConstant(id)),
     })
 }
 
@@ -915,7 +917,9 @@ fn subst_kind(
         | ValueKind::Str(_)
         | ValueKind::Part(..)
         | ValueKind::Bytes(_)
-        | ValueKind::FrozenStr(_) => {
+        | ValueKind::FrozenStr(_)
+        | ValueKind::ConstantAt(_)
+        | ValueKind::FrozenConstant(_) => {
             return Ok(value.clone());
         }
         ValueKind::Frame(at) => {

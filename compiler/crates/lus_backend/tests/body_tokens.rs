@@ -2747,10 +2747,9 @@ impl World {
     }
 
     /// Lowers the roots and puts the constants in static data, then adds
-    /// `start`, written in the text form, as the `main` of the program. The
-    /// core has no term for `.ref` of a constant that is no string literal,
-    /// so `start` stands for one: it hands the address of a constant,
-    /// `data dN`, to the functions lowered from the core.
+    /// `start`, written in the text form, as the `main` of the program.
+    /// `start` hands the address of a constant, `data dN`, to the functions
+    /// lowered from the core.
     fn with_start(
         self,
         roots: &[GlobalId],

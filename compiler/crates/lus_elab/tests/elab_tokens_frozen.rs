@@ -103,3 +103,117 @@ fn a_write_through_a_frozen_is_refused() {
     );
     assert!(out.text.contains("there is no access"), "{}", out.text);
 }
+
+/// `.ref` of a constant is the address of its value in static data, and
+/// `Frozen(limit.ref, limit)` holds where the address is made (`lang.md`
+/// 2.15, 4.6): the read finds it, and no access is passed. The fact says
+/// what the constant holds, so the value read is known.
+#[test]
+fn a_constant_is_read_through_the_frozen_of_its_address() {
+    let out = passes(
+        "a_constant_is_read_through_the_frozen_of_its_address",
+        "limit: u64 = 4096;\n\
+         \n\
+         pub get = function (seed: u64) -> (got: u64, same: Eq(got, 4096)) {\n\
+         \x20   at = limit.ref;\n\
+         \x20   value = at.deref;\n\
+         \x20   (got = value, same = .Refl)\n\
+         };\n",
+        &[],
+    );
+    assert_eq!(count(&out.dump, "= Frozen(limit.ref)"), 1, "{}", out.dump);
+    assert_eq!(count(&out.dump, "thaw("), 1, "{}", out.dump);
+    assert_eq!(count(&out.dump, "freeze("), 1, "{}", out.dump);
+}
+
+/// A table is read at an index through the fact, from two functions, at an
+/// index that is a variable and at one that is closed (`lang.md` 4.6).
+#[test]
+fn a_table_is_read_at_an_index_from_two_functions() {
+    let out = passes(
+        "a_table_is_read_at_an_index_from_two_functions",
+        "table: Array(u64, 4) = [1, 2, 4, 8];\n\
+         \n\
+         pub power = function (index: u64, inside: Lt(nat(index), 4)) -> u64 {\n\
+         \x20   entry = table.ref;\n\
+         \x20   entry[index]\n\
+         };\n\
+         \n\
+         pub second = function (seed: u64) -> (got: u64, same: Eq(got, 2)) {\n\
+         \x20   entry = table.ref;\n\
+         \x20   value = entry[1];\n\
+         \x20   (got = value, same = .Refl)\n\
+         };\n",
+        &[],
+    );
+    assert_eq!(count(&out.dump, "= Frozen(table.ref)"), 2, "{}", out.dump);
+    assert_eq!(count(&out.dump, "read_at("), 2, "{}", out.dump);
+}
+
+/// Two mentions of `.ref` of one constant are one address (`lang.md` 2.15).
+#[test]
+fn two_mentions_of_the_address_of_a_constant_are_one_address() {
+    passes(
+        "two_mentions_of_the_address_of_a_constant_are_one_address",
+        "limit: u64 = 4096;\n\
+         \n\
+         pub get = function (seed: u64) -> u64 {\n\
+         \x20   one = limit.ref;\n\
+         \x20   two = limit.ref;\n\
+         \x20   same: 0 Eq(one, two) = .Refl;\n\
+         \x20   two.deref\n\
+         };\n",
+        &[],
+    );
+}
+
+/// `.ref` of a constant is a value form of `Ref(T)`, an address the linker
+/// resolves (`lang.md` 2.15): it stands where a value does and is no closed
+/// computation.
+#[test]
+fn the_address_of_a_constant_is_a_value_form() {
+    let out = passes(
+        "the_address_of_a_constant_is_a_value_form",
+        "limit: u64 = 4096;\n\
+         \n\
+         pub at = function (seed: u64) -> Ref(u64) {\n\
+         \x20   limit.ref\n\
+         };\n",
+        &[],
+    );
+    assert!(out.dump.contains("limit.ref"), "{}", out.dump);
+}
+
+/// A constant has no access, only its `Frozen`, and a write changes what it
+/// takes: there is no access (LUS4018, `lang.md` 4.2 and 4.6).
+#[test]
+fn a_write_through_the_address_of_a_constant_is_refused() {
+    let out = fails(
+        "a_write_through_the_address_of_a_constant_is_refused",
+        "LUS4018",
+        "limit: u64 = 4096;\n\
+         \n\
+         pub poke = function (seed: u64) {\n\
+         \x20   at = limit.ref;\n\
+         \x20   mut at.deref = seed;\n\
+         };\n",
+    );
+    assert!(out.text.contains("there is no access"), "{}", out.text);
+}
+
+/// A write at an index of a table that is a constant is refused the same
+/// way.
+#[test]
+fn a_write_at_an_index_of_a_constant_table_is_refused() {
+    let out = fails(
+        "a_write_at_an_index_of_a_constant_table_is_refused",
+        "LUS4018",
+        "table: Array(u64, 4) = [1, 2, 4, 8];\n\
+         \n\
+         pub poke = function (seed: u64) {\n\
+         \x20   entry = table.ref;\n\
+         \x20   mut entry[0] = seed;\n\
+         };\n",
+    );
+    assert!(out.text.contains("there is no access"), "{}", out.text);
+}

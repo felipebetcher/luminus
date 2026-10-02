@@ -158,6 +158,24 @@ impl Lowering<'_> {
                     None => vec![one_of(base, origin)?],
                 }
             }
+            // The address of a constant is the address of a data symbol
+            // that holds its value, read-only (`lang.md` 2.15 and 5).
+            Form::ConstantRef(global) => {
+                let data = match &mut w.out {
+                    Out::Plan(leaves) => {
+                        let data = self.constant_data(leaves, global, origin, rec)?;
+                        w.tape.push(Fact::Static(data));
+                        data
+                    }
+                    Out::Emit(_) => match w.take(origin)? {
+                        Fact::Static(data) => data,
+                        _ => return Err(disagree(origin)),
+                    },
+                };
+                w.one(Op::ConstData(data), origin)?
+            }
+            // The fact that holds of that address has no bytes.
+            Form::ConstantFrozen(_) => Vec::new(),
             // Every part of these is a token, and so is what they give.
             Form::End(..) | Form::Cut(_) | Form::Mend(..) => Vec::new(),
             // A part, the type of a frame mark, the bytes of a literal in an

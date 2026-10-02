@@ -496,6 +496,60 @@ fn the_fact_of_one_string_literal_is_no_fact_of_another() {
     fm.refused(id, Why::Mismatch);
 }
 
+// ---- the address of a constant -------------------------------------------------
+
+/// `Frozen(T, c.ref, .Init(value))` with `c: u64` a constant.
+fn frozen_constant(fm: &Fm, constant: GlobalId, value: E) -> E {
+    let content = fm.init(fm.u64(), value);
+    call(
+        E::Global(fm.c.frozen),
+        &[fm.u64(), E::ConstantRef(constant), content],
+    )
+}
+
+#[test]
+fn the_fact_of_one_constant_is_no_fact_of_another() {
+    let mut fm = Fm::new();
+    let limit = fm.value("limit", fm.u64(), lit(20));
+    let other = fm.value("other", fm.u64(), lit(21));
+    let goal = frozen_constant(&fm, limit, E::Global(limit));
+    fm.fact("kept", goal, E::ConstantFrozen(limit));
+    fm.accepted();
+    // The address of `other` is not the address of `limit`.
+    let goal = frozen_constant(&fm, other, E::Global(limit));
+    let id = fm.fact("address", goal, here(E::ConstantFrozen(limit)));
+    fm.refused(id, Why::Mismatch);
+}
+
+#[test]
+fn the_fact_of_a_constant_says_what_the_constant_holds() {
+    let mut fm = Fm::new();
+    let limit = fm.value("limit", fm.u64(), lit(20));
+    let goal = frozen_constant(&fm, limit, lit(21));
+    let id = fm.fact("content", goal, here(E::ConstantFrozen(limit)));
+    fm.refused(id, Why::Mismatch);
+}
+
+#[test]
+fn a_function_is_no_constant_with_an_address() {
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let twenty = fm.function("twenty", &[], u.clone(), lit(20));
+    let result = fm.ref_of(E::Pi(Vec::new(), Box::new(u)));
+    let id = fm.function("at", &[], result, here(E::ConstantRef(twenty)));
+    fm.refused(id, Why::Mismatch);
+}
+
+#[test]
+fn an_erased_definition_is_no_constant_with_an_address() {
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let same = fm.eq(u.clone(), lit(1), lit(1));
+    let proof = fm.fact("proof", same.clone(), fm.refl(u, lit(1)));
+    let id = fm.function("at", &[], fm.ref_of(same), here(E::ConstantRef(proof)));
+    fm.refused(id, Why::Class);
+}
+
 #[test]
 fn the_bytes_of_a_string_literal_are_no_address() {
     let mut fm = Fm::new();

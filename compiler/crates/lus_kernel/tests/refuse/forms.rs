@@ -76,6 +76,10 @@ pub enum E {
     Bytes(String),
     /// The fact `Frozen` that holds of a string literal.
     Frozen(String),
+    /// `.ref` of a constant: the address of its value in static data.
+    ConstantRef(GlobalId),
+    /// The fact `Frozen` that holds of the address of a constant.
+    ConstantFrozen(GlobalId),
     /// The term, at `HERE`.
     Here(Box<E>),
 }
@@ -514,6 +518,8 @@ impl Fm {
             E::Str(text) => b.str_lit(text),
             E::Bytes(text) => b.str_bytes(text),
             E::Frozen(text) => b.str_frozen(text),
+            E::ConstantRef(global) => b.constant_ref(*global),
+            E::ConstantFrozen(global) => b.constant_frozen(*global),
             E::Here(inner) => {
                 let term = self.term(scope, inner);
                 let Some(node) = self.c.b.store.term(term) else {
@@ -758,6 +764,13 @@ impl Fm {
         let ty = self.c.b.pi_of(&binders, result, PiClass::Computed);
         let value = self.c.b.lam(&binders, body);
         let id = self.c.b.define(name, ty, value);
+        self.kinds.insert(id, Kind::Runs);
+        id
+    }
+
+    /// `name: ty = body;`, a value in the program.
+    pub fn value(&mut self, name: &str, ty: E, body: E) -> GlobalId {
+        let id = self.fact(name, ty, body);
         self.kinds.insert(id, Kind::Runs);
         id
     }

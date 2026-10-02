@@ -1303,7 +1303,9 @@ pub(crate) fn mentions(value: &Value, lvl: Lvl) -> bool {
                     | ValueKind::Str(_)
                     | ValueKind::Part(..)
                     | ValueKind::Bytes(_)
-                    | ValueKind::FrozenStr(_) => {}
+                    | ValueKind::FrozenStr(_)
+                    | ValueKind::ConstantAt(_)
+                    | ValueKind::FrozenConstant(_) => {}
                     ValueKind::Pi(telescope, closure, _) | ValueKind::Lam(telescope, closure) => {
                         stack.push(Item::Env(telescope.env.clone()));
                         push_closure(&mut stack, closure);

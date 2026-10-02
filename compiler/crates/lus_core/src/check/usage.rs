@@ -632,7 +632,11 @@ impl<'a> Walk<'a> {
         let before = self.errors.len();
         match form {
             // A literal holds nothing.
-            Form::Part(..) | Form::Bytes(_) | Form::Frozen(_) => return Ok(()),
+            Form::Part(..)
+            | Form::Bytes(_)
+            | Form::Frozen(_)
+            | Form::ConstantRef(_)
+            | Form::ConstantFrozen(_) => return Ok(()),
             Form::Frame(_) => return self.erased_position(term, rec),
             // The cell of a local is the value of a binding, which
             // [`Walk::binding`] reads; anywhere else what it gives would

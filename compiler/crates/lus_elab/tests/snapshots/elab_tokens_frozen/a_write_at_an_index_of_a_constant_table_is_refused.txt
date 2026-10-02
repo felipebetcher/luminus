@@ -1,0 +1,7 @@
+error[LUS4018]: there is no access here: no `memory.Access(table.ref, _)` is in scope for `access`
+ --> main.lus:8:5
+  |
+8 |     mut entry[0] = seed;
+  |     ^^^^^^^^^^^^^^^^^^^^
+  = binder: access
+  = request: memory.Access(table.ref, _)

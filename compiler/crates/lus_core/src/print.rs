@@ -664,6 +664,15 @@ impl<'a> Printer<'a> {
                 let text = self.store.str_bytes(id).map(quoted).unwrap_or_default();
                 let _ = write!(self.out, "Frozen({text})");
             }
+            Form::ConstantRef(id) => {
+                self.global_name(id);
+                self.out.push_str(".ref");
+            }
+            Form::ConstantFrozen(id) => {
+                self.out.push_str("Frozen(");
+                self.global_name(id);
+                self.out.push_str(".ref)");
+            }
             Form::Cell(part) => self.form_call("cell", &[part], depth),
             Form::Frame(part) => self.form_call("Frame", &[part], depth),
             Form::End(frame, access) => self.form_call("end", &[frame, access], depth),

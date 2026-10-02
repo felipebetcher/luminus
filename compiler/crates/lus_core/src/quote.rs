@@ -181,6 +181,8 @@ fn quote_form(
         }
         FormValue::Bytes(id) => Form::Bytes(*id),
         FormValue::Frozen(id) => Form::Frozen(*id),
+        FormValue::ConstantRef(id) => Form::ConstantRef(*id),
+        FormValue::ConstantFrozen(id) => Form::ConstantFrozen(*id),
     };
     let id = cx.store_mut().add_form(form);
     Ok(add(cx, Term::Form(id)))

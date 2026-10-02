@@ -804,7 +804,11 @@ fn shift_from(b: &mut Builder, term: TermId, by: u32, cutoff: u32) -> TermId {
                 panic!("the store does not hold that form");
             };
             let form = match form {
-                Form::Part(..) | Form::Bytes(_) | Form::Frozen(_) => return term,
+                Form::Part(..)
+                | Form::Bytes(_)
+                | Form::Frozen(_)
+                | Form::ConstantRef(_)
+                | Form::ConstantFrozen(_) => return term,
                 Form::Cell(ty) => Form::Cell(shift_from(b, ty, by, cutoff)),
                 Form::Frame(at) => Form::Frame(shift_from(b, at, by, cutoff)),
                 Form::End(frame, access) => Form::End(

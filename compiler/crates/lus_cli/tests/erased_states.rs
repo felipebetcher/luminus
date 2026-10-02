@@ -101,12 +101,12 @@ fn an_erased_state_that_starts_at_another_length_is_refused() {
     assert!(err.contains("owes that its length is `8`"), "{err}");
 }
 
-/// `.ref` of a constant is a place the checker does not build yet, and it
-/// says so: it is not LUS2038, the error of what has no address.
+/// `.ref` of a constant is the address of its value in static data, a
+/// value form (`lang.md` 2.15): a constant is a place.
 #[test]
-fn the_address_of_a_top_level_constant_is_not_the_address_of_no_place() {
+fn the_address_of_a_top_level_constant_is_a_value() {
     let (status, err) = check(
-        "the_address_of_a_top_level_constant_is_not_the_address_of_no_place",
+        "the_address_of_a_top_level_constant_is_a_value",
         "(Ref) = std.memory;\n\
          \n\
          limit: u64 = 4096;\n\
@@ -115,10 +115,28 @@ fn the_address_of_a_top_level_constant_is_not_the_address_of_no_place() {
          \x20   limit.ref\n\
          };\n",
     );
+    assert_eq!(status, 0, "{err}");
+}
+
+/// A constant has no access and no `Alloc`, only its `Frozen`, so nothing
+/// frees it: there is no access (LUS4018, `lang.md` 4.2 and 4.6).
+#[test]
+fn a_free_of_a_constant_is_refused() {
+    let (status, err) = check(
+        "a_free_of_a_constant_is_refused",
+        "memory = std.memory;\n\
+         (Heap) = std.memory;\n\
+         \n\
+         limit: u64 = 4096;\n\
+         \n\
+         drop = function (heap: Heap) -> (heap) {\n\
+         \x20   at = limit.ref;\n\
+         \x20   memory.free(at);\n\
+         };\n",
+    );
     assert_eq!(status, 1);
-    assert!(err.contains("error[LUS9001]"), "{err}");
-    assert!(err.contains("`.ref` of a constant"), "{err}");
-    assert!(!err.contains("LUS2038"), "{err}");
+    assert!(err.contains("error[LUS4018]"), "{err}");
+    assert!(err.contains("memory.Access(limit.ref, Uninit)"), "{err}");
 }
 
 /// A top-level function is no constant in static data: its `.ref` is

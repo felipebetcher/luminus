@@ -949,6 +949,10 @@ impl Conversion<'_> {
             (FormValue::Part(mine), FormValue::Part(theirs)) => mine == theirs,
             (FormValue::Bytes(mine), FormValue::Bytes(theirs))
             | (FormValue::Frozen(mine), FormValue::Frozen(theirs)) => mine == theirs,
+            (FormValue::ConstantRef(mine), FormValue::ConstantRef(theirs))
+            | (FormValue::ConstantFrozen(mine), FormValue::ConstantFrozen(theirs)) => {
+                mine == theirs
+            }
             (FormValue::Field(_, mine, _), FormValue::Field(_, theirs, _)) => mine == theirs,
             (FormValue::Cell(_), FormValue::Cell(_))
             | (FormValue::Frame(_), FormValue::Frame(_))

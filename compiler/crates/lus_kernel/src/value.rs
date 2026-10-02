@@ -154,7 +154,9 @@ fn kind_parts<'v>(kind: &'v ValueKind, visit: &mut dyn FnMut(Part<'v>)) -> Optio
         | ValueKind::Str(_)
         | ValueKind::Part(..)
         | ValueKind::Bytes(_)
-        | ValueKind::FrozenStr(_) => {}
+        | ValueKind::FrozenStr(_)
+        | ValueKind::ConstantAt(_)
+        | ValueKind::FrozenConstant(_) => {}
         ValueKind::Pi(telescope, closure, _) | ValueKind::Lam(telescope, closure) => {
             telescope_parts(telescope, visit);
             closure_parts(closure, visit);
@@ -326,6 +328,12 @@ pub enum ValueKind {
     Bytes(StrId),
     /// The fact `Frozen` that holds of a string literal.
     FrozenStr(StrId),
+    /// `.ref` of a constant: the address of the value of that top-level
+    /// definition in read-only static data (`lang.md` 2.15).
+    ConstantAt(GlobalId),
+    /// The fact `Frozen` that holds of the address of a constant
+    /// (`lang.md` 4.6).
+    FrozenConstant(GlobalId),
 }
 
 /// The eliminations waiting on a stuck head, first one first.
