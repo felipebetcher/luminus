@@ -410,8 +410,11 @@ fn an_element_address_one_past_the_end_is_accepted() {
 /// a call of `at_cell`, which is erased and does not run.
 #[test]
 fn an_element_address_past_the_end_is_refused() {
-    assert_eq!(element_at(5), vec![("element".to_string(), Why::Marks)]);
-    assert_eq!(element_at(1000), vec![("element".to_string(), Why::Marks)]);
+    assert_eq!(element_at(5), vec![("element".to_string(), Why::ErasedUse)]);
+    assert_eq!(
+        element_at(1000),
+        vec![("element".to_string(), Why::ErasedUse)]
+    );
 }
 
 /// The shell of a record in a cell of static memory, and the accesses to
