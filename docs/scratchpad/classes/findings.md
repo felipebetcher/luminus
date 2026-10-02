@@ -172,6 +172,27 @@ Found by the sixth pass, and not fixed:
 
 ## `compiler/`, taken by the next agent of the core lane
 
+- **The old language is deleted from the core.** Left: the flag
+  `resources_act`, which production never sets: forced on, 58 tests
+  outside `lus_cli` fail and three of its targets change. A call through
+  a function value, or with a binder of class `1`, stops being a term
+  (LUS9001, "a call that is no term inside an expression"), and a fixture
+  definition with a `1` binder becomes an action in the kernel
+  (`Why::Actions` where `Why::Marks` is expected). `Builtins::ptr` stays
+  for six backend tests that set it to `Unaligned` or `Thread` so that
+  `nosize::in_table` gives them a size: in production `in_table` knows
+  only `u64`, `Integer` and `Ref`, so `Thread` and `Unaligned(T)` have no
+  size by rule 1. `PiClass::Runs` and `Stuck::Cell` ("a function type
+  with a `mut` parameter") are constructed by nothing. LUS4009 to LUS4013
+  of `lus_diag` are raised by nothing; the LUS5004 text still says "the
+  cell of a lend". `docs/compiler.md` section 4 still describes twins.
+- **3.1 in the checker, against the text**: the parameters of a hole of
+  function type are stored as hypotheses under another scope than the
+  rest (the kernel reads them itself, after the stored ones; `x / 3`
+  with a fact as the last local is LUS7001); `int(x)` at an unsigned sign
+  and an open width is two unknowns, and the text says the unknown of
+  `nat(x)`; the limit `MAX_ATOMS` on the pairs of atoms compared is not
+  in the text.
 - **Operators as calls, where they still fail** (each has a test or a
   fixture case kept aside with this reason):
   1. an operator in a lambda given to a key is LUS2016
@@ -448,6 +469,17 @@ Found by the sixth pass, and not fixed:
 
 ## `compiler/`, taken by the next agent of the kernel lane
 
+- **3.1 in the kernel, against the text**: `.Neg(p)` with an open `p`
+  is an atom, and the text says `-(p + 1)`; `int(x)` at an unsigned sign
+  and an open width is two unknowns; `int_floor` and `int_mod` by zero
+  are atoms before the kernel looks whether `x` is closed, and no rule
+  reads a call of closed arguments as its number first (`sub(5, 3)`,
+  `half(6)`); a term that computes to a stuck `add(..)` or `int_add(..)`
+  stays an atom; a goal `Not(P)` is kept whole and negated, where the
+  text reads `P` as a parameter. **Two `decided` terms are still
+  compared by their arguments** in the kernel's conversion: it refuses
+  wherever the checker now equates two holes of one goal under two
+  scopes (`get` of `vec.lus` once it checks).
 - **Arithmetic**: the kernel reads 3.1 whole now: `Int`, the quotients
   and products by a literal, the bounds, the parameters of a hole of
   function type as hypotheses after the stored ones. `IntLe` and `IntLt`

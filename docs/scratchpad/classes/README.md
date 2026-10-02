@@ -313,20 +313,21 @@ Measured on the tree of this file, in the old language.
   enough for an invariant any thread opens: the rule of LUS4024 is what
   stands for the mask a step lends, and the library keeps one token.
 - Since the order changed: the library is `std/` and `examples/` at the
-  root; the old language is gone from the parser, the elaborator, the
-  kernel and the backend, and is being deleted from the core; the model
-  stands at 371 closed statements and waits. **`hello.lus` builds from
-  source and prints its two lines**: checker, kernel, lowering, `clang`,
-  run. An operator is a call of `machine.lus` at the type of its operands;
-  3.1 decides `Int`, the bound of `nat` at every width, and `mul`, `div`,
-  `rem` by a literal; the kernel computes integers on literals, reads
-  every declaration from the signature and has the leave rule of `main`.
-  **`binary_search.lus` passes the checker and runs through the backend**,
-  prints its two lines and exits with 2; at `-O2` its loop is nine
-  instructions a turn, one load, no call and no check. What stands
-  between it and `lus build`: the kernel does not read `Int` and a
-  quotient by a literal yet (LUS7001 on the signed instances of `ord.lus`
-  and on the search), and refuses the array literal of its `main`.
+  root, and the old language is gone from every crate (the passes of
+  lends and of contents, the terms of lends, places and twins: 18,900
+  lines of the core alone). The model stands at 371 closed statements and
+  waits. **Slice 1 is closed: `hello.lus` and `binary_search.lus` build
+  from source with `lus build` and run**, through the checker, the
+  kernel, the lowering and `clang`; at `-O2` the loop of the search is
+  nine instructions a turn, one load, no call and no check. An operator
+  is a call of `machine.lus` at the type of its operands; 3.1 decides
+  `Int`, the bound of `nat` at every width and `mul`, `div`, `rem` by a
+  literal, in the checker and in the kernel, and says how each is read;
+  two `decided` terms are compared by their goals; the kernel computes
+  integers on literals, reads every declaration from the signature and
+  has the leave rule of `main`. Still off: the flag `resources_act`
+  (rule 6 of 1.3 for a value of class `1`), which no production path
+  sets. Slice 2 is open: `vec.lus` first.
 - The core and the elaborator have what the fifth pass of `lang.md` wrote:
   a mark before `match`, the class of a call and of a `match` that do not
   reduce, a `match` checked branch by branch, a mark read at each instance,
