@@ -1,9 +1,15 @@
 Ord erased : function (T: Type) -> Type
 roles Ord(T positional)
 Ord = function (T: Type) { Ord(T); }
+of_u8 : Ord(u8)
+of_u16 : Ord(u16)
+of_u32 : Ord(u32)
 of_u64 : Ord(u64)
-of_u64 = Ord(u64, function (a: u64, b: u64) { Lt(nat(a), nat(b)); }, lt_u64, eq_u64, _, _)
-max : function (T: * Type, ord: Const Ord(T), a: T, b: T) -> T
+of_i8 : Ord(i8)
+of_i16 : Ord(i16)
+of_i32 : Ord(i32)
+of_i64 : Ord(i64)
+max : function (T: * Type, ord: const Ord(T), a: T, b: T) -> T
 roles max(T implicit, ord implicit, a named, b named)
-max = function (T: * Type, ord: Const Ord(T), a: T, b: T) { { ord.lt(a, b): * Dec(ord.less(a, b)) = ord.lt(a, b); match ord.lt(a, b) as _ return T { Yes(proof: proof) with (_: 0 Eq(Dec(ord.less(a, b)), ord.lt(a, b), Yes(ord.less(a, b), proof))) => b, No(refutation: refutation) with (_: 0 Eq(Dec(ord.less(a, b)), ord.lt(a, b), No(ord.less(a, b), refutation))) => a, }; }; }
+max = function (T: * Type, ord: const Ord(T), a: T, b: T) { { ord.lt(a, b): * Dec(ord.less(a, b)) = ord.lt(a, b); match ord.lt(a, b) as _ return T { Yes(proof: proof) with (_: 0 Eq(Dec(ord.less(a, b)), ord.lt(a, b), Yes(ord.less(a, b), proof))) => b, No(refutation: refutation) with (_: 0 Eq(Dec(ord.less(a, b)), ord.lt(a, b), No(ord.less(a, b), refutation))) => a, }; }; }
 roles Ord.Ord(less implicit, lt named, eq named, trans implicit, total implicit)

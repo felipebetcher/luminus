@@ -1,0 +1,134 @@
+Order erased : Type
+Order = Order
+Reads erased : function (order: Order) -> Bool
+roles Reads(order positional)
+Reads = function (order: Order) { match order as _ return Bool { Relaxed with (_: 0 Eq(Order, order, Relaxed)) => No, Acquire with (_: 0 Eq(Order, order, Acquire)) => Yes, Release with (_: 0 Eq(Order, order, Release)) => No, AcquireRelease with (_: 0 Eq(Order, order, AcquireRelease)) => Yes, Sequential with (_: 0 Eq(Order, order, Sequential)) => Yes, }; }
+Writes erased : function (order: Order) -> Bool
+roles Writes(order positional)
+Writes = function (order: Order) { match order as _ return Bool { Relaxed with (_: 0 Eq(Order, order, Relaxed)) => No, Acquire with (_: 0 Eq(Order, order, Acquire)) => No, Release with (_: 0 Eq(Order, order, Release)) => Yes, AcquireRelease with (_: 0 Eq(Order, order, AcquireRelease)) => Yes, Sequential with (_: 0 Eq(Order, order, Sequential)) => Yes, }; }
+extern View : 0 Type
+extern none erased : View
+extern join : function (a: View, b: View) -> View
+roles join(a positional, b positional)
+extern ViewLe : function (a: View, b: View) -> 0 Type
+roles ViewLe(a positional, b positional)
+extern In : function (v: View) -> 0 Type
+roles In(v positional)
+extern Acquires : function (v: View, thread: ThreadId) -> 0 Type
+roles Acquires(v positional, thread positional)
+extern Releases : function (v: View, thread: ThreadId) -> 0 Type
+roles Releases(v positional, thread positional)
+extern At : function (P: tracked Type, v: View) -> tracked Type
+roles At(P positional, v positional)
+extern Pending : function (P: tracked Type, thread: ThreadId) -> tracked Type
+roles Pending(P positional, thread positional)
+extern Released : function (P: tracked Type, thread: ThreadId) -> tracked Type
+roles Released(P positional, thread positional)
+extern le_refl : tracked function (a: View) -> (le: ViewLe(a, a))
+roles le_refl(a implicit)
+extern le_trans : tracked function (a: View, b: View, c: View, left: ViewLe(a, b), right: ViewLe(b, c)) -> (le: ViewLe(a, c))
+roles le_trans(a implicit, b implicit, c implicit, left implicit, right implicit)
+extern in_none : tracked function () -> (saw: In(none))
+roles in_none()
+extern in_mono : tracked function (a: View, b: View, le: ViewLe(a, b), saw: In(b)) -> (saw'1: In(a))
+roles in_mono(a implicit, b implicit, le implicit, saw implicit)
+extern in_join : tracked function (a: View, b: View, left: In(a), right: In(b)) -> (saw: In(join(a, b)))
+roles in_join(a implicit, b implicit, left implicit, right implicit)
+extern at_intro : tracked function (P: tracked Type, held: P) -> (v: View, saw: In(v), kept: At(P, v))
+roles at_intro(P implicit, held found)
+extern at_elim : tracked function (P: tracked Type, v: View, saw: In(v), kept: At(P, v)) -> (held: P)
+roles at_elim(P implicit, v implicit, saw implicit, kept found)
+extern at_mono : tracked function (P: tracked Type, a: View, b: View, le: ViewLe(a, b), kept: At(P, a)) -> (kept'1: At(P, b))
+roles at_mono(P implicit, a implicit, b implicit, le implicit, kept found)
+extern at_pair : tracked function (P: tracked Type, Q: tracked Type, v: View, left: At(P, v), right: At(Q, v)) -> (kept: At((left'1: P, right'1: Q), v))
+roles at_pair(P implicit, Q implicit, v implicit, left found, right found)
+extern at_unpair : tracked function (P: tracked Type, Q: tracked Type, v: View, kept: At((left: P, right: Q), v)) -> (left: At(P, v), right: At(Q, v))
+roles at_unpair(P implicit, Q implicit, v implicit, kept found)
+extern at_plain : tracked function (P: tracked Type, v: View, objective: Objective(P), held: P) -> (kept: At(P, v))
+roles at_plain(P implicit, v implicit, objective implicit, held found)
+extern at_objective : tracked function (P: tracked Type, v: View, objective: Objective(P), kept: At(P, v)) -> (held: P)
+roles at_objective(P implicit, v implicit, objective implicit, kept found)
+extern at_step : tracked function (P: tracked Type, Q: tracked Type, v: View, kept: At(P, v), step: tracked function (held: P) -> (got: Q)) -> (kept'1: At(Q, v))
+roles at_step(P implicit, Q implicit, v implicit, kept found, step implicit)
+extern pending_at : tracked function (P: tracked Type, v: View, thread: ThreadId, will: Acquires(v, thread), kept: At(P, v)) -> (pending: Pending(P, thread))
+roles pending_at(P implicit, v implicit, thread implicit, will implicit, kept found)
+extern pending_objective : tracked function (P: tracked Type, thread: ThreadId, objective: Objective(P), pending: Pending(P, thread)) -> (held: P)
+roles pending_objective(P implicit, thread implicit, objective implicit, pending found)
+extern pending_pair : tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId, left: Pending(P, thread), right: Pending(Q, thread)) -> (pending: Pending((left'1: P, right'1: Q), thread))
+roles pending_pair(P implicit, Q implicit, thread implicit, left found, right found)
+extern pending_unpair : tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId, pending: Pending((left: P, right: Q), thread)) -> (left: Pending(P, thread), right: Pending(Q, thread))
+roles pending_unpair(P implicit, Q implicit, thread implicit, pending found)
+extern released_none : tracked function (thread: ThreadId) -> (did: Releases(none, thread))
+roles released_none(thread implicit)
+extern released_at : tracked function (P: tracked Type, v: View, thread: ThreadId, did: Releases(v, thread), kept: At(P, v)) -> (released: Released(P, thread))
+roles released_at(P implicit, v implicit, thread implicit, did implicit, kept found)
+extern released_view : tracked function (P: tracked Type, thread: ThreadId, bound: Nat, released: Released(P, thread), mask: Mask(thread, bound)) -> (v: View, saw: In(v), did: Releases(v, thread), kept: At(P, v), mask'1: Mask(thread, bound))
+roles released_view(P implicit, thread implicit, bound implicit, released found, mask found)
+extern released_objective : tracked function (P: tracked Type, thread: ThreadId, objective: Objective(P), held: P) -> (released: Released(P, thread))
+roles released_objective(P implicit, thread implicit, objective implicit, held found)
+extern released_pair : tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId, left: Released(P, thread), right: Released(Q, thread)) -> (released: Released((left'1: P, right'1: Q), thread))
+roles released_pair(P implicit, Q implicit, thread implicit, left found, right found)
+extern released_unpair : tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId, released: Released((left: P, right: Q), thread)) -> (left: Released(P, thread), right: Released(Q, thread))
+roles released_unpair(P implicit, Q implicit, thread implicit, released found)
+extern fence : function (order: const Order, P: tracked Type = Unit, Q: tracked Type = Unit, thread: ThreadId, bound: Nat, pending: tracked { Reads(order): Bool = Reads(order); match Reads(order) as _ return Type { Yes with (_: 0 Eq(Bool, Reads(order), Yes)) => Pending(P, thread), No with (_: 0 Eq(Bool, Reads(order), No)) => Unit, }; }, held: tracked { Writes(order): Bool = Writes(order); match Writes(order) as _ return Type { Yes with (_: 0 Eq(Bool, Writes(order), Yes)) => Q, No with (_: 0 Eq(Bool, Writes(order), No)) => Unit, }; }, mask: Mask(thread, bound)) -> (got: tracked { Reads(order): Bool = Reads(order); match Reads(order) as _ return Type { Yes with (_: 0 Eq(Bool, Reads(order), Yes)) => P, No with (_: 0 Eq(Bool, Reads(order), No)) => Unit, }; }, released: tracked { Writes(order): Bool = Writes(order); match Writes(order) as _ return Type { Yes with (_: 0 Eq(Bool, Writes(order), Yes)) => Released(Q, thread), No with (_: 0 Eq(Bool, Writes(order), No)) => Unit, }; }, mask'1: Mask(thread, bound))
+roles fence(order implicit, P defaulted, Q defaulted, thread implicit, bound implicit, pending found, held found, mask found)
+Phase erased : Type
+Phase = Phase
+extern Write : 0 Type
+extern view : function (w: Write) -> View
+roles view(w positional)
+extern Cell erased : function (at: Ref(u64), id: Name, rule: function (value: u64) -> Phase, value: u64, w: Write) -> tracked Type
+roles Cell(at positional, id positional, rule positional, value positional, w positional)
+extern Seen erased : function (at: Ref(u64), id: Name, part: Part) -> tracked Type
+roles Seen(at positional, id positional, part positional)
+extern Turn erased : function (at: Ref(u64), id: Name, w: Write) -> tracked Type
+roles Turn(at positional, id positional, w positional)
+extern Wrote erased : function (id: Name, w: Write, value: u64) -> 0 Type
+roles Wrote(id positional, w positional, value positional)
+TurnOf erased : function (at: Ref(u64), id: Name, rule: function (value: u64) -> Phase, value: u64, w: Write) -> tracked Type
+roles TurnOf(at positional, id positional, rule positional, value positional, w positional)
+TurnOf = function (at: Ref(u64), id: Name, rule: function (value: u64) -> Phase, value: u64, w: Write) { { rule(value): Phase = rule(value); match rule(value) as _ return tracked Type { Open with (_: 0 Eq(Phase, rule(value), Open)) => Unit, Held with (_: 0 Eq(Phase, rule(value), Held)) => Turn(at, id, w), Final with (_: 0 Eq(Phase, rule(value), Final)) => Unit, }; }; }
+extern share : tracked function (at: Ref(u64), value: 0 u64, rule: function (value'1: u64) -> Phase, P: tracked Type, access: Access(u64, at, Init(u64, value), 1), publish: P) -> (id: Name, w: Write, cell: Cell(at, id, rule, value, w), seen: Seen(at, id, 1), saw: In(view(w)), published: At(P, view(w)), wrote: Wrote(id, w, value), turn: TurnOf(at, id, rule, value, w))
+roles share(at named, value implicit, rule implicit, P implicit, access found, publish found)
+extern unshare : tracked function (at: Ref(u64), id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write, cell: Cell(at, id, rule, value, w), seen: Seen(at, id, 1)) -> (access: Access(u64, at, Init(u64, value), 1))
+roles unshare(at named, id implicit, rule implicit, value implicit, w implicit, cell found, seen found)
+extern split_seen : tracked function (at: Ref(u64), id: Name, p: Part, q: Part, seen: Seen(at, id, part_sum(p, q))) -> (left: Seen(at, id, p), right: Seen(at, id, q))
+roles split_seen(at named, id implicit, p implicit, q implicit, seen found)
+extern join_seen : tracked function (at: Ref(u64), id: Name, p: Part, q: Part, left: Seen(at, id, p), right: Seen(at, id, q)) -> (seen: Seen(at, id, part_sum(p, q)))
+roles join_seen(at named, id implicit, p implicit, q implicit, left found, right found)
+extern whole_seen : tracked function (at: Ref(u64), id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write, cell: Cell(at, id, rule, value, w), seen: Seen(at, id, 1)) -> (cell'1: Cell(at, id, rule, value, w), seen'1: Seen(at, id, 1), saw: In(view(w)))
+roles whole_seen(at named, id implicit, rule implicit, value implicit, w implicit, cell found, seen found)
+extern wrote_last : tracked function (at: Ref(u64), id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write, r: Write, got: 0 u64, cell: Cell(at, id, rule, value, w), wrote: Wrote(id, r, got)) -> (cell'1: Cell(at, id, rule, value, w), fact: function (final: Eq(Phase, rule(got), Final)) -> (same: Eq(Write, r, w), value'1: Eq(u64, got, value)))
+roles wrote_last(at named, id implicit, rule implicit, value implicit, w implicit, r implicit, got implicit, cell found, wrote implicit)
+extern turn_last : tracked function (at: Ref(u64), id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write, r: Write, cell: Cell(at, id, rule, value, w), turn: Turn(at, id, r)) -> (cell'1: Cell(at, id, rule, value, w), turn'1: Turn(at, id, r), same: Eq(Write, r, w), held: Eq(Phase, rule(value), Held))
+roles turn_last(at named, id implicit, rule implicit, value implicit, w implicit, r implicit, cell found, turn found)
+Did erased : function (order: Order, released: View, thread: ThreadId) -> 0 Type
+roles Did(order positional, released positional, thread positional)
+Did = function (order: Order, released: View, thread: ThreadId) { { Writes(order): Bool = Writes(order); match Writes(order) as _ return 0 Type { Yes with (_: 0 Eq(Bool, Writes(order), Yes)) => Unit, No with (_: 0 Eq(Bool, Writes(order), No)) => Releases(released, thread), }; }; }
+Carries erased : function (order: Order, released: View, now: View, wrote: View) -> 0 Type
+roles Carries(order positional, released positional, now positional, wrote positional)
+Carries = function (order: Order, released: View, now: View, wrote: View) { { Writes(order): Bool = Writes(order); match Writes(order) as _ return 0 Type { Yes with (_: 0 Eq(Bool, Writes(order), Yes)) => ViewLe(now, wrote), No with (_: 0 Eq(Bool, Writes(order), No)) => ViewLe(released, wrote), }; }; }
+Acquired erased : function (order: Order, seen: View, now: View, thread: ThreadId) -> 0 Type
+roles Acquired(order positional, seen positional, now positional, thread positional)
+Acquired = function (order: Order, seen: View, now: View, thread: ThreadId) { { Reads(order): Bool = Reads(order); match Reads(order) as _ return 0 Type { Yes with (_: 0 Eq(Bool, Reads(order), Yes)) => ViewLe(seen, now), No with (_: 0 Eq(Bool, Reads(order), No)) => Acquires(seen, thread), }; }; }
+extern load : function (at: Ref(u64), order: const Order, id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write, part: Part, thread: ThreadId, bound: Nat, before: View, cell: Cell(at, id, rule, value, w), seen: Seen(at, id, part), saw: In(before), mask: Mask(thread, bound)) -> (got: u64, r: Write, now: View, cell'1: Cell(at, id, rule, value, w), seen'1: At(Seen(at, id, part), now), saw'1: In(now), after: ViewLe(before, now), wrote: Wrote(id, r, got), read: Acquired(order, view(r), now, thread), mask'1: Mask(thread, bound))
+roles load(at named, order implicit, id implicit, rule implicit, value implicit, w implicit, part implicit, thread implicit, bound implicit, before implicit, cell found, seen found, saw implicit, mask found)
+extern store : function (at: Ref(u64), value: u64, order: const Order, id: Name, rule: function (value'1: u64) -> Phase, old: 0 u64, w: Write, part: Part, thread: ThreadId, bound: Nat, before: View, released: View, cell: Cell(at, id, rule, old, w), seen: Seen(at, id, part), turn: Turn(at, id, w), saw: In(before), did: Did(order, released, thread), mask: Mask(thread, bound)) -> (next: Write, now: View, cell'1: Cell(at, id, rule, value, next), seen'1: At(Seen(at, id, part), now), saw'1: In(now), turn'1: At(TurnOf(at, id, rule, value, next), now), wrote: Wrote(id, next, value), after: ViewLe(before, now), behind: ViewLe(view(next), now), carries: Carries(order, released, now, view(next)), mask'1: Mask(thread, bound))
+roles store(at named, value named, order implicit, id implicit, rule implicit, old implicit, w implicit, part implicit, thread implicit, bound implicit, before implicit, released implicit, cell found, seen found, turn found, saw implicit, did implicit, mask found)
+Exchanged erased : function (at: Ref(u64), id: Name, rule: function (value: u64) -> Phase, value: u64, w: Write, expected: u64, desired: u64, success: Order, failure: Order, thread: ThreadId, released: View, now: View, found: u64, ok: Dec(Eq(u64, found, expected))) -> Type
+roles Exchanged(at positional, id positional, rule positional, value positional, w positional, expected implicit, desired positional, success positional, failure positional, thread positional, released positional, now positional, found implicit, ok positional)
+Exchanged = function (at: Ref(u64), id: Name, rule: function (value: u64) -> Phase, value: u64, w: Write, expected: u64, desired: u64, success: Order, failure: Order, thread: ThreadId, released: View, now: View, found: u64, ok: Dec(Eq(u64, found, expected))) { match ok as _ return Type { Yes(ok.proof: ok.proof) with (_: 0 Eq(Dec(Eq(u64, found, expected)), ok, Yes(Eq(u64, found, expected), ok.proof))) => (same: Eq(u64, value, expected), next: Write, cell: Cell(at, id, rule, desired, next), above: ViewLe(view(w), view(next)), wrote: Wrote(id, next, desired), turn: At(TurnOf(at, id, rule, desired, next), now), carries: Carries(success, released, now, view(next)), read: Acquired(success, view(next), now, thread)), No(ok.refutation: ok.refutation) with (_: 0 Eq(Dec(Eq(u64, found, expected)), ok, No(Eq(u64, found, expected), ok.refutation))) => (r: Write, cell: Cell(at, id, rule, value, w), wrote: Wrote(id, r, found), read: Acquired(failure, view(r), now, thread)), }; }
+extern compare_exchange : function (at: Ref(u64), expected: u64, desired: u64, success: const Order, failure: const Order, id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write, part: Part, thread: ThreadId, bound: Nat, before: View, released: View, open: Eq(Phase, rule(expected), Open), cell: Cell(at, id, rule, value, w), seen: Seen(at, id, part), saw: In(before), did: Did(success, released, thread), mask: Mask(thread, bound)) -> (found: u64, ok: Dec(Eq(u64, found, expected)), now: View, seen'1: At(Seen(at, id, part), now), saw'1: In(now), after: ViewLe(before, now), outcome: tracked Exchanged(at, id, rule, value, w, expected, desired, success, failure, thread, released, now, found, ok), mask'1: Mask(thread, bound))
+roles compare_exchange(at named, expected named, desired named, success implicit, failure implicit, id implicit, rule implicit, value implicit, w implicit, part implicit, thread implicit, bound implicit, before implicit, released implicit, open implicit, cell found, seen found, saw implicit, did implicit, mask found)
+extern fetch_add : function (at: Ref(u64), by: u64, order: const Order, id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write, part: Part, thread: ThreadId, bound: Nat, before: View, released: View, open: Eq(Phase, rule(value), Open), fits: Lt(add(nat(W64, value), nat(W64, by)), pow2(64)), cell: Cell(at, id, rule, value, w), seen: Seen(at, id, part), saw: In(before), did: Did(order, released, thread), mask: Mask(thread, bound)) -> (old: u64, same: Eq(u64, old, value), new: 0 u64, added: Eq(Nat, nat(W64, new), add(nat(W64, value), nat(W64, by))), next: Write, now: View, cell'1: Cell(at, id, rule, new, next), seen'1: At(Seen(at, id, part), now), saw'1: In(now), after: ViewLe(before, now), above: ViewLe(view(w), view(next)), wrote: Wrote(id, next, new), turn: At(TurnOf(at, id, rule, new, next), now), carries: Carries(order, released, now, view(next)), read: Acquired(order, view(next), now, thread), mask'1: Mask(thread, bound))
+roles fetch_add(at named, by named, order implicit, id implicit, rule implicit, value implicit, w implicit, part implicit, thread implicit, bound implicit, before implicit, released implicit, open implicit, fits implicit, cell found, seen found, saw implicit, did implicit, mask found)
+extern fetch_sub : function (at: Ref(u64), by: u64, order: const Order, id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write, part: Part, thread: ThreadId, bound: Nat, before: View, released: View, open: Eq(Phase, rule(value), Open), fits: Le(nat(W64, by), nat(W64, value)), cell: Cell(at, id, rule, value, w), seen: Seen(at, id, part), saw: In(before), did: Did(order, released, thread), mask: Mask(thread, bound)) -> (old: u64, same: Eq(u64, old, value), new: 0 u64, taken: Eq(Nat, nat(W64, new), sub(nat(W64, value), nat(W64, by))), next: Write, now: View, cell'1: Cell(at, id, rule, new, next), seen'1: At(Seen(at, id, part), now), saw'1: In(now), after: ViewLe(before, now), above: ViewLe(view(w), view(next)), wrote: Wrote(id, next, new), turn: At(TurnOf(at, id, rule, new, next), now), carries: Carries(order, released, now, view(next)), read: Acquired(order, view(next), now, thread), mask'1: Mask(thread, bound))
+roles fetch_sub(at named, by named, order implicit, id implicit, rule implicit, value implicit, w implicit, part implicit, thread implicit, bound implicit, before implicit, released implicit, open implicit, fits implicit, cell found, seen found, saw implicit, did implicit, mask found)
+roles Order.Relaxed()
+roles Order.Acquire()
+roles Order.Release()
+roles Order.AcquireRelease()
+roles Order.Sequential()
+roles Phase.Open()
+roles Phase.Held()
+roles Phase.Final()

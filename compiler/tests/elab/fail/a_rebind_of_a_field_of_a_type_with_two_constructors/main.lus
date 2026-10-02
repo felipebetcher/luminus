@@ -10,6 +10,6 @@ Bound = type {
 
 bad = function (n: u64) -> u64 {
     limit: Bound = .Exact(value = n);
-    limit.value = n;   //~ ERROR LUS2011
+    mut limit.value = n;   //~ ERROR LUS2011
     n
 };

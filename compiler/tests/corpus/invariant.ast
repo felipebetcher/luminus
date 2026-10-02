@@ -1,0 +1,889 @@
+(let
+  (tuple
+    (field_pat
+      (name Name)))
+  (path
+    (name std)
+    ghost))
+(let
+  (tuple
+    (field_pat
+      (name Ref))
+    (field_pat
+      (name Part))
+    (field_pat
+      (name part_sum)))
+  (path
+    (name std)
+    memory))
+(extern (pub) ThreadId
+  (type
+    (mark 0
+      (type))))
+(extern (pub) first
+  (type
+    (name ThreadId)))
+(def (pub) Kind
+  (mark 0
+    (type_def
+      (ctor_decl (pub) Atomic)
+      (ctor_decl (pub) Local
+        (fields
+          (binder thread
+            (type
+              (name ThreadId)))))
+      (ctor_decl (pub) Sequential
+        (fields
+          (binder cells
+            (type
+              (call
+                (name List)
+                (arg
+                  (call
+                    (name Ref)
+                    (arg
+                      (name u64))))))))))))
+(extern (pub) Invariant
+  (type
+    (function
+      (binder name
+        (type
+          (name Name)))
+      (binder P
+        (type
+          (mark tracked
+            (type))))
+      (binder kind
+        (type
+          (name Kind)))
+      (binder level
+        (type
+          (name Nat)))
+      (result
+        (mark 0
+          (type))))))
+(extern (pub) Stake
+  (type
+    (function
+      (binder name
+        (type
+          (name Name)))
+      (binder part
+        (type
+          (name Part)))
+      (result
+        (mark tracked
+          (type))))))
+(extern (pub) Permanent
+  (type
+    (function
+      (binder name
+        (type
+          (name Name)))
+      (result
+        (mark 0
+          (type))))))
+(extern (pub) RootMask
+  (type
+    (function
+      (binder thread
+        (type
+          (name ThreadId)))
+      (result
+        (mark tracked
+          (type))))))
+(extern (pub) Mask
+  (type
+    (function
+      (binder thread
+        (type
+          (name ThreadId)))
+      (binder bound
+        (type
+          (name Nat)))
+      (result
+        (mark tracked
+          (type))))))
+(extern (pub) Above
+  (type
+    (function
+      (binder thread
+        (type
+          (name ThreadId)))
+      (binder bound
+        (type
+          (name Nat)))
+      (result
+        (mark tracked
+          (type))))))
+(extern (pub) Opened
+  (type
+    (function
+      (binder name
+        (type
+          (name Name)))
+      (binder kind
+        (type
+          (name Kind)))
+      (binder thread
+        (type
+          (name ThreadId)))
+      (binder bound
+        (type
+          (name Nat)))
+      (result
+        (mark tracked
+          (type))))))
+(extern (pub) take_mask
+  (type
+    (mark tracked
+      (function
+        (binder thread
+          (type
+            (name ThreadId)))
+        (binder bound
+          (type
+            (name Nat)))
+        (binder root
+          (type
+            (call
+              (name RootMask)
+              (arg
+                (name thread)))))
+        (result
+          (tuple_type
+            (binder mask
+              (type
+                (call
+                  (name Mask)
+                  (arg
+                    (name thread))
+                  (arg
+                    (name bound)))))
+            (binder above
+              (type
+                (call
+                  (name Above)
+                  (arg
+                    (name thread))
+                  (arg
+                    (name bound)))))))))))
+(extern (pub) give_mask
+  (type
+    (mark tracked
+      (function
+        (binder thread
+          (type
+            (name ThreadId)))
+        (binder bound
+          (type
+            (name Nat)))
+        (binder mask
+          (type
+            (call
+              (name Mask)
+              (arg
+                (name thread))
+              (arg
+                (name bound)))))
+        (binder above
+          (type
+            (call
+              (name Above)
+              (arg
+                (name thread))
+              (arg
+                (name bound)))))
+        (result
+          (tuple_type
+            (binder root
+              (type
+                (call
+                  (name RootMask)
+                  (arg
+                    (name thread)))))))))))
+(extern (pub) split_stake
+  (type
+    (mark tracked
+      (function
+        (binder name
+          (type
+            (name Name)))
+        (binder p
+          (type
+            (name Part)))
+        (binder q
+          (type
+            (name Part)))
+        (binder stake
+          (type
+            (call
+              (name Stake)
+              (arg
+                (name name))
+              (arg
+                (call
+                  (name part_sum)
+                  (arg
+                    (name p))
+                  (arg
+                    (name q)))))))
+        (result
+          (tuple_type
+            (binder left
+              (type
+                (call
+                  (name Stake)
+                  (arg
+                    (name name))
+                  (arg
+                    (name p)))))
+            (binder right
+              (type
+                (call
+                  (name Stake)
+                  (arg
+                    (name name))
+                  (arg
+                    (name q)))))))))))
+(extern (pub) join_stake
+  (type
+    (mark tracked
+      (function
+        (binder name
+          (type
+            (name Name)))
+        (binder p
+          (type
+            (name Part)))
+        (binder q
+          (type
+            (name Part)))
+        (binder left
+          (type
+            (call
+              (name Stake)
+              (arg
+                (name name))
+              (arg
+                (name p)))))
+        (binder right
+          (type
+            (call
+              (name Stake)
+              (arg
+                (name name))
+              (arg
+                (name q)))))
+        (result
+          (tuple_type
+            (binder stake
+              (type
+                (call
+                  (name Stake)
+                  (arg
+                    (name name))
+                  (arg
+                    (call
+                      (name part_sum)
+                      (arg
+                        (name p))
+                      (arg
+                        (name q)))))))))))))
+(def (pub) Owed
+  (function
+    (binder kind
+      (type
+        (name Kind)))
+    (binder Q
+      (type
+        (mark 0
+          (type))))
+    (result
+      (mark 0
+        (type)))
+    (body
+      (block
+        (tail
+          (match
+            (name kind)
+            (branch
+              (ctor Atomic)
+              (block
+                (tail
+                  (name Q))))
+            (branch
+              (ctor Local
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (name Unit))))
+            (branch
+              (ctor Sequential
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (name Q))))))))))
+(def (pub) Runs
+  (function
+    (binder kind
+      (type
+        (name Kind)))
+    (binder thread
+      (type
+        (name ThreadId)))
+    (result
+      (mark 0
+        (type)))
+    (body
+      (block
+        (tail
+          (match
+            (name kind)
+            (branch
+              (ctor Atomic)
+              (block
+                (tail
+                  (name Unit))))
+            (branch
+              (ctor Local
+                (fields
+                  (field_pat
+                    (name owner))))
+              (block
+                (tail
+                  (call
+                    (name Eq)
+                    (arg
+                      (name owner))
+                    (arg
+                      (name thread))))))
+            (branch
+              (ctor Sequential
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (name Unit))))))))))
+(extern (pub) create
+  (type
+    (mark tracked
+      (function
+        (binder P
+          (type
+            (function
+              (binder name
+                (type
+                  (name Name)))
+              (result
+                (mark tracked
+                  (type))))))
+        (binder Left
+          (type
+            (function
+              (binder name
+                (type
+                  (name Name)))
+              (result
+                (mark tracked
+                  (type))))))
+        (binder Kept
+          (type
+            (mark tracked
+              (type))))
+        (binder kind
+          (type
+            (name Kind)))
+        (binder level
+          (type
+            (name Nat)))
+        (binder thread
+          (type
+            (name ThreadId)))
+        (binder bound
+          (type
+            (name Nat)))
+        (binder deep
+          (type
+            (function
+              (binder name
+                (type
+                  (name Name)))
+              (result
+                (call
+                  (name Lt)
+                  (arg
+                    (call
+                      (name depth)
+                      (arg
+                        (call
+                          (name P)
+                          (arg
+                            (name name))))))
+                  (arg
+                    (name level)))))))
+        (binder above
+          (type
+            (call
+              (name Lt)
+              (arg
+                (name level))
+              (arg
+                (name bound)))))
+        (binder runs
+          (type
+            (call
+              (name Runs)
+              (arg
+                (name kind))
+              (arg
+                (name thread)))))
+        (binder objective
+          (type
+            (call
+              (name Owed)
+              (arg
+                (name kind))
+              (arg
+                (function
+                  (binder name
+                    (type
+                      (name Name)))
+                  (result
+                    (call
+                      (name Objective)
+                      (arg
+                        (call
+                          (name P)
+                          (arg
+                            (name name)))))))))))
+        (binder kept
+          (type
+            (name Kept)))
+        (binder fill
+          (type
+            (mark tracked
+              (function
+                (binder name
+                  (type
+                    (name Name)))
+                (binder stake
+                  (type
+                    (call
+                      (name Stake)
+                      (arg
+                        (name name))
+                      (arg
+                        (number 1)))))
+                (binder kept
+                  (type
+                    (name Kept)))
+                (result
+                  (tuple_type
+                    (binder inside
+                      (type
+                        (call
+                          (name P)
+                          (arg
+                            (name name)))))
+                    (binder left
+                      (type
+                        (call
+                          (name Left)
+                          (arg
+                            (name name)))))))))))
+        (binder mask
+          (type
+            (call
+              (name Mask)
+              (arg
+                (name thread))
+              (arg
+                (name bound)))))
+        (result
+          (tuple_type
+            (binder name
+              (type
+                (name Name)))
+            (binder handle
+              (type
+                (call
+                  (name Invariant)
+                  (arg
+                    (name name))
+                  (arg
+                    (call
+                      (name P)
+                      (arg
+                        (name name))))
+                  (arg
+                    (name kind))
+                  (arg
+                    (name level)))))
+            (binder left
+              (type
+                (call
+                  (name Left)
+                  (arg
+                    (name name)))))
+            (given mask)))))))
+(extern (pub) open
+  (type
+    (mark tracked
+      (function
+        (binder name
+          (type
+            (name Name)))
+        (binder P
+          (type
+            (mark tracked
+              (type))))
+        (binder kind
+          (type
+            (name Kind)))
+        (binder level
+          (type
+            (name Nat)))
+        (binder thread
+          (type
+            (name ThreadId)))
+        (binder bound
+          (type
+            (name Nat)))
+        (binder handle
+          (type
+            (call
+              (name Invariant)
+              (arg
+                (name name))
+              (arg
+                (name P))
+              (arg
+                (name kind))
+              (arg
+                (name level)))))
+        (binder above
+          (type
+            (call
+              (name Lt)
+              (arg
+                (name level))
+              (arg
+                (name bound)))))
+        (binder runs
+          (type
+            (call
+              (name Runs)
+              (arg
+                (name kind))
+              (arg
+                (name thread)))))
+        (binder stake
+          (type
+            (call
+              (name Stake)
+              (arg
+                (name name))
+              (arg
+                (hole)))))
+        (binder mask
+          (type
+            (call
+              (name Mask)
+              (arg
+                (name thread))
+              (arg
+                (name bound)))))
+        (result
+          (tuple_type
+            (binder inside
+              (type
+                (name P)))
+            (binder opened
+              (type
+                (call
+                  (name Opened)
+                  (arg
+                    (name name))
+                  (arg
+                    (name kind))
+                  (arg
+                    (name thread))
+                  (arg
+                    (name bound)))))
+            (given stake)
+            (binder mask
+              (type
+                (call
+                  (name Mask)
+                  (arg
+                    (name thread))
+                  (arg
+                    (name level)))))))))))
+(extern (pub) open_permanent
+  (type
+    (mark tracked
+      (function
+        (binder name
+          (type
+            (name Name)))
+        (binder P
+          (type
+            (mark tracked
+              (type))))
+        (binder kind
+          (type
+            (name Kind)))
+        (binder level
+          (type
+            (name Nat)))
+        (binder thread
+          (type
+            (name ThreadId)))
+        (binder bound
+          (type
+            (name Nat)))
+        (binder handle
+          (type
+            (call
+              (name Invariant)
+              (arg
+                (name name))
+              (arg
+                (name P))
+              (arg
+                (name kind))
+              (arg
+                (name level)))))
+        (binder above
+          (type
+            (call
+              (name Lt)
+              (arg
+                (name level))
+              (arg
+                (name bound)))))
+        (binder runs
+          (type
+            (call
+              (name Runs)
+              (arg
+                (name kind))
+              (arg
+                (name thread)))))
+        (binder permanent
+          (type
+            (call
+              (name Permanent)
+              (arg
+                (name name)))))
+        (binder mask
+          (type
+            (call
+              (name Mask)
+              (arg
+                (name thread))
+              (arg
+                (name bound)))))
+        (result
+          (tuple_type
+            (binder inside
+              (type
+                (name P)))
+            (binder opened
+              (type
+                (call
+                  (name Opened)
+                  (arg
+                    (name name))
+                  (arg
+                    (name kind))
+                  (arg
+                    (name thread))
+                  (arg
+                    (name bound)))))
+            (binder mask
+              (type
+                (call
+                  (name Mask)
+                  (arg
+                    (name thread))
+                  (arg
+                    (name level)))))))))))
+(extern (pub) close
+  (type
+    (mark tracked
+      (function
+        (binder name
+          (type
+            (name Name)))
+        (binder P
+          (type
+            (mark tracked
+              (type))))
+        (binder kind
+          (type
+            (name Kind)))
+        (binder level
+          (type
+            (name Nat)))
+        (binder thread
+          (type
+            (name ThreadId)))
+        (binder bound
+          (type
+            (name Nat)))
+        (binder handle
+          (type
+            (call
+              (name Invariant)
+              (arg
+                (name name))
+              (arg
+                (name P))
+              (arg
+                (name kind))
+              (arg
+                (name level)))))
+        (binder objective
+          (type
+            (call
+              (name Owed)
+              (arg
+                (name kind))
+              (arg
+                (call
+                  (name Objective)
+                  (arg
+                    (name P)))))))
+        (binder opened
+          (type
+            (call
+              (name Opened)
+              (arg
+                (name name))
+              (arg
+                (name kind))
+              (arg
+                (name thread))
+              (arg
+                (name bound)))))
+        (binder inside
+          (type
+            (name P)))
+        (binder mask
+          (type
+            (call
+              (name Mask)
+              (arg
+                (name thread))
+              (arg
+                (name level)))))
+        (result
+          (tuple_type
+            (binder mask
+              (type
+                (call
+                  (name Mask)
+                  (arg
+                    (name thread))
+                  (arg
+                    (name bound)))))))))))
+(extern (pub) cancel
+  (type
+    (mark tracked
+      (function
+        (binder name
+          (type
+            (name Name)))
+        (binder P
+          (type
+            (mark tracked
+              (type))))
+        (binder kind
+          (type
+            (name Kind)))
+        (binder level
+          (type
+            (name Nat)))
+        (binder thread
+          (type
+            (name ThreadId)))
+        (binder bound
+          (type
+            (name Nat)))
+        (binder handle
+          (type
+            (call
+              (name Invariant)
+              (arg
+                (name name))
+              (arg
+                (name P))
+              (arg
+                (name kind))
+              (arg
+                (name level)))))
+        (binder above
+          (type
+            (call
+              (name Lt)
+              (arg
+                (name level))
+              (arg
+                (name bound)))))
+        (binder runs
+          (type
+            (call
+              (name Runs)
+              (arg
+                (name kind))
+              (arg
+                (name thread)))))
+        (binder stake
+          (type
+            (call
+              (name Stake)
+              (arg
+                (name name))
+              (arg
+                (number 1)))))
+        (binder mask
+          (type
+            (call
+              (name Mask)
+              (arg
+                (name thread))
+              (arg
+                (name bound)))))
+        (result
+          (tuple_type
+            (binder inside
+              (type
+                (name P)))
+            (given mask)))))))
+(extern (pub) make_permanent
+  (type
+    (mark tracked
+      (function
+        (binder name
+          (type
+            (name Name)))
+        (binder stake
+          (type
+            (call
+              (name Stake)
+              (arg
+                (name name))
+              (arg
+                (number 1)))))
+        (result
+          (call
+            (name Permanent)
+            (arg
+              (name name))))))))

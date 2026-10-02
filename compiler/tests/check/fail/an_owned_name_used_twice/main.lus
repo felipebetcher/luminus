@@ -3,7 +3,7 @@
 // `*`, which does not fit `1`. The marker is on the use that broke it, the
 // second one.
 
-Heap = std.memory.Heap;
+Heap = 1 type { Heap };
 
 pair = function (first: Heap, second: Heap) -> (first: Heap, second: Heap) {
     (first, second)

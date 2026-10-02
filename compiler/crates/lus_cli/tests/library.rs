@@ -23,20 +23,9 @@ use std::path::{Path, PathBuf};
 use lus_testkit::{repo_root, snapshot};
 
 /// The files of the library skipped until the compiler checks what they
-/// need, by their name without `.lus`, under what they wait for.
-const LATER: &[&str] = &[
-    // waits for the library ladder
-    "binary_search",
-    "chain",
-    "effects",
-    "hello",
-    "memory",
-    "vec",
-    // waits for the ending check
-    "machine",
-    "ord",
-    "prelude",
-];
+/// need, by their name without `.lus`, under what they wait for. None is
+/// left.
+const LATER: &[&str] = &[];
 
 #[test]
 fn every_later_entry_names_a_case() {
@@ -69,82 +58,190 @@ fn every_file_of_the_library_checks_to_its_snapshot() {
     }
 }
 
-/// What `prelude.lus` still reports, which every file of the library reads:
-/// nothing. `support::LIBRARY_STILL_REPORTS` says what it would be.
-const PRELUDE_LEMMAS: &[(&str, &str)] = &[];
-
-/// What `vec.lus` owes: nothing. `fill` writes the type of the permission
-/// its `join` gives, so the cast of `lang.md` 3.4 at 248 owes only that
-/// `sub(nat(cap), succ(nat(len)))` is `sub(nat(cap), nat(len1))`, which is
-/// arithmetic, and `snoc` closes the cells by congruence. `grow_push`
-/// counts its empty cells in `length(contents(items))`, the count its
-/// `move_array` asks for. `free` at the end checks: its cast owes that
-/// `shape(items, cap - len)` is `replicate(cap, uninit)`, which `emptied`
-/// and the arithmetic of the hypotheses give.
-const VEC_OWES: &[(&str, &str)] = &[];
-
-/// What `chain.lus` owes: nothing. `pop` takes the cell apart through its
-/// paths and puts the permission together again, and the chain that comes
-/// back is cast to the address that was read (`lang.md` 2.10 and 3.4).
-const CHAIN_OWES: &[(&str, &str)] = &[];
-
-/// What `rc.lus` owes: nothing. `pool.new`, `pool.open` and `pool.close`
-/// run and produce no code: their content has no size by the hypothesis
-/// `flat`, which speaks of every `R(shares)` at once and is read by
-/// first-order matching, whatever its place in the list (`lang.md` 3.3 and
-/// 2.2).
-const RC_OWES: &[(&str, &str)] = &[];
-
-/// What `binary_search.lus` owes on top of `vec.lus`: nothing of its own.
-const BINARY_SEARCH_OWES: &[(&str, &str)] = &[];
-
 /// One error a file still gives: its code and the file and line it stands at.
 type Owed = (&'static str, &'static str);
 
-/// Every error each file still gives besides the ones of the prelude, with
-/// the code and the line, so that an error that moves from one line to
-/// another, or one that goes away, is seen at this list and not only in a
-/// snapshot. A file that reads another reports what that one owes, at the
-/// lines of that one, and the order is the order of the modules.
-const STILL_REPORTS: &[(&str, &[&[Owed]])] = &[
-    ("chain", &[CHAIN_OWES]),
-    ("vec", &[VEC_OWES]),
-    ("hello", &[VEC_OWES]),
-    ("rc", &[RC_OWES]),
-    ("rc_main", &[RC_OWES, VEC_OWES]),
-    ("binary_search", &[VEC_OWES, BINARY_SEARCH_OWES]),
+/// Every error each file still gives in its own text, with the code and the
+/// line, so that an error that moves from one line to another, or one that
+/// goes away, is seen at this list and not only in a snapshot. A file that
+/// reads another reports what that one owes too, at the lines of that one:
+/// those are held against the entry of that file. A file with no entry
+/// gives none.
+const STILL_REPORTS: &[(&str, &[Owed])] = &[
+    (
+        "arc",
+        &[
+            ("LUS3002", "std/arc.lus:89"),
+            ("LUS3002", "std/arc.lus:108"),
+            ("LUS9003", "std/arc.lus:297"),
+            ("LUS2001", "std/arc.lus:398"),
+            ("LUS3001", "std/arc.lus:494"),
+            ("LUS3001", "std/arc.lus:505"),
+            ("LUS4018", "std/arc.lus:672"),
+            ("LUS2018", "std/arc.lus:770"),
+            ("LUS1004", "std/arc.lus:856"),
+            ("LUS4023", "std/arc.lus:1005"),
+            ("LUS4018", "std/arc.lus:1086"),
+            ("LUS2001", "std/arc.lus:1260"),
+        ],
+    ),
+    (
+        "bytes",
+        &[
+            ("LUS2024", "std/bytes.lus:70"),
+            ("LUS3001", "std/bytes.lus:232"),
+        ],
+    ),
+    ("chain", &[("LUS9003", "std/chain.lus:111")]),
+    (
+        "dlist",
+        &[
+            ("LUS4001", "std/dlist.lus:320"),
+            ("LUS4001", "std/dlist.lus:374"),
+            ("LUS4021", "std/dlist.lus:403"),
+            ("LUS4006", "std/dlist.lus:448"),
+            ("LUS9003", "std/dlist.lus:465"),
+            ("LUS4006", "std/dlist.lus:560"),
+            ("LUS9003", "std/dlist.lus:605"),
+        ],
+    ),
+    ("ghost", &[("LUS4028", "std/ghost.lus:252")]),
+    (
+        "memory",
+        &[
+            ("LUS7001", "std/memory.lus:445"),
+            ("LUS7001", "std/memory.lus:545"),
+        ],
+    ),
+    (
+        "mutex",
+        &[
+            ("LUS4001", "std/mutex.lus:102"),
+            ("LUS2014", "std/mutex.lus:187"),
+            ("LUS3002", "std/mutex.lus:231"),
+            ("LUS2014", "std/mutex.lus:298"),
+            ("LUS3007", "std/mutex.lus:351"),
+            ("LUS2014", "std/mutex.lus:405"),
+        ],
+    ),
+    (
+        "ord",
+        &[
+            ("LUS1004", "std/ord.lus:35"),
+            ("LUS1004", "std/ord.lus:36"),
+            ("LUS1004", "std/ord.lus:37"),
+            ("LUS1004", "std/ord.lus:38"),
+            ("LUS1004", "std/ord.lus:39"),
+            ("LUS1004", "std/ord.lus:40"),
+            ("LUS1004", "std/ord.lus:41"),
+            ("LUS1004", "std/ord.lus:42"),
+        ],
+    ),
+    (
+        "vec",
+        &[
+            ("LUS3002", "std/vec.lus:86"),
+            ("LUS3002", "std/vec.lus:127"),
+            ("LUS4018", "std/vec.lus:147"),
+            ("LUS1004", "std/vec.lus:199"),
+            ("LUS1004", "std/vec.lus:284"),
+            ("LUS3001", "std/vec.lus:311"),
+            ("LUS3002", "std/vec.lus:327"),
+            ("LUS2001", "std/vec.lus:364"),
+            ("LUS4018", "std/vec.lus:412"),
+        ],
+    ),
+    ("arc_shared", &[("LUS9001", "examples/arc_shared.lus:68")]),
+    (
+        "binary_search",
+        &[
+            ("LUS1004", "examples/binary_search.lus:113"),
+            ("LUS3001", "examples/binary_search.lus:157"),
+        ],
+    ),
+    ("counter", &[("LUS9001", "examples/counter.lus:20")]),
+    ("exposed", &[("LUS4005", "examples/exposed.lus:29")]),
+    ("files", &[("LUS1004", "examples/files.lus:42")]),
+    (
+        "flag",
+        &[
+            ("LUS2001", "examples/flag.lus:74"),
+            ("LUS3007", "examples/flag.lus:117"),
+            ("LUS1004", "examples/flag.lus:144"),
+            ("LUS4018", "examples/flag.lus:157"),
+        ],
+    ),
+    (
+        "halves",
+        &[
+            ("LUS1004", "examples/halves.lus:39"),
+            ("LUS3001", "examples/halves.lus:67"),
+            ("LUS2001", "examples/halves.lus:77"),
+        ],
+    ),
+    ("heap", &[("LUS4018", "examples/heap.lus:24")]),
+    (
+        "mutex_counter",
+        &[("LUS4018", "examples/mutex_counter.lus:70")],
+    ),
+    (
+        "table",
+        &[
+            ("LUS2001", "examples/table.lus:39"),
+            ("LUS2028", "examples/table.lus:55"),
+            ("LUS2038", "examples/table.lus:59"),
+            ("LUS2038", "examples/table.lus:66"),
+            ("LUS4005", "examples/table.lus:82"),
+        ],
+    ),
+    ("tagged", &[("LUS1004", "examples/tagged.lus:38")]),
+    (
+        "widths",
+        &[
+            ("LUS9001", "examples/widths.lus:35"),
+            ("LUS9001", "examples/widths.lus:39"),
+            ("LUS2016", "examples/widths.lus:43"),
+            ("LUS1004", "examples/widths.lus:47"),
+            ("LUS1004", "examples/widths.lus:51"),
+            ("LUS1004", "examples/widths.lus:55"),
+            ("LUS1004", "examples/widths.lus:62"),
+            ("LUS1004", "examples/widths.lus:69"),
+            ("LUS2002", "examples/widths.lus:75"),
+            ("LUS4005", "examples/widths.lus:88"),
+        ],
+    ),
+    ("words", &[("LUS4018", "examples/words.lus:28")]),
 ];
 
 #[test]
 fn every_file_reports_the_codes_and_the_lines_this_suite_names() {
     for path in library_files() {
         let name = support::stem(&path);
+        let own = format!("{}:", support::relative(&path));
         let (status, out, err) = run(&["check"], &path);
-        let found = reported(&format!("{out}{err}"));
-        let mut expected: Vec<(String, String)> = PRELUDE_LEMMAS
+        let every = reported(&format!("{out}{err}"));
+        let found: Vec<(String, String)> = every
             .iter()
-            .map(|(code, place)| ((*code).to_string(), (*place).to_string()))
+            .filter(|(_, place)| place.starts_with(&own))
+            .cloned()
             .collect();
-        for owed in STILL_REPORTS
+        let expected: Vec<(String, String)> = STILL_REPORTS
             .iter()
             .find(|(named, _)| *named == name)
             .map(|(_, errors)| *errors)
             .unwrap_or(&[])
-        {
-            expected.extend(
-                owed.iter()
-                    .map(|(code, place)| ((*code).to_string(), (*place).to_string())),
-            );
-        }
+            .iter()
+            .map(|(code, place)| ((*code).to_string(), (*place).to_string()))
+            .collect();
         assert_eq!(
             found, expected,
             "{name}.lus does not report what this suite names"
         );
         assert_eq!(
             status != 0,
-            !expected.is_empty(),
+            !every.is_empty(),
             "{name}.lus exits with {status} and reports {} errors",
-            found.len()
+            every.len()
         );
     }
 }

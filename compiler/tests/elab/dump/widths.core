@@ -1,0 +1,20 @@
+mix : function (a: u8, b: u8) -> u8
+roles mix(a named, b named)
+swap : function (x: u16) -> u16
+roles swap(x named)
+whole : function (x: u32) -> u32
+roles whole(x named)
+middle : function (low: u64, high: u64, ordered: Le(nat(W64, low), nat(W64, high))) -> u64
+roles middle(low named, high named, ordered implicit)
+negate : function (x: i8, above: IntLt(int_low(W8), int(Signed, W8, x))) -> i8
+roles negate(x named, above implicit)
+larger : function (a: i16, b: i16) -> i16
+roles larger(a named, b named)
+half_up : function (x: i32) -> i32
+roles half_up(x named)
+double : function (x: i32) -> i64
+roles double(x named)
+index_of : function (count: i32, some: IntLe(NonNeg(0), int(Signed, W32, count))) -> u64
+roles index_of(count named, some implicit)
+main : function (host: Host) -> (host'1: Host)
+roles main(host found)

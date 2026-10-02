@@ -4,7 +4,7 @@
 // error names the branch where it is not used (lang.md 2.6), so the marker is
 // on the `.No` branch.
 
-Heap = std.memory.Heap;
+Heap = 1 type { Heap };
 
 bad = function (heap: Heap, d: Dec(Eq(Nat.Zero, Nat.Zero))) -> Option(Heap) {
     match d {

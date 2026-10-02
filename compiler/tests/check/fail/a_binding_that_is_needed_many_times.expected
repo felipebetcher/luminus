@@ -1,13 +1,11 @@
-error[LUS4001]: usage of `name` does not match its binder: `heap` is used more than once, and its binder says `1`
-  --> compiler/tests/check/fail/a_binding_that_is_needed_many_times/main.lus:16:16
+error[LUS4001]: usage of `name` does not match its type: `held` is used more than once, and its binder says `1`
+  --> compiler/tests/check/fail/a_binding_that_is_needed_many_times/main.lus:14:33
    |
-16 |     pair(held, held);   //~ ERROR LUS4001
-   |                ^^^^
-   = path: heap
+14 |     pair(first = held, second = held)   //~ ERROR LUS4001
+   |                                 ^^^^
+   = path: held
    = mark: 1
    = count: more than once
 note: first use
-  --> compiler/tests/check/fail/a_binding_that_is_needed_many_times/main.lus:16:10
-note: the binding
-  --> compiler/tests/check/fail/a_binding_that_is_needed_many_times/main.lus:15:5
+  --> compiler/tests/check/fail/a_binding_that_is_needed_many_times/main.lus:14:18
 1 error

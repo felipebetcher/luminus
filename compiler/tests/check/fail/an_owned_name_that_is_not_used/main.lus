@@ -4,7 +4,7 @@
 // binder, which is where the ownership check puts it when the count is `Zero`,
 // and the marker is on that line.
 
-Heap = std.memory.Heap;
+Heap = 1 type { Heap };
 
 bad = function (
     heap: Heap,

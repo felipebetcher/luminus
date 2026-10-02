@@ -5,7 +5,7 @@
 // stands at the binder, since the count is `Zero`, and the marker is on that
 // line.
 
-Heap = std.memory.Heap;
+Heap = 1 type { Heap };
 
 bad = function (
     opt: Option(Heap),   //~ ERROR LUS4001

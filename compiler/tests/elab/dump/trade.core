@@ -1,0 +1,6 @@
+extern Trade : function (Give: tracked Type, Get: tracked Type, bound: Nat = 0) -> tracked Type
+roles Trade(Give positional, Get positional, bound defaulted)
+extern make : tracked function (Give: tracked Type, Get: tracked Type, bound: Nat = 0, Kept: tracked Type, shallow: Lt(depth(Kept), Succ(bound)), kept: Kept, step: tracked function (kept'1: Kept, give: Give) -> (get: Get)) -> (trade: Trade(Give, Get, bound))
+roles make(Give implicit, Get implicit, bound defaulted, Kept implicit, shallow implicit, kept found, step implicit)
+extern use : tracked function (Give: tracked Type, Get: tracked Type, bound: Nat, trade: Trade(Give, Get, bound), give: Give) -> (get: Get)
+roles use(Give implicit, Get implicit, bound implicit, trade found, give found)

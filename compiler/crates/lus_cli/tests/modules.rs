@@ -227,7 +227,7 @@ fn the_modules_of_the_library_are_the_corpus_snapshot() {
         .lines()
         .filter_map(|line| line.strip_prefix("module "))
         .collect();
-    assert_eq!(heads.len(), 9, "{heads:?}");
+    assert_eq!(heads.len(), 32, "{heads:?}");
     assert_eq!(heads.first().copied(), Some("std.prelude"), "{heads:?}");
     assert_eq!(heads.get(1).copied(), Some("std.machine"), "{heads:?}");
     // The roots come first, by name.
@@ -238,7 +238,6 @@ fn the_modules_of_the_library_are_the_corpus_snapshot() {
 }
 
 #[test]
-#[ignore = "waits for the library ladder"]
 fn check_on_the_prelude_and_machine_reports_only_the_counts_of_its_lemmas() {
     // `check` also checks the types, and the prelude and `machine.lus` pass
     // every pass: `lus check --root std=std std/prelude.lus

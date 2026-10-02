@@ -3,7 +3,7 @@
 // used twice here, so `opt` reaches `*`, which does not fit the class `1` of
 // `Option(Heap)`. The marker is on the branch with the two uses.
 
-Heap = std.memory.Heap;
+Heap = 1 type { Heap };
 
 pair = function (first: Option(Heap), second: Option(Heap))
     -> (first: Option(Heap), second: Option(Heap)) {

@@ -1,0 +1,6 @@
+extern Prophecy : function (V: Type, name: Name, values: List(V)) -> tracked Type
+roles Prophecy(V implicit, name positional, values positional)
+extern new : tracked function (V: Type) -> (name: Name, values: List(V), prophecy: Prophecy(V, name, values))
+roles new(V implicit)
+extern resolve : function (V: * Type, name: Name, next: 0 V, rest: List(V), value: V, prophecy: Prophecy(V, name, Cons(V, next, rest))) -> (same: Eq(V, next, value), prophecy'1: Prophecy(V, name, rest))
+roles resolve(V implicit, name implicit, next implicit, rest implicit, value named, prophecy found)

@@ -1,19 +1,153 @@
+extern Ref : function (T: Type) -> * Type
+roles Ref(T positional)
+extern Part : 0 Type
+extern part_sum : function (p: Part, q: Part) -> Part
+roles part_sum(p positional, q positional)
+extern part_half : function (p: Part) -> Part
+roles part_half(p positional)
+extern part_of : function (outer: Part, inner: Part) -> Part
+roles part_of(outer positional, inner positional)
+extern PartLe : function (p: Part, q: Part) -> 0 Type
+roles PartLe(p positional, q positional)
+extern PartLt : function (p: Part, q: Part) -> 0 Type
+roles PartLt(p positional, q positional)
+extern Access erased : function (T: Type, at: Ref(T), content: Content(T), part: Part = 1) -> tracked Type
+roles Access(T implicit, at positional, content positional, part defaulted)
+extern Frozen erased : function (T: Type, at: Ref(T), content: Content(T)) -> 0 Type
+roles Frozen(T implicit, at positional, content positional)
+extern Shell erased : function (T: Type, at: Ref(T), content: Content(T), part: Part = 1) -> tracked Type
+roles Shell(T implicit, at positional, content positional, part defaulted)
+extern read : function (T: * Type, at: Ref(T), content: Content(T), part: Part, full: Full(T, content), access: Access(T, at, content, part)) -> (got: T, same: Eq(Content(T), Init(T, got), content), access'1: Access(T, at, content, part))
+roles read(T implicit, at named, content implicit, part implicit, full implicit, access found)
+extern move_out : function (T: 1 Type, at: Ref(T), content: Content(T), full: Full(T, content), access: Access(T, at, content, 1)) -> (got: T, same: Eq(Content(T), Init(T, got), content), access'1: Access(T, at, Uninit(T), 1))
+roles move_out(T implicit, at named, content implicit, full implicit, access found)
+extern write : function (T: 1 Type, at: Ref(T), access: Access(T, at, Uninit(T), 1), value: T) -> (access'1: Access(T, at, Init(T, value), 1))
+roles write(T implicit, at named, access found, value named)
+extern set : function (T: * Type, at: Ref(T), content: Content(T), access: Access(T, at, content, 1), value: T) -> (access'1: Access(T, at, Init(T, value), 1))
+roles set(T implicit, at named, content implicit, access found, value named)
+extern array_len : function (T: 1 Type, n: Nat, a: 0 Array(T, n)) -> Eq(Nat, length(Content(T), a), n)
+roles array_len(T implicit, n implicit, a positional)
+extern read_at : function (T: * Type, n: Nat, at: Ref(Array(T, n)), cells: 0 Array(T, n), part: Part, i: u64, inside: Lt(nat(W64, i), n), full: Full(T, content_at(T, cells, nat(W64, i))), access: Access(Array(T, n), at, Init(Array(T, n), cells), part)) -> (got: T, same: Eq(Content(T), Init(T, got), content_at(T, cells, nat(W64, i))), access'1: Access(Array(T, n), at, Init(Array(T, n), cells), part))
+roles read_at(T implicit, n implicit, at named, cells implicit, part implicit, i named, inside implicit, full implicit, access found)
+extern move_out_at : function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), cells: 0 Array(T, n), i: u64, inside: Lt(nat(W64, i), n), full: Full(T, content_at(T, cells, nat(W64, i))), access: Access(Array(T, n), at, Init(Array(T, n), cells), 1)) -> (got: T, same: Eq(Content(T), Init(T, got), content_at(T, cells, nat(W64, i))), access'1: Access(Array(T, n), at, Init(Array(T, n), update(T, cells, nat(W64, i), Uninit(T))), 1))
+roles move_out_at(T implicit, n implicit, at named, cells implicit, i named, inside implicit, full implicit, access found)
+extern write_at : function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), cells: 0 Array(T, n), i: u64, inside: Lt(nat(W64, i), n), empty: Eq(Content(T), content_at(T, cells, nat(W64, i)), Uninit(T)), access: Access(Array(T, n), at, Init(Array(T, n), cells), 1), value: T) -> (access'1: Access(Array(T, n), at, Init(Array(T, n), update(T, cells, nat(W64, i), Init(T, value))), 1))
+roles write_at(T implicit, n implicit, at named, cells implicit, i named, inside implicit, empty implicit, access found, value named)
+extern set_at : function (T: * Type, n: Nat, at: Ref(Array(T, n)), cells: 0 Array(T, n), i: u64, inside: Lt(nat(W64, i), n), access: Access(Array(T, n), at, Init(Array(T, n), cells), 1), value: T) -> (access'1: Access(Array(T, n), at, Init(Array(T, n), update(T, cells, nat(W64, i), Init(T, value))), 1))
+roles set_at(T implicit, n implicit, at named, cells implicit, i named, inside implicit, access found, value named)
+extern at_cell erased : 0 function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: Nat) -> Ref(T)
+roles at_cell(T implicit, n implicit, at positional, i positional)
+extern at_offset erased : 0 function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), from: Nat, count: Nat) -> Ref(Array(T, count))
+roles at_offset(T implicit, n implicit, at positional, from positional, count implicit)
+extern index : function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: u64, within: Le(nat(W64, i), n)) -> (cell: Ref(T), same: Eq(Ref(T), cell, at_cell(T, n, at, nat(W64, i))))
+roles index(T implicit, n implicit, at named, i named, within implicit)
+extern slice : function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), from: u64, count: u64, fits: Le(add(nat(W64, from), nat(W64, count)), n)) -> (piece: Ref(Array(T, nat(W64, count))), same: Eq(Ref(Array(T, nat(W64, count))), piece, at_offset(T, n, at, nat(W64, from), nat(W64, count))))
+roles slice(T implicit, n implicit, at named, from named, count named, fits implicit)
+extern offset_of_offset erased : function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: Nat, m: Nat, j: Nat, k: Nat) -> Eq(Ref(Array(T, k)), at_offset(T, m, at_offset(T, n, at, i, m), j, k), at_offset(T, n, at, add(i, j), k))
+roles offset_of_offset(T implicit, n implicit, at positional, i positional, m positional, j positional, k positional)
+extern cell_of_offset erased : function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: Nat, m: Nat, j: Nat) -> Eq(Ref(T), at_cell(T, m, at_offset(T, n, at, i, m), j), at_cell(T, n, at, add(i, j)))
+roles cell_of_offset(T implicit, n implicit, at positional, i positional, m positional, j positional)
+extern offset_whole erased : function (T: 1 Type, n: Nat, at: Ref(Array(T, n))) -> Eq(Ref(Array(T, n)), at_offset(T, n, at, 0, n), at)
+roles offset_whole(T implicit, n implicit, at implicit)
+extern address : function (T: Type, at: Ref(T)) -> u64
+roles address(T implicit, at named)
+extern eq_ref : function (T: Type, a: Ref(T), b: Ref(T)) -> Dec(Eq(u64, address(T, a), address(T, b)))
+roles eq_ref(T implicit, a named, b named)
+extern with_address : function (T: Type, at: Ref(T), a: u64, not_null: Not(Eq(Nat, nat(W64, a), 0))) -> (to: Ref(T), same: Eq(u64, address(T, to), a))
+roles with_address(T implicit, at named, a named, not_null implicit)
+extern with_address_same erased : function (T: Type, at: Ref(T), not_null: Not(Eq(Nat, nat(W64, address(T, at)), 0))) -> Eq(Ref(T), { _: (to: Ref(T), same: Eq(u64, address(T, to), address(T, at))) = with_address(T, at, address(T, at), not_null); _.to; }, at)
+roles with_address_same(T implicit, at implicit, not_null positional)
+extern with_address_twice erased : function (T: Type, at: Ref(T), a: u64, b: u64, first: Not(Eq(Nat, nat(W64, a), 0)), second: Not(Eq(Nat, nat(W64, b), 0))) -> Eq(Ref(T), { _: (to: Ref(T), same: Eq(u64, address(T, to), b)) = with_address(T, { _: (to: Ref(T), same: Eq(u64, address(T, to), a)) = with_address(T, at, a, first); _.to; }, b, second); _.to; }, { _: (to: Ref(T), same: Eq(u64, address(T, to), b)) = with_address(T, at, b, second); _.to; })
+roles with_address_twice(T implicit, at positional, a positional, b positional, first positional, second positional)
+with_address_back erased : function (T: Type, at: Ref(T), a: u64, b: u64, first: Not(Eq(Nat, nat(W64, a), 0)), second: Not(Eq(Nat, nat(W64, b), 0)), same: Eq(Nat, nat(W64, b), nat(W64, address(T, at)))) -> Eq(Ref(T), { _: (to: Ref(T), same'1: Eq(u64, address(T, to), b)) = with_address(T, { _: (to: Ref(T), same'1: Eq(u64, address(T, to), a)) = with_address(T, at, a, first); _.to; }, b, second); _.to; }, at)
+roles with_address_back(T implicit, at implicit, a positional, b positional, first positional, second positional, same positional)
+with_address_back = function (T: Type, at: Ref(T), a: u64, b: u64, first: Not(Eq(Nat, nat(W64, a), 0)), second: Not(Eq(Nat, nat(W64, b), 0)), same: Eq(Nat, nat(W64, b), nat(W64, address(T, at)))) { { nat_inj(same): Eq(Integer(Unsigned, W64), b, address(T, at)) = nat_inj(W64, b, address(T, at), same); match nat_inj(same) as _ return Eq(Ref(T), with_address(T, with_address(T, at, a, first).to, b, second).to, at) { Refl with (_: 0 Eq(Eq(Integer(Unsigned, W64), b, address(T, at)), nat_inj(W64, b, address(T, at), same), Refl(Integer(Unsigned, W64), b))) => trans(Ref(T), with_address(T, with_address(T, at, a, first).to, b, second).to, with_address(T, at, address(T, at), second).to, at, with_address_twice(T, at, a, b, first, second), with_address_same(T, at, second)), }; }; }
+extern Exposed erased : function (T: Type, at: Ref(T)) -> 0 Type
+roles Exposed(T implicit, at positional)
+extern expose : function (T: Type, at: Ref(T), content: Content(T), part: Part, access: Access(T, at, content, part)) -> (number: u64, same: Eq(u64, number, address(T, at)), exposed: Exposed(T, at), access'1: Access(T, at, content, part))
+roles expose(T implicit, at named, content implicit, part implicit, access found)
+extern from_exposed : function (T: Type, a: u64, at: 0 Ref(T), exposed: Exposed(T, at), same: Eq(Nat, nat(W64, a), nat(W64, address(T, at)))) -> (back: Ref(T), is: Eq(Ref(T), back, at))
+roles from_exposed(T implicit, a named, at implicit, exposed implicit, same implicit)
 extern Region : 0 Type
 extern heap erased : Region
-extern Heap : 1 Type
-Whole erased : Type
-Whole = Whole
-part_of erased : function (w: Whole, n: Nat, o: Nat) -> Whole
-roles part_of(w positional, n positional, o positional)
-part_of = function (w: Whole, n: Nat, o: Nat) { match w as _ return Whole { Whole with (_: 0 Eq(Whole, w, Whole)) => Part(n, o), Part(of, from) with (_: 0 Eq(Whole, w, Part(of, from))) => Part(of, add(from, o)), }; }
-extern Ptr : function (T: 1 Type, id: Region = heap, whole: Whole = Whole) -> 1 Type
-roles Ptr(T positional, id defaulted, whole defaulted)
+extern Heap : tracked Type
+extern libc erased : Region
+extern Alloc erased : function (T: Type, at: Ref(T), by: Region = heap, part: Part = 1) -> tracked Type
+roles Alloc(T implicit, at positional, by defaulted, part defaulted)
+extern leak : tracked function (T: Type, at: Ref(T), by: Region, part: Part, alloc: Alloc(T, at, by, part)) -> Unit
+roles leak(T implicit, at named, by implicit, part implicit, alloc found)
+extern split_alloc : tracked function (T: Type, at: Ref(T), by: Region, p: Part, q: Part, alloc: Alloc(T, at, by, part_sum(p, q))) -> (left: Alloc(T, at, by, p), right: Alloc(T, at, by, q))
+roles split_alloc(T implicit, at named, by implicit, p implicit, q implicit, alloc found)
+extern join_alloc : tracked function (T: Type, at: Ref(T), by: Region, p: Part, q: Part, left: Alloc(T, at, by, p), right: Alloc(T, at, by, q)) -> (alloc: Alloc(T, at, by, part_sum(p, q)))
+roles join_alloc(T implicit, at named, by implicit, p implicit, q implicit, left found, right found)
+extern alloc : function (T: 1 Type, state: Heap) -> (state'1: Heap, made: Option((at: Ref(T), access: Access(T, at, Uninit(T), 1), alloc: Alloc(T, at, heap, 1))))
+roles alloc(T implicit, state found)
+extern alloc_array : function (T: 1 Type, state: Heap, count: u64) -> (state'1: Heap, made: Option((at: Ref(Array(T, nat(W64, count))), access: Access(Array(T, nat(W64, count)), at, Init(Array(T, nat(W64, count)), [Uninit(T); nat(W64, count)]), 1), alloc: Alloc(Array(T, nat(W64, count)), at, heap, 1))))
+roles alloc_array(T implicit, state found, count named)
+extern resize_array : function (T: 1 Type, n: Nat, state: Heap, at: Ref(Array(T, n)), cells: 0 Array(T, n), count: u64, spare: Eq(List(Content(T)), drop(Content(T), nat(W64, count), cells), [Uninit(T); sub(n, nat(W64, count))]), access: Access(Array(T, n), at, Init(Array(T, n), cells), 1), alloc: Alloc(Array(T, n), at, heap, 1)) -> (state'1: Heap, made: Result((to: Ref(Array(T, nat(W64, count))), access'1: Access(Array(T, nat(W64, count)), to, Init(Array(T, nat(W64, count)), append(Content(T), take(Content(T), nat(W64, count), cells), [Uninit(T); sub(nat(W64, count), n)])), 1), alloc'1: Alloc(Array(T, nat(W64, count)), to, heap, 1)), (access'1: Access(Array(T, n), at, Init(Array(T, n), cells), 1), alloc'1: Alloc(Array(T, n), at, heap, 1))))
+roles resize_array(T implicit, n implicit, state found, at named, cells implicit, count named, spare implicit, access found, alloc found)
+extern free : function (T: 1 Type, state: Heap, at: Ref(T), access: Access(T, at, Uninit(T), 1), alloc: Alloc(T, at, heap, 1)) -> (state'1: Heap)
+roles free(T implicit, state found, at named, access found, alloc found)
+extern free_array : function (T: 1 Type, n: Nat, state: Heap, at: Ref(Array(T, n)), access: Access(Array(T, n), at, Init(Array(T, n), [Uninit(T); n]), 1), alloc: Alloc(Array(T, n), at, heap, 1)) -> (state'1: Heap)
+roles free_array(T implicit, n implicit, state found, at named, access found, alloc found)
+extern free_libc : function (T: 1 Type, at: Ref(T), access: Access(T, at, Uninit(T), 1), alloc: Alloc(T, at, libc, 1)) -> Unit
+roles free_libc(T implicit, at named, access found, alloc found)
+extern move_array : function (T: 1 Type, n: Nat, count: u64, same: Eq(Nat, nat(W64, count), n), cells: 0 Array(T, n), source: Ref(Array(T, n)), target: Ref(Array(T, n)), from: Access(Array(T, n), source, Init(Array(T, n), cells), 1), to: Access(Array(T, n), target, Init(Array(T, n), [Uninit(T); n]), 1)) -> (from'1: Access(Array(T, n), source, Init(Array(T, n), [Uninit(T); n]), 1), to'1: Access(Array(T, n), target, Init(Array(T, n), cells), 1))
+roles move_array(T implicit, n implicit, count named, same implicit, cells implicit, source named, target named, from found, to found)
+Allocator erased : function (id: Region) -> Type
+roles Allocator(id positional)
+Allocator = function (id: Region) { Allocator(id); }
+malloc : Allocator(heap)
+malloc = Allocator(heap, Heap, alloc, alloc_array, resize_array, free, free_array)
 extern checker_heap : function () -> Heap
 roles checker_heap()
-extern close_checker_heap : function (heap: Const Heap) -> Unit
-roles close_checker_heap(heap implicit)
-extern stack erased : Region
-extern libc erased : Region
-extern static erased : Region
-roles Whole.Whole()
-roles Whole.Part(of positional, from positional)
+extern close_checker_heap : function (heap: Heap) -> Unit
+roles close_checker_heap(heap found)
+extern static : function (T: 1 Type, value: const T) -> Ref(T)
+roles static(T implicit, value implicit)
+extern alloca : function (T: 1 Type, count: u64) -> (at: Ref(Array(T, nat(W64, count))), access: Access(Array(T, nat(W64, count)), at, Init(Array(T, nat(W64, count)), [Uninit(T); nat(W64, count)]), 1))
+roles alloca(T implicit, count named)
+extern forget : tracked function (T: * Type, at: Ref(T), content: Content(T), access: Access(T, at, content, 1)) -> (access'1: Access(T, at, Uninit(T), 1))
+roles forget(T implicit, at named, content implicit, access found)
+extern forget_at : tracked function (T: * Type, n: Nat, at: Ref(Array(T, n)), cells: 0 Array(T, n), i: Nat, inside: Lt(i, n), access: Access(Array(T, n), at, Init(Array(T, n), cells), 1)) -> (access'1: Access(Array(T, n), at, Init(Array(T, n), update(T, cells, i, Uninit(T))), 1))
+roles forget_at(T implicit, n implicit, at named, cells implicit, i implicit, inside implicit, access found)
+extern spread : tracked function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), access: Access(Array(T, n), at, Uninit(Array(T, n)), 1)) -> (access'1: Access(Array(T, n), at, Init(Array(T, n), [Uninit(T); n]), 1))
+roles spread(T implicit, n implicit, at named, access found)
+extern gather : tracked function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), access: Access(Array(T, n), at, Init(Array(T, n), [Uninit(T); n]), 1)) -> (access'1: Access(Array(T, n), at, Uninit(Array(T, n)), 1))
+roles gather(T implicit, n implicit, at named, access found)
+extern split_part : tracked function (T: Type, at: Ref(T), content: Content(T), p: Part, q: Part, splits: Splits(T), access: Access(T, at, content, part_sum(p, q))) -> (left: Access(T, at, content, p), right: Access(T, at, content, q))
+roles split_part(T implicit, at named, content implicit, p implicit, q implicit, splits implicit, access found)
+extern join_part : tracked function (T: Type, at: Ref(T), content: Content(T), p: Part, q: Part, left: Access(T, at, content, p), right: Access(T, at, content, q)) -> (access: Access(T, at, content, part_sum(p, q)))
+roles join_part(T implicit, at named, content implicit, p implicit, q implicit, left found, right found)
+extern cut : tracked function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), cells: 0 Array(T, n), part: Part, k: Nat, within: Le(k, n), access: Access(Array(T, n), at, Init(Array(T, n), cells), part)) -> (left: Access(Array(T, k), at_offset(T, n, at, 0, k), Init(Array(T, k), take(Content(T), k, cells)), part), right: Access(Array(T, sub(n, k)), at_offset(T, n, at, k, sub(n, k)), Init(Array(T, sub(n, k)), drop(Content(T), k, cells)), part))
+roles cut(T implicit, n implicit, at named, cells implicit, part implicit, k implicit, within implicit, access found)
+extern mend : tracked function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), k: Nat, within: Le(k, n), front: 0 Array(T, k), back: 0 Array(T, sub(n, k)), part: Part, left: Access(Array(T, k), at_offset(T, n, at, 0, k), Init(Array(T, k), front), part), right: Access(Array(T, sub(n, k)), at_offset(T, n, at, k, sub(n, k)), Init(Array(T, sub(n, k)), back), part)) -> (access: Access(Array(T, n), at, Init(Array(T, n), append(Content(T), front, back)), part))
+roles mend(T implicit, n implicit, at named, k implicit, within implicit, front implicit, back implicit, part implicit, left found, right found)
+extern as_cell : tracked function (T: 1 Type, at: Ref(Array(T, 1)), content: Content(T), part: Part, access: Access(Array(T, 1), at, Init(Array(T, 1), [content]), part)) -> (access'1: Access(T, at_cell(T, 1, at, 0), content, part))
+roles as_cell(T implicit, at named, content implicit, part implicit, access found)
+extern as_array : tracked function (T: 1 Type, at: Ref(Array(T, 1)), content: Content(T), part: Part, access: Access(T, at_cell(T, 1, at, 0), content, part)) -> (access'1: Access(Array(T, 1), at, Init(Array(T, 1), [content]), part))
+roles as_array(T implicit, at named, content implicit, part implicit, access found)
+extern freeze : tracked function (T: Type, at: Ref(T), content: Content(T), part: Part, access: Access(T, at, content, part)) -> Frozen(T, at, content)
+roles freeze(T implicit, at named, content implicit, part implicit, access found)
+extern thaw : tracked function (T: Type, at: Ref(T), content: Content(T), splits: Splits(T), frozen: Frozen(T, at, content)) -> (part: Part, access: Access(T, at, content, part))
+roles thaw(T implicit, at named, content implicit, splits implicit, frozen implicit)
+extern size erased : function (T: Type) -> Nat
+roles size(T positional)
+extern align erased : function (T: Type) -> Nat
+roles align(T positional)
+extern bounded : tracked function (T: Type, at: Ref(T), content: Content(T), part: Part, sized: Lt(0, size(T)), access: Access(T, at, content, part)) -> (access'1: Access(T, at, content, part), fact: PartLe(part, 1))
+roles bounded(T implicit, at named, content implicit, part implicit, sized implicit, access found)
+extern apart : tracked function (T: Type, a: Ref(T), b: Ref(T), x: Content(T), y: Content(T), p: Part, q: Part, above: PartLt(1, part_sum(p, q)), sized: Lt(0, size(T)), left: Access(T, a, x, p), right: Access(T, b, y, q)) -> (left'1: Access(T, a, x, p), right'1: Access(T, b, y, q), fact: Not(Eq(Ref(T), a, b)))
+roles apart(T implicit, a named, b named, x implicit, y implicit, p implicit, q implicit, above implicit, sized implicit, left found, right found)
+extern apart_ranges : tracked function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: Nat, m: Nat, j: Nat, k: Nat, x: 0 Array(T, m), y: 0 Array(T, k), p: Part, q: Part, above: PartLt(1, part_sum(p, q)), sized: Lt(0, size(T)), first: Lt(0, m), second: Lt(0, k), left: Access(Array(T, m), at_offset(T, n, at, i, m), Init(Array(T, m), x), p), right: Access(Array(T, k), at_offset(T, n, at, j, k), Init(Array(T, k), y), q)) -> (left'1: Access(Array(T, m), at_offset(T, n, at, i, m), Init(Array(T, m), x), p), right'1: Access(Array(T, k), at_offset(T, n, at, j, k), Init(Array(T, k), y), q), fact: function (meet: Lt(j, add(i, m))) -> Le(add(j, k), i))
+roles apart_ranges(T implicit, n implicit, at named, i implicit, m implicit, j implicit, k implicit, x implicit, y implicit, p implicit, q implicit, above implicit, sized implicit, first implicit, second implicit, left found, right found)
+extern agree : tracked function (T: Type, at: Ref(T), x: Content(T), y: Content(T), p: Part, q: Part, sized: Lt(0, size(T)), left: Access(T, at, x, p), right: Access(T, at, y, q)) -> (left'1: Access(T, at, x, p), right'1: Access(T, at, y, q), fact: Eq(Content(T), x, y))
+roles agree(T implicit, at named, x implicit, y implicit, p implicit, q implicit, sized implicit, left found, right found)
+extern below_frozen : tracked function (T: Type, at: Ref(T), x: Content(T), y: Content(T), part: Part, sized: Lt(0, size(T)), access: Access(T, at, x, part), frozen: Frozen(T, at, y)) -> (access'1: Access(T, at, x, part), fact: PartLt(part, 1), same: Eq(Content(T), x, y))
+roles below_frozen(T implicit, at named, x implicit, y implicit, part implicit, sized implicit, access found, frozen implicit)
+Aligned erased : function (T: Type, U: Type, at: Ref(U)) -> 0 Type
+roles Aligned(T positional, U implicit, at positional)
+Aligned = function (T: Type, U: Type, at: Ref(U)) { Eq(Nat, rem(nat(W64, address(U, at)), align(T)), 0); }
+extern placed : tracked function (T: Type, at: Ref(T), content: Content(T), part: Part, access: Access(T, at, content, part)) -> (access'1: Access(T, at, content, part), aligned: Aligned(T, T, at), not_null: Not(Eq(Nat, nat(W64, address(T, at)), 0)), inside: Le(add(nat(W64, address(T, at)), size(T)), pow2(64)))
+roles placed(T implicit, at named, content implicit, part implicit, access found)
+roles Allocator.Allocator(State implicit, alloc named, alloc_array named, resize named, free named, free_array named)

@@ -1,0 +1,89 @@
+(let
+  (tuple
+    (field_pat
+      (name Ref))
+    (field_pat
+      (name Part)))
+  (path
+    (name std)
+    memory))
+(extern (pub) Device
+  (type
+    (function
+      (binder T
+        (type
+          (type)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name T)))))
+      (binder part
+        (type
+          (name Part))
+        (default
+          (number 1)))
+      (result
+        (mark tracked
+          (type))))))
+(extern (pub) read
+  (type
+    (function
+      (binder T
+        (type
+          (mark *
+            (type))))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name T)))))
+      (binder part
+        (type
+          (name Part)))
+      (binder device
+        (type
+          (call
+            (name Device)
+            (arg
+              (name at))
+            (arg
+              (name part)))))
+      (result
+        (tuple_type
+          (binder got
+            (type
+              (name T)))
+          (given device))))))
+(extern (pub) write
+  (type
+    (function
+      (binder T
+        (type
+          (mark *
+            (type))))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name T)))))
+      (binder part
+        (type
+          (name Part)))
+      (binder device
+        (type
+          (call
+            (name Device)
+            (arg
+              (name at))
+            (arg
+              (name part)))))
+      (binder value
+        (type
+          (name T)))
+      (result
+        (tuple_type
+          (given device))))))

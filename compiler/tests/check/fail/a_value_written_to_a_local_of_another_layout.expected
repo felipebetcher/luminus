@@ -1,16 +1,8 @@
-error[LUS4016]: the `U` of a `mut` does not fit the cell: `Array(u64, 2)` does not fit the cell of `u64`
- --> compiler/tests/check/fail/cells_a_content_that_does_not_fit_its_cell/main.lus:6:37
+error[LUS4016]: the `U` of a `mut` does not fit the cell: `(low: u64, high: u64)` does not fit the cell of `u64`
+ --> compiler/tests/check/fail/a_value_written_to_a_local_of_another_layout/main.lus:7:13
   |
-6 | pub widen = function (w: Mut u64 -> Array(u64, 2)) {   //~ ERROR LUS4016
-  |                                     ^^^^^^^^^^^^^
+7 |     mut x = y;   //~ ERROR LUS4016
+  |             ^
   = from: u64
-  = to: Array(u64, 2)
-
-error[LUS4016]: the `U` of a `mut` does not fit the cell: `Array(u64, 2)` does not fit the cell of `u64`
-  --> compiler/tests/check/fail/cells_a_content_that_does_not_fit_its_cell/main.lus:12:13
-   |
-12 |     mut x = y;   //~ ERROR LUS4016
-   |             ^
-   = from: u64
-   = to: Array(u64, 2)
-2 errors
+  = to: (low: u64, high: u64)
+1 error

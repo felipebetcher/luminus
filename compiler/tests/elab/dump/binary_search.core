@@ -10,6 +10,10 @@ Found = function (T: Type, items: List(T), key: T) { Option((index: u64, holds: 
 Sorted erased : function (T: Type, less: function (a: T, b: T) -> 0 Type, items: List(T)) -> Type
 roles Sorted(T implicit, less positional, items positional)
 Sorted = function (T: Type, less: function (a: T, b: T) -> 0 Type, items: List(T)) { Sorted(T, less, items); }
+binary_search : function (T: * Type, items: List(T), values: Ref(Array(T, length(T, items))), _: 0 Part, read: Access(Array(T, length(T, items)), values, Init(Array(T, length(T, items)), contents(T, items)), _), count: u64, count_ok: Eq(Nat, nat(W64, count), length(T, items)), key: T, ord: const Ord(T), sorted: Sorted(T, ord.less, items)) -> (found: Found(T, items, key), read'1: Access(Array(T, length(T, items)), values, Init(Array(T, length(T, items)), contents(T, items)), _))
+roles binary_search(T implicit, items implicit, values named, _ implicit, read found, count named, count_ok implicit, key named, ord implicit, sorted implicit)
+main : function (host: Host) -> (host'1: Host)
+roles main(host found)
 roles Holds.Holds(in_bounds positional, same positional)
 roles Sorted.Nil()
 roles Sorted.One(item implicit)

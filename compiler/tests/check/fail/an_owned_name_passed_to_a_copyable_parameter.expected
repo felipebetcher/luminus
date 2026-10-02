@@ -1,9 +1,9 @@
-error[LUS4001]: usage of `name` does not match its binder: `heap` is used more than once, and its binder says `1`
-  --> compiler/tests/check/fail/an_owned_name_passed_to_a_copyable_parameter/main.lus:14:11
+error[LUS2019]: a class argument does not fit: `Heap` is of class `1`, and a type of `* Type` stands here
+  --> compiler/tests/check/fail/an_owned_name_passed_to_a_copyable_parameter/main.lus:14:5
    |
-14 |     twice(heap);   //~ ERROR LUS4001
-   |           ^^^^
-   = path: heap
-   = mark: 1
-   = count: more than once
+14 |     twice(x = heap)   //~ ERROR LUS2019
+   |     ^^^^^^^^^^^^^^^
+   = argument: Heap
+   = class: 1
+   = wanted: *
 1 error

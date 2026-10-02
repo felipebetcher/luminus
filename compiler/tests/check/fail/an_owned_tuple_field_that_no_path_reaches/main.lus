@@ -4,7 +4,7 @@
 // count is `Zero` and whose class is `1`. The error names the path and stands
 // at the binder, since the count is `Zero`, so the marker is on the binder.
 
-Heap = std.memory.Heap;
+Heap = 1 type { Heap };
 
 bad = function (
     held: (heap: Heap, spare: Heap),   //~ ERROR LUS4001

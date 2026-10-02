@@ -1,0 +1,58 @@
+exit 1
+error[LUS4001]: usage of `name` does not match its type: `further` is used once, and its binder says `0`
+   --> std/dlist.lus:320:64
+    |
+320 |             (item = found, tail = later, rest = others, more = further)
+    |                                                                ^^^^^^^
+    = path: further
+    = mark: 0
+    = count: once
+
+error[LUS4001]: usage of `name` does not match its type: `inner` is used once, and its binder says `0`
+   --> std/dlist.lus:374:24
+    |
+374 |                 more = inner,
+    |                        ^^^^^
+    = path: inner
+    = mark: 0
+    = count: once
+
+error[LUS4021]: a call that takes or gives a value used once stands where nothing is counted: a call of `no_items`, which is no term
+   --> std/dlist.lus:403:5
+    |
+403 |     no_items(nodes = entries, chained = linked);
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = definition: no_items
+note: an erased function runs nothing, so no call that is no term stands in it
+   --> std/dlist.lus:403:5
+
+error[LUS4006]: a cell that cannot die: `old.prev` holds a `Option(memory.Ref(Node))`: it cannot be dropped
+   --> std/dlist.lus:448:17
+    |
+448 |             mut old.prev = .Some(value = p);
+    |                 ^^^^^^^^
+    = cell: old.prev
+    = type: Option(memory.Ref(Node))
+
+error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
+   --> std/dlist.lus:465:5
+    |
+465 | pub pop_front = function (
+    |     ^^^^^^^^^
+    = what: a core term that cannot be
+
+error[LUS4006]: a cell that cannot die: `old.next` holds a `Option(memory.Ref(Node))`: it cannot be dropped
+   --> std/dlist.lus:560:17
+    |
+560 |             mut old.next = .Some(value = p);
+    |                 ^^^^^^^^
+    = cell: old.next
+    = type: Option(memory.Ref(Node))
+
+error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
+   --> std/dlist.lus:605:5
+    |
+605 | pub pop_back = function (
+    |     ^^^^^^^^
+    = what: a core term that cannot be
+7 errors

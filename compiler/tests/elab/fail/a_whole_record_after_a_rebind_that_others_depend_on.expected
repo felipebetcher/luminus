@@ -1,7 +1,7 @@
 error[LUS2001]: type mismatch: expected `Sized(m)`, found `Sized(n)`
   --> compiler/tests/elab/fail/a_whole_record_after_a_rebind_that_others_depend_on/main.lus:17:5
    |
-17 |     s;   //~ ERROR LUS2001
+17 |     s   //~ ERROR LUS2001
    |     ^
    = expected: Sized(m)
    = found: Sized(n)

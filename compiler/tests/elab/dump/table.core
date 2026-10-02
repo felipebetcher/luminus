@@ -1,0 +1,11 @@
+update_contents erased : function (T: Type, items: List(T), i: Nat, value: T) -> Eq(List(Content(T)), update(T, contents(T, items), i, Init(T, value)), contents(T, set_nth(T, items, i, value)))
+roles update_contents(T implicit, items positional, i positional, value positional)
+update_contents = function (T: Type, items: List(T), i: Nat, value: T) { match items as _ return Eq(List(Content(T)), update(T, contents(T, items), i, Init(T, value)), contents(T, set_nth(T, items, i, value))) { Nil with (_: 0 Eq(List(T), items, Nil(T))) => Refl(List(Content(T)), update(T, contents(T, items), i, Init(T, value))), Cons(head, tail) with (_: 0 Eq(List(T), items, Cons(T, head, tail))) => match i as _'1 return Eq(List(Content(T)), update(T, contents(T, items), i, Init(T, value)), contents(T, set_nth(T, items, i, value))) { Zero with (_'1: 0 Eq(Nat, i, Zero)) => Refl(List(Content(T)), update(T, contents(T, items), i, Init(T, value))), Succ(i1) with (_'1: 0 Eq(Nat, i, Succ(i1))) => cong(List(Content(T)), List(Content(T)), function (x: List(Content(T))) { Cons(Content(T), Init(T, head), x); }, update(T, contents(T, tail), i1, Init(T, value)), contents(T, set_nth(T, tail, i1, value)), update_contents(T, tail, i1, value)), }, }; }
+powers : function () -> Array(u64, 8)
+roles powers()
+power : function (index: u64, inside: Lt(nat(W64, index), 8)) -> u64
+roles power(index named, inside implicit)
+exponent : function (wanted: u64) -> Option(u64)
+roles exponent(wanted named)
+main : function (host: Host) -> (host'1: Host)
+roles main(host found)

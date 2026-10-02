@@ -1,4 +1,13 @@
-Heap erased : 1 Type
-Heap = Heap
-extern Host : 1 Type
+extern Host : tracked Type
 extern Str : * Type
+extern puts : function (host: Host, text: Ref(Str), bytes: 0 Str, part: Part, read: Access(Str, text, Init(Str, bytes), part)) -> (host'1: Host, read'1: Access(Str, text, Init(Str, bytes), part))
+roles puts(host found, text named, bytes implicit, part implicit, read found)
+extern open_heap : tracked function (host: Host) -> (host'1: Host, heap: Heap)
+roles open_heap(host found)
+extern close_heap : tracked function (host: Host, heap: Heap) -> (host'1: Host)
+roles close_heap(host found, heap found)
+extern exit : function (host: Host, status: u64) -> (host'1: Host)
+roles exit(host found, status named)
+abort may not end : function (host: Host, status: u64) -> Empty
+roles abort(host found, status named)
+abort = function (host: Host, status: u64) { { host'1: tracked Host = host; (loop _(host'2: tracked Host) -> Empty unbounded { { exit(status): tracked (host'3: Host) = exit(host'2, status); _(exit(status).host); }; })(host'1); }; }

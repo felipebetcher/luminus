@@ -10,6 +10,6 @@ Counter = type {
 origin: Counter = .Counter(value = 0, step = 1);
 
 bad = function (start: u64) -> u64 {
-    origin.value = start;   //~ ERROR LUS1004
+    mut origin.value = start;   //~ ERROR LUS1004
     start
 };

@@ -1,1 +1,81 @@
-exit 0
+exit 1
+error[LUS1004]: unknown name: `lt_u64` is not a name in scope
+  --> std/ord.lus:35:50
+   |
+35 | pub of_u8: Ord(u8) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+   |                                                  ^^^^^
+   = name: lt_u64
+   = where: machine
+note: `<` is `lt_u64` of the module `machine`
+  --> std/ord.lus:35:50
+
+error[LUS1004]: unknown name: `lt_u64` is not a name in scope
+  --> std/ord.lus:36:52
+   |
+36 | pub of_u16: Ord(u16) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+   |                                                    ^^^^^
+   = name: lt_u64
+   = where: machine
+note: `<` is `lt_u64` of the module `machine`
+  --> std/ord.lus:36:52
+
+error[LUS1004]: unknown name: `lt_u64` is not a name in scope
+  --> std/ord.lus:37:52
+   |
+37 | pub of_u32: Ord(u32) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+   |                                                    ^^^^^
+   = name: lt_u64
+   = where: machine
+note: `<` is `lt_u64` of the module `machine`
+  --> std/ord.lus:37:52
+
+error[LUS1004]: unknown name: `lt_u64` is not a name in scope
+  --> std/ord.lus:38:52
+   |
+38 | pub of_u64: Ord(u64) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+   |                                                    ^^^^^
+   = name: lt_u64
+   = where: machine
+note: `<` is `lt_u64` of the module `machine`
+  --> std/ord.lus:38:52
+
+error[LUS1004]: unknown name: `lt_u64` is not a name in scope
+  --> std/ord.lus:39:50
+   |
+39 | pub of_i8: Ord(i8) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+   |                                                  ^^^^^
+   = name: lt_u64
+   = where: machine
+note: `<` is `lt_u64` of the module `machine`
+  --> std/ord.lus:39:50
+
+error[LUS1004]: unknown name: `lt_u64` is not a name in scope
+  --> std/ord.lus:40:52
+   |
+40 | pub of_i16: Ord(i16) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+   |                                                    ^^^^^
+   = name: lt_u64
+   = where: machine
+note: `<` is `lt_u64` of the module `machine`
+  --> std/ord.lus:40:52
+
+error[LUS1004]: unknown name: `lt_u64` is not a name in scope
+  --> std/ord.lus:41:52
+   |
+41 | pub of_i32: Ord(i32) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+   |                                                    ^^^^^
+   = name: lt_u64
+   = where: machine
+note: `<` is `lt_u64` of the module `machine`
+  --> std/ord.lus:41:52
+
+error[LUS1004]: unknown name: `lt_u64` is not a name in scope
+  --> std/ord.lus:42:52
+   |
+42 | pub of_i64: Ord(i64) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+   |                                                    ^^^^^
+   = name: lt_u64
+   = where: machine
+note: `<` is `lt_u64` of the module `machine`
+  --> std/ord.lus:42:52
+8 errors

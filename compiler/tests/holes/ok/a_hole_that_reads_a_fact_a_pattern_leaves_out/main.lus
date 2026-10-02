@@ -1,7 +1,7 @@
 // A pattern on a runtime value may leave an erased field out (lang.md 2.6).
 // `.Yes` leaves out the proof of the test, and the fact stays in scope as a
 // hypothesis with no name (lang.md 3.1).
-// The holes: `lower + 1` owes `Lt(add(nat(lower), 1), pow2_64)`, which the
+// The holes: `lower + 1` owes `Lt(add(nat(lower), 1), pow2(64))`, which the
 // proof that `.Yes` left out gives with the bound on `nat(upper)`; the
 // hypothesis is listed by the pattern that left it out.
 

@@ -5,5 +5,5 @@ error[LUS2001]: type mismatch: expected `u64`, found `Nat`
   |                  ^^^^^
   = expected: u64
   = found: Nat
-  = difference: at = the whole type, expected = u64, found = Nat
+  = difference: at = the whole type, expected = Integer(Unsigned, W64), found = Nat
 1 error

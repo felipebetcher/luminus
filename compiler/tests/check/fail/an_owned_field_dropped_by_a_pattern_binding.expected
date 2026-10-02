@@ -1,4 +1,4 @@
-error[LUS4001]: usage of `name` does not match its binder: `second` is used 0 times, and its binder says `1`
+error[LUS4001]: usage of `name` does not match its type: `second` is used 0 times, and its binder says `1`
   --> compiler/tests/check/fail/an_owned_field_dropped_by_a_pattern_binding/main.lus:10:5
    |
 10 |     (first, second) = held;   //~ ERROR LUS4001

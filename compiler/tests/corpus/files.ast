@@ -1,0 +1,192 @@
+(let
+  (tuple
+    (field_pat
+      (name Host))
+    (field_pat
+      (name Str))
+    (field_pat
+      (name puts)))
+  (path
+    (name std)
+    effects))
+(let
+  (tuple
+    (field_pat
+      (name Ref))
+    (field_pat
+      (name Access)))
+  (path
+    (name std)
+    memory))
+(extern File
+  (type
+    (mark 0
+      (type))))
+(extern Open
+  (type
+    (function
+      (binder file
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name File)))))
+      (result
+        (mark tracked
+          (type))))))
+(extern fopen
+  (type
+    (function
+      (binder host
+        (type
+          (name Host)))
+      (binder path
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name Str)))))
+      (binder path_bytes
+        (type
+          (mark 0
+            (name Str))))
+      (binder path_read
+        (type
+          (call
+            (name Access)
+            (arg
+              (name path))
+            (arg
+              (name path_bytes))
+            (arg part
+              (hole)))))
+      (binder mode
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name Str)))))
+      (binder mode_bytes
+        (type
+          (mark 0
+            (name Str))))
+      (binder mode_read
+        (type
+          (call
+            (name Access)
+            (arg
+              (name mode))
+            (arg
+              (name mode_bytes))
+            (arg part
+              (hole)))))
+      (result
+        (tuple_type
+          (given host)
+          (given path_read)
+          (given mode_read)
+          (binder made
+            (type
+              (call
+                (name Option)
+                (arg
+                  (tuple_type
+                    (binder file
+                      (type
+                        (call
+                          (name Ref)
+                          (arg
+                            (name File)))))
+                    (binder open
+                      (type
+                        (call
+                          (name Open)
+                          (arg
+                            (name file)))))))))))))))
+(extern fclose
+  (type
+    (function
+      (binder host
+        (type
+          (name Host)))
+      (binder file
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name File)))))
+      (binder open
+        (type
+          (call
+            (name Open)
+            (arg
+              (name file)))))
+      (result
+        (tuple_type
+          (given host)
+          (binder status
+            (type
+              (name i32))))))))
+(def main
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (result
+      (tuple_type
+        (given host)))
+    (body
+      (block
+        (let
+          (ctor Some
+            (fields
+              (field_pat value
+                (tuple
+                  (field_pat
+                    (name file))))))
+          (path
+            (call
+              (name fopen)
+              (arg path
+                (str "/dev/null"))
+              (arg mode
+                (str "r")))
+            made)
+          (else
+            (branch
+              (ctor None)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "cannot open /dev/null"))))))))
+        (let
+          (tuple
+            (field_pat
+              (name status)))
+          (call
+            (name fclose)
+            (arg
+              (name file))))
+        (expr
+          (match
+            (binary ==
+              (name status)
+              (number 0))
+            (branch
+              (ctor Yes)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "opened and closed /dev/null"))))))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "cannot close /dev/null"))))))))))))

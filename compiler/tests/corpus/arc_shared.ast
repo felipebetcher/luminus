@@ -1,0 +1,469 @@
+(def arc
+  (path
+    (name std)
+    arc))
+(def threads
+  (path
+    (name std)
+    threads))
+(def invariant
+  (path
+    (name std)
+    invariant))
+(let
+  (tuple
+    (field_pat
+      (name Arc)))
+  (path
+    (name std)
+    arc))
+(let
+  (tuple
+    (field_pat
+      (name Host))
+    (field_pat
+      (name exit))
+    (field_pat
+      (name abort))
+    (field_pat
+      (name open_heap))
+    (field_pat
+      (name close_heap)))
+  (path
+    (name std)
+    effects))
+(let
+  (tuple
+    (field_pat
+      (name ThreadId))
+    (field_pat
+      (name RootMask)))
+  (path
+    (name std)
+    invariant))
+(def Holder
+  (tuple_type
+    (binder handle
+      (type
+        (call
+          (name Arc)
+          (arg
+            (number 7))
+          (arg T
+            (name u64)))))))
+(def Read
+  (function
+    (binder state
+      (type
+        (name Holder)))
+    (result
+      (type))
+    (body
+      (block
+        (tail
+          (tuple_type
+            (binder got
+              (type
+                (name u64)))
+            (binder same
+              (type
+                (call
+                  (name Eq)
+                  (arg
+                    (name got))
+                  (arg
+                    (number 7)))))))))))
+(def read_and_drop
+  (function
+    (binder state
+      (type
+        (name Holder)))
+    (binder thread
+      (type
+        (name ThreadId)))
+    (binder host
+      (type
+        (name Host)))
+    (binder root
+      (type
+        (call
+          (name RootMask)
+          (arg
+            (name thread)))))
+    (result
+      (tuple_type
+        (given host)
+        (given root)
+        (binder result
+          (type
+            (call
+              (name Read)
+              (arg
+                (name state)))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name handle)))
+          (name state))
+        (expr
+          (call
+            (name open_heap)))
+        (expr
+          (call
+            (path
+              (name invariant)
+              take_mask)
+            (arg bound
+              (number 2))))
+        (let
+          (tuple
+            (field_pat
+              (name got)))
+          (call
+            (path
+              (name arc)
+              get)
+            (arg arc
+              (address_of
+                (name handle)))))
+        (expr
+          (call
+            (path
+              (name arc)
+              drop)
+            (arg arc
+              (name handle))))
+        (expr
+          (call
+            (path
+              (name invariant)
+              give_mask)))
+        (expr
+          (call
+            (name close_heap)))
+        (tail
+          (tuple
+            (arg result
+              (tuple
+                (arg
+                  (name got))))))))))
+(def handle_or_end
+  (function
+    (binder value
+      (type
+        (mark 0
+          (name u64))))
+    (binder second
+      (type
+        (call
+          (name Option)
+          (arg
+            (call
+              (name Arc)
+              (arg
+                (name value)))))))
+    (binder host
+      (type
+        (name Host)))
+    (result
+      (tuple_type
+        (binder handle
+          (type
+            (call
+              (name Arc)
+              (arg
+                (name value)))))
+        (given host)))
+    (body
+      (block
+        (let
+          (ctor Some
+            (fields
+              (field_pat value
+                (name handle))))
+          (name second)
+          (else
+            (branch
+              (ctor None)
+              (block
+                (tail
+                  (match
+                    (call
+                      (name abort)
+                      (arg status
+                        (number 1)))))))))
+        (tail
+          (tuple
+            (arg
+              (name handle))))))))
+(def main
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (result
+      (tuple_type
+        (given host)))
+    (body
+      (block
+        (expr
+          (call
+            (name open_heap)))
+        (expr
+          (call
+            (path
+              (name invariant)
+              take_mask)
+            (arg bound
+              (number 2))))
+        (let
+          (ctor Some
+            (fields
+              (field_pat value
+                (name one))))
+          (path
+            (call
+              (path
+                (name arc)
+                new)
+              (arg value
+                (number 7))
+              (arg T
+                (name u64)))
+            made)
+          (else
+            (branch
+              (ctor None)
+              (block
+                (expr
+                  (call
+                    (path
+                      (name invariant)
+                      give_mask)))
+                (expr
+                  (call
+                    (name close_heap)))))))
+        (let
+          (tuple
+            (field_pat first
+              (name two))
+            (field_pat second
+              (name spare_b)))
+          (call
+            (path
+              (name arc)
+              clone)
+            (arg arc
+              (name one))))
+        (let
+          (tuple
+            (field_pat handle
+              (name b)))
+          (call
+            (name handle_or_end)
+            (arg second
+              (name spare_b))))
+        (let
+          (tuple
+            (field_pat first
+              (name three))
+            (field_pat second
+              (name spare_c)))
+          (call
+            (path
+              (name arc)
+              clone)
+            (arg arc
+              (name two))))
+        (let
+          (tuple
+            (field_pat handle
+              (name c)))
+          (call
+            (name handle_or_end)
+            (arg second
+              (name spare_c))))
+        (let
+          (tuple
+            (field_pat first
+              (name a))
+            (field_pat second
+              (name spare_d)))
+          (call
+            (path
+              (name arc)
+              clone)
+            (arg arc
+              (name three))))
+        (let
+          (tuple
+            (field_pat handle
+              (name d)))
+          (call
+            (name handle_or_end)
+            (arg second
+              (name spare_d))))
+        (let
+          (ctor Ok
+            (fields
+              (field_pat value
+                (name first))))
+          (call
+            (path
+              (name threads)
+              spawn)
+            (arg state
+              (tuple
+                (arg handle
+                  (name a))))
+            (arg run
+              (name read_and_drop)))
+          (else
+            (branch
+              (ctor Error)
+              (block
+                (tail
+                  (match
+                    (call
+                      (name abort)
+                      (arg status
+                        (number 1)))))))))
+        (let
+          (ctor Ok
+            (fields
+              (field_pat value
+                (name second))))
+          (call
+            (path
+              (name threads)
+              spawn)
+            (arg state
+              (tuple
+                (arg handle
+                  (name b))))
+            (arg run
+              (name read_and_drop)))
+          (else
+            (branch
+              (ctor Error)
+              (block
+                (tail
+                  (match
+                    (call
+                      (name abort)
+                      (arg status
+                        (number 1)))))))))
+        (let
+          (ctor Ok
+            (fields
+              (field_pat value
+                (name third))))
+          (call
+            (path
+              (name threads)
+              spawn)
+            (arg state
+              (tuple
+                (arg handle
+                  (name c))))
+            (arg run
+              (name read_and_drop)))
+          (else
+            (branch
+              (ctor Error)
+              (block
+                (tail
+                  (match
+                    (call
+                      (name abort)
+                      (arg status
+                        (number 1)))))))))
+        (let
+          (ctor Ok
+            (fields
+              (field_pat value
+                (name fourth))))
+          (call
+            (path
+              (name threads)
+              spawn)
+            (arg state
+              (tuple
+                (arg handle
+                  (name d))))
+            (arg run
+              (name read_and_drop)))
+          (else
+            (branch
+              (ctor Error)
+              (block
+                (tail
+                  (match
+                    (call
+                      (name abort)
+                      (arg status
+                        (number 1)))))))))
+        (let
+          (tuple
+            (field_pat got
+              (name from_first)))
+          (call
+            (path
+              (name threads)
+              join)
+            (arg thread
+              (name first))))
+        (let
+          (tuple
+            (field_pat got
+              (name from_second)))
+          (call
+            (path
+              (name threads)
+              join)
+            (arg thread
+              (name second))))
+        (let
+          (tuple
+            (field_pat got
+              (name from_third)))
+          (call
+            (path
+              (name threads)
+              join)
+            (arg thread
+              (name third))))
+        (let
+          (tuple
+            (field_pat got
+              (name from_fourth)))
+          (call
+            (path
+              (name threads)
+              join)
+            (arg thread
+              (name fourth))))
+        (let
+          (name total)
+          (binary +
+            (binary +
+              (binary +
+                (name from_first)
+                (name from_second))
+              (name from_third))
+            (name from_fourth)))
+        (expr
+          (call
+            (path
+              (name invariant)
+              give_mask)))
+        (expr
+          (call
+            (name close_heap)))
+        (expr
+          (call
+            (name exit)
+            (arg status
+              (name total))))))))

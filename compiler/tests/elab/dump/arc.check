@@ -1,0 +1,136 @@
+exit 1
+error[LUS4028]: a lambda captures a fact that is not objective: nothing says that `S`, in the type of `from`, is objective: the lambda takes `from` as a binder, or a fact `Objective` of that type is in scope
+   --> std/ghost.lus:252:54
+    |
+252 |         framed = function (frame, valid) { fits_step(from, to, frame, by, valid, law = law) },
+    |                                                      ^^^^
+    = variable: from
+    = objective: not decided
+    = part: S
+note: the function that captures it
+   --> std/ghost.lus:252:18
+
+error[LUS3002]: an equality hole fails: this hole has to prove `units_join(units_join(Units(m, p), Units(n, q)), Units(k, r))` equal to `units_join(Units(m, p), units_join(Units(n, q), Units(k, r)))`
+  --> std/arc.lus:89:40
+   |
+89 |                         .Units(k, r) { _ }
+   |                                        ^
+   = left: units_join(units_join(Units(m, p), Units(n, q)), Units(k, r))
+   = right: units_join(Units(m, p), units_join(Units(n, q), Units(k, r)))
+   = hypotheses: the hypothesis of the branch `.Units(m, p)` at line 83, the hypothesis of the branch `.Units(n, q)` at line 86, the hypothesis of the branch `.Units(k, r)` at line 89
+   = difference: at = argument 0, argument 0, left = Succ(add(add(m, n), k)), right = match m { .Zero { Succ(add(n, k)) } .Succ(a1) { Succ(add(a1, Succ(add(n, k)))) } }
+
+error[LUS3002]: an equality hole fails: this hole has to prove `units_join(Units(m, p), Units(n, q))` equal to `units_join(Units(n, q), Units(m, p))`
+   --> std/arc.lus:108:32
+    |
+108 |                 .Units(n, q) { _ }
+    |                                ^
+    = left: units_join(Units(m, p), Units(n, q))
+    = right: units_join(Units(n, q), Units(m, p))
+    = hypotheses: the hypothesis of the branch `.Units(m, p)` at line 105, the hypothesis of the branch `.Units(n, q)` at line 108
+    = difference: at = argument 0, argument 0, the scrutinee, left = m, right = n
+
+error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a function got the wrong number of arguments
+   --> std/arc.lus:297:1
+    |
+297 | together = function (
+    | ^^^^^^^^
+    = what: a function got the wrong number of arguments
+
+error[LUS2001]: type mismatch: expected `ghost.Own(ghost.algebra(counts), id, ghost.algebra(counts).join(Pieces(Free, Units(0, memory.part_half(q))), Pieces(Free, Units(0, memory.part_half(q)))))`, found `ghost.Own(ghost.algebra(counts), id, Pieces(Free, Units(1, q)))`
+   --> std/arc.lus:398:15
+    |
+398 |         own = pair,
+    |               ^^^^
+    = expected: ghost.Own(ghost.algebra(counts), id, ghost.algebra(counts).join(Pieces(Free, Units(0, memory.part_half(q))), Pieces(Free, Units(0, memory.part_half(q)))))
+    = found: ghost.Own(ghost.algebra(counts), id, Pieces(Free, Units(1, q)))
+    = difference: at = argument 3, argument 1, argument 1, the scrutinee, expected = memory.part_sum, found = q
+note: the equation section 3.4 could not prove: `Eq(Pieces(Free, Units(1, q)), algebra(counts).join(Pieces(Free, Units(0, part_half(q))), Pieces(Free, Units(0, part_half(q)))))`
+   --> std/arc.lus:398:15
+note: this hole has to prove `Pieces(Free, Units(1, q))` equal to `algebra(counts).join(Pieces(Free, Units(0, part_half(q))), Pieces(Free, Units(0, part_half(q))))`
+   --> std/arc.lus:398:15
+note: left: Pieces(Free, Units(1, q))
+   --> std/arc.lus:398:15
+note: right: algebra(counts).join(Pieces(Free, Units(0, part_half(q))), Pieces(Free, Units(0, part_half(q))))
+   --> std/arc.lus:398:15
+note: hypotheses: the hypothesis of the branch `(own = both)` at line 382, the hypothesis of the branch `(token = more)` at line 383, the hypothesis of the branch `(left = grown, right = pair)` at line 388
+   --> std/arc.lus:398:15
+note: difference: at = argument 1, argument 1, the scrutinee, left = q, right = part_sum
+   --> std/arc.lus:398:15
+
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `Empty`, and these numbers satisfy every hypothesis
+   --> std/arc.lus:494:13
+    |
+494 |             absurd()
+    |             ^^^^^^^^
+    = goal: Empty
+    = hypotheses: some
+    = counterexample: nat(0) = 1
+
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `Empty`, and these numbers satisfy every hypothesis
+   --> std/arc.lus:505:15
+    |
+505 |         .No { absurd() }
+    |               ^^^^^^^^
+    = goal: Empty
+    = hypotheses: at_zero
+    = counterexample: nat(value) = 0
+
+error[LUS4018]: there is no access here: no `memory.Shell(block, Uninit)` is in scope for `shell`
+   --> std/arc.lus:672:45
+    |
+672 |                 step = function () { (got = .Live(left = .Whole)) },
+    |                                             ^^^^^^^^^^^^^^^^^^^^
+    = binder: shell
+    = request: memory.Shell(block, Uninit)
+
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: this prefix does not fit `match ok { Yes(ok.proof: ok.proof) with (_: 0 Eq(ok, Yes)) => (first: Handle(handles, memory.part_half(mine)), second: Handle(handles, memory.part_half(mine))), No(ok.refutation: ok.refutation) with (_: 0 Eq(ok, No)) => (handle'1: Handle(handles, mine)), }`, of class `tracked`: the `tracked` says nothing
+   --> std/arc.lus:770:10
+    |
+770 |     got: tracked match ok {
+    |          ^^^^^^^^^^^^^^^^^^
+    = type: match ok { Yes(ok.proof: ok.proof) with (_: 0 Eq(ok, Yes)) => (first: Handle(handles, memory.part_half(mine)), second: Handle(handles, memory.part_half(mine))), No(ok.refutation: ok.refutation) with (_: 0 Eq(ok, No)) => (handle'1: Handle(handles, mine)), }
+    = class: tracked
+
+error[LUS1004]: unknown name: `eq_u64` is not a name in scope
+   --> std/arc.lus:856:15
+    |
+856 |         .No = guess == 0 else {
+    |               ^^^^^^^^^^
+    = name: eq_u64
+    = where: machine
+note: `==` is `eq_u64` of the module `machine`
+   --> std/arc.lus:856:15
+
+error[LUS4023]: tokens differ where paths meet: `guards.count`, a `ghost.Own(ghost.algebra(counts), handles, Pieces(Held(Total(nat(count), guards.out)), Nothing))`, does not leave this branch: its type names what only the branch has: give it in the value of the branch
+    --> std/arc.lus:1005:34
+     |
+1005 |                 .Live as whole { (got = (left = (left = whole, right = unit))) }
+     |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     = token: guards.count
+     = type: ghost.Own(ghost.algebra(counts), handles, Pieces(Held(Total(nat(count), guards.out)), Nothing))
+     = fix: give it in the value of the branch
+
+error[LUS4018]: there is no access here: no `invariant.Stake(name, 1)` is in scope for `stake` of the `(stake: invariant.Stake(name, 1), seen'1: atomic.Seen(block.count.ref, id, 1), access: memory.Access(block.value.ref, value), alloc: memory.Alloc(block))` built for `parts`
+    --> std/arc.lus:1086:86
+     |
+1086 |                                 .Whole { (got = (left = .Over(count = over), right = .Last)) }
+     |                                                                                      ^^^^^
+     = binder: stake
+     = request: invariant.Stake(name, 1)
+
+error[LUS2001]: type mismatch: expected `Eq(nat(left), sub(nat(count), 1))`, found `Eq(nat(left), sub(nat(count), nat(1)))`
+    --> std/arc.lus:1260:17
+     |
+1260 |         taken = took,
+     |                 ^^^^
+     = expected: Eq(nat(left), sub(nat(count), 1))
+     = found: Eq(nat(left), sub(nat(count), nat(1)))
+     = difference: at = argument 2, argument 1, expected = count, found = 1
+note: the equation section 3.4 could not prove: `Eq(sub(nat(count), nat(1)), sub(nat(count), 1))`
+    --> std/arc.lus:1260:17
+note: this hole has to prove `Eq(sub(nat(count), nat(1)), sub(nat(count), 1))`, and these numbers break it
+    --> std/arc.lus:1260:17
+note: counterexample: bound = 2, nat(count) = 2, nat(left) = 0, nat(1) = 2
+    --> std/arc.lus:1260:17
+13 errors

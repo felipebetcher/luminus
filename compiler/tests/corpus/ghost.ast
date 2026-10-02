@@ -1,0 +1,1768 @@
+(extern (pub) Name
+  (type
+    (mark 0
+      (type))))
+(def (pub) Algebra
+  (mark 0
+    (type_def
+      (params
+        (binder M
+          (type
+            (mark 0
+              (type)))))
+      (ctor_decl (pub) Algebra
+        (fields
+          (binder join
+            (type
+              (function
+                (binder a
+                  (type
+                    (name M)))
+                (binder b
+                  (type
+                    (name M)))
+                (result
+                  (name M)))))
+          (binder Valid
+            (type
+              (function
+                (binder a
+                  (type
+                    (name M)))
+                (result
+                  (mark 0
+                    (type))))))
+          (binder core
+            (type
+              (function
+                (binder a
+                  (type
+                    (name M)))
+                (result
+                  (name M)))))
+          (binder core_more
+            (type
+              (function
+                (binder a
+                  (type
+                    (name M)))
+                (binder b
+                  (type
+                    (name M)))
+                (result
+                  (name M)))))
+          (binder assoc
+            (type
+              (function
+                (binder a
+                  (type
+                    (name M)))
+                (binder b
+                  (type
+                    (name M)))
+                (binder c
+                  (type
+                    (name M)))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name join)
+                        (arg
+                          (call
+                            (name join)
+                            (arg
+                              (name a))
+                            (arg
+                              (name b))))
+                        (arg
+                          (name c))))
+                    (arg
+                      (call
+                        (name join)
+                        (arg
+                          (name a))
+                        (arg
+                          (call
+                            (name join)
+                            (arg
+                              (name b))
+                            (arg
+                              (name c)))))))))))
+          (binder comm
+            (type
+              (function
+                (binder a
+                  (type
+                    (name M)))
+                (binder b
+                  (type
+                    (name M)))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name join)
+                        (arg
+                          (name a))
+                        (arg
+                          (name b))))
+                    (arg
+                      (call
+                        (name join)
+                        (arg
+                          (name b))
+                        (arg
+                          (name a)))))))))
+          (binder valid_part
+            (type
+              (function
+                (binder a
+                  (type
+                    (name M)))
+                (binder b
+                  (type
+                    (name M)))
+                (binder valid
+                  (type
+                    (call
+                      (name Valid)
+                      (arg
+                        (call
+                          (name join)
+                          (arg
+                            (name a))
+                          (arg
+                            (name b)))))))
+                (result
+                  (call
+                    (name Valid)
+                    (arg
+                      (name a)))))))
+          (binder core_left
+            (type
+              (function
+                (binder a
+                  (type
+                    (name M)))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name join)
+                        (arg
+                          (call
+                            (name core)
+                            (arg
+                              (name a))))
+                        (arg
+                          (name a))))
+                    (arg
+                      (name a)))))))
+          (binder core_twice
+            (type
+              (function
+                (binder a
+                  (type
+                    (name M)))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name core)
+                        (arg
+                          (call
+                            (name core)
+                            (arg
+                              (name a))))))
+                    (arg
+                      (call
+                        (name core)
+                        (arg
+                          (name a)))))))))
+          (binder core_grows
+            (type
+              (function
+                (binder a
+                  (type
+                    (name M)))
+                (binder b
+                  (type
+                    (name M)))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name core)
+                        (arg
+                          (call
+                            (name join)
+                            (arg
+                              (name a))
+                            (arg
+                              (name b))))))
+                    (arg
+                      (call
+                        (name join)
+                        (arg
+                          (call
+                            (name core)
+                            (arg
+                              (name a))))
+                        (arg
+                          (call
+                            (name core_more)
+                            (arg
+                              (name a))
+                            (arg
+                              (name b))))))))))))))))
+(extern (pub) Own
+  (type
+    (function
+      (binder M
+        (type
+          (mark 0
+            (type))))
+      (binder algebra
+        (type
+          (call
+            (name Algebra)
+            (arg
+              (name M)))))
+      (binder name
+        (type
+          (name Name)))
+      (binder value
+        (type
+          (name M)))
+      (result
+        (mark tracked
+          (type))))))
+(extern (pub) make
+  (type
+    (mark tracked
+      (function
+        (binder M
+          (type
+            (mark 0
+              (type))))
+        (binder algebra
+          (type
+            (call
+              (name Algebra)
+              (arg
+                (name M)))))
+        (binder value
+          (type
+            (name M)))
+        (binder valid
+          (type
+            (call
+              (path
+                (name algebra)
+                Valid)
+              (arg
+                (name value)))))
+        (result
+          (tuple_type
+            (binder name
+              (type
+                (name Name)))
+            (binder own
+              (type
+                (call
+                  (name Own)
+                  (arg
+                    (name algebra))
+                  (arg
+                    (name name))
+                  (arg
+                    (name value)))))))))))
+(extern (pub) cut
+  (type
+    (mark tracked
+      (function
+        (binder M
+          (type
+            (mark 0
+              (type))))
+        (binder algebra
+          (type
+            (call
+              (name Algebra)
+              (arg
+                (name M)))))
+        (binder name
+          (type
+            (name Name)))
+        (binder a
+          (type
+            (name M)))
+        (binder b
+          (type
+            (name M)))
+        (binder own
+          (type
+            (call
+              (name Own)
+              (arg
+                (name algebra))
+              (arg
+                (name name))
+              (arg
+                (call
+                  (path
+                    (name algebra)
+                    join)
+                  (arg
+                    (name a))
+                  (arg
+                    (name b)))))))
+        (result
+          (tuple_type
+            (binder left
+              (type
+                (call
+                  (name Own)
+                  (arg
+                    (name algebra))
+                  (arg
+                    (name name))
+                  (arg
+                    (name a)))))
+            (binder right
+              (type
+                (call
+                  (name Own)
+                  (arg
+                    (name algebra))
+                  (arg
+                    (name name))
+                  (arg
+                    (name b)))))))))))
+(extern (pub) join
+  (type
+    (mark tracked
+      (function
+        (binder M
+          (type
+            (mark 0
+              (type))))
+        (binder algebra
+          (type
+            (call
+              (name Algebra)
+              (arg
+                (name M)))))
+        (binder name
+          (type
+            (name Name)))
+        (binder a
+          (type
+            (name M)))
+        (binder b
+          (type
+            (name M)))
+        (binder left
+          (type
+            (call
+              (name Own)
+              (arg
+                (name algebra))
+              (arg
+                (name name))
+              (arg
+                (name a)))))
+        (binder right
+          (type
+            (call
+              (name Own)
+              (arg
+                (name algebra))
+              (arg
+                (name name))
+              (arg
+                (name b)))))
+        (result
+          (tuple_type
+            (binder own
+              (type
+                (call
+                  (name Own)
+                  (arg
+                    (name algebra))
+                  (arg
+                    (name name))
+                  (arg
+                    (call
+                      (path
+                        (name algebra)
+                        join)
+                      (arg
+                        (name a))
+                      (arg
+                        (name b)))))))))))))
+(extern (pub) valid
+  (type
+    (mark tracked
+      (function
+        (binder M
+          (type
+            (mark 0
+              (type))))
+        (binder algebra
+          (type
+            (call
+              (name Algebra)
+              (arg
+                (name M)))))
+        (binder name
+          (type
+            (name Name)))
+        (binder value
+          (type
+            (name M)))
+        (binder objective
+          (type
+            (call
+              (name Objective)
+              (arg
+                (call
+                  (path
+                    (name algebra)
+                    Valid)
+                  (arg
+                    (name value)))))))
+        (binder own
+          (type
+            (call
+              (name Own)
+              (arg
+                (name algebra))
+              (arg
+                (name name))
+              (arg
+                (name value)))))
+        (result
+          (tuple_type
+            (given own)
+            (binder fact
+              (type
+                (call
+                  (path
+                    (name algebra)
+                    Valid)
+                  (arg
+                    (name value)))))))))))
+(extern (pub) update
+  (type
+    (mark tracked
+      (function
+        (binder M
+          (type
+            (mark 0
+              (type))))
+        (binder algebra
+          (type
+            (call
+              (name Algebra)
+              (arg
+                (name M)))))
+        (binder name
+          (type
+            (name Name)))
+        (binder a
+          (type
+            (name M)))
+        (binder b
+          (type
+            (name M)))
+        (binder framed
+          (type
+            (function
+              (binder frame
+                (type
+                  (name M)))
+              (binder valid
+                (type
+                  (call
+                    (path
+                      (name algebra)
+                      Valid)
+                    (arg
+                      (call
+                        (path
+                          (name algebra)
+                          join)
+                        (arg
+                          (name a))
+                        (arg
+                          (name frame)))))))
+              (result
+                (call
+                  (path
+                    (name algebra)
+                    Valid)
+                  (arg
+                    (call
+                      (path
+                        (name algebra)
+                        join)
+                      (arg
+                        (name b))
+                      (arg
+                        (name frame)))))))))
+        (binder own
+          (type
+            (call
+              (name Own)
+              (arg
+                (name algebra))
+              (arg
+                (name name))
+              (arg
+                (name a)))))
+        (result
+          (tuple_type
+            (binder own
+              (type
+                (call
+                  (name Own)
+                  (arg
+                    (name algebra))
+                  (arg
+                    (name name))
+                  (arg
+                    (name b)))))))))))
+(extern (pub) forget
+  (type
+    (mark tracked
+      (function
+        (binder M
+          (type
+            (mark 0
+              (type))))
+        (binder algebra
+          (type
+            (call
+              (name Algebra)
+              (arg
+                (name M)))))
+        (binder name
+          (type
+            (name Name)))
+        (binder value
+          (type
+            (name M)))
+        (binder own
+          (type
+            (call
+              (name Own)
+              (arg
+                (name algebra))
+              (arg
+                (name name))
+              (arg
+                (name value)))))))))
+(def (pub) copy
+  (mark tracked
+    (function
+      (binder M
+        (type
+          (mark 0
+            (type))))
+      (binder algebra
+        (type
+          (call
+            (name Algebra)
+            (arg
+              (name M)))))
+      (binder name
+        (type
+          (name Name)))
+      (binder value
+        (type
+          (name M)))
+      (binder token
+        (type
+          (call
+            (name Own)
+            (arg
+              (name algebra))
+            (arg
+              (name name))
+            (arg
+              (name value)))))
+      (result
+        (tuple_type
+          (given token)
+          (binder core
+            (type
+              (call
+                (name Own)
+                (arg
+                  (name algebra))
+                (arg
+                  (name name))
+                (arg
+                  (call
+                    (path
+                      (name algebra)
+                      core)
+                    (arg
+                      (name value)))))))))
+      (body
+        (block
+          (let
+            (name same)
+            (call
+              (path
+                (name algebra)
+                core_left)
+              (arg a
+                (name value))))
+          (let
+            (tuple
+              (field_pat left
+                (name copied))
+              (field_pat right
+                (name whole)))
+            (call
+              (name cut)
+              (arg a
+                (call
+                  (path
+                    (name algebra)
+                    core)
+                  (arg
+                    (name value))))
+              (arg b
+                (name value))
+              (arg own
+                (name token))))
+          (tail
+            (tuple
+              (arg token
+                (name whole))
+              (arg core
+                (name copied)))))))))
+(def (pub) Law
+  (mark 0
+    (type_def
+      (params
+        (binder S
+          (type
+            (mark 0
+              (type)))))
+      (ctor_decl (pub) Law
+        (fields
+          (binder join
+            (type
+              (function
+                (binder a
+                  (type
+                    (name S)))
+                (binder b
+                  (type
+                    (name S)))
+                (result
+                  (name S)))))
+          (binder empty
+            (type
+              (name S)))
+          (binder Inv
+            (type
+              (function
+                (binder state
+                  (type
+                    (name S)))
+                (result
+                  (mark 0
+                    (type))))))
+          (binder Step
+            (type
+              (function
+                (binder from
+                  (type
+                    (name S)))
+                (binder to
+                  (type
+                    (name S)))
+                (result
+                  (mark 0
+                    (type))))))
+          (binder plain
+            (type
+              (call
+                (name Objective)
+                (arg
+                  (name S)))))
+          (binder assoc
+            (type
+              (function
+                (binder a
+                  (type
+                    (name S)))
+                (binder b
+                  (type
+                    (name S)))
+                (binder c
+                  (type
+                    (name S)))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name join)
+                        (arg
+                          (call
+                            (name join)
+                            (arg
+                              (name a))
+                            (arg
+                              (name b))))
+                        (arg
+                          (name c))))
+                    (arg
+                      (call
+                        (name join)
+                        (arg
+                          (name a))
+                        (arg
+                          (call
+                            (name join)
+                            (arg
+                              (name b))
+                            (arg
+                              (name c)))))))))))
+          (binder comm
+            (type
+              (function
+                (binder a
+                  (type
+                    (name S)))
+                (binder b
+                  (type
+                    (name S)))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name join)
+                        (arg
+                          (name a))
+                        (arg
+                          (name b))))
+                    (arg
+                      (call
+                        (name join)
+                        (arg
+                          (name b))
+                        (arg
+                          (name a)))))))))
+          (binder unit
+            (type
+              (function
+                (binder a
+                  (type
+                    (name S)))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name join)
+                        (arg
+                          (name empty))
+                        (arg
+                          (name a))))
+                    (arg
+                      (name a)))))))
+          (binder keeps
+            (type
+              (function
+                (binder from
+                  (type
+                    (name S)))
+                (binder to
+                  (type
+                    (name S)))
+                (binder rest
+                  (type
+                    (name S)))
+                (binder step
+                  (type
+                    (call
+                      (name Step)
+                      (arg
+                        (name from))
+                      (arg
+                        (name to)))))
+                (binder inv
+                  (type
+                    (call
+                      (name Inv)
+                      (arg
+                        (call
+                          (name join)
+                          (arg
+                            (name from))
+                          (arg
+                            (name rest)))))))
+                (result
+                  (call
+                    (name Inv)
+                    (arg
+                      (call
+                        (name join)
+                        (arg
+                          (name to))
+                        (arg
+                          (name rest))))))))))))))
+(def (pub) Fits
+  (mark 0
+    (type_def
+      (params
+        (binder S
+          (type
+            (mark 0
+              (type))))
+        (binder law
+          (type
+            (call
+              (name Law)
+              (arg
+                (name S)))))
+        (binder piece
+          (type
+            (name S))))
+      (ctor_decl (pub) Fits
+        (fields
+          (binder rest
+            (type
+              (name S)))
+          (binder holds
+            (type
+              (call
+                (path
+                  (name law)
+                  Inv)
+                (arg
+                  (call
+                    (path
+                      (name law)
+                      join)
+                    (arg
+                      (name piece))
+                    (arg
+                      (name rest))))))))))))
+(def fits_part
+  (function
+    (binder S
+      (type
+        (mark 0
+          (type))))
+    (binder law
+      (type
+        (call
+          (name Law)
+          (arg
+            (name S)))))
+    (binder a
+      (type
+        (name S)))
+    (binder b
+      (type
+        (name S)))
+    (binder fits
+      (type
+        (call
+          (name Fits)
+          (arg
+            (name law))
+          (arg
+            (call
+              (path
+                (name law)
+                join)
+              (arg
+                (name a))
+              (arg
+                (name b)))))))
+    (result
+      (call
+        (name Fits)
+        (arg
+          (name law))
+        (arg
+          (name a))))
+    (body
+      (block
+        (let
+          (ctor Fits
+            (fields
+              (field_pat
+                (name rest))
+              (field_pat
+                (name holds))))
+          (name fits))
+        (tail
+          (call
+            (ctor Fits)
+            (arg
+              (call
+                (path
+                  (name law)
+                  join)
+                (arg
+                  (name b))
+                (arg
+                  (name rest))))
+            (arg
+              (call
+                (name cast)
+                (arg value
+                  (name holds))
+                (arg Family
+                  (path
+                    (name law)
+                    Inv))
+                (arg eq
+                  (call
+                    (path
+                      (name law)
+                      assoc)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b))
+                    (arg
+                      (name rest))))))))))))
+(def fits_step
+  (function
+    (binder S
+      (type
+        (mark 0
+          (type))))
+    (binder law
+      (type
+        (call
+          (name Law)
+          (arg
+            (name S)))))
+    (binder from
+      (type
+        (name S)))
+    (binder to
+      (type
+        (name S)))
+    (binder frame
+      (type
+        (name S)))
+    (binder by
+      (type
+        (call
+          (path
+            (name law)
+            Step)
+          (arg
+            (name from))
+          (arg
+            (name to)))))
+    (binder fits
+      (type
+        (call
+          (name Fits)
+          (arg
+            (name law))
+          (arg
+            (call
+              (path
+                (name law)
+                join)
+              (arg
+                (name from))
+              (arg
+                (name frame)))))))
+    (result
+      (call
+        (name Fits)
+        (arg
+          (name law))
+        (arg
+          (call
+            (path
+              (name law)
+              join)
+            (arg
+              (name to))
+            (arg
+              (name frame))))))
+    (body
+      (block
+        (let
+          (ctor Fits
+            (fields
+              (field_pat
+                (name rest))
+              (field_pat
+                (name holds))))
+          (name fits))
+        (let
+          (name before)
+          (call
+            (name cast)
+            (arg value
+              (name holds))
+            (arg Family
+              (path
+                (name law)
+                Inv))
+            (arg eq
+              (call
+                (path
+                  (name law)
+                  assoc)
+                (arg
+                  (name from))
+                (arg
+                  (name frame))
+                (arg
+                  (name rest))))))
+        (let
+          (name after)
+          (call
+            (path
+              (name law)
+              keeps)
+            (arg
+              (name from))
+            (arg
+              (name to))
+            (arg
+              (call
+                (path
+                  (name law)
+                  join)
+                (arg
+                  (name frame))
+                (arg
+                  (name rest))))
+            (arg
+              (name by))
+            (arg
+              (name before))))
+        (tail
+          (call
+            (ctor Fits)
+            (arg
+              (name rest))
+            (arg
+              (call
+                (name cast)
+                (arg value
+                  (name after))
+                (arg Family
+                  (path
+                    (name law)
+                    Inv))
+                (arg eq
+                  (call
+                    (name sym)
+                    (arg
+                      (call
+                        (path
+                          (name law)
+                          assoc)
+                        (arg
+                          (name to))
+                        (arg
+                          (name frame))
+                        (arg
+                          (name rest))))))))))))))
+(def (pub) algebra
+  (function
+    (binder S
+      (type
+        (mark 0
+          (type))))
+    (binder law
+      (type
+        (call
+          (name Law)
+          (arg
+            (name S)))))
+    (result
+      (call
+        (name Algebra)
+        (arg
+          (name S))))
+    (body
+      (block
+        (tail
+          (call
+            (ctor Algebra)
+            (arg
+              (path
+                (name law)
+                join))
+            (arg
+              (lambda
+                (field_pat
+                  (name piece))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name Fits)
+                        (arg
+                          (name law))
+                        (arg
+                          (name piece))))))))
+            (arg
+              (lambda
+                (field_pat
+                  (name piece))
+                (body
+                  (block
+                    (tail
+                      (path
+                        (name law)
+                        empty))))))
+            (arg
+              (lambda
+                (field_pat
+                  (name a))
+                (field_pat
+                  (name b))
+                (body
+                  (block
+                    (tail
+                      (path
+                        (name law)
+                        empty))))))
+            (arg
+              (path
+                (name law)
+                assoc))
+            (arg
+              (path
+                (name law)
+                comm))
+            (arg
+              (lambda
+                (field_pat
+                  (name a))
+                (field_pat
+                  (name b))
+                (field_pat
+                  (name valid))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name fits_part)
+                        (arg
+                          (name b))
+                        (arg
+                          (name valid))
+                        (arg law
+                          (name law))
+                        (arg a
+                          (name a))))))))
+            (arg
+              (path
+                (name law)
+                unit))
+            (arg
+              (lambda
+                (field_pat
+                  (name a))
+                (body
+                  (block
+                    (tail
+                      (ctor Refl))))))
+            (arg
+              (lambda
+                (field_pat
+                  (name a))
+                (field_pat
+                  (name b))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name sym)
+                        (arg
+                          (call
+                            (path
+                              (name law)
+                              unit)
+                            (arg a
+                              (path
+                                (name law)
+                                empty))))))))))))))))
+(def (pub) Token
+  (function
+    (binder S
+      (type
+        (mark 0
+          (type))))
+    (binder law
+      (type
+        (call
+          (name Law)
+          (arg
+            (name S)))))
+    (binder name
+      (type
+        (name Name)))
+    (binder piece
+      (type
+        (name S)))
+    (result
+      (mark tracked
+        (type)))
+    (body
+      (block
+        (tail
+          (call
+            (name Own)
+            (arg
+              (call
+                (name algebra)
+                (arg
+                  (name law))))
+            (arg
+              (name name))
+            (arg
+              (name piece))))))))
+(def (pub) start
+  (mark tracked
+    (function
+      (binder S
+        (type
+          (mark 0
+            (type))))
+      (binder law
+        (type
+          (call
+            (name Law)
+            (arg
+              (name S)))))
+      (binder state
+        (type
+          (name S)))
+      (binder holds
+        (type
+          (call
+            (path
+              (name law)
+              Inv)
+            (arg
+              (name state)))))
+      (result
+        (tuple_type
+          (binder name
+            (type
+              (name Name)))
+          (binder token
+            (type
+              (call
+                (name Token)
+                (arg
+                  (name law))
+                (arg
+                  (name name))
+                (arg
+                  (name state)))))))
+      (body
+        (block
+          (let
+            (name alone)
+            (call
+              (name trans)
+              (arg
+                (call
+                  (path
+                    (name law)
+                    comm)
+                  (arg
+                    (name state))
+                  (arg
+                    (path
+                      (name law)
+                      empty))))
+              (arg
+                (call
+                  (path
+                    (name law)
+                    unit)
+                  (arg a
+                    (name state))))))
+          (let
+            (name whole)
+            (call
+              (name cast)
+              (arg value
+                (name holds))
+              (arg Family
+                (path
+                  (name law)
+                  Inv))
+              (arg eq
+                (call
+                  (name sym)
+                  (arg
+                    (name alone))))))
+          (let
+            (tuple
+              (field_pat name
+                (name made)))
+            (call
+              (name make)
+              (arg algebra
+                (call
+                  (name algebra)
+                  (arg
+                    (name law))))
+              (arg value
+                (name state))
+              (arg valid
+                (call
+                  (ctor Fits)
+                  (arg
+                    (path
+                      (name law)
+                      empty))
+                  (arg
+                    (name whole))))))
+          (tail
+            (tuple
+              (arg name
+                (name made)))))))))
+(def (pub) step
+  (mark tracked
+    (function
+      (binder S
+        (type
+          (mark 0
+            (type))))
+      (binder law
+        (type
+          (call
+            (name Law)
+            (arg
+              (name S)))))
+      (binder name
+        (type
+          (name Name)))
+      (binder from
+        (type
+          (name S)))
+      (binder to
+        (type
+          (name S)))
+      (binder by
+        (type
+          (call
+            (path
+              (name law)
+              Step)
+            (arg
+              (name from))
+            (arg
+              (name to)))))
+      (binder stepped
+        (type
+          (call
+            (name Objective)
+            (arg
+              (call
+                (path
+                  (name law)
+                  Step)
+                (arg
+                  (name from))
+                (arg
+                  (name to)))))))
+      (binder token
+        (type
+          (call
+            (name Token)
+            (arg
+              (name law))
+            (arg
+              (name name))
+            (arg
+              (name from)))))
+      (result
+        (tuple_type
+          (binder token
+            (type
+              (call
+                (name Token)
+                (arg
+                  (name law))
+                (arg
+                  (name name))
+                (arg
+                  (name to)))))))
+      (body
+        (block
+          (let
+            (tuple
+              (field_pat own
+                (name moved)))
+            (call
+              (name update)
+              (arg algebra
+                (call
+                  (name algebra)
+                  (arg
+                    (name law))))
+              (arg b
+                (name to))
+              (arg framed
+                (lambda
+                  (field_pat
+                    (name frame))
+                  (field_pat
+                    (name valid))
+                  (body
+                    (block
+                      (tail
+                        (call
+                          (name fits_step)
+                          (arg
+                            (name from))
+                          (arg
+                            (name to))
+                          (arg
+                            (name frame))
+                          (arg
+                            (name by))
+                          (arg
+                            (name valid))
+                          (arg law
+                            (name law))))))))
+              (arg own
+                (name token))))
+          (tail
+            (tuple
+              (arg token
+                (name moved)))))))))
+(def (pub) Variable
+  (mark 0
+    (type_def
+      (params
+        (binder V
+          (type
+            (mark 0
+              (type)))))
+      (ctor_decl (pub) Free)
+      (ctor_decl (pub) Held
+        (fields
+          (binder value
+            (type
+              (name V)))))
+      (ctor_decl (pub) Clash))))
+(def (pub) variable_join
+  (function
+    (binder V
+      (type
+        (mark 0
+          (type))))
+    (binder a
+      (type
+        (call
+          (name Variable)
+          (arg
+            (name V)))))
+    (binder b
+      (type
+        (call
+          (name Variable)
+          (arg
+            (name V)))))
+    (result
+      (call
+        (name Variable)
+        (arg
+          (name V))))
+    (body
+      (block
+        (tail
+          (match
+            (name a)
+            (branch
+              (ctor Free)
+              (block
+                (tail
+                  (name b))))
+            (branch
+              (ctor Held
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (match
+                    (name b)
+                    (branch
+                      (ctor Free)
+                      (block
+                        (tail
+                          (name a))))
+                    (branch
+                      (ctor Held
+                        (fields
+                          (field_pat
+                            (wildcard))))
+                      (block
+                        (tail
+                          (ctor Clash))))
+                    (branch
+                      (ctor Clash)
+                      (block
+                        (tail
+                          (ctor Clash))))))))
+            (branch
+              (ctor Clash)
+              (block
+                (tail
+                  (ctor Clash))))))))))
+(def (pub) variable_assoc
+  (function
+    (binder V
+      (type
+        (mark 0
+          (type))))
+    (binder a
+      (type
+        (call
+          (name Variable)
+          (arg
+            (name V)))))
+    (binder b
+      (type
+        (call
+          (name Variable)
+          (arg
+            (name V)))))
+    (binder c
+      (type
+        (call
+          (name Variable)
+          (arg
+            (name V)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name variable_join)
+            (arg
+              (call
+                (name variable_join)
+                (arg
+                  (name a))
+                (arg
+                  (name b))))
+            (arg
+              (name c))))
+        (arg
+          (call
+            (name variable_join)
+            (arg
+              (name a))
+            (arg
+              (call
+                (name variable_join)
+                (arg
+                  (name b))
+                (arg
+                  (name c))))))))
+    (body
+      (block
+        (tail
+          (match
+            (name a)
+            (branch
+              (ctor Free)
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Held
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (match
+                    (name b)
+                    (branch
+                      (ctor Free)
+                      (block
+                        (tail
+                          (ctor Refl))))
+                    (branch
+                      (ctor Held
+                        (fields
+                          (field_pat
+                            (wildcard))))
+                      (block
+                        (tail
+                          (match
+                            (name c)
+                            (branch
+                              (ctor Free)
+                              (block
+                                (tail
+                                  (ctor Refl))))
+                            (branch
+                              (ctor Held
+                                (fields
+                                  (field_pat
+                                    (wildcard))))
+                              (block
+                                (tail
+                                  (ctor Refl))))
+                            (branch
+                              (ctor Clash)
+                              (block
+                                (tail
+                                  (ctor Refl))))))))
+                    (branch
+                      (ctor Clash)
+                      (block
+                        (tail
+                          (ctor Refl))))))))
+            (branch
+              (ctor Clash)
+              (block
+                (tail
+                  (ctor Refl))))))))))
+(def (pub) variable_comm
+  (function
+    (binder V
+      (type
+        (mark 0
+          (type))))
+    (binder a
+      (type
+        (call
+          (name Variable)
+          (arg
+            (name V)))))
+    (binder b
+      (type
+        (call
+          (name Variable)
+          (arg
+            (name V)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name variable_join)
+            (arg
+              (name a))
+            (arg
+              (name b))))
+        (arg
+          (call
+            (name variable_join)
+            (arg
+              (name b))
+            (arg
+              (name a))))))
+    (body
+      (block
+        (tail
+          (match
+            (name a)
+            (branch
+              (ctor Free)
+              (block
+                (tail
+                  (match
+                    (name b)
+                    (branch
+                      (ctor Free)
+                      (block
+                        (tail
+                          (ctor Refl))))
+                    (branch
+                      (ctor Held
+                        (fields
+                          (field_pat
+                            (wildcard))))
+                      (block
+                        (tail
+                          (ctor Refl))))
+                    (branch
+                      (ctor Clash)
+                      (block
+                        (tail
+                          (ctor Refl))))))))
+            (branch
+              (ctor Held
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (match
+                    (name b)
+                    (branch
+                      (ctor Free)
+                      (block
+                        (tail
+                          (ctor Refl))))
+                    (branch
+                      (ctor Held
+                        (fields
+                          (field_pat
+                            (wildcard))))
+                      (block
+                        (tail
+                          (ctor Refl))))
+                    (branch
+                      (ctor Clash)
+                      (block
+                        (tail
+                          (ctor Refl))))))))
+            (branch
+              (ctor Clash)
+              (block
+                (tail
+                  (match
+                    (name b)
+                    (branch
+                      (ctor Free)
+                      (block
+                        (tail
+                          (ctor Refl))))
+                    (branch
+                      (ctor Held
+                        (fields
+                          (field_pat
+                            (wildcard))))
+                      (block
+                        (tail
+                          (ctor Refl))))
+                    (branch
+                      (ctor Clash)
+                      (block
+                        (tail
+                          (ctor Refl))))))))))))))

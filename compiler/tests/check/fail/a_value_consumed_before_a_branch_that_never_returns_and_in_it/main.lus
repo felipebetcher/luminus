@@ -1,19 +1,20 @@
 // A branch that ends in a `match` with no branch never returns, but it is a
 // path like any other up to that point (lang.md 2.6): what it reads adds to
-// what its path read before it. `heap` is consumed once by `close_heap` and
-// once more on the `.No` path, in the argument of `abort`, so that path uses
-// it twice, and it is used exactly once. Only what such a branch leaves unused
+// what its path read before it. `held` is consumed once by `close` and once
+// more on the `.No` path, in the argument of `abort`, so that path uses it
+// twice, and it is used exactly once. Only what such a branch leaves unused
 // is excused. The error stands at the second use, and the marker is on that
 // line.
 
-Heap = std.memory.Heap;
-(Host, close_heap, abort) = std.effects;
+Held = 1 type { Held };
+(Host, abort) = std.effects;
 
-extern spend: function (heap: Heap) -> u64;
+extern close: function (held: Held) -> u64;
+extern spend: function (held: Held) -> u64;
 
-bad = function (host: Ref Host, heap: Heap, a: u64, b: u64) {
-    close_heap(host, heap);
-    .Yes = a < b else {
-        .No { match abort(host, status = spend(heap)) { } }   //~ ERROR LUS4001
+bad = function (host: Host, held: Held, a: u64, b: u64) -> (host) {
+    closed = close(held);
+    .Yes = lt(a, b) else {
+        .No { match abort(status = spend(held)) { } }   //~ ERROR LUS4001
     };
 };

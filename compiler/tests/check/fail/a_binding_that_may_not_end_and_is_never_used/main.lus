@@ -4,7 +4,7 @@
 // so its count is `Zero`, which does not fit, like any owned value that is
 // dropped. The error stands at the binding, and the marker is on that line.
 
-Heap = std.memory.Heap;
+Heap = 1 type { Heap };
 
 bad = function (x: u64) -> u64 {
     spun: Heap = loop () unbounded { self() };   //~ ERROR LUS4001

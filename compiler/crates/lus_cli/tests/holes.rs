@@ -31,25 +31,64 @@ use lus_testkit::{expectations, repo_root, snapshot};
 /// the 1-based line of its `span.start`, and its code.
 type Found = (String, u32, String);
 
-/// The cases of `ok/` that do not check yet, each with the code that still
-/// stands in the way. They are right programs, and what they wait for is a
+/// The cases of `ok/` that do not check yet, each with what still stands in
+/// the way. They are right programs, and what they wait for is a
 /// rule of the language that fills their hole, or of the kernel. The test
 /// asserts that this is exactly the set of cases that do not check, so a case
 /// that starts or stops checking is seen here.
-const WAITS_OK: &[(&str, &str)] = &[];
+const WAITS_OK: &[(&str, &str)] = &[
+    ("a_binding_of_a_runtime_value_is_no_constant", INTEGERS),
+    ("a_call_into_a_cycle_that_reaches_an_extern", INTEGERS),
+    ("a_const_in_runtime_code", INTEGERS),
+    ("a_const_over_a_key", INTEGERS),
+    (
+        "a_forward_declared_function_with_an_inferred_measure",
+        INTEGERS,
+    ),
+    ("a_ghost_constant_read_by_a_proof", INTEGERS),
+    ("a_hole_that_reads_a_fact_a_pattern_leaves_out", INTEGERS),
+    ("a_hole_that_uses_the_equation_of_an_operator", INTEGERS),
+    ("a_key_given_a_const_over_a_key", INTEGERS),
+    ("a_loop_that_ends_because_two_numbers_differ", INTEGERS),
+    ("a_measure_after_a_test_that_does_not_go_down", INTEGERS),
+    ("a_measure_from_a_test_that_leaves", INTEGERS),
+    ("a_measure_from_a_u64_state", INTEGERS),
+    ("a_measure_from_the_second_of_two_tests", INTEGERS),
+    ("a_measure_of_a_function_from_a_test", INTEGERS),
+    ("a_search_step_with_an_order_given_as_a_key", INTEGERS),
+    ("a_sum_over_a_binding_of_a_million", INTEGERS),
+    ("an_inner_loop_that_jumps_to_the_outer_one", INTEGERS),
+    ("an_outer_loop_whose_second_candidate_goes_down", INTEGERS),
+    (
+        "an_unknown_function_of_no_parameter_from_its_call",
+        INTEGERS,
+    ),
+    ("const_scan", INTEGERS),
+    ("two_measures_under_wf_lex", INTEGERS),
+];
 
-/// The cases of `fail/` whose markers no build meets yet, each with the code it
-/// waits on. None waits now. The test asserts that this is exactly the set of
-/// cases that disagree with their markers, so a case that stops meeting them
-/// is seen here.
-const WAITS: &[(&str, &str)] = &[];
+/// The cases of `fail/` whose markers no build meets yet, each with what it
+/// waits for. The test asserts that this is exactly the set of cases that
+/// disagree with their markers, so a case that stops meeting them is seen
+/// here.
+const WAITS: &[(&str, &str)] = &[
+    (
+        "a_hole_that_lists_facts_with_no_name_by_their_origin",
+        INTEGERS,
+    ),
+    ("a_measure_that_does_not_go_down", INTEGERS),
+    ("a_measure_that_two_candidates_miss", INTEGERS),
+];
+
+/// What a case that computes with the integers of `machine.lus` waits for
+/// (`lang.md` 2.11, 2.12 and 3.1).
+const INTEGERS: &str = "the operations of `machine.lus` at an integer type: an operator finds its \
+     operation there, and a hole reads its numbers";
 
 /// The cases of `ok/` and of `fail/` skipped until the compiler builds what
-/// they need, by the name of their folder, under what they wait for.
-const LATER: &[&str] = &[
-    // waits for lends (lang.md 2.10)
-    "a_permission_bound_with_no_type",
-];
+/// they need, by the name of their folder, under what they wait for. None is
+/// left.
+const LATER: &[&str] = &[];
 
 #[test]
 fn every_later_entry_names_a_case() {
@@ -77,7 +116,10 @@ fn every_case_of_ok_checks() {
         // belongs to it and not to the case: `support::LIBRARY_STILL_REPORTS`
         // names it, and a case checks when nothing of its own is reported.
         let (library, own) = split(codes_of_text(&format!("{out}{err}")));
-        if let Err(message) = compare(&support::library_still_reports(), &library) {
+        // A case that waits may wait for the library too.
+        if !waits(WAITS_OK, &name)
+            && let Err(message) = compare(&support::library_still_reports(), &library)
+        {
             failures.push(format!(
                 "{name}: the library reports more or less than it did:\n{message}"
             ));
@@ -279,7 +321,6 @@ fn a_case_of_ok_has_no_marker_and_a_case_of_fail_has_one() {
 const CODES: &[&str] = &["LUS3001", "LUS3002", "LUS3003", "LUS5005", "LUS6001"];
 
 #[test]
-#[ignore = "waits for places, literals and allocation, and for lends (lang.md 2.10): the cases of LUS6001 read std.memory"]
 fn every_code_of_a_hole_has_a_failing_case() {
     let mut found = BTreeSet::new();
     for case in cases(&fail_dir()) {

@@ -2,25 +2,38 @@
   (path
     (name std)
     memory))
+(def trade
+  (path
+    (name std)
+    trade))
 (let
   (tuple
     (field_pat
+      (name Ref))
+    (field_pat
       (name Region))
     (field_pat
-      (name Ptr))
+      (name Access))
+    (field_pat
+      (name Alloc))
+    (field_pat
+      (name Shell))
     (field_pat
       (name Allocator))
     (field_pat
-      (name split))
+      (name at_cell))
     (field_pat
-      (name join))
-    (field_pat
-      (name whole))
-    (field_pat
-      (name move_array)))
+      (name at_offset)))
   (path
     (name std)
     memory))
+(let
+  (tuple
+    (field_pat
+      (name Trade)))
+  (path
+    (name std)
+    trade))
 (def (pub) Vec
   (type_def
     (params
@@ -58,7 +71,7 @@
         (binder buf
           (type
             (call
-              (name Ptr)
+              (name Ref)
               (arg
                 (call
                   (name Array)
@@ -68,9 +81,7 @@
                     (call
                       (name nat)
                       (arg
-                        (name cap))))))
-              (arg
-                (name id)))))
+                        (name cap)))))))))
         (binder len_ok
           (type
             (call
@@ -99,18 +110,20 @@
                   (name nat)
                   (arg
                     (name cap)))))))
-        (binder buf_ok
+        (binder buf_access
           (type
             (call
-              (name Eq)
+              (name Access)
               (arg
-                (deref
-                  (name buf)))
+                (name buf))
               (arg
                 (call
                   (name append)
                   (arg
-                    (name items))
+                    (call
+                      (name contents)
+                      (arg
+                        (name items))))
                   (arg
                     (repeat
                       (ctor Uninit)
@@ -125,7 +138,15 @@
                           (call
                             (name nat)
                             (arg
-                              (name len))))))))))))))))
+                              (name len))))))))))))
+        (binder alloc
+          (type
+            (call
+              (name Alloc)
+              (arg
+                (name buf))
+              (arg
+                (name id)))))))))
 (def (pub) new
   (function
     (binder T
@@ -137,7 +158,7 @@
         (name Region)))
     (binder A
       (type
-        (Const
+        (const
           (call
             (name Allocator)
             (arg
@@ -148,25 +169,28 @@
           malloc)))
     (binder state
       (type
-        (Mut
-          (path
-            (name A)
-            State))))
+        (path
+          (name A)
+          State)))
     (binder cap
       (type
         (name u64)))
     (result
-      (call
-        (name Option)
-        (arg
-          (call
-            (name Vec)
-            (arg
-              (ctor Nil))
-            (arg T
-              (name T))
-            (arg A
-              (name A))))))
+      (tuple_type
+        (given state)
+        (binder made
+          (type
+            (call
+              (name Option)
+              (arg
+                (call
+                  (name Vec)
+                  (arg
+                    (ctor Nil))
+                  (arg T
+                    (name T))
+                  (arg A
+                    (name A)))))))))
     (body
       (block
         (let
@@ -174,50 +198,46 @@
             (fields
               (field_pat value
                 (tuple
-                  (field_pat
-                    (name p))
-                  (field_pat fresh
-                    (name fresh))))))
-          (call
-            (path
-              (name A)
-              alloc_array)
-            (arg
-              (name state))
-            (arg count
-              (name cap))
-            (arg T
-              (name T)))
+                  (field_pat at
+                    (name buf))))))
+          (path
+            (call
+              (path
+                (name A)
+                alloc_array)
+              (arg count
+                (name cap))
+              (arg T
+                (name T)))
+            made)
           (else
             (branch
               (ctor None)
               (block
                 (tail
-                  (ctor None))))))
+                  (tuple
+                    (arg made
+                      (ctor None))))))))
         (tail
-          (call
-            (ctor Some)
-            (arg value
+          (tuple
+            (arg made
               (call
-                (ctor Vec)
-                (arg len
-                  (number 0))
-                (arg
-                  (name cap))
-                (arg buf
-                  (name p))))))))))
+                (ctor Some)
+                (arg value
+                  (call
+                    (ctor Vec)
+                    (arg len
+                      (number 0))
+                    (arg
+                      (name cap))
+                    (arg
+                      (name buf))))))))))))
 (def (pub) size
   (function
     (binder T
       (type
         (mark 1
           (type))))
-    (binder items
-      (type
-        (call
-          (name List)
-          (arg
-            (name T)))))
     (binder id
       (type
         (name Region)))
@@ -230,13 +250,34 @@
               (name id))))))
     (binder vector
       (type
-        (Ref
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Vec)
+              (arg T
+                (name T))
+              (arg A
+                (name A)))))))
+    (binder held
+      (type
+        (mark 0
           (call
             (name Vec)
-            (arg
-              (name items))
+            (arg T
+              (name T))
             (arg A
               (name A))))))
+    (binder read
+      (type
+        (call
+          (name Access)
+          (arg
+            (name vector))
+          (arg
+            (name held))
+          (arg part
+            (hole)))))
     (result
       (tuple_type
         (binder count
@@ -255,7 +296,10 @@
                 (call
                   (name length)
                   (arg
-                    (name items)))))))))
+                    (path
+                      (name held)
+                      items)))))))
+        (given read)))
     (body
       (block
         (tail
@@ -266,7 +310,7 @@
                 len))
             (arg same
               (path
-                (name vector)
+                (name held)
                 len_ok))))))))
 (def (pub) get
   (function
@@ -274,12 +318,6 @@
       (type
         (mark *
           (type))))
-    (binder items
-      (type
-        (call
-          (name List)
-          (arg
-            (name T)))))
     (binder id
       (type
         (name Region)))
@@ -292,13 +330,34 @@
               (name id))))))
     (binder vector
       (type
-        (Ref
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Vec)
+              (arg T
+                (name T))
+              (arg A
+                (name A)))))))
+    (binder held
+      (type
+        (mark 0
           (call
             (name Vec)
-            (arg
-              (name items))
+            (arg T
+              (name T))
             (arg A
               (name A))))))
+    (binder read
+      (type
+        (call
+          (name Access)
+          (arg
+            (name vector))
+          (arg
+            (name held))
+          (arg part
+            (hole)))))
     (binder index
       (type
         (name u64)))
@@ -315,7 +374,9 @@
             (call
               (name length)
               (arg
-                (name items)))))))
+                (path
+                  (name held)
+                  items)))))))
     (result
       (tuple_type
         (binder got
@@ -331,14 +392,17 @@
                 (call
                   (name nth)
                   (arg
-                    (name items))
+                    (path
+                      (name held)
+                      items))
                   (arg
                     (call
                       (name nat)
                       (arg
                         (name index))))
                   (arg
-                    (name in_bounds)))))))))
+                    (name in_bounds)))))))
+        (given read)))
     (body
       (block
         (let
@@ -346,7 +410,9 @@
           (call
             (name nth_same)
             (arg
-              (name items))
+              (path
+                (name held)
+                items))
             (arg
               (call
                 (name nat)
@@ -370,12 +436,6 @@
       (type
         (mark *
           (type))))
-    (binder items
-      (type
-        (call
-          (name List)
-          (arg
-            (name T)))))
     (binder id
       (type
         (name Region)))
@@ -388,30 +448,32 @@
               (name id))))))
     (binder vector
       (type
-        (Mut
-          (call
-            (name Vec)
-            (arg
-              (name items))
-            (arg A
-              (name A)))
-          (to
+        (call
+          (name Ref)
+          (arg
             (call
               (name Vec)
-              (arg
-                (call
-                  (name set_nth)
-                  (arg
-                    (name items))
-                  (arg
-                    (call
-                      (name nat)
-                      (arg
-                        (name index))))
-                  (arg
-                    (name value))))
+              (arg T
+                (name T))
               (arg A
                 (name A)))))))
+    (binder held
+      (type
+        (mark 0
+          (call
+            (name Vec)
+            (arg T
+              (name T))
+            (arg A
+              (name A))))))
+    (binder access
+      (type
+        (call
+          (name Access)
+          (arg
+            (name vector))
+          (arg
+            (name held)))))
     (binder index
       (type
         (name u64)))
@@ -431,28 +493,47 @@
             (call
               (name length)
               (arg
-                (name items)))))))
+                (path
+                  (name held)
+                  items)))))))
+    (result
+      (tuple_type
+        (binder after
+          (type
+            (mark 0
+              (call
+                (name Vec)
+                (arg
+                  (call
+                    (name set_nth)
+                    (arg
+                      (path
+                        (name held)
+                        items))
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name index))))
+                    (arg
+                      (name value))))
+                (arg A
+                  (name A))))))
+        (binder access
+          (type
+            (call
+              (name Access)
+              (arg
+                (name vector))
+              (arg
+                (name after)))))))
     (body
       (block
-        (let
-          (ctor Vec
-            (fields
-              (field_pat
-                (name len))
-              (field_pat
-                (name cap))
-              (field_pat
-                (name buf))
-              (field_pat len_ok
-                (name len_ok))
-              (field_pat cap_ok
-                (name cap_ok))
-              (field_pat buf_ok
-                (name buf_ok))))
-          (name vector))
         (write
           (index
-            (name buf)
+            (path
+              (name vector)
+              buf)
             (name index))
           (name value))
         (let
@@ -460,7 +541,9 @@
           (call
             (name length_set_nth)
             (arg
-              (name items))
+              (path
+                (name held)
+                items))
             (arg
               (call
                 (name nat)
@@ -473,7 +556,191 @@
           (call
             (name set_nth_append)
             (arg
-              (name items))
+              (path
+                (name held)
+                items))
+            (arg
+              (repeat
+                (ctor Uninit)
+                (call
+                  (name sub)
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (path
+                          (name held)
+                          cap))))
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (path
+                          (name held)
+                          len)))))))
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name index))))
+            (arg
+              (name value))
+            (arg
+              (name in_bounds))))))))
+(def (pub) grow
+  (function
+    (binder T
+      (type
+        (mark 1
+          (type))))
+    (binder id
+      (type
+        (name Region)))
+    (binder A
+      (type
+        (const
+          (call
+            (name Allocator)
+            (arg
+              (name id))))))
+    (binder state
+      (type
+        (path
+          (name A)
+          State)))
+    (binder vector
+      (type
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Vec)
+              (arg T
+                (name T))
+              (arg A
+                (name A)))))))
+    (binder held
+      (type
+        (mark 0
+          (call
+            (name Vec)
+            (arg T
+              (name T))
+            (arg A
+              (name A))))))
+    (binder access
+      (type
+        (call
+          (name Access)
+          (arg
+            (name vector))
+          (arg
+            (name held)))))
+    (result
+      (tuple_type
+        (given state)
+        (binder after
+          (type
+            (mark 0
+              (call
+                (name Vec)
+                (arg
+                  (path
+                    (name held)
+                    items))
+                (arg A
+                  (name A))))))
+        (binder access
+          (type
+            (call
+              (name Access)
+              (arg
+                (name vector))
+              (arg
+                (name after)))))
+        (binder room
+          (type
+            (call
+              (name Maybe)
+              (arg
+                (call
+                  (name Lt)
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (path
+                          (name after)
+                          len))))
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (path
+                          (name after)
+                          cap)))))))))))
+    (body
+      (block
+        (let
+          (name len)
+          (path
+            (name vector)
+            len))
+        (let
+          (name cap)
+          (path
+            (name vector)
+            cap))
+        (let
+          (ctor No)
+          (binary <
+            (name len)
+            (name cap))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (tuple
+                    (arg room
+                      (ctor Yes))))))))
+        (let
+          (ctor Ok
+            (fields
+              (field_pat value
+                (tuple
+                  (field_pat sum
+                    (name double))))))
+          (call
+            (name add_checked)
+            (arg a
+              (name cap))
+            (arg b
+              (name cap)))
+          (else
+            (branch
+              (ctor Error)
+              (block
+                (tail
+                  (tuple
+                    (arg room
+                      (ctor No))))))))
+        (let
+          (name bigger)
+          (binary +
+            (name double)
+            (number 1)))
+        (let
+          (name cells)
+          (call
+            (name append)
+            (arg
+              (call
+                (name contents)
+                (arg
+                  (path
+                    (name held)
+                    items))))
             (arg
               (repeat
                 (ctor Uninit)
@@ -488,184 +755,13 @@
                     (call
                       (name nat)
                       (arg
-                        (name len)))))))
-            (arg
-              (call
-                (name nat)
-                (arg
-                  (name index))))
-            (arg
-              (name value))
-            (arg
-              (name in_bounds))))
-        (write
-          (deref
-            (name vector))
-          (call
-            (ctor Vec)
-            (arg
-              (name len))
-            (arg
-              (name cap))
-            (arg
-              (name buf))))))))
-(def (pub) grow
-  (function
-    (binder T
-      (type
-        (mark 1
-          (type))))
-    (binder items
-      (type
-        (call
-          (name List)
-          (arg
-            (name T)))))
-    (binder id
-      (type
-        (name Region)))
-    (binder A
-      (type
-        (Const
-          (call
-            (name Allocator)
-            (arg
-              (name id))))))
-    (binder state
-      (type
-        (Mut
-          (path
-            (name A)
-            State))))
-    (binder vector
-      (type
-        (Mut
-          (call
-            (name Vec)
-            (arg
-              (name items))
-            (arg A
-              (name A))))))
-    (result
-      (call
-        (name Maybe)
-        (arg
-          (call
-            (name Lt)
-            (arg
-              (call
-                (name nat)
-                (arg
-                  (path
-                    (name vector)
-                    len))))
-            (arg
-              (call
-                (name nat)
-                (arg
-                  (path
-                    (name vector)
-                    cap))))))))
-    (body
-      (block
-        (let
-          (ctor No)
-          (binary <
-            (path
-              (name vector)
-              len)
-            (path
-              (name vector)
-              cap))
-          (else
-            (branch
-              (ctor Yes)
-              (block
-                (let
-                  (name room)
-                  (type
-                    (call
-                      (name Lt)
-                      (arg
-                        (call
-                          (name nat)
-                          (arg
-                            (path
-                              (name vector)
-                              len))))
-                      (arg
-                        (call
-                          (name nat)
-                          (arg
-                            (path
-                              (name vector)
-                              cap))))))
-                  (hole))
-                (tail
-                  (call
-                    (ctor Yes)
-                    (arg proof
-                      (name room))))))))
-        (let
-          (ctor Vec
-            (fields
-              (field_pat
-                (name len))
-              (field_pat
-                (name cap))
-              (field_pat
-                (name buf))
-              (field_pat len_ok
-                (name len_ok))
-              (field_pat cap_ok
-                (name cap_ok))
-              (field_pat buf_ok
-                (name buf_ok))))
-          (name vector))
-        (let
-          (ctor Ok
-            (fields
-              (field_pat value
-                (tuple
-                  (field_pat sum
-                    (name double))
-                  (field_pat same
-                    (name doubled))))))
-          (call
-            (name add_u64_checked)
-            (arg a
-              (name cap))
-            (arg b
-              (name cap)))
-          (else
-            (branch
-              (ctor Error)
-              (block
-                (write
-                  (deref
-                    (name vector))
-                  (call
-                    (ctor Vec)
-                    (arg
-                      (name len))
-                    (arg
-                      (name cap))
-                    (arg
-                      (name buf))))
-                (tail
-                  (ctor No))))))
-        (let
-          (name bigger)
-          (binary +
-            (name double)
-            (number 1)))
+                        (name len)))))))))
         (let
           (name nothing_dropped)
           (call
             (name drop_past)
             (arg
-              (deref
-                (name buf)))
+              (name cells))
             (arg
               (ctor Uninit))
             (arg
@@ -682,8 +778,7 @@
             (arg
               (hole))
             (arg list
-              (deref
-                (name buf)))
+              (name cells))
             (arg n
               (call
                 (name nat)
@@ -697,7 +792,9 @@
               (call
                 (name contents)
                 (arg
-                  (name items))))
+                  (path
+                    (name held)
+                    items))))
             (arg
               (repeat
                 (ctor Uninit)
@@ -729,7 +826,7 @@
                       (arg
                         (name cap)))))))))
         (let
-          (name spread)
+          (name joined)
           (call
             (name replicate_split)
             (arg
@@ -767,190 +864,76 @@
                     (name nat)
                     (arg
                       (name len))))))))
+        (let
+          (name buf)
+          (path
+            (name vector)
+            buf))
         (tail
           (match
-            (call
-              (path
-                (name A)
-                resize)
-              (arg
-                (name state))
-              (arg
-                (name buf))
-              (arg count
-                (name bigger)))
+            (path
+              (call
+                (path
+                  (name A)
+                  resize)
+                (arg at
+                  (name buf))
+                (arg count
+                  (name bigger)))
+              made)
             (branch
               (ctor Ok
                 (fields
                   (field_pat value
                     (tuple
                       (field_pat
-                        (name p))
-                      (field_pat kept
-                        (name kept))))))
+                        (name to))))))
               (block
                 (write
-                  (deref
-                    (name vector))
-                  (call
-                    (ctor Vec)
-                    (arg
-                      (name len))
-                    (arg cap
-                      (name bigger))
-                    (arg buf
-                      (name p))))
-                (let
-                  (name room)
-                  (type
-                    (call
-                      (name Lt)
-                      (arg
-                        (call
-                          (name nat)
-                          (arg
-                            (path
-                              (name vector)
-                              len))))
-                      (arg
-                        (call
-                          (name nat)
-                          (arg
-                            (path
-                              (name vector)
-                              cap))))))
-                  (hole))
+                  (path
+                    (name vector)
+                    cap)
+                  (name bigger))
+                (write
+                  (path
+                    (name vector)
+                    buf)
+                  (name to))
                 (tail
-                  (call
-                    (ctor Yes)
-                    (arg proof
-                      (name room))))))
+                  (tuple
+                    (arg room
+                      (ctor Yes))))))
             (branch
               (ctor Error
                 (fields
                   (field_pat reason
-                    (tuple
-                      (field_pat p
-                        (name old))
-                      (field_pat same
-                        (name old_same))))))
+                    (name old))))
               (block
-                (let
-                  (name made)
-                  (call
-                    (path
-                      (name A)
-                      alloc_array)
-                    (arg
-                      (name state))
-                    (arg count
-                      (name bigger))
-                    (arg T
-                      (name T))))
                 (let
                   (ctor Some
                     (fields
                       (field_pat value
                         (tuple
-                          (field_pat
-                            (name p))
-                          (field_pat fresh
+                          (field_pat at
                             (name fresh))))))
-                  (name made)
+                  (path
+                    (call
+                      (path
+                        (name A)
+                        alloc_array)
+                      (arg count
+                        (name bigger))
+                      (arg T
+                        (name T)))
+                    made)
                   (else
                     (branch
                       (ctor None)
                       (block
-                        (write
-                          (deref
-                            (name vector))
-                          (call
-                            (ctor Vec)
-                            (arg
-                              (name len))
-                            (arg
-                              (name cap))
-                            (arg buf
-                              (name old))))
                         (tail
-                          (ctor No))))))
-                (let
-                  (name full_len)
-                  (call
-                    (name length_contents)
-                    (arg
-                      (name items))))
-                (let
-                  (name items_first)
-                  (call
-                    (name take_append)
-                    (arg
-                      (repeat
-                        (ctor Uninit)
-                        (call
-                          (name sub)
-                          (arg
-                            (call
-                              (name nat)
-                              (arg
-                                (name cap))))
-                          (arg
-                            (call
-                              (name nat)
-                              (arg
-                                (name len)))))))
-                    (arg left
-                      (call
-                        (name contents)
-                        (arg
-                          (name items))))))
-                (let
-                  (name spare_after)
-                  (call
-                    (name drop_append)
-                    (arg
-                      (call
-                        (name contents)
-                        (arg
-                          (name items))))
-                    (arg right
-                      (repeat
-                        (ctor Uninit)
-                        (call
-                          (name sub)
-                          (arg
-                            (call
-                              (name nat)
-                              (arg
-                                (name cap))))
-                          (arg
-                            (call
-                              (name nat)
-                              (arg
-                                (name len)))))))))
-                (let
-                  (name old_empty)
-                  (call
-                    (name replicate_split)
-                    (arg
-                      (ctor Uninit))
-                    (arg
-                      (hole))
-                    (arg T
-                      (call
-                        (name Content)
-                        (arg
-                          (name T))))
-                    (arg count
-                      (call
-                        (name nat)
-                        (arg
-                          (name cap))))
-                    (arg first
-                      (call
-                        (name nat)
-                        (arg
-                          (name len))))))
+                          (tuple
+                            (arg room
+                              (ctor No))))))))
                 (let
                   (name fresh_front)
                   (call
@@ -968,7 +951,7 @@
                       (call
                         (name nat)
                         (arg
-                          (name len))))
+                          (name cap))))
                     (arg n
                       (call
                         (name nat)
@@ -982,7 +965,7 @@
                       (call
                         (name nat)
                         (arg
-                          (name len))))
+                          (name cap))))
                     (arg
                       (call
                         (name nat)
@@ -997,160 +980,58 @@
                           (name T))))))
                 (let
                   (tuple
-                    (field_pat left
-                      (name src))
-                    (field_pat right
-                      (name src_rest))
-                    (field_pat cut
-                      (name src_cut))
-                    (field_pat rest
-                      (name src_spare)))
-                  (call
-                    (name split)
-                    (arg buf
-                      (name old))
-                    (arg at
-                      (name len))))
-                (let
-                  (tuple
-                    (field_pat left
-                      (name dst))
-                    (field_pat right
-                      (name dst_rest))
-                    (field_pat cut
-                      (name dst_cut))
-                    (field_pat rest
-                      (name dst_spare)))
-                  (call
-                    (name split)
-                    (arg buf
-                      (name p))
-                    (arg at
-                      (name len))))
-                (let
-                  (tuple
-                    (field_pat
-                      (name moved))
-                    (field_pat
-                      (name emptied)))
-                  (call
-                    (name move_array)
-                    (arg count
-                      (name len))
-                    (arg src
-                      (mut
-                        (deref
-                          (name src))))
-                    (arg dst
-                      (mut
-                        (deref
-                          (name dst))))
-                    (arg items
-                      (call
-                        (name contents)
-                        (arg
-                          (name items))))))
-                (let
-                  (tuple
-                    (field_pat p
-                      (name old_joined))
-                    (field_pat mended
-                      (name old_mended)))
-                  (call
-                    (name join)
-                    (arg left
-                      (name src))
-                    (arg right
-                      (name src_rest))))
-                (let
-                  (tuple
-                    (field_pat q
-                      (name spent))
+                    (field_pat piece
+                      (name front))
                     (field_pat same
-                      (name spent_same)))
+                      (name front_at)))
                   (call
-                    (name whole)
-                    (arg p
-                      (name old_joined))))
+                    (path
+                      (name memory)
+                      slice)
+                    (arg at
+                      (name fresh))
+                    (arg from
+                      (number 0))
+                    (arg count
+                      (name cap))))
+                (expr
+                  (call
+                    (path
+                      (name memory)
+                      move_array)
+                    (arg count
+                      (name cap))
+                    (arg source
+                      (name buf))
+                    (arg target
+                      (name front))))
                 (expr
                   (call
                     (path
                       (name A)
                       free_array)
-                    (arg
-                      (name state))
-                    (arg ptr
-                      (name spent))))
-                (let
-                  (tuple
-                    (field_pat p
-                      (name new_joined))
-                    (field_pat mended
-                      (name new_mended)))
-                  (call
-                    (name join)
-                    (arg left
-                      (name dst))
-                    (arg right
-                      (name dst_rest))))
-                (let
-                  (tuple
-                    (field_pat q
-                      (name moved_buf))
-                    (field_pat same
-                      (name moved_same)))
-                  (call
-                    (name whole)
-                    (arg p
-                      (name new_joined))))
+                    (arg at
+                      (name buf))))
                 (write
-                  (deref
-                    (name vector))
-                  (call
-                    (ctor Vec)
-                    (arg
-                      (name len))
-                    (arg cap
-                      (name bigger))
-                    (arg buf
-                      (name moved_buf))))
-                (let
-                  (name room)
-                  (type
-                    (call
-                      (name Lt)
-                      (arg
-                        (call
-                          (name nat)
-                          (arg
-                            (path
-                              (name vector)
-                              len))))
-                      (arg
-                        (call
-                          (name nat)
-                          (arg
-                            (path
-                              (name vector)
-                              cap))))))
-                  (hole))
+                  (path
+                    (name vector)
+                    cap)
+                  (name bigger))
+                (write
+                  (path
+                    (name vector)
+                    buf)
+                  (name fresh))
                 (tail
-                  (call
-                    (ctor Yes)
-                    (arg proof
-                      (name room))))))))))))
+                  (tuple
+                    (arg room
+                      (ctor Yes))))))))))))
 (def (pub) push
   (function
     (binder T
       (type
         (mark 1
           (type))))
-    (binder items
-      (type
-        (call
-          (name List)
-          (arg
-            (name T)))))
     (binder id
       (type
         (name Region)))
@@ -1163,25 +1044,32 @@
               (name id))))))
     (binder vector
       (type
-        (Mut
-          (call
-            (name Vec)
-            (arg
-              (name items))
-            (arg A
-              (name A)))
-          (to
+        (call
+          (name Ref)
+          (arg
             (call
               (name Vec)
-              (arg
-                (call
-                  (name snoc)
-                  (arg
-                    (name items))
-                  (arg
-                    (name item))))
+              (arg T
+                (name T))
               (arg A
                 (name A)))))))
+    (binder held
+      (type
+        (mark 0
+          (call
+            (name Vec)
+            (arg T
+              (name T))
+            (arg A
+              (name A))))))
+    (binder access
+      (type
+        (call
+          (name Access)
+          (arg
+            (name vector))
+          (arg
+            (name held)))))
     (binder item
       (type
         (name T)))
@@ -1194,36 +1082,53 @@
               (name nat)
               (arg
                 (path
-                  (name vector)
+                  (name held)
                   len))))
           (arg
             (call
               (name nat)
               (arg
                 (path
-                  (name vector)
+                  (name held)
                   cap)))))))
+    (result
+      (tuple_type
+        (binder after
+          (type
+            (mark 0
+              (call
+                (name Vec)
+                (arg
+                  (call
+                    (name snoc)
+                    (arg
+                      (path
+                        (name held)
+                        items))
+                    (arg
+                      (name item))))
+                (arg A
+                  (name A))))))
+        (binder access
+          (type
+            (call
+              (name Access)
+              (arg
+                (name vector))
+              (arg
+                (name after)))))))
     (body
       (block
         (let
-          (ctor Vec
-            (fields
-              (field_pat
-                (name len))
-              (field_pat
-                (name cap))
-              (field_pat
-                (name buf))
-              (field_pat len_ok
-                (name len_ok))
-              (field_pat cap_ok
-                (name cap_ok))
-              (field_pat buf_ok
-                (name buf_ok))))
-          (name vector))
+          (name len)
+          (path
+            (name vector)
+            len))
         (write
           (index
-            (name buf)
+            (path
+              (name vector)
+              buf)
             (name len))
           (name item))
         (let
@@ -1231,12 +1136,19 @@
           (binary +
             (name len)
             (number 1)))
+        (write
+          (path
+            (name vector)
+            len)
+          (name len1))
         (let
           (name grown)
           (call
             (name length_append)
             (arg
-              (name items))
+              (path
+                (name held)
+                items))
             (arg
               (call
                 (ctor Cons)
@@ -1249,7 +1161,9 @@
           (call
             (name snoc_spare)
             (arg
-              (name items))
+              (path
+                (name held)
+                items))
             (arg
               (name item))
             (arg
@@ -1261,7 +1175,9 @@
                   (call
                     (name nat)
                     (arg
-                      (name cap))))
+                      (path
+                        (name held)
+                        cap))))
                 (arg
                   (call
                     (name nat)
@@ -1274,35 +1190,20 @@
                   (call
                     (name nat)
                     (arg
-                      (name cap))))
+                      (path
+                        (name held)
+                        cap))))
                 (arg
                   (call
                     (name nat)
                     (arg
-                      (name len1))))))))
-        (write
-          (deref
-            (name vector))
-          (call
-            (ctor Vec)
-            (arg len
-              (name len1))
-            (arg
-              (name cap))
-            (arg
-              (name buf))))))))
+                      (name len1))))))))))))
 (def (pub) clear
   (function
     (binder T
       (type
         (mark *
           (type))))
-    (binder items
-      (type
-        (call
-          (name List)
-          (arg
-            (name T)))))
     (binder id
       (type
         (name Region)))
@@ -1315,43 +1216,60 @@
               (name id))))))
     (binder vector
       (type
-        (Mut
-          (call
-            (name Vec)
-            (arg
-              (name items))
-            (arg A
-              (name A)))
-          (to
+        (call
+          (name Ref)
+          (arg
             (call
               (name Vec)
-              (arg
-                (ctor Nil))
               (arg T
                 (name T))
               (arg A
                 (name A)))))))
+    (binder held
+      (type
+        (mark 0
+          (call
+            (name Vec)
+            (arg T
+              (name T))
+            (arg A
+              (name A))))))
+    (binder access
+      (type
+        (call
+          (name Access)
+          (arg
+            (name vector))
+          (arg
+            (name held)))))
+    (result
+      (tuple_type
+        (binder after
+          (type
+            (mark 0
+              (call
+                (name Vec)
+                (arg
+                  (ctor Nil))
+                (arg T
+                  (name T))
+                (arg A
+                  (name A))))))
+        (binder access
+          (type
+            (call
+              (name Access)
+              (arg
+                (name vector))
+              (arg
+                (name after)))))))
     (body
       (block
-        (let
-          (ctor Vec
-            (fields
-              (field_pat
-                (name cap))
-              (field_pat
-                (name buf))))
-          (name vector))
         (write
-          (deref
-            (name vector))
-          (call
-            (ctor Vec)
-            (arg len
-              (number 0))
-            (arg
-              (name cap))
-            (arg
-              (name buf))))))))
+          (path
+            (name vector)
+            len)
+          (number 0))))))
 (def (pub) free
   (function
     (binder T
@@ -1363,17 +1281,16 @@
         (name Region)))
     (binder A
       (type
-        (Const
+        (const
           (call
             (name Allocator)
             (arg
               (name id))))))
     (binder state
       (type
-        (Mut
-          (path
-            (name A)
-            State))))
+        (path
+          (name A)
+          State)))
     (binder vector
       (type
         (call
@@ -1384,6 +1301,9 @@
             (name T))
           (arg A
             (name A)))))
+    (result
+      (tuple_type
+        (given state)))
     (body
       (block
         (let
@@ -1397,7 +1317,499 @@
             (path
               (name A)
               free_array)
-            (arg
-              (name state))
-            (arg ptr
+            (arg at
               (name buf))))))))
+(def Rest
+  (function
+    (binder T
+      (type
+        (mark 1
+          (type))))
+    (binder id
+      (type
+        (name Region)))
+    (binder A
+      (type
+        (call
+          (name Allocator)
+          (arg
+            (name id)))))
+    (binder vector
+      (type
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Vec)
+              (arg T
+                (name T))
+              (arg A
+                (name A)))))))
+    (binder held
+      (type
+        (mark 0
+          (call
+            (name Vec)
+            (arg T
+              (name T))
+            (arg A
+              (name A))))))
+    (binder index
+      (type
+        (name Nat)))
+    (result
+      (mark tracked
+        (type)))
+    (body
+      (block
+        (tail
+          (tuple_type
+            (binder len_cell
+              (type
+                (call
+                  (name Access)
+                  (arg
+                    (address_of
+                      (path
+                        (name vector)
+                        len)))
+                  (arg
+                    (path
+                      (name held)
+                      len)))))
+            (binder cap_cell
+              (type
+                (call
+                  (name Access)
+                  (arg
+                    (address_of
+                      (path
+                        (name vector)
+                        cap)))
+                  (arg
+                    (path
+                      (name held)
+                      cap)))))
+            (binder buf_cell
+              (type
+                (call
+                  (name Access)
+                  (arg
+                    (address_of
+                      (path
+                        (name vector)
+                        buf)))
+                  (arg
+                    (path
+                      (name held)
+                      buf)))))
+            (binder shell
+              (type
+                (call
+                  (name Shell)
+                  (arg
+                    (name vector))
+                  (arg
+                    (name held)))))
+            (binder left
+              (type
+                (call
+                  (name Access)
+                  (arg
+                    (call
+                      (name at_offset)
+                      (arg
+                        (path
+                          (name held)
+                          buf))
+                      (arg
+                        (number 0))
+                      (arg count
+                        (name index))))
+                  (arg
+                    (call
+                      (name take)
+                      (arg
+                        (name index))
+                      (arg
+                        (call
+                          (name append)
+                          (arg
+                            (call
+                              (name contents)
+                              (arg
+                                (path
+                                  (name held)
+                                  items))))
+                          (arg
+                            (repeat
+                              (ctor Uninit)
+                              (call
+                                (name sub)
+                                (arg
+                                  (call
+                                    (name nat)
+                                    (arg
+                                      (path
+                                        (name held)
+                                        cap))))
+                                (arg
+                                  (call
+                                    (name nat)
+                                    (arg
+                                      (path
+                                        (name held)
+                                        len))))))))))))))
+            (binder right
+              (type
+                (call
+                  (name Access)
+                  (arg
+                    (call
+                      (name at_offset)
+                      (arg
+                        (path
+                          (name held)
+                          buf))
+                      (arg
+                        (call
+                          (ctor Succ)
+                          (arg
+                            (name index))))
+                      (arg count
+                        (call
+                          (name sub)
+                          (arg
+                            (call
+                              (name nat)
+                              (arg
+                                (path
+                                  (name held)
+                                  cap))))
+                          (arg
+                            (call
+                              (ctor Succ)
+                              (arg
+                                (name index))))))))
+                  (arg
+                    (call
+                      (name drop)
+                      (arg
+                        (call
+                          (ctor Succ)
+                          (arg
+                            (name index))))
+                      (arg
+                        (call
+                          (name append)
+                          (arg
+                            (call
+                              (name contents)
+                              (arg
+                                (path
+                                  (name held)
+                                  items))))
+                          (arg
+                            (repeat
+                              (ctor Uninit)
+                              (call
+                                (name sub)
+                                (arg
+                                  (call
+                                    (name nat)
+                                    (arg
+                                      (path
+                                        (name held)
+                                        cap))))
+                                (arg
+                                  (call
+                                    (name nat)
+                                    (arg
+                                      (path
+                                        (name held)
+                                        len))))))))))))))
+            (binder alloc
+              (type
+                (call
+                  (name Alloc)
+                  (arg
+                    (path
+                      (name held)
+                      buf))
+                  (arg
+                    (name id)))))))))))
+(def (pub) lend
+  (function
+    (binder T
+      (type
+        (mark 1
+          (type))))
+    (binder id
+      (type
+        (name Region)))
+    (binder A
+      (type
+        (mark 0
+          (call
+            (name Allocator)
+            (arg
+              (name id))))))
+    (binder vector
+      (type
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Vec)
+              (arg T
+                (name T))
+              (arg A
+                (name A)))))))
+    (binder held
+      (type
+        (mark 0
+          (call
+            (name Vec)
+            (arg T
+              (name T))
+            (arg A
+              (name A))))))
+    (binder access
+      (type
+        (call
+          (name Access)
+          (arg
+            (name vector))
+          (arg
+            (name held)))))
+    (binder index
+      (type
+        (name u64)))
+    (binder in_bounds
+      (type
+        (call
+          (name Lt)
+          (arg
+            (call
+              (name nat)
+              (arg
+                (name index))))
+          (arg
+            (call
+              (name length)
+              (arg
+                (path
+                  (name held)
+                  items)))))))
+    (result
+      (tuple_type
+        (binder element
+          (type
+            (call
+              (name Ref)
+              (arg
+                (name T)))))
+        (binder same
+          (type
+            (call
+              (name Eq)
+              (arg
+                (name element))
+              (arg
+                (call
+                  (name at_cell)
+                  (arg
+                    (path
+                      (name held)
+                      buf))
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (name index)))))))))
+        (binder piece
+          (type
+            (call
+              (name Access)
+              (arg
+                (name element))
+              (arg
+                (call
+                  (name nth)
+                  (arg
+                    (path
+                      (name held)
+                      items))
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (name index))))
+                  (arg
+                    (name in_bounds)))))))
+        (binder back
+          (type
+            (call
+              (name Trade)
+              (arg
+                (call
+                  (name Access)
+                  (arg
+                    (name element))
+                  (arg
+                    (call
+                      (name nth)
+                      (arg
+                        (path
+                          (name held)
+                          items))
+                      (arg
+                        (call
+                          (name nat)
+                          (arg
+                            (name index))))
+                      (arg
+                        (name in_bounds))))))
+              (arg
+                (call
+                  (name Access)
+                  (arg
+                    (name vector))
+                  (arg
+                    (name held)))))))))
+    (body
+      (block
+        (let
+          (name buf)
+          (path
+            (name vector)
+            buf))
+        (let
+          (tuple
+            (field_pat cell
+              (name element))
+            (field_pat same
+              (name cell_at)))
+          (call
+            (path
+              (name memory)
+              index)
+            (arg at
+              (name buf))
+            (arg i
+              (name index))))
+        (let
+          (name item)
+          (type
+            (mark 0
+              (name T)))
+          (call
+            (name nth)
+            (arg
+              (path
+                (name held)
+                items))
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name index))))
+            (arg
+              (name in_bounds))))
+        (let
+          (name cells)
+          (call
+            (name append)
+            (arg
+              (call
+                (name contents)
+                (arg
+                  (path
+                    (name held)
+                    items))))
+            (arg
+              (repeat
+                (ctor Uninit)
+                (call
+                  (name sub)
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (path
+                          (name held)
+                          cap))))
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (path
+                          (name held)
+                          len)))))))))
+        (let
+          (name any_bound)
+          (call
+            (name nth_same)
+            (arg
+              (path
+                (name held)
+                items))
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name index))))
+            (arg
+              (name in_bounds))
+            (arg
+              (hole))))
+        (let
+          (name unchanged)
+          (call
+            (name update_same)
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name index))))
+            (arg c
+              (name cells))))
+        (expr
+          (call
+            (path
+              (name trade)
+              make)
+            (arg Give
+              (call
+                (name Access)
+                (arg
+                  (name element))
+                (arg
+                  (name item))))
+            (arg Get
+              (call
+                (name Access)
+                (arg
+                  (name vector))
+                (arg
+                  (name held))))
+            (arg Kept
+              (call
+                (name Rest)
+                (arg
+                  (name vector))
+                (arg
+                  (name held))
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (name index))))))
+            (arg step
+              (lambda
+                (body
+                  (block))))))
+        (tail
+          (tuple
+            (arg
+              (name element))))))))

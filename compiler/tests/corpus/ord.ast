@@ -130,6 +130,102 @@
                       (name b))
                     (arg
                       (name a))))))))))))
+(def (pub) of_u8
+  (type
+    (call
+      (name Ord)
+      (arg
+        (name u8))))
+  (call
+    (ctor Ord)
+    (arg lt
+      (lambda
+        (field_pat
+          (name a))
+        (field_pat
+          (name b))
+        (body
+          (block
+            (tail
+              (binary <
+                (name a)
+                (name b)))))))
+    (arg eq
+      (lambda
+        (field_pat
+          (name a))
+        (field_pat
+          (name b))
+        (body
+          (block
+            (tail
+              (binary ==
+                (name a)
+                (name b)))))))))
+(def (pub) of_u16
+  (type
+    (call
+      (name Ord)
+      (arg
+        (name u16))))
+  (call
+    (ctor Ord)
+    (arg lt
+      (lambda
+        (field_pat
+          (name a))
+        (field_pat
+          (name b))
+        (body
+          (block
+            (tail
+              (binary <
+                (name a)
+                (name b)))))))
+    (arg eq
+      (lambda
+        (field_pat
+          (name a))
+        (field_pat
+          (name b))
+        (body
+          (block
+            (tail
+              (binary ==
+                (name a)
+                (name b)))))))))
+(def (pub) of_u32
+  (type
+    (call
+      (name Ord)
+      (arg
+        (name u32))))
+  (call
+    (ctor Ord)
+    (arg lt
+      (lambda
+        (field_pat
+          (name a))
+        (field_pat
+          (name b))
+        (body
+          (block
+            (tail
+              (binary <
+                (name a)
+                (name b)))))))
+    (arg eq
+      (lambda
+        (field_pat
+          (name a))
+        (field_pat
+          (name b))
+        (body
+          (block
+            (tail
+              (binary ==
+                (name a)
+                (name b)))))))))
 (def (pub) of_u64
   (type
     (call
@@ -139,9 +235,157 @@
   (call
     (ctor Ord)
     (arg lt
-      (name lt_u64))
+      (lambda
+        (field_pat
+          (name a))
+        (field_pat
+          (name b))
+        (body
+          (block
+            (tail
+              (binary <
+                (name a)
+                (name b)))))))
     (arg eq
-      (name eq_u64))))
+      (lambda
+        (field_pat
+          (name a))
+        (field_pat
+          (name b))
+        (body
+          (block
+            (tail
+              (binary ==
+                (name a)
+                (name b)))))))))
+(def (pub) of_i8
+  (type
+    (call
+      (name Ord)
+      (arg
+        (name i8))))
+  (call
+    (ctor Ord)
+    (arg lt
+      (lambda
+        (field_pat
+          (name a))
+        (field_pat
+          (name b))
+        (body
+          (block
+            (tail
+              (binary <
+                (name a)
+                (name b)))))))
+    (arg eq
+      (lambda
+        (field_pat
+          (name a))
+        (field_pat
+          (name b))
+        (body
+          (block
+            (tail
+              (binary ==
+                (name a)
+                (name b)))))))))
+(def (pub) of_i16
+  (type
+    (call
+      (name Ord)
+      (arg
+        (name i16))))
+  (call
+    (ctor Ord)
+    (arg lt
+      (lambda
+        (field_pat
+          (name a))
+        (field_pat
+          (name b))
+        (body
+          (block
+            (tail
+              (binary <
+                (name a)
+                (name b)))))))
+    (arg eq
+      (lambda
+        (field_pat
+          (name a))
+        (field_pat
+          (name b))
+        (body
+          (block
+            (tail
+              (binary ==
+                (name a)
+                (name b)))))))))
+(def (pub) of_i32
+  (type
+    (call
+      (name Ord)
+      (arg
+        (name i32))))
+  (call
+    (ctor Ord)
+    (arg lt
+      (lambda
+        (field_pat
+          (name a))
+        (field_pat
+          (name b))
+        (body
+          (block
+            (tail
+              (binary <
+                (name a)
+                (name b)))))))
+    (arg eq
+      (lambda
+        (field_pat
+          (name a))
+        (field_pat
+          (name b))
+        (body
+          (block
+            (tail
+              (binary ==
+                (name a)
+                (name b)))))))))
+(def (pub) of_i64
+  (type
+    (call
+      (name Ord)
+      (arg
+        (name i64))))
+  (call
+    (ctor Ord)
+    (arg lt
+      (lambda
+        (field_pat
+          (name a))
+        (field_pat
+          (name b))
+        (body
+          (block
+            (tail
+              (binary <
+                (name a)
+                (name b)))))))
+    (arg eq
+      (lambda
+        (field_pat
+          (name a))
+        (field_pat
+          (name b))
+        (body
+          (block
+            (tail
+              (binary ==
+                (name a)
+                (name b)))))))))
 (def (pub) max
   (function
     (binder T
@@ -150,7 +394,7 @@
           (type))))
     (binder ord
       (type
-        (Const
+        (const
           (call
             (name Ord)
             (arg

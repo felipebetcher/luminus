@@ -1,0 +1,108 @@
+(let
+  (tuple
+    (field_pat
+      (name Host)))
+  (path
+    (name std)
+    effects))
+(let
+  (tuple
+    (field_pat
+      (name ThreadId))
+    (field_pat
+      (name RootMask)))
+  (path
+    (name std)
+    invariant))
+(extern (pub) Thread
+  (type
+    (function
+      (binder R
+        (type
+          (type)))
+      (result
+        (mark 1
+          (type))))))
+(extern (pub) spawn
+  (type
+    (function
+      (binder S
+        (type
+          (type)))
+      (binder R
+        (type
+          (function
+            (binder state
+              (type
+                (name S)))
+            (result
+              (type)))))
+      (binder state
+        (type
+          (name S)))
+      (binder run
+        (type
+          (function
+            (binder state
+              (type
+                (name S)))
+            (binder thread
+              (type
+                (name ThreadId)))
+            (binder host
+              (type
+                (name Host)))
+            (binder root
+              (type
+                (call
+                  (name RootMask)
+                  (arg
+                    (name thread)))))
+            (result
+              (tuple_type
+                (given host)
+                (given root)
+                (binder result
+                  (type
+                    (call
+                      (name R)
+                      (arg
+                        (name state))))))))))
+      (result
+        (call
+          (name Result)
+          (arg
+            (call
+              (name Thread)
+              (arg
+                (call
+                  (name R)
+                  (arg
+                    (name state))))))
+          (arg
+            (tuple_type
+              (binder back
+                (type
+                  (name S)))
+              (binder same
+                (type
+                  (call
+                    (name Eq)
+                    (arg
+                      (name back))
+                    (arg
+                      (name state))))))))))))
+(extern (pub) join
+  (type
+    (function
+      (binder R
+        (type
+          (type)))
+      (binder thread
+        (type
+          (call
+            (name Thread)
+            (arg
+              (name R)))))
+      (result
+        (name R)))))

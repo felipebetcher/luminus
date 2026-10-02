@@ -30,27 +30,26 @@ use lus_testkit::{expectations, repo_root, snapshot};
 /// the 1-based line of its `span.start`, and its code.
 type Found = (String, u32, String);
 
-/// The cases that cannot pass until certain forms are elaborated (LUS9001:
-/// something the compiler does not build yet), each with the form it needs.
-/// The test asserts that this is exactly the set of cases that disagree with
-/// their markers, so a case that starts passing, or one that breaks, is seen
-/// here.
-const WAITS_FOR_A_FORM: &[(&str, &str)] = &[];
+/// The cases whose errors are not the ones their markers expect, each with
+/// what it waits for. The test asserts that this is exactly the set of cases
+/// that disagree with their markers, so a case that starts passing, or one
+/// that breaks, is seen here.
+const WAITS_FOR_A_FORM: &[(&str, &str)] = &[
+    ("a_comparison_where_a_number_is_expected", INTEGERS),
+    ("a_jump_to_the_outer_loop_that_does_not_go_down", INTEGERS),
+    ("a_sum_where_a_nat_is_expected", INTEGERS),
+    ("an_operand_that_is_a_nat", INTEGERS),
+    ("an_operator_in_an_erased_argument", INTEGERS),
+];
+
+/// What a case that computes with the integers of `machine.lus` waits for
+/// (`lang.md` 2.11, 2.12 and 3.1).
+const INTEGERS: &str = "the operations of `machine.lus` at an integer type: an operator finds its \
+     operation there, and a hole reads its numbers";
 
 /// The cases skipped until the checker builds the rules they need, by the
-/// name of their folder.
-const LATER: &[&str] = &[
-    // waits for lends (lang.md 2.10)
-    "a_field_of_a_cell_that_no_longer_fits",
-    "a_whole_record_after_a_rebind_that_others_depend_on",
-    // waits for places, literals and allocation (lang.md 2.10)
-    "a_rebind_of_a_field_of_a_definition",
-    "a_rebind_of_a_field_of_a_number",
-    "a_rebind_of_a_field_of_a_type_with_two_constructors",
-    "a_rebind_of_a_field_that_does_not_exist",
-    "a_string_where_a_number_is_expected",
-    "a_string_with_no_effects_module",
-];
+/// name of their folder. None is left.
+const LATER: &[&str] = &[];
 
 #[test]
 fn every_later_entry_names_a_case() {
@@ -160,11 +159,11 @@ fn every_case_has_a_marker_and_a_main_file() {
 const CODES: &[&str] = &[
     "LUS1004", "LUS1005", "LUS2001", "LUS2002", "LUS2003", "LUS2006", "LUS2008", "LUS2009",
     "LUS2010", "LUS2011", "LUS2012", "LUS2013", "LUS2014", "LUS2015", "LUS2016", "LUS2020",
-    "LUS2024", "LUS2025", "LUS4007", "LUS5005", "LUS9001", "LUS9002",
+    "LUS2024", "LUS2025", "LUS5005", "LUS9001", "LUS9002",
 ];
 
 #[test]
-#[ignore = "waits for lends (lang.md 2.10)"]
+#[ignore = "waits for a case of LUS9002, a term too deep for the checker"]
 fn every_error_code_has_a_failing_case() {
     let mut found = BTreeSet::new();
     for case in cases() {

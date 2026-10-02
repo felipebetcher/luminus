@@ -1,0 +1,181 @@
+(let
+  (tuple
+    (field_pat
+      (name Host))
+    (field_pat
+      (name puts)))
+  (path
+    (name std)
+    effects))
+(def bytes
+  (path
+    (name std)
+    bytes))
+(def main
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (result
+      (tuple_type
+        (given host)))
+    (body
+      (block
+        (let
+          (name word)
+          (type
+            (name u64))
+          (number 72623859790382856))
+        (let
+          (name raw)
+          (call
+            (path
+              (name bytes)
+              bytes_of)
+            (arg at
+              (address_of
+                (name word)))))
+        (let
+          (tuple
+            (field_pat
+              (name values)))
+          (call
+            (path
+              (name bytes)
+              freeze_bytes)
+            (arg count
+              (number 8))
+            (arg at
+              (name raw))))
+        (let
+          (name first)
+          (call
+            (path
+              (name bytes)
+              value)
+            (arg b
+              (index
+                (name raw)
+                (number 0)))))
+        (expr
+          (match
+            (binary ==
+              (name first)
+              (number 8))
+            (branch
+              (ctor Yes)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "the low byte is first"))))))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "the high byte is first"))))))))
+        (let
+          (name folded)
+          (type
+            (name u8))
+          (loop
+            (loop_state i
+              (type
+                (name u64))
+              (number 0))
+            (loop_state sum
+              (type
+                (name u8))
+              (number 0))
+            (body
+              (block
+                (let
+                  (ctor Yes)
+                  (binary <
+                    (name i)
+                    (number 8))
+                  (else
+                    (branch
+                      (ctor No)
+                      (block
+                        (tail
+                          (name sum))))))
+                (let
+                  (name byte)
+                  (call
+                    (path
+                      (name bytes)
+                      value)
+                    (arg b
+                      (index
+                        (name raw)
+                        (name i)))))
+                (tail
+                  (call
+                    (self_fn)
+                    (arg i
+                      (binary +
+                        (name i)
+                        (number 1)))
+                    (arg sum
+                      (binary ^
+                        (name sum)
+                        (name byte)))))))))
+        (expr
+          (match
+            (binary ==
+              (name folded)
+              (number 8))
+            (branch
+              (ctor Yes)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "the eight bytes fold to 8"))))))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "the eight bytes fold to another number"))))))))
+        (let
+          (name same_address)
+          (call
+            (path
+              (name bytes)
+              value_at_bytes_of)
+            (arg
+              (address_of
+                (name word)))))
+        (let
+          (name back)
+          (name word))
+        (expr
+          (match
+            (binary ==
+              (name back)
+              (number 72623859790382856))
+            (branch
+              (ctor Yes)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "the word is the same"))))))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "the word changed"))))))))))))

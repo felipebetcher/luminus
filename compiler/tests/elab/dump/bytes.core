@@ -1,0 +1,58 @@
+extern Byte : * Type
+extern number : function (n: u8) -> Byte
+roles number(n named)
+extern piece erased : 0 function (T: Type, of: Ref(T), k: Nat) -> Byte
+roles piece(T implicit, of positional, k positional)
+extern value : function (b: Byte) -> u8
+roles value(b named)
+extern value_number erased : function (n: u8) -> Eq(u8, value(number(n)), n)
+roles value_number(n implicit)
+extern to_bytes erased : function (T: Type, item: T) -> List(Content(Byte))
+roles to_bytes(T implicit, item positional)
+extern bytes_len erased : function (T: Type, item: T) -> Eq(Nat, length(Content(Byte), to_bytes(T, item)), size(T))
+roles bytes_len(T implicit, item positional)
+content_bytes erased : 0 function (T: Type, content: Content(T)) -> Array(Byte, size(T))
+roles content_bytes(T implicit, content positional)
+extern Valid : function (T: Type, bytes: List(Content(Byte))) -> 0 Type
+roles Valid(T positional, bytes positional)
+extern from_bytes erased : 0 function (T: Type, bytes: List(Content(Byte)), valid: Valid(T, bytes)) -> T
+roles from_bytes(T implicit, bytes implicit, valid positional)
+extern from_to_bytes erased : function (T: Type, item: T, valid: Valid(T, to_bytes(T, item))) -> Eq(T, from_bytes(T, to_bytes(T, item), valid), item)
+roles from_to_bytes(T implicit, item implicit, valid positional)
+extern bytes_of : function (T: Type, at: Ref(T)) -> Ref(Array(Byte, size(T)))
+roles bytes_of(T implicit, at named)
+extern value_at : function (T: Type, raw: Ref(Array(Byte, size(T)))) -> Ref(T)
+roles value_at(T implicit, raw named)
+extern value_at_bytes_of erased : function (T: Type, at: Ref(T)) -> Eq(Ref(T), value_at(T, bytes_of(T, at)), at)
+roles value_at_bytes_of(T implicit, at implicit)
+extern bytes_of_value_at erased : function (T: Type, raw: Ref(Array(Byte, size(T)))) -> Eq(Ref(Array(Byte, size(T))), bytes_of(T, value_at(T, raw)), raw)
+roles bytes_of_value_at(T positional, raw implicit)
+extern bytes_of_address erased : function (T: Type, at: Ref(T)) -> Eq(u64, address(Array(Byte, size(T)), bytes_of(T, at)), address(T, at))
+roles bytes_of_address(T implicit, at positional)
+aligned_bytes erased : function (T: Type, at: Ref(T), aligned: Aligned(T, T, at)) -> Aligned(T, Array(Byte, size(T)), bytes_of(T, at))
+roles aligned_bytes(T implicit, at positional, aligned positional)
+aligned_bytes = function (T: Type, at: Ref(T), aligned: Aligned(T, T, at)) { cast(u64, address(T, at), address(Array(Byte, size(T)), bytes_of(T, at)), function (x: u64) { Eq(Nat, rem(nat(W64, x), align(T)), 0); }, aligned, sym(u64, address(Array(Byte, size(T)), bytes_of(T, at)), address(T, at), bytes_of_address(T, at))); }
+extern as_bytes : tracked function (T: Type, at: Ref(T), content: Content(T), part: Part, access: Access(T, at, content, part)) -> (bytes: Access(Array(Byte, size(T)), bytes_of(T, at), Init(Array(Byte, size(T)), content_bytes(T, content)), part))
+roles as_bytes(T implicit, at named, content implicit, part implicit, access found)
+extern as_value : tracked function (T: Type, raw: Ref(Array(Byte, size(T))), bytes: 0 Array(Byte, size(T)), part: Part, valid: Valid(T, bytes), aligned: Aligned(T, Array(Byte, size(T)), raw), access: Access(Array(Byte, size(T)), raw, Init(Array(Byte, size(T)), bytes), part)) -> (cell: Access(T, value_at(T, raw), Init(T, from_bytes(T, bytes, valid)), part))
+roles as_value(T implicit, raw named, bytes implicit, part implicit, valid implicit, aligned implicit, access found)
+extern as_uninit : tracked function (T: Type, raw: Ref(Array(Byte, size(T))), part: Part, aligned: Aligned(T, Array(Byte, size(T)), raw), access: Access(Array(Byte, size(T)), raw, Init(Array(Byte, size(T)), [Uninit(Byte); size(T)]), part)) -> (cell: Access(T, value_at(T, raw), Uninit(T), part))
+roles as_uninit(T implicit, raw named, part implicit, aligned implicit, access found)
+extern copy_bytes : function (n: Nat, count: u64, same: Eq(Nat, nat(W64, count), n), cells: 0 Array(Byte, n), old: 0 Array(Byte, n), part: Part, source: Ref(Array(Byte, n)), target: Ref(Array(Byte, n)), from: Access(Array(Byte, n), source, Init(Array(Byte, n), cells), part), to: Access(Array(Byte, n), target, Init(Array(Byte, n), old), 1)) -> (from'1: Access(Array(Byte, n), source, Init(Array(Byte, n), cells), part), to'1: Access(Array(Byte, n), target, Init(Array(Byte, n), cells), 1))
+roles copy_bytes(n implicit, count named, same implicit, cells implicit, old implicit, part implicit, source named, target named, from found, to found)
+numbers erased : function (values: List(u8)) -> List(Byte)
+roles numbers(values positional)
+numbers = function (values: List(u8)) { match values as _ return List(Byte) { Nil with (_: 0 Eq(List(u8), values, Nil(u8))) => Nil(Byte), Cons(head, tail) with (_: 0 Eq(List(u8), values, Cons(u8, head, tail))) => Cons(Byte, number(head), numbers(tail)), }; }
+numbers_len erased : function (values: List(u8)) -> Eq(Nat, length(Byte, numbers(values)), length(u8, values))
+roles numbers_len(values positional)
+numbers_len = function (values: List(u8)) { match values as _ return Eq(Nat, length(Byte, numbers(values)), length(u8, values)) { Nil with (_: 0 Eq(List(u8), values, Nil(u8))) => Refl(Nat, length(Byte, numbers(values))), Cons(_, tail) with (_'1: 0 Eq(List(u8), values, Cons(u8, _, tail))) => cong(Nat, Nat, function (x: Nat) { Succ(x); }, length(Byte, numbers(tail)), length(u8, tail), numbers_len(tail)), }; }
+extern freeze_bytes : function (n: Nat, count: u64, same: Eq(Nat, nat(W64, count), n), cells: 0 Array(Byte, n), at: Ref(Array(Byte, n)), access: Access(Array(Byte, n), at, Init(Array(Byte, n), cells), 1)) -> (values: List(u8), long: Eq(Nat, length(Byte, numbers(values)), n), stays: function (i: Nat, k: u8, was: Eq(Content(Byte), content_at(Byte, cells, i), Init(Byte, number(k)))) -> Eq(Content(Byte), content_at(Byte, contents(Byte, numbers(values)), i), Init(Byte, number(k))), access'1: Access(Array(Byte, n), at, Init(Array(Byte, n), contents(Byte, numbers(values))), 1))
+roles freeze_bytes(n implicit, count named, same implicit, cells implicit, at named, access found)
+extern Unaligned : function (T: * Type) -> * Type
+roles Unaligned(T positional)
+extern unaligned_size : function (T: * Type) -> Eq(Nat, size(Unaligned(T)), size(T))
+roles unaligned_size(T positional)
+extern unaligned_align : function (T: * Type) -> Eq(Nat, align(Unaligned(T)), 1)
+roles unaligned_align(T positional)
+unaligned_at erased : function (T: * Type, U: Type, raw: Ref(U)) -> Aligned(Unaligned(T), U, raw)
+roles unaligned_at(T positional, U implicit, raw positional)

@@ -1,0 +1,1121 @@
+(let
+  (tuple
+    (field_pat
+      (name Ref))
+    (field_pat
+      (name Part))
+    (field_pat
+      (name Access))
+    (field_pat
+      (name size))
+    (field_pat
+      (name align))
+    (field_pat
+      (name Aligned))
+    (field_pat
+      (name address)))
+  (path
+    (name std)
+    memory))
+(extern (pub) Byte
+  (type
+    (mark *
+      (type))))
+(extern (pub) number
+  (type
+    (function
+      (binder n
+        (type
+          (name u8)))
+      (result
+        (name Byte)))))
+(extern (pub) piece
+  (type
+    (mark 0
+      (function
+        (binder T
+          (type
+            (type)))
+        (binder of
+          (type
+            (call
+              (name Ref)
+              (arg
+                (name T)))))
+        (binder k
+          (type
+            (name Nat)))
+        (result
+          (name Byte))))))
+(extern (pub) value
+  (type
+    (function
+      (binder b
+        (type
+          (name Byte)))
+      (result
+        (name u8)))))
+(extern (pub) value_number
+  (type
+    (function
+      (binder n
+        (type
+          (name u8)))
+      (result
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name value)
+              (arg b
+                (call
+                  (name number)
+                  (arg
+                    (name n))))))
+          (arg
+            (name n)))))))
+(extern (pub) to_bytes
+  (type
+    (function
+      (binder T
+        (type
+          (type)))
+      (binder item
+        (type
+          (name T)))
+      (result
+        (call
+          (name List)
+          (arg
+            (call
+              (name Content)
+              (arg
+                (name Byte)))))))))
+(extern (pub) bytes_len
+  (type
+    (function
+      (binder T
+        (type
+          (type)))
+      (binder item
+        (type
+          (name T)))
+      (result
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name length)
+              (arg
+                (call
+                  (name to_bytes)
+                  (arg
+                    (name item))))))
+          (arg
+            (call
+              (name size)
+              (arg
+                (name T)))))))))
+(def (pub) content_bytes
+  (mark 0
+    (function
+      (binder T
+        (type
+          (type)))
+      (binder content
+        (type
+          (call
+            (name Content)
+            (arg
+              (name T)))))
+      (result
+        (call
+          (name Array)
+          (arg
+            (name Byte))
+          (arg
+            (call
+              (name size)
+              (arg
+                (name T))))))
+      (body
+        (block
+          (tail
+            (match
+              (name content)
+              (branch
+                (ctor Uninit)
+                (block
+                  (tail
+                    (repeat
+                      (ctor Uninit)
+                      (call
+                        (name size)
+                        (arg
+                          (name T)))))))
+              (branch
+                (ctor Init
+                  (fields
+                    (field_pat
+                      (name item))))
+                (block
+                  (let
+                    (name long)
+                    (call
+                      (name bytes_len)
+                      (arg
+                        (name item))))
+                  (tail
+                    (call
+                      (name to_bytes)
+                      (arg
+                        (name item)))))))))))))
+(extern (pub) Valid
+  (type
+    (function
+      (binder T
+        (type
+          (type)))
+      (binder bytes
+        (type
+          (call
+            (name List)
+            (arg
+              (call
+                (name Content)
+                (arg
+                  (name Byte)))))))
+      (result
+        (mark 0
+          (type))))))
+(extern (pub) from_bytes
+  (type
+    (mark 0
+      (function
+        (binder T
+          (type
+            (type)))
+        (binder bytes
+          (type
+            (call
+              (name List)
+              (arg
+                (call
+                  (name Content)
+                  (arg
+                    (name Byte)))))))
+        (binder valid
+          (type
+            (call
+              (name Valid)
+              (arg
+                (name T))
+              (arg
+                (name bytes)))))
+        (result
+          (name T))))))
+(extern (pub) from_to_bytes
+  (type
+    (function
+      (binder T
+        (type
+          (type)))
+      (binder item
+        (type
+          (name T)))
+      (binder valid
+        (type
+          (call
+            (name Valid)
+            (arg
+              (name T))
+            (arg
+              (call
+                (name to_bytes)
+                (arg
+                  (name item)))))))
+      (result
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name from_bytes)
+              (arg
+                (name valid))))
+          (arg
+            (name item)))))))
+(extern (pub) bytes_of
+  (type
+    (function
+      (binder T
+        (type
+          (type)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name T)))))
+      (result
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Array)
+              (arg
+                (name Byte))
+              (arg
+                (call
+                  (name size)
+                  (arg
+                    (name T)))))))))))
+(extern (pub) value_at
+  (type
+    (function
+      (binder T
+        (type
+          (type)))
+      (binder raw
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name Byte))
+                (arg
+                  (call
+                    (name size)
+                    (arg
+                      (name T)))))))))
+      (result
+        (call
+          (name Ref)
+          (arg
+            (name T)))))))
+(extern (pub) value_at_bytes_of
+  (type
+    (function
+      (binder T
+        (type
+          (type)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name T)))))
+      (result
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name value_at)
+              (arg raw
+                (call
+                  (name bytes_of)
+                  (arg
+                    (name at))))
+              (arg T
+                (name T))))
+          (arg
+            (name at)))))))
+(extern (pub) bytes_of_value_at
+  (type
+    (function
+      (binder T
+        (type
+          (type)))
+      (binder raw
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name Byte))
+                (arg
+                  (call
+                    (name size)
+                    (arg
+                      (name T)))))))))
+      (result
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name bytes_of)
+              (arg at
+                (call
+                  (name value_at)
+                  (arg
+                    (name raw))
+                  (arg T
+                    (name T))))))
+          (arg
+            (name raw)))))))
+(extern (pub) bytes_of_address
+  (type
+    (function
+      (binder T
+        (type
+          (type)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name T)))))
+      (result
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name address)
+              (arg at
+                (call
+                  (name bytes_of)
+                  (arg
+                    (name at))))))
+          (arg
+            (call
+              (name address)
+              (arg
+                (name at)))))))))
+(def (pub) aligned_bytes
+  (function
+    (binder T
+      (type
+        (type)))
+    (binder at
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name T)))))
+    (binder aligned
+      (type
+        (call
+          (name Aligned)
+          (arg
+            (name T))
+          (arg
+            (name at)))))
+    (result
+      (call
+        (name Aligned)
+        (arg
+          (name T))
+        (arg
+          (call
+            (name bytes_of)
+            (arg
+              (name at))))))
+    (body
+      (block
+        (tail
+          (call
+            (name cast)
+            (arg value
+              (name aligned))
+            (arg Family
+              (lambda
+                (field_pat
+                  (name number))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name Eq)
+                        (arg
+                          (call
+                            (name rem)
+                            (arg
+                              (call
+                                (name nat)
+                                (arg
+                                  (name number))))
+                            (arg
+                              (call
+                                (name align)
+                                (arg
+                                  (name T))))))
+                        (arg
+                          (number 0))))))))
+            (arg eq
+              (call
+                (name sym)
+                (arg
+                  (call
+                    (name bytes_of_address)
+                    (arg
+                      (name at))))))))))))
+(extern (pub) as_bytes
+  (type
+    (mark tracked
+      (function
+        (binder T
+          (type
+            (type)))
+        (binder at
+          (type
+            (call
+              (name Ref)
+              (arg
+                (name T)))))
+        (binder content
+          (type
+            (call
+              (name Content)
+              (arg
+                (name T)))))
+        (binder part
+          (type
+            (name Part)))
+        (binder access
+          (type
+            (call
+              (name Access)
+              (arg
+                (name at))
+              (arg
+                (name content))
+              (arg
+                (name part)))))
+        (result
+          (tuple_type
+            (binder bytes
+              (type
+                (call
+                  (name Access)
+                  (arg
+                    (call
+                      (name bytes_of)
+                      (arg
+                        (name at))))
+                  (arg
+                    (call
+                      (name content_bytes)
+                      (arg
+                        (name content))))
+                  (arg
+                    (name part)))))))))))
+(extern (pub) as_value
+  (type
+    (mark tracked
+      (function
+        (binder T
+          (type
+            (type)))
+        (binder raw
+          (type
+            (call
+              (name Ref)
+              (arg
+                (call
+                  (name Array)
+                  (arg
+                    (name Byte))
+                  (arg
+                    (call
+                      (name size)
+                      (arg
+                        (name T)))))))))
+        (binder bytes
+          (type
+            (mark 0
+              (call
+                (name Array)
+                (arg
+                  (name Byte))
+                (arg
+                  (call
+                    (name size)
+                    (arg
+                      (name T))))))))
+        (binder part
+          (type
+            (name Part)))
+        (binder valid
+          (type
+            (call
+              (name Valid)
+              (arg
+                (name T))
+              (arg
+                (name bytes)))))
+        (binder aligned
+          (type
+            (call
+              (name Aligned)
+              (arg
+                (name T))
+              (arg
+                (name raw)))))
+        (binder access
+          (type
+            (call
+              (name Access)
+              (arg
+                (name raw))
+              (arg
+                (name bytes))
+              (arg
+                (name part)))))
+        (result
+          (tuple_type
+            (binder cell
+              (type
+                (call
+                  (name Access)
+                  (arg
+                    (call
+                      (name value_at)
+                      (arg
+                        (name raw))
+                      (arg T
+                        (name T))))
+                  (arg
+                    (call
+                      (name from_bytes)
+                      (arg
+                        (name valid))))
+                  (arg
+                    (name part)))))))))))
+(extern (pub) as_uninit
+  (type
+    (mark tracked
+      (function
+        (binder T
+          (type
+            (type)))
+        (binder raw
+          (type
+            (call
+              (name Ref)
+              (arg
+                (call
+                  (name Array)
+                  (arg
+                    (name Byte))
+                  (arg
+                    (call
+                      (name size)
+                      (arg
+                        (name T)))))))))
+        (binder part
+          (type
+            (name Part)))
+        (binder aligned
+          (type
+            (call
+              (name Aligned)
+              (arg
+                (name T))
+              (arg
+                (name raw)))))
+        (binder access
+          (type
+            (call
+              (name Access)
+              (arg
+                (name raw))
+              (arg
+                (repeat
+                  (ctor Uninit)
+                  (call
+                    (name size)
+                    (arg
+                      (name T)))))
+              (arg
+                (name part)))))
+        (result
+          (tuple_type
+            (binder cell
+              (type
+                (call
+                  (name Access)
+                  (arg
+                    (call
+                      (name value_at)
+                      (arg
+                        (name raw))
+                      (arg T
+                        (name T))))
+                  (arg
+                    (ctor Uninit))
+                  (arg
+                    (name part)))))))))))
+(extern (pub) copy_bytes
+  (type
+    (function
+      (binder n
+        (type
+          (name Nat)))
+      (binder count
+        (type
+          (name u64)))
+      (binder same
+        (type
+          (call
+            (name Eq)
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name count))))
+            (arg
+              (name n)))))
+      (binder cells
+        (type
+          (mark 0
+            (call
+              (name Array)
+              (arg
+                (name Byte))
+              (arg
+                (name n))))))
+      (binder old
+        (type
+          (mark 0
+            (call
+              (name Array)
+              (arg
+                (name Byte))
+              (arg
+                (name n))))))
+      (binder part
+        (type
+          (name Part)))
+      (binder source
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name Byte))
+                (arg
+                  (name n)))))))
+      (binder target
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name Byte))
+                (arg
+                  (name n)))))))
+      (binder from
+        (type
+          (call
+            (name Access)
+            (arg
+              (name source))
+            (arg
+              (name cells))
+            (arg
+              (name part)))))
+      (binder to
+        (type
+          (call
+            (name Access)
+            (arg
+              (name target))
+            (arg
+              (name old)))))
+      (result
+        (tuple_type
+          (given from)
+          (binder to
+            (type
+              (call
+                (name Access)
+                (arg
+                  (name target))
+                (arg
+                  (name cells))))))))))
+(def (pub) numbers
+  (function
+    (binder values
+      (type
+        (call
+          (name List)
+          (arg
+            (name u8)))))
+    (result
+      (call
+        (name List)
+        (arg
+          (name Byte))))
+    (body
+      (block
+        (tail
+          (match
+            (name values)
+            (branch
+              (ctor Nil)
+              (block
+                (tail
+                  (ctor Nil))))
+            (branch
+              (ctor Cons
+                (fields
+                  (field_pat
+                    (name head))
+                  (field_pat
+                    (name tail))))
+              (block
+                (tail
+                  (call
+                    (ctor Cons)
+                    (arg
+                      (call
+                        (name number)
+                        (arg n
+                          (name head))))
+                    (arg
+                      (call
+                        (self_fn)
+                        (arg
+                          (name tail))))))))))))))
+(def (pub) numbers_len
+  (function
+    (binder values
+      (type
+        (call
+          (name List)
+          (arg
+            (name u8)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name length)
+            (arg
+              (call
+                (name numbers)
+                (arg
+                  (name values))))))
+        (arg
+          (call
+            (name length)
+            (arg
+              (name values))))))
+    (body
+      (block
+        (tail
+          (match
+            (name values)
+            (branch
+              (ctor Nil)
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Cons
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (name tail))))
+              (block
+                (tail
+                  (call
+                    (name cong)
+                    (arg
+                      (lambda
+                        (field_pat
+                          (name n))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (ctor Succ)
+                                (arg
+                                  (name n))))))))
+                    (arg
+                      (call
+                        (self_fn)
+                        (arg
+                          (name tail))))))))))))))
+(extern (pub) freeze_bytes
+  (type
+    (function
+      (binder n
+        (type
+          (name Nat)))
+      (binder count
+        (type
+          (name u64)))
+      (binder same
+        (type
+          (call
+            (name Eq)
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name count))))
+            (arg
+              (name n)))))
+      (binder cells
+        (type
+          (mark 0
+            (call
+              (name Array)
+              (arg
+                (name Byte))
+              (arg
+                (name n))))))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name Byte))
+                (arg
+                  (name n)))))))
+      (binder access
+        (type
+          (call
+            (name Access)
+            (arg
+              (name at))
+            (arg
+              (name cells)))))
+      (result
+        (tuple_type
+          (binder values
+            (type
+              (call
+                (name List)
+                (arg
+                  (name u8)))))
+          (binder long
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name length)
+                    (arg
+                      (call
+                        (name numbers)
+                        (arg
+                          (name values))))))
+                (arg
+                  (name n)))))
+          (binder stays
+            (type
+              (function
+                (binder i
+                  (type
+                    (name Nat)))
+                (binder k
+                  (type
+                    (name u8)))
+                (binder was
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (call
+                          (name content_at)
+                          (arg
+                            (name cells))
+                          (arg
+                            (name i))))
+                      (arg
+                        (call
+                          (ctor Init)
+                          (arg
+                            (call
+                              (name number)
+                              (arg n
+                                (name k)))))))))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name content_at)
+                        (arg
+                          (call
+                            (name contents)
+                            (arg
+                              (call
+                                (name numbers)
+                                (arg
+                                  (name values))))))
+                        (arg
+                          (name i))))
+                    (arg
+                      (call
+                        (ctor Init)
+                        (arg
+                          (call
+                            (name number)
+                            (arg n
+                              (name k)))))))))))
+          (binder access
+            (type
+              (call
+                (name Access)
+                (arg
+                  (name at))
+                (arg
+                  (call
+                    (name contents)
+                    (arg
+                      (call
+                        (name numbers)
+                        (arg
+                          (name values))))))))))))))
+(extern (pub) Unaligned
+  (type
+    (function
+      (binder T
+        (type
+          (mark *
+            (type))))
+      (result
+        (mark *
+          (type))))))
+(extern (pub) unaligned_size
+  (type
+    (function
+      (binder T
+        (type
+          (mark *
+            (type))))
+      (result
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name size)
+              (arg
+                (call
+                  (name Unaligned)
+                  (arg
+                    (name T))))))
+          (arg
+            (call
+              (name size)
+              (arg
+                (name T)))))))))
+(extern (pub) unaligned_align
+  (type
+    (function
+      (binder T
+        (type
+          (mark *
+            (type))))
+      (result
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name align)
+              (arg
+                (call
+                  (name Unaligned)
+                  (arg
+                    (name T))))))
+          (arg
+            (number 1)))))))
+(def (pub) unaligned_at
+  (function
+    (binder T
+      (type
+        (mark *
+          (type))))
+    (binder U
+      (type
+        (type)))
+    (binder raw
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name U)))))
+    (result
+      (call
+        (name Aligned)
+        (arg
+          (call
+            (name Unaligned)
+            (arg
+              (name T))))
+        (arg
+          (name raw))))
+    (body
+      (block
+        (let
+          (name whole)
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name rem)
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (call
+                          (name address)
+                          (arg at
+                            (name raw))))))
+                  (arg
+                    (number 1))))
+              (arg
+                (number 0))))
+          (hole))
+        (tail
+          (call
+            (name cast)
+            (arg value
+              (name whole))
+            (arg Family
+              (lambda
+                (field_pat
+                  (name k))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name Eq)
+                        (arg
+                          (call
+                            (name rem)
+                            (arg
+                              (call
+                                (name nat)
+                                (arg
+                                  (call
+                                    (name address)
+                                    (arg at
+                                      (name raw))))))
+                            (arg
+                              (name k))))
+                        (arg
+                          (number 0))))))))
+            (arg eq
+              (call
+                (name sym)
+                (arg
+                  (call
+                    (name unaligned_align)
+                    (arg
+                      (name T))))))))))))

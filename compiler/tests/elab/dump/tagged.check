@@ -1,0 +1,11 @@
+exit 1
+error[LUS1004]: unknown name: `add_u64` is not a name in scope
+  --> examples/tagged.lus:38:21
+   |
+38 |     tagged_number = number + 1;
+   |                     ^^^^^^^^^^
+   = name: add_u64
+   = where: machine
+note: `+` is `add_u64` of the module `machine`
+  --> examples/tagged.lus:38:21
+1 error

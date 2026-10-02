@@ -35,48 +35,31 @@ type Found = (String, u32, String);
 /// The cases whose errors are not the ones their markers expect, each with
 /// what they wait on. The test asserts that this is exactly the set that
 /// disagrees, so a case that starts passing, or one that breaks, is seen here.
-/// Every case agrees with its markers today, so the list is empty.
-const WAITS: &[(&str, &str)] = &[];
+const WAITS: &[(&str, &str)] = &[
+    (
+        "a_call_of_a_loop_with_a_measure_not_in_tail_position",
+        INTEGERS,
+    ),
+    ("a_call_of_the_outer_loop_in_a_start_value", INTEGERS),
+    (
+        "a_closed_block_takes_const_on_the_value_of_its_binding",
+        INTEGERS,
+    ),
+    ("a_closed_computation_beside_a_runtime_binding", INTEGERS),
+    ("a_const_stuck_names_what_stopped_it", INTEGERS),
+];
+
+/// What a case that computes with the integers of `machine.lus` waits for
+/// (`lang.md` 2.11, 2.12 and 3.1).
+const INTEGERS: &str = "the operations of `machine.lus` at an integer type: an operator finds its \
+     operation there, and a hole reads its numbers";
 
 /// The cases skipped until the checker builds the rules they need, by the
 /// name of their folder.
-///
-/// An entry whose snapshot "is written again when it runs" has a
-/// `NAME.expected` written before the usage error took the wording of
-/// `lang.md` 1.1: "does not match its type, which is owned" where it said
-/// "its binder says `1`". That snapshot is blessed again when the case runs.
 const LATER: &[&str] = &[
-    // waits for places, literals and allocation, and for lends (lang.md 2.10)
-    "a_catch_all_name_used_twice",
-    // waits for places, literals and allocation, and for lends (lang.md 2.10)
-    "an_owned_name_used_in_one_branch_only",
-    // waits for a match on a record with a runtime field to report usage (lang.md 1.3); the
-    // snapshot beside it is written again when it runs
+    // waits for a match on a record with a runtime field to report usage
+    // (lang.md 1.3)
     "a_runtime_match_on_a_record_with_a_runtime_field",
-    // waits for places, literals and allocation, and for lends (lang.md 2.10)
-    "a_binding_that_is_needed_many_times",
-    "an_owned_capture_in_a_copyable_lambda",
-    "an_owned_capture_in_a_local_function",
-    "an_owned_field_dropped_by_a_pattern_binding",
-    "an_owned_name_only_used_in_a_binding_that_is_erased",
-    "an_owned_name_passed_to_a_copyable_parameter",
-    "an_owned_name_used_twice",
-    "an_owned_path_read_twice",
-    "an_owned_path_that_is_not_put_back",
-    "an_owned_value_passed_to_an_erased_parameter",
-    "self_in_an_argument_that_is_not_a_type",
-    // waits for lends (lang.md 2.10): `std.memory` still reports
-    "a_binding_that_may_not_end_and_is_never_used",
-    "a_loop_that_drops_an_owned_state_on_an_exit",
-    // waits for the lends pass
-    "a_heap_closed_before_a_branch_that_never_returns_and_in_it",
-    "a_value_consumed_before_a_branch_that_never_returns_and_in_it",
-    // waits for places, literals and allocation, and for lends (lang.md 2.10);
-    // the snapshot beside it is written again when it runs
-    "an_owned_field_that_no_path_reaches",
-    "an_owned_name_that_is_not_used",
-    "an_owned_tuple_field_that_no_path_reaches",
-    "an_underscore_catch_all_on_an_owned_scrutinee",
 ];
 
 #[test]
@@ -181,7 +164,6 @@ const CODES: &[&str] = &[
 ];
 
 #[test]
-#[ignore = "waits for the lends pass"]
 fn every_error_code_has_a_failing_case() {
     let mut found = BTreeSet::new();
     for case in cases() {

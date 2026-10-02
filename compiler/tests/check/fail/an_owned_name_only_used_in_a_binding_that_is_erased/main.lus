@@ -4,7 +4,7 @@
 // not fit `1`. A binding that goes away cannot consume a resource. The error
 // stands at the binder, and the marker is on that line.
 
-Heap = std.memory.Heap;
+Heap = 1 type { Heap };
 
 keep = function (heap: Heap) -> Heap {
     heap

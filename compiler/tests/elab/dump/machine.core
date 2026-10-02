@@ -1,23 +1,164 @@
-extern u64 : * Type
-extern nat erased : function (x: u64) -> Nat
-roles nat(x positional)
-pow2_64 erased : Nat
-pow2_64 = 18446744073709551616
-extern u64_bound erased : function (x: u64) -> Lt(nat(x), pow2_64)
-roles u64_bound(x positional)
-extern nat_inj erased : function (a: u64, b: u64, same: Eq(Nat, nat(a), nat(b))) -> Eq(u64, a, b)
-roles nat_inj(a implicit, b implicit, same positional)
-extern lt_u64 : function (a: u64, b: u64) -> Dec(Lt(nat(a), nat(b)))
-roles lt_u64(a named, b named)
-extern eq_u64 : function (a: u64, b: u64) -> Dec(Eq(u64, a, b))
-roles eq_u64(a named, b named)
-extern succ_u64 : function (x: u64, no_overflow: Lt(Succ(nat(x)), pow2_64)) -> (y: u64, eq: Eq(Nat, nat(y), Succ(nat(x))))
-roles succ_u64(x named, no_overflow implicit)
-extern sub_u64 : function (a: u64, b: u64, no_underflow: Le(nat(b), nat(a))) -> (diff: u64, eq: Eq(Nat, nat(diff), sub(nat(a), nat(b))))
-roles sub_u64(a named, b named, no_underflow implicit)
-extern half_u64 : function (x: u64) -> (h: u64, eq: Eq(Nat, nat(h), half(nat(x))))
-roles half_u64(x named)
-extern add_u64 : function (a: u64, b: u64, no_overflow: Lt(add(nat(a), nat(b)), pow2_64)) -> (sum: u64, eq: Eq(Nat, nat(sum), add(nat(a), nat(b))))
-roles add_u64(a named, b named, no_overflow implicit)
-extern add_u64_checked : function (a: u64, b: u64) -> Result((sum: u64, same: Eq(Nat, nat(sum), add(nat(a), nat(b)))), Not(Lt(add(nat(a), nat(b)), pow2_64)))
-roles add_u64_checked(a named, b named)
+Sign erased : Type
+Sign = Sign
+Width erased : Type
+Width = Width
+bits erased : function (width: Width) -> Nat
+roles bits(width positional)
+bits = function (width: Width) { match width as _ return Nat { W8 with (_: 0 Eq(Width, width, W8)) => 8, W16 with (_: 0 Eq(Width, width, W16)) => 16, W32 with (_: 0 Eq(Width, width, W32)) => 32, W64 with (_: 0 Eq(Width, width, W64)) => 64, }; }
+extern Integer : function (sign: Sign, width: Width) -> * Type
+roles Integer(sign positional, width positional)
+u8 erased : * Type
+u8 = Integer(Unsigned, W8)
+u16 erased : * Type
+u16 = Integer(Unsigned, W16)
+u32 erased : * Type
+u32 = Integer(Unsigned, W32)
+u64 erased : * Type
+u64 = Integer(Unsigned, W64)
+i8 erased : * Type
+i8 = Integer(Signed, W8)
+i16 erased : * Type
+i16 = Integer(Signed, W16)
+i32 erased : * Type
+i32 = Integer(Signed, W32)
+i64 erased : * Type
+i64 = Integer(Signed, W64)
+extern nat erased : function (width: Width, x: Integer(Unsigned, width)) -> Nat
+roles nat(width implicit, x positional)
+extern int erased : function (sign: Sign, width: Width, x: Integer(sign, width)) -> Int
+roles int(sign implicit, width implicit, x positional)
+extern int_nat erased : function (width: Width, x: Integer(Unsigned, width)) -> Eq(Int, int(Unsigned, width, x), NonNeg(nat(width, x)))
+roles int_nat(width implicit, x positional)
+int_low erased : function (width: Width) -> Int
+roles int_low(width positional)
+int_low = function (width: Width) { int_diff(Zero, pow2(sub(bits(width), 1))); }
+int_high erased : function (width: Width) -> Int
+roles int_high(width positional)
+int_high = function (width: Width) { NonNeg(pow2(sub(bits(width), 1))); }
+range_low erased : function (sign: Sign, width: Width) -> Int
+roles range_low(sign positional, width positional)
+range_low = function (sign: Sign, width: Width) { match sign as _ return Int { Unsigned with (_: 0 Eq(Sign, sign, Unsigned)) => NonNeg(0), Signed with (_: 0 Eq(Sign, sign, Signed)) => int_low(width), }; }
+range_high erased : function (sign: Sign, width: Width) -> Int
+roles range_high(sign positional, width positional)
+range_high = function (sign: Sign, width: Width) { match sign as _ return Int { Unsigned with (_: 0 Eq(Sign, sign, Unsigned)) => NonNeg(pow2(bits(width))), Signed with (_: 0 Eq(Sign, sign, Signed)) => int_high(width), }; }
+extern nat_bound erased : function (width: Width, x: Integer(Unsigned, width)) -> Lt(nat(width, x), pow2(bits(width)))
+roles nat_bound(width implicit, x positional)
+extern int_bound_low erased : function (width: Width, x: Integer(Signed, width)) -> IntLe(int_low(width), int(Signed, width, x))
+roles int_bound_low(width implicit, x positional)
+extern int_bound_high erased : function (width: Width, x: Integer(Signed, width)) -> IntLt(int(Signed, width, x), int_high(width))
+roles int_bound_high(width implicit, x positional)
+extern nat_inj erased : function (width: Width, a: Integer(Unsigned, width), b: Integer(Unsigned, width), same: Eq(Nat, nat(width, a), nat(width, b))) -> Eq(Integer(Unsigned, width), a, b)
+roles nat_inj(width implicit, a implicit, b implicit, same positional)
+extern int_inj erased : function (width: Width, a: Integer(Signed, width), b: Integer(Signed, width), same: Eq(Int, int(Signed, width, a), int(Signed, width, b))) -> Eq(Integer(Signed, width), a, b)
+roles int_inj(width implicit, a implicit, b implicit, same positional)
+pattern erased : function (sign: Sign, width: Width, x: Integer(sign, width)) -> Nat
+roles pattern(sign implicit, width implicit, x positional)
+pattern = function (sign: Sign, width: Width, x: Integer(sign, width)) { match sign as _ return Nat { Unsigned with (_: 0 Eq(Sign, sign, Unsigned)) => nat(width, x), Signed with (_: 0 Eq(Sign, sign, Signed)) => int_mod(int(Signed, width, x), pow2(bits(width))), }; }
+Arith erased : Type
+Arith = Arith
+nat_op erased : function (op: Arith, a: Nat, b: Nat) -> Nat
+roles nat_op(op positional, a positional, b positional)
+nat_op = function (op: Arith, a: Nat, b: Nat) { match op as _ return Nat { Add with (_: 0 Eq(Arith, op, Add)) => add(a, b), Sub with (_: 0 Eq(Arith, op, Sub)) => sub(a, b), Mul with (_: 0 Eq(Arith, op, Mul)) => mul(a, b), Div with (_: 0 Eq(Arith, op, Div)) => div(a, b), Rem with (_: 0 Eq(Arith, op, Rem)) => rem(a, b), }; }
+int_op erased : function (op: Arith, x: Int, y: Int) -> Int
+roles int_op(op positional, x positional, y positional)
+int_op = function (op: Arith, x: Int, y: Int) { match op as _ return Int { Add with (_: 0 Eq(Arith, op, Add)) => int_add(x, y), Sub with (_: 0 Eq(Arith, op, Sub)) => int_sub(x, y), Mul with (_: 0 Eq(Arith, op, Mul)) => int_mul(x, y), Div with (_: 0 Eq(Arith, op, Div)) => int_div(x, y), Rem with (_: 0 Eq(Arith, op, Rem)) => int_rem(x, y), }; }
+Is erased : function (sign: Sign, width: Width, op: Arith, result: Integer(sign, width), a: Integer(sign, width), b: Integer(sign, width)) -> 0 Type
+roles Is(sign implicit, width implicit, op positional, result positional, a positional, b positional)
+Is = function (sign: Sign, width: Width, op: Arith, result: Integer(sign, width), a: Integer(sign, width), b: Integer(sign, width)) { match sign as _ return 0 Type { Unsigned with (_: 0 Eq(Sign, sign, Unsigned)) => Eq(Nat, nat(width, result), nat_op(op, nat(width, a), nat(width, b))), Signed with (_: 0 Eq(Sign, sign, Signed)) => Eq(Int, int(Signed, width, result), int_op(op, int(Signed, width, a), int(Signed, width, b))), }; }
+Fits erased : function (sign: Sign, width: Width, op: Arith, a: Integer(sign, width), b: Integer(sign, width)) -> 0 Type
+roles Fits(sign implicit, width implicit, op positional, a positional, b positional)
+Fits = function (sign: Sign, width: Width, op: Arith, a: Integer(sign, width), b: Integer(sign, width)) { match sign as _ return 0 Type { Unsigned with (_: 0 Eq(Sign, sign, Unsigned)) => match op as _'1 return 0 Type { Sub with (_'1: 0 Eq(Arith, op, Sub)) => Le(nat(width, b), nat(width, a)), _ => Lt(nat_op(op, nat(width, a), nat(width, b)), pow2(bits(width))), }, Signed with (_: 0 Eq(Sign, sign, Signed)) => IntLe(int_low(width), int_op(op, int(Signed, width, a), int(Signed, width, b))), }; }
+Under erased : function (sign: Sign, width: Width, op: Arith, a: Integer(sign, width), b: Integer(sign, width)) -> 0 Type
+roles Under(sign implicit, width implicit, op positional, a positional, b positional)
+Under = function (sign: Sign, width: Width, op: Arith, a: Integer(sign, width), b: Integer(sign, width)) { match sign as _ return 0 Type { Unsigned with (_: 0 Eq(Sign, sign, Unsigned)) => Unit, Signed with (_: 0 Eq(Sign, sign, Signed)) => IntLt(int_op(op, int(Signed, width, a), int(Signed, width, b)), int_high(width)), }; }
+Misses erased : function (sign: Sign, width: Width, op: Arith, a: Integer(sign, width), b: Integer(sign, width)) -> 0 Type
+roles Misses(sign implicit, width implicit, op positional, a positional, b positional)
+Misses = function (sign: Sign, width: Width, op: Arith, a: Integer(sign, width), b: Integer(sign, width)) { match sign as _ return 0 Type { Unsigned with (_: 0 Eq(Sign, sign, Unsigned)) => Not(Fits(Unsigned, width, op, a, b)), Signed with (_: 0 Eq(Sign, sign, Signed)) => function (fits: Fits(Signed, width, op, a, b)) -> Not(Under(Signed, width, op, a, b)), }; }
+Less erased : function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width)) -> 0 Type
+roles Less(sign implicit, width implicit, a positional, b positional)
+Less = function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width)) { match sign as _ return 0 Type { Unsigned with (_: 0 Eq(Sign, sign, Unsigned)) => Lt(nat(width, a), nat(width, b)), Signed with (_: 0 Eq(Sign, sign, Signed)) => IntLt(int(Signed, width, a), int(Signed, width, b)), }; }
+NotZero erased : function (sign: Sign, width: Width, b: Integer(sign, width)) -> 0 Type
+roles NotZero(sign implicit, width implicit, b positional)
+NotZero = function (sign: Sign, width: Width, b: Integer(sign, width)) { match sign as _ return 0 Type { Unsigned with (_: 0 Eq(Sign, sign, Unsigned)) => Not(Eq(Nat, nat(width, b), 0)), Signed with (_: 0 Eq(Sign, sign, Signed)) => Not(Eq(Int, int(Signed, width, b), NonNeg(0))), }; }
+Divides erased : function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width)) -> 0 Type
+roles Divides(sign implicit, width implicit, a positional, b positional)
+Divides = function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width)) { match sign as _ return 0 Type { Unsigned with (_: 0 Eq(Sign, sign, Unsigned)) => Unit, Signed with (_: 0 Eq(Sign, sign, Signed)) => function (lowest: Eq(Int, int(Signed, width, a), int_low(width))) -> Not(Eq(Int, int(Signed, width, b), Neg(0))), }; }
+DivisionMisses erased : function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width)) -> 0 Type
+roles DivisionMisses(sign implicit, width implicit, a positional, b positional)
+DivisionMisses = function (sign: Sign, width: Width, a: Integer(sign, width), b: Integer(sign, width)) { match sign as _ return 0 Type { Unsigned with (_: 0 Eq(Sign, sign, Unsigned)) => Eq(Nat, nat(width, b), 0), Signed with (_: 0 Eq(Sign, sign, Signed)) => function (not_zero: Not(Eq(Int, int(Signed, width, b), NonNeg(0)))) -> (lowest: Eq(Int, int(Signed, width, a), int_low(width)), minus_one: Eq(Int, int(Signed, width, b), Neg(0))), }; }
+Counts erased : function (sign: Sign, width: Width, b: Integer(sign, width)) -> 0 Type
+roles Counts(sign implicit, width implicit, b positional)
+Counts = function (sign: Sign, width: Width, b: Integer(sign, width)) { match sign as _ return 0 Type { Unsigned with (_: 0 Eq(Sign, sign, Unsigned)) => Unit, Signed with (_: 0 Eq(Sign, sign, Signed)) => IntLe(NonNeg(0), int(Signed, width, b)), }; }
+Shifts erased : function (sign: Sign, width: Width, b: Integer(sign, width)) -> 0 Type
+roles Shifts(sign implicit, width implicit, b positional)
+Shifts = function (sign: Sign, width: Width, b: Integer(sign, width)) { match sign as _ return 0 Type { Unsigned with (_: 0 Eq(Sign, sign, Unsigned)) => Lt(nat(width, b), bits(width)), Signed with (_: 0 Eq(Sign, sign, Signed)) => IntLt(int(Signed, width, b), NonNeg(bits(width))), }; }
+ShiftMisses erased : function (sign: Sign, width: Width, b: Integer(sign, width)) -> 0 Type
+roles ShiftMisses(sign implicit, width implicit, b positional)
+ShiftMisses = function (sign: Sign, width: Width, b: Integer(sign, width)) { match sign as _ return 0 Type { Unsigned with (_: 0 Eq(Sign, sign, Unsigned)) => Not(Shifts(Unsigned, width, b)), Signed with (_: 0 Eq(Sign, sign, Signed)) => function (counts: Counts(Signed, width, b)) -> Not(Shifts(Signed, width, b)), }; }
+shift erased : function (sign: Sign, width: Width, b: Integer(sign, width)) -> Nat
+roles shift(sign implicit, width implicit, b positional)
+shift = function (sign: Sign, width: Width, b: Integer(sign, width)) { match sign as _ return Nat { Unsigned with (_: 0 Eq(Sign, sign, Unsigned)) => nat(width, b), Signed with (_: 0 Eq(Sign, sign, Signed)) => magnitude(int(Signed, width, b)), }; }
+ShiftedRight erased : function (sign: Sign, width: Width, result: Integer(sign, width), a: Integer(sign, width), b: Integer(sign, width)) -> 0 Type
+roles ShiftedRight(sign implicit, width implicit, result positional, a positional, b positional)
+ShiftedRight = function (sign: Sign, width: Width, result: Integer(sign, width), a: Integer(sign, width), b: Integer(sign, width)) { match sign as _ return 0 Type { Unsigned with (_: 0 Eq(Sign, sign, Unsigned)) => Eq(Nat, nat(width, result), div(nat(width, a), pow2(shift(Unsigned, width, b)))), Signed with (_: 0 Eq(Sign, sign, Signed)) => Eq(Int, int(Signed, width, result), int_floor(int(Signed, width, a), pow2(shift(Signed, width, b)))), }; }
+extern add_exact : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width), fits: Fits(sign, width, Add, a, b), under: Under(sign, width, Add, a, b)) -> (sum: Integer(sign, width), same: Is(sign, width, Add, sum, a, b))
+roles add_exact(sign implicit, width implicit, a named, b named, fits implicit, under implicit)
+extern sub_exact : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width), fits: Fits(sign, width, Sub, a, b), under: Under(sign, width, Sub, a, b)) -> (diff: Integer(sign, width), same: Is(sign, width, Sub, diff, a, b))
+roles sub_exact(sign implicit, width implicit, a named, b named, fits implicit, under implicit)
+extern mul_exact : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width), fits: Fits(sign, width, Mul, a, b), under: Under(sign, width, Mul, a, b)) -> (product: Integer(sign, width), same: Is(sign, width, Mul, product, a, b))
+roles mul_exact(sign implicit, width implicit, a named, b named, fits implicit, under implicit)
+extern div_exact : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width), not_zero: NotZero(sign, width, b), divides: Divides(sign, width, a, b)) -> (quotient: Integer(sign, width), same: Is(sign, width, Div, quotient, a, b))
+roles div_exact(sign implicit, width implicit, a named, b named, not_zero implicit, divides implicit)
+extern rem_exact : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width), not_zero: NotZero(sign, width, b), divides: Divides(sign, width, a, b)) -> (remainder: Integer(sign, width), same: Is(sign, width, Rem, remainder, a, b))
+roles rem_exact(sign implicit, width implicit, a named, b named, not_zero implicit, divides implicit)
+extern and : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width)) -> (result: Integer(sign, width), same: Eq(Nat, pattern(sign, width, result), bitwise(And, bits(width), pattern(sign, width, a), pattern(sign, width, b))))
+roles and(sign implicit, width implicit, a named, b named)
+extern or : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width)) -> (result: Integer(sign, width), same: Eq(Nat, pattern(sign, width, result), bitwise(Or, bits(width), pattern(sign, width, a), pattern(sign, width, b))))
+roles or(sign implicit, width implicit, a named, b named)
+extern xor : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width)) -> (result: Integer(sign, width), same: Eq(Nat, pattern(sign, width, result), bitwise(Xor, bits(width), pattern(sign, width, a), pattern(sign, width, b))))
+roles xor(sign implicit, width implicit, a named, b named)
+extern shl : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width), counts: Counts(sign, width, b), shifts: Shifts(sign, width, b)) -> (result: Integer(sign, width), same: Eq(Nat, pattern(sign, width, result), rem(mul(pattern(sign, width, a), pow2(shift(sign, width, b))), pow2(bits(width)))))
+roles shl(sign implicit, width implicit, a named, b named, counts implicit, shifts implicit)
+extern shr : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width), counts: Counts(sign, width, b), shifts: Shifts(sign, width, b)) -> (result: Integer(sign, width), same: ShiftedRight(sign, width, result, a, b))
+roles shr(sign implicit, width implicit, a named, b named, counts implicit, shifts implicit)
+extern lt : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width)) -> Dec(Less(sign, width, a, b))
+roles lt(sign implicit, width implicit, a named, b named)
+extern eq : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width)) -> Dec(Eq(Integer(sign, width), a, b))
+roles eq(sign implicit, width implicit, a named, b named)
+extern add_wrap : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width)) -> (sum: Integer(sign, width), same: Eq(Nat, pattern(sign, width, sum), rem(add(pattern(sign, width, a), pattern(sign, width, b)), pow2(bits(width)))))
+roles add_wrap(sign implicit, width implicit, a named, b named)
+extern sub_wrap : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width)) -> (diff: Integer(sign, width), same: Eq(Nat, pattern(sign, width, diff), rem(add(pattern(sign, width, a), sub(pow2(bits(width)), pattern(sign, width, b))), pow2(bits(width)))))
+roles sub_wrap(sign implicit, width implicit, a named, b named)
+extern mul_wrap : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width)) -> (product: Integer(sign, width), same: Eq(Nat, pattern(sign, width, product), rem(mul(pattern(sign, width, a), pattern(sign, width, b)), pow2(bits(width)))))
+roles mul_wrap(sign implicit, width implicit, a named, b named)
+extern add_checked : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width)) -> Result((sum: Integer(sign, width), same: Is(sign, width, Add, sum, a, b)), Misses(sign, width, Add, a, b))
+roles add_checked(sign implicit, width implicit, a named, b named)
+extern sub_checked : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width)) -> Result((diff: Integer(sign, width), same: Is(sign, width, Sub, diff, a, b)), Misses(sign, width, Sub, a, b))
+roles sub_checked(sign implicit, width implicit, a named, b named)
+extern mul_checked : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width)) -> Result((product: Integer(sign, width), same: Is(sign, width, Mul, product, a, b)), Misses(sign, width, Mul, a, b))
+roles mul_checked(sign implicit, width implicit, a named, b named)
+extern div_checked : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width)) -> Result((quotient: Integer(sign, width), same: Is(sign, width, Div, quotient, a, b)), DivisionMisses(sign, width, a, b))
+roles div_checked(sign implicit, width implicit, a named, b named)
+extern rem_checked : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width)) -> Result((remainder: Integer(sign, width), same: Is(sign, width, Rem, remainder, a, b)), DivisionMisses(sign, width, a, b))
+roles rem_checked(sign implicit, width implicit, a named, b named)
+extern shl_checked : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width)) -> Result((result: Integer(sign, width), same: Eq(Nat, pattern(sign, width, result), rem(mul(pattern(sign, width, a), pow2(shift(sign, width, b))), pow2(bits(width))))), ShiftMisses(sign, width, b))
+roles shl_checked(sign implicit, width implicit, a named, b named)
+extern shr_checked : function (sign: const Sign, width: const Width, a: Integer(sign, width), b: Integer(sign, width)) -> Result((result: Integer(sign, width), same: ShiftedRight(sign, width, result, a, b)), ShiftMisses(sign, width, b))
+roles shr_checked(sign implicit, width implicit, a named, b named)
+extern convert : function (from_sign: const Sign, from_width: const Width, sign: const Sign, width: const Width, x: Integer(from_sign, from_width), fits: IntLe(range_low(sign, width), int(from_sign, from_width, x)), under: IntLt(int(from_sign, from_width, x), range_high(sign, width))) -> (to: Integer(sign, width), same: Eq(Int, int(sign, width, to), int(from_sign, from_width, x)))
+roles convert(from_sign implicit, from_width implicit, sign implicit, width implicit, x named, fits implicit, under implicit)
+extern convert_checked : function (from_sign: const Sign, from_width: const Width, sign: const Sign, width: const Width, x: Integer(from_sign, from_width)) -> Option((to: Integer(sign, width), same: Eq(Int, int(sign, width, to), int(from_sign, from_width, x))))
+roles convert_checked(from_sign implicit, from_width implicit, sign implicit, width implicit, x named)
+extern convert_wrap : function (from_sign: const Sign, from_width: const Width, sign: const Sign, width: const Width, x: Integer(from_sign, from_width)) -> (to: Integer(sign, width), same: Eq(Nat, pattern(sign, width, to), int_mod(int(from_sign, from_width, x), pow2(bits(width)))))
+roles convert_wrap(from_sign implicit, from_width implicit, sign implicit, width implicit, x named)
+roles Sign.Unsigned()
+roles Sign.Signed()
+roles Width.W8()
+roles Width.W16()
+roles Width.W32()
+roles Width.W64()
+roles Arith.Add()
+roles Arith.Sub()
+roles Arith.Mul()
+roles Arith.Div()
+roles Arith.Rem()

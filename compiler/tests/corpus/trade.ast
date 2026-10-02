@@ -1,0 +1,117 @@
+(extern (pub) Trade
+  (type
+    (function
+      (binder Give
+        (type
+          (mark tracked
+            (type))))
+      (binder Get
+        (type
+          (mark tracked
+            (type))))
+      (binder bound
+        (type
+          (name Nat))
+        (default
+          (number 0)))
+      (result
+        (mark tracked
+          (type))))))
+(extern (pub) make
+  (type
+    (mark tracked
+      (function
+        (binder Give
+          (type
+            (mark tracked
+              (type))))
+        (binder Get
+          (type
+            (mark tracked
+              (type))))
+        (binder bound
+          (type
+            (name Nat))
+          (default
+            (number 0)))
+        (binder Kept
+          (type
+            (mark tracked
+              (type))))
+        (binder shallow
+          (type
+            (call
+              (name Lt)
+              (arg
+                (call
+                  (name depth)
+                  (arg
+                    (name Kept))))
+              (arg
+                (call
+                  (ctor Succ)
+                  (arg
+                    (name bound)))))))
+        (binder kept
+          (type
+            (name Kept)))
+        (binder step
+          (type
+            (mark tracked
+              (function
+                (binder kept
+                  (type
+                    (name Kept)))
+                (binder give
+                  (type
+                    (name Give)))
+                (result
+                  (tuple_type
+                    (binder get
+                      (type
+                        (name Get)))))))))
+        (result
+          (tuple_type
+            (binder trade
+              (type
+                (call
+                  (name Trade)
+                  (arg
+                    (name Give))
+                  (arg
+                    (name Get))
+                  (arg
+                    (name bound)))))))))))
+(extern (pub) use
+  (type
+    (mark tracked
+      (function
+        (binder Give
+          (type
+            (mark tracked
+              (type))))
+        (binder Get
+          (type
+            (mark tracked
+              (type))))
+        (binder bound
+          (type
+            (name Nat)))
+        (binder trade
+          (type
+            (call
+              (name Trade)
+              (arg
+                (name Give))
+              (arg
+                (name Get))
+              (arg
+                (name bound)))))
+        (binder give
+          (type
+            (name Give)))
+        (result
+          (tuple_type
+            (binder get
+              (type
+                (name Get)))))))))

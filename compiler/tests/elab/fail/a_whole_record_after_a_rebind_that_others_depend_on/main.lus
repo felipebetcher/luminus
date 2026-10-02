@@ -1,8 +1,9 @@
-// A write to a field has to leave the fields after it well typed (lang.md 2.10
-// C2). `tag` speaks of `width`, and the write gives `width` another value, so
-// the `tag` that was kept no longer fits, and the error says that `tag`
-// depends on `width` and that `s` is taken apart to change both. The marker is
-// on the write.
+// A write to a field of a local writes that path, and only that path
+// (lang.md 2.10). A use of the record as a whole is the constructor applied
+// to the fields as they are then, checked in one go. `tag` speaks of `width`,
+// and the write gives `width` another value, so the `tag` that was kept no
+// longer fits. The record may be invalid in between, and the error is at the
+// whole use. The marker is on that use.
 
 Sized = type (n: u64) { Sized };
 
@@ -12,6 +13,6 @@ Slot = type {
 
 bad = function (n: u64, m: u64) -> Slot {
     s: Slot = .Slot(width = n, tag = .Sized);
-    s.width = m;   //~ ERROR LUS4007
-    s
+    mut s.width = m;
+    s   //~ ERROR LUS2001
 };

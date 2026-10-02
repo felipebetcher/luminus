@@ -9,6 +9,6 @@
 // is the word for that.
 // The marker is on the declaration.
 
-Heap = std.memory.Heap;
+pub Heap = 1 type { Heap };
 
 pub extern weigh: 0 function (heap: Heap, x: u64) -> Heap;   //~ ERROR LUS6001

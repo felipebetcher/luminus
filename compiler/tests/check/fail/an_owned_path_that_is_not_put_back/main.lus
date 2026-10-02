@@ -4,7 +4,7 @@
 // the error and that it names the path, so the marker is on the line that uses
 // `b`.
 
-Heap = std.memory.Heap;
+Heap = 1 type { Heap };
 
 Box = type { Box(heap: Heap, tag: u64) };
 

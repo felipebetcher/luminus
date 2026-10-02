@@ -5,7 +5,7 @@ error[LUS2001]: type mismatch: expected `u64`, found `Type`
    |     ^^^^
    = expected: u64
    = found: Type
-   = difference: at = the whole type, expected = u64, found = Type
+   = difference: at = the whole type, expected = Integer(Unsigned, W64), found = Type
 
 error[LUS2001]: type mismatch: expected `Nat`, found `u64`
   --> compiler/tests/check/fail/a_caller_of_a_function_whose_body_failed/main.lus:14:5
@@ -14,5 +14,5 @@ error[LUS2001]: type mismatch: expected `Nat`, found `u64`
    |     ^^^^^^^^^
    = expected: Nat
    = found: u64
-   = difference: at = the whole type, expected = Nat, found = u64
+   = difference: at = the whole type, expected = Nat, found = Integer(Unsigned, W64)
 2 errors

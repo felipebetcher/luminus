@@ -1,0 +1,717 @@
+(let
+  (tuple
+    (field_pat
+      (name Host))
+    (field_pat
+      (name puts)))
+  (path
+    (name std)
+    effects))
+(def mix
+  (function
+    (binder a
+      (type
+        (name u8)))
+    (binder b
+      (type
+        (name u8)))
+    (result
+      (name u8))
+    (body
+      (block
+        (tail
+          (binary |
+            (binary &
+              (name a)
+              (name b))
+            (binary ^
+              (name a)
+              (name b))))))))
+(def swap
+  (function
+    (binder x
+      (type
+        (name u16)))
+    (result
+      (name u16))
+    (body
+      (block
+        (tail
+          (binary |
+            (binary <<
+              (name x)
+              (number 8))
+            (binary >>
+              (name x)
+              (number 8))))))))
+(def whole
+  (function
+    (binder x
+      (type
+        (name u32)))
+    (result
+      (name u32))
+    (body
+      (block
+        (tail
+          (binary +
+            (binary *
+              (binary /
+                (name x)
+                (number 10))
+              (number 10))
+            (binary %
+              (name x)
+              (number 10))))))))
+(def middle
+  (function
+    (binder low
+      (type
+        (name u64)))
+    (binder high
+      (type
+        (name u64)))
+    (binder ordered
+      (type
+        (call
+          (name Le)
+          (arg
+            (call
+              (name nat)
+              (arg
+                (name low))))
+          (arg
+            (call
+              (name nat)
+              (arg
+                (name high)))))))
+    (result
+      (name u64))
+    (body
+      (block
+        (tail
+          (binary +
+            (name low)
+            (binary /
+              (binary -
+                (name high)
+                (name low))
+              (number 2))))))))
+(def negate
+  (function
+    (binder x
+      (type
+        (name i8)))
+    (binder above
+      (type
+        (call
+          (name IntLt)
+          (arg
+            (call
+              (name int_low)
+              (arg
+                (ctor W8))))
+          (arg
+            (call
+              (name int)
+              (arg
+                (name x)))))))
+    (result
+      (name i8))
+    (body
+      (block
+        (tail
+          (binary -
+            (number 0)
+            (name x)))))))
+(def larger
+  (function
+    (binder a
+      (type
+        (name i16)))
+    (binder b
+      (type
+        (name i16)))
+    (result
+      (name i16))
+    (body
+      (block
+        (tail
+          (match
+            (binary <
+              (name a)
+              (name b))
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (name b))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (name a))))))))))
+(def half_up
+  (function
+    (binder x
+      (type
+        (name i32)))
+    (result
+      (name i32))
+    (body
+      (block
+        (tail
+          (binary +
+            (binary /
+              (name x)
+              (number 2))
+            (binary %
+              (name x)
+              (number 2))))))))
+(def double
+  (function
+    (binder x
+      (type
+        (name i32)))
+    (result
+      (name i64))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat to
+              (name wide)))
+          (call
+            (name convert)
+            (arg
+              (name x))
+            (arg sign
+              (ctor Signed))
+            (arg width
+              (ctor W64))))
+        (tail
+          (binary +
+            (name wide)
+            (name wide)))))))
+(def index_of
+  (function
+    (binder count
+      (type
+        (name i32)))
+    (binder some
+      (type
+        (call
+          (name IntLe)
+          (arg
+            (number 0))
+          (arg
+            (call
+              (name int)
+              (arg
+                (name count)))))))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat to
+              (name index)))
+          (call
+            (name convert)
+            (arg x
+              (name count))
+            (arg sign
+              (ctor Unsigned))
+            (arg width
+              (ctor W64))))
+        (tail
+          (name index))))))
+(def main
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (result
+      (tuple_type
+        (given host)))
+    (body
+      (block
+        (let
+          (name bytes)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name u8))
+              (arg
+                (number 3))))
+          (list
+            (number 202)
+            (number 15)
+            (number 250)))
+        (let
+          (name shorts)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name u16))
+              (arg
+                (number 1))))
+          (list
+            (number 4660)))
+        (let
+          (name words)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name u32))
+              (arg
+                (number 1))))
+          (list
+            (number 1234567)))
+        (let
+          (name longs)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name u64))
+              (arg
+                (number 3))))
+          (list
+            (number 10)
+            (number 20)
+            (number 300)))
+        (let
+          (name tiny)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name i8))
+              (arg
+                (number 1))))
+          (list
+            (number -5)))
+        (let
+          (name pair)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name i16))
+              (arg
+                (number 2))))
+          (list
+            (number -300)
+            (number 7)))
+        (let
+          (name odd)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name i32))
+              (arg
+                (number 2))))
+          (list
+            (number -7)
+            (number 7)))
+        (expr
+          (match
+            (binary ==
+              (call
+                (name mix)
+                (arg a
+                  (index
+                    (name bytes)
+                    (number 0)))
+                (arg b
+                  (index
+                    (name bytes)
+                    (number 1))))
+              (number 207))
+            (branch
+              (ctor Yes)
+              (block))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "u8 is wrong"))))))))
+        (expr
+          (match
+            (binary ==
+              (call
+                (name swap)
+                (arg x
+                  (index
+                    (name shorts)
+                    (number 0))))
+              (number 13330))
+            (branch
+              (ctor Yes)
+              (block))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "u16 is wrong"))))))))
+        (expr
+          (match
+            (binary ==
+              (call
+                (name whole)
+                (arg x
+                  (index
+                    (name words)
+                    (number 0))))
+              (number 1234567))
+            (branch
+              (ctor Yes)
+              (block))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "u32 is wrong"))))))))
+        (expr
+          (match
+            (binary ==
+              (call
+                (name middle)
+                (arg low
+                  (index
+                    (name longs)
+                    (number 0)))
+                (arg high
+                  (index
+                    (name longs)
+                    (number 1))))
+              (number 15))
+            (branch
+              (ctor Yes)
+              (block))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "u64 is wrong"))))))))
+        (expr
+          (match
+            (binary ==
+              (call
+                (name negate)
+                (arg x
+                  (index
+                    (name tiny)
+                    (number 0))))
+              (number 5))
+            (branch
+              (ctor Yes)
+              (block))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "i8 is wrong"))))))))
+        (expr
+          (match
+            (binary ==
+              (call
+                (name larger)
+                (arg a
+                  (index
+                    (name pair)
+                    (number 0)))
+                (arg b
+                  (index
+                    (name pair)
+                    (number 1))))
+              (number 7))
+            (branch
+              (ctor Yes)
+              (block))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "i16 is wrong"))))))))
+        (expr
+          (match
+            (binary ==
+              (call
+                (name half_up)
+                (arg x
+                  (index
+                    (name odd)
+                    (number 0))))
+              (number -4))
+            (branch
+              (ctor Yes)
+              (block))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "i32 is wrong"))))))))
+        (expr
+          (match
+            (binary ==
+              (call
+                (name double)
+                (arg x
+                  (index
+                    (name odd)
+                    (number 0))))
+              (number -14))
+            (branch
+              (ctor Yes)
+              (block))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "i64 is wrong"))))))))
+        (let
+          (tuple
+            (field_pat to
+              (name wide)))
+          (call
+            (name convert)
+            (arg x
+              (index
+                (name bytes)
+                (number 0)))
+            (arg sign
+              (ctor Unsigned))
+            (arg width
+              (ctor W64))))
+        (expr
+          (match
+            (binary ==
+              (name wide)
+              (number 202))
+            (branch
+              (ctor Yes)
+              (block))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "convert to a wider type is wrong"))))))))
+        (let
+          (tuple
+            (field_pat to
+              (name small)))
+          (call
+            (name convert)
+            (arg x
+              (index
+                (name longs)
+                (number 2)))
+            (arg sign
+              (ctor Unsigned))
+            (arg width
+              (ctor W16))))
+        (expr
+          (match
+            (binary ==
+              (name small)
+              (number 300))
+            (branch
+              (ctor Yes)
+              (block))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "convert to a narrower type is wrong"))))))))
+        (expr
+          (match
+            (call
+              (name convert_checked)
+              (arg x
+                (index
+                  (name longs)
+                  (number 2)))
+              (arg sign
+                (ctor Unsigned))
+              (arg width
+                (ctor W8)))
+            (branch
+              (ctor Some)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "convert_checked is wrong"))))))
+            (branch
+              (ctor None)
+              (block))))
+        (expr
+          (match
+            (binary ==
+              (call
+                (name index_of)
+                (arg count
+                  (index
+                    (name odd)
+                    (number 1))))
+              (number 7))
+            (branch
+              (ctor Yes)
+              (block))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "convert to another sign is wrong"))))))))
+        (expr
+          (match
+            (call
+              (name convert_checked)
+              (arg x
+                (index
+                  (name odd)
+                  (number 0)))
+              (arg sign
+                (ctor Unsigned))
+              (arg width
+                (ctor W8)))
+            (branch
+              (ctor Some)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "convert_checked of a value below zero is wrong"))))))
+            (branch
+              (ctor None)
+              (block))))
+        (let
+          (tuple
+            (field_pat to
+              (name cut)))
+          (call
+            (name convert_wrap)
+            (arg x
+              (index
+                (name odd)
+                (number 0)))
+            (arg sign
+              (ctor Unsigned))
+            (arg width
+              (ctor W8))))
+        (expr
+          (match
+            (binary ==
+              (name cut)
+              (number 249))
+            (branch
+              (ctor Yes)
+              (block))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "convert_wrap is wrong"))))))))
+        (let
+          (tuple
+            (field_pat
+              (name sum)))
+          (call
+            (name add_wrap)
+            (arg a
+              (index
+                (name bytes)
+                (number 2)))
+            (arg b
+              (index
+                (name bytes)
+                (number 1)))))
+        (expr
+          (match
+            (binary ==
+              (name sum)
+              (number 9))
+            (branch
+              (ctor Yes)
+              (block))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "add_wrap is wrong"))))))))
+        (expr
+          (match
+            (call
+              (name add_checked)
+              (arg a
+                (index
+                  (name bytes)
+                  (number 2)))
+              (arg b
+                (index
+                  (name bytes)
+                  (number 1))))
+            (branch
+              (ctor Ok)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "add_checked is wrong"))))))
+            (branch
+              (ctor Error)
+              (block))))
+        (expr
+          (call
+            (name puts)
+            (arg text
+              (str "every width was used"))))))))

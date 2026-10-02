@@ -1,0 +1,10 @@
+exit 1
+error[LUS9001]: this compiler cannot check this yet: a function with a `const` result
+  --> examples/counter.lus:20:15
+   |
+20 | pub counter = memory.static(value = 0, T = u64);
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = what: a function with a `const` result
+not checked: counter.bump (mentions counter)
+not checked: counter.main (mentions bump)
+1 error

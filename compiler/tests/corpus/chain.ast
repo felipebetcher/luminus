@@ -1,24 +1,24 @@
 (let
   (tuple
     (field_pat
-      (name Region))
+      (name Ref))
     (field_pat
-      (name Ptr))
+      (name Access))
+    (field_pat
+      (name Alloc))
+    (field_pat
+      (name Region))
     (field_pat
       (name Allocator))
     (field_pat
-      (name heap)))
+      (name heap))
+    (field_pat
+      (name malloc)))
   (path
     (name std)
     memory))
 (def Node
   (type_def
-    (params
-      (binder id
-        (type
-          (name Region))
-        (default
-          (name heap))))
     (ctor_decl Node
       (fields
         (binder item
@@ -30,16 +30,11 @@
               (name Option)
               (arg
                 (call
-                  (name Ptr)
+                  (name Ref)
                   (arg
-                    (call
-                      (self_type)
-                      (arg
-                        (name id))))
-                  (arg
-                    (name id)))))))))))
+                    (self_type)))))))))))
 (def Holds
-  (mark 0
+  (mark tracked
     (type_def
       (params
         (binder id
@@ -51,14 +46,9 @@
               (name Option)
               (arg
                 (call
-                  (name Ptr)
+                  (name Ref)
                   (arg
-                    (call
-                      (name Node)
-                      (arg
-                        (name id))))
-                  (arg
-                    (name id)))))))
+                    (name Node)))))))
         (binder items
           (type
             (call
@@ -70,54 +60,46 @@
           (call
             (self_type)
             (arg
+              (name id))
+            (arg
               (ctor None))
             (arg
-              (ctor Nil))
-            (arg id
-              (name id)))))
+              (ctor Nil)))))
       (ctor_decl Cons
         (fields
           (binder p
             (type
-              (call
-                (name Ptr)
-                (arg
-                  (call
-                    (name Node)
-                    (arg
-                      (name id))))
-                (arg
-                  (name id)))))
+              (mark 0
+                (call
+                  (name Ref)
+                  (arg
+                    (name Node))))))
           (binder item
             (type
-              (name u64)))
+              (mark 0
+                (name u64))))
           (binder next
             (type
-              (call
-                (name Option)
-                (arg
-                  (call
-                    (name Ptr)
-                    (arg
-                      (call
-                        (name Node)
-                        (arg
-                          (name id))))
-                    (arg
-                      (name id)))))))
+              (mark 0
+                (call
+                  (name Option)
+                  (arg
+                    (call
+                      (name Ref)
+                      (arg
+                        (name Node))))))))
           (binder tail
             (type
               (call
                 (name List)
                 (arg
                   (name u64)))))
-          (binder is
+          (binder access
             (type
               (call
-                (name Eq)
+                (name Access)
                 (arg
-                  (deref
-                    (name p)))
+                  (name p))
                 (arg
                   (call
                     (ctor Node)
@@ -125,10 +107,20 @@
                       (name item))
                     (arg
                       (name next)))))))
+          (binder alloc
+            (type
+              (call
+                (name Alloc)
+                (arg
+                  (name p))
+                (arg
+                  (name id)))))
           (binder rest
             (type
               (call
                 (self_type)
+                (arg
+                  (name id))
                 (arg
                   (name next))
                 (arg
@@ -136,6 +128,8 @@
         (type
           (call
             (self_type)
+            (arg
+              (name id))
             (arg
               (call
                 (ctor Some)
@@ -170,18 +164,15 @@
               (name Option)
               (arg
                 (call
-                  (name Ptr)
+                  (name Ref)
                   (arg
-                    (call
-                      (name Node)
-                      (arg
-                        (name id))))
-                  (arg
-                    (name id)))))))
-        (binder head_ok
+                    (name Node)))))))
+        (binder nodes
           (type
             (call
               (name Holds)
+              (arg
+                (name id))
               (arg
                 (name head))
               (arg
@@ -204,9 +195,7 @@
           (call
             (ctor Stack)
             (arg head
-              (ctor None))
-            (arg head_ok
-              (ctor Nil))))))))
+              (ctor None))))))))
 (def (pub) push
   (function
     (binder items
@@ -220,17 +209,18 @@
         (name Region)))
     (binder A
       (type
-        (Const
+        (const
           (call
             (name Allocator)
             (arg
-              (name id))))))
+              (name id)))))
+      (default
+        (name malloc)))
     (binder state
       (type
-        (Mut
-          (path
-            (name A)
-            State))))
+        (path
+          (name A)
+          State)))
     (binder stack
       (type
         (call
@@ -243,33 +233,37 @@
       (type
         (name u64)))
     (result
-      (call
-        (name Result)
-        (arg
-          (call
-            (name Stack)
-            (arg
-              (call
-                (ctor Cons)
-                (arg
-                  (name item))
-                (arg
-                  (name items))))
-            (arg
-              (name id))))
-        (arg
-          (tuple_type
-            (binder stack
-              (type
+      (tuple_type
+        (given state)
+        (binder pushed
+          (type
+            (call
+              (name Result)
+              (arg
                 (call
                   (name Stack)
                   (arg
-                    (name items))
+                    (call
+                      (ctor Cons)
+                      (arg
+                        (name item))
+                      (arg
+                        (name items))))
                   (arg
-                    (name id)))))
-            (binder item
-              (type
-                (name u64)))))))
+                    (name id))))
+              (arg
+                (tuple_type
+                  (binder stack
+                    (type
+                      (call
+                        (name Stack)
+                        (arg
+                          (name items))
+                        (arg
+                          (name id)))))
+                  (binder item
+                    (type
+                      (name u64))))))))))
     (body
       (block
         (let
@@ -277,41 +271,36 @@
             (fields
               (field_pat value
                 (tuple
-                  (field_pat
-                    (name p))
-                  (field_pat empty
-                    (name fresh))))))
-          (call
-            (path
-              (name A)
-              alloc)
-            (arg
-              (name state))
-            (arg X
-              (call
-                (name Node)
-                (arg
-                  (name id)))))
+                  (field_pat at
+                    (name p))))))
+          (path
+            (call
+              (path
+                (name A)
+                alloc)
+              (arg T
+                (name Node)))
+            made)
           (else
             (branch
               (ctor None)
               (block
                 (tail
-                  (call
-                    (ctor Error)
-                    (arg reason
-                      (tuple
-                        (arg
-                          (name stack))
-                        (arg
-                          (name item))))))))))
+                  (tuple
+                    (arg pushed
+                      (call
+                        (ctor Error)
+                        (arg reason
+                          (tuple
+                            (arg
+                              (name stack))
+                            (arg
+                              (name item))))))))))))
         (let
           (ctor Stack
             (fields
               (field_pat
-                (name head))
-              (field_pat head_ok
-                (name held))))
+                (name head))))
           (name stack))
         (write
           (deref
@@ -323,23 +312,18 @@
             (arg next
               (name head))))
         (tail
-          (call
-            (ctor Ok)
-            (arg value
+          (tuple
+            (arg pushed
               (call
-                (ctor Stack)
-                (arg head
+                (ctor Ok)
+                (arg value
                   (call
-                    (ctor Some)
-                    (arg value
-                      (name p))))
-                (arg head_ok
-                  (call
-                    (ctor Cons)
-                    (arg
-                      (hole))
-                    (arg
-                      (name held))))))))))))
+                    (ctor Stack)
+                    (arg head
+                      (call
+                        (ctor Some)
+                        (arg value
+                          (name p))))))))))))))
 (def (pub) pop
   (function
     (binder item
@@ -357,17 +341,18 @@
         (name Region)))
     (binder A
       (type
-        (Const
+        (const
           (call
             (name Allocator)
             (arg
-              (name id))))))
+              (name id)))))
+      (default
+        (name malloc)))
     (binder state
       (type
-        (Mut
-          (path
-            (name A)
-            State))))
+        (path
+          (name A)
+          State)))
     (binder stack
       (type
         (call
@@ -383,6 +368,7 @@
             (name id)))))
     (result
       (tuple_type
+        (given state)
         (binder got
           (type
             (name u64)))
@@ -409,8 +395,8 @@
             (fields
               (field_pat
                 (name head))
-              (field_pat head_ok
-                (name held))))
+              (field_pat nodes
+                (name chain))))
           (name stack))
         (let
           (ctor Some
@@ -424,22 +410,17 @@
               (block
                 (tail
                   (match
-                    (name held)))))))
+                    (name chain)))))))
         (let
-          (ctor Cons
-            (fields
-              (field_pat
-                (name is))
-              (field_pat
-                (name below))))
-          (name held))
+          (ctor Cons)
+          (name chain))
         (let
           (name got)
           (path
             (name p)
             item))
         (let
-          (name after)
+          (name next)
           (path
             (name p)
             next))
@@ -448,9 +429,7 @@
             (path
               (name A)
               free)
-            (arg
-              (name state))
-            (arg ptr
+            (arg at
               (name p))))
         (tail
           (tuple
@@ -460,9 +439,7 @@
               (call
                 (ctor Stack)
                 (arg head
-                  (name after))
-                (arg head_ok
-                  (name below))))))))))
+                  (name next))))))))))
 (def (pub) drain
   (function
     (binder items
@@ -476,17 +453,18 @@
         (name Region)))
     (binder A
       (type
-        (Const
+        (const
           (call
             (name Allocator)
             (arg
-              (name id))))))
+              (name id)))))
+      (default
+        (name malloc)))
     (binder state
       (type
-        (Mut
-          (path
-            (name A)
-            State))))
+        (path
+          (name A)
+          State)))
     (binder stack
       (type
         (call
@@ -496,15 +474,27 @@
           (arg
             (name id)))))
     (result
-      (call
-        (name Stack)
-        (arg
-          (ctor Nil))
-        (arg
-          (name id))))
+      (tuple_type
+        (given state)
+        (binder stack
+          (type
+            (call
+              (name Stack)
+              (arg
+                (ctor Nil))
+              (arg
+                (name id)))))))
     (body
       (block
-        (tail
+        (let
+          (name emptied)
+          (type
+            (call
+              (name Stack)
+              (arg
+                (ctor Nil))
+              (arg
+                (name id))))
           (loop
             (loop_state items)
             (loop_state stack
@@ -522,14 +512,11 @@
                     (fields
                       (field_pat
                         (name head))
-                      (field_pat head_ok
-                        (name held))))
+                      (field_pat nodes
+                        (name chain))))
                   (name stack))
                 (let
-                  (ctor Some
-                    (fields
-                      (field_pat value
-                        (name p))))
+                  (ctor Some)
                   (name head)
                   (else
                     (branch
@@ -537,47 +524,40 @@
                       (block
                         (let
                           (ctor Nil)
-                          (name held))
+                          (name chain))
                         (tail
                           (call
                             (ctor Stack)
                             (arg head
-                              (ctor None))
-                            (arg head_ok
-                              (ctor Nil))))))))
+                              (ctor None))))))))
                 (let
-                  (ctor Cons
-                    (fields
-                      (field_pat
-                        (wildcard))
-                      (field_pat
-                        (wildcard))))
-                  (name held))
+                  (as whole
+                    (ctor Cons))
+                  (name chain))
                 (let
                   (tuple
                     (field_pat stack
                       (name left)))
                   (call
                     (name pop)
-                    (arg
-                      (name state))
                     (arg stack
                       (call
                         (ctor Stack)
-                        (arg head
-                          (call
-                            (ctor Some)
-                            (arg value
-                              (name p))))
-                        (arg head_ok
-                          (name held))))
+                        (arg
+                          (name head))
+                        (arg nodes
+                          (name whole))))
                     (arg A
                       (name A))))
                 (tail
                   (call
                     (self_fn)
                     (arg stack
-                      (name left))))))))))))
+                      (name left))))))))
+        (tail
+          (tuple
+            (arg stack
+              (name emptied))))))))
 (def (pub) free
   (function
     (binder id
@@ -596,21 +576,6 @@
         (let
           (ctor Stack
             (fields
-              (field_pat
-                (name head))
-              (field_pat head_ok
-                (name held))))
-          (name stack))
-        (let
-          (ctor None)
-          (name head)
-          (else
-            (branch
-              (ctor Some
-                (fields
-                  (field_pat value
-                    (name p))))
-              (block
-                (tail
-                  (match
-                    (name held)))))))))))
+              (field_pat nodes
+                (ctor Nil))))
+          (name stack))))))

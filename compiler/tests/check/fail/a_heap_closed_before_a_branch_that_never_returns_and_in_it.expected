@@ -1,13 +1,9 @@
-error[LUS4001]: usage of `name` does not match its binder: `world` is used more than once, and its binder says `1`
-  --> compiler/tests/check/fail/a_heap_closed_before_a_branch_that_never_returns_and_in_it/main.lus:15:31
+error[LUS4018]: there is no access here: no `memory.Heap` is in scope for `heap`: `open_heap().heap` went to `close_heap` at line 12
+  --> compiler/tests/check/fail/a_heap_closed_before_a_branch_that_never_returns_and_in_it/main.lus:15:13
    |
-15 |     (world, heap) = open_heap(world);   //~ ERROR LUS4001
-   |                               ^^^^^
-   = path: world
-   = mark: 1
-   = count: more than once
-note: the binding
-  --> compiler/tests/check/fail/a_heap_closed_before_a_branch_that_never_returns_and_in_it/main.lus:15:5
-note: the field
-  --> compiler/tests/check/fail/a_heap_closed_before_a_branch_that_never_returns_and_in_it/main.lus:19:40
+15 |             close_heap();   //~ ERROR LUS4018
+   |             ^^^^^^^^^^^^
+   = binder: heap
+   = request: memory.Heap
+   = went: `open_heap().heap` went to `close_heap` at line 12
 1 error

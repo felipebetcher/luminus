@@ -4,11 +4,9 @@
 // so its mention in the body is LUS4004, which says to pass it as state. The
 // marker is on the lambda that captures it.
 
-Heap = std.memory.Heap;
+Heap = 1 type { Heap };
 
-run = function (f: function (x: u64) -> Heap, x: u64) -> Heap {
-    f(x)
-};
+extern run: function (f: function (x: u64) -> Heap, x: u64) -> Heap;
 
 bad = function (heap: Heap, x: u64) -> Heap {
     run(f = function (y) { heap }, x)   //~ ERROR LUS4004

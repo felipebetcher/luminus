@@ -1,0 +1,431 @@
+(let
+  (tuple
+    (field_pat
+      (name Host))
+    (field_pat
+      (name puts)))
+  (path
+    (name std)
+    effects))
+(let
+  (tuple
+    (field_pat
+      (name Access)))
+  (path
+    (name std)
+    memory))
+(def update_contents
+  (function
+    (binder T
+      (type
+        (type)))
+    (binder items
+      (type
+        (call
+          (name List)
+          (arg
+            (name T)))))
+    (binder i
+      (type
+        (name Nat)))
+    (binder value
+      (type
+        (name T)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name update)
+            (arg
+              (call
+                (name contents)
+                (arg
+                  (name items))))
+            (arg
+              (name i))
+            (arg
+              (call
+                (ctor Init)
+                (arg
+                  (name value))))))
+        (arg
+          (call
+            (name contents)
+            (arg
+              (call
+                (name set_nth)
+                (arg
+                  (name items))
+                (arg
+                  (name i))
+                (arg
+                  (name value))))))))
+    (body
+      (block
+        (tail
+          (match
+            (name items)
+            (branch
+              (ctor Nil)
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Cons
+                (fields
+                  (field_pat
+                    (name head))
+                  (field_pat
+                    (name tail))))
+              (block
+                (tail
+                  (match
+                    (name i)
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (tail
+                          (ctor Refl))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (name i1))))
+                      (block
+                        (tail
+                          (call
+                            (name cong)
+                            (arg
+                              (lambda
+                                (field_pat
+                                  (name rest))
+                                (body
+                                  (block
+                                    (tail
+                                      (call
+                                        (ctor Cons)
+                                        (arg
+                                          (call
+                                            (ctor Init)
+                                            (arg
+                                              (name head))))
+                                        (arg
+                                          (name rest))))))))
+                            (arg
+                              (call
+                                (self_fn)
+                                (arg
+                                  (name tail))
+                                (arg
+                                  (name i1))
+                                (arg
+                                  (name value))))))))))))))))))
+(def powers
+  (function
+    (result
+      (const
+        (call
+          (name Array)
+          (arg
+            (name u64))
+          (arg
+            (number 8)))))
+    (body
+      (block
+        (let
+          (name cells)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name u64))
+              (arg
+                (number 8))))
+          (repeat
+            (number 0)
+            (number 8)))
+        (let
+          (name done)
+          (type
+            (tuple_type
+              (binder items
+                (type
+                  (mark 0
+                    (call
+                      (name List)
+                      (arg
+                        (name u64))))))
+              (binder access
+                (type
+                  (call
+                    (name Access)
+                    (arg
+                      (address_of
+                        (name cells)))
+                    (arg
+                      (name items)))))))
+          (loop
+            (loop_state i
+              (type
+                (name u64))
+              (number 0))
+            (loop_state items
+              (type
+                (mark 0
+                  (call
+                    (name List)
+                    (arg
+                      (name u64)))))
+              (repeat
+                (number 0)
+                (number 8)))
+            (loop_state access
+              (type
+                (call
+                  (name Access)
+                  (arg
+                    (address_of
+                      (name cells)))
+                  (arg
+                    (name items)))))
+            (body
+              (block
+                (let
+                  (ctor Yes)
+                  (binary <
+                    (name i)
+                    (number 8))
+                  (else
+                    (branch
+                      (ctor No)
+                      (block))))
+                (let
+                  (name bit)
+                  (binary <<
+                    (number 1)
+                    (name i)))
+                (write
+                  (index
+                    (name cells)
+                    (name i))
+                  (name bit))
+                (let
+                  (name written)
+                  (call
+                    (name update_contents)
+                    (arg
+                      (name items))
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name i))))
+                    (arg
+                      (name bit))))
+                (tail
+                  (call
+                    (self_fn)
+                    (arg i
+                      (binary +
+                        (name i)
+                        (number 1)))
+                    (arg items
+                      (call
+                        (name set_nth)
+                        (arg
+                          (name items))
+                        (arg
+                          (call
+                            (name nat)
+                            (arg
+                              (name i))))
+                        (arg
+                          (name bit))))))))))
+        (tail
+          (name cells))))))
+(def table
+  (call
+    (name powers)))
+(def power
+  (function
+    (binder index
+      (type
+        (name u64)))
+    (binder inside
+      (type
+        (call
+          (name Lt)
+          (arg
+            (call
+              (name nat)
+              (arg
+                (name index))))
+          (arg
+            (number 8)))))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (name entry)
+          (address_of
+            (name table)))
+        (tail
+          (index
+            (name entry)
+            (name index)))))))
+(def exponent
+  (function
+    (binder wanted
+      (type
+        (name u64)))
+    (result
+      (call
+        (name Option)
+        (arg
+          (name u64))))
+    (body
+      (block
+        (let
+          (name entry)
+          (address_of
+            (name table)))
+        (tail
+          (loop
+            (loop_state i
+              (type
+                (name u64))
+              (number 0))
+            (body
+              (block
+                (let
+                  (ctor Yes)
+                  (binary <
+                    (name i)
+                    (number 8))
+                  (else
+                    (branch
+                      (ctor No)
+                      (block
+                        (tail
+                          (ctor None))))))
+                (tail
+                  (match
+                    (binary ==
+                      (index
+                        (name entry)
+                        (name i))
+                      (name wanted))
+                    (branch
+                      (ctor Yes)
+                      (block
+                        (tail
+                          (call
+                            (ctor Some)
+                            (arg value
+                              (name i))))))
+                    (branch
+                      (ctor No)
+                      (block
+                        (tail
+                          (call
+                            (self_fn)
+                            (arg i
+                              (binary +
+                                (name i)
+                                (number 1)))))))))))))))))
+(def main
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (result
+      (tuple_type
+        (given host)))
+    (body
+      (block
+        (let
+          (name inputs)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name u64))
+              (arg
+                (number 2))))
+          (list
+            (number 5)
+            (number 32)))
+        (let
+          (name high)
+          (call
+            (name power)
+            (arg index
+              (index
+                (name inputs)
+                (number 0)))))
+        (expr
+          (match
+            (binary ==
+              (name high)
+              (number 32))
+            (branch
+              (ctor Yes)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "2 to the 5 is 32"))))))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "the table is wrong"))))))))
+        (expr
+          (match
+            (call
+              (name exponent)
+              (arg wanted
+                (index
+                  (name inputs)
+                  (number 1))))
+            (branch
+              (ctor Some
+                (fields
+                  (field_pat value
+                    (name found))))
+              (block
+                (expr
+                  (match
+                    (binary ==
+                      (name found)
+                      (number 5))
+                    (branch
+                      (ctor Yes)
+                      (block
+                        (expr
+                          (call
+                            (name puts)
+                            (arg text
+                              (str "32 is 2 to the 5"))))))
+                    (branch
+                      (ctor No)
+                      (block
+                        (expr
+                          (call
+                            (name puts)
+                            (arg text
+                              (str "the scan is wrong"))))))))))
+            (branch
+              (ctor None)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "32 is not in the table"))))))))))))

@@ -35,8 +35,14 @@ Dec = function (P: 0 Type) { Dec(P); }
 Maybe erased : function (P: 0 Type) -> Type
 roles Maybe(P positional)
 Maybe = function (P: 0 Type) { Maybe(P); }
+Bool erased : Type
+Bool = Bool
 extern NoSize : function (T: Type) -> 0 Type
 roles NoSize(T positional)
+extern Splits : function (T: Type) -> 0 Type
+roles Splits(T positional)
+extern Objective : function (P: tracked Type) -> 0 Type
+roles Objective(P positional)
 Nat erased : Type
 Nat = Nat
 add erased : function (a: Nat, b: Nat) -> Nat
@@ -48,6 +54,32 @@ sub = function (a: Nat, b: Nat) { match b as _ return Nat { Zero with (_: 0 Eq(N
 half erased : function (n: Nat) -> Nat
 roles half(n positional)
 half = function (n: Nat) { match n as _ return Nat { Zero with (_: 0 Eq(Nat, n, Zero)) => Zero, Succ(n1) with (_: 0 Eq(Nat, n, Succ(n1))) => match n1 as _'1 return Nat { Zero with (_'1: 0 Eq(Nat, n1, Zero)) => Zero, Succ(n2) with (_'1: 0 Eq(Nat, n1, Succ(n2))) => Succ(half(n2)), }, }; }
+pow2 erased : function (w: Nat) -> Nat
+roles pow2(w positional)
+pow2 = function (w: Nat) { match w as _ return Nat { Zero with (_: 0 Eq(Nat, w, Zero)) => 1, Succ(w1) with (_: 0 Eq(Nat, w, Succ(w1))) => add(pow2(w1), pow2(w1)), }; }
+mul erased : function (a: Nat, b: Nat) -> Nat
+roles mul(a positional, b positional)
+mul = function (a: Nat, b: Nat) { match a as _ return Nat { Zero with (_: 0 Eq(Nat, a, Zero)) => Zero, Succ(a1) with (_: 0 Eq(Nat, a, Succ(a1))) => add(b, mul(a1, b)), }; }
+div_count erased : function (a: Nat, d: Nat, q: Nat, u: Nat) -> Nat
+roles div_count(a positional, d positional, q positional, u positional)
+div_count = function (a: Nat, d: Nat, q: Nat, u: Nat) { match a as _ return Nat { Zero with (_: 0 Eq(Nat, a, Zero)) => q, Succ(a1) with (_: 0 Eq(Nat, a, Succ(a1))) => match u as _'1 return Nat { Zero with (_'1: 0 Eq(Nat, u, Zero)) => div_count(a1, d, Succ(q), d), Succ(u1) with (_'1: 0 Eq(Nat, u, Succ(u1))) => div_count(a1, d, q, u1), }, }; }
+rem_count erased : function (a: Nat, d: Nat, u: Nat) -> Nat
+roles rem_count(a positional, d positional, u positional)
+rem_count = function (a: Nat, d: Nat, u: Nat) { match a as _ return Nat { Zero with (_: 0 Eq(Nat, a, Zero)) => u, Succ(a1) with (_: 0 Eq(Nat, a, Succ(a1))) => match u as _'1 return Nat { Zero with (_'1: 0 Eq(Nat, u, Zero)) => rem_count(a1, d, d), Succ(u1) with (_'1: 0 Eq(Nat, u, Succ(u1))) => rem_count(a1, d, u1), }, }; }
+div erased : function (a: Nat, b: Nat) -> Nat
+roles div(a positional, b positional)
+div = function (a: Nat, b: Nat) { match b as _ return Nat { Zero with (_: 0 Eq(Nat, b, Zero)) => Zero, Succ(d) with (_: 0 Eq(Nat, b, Succ(d))) => div_count(a, d, Zero, d), }; }
+rem erased : function (a: Nat, b: Nat) -> Nat
+roles rem(a positional, b positional)
+rem = function (a: Nat, b: Nat) { match b as _ return Nat { Zero with (_: 0 Eq(Nat, b, Zero)) => a, Succ(d) with (_: 0 Eq(Nat, b, Succ(d))) => sub(d, rem_count(a, d, d)), }; }
+Bitwise erased : Type
+Bitwise = Bitwise
+bit erased : function (op: Bitwise, a: Nat, b: Nat) -> Nat
+roles bit(op positional, a positional, b positional)
+bit = function (op: Bitwise, a: Nat, b: Nat) { match op as _ return Nat { And with (_: 0 Eq(Bitwise, op, And)) => match a as _'1 return Nat { Zero with (_'1: 0 Eq(Nat, a, Zero)) => Zero, Succ(_'1) with (_'2: 0 Eq(Nat, a, Succ(_'1))) => b, }, Or with (_: 0 Eq(Bitwise, op, Or)) => match a as _'1 return Nat { Zero with (_'1: 0 Eq(Nat, a, Zero)) => b, Succ(_'1) with (_'2: 0 Eq(Nat, a, Succ(_'1))) => 1, }, Xor with (_: 0 Eq(Bitwise, op, Xor)) => match a as _'1 return Nat { Zero with (_'1: 0 Eq(Nat, a, Zero)) => b, Succ(_'1) with (_'2: 0 Eq(Nat, a, Succ(_'1))) => sub(1, b), }, }; }
+bitwise erased : function (op: Bitwise, w: Nat, a: Nat, b: Nat) -> Nat
+roles bitwise(op positional, w positional, a positional, b positional)
+bitwise = function (op: Bitwise, w: Nat, a: Nat, b: Nat) { match w as _ return Nat { Zero with (_: 0 Eq(Nat, w, Zero)) => Zero, Succ(w1) with (_: 0 Eq(Nat, w, Succ(w1))) => { rest: Nat = bitwise(op, w1, half(a), half(b)); add(bit(op, rem(a, 2), rem(b, 2)), add(rest, rest)); }, }; }
 Le erased : function (m: Nat, n: Nat) -> Type
 roles Le(m positional, n positional)
 Le = function (m: Nat, n: Nat) { Le(m, n); }
@@ -87,6 +119,46 @@ eq_succ = function (a: Nat, b: Nat, known: Dec(Eq(Nat, a, b))) { match known as 
 eq_nat erased : 0 function (a: Nat, b: Nat) -> Dec(Eq(Nat, a, b))
 roles eq_nat(a implicit, b implicit)
 eq_nat = function (a: Nat, b: Nat) { match a as _ return Dec(Eq(Nat, a, b)) { Zero with (_: 0 Eq(Nat, a, Zero)) => match b as _'1 return Dec(Eq(Nat, a, b)) { Zero with (_'1: 0 Eq(Nat, b, Zero)) => Yes(Eq(Nat, a, b), Refl(Nat, a)), Succ(b1) with (_'1: 0 Eq(Nat, b, Succ(b1))) => No(Eq(Nat, a, b), function (proof: Eq(Nat, a, b)) { absurd(Empty, _); }), }, Succ(a1) with (_: 0 Eq(Nat, a, Succ(a1))) => match b as _'1 return Dec(Eq(Nat, a, b)) { Zero with (_'1: 0 Eq(Nat, b, Zero)) => No(Eq(Nat, a, b), function (proof: Eq(Nat, a, b)) { absurd(Empty, _); }), Succ(b1) with (_'1: 0 Eq(Nat, b, Succ(b1))) => eq_succ(a1, b1, eq_nat(a1, b1)), }, }; }
+Int erased : Type
+Int = Int
+int_diff erased : function (a: Nat, b: Nat) -> Int
+roles int_diff(a positional, b positional)
+int_diff = function (a: Nat, b: Nat) { match b as _ return Int { Zero with (_: 0 Eq(Nat, b, Zero)) => NonNeg(a), Succ(b1) with (_: 0 Eq(Nat, b, Succ(b1))) => match a as _'1 return Int { Zero with (_'1: 0 Eq(Nat, a, Zero)) => Neg(b1), Succ(a1) with (_'1: 0 Eq(Nat, a, Succ(a1))) => int_diff(a1, b1), }, }; }
+int_neg erased : function (x: Int) -> Int
+roles int_neg(x positional)
+int_neg = function (x: Int) { match x as _ return Int { NonNeg(a) with (_: 0 Eq(Int, x, NonNeg(a))) => int_diff(Zero, a), Neg(p) with (_: 0 Eq(Int, x, Neg(p))) => NonNeg(Succ(p)), }; }
+magnitude erased : function (x: Int) -> Nat
+roles magnitude(x positional)
+magnitude = function (x: Int) { match x as _ return Nat { NonNeg(a) with (_: 0 Eq(Int, x, NonNeg(a))) => a, Neg(p) with (_: 0 Eq(Int, x, Neg(p))) => Succ(p), }; }
+int_add erased : function (x: Int, y: Int) -> Int
+roles int_add(x positional, y positional)
+int_add = function (x: Int, y: Int) { match x as _ return Int { NonNeg(a) with (_: 0 Eq(Int, x, NonNeg(a))) => match y as _'1 return Int { NonNeg(b) with (_'1: 0 Eq(Int, y, NonNeg(b))) => NonNeg(add(a, b)), Neg(q) with (_'1: 0 Eq(Int, y, Neg(q))) => int_diff(a, Succ(q)), }, Neg(p) with (_: 0 Eq(Int, x, Neg(p))) => match y as _'1 return Int { NonNeg(b) with (_'1: 0 Eq(Int, y, NonNeg(b))) => int_diff(b, Succ(p)), Neg(q) with (_'1: 0 Eq(Int, y, Neg(q))) => Neg(Succ(add(p, q))), }, }; }
+int_sub erased : function (x: Int, y: Int) -> Int
+roles int_sub(x positional, y positional)
+int_sub = function (x: Int, y: Int) { int_add(x, int_neg(y)); }
+int_mul erased : function (x: Int, y: Int) -> Int
+roles int_mul(x positional, y positional)
+int_mul = function (x: Int, y: Int) { match x as _ return Int { NonNeg(a) with (_: 0 Eq(Int, x, NonNeg(a))) => match y as _'1 return Int { NonNeg(b) with (_'1: 0 Eq(Int, y, NonNeg(b))) => NonNeg(mul(a, b)), Neg(q) with (_'1: 0 Eq(Int, y, Neg(q))) => int_diff(Zero, mul(a, Succ(q))), }, Neg(p) with (_: 0 Eq(Int, x, Neg(p))) => match y as _'1 return Int { NonNeg(b) with (_'1: 0 Eq(Int, y, NonNeg(b))) => int_diff(Zero, mul(Succ(p), b)), Neg(q) with (_'1: 0 Eq(Int, y, Neg(q))) => NonNeg(mul(Succ(p), Succ(q))), }, }; }
+int_div erased : function (x: Int, y: Int) -> Int
+roles int_div(x positional, y positional)
+int_div = function (x: Int, y: Int) { match x as _ return Int { NonNeg(a) with (_: 0 Eq(Int, x, NonNeg(a))) => match y as _'1 return Int { NonNeg(b) with (_'1: 0 Eq(Int, y, NonNeg(b))) => NonNeg(div(a, b)), Neg(q) with (_'1: 0 Eq(Int, y, Neg(q))) => int_diff(Zero, div(a, Succ(q))), }, Neg(p) with (_: 0 Eq(Int, x, Neg(p))) => match y as _'1 return Int { NonNeg(b) with (_'1: 0 Eq(Int, y, NonNeg(b))) => int_diff(Zero, div(Succ(p), b)), Neg(q) with (_'1: 0 Eq(Int, y, Neg(q))) => NonNeg(div(Succ(p), Succ(q))), }, }; }
+int_rem erased : function (x: Int, y: Int) -> Int
+roles int_rem(x positional, y positional)
+int_rem = function (x: Int, y: Int) { match x as _ return Int { NonNeg(a) with (_: 0 Eq(Int, x, NonNeg(a))) => NonNeg(rem(a, magnitude(y))), Neg(p) with (_: 0 Eq(Int, x, Neg(p))) => int_diff(Zero, rem(Succ(p), magnitude(y))), }; }
+int_floor erased : function (x: Int, m: Nat) -> Int
+roles int_floor(x positional, m positional)
+int_floor = function (x: Int, m: Nat) { match x as _ return Int { NonNeg(a) with (_: 0 Eq(Int, x, NonNeg(a))) => NonNeg(div(a, m)), Neg(p) with (_: 0 Eq(Int, x, Neg(p))) => Neg(div(p, m)), }; }
+int_mod erased : function (x: Int, m: Nat) -> Nat
+roles int_mod(x positional, m positional)
+int_mod = function (x: Int, m: Nat) { match x as _ return Nat { NonNeg(a) with (_: 0 Eq(Int, x, NonNeg(a))) => rem(a, m), Neg(p) with (_: 0 Eq(Int, x, Neg(p))) => sub(sub(m, 1), rem(p, m)), }; }
+IntLe erased : function (x: Int, y: Int) -> 0 Type
+roles IntLe(x positional, y positional)
+IntLe = function (x: Int, y: Int) { match x as _ return 0 Type { NonNeg(a) with (_: 0 Eq(Int, x, NonNeg(a))) => match y as _'1 return 0 Type { NonNeg(b) with (_'1: 0 Eq(Int, y, NonNeg(b))) => Le(a, b), Neg(q) with (_'1: 0 Eq(Int, y, Neg(q))) => Empty, }, Neg(p) with (_: 0 Eq(Int, x, Neg(p))) => match y as _'1 return 0 Type { NonNeg(b) with (_'1: 0 Eq(Int, y, NonNeg(b))) => Unit, Neg(q) with (_'1: 0 Eq(Int, y, Neg(q))) => Le(q, p), }, }; }
+IntLt erased : function (x: Int, y: Int) -> 0 Type
+roles IntLt(x positional, y positional)
+IntLt = function (x: Int, y: Int) { IntLe(int_add(x, NonNeg(1)), y); }
+extern depth erased : function (P: Type) -> Nat
+roles depth(P positional)
 Acc erased : function (T: Type, less: function (small: T, big: T) -> 0 Type, x: T) -> Type
 roles Acc(T implicit, less positional, x positional)
 Acc = function (T: Type, less: function (small: T, big: T) -> 0 Type, x: T) { Acc(T, less, x); }
@@ -153,6 +225,9 @@ length_replicate = function (T: Type, count: Nat, item: T) { match count as _ re
 length_take erased : function (T: Type, items: List(T), count: Nat, fits: Le(count, length(T, items))) -> Eq(Nat, length(T, take(T, count, items)), count)
 roles length_take(T implicit, items positional, count implicit, fits positional)
 length_take = function (T: Type, items: List(T), count: Nat, fits: Le(count, length(T, items))) { match count as _ return Eq(Nat, length(T, take(T, count, items)), count) { Zero with (_: 0 Eq(Nat, count, Zero)) => Refl(Nat, length(T, take(T, count, items))), Succ(count1) with (_: 0 Eq(Nat, count, Succ(count1))) => match items as _'1 return Eq(Nat, length(T, take(T, count, items)), count) { Nil with (_'1: 0 Eq(List(T), items, Nil(T))) => match fits as _'2 return Eq(Nat, length(T, take(T, count, items)), count) { }, Cons(_'1, tail) with (_'2: 0 Eq(List(T), items, Cons(T, _'1, tail))) => cong(Nat, Nat, function (x: Nat) { Succ(x); }, length(T, take(T, count1, tail)), count1, length_take(T, tail, count1, le_pred_both(count1, length(T, tail), fits))), }, }; }
+length_take_any erased : function (T: Type, items: List(T), count: Nat) -> Eq(Nat, length(T, take(T, count, items)), sub(length(T, items), sub(length(T, items), count)))
+roles length_take_any(T implicit, items positional, count positional)
+length_take_any = function (T: Type, items: List(T), count: Nat) { match count as _ return Eq(Nat, length(T, take(T, count, items)), sub(length(T, items), sub(length(T, items), count))) { Zero with (_: 0 Eq(Nat, count, Zero)) => _, Succ(count1) with (_: 0 Eq(Nat, count, Succ(count1))) => match items as _'1 return Eq(Nat, length(T, take(T, count, items)), sub(length(T, items), sub(length(T, items), count))) { Nil with (_'1: 0 Eq(List(T), items, Nil(T))) => Refl(Nat, length(T, take(T, count, items))), Cons(_'1, tail) with (_'2: 0 Eq(List(T), items, Cons(T, _'1, tail))) => { shorter: Eq(Nat, length(T, take(T, count1, tail)), sub(length(T, tail), sub(length(T, tail), count1))) = length_take_any(T, tail, count1); _; }, }, }; }
 length_drop erased : function (T: Type, items: List(T), count: Nat) -> Eq(Nat, length(T, drop(T, count, items)), sub(length(T, items), count))
 roles length_drop(T implicit, items positional, count positional)
 length_drop = function (T: Type, items: List(T), count: Nat) { match count as _ return Eq(Nat, length(T, drop(T, count, items)), sub(length(T, items), count)) { Zero with (_: 0 Eq(Nat, count, Zero)) => Refl(Nat, length(T, drop(T, count, items))), Succ(count1) with (_: 0 Eq(Nat, count, Succ(count1))) => match items as _'1 return Eq(Nat, length(T, drop(T, count, items)), sub(length(T, items), count)) { Nil with (_'1: 0 Eq(List(T), items, Nil(T))) => Refl(Nat, length(T, drop(T, count, items))), Cons(_'1, tail) with (_'2: 0 Eq(List(T), items, Cons(T, _'1, tail))) => length_drop(T, tail, count1), }, }; }
@@ -168,6 +243,9 @@ take_append = function (T: Type, left: List(T), right: List(T)) { match left as 
 drop_append erased : function (T: Type, left: List(T), right: List(T)) -> Eq(List(T), drop(T, length(T, left), append(T, left, right)), right)
 roles drop_append(T implicit, left positional, right implicit)
 drop_append = function (T: Type, left: List(T), right: List(T)) { match left as _ return Eq(List(T), drop(T, length(T, left), append(T, left, right)), right) { Nil with (_: 0 Eq(List(T), left, Nil(T))) => Refl(List(T), drop(T, length(T, left), append(T, left, right))), Cons(_, tail) with (_'1: 0 Eq(List(T), left, Cons(T, _, tail))) => drop_append(T, tail, right), }; }
+append_take_drop erased : function (T: Type, count: Nat, items: List(T)) -> Eq(List(T), append(T, take(T, count, items), drop(T, count, items)), items)
+roles append_take_drop(T implicit, count positional, items implicit)
+append_take_drop = function (T: Type, count: Nat, items: List(T)) { match count as _ return Eq(List(T), append(T, take(T, count, items), drop(T, count, items)), items) { Zero with (_: 0 Eq(Nat, count, Zero)) => Refl(List(T), append(T, take(T, count, items), drop(T, count, items))), Succ(count1) with (_: 0 Eq(Nat, count, Succ(count1))) => match items as _'1 return Eq(List(T), append(T, take(T, count, items), drop(T, count, items)), items) { Nil with (_'1: 0 Eq(List(T), items, Nil(T))) => Refl(List(T), append(T, take(T, count, items), drop(T, count, items))), Cons(head, tail) with (_'1: 0 Eq(List(T), items, Cons(T, head, tail))) => cong(List(T), List(T), function (x: List(T)) { Cons(T, head, x); }, append(T, take(T, count1, tail), drop(T, count, items)), tail, append_take_drop(T, count1, tail)), }, }; }
 take_replicate erased : function (T: Type, m: Nat, n: Nat, item: T, fits: Le(m, n)) -> Eq(List(T), take(T, m, replicate(T, n, item)), replicate(T, m, item))
 roles take_replicate(T implicit, m implicit, n implicit, item positional, fits positional)
 take_replicate = function (T: Type, m: Nat, n: Nat, item: T, fits: Le(m, n)) { match m as _ return Eq(List(T), take(T, m, replicate(T, n, item)), replicate(T, m, item)) { Zero with (_: 0 Eq(Nat, m, Zero)) => Refl(List(T), take(T, m, replicate(T, n, item))), Succ(m1) with (_: 0 Eq(Nat, m, Succ(m1))) => match n as _'1 return Eq(List(T), take(T, m, replicate(T, n, item)), replicate(T, m, item)) { Zero with (_'1: 0 Eq(Nat, n, Zero)) => match fits as _'2 return Eq(List(T), take(T, m, replicate(T, n, item)), replicate(T, m, item)) { }, Succ(n1) with (_'1: 0 Eq(Nat, n, Succ(n1))) => cong(List(T), List(T), function (x: List(T)) { Cons(T, item, x); }, take(T, m1, replicate(T, n1, item)), replicate(T, m1, item), take_replicate(T, m1, n1, item, le_pred_both(m1, n1, fits))), }, }; }
@@ -180,12 +258,14 @@ take_past = function (T: Type, list: List(T), n: Nat, past: Le(length(T, list), 
 drop_past erased : function (T: Type, list: List(T), n: Nat, item: T, past: Le(length(T, list), n)) -> Eq(List(T), drop(T, n, list), replicate(T, sub(length(T, list), n), item))
 roles drop_past(T implicit, list positional, n implicit, item positional, past positional)
 drop_past = function (T: Type, list: List(T), n: Nat, item: T, past: Le(length(T, list), n)) { match n as _ return Eq(List(T), drop(T, n, list), replicate(T, sub(length(T, list), n), item)) { Zero with (_: 0 Eq(Nat, n, Zero)) => match list as _'1 return Eq(List(T), drop(T, n, list), replicate(T, sub(length(T, list), n), item)) { Nil with (_'1: 0 Eq(List(T), list, Nil(T))) => Refl(List(T), drop(T, n, list)), Cons(_'1, _'2) with (_'3: 0 Eq(List(T), list, Cons(T, _'1, _'2))) => match past as _'4 return Eq(List(T), drop(T, n, list), replicate(T, sub(length(T, list), n), item)) { }, }, Succ(n1) with (_: 0 Eq(Nat, n, Succ(n1))) => match list as _'1 return Eq(List(T), drop(T, n, list), replicate(T, sub(length(T, list), n), item)) { Nil with (_'1: 0 Eq(List(T), list, Nil(T))) => Refl(List(T), drop(T, n, list)), Cons(_'1, tail) with (_'2: 0 Eq(List(T), list, Cons(T, _'1, tail))) => drop_past(T, tail, n1, item, le_pred_both(length(T, tail), n1, past)), }, }; }
-extern Place : 0 Type
 extern Array : function (T: 1 Type, n: Nat) -> 1 Type
 roles Array(T positional, n positional)
 Content erased : function (T: Type) -> Type
 roles Content(T positional)
 Content = function (T: Type) { Content(T); }
+Full erased : function (T: Type, content: Content(T)) -> Type
+roles Full(T implicit, content positional)
+Full = function (T: Type, content: Content(T)) { Full(T, content); }
 contents erased : function (T: Type, items: List(T)) -> List(Content(T))
 roles contents(T implicit, items positional)
 contents = function (T: Type, items: List(T)) { match items as _ return List(Content(T)) { Nil with (_: 0 Eq(List(T), items, Nil(T))) => Nil(Content(T)), Cons(head, tail) with (_: 0 Eq(List(T), items, Cons(T, head, tail))) => Cons(Content(T), Init(T, head), contents(T, tail)), }; }
@@ -234,6 +314,39 @@ update_snoc = function (T: Type, items: List(T), item: T, rest: List(Content(T))
 snoc_spare erased : function (T: Type, items: List(T), item: T, spare: Nat, rest: Nat, room: Eq(Nat, spare, Succ(rest))) -> Eq(List(Content(T)), update(T, append(Content(T), contents(T, items), replicate(Content(T), spare, Uninit(T))), length(T, items), Init(T, item)), append(Content(T), contents(T, snoc(T, items, item)), replicate(Content(T), rest, Uninit(T))))
 roles snoc_spare(T implicit, items positional, item positional, spare implicit, rest implicit, room positional)
 snoc_spare = function (T: Type, items: List(T), item: T, spare: Nat, rest: Nat, room: Eq(Nat, spare, Succ(rest))) { match room as _ return Eq(List(Content(T)), update(T, append(Content(T), contents(T, items), replicate(Content(T), spare, Uninit(T))), length(T, items), Init(T, item)), append(Content(T), contents(T, snoc(T, items, item)), replicate(Content(T), rest, Uninit(T)))) { Refl with (_: 0 Eq(Eq(Nat, spare, Succ(rest)), room, Refl(Nat, spare))) => update_snoc(T, items, item, replicate(Content(T), rest, Uninit(T))), }; }
+take_take erased : function (T: Type, items: List(T), m: Nat, n: Nat, fits: Le(m, n)) -> Eq(List(T), take(T, m, take(T, n, items)), take(T, m, items))
+roles take_take(T implicit, items positional, m implicit, n implicit, fits positional)
+take_take = function (T: Type, items: List(T), m: Nat, n: Nat, fits: Le(m, n)) { match m as _ return Eq(List(T), take(T, m, take(T, n, items)), take(T, m, items)) { Zero with (_: 0 Eq(Nat, m, Zero)) => Refl(List(T), take(T, m, take(T, n, items))), Succ(m1) with (_: 0 Eq(Nat, m, Succ(m1))) => match n as _'1 return Eq(List(T), take(T, m, take(T, n, items)), take(T, m, items)) { Zero with (_'1: 0 Eq(Nat, n, Zero)) => match fits as _'2 return Eq(List(T), take(T, m, take(T, n, items)), take(T, m, items)) { }, Succ(n1) with (_'1: 0 Eq(Nat, n, Succ(n1))) => match items as _'2 return Eq(List(T), take(T, m, take(T, n, items)), take(T, m, items)) { Nil with (_'2: 0 Eq(List(T), items, Nil(T))) => Refl(List(T), take(T, m, take(T, n, items))), Cons(head, tail) with (_'2: 0 Eq(List(T), items, Cons(T, head, tail))) => cong(List(T), List(T), function (x: List(T)) { Cons(T, head, x); }, take(T, m1, take(T, n1, tail)), take(T, m1, tail), take_take(T, tail, m1, n1, le_pred_both(m1, n1, fits))), }, }, }; }
+drop_take erased : function (T: Type, from: Nat, count: Nat, items: List(T)) -> Eq(List(T), drop(T, from, take(T, add(from, count), items)), take(T, count, drop(T, from, items)))
+roles drop_take(T implicit, from positional, count positional, items positional)
+drop_take = function (T: Type, from: Nat, count: Nat, items: List(T)) { match from as _ return Eq(List(T), drop(T, from, take(T, add(from, count), items)), take(T, count, drop(T, from, items))) { Zero with (_: 0 Eq(Nat, from, Zero)) => Refl(List(T), drop(T, from, take(T, add(from, count), items))), Succ(from1) with (_: 0 Eq(Nat, from, Succ(from1))) => match items as _'1 return Eq(List(T), drop(T, from, take(T, add(from, count), items)), take(T, count, drop(T, from, items))) { Nil with (_'1: 0 Eq(List(T), items, Nil(T))) => match count as _'2 return Eq(List(T), drop(T, from, take(T, add(from, count), items)), take(T, count, drop(T, from, items))) { Zero with (_'2: 0 Eq(Nat, count, Zero)) => Refl(List(T), drop(T, from, take(T, add(from, count), items))), Succ(_'2) with (_'3: 0 Eq(Nat, count, Succ(_'2))) => Refl(List(T), drop(T, from, take(T, add(from, count), items))), }, Cons(_'1, tail) with (_'2: 0 Eq(List(T), items, Cons(T, _'1, tail))) => drop_take(T, from1, count, tail), }, }; }
+drop_drop erased : function (T: Type, from: Nat, count: Nat, items: List(T)) -> Eq(List(T), drop(T, count, drop(T, from, items)), drop(T, add(from, count), items))
+roles drop_drop(T implicit, from positional, count positional, items positional)
+drop_drop = function (T: Type, from: Nat, count: Nat, items: List(T)) { match from as _ return Eq(List(T), drop(T, count, drop(T, from, items)), drop(T, add(from, count), items)) { Zero with (_: 0 Eq(Nat, from, Zero)) => Refl(List(T), drop(T, count, drop(T, from, items))), Succ(from1) with (_: 0 Eq(Nat, from, Succ(from1))) => match items as _'1 return Eq(List(T), drop(T, count, drop(T, from, items)), drop(T, add(from, count), items)) { Nil with (_'1: 0 Eq(List(T), items, Nil(T))) => match count as _'2 return Eq(List(T), drop(T, count, drop(T, from, items)), drop(T, add(from, count), items)) { Zero with (_'2: 0 Eq(Nat, count, Zero)) => Refl(List(T), drop(T, count, drop(T, from, items))), Succ(_'2) with (_'3: 0 Eq(Nat, count, Succ(_'2))) => Refl(List(T), drop(T, count, drop(T, from, items))), }, Cons(_'1, tail) with (_'2: 0 Eq(List(T), items, Cons(T, _'1, tail))) => drop_drop(T, from1, count, tail), }, }; }
+drop_one erased : function (T: Type, i: Nat, items: List(T)) -> Eq(List(T), drop(T, 1, drop(T, i, items)), drop(T, Succ(i), items))
+roles drop_one(T implicit, i positional, items positional)
+drop_one = function (T: Type, i: Nat, items: List(T)) { match i as _ return Eq(List(T), drop(T, 1, drop(T, i, items)), drop(T, Succ(i), items)) { Zero with (_: 0 Eq(Nat, i, Zero)) => Refl(List(T), drop(T, 1, drop(T, i, items))), Succ(i1) with (_: 0 Eq(Nat, i, Succ(i1))) => match items as _'1 return Eq(List(T), drop(T, 1, drop(T, i, items)), drop(T, Succ(i), items)) { Nil with (_'1: 0 Eq(List(T), items, Nil(T))) => Refl(List(T), drop(T, 1, drop(T, i, items))), Cons(_'1, tail) with (_'2: 0 Eq(List(T), items, Cons(T, _'1, tail))) => drop_one(T, i1, tail), }, }; }
+drop_at erased : function (T: Type, c: List(Content(T)), i: Nat, inside: Lt(i, length(Content(T), c))) -> Eq(List(Content(T)), drop(Content(T), i, c), Cons(Content(T), content_at(T, c, i), drop(Content(T), Succ(i), c)))
+roles drop_at(T implicit, c positional, i positional, inside positional)
+drop_at = function (T: Type, c: List(Content(T)), i: Nat, inside: Lt(i, length(Content(T), c))) { match c as _ return Eq(List(Content(T)), drop(Content(T), i, c), Cons(Content(T), content_at(T, c, i), drop(Content(T), Succ(i), c))) { Nil with (_: 0 Eq(List(Content(T)), c, Nil(Content(T)))) => match inside as _'1 return Eq(List(Content(T)), drop(Content(T), i, c), Cons(Content(T), content_at(T, c, i), drop(Content(T), Succ(i), c))) { }, Cons(_, tail) with (_'1: 0 Eq(List(Content(T)), c, Cons(Content(T), _, tail))) => match i as _'2 return Eq(List(Content(T)), drop(Content(T), i, c), Cons(Content(T), content_at(T, c, i), drop(Content(T), Succ(i), c))) { Zero with (_'2: 0 Eq(Nat, i, Zero)) => Refl(List(Content(T)), drop(Content(T), i, c)), Succ(i1) with (_'2: 0 Eq(Nat, i, Succ(i1))) => drop_at(T, tail, i1, lt_pred(i1, length(Content(T), tail), inside)), }, }; }
+take_one erased : function (T: Type, c: List(Content(T)), i: Nat, inside: Lt(i, length(Content(T), c))) -> Eq(List(Content(T)), take(Content(T), 1, drop(Content(T), i, c)), Cons(Content(T), content_at(T, c, i), Nil(Content(T))))
+roles take_one(T implicit, c positional, i positional, inside positional)
+take_one = function (T: Type, c: List(Content(T)), i: Nat, inside: Lt(i, length(Content(T), c))) { match c as _ return Eq(List(Content(T)), take(Content(T), 1, drop(Content(T), i, c)), Cons(Content(T), content_at(T, c, i), Nil(Content(T)))) { Nil with (_: 0 Eq(List(Content(T)), c, Nil(Content(T)))) => match inside as _'1 return Eq(List(Content(T)), take(Content(T), 1, drop(Content(T), i, c)), Cons(Content(T), content_at(T, c, i), Nil(Content(T)))) { }, Cons(_, tail) with (_'1: 0 Eq(List(Content(T)), c, Cons(Content(T), _, tail))) => match i as _'2 return Eq(List(Content(T)), take(Content(T), 1, drop(Content(T), i, c)), Cons(Content(T), content_at(T, c, i), Nil(Content(T)))) { Zero with (_'2: 0 Eq(Nat, i, Zero)) => Refl(List(Content(T)), take(Content(T), 1, drop(Content(T), i, c))), Succ(i1) with (_'2: 0 Eq(Nat, i, Succ(i1))) => take_one(T, tail, i1, lt_pred(i1, length(Content(T), tail), inside)), }, }; }
+mend_range erased : function (T: Type, from: Nat, count: Nat, items: List(T)) -> Eq(List(T), append(T, take(T, from, items), append(T, take(T, count, drop(T, from, items)), drop(T, add(from, count), items))), items)
+roles mend_range(T implicit, from positional, count positional, items implicit)
+mend_range = function (T: Type, from: Nat, count: Nat, items: List(T)) { match from as _ return Eq(List(T), append(T, take(T, from, items), append(T, take(T, count, drop(T, from, items)), drop(T, add(from, count), items))), items) { Zero with (_: 0 Eq(Nat, from, Zero)) => append_take_drop(T, count, items), Succ(from1) with (_: 0 Eq(Nat, from, Succ(from1))) => match items as _'1 return Eq(List(T), append(T, take(T, from, items), append(T, take(T, count, drop(T, from, items)), drop(T, add(from, count), items))), items) { Nil with (_'1: 0 Eq(List(T), items, Nil(T))) => match count as _'2 return Eq(List(T), append(T, take(T, from, items), append(T, take(T, count, drop(T, from, items)), drop(T, add(from, count), items))), items) { Zero with (_'2: 0 Eq(Nat, count, Zero)) => Refl(List(T), append(T, take(T, from, items), append(T, take(T, count, drop(T, from, items)), drop(T, add(from, count), items)))), Succ(_'2) with (_'3: 0 Eq(Nat, count, Succ(_'2))) => Refl(List(T), append(T, take(T, from, items), append(T, take(T, count, drop(T, from, items)), drop(T, add(from, count), items)))), }, Cons(head, tail) with (_'1: 0 Eq(List(T), items, Cons(T, head, tail))) => cong(List(T), List(T), function (x: List(T)) { Cons(T, head, x); }, append(T, take(T, from1, tail), append(T, take(T, count, drop(T, from, items)), drop(T, add(from, count), items))), tail, mend_range(T, from1, count, tail)), }, }; }
+mend_cell erased : function (T: Type, c: List(Content(T)), i: Nat, inside: Lt(i, length(Content(T), c))) -> Eq(List(Content(T)), append(Content(T), take(Content(T), i, c), Cons(Content(T), content_at(T, c, i), drop(Content(T), Succ(i), c))), c)
+roles mend_cell(T implicit, c implicit, i positional, inside positional)
+mend_cell = function (T: Type, c: List(Content(T)), i: Nat, inside: Lt(i, length(Content(T), c))) { match c as _ return Eq(List(Content(T)), append(Content(T), take(Content(T), i, c), Cons(Content(T), content_at(T, c, i), drop(Content(T), Succ(i), c))), c) { Nil with (_: 0 Eq(List(Content(T)), c, Nil(Content(T)))) => match inside as _'1 return Eq(List(Content(T)), append(Content(T), take(Content(T), i, c), Cons(Content(T), content_at(T, c, i), drop(Content(T), Succ(i), c))), c) { }, Cons(head, tail) with (_: 0 Eq(List(Content(T)), c, Cons(Content(T), head, tail))) => match i as _'1 return Eq(List(Content(T)), append(Content(T), take(Content(T), i, c), Cons(Content(T), content_at(T, c, i), drop(Content(T), Succ(i), c))), c) { Zero with (_'1: 0 Eq(Nat, i, Zero)) => Refl(List(Content(T)), append(Content(T), take(Content(T), i, c), Cons(Content(T), content_at(T, c, i), drop(Content(T), 1, c)))), Succ(i1) with (_'1: 0 Eq(Nat, i, Succ(i1))) => cong(List(Content(T)), List(Content(T)), function (x: List(Content(T))) { Cons(Content(T), head, x); }, append(Content(T), take(Content(T), i1, tail), Cons(Content(T), content_at(T, c, i), drop(Content(T), Succ(i), c))), tail, mend_cell(T, tail, i1, lt_pred(i1, length(Content(T), tail), inside))), }, }; }
+mend_update erased : function (T: Type, c: List(Content(T)), i: Nat, value: Content(T), inside: Lt(i, length(Content(T), c))) -> Eq(List(Content(T)), append(Content(T), take(Content(T), i, c), Cons(Content(T), value, drop(Content(T), Succ(i), c))), update(T, c, i, value))
+roles mend_update(T implicit, c positional, i positional, value positional, inside positional)
+mend_update = function (T: Type, c: List(Content(T)), i: Nat, value: Content(T), inside: Lt(i, length(Content(T), c))) { match c as _ return Eq(List(Content(T)), append(Content(T), take(Content(T), i, c), Cons(Content(T), value, drop(Content(T), Succ(i), c))), update(T, c, i, value)) { Nil with (_: 0 Eq(List(Content(T)), c, Nil(Content(T)))) => match inside as _'1 return Eq(List(Content(T)), append(Content(T), take(Content(T), i, c), Cons(Content(T), value, drop(Content(T), Succ(i), c))), update(T, c, i, value)) { }, Cons(head, tail) with (_: 0 Eq(List(Content(T)), c, Cons(Content(T), head, tail))) => match i as _'1 return Eq(List(Content(T)), append(Content(T), take(Content(T), i, c), Cons(Content(T), value, drop(Content(T), Succ(i), c))), update(T, c, i, value)) { Zero with (_'1: 0 Eq(Nat, i, Zero)) => Refl(List(Content(T)), append(Content(T), take(Content(T), i, c), Cons(Content(T), value, drop(Content(T), 1, c)))), Succ(i1) with (_'1: 0 Eq(Nat, i, Succ(i1))) => cong(List(Content(T)), List(Content(T)), function (x: List(Content(T))) { Cons(Content(T), head, x); }, append(Content(T), take(Content(T), i1, tail), Cons(Content(T), value, drop(Content(T), Succ(i), c))), update(T, tail, i1, value), mend_update(T, tail, i1, value, lt_pred(i1, length(Content(T), tail), inside))), }, }; }
+update_same erased : function (T: Type, c: List(Content(T)), i: Nat) -> Eq(List(Content(T)), update(T, c, i, content_at(T, c, i)), c)
+roles update_same(T implicit, c implicit, i positional)
+update_same = function (T: Type, c: List(Content(T)), i: Nat) { match c as _ return Eq(List(Content(T)), update(T, c, i, content_at(T, c, i)), c) { Nil with (_: 0 Eq(List(Content(T)), c, Nil(Content(T)))) => Refl(List(Content(T)), update(T, c, i, content_at(T, c, i))), Cons(head, tail) with (_: 0 Eq(List(Content(T)), c, Cons(Content(T), head, tail))) => match i as _'1 return Eq(List(Content(T)), update(T, c, i, content_at(T, c, i)), c) { Zero with (_'1: 0 Eq(Nat, i, Zero)) => Refl(List(Content(T)), update(T, c, i, content_at(T, c, i))), Succ(i1) with (_'1: 0 Eq(Nat, i, Succ(i1))) => cong(List(Content(T)), List(Content(T)), function (x: List(Content(T))) { Cons(Content(T), head, x); }, update(T, tail, i1, content_at(T, c, i)), tail, update_same(T, tail, i1)), }, }; }
+array_eq erased : function (T: Type, n: Nat, a: 0 Array(T, n), b: 0 Array(T, n), same: Eq(List(Content(T)), a, b)) -> Eq(Array(T, n), a, b)
+roles array_eq(T implicit, n implicit, a implicit, b implicit, same positional)
+array_eq = function (T: Type, n: Nat, a: 0 Array(T, n), b: 0 Array(T, n), same: Eq(List(Content(T)), a, b)) { match same as _ return Eq(Array(T, n), a, b) { Refl with (_: 0 Eq(Eq(List(Content(T)), a, b), same, Refl(List(Content(T)), a))) => Refl(Array(T, n), a), }; }
 roles Unit.Unit()
 roles Eq.Refl()
 roles Option.None()
@@ -244,10 +357,17 @@ roles Dec.Yes(proof implicit)
 roles Dec.No(refutation implicit)
 roles Maybe.Yes(proof implicit)
 roles Maybe.No()
+roles Bool.Yes()
+roles Bool.No()
 roles Nat.Zero()
 roles Nat.Succ(pred positional)
+roles Bitwise.And()
+roles Bitwise.Or()
+roles Bitwise.Xor()
 roles Le.LeRefl()
 roles Le.LeStep(k implicit, rest positional)
+roles Int.NonNeg(value positional)
+roles Int.Neg(pred positional)
 roles Acc.Acc(below positional)
 roles Lex.LexFirst(smaller positional)
 roles Lex.LexSecond(same positional, smaller positional)
@@ -255,3 +375,4 @@ roles List.Nil()
 roles List.Cons(head positional, tail positional)
 roles Content.Uninit()
 roles Content.Init(value positional)
+roles Full.Full(value implicit)

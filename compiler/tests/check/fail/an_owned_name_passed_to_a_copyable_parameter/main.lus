@@ -4,7 +4,7 @@
 // number of times, so the class argument does not fit and the call is LUS2019.
 // The marker is on the call.
 
-Heap = std.memory.Heap;
+Heap = 1 type { Heap };
 
 twice = function (T: * Type, x: T) -> T {
     x

@@ -4,31 +4,29 @@
 //
 // The code of a function does not depend on the data it is given: a `loop` is
 // a label and registers, a `match` a jump, the operators instructions
-// (lang.md 5). So an empty Vec is enough to make the function exist, and what
-// it compiles to is what it compiles to for any Vec. The data here is known,
+// (lang.md 5). So two numbers are enough to make the function exist, and what
+// it compiles to is what it compiles to for any array. The data here is known,
 // so the optimizer folds this whole program to one `puts`: the function is
 // read from the IR, not from this `main`.
 
-vec = std.vec;
 ord = std.ord;
 search = examples.binary_search;
-(Host, puts, open_heap, close_heap) = std.effects;
+(Host, puts) = std.effects;
 
-main = function (host: Ref Host) {
-    heap = open_heap(host);
-    .Some(value = vector) = vec.new(state = mut heap, cap = 16, T = u64) else {
-        .None {
-            puts(host, text = "out of memory");
-            close_heap(host, heap);
-        }
+main = function (host: Host) -> (host) {
+    // An array is a local with an address, and its whole access is in scope
+    // from here (lang.md 2.10).
+    numbers: Array(u64, 2) = [1, 2];
+    in_order: search.Sorted(ord.of_u64.less, [1, 2]) = .Step(_, .One);
+    (found = place) = search.binary_search(
+        values = numbers.ref,
+        count = 2,
+        key = 2,
+        ord = ord.of_u64,
+        sorted = in_order,
+    );
+    match place {
+        .Some { puts(text = "found"); }
+        .None { puts(text = "not found"); }
     };
-    // An empty list is sorted by the first constructor of `Sorted`.
-    found = search.binary_search(ref vector, key = 2, ord = ord.of_u64, sorted = .Nil);
-    match found {
-        .Some { puts(host, text = "found"); }
-        .None { puts(host, text = "not found"); }
-    };
-    // An empty Vec may be freed.
-    vec.free(state = mut heap, vector);
-    close_heap(host, heap);
 };
