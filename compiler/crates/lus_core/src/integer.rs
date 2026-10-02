@@ -449,6 +449,20 @@ pub fn closed_width_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Width>, C
     Ok(width_of(&builtins, &force_at(cx, width.clone(), rec)?))
 }
 
+/// A key of `Integer` read as a sign: the value is forced, and `None` when
+/// it is not one of the two constructors of `Sign`.
+pub fn sign_at(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Sign>, CoreError> {
+    let builtins = *cx.signature().builtins();
+    Ok(sign_of(&builtins, &force_at(cx, value.clone(), rec)?))
+}
+
+/// A key of `Integer` read as a width: the value is forced, and `None` when
+/// it is not one of the four constructors of `Width`.
+pub fn width_at(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Width>, CoreError> {
+    let builtins = *cx.signature().builtins();
+    Ok(width_of(&builtins, &force_at(cx, value.clone(), rec)?))
+}
+
 /// A forced value of `Sign` that is one of its two constructors.
 fn sign_of(builtins: &Builtins, value: &Value) -> Option<Sign> {
     let Value::Ctor(ctor, args) = value else {

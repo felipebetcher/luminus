@@ -329,6 +329,94 @@ fn a_branch_that_ends_at_a_fact_which_can_hold_is_refused() {
     );
 }
 
+// ---- integers of either sign ------------------------------------------------
+
+/// `x < y`, `y < z`, and the negated goal `x >= z`, over three integers of
+/// either sign. An unknown is never below zero, so each integer is two
+/// unknowns, the first less the second: `x` is `0` and `1`, `y` is `2` and
+/// `3`, `z` is `4` and `5`.
+fn signed_chain() -> Problem {
+    Problem {
+        unknowns: 6,
+        facts: vec![
+            lin(-1, &[(0, -1), (1, 1), (2, 1), (3, -1)]),
+            lin(-1, &[(2, -1), (3, 1), (4, 1), (5, -1)]),
+            lin(0, &[(0, 1), (1, -1), (4, -1), (5, 1)]),
+        ],
+        ..Problem::new()
+    }
+}
+
+#[test]
+fn a_strict_order_of_integers_of_either_sign_is_transitive() {
+    let sum = add_once(
+        &[
+            FactRef::Problem(0),
+            FactRef::Problem(1),
+            FactRef::Problem(2),
+        ],
+        negative(FactRef::Derived(0)),
+    );
+    assert_eq!(check(&signed_chain(), &sum), Ok(()));
+    // No `x >= 0` was used: the proof says nothing of the sign of a side.
+    // With the middle fact left out the two that remain can hold together.
+    let short = add_once(
+        &[FactRef::Problem(0), FactRef::Problem(2)],
+        negative(FactRef::Derived(0)),
+    );
+    assert_eq!(
+        check(&signed_chain(), &short),
+        Err(CertificateError::NotNegative { at: vec![0] })
+    );
+}
+
+/// The sum of two integers of a signed type of 8 bits against a bound. Each
+/// integer is its unknown less 128, so `x >= 0` of the unknown is the lowest
+/// value of the type, and the fact `255 - x >= 0` is the highest.
+fn signed_sum(negated_goal: Linear) -> Problem {
+    Problem {
+        unknowns: 2,
+        facts: vec![negated_goal, lin(255, &[(0, -1)]), lin(255, &[(1, -1)])],
+        ..Problem::new()
+    }
+}
+
+#[test]
+fn a_sum_of_two_signed_bytes_is_at_least_twice_the_lowest_value() {
+    // `-256 <= a + b` negated is `a + b <= -257`, which is `-u - v - 1 >= 0`.
+    let problem = signed_sum(lin(-1, &[(0, -1), (1, -1)]));
+    let sum = add_once(
+        &[
+            FactRef::Problem(0),
+            FactRef::NonNegative(Unknown(0)),
+            FactRef::NonNegative(Unknown(1)),
+        ],
+        negative(FactRef::Derived(0)),
+    );
+    assert_eq!(check(&problem, &sum), Ok(()));
+}
+
+#[test]
+fn a_sum_of_two_signed_bytes_that_does_not_fit_a_byte_has_no_proof() {
+    // `a + b < 128` negated is `a + b - 128 >= 0`, which is `u + v - 384 >= 0`.
+    let problem = signed_sum(lin(-384, &[(0, 1), (1, 1)]));
+    // 127 and 127 solve it, so it is a counterexample and not a proof.
+    assert!(problem.holds(&whole(&[255, 255])));
+    assert!(!problem.holds(&whole(&[255, 128])));
+    let sum = add_once(
+        &[
+            FactRef::Problem(0),
+            FactRef::Problem(1),
+            FactRef::Problem(2),
+        ],
+        negative(FactRef::Derived(0)),
+    );
+    assert_eq!(
+        check(&problem, &sum),
+        Err(CertificateError::NotNegative { at: vec![0] })
+    );
+}
+
 // ---- `2x = 2y + 1` ---------------------------------------------------------
 
 /// The equality `2x = 2y + 1`, read as two facts. It has no solution in whole

@@ -4,13 +4,15 @@
 //! The problem is the hypotheses **and the negated goal**, so a certificate
 //! that refutes it is what proves the goal. Nothing here searches: it only
 //! reads types and terms as inequalities between unknown numbers, natural
-//! numbers for a term of type `Nat` and rationals for a term of type `Part`.
+//! numbers for a term of type `Nat`, integers for a term of type `Int` and
+//! rationals for a term of type `Part`.
 //!
 //! This is part of the trusted checker (`lang.md` section 0): a reading that
 //! says more than the source does would let a false goal be proved. So every
 //! step below is either exact or weaker than the truth. A term that is not
 //! interpreted becomes a fresh unknown, which says only that it is a natural
-//! number; a hypothesis that is not of a goal form is dropped. Both leave the
+//! number, or an integer for a term of type `Int`; a hypothesis that is not
+//! of a goal form is dropped. Both leave the
 //! problem easier to satisfy and so harder to refute, which can lose a proof
 //! but never make one up.
 //!
@@ -19,6 +21,16 @@
 //! `Eq(Nat, a, b)` is two facts. `Not(P)` is a definition whose body is a
 //! function type, so it has to be seen before anything is unfolded, exactly as
 //! `lang.md` 3.1 lists it.
+//!
+//! **What an integer is.** `IntLe(x, y)` is `y - x >= 0` and `IntLt(x, y)` is
+//! `y - x - 1 >= 0`. `Eq(Int, x, y)` is two facts. A term of type `Int` is
+//! read as one of type `Nat` is, with no "at least zero". An unknown of the
+//! integer sort stands for a natural number, so a term of type `Int` that no
+//! rule interprets is the difference of two unknowns, which is any integer
+//! and says no more. `int(x)` of an `x` of a signed type of `w` bits is one
+//! unknown less `pow2(w - 1)`: the unknown is at least zero, which is the
+//! lowest value of the type, and its bound is the highest. `int(x)` of an
+//! `x` of an unsigned type is the unknown of `nat(x)`.
 //!
 //! **What a part is.** `PartLe(p, q)` is `q - p >= 0` and `PartLt(p, q)` is
 //! `q - p > 0`, strict: between two rationals there is no next one. `Eq(Part,
@@ -43,6 +55,7 @@ use crate::conv::{ConvAt, ConvMode, NoSolving, convert};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, apply_at, force_at, force_at_with, global_value, part_literal};
 use crate::ids::{GlobalId, Lvl, Origin, TermId};
+use crate::integer::{IntegerType, Sign, Width, nat_at, sign_at, width_at};
 use crate::level::LevelGraph;
 use crate::nat::BigUint;
 use crate::signature::Builtins;
@@ -71,6 +84,33 @@ pub struct Translated {
     /// `problem.guarded` has no such list: a guarded fact says what a
     /// truncated `sub` means and rests on no hypothesis at all.
     pub differ_from: Vec<Option<u32>>,
+}
+
+impl Translated {
+    /// The number a model gives the value `unknowns[at]` stands for, when
+    /// that value is one a reader wrote: an atom, a part or a product of two
+    /// parts. `None` for an unknown the reading made, and for a model that
+    /// gives it no number.
+    ///
+    /// An atom of type `Int` is read as more than its own unknown, so its
+    /// number is not the number of that unknown.
+    pub fn value_of(&self, at: usize, values: &[Rational]) -> Option<Rational> {
+        let own = values.get(at)?;
+        match self.kinds.get(at)? {
+            Kind::Atom | Kind::Part | Kind::Product => Some(own.clone()),
+            Kind::Int => {
+                let below = values.get(at.checked_add(1)?)?;
+                Some(own.add(&below.negate()))
+            }
+            Kind::IntOf(width) => {
+                let lowest = BigInt::from(1u8) << (width.bits() - 1);
+                Some(own.add(&Rational::from(-lowest)))
+            }
+            Kind::Sub | Kind::Half | Kind::Quotient | Kind::Floor | Kind::Towards | Kind::Below => {
+                None
+            }
+        }
+    }
 }
 
 /// The goal was not of a goal form (`lang.md` 3.1), with why. Only a goal is
@@ -147,13 +187,20 @@ struct Read {
     negated: bool,
 }
 
-/// How two terms of type `Nat`, or two of type `Part`, are compared.
+/// How two terms of type `Nat`, two of type `Int` or two of type `Part` are
+/// compared.
 #[derive(Clone, Debug)]
 enum Prop {
     /// `Le(a, b)`, which is `a <= b`.
     Le(Value, Value),
     /// `Eq(Nat, a, b)`.
     Eq(Value, Value),
+    /// `IntLe(x, y)`, which is `x <= y` between two integers.
+    IntLe(Value, Value),
+    /// `IntLt(x, y)`, which is `x < y` between two integers.
+    IntLt(Value, Value),
+    /// `Eq(Int, x, y)`.
+    IntEq(Value, Value),
     /// `PartLe(p, q)`, which is `p <= q`.
     PartLe(Value, Value),
     /// `PartLt(p, q)`, which is `p < q`.
@@ -187,6 +234,28 @@ pub enum Kind {
     Sub,
     /// A `half(t)`, which two plain facts describe.
     Half,
+    /// The quotient of a `div(a, k)` by a literal, which two plain facts
+    /// describe. A `rem(a, k)` is read through it.
+    Quotient,
+    /// A term of type `Int` that no rule interprets: what a counterexample
+    /// gives an integer to. It is this unknown less the next one, a
+    /// [`Kind::Below`], because an unknown of the integer sort is never
+    /// below zero.
+    Int,
+    /// What is taken from the unknown before it, so that the two together
+    /// stand for an integer of either sign.
+    Below,
+    /// `int(x)` of an `x` of a signed type of this width, above its lowest
+    /// value: the unknown is `int(x) + pow2(bits - 1)`.
+    IntOf(Width),
+    /// The quotient of an `int_floor(x, m)` by a literal, rounded down,
+    /// which two plain facts describe. It is this unknown less the next one.
+    /// An `int_mod(x, m)` is read through it.
+    Floor,
+    /// The quotient of an `int_div(x, k)` by a literal, rounded towards
+    /// zero, which two guarded facts describe. It is this unknown less the
+    /// next one. An `int_rem(x, k)` is read through it.
+    Towards,
     /// A term of type `Part` that no rule interprets: an unknown of the
     /// rational sort, above zero, that a counterexample gives a part to.
     Part,
@@ -213,11 +282,12 @@ struct Named {
     args: Vec<Value>,
     /// The value the unknown stands for, as it was written.
     value: Value,
-    /// True when one of the values this unknown stands for is a `nat(x)`, so
-    /// that it carries the bound of `lang.md` 3.1, "Built in". Two values
-    /// that merged into one unknown are convertible, so the bound of either
-    /// one holds for both.
-    bounded: bool,
+    /// The width of the type of `x` when one of the values this unknown
+    /// stands for is a `nat(x)`, so that it carries the bound of `lang.md`
+    /// 3.1, "Built in". Two values that merged into one unknown are
+    /// convertible, so the bound of either one holds for both, and the
+    /// narrower is kept.
+    bounded: Option<Width>,
 }
 
 /// The problem as it is being built.
@@ -343,6 +413,15 @@ impl<'a> Translation<'a> {
             negated = true;
             inner = only.clone();
         }
+        // The orders of `Int` are definitions by cases on their arguments,
+        // so they are read before anything unfolds them.
+        if let Some((strict, left, right)) = int_order(cx, &inner)? {
+            let prop = match strict {
+                true => Prop::IntLt(left, right),
+                false => Prop::IntLe(left, right),
+            };
+            return Ok(Some(Read { prop, negated }));
+        }
         let forced = force_at(cx, inner, 0)?;
         // The orders of parts are declared and have no body, so the forced
         // head still names them.
@@ -374,6 +453,10 @@ impl<'a> Translation<'a> {
                 let prop = Prop::Eq(left.clone(), right.clone());
                 return Ok(Some(Read { prop, negated }));
             }
+            if is_int(cx, &self.builtins, ty)? {
+                let prop = Prop::IntEq(left.clone(), right.clone());
+                return Ok(Some(Read { prop, negated }));
+            }
             if is_part(cx, &self.builtins, ty)? {
                 let prop = Prop::PartEq(left.clone(), right.clone());
                 return Ok(Some(Read { prop, negated }));
@@ -388,6 +471,9 @@ impl<'a> Translation<'a> {
     /// an unknown is a natural number and "not less or equal" is "greater",
     /// which on whole numbers is "greater by at least one". `Eq(Nat, a, b)`
     /// is `a - b >= 0` and `b - a >= 0`, and its `Not` is `a - b != 0`.
+    ///
+    /// Over `Int` the orders are read the same way, on whole numbers of
+    /// either sign: `IntLt(x, y)` is `y - x - 1 >= 0`.
     ///
     /// Over parts nothing is added to turn an order around: the `Not` of
     /// `PartLe(p, q)` is `p - q > 0`, and `PartLt(p, q)` is `q - p > 0`.
@@ -408,6 +494,32 @@ impl<'a> Translation<'a> {
             }
             (Prop::Eq(left, right), true) => {
                 let (left, right) = self.two(cx, left, right)?;
+                self.differ.push(minus(&left, &right));
+                self.differ_from.push(self.from);
+            }
+            (Prop::IntLe(left, right), false) => {
+                let (left, right) = self.two_ints(cx, left, right)?;
+                self.fact(minus(&right, &left));
+            }
+            (Prop::IntLe(left, right), true) => {
+                let (left, right) = self.two_ints(cx, left, right)?;
+                self.fact(shifted(&minus(&left, &right), -1));
+            }
+            (Prop::IntLt(left, right), false) => {
+                let (left, right) = self.two_ints(cx, left, right)?;
+                self.fact(shifted(&minus(&right, &left), -1));
+            }
+            (Prop::IntLt(left, right), true) => {
+                let (left, right) = self.two_ints(cx, left, right)?;
+                self.fact(minus(&left, &right));
+            }
+            (Prop::IntEq(left, right), false) => {
+                let (left, right) = self.two_ints(cx, left, right)?;
+                self.fact(minus(&left, &right));
+                self.fact(minus(&right, &left));
+            }
+            (Prop::IntEq(left, right), true) => {
+                let (left, right) = self.two_ints(cx, left, right)?;
                 self.differ.push(minus(&left, &right));
                 self.differ_from.push(self.from);
             }
@@ -454,6 +566,18 @@ impl<'a> Translation<'a> {
         Ok((left, right))
     }
 
+    /// Both sides of a proposition over `Int`, read as linear terms.
+    fn two_ints(
+        &mut self,
+        cx: &mut Cx,
+        left: &Value,
+        right: &Value,
+    ) -> Result<(Linear, Linear), CoreError> {
+        let left = self.int_term(cx, left)?;
+        let right = self.int_term(cx, right)?;
+        Ok((left, right))
+    }
+
     /// Both sides of a proposition over parts, the left one read first.
     fn two_parts(
         &mut self,
@@ -494,7 +618,19 @@ impl<'a> Translation<'a> {
     /// how far evaluation may go: the reading of a subterm is the same
     /// wherever it stands.
     fn term(&mut self, cx: &mut Cx, value: &Value) -> Result<Linear, CoreError> {
-        let mut jobs = vec![Job::Read(value.clone())];
+        self.walk(cx, Job::Read(value.clone()))
+    }
+
+    /// A term of type `Int` as a linear term (`lang.md` 3.1).
+    fn int_term(&mut self, cx: &mut Cx, value: &Value) -> Result<Linear, CoreError> {
+        self.walk(cx, Job::ReadInt(value.clone()))
+    }
+
+    /// The one walk over terms of both types: a term of type `Int` holds
+    /// terms of type `Nat`, as `.NonNeg(n)` does, and the other way round,
+    /// as `int_mod(x, m)` does.
+    fn walk(&mut self, cx: &mut Cx, first: Job) -> Result<Linear, CoreError> {
+        let mut jobs = vec![first];
         let mut done: Vec<Linear> = Vec::new();
         while let Some(job) = jobs.pop() {
             // How wide the walk is allowed to get. Evaluating one subterm has
@@ -534,12 +670,137 @@ impl<'a> Translation<'a> {
                         jobs.push(Job::Read(length));
                         jobs.push(Job::Read(of_one));
                     }
+                    Shape::Scaled(by, inner) => {
+                        jobs.push(Job::Scale(BigInt::from(by)));
+                        jobs.push(Job::Read(inner));
+                    }
+                    Shape::Div(call, of, by) => {
+                        let args = vec![of.clone(), Value::Nat(by.clone())];
+                        jobs.push(Job::Div(call, args, by, Which::Quotient));
+                        jobs.push(Job::Read(of));
+                    }
+                    Shape::Rem(call, of, by) => {
+                        let args = vec![of.clone(), Value::Nat(by.clone())];
+                        jobs.push(Job::Div(call, args, by, Which::Remainder));
+                        jobs.push(Job::Read(of));
+                    }
+                    Shape::IntMod(call, of, by) => {
+                        let args = vec![of.clone(), Value::Nat(by.clone())];
+                        jobs.push(Job::Floor(call, args, by, Which::Remainder));
+                        jobs.push(Job::ReadInt(of));
+                    }
                     Shape::Atom(atom) => {
                         let args = vec![atom.clone()];
                         let (unknown, _) = self.name(cx, Kind::Atom, &args, atom)?;
                         done.push(Linear::unknown(unknown));
                     }
                 },
+                Job::ReadInt(value) => match int_shape(cx, &self.builtins, &value)? {
+                    IntShape::NonNeg(inner) => jobs.push(Job::Read(inner)),
+                    IntShape::Neg(pred) => {
+                        // `.Neg(pred)` is `-(pred + 1)` (`lang.md` 2.11).
+                        jobs.push(Job::Scale(BigInt::from(-1)));
+                        jobs.push(Job::Succ);
+                        jobs.push(Job::Read(pred));
+                    }
+                    IntShape::Diff(left, right) => {
+                        jobs.push(Job::Minus);
+                        jobs.push(Job::Read(right));
+                        jobs.push(Job::Read(left));
+                    }
+                    IntShape::Add(left, right) => {
+                        jobs.push(Job::Add);
+                        jobs.push(Job::ReadInt(right));
+                        jobs.push(Job::ReadInt(left));
+                    }
+                    IntShape::Sub(left, right) => {
+                        jobs.push(Job::Minus);
+                        jobs.push(Job::ReadInt(right));
+                        jobs.push(Job::ReadInt(left));
+                    }
+                    IntShape::Scaled(by, inner) => {
+                        jobs.push(Job::Scale(by));
+                        jobs.push(Job::ReadInt(inner));
+                    }
+                    IntShape::Floor(call, of, by) => {
+                        let args = vec![of.clone(), Value::Nat(by.clone())];
+                        jobs.push(Job::Floor(call, args, by, Which::Quotient));
+                        jobs.push(Job::ReadInt(of));
+                    }
+                    IntShape::Div(call, of, by) => {
+                        let args = vec![of.clone(), Value::Nat(by.magnitude().clone())];
+                        jobs.push(Job::Towards(call, args, by, Which::Quotient));
+                        jobs.push(Job::ReadInt(of));
+                    }
+                    IntShape::Rem(call, of, by) => {
+                        let args = vec![of.clone(), Value::Nat(by.magnitude().clone())];
+                        jobs.push(Job::Towards(call, args, by, Which::Remainder));
+                        jobs.push(Job::ReadInt(of));
+                    }
+                    IntShape::Of(call, sign, width, of) => {
+                        let ty = IntegerType { sign, width };
+                        match sign {
+                            // `int(x)` of an unsigned `x` is the unknown of
+                            // `nat(x)` (`lang.md` 3.1).
+                            Sign::Unsigned => match nat_at(cx, ty, &of, 0)? {
+                                Some(number) => jobs.push(Job::Read(number)),
+                                None => done.push(self.free_atom(cx, call)?),
+                            },
+                            Sign::Signed => {
+                                let args = vec![call.clone()];
+                                let (unknown, _) =
+                                    self.name(cx, Kind::IntOf(width), &args, call)?;
+                                let lowest = BigInt::from(ty.below_zero());
+                                done.push(Linear::new(-lowest, vec![(unknown, BigInt::from(1))]));
+                            }
+                        }
+                    }
+                    IntShape::Atom(atom) => {
+                        done.push(self.free_atom(cx, atom)?);
+                    }
+                },
+                Job::Minus => {
+                    let right = done.pop().ok_or(CoreError::Malformed)?;
+                    let left = done.pop().ok_or(CoreError::Malformed)?;
+                    done.push(minus(&left, &right));
+                }
+                Job::Scale(by) => {
+                    let inner = done.pop().ok_or(CoreError::Malformed)?;
+                    done.push(times(&inner, &by));
+                }
+                Job::Div(call, args, by, part) => {
+                    let of = done.pop().ok_or(CoreError::Malformed)?;
+                    let (unknown, fresh) = self.name(cx, Kind::Quotient, &args, call)?;
+                    let quotient = Linear::unknown(unknown);
+                    if fresh {
+                        self.divided(&quotient, &of, &by);
+                    }
+                    done.push(part.of(&of, &quotient, &BigInt::from(by)));
+                }
+                Job::Floor(call, args, by, part) => {
+                    let of = done.pop().ok_or(CoreError::Malformed)?;
+                    let (quotient, fresh) = self.free(cx, Kind::Floor, &args, call)?;
+                    if fresh {
+                        self.divided(&quotient, &of, &by);
+                    }
+                    done.push(part.of(&of, &quotient, &BigInt::from(by)));
+                }
+                Job::Towards(call, args, by, part) => {
+                    let of = done.pop().ok_or(CoreError::Malformed)?;
+                    let (quotient, fresh) = self.free(cx, Kind::Towards, &args, call)?;
+                    if fresh {
+                        self.towards_zero(&quotient, &of, by.magnitude());
+                    }
+                    // The unknown is the quotient by the distance of `by`
+                    // from zero. By a number below zero the quotient has the
+                    // other sign and the remainder is the same.
+                    let whole = BigInt::from(by.magnitude().clone());
+                    done.push(match part {
+                        Which::Quotient if by < BigInt::ZERO => quotient.negate(),
+                        Which::Quotient => quotient,
+                        Which::Remainder => part.of(&of, &quotient, &whole),
+                    });
+                }
                 Job::Sized(call) => {
                     let length = done.pop().ok_or(CoreError::Malformed)?;
                     let of_one = done.pop().ok_or(CoreError::Malformed)?;
@@ -594,6 +855,34 @@ impl<'a> Translation<'a> {
         self.guarded.push(Guarded {
             guard: shifted(&minus(right, left), -1),
             then: vec![named.clone(), named.negate()],
+        });
+    }
+
+    /// What the quotient `q` of `t` by a literal `k` above zero, rounded
+    /// down, means: `k * q <= t <= k * q + k - 1` (`lang.md` 3.1). Both hold
+    /// whatever `t` is, so neither needs a guard.
+    fn divided(&mut self, quotient: &Linear, of: &Linear, by: &BigUint) {
+        let multiple = quotient.scale(by);
+        let most = BigInt::from(by.clone()) - 1;
+        self.given_fact(minus(of, &multiple));
+        self.given_fact(minus(&multiple, of).add(&Linear::constant(most)));
+    }
+
+    /// What the quotient `q` of `t` by a literal `k` above zero, rounded
+    /// towards zero, means (`lang.md` 2.11). When `t` is at least zero it is
+    /// rounded down, `k * q <= t <= k * q + k - 1`, and when `t` is below
+    /// zero it is rounded up, `k * q - (k - 1) <= t <= k * q`. Each case is
+    /// a guard with what holds under it, as the two cases of a `sub` are.
+    fn towards_zero(&mut self, quotient: &Linear, of: &Linear, by: &BigUint) {
+        let multiple = quotient.scale(by);
+        let most = Linear::constant(BigInt::from(by.clone()) - 1);
+        self.guarded.push(Guarded {
+            guard: of.clone(),
+            then: vec![minus(of, &multiple), minus(&multiple, of).add(&most)],
+        });
+        self.guarded.push(Guarded {
+            guard: shifted(&of.negate(), -1),
+            then: vec![minus(&multiple, of), minus(of, &multiple).add(&most)],
         });
     }
 
@@ -698,16 +987,25 @@ impl<'a> Translation<'a> {
                 }
             }
             if same {
-                let bounded = kind == Kind::Atom && self.is_nat_call(cx, &value)?;
+                let bounded = match kind {
+                    Kind::Atom => self.nat_width(cx, &value)?,
+                    _ => None,
+                };
                 if let Some(named) = self.named.get_mut(at) {
-                    named.bounded |= bounded;
+                    named.bounded = match (named.bounded, bounded) {
+                        (Some(one), Some(other)) => Some(one.min(other)),
+                        (one, other) => one.or(other),
+                    };
                 }
                 let at = u32::try_from(at).map_err(|_| CoreError::TooDeep)?;
                 return Ok((Unknown(at), false));
             }
         }
         let at = u32::try_from(self.named.len()).map_err(|_| CoreError::TooDeep)?;
-        let bounded = kind == Kind::Atom && self.is_nat_call(cx, &value)?;
+        let bounded = match kind {
+            Kind::Atom => self.nat_width(cx, &value)?,
+            _ => None,
+        };
         self.named.push(Named {
             kind,
             args: args.to_vec(),
@@ -717,18 +1015,60 @@ impl<'a> Translation<'a> {
         Ok((Unknown(at), true))
     }
 
-    /// True when the value is `nat(x)` of `machine.lus`, which is what carries
-    /// the built-in bound of `lang.md` 3.1.
+    /// The term for a value that stands for an integer of either sign, and
+    /// whether it is a new one: the unknown [`Translation::name`] gives it,
+    /// less the unknown that follows, which is made with it and named by
+    /// nothing else. Each of the two is at least zero, so the difference is
+    /// any integer, and that is all it says (`lang.md` 3.1).
+    fn free(
+        &mut self,
+        cx: &mut Cx,
+        kind: Kind,
+        args: &[Value],
+        value: Value,
+    ) -> Result<(Linear, bool), CoreError> {
+        let (above, fresh) = self.name(cx, kind, args, value.clone())?;
+        if fresh {
+            self.named.push(Named {
+                kind: Kind::Below,
+                args: Vec::new(),
+                value,
+                bounded: None,
+            });
+        }
+        let below = Unknown(above.0.checked_add(1).ok_or(CoreError::TooDeep)?);
+        let term = vec![(above, BigInt::from(1)), (below, BigInt::from(-1))];
+        Ok((Linear::new(BigInt::ZERO, term), fresh))
+    }
+
+    /// The term for a term of type `Int` that no rule interprets.
+    fn free_atom(&mut self, cx: &mut Cx, atom: Value) -> Result<Linear, CoreError> {
+        let args = vec![atom.clone()];
+        Ok(self.free(cx, Kind::Int, &args, atom)?.0)
+    }
+
+    /// The width of the type of `x` when the value is `nat(x)` of
+    /// `machine.lus`, which is what carries the built-in bound of `lang.md`
+    /// 3.1. A `nat` that takes the width before `x` says it, and a `nat` of
+    /// a `u64` alone is of 64 bits. `None` for any other value, and for a
+    /// `nat` at a width that is not closed.
     ///
     /// The head is read in normal form, the very form that says two atoms are
     /// one unknown: a definition whose body is `nat(x)` is `nat(x)` and is
     /// bounded like it. `nat` is an axiom, so no unfolding loses it.
-    fn is_nat_call(&self, cx: &Cx, value: &Value) -> Result<bool, CoreError> {
+    fn nat_width(&self, cx: &Cx, value: &Value) -> Result<Option<Width>, CoreError> {
         let forced = force_at(cx, value.clone(), 0)?;
-        Ok(match global_call(&forced) {
-            Some((id, args)) => self.builtins.nat_of_u64 == Some(id) && args.len() == 1,
-            None => false,
-        })
+        let Some((id, args)) = global_call(&forced) else {
+            return Ok(None);
+        };
+        if self.builtins.nat_of_u64 != Some(id) {
+            return Ok(None);
+        }
+        match args.as_ref() {
+            [_] => Ok(Some(Width::W64)),
+            [width, _] => width_at(cx, width, 0),
+            _ => Ok(None),
+        }
     }
 
     /// Whether two values are the same with nothing solved (`lang.md` 3.1
@@ -754,27 +1094,38 @@ impl<'a> Translation<'a> {
     /// What `lang.md` 3.1 lists under "Built in", stated in the order of the
     /// unknowns, in one pass.
     ///
-    /// For an atom `nat(x)` it is `Lt(nat(x), pow2_64)`, which `machine.lus`
-    /// states as the axiom `u64_bound`. `pow2_64` is `2^64`, so the fact is
-    /// `nat(x) <= 2^64 - 1`, and that bound is the largest machine word.
+    /// For an atom `nat(x)` of an `x` of `w` bits it is `Lt(nat(x), pow2(w))`,
+    /// which `machine.lus` states as `nat_bound`: the fact is `nat(x) <=
+    /// 2^w - 1`. For an `int(x)` of a signed `x` of `w` bits the unknown is
+    /// `int(x) + 2^(w - 1)`. That it is at least zero is `int_bound_low`,
+    /// and the fact stated here, the same `u <= 2^w - 1`, is
+    /// `int_bound_high`.
     ///
     /// For a `Part` atom and for a product of two parts it is the strict fact
     /// `p > 0`: an unknown of the rational sort carries nothing, and a part is
     /// above zero.
     fn state_built_in(&mut self) -> Result<(), CoreError> {
-        let mut stated: Vec<(Unknown, Kind)> = Vec::new();
+        // `None` for an unknown that is a part, and the width otherwise.
+        let mut stated: Vec<(Unknown, Option<Width>)> = Vec::new();
         for (at, named) in self.named.iter().enumerate() {
-            if named.kind.is_rational() || (named.kind == Kind::Atom && named.bounded) {
-                stated.push((Unknown(count(at)?), named.kind));
+            let unknown = Unknown(count(at)?);
+            match (named.kind, named.bounded) {
+                (kind, _) if kind.is_rational() => stated.push((unknown, None)),
+                (Kind::Atom, Some(width)) => stated.push((unknown, Some(width))),
+                (Kind::IntOf(width), _) => stated.push((unknown, Some(width))),
+                _ => {}
             }
         }
-        for (unknown, kind) in stated {
-            if kind.is_rational() {
-                self.strict.insert(count(self.facts.len())?);
-                self.given_fact(Linear::unknown(unknown));
-            } else {
-                let largest = BigInt::from(u64::MAX);
-                self.given_fact(Linear::new(largest, vec![(unknown, BigInt::from(-1))]));
+        for (unknown, width) in stated {
+            match width {
+                None => {
+                    self.strict.insert(count(self.facts.len())?);
+                    self.given_fact(Linear::unknown(unknown));
+                }
+                Some(width) => {
+                    let largest = (BigInt::from(1u8) << width.bits()) - 1;
+                    self.given_fact(Linear::new(largest, vec![(unknown, BigInt::from(-1))]));
+                }
             }
         }
         Ok(())
@@ -783,10 +1134,44 @@ impl<'a> Translation<'a> {
 
 // ---- reading one term -------------------------------------------------------
 
-/// One step of the walk over a term of type `Nat`.
+/// Which of the two results of a division a term is.
+#[derive(Clone, Copy)]
+enum Which {
+    /// The quotient.
+    Quotient,
+    /// The remainder that goes with it.
+    Remainder,
+}
+
+impl Which {
+    /// The term, given what is divided, the quotient and the divisor: the
+    /// quotient, or `of - by * quotient`.
+    fn of(self, of: &Linear, quotient: &Linear, by: &BigInt) -> Linear {
+        match self {
+            Which::Quotient => quotient.clone(),
+            Which::Remainder => minus(of, &times(quotient, by)),
+        }
+    }
+}
+
+/// One step of the walk over a term of type `Nat` or of type `Int`.
 enum Job {
-    /// Read this value and leave what it stands for.
+    /// Read this value of type `Nat` and leave what it stands for.
     Read(Value),
+    /// Read this value of type `Int` and leave what it stands for.
+    ReadInt(Value),
+    /// Take two terms and leave the first less the second, not truncated.
+    Minus,
+    /// Take one term and multiply it by this number.
+    Scale(BigInt),
+    /// Take what this `div` or `rem` call divides, name the quotient by
+    /// this literal above zero, and leave that part of the division.
+    Div(Value, Vec<Value>, BigUint, Which),
+    /// The same for an `int_floor` or an `int_mod` call.
+    Floor(Value, Vec<Value>, BigUint, Which),
+    /// The same for an `int_div` or an `int_rem` call, by a literal that is
+    /// not zero.
+    Towards(Value, Vec<Value>, BigInt, Which),
     /// Take one term and add one.
     Succ,
     /// Take two terms and add them.
@@ -968,7 +1353,44 @@ enum Shape {
     Half(Value),
     /// `size(Array(T, n))`: the call, then `T` and `n`.
     Sized(Value, Value, Value),
+    /// `mul` with a literal on one side: the literal and the other side.
+    /// It is also what a term that is another term unchanged is read as.
+    Scaled(BigUint, Value),
+    /// `div(a, k)` by a literal above zero: the call, `a` and `k`.
+    Div(Value, Value, BigUint),
+    /// `rem(a, k)` by a literal above zero: the call, `a` and `k`.
+    Rem(Value, Value, BigUint),
+    /// `int_mod(x, m)` by a literal above zero: the call, `x` and `m`.
+    IntMod(Value, Value, BigUint),
     /// Anything else, which is one unknown.
+    Atom(Value),
+}
+
+/// What a term of type `Int` is, by the table of interpreted heads
+/// (`lang.md` 3.1).
+enum IntShape {
+    /// `.NonNeg(n)`: the `Nat` it holds.
+    NonNeg(Value),
+    /// `.Neg(pred)`, which is `-(pred + 1)`.
+    Neg(Value),
+    /// `int_diff(a, b)` of two `Nat`.
+    Diff(Value, Value),
+    /// `int_add(x, y)`.
+    Add(Value, Value),
+    /// `int_sub(x, y)`, which is not truncated.
+    Sub(Value, Value),
+    /// `int_neg(x)`, or `int_mul` with a literal on one side: the literal
+    /// and the other side.
+    Scaled(BigInt, Value),
+    /// `int_floor(x, m)` by a literal above zero: the call, `x` and `m`.
+    Floor(Value, Value, BigUint),
+    /// `int_div(x, k)` by a literal that is not zero: the call, `x` and `k`.
+    Div(Value, Value, BigInt),
+    /// `int_rem(x, k)` by a literal that is not zero: the call, `x` and `k`.
+    Rem(Value, Value, BigInt),
+    /// `int(x)` at a closed sign and width: the call, the keys and `x`.
+    Of(Value, Sign, Width, Value),
+    /// Anything else, which is one integer of either sign.
     Atom(Value),
 }
 
@@ -1012,6 +1434,41 @@ fn shape_of(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Shape, CoreEr
         {
             return Ok(Shape::Half(only.clone()));
         }
+        // A product by a literal is a multiple. A product of two terms that
+        // are not literals is an atom (`lang.md` 3.1).
+        if builtins.mul == Some(id)
+            && let [left, right] = args.as_ref()
+        {
+            if let Some(by) = closed_nat(cx, builtins, left)? {
+                return Ok(Shape::Scaled(by, right.clone()));
+            }
+            if let Some(by) = closed_nat(cx, builtins, right)? {
+                return Ok(Shape::Scaled(by, left.clone()));
+            }
+        }
+        // A division by a literal. Both functions are total: `div(a, 0)` is
+        // `0` and `rem(a, 0)` is `a` (`lang.md` 2.11).
+        if (builtins.div == Some(id) || builtins.rem == Some(id))
+            && let [of, by] = args.as_ref()
+            && let Some(by) = closed_nat(cx, builtins, by)?
+        {
+            let quotient = builtins.div == Some(id);
+            return Ok(match (quotient, by == BigUint::ZERO) {
+                (true, true) => Shape::Number(BigUint::ZERO),
+                (false, true) => Shape::Scaled(BigUint::from(1u8), of.clone()),
+                (true, false) => Shape::Div(folded.clone(), of.clone(), by),
+                (false, false) => Shape::Rem(folded.clone(), of.clone(), by),
+            });
+        }
+        // By zero `int_mod` is not what is left of `int_floor`, so it stays
+        // an atom there.
+        if builtins.int_mod == Some(id)
+            && let [of, by] = args.as_ref()
+            && let Some(by) = closed_nat(cx, builtins, by)?
+            && by != BigUint::ZERO
+        {
+            return Ok(Shape::IntMod(folded.clone(), of.clone(), by));
+        }
         // The size of an array is an atom that two guarded facts speak of
         // (`lang.md` 3.1). The size of any other type is an atom and no more:
         // the layouts are not known here.
@@ -1032,6 +1489,145 @@ fn shape_of(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Shape, CoreEr
     // The atom is kept as it was written, so that whoever reports a
     // counterexample shows `length(items)` and not what it computes to.
     Ok(Shape::Atom(folded))
+}
+
+/// Which row of the table a term of type `Int` falls in.
+///
+/// The head is read as it was written first, as for a term of type `Nat`:
+/// the functions of `Int` are definitions by cases, so unfolding one would
+/// leave a `match` on a variable. Only when no row fires is the term
+/// unfolded, because a name can hide a number: `int_low(.W8)` of
+/// `machine.lus` is `-128`.
+fn int_shape(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<IntShape, CoreError> {
+    let mut folded = force_at_with(cx, value.clone(), 0, Unfolding::No)?;
+    // `int_op(op, x, y)` of `machine.lus` at a closed `op` is the function
+    // of `Int` that `op` names, as `nat_op` is one of `Nat` (`lang.md` 2.11).
+    if let Value::Unfold(UnfoldHead::Global(id), _, work) = &folded
+        && builtins.int_op == Some(*id)
+    {
+        let named = force_at_with(cx, work.get(cx, 0)?, 0, Unfolding::No)?;
+        if global_call(&named).is_some() {
+            folded = named;
+        }
+    }
+    if let Some(shape) = int_literal_shape(builtins, &folded) {
+        return Ok(shape);
+    }
+    if let Some((id, args)) = global_call(&folded) {
+        if let [left, right] = args.as_ref() {
+            if builtins.int_diff == Some(id) {
+                return Ok(IntShape::Diff(left.clone(), right.clone()));
+            }
+            if builtins.int_add == Some(id) {
+                return Ok(IntShape::Add(left.clone(), right.clone()));
+            }
+            if builtins.int_sub == Some(id) {
+                return Ok(IntShape::Sub(left.clone(), right.clone()));
+            }
+            // A product by a literal is a multiple, and a product of two
+            // terms that are not literals is an atom.
+            if builtins.int_mul == Some(id) {
+                if let Some(by) = closed_int(cx, builtins, left)? {
+                    return Ok(IntShape::Scaled(by, right.clone()));
+                }
+                if let Some(by) = closed_int(cx, builtins, right)? {
+                    return Ok(IntShape::Scaled(by, left.clone()));
+                }
+            }
+            // By zero the quotient is `0` and the remainder is what was
+            // divided, as for `div` and `rem`.
+            if (builtins.int_div == Some(id) || builtins.int_rem == Some(id))
+                && let Some(by) = closed_int(cx, builtins, right)?
+            {
+                let quotient = builtins.int_div == Some(id);
+                return Ok(match (quotient, by == BigInt::ZERO) {
+                    (true, true) => IntShape::Scaled(BigInt::ZERO, left.clone()),
+                    (false, true) => IntShape::Scaled(BigInt::from(1), left.clone()),
+                    (true, false) => IntShape::Div(folded.clone(), left.clone(), by),
+                    (false, false) => IntShape::Rem(folded.clone(), left.clone(), by),
+                });
+            }
+            // By zero `int_floor` of a number below zero is `-1`, which is
+            // no quotient, so it stays an atom there.
+            if builtins.int_floor == Some(id)
+                && let Some(by) = closed_nat(cx, builtins, right)?
+                && by != BigUint::ZERO
+            {
+                return Ok(IntShape::Floor(folded.clone(), left.clone(), by));
+            }
+        }
+        if builtins.int_neg == Some(id)
+            && let [only] = args.as_ref()
+        {
+            return Ok(IntShape::Scaled(BigInt::from(-1), only.clone()));
+        }
+        // `int(x)` is bounded by the type of `x`, which its keys say. With a
+        // key that is not closed it is an atom with no bound. On a literal
+        // it reduces to that literal, which is read below.
+        if builtins.int_of == Some(id)
+            && int_literal_shape(builtins, &force_at(cx, folded.clone(), 0)?).is_none()
+            && let [sign, width, of] = args.as_ref()
+            && let Some(sign) = sign_at(cx, sign, 0)?
+            && let Some(width) = width_at(cx, width, 0)?
+        {
+            return Ok(IntShape::Of(folded.clone(), sign, width, of.clone()));
+        }
+    }
+    if let Some(shape) = int_literal_shape(builtins, &force_at(cx, folded.clone(), 0)?) {
+        return Ok(shape);
+    }
+    // The atom is kept as it was written, as one of type `Nat` is.
+    Ok(IntShape::Atom(folded))
+}
+
+/// One of the two constructors of `Int` applied to its `Nat`, and `None` for
+/// the rest. A closed integer is one of the two with a closed number.
+fn int_literal_shape(builtins: &Builtins, value: &Value) -> Option<IntShape> {
+    let Value::Ctor(id, args) = value else {
+        return None;
+    };
+    let [only] = args.as_ref() else {
+        return None;
+    };
+    if builtins.non_neg == Some(*id) {
+        return Some(IntShape::NonNeg(only.clone()));
+    }
+    if builtins.neg == Some(*id) {
+        return Some(IntShape::Neg(only.clone()));
+    }
+    None
+}
+
+/// The number a term of type `Nat` computes to, when it is closed.
+fn closed_nat(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Option<BigUint>, CoreError> {
+    Ok(match force_at(cx, value.clone(), 0)? {
+        Value::Nat(number) => Some(number),
+        Value::Ctor(id, args) if builtins.zero == Some(id) && args.is_empty() => {
+            Some(BigUint::ZERO)
+        }
+        _ => None,
+    })
+}
+
+/// The number a term of type `Int` computes to, when it is closed:
+/// `.NonNeg(n)` is `n` and `.Neg(pred)` is `-(pred + 1)`.
+fn closed_int(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Option<BigInt>, CoreError> {
+    let Value::Ctor(id, args) = force_at(cx, value.clone(), 0)? else {
+        return Ok(None);
+    };
+    let [only] = args.as_ref() else {
+        return Ok(None);
+    };
+    let Some(number) = closed_nat(cx, builtins, only)? else {
+        return Ok(None);
+    };
+    if builtins.non_neg == Some(id) {
+        return Ok(Some(BigInt::from(number)));
+    }
+    if builtins.neg == Some(id) {
+        return Ok(Some(-(BigInt::from(number) + BigInt::from(1))));
+    }
+    Ok(None)
 }
 
 /// A closed number, `zero` or `succ` of something, and `None` for the rest.
@@ -1058,6 +1654,49 @@ fn number_shape(builtins: &Builtins, value: &Value) -> Option<Shape> {
 fn is_nat(cx: &Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreError> {
     Ok(match force_at(cx, ty.clone(), 0)? {
         Value::TypeCon(id, args) => builtins.nat == Some(id) && args.is_empty(),
+        _ => false,
+    })
+}
+
+/// The two sides of `IntLe(x, y)` or `IntLt(x, y)`, with true for the strict
+/// one, when the type is one of the two or is a call that unfolds to one.
+/// `None` for any other type.
+///
+/// Both are definitions by cases on `x` and `y` (`lang.md` 2.11), so a
+/// forced one is a `match` on a variable and names neither. The type is
+/// unfolded one call at a time instead, until the call is one of the two:
+/// `Less(sign, width, a, b)` of `machine.lus` at a signed type is
+/// `IntLt(int(a), int(b))` after one step.
+pub fn int_order(cx: &Cx, ty: &Value) -> Result<Option<(bool, Value, Value)>, CoreError> {
+    let builtins = *cx.signature().builtins();
+    if builtins.int_le.is_none() && builtins.int_lt.is_none() {
+        return Ok(None);
+    }
+    let mut at = force_at_with(cx, ty.clone(), 0, Unfolding::No)?;
+    for _ in 0..MAX_DEPTH {
+        if let Some((id, args)) = global_call(&at)
+            && let [left, right] = args.as_ref()
+        {
+            if builtins.int_le == Some(id) {
+                return Ok(Some((false, left.clone(), right.clone())));
+            }
+            if builtins.int_lt == Some(id) {
+                return Ok(Some((true, left.clone(), right.clone())));
+            }
+        }
+        let Value::Unfold(_, _, work) = &at else {
+            return Ok(None);
+        };
+        at = force_at_with(cx, work.get(cx, 0)?, 0, Unfolding::No)?;
+    }
+    Err(CoreError::TooDeep)
+}
+
+/// True when this type is `Int` of the prelude, whose equations decided
+/// arithmetic reads (`lang.md` 3.1).
+pub fn is_int(cx: &Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreError> {
+    Ok(match force_at(cx, ty.clone(), 0)? {
+        Value::TypeCon(id, args) => builtins.int == Some(id) && args.is_empty(),
         _ => false,
     })
 }
@@ -1120,6 +1759,16 @@ fn why_not(cx: &mut Cx, builtins: &Builtins, ty: &Value) -> Result<String, CoreE
 /// `left - right`.
 fn minus(left: &Linear, right: &Linear) -> Linear {
     left.add(&right.negate())
+}
+
+/// `term * by`, by a number of either sign.
+fn times(term: &Linear, by: &BigInt) -> Linear {
+    let scaled = term.scale(by.magnitude());
+    if *by < BigInt::ZERO {
+        scaled.negate()
+    } else {
+        scaled
+    }
 }
 
 /// `term + by`.

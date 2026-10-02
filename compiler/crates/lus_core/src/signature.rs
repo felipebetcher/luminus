@@ -128,6 +128,39 @@ pub struct Builtins {
     /// `int` of `machine.lus`, the value of an integer of either sign as an
     /// `Int` (`lang.md` 2.11).
     pub int_of: Option<GlobalId>,
+    /// `int_op` of `machine.lus`, what an operation of arithmetic computes
+    /// of two `Int`: the function its `op` names (`lang.md` 2.11).
+    pub int_op: Option<GlobalId>,
+    /// `mul` of the prelude, which decided arithmetic reads by a literal
+    /// (`lang.md` 3.1).
+    pub mul: Option<GlobalId>,
+    /// `div` of the prelude, the quotient rounded down.
+    pub div: Option<GlobalId>,
+    /// `rem` of the prelude, the remainder that goes with `div`.
+    pub rem: Option<GlobalId>,
+    /// `int_diff` of the prelude, the difference of two `Nat` as an `Int`.
+    pub int_diff: Option<GlobalId>,
+    /// `int_neg` of the prelude.
+    pub int_neg: Option<GlobalId>,
+    /// `int_add` of the prelude.
+    pub int_add: Option<GlobalId>,
+    /// `int_sub` of the prelude, which is not truncated.
+    pub int_sub: Option<GlobalId>,
+    /// `int_mul` of the prelude.
+    pub int_mul: Option<GlobalId>,
+    /// `int_div` of the prelude, the quotient rounded towards zero.
+    pub int_div: Option<GlobalId>,
+    /// `int_rem` of the prelude, the remainder that goes with `int_div`.
+    pub int_rem: Option<GlobalId>,
+    /// `int_floor` of the prelude, the quotient by a `Nat` rounded down.
+    pub int_floor: Option<GlobalId>,
+    /// `int_mod` of the prelude, the remainder that goes with `int_floor`,
+    /// a `Nat`.
+    pub int_mod: Option<GlobalId>,
+    /// `IntLe` of the prelude, the order of `Int`.
+    pub int_le: Option<GlobalId>,
+    /// `IntLt` of the prelude, the strict order of `Int`.
+    pub int_lt: Option<GlobalId>,
     /// The externs of `machine.lus` the operators stand for, each declared
     /// once for the eight types, in the order of `Operation::ALL`
     /// (`lang.md` 2.12). A library that declares one of them is read by
@@ -257,6 +290,9 @@ pub struct Builtins {
     /// the equality of their numbers: what `Not(Eq(u64, a, b))` means to
     /// decided arithmetic (`lang.md` 3.1).
     pub nat_inj: Option<GlobalId>,
+    /// `int_inj` of `machine.lus`, the same for two integers of a signed
+    /// type, from the equality of their values as `Int`.
+    pub int_inj: Option<GlobalId>,
     /// `Not` of the prelude, a function that gives a function type.
     pub not: Option<GlobalId>,
     /// `Empty` of the prelude, the one goal form with no atom: what a hole of

@@ -1,0 +1,1056 @@
+//! The reading of `Int`, of the integer types at every width, and of a
+//! product and a division by a literal, as problems of linear arithmetic
+//! (`lang.md` 3.1), on values built by hand with `lus_core::testing`.
+//!
+//! The fixture declares the names of `prelude.lus` and `machine.lus` that the
+//! reading knows. The functions are declared with no body: the reading names
+//! a call by its head and never computes one. `nat` and `int` take the keys
+//! of the type before the value, as `machine.lus` declares them.
+//!
+//! Every test checks the problem term by term. An unknown of the integer sort
+//! is never below zero, so what is checked first is how a term of type `Int`
+//! is written with such unknowns.
+
+use lus_core::arith::linear::{BigInt, Linear, Unknown};
+use lus_core::arith::problem::Guarded;
+use lus_core::arith::rational::Rational;
+use lus_core::arith::translate::{Kind, Translated, int_order, translate};
+use lus_core::error::CoreError;
+use lus_core::eval::{Cx, eval};
+use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, TermId, TypeConId};
+use lus_core::integer::Width;
+use lus_core::level::LevelGraph;
+use lus_core::testing::Prelude;
+use lus_core::value::{Env, Value};
+
+// ---- the fixture ------------------------------------------------------------
+
+/// The names decided arithmetic reads of `Int` and of the integer types.
+struct Fixture {
+    /// What made them. A test writes its terms with it.
+    p: Prelude,
+    /// The term `Nat`.
+    nat_ty: TermId,
+    /// The term `Int`.
+    int_ty: TermId,
+    /// `.NonNeg` and `.Neg` of `Int`.
+    non_neg: CtorId,
+    neg: CtorId,
+    /// `Le` and `Eq`, the type formers.
+    le: TypeConId,
+    eq: TypeConId,
+    /// `Not`, the definition whose body is a function type.
+    not: GlobalId,
+    /// `.Unsigned` and `.Signed` of `Sign`.
+    unsigned: CtorId,
+    signed: CtorId,
+    /// `.W8`, `.W16`, `.W32` and `.W64` of `Width`.
+    widths: [CtorId; 4],
+    /// `nat(width, x)` and `int(sign, width, x)`.
+    nat_of: GlobalId,
+    int_of: GlobalId,
+    /// The functions of `Nat` read by a literal.
+    mul: GlobalId,
+    div: GlobalId,
+    rem: GlobalId,
+    /// The functions of `Int`.
+    int_diff: GlobalId,
+    int_neg: GlobalId,
+    int_add: GlobalId,
+    int_sub: GlobalId,
+    int_mul: GlobalId,
+    int_div: GlobalId,
+    int_rem: GlobalId,
+    int_floor: GlobalId,
+    int_mod: GlobalId,
+    /// The orders of `Int`.
+    int_le: GlobalId,
+    int_lt: GlobalId,
+    /// `Less(a, b)`, a definition whose body is `IntLt(int(.Signed, .W8, a),
+    /// int(.Signed, .W8, b))`.
+    less: GlobalId,
+}
+
+/// Declares a function of `count` arguments with no body. The reading never
+/// asks the type of an argument, so each one is written as a `Nat`.
+fn declare(p: &mut Prelude, name: &str, count: usize) -> GlobalId {
+    let nat_ty = p.nat_ty;
+    let binders: Vec<_> = (0..count)
+        .map(|_| p.b.binder(Mark::Many, "x", nat_ty))
+        .collect();
+    let ty = p.b.pi(&binders, nat_ty);
+    p.b.declare(name, ty)
+}
+
+impl Fixture {
+    fn new() -> Fixture {
+        let mut p = Prelude::new(true);
+        let nat_ty = p.nat_ty;
+
+        // Int = type { NonNeg(value: Nat), Neg(pred: Nat) };
+        let int = p.b.declare_type("Int", &[], &[]);
+        let int_ty = p.b.type_con(int);
+        let value = p.b.binder(Mark::Many, "value", nat_ty);
+        let non_neg = p.b.declare_ctor(int, "NonNeg", &[value], &[]);
+        let pred = p.b.binder(Mark::Many, "pred", nat_ty);
+        let neg = p.b.declare_ctor(int, "Neg", &[pred], &[]);
+
+        // Le = type (m: Nat, n: Nat) { .. };
+        let m = p.b.binder(Mark::Many, "m", nat_ty);
+        let n = p.b.binder(Mark::Many, "n", nat_ty);
+        let le = p.b.declare_type("Le", &[m, n], &[]);
+
+        // Eq = type (T: Type, left: T, right: T) { .. };
+        let sort = p.b.sort();
+        let ty_param = p.b.binder(Mark::Many, "T", sort);
+        let first = p.b.var(0);
+        let left = p.b.binder(Mark::Many, "left", first);
+        let second = p.b.var(1);
+        let right = p.b.binder(Mark::Many, "right", second);
+        let eq = p.b.declare_type("Eq", &[ty_param, left, right], &[]);
+
+        // Empty = type { }; Not = function (P: Type) -> Type { .. };
+        let empty_con = p.b.declare_type("Empty", &[], &[]);
+        let sort = p.b.sort();
+        let prop = p.b.binder(Mark::Many, "P", sort);
+        let sort = p.b.sort();
+        let ty = p.b.pi(&[prop], sort);
+        let held = p.b.var(0);
+        let proof = p.b.binder(Mark::Many, "proof", held);
+        let empty = p.b.type_con(empty_con);
+        let body = p.b.pi(&[proof], empty);
+        let body = p.b.lam(&[prop], body);
+        let not = p.b.define("Not", ty, body);
+
+        // Sign = type { Unsigned, Signed }; Width = type { W8, W16, W32, W64 };
+        let sign = p.b.declare_type("Sign", &[], &[]);
+        let unsigned = p.b.declare_ctor(sign, "Unsigned", &[], &[]);
+        let signed = p.b.declare_ctor(sign, "Signed", &[], &[]);
+        let width = p.b.declare_type("Width", &[], &[]);
+        let widths = [
+            p.b.declare_ctor(width, "W8", &[], &[]),
+            p.b.declare_ctor(width, "W16", &[], &[]),
+            p.b.declare_ctor(width, "W32", &[], &[]),
+            p.b.declare_ctor(width, "W64", &[], &[]),
+        ];
+
+        let nat_of = declare(&mut p, "nat", 2);
+        let int_of = declare(&mut p, "int", 3);
+        let mul = declare(&mut p, "mul", 2);
+        let div = declare(&mut p, "div", 2);
+        let rem = declare(&mut p, "rem", 2);
+        let int_diff = declare(&mut p, "int_diff", 2);
+        let int_neg = declare(&mut p, "int_neg", 1);
+        let int_add = declare(&mut p, "int_add", 2);
+        let int_sub = declare(&mut p, "int_sub", 2);
+        let int_mul = declare(&mut p, "int_mul", 2);
+        let int_div = declare(&mut p, "int_div", 2);
+        let int_rem = declare(&mut p, "int_rem", 2);
+        let int_floor = declare(&mut p, "int_floor", 2);
+        let int_mod = declare(&mut p, "int_mod", 2);
+        let int_le = declare(&mut p, "IntLe", 2);
+        let int_lt = declare(&mut p, "IntLt", 2);
+
+        // Less = function (a, b) { IntLt(int(.Signed, .W8, a), int(.Signed, .W8, b)) };
+        let a = p.b.binder(Mark::Many, "a", nat_ty);
+        let b = p.b.binder(Mark::Many, "b", nat_ty);
+        let sort = p.b.sort();
+        let ty = p.b.pi(&[a, b], sort);
+        let mut sides = Vec::new();
+        for ix in [1, 0] {
+            let sign = p.b.ctor(signed);
+            let width = p.b.ctor(widths[0]);
+            let of = p.b.var(ix);
+            sides.push(p.call(int_of, &[sign, width, of]));
+        }
+        let body = p.call(int_lt, &sides);
+        let body = p.b.lam(&[a, b], body);
+        let less = p.b.define("Less", ty, body);
+
+        let builtins = p.b.signature.builtins_mut();
+        builtins.int = Some(int);
+        builtins.non_neg = Some(non_neg);
+        builtins.neg = Some(neg);
+        builtins.le = Some(le);
+        builtins.eq = Some(eq);
+        builtins.not = Some(not);
+        builtins.sign = Some(sign);
+        builtins.unsigned = Some(unsigned);
+        builtins.signed = Some(signed);
+        builtins.width = Some(width);
+        builtins.widths = widths.map(Some);
+        builtins.nat_of_u64 = Some(nat_of);
+        builtins.int_of = Some(int_of);
+        builtins.mul = Some(mul);
+        builtins.div = Some(div);
+        builtins.rem = Some(rem);
+        builtins.int_diff = Some(int_diff);
+        builtins.int_neg = Some(int_neg);
+        builtins.int_add = Some(int_add);
+        builtins.int_sub = Some(int_sub);
+        builtins.int_mul = Some(int_mul);
+        builtins.int_div = Some(int_div);
+        builtins.int_rem = Some(int_rem);
+        builtins.int_floor = Some(int_floor);
+        builtins.int_mod = Some(int_mod);
+        builtins.int_le = Some(int_le);
+        builtins.int_lt = Some(int_lt);
+
+        Fixture {
+            p,
+            nat_ty,
+            int_ty,
+            non_neg,
+            neg,
+            le,
+            eq,
+            not,
+            unsigned,
+            signed,
+            widths,
+            nat_of,
+            int_of,
+            mul,
+            div,
+            rem,
+            int_diff,
+            int_neg,
+            int_add,
+            int_sub,
+            int_mul,
+            int_div,
+            int_rem,
+            int_floor,
+            int_mod,
+            int_le,
+            int_lt,
+            less,
+        }
+    }
+
+    // ---- terms -------------------------------------------------------------
+
+    /// A local variable, by de Bruijn index.
+    fn var(&mut self, ix: u32) -> TermId {
+        self.p.b.var(ix)
+    }
+
+    /// A literal of type `Nat`.
+    fn nat(&mut self, value: u64) -> TermId {
+        self.p.b.nat_lit(value)
+    }
+
+    /// A literal of type `Int`: `.NonNeg(n)`, or `.Neg(n - 1)` for `-n`.
+    fn int(&mut self, value: i64) -> TermId {
+        let (ctor, field) = match value < 0 {
+            true => (self.neg, value.unsigned_abs() - 1),
+            false => (self.non_neg, value.unsigned_abs()),
+        };
+        let field = self.p.b.nat_lit(field);
+        let head = self.p.b.ctor(ctor);
+        self.p.b.app(head, &[field])
+    }
+
+    /// `.NonNeg(n)` of a term of type `Nat`.
+    fn non_neg(&mut self, n: TermId) -> TermId {
+        let head = self.p.b.ctor(self.non_neg);
+        self.p.b.app(head, &[n])
+    }
+
+    /// `nat(width, x)`, with the width by its place among the four.
+    fn nat_of(&mut self, width: usize, x: TermId) -> TermId {
+        let width = self.p.b.ctor(self.widths[width]);
+        self.p.call(self.nat_of, &[width, x])
+    }
+
+    /// `int(.Signed, width, x)`.
+    fn int_of(&mut self, width: usize, x: TermId) -> TermId {
+        let sign = self.p.b.ctor(self.signed);
+        let width = self.p.b.ctor(self.widths[width]);
+        self.p.call(self.int_of, &[sign, width, x])
+    }
+
+    /// `int(.Unsigned, width, x)`.
+    fn int_of_unsigned(&mut self, width: usize, x: TermId) -> TermId {
+        let sign = self.p.b.ctor(self.unsigned);
+        let width = self.p.b.ctor(self.widths[width]);
+        self.p.call(self.int_of, &[sign, width, x])
+    }
+
+    /// A call of one of the functions of the fixture.
+    fn call(&mut self, global: GlobalId, args: &[TermId]) -> TermId {
+        self.p.call(global, args)
+    }
+
+    /// `Le(a, b)`.
+    fn le(&mut self, a: TermId, b: TermId) -> TermId {
+        let head = self.p.b.type_con(self.le);
+        self.p.b.app(head, &[a, b])
+    }
+
+    /// `IntLe(x, y)`.
+    fn int_le(&mut self, x: TermId, y: TermId) -> TermId {
+        self.p.call(self.int_le, &[x, y])
+    }
+
+    /// `IntLt(x, y)`.
+    fn int_lt(&mut self, x: TermId, y: TermId) -> TermId {
+        self.p.call(self.int_lt, &[x, y])
+    }
+
+    /// `Eq(Int, x, y)`.
+    fn eq_int(&mut self, x: TermId, y: TermId) -> TermId {
+        let ty = self.int_ty;
+        let head = self.p.b.type_con(self.eq);
+        self.p.b.app(head, &[ty, x, y])
+    }
+
+    /// `Eq(Nat, a, b)`.
+    fn eq_nat(&mut self, a: TermId, b: TermId) -> TermId {
+        let ty = self.nat_ty;
+        let head = self.p.b.type_con(self.eq);
+        self.p.b.app(head, &[ty, a, b])
+    }
+
+    /// `Not(P)`.
+    fn not(&mut self, prop: TermId) -> TermId {
+        self.p.call(self.not, &[prop])
+    }
+
+    /// The goal `IntLe(term, 0)`, whose negation is the one fact
+    /// `term - 1 >= 0`: how a test reads one term of type `Int` with nothing
+    /// else in the problem.
+    fn reads_int(&mut self, term: TermId) -> TermId {
+        let zero = self.int(0);
+        self.int_le(term, zero)
+    }
+
+    /// The same for a term of type `Nat`, with the goal `Le(term, 0)`.
+    fn reads_nat(&mut self, term: TermId) -> TermId {
+        let zero = self.nat(0);
+        self.le(term, zero)
+    }
+
+    /// The context the terms are evaluated in.
+    fn take_cx(&mut self) -> (Cx, LevelGraph) {
+        let levels = self.p.b.level_graph();
+        (self.p.b.take_cx(), levels)
+    }
+}
+
+// ---- running one translation ------------------------------------------------
+
+/// The value, or a test that fails saying why.
+fn ok<T>(result: Result<T, CoreError>) -> T {
+    match result {
+        Ok(value) => value,
+        Err(error) => panic!("the core said: {error}"),
+    }
+}
+
+/// The value of a term that stands under `depth` variables.
+fn value(cx: &Cx, term: TermId, depth: u32) -> Value {
+    let env = (0..depth).fold(Env::empty(), |env, level| env.push(Value::var(Lvl(level))));
+    ok(eval(cx, &env, term))
+}
+
+/// The term `constant + sum of coefficient times unknown`.
+fn lin(constant: i64, terms: &[(u32, i64)]) -> Linear {
+    Linear::new(
+        BigInt::from(constant),
+        terms
+            .iter()
+            .map(|(unknown, coefficient)| (Unknown(*unknown), BigInt::from(*coefficient)))
+            .collect(),
+    )
+}
+
+/// `top - unknown >= 0`.
+fn at_most(unknown: u32, top: u64) -> Linear {
+    Linear::new(
+        BigInt::from(top),
+        vec![(Unknown(unknown), BigInt::from(-1))],
+    )
+}
+
+/// The problem of a goal and the types of its hypotheses, every value read
+/// under `depth` variables. The problem is checked before it is handed back.
+fn run(f: &mut Fixture, depth: u32, goal: TermId, hypotheses: &[TermId]) -> Translated {
+    let (mut cx, mut levels) = f.take_cx();
+    let goal = value(&cx, goal, depth);
+    let hypotheses: Vec<(TermId, Value)> = hypotheses
+        .iter()
+        .map(|ty| (*ty, value(&cx, *ty, depth)))
+        .collect();
+    let answer = ok(translate(
+        &mut cx,
+        &mut levels,
+        Lvl(depth),
+        &goal,
+        &hypotheses,
+    ));
+    match answer {
+        Ok(translated) => {
+            assert_eq!(translated.problem.check(), Ok(()));
+            assert_eq!(translated.kinds.len(), translated.unknowns.len());
+            assert_eq!(
+                translated.problem.unknowns as usize,
+                translated.unknowns.len()
+            );
+            translated
+        }
+        Err(reason) => panic!("the goal was not in the fragment: {reason:?}"),
+    }
+}
+
+/// The first fact of a problem.
+fn only_fact(out: &Translated) -> &Linear {
+    match out.problem.facts.first() {
+        Some(fact) => fact,
+        None => panic!("the problem has no fact"),
+    }
+}
+
+// ---- the bound of `nat` at every width --------------------------------------
+
+#[test]
+fn a_nat_is_below_pow2_of_the_width_of_its_type() {
+    for (width, top) in [(0, 255), (1, 65_535), (2, 4_294_967_295), (3, u64::MAX)] {
+        let mut f = Fixture::new();
+        let x = f.var(0);
+        let a = f.nat_of(width, x);
+        let goal = f.reads_nat(a);
+        let out = run(&mut f, 1, goal, &[]);
+        assert_eq!(out.kinds, vec![Kind::Atom]);
+        // `nat(x) <= 0` negated, then the bound of the type.
+        assert_eq!(
+            out.problem.facts,
+            vec![lin(-1, &[(0, 1)]), at_most(0, top)],
+            "width {width}"
+        );
+        assert_eq!(out.facts, vec![None, None]);
+    }
+}
+
+#[test]
+fn a_nat_at_a_width_that_is_not_closed_has_no_bound() {
+    let mut f = Fixture::new();
+    // The width is a variable, so the type of `x` is not known.
+    let width = f.var(1);
+    let x = f.var(0);
+    let a = f.p.call(f.nat_of, &[width, x]);
+    let goal = f.reads_nat(a);
+    let out = run(&mut f, 2, goal, &[]);
+    assert_eq!(out.kinds, vec![Kind::Atom]);
+    assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1)])]);
+}
+
+#[test]
+fn two_nats_of_two_widths_carry_each_its_own_bound() {
+    let mut f = Fixture::new();
+    let x = f.var(1);
+    let y = f.var(0);
+    let a = f.nat_of(0, x);
+    let b = f.nat_of(2, y);
+    let goal = f.le(a, b);
+    let out = run(&mut f, 2, goal, &[]);
+    assert_eq!(
+        out.problem.facts,
+        vec![
+            lin(-1, &[(0, 1), (1, -1)]),
+            at_most(0, 255),
+            at_most(1, 4_294_967_295),
+        ]
+    );
+}
+
+// ---- a product and a division by a literal ----------------------------------
+
+#[test]
+fn a_product_by_a_literal_is_a_multiple_on_either_side() {
+    for literal_first in [true, false] {
+        let mut f = Fixture::new();
+        let x = f.var(0);
+        let three = f.nat(3);
+        let product = match literal_first {
+            true => f.call(f.mul, &[three, x]),
+            false => f.call(f.mul, &[x, three]),
+        };
+        let goal = f.reads_nat(product);
+        let out = run(&mut f, 1, goal, &[]);
+        assert_eq!(out.kinds, vec![Kind::Atom]);
+        assert_eq!(only_fact(&out), &lin(-1, &[(0, 3)]));
+    }
+}
+
+#[test]
+fn a_product_of_two_terms_that_are_not_literals_is_one_atom() {
+    let mut f = Fixture::new();
+    let x = f.var(1);
+    let y = f.var(0);
+    let product = f.call(f.mul, &[x, y]);
+    let goal = f.reads_nat(product);
+    let out = run(&mut f, 2, goal, &[]);
+    // The product is the atom, and its two sides are not read.
+    assert_eq!(out.kinds, vec![Kind::Atom]);
+    assert_eq!(only_fact(&out), &lin(-1, &[(0, 1)]));
+}
+
+#[test]
+fn a_quotient_by_a_literal_is_an_unknown_with_two_plain_facts() {
+    let mut f = Fixture::new();
+    let x = f.var(0);
+    let four = f.nat(4);
+    let quotient = f.call(f.div, &[x, four]);
+    let goal = f.reads_nat(quotient);
+    let out = run(&mut f, 1, goal, &[]);
+    // `x` is read first, then the quotient `q` is named.
+    assert_eq!(out.kinds, vec![Kind::Atom, Kind::Quotient]);
+    assert_eq!(
+        out.problem.facts,
+        vec![
+            // `4q <= x` and `x <= 4q + 3`.
+            lin(0, &[(0, 1), (1, -4)]),
+            lin(3, &[(0, -1), (1, 4)]),
+            // `q <= 0` negated.
+            lin(-1, &[(1, 1)]),
+        ]
+    );
+    assert_eq!(out.facts, vec![None, None, None]);
+    assert!(out.problem.guarded.is_empty());
+}
+
+#[test]
+fn a_remainder_is_what_the_quotient_leaves_and_shares_its_unknown() {
+    let mut f = Fixture::new();
+    let x = f.var(0);
+    let four = f.nat(4);
+    let remainder = f.call(f.rem, &[x, four]);
+    let x = f.var(0);
+    let four = f.nat(4);
+    let quotient = f.call(f.div, &[x, four]);
+    let goal = f.le(remainder, quotient);
+    let out = run(&mut f, 1, goal, &[]);
+    assert_eq!(out.kinds, vec![Kind::Atom, Kind::Quotient]);
+    assert_eq!(
+        out.problem.facts,
+        vec![
+            lin(0, &[(0, 1), (1, -4)]),
+            lin(3, &[(0, -1), (1, 4)]),
+            // `x - 4q <= q` negated is `x - 4q - q - 1 >= 0`.
+            lin(-1, &[(0, 1), (1, -5)]),
+        ]
+    );
+}
+
+#[test]
+fn a_division_by_zero_is_total() {
+    let mut f = Fixture::new();
+    let x = f.var(0);
+    let zero = f.nat(0);
+    let quotient = f.call(f.div, &[x, zero]);
+    let x = f.var(0);
+    let zero = f.nat(0);
+    let remainder = f.call(f.rem, &[x, zero]);
+    // `div(x, 0)` is `0` and `rem(x, 0)` is `x`.
+    let goal = f.le(remainder, quotient);
+    let out = run(&mut f, 1, goal, &[]);
+    assert_eq!(out.kinds, vec![Kind::Atom]);
+    assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1)])]);
+}
+
+#[test]
+fn a_division_by_a_term_that_is_no_literal_is_an_atom() {
+    let mut f = Fixture::new();
+    let x = f.var(1);
+    let y = f.var(0);
+    let quotient = f.call(f.div, &[x, y]);
+    let goal = f.reads_nat(quotient);
+    let out = run(&mut f, 2, goal, &[]);
+    assert_eq!(out.kinds, vec![Kind::Atom]);
+    assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1)])]);
+}
+
+// ---- the orders of `Int` ----------------------------------------------------
+
+#[test]
+fn an_atom_of_type_int_is_the_difference_of_two_unknowns() {
+    let mut f = Fixture::new();
+    let x = f.var(0);
+    let goal = f.reads_int(x);
+    let out = run(&mut f, 1, goal, &[]);
+    // Neither unknown is below zero, and the difference is any integer.
+    assert_eq!(out.kinds, vec![Kind::Int, Kind::Below]);
+    assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1), (1, -1)])]);
+}
+
+#[test]
+fn int_le_is_one_fact_and_its_not_is_the_other_way_round() {
+    let mut f = Fixture::new();
+    let x = f.var(1);
+    let y = f.var(0);
+    let le = f.int_le(x, y);
+    let not_le = f.not(le);
+    let zero = f.int(0);
+    let other = f.int(0);
+    let goal = f.int_le(zero, other);
+    let out = run(&mut f, 2, goal, &[le, not_le]);
+    assert_eq!(
+        out.kinds,
+        vec![Kind::Int, Kind::Below, Kind::Int, Kind::Below]
+    );
+    assert_eq!(
+        out.problem.facts,
+        vec![
+            // `y - x >= 0`.
+            lin(0, &[(0, -1), (1, 1), (2, 1), (3, -1)]),
+            // `x - y - 1 >= 0`.
+            lin(-1, &[(0, 1), (1, -1), (2, -1), (3, 1)]),
+            // `0 <= 0` negated.
+            lin(-1, &[]),
+        ]
+    );
+    assert_eq!(out.facts, vec![Some(0), Some(1), None]);
+}
+
+#[test]
+fn int_lt_is_strict_by_one_and_its_not_is_int_le_turned() {
+    let mut f = Fixture::new();
+    let x = f.var(1);
+    let y = f.var(0);
+    let lt = f.int_lt(x, y);
+    let not_lt = f.not(lt);
+    let zero = f.int(0);
+    let other = f.int(0);
+    let goal = f.int_le(zero, other);
+    let out = run(&mut f, 2, goal, &[lt, not_lt]);
+    assert_eq!(
+        out.problem.facts,
+        vec![
+            // `y - x - 1 >= 0`.
+            lin(-1, &[(0, -1), (1, 1), (2, 1), (3, -1)]),
+            // `x - y >= 0`.
+            lin(0, &[(0, 1), (1, -1), (2, -1), (3, 1)]),
+            lin(-1, &[]),
+        ]
+    );
+}
+
+#[test]
+fn an_equation_between_integers_is_two_facts_and_its_not_is_a_difference() {
+    let mut f = Fixture::new();
+    let x = f.var(1);
+    let y = f.var(0);
+    let same = f.eq_int(x, y);
+    let differ = f.not(same);
+    let zero = f.int(0);
+    let other = f.int(0);
+    let goal = f.int_le(zero, other);
+    let out = run(&mut f, 2, goal, &[same, differ]);
+    let difference = lin(0, &[(0, 1), (1, -1), (2, -1), (3, 1)]);
+    assert_eq!(
+        out.problem.facts,
+        vec![difference.clone(), difference.negate(), lin(-1, &[])]
+    );
+    assert_eq!(out.problem.differ, vec![difference]);
+    assert_eq!(out.differ_from, vec![Some(1)]);
+}
+
+#[test]
+fn an_order_of_int_is_read_through_the_definition_that_gives_it() {
+    let mut f = Fixture::new();
+    let a = f.var(1);
+    let b = f.var(0);
+    let goal = f.call(f.less, &[a, b]);
+    let (cx, _) = f.take_cx();
+    let goal = value(&cx, goal, 2);
+    // `Less(a, b)` is `IntLt(int(a), int(b))` after one step.
+    let Some((strict, _, _)) = ok(int_order(&cx, &goal)) else {
+        panic!("the definition was not read as an order of `Int`");
+    };
+    assert!(strict);
+}
+
+#[test]
+fn a_type_that_is_no_order_of_int_is_not_read_as_one() {
+    let mut f = Fixture::new();
+    let a = f.var(1);
+    let b = f.var(0);
+    let le = f.le(a, b);
+    let a = f.var(1);
+    let b = f.var(0);
+    let same = f.eq_int(a, b);
+    let (cx, _) = f.take_cx();
+    for ty in [le, same] {
+        let ty = value(&cx, ty, 2);
+        assert!(ok(int_order(&cx, &ty)).is_none());
+    }
+}
+
+// ---- the terms of `Int` -----------------------------------------------------
+
+#[test]
+fn a_literal_of_either_sign_is_its_number() {
+    let mut f = Fixture::new();
+    let low = f.int(-3);
+    let high = f.int(5);
+    let goal = f.int_le(low, high);
+    let out = run(&mut f, 0, goal, &[]);
+    // `-3 <= 5` negated is `-3 - 5 - 1 >= 0`.
+    assert_eq!(out.problem.facts, vec![lin(-9, &[])]);
+    assert!(out.unknowns.is_empty());
+}
+
+#[test]
+fn non_neg_of_a_term_of_nat_is_that_term() {
+    let mut f = Fixture::new();
+    let x = f.var(0);
+    let a = f.nat_of(0, x);
+    let term = f.non_neg(a);
+    let goal = f.reads_int(term);
+    let out = run(&mut f, 1, goal, &[]);
+    // The unknown is the one of `nat(x)`, at least zero and bounded.
+    assert_eq!(out.kinds, vec![Kind::Atom]);
+    assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1)]), at_most(0, 255)]);
+}
+
+#[test]
+fn the_sum_the_difference_and_the_negation_are_interpreted() {
+    let mut f = Fixture::new();
+    let x = f.var(1);
+    let y = f.var(0);
+    let sum = f.call(f.int_add, &[x, y]);
+    let x = f.var(1);
+    let difference = f.call(f.int_sub, &[sum, x]);
+    let y = f.var(0);
+    let negation = f.call(f.int_neg, &[y]);
+    // `(x + y) - x - (-y)` is `2y`, and the difference is not truncated.
+    let term = f.call(f.int_sub, &[difference, negation]);
+    let goal = f.reads_int(term);
+    let out = run(&mut f, 2, goal, &[]);
+    assert_eq!(
+        out.kinds,
+        vec![Kind::Int, Kind::Below, Kind::Int, Kind::Below]
+    );
+    assert_eq!(out.problem.facts, vec![lin(-1, &[(2, 2), (3, -2)])]);
+    assert!(out.problem.guarded.is_empty());
+}
+
+#[test]
+fn the_difference_of_two_nats_is_not_truncated() {
+    let mut f = Fixture::new();
+    let x = f.var(1);
+    let y = f.var(0);
+    let a = f.nat_of(3, x);
+    let b = f.nat_of(3, y);
+    let term = f.call(f.int_diff, &[a, b]);
+    let goal = f.reads_int(term);
+    let out = run(&mut f, 2, goal, &[]);
+    assert_eq!(out.kinds, vec![Kind::Atom, Kind::Atom]);
+    assert_eq!(only_fact(&out), &lin(-1, &[(0, 1), (1, -1)]));
+    assert!(out.problem.guarded.is_empty());
+}
+
+#[test]
+fn a_product_of_an_int_by_a_literal_of_either_sign_is_a_multiple() {
+    for (by, literal_first) in [(3, true), (3, false), (-2, true), (-2, false)] {
+        let mut f = Fixture::new();
+        let x = f.var(0);
+        let literal = f.int(by);
+        let product = match literal_first {
+            true => f.call(f.int_mul, &[literal, x]),
+            false => f.call(f.int_mul, &[x, literal]),
+        };
+        let goal = f.reads_int(product);
+        let out = run(&mut f, 1, goal, &[]);
+        assert_eq!(out.kinds, vec![Kind::Int, Kind::Below]);
+        assert_eq!(only_fact(&out), &lin(-1, &[(0, by), (1, -by)]));
+    }
+}
+
+#[test]
+fn a_product_of_two_ints_that_are_not_literals_is_one_atom() {
+    let mut f = Fixture::new();
+    let x = f.var(1);
+    let y = f.var(0);
+    let product = f.call(f.int_mul, &[x, y]);
+    let goal = f.reads_int(product);
+    let out = run(&mut f, 2, goal, &[]);
+    assert_eq!(out.kinds, vec![Kind::Int, Kind::Below]);
+    assert_eq!(only_fact(&out), &lin(-1, &[(0, 1), (1, -1)]));
+}
+
+#[test]
+fn the_same_atom_of_type_int_written_twice_is_one_pair_of_unknowns() {
+    let mut f = Fixture::new();
+    let x = f.var(0);
+    let other = f.var(0);
+    let goal = f.int_lt(x, other);
+    let out = run(&mut f, 1, goal, &[]);
+    assert_eq!(out.kinds, vec![Kind::Int, Kind::Below]);
+    // `x < x` negated is `x - x >= 0`.
+    assert_eq!(out.problem.facts, vec![lin(0, &[])]);
+}
+
+// ---- `int(x)` ---------------------------------------------------------------
+
+#[test]
+fn an_int_of_a_signed_type_is_one_unknown_above_the_lowest_value() {
+    for (width, kind, lowest, top) in [
+        (0, Width::W8, 128i64, 255u64),
+        (1, Width::W16, 32_768, 65_535),
+        (2, Width::W32, 2_147_483_648, 4_294_967_295),
+    ] {
+        let mut f = Fixture::new();
+        let x = f.var(0);
+        let a = f.int_of(width, x);
+        let goal = f.reads_int(a);
+        let out = run(&mut f, 1, goal, &[]);
+        assert_eq!(out.kinds, vec![Kind::IntOf(kind)]);
+        assert_eq!(
+            out.problem.facts,
+            vec![
+                // `int(x) <= 0` negated, with `int(x)` as `u - lowest`.
+                lin(-lowest - 1, &[(0, 1)]),
+                // `u <= 2^w - 1`, which is `int(x) < 2^(w - 1)`.
+                at_most(0, top),
+            ]
+        );
+    }
+}
+
+#[test]
+fn an_int_of_a_type_of_64_bits_goes_from_minus_2_to_the_63() {
+    let mut f = Fixture::new();
+    let x = f.var(0);
+    let a = f.int_of(3, x);
+    let goal = f.reads_int(a);
+    let out = run(&mut f, 1, goal, &[]);
+    let lowest = BigInt::from(1u8) << 63u32;
+    assert_eq!(
+        out.problem.facts,
+        vec![
+            Linear::new(-lowest - 1, vec![(Unknown(0), BigInt::from(1))]),
+            at_most(0, u64::MAX),
+        ]
+    );
+}
+
+#[test]
+fn an_int_of_an_unsigned_type_is_the_unknown_of_its_nat() {
+    let mut f = Fixture::new();
+    let x = f.var(0);
+    let as_int = f.int_of_unsigned(1, x);
+    let x = f.var(0);
+    let as_nat = f.nat_of(1, x);
+    let as_nat = f.non_neg(as_nat);
+    let goal = f.eq_int(as_int, as_nat);
+    let out = run(&mut f, 1, goal, &[]);
+    assert_eq!(out.kinds, vec![Kind::Atom]);
+    // The two sides are one term, so the difference is zero.
+    assert_eq!(out.problem.differ, vec![lin(0, &[])]);
+    assert_eq!(out.problem.facts, vec![at_most(0, 65_535)]);
+}
+
+#[test]
+fn an_int_at_keys_that_are_not_closed_is_an_atom_with_no_bound() {
+    let mut f = Fixture::new();
+    let sign = f.var(2);
+    let width = f.var(1);
+    let x = f.var(0);
+    let a = f.call(f.int_of, &[sign, width, x]);
+    let goal = f.reads_int(a);
+    let out = run(&mut f, 3, goal, &[]);
+    assert_eq!(out.kinds, vec![Kind::Int, Kind::Below]);
+    assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1), (1, -1)])]);
+}
+
+#[test]
+fn a_sum_of_two_ints_of_a_signed_type_is_read_with_both_bounds() {
+    let mut f = Fixture::new();
+    let x = f.var(1);
+    let y = f.var(0);
+    let a = f.int_of(0, x);
+    let b = f.int_of(0, y);
+    let sum = f.call(f.int_add, &[a, b]);
+    // The sum is below one past the highest value of the type.
+    let high = f.int(128);
+    let goal = f.int_lt(sum, high);
+    let out = run(&mut f, 2, goal, &[]);
+    assert_eq!(
+        out.kinds,
+        vec![Kind::IntOf(Width::W8), Kind::IntOf(Width::W8)]
+    );
+    assert_eq!(
+        out.problem.facts,
+        vec![
+            // `a + b < 128` negated is `a + b - 128 >= 0`, with each of the
+            // two as its unknown less 128.
+            lin(-384, &[(0, 1), (1, 1)]),
+            at_most(0, 255),
+            at_most(1, 255),
+        ]
+    );
+    // Both at 255 solve it: 127 + 127 does not fit the type.
+    let values: Vec<Rational> = [255u64, 255]
+        .iter()
+        .map(|value| Rational::from(BigInt::from(*value)))
+        .collect();
+    assert!(out.problem.holds(&values));
+}
+
+// ---- a division of `Int` by a literal ---------------------------------------
+
+#[test]
+fn a_quotient_rounded_down_is_a_pair_of_unknowns_with_two_plain_facts() {
+    let mut f = Fixture::new();
+    let x = f.var(0);
+    let four = f.nat(4);
+    let quotient = f.call(f.int_floor, &[x, four]);
+    let goal = f.reads_int(quotient);
+    let out = run(&mut f, 1, goal, &[]);
+    assert_eq!(
+        out.kinds,
+        vec![Kind::Int, Kind::Below, Kind::Floor, Kind::Below]
+    );
+    assert_eq!(
+        out.problem.facts,
+        vec![
+            // `4q <= x` and `x <= 4q + 3`.
+            lin(0, &[(0, 1), (1, -1), (2, -4), (3, 4)]),
+            lin(3, &[(0, -1), (1, 1), (2, 4), (3, -4)]),
+            lin(-1, &[(2, 1), (3, -1)]),
+        ]
+    );
+    assert!(out.problem.guarded.is_empty());
+}
+
+#[test]
+fn what_a_quotient_rounded_down_leaves_is_a_nat_read_through_it() {
+    let mut f = Fixture::new();
+    let x = f.var(0);
+    let four = f.nat(4);
+    let left = f.call(f.int_mod, &[x, four]);
+    let goal = f.reads_nat(left);
+    let out = run(&mut f, 1, goal, &[]);
+    assert_eq!(
+        out.kinds,
+        vec![Kind::Int, Kind::Below, Kind::Floor, Kind::Below]
+    );
+    // `x - 4q <= 0` negated.
+    assert_eq!(
+        out.problem.facts.last(),
+        Some(&lin(-1, &[(0, 1), (1, -1), (2, -4), (3, 4)]))
+    );
+}
+
+#[test]
+fn a_quotient_rounded_towards_zero_is_two_guarded_facts() {
+    let mut f = Fixture::new();
+    let x = f.var(0);
+    let four = f.int(4);
+    let quotient = f.call(f.int_div, &[x, four]);
+    let goal = f.reads_int(quotient);
+    let out = run(&mut f, 1, goal, &[]);
+    assert_eq!(
+        out.kinds,
+        vec![Kind::Int, Kind::Below, Kind::Towards, Kind::Below]
+    );
+    let x = lin(0, &[(0, 1), (1, -1)]);
+    assert_eq!(
+        out.problem.guarded,
+        vec![
+            // When `x >= 0`: `4q <= x <= 4q + 3`.
+            Guarded {
+                guard: x.clone(),
+                then: vec![
+                    lin(0, &[(0, 1), (1, -1), (2, -4), (3, 4)]),
+                    lin(3, &[(0, -1), (1, 1), (2, 4), (3, -4)]),
+                ],
+            },
+            // When `x < 0`: `4q - 3 <= x <= 4q`.
+            Guarded {
+                guard: lin(-1, &[(0, -1), (1, 1)]),
+                then: vec![
+                    lin(0, &[(0, -1), (1, 1), (2, 4), (3, -4)]),
+                    lin(3, &[(0, 1), (1, -1), (2, -4), (3, 4)]),
+                ],
+            },
+        ]
+    );
+    assert_eq!(out.problem.facts, vec![lin(-1, &[(2, 1), (3, -1)])]);
+}
+
+#[test]
+fn a_quotient_by_a_literal_below_zero_has_the_other_sign_and_the_same_remainder() {
+    let mut f = Fixture::new();
+    let x = f.var(0);
+    let by = f.int(-4);
+    let quotient = f.call(f.int_div, &[x, by]);
+    let x = f.var(0);
+    let by = f.int(-4);
+    let remainder = f.call(f.int_rem, &[x, by]);
+    let goal = f.int_le(quotient, remainder);
+    let out = run(&mut f, 1, goal, &[]);
+    // One quotient, by the distance of the literal from zero.
+    assert_eq!(
+        out.kinds,
+        vec![Kind::Int, Kind::Below, Kind::Towards, Kind::Below]
+    );
+    assert_eq!(out.problem.guarded.len(), 2);
+    // `-q <= x - 4q` negated is `-q - (x - 4q) - 1 >= 0`.
+    assert_eq!(
+        out.problem.facts,
+        vec![lin(-1, &[(0, -1), (1, 1), (2, 3), (3, -3)])]
+    );
+}
+
+#[test]
+fn a_division_of_an_int_by_zero_is_total() {
+    let mut f = Fixture::new();
+    let x = f.var(0);
+    let zero = f.int(0);
+    let quotient = f.call(f.int_div, &[x, zero]);
+    let x = f.var(0);
+    let zero = f.int(0);
+    let remainder = f.call(f.int_rem, &[x, zero]);
+    // `int_div(x, 0)` is `0` and `int_rem(x, 0)` is `x`.
+    let goal = f.int_le(remainder, quotient);
+    let out = run(&mut f, 1, goal, &[]);
+    assert_eq!(out.kinds, vec![Kind::Int, Kind::Below]);
+    assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1), (1, -1)])]);
+    assert!(out.problem.guarded.is_empty());
+}
+
+// ---- what a model gives an atom ---------------------------------------------
+
+#[test]
+fn a_model_gives_an_atom_of_type_int_the_integer_its_unknowns_stand_for() {
+    let mut f = Fixture::new();
+    let x = f.var(1);
+    let y = f.var(0);
+    let a = f.int_of(0, y);
+    let goal = f.int_le(x, a);
+    let hypothesis = {
+        let n = f.var(0);
+        let n = f.nat_of(0, n);
+        let zero = f.nat(0);
+        f.eq_nat(n, zero)
+    };
+    let out = run(&mut f, 2, goal, &[hypothesis]);
+    assert_eq!(
+        out.kinds,
+        vec![Kind::Atom, Kind::Int, Kind::Below, Kind::IntOf(Width::W8)]
+    );
+    let values: Vec<Rational> = [7i64, 2, 5, 28]
+        .iter()
+        .map(|value| Rational::from(BigInt::from(*value)))
+        .collect();
+    let number = |value: i64| Some(Rational::from(BigInt::from(value)));
+    assert_eq!(out.value_of(0, &values), number(7));
+    // `2 - 5`, and `28 - 128`.
+    assert_eq!(out.value_of(1, &values), number(-3));
+    assert_eq!(out.value_of(2, &values), None);
+    assert_eq!(out.value_of(3, &values), number(-100));
+    assert_eq!(out.value_of(4, &values), None);
+}
