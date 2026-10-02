@@ -277,6 +277,75 @@ pub struct Decide<'a> {
     /// For each binder of the hole being decided, the text of the fact it
     /// holds when the program cannot name it: how its report writes it.
     by_origin: RefCell<Vec<Option<String>>>,
+    /// What the holes decided before this one read of the scope, when it is
+    /// kept.
+    reads: Option<&'a crate::reads::Reads>,
+}
+
+/// What the steps of the contents read of one hypothesis, added to `read`:
+/// its type, or the sides of the equation it is.
+fn read_of_a_fact(
+    cx: &mut Cx,
+    names: &ContentNames,
+    known: &Value,
+    read: &mut Vec<Value>,
+) -> Result<(), CoreError> {
+    // A hypothesis that says a read is a constructor has brought it
+    // there: `Eq(.Init(got), content_at(cells, i))`, which a read at
+    // an index leaves, asks no step.
+    if let Some((_, left, right)) = sides_of_equation(cx, known)? {
+        for (one, other) in [(&left, &right), (&right, &left)] {
+            let stands = matches!(
+                force_at_with(cx, one.clone(), 0, Unfolding::No)?,
+                Value::Ctor(..) | Value::Nat(_)
+            );
+            let other = force_at_with(cx, other.clone(), 0, Unfolding::No)?;
+            let reads = global_call(&other)
+                .is_some_and(|(id, _)| id == names.content_at || id == names.length);
+            if !(stands && reads) {
+                read.push(other);
+            }
+        }
+        return Ok(());
+    }
+    read.push(known.clone());
+    Ok(())
+}
+
+/// Whether a type holds no unknown: what is read of it is read of what it
+/// stays.
+fn fixed(cx: &mut Cx, depth: Lvl, ty: &Value) -> bool {
+    quote(cx, depth, ty, QuoteMode::Folded).is_ok_and(|term| has_unsolved_meta(cx, term).is_none())
+}
+
+/// Whether a value that was kept is the value of a term under `depth`
+/// binders, as the two are written there. The read is not counted as work
+/// of the definition, and the terms it writes are taken back.
+fn same_value(cx: &mut Cx, depth: Lvl, kept: &Value, term: TermId) -> bool {
+    let env = &fresh_env(depth);
+    let left = cx.work_left();
+    let mark = cx.store().mark();
+    let written = |cx: &mut Cx, value: &Value| {
+        let term = quote(cx, depth, value, QuoteMode::Folded).ok()?;
+        let names = |name: Name| name.0.to_string();
+        Some(lus_core::print::print_term(
+            cx.store(),
+            cx.signature(),
+            &names,
+            term,
+        ))
+    };
+    let same = match eval_at(cx, env, term, 0) {
+        Ok(now) => {
+            let now = written(cx, &now);
+            now.is_none() || now == written(cx, kept)
+        }
+        // A read the limit of work cuts short says nothing.
+        Err(_) => true,
+    };
+    cx.set_work(left);
+    cx.store_mut().rewind(mark);
+    same
 }
 
 /// The name a binding the checker made carries, which prints as `_`.
@@ -317,7 +386,20 @@ impl<'a> Decide<'a> {
             base,
             budget: lus_decide::omega::BUDGET,
             by_origin: RefCell::new(Vec::new()),
+            reads: None,
         }
+    }
+
+    /// The same solver, which keeps what it reads of the scope of a hole
+    /// for the holes after it.
+    pub fn keeping(mut self, reads: &'a crate::reads::Reads) -> Decide<'a> {
+        self.reads = Some(reads);
+        self
+    }
+
+    /// What is kept, where it may be read: no local definition is in force.
+    fn kept(&self, cx: &Cx) -> Option<&'a crate::reads::Reads> {
+        self.reads.filter(|reads| reads.stands(cx))
     }
 
     /// The same solver with a budget of work of the caller's own, where it
@@ -660,6 +742,9 @@ struct Fact {
     /// it can be written again under more binders than the scope has.
     value: Value,
     ty: Value,
+    /// Which local of the scope it is, when what is read of its type is
+    /// kept by that local.
+    local: Option<u64>,
 }
 
 impl Decide<'_> {
@@ -801,19 +886,39 @@ impl Decide<'_> {
             unexplained: Cell::new(false),
         };
         // The type of binder `i` stands under the binders before it.
+        let mut before = Env::empty();
         for (at, ty) in parts.types.iter().enumerate() {
-            let here = Lvl(u32::try_from(at).unwrap_or(u32::MAX));
-            scope.types.push(eval_at(cx, &fresh_env(here), *ty, 0)?);
+            let here = u32::try_from(at).unwrap_or(u32::MAX);
+            let value = eval_at(cx, &before, *ty, 0)?;
+            scope.types.push(value);
+            before = before.push(Value::var(Lvl(here)));
         }
         match site {
             // The hypotheses were read where the `_` was written, so they hold
             // the fields of records and the equations of operators as well.
             Some(site) => {
+                // The values of a hypothesis that were kept with its local
+                // are the values of its two terms, where no branch defines
+                // a variable they would be read under.
+                let kept = self.kept(cx).is_some();
                 for hypothesis in &site.hypotheses {
-                    let (Some(ty), Some(value)) = (
-                        value_of(cx, arity, hypothesis.ty),
-                        value_of(cx, arity, hypothesis.term),
-                    ) else {
+                    let held = hypothesis.kept.as_ref().filter(|_| kept);
+                    let read = match held {
+                        Some(held) => {
+                            debug_assert!(
+                                !crate::tokens::tried()
+                                    || (same_value(cx, arity, &held.ty, hypothesis.ty)
+                                        && same_value(cx, arity, &held.value, hypothesis.term)),
+                                "what was kept of a hypothesis is not what its terms say"
+                            );
+                            (Some(held.ty.clone()), Some(held.value.clone()))
+                        }
+                        None => (
+                            value_of(cx, arity, hypothesis.ty),
+                            value_of(cx, arity, hypothesis.term),
+                        ),
+                    };
+                    let (Some(ty), Some(value)) = read else {
                         continue;
                     };
                     // The term was written where the `_` stood, before the
@@ -835,6 +940,7 @@ impl Decide<'_> {
                         term,
                         value,
                         ty,
+                        local: held.map(|held| held.local),
                     });
                 }
             }
@@ -863,6 +969,7 @@ impl Decide<'_> {
                         term,
                         value: Value::var(here),
                         ty: value,
+                        local: None,
                     });
                 }
             }
@@ -892,30 +999,50 @@ impl Decide<'_> {
         let Some(names) = ContentNames::from_builtins(&builtins) else {
             return Ok(());
         };
+        // A hypothesis whose type holds no read gives the steps nothing,
+        // in any hole: that is kept, and it is not read again.
+        let kept = self.kept(cx);
         let mut read = vec![scope.goal.clone()];
         for at in 0..scope.facts.len() {
-            let Some(known) = scope.facts.get(at).map(|fact| fact.ty.clone()) else {
+            let Some((known, local)) = scope
+                .facts
+                .get(at)
+                .map(|fact| (fact.ty.clone(), fact.local))
+            else {
                 continue;
             };
-            // A hypothesis that says a read is a constructor has brought it
-            // there: `Eq(.Init(got), content_at(cells, i))`, which a read at
-            // an index leaves, asks no step.
-            if let Some((_, left, right)) = sides_of_equation(cx, &known)? {
-                for (one, other) in [(&left, &right), (&right, &left)] {
-                    let stands = matches!(
-                        force_at_with(cx, one.clone(), 0, Unfolding::No)?,
-                        Value::Ctor(..) | Value::Nat(_)
-                    );
-                    let other = force_at_with(cx, other.clone(), 0, Unfolding::No)?;
-                    let reads = global_call(&other)
-                        .is_some_and(|(id, _)| id == names.content_at || id == names.length);
-                    if !(stands && reads) {
-                        read.push(other);
-                    }
-                }
+            let keeps = kept.zip(local);
+            if let Some((reads, local)) = keeps
+                && reads.fact(local).no_read == Some(true)
+            {
+                debug_assert!(
+                    !crate::tokens::tried() || {
+                        let left = cx.work_left();
+                        let mark = cx.store().mark();
+                        let mut now = Vec::new();
+                        let read = read_of_a_fact(cx, &names, &known, &mut now)
+                            .and_then(|()| cells::reads_none(cx, &names, &now));
+                        cx.set_work(left);
+                        cx.store_mut().rewind(mark);
+                        read.unwrap_or(true)
+                    },
+                    "a hypothesis that was kept as holding no read holds one"
+                );
                 continue;
             }
-            read.push(known);
+            let from = read.len();
+            read_of_a_fact(cx, &names, &known, &mut read)?;
+            if let Some((reads, local)) = keeps
+                && fixed(cx, scope.depth, &known)
+            {
+                let none = cells::reads_none(cx, &names, read.get(from..).unwrap_or_default())?;
+                reads.keep_fact(local, |read| read.no_read = Some(none));
+            }
+        }
+        // With no read in the goal or in a hypothesis, the steps prove
+        // nothing.
+        if cells::reads_none(cx, &names, &read)? {
+            return Ok(());
         }
         let known: Vec<(TermId, Value)> = scope
             .facts
@@ -970,6 +1097,7 @@ impl Decide<'_> {
                             term,
                             value,
                             ty,
+                            local: None,
                         },
                     );
                     scope.held = scope.held.saturating_add(1);
@@ -979,6 +1107,7 @@ impl Decide<'_> {
                     term,
                     value,
                     ty,
+                    local: None,
                 }),
             }
         }
@@ -1018,6 +1147,7 @@ impl Decide<'_> {
                     term,
                     value: Value::var(level),
                     ty: binder.ty.clone(),
+                    local: None,
                 });
             }
             scope.goal = close_body(cx, &closure, &fresh, 0)?;
@@ -2982,14 +3112,50 @@ impl Decide<'_> {
 
     /// Every hypothesis of a hole as `name: type`, which is what a report and
     /// a dump show.
+    ///
+    /// The text of a type is the same in every hole its hypothesis stands
+    /// in, where no branch defines a variable, no binder is written by the
+    /// fact it holds, and no two binders share a name: a print tells a
+    /// name that a later binder hides from that binder's.
     fn shown_facts(&self, cx: &mut Cx, scope: &Scope) -> Result<Vec<String>, CoreError> {
+        let plain = self.by_origin.borrow().iter().all(Option::is_none) && {
+            let mut names: Vec<Name> = scope.names.clone();
+            names.sort();
+            names.windows(2).all(|pair| pair[0] != pair[1])
+        };
+        let kept = self.kept(cx).filter(|_| plain);
         let mut found = Vec::with_capacity(scope.facts.len());
         for at in 0..scope.facts.len() {
             let Some(fact) = scope.facts.get(at) else {
                 continue;
             };
-            let (text, ty) = (fact.text.clone(), fact.ty.clone());
-            let shown = self.show(cx, scope, &ty)?;
+            let (text, ty, local) = (fact.text.clone(), fact.ty.clone(), fact.local);
+            let shown = match kept.zip(local) {
+                Some((reads, local)) => match reads.fact(local).shown {
+                    Some(shown) => {
+                        debug_assert!(
+                            !crate::tokens::tried() || {
+                                let left = cx.work_left();
+                                let mark = cx.store().mark();
+                                let now = self.show(cx, scope, &ty);
+                                cx.set_work(left);
+                                cx.store_mut().rewind(mark);
+                                now.map_or(true, |now| now == shown)
+                            },
+                            "what was kept of the text of a hypothesis is not its text"
+                        );
+                        shown
+                    }
+                    None => {
+                        let shown = self.show(cx, scope, &ty)?;
+                        if fixed(cx, scope.depth, &ty) {
+                            reads.keep_fact(local, |read| read.shown = Some(shown.clone()));
+                        }
+                        shown
+                    }
+                },
+                None => self.show(cx, scope, &ty)?,
+            };
             found.push(format!("{text}: {shown}"));
         }
         Ok(found)

@@ -662,6 +662,9 @@ pub struct Ctx<'s> {
     /// The work the search of one goal of 3.1 may do, where a test lowers
     /// it: a goal that passes it is LUS9003 (`lang.md` 3.1).
     hole_budget: Option<u64>,
+    /// What the decisions of the holes read of their scopes
+    /// (`lang.md` 3.1).
+    hole_reads: crate::reads::Reads,
     /// The most calls the checking of one definition applied so far.
     most_work: Cell<u64>,
     /// How many locals came into scope in the run.
@@ -849,6 +852,7 @@ impl<'s> Ctx<'s> {
             asks_holes_in_place: false,
             asked_in_place: Vec::new(),
             hole_budget: None,
+            hole_reads: crate::reads::Reads::default(),
             most_work: Cell::new(0),
             pushes: 0,
             binder_types: BTreeMap::new(),
@@ -1685,6 +1689,7 @@ impl<'s> Ctx<'s> {
     /// Drops every local. A definition starts with none.
     pub fn clear_locals(&mut self) {
         self.locals.clear();
+        self.hole_reads.clear();
         // No local of the definition before this one comes back.
         self.binder_types.clear();
         self.opened.clear();
@@ -2521,10 +2526,13 @@ impl<'s> Ctx<'s> {
                 hole_sites,
                 found_holes,
                 hole_budget,
+                hole_reads,
                 texts,
                 ..
             } = self;
-            let mut holes = Decide::new(hole_sites, found_holes, texts, base).within(*hole_budget);
+            let mut holes = Decide::new(hole_sites, found_holes, texts, base)
+                .within(*hole_budget)
+                .keeping(hole_reads);
             let solved = crate::unify::HoleSolver::solve(&mut holes, cx, levels, meta);
             self.enter_scope(here);
             if solved? {
@@ -2584,10 +2592,13 @@ impl<'s> Ctx<'s> {
             hole_sites,
             found_holes,
             hole_budget,
+            hole_reads,
             texts,
             ..
         } = self;
-        let mut holes = Decide::new(hole_sites, found_holes, texts, base).within(*hole_budget);
+        let mut holes = Decide::new(hole_sites, found_holes, texts, base)
+            .within(*hole_budget)
+            .keeping(hole_reads);
         let answered = holes.ask(cx, levels, closed, &site);
         self.enter_scope(here);
         let proof = match answered? {
@@ -3067,10 +3078,13 @@ impl<'s> Ctx<'s> {
             hole_sites,
             found_holes,
             hole_budget,
+            hole_reads,
             texts,
             ..
         } = self;
-        let mut holes = Decide::new(hole_sites, found_holes, texts, base).within(*hole_budget);
+        let mut holes = Decide::new(hole_sites, found_holes, texts, base)
+            .within(*hole_budget)
+            .keeping(hole_reads);
         Ok(holes.attempt(cx, levels, sites)?)
     }
 
@@ -3140,10 +3154,13 @@ impl<'s> Ctx<'s> {
             hole_sites,
             found_holes,
             hole_budget,
+            hole_reads,
             texts,
             ..
         } = self;
-        let mut holes = Decide::new(hole_sites, found_holes, texts, base).within(*hole_budget);
+        let mut holes = Decide::new(hole_sites, found_holes, texts, base)
+            .within(*hole_budget)
+            .keeping(hole_reads);
         let ended = unifier.decide(cx, levels, &mut holes);
         // A hole that was not decided leaves its metavariable unsolved, so the
         // unifier answers `Unsolved` for the very hole that has a better error
@@ -3217,10 +3234,13 @@ impl<'s> Ctx<'s> {
             hole_sites,
             found_holes,
             hole_budget,
+            hole_reads,
             texts,
             ..
         } = self;
-        let mut holes = Decide::new(hole_sites, found_holes, texts, base).within(*hole_budget);
+        let mut holes = Decide::new(hole_sites, found_holes, texts, base)
+            .within(*hole_budget)
+            .keeping(hole_reads);
         for meta in metas {
             if cx.metas().is_solved(meta) {
                 continue;
@@ -3349,6 +3369,8 @@ impl<'s> Ctx<'s> {
         } = checkpoint;
         self.requests = requests;
         self.memory = memory;
+        // A term or an unknown that what is kept names is handed out again.
+        self.hole_reads.clear();
         self.module = module;
         self.statement = statement;
         self.cx.store_mut().rewind(store);

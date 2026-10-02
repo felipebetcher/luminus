@@ -27,6 +27,8 @@
 //! local of such a type is erased whatever mark the source put on it, and the
 //! marks of a context are mostly inferred and not written.
 
+use std::rc::Rc;
+
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, Unfolding, force_at_with};
 use lus_core::ids::GlobalId;
@@ -51,6 +53,9 @@ pub struct Hypothesis {
     pub term: TermId,
     /// What it proves, under the same binders.
     pub ty: TermId,
+    /// The local it is and the values of the two terms, when they are kept
+    /// with that local.
+    pub(crate) kept: Option<Rc<crate::tokens::FactKept>>,
 }
 
 /// Where a local with no name comes from. A fact the program cannot name is
@@ -241,8 +246,9 @@ pub fn in_scope(ctx: &mut Ctx, site: &HoleSite, goal: Option<&Value>) -> InScope
                 continue;
             };
             let text = origin_text(ctx, origin);
+            let root = Root::of(true, at, &local, &defs);
             let at = (term, &value, &local.ty);
-            gather(ctx, site, &mut found, at, text, (0, Some(true)));
+            gather(ctx, site, &mut found, at, text, root);
             continue;
         }
         // Any other local with no name is one the checker made, such as the
@@ -256,8 +262,9 @@ pub fn in_scope(ctx: &mut Ctx, site: &HoleSite, goal: Option<&Value>) -> InScope
         };
         let text = ctx.text_of(local.name);
         let is = crate::tokens::is_goal_form(ctx, at, &local, &defs);
+        let root = Root::of(is, at, &local, &defs);
         let at = (term, &value, &local.ty);
-        gather(ctx, site, &mut found, at, text, (0, Some(is)));
+        gather(ctx, site, &mut found, at, text, root);
     }
     // The facts read so far say what the hole speaks of: a stated fact is
     // no part of that.
@@ -292,10 +299,40 @@ pub fn in_scope(ctx: &mut Ctx, site: &HoleSite, goal: Option<&Value>) -> InScope
             continue;
         };
         let text = ctx.text_of(local.name);
+        let root = Root::of(true, at, &local, &defs);
         let at = (term, &value, &local.ty);
-        gather(ctx, site, &mut found, at, text, (0, Some(true)));
+        gather(ctx, site, &mut found, at, text, root);
     }
     found
+}
+
+/// Where a value that is gathered stands: how many fields deep, and, for a
+/// local itself, whether its type is a goal form and which local it is.
+#[derive(Clone, Copy)]
+struct Root<'a> {
+    depth: u32,
+    is: Option<bool>,
+    local: Option<(usize, &'a Local, &'a crate::tokens::Defs)>,
+}
+
+impl<'a> Root<'a> {
+    /// A local of the scope, at its place.
+    fn of(is: bool, at: usize, local: &'a Local, defs: &'a crate::tokens::Defs) -> Root<'a> {
+        Root {
+            depth: 0,
+            is: Some(is),
+            local: Some((at, local, defs)),
+        }
+    }
+
+    /// A field, `depth` fields deep.
+    fn field(depth: u32) -> Root<'a> {
+        Root {
+            depth,
+            is: None,
+            local: None,
+        }
+    }
 }
 
 /// How many values one search for a name reads. A scope that takes more is
@@ -432,7 +469,7 @@ fn facts_of_a_statement(ctx: &mut Ctx, site: &HoleSite, out: &mut InScope, local
             out,
             (term, &field_value, &field_ty),
             text,
-            (0, None),
+            Root::field(0),
         );
     }
 }
@@ -462,17 +499,16 @@ fn root_of(ctx: &mut Ctx, site: &HoleSite, local: &Local) -> Option<(TermId, Val
 }
 
 /// One value of the scope: the fact itself when its type is a goal form, and
-/// the fields of a record otherwise (`lang.md` 2.10). `depth` is how many
-/// fields deep the value is, and `is` whether its type is a goal form, when
-/// the caller read it.
+/// the fields of a record otherwise (`lang.md` 2.10).
 fn gather(
     ctx: &mut Ctx,
     site: &HoleSite,
     out: &mut InScope,
     at: (TermId, &Value, &Value),
     text: String,
-    (depth, is): (u32, Option<bool>),
+    root: Root<'_>,
 ) {
+    let Root { depth, is, local } = root;
     if out.hypotheses.len() >= MAX_HYPOTHESES {
         out.note(format!(
             "the hypotheses after the {MAX_HYPOTHESES}th were not read"
@@ -482,7 +518,7 @@ fn gather(
     let (term, value, ty) = at;
     if is.unwrap_or_else(|| decides_a_hole(ctx.cx(), ty, 0).is_some()) {
         // A proof holds no field a hole would read, so this is the leaf.
-        if let Some(hypothesis) = moved(ctx, site, text, value, ty) {
+        if let Some(hypothesis) = moved(ctx, site, text, (value, ty), local) {
             out.hypotheses.push(hypothesis);
         }
         return;
@@ -516,7 +552,7 @@ fn gather(
             out,
             (term, &field_value, &field_ty),
             format!("{text}.{name}"),
-            (depth.saturating_add(1), None),
+            Root::field(depth.saturating_add(1)),
         );
     }
 }
@@ -552,21 +588,105 @@ fn moved(
     ctx: &mut Ctx,
     site: &HoleSite,
     text: String,
-    value: &Value,
-    ty: &Value,
+    (value, ty): (&Value, &Value),
+    local: Option<(usize, &Local, &crate::tokens::Defs)>,
 ) -> Option<Hypothesis> {
-    let term = under_the_binders(ctx, site, value)?;
-    let ty = under_the_binders(ctx, site, ty)?;
-    Some(Hypothesis { text, term, ty })
+    let Some((at, local, defs)) = local else {
+        let term = under_the_binders(ctx, site, value)?;
+        let ty = under_the_binders(ctx, site, ty)?;
+        return Some(Hypothesis {
+            text,
+            term,
+            ty,
+            kept: None,
+        });
+    };
+    // A local that is a hypothesis is moved once: the binders before it are
+    // the same for every hole it is in scope of, so the two values stand
+    // under the binders of each, and are kept with the local.
+    let places = site.binders.partition_point(|level| *level <= local.level);
+    if let Some(kept) = crate::tokens::kept_fact(ctx, at, local, defs, places) {
+        let term = written_under(ctx, site, &kept.value)?;
+        let ty_term = written_under(ctx, site, &kept.ty)?;
+        debug_assert!(
+            !crate::tokens::tried() || same_terms(ctx, site, (value, ty), (term, ty_term)),
+            "what was kept of a hypothesis is not what the scope holds"
+        );
+        return Some(Hypothesis {
+            text,
+            term,
+            ty: ty_term,
+            kept: Some(kept),
+        });
+    }
+    let reads = ctx.cx().def_reads();
+    let moved_value = moved_under(ctx, site, value)?;
+    let moved_ty = moved_under(ctx, site, ty)?;
+    // What a branch says of a variable was read into the values: they are
+    // not the ones another hole reads.
+    let through = ctx.cx().def_reads() != reads;
+    let term = written_under(ctx, site, &moved_value)?;
+    let ty = written_under(ctx, site, &moved_ty)?;
+    let kept = match through || ctx.cx().work_left() == 0 {
+        true => None,
+        false => crate::tokens::keep_fact(ctx, at, local, defs, places, (moved_value, moved_ty)),
+    };
+    Some(Hypothesis {
+        text,
+        term,
+        ty,
+        kept,
+    })
+}
+
+/// Whether moving a proof and its type again gives the terms that the kept
+/// values gave. The read is not counted as work of the definition, and the
+/// terms it writes are taken back.
+fn same_terms(
+    ctx: &mut Ctx,
+    site: &HoleSite,
+    (value, ty): (&Value, &Value),
+    (term, ty_term): (TermId, TermId),
+) -> bool {
+    let left = ctx.cx().work_left();
+    let mark = ctx.cx().store().mark();
+    let now = (
+        under_the_binders(ctx, site, value),
+        under_the_binders(ctx, site, ty),
+    );
+    ctx.cx().set_work(left);
+    let names = |name: Name| name.0.to_string();
+    let text = |term: TermId| {
+        lus_core::print::print_term(ctx.cx().store(), ctx.cx().signature(), &names, term)
+    };
+    let same = match now {
+        (Some(now), Some(now_ty)) => text(now) == text(term) && text(now_ty) == text(ty_term),
+        // A read the limit of work cuts short says nothing.
+        _ => true,
+    };
+    ctx.cx_mut().store_mut().rewind(mark);
+    same
 }
 
 /// A value of the scope of the hole, as a term of the binders of its
 /// metavariable.
 fn under_the_binders(ctx: &mut Ctx, site: &HoleSite, value: &Value) -> Option<TermId> {
+    let moved = moved_under(ctx, site, value)?;
+    written_under(ctx, site, &moved)
+}
+
+/// A value of the scope of the hole, as a value of the binders of its
+/// metavariable.
+fn moved_under(ctx: &mut Ctx, site: &HoleSite, value: &Value) -> Option<Value> {
     let here = site.depth;
     let written = quote(ctx.cx_mut(), here, value, QuoteMode::Folded).ok()?;
-    let moved = lus_core::eval::eval(ctx.cx(), &site.env, written).ok()?;
-    quote(ctx.cx_mut(), site.arity, &moved, QuoteMode::Folded).ok()
+    lus_core::eval::eval(ctx.cx(), &site.env, written).ok()
+}
+
+/// A value of the binders of the metavariable of the hole, as a term of
+/// them.
+fn written_under(ctx: &mut Ctx, site: &HoleSite, moved: &Value) -> Option<TermId> {
+    quote(ctx.cx_mut(), site.arity, moved, QuoteMode::Folded).ok()
 }
 
 /// The value of a term of the binders of a metavariable, in a scope that

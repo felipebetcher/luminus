@@ -39,9 +39,10 @@ pub struct MetaStore {
     /// How many metas there were at the newest mark. A change to a meta below
     /// it goes into `undo`; with no mark taken it is zero and nothing does.
     watch: u32,
-    /// How many solutions were taken back by [`MetaStore::unsolve`]. It only
-    /// ever goes up: what was read of a value before a solution was taken
-    /// back is told from what is read after by this count.
+    /// How many solutions were taken back by [`MetaStore::unsolve`]: what
+    /// was read of a value before a solution was taken back is told from
+    /// what is read after by this count. It goes up, and back to what it was
+    /// at a mark the store is taken back to.
     taken_back: u64,
 }
 
@@ -52,6 +53,9 @@ pub struct MetaStore {
 pub struct MetaMark {
     count: u32,
     undo: usize,
+    /// How many solutions had been taken back: going back puts back the
+    /// ones taken back since, so the count goes back with them.
+    taken_back: u64,
 }
 
 impl MetaStore {
@@ -123,6 +127,7 @@ impl MetaStore {
         MetaMark {
             count,
             undo: self.undo.len(),
+            taken_back: self.taken_back,
         }
     }
 
@@ -139,6 +144,7 @@ impl MetaStore {
             }
         }
         self.metas.truncate(mark.count as usize);
+        self.taken_back = mark.taken_back;
     }
 
     /// The solution of a meta, or `None` when it has none or there is no such
