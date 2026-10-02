@@ -1,0 +1,9 @@
+Point : Type
+Point = Point
+Held : Type
+Held = Held
+set : function (p: Ref(Point), q: Ref(Point), a: 0 Point, b: 0 Point, left: Access(Point, p, Init(Point, a), 1), right: Access(Point, q, Init(Point, b), 1)) -> (held: Held, right'1: Access(Point, q, Init(Point, b), 1))
+roles set(p named, q named, a implicit, b implicit, left found, right found)
+set = function (p: Ref(Point), q: Ref(Point), a: 0 Point, b: 0 Point, left: Access(Point, p, Init(Point, a), 1), right: Access(Point, q, Init(Point, b), 1)) { match a as _ return (held: Held, right'1: Access(Point, q, Init(Point, b), 1)) { Point(a.x, a.y) with (_: 0 Eq(Point, a, Point(a.x, a.y))) => { p.cut: (_'1: Shell(Point, p, Init(Point, a), 1), x: Access(u64, p.x.ref, Init(u64, a.x), 1), y: Access(u64, p.y.ref, Init(u64, a.y), 1)) = cut(left); match p.cut as _'1 return (held: Held, right'1: Access(Point, q, Init(Point, b), 1)) { (the shell of p, p.x, p.y) with (_'1: 0 Eq((_'1: Shell(Point, p, Init(Point, a), 1), x: Access(u64, p.x.ref, Init(u64, a.x), 1), y: Access(u64, p.y.ref, Init(u64, a.y), 1)), p.cut, (the shell of p, p.x, p.y))) => { p.x'1: (access: Access(u64, p.x.ref, Init(u64, 1), 1)) = set(u64, p.x.ref, Init(u64, a.x), p.x, 1); { p.access: Access(Point, p, Init(Point, Point(1, a.y)), 1) = mend(Init(Point, Point(1, a.y)), the shell of p, p.x'1.access, p.y); (Held(p, Point(1, a.y), p.access), right); }; }, }; }, }; }
+roles Point.Point(x named, y named)
+roles Held.Held(at named, value implicit, access found)
