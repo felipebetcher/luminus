@@ -5693,7 +5693,9 @@ content that `open` gives is the content, as it is.
 **An atomic invariant.** While the `Opened` of an `.Atomic` invariant is
 held, the code admits calls of tracked functions and at most one atomic
 instruction (section 4.10), and nothing else that runs: no other call that
-runs, no `match` on a value in the program, and no loop. A statement on an
+runs, no `match` on a value in the program, and no loop. A read or a write
+of a cell, `x.deref` or a write through an address, and the frame of a local
+cell run, and are refused as a call that runs is. A statement on an
 erased or a tracked value may stand there: a binding of an erased value, a
 binding with a pattern on a fact, `.Refl = eq;`, a `match` on a value held
 `tracked` (rule 5 of 1.3). None of them is an instruction. A binding with a
@@ -5703,8 +5705,9 @@ is refused is what runs. The `Opened` is held from the call that gives it to
 the call that takes it, and no longer, though its name stays in scope. The
 rule is checked at every statement while the `Opened` is held, and not where
 the invariant is closed. So code that never closes it is refused too, at the
-first statement that breaks the rule (LUS4024). A `.Sequential` invariant follows the same
-rule. `peek` of section 4.10 opens an `.Atomic` invariant around a load.
+first statement that breaks the rule (LUS4024). A `.Sequential` invariant
+follows the same rule, and so does an `Opened` whose kind is not forced, a
+parameter `kind: Kind`: some call gives it `.Atomic`. `peek` of section 4.10 opens an `.Atomic` invariant around a load.
 
 **A local invariant.** An invariant of kind `.Local(thread)` is made,
 opened, closed and cancelled with the `Mask` of that thread, and of no
@@ -7084,7 +7087,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS4021 | a call that takes or gives a value used once stands where nothing is counted | The call, and where it stands: a type, a binding written `0`, an erased function. A call through a function value that is not known is the same, unless the value is held at `0` and its type neither takes nor gives a value used once. So is a call of an action that runs in the body of a tracked function (rule 6 of 1.3). |
 | LUS4022 | a value that holds tokens is opened outside its module | The request, the content it would open, and the module that sees its constructor: "the access to the buffer is inside a `Vec`, which only `vec.lus` opens". A `tracked` value that the search would open or build outside the module of its constructor is the same error (section 4.6). |
 | LUS4023 | tokens differ where paths meet | The token, and the two paths with what each leaves: the branches of a `match`, or a `self` of a loop against its entry, or an exit against its entry for a captured token that the value of the loop does not take. "Carry it as a state" for a token that a loop changes, and for a local with no address from outside that its body rebinds. "Give it in the value of the branch" for a content that names what only a branch has (sections 2.6 and 2.14). |
-| LUS4024 | more than one instruction while an atomic invariant is open | The statement, and the `open` of the `.Atomic` invariant that is still open there: a second atomic instruction, a call that runs, a `match` on a value in the program, or a loop. A statement on an erased or a tracked value is not refused (section 4.8). |
+| LUS4024 | more than one instruction while an atomic invariant is open | The statement, and where the `Opened` that is still held there was given: the `open` of the `.Atomic` or the `.Sequential` invariant, or the binder of an `Opened` that came in as a parameter. The statement is a second atomic instruction, a call that runs, a read or a write of a cell, the frame of a local cell, a `match` on a value in the program, or a loop. An `Opened` whose kind is not forced follows the rule. A statement on an erased or a tracked value is not refused (section 4.8). |
 | LUS4025 | a mask or an open invariant is stored | The type that mentions a `Mask`, a `RootMask`, an `Above` or an `Opened`, and where it stands: a field of a `type`, the state given to `spawn`, the content of an invariant, the kept part of a `Trade` (section 4.8). |
 | LUS4028 | a lambda captures a fact that is not objective | The variable, where the lambda or the local function mentions it, whether `Objective` says no of its type or does not decide it, and the part of the type that is not objective, with the field it stands in. A variable whose type is of class `0` and is not objective is an `In`, an `Acquires`, a `Releases`, or a type that holds one: the lambda takes the fact as a binder, and its caller gives it. Where the type is a type variable of sort `0 Type` or an application of a variable, the fact `Objective(P)` in scope allows the capture (sections 2.5 and 3.8). |
 | LUS5001 | recursion is not structural | The call. The message says to write a `fuel`, or to write a `loop`. |

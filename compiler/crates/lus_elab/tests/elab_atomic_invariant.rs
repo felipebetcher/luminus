@@ -72,7 +72,7 @@ const PROPHECY: &str = "pub extern Prophecy: tracked Type;\n\
 /// The names of the library a test writes bare.
 const NAMES: &str = "(Nat, Eq, Flag) = std.prelude;\n\
      (u64, work) = std.machine;\n\
-     (ThreadId, Name, Token, Held, Mask, Invariant, Opened, open, close, step, wrap)\n\
+     (ThreadId, Name, Kind, Token, Held, Mask, Invariant, Opened, open, close, step, wrap)\n\
      \x20   = std.invariant;\n\
      (load, store) = std.atomic;\n\
      (Prophecy, resolve) = std.prophecy;\n";
@@ -89,14 +89,19 @@ fn binders(kind: &str) -> String {
 /// The codes of the errors of one file over the library, and their text.
 fn run(text: &str) -> (Vec<String>, String) {
     let main = format!("{NAMES}{text}");
-    let session = elab_lib::session(&[
+    run_over(&[
         ("lib/prelude.lus", PRELUDE),
         ("lib/machine.lus", MACHINE),
         ("lib/invariant.lus", INVARIANT),
         ("lib/atomic.lus", ATOMIC),
         ("lib/prophecy.lus", PROPHECY),
         ("main.lus", &main),
-    ]);
+    ])
+}
+
+/// The same, of the files of a library and of `main.lus`.
+fn run_over(files: &[(&str, &str)]) -> (Vec<String>, String) {
+    let session = elab_lib::session(files);
     let phase_one: Vec<String> = session
         .diagnostics()
         .iter()
@@ -318,4 +323,220 @@ fn a_local_invariant_is_held_across_several_instructions() {
          \x20   moved = work(a = found);\n\
          \x20   (inside = after) = store(at = cell, value = moved, inside = read);\n",
     ));
+}
+
+/// An `Opened` whose kind is not forced follows the rule of `.Atomic`
+/// (`lang.md` 4.8): the kind is a parameter, and a call gives `.Atomic`.
+#[test]
+fn a_kind_that_is_a_parameter_follows_the_rule_of_atomic() {
+    let shown = fails(&format!(
+        "kind_of = function (kind: Kind, {}) -> (value: u64, mask: Mask(thread, bound)) {{\n\
+         \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
+         \x20   (value = found, inside = read) = load(at = cell, inside = held);\n\
+         \x20   (inside = after) = store(at = cell, value = found, inside = read);\n\
+         \x20   (mask = back) = close(handle = shared, opened = key, inside = after, mask = low);\n\
+         \x20   (value = found, mask = back)\n\
+         }};\n",
+        binders("kind")
+    ));
+    assert!(shown.contains("a second atomic instruction"), "{shown}");
+    stands_at(&shown, "store(at = cell");
+    passes(&format!(
+        "kind_of = function (kind: Kind, {}) -> (value: u64, mask: Mask(thread, bound)) {{\n\
+         \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
+         \x20   (value = found, inside = after) = load(at = cell, inside = held);\n\
+         \x20   (mask = back) = close(handle = shared, opened = key, inside = after, mask = low);\n\
+         \x20   (value = found, mask = back)\n\
+         }};\n",
+        binders("kind")
+    ));
+}
+
+/// An `Opened` that came in as a parameter is held from the first statement
+/// of the function, whether its kind is `.Atomic` or is not forced, and the
+/// error names the binder.
+#[test]
+fn an_opened_that_came_in_as_a_parameter_is_held_from_the_start() {
+    for (kinds, kind) in [("", ".Atomic"), ("kind: Kind, ", "kind")] {
+        let shown = fails(&format!(
+            "finish = function ({kinds}cell: u64, name: Name, level: Nat, thread: ThreadId,\n\
+             \x20   bound: Nat, shared: Invariant(name, {kind}, level), held: Token,\n\
+             \x20   low: Mask(thread, level), key: Opened(name, {kind}, thread, bound))\n\
+             \x20   -> (value: u64, mask: Mask(thread, bound)) {{\n\
+             \x20   moved = work(a = cell);\n\
+             \x20   (value = found, inside = after) = load(at = moved, inside = held);\n\
+             \x20   (mask = back) = close(handle = shared, opened = key, inside = after, mask = low);\n\
+             \x20   (value = found, mask = back)\n\
+             }};\n"
+        ));
+        assert!(shown.contains("a call that runs"), "{shown}");
+        assert!(
+            shown.contains("the invariant that is still open comes in here"),
+            "{shown}"
+        );
+        stands_at(&shown, "work(a = cell)");
+    }
+}
+
+// ---- cells ------------------------------------------------------------------
+
+/// The prelude of the library.
+const STD_PRELUDE: &str = include_str!("../../../../std/prelude.lus");
+
+/// The machine module of the library.
+const STD_MACHINE: &str = include_str!("../../../../std/machine.lus");
+
+/// `memory` as far as a pointee needs it: the regions and the pointer.
+const POINTERS: &str = "pub extern Region: 0 Type;\n\
+     pub extern heap: Region;\n\
+     pub extern static: Region;\n\
+     pub extern Ptr: function (T: 1 Type, id: Region = heap) -> 1 Type;\n";
+
+/// `memory` as far as a local with an address needs it: the address, the
+/// access to its cell, and a function that takes them.
+const ADDRESSES: &str = "pub extern Ref: function (T: Type) -> * Type;\n\
+     pub extern Part: 0 Type;\n\
+     pub extern Access: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1)\n\
+     \x20   -> tracked Type;\n\
+     pub extern Shell: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1)\n\
+     \x20   -> tracked Type;\n\
+     pub extern write: function (T: 1 Type, at: Ref(T), access: Access(at, .Uninit), value: T)\n\
+     \x20   -> (access: Access(at, value));\n\
+     pub extern set: function (T: * Type, at: Ref(T), content: Content(T),\n\
+     \x20   access: Access(at, content), value: T) -> (access: Access(at, value));\n\
+     pub extern peek: function (at: Ref(u64), held: 0 u64, part: Part,\n\
+     \x20   access: Access(at, held, part)) -> (count: u64, access);\n";
+
+/// The codes of one file over the library's prelude and machine, with the
+/// invariant, the instructions, and a `memory` with those names.
+fn cells(memory: &'static str, names: &str, text: &str) -> (Vec<String>, String) {
+    let main = format!(
+        "(ThreadId, Name, Token, Mask, Invariant, Opened, open, close) = std.invariant;\n\
+         (load, store) = std.atomic;\n\
+         ({names}) = std.memory;\n\
+         {text}"
+    );
+    lus_testkit::with_big_stack(move || {
+        run_over(&[
+            ("lib/prelude.lus", STD_PRELUDE),
+            ("lib/machine.lus", STD_MACHINE),
+            ("lib/invariant.lus", INVARIANT),
+            ("lib/atomic.lus", ATOMIC),
+            ("lib/memory.lus", memory),
+            ("main.lus", &main),
+        ])
+    })
+}
+
+/// A function over a value of `Kept` that runs `before`, opens the invariant, runs
+/// `middle`, which leaves a `u64` named `found` and the token named `after`,
+/// closes it, and runs `end`.
+fn around_cell(before: &str, middle: &str, end: &str) -> String {
+    format!(
+        "touch = function ({}, p: Kept) -> (value: u64, p: Kept, mask: Mask(thread, bound)) {{\n\
+         {before}\
+         \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
+         {middle}\
+         \x20   (mask = back) = close(handle = shared, opened = key, inside = after, mask = low);\n\
+         {end}\
+         \x20   (value = found, p, mask = back)\n\
+         }};\n",
+        binders(".Atomic")
+    )
+}
+
+/// The same over a pointer.
+fn pointee(before: &str, middle: &str, end: &str) -> String {
+    format!("Kept = Ptr(u64);\n{}", around_cell(before, middle, end))
+}
+
+/// The same with nothing kept but a number.
+fn local(before: &str, middle: &str, end: &str) -> String {
+    format!("Kept = u64;\n{}", around_cell(before, middle, end))
+}
+
+/// One run over the cells that gives LUS4024 once, and its text.
+fn cell_fails(memory: &'static str, names: &str, text: &str) -> String {
+    let (codes, shown) = cells(memory, names, text);
+    assert_eq!(codes, vec!["LUS4024".to_string()], "{shown}");
+    shown
+}
+
+/// A read of a cell runs, and is no instruction of `lang.md` 4.10.
+#[test]
+fn a_read_of_a_cell_is_refused() {
+    let shown = cell_fails(
+        POINTERS,
+        "Ptr",
+        &pointee(
+            "",
+            "\x20   seen = p.deref;\n\
+         \x20   (value = found, inside = after) = load(at = seen, inside = held);\n",
+            "",
+        ),
+    );
+    assert!(shown.contains("a read of a cell"), "{shown}");
+    stands_at(&shown, "p.deref");
+}
+
+/// A write through an address runs too.
+#[test]
+fn a_write_of_a_cell_is_refused() {
+    let shown = cell_fails(
+        POINTERS,
+        "Ptr",
+        &pointee(
+            "",
+            "\x20   (value = found, inside = after) = load(at = cell, inside = held);\n\
+         \x20   mut p.deref = found;\n",
+            "",
+        ),
+    );
+    assert!(shown.contains("a write of a cell"), "{shown}");
+    stands_at(&shown, "mut p.deref = found");
+}
+
+/// A local with an address has a frame, which is made where it is bound:
+/// bound while the invariant is open it is refused, and bound before it is
+/// not.
+#[test]
+fn the_frame_of_a_local_cell_is_refused() {
+    let shown = cell_fails(
+        ADDRESSES,
+        "Ref, Part, Access, peek",
+        &local(
+            "",
+            "\x20   slot = cell;\n\
+         \x20   (value = found, inside = after) = load(at = cell, inside = held);\n",
+            "\x20   (count = seen) = peek(at = slot.ref);\n",
+        ),
+    );
+    assert!(shown.contains("the frame of a local cell"), "{shown}");
+    stands_at(&shown, "slot = cell");
+    let (codes, shown) = cells(
+        ADDRESSES,
+        "Ref, Part, Access, peek",
+        &local(
+            "\x20   slot = cell;\n",
+            "\x20   (value = found, inside = after) = load(at = cell, inside = held);\n",
+            "\x20   (count = seen) = peek(at = slot.ref);\n",
+        ),
+    );
+    assert_eq!(codes, Vec::<String>::new(), "{shown}");
+}
+
+/// Before the `open` and after the `close` a cell is read and written as
+/// anywhere.
+#[test]
+fn a_cell_is_read_and_written_outside_the_invariant() {
+    let (codes, shown) = cells(
+        POINTERS,
+        "Ptr",
+        &pointee(
+            "\x20   seen = p.deref;\n",
+            "\x20   (value = found, inside = after) = load(at = seen, inside = held);\n",
+            "\x20   mut p.deref = found;\n",
+        ),
+    );
+    assert_eq!(codes, Vec::<String>::new(), "{shown}");
 }

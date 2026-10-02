@@ -863,6 +863,10 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **What is refused while an atomic invariant is open is what runs.** The rule keeps the invariant open across one step of the machine. A binding of an erased value, a pattern on a fact, `.Refl = eq;`, and a `match` on a value held `tracked` are no step: each compiles to nothing. A tracked function called there could do the same, so refusing them between `open` and `close` only moved each into a helper. A binding with a pattern that one constructor fits, on a value in the program, moves fields and jumps nowhere, and the result of the one instruction is a tuple that has to be taken apart before the `close`: only a `match` that chooses a branch is a step of its own.
 
+**A read or a write of a cell, and the frame of a local cell, run.** A load or a store through an address is a step of the machine, and so is the move of the stack that makes or ends the cell of a local. None is an instruction of 4.10, which takes the token of the cell it acts on, so each is a second step under the open invariant. Rejected: counting a plain load as the one instruction: it takes no token of the cell, so nothing ties it to the content of the invariant.
+
+**An `Opened` whose kind is not forced follows the rule of `.Atomic`.** A function over `kind: Kind` is called at `.Atomic` too, and its body is checked once. The stricter rule is the one that holds at every kind. Rejected: no rule there, which let a generic helper hold an atomic invariant open across any code.
+
 **The `Opened` is held from the call that gives it to the call that takes it.** Its name is in scope to the end of its block, and what runs after the `close` is under no invariant: `lock` tests the result of its exchange there. Rejected: the scope of the name, which refuses every such test or asks for a block around each `open`.
 
 **`Mask`, `RootMask`, `Above` and `Opened` are never stored.** Each says what a thread has open now. A stored one would say it at another moment, or in another thread.
