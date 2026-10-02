@@ -714,10 +714,18 @@ fn mentions(cx: &Cx, term: TermId, ix: u32, rec: u32) -> Result<bool, CoreError>
     let node = cx.store().term(term).ok_or(CoreError::BadId)?;
     match node {
         Term::Var(found) => Ok(found.0 == ix),
-        // The memory terms of `lang.md` 2.10 are not read here yet. One is
-        // taken to mention every variable: a position read that way is no
-        // congruence, which leaves a hole open and never makes a wrong proof.
-        Term::Array(..) | Term::List(..) | Term::Repeat(..) => Ok(true),
+        // The array type and the two list values of `lang.md` 2.10 and 2.11
+        // bind nothing: each mentions what its parts do. So the result
+        // `Ref(Array(T, count))` of `at_offset` mentions `T` and `count`
+        // and not `from`, where congruence is then taken (`lang.md` 3.2).
+        Term::Array(elem, len) => mentions_any(cx, &[elem, len], ix, next),
+        Term::List(elem, items) => {
+            if mentions(cx, elem, ix, next)? {
+                return Ok(true);
+            }
+            mentions_any(cx, cx.store().terms(items), ix, next)
+        }
+        Term::Repeat(elem, item, count) => mentions_any(cx, &[elem, item, count], ix, next),
         // A `const` mentions what its term or its value form does (`lang.md`
         // 2.15).
         Term::Const(written, value) => mentions_any(cx, &[written, value], ix, next),
