@@ -62,6 +62,19 @@ pub enum ElabError {
     /// of it; where no statement stands around it, it is the error it
     /// carries.
     Move(Box<crate::moves::Move>),
+    /// A call that is no term found inside an expression (`lang.md` 2.7).
+    /// The statement it stands in is elaborated again with the call bound
+    /// in front of it; where no statement stands around it, it is the error
+    /// it carries.
+    Bind(Box<Unbound>),
+}
+
+/// A call that is no term and that no binding holds yet.
+pub struct Unbound {
+    /// The call.
+    pub call: lus_syntax::ast::ExprId,
+    /// The error where nothing can bind the call in front.
+    pub otherwise: Diagnostic,
 }
 
 /// A cast of `lang.md` 3.4 whose equation did not hold: the mismatch the value
@@ -171,6 +184,7 @@ impl Ctx<'_> {
             ElabError::Open(opening) => Some(opening.otherwise.clone()),
             ElabError::Forget(forgetting) => Some(forgetting.otherwise.clone()),
             ElabError::Move(made) => Some(made.otherwise.clone()),
+            ElabError::Bind(unbound) => Some(unbound.otherwise.clone()),
         }
     }
 

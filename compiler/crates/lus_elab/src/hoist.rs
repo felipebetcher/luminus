@@ -23,13 +23,18 @@
 //! `lang.md` 2.12 says the equations are hypotheses for every later hole.
 //! `<` and `==` give one value, so theirs is a `Let`.
 //!
-//! A call of an action is bound the same way (`lang.md` 2.7 and rule 6 of
-//! 1.3): it is no term, so it stands in code only, and what it gives is a new
-//! value. Its binding is a `Let` with no definition, in front of the
-//! statement, in the same order as the operators. So an action may be an
-//! argument, the head of a path or the scrutinee of a `match`. The call a
-//! statement binds itself, the value of `x = f(a);` and of `f(a);`, stays
-//! where it is.
+//! A call that is no term is bound the same way (`lang.md` 2.7 and rule 6 of
+//! 1.3): it stands in code only, and what it gives is a new value. Its
+//! binding is a `Let` with no definition, in front of the statement, in the
+//! same order as the operators. So such a call may be an argument, the head
+//! of a path or the scrutinee of a `match`. The call a statement binds
+//! itself, the value of `x = f(a);` and of `f(a);`, stays where it is.
+//!
+//! A call of an action is known before it is read, by the name or by the
+//! type of its callee. Any other call that is no term, one through a
+//! function value that is not known or one that is given a code address
+//! that is not closed, is known once it is read: the point is then read
+//! again with that call among its bindings.
 
 use std::collections::BTreeMap;
 
@@ -96,10 +101,87 @@ pub fn point_of(
     let Some(ast) = ctx.ast() else {
         return body(ctx);
     };
-    let actions = ctx.cx().signature().has_actions();
+    // Every call under the point: one that turns out to be no term where it
+    // stands is bound in front of the point too (`lang.md` 2.7).
+    let mut calls: Vec<ExprId> = Vec::new();
+    for root in roots {
+        operators(ctx, ast, *root, Walk::Calls, &mut calls);
+    }
+    calls.retain(|expr| is_a_call(ast, *expr));
+    if calls.is_empty() {
+        return once(ctx, ast, roots, names, own, expected, body);
+    }
+    ctx.enter_point(calls);
+    let made = with_calls_bound(ctx, ast, roots, names, own, expected, body);
+    ctx.leave_point();
+    made
+}
+
+/// Elaborates a point, and elaborates it again each time a call under it
+/// turns out to be no term where it stands: a call through a function value
+/// that is not known, or one that is given a code address that is not closed
+/// (rule 6 of `lang.md` 1.3). What the first reading made is undone, and the
+/// call is bound in front of the point with the others, in the order they
+/// are written (`lang.md` 2.7).
+fn with_calls_bound(
+    ctx: &mut Ctx,
+    ast: &Ast,
+    roots: &[ExprId],
+    names: Option<(ExprId, Ident)>,
+    own: Option<ExprId>,
+    expected: Option<&Value>,
+    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
+    loop {
+        let checkpoint = ctx.checkpoint();
+        let changes = ctx.changes_mark();
+        // A request that waits from the statement before is answered inside
+        // the point: its node is written again each time the point is.
+        let waiting: Vec<(TermId, Option<Term>, Origin)> = ctx
+            .waiting_requests()
+            .iter()
+            .map(|request| {
+                (
+                    request.node,
+                    ctx.cx().store().term(request.node),
+                    request.origin,
+                )
+            })
+            .collect();
+        let unbound = match once(ctx, ast, roots, names, own, expected, body) {
+            Err(ElabError::Bind(unbound)) => unbound,
+            other => return other,
+        };
+        // A call of a point around this one is bound there, and a call that
+        // is bound already and still stands nowhere is its own error.
+        if ctx.binds_first(unbound.call) || !ctx.point_binds(unbound.call) {
+            return Err(ElabError::Bind(unbound));
+        }
+        ctx.rewind(checkpoint);
+        ctx.changes_back(changes);
+        for (node, term, origin) in waiting {
+            if let Some(term) = term {
+                ctx.cx_mut().store_mut().overwrite(node, term, origin);
+            }
+        }
+        ctx.bind_first(unbound.call);
+    }
+}
+
+/// One reading of a point: the operators and the calls known to be no term
+/// are bound in front of what `body` makes.
+fn once(
+    ctx: &mut Ctx,
+    ast: &Ast,
+    roots: &[ExprId],
+    names: Option<(ExprId, Ident)>,
+    own: Option<ExprId>,
+    expected: Option<&Value>,
+    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
     let mut found: Vec<ExprId> = Vec::new();
     for root in roots {
-        operators(ctx, ast, *root, actions, &mut found);
+        operators(ctx, ast, *root, Walk::Actions, &mut found);
     }
     // A point around this one already bound the operators of a block with no
     // statement that this point is the last expression of.
@@ -132,6 +214,18 @@ pub fn point_of(
         }
     }
     made
+}
+
+/// What a walk over a hoist point lists beside its operators.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Walk {
+    /// Nothing.
+    Operators,
+    /// Each call known to be no term: a call of an action by its name or by
+    /// the type of its callee, and one found to be no term where it stood.
+    Actions,
+    /// Every call.
+    Calls,
 }
 
 /// Whether an expression is a call of a function: a constructor is no
@@ -221,7 +315,7 @@ fn variable_path(ctx: &mut Ctx, ast: &Ast, expr: ExprId) -> Option<(Value, Value
 /// scope (rule 6 of `lang.md` 1.3).
 fn acts_by_type(ctx: &Ctx, ty: &Value) -> bool {
     let types = |level: Lvl| ctx.local_at(level).map(|local| local.ty.clone());
-    lus_core::check::action::acts_by_type(ctx.cx(), ctx.depth(), &types, ty, true).unwrap_or(false)
+    lus_core::check::action::acts_by_type(ctx.cx(), ctx.depth(), &types, ty).unwrap_or(false)
 }
 
 /// Whether a hoist point over this expression has anything to bind. A caller
@@ -233,7 +327,7 @@ pub fn has_operator(ctx: &mut Ctx, root: ExprId) -> bool {
     };
     let mut found: Vec<ExprId> = Vec::new();
     // The binding of a call is a `Let`, whose type is the call's own.
-    operators(ctx, ast, root, false, &mut found);
+    operators(ctx, ast, root, Walk::Operators, &mut found);
     !found.is_empty()
 }
 
@@ -246,9 +340,9 @@ pub fn has_operator(ctx: &mut Ctx, root: ExprId) -> bool {
 /// goes into its last expression (`lang.md` 2.12). It stops at every type as well, and at the measure of a `loop`,
 /// which are erased and hold no statement.
 ///
-/// With `actions`, a call of an action is one of them, after its arguments
-/// (`lang.md` 2.7).
-fn operators(ctx: &mut Ctx, ast: &Ast, expr: ExprId, actions: bool, found: &mut Vec<ExprId>) {
+/// With [`Walk::Actions`], a call that is no term is one of them, after its
+/// arguments (`lang.md` 2.7).
+fn operators(ctx: &mut Ctx, ast: &Ast, expr: ExprId, actions: Walk, found: &mut Vec<ExprId>) {
     // A read through an address is a call of `memory.lus` that takes the
     // access to the cell, so it is bound in front as an operator is, after
     // what its path runs (`lang.md` 2.10). So is an address that a call or
@@ -276,7 +370,12 @@ fn operators(ctx: &mut Ctx, ast: &Ast, expr: ExprId, actions: bool, found: &mut 
             for arg in ast.args(args) {
                 operators(ctx, ast, arg.value, actions, found);
             }
-            if actions && calls_an_action(ctx, ast, expr) {
+            let binds = match actions {
+                Walk::Operators => false,
+                Walk::Actions => ctx.binds_first(expr) || calls_an_action(ctx, ast, expr),
+                Walk::Calls => true,
+            };
+            if binds {
                 found.push(expr);
             }
         }
@@ -309,7 +408,7 @@ fn operators(ctx: &mut Ctx, ast: &Ast, expr: ExprId, actions: bool, found: &mut 
 /// What a path that names a cell in memory runs before the cell is reached:
 /// its indices, and the value its first address is. A read on the way, of
 /// an address held in memory, is bound with the path itself.
-fn place_parts(ctx: &mut Ctx, ast: &Ast, expr: ExprId, actions: bool, found: &mut Vec<ExprId>) {
+fn place_parts(ctx: &mut Ctx, ast: &Ast, expr: ExprId, actions: Walk, found: &mut Vec<ExprId>) {
     let base = match *ast.expr(expr) {
         Expr::Deref(base) | Expr::Path { base, .. } => base,
         Expr::Index { base, index } => {

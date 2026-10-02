@@ -1070,11 +1070,10 @@ fn a_mark_that_does_not_fit_its_type_is_an_error() {
 fn a_mark_that_fits_its_type_is_the_binders() {
     let out = classes("extern f: function (x: 1 u64, y: 0 Heap, T: * Type, z: 1 T) -> Nat;\n");
     assert!(out.errors.is_empty(), "{:?}", out.errors);
-    // The function is erased, and a binder any call leaves out is implicit.
-    assert_eq!(
-        out.roles,
-        "f(x positional, y positional, T implicit, z positional)\n"
-    );
+    // `x` is declared used once, so the function runs (`lang.md` 1.2): its
+    // binders in the program are named, and one any call leaves out is
+    // implicit.
+    assert_eq!(out.roles, "f(x named, y implicit, T implicit, z named)\n");
     assert!(out.dump.contains("x: 1 u64"), "{}", out.dump);
 }
 
