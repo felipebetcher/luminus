@@ -1142,3 +1142,19 @@ The library states these, and the model proves another statement or none:
   64 moves a request is the error it would be with no move, with no note.
   A hole that fails after 128 hypotheses keeps its code and has a note;
   the row of a code of its own was rejected (`rationale.md` 8).
+- **Externs made lemmas**: `forget_at`, `apart_ranges` and
+  `released_objective` are proved in Luminus, with the same statement.
+  The rest of the audit is machine: opaque `Ref`, `View`, `Byte`, or one
+  primitive move that no other composes. `below_frozen` would follow from
+  `thaw`, `agree` and `bounded` but `thaw` asks `Splits(T)`. Seen on the
+  way: the checker does not mend again a cut of a range whose base is
+  itself an `at_offset` (over a plain array it does), so `apart_ranges`
+  mends by hand; the work test bounds every definition of the library at
+  28,000 calls, so a long proof is split in private helpers; a definition
+  that a builtin of the checker names has to come after the moves its body
+  uses, or LUS9003. `model/README.md` still shows `released_objective` as
+  an extern in an older listing near line 2089.
+- **`Kept` at `Ref(T)`**: the pieces of a `Ref(U)` with `T` other than
+  `U` count as kept, and no law of the library says `piece(T, ..)` is
+  `piece(U, ..)`. It holds where pieces carry no type, as the model reads
+  them; it rests on that reading.
