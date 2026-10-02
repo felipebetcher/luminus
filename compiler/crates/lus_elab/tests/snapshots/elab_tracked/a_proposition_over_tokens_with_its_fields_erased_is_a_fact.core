@@ -1,0 +1,8 @@
+All : function (tokens: List(Token)) -> Type
+roles All(tokens positional)
+All = function (tokens: List(Token)) { All(tokens); }
+keep : tracked function (tokens: tracked List(Token), all: All(tokens)) -> (rest: tracked List(Token), one: All(rest), two: All(rest))
+roles keep(tokens found, all implicit)
+keep = function (tokens: tracked List(Token), all: All(tokens)) { (tokens, all, all); }
+roles All.Done()
+roles All.More(head implicit, rest implicit, more positional)

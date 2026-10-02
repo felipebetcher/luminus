@@ -224,6 +224,43 @@ fn a_field_of_a_zero_type_held_tracked_is_used_once() {
     );
 }
 
+/// A proposition about a list of tokens writes `0` on the fields that
+/// mention the list, so no field of it may be used once: it is a fact in the
+/// result of a tracked function, and is given twice (`lang.md` 1.2 and 2.4).
+#[test]
+fn a_proposition_over_tokens_with_its_fields_erased_is_a_fact() {
+    accepted(
+        "a_proposition_over_tokens_with_its_fields_erased_is_a_fact",
+        "All = 0 type (tokens: List(Token)) {\n\
+         \x20   Done: Self(.Nil),\n\
+         \x20   More(head: 0 Token, rest: 0 List(Token), more: Self(rest)): Self(.Cons(head, rest)),\n\
+         };\n\
+         keep = tracked function (tokens: tracked List(Token), all: All(tokens))\n\
+         \x20   -> (rest: tracked List(Token), one: All(rest), two: All(rest)) {\n\
+         \x20   (rest = tokens, one = all, two = all)\n\
+         };\n",
+    );
+}
+
+/// Without the `0`, a value held `tracked` reads the proposition by its
+/// fields, as it reads a list of tokens: in the result of a tracked function
+/// it is counted, and the fact given there is the usage error (`lang.md`
+/// 2.4).
+#[test]
+fn a_proposition_over_tokens_with_a_field_not_erased_is_counted() {
+    let out = run(
+        "All = 0 type (tokens: List(Token)) {\n\
+         \x20   Done: Self(.Nil),\n\
+         \x20   More(head: 0 Token, rest: List(Token), more: Self(rest)): Self(.Cons(head, rest)),\n\
+         };\n\
+         keep = tracked function (tokens: tracked List(Token), all: All(tokens))\n\
+         \x20   -> (rest: tracked List(Token), one: All(rest)) {\n\
+         \x20   (rest = tokens, one = all)\n\
+         };\n",
+    );
+    assert_eq!(out.codes, vec!["LUS4001".to_string()], "{}", out.text);
+}
+
 /// A field of class `*` of a value held `tracked` is held at `0`: nothing of
 /// the value is in the program (the table of `lang.md` 2.4). So a use of it
 /// where the program runs is the usage error.
