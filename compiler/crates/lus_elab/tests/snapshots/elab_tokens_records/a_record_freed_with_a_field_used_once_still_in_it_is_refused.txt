@@ -1,0 +1,8 @@
+error[LUS3002]: an equality hole fails: `access` asks the field `inner` of `p` to hold `Uninit`, and its cell holds `old.inner`
+  --> main.lus:10:5
+   |
+10 |     memory.free(at = p);
+   |     ^^^^^^^^^^^^^^^^^^^
+   = left: old.inner
+   = right: Uninit
+   = field: inner
