@@ -1356,6 +1356,9 @@ pub fn reduce_builtin(
     builtin_call(cx, id, args, depth)
 }
 
+/// The widest integer `pow2` is computed for, in bits.
+const MAX_WIDTH: u32 = 4096;
+
 /// The rules of `lang.md` 2.11 for the globals the checker knows: on closed
 /// numbers they compute in binary.
 /// `part_sum`, `part_half` and `part_of` of `memory.lus` compute on the
@@ -1399,6 +1402,19 @@ fn builtin_call(
             return Ok(None);
         };
         return Ok(number_of(cx, only.clone(), depth)?.map(|value| Value::Nat(nat::half(&value))));
+    }
+    // Two to the power of a closed width is a closed number, computed in
+    // binary: counting it in unary would be that many steps. A width no
+    // integer of the machine has is left as it is written.
+    if builtins.pow2 == Some(id) {
+        let [only] = args else {
+            return Ok(None);
+        };
+        let width = number_of(cx, only.clone(), depth)?;
+        return Ok(width
+            .and_then(|width| u32::try_from(width).ok())
+            .filter(|width| *width <= MAX_WIDTH)
+            .map(|width| Value::Nat(BigUint::from(1u32) << width)));
     }
     if builtins.nat_of_u64 == Some(id) {
         return Ok(match one(cx)? {

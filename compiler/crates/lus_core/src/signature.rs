@@ -88,6 +88,9 @@ pub struct Builtins {
     pub sub: Option<GlobalId>,
     /// `half` of the prelude.
     pub half: Option<GlobalId>,
+    /// `pow2` of the prelude: two to the power of a width, which is a
+    /// closed number at a closed width (`lang.md` 2.11).
+    pub pow2: Option<GlobalId>,
     /// `u64` of `machine.lus`.
     pub u64_type: Option<GlobalId>,
     /// `nat` of `machine.lus`, which reads a `u64` as a `Nat`.
