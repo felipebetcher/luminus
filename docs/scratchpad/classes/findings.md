@@ -648,6 +648,20 @@ Found by the sixth pass, and not fixed:
 - **Closed goals that fail** over `size` report "false as it stands" with
   no counterexample. A nested array whose size passes 64 bits is unsure.
 
+- **`.Sequential`, left**: a kind that is not forced (`kind: Kind`)
+  follows the rule of `.Atomic`, so a generic function called at
+  `.Sequential(cells)` is not held to `cells` (stated in 4.8);
+  `seq_store`, `seq_compare_exchange` and `seq_fetch_sub` run in no
+  built program; no test of two nested sequential invariants; the kernel
+  reads `objective_by_name` from the shared signature.
+- **Bytes, left**: a write over bytes held as pieces, not whole, picks
+  `set` and can fail `Valid`; the 3.4 cast under `Ref` and `Array` was
+  not run through the kernel.
+- **`prophecy.end`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`,
+  `split_device`, `join_device` and the externs of `SeqCell`** are new
+  trusted externs; the model owes each a lemma (`prophecy_end` is
+  proved).
+
 ## `compiler/`, taken by the next agent of the backend lane
 
 - **The tables of the library are keyed by file and name, with any root**

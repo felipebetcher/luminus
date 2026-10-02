@@ -347,17 +347,33 @@ Measured on the tree of this file, in the old language.
   `examples/` reports anything, and the kernel refuses nothing.** Sixteen
   cases build and run (`compiler/tests/build/`). `Valid` reads a `type`
   with a tag and the one-word shape; `size` and `align` of every closed
-  type are numbers to the checker, from one layout walk. Slice 6 is
-  open. Done: `table.lus` builds and runs (a function with a `const`
-  result runs in the checker and again in the kernel, each with cells of
-  its own; `.ref` of a top-level constant is an address in read-only
-  data with its `Frozen`); the backend writes `noalias`, `readonly` and
-  `dereferenceable` from a walk of the core
-  (`lus_core/src/check/alias.rs`), and the loop of `binary_search.lus` is
-  still nine instructions a turn. In work: `Device`, prophecies and
-  `.Sequential` in programs that run, `Unaligned` and the bytes moves in
-  programs that run. The model is being read against the library as it
-  is now.
+  type are numbers to the checker, from one layout walk. **Slice 6 is
+  closed but for two programs**: a union of bytes (it waits for `size`
+  computing in conversion, in work) and a record of registers behind one
+  `Device` (the cut of a `Device` by field, in work). What it built:
+  `table.lus` builds and runs (a function with a `const` result runs in
+  the checker and again in the kernel, each with cells of its own; `.ref`
+  of a top-level constant, and the address of a field or an element
+  inside a top-level address, are value forms); the backend writes
+  `noalias`, `readonly` and `dereferenceable` from a walk of the core
+  (`lus_core/src/check/alias.rs`), and the loop of `binary_search.lus`
+  is still nine instructions a turn; a `Device` is in scope in `main`,
+  splits by part, and its accesses are volatile loads and stores that
+  `-O2` keeps; a prophecy is made, resolved and ended in a program that
+  runs (`prophecy.resolve` has the form of Iris, and `prophecy.end` is
+  new); a sequential cell is a token of its own, `SeqCell`, whose
+  instructions take no order, and `.Sequential(cells)` has a rule
+  (LUS4029); `Unaligned` with `pack` and `unpack`, `copy_bytes` and
+  `freeze_bytes` run in programs. Twenty-three cases build and run.
+  **`fetch_add` and `fetch_sub` were unsound** on a cell whose rule has
+  a `.Held` value (found by the model) and now ask `never_held`.
+  The model builds whole, with no axiom: of 163 assumed externs, 130
+  have a lemma of the extern's statement, 11 a weaker one, 22 none (the
+  17 of `bytes.lus`, 2 of `device.lus`, `puts`, `exit`, `free_libc`),
+  before the new externs of `SeqCell`, `pack` and `unpack`; the memory
+  of the model is being made of bytes (in work). The term of a decided
+  hole is being made to hold only what it reads (in work): it is what
+  makes a long function quadratic today.
 - The core and the elaborator have what the fifth pass of `lang.md` wrote:
   a mark before `match`, the class of a call and of a `match` that do not
   reduce, a `match` checked branch by branch, a mark read at each instance,
