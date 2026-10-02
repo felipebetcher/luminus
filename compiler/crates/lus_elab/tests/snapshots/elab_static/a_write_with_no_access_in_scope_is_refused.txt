@@ -1,0 +1,7 @@
+error[LUS4018]: there is no access here: no `memory.Access(counter, _)` is in scope for `access`
+ --> main.lus:6:5
+  |
+6 |     mut counter.deref = to;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^
+  = binder: access
+  = request: memory.Access(counter, _)

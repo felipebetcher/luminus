@@ -676,6 +676,9 @@ pub struct Ctx<'s> {
     key_sites: Vec<KeySite>,
     /// How many `const` the expression being elaborated stands inside.
     inside_const: u32,
+    /// The value of the top-level definition being elaborated, while a call
+    /// of `memory.static` may still stand there (`lang.md` 2.2).
+    static_site: Option<ExprId>,
     /// Why the position is erased, where it is.
     erased_as: ErasedAs,
     /// Whether the body being elaborated is the body of a function that
@@ -816,6 +819,7 @@ impl<'s> Ctx<'s> {
             const_sites: Vec::new(),
             key_sites: Vec::new(),
             inside_const: 0,
+            static_site: None,
             erased_as: ErasedAs::Type,
             body_runs: true,
             body_tracked: false,
@@ -2779,6 +2783,22 @@ impl<'s> Ctx<'s> {
     }
 
     /// Enters or leaves a `const`, and gives how many it stood inside before.
+    /// Says which expression is the value of the top-level definition being
+    /// elaborated: the one place where `memory.static` is called
+    /// (`lang.md` 2.2). Gives back what was set before.
+    pub fn set_static_site(&mut self, site: Option<ExprId>) -> Option<ExprId> {
+        std::mem::replace(&mut self.static_site, site)
+    }
+
+    /// Whether `expr` is that place. It is one call, so asking takes it.
+    pub fn take_static_site(&mut self, expr: ExprId) -> bool {
+        let found = self.static_site == Some(expr);
+        if found {
+            self.static_site = None;
+        }
+        found
+    }
+
     pub fn set_inside_const(&mut self, count: u32) -> u32 {
         std::mem::replace(&mut self.inside_const, count)
     }

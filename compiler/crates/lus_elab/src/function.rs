@@ -228,9 +228,19 @@ pub fn infer_function_of_class(
     // A parameter whose address the body takes is a cell from the start of
     // the body (`lang.md` 2.10).
     let nodes = [lus_syntax::ast::NodeId::Expr(body)];
-    let root = match self_as == SelfAs::Definition && signature.runs {
-        true => first_root_of_main(ctx),
+    let is_main = self_as == SelfAs::Definition && signature.runs && defines_main(ctx);
+    let root = match is_main {
+        true => ctx.cx().signature().builtins().first_root,
         false => None,
+    };
+    // What `main` holds from its first statement: the `RootMask` of the
+    // first thread, then the access to each cell of static memory
+    // (`lang.md` 4.2).
+    let mut held = |ctx: &mut Ctx| match is_main {
+        true => {
+            crate::statics::under_accesses(ctx, origin, &mut |ctx| check(ctx, body, &result_ty))
+        }
+        false => check(ctx, body, &result_ty),
     };
     let body =
         crate::memory::with_cells(
@@ -240,10 +250,8 @@ pub fn infer_function_of_class(
             body,
             origin,
             &mut |ctx| match root {
-                Some(root) => {
-                    under_first_root(ctx, root, origin, &mut |ctx| check(ctx, body, &result_ty))
-                }
-                None => check(ctx, body, &result_ty),
+                Some(root) => under_first_root(ctx, root, origin, &mut held),
+                None => held(ctx),
             },
         );
     ctx.set_stale(saved);
@@ -257,15 +265,11 @@ pub fn infer_function_of_class(
     Ok((term, pi_value))
 }
 
-/// The `RootMask` of the first thread, when the definition being elaborated
-/// is `main` and the library that declares that token is read (`lang.md`
-/// 4.2 and 4.8).
-fn first_root_of_main(ctx: &Ctx) -> Option<GlobalId> {
-    let definition = ctx.definition()?;
-    if ctx.text(definition.sym) != "main" {
-        return None;
-    }
-    ctx.cx().signature().builtins().first_root
+/// Whether the definition being elaborated is `main`, which holds the
+/// tokens of `lang.md` 4.2 from its first statement.
+fn defines_main(ctx: &Ctx) -> bool {
+    ctx.definition()
+        .is_some_and(|definition| ctx.text(definition.sym) == "main")
 }
 
 /// The body of `main`, with the `RootMask` of the first thread in scope from
@@ -355,6 +359,22 @@ pub fn signature_of_class(
         if let Some(binder) = binders.get_mut(at) {
             binder.role = Role::Implicit;
             binder.implicit = true;
+        }
+    }
+    // In a function the checker runs, `const T` at the head of a binder's
+    // type makes a binder of that function and no key (`lang.md` 2.15): a
+    // call writes it by name, as it writes any binder that runs. What it is
+    // given is still closed and computed.
+    let checker_runs = data.result.is_some_and(|result| {
+        ctx.ast()
+            .is_some_and(|ast| under_const(ast, result).is_some())
+    });
+    if checker_runs && callee == Callee::Runtime {
+        for (binder, entry) in binders.iter_mut().zip(&entries) {
+            if binder.key && binder.role == Role::Implicit && entry.class != Class4::Zero {
+                binder.role = Role::Named;
+                binder.implicit = false;
+            }
         }
     }
     if let Some(error) = pending {

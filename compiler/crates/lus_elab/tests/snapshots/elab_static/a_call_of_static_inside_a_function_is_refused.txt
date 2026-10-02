@@ -1,0 +1,7 @@
+error[LUS2029]: a `const` is stuck: this call is stuck at `static`, which makes a cell of static memory only as the value of a definition at the top level
+ --> main.lus:5:5
+  |
+5 |     memory.static(value = 0, T = u64)
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = head: static
+  = what: which makes a cell of static memory only as the value of a definition at the top level

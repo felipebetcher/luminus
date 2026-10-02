@@ -1,0 +1,18 @@
+error[LUS2001]: type mismatch: expected `Eq(left, right)`, found `Eq(left, left)`
+ --> main.lus:6:29
+  |
+6 | pub same: Eq(left, right) = .Refl;
+  |                             ^^^^^
+  = expected: Eq(left, right)
+  = found: Eq(left, left)
+  = difference: at = argument 2, expected = right, found = left
+note: the equation section 3.4 could not prove: `Eq(left, right)`
+ --> main.lus:6:29
+note: this hole has to prove `left` equal to `right`
+ --> main.lus:6:29
+note: left: left
+ --> main.lus:6:29
+note: right: right
+ --> main.lus:6:29
+note: difference: at = the whole type, left = left, right = right
+ --> main.lus:6:29

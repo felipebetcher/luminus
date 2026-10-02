@@ -493,6 +493,12 @@ pub malloc: Allocator(heap) = .Allocator(alloc, alloc_array, resize = resize_arr
 pub extern checker_heap: function () -> const Heap;
 pub extern close_checker_heap: function (heap: Heap) -> const Unit;
 
+// ---- Static memory ---------------------------------------------------------
+// A cell that lives as long as the program. A call stands as the value of a
+// definition at the top level and nowhere else, and the access to the cell is
+// in scope in `main` from its first statement (lang.md 2.2, 2.15, 4.2).
+pub extern static: function (T: 1 Type, value: const T) -> const Ref(T);
+
 // ---- The stack -------------------------------------------------------------
 // An array in the frame whose length arrives when the program runs is C99's
 // variable-length array. Its cell is the cell of a local with an address: it

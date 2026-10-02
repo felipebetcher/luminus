@@ -1,0 +1,7 @@
+static left : Ref(u64)
+left = static(u64, 0)
+static right : Ref(u64)
+right = static(u64, 0)
+main : function (host: Host) -> (host'1: Host)
+roles main(host found)
+main = function (host: Host) { { the access to `left`: Access(u64, left, Init(u64, 0), 1) = the access to `left`; { the access to `right`: Access(u64, right, Init(u64, 0), 1) = the access to `right`; { left.deref: (access: Access(u64, left, Init(u64, 1), 1)) = set(u64, left, Init(u64, 0), the access to `left`, 1); { right.deref: (got: u64, same: Eq(Content(u64), Init(u64, got), Init(u64, 0)), access: Access(u64, right, Init(u64, 0), 1)) = read(u64, right, Init(u64, 0), 1, Full(u64, 0), the access to `right`); match right.deref as _ return (host'1: Host) { (right.deref.got, right.deref.same, right.deref.access) with (_: 0 Eq((got: u64, same: Eq(Content(u64), Init(u64, got), Init(u64, 0)), access: Access(u64, right, Init(u64, 0), 1)), right.deref, (right.deref.got, right.deref.same, right.deref.access))) => match right.deref.same as _'1 return (host'1: Host) { Refl with (_'1: 0 Eq(Eq(Content(u64), Init(u64, right.deref.got), Init(u64, 0)), right.deref.same, Refl(Content(u64), Init(u64, right.deref.got)))) => { still: u64 = right.deref.got; (host); }, }, }; }; }; }; }; }
