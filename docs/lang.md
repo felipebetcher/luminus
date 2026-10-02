@@ -6874,8 +6874,8 @@ All of it is `extern` declarations plus definitions. The library is in
 | `mutex.lus` | a mutex over a flag and a cell. The flag is an atomic cell whose rule makes 0 `.Open` and every other value `.Held`. Its `Cell` is in an `.Atomic` invariant, with what the mutex protects, a token of some type `P`, under the view of the write of 0, while the mutex is free. `rule`, the rule of the flag; `Guarded`, what a state of the flag guards; `Inside`, the content of the invariant; `Guard`, the `Turn` of the flag with the `In` of the write that took the mutex; `make`; `lock`, a compare and exchange at `.Acquire` in a loop, which gives the `P` and the guard; `unlock`, which takes the guard and the `P`, and is a store at `.Release`; `cancel`, which takes the whole `Stake` and the whole `Seen`, and gives the access to the flag back, with what it guarded; `was_free` and `was_taken`, which take that apart by whether the flag held 0 (section 4.10) |
 | `arc.lus` | a shared handle over a block of a count and a value. The count is an atomic cell whose value 0 is `.Final` and whose every other value is `.Open`, in an `.Atomic` invariant with the count of the handles in ghost state. A handle holds a part of the `Stake`, of the `Seen` of the count, of the access to the value and of the `Alloc`. `new`; `clone`, a compare and exchange at `.Relaxed` in a loop with a checked add, which gives `.None` where the count is full; `get`; `drop`, a subtract at `.Release`, and on the last handle a fence at `.Acquire`, a `cancel`, an `unshare` and a `free` (section 4.10) |
 
-`hello.lus` in `examples/` is a `main` that prints two lines, opens the
-heap, and makes and frees a `Vec`. `binary_search.lus` is binary search
+`hello.lus` in `examples/` is a `main` that prints two lines. `heap.lus`
+opens the heap, and makes and frees a `Vec`. `binary_search.lus` is binary search
 over an array behind an address, generic in `T` with an `Ord` as a
 key, next to `binary_search.c`, the same program in C copied unchanged from
 Rosetta Code. The C file is what the compiled loop is measured against.

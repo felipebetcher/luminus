@@ -1,0 +1,26 @@
+// heap.lus
+// A program that allocates.
+//
+// The heap is opened from the host, found by what allocates and frees, and
+// closed at the end (lang.md 4.2).
+
+(Host, puts, open_heap, close_heap) = std.effects;
+vec = std.vec;
+
+main = function (host: Host) -> (host) {
+    open_heap();
+    // No memory: there is nothing to free, so the program says so and ends.
+    // Nothing gives `T`, so the call writes it. The allocator is malloc, and
+    // the Heap in scope is its state.
+    .Some(value = numbers) = vec.new(cap = 16, T = u64).made else {
+        .None {
+            puts(text = "out of memory");
+            close_heap();
+        }
+    };
+    // numbers: Vec(.Nil, T = u64). It holds the access to its block and the
+    // Alloc of it, so it is used once: an empty Vec may be freed, and without
+    // the `free` it is left at the `}`, which is an error (lang.md 2.7).
+    vec.free(vector = numbers);
+    close_heap();
+};
