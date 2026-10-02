@@ -325,9 +325,9 @@ Measured on the tree of this file, in the old language.
   literal, in the checker and in the kernel, and says how each is read;
   two `decided` terms are compared by their goals; the kernel computes
   integers on literals, reads every declaration from the signature and
-  has the leave rule of `main`. The gate has no known failure. Still off: the flag `resources_act`
-  (rule 6 of 1.3 for a value of class `1`), which no production path
-  sets. Slice 2 is open. `exposed.lus` builds and runs. Of `vec.lus`,
+  has the leave rule of `main`. Rule 6 of 1.3 holds for a value of class
+  `1` as for a token: the flag that kept it off is gone.
+  Slice 2 is open. `exposed.lus` builds and runs. Of `vec.lus`,
   `new`, `size`, `set`, `clear`, `push` and `free` pass the checker (the
   kernel still refuses the cut and the mend of the record in them); `get`
   is LUS9003, `grow` is past its holes and stops at the move of the
