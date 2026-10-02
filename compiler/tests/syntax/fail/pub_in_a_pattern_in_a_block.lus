@@ -4,7 +4,7 @@
 // statement that is not allowed there, on the line where it stands.
 
 take = function (v: Option(u64)) -> u64 {
-    (pub Ptr, Heap) = std.memory;   //~ ERROR LUS0005
+    (pub Ref, Heap) = std.memory;   //~ ERROR LUS0005
     n = match v {
         .Some(pub value) { value }  //~ ERROR LUS0005
         .None { 0 }

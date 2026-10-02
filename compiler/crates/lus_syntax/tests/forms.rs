@@ -44,7 +44,7 @@ fn declarations() {
 fn module_pattern() {
     snap(
         "module_pattern",
-        "(Ptr, pub Heap, size = vec_size) = std.memory;\n\
+        "(Ref, pub Heap, size = vec_size) = std.memory;\n\
          (pub read = rd) = std.memory;\n\
          vec = std.vec;\n",
     );

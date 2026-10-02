@@ -5,29 +5,34 @@
 (extern (pub) heap
   (type
     (name Region)))
-(extern (pub) Whole
+(extern (pub) Part
   (type
     (mark 0
       (type))))
-(extern (pub) Ptr
+(extern (pub) Alloc
   (type
     (function
       (binder T
         (type
-          (mark 1
-            (type))))
-      (binder id
+          (type)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name T)))))
+      (binder by
         (type
           (name Region))
         (default
           (name heap)))
-      (binder whole
+      (binder part
         (type
-          (name Whole))
+          (name Part))
         (default
-          (ctor Whole)))
+          (number 1)))
       (result
-        (mark 1
+        (mark tracked
           (type))))))
 (extern (pub) malloc
   (type
@@ -44,7 +49,10 @@
       (type
         (name Nat))
       (default
-        (name pow2_64)))
+        (call
+          (name pow2)
+          (arg
+            (number 64)))))
     (binder fits
       (type
         (call

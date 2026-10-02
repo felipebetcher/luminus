@@ -12,7 +12,7 @@
           (name Array)
           (arg
             (call
-              (name Ptr)
+              (name Ref)
               (arg
                 (name u64))))
           (arg

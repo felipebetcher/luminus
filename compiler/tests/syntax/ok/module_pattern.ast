@@ -1,7 +1,7 @@
 (let
   (tuple
     (field_pat
-      (name Ptr))
+      (name Ref))
     (field_pat
       (name Heap))
     (field_pat

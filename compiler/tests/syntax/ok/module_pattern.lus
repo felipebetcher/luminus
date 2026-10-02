@@ -4,7 +4,7 @@
 // included. In a block the same pattern has no `pub`. One name from a
 // module is a definition.
 
-(Ptr, Heap, alloc) = std.memory;
+(Ref, Heap, alloc) = std.memory;
 (pub Vec, pub new, size = vec_size) = std.vec;
 (pub read = rd, write) = std.memory;
 vec = std.vec;

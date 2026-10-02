@@ -6,4 +6,4 @@
 
 .Some(x) = found;   //~ ERROR LUS0005
 _ = found;          //~ ERROR LUS0005
-(Ptr, Heap) = std.memory;
+(Ref, Heap) = std.memory;
