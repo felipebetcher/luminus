@@ -407,3 +407,71 @@ fn the_size_of_a_type_that_is_not_closed_is_stuck() {
          \x20   -> Ref(Array(Byte, 8)) { at };\n",
     );
 }
+
+/// A program that every pass accepts and the kernel accepts too. Nothing of
+/// it is kept as a snapshot.
+fn agrees(text: &str) -> Out {
+    let out = run(text);
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "what the kernel says");
+    out
+}
+
+/// A pattern on a binding whose value is known binds the fields of that
+/// value (`lang.md` 2.6): `wide` is `3`, so the sum owes `Lt(43, pow2(64))`
+/// with no unknown, and the kernel reads the problem the certificate was
+/// found for (`lang.md` 3.1).
+#[test]
+fn a_name_bound_to_a_conversion_of_a_literal_is_the_number() {
+    agrees(
+        "(Host, exit) = std.effects;\n\
+         pub main = function (host: Host) -> (host) {\n\
+         \x20   small: u8 = 3;\n\
+         \x20   (to = wide) = convert(x = small, sign = .Unsigned, width = .W64);\n\
+         \x20   exit(status = wide + 40);\n\
+         };\n",
+    );
+}
+
+/// The same after a byte move: the fields of the copy are read back as the
+/// numbers the source held, each is converted, and the sums over them owe
+/// facts with no unknown on either side.
+#[test]
+fn sums_over_conversions_of_fields_moved_as_bytes_have_no_unknown() {
+    agrees(
+        "(Host, exit) = std.effects;\n\
+         Entry = type { Entry(kind: u8, count: u64, flag: u8) };\n\
+         pub main = function (host: Host) -> (host) {\n\
+         \x20   first: Entry = .Entry(kind = 3, count = 40, flag = 1);\n\
+         \x20   second: Entry = .Entry(kind = 0, count = 0, flag = 0);\n\
+         \x20   bytes.copy_bytes(\n\
+         \x20       count = 24,\n\
+         \x20       source = bytes.bytes_of(at = first.ref),\n\
+         \x20       target = bytes.bytes_of(at = second.ref),\n\
+         \x20   );\n\
+         \x20   (to = kind) = convert(x = second.kind, sign = .Unsigned, width = .W64);\n\
+         \x20   (to = flag) = convert(x = second.flag, sign = .Unsigned, width = .W64);\n\
+         \x20   exit(status = kind + second.count + flag);\n\
+         };\n",
+    );
+}
+
+/// The one conversion and no sum: the exit status is the converted field.
+#[test]
+fn a_conversion_of_a_field_moved_as_bytes_is_the_number() {
+    agrees(
+        "(Host, exit) = std.effects;\n\
+         Entry = type { Entry(kind: u8, count: u64, flag: u8) };\n\
+         pub main = function (host: Host) -> (host) {\n\
+         \x20   first: Entry = .Entry(kind = 3, count = 40, flag = 1);\n\
+         \x20   second: Entry = .Entry(kind = 0, count = 0, flag = 0);\n\
+         \x20   bytes.copy_bytes(\n\
+         \x20       count = 24,\n\
+         \x20       source = bytes.bytes_of(at = first.ref),\n\
+         \x20       target = bytes.bytes_of(at = second.ref),\n\
+         \x20   );\n\
+         \x20   (to = kind) = convert(x = second.kind, sign = .Unsigned, width = .W64);\n\
+         \x20   exit(status = kind);\n\
+         };\n",
+    );
+}

@@ -204,8 +204,11 @@ fn once(
     let outer = ctx.swap_operators(BTreeMap::new());
     ctx.swap_operators(outer.clone());
     let here = ctx.locals_len();
+    // What a binding of the point defines its fields to be leaves with them.
+    let defs = ctx.cx().def_count();
     let made = bindings(ctx, &found, names, expected, body);
     ctx.truncate_locals(here);
+    ctx.cx_mut().truncate_defs(defs);
     ctx.swap_operators(outer);
     for expr in found.iter().chain(own.iter()) {
         if !matches!(ast.expr(*expr), Expr::Binary { .. }) {
@@ -583,8 +586,8 @@ fn one_operator(
         let how = match op {
             BinOp::Lt | BinOp::EqEq => one_value(ctx, expr, &applied.result, applied.term)?,
             _ => {
-                let result = &applied.result;
-                tuple_of_value_and_equation(ctx, expr, bound, result, origin, expected)?
+                let (result, call) = (&applied.result, applied.term);
+                tuple_of_value_and_equation(ctx, (expr, call), bound, result, origin, expected)?
             }
         };
         return Ok(Binding {
@@ -654,7 +657,7 @@ fn one_operator(
     let ty = ctx.quote(&result)?;
     let how = match op {
         BinOp::Lt | BinOp::EqEq => one_value(ctx, expr, &result, value)?,
-        _ => tuple_of_value_and_equation(ctx, expr, bound, &result, origin, expected)?,
+        _ => tuple_of_value_and_equation(ctx, (expr, value), bound, &result, origin, expected)?,
     };
     Ok(Binding {
         origin,
@@ -677,14 +680,24 @@ fn one_value(ctx: &mut Ctx, expr: ExprId, result: &Value, value: TermId) -> Elab
 
 /// `(t, e) = add_u64(a, b, _);`: the tuple is taken apart, so that the value
 /// and the equation are both binders of the term.
+///
+/// A binding is its value (`lang.md` 2.7). Where the call computes to a
+/// tuple, as an operator on two literals does (2.15), each field is that
+/// field of the tuple: the branch defines it so, and `4000 + 96` is `4096`
+/// wherever its name stands.
 fn tuple_of_value_and_equation(
     ctx: &mut Ctx,
-    expr: ExprId,
+    (expr, call): (ExprId, TermId),
     written_as: Option<Ident>,
     result: &Value,
     origin: Origin,
     expected: Option<&Value>,
 ) -> Elab<How> {
+    let made = ctx.eval(call)?;
+    let given = match ctx.force(&made)? {
+        Value::Tuple(_, elements) => Some(elements),
+        _ => None,
+    };
     // The type of the whole binding is the type of what comes after it. A
     // point with no type to go by leaves an unknown, which its caller settles.
     let whole = match expected {
@@ -739,6 +752,9 @@ fn tuple_of_value_and_equation(
                 field: binder.name,
                 at,
             });
+        }
+        if let Some(element) = given.as_ref().and_then(|given| given.get(fields.len())) {
+            ctx.cx_mut().push_def(level, element.clone());
         }
         env = env.push(Value::var(level));
         fields.push(Value::var(level));
