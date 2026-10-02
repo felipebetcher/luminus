@@ -1249,3 +1249,19 @@ pub update_same = function (T: Type, c: List(Content(T)), i: Nat)
         }
     }
 };
+
+// An equation between two lists is one between the arrays they are, where
+// both have the length of the array (lang.md 2.10). A lemma of this file is
+// about lists, and the content of an array is an erased array: this is how
+// the access to an array is cast along such a lemma. The checker calls it
+// where it cuts and where it mends.
+pub array_eq = function (
+    T: Type,
+    n: Nat,
+    a: 0 Array(T, n),
+    b: 0 Array(T, n),
+    same: Eq(a, b, T = List(Content(T))),
+) -> Eq(a, b) {
+    .Refl = same;
+    .Refl
+};

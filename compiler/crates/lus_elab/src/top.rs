@@ -1368,6 +1368,11 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         }
         ("std.prelude", "mend_cell", Builtin::Global(id)) => builtins.mend_cell = Some(id),
         ("std.prelude", "mend_update", Builtin::Global(id)) => builtins.mend_update = Some(id),
+        ("std.prelude", "array_eq", Builtin::Global(id)) => builtins.array_eq = Some(id),
+        ("std.prelude", "drop_drop", Builtin::Global(id)) => builtins.drop_drop = Some(id),
+        ("std.prelude", "mend_range", Builtin::Global(id)) => {
+            builtins.pieces_of_range = Some(id);
+        }
         ("std.prelude", "content_at_drop", Builtin::Global(id)) => {
             builtins.content_at_drop = Some(id)
         }
