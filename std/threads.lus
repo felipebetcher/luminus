@@ -39,7 +39,7 @@ pub extern Thread: function (R: Type) -> 1 Type;
 // RootMask and no Opened (invariant.lus).
 //
 //   .Ok(value = worker) = threads.spawn(state = (values = left), run = count_half) else {
-//       .Error(reason = (back, same)) { ... }
+//       .Error(reason = (back, same = same)) { ... }
 //   };
 pub extern spawn: function (
     S: Type,
