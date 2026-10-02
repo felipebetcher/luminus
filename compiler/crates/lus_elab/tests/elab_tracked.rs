@@ -1018,3 +1018,94 @@ fn a_closed_call_of_an_action_is_written_bare() {
          };\n",
     );
 }
+
+// ---- a record only inside a branch ------------------------------------------------
+
+/// A type that is a `match` on a value: a tuple of two tokens on one side
+/// and of one on the other.
+const PICK: &str = "Pick = function (ok: Two) -> tracked Type {\n\
+     \x20   match ok {\n\
+     \x20       .Left { (a: Token, b: Token) }\n\
+     \x20       .Right { (c: Token) }\n\
+     \x20   }\n\
+     };\n";
+
+/// A branch gives the scrutinee a constructor, so a type that is a `match`
+/// on it is a tuple there and a path goes into the value (`lang.md` 2.6,
+/// 2.10). Each branch uses every field its own tuple has, and the value is
+/// used once as a whole.
+#[test]
+fn the_paths_of_a_value_that_is_a_record_only_inside_a_branch_are_counted_there() {
+    accepted(
+        "the_paths_of_a_value_that_is_a_record_only_inside_a_branch_are_counted_there",
+        &format!(
+            "{PICK}\
+             settle = tracked function (ok: Two, outcome: tracked Pick(ok)) {{\n\
+             \x20   match ok {{\n\
+             \x20       .Left {{\n\
+             \x20           take(token = outcome.a);\n\
+             \x20           take(token = outcome.b);\n\
+             \x20       }}\n\
+             \x20       .Right {{\n\
+             \x20           take(token = outcome.c);\n\
+             \x20       }}\n\
+             \x20   }}\n\
+             }};\n"
+        ),
+    );
+}
+
+/// A field of the tuple a branch has that the branch leaves is an error
+/// there, by its path.
+#[test]
+fn a_field_left_inside_the_branch_that_makes_the_record_is_refused() {
+    let out = refused(
+        "a_field_left_inside_the_branch_that_makes_the_record_is_refused",
+        "LUS4001",
+        &format!(
+            "{PICK}\
+             settle = tracked function (ok: Two, outcome: tracked Pick(ok)) {{\n\
+             \x20   match ok {{\n\
+             \x20       .Left {{\n\
+             \x20           take(token = outcome.a);\n\
+             \x20       }}\n\
+             \x20       .Right {{\n\
+             \x20           take(token = outcome.c);\n\
+             \x20       }}\n\
+             \x20   }}\n\
+             }};\n"
+        ),
+    );
+    assert!(
+        out.text.contains("`outcome.b` is used 0 times"),
+        "{}",
+        out.text
+    );
+}
+
+/// The branches agree on the value as a whole: one that uses every field
+/// beside one that uses none is refused.
+#[test]
+fn a_branch_that_uses_the_record_beside_one_that_leaves_it_is_refused() {
+    let out = refused(
+        "a_branch_that_uses_the_record_beside_one_that_leaves_it_is_refused",
+        "LUS4001",
+        &format!(
+            "{PICK}\
+             settle = tracked function (ok: Two, outcome: tracked Pick(ok)) {{\n\
+             \x20   match ok {{\n\
+             \x20       .Left {{\n\
+             \x20           take(token = outcome.a);\n\
+             \x20           take(token = outcome.b);\n\
+             \x20       }}\n\
+             \x20       .Right {{ }}\n\
+             \x20   }}\n\
+             }};\n"
+        ),
+    );
+    assert!(
+        out.text.contains("`outcome` is used 0 times"),
+        "{}",
+        out.text
+    );
+}

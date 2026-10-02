@@ -1,0 +1,8 @@
+error[LUS4001]: usage of `name` does not match its type: `outcome.b` is used 0 times, and its binder says `tracked`
+ --> main.lus:8:54
+  |
+8 | settle = tracked function (ok: Two, outcome: tracked Pick(ok)) {
+  |                                                      ^^^^^^^^
+  = path: outcome.b
+  = mark: tracked
+  = count: 0 times

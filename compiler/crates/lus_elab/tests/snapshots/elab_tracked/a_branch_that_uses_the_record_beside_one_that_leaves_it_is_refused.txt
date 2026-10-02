@@ -1,0 +1,10 @@
+error[LUS4001]: usage of `name` does not match its type: `outcome` is used 0 times, and its binder says `tracked`
+  --> main.lus:14:16
+   |
+14 |         .Right { }
+   |                ^^^
+   = path: outcome
+   = mark: tracked
+   = count: 0 times
+note: used here
+  --> main.lus:11:26

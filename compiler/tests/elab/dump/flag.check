@@ -1,11 +1,4 @@
 exit 1
-error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
-  --> examples/flag.lus:96:1
-   |
-96 | set = function (state: Setter, thread: ThreadId, host: Host, root: RootMask(thread))
-   | ^^^
-   = what: a core term that cannot be
-
 error[LUS4018]: there is no access here: no `invariant.Stake(start(at = done.ref).name, 1/2)` is in scope for `stake`
    --> examples/flag.lus:157:17
     |
@@ -13,4 +6,4 @@ error[LUS4018]: there is no access here: no `invariant.Stake(start(at = done.ref
     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = binder: stake
     = request: invariant.Stake(start(at = done.ref).name, 1/2)
-2 errors
+1 error

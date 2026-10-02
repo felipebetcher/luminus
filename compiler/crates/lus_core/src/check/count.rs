@@ -517,6 +517,14 @@ impl Tree {
         Tree::default()
     }
 
+    /// A variable used only as a whole.
+    pub fn whole(rest: Uses) -> Tree {
+        Tree {
+            rest,
+            fields: Vec::new(),
+        }
+    }
+
     /// The uses of every field of this node that no path reached, which is the
     /// whole node when no path went deeper.
     pub fn rest(&self) -> &Uses {
