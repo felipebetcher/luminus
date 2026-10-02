@@ -2435,6 +2435,15 @@ impl<'a> Lowering<'a> {
             .term(head)
             .ok_or_else(|| internal(origin, "a term the store does not hold"))?;
         match node {
+            // The address of an element at a number inside static memory
+            // is a value form: a constant offset on a symbol
+            // (`lang.md` 2.15 and 5).
+            Term::Global(global)
+                if Some(global) == self.cx.signature().builtins().at_cell
+                    && lus_core::check::closed::is_static_address(self.cx, term) =>
+            {
+                self.static_element(w, args, origin, tail, rec)
+            }
             Term::Global(global) => self.call_global(w, term, global, args, tail, rec),
             Term::Ctor(ctor) => self.ctor(w, term, ctor, args, tail, rec),
             Term::Fix(id) => self.fix(w, head, id, Some(args), tail, rec),
