@@ -1,10 +1,317 @@
 // ghost.lus
-// Names for what stands for no memory.
+// Ghost state: tokens that stand for no memory. prelude.lus is in scope.
 //
-// A Name tells one invariant from another, and one atomic cell from another
-// (lang.md 4.8, 4.10). It is erased, and nobody builds one: a new name comes
-// out of the function that makes the thing it names, `create` of invariant.lus
-// and `share` of atomic.lus, and only the result type of that call speaks of
-// it. So two things made by two calls never have the same name.
+// A count of handles, the state of a protocol, a promise: each is a token whose
+// values are those of an algebra, and which is cut and joined along the join of
+// that algebra (lang.md 4.9). Own is the one former, and its four moves are all
+// that is assumed of it: five tracked externs, since the cut has its way back.
+// Everything else here is a definition: the
+// record of an algebra, the record of a state machine, the algebra of a state
+// machine with its laws proved, and the token of one.
+//
+// Nothing here is in the program.
+
+// ---- Names -----------------------------------------------------------------
+// A Name tells one ghost state from another, one invariant from another, and
+// one atomic cell from another (lang.md 4.8, 4.10). It is erased, and nobody
+// builds one: a new name comes out of the function that makes the thing it
+// names, and only the result type of that call speaks of it. So two things
+// made by two calls never have the same name.
 
 pub extern Name: 0 Type;
+
+// ---- An algebra ------------------------------------------------------------
+// The values of a ghost state, over a type `M` of specification data.
+//   join        two values together: what two holders hold between them
+//   Valid       the values that may be held
+//   core        the part of a value that is copied: it joins the value and
+//               changes nothing, and it is its own core
+//   core_more   what the core of a join has more than the core of its left side
+// The laws are fields, so a value of this type is their proof. They are stated
+// with Eq: two values that mean the same are one value of `M`.
+//
+// The core is a function, so every value has one. An algebra whose values have
+// nothing to copy has a value that holds nothing, and that is the core of each.
+
+pub Algebra = 0 type (M: 0 Type) {
+    pub Algebra(
+        join: function (a: M, b: M) -> M,
+        Valid: function (a: M) -> 0 Type,
+        core: function (a: M) -> M,
+        core_more: function (a: M, b: M) -> M,
+        assoc: function (a: M, b: M, c: M) -> Eq(join(join(a, b), c), join(a, join(b, c))),
+        comm: function (a: M, b: M) -> Eq(join(a, b), join(b, a)),
+        valid_part: function (a: M, b: M, valid: Valid(join(a, b))) -> Valid(a),
+        core_left: function (a: M) -> Eq(join(core(a), a), a),
+        core_twice: function (a: M) -> Eq(core(core(a)), core(a)),
+        core_grows: function (a: M, b: M) -> Eq(core(join(a, b)), join(core(a), core_more(a, b))),
+    ),
+};
+
+// ---- Own -------------------------------------------------------------------
+// Own(algebra, name, value) is a token: its holder holds `value` of the ghost
+// state `name`. It does not depend on what a thread has seen (lang.md 3.8).
+
+pub extern Own: function (M: 0 Type, algebra: Algebra(M), name: Name, value: M) -> tracked Type;
+
+// A new ghost state, from a value that is valid.
+pub extern make: tracked function (
+    M: 0 Type,
+    algebra: Algebra(M),
+    value: M,
+    valid: algebra.Valid(value),
+) -> (name: Name, own: Own(algebra, name, value));
+
+// An Own of the join of two values is cut into the Own of each. A call writes
+// `a` and `b`: nothing is found under the join.
+pub extern cut: tracked function (
+    M: 0 Type,
+    algebra: Algebra(M),
+    name: Name,
+    a: M,
+    b: M,
+    own: Own(algebra, name, algebra.join(a, b)),
+) -> (left: Own(algebra, name, a), right: Own(algebra, name, b));
+
+// Two Own of one ghost state are joined.
+pub extern join: tracked function (
+    M: 0 Type,
+    algebra: Algebra(M),
+    name: Name,
+    a: M,
+    b: M,
+    left: Own(algebra, name, a),
+    right: Own(algebra, name, b),
+) -> (own: Own(algebra, name, algebra.join(a, b)));
+
+// What is held is valid. An Own goes to any thread as it is, and the fact comes
+// out of it there: `objective` says that the fact holds for every thread too.
+// The checker decides it at each algebra and each value (lang.md 3.8).
+pub extern valid: tracked function (
+    M: 0 Type,
+    algebra: Algebra(M),
+    name: Name,
+    value: M,
+    objective: Objective(algebra.Valid(value)),
+    own: Own(algebra, name, value),
+) -> (own, fact: algebra.Valid(value));
+
+// An Own of `a` becomes an Own of `b`. `framed` says that whatever is valid
+// with `a` is valid with `b`: what the other holders have stays valid. `a`
+// alone is `a` with its core, so there is one case.
+pub extern update: tracked function (
+    M: 0 Type,
+    algebra: Algebra(M),
+    name: Name,
+    a: M,
+    b: M,
+    framed: function (frame: M, valid: algebra.Valid(algebra.join(a, frame)))
+        -> algebra.Valid(algebra.join(b, frame)),
+    own: Own(algebra, name, a),
+) -> (own: Own(algebra, name, b));
+
+// The core of a value is copied: it is cut from the value, which stays as it
+// was. Nothing more is assumed for it.
+pub copy = tracked function (
+    M: 0 Type,
+    algebra: Algebra(M),
+    name: Name,
+    value: M,
+    token: Own(algebra, name, value),
+) -> (token, core: Own(algebra, name, algebra.core(value))) {
+    same = algebra.core_left(a = value);
+    (left = copied, right = whole) = cut(a = algebra.core(value), b = value, own = token);
+    (token = whole, core = copied)
+};
+
+// ---- A state machine -------------------------------------------------------
+// A Law describes a state machine over a type `S`. A value of `S` is a piece of
+// the state: what one holder has of it.
+//   join    two pieces together
+//   empty   the piece that holds nothing
+//   Inv     the invariant: what holds of the whole state
+//   Step    the transitions, each from a piece to a piece
+//   keeps   a transition keeps the invariant, whatever the other pieces are
+// `plain` says that a piece does not depend on what a thread has seen. It is a
+// field, so it is in scope wherever the Law is, and a lambda there captures the
+// Law and its pieces (lang.md 2.5).
+//
+// A field of the state is a field of `S`, and its kind is how `join` puts two
+// pieces of it together. One piece holds a variable: Variable below. A counter
+// is a number, and `join` adds.
+
+pub Law = 0 type (S: 0 Type) {
+    pub Law(
+        join: function (a: S, b: S) -> S,
+        empty: S,
+        Inv: function (state: S) -> 0 Type,
+        Step: function (from: S, to: S) -> 0 Type,
+        plain: Objective(S),
+        assoc: function (a: S, b: S, c: S) -> Eq(join(join(a, b), c), join(a, join(b, c))),
+        comm: function (a: S, b: S) -> Eq(join(a, b), join(b, a)),
+        unit: function (a: S) -> Eq(join(empty, a), a),
+        keeps: function (from: S, to: S, rest: S, step: Step(from, to), inv: Inv(join(from, rest)))
+            -> Inv(join(to, rest)),
+    ),
+};
+
+// A piece is valid when some rest completes it to a state that the invariant
+// holds of.
+pub Fits = 0 type (S: 0 Type, law: Law(S), piece: S) {
+    pub Fits(rest: S, holds: law.Inv(law.join(piece, rest))),
+};
+
+// A part of a piece that is valid is valid: the rest takes the other part.
+fits_part = function (S: 0 Type, law: Law(S), a: S, b: S, fits: Fits(law, law.join(a, b)))
+    -> Fits(law, a) {
+    .Fits(rest, holds) = fits;
+    .Fits(
+        law.join(b, rest),
+        cast(value = holds, Family = law.Inv, eq = law.assoc(a, b, rest)),
+    )
+};
+
+// A transition keeps a piece valid beside any frame: the frame goes into the
+// rest, and `keeps` does the step.
+fits_step = function (
+    S: 0 Type,
+    law: Law(S),
+    from: S,
+    to: S,
+    frame: S,
+    by: law.Step(from, to),
+    fits: Fits(law, law.join(from, frame)),
+) -> Fits(law, law.join(to, frame)) {
+    .Fits(rest, holds) = fits;
+    before = cast(value = holds, Family = law.Inv, eq = law.assoc(from, frame, rest));
+    after = law.keeps(from, to, law.join(frame, rest), by, before);
+    .Fits(rest, cast(value = after, Family = law.Inv, eq = sym(law.assoc(to, frame, rest))))
+};
+
+// The algebra of a state machine. Its join is that of the pieces, and the core
+// of every piece is the empty one. So a Law adds nothing to what is assumed.
+pub algebra = function (S: 0 Type, law: Law(S)) -> Algebra(S) {
+    .Algebra(
+        law.join,
+        function (piece) { Fits(law, piece) },
+        function (piece) { law.empty },
+        function (a, b) { law.empty },
+        law.assoc,
+        law.comm,
+        function (a, b, valid) { fits_part(b, valid, law = law, a = a) },
+        law.unit,
+        function (a) { .Refl },
+        function (a, b) { sym(law.unit(a = law.empty)) },
+    )
+};
+
+// Token(law, name, piece) is the Own of that algebra: a token that changes only
+// as the transitions allow. It is cut and joined by `cut` and `join`, at
+// `algebra(law)`, and `valid` gives its Fits.
+pub Token = function (S: 0 Type, law: Law(S), name: Name, piece: S) -> tracked Type {
+    Own(algebra(law), name, piece)
+};
+
+// A new state machine, from a whole state that the invariant holds of.
+pub start = tracked function (S: 0 Type, law: Law(S), state: S, holds: law.Inv(state))
+    -> (name: Name, token: Token(law, name, state)) {
+    alone = trans(law.comm(state, law.empty), law.unit(a = state));
+    whole = cast(value = holds, Family = law.Inv, eq = sym(alone));
+    (name = made) = make(algebra = algebra(law), value = state, valid = .Fits(law.empty, whole));
+    (name = made)
+};
+
+// One transition. `stepped` says that the transition does not depend on what a
+// thread has seen, so the lambda captures it, and the checker decides it at
+// each law (lang.md 2.5, 3.8).
+pub step = tracked function (
+    S: 0 Type,
+    law: Law(S),
+    name: Name,
+    from: S,
+    to: S,
+    by: law.Step(from, to),
+    stepped: Objective(law.Step(from, to)),
+    token: Token(law, name, from),
+) -> (token: Token(law, name, to)) {
+    (own = moved) = update(
+        algebra = algebra(law),
+        b = to,
+        framed = function (frame, valid) { fits_step(from, to, frame, by, valid, law = law) },
+        own = token,
+    );
+    (token = moved)
+};
+
+// ---- A variable ------------------------------------------------------------
+// A field of a state machine that one piece holds: the piece that has it is the
+// only one that reads it and changes it. Two pieces that both hold it clash,
+// and the invariant of the machine refuses a state that clashes.
+
+pub Variable = 0 type (V: 0 Type) {
+    pub Free,
+    pub Held(value: V),
+    pub Clash,
+};
+
+pub variable_join = function (V: 0 Type, a: Variable(V), b: Variable(V)) -> Variable(V) {
+    match a {
+        .Free { b }
+        .Held(_) {
+            match b {
+                .Free { a }
+                .Held(_) { .Clash }
+                .Clash { .Clash }
+            }
+        }
+        .Clash { .Clash }
+    }
+};
+
+pub variable_assoc = function (V: 0 Type, a: Variable(V), b: Variable(V), c: Variable(V))
+    -> Eq(variable_join(variable_join(a, b), c), variable_join(a, variable_join(b, c))) {
+    match a {
+        .Free { .Refl }
+        .Held(_) {
+            match b {
+                .Free { .Refl }
+                .Held(_) {
+                    match c {
+                        .Free { .Refl }
+                        .Held(_) { .Refl }
+                        .Clash { .Refl }
+                    }
+                }
+                .Clash { .Refl }
+            }
+        }
+        .Clash { .Refl }
+    }
+};
+
+pub variable_comm = function (V: 0 Type, a: Variable(V), b: Variable(V))
+    -> Eq(variable_join(a, b), variable_join(b, a)) {
+    match a {
+        .Free {
+            match b {
+                .Free { .Refl }
+                .Held(_) { .Refl }
+                .Clash { .Refl }
+            }
+        }
+        .Held(_) {
+            match b {
+                .Free { .Refl }
+                .Held(_) { .Refl }
+                .Clash { .Refl }
+            }
+        }
+        .Clash {
+            match b {
+                .Free { .Refl }
+                .Held(_) { .Refl }
+                .Clash { .Refl }
+            }
+        }
+    }
+};
