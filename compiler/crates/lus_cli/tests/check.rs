@@ -1359,3 +1359,24 @@ pub on_key = function (count: u64, n: const u64) -> u64 {
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
 }
+
+// ---- the class of a top-level array ------------------------------------------------
+
+/// An array has the class of its items (`lang.md` 2.10), so an array of
+/// numbers at the top level is a constant of class `*`, and an array of a
+/// `1 type` is a value of class `1` from nothing (`lang.md` 2.2).
+#[test]
+fn a_top_level_array_has_the_class_of_its_items() {
+    let text = "pub table: Array(u64, 8) = [0; 8];\n";
+    let (status, out, _) = check_on_the_library("top_level_array_of_numbers", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+    let text = "\
+pub Fd = 1 type { pub Fd(raw: u64) };
+pub pair: Array(Fd, 2) = [.Fd(raw = 1), .Fd(raw = 2)];
+";
+    let (status, out, _) = check_on_the_library("top_level_array_of_resources", text);
+    assert_eq!(status, 1, "{out}");
+    assert!(out.contains("error[LUS2031]"), "{out}");
+    assert!(out.ends_with("1 error\n"), "{out}");
+}

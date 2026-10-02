@@ -743,7 +743,7 @@ class says what the type is:
 | Declared | What it is | Examples |
 |---|---|---|
 | `* Type` | a layout of the backend's table, copied | `Integer(sign, width)`, `Ref(T)`, `Byte` |
-| `1 Type` | a layout of the backend's table, used once | `Array(T, n)` |
+| `1 Type` | a layout of the backend's table, used once at most | `Array(T, n)`, which has the class of `T` (section 2.10): `Array(u64, 8)` is `*` |
 | `tracked Type` | a token: no bytes, used once | `Heap`, `Host`, `Access`, `Alloc` |
 | `0 Type` | no bytes, and not counted | `Region`, `Part`, `Frozen` |
 
@@ -812,7 +812,10 @@ every definition there is the checker's. A definition of a value of class
 error there as in a body, and so is a `const` that is stuck. A definition of
 class `1` or `tracked` at the top level is an error, as a declared one is
 (LUS2031), with a token inside or with none: a constant of class `1` is a
-key or a local of type `const T` (section 2.15). A module that hands out a
+key or a local of type `const T` (section 2.15). The class is the class of
+the type as it is applied: `table: Array(u64, 8) = [0; 8];` is of class
+`*` and is a constant, and an `Array(Fd, 2)` with `Fd` a `1 type` is the
+error. A module that hands out a
 resource writes a function, which gives one value with one owner. A mention
 of a top-level definition that is not a function is its value form: an
 immediate, never a call (section 5).
