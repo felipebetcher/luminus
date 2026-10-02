@@ -14,26 +14,11 @@
 (Host, puts) = std.effects;
 (Access) = std.memory;
 
-// A write to an array whose cells are all full is a set_nth of its items.
-update_contents = function (T: Type, items: List(T), i: Nat, value: T)
-    -> Eq(update(contents(items), i, .Init(value)), contents(set_nth(items, i, value))) {
-    match items {
-        .Nil { .Refl }
-        .Cons(head, tail) {
-            match i {
-                .Zero { .Refl }
-                .Succ(i1) {
-                    cong(function (rest) { .Cons(.Init(head), rest) }, self(tail, i1, value))
-                }
-            }
-        }
-    }
-};
-
 // The powers of two from 1 to 128. The loop writes the array, so the access to
 // it is a state, and `items` says what the cells hold at each turn (lang.md
-// 2.14). The value of the loop is that access alone, which the read of `cells`
-// after it finds.
+// 2.14). `items` is erased, so `self` leaves it out: it is found from the
+// content the write left. The value of the loop is that access alone, which
+// the read of `cells` after it finds.
 powers = function () -> const Array(u64, 8) {
     cells: Array(u64, 8) = [0; 8];
     done: (items: 0 Array(u64, 8), access: Access(cells.ref, items)) = loop (
@@ -46,8 +31,7 @@ powers = function () -> const Array(u64, 8) {
         };
         bit = 1 << i;
         mut cells[i] = bit;
-        written = update_contents(items, nat(i), bit);
-        self(i = i + 1, items = set_nth(items, nat(i), bit))
+        self(i = i + 1)
     };
     cells
 };

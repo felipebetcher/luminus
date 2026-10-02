@@ -1,0 +1,141 @@
+//! A state of a `loop` declared `0`, and `.ref` of a top-level name, from
+//! source through `lus check` over the real `std/`.
+//!
+//! The start value of a state declared `0` stands in an erased position
+//! (`lang.md` 1.3 and 2.14), so an array there is the list of the contents
+//! of its cells (`lang.md` 2.10). A top-level definition that is a value in
+//! the program is a constant, and it has an address (`lang.md` 2.15).
+
+use std::fs;
+use std::path::PathBuf;
+
+use lus_testkit::{repo_root, with_big_stack};
+
+/// Checks one program over `std/` and gives the status and what was written.
+fn check(name: &str, text: &str) -> (u8, String) {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir)
+        .unwrap_or_else(|error| panic!("cannot make {}: {error}", dir.display()));
+    let file = dir.join("main.lus");
+    fs::write(&file, text)
+        .unwrap_or_else(|error| panic!("cannot write {}: {error}", file.display()));
+    let args = vec![
+        "check".to_string(),
+        "--root".to_string(),
+        format!("std={}", repo_root().join("std").display()),
+        file.to_string_lossy().into_owned(),
+    ];
+    with_big_stack(move || {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let status = lus_cli::run(&args, &mut out, &mut err);
+        let mut text = String::from_utf8_lossy(&out).into_owned();
+        text.push_str(&String::from_utf8_lossy(&err));
+        (status, text)
+    })
+}
+
+/// A loop that fills a local array, with the content of the array as a state
+/// declared `0` that starts at `start`.
+fn fill(start: &str) -> String {
+    format!(
+        "(Access) = std.memory;\n\
+         \n\
+         fill = function (seed: u64) -> u64 {{\n\
+         \x20   cells: Array(u64, 8) = [0; 8];\n\
+         \x20   done: (items: 0 Array(u64, 8), access: Access(cells.ref, items)) = loop (\n\
+         \x20       i: u64 = 0,\n\
+         \x20       items: 0 Array(u64, 8) = {start},\n\
+         \x20       access: Access(cells.ref, items),\n\
+         \x20   ) {{\n\
+         \x20       .Yes = i < 8 else {{\n\
+         \x20           .No {{ }}\n\
+         \x20       }};\n\
+         \x20       mut cells[i] = seed;\n\
+         \x20       self(i = i + 1)\n\
+         \x20   }};\n\
+         \x20   seed\n\
+         }};\n"
+    )
+}
+
+/// `[0; 8]` as the start of a state declared `0 Array(u64, 8)` is the list
+/// of the contents of eight full cells: the content the access to the local
+/// array has, so the state `access` is found at the entry. At `self` the
+/// state is left out and found from the content the write left.
+#[test]
+fn an_array_literal_starts_an_erased_state_as_the_contents_of_its_cells() {
+    let (status, err) = check(
+        "an_array_literal_starts_an_erased_state_as_the_contents_of_its_cells",
+        &fill("[0; 8]"),
+    );
+    assert_eq!(err, "");
+    assert_eq!(status, 0);
+}
+
+/// A start value that is not what the cells hold is LUS3002, and the two
+/// contents the error shows differ.
+#[test]
+fn an_erased_state_that_starts_at_another_content_is_refused() {
+    let (status, err) = check(
+        "an_erased_state_that_starts_at_another_content_is_refused",
+        &fill("[1; 8]"),
+    );
+    assert_eq!(status, 1);
+    assert!(err.contains("error[LUS3002]"), "{err}");
+    assert!(err.contains("left: replicate(8, 0)"), "{err}");
+    assert!(err.contains("right: replicate(8, 1)"), "{err}");
+}
+
+/// A start value of another length owes the length of the array, as any
+/// list given for an erased array does (`lang.md` 2.10).
+#[test]
+fn an_erased_state_that_starts_at_another_length_is_refused() {
+    let (status, err) = check(
+        "an_erased_state_that_starts_at_another_length_is_refused",
+        &fill("[0; 7]"),
+    );
+    assert_eq!(status, 1);
+    assert!(err.contains("error[LUS3001]"), "{err}");
+    assert!(err.contains("owes that its length is `8`"), "{err}");
+}
+
+/// `.ref` of a constant is a place the checker does not build yet, and it
+/// says so: it is not LUS2038, the error of what has no address.
+#[test]
+fn the_address_of_a_top_level_constant_is_not_the_address_of_no_place() {
+    let (status, err) = check(
+        "the_address_of_a_top_level_constant_is_not_the_address_of_no_place",
+        "(Ref) = std.memory;\n\
+         \n\
+         limit: u64 = 4096;\n\
+         \n\
+         at = function (seed: u64) -> Ref(u64) {\n\
+         \x20   limit.ref\n\
+         };\n",
+    );
+    assert_eq!(status, 1);
+    assert!(err.contains("error[LUS9001]"), "{err}");
+    assert!(err.contains("`.ref` of a constant"), "{err}");
+    assert!(!err.contains("LUS2038"), "{err}");
+}
+
+/// A top-level function is no constant in static data: its `.ref` is
+/// LUS2038.
+#[test]
+fn the_address_of_a_top_level_function_is_refused() {
+    let (status, err) = check(
+        "the_address_of_a_top_level_function_is_refused",
+        "(Ref) = std.memory;\n\
+         \n\
+         double = function (n: u64) -> u64 { n };\n\
+         \n\
+         at = function (seed: u64) -> Ref(u64) {\n\
+         \x20   double.ref\n\
+         };\n",
+    );
+    assert_eq!(status, 1);
+    assert!(err.contains("error[LUS2038]"), "{err}");
+    assert!(err.contains("`double` is no place"), "{err}");
+}

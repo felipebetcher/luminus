@@ -491,12 +491,11 @@ module examples.table
   bound Host = effects.Host
   bound puts = effects.puts
   bound Access = memory.Access
-  item update_contents def after 2
-  item powers def after 3
-  item table def after 4
-  item power def after 5
-  item exponent def after 6
-  item main def after 7
+  item powers def after 2
+  item table def after 3
+  item power def after 4
+  item exponent def after 5
+  item main def after 6
 module examples.tagged
   path examples/tagged.lus
   state ok
