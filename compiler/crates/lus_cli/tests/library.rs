@@ -112,7 +112,6 @@ const STILL_REPORTS: &[(&str, &[Owed])] = &[
             ("LUS4021", "examples/arc_shared.lus:32"),
         ],
     ),
-    ("counter", &[("LUS9001", "examples/counter.lus:20")]),
     (
         "flag",
         &[
