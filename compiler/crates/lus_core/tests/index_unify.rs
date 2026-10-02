@@ -285,6 +285,28 @@ fn a_variable_under_a_binder_is_open() {
     assert!(matches!(answer, Indices::Open { .. }), "found {answer:?}");
 }
 
+#[test]
+fn a_variable_against_an_array_type_that_does_not_mention_it_is_defined() {
+    // `m = Array(Nat, n)`: the variable is in neither part of the type, so
+    // the term does not mention it.
+    let mut f = Fixture::new(true);
+    let array = Value::Array(std::rc::Rc::new((f.nat_ty.clone(), f.var(0))));
+    let m = f.var(1);
+    let answer = f.run(2, &[(m, array)]);
+    assert_eq!(levels_of(&answer), vec![Lvl(1)]);
+}
+
+#[test]
+fn a_variable_in_the_length_of_an_array_type_is_open() {
+    // `n = Array(Nat, n)`: the array type is a type former, and no rule of
+    // 2.6 reads its length back out.
+    let mut f = Fixture::new(true);
+    let array = Value::Array(std::rc::Rc::new((f.nat_ty.clone(), f.var(0))));
+    let n = f.var(0);
+    let answer = f.run(1, &[(n, array)]);
+    assert!(matches!(answer, Indices::Open { .. }), "found {answer:?}");
+}
+
 // ---- closed numbers ---------------------------------------------------------
 
 #[test]
