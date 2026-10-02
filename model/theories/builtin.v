@@ -91,13 +91,69 @@ Section builtin.
     | Init vs => fields_top Ts vs
     end.
 
+  (** The mark of a cell of padding: full in a full record, empty in an
+      empty one. *)
+  Definition shell_mark Ts (c : content (record Ts)) : nat :=
+    match c with Uninit => 1%nat | Init _ => 0%nat end.
+
+  (** The cells of padding of a record from the offset [o], each run of
+      them at its offset: the part [q] of them, with any words, the mark
+      [b], and no erased part. *)
+  Fixpoint pads (A o : nat) (Ts : list (type Σ)) l q (b : nat) : vProp :=
+    match Ts with
+    | [] => owned (l >> o) q (λ ws, ⌜length ws = pad o A⌝)%I
+        (replicate (pad o A) b) (replicate (pad o A) [])
+    | T :: Ts =>
+      (owned (l >> o) q (λ ws, ⌜length ws = pad o (ty_align T)⌝)%I
+        (replicate (pad o (ty_align T)) b) (replicate (pad o (ty_align T)) []) ∗
+       pads A (next o T) Ts l q b)%I
+    end.
+
+  Global Instance pads_timeless A o Ts l q b : Timeless (pads A o Ts l q b).
+  Proof. revert o. induction Ts; intros; simpl; apply _. Qed.
+
+  (** A run of cells of which nothing is known but its length is cut by
+      part. *)
+  Lemma owned_len_fractional l n bs gs :
+    Fractional (λ q, owned l q (λ ws, ⌜length ws = n⌝)%I bs gs).
+  Proof.
+    intros p q. rewrite /owned. iSplit.
+    - iIntros "[(%ws & [H1 H2] & %) [[F1 F2] [G1 G2]]]".
+      iSplitL "H1 F1 G1"; iFrame; by iPureIntro.
+    - iIntros "[[(%ws1 & H1 & %) [F1 G1]] [(%ws2 & H2 & %) [F2 G2]]]".
+      iDestruct (cells_agree with "H1 H2") as %<-; [congruence|].
+      iCombine "F1 F2" as "$". iCombine "G1 G2" as "$".
+      iExists ws1. iCombine "H1 H2" as "$". done.
+  Qed.
+
+  Global Instance pads_fractional A o Ts l b : Fractional (λ q, pads A o Ts l q b).
+  Proof.
+    revert o. induction Ts as [|T Ts IH]; intros o; simpl;
+      [apply owned_len_fractional|].
+    apply fractional_sep; [apply owned_len_fractional|apply IH].
+  Qed.
+
+  (** The whole of the padding sets its marks. *)
+  Lemma pads_update A o Ts l b b' : pads A o Ts l 1 b ⊢ |==> pads A o Ts l 1 b'.
+  Proof.
+    revert o. induction Ts as [|T Ts IH]; intros o; simpl.
+    - rewrite /owned. iIntros "[$ [Hf $]]".
+      iApply (fills_update with "Hf"). by rewrite !length_replicate.
+    - rewrite /owned. iIntros "[[$ [Hf $]] H]". iSplitL "Hf".
+      + iApply (fills_update with "Hf"). by rewrite !length_replicate.
+      + by iApply IH.
+  Qed.
+
   (** [Shell(at, content, part)]: what is left of the access to a record
       when the accesses to its fields are taken. On each cell of the
       record it is the level above the levels of the field the cell is in,
       held at the part [q]. It keeps the erased fields: any part of it
-      reads them, and only the whole changes them. *)
+      reads them, and only the whole changes them. It owns the cells of
+      padding. *)
   Definition shell Ts l (c : content (record Ts)) q : vProp :=
-    [∗ list] i ↦ h ∈ fields_heights Ts, tower (l >> i) q h [shell_top Ts c].
+    (([∗ list] i ↦ h ∈ fields_heights (record_align Ts) 0 Ts,
+       tower (l >> i) q h [shell_top Ts c]) ∗
+     pads (record_align Ts) 0 Ts l q (shell_mark Ts c))%I.
 
   Global Instance shell_timeless Ts l c q : Timeless (shell Ts l c q).
   Proof. apply _. Qed.
@@ -113,11 +169,11 @@ Section builtin.
   (** Two parts of one shell hold one top. So two holders of a record that
       is cut name the same erased fields. *)
   Lemma shell_agree Ts l (c1 c2 : content (record Ts)) q1 q2 :
-    (0 < fields_size Ts)%nat →
+    (0 < fields_size (record_align Ts) 0 Ts)%nat →
     shell Ts l c1 q1 -∗ shell Ts l c2 q2 -∗ ⌜shell_top Ts c1 = shell_top Ts c2⌝.
   Proof.
-    rewrite /shell -fields_heights_size. iIntros (?) "H1 H2".
-    destruct (fields_heights Ts) as [|h hs]; [simpl in *; lia|].
+    rewrite /shell -fields_heights_size. iIntros (?) "[H1 _] [H2 _]".
+    destruct (fields_heights _ _ Ts) as [|h hs]; [simpl in *; lia|].
     rewrite !big_sepL_cons. iDestruct "H1" as "[H1 _]".
     iDestruct "H2" as "[H2 _]".
     by iDestruct (tower_agree with "H1 H2") as %[= ?].
@@ -127,9 +183,11 @@ Section builtin.
   Lemma shell_update Ts l (c c' : content (record Ts)) :
     shell Ts l c 1 ⊢ |==> shell Ts l c' 1.
   Proof.
-    rewrite /shell. iIntros "H". iApply big_sepL_bupd.
-    iApply (big_sepL_impl with "H"). iIntros "!>" (i h _) "H".
-    by iApply (tower_update with "H").
+    rewrite /shell. iIntros "[H Hp]". iSplitL "H".
+    - iApply big_sepL_bupd.
+      iApply (big_sepL_impl with "H"). iIntros "!>" (i h _) "H".
+      by iApply (tower_update with "H").
+    - by iApply pads_update.
   Qed.
 
   (** A level more on top of each tower is the towers and that level. *)
@@ -149,26 +207,32 @@ Section builtin.
     by rewrite /= replicate_cons_app.
   Qed.
 
-  (** The access to a full record is its shell and its fields, bare. *)
-  Lemma record_shell Ts l (vs : fields Ts) q :
+  (** The access to a full record is its tops and its fields with their
+      padding, bare. *)
+  Lemma record_tops Ts l (vs : fields Ts) q :
     access (record Ts) l (Init vs) q ⊣⊢
-    shell Ts l (Init vs) q ∗
-    owned l q (fields_rep Ts vs q) (fields_fill Ts vs) (fields_ghost Ts vs).
+    ([∗ list] i ↦ h ∈ fields_heights (record_align Ts) 0 Ts,
+       tower (l >> i) q h [fields_top Ts vs]) ∗
+    owned l q (fields_rep (record_align Ts) 0 Ts vs q)
+      (fields_fill (record_align Ts) 0 Ts vs)
+      (fields_ghost (record_align Ts) 0 Ts vs).
   Proof.
-    rewrite /access /owned /shell /= towers_tops. iSplit.
+    rewrite /access /owned /= towers_tops. iSplit.
     - iIntros "[(%ws & Hl & Hc) [Hf [Hg Ht]]]".
       iDestruct (fields_ghost_heights with "Hc") as %->. iFrame.
     - iIntros "[Ht [(%ws & Hl & Hc) [Hf Hg]]]".
       iDestruct (fields_ghost_heights with "Hc") as %->. iFrame.
   Qed.
 
-  Lemma record_uninit_shell Ts l q :
+  Lemma record_uninit_tops Ts l q :
     access (record Ts) l Uninit q ⊣⊢
-    shell Ts l Uninit q ∗
-    owned l q (λ ws, ⌜length ws = fields_size Ts⌝)%I (fields_empty Ts)
-      ((λ h, replicate h blank) <$> fields_heights Ts).
+    ([∗ list] i ↦ h ∈ fields_heights (record_align Ts) 0 Ts,
+       tower (l >> i) q h [blank]) ∗
+    owned l q (λ ws, ⌜length ws = fields_size (record_align Ts) 0 Ts⌝)%I
+      (fields_empty (record_align Ts) 0 Ts)
+      ((λ h, replicate h blank) <$> fields_heights (record_align Ts) 0 Ts).
   Proof.
-    rewrite /access /owned /shell /= blanks_S towers_tops blanks_heights.
+    rewrite /access /owned /= blanks_S towers_tops blanks_heights.
     iSplit.
     - iIntros "[$ [$ [$ $]]]".
     - iIntros "[$ [$ [$ $]]]".
@@ -176,38 +240,66 @@ Section builtin.
 
   (** * Cutting the access to a record by field, and mending it *)
 
-  Lemma fields_cut_from Ts os o l (vs : fields Ts) q :
-    tiles o Ts os →
-    owned (l >> o) q (fields_rep Ts vs q) (fields_fill Ts vs)
-      (fields_ghost Ts vs) ⊣⊢
-    accesses Ts os l (inits Ts vs) q.
+  Lemma shift_pad l o a : l >> o >> pad o a = l >> round_up o a.
+  Proof. rewrite shift_lblock_assoc /round_up. f_equal; lia. Qed.
+
+  Lemma shift_next l o T :
+    l >> round_up o (ty_align T) >> ty_size T = l >> next o T.
+  Proof. rewrite shift_lblock_assoc /next. f_equal; lia. Qed.
+
+  Lemma fields_cut_from A o Ts l (vs : fields Ts) q :
+    owned (l >> o) q (fields_rep A o Ts vs q) (fields_fill A o Ts vs)
+      (fields_ghost A o Ts vs) ⊣⊢
+    pads A o Ts l q 0 ∗
+    accesses Ts (struct_offsets o (layout Ts)) l (inits Ts vs) q.
   Proof.
-    revert os o vs. induction Ts as [|T Ts IH]; intros [|o' os] o vs; simpl;
-      try done.
-    - intros _. rewrite /owned fills_nil towers_nil. iSplit; [by auto|].
-      iIntros "_". iSplit; [|done]. iExists []. by rewrite cells_nil.
-    - intros [-> Hos]. destruct vs as [v vs]. simpl.
-      rewrite (owned_split (l >> o) q (ty_rep T v q) (fields_rep Ts vs q)
-        _ _ _ _ (ty_size T));
+    revert o vs. induction Ts as [|T Ts IH]; intros o vs; simpl.
+    - iSplit; [by iIntros "$"|by iIntros "[$ _]"].
+    - destruct vs as [v vs]. simpl.
+      set (p := pad o (ty_align T)).
+      rewrite (owned_proper _ _ _ (λ ws, ∃ ws1 ws2, ⌜ws = ws1 ++ ws2⌝ ∗
+        ⌜length ws1 = p⌝ ∗ (∃ ws3 ws4, ⌜ws2 = ws3 ++ ws4⌝ ∗
+          ty_rep T v q ws3 ∗ fields_rep A (next o T) Ts vs q ws4))%I);
+        last first.
+      { intros ws. iSplit.
+        - iIntros "(%wp & %ws1 & %ws2 & [-> %Hp] & H1 & H2)".
+          iExists wp, (ws1 ++ ws2). iSplit; [done|]. iSplit; [done|].
+          iExists ws1, ws2. by iFrame.
+        - iIntros "(%wp & %w2 & -> & %Hp & %ws1 & %ws2 & -> & H1 & H2)".
+          iExists wp, ws1, ws2. by iFrame. }
+      rewrite (owned_split (l >> o) q (λ ws, ⌜length ws = p⌝)%I _ _ _ _ _ p);
+        [|by iIntros (??)|iIntros (??); by rewrite length_replicate
+         |iIntros (??); by rewrite length_replicate].
+      rewrite (owned_split (l >> o >> p) q (ty_rep T v q)
+        (fields_rep A (next o T) Ts vs q) _ _ _ _ (ty_size T));
         [|apply ty_rep_size|apply ty_fill_size
          |apply (content_ghost_size T (Init v))].
-      by rewrite shift_lblock_assoc IH.
+      fold (next o T) (layout Ts). rewrite shift_pad shift_next IH.
+      rewrite /access /=. iSplit.
+      + iIntros "[$ [$ [$ $]]]".
+      + iIntros "[[$ $] [$ $]]".
   Qed.
 
-  Lemma fields_uninit_cut_from Ts os o l q :
-    tiles o Ts os →
-    owned (l >> o) q (λ ws, ⌜length ws = fields_size Ts⌝)%I (fields_empty Ts)
-      ((λ h, replicate h blank) <$> fields_heights Ts) ⊣⊢
-    accesses Ts os l (uninits Ts) q.
+  Lemma fields_uninit_cut_from A o Ts l q :
+    owned (l >> o) q (λ ws, ⌜length ws = fields_size A o Ts⌝)%I
+      (fields_empty A o Ts)
+      ((λ h, replicate h blank) <$> fields_heights A o Ts) ⊣⊢
+    pads A o Ts l q 1 ∗
+    accesses Ts (struct_offsets o (layout Ts)) l (uninits Ts) q.
   Proof.
-    revert os o. induction Ts as [|T Ts IH]; intros [|o' os] o; simpl;
-      try done.
-    - intros _. rewrite /owned fills_nil towers_nil. iSplit; [by auto|].
-      iIntros "_". iSplit; [|done]. iExists []. by rewrite cells_nil.
-    - intros [-> Hos]. rewrite fmap_app uninit_split.
-      + by rewrite shift_lblock_assoc IH.
-      + apply ty_empty_size.
-      + by rewrite length_fmap ty_heights_size.
+    revert o. induction Ts as [|T Ts IH]; intros o; simpl.
+    - rewrite fmap_replicate /=. iSplit; [by iIntros "$"|by iIntros "[$ _]"].
+    - rewrite !fmap_app fmap_replicate /=.
+      set (p := pad o (ty_align T)).
+      rewrite -Nat.add_assoc.
+      rewrite uninit_split; [|by rewrite length_replicate
+        |by rewrite length_replicate].
+      rewrite uninit_split; [|apply ty_empty_size
+        |by rewrite length_fmap ty_heights_size].
+      fold (next o T) (layout Ts). rewrite shift_pad shift_next IH.
+      rewrite /access /=. iSplit.
+      + iIntros "[$ [$ [$ $]]]".
+      + iIntros "[[$ $] [$ $]]".
   Qed.
 
   (** The cut of a full record, and its mend at any part: the access to a
@@ -215,25 +307,32 @@ Section builtin.
       the field and at the same part. Left to right it is the cut. Right
       to left it is the mend, which gives back the content of the shell:
       the fields it takes are the fields of that content. The offsets are
-      the layout, and it has to tile the record. *)
+      those of the layout of section 5 of [lang.md], and the shell owns
+      the padding between them. *)
   Lemma record_cut_mend Ts os l (vs : fields Ts) q :
-    tiles 0 Ts os →
+    os = record_offsets Ts →
     access (record Ts) l (Init vs) q ⊣⊢
     shell Ts l (Init vs) q ∗ accesses Ts os l (inits Ts vs) q.
   Proof.
-    intros. by rewrite record_shell -(fields_cut_from Ts os O) //
-      shift_lblock_0.
+    intros ->. have Hc := fields_cut_from (record_align Ts) 0 Ts l vs q.
+    rewrite shift_lblock_0 in Hc. rewrite record_tops Hc.
+    rewrite /shell /=. iSplit.
+    - iIntros "[$ [$ $]]".
+    - iIntros "[[$ $] $]".
   Qed.
 
   (** An empty record is cut into its shell and empty fields, and mended
       from them. *)
   Lemma record_uninit_cut_mend Ts os l q :
-    tiles 0 Ts os →
+    os = record_offsets Ts →
     access (record Ts) l Uninit q ⊣⊢
     shell Ts l Uninit q ∗ accesses Ts os l (uninits Ts) q.
   Proof.
-    intros. by rewrite record_uninit_shell -(fields_uninit_cut_from Ts os O)
-      // shift_lblock_0.
+    intros ->. have Hc := fields_uninit_cut_from (record_align Ts) 0 Ts l q.
+    rewrite shift_lblock_0 in Hc. rewrite record_uninit_tops Hc.
+    rewrite /shell /=. iSplit.
+    - iIntros "[$ [$ $]]".
+    - iIntros "[[$ $] $]".
   Qed.
 
   (** The mend at part 1: the whole shell, whatever content it had, and
@@ -241,7 +340,7 @@ Section builtin.
       applied to them. A field that is erased has an access that names any
       value, so the erased fields are chosen here. *)
   Lemma record_mend_whole Ts os l (c : content (record Ts)) (vs : fields Ts) :
-    tiles 0 Ts os →
+    os = record_offsets Ts →
     shell Ts l c 1 ∗ accesses Ts os l (inits Ts vs) 1 ⊢
     |==> access (record Ts) l (Init vs) 1.
   Proof.
@@ -251,7 +350,7 @@ Section builtin.
 
   (** The same of fields that are all empty. *)
   Lemma record_uninit_mend_whole Ts os l (c : content (record Ts)) :
-    tiles 0 Ts os →
+    os = record_offsets Ts →
     shell Ts l c 1 ∗ accesses Ts os l (uninits Ts) 1 ⊢
     |==> access (record Ts) l Uninit 1.
   Proof.

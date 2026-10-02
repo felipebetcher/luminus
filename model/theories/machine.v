@@ -205,6 +205,20 @@ Section cells.
 
   (** The words of a run stay what they are for the machine: a run of cells
       is a run of points-to. *)
+  (** A run of cells is a run of points-to and the marks of its cells. The
+      marks stay for any words of the same length. *)
+  Lemma cells_vec_acc l q ws :
+    cells l q ws ⊢ l ↦∗{q} ws ∗
+      (∀ ws', ⌜length ws' = length ws⌝ -∗ l ↦∗{q} ws' -∗ cells l q ws').
+  Proof.
+    rewrite /cells /cell /own_loc_na_vec big_sepL_sep.
+    iIntros "[$ #Hb]" (ws' Hlen) "Hl". rewrite big_sepL_sep. iFrame "Hl".
+    iApply big_sepL_forall. iIntros (i w' Hw').
+    destruct (lookup_lt_is_Some_2 ws i) as [w Hw].
+    { rewrite -Hlen. by eapply lookup_lt_Some. }
+    by iApply (big_sepL_lookup with "Hb").
+  Qed.
+
   Lemma cells_own l q ws : cells l q ws ⊢ l ↦∗{q} ws.
   Proof.
     rewrite /cells /own_loc_na_vec. apply big_sepL_mono. iIntros (???) "[$ _]".

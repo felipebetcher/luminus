@@ -61,10 +61,10 @@ extern:
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
 | `device.lus` | 5 | 1 | | 4 | | 2 | 2 |
 | `effects.lus` | 6 | 2 | | 4 | 2 | | 2 |
-| `bytes.lus` | 28 | 6 | | 22 | | | 22 |
+| `bytes.lus` | 28 | 6 | | 22 | 14 | 1 | 7 |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
 | `prelude.lus` | 5 | 5 | | | | | |
-| all | 248 | 68 | 3 | 177 | 137 | 13 | 27 |
+| all | 248 | 68 | 3 | 177 | 151 | 14 | 12 |
 
 ### Where a statement of the library is not proved as written
 
@@ -286,12 +286,34 @@ tokens and any masks.
 reading, so the two hold whatever `Host` is. `split_device` and
 `join_device` of `device.lus` are the two lemmas of those names in
 `std/device.v`, for every reading of `Device` that is fractional in its
-part. No other extern of these files has a lemma. The section "The machine" says what the
-machine has of bytes: the values and the operators, and no cell of a byte.
+part. No other extern of `device.lus` and `effects.lus` has a lemma.
+
+Names of `bytes.lus`: `Byte` (`byte_ty`), `piece` (`Piece`), `to_bytes`
+(`ty_bytes`), `Unaligned` (`unaligned`). `Valid` and `from_bytes` have no
+reading yet. A function that gives the bits it is given is no step: its
+lemma says that the words of what it takes are the words of what it
+gives, and `bytes_of`, `value_at`, `pack` and `unpack` are the identity.
+
+| Extern | Kind | Lemma | File | Statement |
+|---|---|---|---|---|
+| `number` | instruction | `number` | `std/bytes.v` | same |
+| `value` | instruction | `value`, `NumOp` | `std/bytes.v` | same |
+| `value_number` | fact | `value_number` | `std/bytes.v` | same |
+| `bytes_len` | fact | `bytes_len` | `std/bytes.v` | less |
+| `bytes_of`, `value_at` | instruction | `bytes_of_spec`, `value_at_spec` | `std/bytes.v` | same |
+| `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address` | fact | the same names | `std/bytes.v` | same |
+| `unaligned_size`, `unaligned_align` | fact | the same names | `std/bytes.v` | same |
+| `pack`, `unpack` | instruction | `pack_spec`, `unpack_spec` | `std/bytes.v` | same |
+| `unpack_pack`, `pack_unpack` | fact | the same names | `std/bytes.v` | same |
+| `from_to_bytes`, `as_bytes`, `as_full_bytes`, `as_value`, `as_uninit` | fact, move | | | none |
+| `copy_bytes`, `freeze_bytes` | call to C, instruction | | | none |
+
+`bytes_len` is stated of a value the program holds, with its words
+(`ty_rep`): the length of the bytes of a value is a law of a type under
+its relation. The library states it of any `item`, an erased one too.
 
 | File | Names | Instructions | Calls to C | Facts | Moves |
 |---|---|---|---|---|---|
-| `bytes.lus` | `Byte`, `piece`, `to_bytes`, `Valid`, `from_bytes`, `Unaligned` | `number`, `value`, `bytes_of`, `value_at`, `freeze_bytes`, `pack`, `unpack` | `copy_bytes` | `value_number`, `bytes_len`, `from_to_bytes`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `unaligned_size`, `unaligned_align`, `unpack_pack`, `pack_unpack` | `as_bytes`, `as_full_bytes`, `as_value`, `as_uninit` |
 | `device.lus` | `Device` | `read`, `write` | | | `split_device`, `join_device` |
 | `effects.lus` | `Host`, `Str` | | `puts`, `exit` | | `open_heap`, `close_heap` |
 
@@ -737,7 +759,16 @@ poison it gives any number below 256, by a rule of its own
 (`wp_freeze_poison`). `freeze_spec`, in `wide.v`, is the one statement
 over every byte: the result is below 256, and it is the number of the
 byte where the byte has one. The loops `freeze_bytes` and `copy_bytes`
-come with step 8. Steps 5 to 8 are not done.
+come with step 8.
+
+Step 5 is done in part. A type has `ty_align` and `ty_bytes`; an integer,
+`Byte`, a `Ref` and the one-word shape are runs of bytes, read and
+written by `load_int`, `load_ref` and `store_word`; a record lays out its
+fields with padding, and its shell owns the padding. `access` does not
+carry the three facts of its address yet, so `placed` is still stated
+with `sized` and in no alignment, and `new` is still `new_at 1`. `int`
+stays one cell of one word for the atomic cells, which step 6 moves to
+bytes. Steps 6 to 8 are not done.
 
 What is there: the values and the operators, and no cell holds them yet.
 A literal `LitPiece l k` is byte `k` of the address `l`, and `is_byte`
@@ -883,7 +914,16 @@ ty_empty   : list nat                       the mark of each cell, empty
 ty_heights : list nat                       the levels of each cell
 ty_ghost   : ty_car → list (list erasure)   the erased part, by cell and level
 ty_code    : ty_car → erasure               the erased part, as one value
+ty_align   : nat                            the alignment, a power of two below 2^64
+ty_bytes   : ty_car → list (option byte)    the bytes of a value, none for padding
 ```
+
+`ty_align` divides `ty_size`. `ty_bytes v` has `ty_size` entries: it is
+`to_bytes` of `bytes.lus`, with `None` for `.Uninit`. A `byte` is `Num n`
+or `Piece l k`. The layout of section 5 of `lang.md` is computed in
+`types.v` from sizes and alignments: `struct_offsets`, `struct_size` and
+`struct_align` for a record or a tuple, `tag_offset`, `tag_size` and
+`tag_align` for a type with a tag.
 
 `ty_rep v q ws` says that `ws` are the words of `v` in the program, and
 holds the part `q` of every token `v` holds. An erased field is in the value
@@ -901,13 +941,18 @@ A type has three laws, and every lemma below holds of every `type`:
 
 | The language | The model |
 |---|---|
-| `Ref(T)` | a location. Its word is never the word of zero, and `Option(Ref(T))` is one word, zero for `.None`. |
+| `Integer(sign, width)` | `integer signed k`, `k` bytes at the alignment `k`: the `k` low bytes of the number, lowest first, as `Num`. `u8`, `u64` and `i64` are three of them. `read_integer` is `load_int` over them and `write_integer` is `store_word` (`instructions.v`). |
+| `Byte` | `byte_ty`: one byte, `Num n` with `n` below 256 or `Piece l k` with `k` below 8 |
+| `Ref(T)` | `ref T`: the eight pieces of a location, at the alignment 8, whose number has the bound of `T` (`fits_at`): above zero, and a cell of `T` there ends below `2^64`. `read_ref` is `load_ref` and `write_ref` is `store_word`. |
+| `Option(Ref(T))`, the one-word shape | `option_ref T`: the pieces of the address, or eight zero bytes for `.None`. `read_option_ref` and `write_option_ref`. |
+| `Unaligned(T)` | `unaligned T`: `T` at the alignment 1, the same values and bytes |
+| an atomic cell | `int`: one cell that holds a machine word. The atomic instructions of the machine read and write a cell whole, so an atomic cell is still one cell. |
 | `Content(T)` | `content T`: `Uninit` or `Init v` |
 | `Part` | `Qp`, the positive rationals. `part_sum` is `+`, `part_of` is `*`. |
 | `size(T)` | `ty_size T`, counted in cells and not in bytes. The library reads one thing of it, whether it is zero, and a type takes no cell when it takes no byte. |
 | `at_cell(at, i)`, `at_offset(at, from, count)` | `at_cell T l i` and `at_offset T l from`: `l >> (i * ty_size T)`. The count of a range is in its type only. |
 | `Access(at, content, part)` | `access T l c q`: the part `q` of the cells at `l` with the words the content says, of the tokens the content holds, of the marks `content_fill T c`, and of the towers `content_ghost T c` |
-| `Shell(at, content, part)` | `shell Ts l c q`: on each cell of the record, the part `q` of the level above the levels of its field, which holds the fields of `c` as erased values |
+| `Shell(at, content, part)` | `shell Ts l c q`: on each cell of the record, the part `q` of the level above the levels of its field, which holds the fields of `c` as erased values, and the part `q` of the cells of padding |
 | `Alloc(at, by = heap, part)` | `alloc T l q`: `block l (ty_size T) q` |
 | `Frozen(at, content)` | `frozen T l c`: `∃ V, ⊒V ∗ inv memN (∃ q, @{V} access T l c q)`, an invariant that keeps some part of the access for ever |
 | `Heap` | `True`. The allocator of the machine keeps nothing. |
@@ -955,21 +1000,19 @@ The types the lemmas are stated over:
   `whole_token P` is a token with no part: it is in a content only at a
   part that is not below 1.
 
-**The layout is a parameter.** The language trusts its table of layouts, so
-the model does not compute one. The layout of a record is the list `os` of
-the offsets of its fields, in cells, and a lemma on a record takes it with
-one property, `tiles 0 Ts os`:
-
-- the first field is at offset 0;
-- each next field starts where the one before it ends.
-
-So the fields are apart, inside the record, and cover it. The model has no
-padding: the machine has no byte, and a cell is a word of a field. So the
-shell of the model is the erased fields alone. For an array the model fixes
-what the language states: element `i` is at `i * ty_size T`, and the array
-takes `n * ty_size T` cells. A `word` is one cell. The table of the backend
-counts bytes and the model counts cells. The model speaks of a target as
-far as each cell of the model is a range of bytes of its own.
+**The layout is computed.** The layout of a record is that of section 5 of
+`lang.md`: each field at the next offset its alignment divides, then
+padding up to the alignment of the record, the largest of its fields'.
+`record_offsets Ts` is the list of the offsets, and a lemma on a record
+takes the offsets `os` with `os = record_offsets Ts`. The cells of padding
+are cells of the record: an access to it holds them with any words, full
+in a value and empty in an empty record, and with no erased part. Its cut
+gives them to the shell (`pads`). The bytes of the padding are `None`. For
+an array the model fixes what the language states: element `i` is at
+`i * ty_size T`, and the array takes `n * ty_size T` cells, at the
+alignment of `T`. `ty_size` counts bytes. `int` is the one type whose
+cell holds a word: an atomic cell, until the atomic instructions are
+stated over several bytes.
 
 ## The form of a statement
 
@@ -1043,7 +1086,7 @@ use.
 | a token inside a content | `token_out`, `access_token_out`, `alloc_token_out`, `whole_token_out` | `builtin.v` | |
 | a piece of an array | `piece`, `piece_same`, `cell_piece` | `access.v` | |
 
-The lemmas on a record take the layout: `tiles 0 Ts os`.
+The lemmas on a record take the layout: `os = record_offsets Ts`.
 
 What each row says, where the name does not:
 
@@ -1692,6 +1735,7 @@ by a free `tid`, and are what these stand on.
 | `std/atomic.v` | `Pending`, `Released`, `Acquires`, `Releases`, the fences and the instructions on a cell, each with the `Mask`. |
 | `std/ghost.v` | `Algebra`, `Own`, and the moves of `std/ghost.lus`. |
 | `std/trade.v` | The code of a `Trade`, `make` and `use`, and its depth. |
+| `std/bytes.v` | A byte and its number, the length of the bytes of a value, the address of the bytes of a cell, and `Unaligned`. |
 | `std/assumptions.v` | `Print Assumptions` on each lemma of this section. |
 
 **The reading.** A `ThreadId` is a `thread`: the name of the view of the
