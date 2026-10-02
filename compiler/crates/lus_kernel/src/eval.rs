@@ -1573,7 +1573,10 @@ fn compute(
 /// The walk peels and computes. It never unfolds `add`, `sub` or `half`
 /// through their bodies, which count in unary: that is what keeps a sum of a
 /// big literal and a constant one step (`lang.md` 2.11).
-fn closed_number(kernel: &mut Kernel, value: &Value) -> Result<Option<BigUint>, Refusal> {
+pub(crate) fn closed_number(
+    kernel: &mut Kernel,
+    value: &Value,
+) -> Result<Option<BigUint>, Refusal> {
     enter(kernel, Origin::CHECKER)?;
     let found = read_closed(kernel, value);
     leave(kernel);

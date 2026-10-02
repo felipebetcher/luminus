@@ -1,8 +1,14 @@
 //! Whether a type has a size (`lang.md` 3.3): a field occupies a cell when
 //! it is in the program and its type has a size (2.10). A token, a value of
 //! a type of class `tracked`, has none.
+//!
+//! And how many bytes a closed type takes, at which alignment, by the
+//! layouts of section 5: what `size(T)` and `align(T)` are to the
+//! arithmetic of 3.1.
 
 use std::collections::BTreeMap;
+
+use num_bigint::BigUint;
 
 use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Origin, TypeConId};
 use lus_core::signature::GlobalKind;
@@ -31,11 +37,18 @@ pub fn no_size(
 
 /// True when a declared type has a size: it is one of the types whose layout
 /// the backend gives, `u64`, `Ptr`, and `Ref`, one word whatever it points to
-/// (`lang.md` 2.2, 2.10, 3.3). Every other declared type is a token or an
-/// opaque type, with no bytes the program handles.
+/// (`lang.md` 2.2, 2.10, 3.3), and `Integer` and `Byte` where the kernel is
+/// told them (section 5). Every other declared type is a token or an opaque
+/// type, with no bytes the program handles.
 pub fn in_table(kernel: &Kernel, id: GlobalId) -> bool {
     let builtins = kernel.signature.builtins();
-    builtins.u64_type == Some(id) || builtins.ptr == Some(id) || builtins.ref_type == Some(id)
+    let named = &kernel.named;
+    let id = Some(id);
+    builtins.u64_type == id
+        || builtins.ptr == id
+        || builtins.ref_type == id
+        || named.integer == id
+        || named.byte == id
 }
 
 /// True when a field or a binder of type `ty`, with `written` at the head of
@@ -110,6 +123,17 @@ fn judge_type(
         // (`lang.md` 2.2, 3.3). A value stuck on a `match` or a projection of it
         // is not a type so declared, and a definition that stays stuck says
         // nothing.
+        // `Unaligned(T)` is the layout of `T` at alignment 1 (`lang.md`
+        // section 5): it has no size when `T` has none.
+        ValueKind::Global(id, spine) if Some(*id) == kernel.named.unaligned => {
+            match spine.as_slice() {
+                [Elim::App(args)] => match args.as_slice() {
+                    [of] => Some(judge(kernel, cx, of, known, assumed)?),
+                    _ => None,
+                },
+                _ => None,
+            }
+        }
         ValueKind::Global(id, spine) if spine.iter().all(|elim| matches!(elim, Elim::App(_))) => {
             match kernel.signature.global(*id).map(|decl| decl.kind) {
                 Some(GlobalKind::Extern) => Some(!in_table(kernel, *id)),
@@ -339,6 +363,222 @@ fn ctor_fields(kernel: &Kernel, ctor: CtorId) -> Result<Vec<Binder>, Refusal> {
     match found {
         Some(list) => Ok(list.to_vec()),
         None => Err(kernel.refuse(Origin::CHECKER, Why::Malformed)),
+    }
+}
+
+// ---- the layout of a closed type -------------------------------------------------
+
+/// The bytes a type takes and the alignment of its address, by the layouts
+/// of `lang.md` section 5.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Layout {
+    /// The size in bytes, padding included: `size(T)`.
+    pub size: BigUint,
+    /// The alignment in bytes: `align(T)`.
+    pub align: BigUint,
+}
+
+impl Layout {
+    fn of(size: u32, align: u32) -> Layout {
+        Layout {
+            size: BigUint::from(size),
+            align: BigUint::from(align),
+        }
+    }
+}
+
+/// How many bytes a word is: an address is a number below `pow2(64)`
+/// (`lang.md` 2.10).
+const WORD: u32 = 8;
+
+/// How deep a layout is read through the fields of records and the elements
+/// of arrays, and how many types one reading visits. A record that holds
+/// itself has no layout (`lang.md` section 5), and the reading of one stops
+/// here.
+const LAYOUT_DEPTH: u32 = 64;
+const LAYOUT_TYPES: u32 = 4096;
+
+/// The layout of the type `ty` under the locals of `cx`, when `ty` is closed
+/// and section 5 of `lang.md` states its layout. `None` otherwise, and
+/// `size(ty)` and `align(ty)` are then atoms of 3.1.
+///
+/// | The type | Its size | Its alignment |
+/// |---|---|---|
+/// | `Integer(sign, width)` | the bytes of its width | its size |
+/// | `Byte` | 1 | 1 |
+/// | `Ref(T)` | one word | one word |
+/// | `Array(T, n)`, `n` a closed number | `n` times that of `T` | that of `T` |
+/// | `Unaligned(T)` | that of `T` | 1 |
+/// | a tuple type, a `type` of one constructor | its fields in the program that have a size, each at the next offset its alignment divides, rounded up to the largest alignment | the largest of its fields |
+///
+/// A type that mentions a local is not closed. Section 5 states no layout
+/// of a `type` of several constructors, of a function type, of `Str`, of
+/// `Thread`, or of a record none of whose fields has a size: each is `None`.
+pub fn layout(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<Option<Layout>, Refusal> {
+    let ty = whnf(kernel, ty)?;
+    if (0..cx.depth().0).any(|lvl| matching::mentions(&ty, Lvl(lvl))) {
+        return Ok(None);
+    }
+    let mut left = LAYOUT_TYPES;
+    lay(kernel, cx, &ty, LAYOUT_DEPTH, &mut left)
+}
+
+fn lay(
+    kernel: &mut Kernel,
+    cx: &Context,
+    ty: &Value,
+    depth: u32,
+    left: &mut u32,
+) -> Result<Option<Layout>, Refusal> {
+    if depth == 0 || *left == 0 {
+        return Ok(None);
+    }
+    *left -= 1;
+    let depth = depth - 1;
+    let builtins = *kernel.signature.builtins();
+    let named = kernel.named;
+    let ty = whnf(kernel, ty)?;
+    match ty.kind() {
+        ValueKind::Array(elem, len) => array_layout(kernel, cx, elem, len, depth, left),
+        ValueKind::Global(id, spine) => {
+            let id = Some(*id);
+            let args: &[Value] = match spine.as_slice() {
+                [] => &[],
+                [Elim::App(args)] => args,
+                _ => return Ok(None),
+            };
+            match args {
+                // `u64` where the library declares it with no former.
+                [] if id == builtins.u64_type => Ok(Some(Layout::of(WORD, WORD))),
+                [] if id == named.byte => Ok(Some(Layout::of(1, 1))),
+                [_, width] if id == named.integer => {
+                    let width = whnf(kernel, width)?;
+                    let ValueKind::Ctor(ctor, fields) = width.kind() else {
+                        return Ok(None);
+                    };
+                    if !fields.is_empty() {
+                        return Ok(None);
+                    }
+                    let at = named.widths.iter().position(|known| *known == Some(*ctor));
+                    Ok(at
+                        .and_then(|at| u32::try_from(at).ok())
+                        .map(|at| Layout::of(1 << at, 1 << at)))
+                }
+                [_] if id == builtins.ref_type => Ok(Some(Layout::of(WORD, WORD))),
+                [elem, len] if id == builtins.array => {
+                    array_layout(kernel, cx, elem, len, depth, left)
+                }
+                [of] if id == named.unaligned => {
+                    Ok(lay(kernel, cx, of, depth, left)?.map(|inner| Layout {
+                        size: inner.size,
+                        align: BigUint::from(1u32),
+                    }))
+                }
+                _ => Ok(None),
+            }
+        }
+        ValueKind::TupleTy(telescope, _) => {
+            let list = binders(kernel, telescope, Origin::CHECKER)?;
+            let fields = fresh(cx.depth(), list.len());
+            let mut types = Vec::with_capacity(list.len());
+            for (at, binder) in list.iter().enumerate() {
+                let before = fields.get(..at).unwrap_or(&[]);
+                types.push(eval::binder_type(kernel, telescope, binder, before)?);
+            }
+            record_layout(kernel, cx, &list, &types, depth, left)
+        }
+        ValueKind::TypeCon(id, args) => {
+            let store = kernel.store;
+            let Some(decl) = kernel.signature.type_con(*id) else {
+                return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+            };
+            let [ctor] = decl.ctors.as_slice() else {
+                return Ok(None);
+            };
+            let ctor = *ctor;
+            let params = store.telescope_len(decl.params) as usize;
+            let arity = params + store.telescope_len(decl.indices) as usize;
+            if args.len() != arity {
+                return Ok(None);
+            }
+            let env = Env::new().extend(args.get(..params).unwrap_or(&[]));
+            let list = ctor_fields(kernel, ctor)?;
+            let fields = fresh(cx.depth(), list.len());
+            let mut types = Vec::with_capacity(list.len());
+            for (at, binder) in list.iter().enumerate() {
+                let before = fields.get(..at).unwrap_or(&[]);
+                types.push(eval(kernel, &env.extend(before), binder.ty)?);
+            }
+            record_layout(kernel, cx, &list, &types, depth, left)
+        }
+        _ => Ok(None),
+    }
+}
+
+/// `n` times the layout of `T`, with the alignment of `T`.
+fn array_layout(
+    kernel: &mut Kernel,
+    cx: &Context,
+    elem: &Value,
+    len: &Value,
+    depth: u32,
+    left: &mut u32,
+) -> Result<Option<Layout>, Refusal> {
+    let Some(count) = eval::closed_number(kernel, len)? else {
+        return Ok(None);
+    };
+    Ok(lay(kernel, cx, elem, depth, left)?.map(|inner| Layout {
+        size: inner.size * count,
+        align: inner.align,
+    }))
+}
+
+/// The layout of a record whose fields are `list`, of the types `types`,
+/// each read under the fields before it: a C struct of the fields that are
+/// in the program and have a size (`lang.md` section 5).
+fn record_layout(
+    kernel: &mut Kernel,
+    cx: &Context,
+    list: &[Binder],
+    types: &[Value],
+    depth: u32,
+    left: &mut u32,
+) -> Result<Option<Layout>, Refusal> {
+    let mut inner = cx.clone();
+    let mut end = BigUint::ZERO;
+    let mut largest: Option<BigUint> = None;
+    for (binder, field) in list.iter().zip(types) {
+        let erased = is_erased(kernel, &inner, binder, field)?;
+        inner = inner.push(Local {
+            ty: field.clone(),
+            definition: None,
+        });
+        if erased || no_size(kernel, &inner, field, &[])? {
+            continue;
+        }
+        let Some(held) = lay(kernel, &inner, field, depth, left)? else {
+            return Ok(None);
+        };
+        end = rounded_up(&end, &held.align) + held.size;
+        largest = Some(match largest {
+            Some(known) => known.max(held.align),
+            None => held.align,
+        });
+    }
+    Ok(largest.map(|align| Layout {
+        size: rounded_up(&end, &align),
+        align,
+    }))
+}
+
+/// The least multiple of `by` that is at least `offset`. An alignment is
+/// never zero.
+fn rounded_up(offset: &BigUint, by: &BigUint) -> BigUint {
+    let over = offset % by;
+    if over == BigUint::ZERO {
+        offset.clone()
+    } else {
+        offset + by - over
     }
 }
 

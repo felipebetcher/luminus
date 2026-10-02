@@ -941,6 +941,9 @@ struct Translation {
     /// The unknowns that are atoms `nat(x)`, each once.
     bounded: Vec<u32>,
     depth: Lvl,
+    /// The locals of the goal, which the layout of a type reads the classes
+    /// of.
+    cx: Context,
 }
 
 /// The problem of `goal` under the hypotheses of `scope`, or `None` when the
@@ -953,6 +956,7 @@ fn translate(kernel: &mut Kernel, scope: &Scope, goal: &Value) -> Result<Option<
         kinds: Vec::new(),
         bounded: Vec::new(),
         depth: scope.depth,
+        cx: scope.cx.clone(),
     };
     for hypothesis in &scope.hypotheses {
         if let Some(prop) = proposition(kernel, hypothesis)? {
@@ -1269,6 +1273,9 @@ impl Translation {
                         [a, b] if id == builtins.sub => return self.sub(kernel, a, b),
                         [of] if id == builtins.half => return self.half(kernel, of),
                         [of] if id == builtins.size => return self.size(kernel, value, of),
+                        [of] if id == kernel.named.align => {
+                            return self.align(kernel, value, of);
+                        }
                         [machine] if id == builtins.nat_of_u64 => {
                             let machine = whnf(kernel, machine)?;
                             if let ValueKind::U64(number) = machine.kind() {
@@ -1290,9 +1297,10 @@ impl Translation {
             ValueKind::Ctor(id, _) if Some(*id) == builtins.succ || Some(*id) == builtins.zero => {
                 self.term(kernel, &normal)
             }
-            // What computes to a call of `size` has the facts of that call.
+            // What computes to a call of `size` has the facts of that call,
+            // and what computes to a call of `align` is read as that call.
             ValueKind::Global(id, spine)
-                if Some(*id) == builtins.size
+                if (Some(*id) == builtins.size || Some(*id) == kernel.named.align)
                     && matches!(spine.as_slice(), [Elim::App(args)] if args.len() == 1) =>
             {
                 self.term(kernel, &normal)
@@ -1301,7 +1309,19 @@ impl Translation {
         }
     }
 
-    /// `size(of)`, written as `value`: an atom. The size of an array is
+    /// `align(of)`, written as `value`: the alignment the layout of section 5
+    /// gives a closed type, a closed number, and an atom for any other type
+    /// (`lang.md` 2.10, 3.1).
+    fn align(&mut self, kernel: &mut Kernel, value: &Value, of: &Value) -> Result<Lin, Refusal> {
+        match size::layout(kernel, &self.cx, of)? {
+            Some(layout) => Ok(Lin::constant(BigInt::from(layout.align))),
+            None => self.atom(kernel, value, false),
+        }
+    }
+
+    /// `size(of)`, written as `value`: the size the layout of section 5
+    /// gives a closed type, a closed number, and an atom for any other type
+    /// (`lang.md` 2.10, 3.1). The size of an array is
     /// above zero exactly when its length and the size of its element are
     /// (`lang.md` 2.10, 3.1). So with `e` the term of `size(T)`, the unknown
     /// `s` of `size(Array(T, n))` has two guarded facts: `s - 1 >= 0` gives
@@ -1315,6 +1335,9 @@ impl Translation {
         let Some(size) = builtins.size else {
             return self.atom(kernel, value, false);
         };
+        if let Some(layout) = size::layout(kernel, &self.cx, of)? {
+            return Ok(Lin::constant(BigInt::from(layout.size)));
+        }
         let measured = whnf(kernel, of)?;
         let (elem, len) = match measured.kind() {
             ValueKind::Array(elem, len) => (elem.clone(), len.clone()),
