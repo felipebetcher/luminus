@@ -18,6 +18,7 @@ mod ending;
 mod fixture;
 #[allow(dead_code)]
 mod forms;
+mod integers;
 mod lengths;
 mod levels;
 mod marks;

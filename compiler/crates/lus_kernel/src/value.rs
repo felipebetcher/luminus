@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use lus_core::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, Lvl, MatchId, StrId};
 use lus_core::ids::{TelescopeId, TermId, TypeConId};
+use lus_core::integer::IntegerType;
 use lus_core::term::{Binder, PiClass, SortClass};
 use num_bigint::BigUint;
 
@@ -80,6 +81,9 @@ pub enum ValueKind {
     Nat(BigUint),
     /// A machine integer.
     U64(u64),
+    /// A literal of an integer type: the type, then its bits, zero above
+    /// the width (`lang.md` 2.11).
+    Integer(IntegerType, u64),
     /// A string literal.
     Str(StrId),
     /// A local function or loop that is opaque or not unfolded yet, in the

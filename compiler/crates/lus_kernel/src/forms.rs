@@ -419,6 +419,7 @@ fn occurring_in(
         ValueKind::Sort(..)
         | ValueKind::Nat(_)
         | ValueKind::U64(_)
+        | ValueKind::Integer(..)
         | ValueKind::Str(_)
         | ValueKind::Part(..)
         | ValueKind::Bytes(_)
