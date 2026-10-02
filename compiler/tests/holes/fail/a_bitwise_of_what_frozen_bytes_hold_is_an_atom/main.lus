@@ -1,0 +1,31 @@
+// A `bitwise` is an atom to the decided equality as it is to the arithmetic
+// (lang.md 3.1 and 3.2): it is kept as it is written, whatever its
+// arguments are. `seen` is what eight frozen bytes are as a `u64`, a long
+// term, and nothing bounds `seen ^ seen`, so the sum is not known to fit.
+// The hole fails at once.
+
+(Host, puts, exit, open_heap, close_heap) = std.effects;
+memory = std.memory;
+bytes = std.bytes;
+
+main = function (host: Host) -> (host) {
+    open_heap();
+    match memory.alloc(T = u64).made {
+        .Some(value = (at)) {
+            (values) = bytes.freeze_bytes(count = 8, at = bytes.bytes_of(at));
+            seen = at.deref;
+            again = at.deref;
+            memory.free(at);
+            close_heap();
+            match seen == again {
+                .Yes { puts(text = "the number stays"); }
+                .No { puts(text = "the number changed"); }
+            };
+            exit(status = { seen ^ seen } + 9);   //~ ERROR LUS3001
+        }
+        .None {
+            close_heap();
+            exit(status = 1);
+        }
+    };
+};
