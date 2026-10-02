@@ -671,8 +671,11 @@ second and the fourth, and the rule of `Valid` for the third.
   now asks part 1 of `as_uninit`, and of `as_bytes`, which takes any
   content; below part 1 the move is `as_full_bytes`, which takes a
   content `.Init(item)` (`lang.md` 4.6). A cell of an array type inside
-  `item` that is `.Uninit`, an element of an array of arrays, is not
-  asked yet: `as_full_bytes` takes it at any part.
+  `item` that is `.Uninit` is an element of an array of arrays. The
+  checker writes `as_full_bytes` only where the type of the cell holds
+  no array of arrays. The extern does not state it: a call written by
+  hand takes such an `item` at any part, and the lemma of
+  `as_full_bytes` has to ask it of `T`.
 - **`Valid` at `Ref(T)` did not ask the type of the address** whose
   pieces the bytes are (`lang.md` 3.5), and the bound of a `Ref(T)`
   names `size(T)`. `with_address` gives a `Ref(Byte)` at `2^64 - 8`:

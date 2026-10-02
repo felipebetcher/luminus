@@ -2573,6 +2573,13 @@ spell one content two ways. A `List(T)` where a `List(Content(T))` is expected
 is the list of its full cells, `contents(items)`, and the printer shows
 `items`. Unification goes under `contents` (section 2.3).
 
+A write of an array leaves the content its value says. An array that is
+written out, `[a, b, c]` or `[e; n]`, is a list of values, and the cell holds
+`contents` of it: every cell full. An array that is not written out, a name
+or the result of a call, is no `List(T)`: the cell holds `.Init` of it, the
+list of the contents of its cells, and nothing says that a cell of it is
+full.
+
 **The length of a content.** An erased value of `Array(T, n)` is a list of
 contents whose length is known to be `n`, and it stands wherever a
 `List(Content(T))` is expected. So a binder that stands for the content of an
@@ -6063,7 +6070,17 @@ move goes between them at part 1 only: `as_bytes` takes the whole access, and
 below part 1 the move is `as_full_bytes`, which takes a content `.Init(value)`.
 A content that is not known to be `.Init` below part 1 is LUS4019, the error a
 write gives there. An empty cell below part 1 is neither read nor written, so
-nothing is lost. Where a request asks
+nothing is lost. A cell of an array type inside `value` may be empty too: an
+array is the list of the contents of its cells, so a cell of an array of
+arrays is `.Uninit` or `.Init` of a list. So below part 1 the checker writes
+the move only where the type of the cell holds no array of arrays: no array
+whose cells hold an array, at any depth, through the fields of a record, of a
+tuple and of each constructor, and under `Unaligned`. A type whose layout is
+not known, a type variable among them, may hold one, and is LUS4019 too. An
+array of cells that hold no array goes at any part, whatever its cells hold:
+an empty cell of a `u8` is one content, spelled one way. `as_full_bytes` does
+not state this of its `T`: the checker asks it where it writes the move, and
+a call written by hand owes it to nobody yet. Where a request asks
 the cell, an access at `value_at(raw)`, and the access at `raw` is held,
 `as_value` gives the access to the cell. It owes `Valid(T, bytes)` (section
 3.5) and `Aligned(T, raw)`, and the content is then `from_bytes(valid)`.
