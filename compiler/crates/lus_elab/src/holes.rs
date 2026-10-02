@@ -57,6 +57,7 @@ use lus_core::error::CoreError;
 use lus_core::eval::{
     Cx, SavedDefs, Unfolding, close_body, eval_at, force, force_at_with, open_telescope, project,
 };
+use lus_core::filled::{Filled, Why as FilledWhy, filled, filled_of, known_of};
 use lus_core::ids::{
     CtorId, DecidedId, GlobalId, Ix, Lvl, Mark, MetaId, Name, Origin, TermId, TypeConId,
 };
@@ -105,6 +106,8 @@ pub enum GoalKind {
     Parts,
     /// `Valid`: LUS3005.
     Bytes,
+    /// `Filled`: LUS4005.
+    Cells,
 }
 
 impl GoalKind {
@@ -118,6 +121,7 @@ impl GoalKind {
             GoalKind::Depth => codes::DEPTH_NOT_BELOW_A_LEVEL,
             GoalKind::Parts => codes::ACCESS_NOT_WHOLE,
             GoalKind::Bytes => codes::VALID_FAILS,
+            GoalKind::Cells => codes::CELL_NOT_FULL,
         }
     }
 }
@@ -823,6 +827,9 @@ impl Decide<'_> {
             }
             Some(Shape::Valid(ty, bytes)) => {
                 self.valid_hole(cx, levels, &scope, (&ty, &bytes), closed)?
+            }
+            Some(Shape::Filled(ty, value)) => {
+                self.filled_hole(cx, levels, &scope, (&ty, &value), closed)?
             }
             // The type is no goal form after all: nothing here decides it, and
             // the unknown is reported as the unknown it is (`lang.md` 2.2).
@@ -1724,6 +1731,87 @@ impl Decide<'_> {
             data,
             notes,
         }))
+    }
+
+    /// A goal `Filled(T, value)` (`lang.md` 3.1, "`Full`"), decided by
+    /// looking at `T` and then at the value. The facts `Filled` in scope
+    /// answer for what is not written, so every one of them is stored with
+    /// the decision.
+    fn filled_hole(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        (ty, value): (&Value, &Value),
+        closed: TermId,
+    ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
+        let mut facts = Vec::new();
+        let mut known = Vec::new();
+        for fact in &scope.facts {
+            if let Some(said) = known_of(cx, scope.depth, &fact.ty, 0)? {
+                facts.push(fact.term);
+                known.push(said);
+            }
+        }
+        let locals = lus_core::class::Locals::Types(&scope.types);
+        let stops = match filled(cx, levels, locals, ty, value, &known)? {
+            Filled::Yes => {
+                return Ok(Ok(decided_meta(
+                    cx,
+                    scope,
+                    closed,
+                    &facts,
+                    Evidence::Filled,
+                )?));
+            }
+            Filled::No(stops) => stops,
+        };
+        let shown = self.show(cx, scope, value)?;
+        let of = self.show(cx, scope, ty)?;
+        let field = self.path_text(&stops.path);
+        let stands = match stops.path.is_empty() {
+            true => String::new(),
+            false => format!(", in the field `{field}`"),
+        };
+        let why = match &stops.why {
+            FilledWhy::Uninit => match stops.cell {
+                Some(cell) => format!("cell {cell} of an array in it is `.Uninit`{stands}"),
+                None => format!("a cell of an array in it is `.Uninit`{stands}"),
+            },
+            FilledWhy::NotWritten(part, part_ty) => {
+                let part = self.show(cx, scope, part)?;
+                let part_ty = self.show(cx, scope, part_ty)?;
+                format!(
+                    "`{part}` is not written out{stands}, and a `{part_ty}` holds an array: \
+                     nothing says its cells are full"
+                )
+            }
+            FilledWhy::Cells(part) => {
+                let part = self.show(cx, scope, part)?;
+                let cell = match stops.cell {
+                    Some(cell) => format!(", from cell {cell} on"),
+                    None => String::new(),
+                };
+                format!(
+                    "the cells of `{part}` are not written out{cell}{stands}, and nothing \
+                     says they are full"
+                )
+            }
+            FilledWhy::Layout(part) => {
+                let part = self.show(cx, scope, part)?;
+                format!("the layout of `{part}`{stands} is not known, and it may hold an array")
+            }
+        };
+        let mut data = vec![("type", Data::str(of)), ("value", Data::str(shown.clone()))];
+        if !stops.path.is_empty() {
+            data.push(("field", Data::str(field)));
+        }
+        Ok(Err(Box::new(HoleError {
+            code: codes::CELL_NOT_FULL,
+            message: format!("`{shown}` is not known to hold no empty cell: {why}"),
+            data,
+            notes: Vec::new(),
+        })))
     }
 
     /// A goal `Valid(T, bytes)` (`lang.md` 3.5), decided by looking at `T`
@@ -5076,6 +5164,7 @@ pub(crate) fn goal_kind(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
         Value::Rigid(Head::Global(id), _) if builtins.splits == Some(id) => Some(GoalKind::Parts),
         // And so is `Valid` (`lang.md` 3.5).
         Value::Rigid(Head::Global(id), _) if builtins.valid == Some(id) => Some(GoalKind::Bytes),
+        Value::Rigid(Head::Global(id), _) if builtins.filled == Some(id) => Some(GoalKind::Cells),
         // The orders of parts are declared, and stay stuck as well.
         Value::Rigid(Head::Global(id), _) if is_part_order(&builtins, id) => {
             Some(GoalKind::Arithmetic)
@@ -5154,6 +5243,8 @@ enum Shape {
     Depth { of: Value, level: Value },
     /// `Valid(T, bytes)`.
     Valid(Value, Value),
+    /// `Filled(T, value)`.
+    Filled(Value, Value),
 }
 
 /// Which procedure decides a goal, with what it needs out of the type.
@@ -5249,6 +5340,9 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
         ref forced @ Value::Rigid(Head::Global(id), _) if builtins.valid == Some(id) => {
             Ok(valid_of(cx, forced, 0)?.map(|(ty, bytes)| Shape::Valid(ty, bytes)))
         }
+        ref forced @ Value::Rigid(Head::Global(id), _) if builtins.filled == Some(id) => {
+            Ok(filled_of(cx, forced, 0)?.map(|(ty, value)| Shape::Filled(ty, value)))
+        }
         _ => Ok(None),
     }
 }
@@ -5263,6 +5357,7 @@ fn kind_of(shape: &Shape) -> GoalKind {
         Shape::Depth { .. } => GoalKind::Depth,
         Shape::Splits(_) => GoalKind::Parts,
         Shape::Valid(..) => GoalKind::Bytes,
+        Shape::Filled(..) => GoalKind::Cells,
     }
 }
 

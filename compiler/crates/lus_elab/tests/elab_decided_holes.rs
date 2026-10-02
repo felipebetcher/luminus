@@ -171,6 +171,7 @@ get = function (
     read: Access(values, items, part = _),
     index: u64,
     in_bounds: Lt(nat(index), length(items)),
+    solid: Solid(T),
 ) -> (got: T, same: Eq(got, nth(items, nat(index), in_bounds)), read) {
     any_bound = nth_same(items, nat(index), in_bounds, _);
     (got = values[index])

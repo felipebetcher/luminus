@@ -470,6 +470,11 @@ pub struct Builtins {
     pub full: Option<TypeConId>,
     /// Its `.Full` constructor.
     pub full_of: Option<CtorId>,
+    /// `Filled` of the prelude, a declared type former: every cell of every
+    /// array in a value is full (`lang.md` 3.1).
+    pub filled: Option<GlobalId>,
+    /// `pack` of `bytes.lus`, a value at alignment 1.
+    pub pack: Option<GlobalId>,
     /// `Splits` of the prelude, a declared type former: every token a content
     /// of the type holds has a part (`lang.md` 3.7).
     pub splits: Option<GlobalId>,

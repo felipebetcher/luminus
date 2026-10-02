@@ -53,7 +53,7 @@ fn a_read_and_a_write_at_an_index_leave_the_content_updated() {
 fn a_read_at_an_index_is_the_item_of_the_list_at_that_index() {
     let out = passes(
         "a_read_at_an_index_is_the_item_of_the_list_at_that_index",
-        "pub get = function (T: * Type, items: List(T), values: Ref(Array(T, length(items))),\n\
+        "pub get = function (T: * Type, solid: Solid(T), items: List(T), values: Ref(Array(T, length(items))),\n\
          \x20                   read: Access(values, items, part = _), i: u64, inside: Lt(nat(i), length(items)))\n\
          \x20   -> (got: T, bound: 0 Lt(nat(i), length(items)), same: Eq(got, nth(items, nat(i), bound)), read) {\n\
          \x20   v = values[i];\n\
@@ -74,7 +74,7 @@ fn a_read_through_the_items_is_the_item_under_a_bound_left_out() {
         "pub Holds = type (T: Type, items: List(T), key: T, index: u64) {\n\
          \x20   pub Holds(in_bounds: Lt(nat(index), length(items)), same: Eq(nth(items, nat(index), in_bounds), key)),\n\
          };\n\
-         pub get = function (T: * Type, items: List(T), values: Ref(Array(T, length(items))),\n\
+         pub get = function (T: * Type, solid: Solid(T), items: List(T), values: Ref(Array(T, length(items))),\n\
          \x20                   read: Access(values, items, part = _), i: u64, inside: Lt(nat(i), length(items)))\n\
          \x20   -> (got: T, holds: 0 Holds(items, got, i), read) {\n\
          \x20   v = values[i];\n\
@@ -93,7 +93,7 @@ fn a_read_through_the_items_is_the_item_under_a_bound_left_out() {
 fn a_read_on_the_left_of_an_append_is_the_item_of_the_list() {
     let out = passes(
         "a_read_on_the_left_of_an_append_is_the_item_of_the_list",
-        "pub get = function (T: * Type, items: List(T), spare: Nat, values: Ref(Array(T, add(length(items), spare))),\n\
+        "pub get = function (T: * Type, solid: Solid(T), items: List(T), spare: Nat, values: Ref(Array(T, add(length(items), spare))),\n\
          \x20                   read: Access(values, append(contents(items), [.Uninit; spare]), part = _),\n\
          \x20                   i: u64, inside: Lt(nat(i), length(items)))\n\
          \x20   -> (got: T, same: Eq(got, nth(items, nat(i), inside)), read) {\n\
@@ -114,7 +114,7 @@ fn a_read_at_an_index_not_known_below_the_length_is_refused() {
     let out = fails(
         "a_read_at_an_index_not_known_below_the_length_is_refused",
         "LUS4005",
-        "pub get = function (T: * Type, items: List(T), spare: Nat, values: Ref(Array(T, add(length(items), spare))),\n\
+        "pub get = function (T: * Type, solid: Solid(T), items: List(T), spare: Nat, values: Ref(Array(T, add(length(items), spare))),\n\
          \x20                   read: Access(values, append(contents(items), [.Uninit; spare]), part = _),\n\
          \x20                   i: u64, inside: Lt(nat(i), add(length(items), spare)))\n\
          \x20   -> (got: T, read) {\n\
@@ -133,7 +133,7 @@ fn a_read_on_the_right_of_an_append_is_an_empty_cell() {
     let out = fails(
         "a_read_on_the_right_of_an_append_is_an_empty_cell",
         "LUS4005",
-        "pub get = function (T: * Type, items: List(T), spare: Nat, values: Ref(Array(T, add(length(items), spare))),\n\
+        "pub get = function (T: * Type, solid: Solid(T), items: List(T), spare: Nat, values: Ref(Array(T, add(length(items), spare))),\n\
          \x20                   read: Access(values, append(contents(items), [.Uninit; spare]), part = _),\n\
          \x20                   i: u64, past: Le(length(items), nat(i)), inside: Lt(nat(i), add(length(items), spare)))\n\
          \x20   -> (got: T, read) {\n\

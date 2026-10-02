@@ -886,9 +886,10 @@ get = function (
     read: Access(vector, held, part = _),
     index: u64,
     in_bounds: Lt(nat(index), length(held.items)),
+    solid: Solid(T),
 ) -> (got: T, same: Eq(got, nth(held.items, nat(index), in_bounds)), read) { ... };
 
-(got = found, same = found_eq) = vec.get(vector, index = mid);   // T, id, A, held, read and in_bounds are left out
+(got = found, same = found_eq) = vec.get(vector, index = mid);   // T, id, A, held, read, in_bounds and solid are left out
 (made) = memory.alloc(T = u64);                                  // nothing gives T; the Heap is found
 memory.free(at = cell);                                          // the Heap, the access and the Alloc are found
 memory.leak(at = table);                                         // a tracked function names `at`, declared `*`
@@ -2175,8 +2176,11 @@ A `T` where a `Content(T)` is expected is its `.Init`, and so is a constructor
 `.Init(.Node(item, next))`. The printer shows `v`, never `.Init(v)`. `.Uninit`
 is a value of `Content(T)` and nothing else: it stands in types and in
 `[.Uninit; n]`, never as a value in the program (section 2.11). A content is
-**full** when it is `.Init(v)`. `Full(content)` of the prelude says so, and the
-checker decides it (section 3.1).
+**full** when it is `.Init(v)` and `v` has no empty cell in it: an array in
+`v` is the list of the contents of its cells (below), and each of them is
+full, at any depth. `Full(content)` of the prelude says so, and the checker
+decides it (section 3.1). A read of a whole cell and a `move_out` owe it, so
+the value they give has no byte that nothing defined.
 
 **`Access`.** The right to use a cell is a token:
 
@@ -4550,15 +4554,59 @@ is refused as a limit of the compiler, not of the language (LUS9006).
 **`Full`.** `Full(content)` of the prelude says that a content is full:
 
 ```
-pub Full = 0 type (T: Type, content: Content(T)) { pub Full(value: T): Self(.Init(value)) };
+pub extern Filled: function (T: Type, value: T) -> 0 Type;
+
+pub Full = 0 type (T: Type, content: Content(T)) {
+    pub Full(value: T, filled: Filled(value)): Self(.Init(value)),
+};
 ```
 
 It is a goal form, and a read asks it with no word (section 2.10). It holds
 when the closure of 3.2 over the content, after the steps above, holds a term
-`.Init(v)`, and then `v` is what the read gives. A content that is `.Uninit`,
-or that is stuck on something no step reaches, is not full, and the read is
-LUS4005. A content that is the `match` of a scrutinee over what the branches
-left (section 2.6) is full under a `match` on that scrutinee again.
+`.Init(v)`, and `Filled(v)` holds; then `v` is what the read gives. A content
+that is `.Uninit`, or that is stuck on something no step reaches, is not full,
+and the read is LUS4005. A content that is the `match` of a scrutinee over
+what the branches left (section 2.6) is full under a `match` on that scrutinee
+again.
+
+**`Filled`.** `Filled(value)`, with `value: T`, says that every cell of every
+array in `value` is full, at any depth. It is the second field of `.Full`, so
+`Full` is deep: `.Init(cells)` of an array whose cells are not known is not
+full. A hole of that type is decided by looking at `T` and then at the value
+(LUS4005 when it fails), as `NoSize` and `Valid` are:
+
+- at a type that holds no array, every value is filled. A type holds an array
+  when it is an `Array`, or a field in the program of a tuple type or of a
+  constructor of a `type` holds one, or it is `Unaligned` of such a type. An
+  address holds none, whatever it points to, and neither does a function
+  type;
+- at an `Array(U, n)`, the value is the list of the contents of its cells, and
+  it is filled when each is `.Init(x)` with `x` filled at `U`. The list is
+  read as it is written: a list written out cell by cell; `contents(l)`,
+  whose cells are full, with each value of `l` filled at `U`, which every
+  value is where `U` holds no array; `append(a, b)`, both; `replicate(k, c)`,
+  the cell `c`; `take(k, a)` and `drop(k, a)`, the list `a`; `update(a, i,
+  c)`, the list `a` and the cell `c`. A cell `.Uninit` fails it;
+- at a tuple type and at a `type`, a value written out is read field by
+  field, each field in the program at its type;
+- at `Unaligned(U)`, `pack(x)` is read at `U`;
+- a fact in scope answers for what is not written: `Filled(v)` of that value,
+  or of that list of cells, and `function (value: T) -> Filled(value)` of
+  every value of `T`;
+- a type whose layout is not known, a type variable among them, may hold an
+  array: nothing is decided of it without such a fact.
+
+```
+pub Solid = function (T: Type) -> 0 Type { function (value: T) -> Filled(value) };
+```
+
+`Solid(T)` is that fact of every value of `T`. It is a definition: a hole of
+that type is the hole of `Filled` under its binder, decided when `T` holds no
+array. A generic function that reads a `T` whole takes `solid: Solid(T)`, and
+a call at a type that is known leaves it to the checker: `get` of `vec.lus`
+and of `arc.lus`. A state that is an erased array which a loop fills carries
+`filled: Filled(items)`, and the hole of each turn reads the `update` the
+write left.
 
 `content_at` and `update` are total: out of range, `content_at` is `.Uninit`
 and `update` changes nothing. No proof stands inside them, so the congruence of
@@ -6086,17 +6134,12 @@ move goes between them at part 1 only: `as_bytes` takes the whole access, and
 below part 1 the move is `as_full_bytes`, which takes a content `.Init(value)`.
 A content that is not known to be `.Init` below part 1 is LUS4019, the error a
 write gives there. An empty cell below part 1 is neither read nor written, so
-nothing is lost. A cell of an array type inside `value` may be empty too: an
-array is the list of the contents of its cells, so a cell of an array of
-arrays is `.Uninit` or `.Init` of a list. So below part 1 the checker writes
-the move only where the type of the cell holds no array of arrays: no array
-whose cells hold an array, at any depth, through the fields of a record, of a
-tuple and of each constructor, and under `Unaligned`. A type whose layout is
-not known, a type variable among them, may hold one, and is LUS4019 too. An
-array of cells that hold no array goes at any part, whatever its cells hold:
-an empty cell of a `u8` is one content, spelled one way. `as_full_bytes` does
-not state this of its `T`: the checker asks it where it writes the move, and
-a call written by hand owes it to nobody yet. Where a request asks
+nothing is lost. A cell of an array type inside `value` may be empty too, and
+so may a cell of an array: an array is the list of the contents of its cells.
+So `as_full_bytes` asks `filled: Filled(value)` (section 3.1): the content is
+full all the way down, as a read asks. A cell whose value is not known to be
+filled, a buffer partly written among them, is LUS4019 below part 1: a program
+that needs the bytes of its full prefix there cuts the prefix first. Where a request asks
 the cell, an access at `value_at(raw)`, and the access at `raw` is held,
 `as_value` gives the access to the cell. It owes `Valid(T, bytes)` (section
 3.5) and `Aligned(T, raw)`, and the content is then `from_bytes(valid)`.
@@ -7988,7 +8031,7 @@ All of it is `extern` declarations plus definitions. The library is in
 
 | File | Contents |
 |---|---|
-| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`; `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`; `Int`, `int_diff`, `int_neg`, `magnitude`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Array`, `Content`, `Full`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the eleven lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `update_same` and `array_eq`. Every lemma has its proof. `std.prelude`, always in scope |
+| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`; `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`; `Int`, `int_diff`, `int_neg`, `magnitude`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Array`, `Content`, `Full`, `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the eleven lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `update_same` and `array_eq`. Every lemma has its proof. `std.prelude`, always in scope |
 | `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `nat_bound`, `int_bound_low` and `int_bound_high`, and `nat_inj` and `int_inj`; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift` and `ShiftedRight`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap` (section 2.11). `std.machine`, always in scope |
 | `memory.lus` | `Ref`; `Part`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write`, `set` and their forms at an index, `read_at`, `move_out_at`, `write_at`, `set_at`; `array_len`, `size`, `align`, `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Host`, `Str`, `puts`, `exit`, `abort`, `open_heap`, `close_heap` |
@@ -8224,7 +8267,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS4002 | an erased definition is used at runtime | The definition, and the first thing in it that only works erased. An erased or a tracked function used as a value in a position that runs: it has no address. `x = .Uninit;`: a value of an erased type in a position that runs. |
 | LUS4003 | a runtime match on an erased value | The value, its type and the class it is held at, and the constructors that fit its type. In a function that runs, a value that is erased or held `tracked` is taken apart only where at most one constructor fits (rule 5 of 1.3). |
 | LUS4004 | a lambda or a local function captures a runtime variable | The variable, held at `*`, `1` or `tracked`, and where the lambda mentions it. What a lambda needs of the program goes in as explicit state (section 4.5). It is for a lambda that runs: a lambda where an erased value is expected only mentions the variables of the enclosing scope (section 2.5). |
-| LUS4005 | a read of a cell that is not full | The path, and where it was emptied: "`x` is uninit since line 12, where it was moved". When the content is stuck, what it is stuck on. |
+| LUS4005 | a read of a cell that is not full | The path, and where it was emptied: "`x` is uninit since line 12, where it was moved". When the content is stuck, what it is stuck on. When the value it holds may have an empty cell in it, the part that is not written out, or the cell that is `.Uninit`, and the type that may hold an array (section 3.1). |
 | LUS4006 | a cell that cannot die | The cell and what it holds, at `}`, at `free` or at a write: "`x` holds a `Vec`: it cannot be dropped", "cannot be freed". A write over a full content of class `1` would drop it the same way. |
 | LUS4007 | a write that breaks a later field | The field whose type mentions the one written: "`buf_ok` depends on `buf`: take `vector` apart". |
 | LUS4008 | two addresses neither the same nor apart | Where no candidate is proved at the address that is asked: that address, the address of a candidate that is not proved apart from it, and the counterexample of 3.1: "I do not know that `p` is `q`: `p = 16`, `q = 24`". For a content split on two indices, the side that fails, with its counterexample (section 3.1). |

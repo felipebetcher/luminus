@@ -149,14 +149,15 @@ pub extern as_bytes: tracked function (
     access: Access(at, content),
 ) -> (bytes: Access(bytes_of(at), content_bytes(content)));
 
-// The access to a cell that holds a value is the access to its bytes, at the
-// same part. The checker writes it where T holds no array of arrays: a cell
-// of an array type inside `item` may be empty (lang.md 4.6).
+// The access to a cell that holds a value with no empty cell in it is the
+// access to its bytes, at the same part: `filled` says that every cell of
+// every array in `item` is full, as Full does (lang.md 3.1, 4.6).
 pub extern as_full_bytes: tracked function (
     T: Type,
     at: Ref(T),
     item: 0 T,
     part: Part,
+    filled: Filled(item),
     access: Access(at, .Init(item), part),
 ) -> (bytes: Access(bytes_of(at), content_bytes(.Init(item), T = T), part));
 

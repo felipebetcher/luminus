@@ -17,13 +17,16 @@
 // The powers of two from 1 to 128. The loop writes the array, so the access to
 // it is a state, and `items` says what the cells hold at each turn (lang.md
 // 2.14). `items` is erased, so `self` leaves it out: it is found from the
-// content the write left. The value of the loop is that access alone, which
-// the read of `cells` after it finds.
+// content the write left. `filled` says that every cell of `items` is full,
+// which the read of the whole array owes (lang.md 3.1): a hole, decided at
+// each turn from the one before and the write. The value of the loop is that
+// access, which the read of `cells` after it finds.
 powers = function () -> const Array(u64, 8) {
     cells: Array(u64, 8) = [0; 8];
-    done: (items: 0 Array(u64, 8), access: Access(cells.ref, items)) = loop (
+    done: (items: 0 Array(u64, 8), filled: Filled(items), access: Access(cells.ref, items)) = loop (
         i: u64 = 0,
         items: 0 Array(u64, 8) = [0; 8],
+        filled: Filled(items) = _,
         access: Access(cells.ref, items),
     ) {
         .Yes = i < 8 else {

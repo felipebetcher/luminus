@@ -125,7 +125,7 @@ fn two_cells_are_two_addresses() {
     );
     assert!(
         out.dump
-            .contains("read(u64, right, Init(u64, 0), 1, Full(u64, 0), the access to `right`)"),
+            .contains("read(u64, right, Init(u64, 0), 1, Full(u64, 0, _), the access to `right`)"),
         "{}",
         out.dump
     );

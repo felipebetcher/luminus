@@ -4514,19 +4514,12 @@ fn empty_below_whole(ctx: &mut Ctx, made: &Move, place: &str, part: &Value) -> E
     )
 }
 
-/// LUS4019: a cell whose type holds an array of arrays, or is not known
-/// to hold none, is its bytes at part 1 only: an array inside it may be
-/// empty (`lang.md` 4.6).
-fn array_cells_below_whole(
-    ctx: &mut Ctx,
-    made: &Move,
-    place: &str,
-    cell: &Value,
-    part: &Value,
-) -> ElabError {
+/// LUS4019: a cell that is not known to be full all the way down is its
+/// bytes at part 1 only: an array inside it may have an empty cell
+/// (`lang.md` 4.6).
+fn array_cells_below_whole(ctx: &mut Ctx, made: &Move, place: &str, part: &Value) -> ElabError {
     let names = ctx.names();
     let shown = ctx.show(part, &names);
-    let of = ctx.show(cell, &names);
     let binder = &made.binder;
     ElabError::of(
         Diagnostic::new(
@@ -4534,21 +4527,20 @@ fn array_cells_below_whole(
             ctx.loc(made.at),
             format!(
                 "`{binder}` asks `{place}` as its bytes, and its access is below part 1: \
-                 `{of}` is not known to hold no array of arrays, and an array inside one \
-                 may be empty: {shown} is here"
+                 the value it holds is not known to be full all the way down, and an \
+                 array inside it may have an empty cell: {shown} is here"
             ),
         )
         .with_data("binder", Data::str(binder))
-        .with_data("type", Data::str(of))
         .with_data("part", Data::str(shown)),
     )
 }
 
 /// The access to a cell as the access to its bytes, around what `body`
 /// makes: `as_bytes` of `bytes.lus` at part 1, and `as_full_bytes` below it,
-/// where the cell holds a value and its type holds no array of arrays. A
-/// cell that may be empty, as a whole or in an array inside it, is its
-/// bytes at part 1 only. `placed` of `memory.lus` says
+/// where the cell holds a value with no empty cell in it (`Filled`). A cell
+/// that may be empty, as a whole or in an array inside it, is its bytes at
+/// part 1 only. `placed` of `memory.lus` says
 /// first that the address of the cell is aligned for its type, and
 /// `aligned_bytes` states the same of the address of its bytes, so the
 /// way back finds its `Aligned` (`lang.md` 4.6).
@@ -4579,16 +4571,23 @@ fn as_bytes(
         return Err(made.error());
     };
     let place = address_text(ctx, at);
+    // Below part 1 the cell is full all the way down: an empty cell of an
+    // array type inside it is its bytes at part 1 only (`lang.md` 4.6).
+    let mut filled = None;
     let as_bytes = if crate::memory::is_whole(ctx, part)? {
         whole_bytes
-    } else if held_value(ctx, content)?.is_some() {
-        // An array of arrays may hold a cell of an array type that is
-        // empty, which is its bytes at part 1 only.
-        let types = ctx.types_in_scope();
-        let locals = lus_core::class::Locals::Types(&types);
-        let nested = lus_core::valid::holds_array_of_arrays(ctx.cx(), locals, cell)?;
-        if nested != Some(false) {
-            return Err(array_cells_below_whole(ctx, made, &place, cell, part));
+    } else if let Some(item) = held_value(ctx, content)? {
+        let Some(former) = builtins.filled else {
+            return Err(made.error());
+        };
+        let goal = crate::memory::applied(ctx, former, vec![cell.clone(), item])?;
+        match ctx.ask(&goal, origin)? {
+            // It is asked again where the call stands, under the binders
+            // the facts below bring.
+            crate::holes::Asked::Proved(_) => filled = Some(goal),
+            crate::holes::Asked::Waits(_) | crate::holes::Asked::Refuted(_) => {
+                return Err(array_cells_below_whole(ctx, made, &place, part));
+            }
         }
         full_bytes
     } else {
@@ -4625,13 +4624,14 @@ fn as_bytes(
                     }
                 };
                 let floor = ctx.request_floor();
-                let called = crate::call::apply_named(
-                    ctx,
-                    as_bytes,
-                    &[("access", Entry::Term(held_term, held_ty))],
-                    origin,
-                    "as_bytes",
-                )?;
+                let mut entries = vec![("access", Entry::Term(held_term, held_ty))];
+                if let Some(goal) = &filled {
+                    let crate::holes::Asked::Proved(proof) = ctx.ask(goal, origin)? else {
+                        return Err(made.error());
+                    };
+                    entries.push(("filled", Entry::Term(proof, goal.clone())));
+                }
+                let called = crate::call::apply_named(ctx, as_bytes, &entries, origin, "as_bytes")?;
                 crate::tokens::settle_statement(ctx, floor)?;
                 crate::tokens::used_by(ctx, held_term, loc, "as_bytes");
                 let text = format!("bytes_of({place})");

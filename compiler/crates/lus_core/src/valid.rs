@@ -400,9 +400,6 @@ struct Layout {
     holds: Holds,
     /// What the one `Ref` it holds points to, where `holds` is `Address`.
     target: Option<Target>,
-    /// How deep arrays stand in arrays in it: 0 with no array, 1 with an
-    /// array of cells that hold none, 2 with an array of arrays.
-    arrays: u8,
 }
 
 /// What is known of a byte.
@@ -507,19 +504,6 @@ pub fn size_align(
     Ok(laid.ok().map(|laid| (laid.size, laid.align)))
 }
 
-/// Whether a type that stands under `locals` holds an array of arrays at
-/// any depth: an array whose cells hold an array. `None` where its layout
-/// is not known, a type variable among them. An empty cell of an array
-/// type inside a value is found in such a type only (`lang.md` 4.6).
-pub fn holds_array_of_arrays(
-    cx: &Cx,
-    locals: Locals<'_>,
-    ty: &Value,
-) -> Result<Option<bool>, CoreError> {
-    let laid = Walk::new(locals, true).layout(cx, ty.clone(), 0)?;
-    Ok(laid.ok().map(|laid| laid.arrays >= 2))
-}
-
 /// A global applied to its arguments, folded or not.
 fn call_of(value: &Value) -> Option<(GlobalId, &[Value])> {
     let (id, spine) = match value {
@@ -607,7 +591,6 @@ impl Walk<'_> {
                 _ => Holds::More,
             },
             target,
-            arrays: 0,
         }))
     }
 
@@ -748,7 +731,6 @@ impl Walk<'_> {
             partial: of_one.partial,
             holds: Holds::More,
             target: None,
-            arrays: of_one.arrays.saturating_add(1).min(2),
         }))
     }
 
@@ -830,7 +812,6 @@ impl Walk<'_> {
             [Holds::Address, Holds::Nothing] => Some(0),
             _ => None,
         };
-        let arrays = records.iter().map(|laid| laid.arrays).max().unwrap_or(0);
         let among = records.iter().map(|laid| laid.align).max().unwrap_or(1);
         let largest = records.iter().map(|laid| laid.size).max().unwrap_or(0);
         let align = among.max(WORD);
@@ -898,7 +879,6 @@ impl Walk<'_> {
             partial,
             holds: Holds::More,
             target: None,
-            arrays,
         }))
     }
 
@@ -936,7 +916,6 @@ impl Walk<'_> {
             partial: None,
             holds: Holds::Nothing,
             target: None,
-            arrays: 0,
         };
         let pad = |made: &mut Layout, to: u64| {
             if to > made.size {
@@ -1005,7 +984,6 @@ impl Walk<'_> {
             made.runs.extend(field.runs);
             made.size = end;
             made.align = made.align.max(field.align);
-            made.arrays = made.arrays.max(field.arrays);
             if made.runs.len() > MAX_RUNS {
                 return self.open(ty);
             }

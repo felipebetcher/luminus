@@ -1070,8 +1070,24 @@ pub Content = 0 type (T: Type) {
 // 2.10). `content` is an index, so the one constructor fits only .Init. The
 // checker decides it, by the steps of the contents below, and `value` is then
 // what the read gives (lang.md 3.1).
+//
+// Full is deep: the value has no empty cell in it. An array is the list of
+// the contents of its cells, so `.Init(cells)` alone says nothing of them.
+// Filled(value) says that every cell of every array in `value` is full, at
+// any depth. The checker decides it by looking at T and then at the value,
+// as it decides NoSize (lang.md 3.1), and a value read whole from a cell is
+// then a value the program has in hand.
+pub extern Filled: function (T: Type, value: T) -> 0 Type;
+
+// Every value of T is filled: T holds no array. A hole fills it for a type
+// that is known, and a generic function that reads a T whole takes it as a
+// premise and passes it on.
+pub Solid = function (T: Type) -> 0 Type {
+    function (value: T) -> Filled(value)
+};
+
 pub Full = 0 type (T: Type, content: Content(T)) {
-    pub Full(value: T): Self(.Init(value)),
+    pub Full(value: T, filled: Filled(value)): Self(.Init(value)),
 };
 
 // The content of an array full of `items`.

@@ -35,17 +35,55 @@ pub fn full_goal(cx: &Cx, goal: &Value) -> Result<Option<(Value, Value)>, CoreEr
 /// A proof of the goal `Full(T, content)` under the binders of the scope,
 /// or `None` when the type is no such goal or the content is not known to be
 /// full: it is `.Uninit`, or stuck on something no step reaches.
+///
+/// A content is full when it is `.Init(v)` and every cell of every array in
+/// `v` is full (`lang.md` 3.1). This finds `v` and the proof that the
+/// content is `.Init(v)`; who asks proves `Filled(T, v)` and gives it to
+/// [`proof`].
 pub fn decide(
     cx: &mut Cx,
     scope: &mut Scope<'_>,
     goal: &Value,
-) -> Result<Option<TermId>, CoreError> {
+) -> Result<Option<Found>, CoreError> {
     let Some((ty, content)) = full_goal(cx, goal)? else {
         return Ok(None);
     };
     let Some((value, same)) = cells::full_cell(cx, scope, &content)? else {
         return Ok(None);
     };
+    Ok(Some(Found {
+        ty,
+        content,
+        value,
+        same,
+        depth: scope.depth(),
+    }))
+}
+
+/// What the steps found of a content: the value it holds, and the proof
+/// that it is `.Init` of that value, under `depth` binders.
+pub struct Found {
+    /// The type of the cell.
+    pub ty: Value,
+    /// The content.
+    pub content: Value,
+    /// The value it holds.
+    pub value: Value,
+    /// The proof of `Eq(content, .Init(value))`.
+    pub same: TermId,
+    /// How many binders the terms stand under.
+    pub depth: Lvl,
+}
+
+/// The proof of `Full(T, content)` from what the steps found and a proof
+/// `filled` of `Filled(T, value)`, the second field of `.Full`. It is
+/// `None` over a `Full` that is declared with the value alone.
+pub fn proof(
+    cx: &mut Cx,
+    found: &Found,
+    filled: Option<TermId>,
+) -> Result<Option<TermId>, CoreError> {
+    let (ty, content, value, same) = (&found.ty, &found.content, &found.value, found.same);
     let builtins = *cx.signature().builtins();
     let (Some(full), Some(full_of), Some(init), Some(held), Some(sym), Some(cast)) = (
         builtins.full,
@@ -57,21 +95,24 @@ pub fn decide(
     ) else {
         return Ok(None);
     };
-    let depth = scope.depth();
+    let depth = found.depth;
     let quote =
         |cx: &mut Cx, depth: Lvl, value: &Value| quote_at(cx, depth, value, QuoteMode::Folded, 0);
     let (cell, read, written) = (
-        quote(cx, depth, &ty)?,
-        quote(cx, depth, &value)?,
-        quote(cx, depth, &content)?,
+        quote(cx, depth, ty)?,
+        quote(cx, depth, value)?,
+        quote(cx, depth, content)?,
     );
     // `Content(T)`, `.Init(v)` and `.Full(v)`, which is a `Full(.Init(v))`.
     let of = app(cx, Term::TypeCon(held), &[cell]);
     let from = app(cx, Term::Ctor(init), &[cell, read]);
-    let proved = app(cx, Term::Ctor(full_of), &[cell, read]);
+    let proved = match filled {
+        Some(filled) => app(cx, Term::Ctor(full_of), &[cell, read, filled]),
+        None => app(cx, Term::Ctor(full_of), &[cell, read]),
+    };
     // function (x: Content(T)) { Full(T, x) }
     let under = Lvl(depth.0.checked_add(1).ok_or(CoreError::TooDeep)?);
-    let cell_under = quote(cx, under, &ty)?;
+    let cell_under = quote(cx, under, ty)?;
     let hole = cx.store_mut().add(Term::Var(Ix(0)), Origin::CHECKER);
     let family = app(cx, Term::TypeCon(full), &[cell_under, hole]);
     let binder = Binder::new(Name(0), of, Written::None, false);

@@ -369,6 +369,12 @@
                 (path
                   (name held)
                   items)))))))
+    (binder solid
+      (type
+        (call
+          (name Solid)
+          (arg
+            (name T)))))
     (result
       (tuple_type
         (binder got

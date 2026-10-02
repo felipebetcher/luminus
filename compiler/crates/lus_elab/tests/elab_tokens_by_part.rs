@@ -230,7 +230,7 @@ fn a_read_through_a_field_of_a_record_held_at_any_part_goes_through_the_token_in
         "a_read_through_a_field_of_a_record_held_at_any_part_goes_through_the_token_inside",
         &format!(
             "{READERS}{BLOCK}pub get = function (\n\
-             \x20   T: * Type, row: Ref(Row(T = T)), held: 0 Row(T = T),\n\
+             \x20   T: * Type, solid: Solid(T), row: Ref(Row(T = T)), held: 0 Row(T = T),\n\
              \x20   read: Access(row, held, part = _),\n\
              \x20   index: u64, in_bounds: Lt(nat(index), length(held.items)),\n\
              ) -> (got: T, same: Eq(got, nth(held.items, nat(index), in_bounds)), read) {{\n\
@@ -253,7 +253,7 @@ fn a_read_through_the_token_inside_of_a_cell_not_known_full_is_refused() {
         "LUS4005",
         &format!(
             "{BLOCK}pub get = function (\n\
-             \x20   T: * Type, row: Ref(Row(T = T)), held: 0 Row(T = T),\n\
+             \x20   T: * Type, solid: Solid(T), row: Ref(Row(T = T)), held: 0 Row(T = T),\n\
              \x20   read: Access(row, held, part = _),\n\
              \x20   index: u64, in_block: Lt(nat(index), nat(held.cap)),\n\
              ) -> (got: T, read) {{\n\

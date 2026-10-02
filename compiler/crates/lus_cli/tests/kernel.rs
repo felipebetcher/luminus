@@ -859,6 +859,7 @@ fn the_kernel_reads_two_holes_of_one_goal_under_two_scopes_as_one_term() {
          \n\
          get = function (\n\
          \x20   T: * Type,\n\
+         \x20   solid: Solid(T),\n\
          \x20   items: List(T),\n\
          \x20   values: Ref(Array(T, length(items))),\n\
          \x20   read: Access(values, items, part = _),\n\
@@ -884,6 +885,8 @@ fn two_holes_whose_goals_differ_close_nothing() {
              \n\
              get = function (\n\
              \x20   T: * Type,\n\
+             \x20   solid: Solid(T),\n\
+         \x20   solid: Solid(T),\n\
              \x20   items: List(T),\n\
              \x20   values: Ref(Array(T, length(items))),\n\
              \x20   read: Access(values, items, part = _),\n\
@@ -912,6 +915,7 @@ fn the_kernel_reads_the_goal_of_a_hole_under_what_a_match_refined() {
          \n\
          pub two = function (\n\
          \x20   T: * Type,\n\
+         \x20   solid: Solid(T),\n\
          \x20   items: List(T),\n\
          \x20   values: Ref(Array(T, length(items))),\n\
          \x20   read: Access(values, items, part = _),\n\

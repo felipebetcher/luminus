@@ -91,6 +91,8 @@ std/prelude.lus
   drop_past: erased
   Array: not erased
   Content: erased
+  Filled: erased
+  Solid: erased
   Full: erased
   contents: erased
   content_at: erased

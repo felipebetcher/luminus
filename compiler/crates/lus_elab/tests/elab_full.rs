@@ -1,0 +1,192 @@
+//! `Full` is deep (`lang.md` 3.1): a content is full when it is `.Init(v)`
+//! and `Filled(v)` holds, so every cell of every array in `v` is full. A
+//! read of a whole cell, a `move_out` and their forms at an index owe it, so
+//! no value the program has in hand holds a byte that nothing defined.
+//! Each program is checked by the elaborator and then by the kernel.
+//!
+//! The library is the one of `std/` at the root of the repository.
+
+mod memory_lib;
+
+use memory_lib::{Out, run_over};
+
+const PRELUDE: &str = include_str!("../../../../std/prelude.lus");
+const MACHINE: &str = include_str!("../../../../std/machine.lus");
+const MEMORY: &str = include_str!("../../../../std/memory.lus");
+const EFFECTS: &str = include_str!("../../../../std/effects.lus");
+const BYTES: &str = include_str!("../../../../std/bytes.lus");
+
+const NAMES: &str = "\
+(Ref, Access) = std.memory;
+memory = std.memory;
+pub Rec = type { pub Rec(n: u64, rest: Array(u8, 4)), };
+pub Plain = type { pub Plain(n: u64, m: u32), };
+pub Once = 1 type { pub Once(n: u64), };
+";
+
+fn run(text: &str) -> Out {
+    run_over(
+        &[
+            ("lib/prelude.lus", PRELUDE),
+            ("lib/machine.lus", MACHINE),
+            ("lib/memory.lus", MEMORY),
+            ("lib/effects.lus", EFFECTS),
+            ("lib/bytes.lus", BYTES),
+        ],
+        &format!("{NAMES}{text}"),
+    )
+}
+
+/// Every pass and the kernel accept the program.
+fn accepted(text: &str) {
+    let out = run(text);
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+}
+
+/// The program is refused with LUS4005, and the error says each of `said`.
+fn refused(text: &str, said: &[&str]) {
+    let out = run(text);
+    assert_eq!(out.codes, vec!["LUS4005".to_string()], "{}", out.text);
+    for one in said {
+        assert!(out.text.contains(one), "`{one}` in\n{}", out.text);
+    }
+}
+
+// ---- a whole read ---------------------------------------------------------------
+
+/// The cells of `cells` are not known: a caller may give `[.Uninit; 4]`.
+#[test]
+fn an_array_whose_cells_are_not_known_is_not_read_whole() {
+    refused(
+        "pub whole = function (at: Ref(Array(u8, 4)), cells: 0 Array(u8, 4),\n\
+         \x20                      access: Access(at, cells))\n\
+         \x20   -> (got: Array(u8, 4), access) {\n\
+         \x20   got = at.deref;\n\
+         \x20   (got)\n\
+         };\n",
+        &[
+            "`at.deref` is not known to be full",
+            "the cells of `cells` are not written out",
+        ],
+    );
+}
+
+/// Written out, the empty cells are named, and the checker and the kernel
+/// agree that the read is refused.
+#[test]
+fn an_array_of_empty_cells_is_not_read_whole() {
+    refused(
+        "pub whole = function (at: Ref(Array(u8, 4)), access: Access(at, [.Uninit; 4]))\n\
+         \x20   -> (got: Array(u8, 4), access) {\n\
+         \x20   got = at.deref;\n\
+         \x20   (got)\n\
+         };\n",
+        &["cell 0 of an array in it is `.Uninit`"],
+    );
+}
+
+/// A signature that states the content as full is read whole: by its form,
+/// or by a fact.
+#[test]
+fn an_array_stated_full_is_read_whole() {
+    accepted(
+        "pub whole = function (at: Ref(Array(u8, 4)), values: 0 List(u8),\n\
+         \x20                      long: Eq(length(values), 4), access: Access(at, contents(values)))\n\
+         \x20   -> (got: Array(u8, 4), access) {\n\
+         \x20   got = at.deref;\n\
+         \x20   (got)\n\
+         };\n\
+         pub said = function (at: Ref(Array(u8, 4)), cells: 0 Array(u8, 4), filled: Filled(cells),\n\
+         \x20                     access: Access(at, cells))\n\
+         \x20   -> (got: Array(u8, 4), access) {\n\
+         \x20   got = at.deref;\n\
+         \x20   (got)\n\
+         };\n",
+    );
+}
+
+/// A record that holds an array field is read whole only where the field
+/// is known full. A record that holds no array is read whatever it holds.
+#[test]
+fn a_record_with_an_array_field_is_read_whole_where_the_field_is_full() {
+    refused(
+        "pub whole = function (at: Ref(Rec), held: 0 Rec, access: Access(at, held))\n\
+         \x20   -> (got: Rec, access) {\n\
+         \x20   got = at.deref;\n\
+         \x20   (got)\n\
+         };\n",
+        &["`held` is not written out", "a `Rec` holds an array"],
+    );
+    accepted(
+        "pub whole = function (at: Ref(Rec), n: 0 u64, values: 0 List(u8),\n\
+         \x20                      long: Eq(length(values), 4),\n\
+         \x20                      access: Access(at, .Rec(n, rest = contents(values))))\n\
+         \x20   -> (got: Rec, access) {\n\
+         \x20   got = at.deref;\n\
+         \x20   (got)\n\
+         };\n\
+         pub plain = function (at: Ref(Plain), held: 0 Plain, access: Access(at, held))\n\
+         \x20   -> (got: Plain, access) {\n\
+         \x20   got = at.deref;\n\
+         \x20   (got)\n\
+         };\n",
+    );
+}
+
+/// `move_out` and the two reads at an index owe the same: an array of
+/// values used once moves out, and an array of numbers is read.
+#[test]
+fn a_move_and_a_read_at_an_index_owe_it_too() {
+    refused(
+        "pub moved = function (at: Ref(Array(Once, 2)), cells: 0 Array(Once, 2),\n\
+         \x20                      access: Access(at, cells))\n\
+         \x20   -> (got: Array(Once, 2), access: Access(at, .Uninit)) {\n\
+         \x20   (got = at.deref)\n\
+         };\n",
+        &["the cells of `cells` are not written out"],
+    );
+    refused(
+        "pub row = function (at: Ref(Array(Array(u8, 2), 2)), first: 0 Array(u8, 2),\n\
+         \x20                    access: Access(at, [.Init(first), .Uninit]))\n\
+         \x20   -> (got: Array(u8, 2), access: Access(at, [.Init(first), .Uninit])) {\n\
+         \x20   (got = at[0])\n\
+         };\n",
+        &["the cells of `first` are not written out"],
+    );
+    refused(
+        "pub row = function (at: Ref(Array(Array(Once, 2), 2)), first: 0 Array(Once, 2),\n\
+         \x20                    access: Access(at, [.Init(first), .Uninit]))\n\
+         \x20   -> (got: Array(Once, 2), access: Access(at, [.Uninit, .Uninit])) {\n\
+         \x20   (got = at[0])\n\
+         };\n",
+        &["the cells of `first` are not written out"],
+    );
+}
+
+// ---- the hole -------------------------------------------------------------------
+
+/// A hole of `Filled` and of `Solid` is decided by looking at the type and
+/// the value.
+#[test]
+fn a_hole_of_filled_is_decided_by_the_type_and_the_value() {
+    accepted(
+        "pub one = function (v: 0 u64) -> Filled(v) { _ };\n\
+         pub two = function (a: 0 u8) -> Filled([.Init(a), .Init(a)], T = Array(u8, 2)) { _ };\n\
+         pub three = function () -> Solid(Plain) { _ };\n\
+         pub four = function (T: Type, solid: Solid(T), v: 0 T) -> Filled(v) { _ };\n\
+         pub five = function (v: 0 Array(u8, 2), filled: Filled(v)) -> Filled(v) { _ };\n",
+    );
+    refused(
+        "pub one = function (v: 0 Array(u8, 2)) -> Filled(v) { _ };\n",
+        &["the cells of `v` are not written out"],
+    );
+    refused(
+        "pub two = function () -> Solid(Rec) { _ };\n",
+        &["a `Rec` holds an array"],
+    );
+    refused(
+        "pub three = function (T: Type, v: 0 T) -> Filled(v) { _ };\n",
+        &["the layout of `T` is not known"],
+    );
+}

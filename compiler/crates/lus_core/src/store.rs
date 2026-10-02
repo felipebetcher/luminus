@@ -57,6 +57,10 @@ pub enum Evidence {
     /// evidence, and it is checked again by reading them. A hypothesis it
     /// holds is a fact in scope that is the goal itself.
     Valid,
+    /// A `Filled` goal, decided by reading the type and the value
+    /// (`lang.md` 3.1, "`Full`"). It leaves nothing: it is checked again by
+    /// reading them, under the facts `Filled` in scope it holds.
+    Filled,
 }
 
 /// A certificate with the problem it refutes, as the one who found it read
