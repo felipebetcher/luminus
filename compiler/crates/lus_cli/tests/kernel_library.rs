@@ -38,15 +38,6 @@ const KNOWN: &[(&str, &str, &str)] = &[
         "alive",
         "the type of this term is not the type its place asks for",
     ),
-    // The call of a function the checker runs gives an array, so it is no
-    // term, and the kernel does not yet take such a call as the term a
-    // constant computes, nor run it: it has no memory of its own
-    // (`lang.md` 2.15).
-    (
-        "examples/table.lus",
-        "table",
-        "a call that is no term stands where no code is",
-    ),
 ];
 
 /// One refusal of the kernel: the file under the library, the declaration,
