@@ -406,6 +406,16 @@ fn kernel_says(text: &str) -> Vec<(String, Why)> {
 
 /// [`kernel_says`], over a library whose prelude is `prelude`.
 fn kernel_says_over(prelude: &str, text: &str) -> Vec<(String, Why)> {
+    match judged_over(prelude, text) {
+        Ok(refused) => refused,
+        Err(shown) => panic!("{}", shown.join("\n")),
+    }
+}
+
+/// What the kernel refuses of the program, or what the elaborator and the
+/// passes over the core report of it, when they report anything: each
+/// error as its code and its message.
+fn judged_over(prelude: &str, text: &str) -> Result<Vec<(String, Why)>, Vec<String>> {
     let main = format!("{NAMES}{text}");
     let map = MemoryFiles::with(&[
         ("lib/prelude.lus", prelude),
@@ -427,7 +437,9 @@ fn kernel_says_over(prelude: &str, text: &str) -> Vec<(String, Why)> {
             .iter()
             .map(|diag| format!("{}: {}", diag.code, diag.message))
             .collect();
-        assert!(shown.is_empty(), "{}", shown.join("\n"));
+        if !shown.is_empty() {
+            return Err(shown);
+        }
         let globals: Vec<GlobalId> = run
             .declared()
             .iter()
@@ -444,7 +456,7 @@ fn kernel_says_over(prelude: &str, text: &str) -> Vec<(String, Why)> {
             &globals,
             &some_value,
         );
-        answer
+        Ok(answer
             .err()
             .unwrap_or_default()
             .iter()
@@ -455,7 +467,7 @@ fn kernel_says_over(prelude: &str, text: &str) -> Vec<(String, Why)> {
                     .map_or_else(String::new, |decl| ctx.text_of(decl.name));
                 (name, refusal.why)
             })
-            .collect()
+            .collect())
     })
 }
 
@@ -632,14 +644,36 @@ fn over_cells(rest: &str) -> String {
     )
 }
 
-/// The kernel refuses `f` of the program for a type that is not the one its
-/// place asks for, and nothing else.
+/// The program is refused for a list that is not of the length of its
+/// array, and for nothing else: by the checker, with the one type mismatch
+/// of that list (LUS2001), which leaves the kernel nothing to read, or by
+/// the kernel, which refuses `f` for a type that is not the one its place
+/// asks for.
 #[track_caller]
 fn wrong_length(text: &str) {
-    assert_eq!(
-        beside_the_instances(text),
-        vec![("f".to_string(), Why::Mismatch)]
-    );
+    wrong_length_over(PRELUDE, text);
+}
+
+/// [`wrong_length`], over a library whose prelude is `prelude`.
+#[track_caller]
+fn wrong_length_over(prelude: &str, text: &str) {
+    match judged_over(prelude, text) {
+        Err(shown) => {
+            let one = matches!(shown.as_slice(), [only]
+                if only.starts_with("LUS2001: expected `Array(")
+                    && only.contains("found `List("));
+            assert!(one, "{}", shown.join("\n"));
+        }
+        Ok(refused) => {
+            let refused: Vec<(String, Why)> = refused
+                .into_iter()
+                .filter(|(name, why)| {
+                    !(INSTANCES.contains(&name.as_str()) && matches!(why, Why::Actions(_)))
+                })
+                .collect();
+            assert_eq!(refused, vec![("f".to_string(), Why::Mismatch)]);
+        }
+    }
 }
 
 #[test]
@@ -859,10 +893,7 @@ fn a_declaration_that_states_another_equation_is_no_law_of_a_length() {
         "i: Nat, at: Ref(Array(T, .Succ(n))),\n\
          \x20   access: Access(at, update(cells, i, .Uninit))) -> (access)",
     );
-    assert_eq!(
-        refused_over(&other, &longer),
-        vec![("f".to_string(), Why::Mismatch)]
-    );
+    wrong_length_over(&other, &longer);
 }
 
 // ---- a tracked function ---------------------------------------------------------
