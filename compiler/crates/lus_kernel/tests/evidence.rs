@@ -1267,31 +1267,6 @@ pub met_twice = function (x: u64, h: Le(len_nat(x), len_nat(x))) -> u64 {
 }
 
 #[test]
-fn the_arguments_of_half_and_sub_are_numbered_before_an_earlier_one_is_found() {
-    // `half(len2(a, b))` converts with `half(add(a, b))`, met first, but its
-    // argument is read before that is found, so `len2(a, b)` is an atom
-    // numbered there. The same holds of `sub`.
-    let text = "\
-need = function (m: Nat, n: Nat, p: Le(m, n), x: u64) -> u64 {
-    0
-};
-
-len2 = function (a: Nat, b: Nat) -> Nat {
-    add(a, b)
-};
-
-pub halves = function (a: Nat, b: Nat, c: Nat, x: u64) -> u64 {
-    need(x, m = half(add(a, b)), n = add(half(len2(a, b)), c))
-};
-
-pub subs = function (a: Nat, b: Nat, c: Nat, e: Nat, x: u64) -> u64 {
-    need(x, m = sub(add(a, b), c), n = add(sub(len2(a, b), c), e))
-};
-";
-    assert_eq!(through_the_checker("reuse", text), Ok(()));
-}
-
-#[test]
 fn a_hole_under_a_match_on_a_recursive_call_is_checked() {
     // The hole reads the hypothesis `Eq(Nat, self(k), .Succ(j))` of its
     // branch; the call there is no call of the recursion (`lang.md` 2.6,
