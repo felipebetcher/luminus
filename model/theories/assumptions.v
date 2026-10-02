@@ -148,3 +148,43 @@ Print Assumptions access.access_live.
 Print Assumptions numbers.numbers_apart.
 Print Assumptions numbers.two_cells_spec.
 Print Assumptions numbers.two_cells_safe.
+
+(** The integers of every width, and the operations of [machine.lus]. *)
+From luminus Require widths.
+Print Assumptions widths.int_nat.
+Print Assumptions widths.nat_bound.
+Print Assumptions widths.int_bound_low.
+Print Assumptions widths.int_bound_high.
+Print Assumptions widths.nat_inj.
+Print Assumptions widths.int_inj.
+Print Assumptions widths.pattern_bound.
+Print Assumptions widths.pattern_unsigned.
+Print Assumptions widths.Is_int.
+Print Assumptions widths.fits_range.
+Print Assumptions widths.misses_range.
+Print Assumptions widths.quot_range.
+Print Assumptions widths.rem_range.
+Print Assumptions widths.wrap_z_range.
+Print Assumptions widths.wrap_z_mod.
+Print Assumptions widths.wrap_z_fits.
+Print Assumptions widths.add_exact_spec.
+Print Assumptions widths.sub_exact_spec.
+Print Assumptions widths.mul_exact_spec.
+Print Assumptions widths.udiv_spec.
+Print Assumptions widths.sdiv_spec.
+Print Assumptions widths.srem_spec.
+Print Assumptions widths.div_exact_spec.
+Print Assumptions widths.rem_exact_spec.
+Print Assumptions widths.lt_spec.
+Print Assumptions widths.eq_spec.
+Print Assumptions widths.add_wrap_spec.
+Print Assumptions widths.sub_wrap_spec.
+Print Assumptions widths.mul_wrap_spec.
+Print Assumptions widths.add_checked_spec.
+Print Assumptions widths.sub_checked_spec.
+Print Assumptions widths.mul_checked_spec.
+Print Assumptions widths.div_checked_spec.
+Print Assumptions widths.rem_checked_spec.
+Print Assumptions widths.convert_spec.
+Print Assumptions widths.convert_checked_spec.
+Print Assumptions widths.convert_wrap_spec.

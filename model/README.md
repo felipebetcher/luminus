@@ -20,6 +20,7 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `adequacy.v` | Soundness: a program proved with the lemmas has no undefined behaviour. |
 | `example.v` | Two small programs proved with the lemmas and nothing else, and safe by soundness. |
 | `numbers.v` | The number of an address: `address`, `with_address`, `expose`, `from_exposed`, `==`, `placed`, and two programs proved safe. |
+| `widths.v` | The integers of every sign and width, and the operations of `machine.lus` as programs over the pure operators of the machine. |
 | `assumptions.v` | `Print Assumptions` on each lemma of the tables below. |
 | `gpfsl/` | The language and the logic of gpfsl, copied, with the instructions the model adds. |
 
@@ -221,8 +222,9 @@ of ORC11, whose cell and whose value are its parameters.
   that exists.
 
 Then `ty_size` counts bytes, the layout has padding, and the integers
-have a width. Arithmetic that wraps by width is a pure operator and needs
-no byte; it is not done either.
+have a width. Arithmetic by width needs no byte: it is a program over the
+pure operators of the machine, in `widths.v` (see "The integers of every
+width").
 
 What the machine still lacks is in the last section of "Atomics", and in
 "What it costs" below.
@@ -596,6 +598,58 @@ Each of these is a lemma, and each shows that a premise is needed.
   two live cells decides whether they are one cell. `eq_ref_spec` is the
   rule of `lang.md`, which compares numbers and gives no more.
   `renumber_safe` and `two_cells_safe` are the two on programs.
+
+## The integers of every width
+
+`widths.v` proves the externs of `machine.lus` over the machine as it is.
+A word of the machine is an integer with no width. An integer of
+`Integer(sign, width)` is a word in the range of its type (`integer`):
+`int_of` is the word, and `nat_of` is the word of an unsigned type as a
+natural number. Each operation is an expression over `+`, `-`, `*`,
+`` `mod` ``, `≤`, `<` and `=`, and its lemma is generic in the sign and the
+width. `Print Assumptions` says "Closed under the global context" of each.
+
+| Extern | Lemma | The program |
+|---|---|---|
+| `nat`, `int` | `nat_of`, `int_of` | |
+| `int_nat`, `nat_bound`, `int_bound_low`, `int_bound_high`, `nat_inj`, `int_inj` | the same names | |
+| `pattern` | `pattern`, with `pattern_bound`, `pattern_unsigned` | |
+| `add_exact`, `sub_exact`, `mul_exact` | `add_exact_spec`, `sub_exact_spec`, `mul_exact_spec` | The operator. |
+| `div_exact` | `div_exact_spec`, over `udiv_spec`, `sdiv_spec` | `udiv` on an unsigned type, `sdiv` on a signed one. |
+| `rem_exact` | `rem_exact_spec`, over `srem_spec` | `` `mod` `` on an unsigned type, `srem` on a signed one. |
+| `lt`, `eq` | `lt_spec`, `eq_spec` | The operator. |
+| `add_wrap`, `sub_wrap`, `mul_wrap` | `add_wrap_spec`, `sub_wrap_spec`, `mul_wrap_spec` | The operator, then `wrap`. |
+| `add_checked`, `sub_checked`, `mul_checked` | `add_checked_spec`, `sub_checked_spec`, `mul_checked_spec` | The operator, then `checked`. |
+| `div_checked`, `rem_checked` | `div_checked_spec`, `rem_checked_spec` | `division_checked` around the exact form. |
+| `convert`, `convert_checked`, `convert_wrap` | `convert_spec`, `convert_checked_spec`, `convert_wrap_spec` | Nothing, `checked`, `wrap`. |
+
+What each row says, where the name does not:
+
+- **An exact form** gives the word the operator gives. What it owes says
+  that this word is in the range (`fits_range`, `quot_range`,
+  `rem_range`), and a result with that word is the result (`Is_int`).
+  `rem_exact_spec` does not use `divides`.
+- **`wrap`** takes the word modulo `2 ^ bits`. On a signed type it adds
+  `2 ^ (bits - 1)` before and takes it away after. Its word is in the
+  range, it is the same modulo `2 ^ bits`, and it is the word itself where
+  that is in the range (`wrap_z_range`, `wrap_z_mod`, `wrap_z_fits`).
+- **A checked form** compares the word with the two ends of the range. A
+  value of the machine is one word, so the `Result` is not a value: the
+  program ends in a call of `ok` with the result or of `err` with nothing,
+  the two branches of a `match` on it. The lemma asks the weakest
+  precondition of each call, under what the extern gives on that side.
+- **The division.** The machine has `` `mod` `` and no quotient. `udiv` is
+  a loop: the quotient by twice the divisor, doubled, and one more where
+  the rest allows. `sdiv` and `srem` work on the two distances from zero
+  and put the sign back. So a division is a program of several steps here,
+  and one instruction in the language.
+- **The numbers of `Nat` next to a power of two** are read in `Z`: `Fits`
+  on an unsigned type, `nat_bound` and `pattern`.
+
+**What is left out.** `and`, `or`, `xor`, `shl`, `shr`, `shl_checked` and
+`shr_checked`. The machine has no operator on bits, no shift and no power
+of two by a count, so each would be a loop over the bits and not an
+operator. They need pure operators in `lang.v`.
 
 ## Soundness
 
