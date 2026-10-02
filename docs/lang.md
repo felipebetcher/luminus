@@ -3838,6 +3838,38 @@ position. Proofs come from five places:
   decided under its parameters, which are hypotheses like the rest of the
   scope (section 2.3).
 
+**The `decided` term.** In the core a hole the checker decided is a `decided`
+term: a goal, a list of hypotheses and the evidence of the decision. It holds
+what it reads and nothing else of the scope.
+
+- **The hypotheses** it holds are the ones its evidence reads, in the order
+  3.1 gives the hypotheses of a hole. A certificate of 3.1 reads the
+  hypotheses that stated a fact or a difference that one of its steps or
+  ends names. The checker decides the goal under every hypothesis in scope,
+  keeps those the certificate names, reads the problem again from them alone
+  and holds the certificate of that reading. Evidence of more than one
+  certificate, of a `Lex` (section 2.8) or of a depth (3.6), holds the
+  hypotheses that any of them names, and each certificate is of its goal
+  under that whole list. A judgment that is read off a type, 3.3, 3.5, 3.7
+  and 3.8, holds the facts of its own form that are in scope.
+- **The locals.** The term is closed. Its goal is a function type over
+  locals of the scope, and the term stands applied to those locals. They are
+  the locals that the goal or a hypothesis it holds mentions, and the locals
+  that the type of one of these mentions, and so on. They keep the order of
+  the scope. A local is mentioned when the term, computed, still names it. A
+  local that a branch defined (section 2.6) is read as its definition and is
+  no binder. A hole whose goal and hypotheses mention no local is the term
+  alone, applied to nothing.
+- **Who checks it** reads the goal at the arguments, the type of each
+  hypothesis under the same locals, and the evidence against those. Nothing
+  else of the scope is read, and a term that holds more than its evidence
+  reads is checked the same way. The checker holds more in one case: when
+  the second reading passes the budget of the compiler, the term keeps the
+  first certificate with every hypothesis it was read from.
+
+So what a function stores for a hole depends on what the hole proves, and not
+on how long the function is.
+
 Carrying a proof next to a value is a tuple with a `0` field: `(got: T, same:
 Eq(got, stored))`. It erases to just the value.
 
@@ -4303,10 +4335,13 @@ in lowest terms, and as `m` when `n` is one. An atom of type `Int` is shown as
 the integer `u - v` of its two unknowns, and an `int(x)` of a signed type of
 `w` bits as `u - 2^(w - 1)`.
 
-In the core the filled hole is a `decided` term: the goal, the hypotheses it
-used and the certificate. The hypotheses it holds are those of the scope and
-the ones the checker made of them, all terms under the names in scope at the
-hole. The parameters of a goal of function type are not among them: who
+In the core the filled hole is a `decided` term (section 3): the goal, the
+hypotheses its certificate names and the certificate. The hypotheses it holds
+are among those of the scope, the equations of the steps of the contents and
+the ones the checker made of them, in that order, all terms under the locals
+the term is closed over. The problem of the certificate is the reading of
+those hypotheses, numbered as above, with no hypothesis the term does not
+hold. The parameters of a goal of function type are not among them: who
 checks the term reads them off the goal, after the ones it holds. The
 certificate speaks of the atoms as unknown
 numbers, so it stays valid whatever the atoms turn out to be later. Two
