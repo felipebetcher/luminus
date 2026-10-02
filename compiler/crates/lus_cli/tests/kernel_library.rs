@@ -72,6 +72,7 @@ const KNOWN: &[(&str, &str, &str)] = &[
 /// (`lang.md` 2.10). The list of `Summed` is no `take`: its length is a
 /// field of the record it is a field of.
 const KNOWN_WHEN_TOLD: &[(&str, &str, &str)] = &[
+    ("std/arc.lus", "no_turn", USES),
     ("std/vec.lus", "size", MISMATCH),
     ("examples/halves.lus", "Summed", MISMATCH),
 ];
