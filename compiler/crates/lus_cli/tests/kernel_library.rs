@@ -35,45 +35,15 @@ const ENDLESS: &[&str] = &[];
 /// The reason of a refusal for a type that is not the one its place asks.
 const MISMATCH: &str = "the type of this term is not the type its place asks for";
 
-/// The reason of a refusal for an entry of the table of actions.
-const ACTIONS: &str = "the table of actions is wrong for this definition";
-
 /// The refusals that are known: the file, the declaration and the reason.
 ///
-/// A list for an array. An `Array(T, n)` in an erased position is a list of
-/// contents of length `n` (`lang.md` 2.10), and the content of each access
-/// below is a list whose length nothing decides equal to `n`: a binder
-/// `cells: List(Content(T))`, the `content_bytes` of a content, or, in
-/// `Vec`, an `append` whose length is `nat(cap)` only by two fields
-/// declared after it. The checker compares no length there. Every
-/// declaration but `malloc` and `Rest` is of this kind.
-///
-/// `malloc` is a constructor applied to the names of its operations. It has
-/// no binder, its type is not used once, and its body calls nothing, so it
-/// is no action (rule 6 of `lang.md` 1.3), and its `State` is `Heap` by
-/// conversion (4.7). The table of actions lists it.
-///
-/// `Rest` names the cell of `buf`, a field whose type mentions `cap`. The
-/// type of that cell is a some-type, with its value in `self` (`lang.md`
-/// 2.3, 2.10). The term names the value `buf`, which makes the tuple a
-/// record.
+/// Each gives a list for an array whose length the kernel does not read
+/// equal to the length of the array (`lang.md` 2.10): the `take` of
+/// `resize_array`, in its own signature and in the field of `Allocator`
+/// that holds it, and the content of a half of an array in `halves.lus`.
 const KNOWN: &[(&str, &str, &str)] = &[
-    ("std/bytes.lus", "as_value", MISMATCH),
-    ("std/bytes.lus", "copy_bytes", MISMATCH),
-    ("std/bytes.lus", "freeze_bytes", MISMATCH),
-    ("std/memory.lus", "read_at", MISMATCH),
-    ("std/memory.lus", "move_out_at", MISMATCH),
-    ("std/memory.lus", "write_at", MISMATCH),
-    ("std/memory.lus", "set_at", MISMATCH),
     ("std/memory.lus", "resize_array", MISMATCH),
-    ("std/memory.lus", "move_array", MISMATCH),
     ("std/memory.lus", "Allocator", MISMATCH),
-    ("std/memory.lus", "malloc", ACTIONS),
-    ("std/memory.lus", "forget_at", MISMATCH),
-    ("std/memory.lus", "cut", MISMATCH),
-    ("std/memory.lus", "mend", MISMATCH),
-    ("std/memory.lus", "apart_ranges", MISMATCH),
-    ("std/vec.lus", "Rest", MISMATCH),
     ("examples/halves.lus", "Summed", MISMATCH),
 ];
 
