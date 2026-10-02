@@ -4560,9 +4560,34 @@ scope, and the hypothesis `Eq(e, .C(fields))` of each branch (section 2.6).
   of that list by computation, and `cong` at `contents` proves the step.
 - No congruence is taken under a call that is no term (rule 6 of 1.3): its
   result is a new value, and two such calls with equal arguments are not equal.
+- The constructors of a `type` are injective. A hypothesis `Eq(.C(a), .C(b))`
+  between two values of one constructor says `Eq(a, b)` for each field whose
+  type does not depend on the other fields, and the same again of a field
+  that is itself written with a constructor: from `Eq(.Some(a), .Some(b))`
+  the closure has `Eq(a, b)`. One side is written with the constructor, and
+  the other is written with it or computes to it, as `first_or(.Cons(entry,
+  rest), .None)` computes to `.Some(entry.at)`. It is `cong` at the function
+  that takes the field out. 3.1 reads the equation of a field too.
+- The constructors of a `type` are disjoint. A hypothesis between two
+  values of two constructors, `Eq(.Cons(head, tail), .Nil)`, is a
+  **contradiction**: it gives `Empty`, by the `match` with no branch on it
+  (section 2.6). A contradiction in scope decides every goal of 3.1 and of
+  3.2 there.
+- Both hold of what the closure makes equal: where the hypotheses say
+  `Eq(e, .Some(a))` and `Eq(e, .Some(b))`, the two values written with a
+  constructor are equal, and their equation is read as a hypothesis is.
+- Both are of a `type` with no index, and of no other term. `Nat` is read
+  by 3.1. A function call is not injective: `Eq(f(a), f(b))` says nothing of
+  `a` and `b`.
 - A call of `bitwise` is read as it is written, and is not computed: it is
   the atom that 3.1 reads it as. Two of them are equal when their arguments
   are.
+
+A contradiction decides goals and nothing else. A branch whose hypotheses
+are contradictory still gives a value of its type, and the program writes
+it: `match h { }` where `h` is the hypothesis between two constructors, and
+`none: Empty = _; match none { }` where the contradiction comes from several
+hypotheses. An empty branch body is not accepted.
 
 The outcome is a proof or an error, with no heuristic, and the error shows the
 two normal forms and the first place where they differ (LUS3002). The procedure

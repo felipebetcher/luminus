@@ -69,7 +69,9 @@ use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::Builtins;
 use lus_core::store::{Evidence, LexCase};
 use lus_core::strict::variables_named;
-use lus_core::term::{Binder, DecidedData, PiClass, SortClass, Term, Written};
+use lus_core::term::{
+    Binder, BranchData, DecidedData, MatchData, PiClass, SortClass, Term, Written,
+};
 use lus_core::valid::{Fails, Found, Leaf, Length, Valid, Why, valid, valid_of};
 use lus_core::value::{Args, Elim, Env, Head, UnfoldHead, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
@@ -680,6 +682,7 @@ impl Decide<'_> {
         // The hypotheses a report lists are those of the scope. What the
         // steps of the contents make of them comes after.
         self.content_steps(cx, levels, &mut scope)?;
+        self.constructor_steps(cx, levels, &mut scope, false)?;
         let mut hole = FoundHole {
             origin: Origin::CHECKER,
             kind: parts.kind,
@@ -694,9 +697,22 @@ impl Decide<'_> {
             hole.kind = kind_of(shape);
         }
         let made = match shape {
-            Some(Shape::Arithmetic) => self.arithmetic_hole(cx, levels, &scope, closed)?,
+            Some(Shape::Arithmetic) => {
+                let mut made = self.arithmetic_goal(cx, levels, &scope, closed, parts)?;
+                if made.is_err() && self.constructor_steps(cx, levels, &mut scope, true)? {
+                    scope.read_again();
+                    made = self.arithmetic_goal(cx, levels, &scope, closed, parts)?;
+                }
+                made
+            }
             Some(Shape::Equality { ty, left, right }) => {
-                self.equality_hole(cx, levels, &scope, (&ty, &left, &right), parts)?
+                let goal = (&ty, &left, &right);
+                let mut made = self.equality_hole(cx, levels, &scope, goal, parts)?;
+                if made.is_err() && self.constructor_steps(cx, levels, &mut scope, true)? {
+                    scope.read_again();
+                    made = self.equality_hole(cx, levels, &scope, goal, parts)?;
+                }
+                made
             }
             Some(Shape::NotEquality) => Err(Box::new(HoleError {
                 code: codes::EQUALITY_HOLE_FAILS,
@@ -1130,18 +1146,16 @@ impl Decide<'_> {
             Ok(term) => term,
             Err(why) => match self.under_contents(cx, levels, scope, goal, parts)? {
                 Some(term) => term,
-                None => return Ok(Err(why)),
+                None => {
+                    let stated = equation_of(cx, goal);
+                    match self.by_a_contradiction(cx, scope, &stated, parts)? {
+                        Some(term) => term,
+                        None => return Ok(Err(why)),
+                    }
+                }
             },
         };
-        // The metavariable stands for a function of its binders, so the
-        // term goes under a lambda over them.
-        let term = match parts.telescope {
-            Some(telescope) if !parts.names.is_empty() => cx
-                .store_mut()
-                .add(Term::Lam(telescope, term), Origin::CHECKER),
-            _ => term,
-        };
-        Ok(Ok(eval_at(cx, &Env::empty(), term, 0)?))
+        Ok(Ok(under_the_binders(cx, parts, term)?))
     }
 
     /// The proof of an equality goal, as a term under the binders of the
@@ -4959,4 +4973,528 @@ pub(crate) fn error_of(ctx: &mut Ctx, at: u32) -> Option<Diagnostic> {
     let error = hole.error.clone()?;
     let loc = ctx.loc(origin);
     Some(diagnostic(loc, &error))
+}
+
+// ---- constructors ------------------------------------------------------------
+
+/// How many equations the constructors of one scope give. A program has a
+/// handful.
+const MAX_CONSTRUCTOR_STEPS: usize = 64;
+
+/// How many times the closure is read for two constructors that the
+/// hypotheses make equal.
+const MAX_CONSTRUCTOR_ROUNDS: u32 = 4;
+
+/// An equation between two values written with a constructor, with its
+/// proof.
+struct Built {
+    ty: Value,
+    left: Value,
+    right: Value,
+    proof: Value,
+}
+
+impl Scope {
+    /// Forgets what was read of the facts, after one was added: the next
+    /// goal reads them all again.
+    fn read_again(&self) {
+        *self.atoms.borrow_mut() = [None, None];
+        *self.differ.borrow_mut() = None;
+        *self.fixed.borrow_mut() = None;
+        self.notes.borrow_mut().clear();
+    }
+}
+
+impl Decide<'_> {
+    /// A goal of 3.1, and where it is not proved, the goal from a
+    /// contradiction in scope (`lang.md` 3.2).
+    fn arithmetic_goal(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        closed: TermId,
+        parts: &Parts,
+    ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
+        Ok(match self.arithmetic_hole(cx, levels, scope, closed)? {
+            Ok(value) => Ok(value),
+            Err(why) => {
+                let goal = scope.goal.clone();
+                match self.by_a_contradiction(cx, scope, &goal, parts)? {
+                    Some(term) => Ok(under_the_binders(cx, parts, term)?),
+                    None => Err(why),
+                }
+            }
+        })
+    }
+
+    /// What the constructors of a `type` say of the equalities in scope
+    /// (`lang.md` 3.2). Constructors are injective: an equation between two
+    /// values of one constructor gives the equation of each pair of fields
+    /// whose type does not depend on the other fields. They are disjoint:
+    /// an equation between two values of two constructors gives `Empty`.
+    /// Each is one more fact of the scope with its proof, so 3.1 and 3.2
+    /// read it as any hypothesis. It says whether it added one.
+    ///
+    /// The hypotheses whose two sides are written with a constructor are
+    /// read before the goal is decided. With `closed`, two values that the
+    /// hypotheses make equal through other terms are found by the closure
+    /// too: it is read only for a goal that was not proved without it, and
+    /// only where two hypotheses each have one side written with a
+    /// constructor of one type. More facts prove whatever fewer did, so the
+    /// answer is the one of reading them all at once.
+    fn constructor_steps(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &mut Scope,
+        closed: bool,
+    ) -> Result<bool, CoreError> {
+        let builtins = *cx.signature().builtins();
+        if builtins.cong.is_none() || builtins.empty.is_none() {
+            return Ok(false);
+        }
+        let mut added = false;
+        let mut made = 0usize;
+        for _ in 0..MAX_CONSTRUCTOR_ROUNDS {
+            // The equations whose two sides are written with a constructor.
+            let mut queue: Vec<Built> = Vec::new();
+            // The sides written with a constructor of an equation whose
+            // other side is not.
+            let mut lone: Vec<(TypeConId, Value, Value)> = Vec::new();
+            for fact in &scope.facts {
+                let Some((ty, left, right)) = sides_of_equation(cx, &fact.ty)? else {
+                    continue;
+                };
+                // Only an equation with a side written with a constructor is
+                // computed: the other side may compute to one.
+                let written = |cx: &mut Cx, side: &Value| {
+                    force_at_with(cx, side.clone(), 0, Unfolding::No)
+                        .map(|side| matches!(side, Value::Ctor(..)))
+                };
+                if !written(cx, &left)? && !written(cx, &right)? {
+                    continue;
+                }
+                let Some(former) = constructed_type(cx, &builtins, &ty)? else {
+                    continue;
+                };
+                let one = force_at_with(cx, left.clone(), 0, Unfolding::Yes)?;
+                let two = force_at_with(cx, right.clone(), 0, Unfolding::Yes)?;
+                match (
+                    matches!(one, Value::Ctor(..)),
+                    matches!(two, Value::Ctor(..)),
+                ) {
+                    (true, true) => queue.push(Built {
+                        ty,
+                        left: one,
+                        right: two,
+                        proof: fact.value.clone(),
+                    }),
+                    (true, false) => lone.push((former, ty, one)),
+                    (false, true) => lone.push((former, ty, two)),
+                    (false, false) => {}
+                }
+            }
+            if closed {
+                self.equal_constructors(cx, levels, scope, &lone, &mut queue)?;
+            }
+            let mut found: Vec<(Value, TermId, String)> = Vec::new();
+            while let Some(built) = queue.pop() {
+                if made >= MAX_CONSTRUCTOR_STEPS {
+                    break;
+                }
+                made = made.saturating_add(1);
+                self.constructor_step(cx, levels, scope, built, &mut queue, &mut found)?;
+            }
+            // A fact the scope has already is said once.
+            let at = ConvAt {
+                depth: scope.depth,
+                mode: ConvMode::Full,
+                origin: Origin::CHECKER,
+            };
+            let mut new = false;
+            for (ty, term, text) in found {
+                let mut known = false;
+                for fact in &scope.facts {
+                    known =
+                        known || convert(cx, levels, at, &fact.ty, &ty, &mut NoSolving)?.is_equal();
+                }
+                if known {
+                    continue;
+                }
+                let Some(value) = value_of(cx, scope.depth, term) else {
+                    continue;
+                };
+                new = true;
+                added = true;
+                // The decided hole holds the fact as it holds the steps of
+                // the contents: after the hypotheses of the scope where it
+                // names no parameter of the goal.
+                let held = match scope.depth == scope.arity {
+                    true => Some(term),
+                    false => match quote(cx, scope.arity, &value, QuoteMode::Folded) {
+                        Ok(term) => Some(term),
+                        Err(CoreError::BadId) => None,
+                        Err(error) => return Err(error),
+                    },
+                };
+                let fact = Fact {
+                    text,
+                    term: held.unwrap_or(term),
+                    value,
+                    ty,
+                };
+                match held {
+                    Some(_) => {
+                        scope.facts.insert(scope.held, fact);
+                        scope.held = scope.held.saturating_add(1);
+                    }
+                    None => scope.facts.push(fact),
+                }
+            }
+            // What the new equations make equal is read in the next round.
+            if !new || made >= MAX_CONSTRUCTOR_STEPS {
+                break;
+            }
+        }
+        Ok(added)
+    }
+
+    /// The pairs of values written with a constructor that the closure over
+    /// the hypotheses makes equal, each as an equation with the proof the
+    /// closure gives.
+    fn equal_constructors(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        lone: &[(TypeConId, Value, Value)],
+        queue: &mut Vec<Built>,
+    ) -> Result<(), CoreError> {
+        let pairs = lone.iter().enumerate().any(|(at, (former, _, _))| {
+            lone.iter()
+                .skip(at.saturating_add(1))
+                .any(|(other, _, _)| other == former)
+        });
+        if !pairs {
+            return Ok(());
+        }
+        // The closure over the equalities the hole holds, which a goal of
+        // 3.1 reads its atoms into: it is read once for the scope.
+        let outer = scope.noting.replace(Some(Vec::new()));
+        let read = self.atoms_closure(cx, levels, scope, Terms::new());
+        let nodes = match read {
+            Ok(mut run) => {
+                let mut nodes = Vec::with_capacity(lone.len());
+                for (_, _, value) in lone {
+                    nodes.push(run.add(cx, levels, run.depth, value)?);
+                }
+                Ok((run, nodes))
+            }
+            Err(error) => Err(error),
+        };
+        scope.noting.replace(outer);
+        let (mut run, nodes) = nodes?;
+        for (at, (former, ty, left)) in lone.iter().enumerate() {
+            for (other, (theirs, _, right)) in lone.iter().enumerate().skip(at.saturating_add(1)) {
+                let (Some(Some(one)), Some(Some(two))) = (nodes.get(at), nodes.get(other)) else {
+                    continue;
+                };
+                if former != theirs || one == two || !run.closure.same(*one, *two) {
+                    continue;
+                }
+                let Some(term) = proof(
+                    cx,
+                    &mut run.closure,
+                    &run.terms,
+                    &run.reasons,
+                    *one,
+                    *two,
+                    run.depth,
+                )?
+                else {
+                    continue;
+                };
+                let Some(value) = value_of(cx, run.depth, term) else {
+                    continue;
+                };
+                queue.push(Built {
+                    ty: ty.clone(),
+                    left: left.clone(),
+                    right: right.clone(),
+                    proof: value,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// One equation between two values written with a constructor: `Empty`
+    /// where the constructors differ, and the equation of each pair of
+    /// fields where they are one.
+    fn constructor_step(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        built: Built,
+        queue: &mut Vec<Built>,
+        found: &mut Vec<(Value, TermId, String)>,
+    ) -> Result<(), CoreError> {
+        let builtins = *cx.signature().builtins();
+        let (Some(cong), Some(empty), Some(eq)) = (builtins.cong, builtins.empty, builtins.eq)
+        else {
+            return Ok(());
+        };
+        let (Value::Ctor(one, left), Value::Ctor(two, right)) = (&built.left, &built.right) else {
+            return Ok(());
+        };
+        let depth = scope.depth;
+        let proof = quote(cx, depth, &built.proof, QuoteMode::Folded)?;
+        let shown = self.show(
+            cx,
+            scope,
+            &equation(cx, &built.ty, &built.left, &built.right),
+        )?;
+        if one != two {
+            // match proof { }: no constructor of `Eq` fits two constructors.
+            let motive = cx.store_mut().add(Term::TypeCon(empty), Origin::CHECKER);
+            let branches = cx.store_mut().add_branches(&[]);
+            let id = cx.store_mut().add_match(MatchData {
+                scrutinee: proof,
+                type_con: Some(eq),
+                motive_name: NO_NAME,
+                motive,
+                branches,
+                default: None,
+            });
+            let term = cx.store_mut().add(Term::Match(id), Origin::CHECKER);
+            found.push((
+                Value::TypeCon(empty, Vec::new().into()),
+                term,
+                format!("two constructors in `{shown}`"),
+            ));
+            return Ok(());
+        }
+        let Some(decl) = cx.signature().ctor(*one).copied() else {
+            return Ok(());
+        };
+        let Some(former) = cx.signature().type_con(decl.type_con).cloned() else {
+            return Ok(());
+        };
+        let params = cx.store().telescope_len(former.params);
+        let params = usize::try_from(params).unwrap_or(usize::MAX);
+        let fields = cx
+            .store()
+            .telescope(decl.fields)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let (Some(given), Some(theirs)) = (left.get(params..), right.get(params..)) else {
+            return Ok(());
+        };
+        if given.len() != fields.len() || theirs.len() != fields.len() {
+            return Ok(());
+        }
+        let count = u32::try_from(fields.len()).unwrap_or(u32::MAX);
+        let outer: Vec<Value> = left.iter().take(params).cloned().collect();
+        let fresh: Vec<Value> = (0..count)
+            .map(|at| Value::var(Lvl(depth.0.saturating_add(at))))
+            .collect();
+        let at = ConvAt {
+            depth: Lvl(depth.0.saturating_add(count)),
+            mode: ConvMode::Full,
+            origin: Origin::CHECKER,
+        };
+        let whole = quote(cx, depth, &built.ty, QuoteMode::Folded)?;
+        let from = quote(cx, depth, &built.left, QuoteMode::Folded)?;
+        let to = quote(cx, depth, &built.right, QuoteMode::Folded)?;
+        for (number, binder) in fields.iter().enumerate() {
+            let (Some(first), Some(second)) = (given.get(number), theirs.get(number)) else {
+                continue;
+            };
+            // The type of the field as this value has it, and as a value of
+            // any other fields has it: congruence is taken only where the
+            // two are one type.
+            let here = Env::empty()
+                .extend(outer.iter().cloned())
+                .extend(given.iter().take(number).cloned());
+            let there = Env::empty()
+                .extend(outer.iter().cloned())
+                .extend(fresh.iter().take(number).cloned());
+            let part = eval_at(cx, &here, binder.ty, 0)?;
+            let open = eval_at(cx, &there, binder.ty, 0)?;
+            if !convert(cx, levels, at, &part, &open, &mut NoSolving)?.is_equal() {
+                continue;
+            }
+            let same = ConvAt {
+                depth,
+                mode: ConvMode::Full,
+                origin: Origin::CHECKER,
+            };
+            if convert(cx, levels, same, first, second, &mut NoSolving)?.is_equal() {
+                continue;
+            }
+            // cong(T, F, function (x: T) { match x { .C(fields) { field }
+            // _ { the field of the left side } } }, left, right, proof)
+            let under = Lvl(depth.0.saturating_add(1));
+            let part_term = quote(cx, depth, &part, QuoteMode::Folded)?;
+            let motive = quote(cx, Lvl(under.0.saturating_add(1)), &part, QuoteMode::Folded)?;
+            // The body stands under the fields and then under the
+            // hypothesis of its branch, which says that the value taken
+            // apart is this constructor of its fields (`lang.md` 2.6).
+            let index = count.saturating_sub(u32::try_from(number).unwrap_or(u32::MAX));
+            let body = cx.store_mut().add(Term::Var(Ix(index)), Origin::CHECKER);
+            let names: Vec<Name> = fields.iter().map(|field| field.name).collect();
+            let names = cx.store_mut().add_names(&names);
+            let inside = Lvl(under.0.saturating_add(count));
+            let mut taken_apart: Vec<Value> = outer.clone();
+            taken_apart.extend((0..count).map(|at| Value::var(Lvl(under.0.saturating_add(at)))));
+            let says = equation(
+                cx,
+                &built.ty,
+                &Value::var(depth),
+                &Value::Ctor(*one, taken_apart.into()),
+            );
+            let says = quote(cx, inside, &says, QuoteMode::Folded)?;
+            let hypotheses =
+                cx.store_mut()
+                    .add_telescope(&[Binder::new(NO_NAME, says, Written::Ghost, false)]);
+            let branches = cx.store_mut().add_branches(&[BranchData {
+                ctor: Some(*one),
+                names,
+                hypotheses,
+                body,
+            }]);
+            let default = match former.ctors.len() > 1 {
+                true => Some(quote(cx, under, first, QuoteMode::Folded)?),
+                false => None,
+            };
+            let scrutinee = cx.store_mut().add(Term::Var(Ix(0)), Origin::CHECKER);
+            let id = cx.store_mut().add_match(MatchData {
+                scrutinee,
+                type_con: Some(decl.type_con),
+                motive_name: NO_NAME,
+                motive,
+                branches,
+                default,
+            });
+            let taken = cx.store_mut().add(Term::Match(id), Origin::CHECKER);
+            let telescope =
+                cx.store_mut()
+                    .add_telescope(&[Binder::new(NO_NAME, whole, Written::None, false)]);
+            let family = cx
+                .store_mut()
+                .add(Term::Lam(telescope, taken), Origin::CHECKER);
+            let args = cx
+                .store_mut()
+                .add_terms(&[whole, part_term, family, from, to, proof]);
+            let head = cx.store_mut().add(Term::Global(cong), Origin::CHECKER);
+            let term = cx.store_mut().add(Term::App(head, args), Origin::CHECKER);
+            let name = self.text_of(binder.name);
+            found.push((
+                equation(cx, &part, first, second),
+                term,
+                format!("the field `{name}` of `{shown}`"),
+            ));
+            // A field written with a constructor says the same of its own
+            // fields.
+            let one = force_at_with(cx, first.clone(), 0, Unfolding::Yes)?;
+            let two = force_at_with(cx, second.clone(), 0, Unfolding::Yes)?;
+            if matches!((&one, &two), (Value::Ctor(..), Value::Ctor(..)))
+                && constructed_type(cx, &builtins, &part)?.is_some()
+                && let Some(value) = value_of(cx, depth, term)
+            {
+                queue.push(Built {
+                    ty: part,
+                    left: one,
+                    right: two,
+                    proof: value,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// The proof of a goal of 3.1 or of 3.2 from a hypothesis `Empty` in
+    /// scope: contradictory hypotheses prove any goal (`lang.md` 3.2). It is
+    /// the `match` with no branch on that hypothesis.
+    fn by_a_contradiction(
+        &self,
+        cx: &mut Cx,
+        scope: &Scope,
+        stated: &Value,
+        parts: &Parts,
+    ) -> Result<Option<TermId>, CoreError> {
+        let Some(empty) = cx.signature().builtins().empty else {
+            return Ok(None);
+        };
+        let arity = u32::try_from(parts.names.len()).unwrap_or(u32::MAX);
+        if scope.depth != Lvl(arity) {
+            return Ok(None);
+        }
+        let mut absurd = None;
+        for fact in &scope.facts {
+            let forced = force_at_with(cx, fact.ty.clone(), 0, Unfolding::Yes)?;
+            if is_empty_type(cx, &forced) {
+                absurd = Some(fact.value.clone());
+                break;
+            }
+        }
+        let Some(absurd) = absurd else {
+            return Ok(None);
+        };
+        let scrutinee = quote(cx, scope.depth, &absurd, QuoteMode::Folded)?;
+        let motive = quote(
+            cx,
+            Lvl(scope.depth.0.saturating_add(1)),
+            stated,
+            QuoteMode::Folded,
+        )?;
+        let branches = cx.store_mut().add_branches(&[]);
+        let id = cx.store_mut().add_match(MatchData {
+            scrutinee,
+            type_con: Some(empty),
+            motive_name: NO_NAME,
+            motive,
+            branches,
+            default: None,
+        });
+        Ok(Some(cx.store_mut().add(Term::Match(id), Origin::CHECKER)))
+    }
+}
+
+/// The value a metavariable takes for a proof written under its binders:
+/// the metavariable stands for a function of them, so the term goes under a
+/// lambda over them.
+fn under_the_binders(cx: &mut Cx, parts: &Parts, term: TermId) -> Result<Value, CoreError> {
+    let term = match parts.telescope {
+        Some(telescope) if !parts.names.is_empty() => cx
+            .store_mut()
+            .add(Term::Lam(telescope, term), Origin::CHECKER),
+        _ => term,
+    };
+    eval_at(cx, &Env::empty(), term, 0)
+}
+
+/// The `type` an equation is stated at, when its constructors say something
+/// of the equation: a `type` with no index, and none that 3.1 reads as a
+/// number (`lang.md` 3.2).
+fn constructed_type(
+    cx: &mut Cx,
+    builtins: &Builtins,
+    ty: &Value,
+) -> Result<Option<TypeConId>, CoreError> {
+    let Value::TypeCon(id, _) = force_at_with(cx, ty.clone(), 0, Unfolding::Yes)? else {
+        return Ok(None);
+    };
+    if builtins.nat == Some(id) || builtins.eq == Some(id) {
+        return Ok(None);
+    }
+    let Some(decl) = cx.signature().type_con(id) else {
+        return Ok(None);
+    };
+    Ok(match cx.store().telescope_len(decl.indices) {
+        0 => Some(id),
+        _ => None,
+    })
 }
