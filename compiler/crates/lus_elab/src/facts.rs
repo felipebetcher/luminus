@@ -70,6 +70,7 @@ pub struct Declared {
     below_frozen: Option<GlobalId>,
     apart: Option<GlobalId>,
     agree: Option<GlobalId>,
+    apart_ranges: Option<GlobalId>,
     /// `address` and `Aligned` of `memory.lus`, which the facts of `placed`
     /// speak of.
     address: Option<GlobalId>,
@@ -113,6 +114,7 @@ impl Declared {
             "below_frozen" => self.below_frozen = Some(id),
             "apart" => self.apart = Some(id),
             "agree" => self.agree = Some(id),
+            "apart_ranges" => self.apart_ranges = Some(id),
             "address" => self.address = Some(id),
             "Aligned" => self.aligned = Some(id),
             _ => {}
@@ -149,6 +151,7 @@ impl Declared {
             &mut self.below_frozen,
             &mut self.apart,
             &mut self.agree,
+            &mut self.apart_ranges,
             &mut self.address,
             &mut self.aligned,
         ] {
@@ -634,6 +637,9 @@ pub enum PairFact {
     Apart,
     /// `agree`: two accesses at one address hold one content.
     Agree,
+    /// `apart_ranges`: two ranges of one array whose parts sum above 1 do
+    /// not meet.
+    ApartRanges,
 }
 
 impl PairFact {
@@ -641,6 +647,7 @@ impl PairFact {
         match self {
             PairFact::Apart => "apart",
             PairFact::Agree => "agree",
+            PairFact::ApartRanges => "apart_ranges",
         }
     }
 
@@ -648,6 +655,7 @@ impl PairFact {
         match self {
             PairFact::Apart => declared.apart,
             PairFact::Agree => declared.agree,
+            PairFact::ApartRanges => declared.apart_ranges,
         }
     }
 }
@@ -711,6 +719,23 @@ fn accesses(ctx: &mut Ctx) -> Elab<Vec<Held>> {
     Ok(found)
 }
 
+/// The type of the cells, the array, the start and the count of an address
+/// written as a range, `at_offset(at, from, count)`.
+fn range_of(ctx: &mut Ctx, at: &Value) -> Elab<Option<[Value; 4]>> {
+    let Some(at_offset) = ctx.cx().signature().builtins().at_offset else {
+        return Ok(None);
+    };
+    let Some(args) = arguments_of(ctx, at, at_offset, 5)? else {
+        return Ok(None);
+    };
+    Ok(match args.as_slice() {
+        [cell, _, array, from, count] => {
+            Some([cell.clone(), array.clone(), from.clone(), count.clone()])
+        }
+        _ => None,
+    })
+}
+
 /// Which fact holds of two accesses, what it speaks of, and what a problem
 /// names to read it: for each token, the values whose variables it has to
 /// mention.
@@ -730,6 +755,26 @@ fn reading(ctx: &mut Ctx, left: &Held, right: &Held) -> Elab<Option<Reading>> {
             vec![left.at.clone(), left.content.clone(), right.content.clone()],
             vec![left.content.clone()],
             vec![right.content.clone()],
+        )));
+    }
+    if let (Some(one), Some(other)) = (range_of(ctx, &left.at)?, range_of(ctx, &right.at)?)
+        && converts_as_is(ctx, &one[1], &other[1])?
+    {
+        // A range is named by its start and its count, and by its array
+        // where both are numbers written out.
+        let names = |ctx: &mut Ctx, range: &[Value; 4]| -> Elab<Vec<Value>> {
+            let numbers = vec![range[2].clone(), range[3].clone()];
+            Ok(match levels_of(ctx, &numbers)?.is_empty() {
+                true => vec![range[1].clone()],
+                false => numbers,
+            })
+        };
+        let (first, second) = (names(ctx, &one)?, names(ctx, &other)?);
+        return Ok(Some((
+            PairFact::ApartRanges,
+            vec![left.at.clone(), right.at.clone()],
+            first,
+            second,
         )));
     }
     if !converts_as_is(ctx, &left.cell, &right.cell)? {
@@ -806,7 +851,7 @@ pub fn pairs_read(
 ) -> Elab<()> {
     let of_a_request = candidate.is_some();
     let declared = ctx.token_facts();
-    if declared.apart.is_none() && declared.agree.is_none() {
+    if declared.apart.is_none() && declared.agree.is_none() && declared.apart_ranges.is_none() {
         return Ok(());
     }
     if crate::memory::is_moving(ctx)
@@ -969,6 +1014,24 @@ pub fn state_pair(
         if fact == PairFact::Agree {
             of = vec![at.clone(), x.clone(), y.clone()];
         }
+        let mut sized_cell = cell.clone();
+        if fact == PairFact::ApartRanges {
+            // The four goals the call asks: each range has a cell, the
+            // cell has a size, and the parts sum above 1.
+            let (Some(first), Some(second), Some(lt)) =
+                (range_of(ctx, at)?, range_of(ctx, to)?, builtins.lt)
+            else {
+                return Ok(None);
+            };
+            sized_cell = first[0].clone();
+            for (name, range) in [("first", &first), ("second", &second)] {
+                let goal = applied(ctx, lt, vec![Value::Nat(0u8.into()), range[3].clone()])?;
+                let Some((proof, goal)) = decided(ctx, goal, origin)? else {
+                    return Ok(None);
+                };
+                entries.push((name, Entry::Term(proof, goal)));
+            }
+        }
         if fact != PairFact::Agree {
             let (Some(part_lt), Some(part_sum)) = (builtins.part_lt, builtins.part_sum) else {
                 return Ok(None);
@@ -991,7 +1054,7 @@ pub fn state_pair(
             };
             entries.push(("above", Entry::Term(proof, goal)));
         }
-        let Some((proof, goal)) = sized(ctx, cell, origin)? else {
+        let Some((proof, goal)) = sized(ctx, &sized_cell, origin)? else {
             return Ok(None);
         };
         entries.push(("sized", Entry::Term(proof, goal)));

@@ -1682,3 +1682,140 @@ fn a_content_that_reaches_a_mask_at_the_level_is_refused() {
     let lemma = mk.ar.lemma(goal, &[], Some(evidence));
     mk.ar.refused(lemma, Why::Evidence);
 }
+
+// ---- a hypothesis of function type is a guarded fact -------------------------
+
+/// `function (a: Nat, b: Nat, c: Nat, h: function (g: Le(a, b)) -> Le(c, a),
+/// k: Le(a, b)) -> Le(c, b)`, with `h` and `k` held, or `h` alone taking
+/// `more` parameters after `g`. The unknowns are `a`, `b`, then `c`; the
+/// guarded fact 0 is `b - a >= 0` then `a - c >= 0`; fact 0 is `k`,
+/// `b - a >= 0`, and fact 1 the negated goal, `c - b - 1 >= 0`.
+fn guarded_goal(ar: &mut Arith, two_parameters: bool, evidence: Evidence) -> GlobalId {
+    let nat = ar.fx.nat_ty();
+    let a = ar.fx.erased("a", nat);
+    let b = ar.fx.erased("b", nat);
+    let c = ar.fx.erased("c", nat);
+    // Under [a, b, c]: the type of `g`.
+    let (a_in_g, b_in_g) = (ar.fx.var(2), ar.fx.var(1));
+    let guard = ar.fx.le_of(a_in_g, b_in_g);
+    let g = ar.fx.erased("g", guard);
+    let rule = match two_parameters {
+        false => {
+            // Under [a, b, c, g].
+            let (c_in_r, a_in_r) = (ar.fx.var(1), ar.fx.var(3));
+            let result = ar.fx.le_of(c_in_r, a_in_r);
+            ar.fx.b.pi(&[g], result)
+        }
+        true => {
+            // Under [a, b, c, g]: the type of a second parameter, then the
+            // result under it.
+            let (a_in_s, b_in_s) = (ar.fx.var(3), ar.fx.var(2));
+            let second = ar.fx.le_of(a_in_s, b_in_s);
+            let s = ar.fx.erased("s", second);
+            let (c_in_r, a_in_r) = (ar.fx.var(2), ar.fx.var(4));
+            let result = ar.fx.le_of(c_in_r, a_in_r);
+            ar.fx.b.pi(&[g, s], result)
+        }
+    };
+    let h = ar.fx.erased("h", rule);
+    // Under [a, b, c, h].
+    let (a_in_k, b_in_k) = (ar.fx.var(3), ar.fx.var(2));
+    let known = ar.fx.le_of(a_in_k, b_in_k);
+    let k = ar.fx.erased("k", known);
+    // Under [a, b, c, h, k].
+    let (c_in_goal, b_in_goal) = (ar.fx.var(2), ar.fx.var(3));
+    let conclusion = ar.fx.le_of(c_in_goal, b_in_goal);
+    let goal = ar.fx.b.pi(&[a, b, c, h, k], conclusion);
+    let (h_in_goal, k_in_goal) = (ar.fx.var(1), ar.fx.var(0));
+    ar.lemma(goal, &[h_in_goal, k_in_goal], Some(evidence))
+}
+
+/// The guarded fact is used with `k` as its guard: `a - c >= 0` is derived
+/// fact 0, and with `k` and the negated goal it sums to `-1 >= 0`.
+fn through_the_guard() -> Certificate {
+    Certificate::Use {
+        guarded: 0,
+        guard: FactRef::Problem(0),
+        then: Box::new(add_then(
+            &[
+                FactRef::Problem(0),
+                FactRef::Problem(1),
+                FactRef::Derived(0),
+            ],
+            Certificate::End(EndAt::Negative(FactRef::Derived(1))),
+        )),
+    }
+}
+
+/// `sum of coefficient * unknown + constant`.
+fn linear_of(constant: i32, terms: &[(u32, i32)]) -> Linear {
+    Linear {
+        constant: BigInt::from(constant),
+        terms: terms
+            .iter()
+            .map(|&(unknown, coefficient)| (Unknown(unknown), BigInt::from(coefficient)))
+            .collect(),
+    }
+}
+
+/// The problem of [`guarded_goal`] as the text reads it.
+fn guarded_problem() -> Problem {
+    Problem {
+        unknowns: 3,
+        facts: vec![
+            linear_of(0, &[(0, -1), (1, 1)]),
+            linear_of(-1, &[(1, -1), (2, 1)]),
+        ],
+        guarded: vec![lus_core::arith::problem::Guarded {
+            guard: linear_of(0, &[(0, -1), (1, 1)]),
+            then: vec![linear_of(0, &[(0, 1), (2, -1)])],
+        }],
+        ..Problem::default()
+    }
+}
+
+#[test]
+fn a_hypothesis_from_an_order_to_an_order_is_a_guarded_fact() {
+    let mut ar = arith();
+    let lemma = guarded_goal(&mut ar, false, Evidence::Arithmetic(through_the_guard()));
+    ar.accepted(lemma);
+    // The same with the problem stated as the text reads it.
+    let mut ar = arith();
+    let evidence = Evidence::Refuted(Box::new(Refutation {
+        problem: guarded_problem(),
+        certificate: through_the_guard(),
+    }));
+    let lemma = guarded_goal(&mut ar, false, evidence);
+    ar.accepted(lemma);
+}
+
+#[test]
+fn a_stated_problem_with_no_guarded_fact_for_the_hypothesis_is_refused_there() {
+    let mut ar = arith();
+    let mut stated = guarded_problem();
+    stated.guarded.clear();
+    let evidence = Evidence::Refuted(Box::new(Refutation {
+        problem: stated,
+        certificate: through_the_guard(),
+    }));
+    let lemma = guarded_goal(&mut ar, false, evidence);
+    ar.refused(
+        lemma,
+        Why::Reading(Differs {
+            statement: Statement::Guarded,
+            number: 0,
+            from: From::Hypothesis(0),
+            stated: 3,
+            read: 3,
+        }),
+    );
+}
+
+#[test]
+fn a_function_type_of_two_parameters_is_no_guarded_fact() {
+    // Nothing is read of `h`: the certificate names a guarded fact the
+    // problem does not have.
+    let mut ar = arith();
+    let lemma = guarded_goal(&mut ar, true, Evidence::Arithmetic(through_the_guard()));
+    ar.refused(lemma, Why::Evidence);
+}

@@ -3680,7 +3680,16 @@ fn named_hypotheses(translated: &Translated, certificate: &Certificate) -> BTree
                 fact(named, &mut found);
                 todo.push(then);
             }
-            Certificate::Use { guard, then, .. } => {
+            Certificate::Use {
+                guarded,
+                guard,
+                then,
+            } => {
+                // A guarded fact that is the reading of a hypothesis rests
+                // on it.
+                if let Some(Some(from)) = translated.guarded_from.get(*guarded as usize) {
+                    found.insert(*from);
+                }
                 fact(guard, &mut found);
                 todo.push(then);
             }

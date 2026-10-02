@@ -4278,8 +4278,26 @@ A guarded fact is a guard `g` and a list of terms, and means: when `g >= 0`,
 every term of the list is at least zero. It exists over integers only: no term
 of it names an unknown of the rational sort. A truncated `sub(a, b)` is an
 unknown `d` with two guarded facts, `d = a - b` when `a >= b` and `d = 0` when
-`a < b`. The fact that two ranges of one array do not meet is a guarded fact
-too (section 4.6).
+`a < b`.
+
+A hypothesis of function type, `function (g: G) -> R`, is a guarded fact
+when all of this holds:
+
+- it has exactly one parameter;
+- `G` is `Lt(a, b)` or `Le(a, b)` over `Nat`, or `IntLt` or `IntLe` over
+  `Int`;
+- `R` is `Lt`, `Le` or `Eq` over `Nat` or over `Int`, and says nothing of
+  `g`.
+
+The guard is `G` said as "at least zero": `b - a - 1` for `Lt(a, b)` and
+`b - a` for `Le(a, b)`. The terms are the facts of `R`, none strict, as a
+hypothesis `R` would state them: `d - c` for `Le(c, d)`, `d - c - 1` for
+`Lt(c, d)`, and `c - d` then `d - c` for `Eq(c, d)`. Nothing of `Part` is
+read so: a guarded fact names no unknown of the rational sort. A function
+type to `Empty` is a negation, and never a guarded fact: `Empty` is no fact
+form. A function type of any other form states nothing and makes no
+unknown. The fact that two ranges of one array do not meet is such a
+hypothesis (section 4.6).
 
 **An integer of either sign.** An atom of type `Int` is two unknowns of the
 integer sort, `u` and then `v`, with consecutive numbers, and its term is `u -
@@ -4368,7 +4386,12 @@ does: `sub(a, b)` gives the unknowns of `a`, those of
 integer of either sign are numbered together, `u` and then `v`. Facts are
 numbered from zero in the order they are stated, strict or not, in one list.
 Differences are numbered from zero in their own list, and guarded facts in
-theirs. The facts of a `half` and of a quotient are stated when its unknown is
+theirs. A hypothesis that is a guarded fact is read where it stands among
+the hypotheses: the two sides of `G` first, then the two sides of `R`. What
+a `sub`, a quotient or an integer of either sign met there states comes
+first, and the guarded fact then takes the next number of its list. A
+certificate uses it by *Use*, with a fact in hand that is its guard, as it
+uses the guarded facts of a `sub`. The facts of a `half` and of a quotient are stated when its unknown is
 made, so they come before the facts of the proposition that is being read. The
 guarded facts of a `sub` and of an `int_div` are stated at that same point, in
 their list. The bounds are stated last, after the negated goal, in one pass in

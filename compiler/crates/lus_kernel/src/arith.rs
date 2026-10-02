@@ -1267,8 +1267,11 @@ fn translate(kernel: &mut Kernel, scope: &Scope, goal: &Value) -> Result<Option<
         cx: scope.cx.clone(),
     };
     for (number, hypothesis) in scope.hypotheses.iter().enumerate() {
-        if let Some(prop) = proposition(kernel, hypothesis)? {
-            work.state(kernel, &prop)?;
+        match proposition(kernel, hypothesis)? {
+            Some(prop) => work.state(kernel, &prop)?,
+            // A function type from an order to a fact form is a guarded
+            // fact (`lang.md` 3.1).
+            None => work.guarded_by(kernel, hypothesis)?,
         }
         work.problem.mark(From::Hypothesis(unknown_number(number)));
     }
@@ -1407,6 +1410,89 @@ fn read_proposition(kernel: &mut Kernel, ty: &Value) -> Result<Option<Prop>, Ref
 }
 
 impl Translation {
+    /// Reads a hypothesis `function (g: G) -> R` as a guarded fact
+    /// (`lang.md` 3.1). It has one parameter. `G` is `Lt` or `Le` over `Nat`
+    /// or `Int`, and the guard is `G` said as "at least zero". `R` is `Lt`,
+    /// `Le` or `Eq` over `Nat` or `Int` and says nothing of `g`, and its
+    /// facts, none strict, are the terms. The two sides of `G` are read
+    /// first, then those of `R`, and the guarded fact is stated after what
+    /// they stated on the way. A type of any other form states nothing and
+    /// makes no unknown.
+    fn guarded_by(&mut self, kernel: &mut Kernel, ty: &Value) -> Result<(), Refusal> {
+        let normal = whnf(kernel, ty)?;
+        let ValueKind::Pi(telescope, closure, _) = normal.kind() else {
+            return Ok(());
+        };
+        let list = binders(kernel, telescope, Origin::CHECKER)?;
+        let [binder] = list.as_slice() else {
+            return Ok(());
+        };
+        let premise = binder_type(kernel, telescope, binder, &[])?;
+        // The result says nothing of the proof it is given when it is one
+        // type under two proofs.
+        let one = eval::placeholders(kernel, 1, Origin::CHECKER)?;
+        let other = eval::placeholders(kernel, 1, Origin::CHECKER)?;
+        let result = open(kernel, closure, &fresh(one, 1), Origin::CHECKER)?;
+        let again = open(kernel, closure, &fresh(other, 1), Origin::CHECKER)?;
+        if !crate::conv::conv(kernel, self.depth, &result, &again)? {
+            return Ok(());
+        }
+        let (Some(when), Some(then)) = (
+            proposition(kernel, &premise)?,
+            proposition(kernel, &result)?,
+        ) else {
+            return Ok(());
+        };
+        if !matches!(when, Prop::Le(..) | Prop::IntLe(..) | Prop::IntLt(..))
+            || !matches!(
+                then,
+                Prop::Le(..) | Prop::Eq(..) | Prop::IntLe(..) | Prop::IntLt(..) | Prop::IntEq(..)
+            )
+        {
+            return Ok(());
+        }
+        let guard = match &when {
+            Prop::Le(a, b) => {
+                let (a, b) = (self.term(kernel, a)?, self.term(kernel, b)?);
+                b.minus(&a)
+            }
+            Prop::IntLe(x, y) => {
+                let (x, y) = (self.int(kernel, x)?, self.int(kernel, y)?);
+                y.minus(&x)
+            }
+            Prop::IntLt(x, y) => {
+                let (x, y) = (self.int(kernel, x)?, self.int(kernel, y)?);
+                y.minus(&x).shifted(-1)
+            }
+            _ => return Ok(()),
+        };
+        let then = match &then {
+            Prop::Le(c, d) => {
+                let (c, d) = (self.term(kernel, c)?, self.term(kernel, d)?);
+                vec![d.minus(&c)]
+            }
+            Prop::Eq(c, d) => {
+                let (c, d) = (self.term(kernel, c)?, self.term(kernel, d)?);
+                vec![c.minus(&d), d.minus(&c)]
+            }
+            Prop::IntLe(x, y) => {
+                let (x, y) = (self.int(kernel, x)?, self.int(kernel, y)?);
+                vec![y.minus(&x)]
+            }
+            Prop::IntLt(x, y) => {
+                let (x, y) = (self.int(kernel, x)?, self.int(kernel, y)?);
+                vec![y.minus(&x).shifted(-1)]
+            }
+            Prop::IntEq(x, y) => {
+                let (x, y) = (self.int(kernel, x)?, self.int(kernel, y)?);
+                vec![x.minus(&y), y.minus(&x)]
+            }
+            _ => return Ok(()),
+        };
+        self.problem.guarded.push(Guarded { guard, then });
+        Ok(())
+    }
+
     /// States a proposition as facts: `Le(a, b)` is `b - a >= 0`, `Eq` is
     /// two of those, `Not(Le(a, b))` is `a - b - 1 >= 0`, and `Not(Eq(a, b))`
     /// is `a - b != 0`.
