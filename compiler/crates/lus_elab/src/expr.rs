@@ -90,12 +90,12 @@ fn check_form(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
         return Ok(term);
     }
     // An array in an erased position is the list of the contents of its
-    // cells, so a constructor, a call, a `match` and a block there are
-    // checked as that list, and owe its length (`lang.md` 2.10).
-    if matches!(
-        ctx.expr(expr),
-        Expr::Ctor(_) | Expr::Call { .. } | Expr::Match { .. } | Expr::Block { .. }
-    ) && let Some((cells, len)) = crate::memory::content_of_array(ctx, expected)?
+    // cells, so a constructor and a call there are checked as that list, and
+    // owe its length (`lang.md` 2.10). The value of a block is its last
+    // expression and the value of a `match` is that of a branch: each is
+    // given there, and owes the length with the facts in scope there.
+    if matches!(ctx.expr(expr), Expr::Ctor(_) | Expr::Call { .. })
+        && let Some((cells, len)) = crate::memory::content_of_array(ctx, expected)?
     {
         let origin = ctx.origin_of_expr(expr);
         let term = check(ctx, expr, &cells)?;

@@ -53,8 +53,14 @@ const CONST: &str = "a constant is not a value form its term computes to";
 /// are closed, and reads the array whole after it. The kernel unfolds the
 /// loop as a term, and a loop that takes an access is none (rule 6 of
 /// `lang.md` 1.3): what it gives is a new value.
+///
+/// `content_bytes` of `bytes.lus` gives a list for the bytes of a content,
+/// under a binding that states its length: the kernel reads the length of a
+/// list given for an array only where the term stands, not under a binding
+/// (`lang.md` 2.10).
 const KNOWN: &[(&str, &str, &str)] = &[
     ("std/arc.lus", "no_turn", USES),
+    ("std/bytes.lus", "content_bytes", MISMATCH),
     ("std/chain.lus", "drain", CONST),
     ("examples/table.lus", "powers", MISMATCH),
 ];

@@ -561,6 +561,32 @@ pub struct Builtins {
     /// `below_frozen` of `memory.lus`, the fact that every part held of a
     /// frozen cell is below 1.
     pub below_frozen: Option<GlobalId>,
+    /// `placed` of `memory.lus`, the fact that the address of an access is
+    /// aligned for its type, is not null and is inside its allocation.
+    pub placed: Option<GlobalId>,
+    /// `bytes_of` of `bytes.lus`, the address of the bytes of a cell
+    /// (`lang.md` 2.10).
+    pub bytes_of: Option<GlobalId>,
+    /// `value_at` of `bytes.lus`, the address of a cell over bytes.
+    pub value_at: Option<GlobalId>,
+    /// `value_at_bytes_of` of `bytes.lus`, the law that the cell over the
+    /// bytes of a cell is that cell.
+    pub value_at_bytes_of: Option<GlobalId>,
+    /// `aligned_bytes` of `bytes.lus`, the lemma that the bytes of a cell
+    /// are aligned for its type where the cell is.
+    pub aligned_bytes: Option<GlobalId>,
+    /// `Valid` of `bytes.lus`, a declared type former: bytes that are a
+    /// value of a type (`lang.md` 3.5).
+    pub valid: Option<GlobalId>,
+    /// `as_bytes` of `bytes.lus`, the move from the access to a cell to the
+    /// access to its bytes (`lang.md` 4.6).
+    pub as_bytes: Option<GlobalId>,
+    /// `as_value` of `bytes.lus`, the move from the access to bytes that
+    /// are a value to the access to the cell.
+    pub as_value: Option<GlobalId>,
+    /// `as_uninit` of `bytes.lus`, the same move over bytes that nothing
+    /// defined.
+    pub as_uninit: Option<GlobalId>,
 }
 
 /// The proofs the equations of `lang.md` 2.15 put in a `Dec` or a `Result`

@@ -1,0 +1,233 @@
+//! A cell and its bytes (`lang.md` 2.10, 3.5 and 4.6), from source: the
+//! access to a cell answers a request at the address of its bytes, and the
+//! access to bytes answers a request at the cell over them, where they are
+//! a value of its type at an address aligned for it.
+//!
+//! The library is the one of `std/` at the root of the repository:
+//! `std.prelude`, `std.machine`, `std.memory`, `std.effects` and
+//! `std.bytes`.
+
+mod memory_lib;
+
+use lus_testkit::snapshot;
+use memory_lib::{Out, run_over, snapshot_path};
+
+const FILE: &str = "elab_bytes";
+
+const PRELUDE: &str = include_str!("../../../../std/prelude.lus");
+const MACHINE: &str = include_str!("../../../../std/machine.lus");
+const MEMORY: &str = include_str!("../../../../std/memory.lus");
+const EFFECTS: &str = include_str!("../../../../std/effects.lus");
+const BYTES: &str = include_str!("../../../../std/bytes.lus");
+
+/// The names of the library a test writes bare, and three functions that
+/// ask an access: `fill` writes over `n` bytes, `fill_word` leaves bytes
+/// that are a `u64`, and `peek` reads a cell of `u64`.
+const NAMES: &str = "\
+(Ref, Part, Access, size, Aligned) = std.memory;
+bytes = std.bytes;
+(Byte, Valid) = std.bytes;
+pub extern fill: function (n: Nat, at: Ref(Array(Byte, n)), cells: 0 Array(Byte, n),
+                           access: Access(at, cells))
+    -> (values: 0 Array(Byte, n), access: Access(at, values));
+pub extern fill_word: function (at: Ref(Array(Byte, size(u64))),
+                                cells: 0 Array(Byte, size(u64)), access: Access(at, cells))
+    -> (values: 0 Array(Byte, size(u64)), valid: Valid(u64, values), access: Access(at, values));
+pub extern peek: function (at: Ref(u64), held: 0 u64, part: Part, access: Access(at, held, part))
+    -> (count: u64, access);
+";
+
+fn run(text: &str) -> Out {
+    run_over(
+        &[
+            ("lib/prelude.lus", PRELUDE),
+            ("lib/machine.lus", MACHINE),
+            ("lib/memory.lus", MEMORY),
+            ("lib/effects.lus", EFFECTS),
+            ("lib/bytes.lus", BYTES),
+        ],
+        &format!("{NAMES}{text}"),
+    )
+}
+
+/// A program that every pass accepts, where the kernel refuses exactly
+/// `refusals`. Its core is the snapshot `name.core`.
+fn passes(name: &str, text: &str, refusals: &[&str]) -> Out {
+    let out = run(text);
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    let wanted: Vec<String> = refusals.iter().map(|one| one.to_string()).collect();
+    assert_eq!(out.kernel, wanted, "what the kernel says of\n{}", out.dump);
+    snapshot(&snapshot_path(FILE, &format!("{name}.core")), &out.dump);
+    out
+}
+
+/// A program with one error, of that code. What the error prints is the
+/// snapshot `name.txt`.
+fn fails(name: &str, code: &str, text: &str) -> Out {
+    let out = run(text);
+    assert_eq!(out.codes, vec![code.to_string()], "{}", out.text);
+    snapshot(&snapshot_path(FILE, &format!("{name}.txt")), &out.text);
+    out
+}
+
+/// A request at `bytes_of(at)` is answered by the access to the cell at
+/// `at`: the checker writes `as_bytes`, after `placed` and `aligned_bytes`,
+/// which say that the bytes are aligned for the type of the cell.
+#[test]
+fn the_access_to_a_cell_answers_at_its_bytes() {
+    let out = passes(
+        "the_access_to_a_cell_answers_at_its_bytes",
+        "pub over = function (word: Ref(u64), v: 0 u64, access: Access(word, v))\n\
+         \x20   -> (at: Ref(Array(Byte, size(u64))), access: Access(at, _)) {\n\
+         \x20   raw = bytes.bytes_of(at = word);\n\
+         \x20   (values) = fill(at = raw);\n\
+         \x20   (at = raw)\n\
+         };\n",
+        &[],
+    );
+    for call in ["placed(", "aligned_bytes(", "as_bytes("] {
+        assert!(out.dump.contains(call), "{call} in\n{}", out.dump);
+    }
+}
+
+/// What the bytes hold is `content_bytes` of the content of the cell: a
+/// function that gives the access back says so in its result.
+#[test]
+fn the_bytes_hold_the_bytes_of_the_content() {
+    passes(
+        "the_bytes_hold_the_bytes_of_the_content",
+        "pub seen = function (word: Ref(u64), v: 0 u64, part: Part, access: Access(word, v, part))\n\
+         \x20   -> (at: Ref(Array(Byte, size(u64))),\n\
+         \x20       access: Access(at, bytes.content_bytes(.Init(v)), part)) {\n\
+         \x20   (at = bytes.bytes_of(at = word))\n\
+         };\n",
+        &[],
+    );
+}
+
+/// With no access to the cell in scope, nothing answers at its bytes.
+#[test]
+fn no_access_to_the_cell_is_no_access_to_its_bytes() {
+    let out = fails(
+        "no_access_to_the_cell_is_no_access_to_its_bytes",
+        "LUS4018",
+        "pub over = function (word: Ref(u64)) -> (at: Ref(Array(Byte, size(u64)))) {\n\
+         \x20   raw = bytes.bytes_of(at = word);\n\
+         \x20   (values) = fill(at = raw);\n\
+         \x20   (at = raw)\n\
+         };\n",
+    );
+    assert!(out.text.contains("bytes_of(at = word)"), "{}", out.text);
+}
+
+/// A request at `value_at(raw)` is answered by the access at `raw`, where a
+/// fact in scope says the bytes are `Valid` at the type and another that
+/// the address is aligned for it: the checker writes `as_value`.
+#[test]
+fn bytes_that_are_a_value_answer_at_the_cell() {
+    let out = passes(
+        "bytes_that_are_a_value_answer_at_the_cell",
+        "pub read = function (raw: Ref(Array(Byte, size(u64))), cells: 0 Array(Byte, size(u64)),\n\
+         \x20                    valid: Valid(u64, cells), aligned: Aligned(u64, raw),\n\
+         \x20                    access: Access(raw, cells))\n\
+         \x20   -> (count: u64, access: Access(bytes.value_at(raw, T = u64), _)) {\n\
+         \x20   (count) = peek(at = bytes.value_at(raw, T = u64));\n\
+         \x20   (count)\n\
+         };\n",
+        &[],
+    );
+    assert!(out.dump.contains("as_value("), "{}", out.dump);
+}
+
+/// Bytes that nothing says are full are not a `u64`: at an integer type
+/// every byte is full (`lang.md` 3.5).
+#[test]
+fn bytes_not_known_to_be_numbers_are_no_integer() {
+    let out = fails(
+        "bytes_not_known_to_be_numbers_are_no_integer",
+        "LUS3005",
+        "pub read = function (raw: Ref(Array(Byte, size(u64))), cells: 0 Array(Byte, size(u64)),\n\
+         \x20                    aligned: Aligned(u64, raw), access: Access(raw, cells))\n\
+         \x20   -> (count: u64, access: Access(bytes.value_at(raw, T = u64), _)) {\n\
+         \x20   (count) = peek(at = bytes.value_at(raw, T = u64));\n\
+         \x20   (count)\n\
+         };\n",
+    );
+    assert!(
+        out.text.contains("`cells` is not known to be full"),
+        "{}",
+        out.text
+    );
+}
+
+/// An address that nothing says is aligned for the type is not the address
+/// of a cell of it: `as_value` owes `Aligned(T, raw)`, and the error shows
+/// a number that breaks it.
+#[test]
+fn an_address_not_aligned_for_the_type_is_no_cell() {
+    let out = fails(
+        "an_address_not_aligned_for_the_type_is_no_cell",
+        "LUS3001",
+        "pub read = function (raw: Ref(Array(Byte, size(u64))), cells: 0 Array(Byte, size(u64)),\n\
+         \x20                    valid: Valid(u64, cells), access: Access(raw, cells))\n\
+         \x20   -> (count: u64, access: Access(bytes.value_at(raw, T = u64), _)) {\n\
+         \x20   (count) = peek(at = bytes.value_at(raw, T = u64));\n\
+         \x20   (count)\n\
+         };\n",
+    );
+    assert!(out.text.contains("Aligned(u64, raw)"), "{}", out.text);
+    assert!(out.text.contains("counterexample"), "{}", out.text);
+}
+
+/// Bytes that nothing defined are an empty cell again: `as_uninit` owes no
+/// `Valid`.
+#[test]
+fn bytes_that_nothing_defined_are_an_empty_cell() {
+    let out = passes(
+        "bytes_that_nothing_defined_are_an_empty_cell",
+        "pub empty = function (raw: Ref(Array(Byte, size(u64))), aligned: Aligned(u64, raw),\n\
+         \x20                     access: Access(raw, [.Uninit; size(u64)]))\n\
+         \x20   -> (at: Ref(u64), access: Access(at, .Uninit)) {\n\
+         \x20   (at = bytes.value_at(raw, T = u64))\n\
+         };\n",
+        &[],
+    );
+    assert!(out.dump.contains("as_uninit("), "{}", out.dump);
+}
+
+/// There and back: the cell is asked again after its bytes were written,
+/// with no call. The access to the bytes at `bytes_of(word)` is the access
+/// to the cell at `word`, by the law `value_at_bytes_of`, and the `Aligned`
+/// it owes is the one stated on the way to the bytes.
+#[test]
+fn the_bytes_of_a_cell_are_the_cell_again() {
+    let out = passes(
+        "the_bytes_of_a_cell_are_the_cell_again",
+        "pub again = function (word: Ref(u64), v: 0 u64, access: Access(word, v))\n\
+         \x20   -> (count: u64, access: Access(word, _)) {\n\
+         \x20   (values) = fill_word(at = bytes.bytes_of(at = word));\n\
+         \x20   (count) = peek(at = word);\n\
+         \x20   (count)\n\
+         };\n",
+        &["Evidence at ``"],
+    );
+    for call in ["as_bytes(", "as_value(", "value_at_bytes_of("] {
+        assert!(out.dump.contains(call), "{call} in\n{}", out.dump);
+    }
+}
+
+/// The bytes of a cell that were written by a function that says nothing
+/// of them are not the cell again.
+#[test]
+fn bytes_written_over_a_cell_are_not_the_cell_again() {
+    fails(
+        "bytes_written_over_a_cell_are_not_the_cell_again",
+        "LUS3005",
+        "pub again = function (word: Ref(u64), v: 0 u64, access: Access(word, v))\n\
+         \x20   -> (count: u64, access: Access(word, _)) {\n\
+         \x20   (values) = fill(at = bytes.bytes_of(at = word));\n\
+         \x20   (count) = peek(at = word);\n\
+         \x20   (count)\n\
+         };\n",
+    );
+}
