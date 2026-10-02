@@ -1,0 +1,4 @@
+extern UART0 : Ref(u64)
+halves : tracked function (held: Device(u64, UART0, 1)) -> (a: Device(u64, UART0, 1/2), b: Device(u64, UART0, 1/2))
+roles halves(held found)
+halves = function (held: Device(u64, UART0, 1)) { { UART0.parts: (left: Device(u64, UART0, 1/2), right: Device(u64, UART0, 1/2)) = split_device(u64, UART0, 1/2, 1/2, held); match UART0.parts as _ return (a: Device(u64, UART0, 1/2), b: Device(u64, UART0, 1/2)) { (UART0, UART0'1) with (_: 0 Eq((left: Device(u64, UART0, 1/2), right: Device(u64, UART0, 1/2)), UART0.parts, (UART0, UART0'1))) => (UART0, UART0'1), }; }; }

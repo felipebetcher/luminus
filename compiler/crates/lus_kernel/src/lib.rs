@@ -21,6 +21,7 @@ pub mod cells;
 pub mod class;
 pub mod conv;
 pub mod depth;
+pub mod devices;
 pub mod ending;
 pub mod eval;
 pub mod forms;
@@ -199,6 +200,10 @@ pub enum Why {
     /// or the access to a cell is mentioned, other than as the value of a
     /// binding at the start of `main` (`lang.md` 2.2, 2.15, 4.2).
     Static,
+    /// The `Device` of a declared value is not whole, or is at what is no
+    /// declared address; or it is mentioned other than as the value of a
+    /// binding at the start of `main` (`lang.md` 2.2, 4.2).
+    Device,
 }
 
 impl fmt::Display for Why {
@@ -240,6 +245,9 @@ impl fmt::Display for Why {
             Why::Root => "the root mask of the first thread is mentioned outside the start of main",
             Why::Static => {
                 "a cell of static memory or its access is not what a definition at the top level makes"
+            }
+            Why::Device => {
+                "the device of a declared value is not whole at its address, or is mentioned outside the start of main"
             }
         };
         out.write_str(text)
@@ -552,6 +560,9 @@ fn check_rest(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Res
     let made = statics::check_static(kernel, id);
     kernel.cache.clear();
     made?;
+    let held = devices::check_device(kernel, id);
+    kernel.cache.clear();
+    held?;
     marks::check_marks(kernel, id)?;
     atomic::check_atomic(kernel, id)
 }
@@ -806,6 +817,7 @@ mod tests {
             Why::Atomic,
             Why::Root,
             Why::Static,
+            Why::Device,
         ];
         let mut counted = 0;
         for why in &all {
@@ -844,10 +856,11 @@ mod tests {
                 | Why::NoPart
                 | Why::Atomic
                 | Why::Root
-                | Why::Static => 1,
+                | Why::Static
+                | Why::Device => 1,
             };
         }
-        assert_eq!(counted, 35);
+        assert_eq!(counted, 36);
         all
     }
 

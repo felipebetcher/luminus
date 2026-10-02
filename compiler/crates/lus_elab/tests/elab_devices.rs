@@ -1,0 +1,264 @@
+//! The registers of the hardware (`lang.md` 2.2, 4.2 and 4.6), from source.
+//! A declared value whose type is a `Ref(T)` is an address the linker gives,
+//! and its `Device`, whole, is in scope in `main` from its first statement.
+//! `device.read` and `device.write` take any part of it and give it back. A
+//! value read has no fact, no access is at a declared value, and a `Device`
+//! is split and joined by part.
+
+mod memory_lib;
+
+use lus_testkit::snapshot;
+use memory_lib::{Out, run_beside, snapshot_path};
+
+const FILE: &str = "elab_devices";
+
+const DEVICE: &str = include_str!("../../../../std/device.lus");
+
+/// The names a test writes bare, and the register every program here has.
+const NAMES: &str = "\
+device = std.device;
+(Device) = std.device;
+pub extern UART0: Ref(u64);
+";
+
+fn run(text: &str) -> Out {
+    run_beside(&[("lib/device.lus", DEVICE)], &format!("{NAMES}{text}"))
+}
+
+fn passes(name: &str, text: &str) -> Out {
+    let out = run(text);
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+    snapshot(&snapshot_path(FILE, &format!("{name}.core")), &out.dump);
+    out
+}
+
+fn fails(name: &str, code: &str, text: &str) -> Out {
+    let out = run(text);
+    assert_eq!(out.codes, vec![code.to_string()], "{}", out.text);
+    snapshot(&snapshot_path(FILE, &format!("{name}.txt")), &out.text);
+    out
+}
+
+/// `main` writes the register and reads it with the `Device` it holds from
+/// its first statement, and leaves that `Device` at its `}`.
+#[test]
+fn a_register_is_written_and_read_in_main() {
+    let out = passes(
+        "a_register_is_written_and_read_in_main",
+        "pub main = function (host: Host) -> (host) {\n\
+         \x20   device.write(at = UART0, value = 7);\n\
+         \x20   got = device.read(at = UART0).got;\n\
+         \x20   device.write(at = UART0, value = got);\n\
+         };\n",
+    );
+    assert!(out.dump.contains("UART0 : Ref(u64)"), "{}", out.dump);
+    // The `Device` starts whole.
+    assert!(
+        out.dump
+            .contains("Device(u64, UART0, 1) = the device of `UART0`"),
+        "{}",
+        out.dump
+    );
+}
+
+/// Each declared value has its own `Device`, and one of another type than
+/// a `Ref(T)` has none.
+#[test]
+fn each_register_has_its_own_device() {
+    let out = passes(
+        "each_register_has_its_own_device",
+        "pub Pair = type { Pair(x: u64, y: u64) };\n\
+         pub extern UART1: Ref(Pair);\n\
+         extern unit: Unit;\n\
+         pub main = function (host: Host) -> (host) {\n\
+         \x20   device.write(at = UART0, value = 7);\n\
+         };\n",
+    );
+    assert!(
+        out.dump
+            .contains("Device(Pair, UART1, 1) = the device of `UART1`"),
+        "{}",
+        out.dump
+    );
+    assert_eq!(
+        out.dump.matches("= the device of").count(),
+        2,
+        "{}",
+        out.dump
+    );
+}
+
+/// A value read has no fact: the hardware changes the cell, so a goal about
+/// what was read is refused with numbers that break it (`lang.md` 4.2).
+#[test]
+fn a_value_read_has_no_fact() {
+    let out = fails(
+        "a_value_read_has_no_fact",
+        "LUS3001",
+        "pub zero = function (held: Device(UART0)) -> (x: u64, zero: Eq(nat(x), 0), held) {\n\
+         \x20   got = device.read(at = UART0).got;\n\
+         \x20   (x = got)\n\
+         };\n",
+    );
+    assert!(out.text.contains("counterexample"), "{}", out.text);
+}
+
+/// Two reads of one register may differ: the second is not known to be the
+/// first.
+#[test]
+fn two_reads_of_one_register_are_not_known_to_agree() {
+    fails(
+        "two_reads_of_one_register_are_not_known_to_agree",
+        "LUS3001",
+        "pub twice = function (held: Device(UART0))\n\
+         \x20   -> (x: u64, y: u64, same: Eq(nat(x), nat(y)), held) {\n\
+         \x20   first = device.read(at = UART0).got;\n\
+         \x20   second = device.read(at = UART0).got;\n\
+         \x20   (x = first, y = second)\n\
+         };\n",
+    );
+}
+
+/// A function takes the `Device`, uses it and gives it back, and `main`
+/// passes on the one it holds. Any part reads and any part writes.
+#[test]
+fn a_function_takes_the_device_and_gives_it_back() {
+    let out = passes(
+        "a_function_takes_the_device_and_gives_it_back",
+        "pub send = function (byte: u64, held: Device(UART0)) -> (held) {\n\
+         \x20   device.write(at = UART0, value = byte);\n\
+         };\n\
+         pub peek = function (part: 0 Part, held: Device(UART0, part)) -> (got: u64, held) {\n\
+         \x20   seen = device.read(at = UART0).got;\n\
+         \x20   device.write(at = UART0, value = seen);\n\
+         \x20   (got = seen)\n\
+         };\n\
+         pub main = function (host: Host) -> (host) {\n\
+         \x20   send(byte = 65);\n\
+         \x20   last = peek().got;\n\
+         \x20   send(byte = last);\n\
+         };\n",
+    );
+    assert!(out.dump.contains("send(65,"), "{}", out.dump);
+}
+
+/// Only `main` leaves a `Device`: any other function gives back the one it
+/// took (`lang.md` 4.2).
+#[test]
+fn a_function_that_is_not_main_does_not_leave_a_device() {
+    fails(
+        "a_function_that_is_not_main_does_not_leave_a_device",
+        "LUS4001",
+        "pub lose = function (held: Device(UART0)) -> (got: u64) {\n\
+         \x20   seen = device.read(at = UART0).got;\n\
+         \x20   (got = seen)\n\
+         };\n",
+    );
+}
+
+/// No `Device` is in scope in a function that takes none.
+#[test]
+fn a_register_is_not_used_where_no_device_is_in_scope() {
+    fails(
+        "a_register_is_not_used_where_no_device_is_in_scope",
+        "LUS4018",
+        "pub poke = function (byte: u64) -> (same: u64) {\n\
+         \x20   device.write(at = UART0, value = byte);\n\
+         \x20   (same = byte)\n\
+         };\n",
+    );
+}
+
+/// No `Access` is at a declared value, so `UART0.deref` finds nothing: a
+/// register is read by `device.read` (`lang.md` 4.2).
+#[test]
+fn a_deref_of_a_declared_value_finds_no_access() {
+    let out = fails(
+        "a_deref_of_a_declared_value_finds_no_access",
+        "LUS4018",
+        "pub main = function (host: Host) -> (host) {\n\
+         \x20   seen = UART0.deref;\n\
+         };\n",
+    );
+    assert!(out.text.contains("Access(UART0"), "{}", out.text);
+}
+
+/// A write through `.deref` is refused the same way.
+#[test]
+fn a_write_through_the_deref_of_a_declared_value_finds_no_access() {
+    fails(
+        "a_write_through_the_deref_of_a_declared_value_finds_no_access",
+        "LUS4018",
+        "pub main = function (host: Host) -> (host) {\n\
+         \x20   mut UART0.deref = 1;\n\
+         };\n",
+    );
+}
+
+/// A `Device` is split by part where a request takes less than is held
+/// (`lang.md` 4.6): the whole gives two halves.
+#[test]
+fn a_device_is_split_by_part() {
+    let out = passes(
+        "a_device_is_split_by_part",
+        "pub halves = tracked function (held: Device(UART0))\n\
+         \x20   -> (a: Device(UART0, 1/2), b: Device(UART0, 1/2)) {\n\
+         };\n",
+    );
+    assert!(
+        out.dump.contains("split_device(u64, UART0, 1/2, 1/2,"),
+        "{}",
+        out.dump
+    );
+}
+
+/// Two parts of one register are joined where more is asked than one of
+/// them has (`lang.md` 4.6).
+#[test]
+fn two_parts_of_a_device_are_joined() {
+    let out = passes(
+        "two_parts_of_a_device_are_joined",
+        "pub whole = tracked function (a: Device(UART0, 1/2), b: Device(UART0, 1/2))\n\
+         \x20   -> (held: Device(UART0)) {\n\
+         };\n",
+    );
+    assert!(out.dump.contains("join_device(u64, UART0,"), "{}", out.dump);
+}
+
+/// A reader holds a half and `main` keeps the other: each reads, and the
+/// two halves are the whole again where the whole is asked.
+#[test]
+fn main_lends_a_half_and_joins_it_back() {
+    let out = passes(
+        "main_lends_a_half_and_joins_it_back",
+        "pub peek = function (held: Device(UART0, 1/2)) -> (got: u64, held) {\n\
+         \x20   seen = device.read(at = UART0).got;\n\
+         \x20   (got = seen)\n\
+         };\n\
+         pub send = function (byte: u64, held: Device(UART0)) -> (held) {\n\
+         \x20   device.write(at = UART0, value = byte);\n\
+         };\n\
+         pub main = function (host: Host) -> (host) {\n\
+         \x20   last = peek().got;\n\
+         \x20   send(byte = last);\n\
+         };\n",
+    );
+    assert!(out.dump.contains("split_device("), "{}", out.dump);
+    assert!(out.dump.contains("join_device("), "{}", out.dump);
+}
+
+/// Part 1 is asked and less is held: the request is refused (LUS4019).
+#[test]
+fn the_whole_device_is_not_found_where_a_half_is_held() {
+    fails(
+        "the_whole_device_is_not_found_where_a_half_is_held",
+        "LUS4019",
+        "pub send = function (byte: u64, held: Device(UART0)) -> (held) {\n\
+         \x20   device.write(at = UART0, value = byte);\n\
+         };\n\
+         pub try = function (half: Device(UART0, 1/2)) -> (half) {\n\
+         \x20   send(byte = 1);\n\
+         };\n",
+    );
+}

@@ -26,11 +26,11 @@ use crate::{Kernel, Refusal, Why};
 
 /// The bindings at the start of the body of `main` in the global `id`, each
 /// with the term it is, its value and the declared value it binds: the
-/// `RootMask` of the first thread, then the access to each cell of static
-/// memory. No other global has them: the kernel is told which global is
+/// `RootMask` of the first thread, the access to each cell of static
+/// memory and the `Device` of each declared value. No other global has them: the kernel is told which global is
 /// `main`, and `function (host: Host) -> (host)` takes the `Host` and
 /// nothing else (`lang.md` 4.2).
-fn start_of_main(
+pub(crate) fn start_of_main(
     kernel: &mut Kernel,
     id: GlobalId,
 ) -> Result<Vec<(LetId, TermId, TermId, GlobalId)>, Refusal> {
@@ -65,7 +65,9 @@ fn start_of_main(
         let Some(Term::Global(bound)) = store.term(data.value) else {
             break;
         };
-        let held = Some(bound) == first_root || kernel.signature.static_of_access(bound).is_some();
+        let held = Some(bound) == first_root
+            || kernel.signature.static_of_access(bound).is_some()
+            || kernel.signature.value_of_device(bound).is_some();
         if !held {
             break;
         }
@@ -117,27 +119,28 @@ pub fn is_access(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
 /// What a mention found in a term is.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mention {
-    /// The access to a cell of static memory.
+    /// A token `main` holds.
     Access(GlobalId),
-    /// `memory.static`, called.
+    /// What makes one, called.
     Maker,
 }
 
-/// Refuses, in `terms`, a call of `memory.static` and every mention of the
-/// access to a cell of static memory that is not the value of one of the
-/// bindings `allowed`, each given as the term of the binding and its value.
-/// Every part of every term is read, the erased ones too. An access bound
-/// twice is refused at the second binding.
-fn only_bound(
+/// Refuses, in `terms`, a call of `maker` and every mention of a token
+/// `main` holds, one of the globals `held` says, that is not the value of
+/// one of the bindings `allowed`, each given as the term of the binding and
+/// its value. Every part of every term is read, the erased ones too. A
+/// token bound twice is refused at the second binding. `why` is the
+/// refusal.
+pub(crate) fn only_bound(
     kernel: &Kernel,
     terms: Vec<TermId>,
     allowed: &[(TermId, TermId)],
+    (held, maker, why): (&dyn Fn(GlobalId) -> bool, Option<GlobalId>, Why),
 ) -> Result<(), Refusal> {
     let store = kernel.store;
     let signature = kernel.signature;
-    let maker = signature.builtins().static_cell;
     let access_at = |term: TermId| match store.term(term) {
-        Some(Term::Global(id)) if signature.static_of_access(id).is_some() => Some(id),
+        Some(Term::Global(id)) if held(id) => Some(id),
         _ => None,
     };
     let mention = |holder: Term, part: TermId| match (holder, store.term(part)) {
@@ -147,7 +150,7 @@ fn only_bound(
         _ => access_at(part).map(Mention::Access),
     };
     if let Some(&at) = terms.iter().find(|term| access_at(**term).is_some()) {
-        return Err(kernel.refuse_at(at, Why::Static));
+        return Err(kernel.refuse_at(at, why));
     }
     let mut bound: BTreeSet<GlobalId> = BTreeSet::new();
     let mut seen: BTreeSet<TermId> = BTreeSet::new();
@@ -181,7 +184,7 @@ fn only_bound(
                 } else {
                     at
                 };
-                return Err(kernel.refuse(at, Why::Static));
+                return Err(kernel.refuse(at, why));
             }
             value_taken = true;
         }
@@ -265,5 +268,7 @@ pub fn check_static(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
         .into_iter()
         .map(|(_, term, value, _)| (term, value))
         .collect();
-    only_bound(kernel, terms, &allowed)
+    let held = |id: GlobalId| signature.static_of_access(id).is_some();
+    let maker = signature.builtins().static_cell;
+    only_bound(kernel, terms, &allowed, (&held, maker, Why::Static))
 }

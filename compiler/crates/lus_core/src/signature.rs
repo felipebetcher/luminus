@@ -550,6 +550,13 @@ pub struct Builtins {
     pub split_alloc: Option<GlobalId>,
     /// `join_alloc` of `memory.lus`, the join of two parts of an `Alloc`.
     pub join_alloc: Option<GlobalId>,
+    /// `Device` of `device.lus`, the right to use a register of the
+    /// hardware (`lang.md` 4.2).
+    pub device: Option<GlobalId>,
+    /// `split_device` of `device.lus`, the split of a `Device` by part.
+    pub split_device: Option<GlobalId>,
+    /// `join_device` of `device.lus`, the join of two parts of a `Device`.
+    pub join_device: Option<GlobalId>,
     /// `Stake` of `invariant.lus`, the right to cancel an invariant, a
     /// token with a part (`lang.md` 4.8).
     pub stake: Option<GlobalId>,
@@ -696,6 +703,11 @@ pub struct Signature {
     statics: BTreeMap<GlobalId, StaticCell>,
     /// The cell each access to a cell of static memory is the access to.
     static_accesses: BTreeMap<GlobalId, GlobalId>,
+    /// The declared values whose type is a `Ref(T)`, each with its `Device`
+    /// (`lang.md` 4.2).
+    devices: BTreeMap<GlobalId, GlobalId>,
+    /// The declared value each such `Device` is the `Device` of.
+    device_values: BTreeMap<GlobalId, GlobalId>,
     /// The declared types of the library that `Objective` answers by name,
     /// each with its answer (`lang.md` 3.8). Any other declared type is
     /// answered by its class.
@@ -846,6 +858,36 @@ impl Signature {
     /// Every cell of static memory, in the order they were declared.
     pub fn statics(&self) -> impl Iterator<Item = (GlobalId, &StaticCell)> {
         self.statics.iter().map(|(id, cell)| (*id, cell))
+    }
+
+    /// Gives a declared value whose type is a `Ref(T)` its `Device`, a
+    /// declared value no name of a program reaches (`lang.md` 4.2). The
+    /// elaborator says so as it declares the `Device`, so a rewind to before
+    /// the declaration takes it back with it.
+    pub fn set_device(&mut self, value: GlobalId, device: GlobalId) -> Result<(), CoreError> {
+        let count = self.globals.len();
+        if value.index() as usize >= count || device.index() as usize >= count {
+            return Err(CoreError::BadId);
+        }
+        self.devices.insert(value, device);
+        self.device_values.insert(device, value);
+        Ok(())
+    }
+
+    /// The `Device` of the declared value `value`. `None` when it has none.
+    pub fn device_of(&self, value: GlobalId) -> Option<GlobalId> {
+        self.devices.get(&value).copied()
+    }
+
+    /// The declared value that the global `device` is the `Device` of.
+    pub fn value_of_device(&self, device: GlobalId) -> Option<GlobalId> {
+        self.device_values.get(&device).copied()
+    }
+
+    /// Every declared value that has a `Device`, with it, in the order the
+    /// values were declared.
+    pub fn devices(&self) -> impl Iterator<Item = (GlobalId, GlobalId)> {
+        self.devices.iter().map(|(value, device)| (*value, *device))
     }
 
     /// Makes a global an action: a call of it is no term, and evaluation
@@ -1132,6 +1174,10 @@ impl Signature {
             .retain(|id, cell| id.index().max(cell.access.index()) < count(mark.globals));
         self.static_accesses
             .retain(|access, id| id.index().max(access.index()) < count(mark.globals));
+        self.devices
+            .retain(|value, device| value.index().max(device.index()) < count(mark.globals));
+        self.device_values
+            .retain(|device, value| value.index().max(device.index()) < count(mark.globals));
         self.type_cons.truncate(mark.type_cons);
         self.ctors.truncate(mark.ctors);
         self.builtins = mark.builtins;

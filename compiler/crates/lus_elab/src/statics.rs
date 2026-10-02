@@ -94,7 +94,8 @@ pub fn define(ctx: &mut Ctx, item: ItemRef, name: Name, term: TermId, ty: &Value
 }
 
 /// Part 1, as the declaration of `Access` writes the part a call leaves out.
-fn whole_part(ctx: &mut Ctx, access: GlobalId) -> Elab<Value> {
+/// The same of any former whose last binder is its part.
+pub(crate) fn whole_part(ctx: &mut Ctx, access: GlobalId) -> Elab<Value> {
     let bad = || ElabError::Core(CoreError::BadId);
     let ty = ctx.cx().signature().global(access).ok_or_else(bad)?.ty;
     let store = ctx.cx().store();

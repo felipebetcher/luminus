@@ -44,7 +44,7 @@ use crate::matching::{self, Fit};
 use crate::size;
 use crate::typing::{self, Closedness, Context, Local};
 use crate::value::{Closure, Env, Telescope, Value, ValueKind};
-use crate::{Kernel, Refusal, Why, root, statics};
+use crate::{Kernel, Refusal, Why, devices, root, statics};
 
 /// Checks the uses of every binder of the global `id` against the classes of
 /// their types (`Why::Marks`, `Why::Capture`), and its entry in the table of
@@ -711,6 +711,10 @@ struct Walk<'k, 'a> {
     /// static memory in scope, when the global being checked has some
     /// (`lang.md` 4.2).
     static_bindings: Vec<LetId>,
+    /// The bindings at the start of `main` that put the `Device` of a
+    /// declared value in scope, when the global being checked has some
+    /// (`lang.md` 4.2).
+    device_bindings: Vec<LetId>,
     /// True inside the body of that binding and outside any function
     /// written there: what `main` holds at its `}`, where the `RootMask` of
     /// the first thread may be left (`lang.md` 4.2).
@@ -741,6 +745,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             tracked: Vec::new(),
             root_binding: None,
             static_bindings: Vec::new(),
+            device_bindings: Vec::new(),
             leaves_root: false,
         }
     }
@@ -860,9 +865,11 @@ impl<'k, 'a> Walk<'k, 'a> {
                 }
                 self.root_binding = root::binding_of_main(self.kernel, id)?;
                 self.static_bindings = statics::bindings_of_main(self.kernel, id)?;
+                self.device_bindings = devices::bindings_of_main(self.kernel, id)?;
                 self.count(&Scope::default(), body, Class::Many)?;
                 self.root_binding = None;
                 self.static_bindings = Vec::new();
+                self.device_bindings = Vec::new();
             }
         }
         for (term, cx) in self.tracked.clone() {
@@ -1118,6 +1125,14 @@ impl<'k, 'a> Walk<'k, 'a> {
                 if self.static_bindings.contains(&id) {
                     if !statics::is_access(self.kernel, &ty)? {
                         return Err(self.refuse(at, Why::Static));
+                    }
+                    self.leaves_root = true;
+                }
+                // And each binding of the `Device` of a declared value: a
+                // register does not end (`lang.md` 4.2).
+                if self.device_bindings.contains(&id) {
+                    if !devices::is_device(self.kernel, &ty)? {
+                        return Err(self.refuse(at, Why::Device));
                     }
                     self.leaves_root = true;
                 }
@@ -1937,6 +1952,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         }
         if root::is_first_root(self.kernel, scope.depth(), &node.ty)?
             || statics::is_access(self.kernel, &node.ty)?
+            || devices::is_device(self.kernel, &node.ty)?
         {
             return Ok(Left::Root);
         }

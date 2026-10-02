@@ -1497,7 +1497,8 @@ pub fn rest_of(ctx: &mut Ctx, wanted: &Value, held: &Value) -> Elab<Option<Value
 /// is.
 #[derive(Clone, Copy)]
 pub struct Parted {
-    /// `split_alloc`, `split_stake` or `split_seen`, when it is declared.
+    /// `split_alloc`, `split_stake`, `split_device` or `split_seen`, when
+    /// it is declared.
     split: Option<lus_core::ids::GlobalId>,
     /// The join that goes with it.
     join: Option<lus_core::ids::GlobalId>,
@@ -1509,7 +1510,8 @@ pub struct Parted {
     label: usize,
 }
 
-/// Whether this declared former is an `Alloc`, a `Stake` or a `Seen`.
+/// Whether this declared former is an `Alloc`, a `Stake`, a `Device` or a
+/// `Seen`.
 pub fn parted(ctx: &Ctx, former: lus_core::ids::GlobalId) -> Option<Parted> {
     let builtins = ctx.cx().signature().builtins();
     let former = Some(former);
@@ -1529,6 +1531,15 @@ pub fn parted(ctx: &Ctx, former: lus_core::ids::GlobalId) -> Option<Parted> {
             names: ("split_stake", "join_stake"),
             binder: "stake",
             label: 0,
+        });
+    }
+    if former == builtins.device {
+        return Some(Parted {
+            split: builtins.split_device,
+            join: builtins.join_device,
+            names: ("split_device", "join_device"),
+            binder: "device",
+            label: 1,
         });
     }
     if former == builtins.seen {
