@@ -1665,7 +1665,7 @@ fn branch(
             None => None,
         };
         let body = open_nested(ctx, &opened.nested, &expected, &mut |ctx| {
-            body_of(ctx, shape, case, &expected, &mut *rest)
+            body_of(ctx, shape, (case, here), &expected, &mut *rest)
         })?;
         let body = close_as(ctx, named, body)?;
         Ok((opened.names, hypotheses, body))
@@ -2555,7 +2555,7 @@ fn one_more(depth: Lvl) -> Lvl {
 fn body_of(
     ctx: &mut Ctx,
     shape: &Shape<'_>,
-    case: &Case,
+    (case, first): (&Case, usize),
     expected: &Value,
     rest: Rest<'_, '_>,
 ) -> Elab<TermId> {
@@ -2577,11 +2577,11 @@ fn body_of(
     let path = crate::meets::enter_path(ctx, case.body, expected);
     let made = match crate::block::enter_branch(ctx, case.body, expected) {
         Ok(Some(value)) => {
-            let made = branch_body(ctx, shape, case, &value, rest);
+            let made = branch_body(ctx, shape, (case, first), &value, rest);
             crate::block::leave_branch(ctx);
             made
         }
-        Ok(None) => branch_body(ctx, shape, case, expected, rest),
+        Ok(None) => branch_body(ctx, shape, (case, first), expected, rest),
         Err(error) => Err(error),
     };
     let made = match path {
@@ -2637,10 +2637,14 @@ fn body_of(
 /// The body of a branch: the expression the source wrote, or the rest of the
 /// block that a binding gives. A mismatch in a branch whose expected type
 /// kept the scrutinee says so (`lang.md` 2.6).
+///
+/// A variable the branch binds whose address its body takes, or that holds
+/// an array, is a cell from the start of the body (`lang.md` 2.10): `first`
+/// is where the variables of the branch start among the locals.
 fn branch_body(
     ctx: &mut Ctx,
     shape: &Shape<'_>,
-    case: &Case,
+    (case, first): (&Case, usize),
     expected: &Value,
     rest: Rest<'_, '_>,
 ) -> Elab<TermId> {
@@ -2650,7 +2654,11 @@ fn branch_body(
             // a hoist point at each of its statements, and `hoist` stops at
             // the nearer point, so wrapping it again finds nothing.
             let mut body = |ctx: &mut Ctx| check(ctx, expr, expected);
-            hoist::point(ctx, &[expr], None, Some(expected), &mut body)
+            let mut hoisted =
+                |ctx: &mut Ctx| hoist::point(ctx, &[expr], None, Some(expected), &mut body);
+            let origin = ctx.origin_of_expr(expr);
+            let nodes = [lus_syntax::ast::NodeId::Expr(expr)];
+            crate::memory::with_cells(ctx, first, &nodes, expr, origin, &mut hoisted)
         }
         None => match rest {
             Some(run) => run(ctx),
@@ -2760,7 +2768,7 @@ fn catch_all(ctx: &mut Ctx, shape: &Shape<'_>, case: &Case, rest: Rest<'_, '_>) 
         };
         let known = shape.inner_value.clone();
         let expected = shape.expected(ctx, &known)?;
-        let body = body_of(ctx, shape, case, &expected, rest)?;
+        let body = body_of(ctx, shape, (case, here), &expected, rest)?;
         Ok((name, ty, close_as(ctx, named, body)?))
     })(ctx);
     ctx.truncate_locals(here);
@@ -2876,7 +2884,7 @@ fn tuple_branch(
             None => None,
         };
         let body = open_nested(ctx, &opened.nested, &expected, &mut |ctx| {
-            body_of(ctx, shape, case, &expected, &mut *rest)
+            body_of(ctx, shape, (case, here), &expected, &mut *rest)
         })?;
         Ok((opened.names, hypotheses, close_as(ctx, named, body)?))
     })(ctx);

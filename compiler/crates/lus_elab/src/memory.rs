@@ -1730,7 +1730,7 @@ pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Valu
         if in_program {
             return Err(ElabError::not_built_yet(
                 loc,
-                "the address of a local that a branch of a `match` or a lambda binds",
+                "the address of a local that is bound where no cell is made for it",
             ));
         }
         return Err(ElabError::of(
