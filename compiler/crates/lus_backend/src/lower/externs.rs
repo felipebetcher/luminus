@@ -75,7 +75,9 @@
 //! of the instruction. The cell, the part of the `Seen`, the turn and the
 //! mask are tokens, and the views and the facts are erased, so `load` gives
 //! one word and `compare_exchange` the word that was there and the tag of
-//! its `Dec`.
+//! its `Dec`. `seq_load`, `seq_store`, `seq_compare_exchange`,
+//! `seq_fetch_add` and `seq_fetch_sub` are the same instructions over a
+//! sequential cell: they take no order, and each is at `.Sequential`.
 //!
 //! **Devices** (`lang.md` 4.2 and 5). `read` and `write` of `device.lus` are
 //! a load and a store of each leaf of `T` at `at`, each volatile: the
@@ -214,6 +216,20 @@ pub enum Row {
     AtomicFetchSub,
     /// `fence(order, ..)` of `atomic.lus`: `Fence`.
     AtomicFence,
+    /// `seq_load(at, ..)` of `atomic.lus`: `AtomicLoad` at `.Sequential`.
+    SeqLoad,
+    /// `seq_store(at, value, ..)` of `atomic.lus`: `AtomicStore` at
+    /// `.Sequential`.
+    SeqStore,
+    /// `seq_compare_exchange(at, expected, desired, ..)` of `atomic.lus`:
+    /// `AtomicExchange` at `.Sequential` for both outcomes.
+    SeqCompareExchange,
+    /// `seq_fetch_add(at, by, ..)` of `atomic.lus`: `AtomicAdd` at
+    /// `.Sequential`.
+    SeqFetchAdd,
+    /// `seq_fetch_sub(at, by, ..)` of `atomic.lus`: `AtomicSub` at
+    /// `.Sequential`.
+    SeqFetchSub,
     /// `read(T, at, part, device)` of `device.lus`: a volatile load of each
     /// leaf of `T`.
     DeviceRead,
@@ -448,7 +464,7 @@ enum IntegerShape {
 
 impl Row {
     /// Every row that is not of the integers, in order.
-    pub const FIXED: [Row; 42] = [
+    pub const FIXED: [Row; 47] = [
         Row::Alloc,
         Row::AllocArray,
         Row::Resize,
@@ -475,6 +491,11 @@ impl Row {
         Row::AtomicFetchAdd,
         Row::AtomicFetchSub,
         Row::AtomicFence,
+        Row::SeqLoad,
+        Row::SeqStore,
+        Row::SeqCompareExchange,
+        Row::SeqFetchAdd,
+        Row::SeqFetchSub,
         Row::DeviceRead,
         Row::DeviceWrite,
         Row::ProphecyResolve,
@@ -529,6 +550,11 @@ impl Row {
             Row::AtomicFetchAdd => "atomic.fetch_add",
             Row::AtomicFetchSub => "atomic.fetch_sub",
             Row::AtomicFence => "atomic.fence",
+            Row::SeqLoad => "atomic.seq_load",
+            Row::SeqStore => "atomic.seq_store",
+            Row::SeqCompareExchange => "atomic.seq_compare_exchange",
+            Row::SeqFetchAdd => "atomic.seq_fetch_add",
+            Row::SeqFetchSub => "atomic.seq_fetch_sub",
             Row::DeviceRead => "device.read",
             Row::DeviceWrite => "device.write",
             Row::ProphecyResolve => "prophecy.resolve",
@@ -578,6 +604,9 @@ impl Row {
             Row::MoveOutAt | Row::SetAt | Row::AtomicFence => 8,
             Row::Resize | Row::MoveArray | Row::ReadAt | Row::WriteAt => 9,
             Row::CopyBytes => 10,
+            Row::SeqLoad => 11,
+            Row::SeqStore => 12,
+            Row::SeqCompareExchange | Row::SeqFetchAdd | Row::SeqFetchSub => 13,
             Row::AtomicLoad => 14,
             Row::AtomicStore => 18,
             Row::AtomicFetchAdd | Row::AtomicFetchSub => 19,
@@ -867,6 +896,31 @@ impl Externs {
             },
             Row::AtomicFence => Kind::Fence {
                 order: ask.order(0, Order::of_a_fence)?,
+            },
+            // An instruction over a sequential cell takes no order: it is
+            // the instruction at `.Sequential` (`lang.md` 4.10 and 5).
+            Row::SeqLoad => Kind::AtomicLoad {
+                at: 0,
+                order: Order::Sequential,
+            },
+            Row::SeqStore => Kind::AtomicStore {
+                at: 0,
+                value: 1,
+                order: Order::Sequential,
+            },
+            Row::SeqCompareExchange => Kind::AtomicExchange {
+                at: 0,
+                expected: 1,
+                desired: 2,
+                success: Order::Sequential,
+                failure: Order::Sequential,
+                dec: ask.found_and_decision()?,
+            },
+            Row::SeqFetchAdd | Row::SeqFetchSub => Kind::AtomicArith {
+                sub: row == Row::SeqFetchSub,
+                at: 0,
+                by: 1,
+                order: Order::Sequential,
             },
             Row::Address => Kind::Address { at: 1 },
             Row::WithAddress => Kind::WithAddress { at: 1, number: 2 },
