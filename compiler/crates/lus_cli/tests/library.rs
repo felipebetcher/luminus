@@ -129,7 +129,10 @@ const STILL_REPORTS: &[(&str, &[Owed])] = &[
         ],
     ),
     ("heap", &[("LUS4018", "examples/heap.lus:24")]),
-    ("mutex_counter", &[("LUS4018", "examples/mutex_counter.lus:70")]),
+    (
+        "mutex_counter",
+        &[("LUS4018", "examples/mutex_counter.lus:70")],
+    ),
     (
         "table",
         &[
