@@ -174,7 +174,13 @@ the generic body the type counts as `1` (rule 2 of 1.3), and the binder is
 held as its mark says. At an instance where the type is of class `0`, the
 binder holds a fact, and nothing is counted: `held: tracked match
 Writes(order) { .Yes { Q } .No { Unit } }` of `fence` owns a `Q` where the
-order releases, and holds a `Unit` where it does not (section 4.10). A binder
+order releases, and holds a `Unit` where it does not (section 4.10). At an
+instance where the type is of class `*`, a binder written `tracked` holds the
+value at `0`: it only mentions it, and nothing is counted, since a copyable
+value has nothing to count. The class of `T: tracked Type` and of `T: 1
+Type` is "counts as", and not known. So `tracked` on the first and `1` on
+the second are accepted, and read at the instance: the table below calls a
+mark an error only for a class that is known. A binder
 whose type is `Unit` there is left out of the call, and a field of a result
 whose type is `Unit` there is not given: the checker builds the one value of
 `Unit` (section 2.3).
@@ -205,11 +211,11 @@ selects a set of types (rule 2 of 1.3), states the class of a `type`
 | `0` | a type of class `0` | error: it says nothing |
 | `0` | `const T` | error: a key is erased at the call already (section 2.15) |
 | `tracked` | a type of class `1`; a `0 type` whose fields may be used once | the binder owns the value out of the program |
-| `tracked` | a type of a class not known | the same, read at each instance: where the type is of class `0` there, the binder holds a fact |
+| `tracked` | a type of a class not known, `T: tracked Type` included | the same, read at each instance: where the type is of class `0` there, the binder holds a fact, and where it is of class `*` it only mentions the value |
 | `tracked` | a type of class `*` | error: write `0` |
 | `tracked` | a type of class `tracked`, any other type of class `0` | error: it says nothing |
 | `1` | a type of class `*` | a copyable value used once |
-| `1` | a type of a class not known, and not known to be used once | accepted, and checked at each instance |
+| `1` | a type of a class not known, `T: 1 Type` included, and not known to be used once | accepted, and checked at each instance |
 | `1` | a type of class `1`, or known to be used once | error: it says nothing |
 | `1` | a type of class `tracked` or `0` | error: the type is not in the program |
 | `*` | any type | error: a type is `*` by itself or cannot be |
@@ -762,10 +768,10 @@ class `0` is an erased constant: `extern heap: Region;` is the identity of
 the `malloc` allocator.
 
 **What a declaration may not assume.** The assumed types have to be true
-together, because the checker believes them. One shape is always false: a
-declared value of type `Empty`. A declared function whose result is `Empty`
-says that its binders never hold together, as `Not` does. It is how two
-tokens that exclude each other are stated:
+together, because the checker believes them. One shape is always false, and
+is refused: a declared value of type `Empty` (LUS2031). A declared function
+whose result is `Empty` says that its binders never hold together, as `Not`
+does. It is how two tokens that exclude each other are stated:
 
 ```
 extern Red: function (name: Name) -> tracked Type;
@@ -4391,18 +4397,26 @@ as `depth(P)` is computed:
   `Host`, a `Device`, a `Prophecy`, a `Trade`;
 - any other declared type of class `0` is objective: a `ViewLe`, a `PartLe`, an
   `Exposed`;
-- a type of class `*` or `1` is objective: a content only mentions a value of
-  it;
-- a `type` and a tuple type are objective when the type of every field of
-  every constructor is, `Self` counting as one that is;
+- a type of class `*` is objective: a copyable type holds no token;
+- a declared type of class `1` is objective when this list says so. A
+  `Thread(R)` is: `join` is where its result becomes the joiner's. An
+  `Array(T, n)` is objective when `T` is;
+- a `type` and a tuple type of any other class are objective when the type of
+  every field of every constructor is, `Self` counting as one that is. A `Vec`
+  is not: it holds the `Access` to its buffer;
 - a function type holds no token and is objective: a lambda captures nothing
   that is not objective (section 2.5);
 - a `match` that does not reduce is objective when each of its branches is, and
   a call of a definition that does not reduce when its body is;
-- a type variable `T: * Type` or `T: 1 Type` is objective. On any other type
-  variable, and on an application of a variable, `Objective(P)` is not decided,
-  so a generic declaration takes the fact as a parameter, `objective:
-  Objective(P)`, and a call decides it at its `P`.
+- a type variable `T: * Type` is objective. On any other type variable, `T: 1
+  Type`, `T: tracked Type`, `T: 0 Type` or `T: Type`, and on an application of
+  a variable or of a projection, `algebra.Valid(value)`, `Objective(P)` is not
+  decided by looking. A hole of
+  that type then reads the facts `Objective` in scope, the erased variables and
+  fields of that type: each says it of one type, and the hole asks them for
+  what it does not decide, at any depth of `P`. So a generic declaration takes
+  the fact as a parameter, `objective: Objective(P)`, and a call decides it at
+  its `P`.
 
 A type that is not objective is made so under a stamp: `At(Q, v)` is `Q` as a
 thread that has seen `v` holds it (section 4.10). When the hole fails, the
@@ -4667,7 +4681,7 @@ a request for an `Alloc(copy)`, so `memory.free(at = copy)` is LUS4018. A
 **Static memory.** The access to a cell of static memory (section 2.2) is in
 scope in `main` from its first statement, whole, with the content the cell
 starts with, and with no name: with `pub counter = memory.static(value =
-0);` it is `Access(counter, 0)`. A function that reads or writes the cell
+0, T = u64);` it is `Access(counter, 0)`. A function that reads or writes the cell
 takes the access as it takes any other, `read: Access(counter, value, part =
 _)`, and `main` or what `main` called passes it on. Where no access to the
 cell is in scope, a read or a write of it is LUS4018. A constant has no
@@ -4722,7 +4736,7 @@ pub extern spawn: function (
     state: S,
     run: function (state: S, thread: ThreadId, host: Host, root: RootMask(thread))
         -> (host, root, result: R(state)),
-) -> Result(Thread(R(state)), S);
+) -> Result(Thread(R(state)), (back: S, same: Eq(back, state)));
 
 pub extern join: function (R: Type, thread: Thread(R)) -> R;
 ```
@@ -4739,7 +4753,11 @@ pub extern join: function (R: Type, thread: Thread(R)) -> R;
   comes back speaks of the address that went in: an access in the result is
   `Access(state.values, ...)`.
 - `spawn` gives the handle, `.Ok`, or the state back, `.Error`, when no
-  thread could be made.
+  thread could be made. The state comes back as `back`, with the fact that
+  it is the state that was given, `same: Eq(back, state)`. So a token in it
+  is at the address that the caller wrote: after `.Refl = same;` an access
+  in `back` is the access that went in, and the program goes on with it.
+  `halves.lus` sums both halves of its array in `main` there.
 - The thread has a `Host` and a `RootMask` of its own (section 4.8), which
   `run` takes and gives back. They end with the thread. A thread that
   allocates opens its own `Heap` from its `Host`. There is one `malloc`
@@ -4783,10 +4801,10 @@ data: Array(u64, 1000) = [0; 1000];
 (piece = left) = memory.slice(at = data.ref, from = 0, count = 500);
 (piece = right) = memory.slice(at = data.ref, from = 500, count = 500);
 .Ok(value = first) = threads.spawn(state = (values = left), run = count_half) else {
-    .Error(reason = back) { ... }
+    .Error(reason = (back, same)) { ... }
 };                                     // the access to `data` is cut by range, and one range goes
 .Ok(value = second) = threads.spawn(state = (values = right), run = count_half) else {
-    .Error(reason = back) { ... }
+    .Error(reason = (back, same)) { ... }
 };
 (count = a) = threads.join(thread = first);
 (count = b) = threads.join(thread = second);   // the two ranges are back
@@ -4967,6 +4985,13 @@ An `Alloc`, a `Frozen` and a `Device` are found by their address the same
 way, and so are the `Cell`, the `Seen` and the `Turn` of an atomic cell
 (section 4.10). Any other token is found by the arguments that its request
 fixes: a `Stake` by its name, a `Heap` by its type alone.
+
+Two tokens whose types are definitions over one former are told apart by the
+arguments that differ. `Count(id, handles, out)` and `Handle(id, part)` of
+`arc.lus` are both an `Own` of one algebra and one name (section 4.9), and
+differ in the value. A request that fixes that value is answered by one of
+them. A request that leaves it open is answered by both (LUS4020), and the call
+names the one it means: `ghost.join(left = count, right = handle)`.
 
 **Where the search runs.** A request is answered where its statement stands,
 in the order of the statements, with the hypotheses in scope there. So a
@@ -5513,11 +5538,19 @@ pub extern Opened:    function (name: Name, kind: Kind, thread: ThreadId, bound:
 tracked functions of `invariant.lus`, so none of them is code:
 
 ```
-pub Owed = function (kind: Kind, Q: 0 Type) -> Type {
+pub Owed = function (kind: Kind, Q: 0 Type) -> 0 Type {
     match kind {
         .Atomic { Q }
         .Local(_) { Unit }
         .Sequential(_) { Q }
+    }
+};
+
+pub Runs = function (kind: Kind, thread: ThreadId) -> 0 Type {
+    match kind {
+        .Atomic { Unit }
+        .Local(owner) { Eq(owner, thread) }
+        .Sequential(_) { Unit }
     }
 };
 
@@ -5526,7 +5559,8 @@ pub extern create: tracked function (
     Kept: tracked Type,
     kind: Kind, level: Nat, thread: ThreadId, bound: Nat,
     deep: function (name: Name) -> Lt(depth(P(name)), level), above: Lt(level, bound),
-    objective: 0 Owed(kind, function (name: Name) -> Objective(P(name))),
+    runs: Runs(kind, thread),
+    objective: Owed(kind, function (name: Name) -> Objective(P(name))),
     kept: Kept,
     fill: tracked function (name: Name, stake: Stake(name, 1), kept: Kept)
         -> (inside: P(name), left: Left(name)),
@@ -5536,13 +5570,14 @@ pub extern create: tracked function (
 pub extern open: tracked function (name: Name, P: tracked Type, kind: Kind, level: Nat,
                                    thread: ThreadId, bound: Nat,
                                    handle: Invariant(name, P, kind, level), above: Lt(level, bound),
+                                   runs: Runs(kind, thread),
                                    stake: Stake(name, _), mask: Mask(thread, bound))
     -> (inside: P, opened: Opened(name, kind, thread, bound), stake, mask: Mask(thread, level));
 
 pub extern close: tracked function (name: Name, P: tracked Type, kind: Kind, level: Nat,
                                     thread: ThreadId, bound: Nat,
                                     handle: Invariant(name, P, kind, level),
-                                    objective: 0 Owed(kind, Objective(P)),
+                                    objective: Owed(kind, Objective(P)),
                                     opened: Opened(name, kind, thread, bound),
                                     inside: P, mask: Mask(thread, level))
     -> (mask: Mask(thread, bound));
@@ -5550,6 +5585,7 @@ pub extern close: tracked function (name: Name, P: tracked Type, kind: Kind, lev
 pub extern cancel: tracked function (name: Name, P: tracked Type, kind: Kind, level: Nat,
                                      thread: ThreadId, bound: Nat,
                                      handle: Invariant(name, P, kind, level), above: Lt(level, bound),
+                                     runs: Runs(kind, thread),
                                      stake: Stake(name, 1), mask: Mask(thread, bound))
     -> (inside: P, mask);
 
@@ -5575,9 +5611,15 @@ pub extern make_permanent: tracked function (name: Name, stake: Stake(name, 1)) 
   `.Atomic` or `.Sequential` it is `Q`, the fact `Objective(P)`, which the
   checker decides by looking at `P` (section 3.8). Where the kind is `.Local`
   nothing is owed: the binder is a `Unit`, which the checker builds, and the
-  call leaves it out (section 2.3). `Owed` declares the sort `Type`, so its
-  class is not known until the kind is, and the binder writes `0` (rule 2 of
-  1.3).
+  call leaves it out (section 2.3). `Owed` declares the sort `0 Type`: both
+  of its branches are of class `0`, so a binder of that type writes no mark
+  (rule 2 of 1.3).
+- `create`, `open` and `cancel` owe `runs`, of the type `Runs(kind, thread)`:
+  what the thread of the `Mask` owes to the kind of the invariant. Where the
+  kind is `.Local(owner)` it is `Eq(owner, thread)`, which the checker
+  decides. Where it is `.Atomic` or `.Sequential` it is a `Unit`, and the call
+  leaves it out. `close` takes the `Opened`, which records the thread of its
+  `open`.
 - `open` takes the fact, any part of the `Stake`, which it gives back, and a
   `Mask` whose bound is above the level. It gives the content, an `Opened`
   and the `Mask` at the level. Where no `Stake` answers, the `Permanent` of
@@ -5598,6 +5640,7 @@ pub extern make_permanent: tracked function (name: Name, stake: Stake(name, 1)) 
 pub extern open_permanent: tracked function (name: Name, P: tracked Type, kind: Kind, level: Nat,
                                              thread: ThreadId, bound: Nat,
                                              handle: Invariant(name, P, kind, level), above: Lt(level, bound),
+                                             runs: Runs(kind, thread),
                                              permanent: Permanent(name), mask: Mask(thread, bound))
     -> (inside: P, opened: Opened(name, kind, thread, bound), mask: Mask(thread, level));
 
@@ -5647,8 +5690,10 @@ rule. `peek` of section 4.10 opens an `.Atomic` invariant around a load.
 
 **A local invariant.** An invariant of kind `.Local(thread)` is made,
 opened, closed and cancelled with the `Mask` of that thread, and of no
-other: the thread of the `Mask` is the thread of the kind. With the `Mask`
-of another thread the call is an error. Its content is any content: an
+other: the thread of the `Mask` is the thread of the kind. `runs` says so:
+`Runs(.Local(owner), thread)` is `Eq(owner, thread)`. With the `Mask` of
+another thread the equation is not decided, and the call is an error. Its
+content is any content: an
 access goes in as it is. Nothing has to find it closed, so the rule of an
 atomic invariant does not hold of it. Its `Opened` is held across any number
 of instructions, and an `.Atomic` invariant of a lower level is opened and
@@ -5697,9 +5742,35 @@ state of a protocol, a promise. The library builds every kind of it from one
 former, in `ghost.lus`.
 
 **An algebra.** `Algebra(M)` is a record of the library over a type `M` of
-specification data. Its fields are a join, which puts two values together;
-what is valid, the values that may be held; the core, the part of a value
-that is copied; and their laws, which each instance proves.
+specification data. An instance is a value of it, and its laws are fields,
+so an instance is their proof:
+
+```
+pub Algebra = 0 type (M: 0 Type) {
+    pub Algebra(
+        join: function (a: M, b: M) -> M,
+        Valid: function (a: M) -> 0 Type,
+        core: function (a: M) -> M,
+        core_more: function (a: M, b: M) -> M,
+        assoc: function (a: M, b: M, c: M) -> Eq(join(join(a, b), c), join(a, join(b, c))),
+        comm: function (a: M, b: M) -> Eq(join(a, b), join(b, a)),
+        valid_part: function (a: M, b: M, valid: Valid(join(a, b))) -> Valid(a),
+        core_left: function (a: M) -> Eq(join(core(a), a), a),
+        core_twice: function (a: M) -> Eq(core(core(a)), core(a)),
+        core_grows: function (a: M, b: M) -> Eq(core(join(a, b)), join(core(a), core_more(a, b))),
+    ),
+};
+```
+
+- `join` puts two values together: what two holders hold between them.
+- `Valid` says which values may be held. A part of what is valid is valid:
+  `valid_part`.
+- `core` is the part of a value that is copied: it joins the value and
+  changes nothing, and it is its own core. It is a function, so every value
+  has a core. An algebra whose values have nothing to copy has a value that
+  holds nothing, and that is the core of each.
+- `core_more` is what the core of a join has more than the core of its left
+  side: `core_grows`.
 
 ```
 pub extern Name: 0 Type;
@@ -5710,22 +5781,117 @@ pub extern Own: function (M: 0 Type, algebra: Algebra(M), name: Name, value: M) 
 ghost state `name`, in that algebra. It is objective (section 3.8): ghost
 state does not depend on what a thread has seen. A `Name` is erased, and
 nobody builds one. An invariant and an atomic cell have a `Name` each
-(sections 4.8 and 4.10). Four moves, tracked functions of `ghost.lus`, are
-all that is assumed of ghost state:
+(sections 4.8 and 4.10). Six tracked functions of `ghost.lus` are all that
+is assumed of ghost state:
 
-- make a name from a value that is valid, with the `Own` of that value;
-- cut an `Own` of the join of two values into the `Own` of each, and join
-  them back;
-- read that the value of an `Own` is valid;
-- change an `Own` of `a` into an `Own` of `b`, given that whatever is valid
-  with `a` is valid with `b`.
+```
+pub extern make: tracked function (M: 0 Type, algebra: Algebra(M), value: M,
+                                   valid: algebra.Valid(value))
+    -> (name: Name, own: Own(algebra, name, value));
 
-**`Law`.** `Law` is a record of the library that describes a state machine:
-its fields, each a variable, a map, a multiset, a counter or a constant; its
-transitions; and the invariant they keep. A function of the library gives
-the algebra of a `Law`, so a `Law` adds nothing to what is assumed.
-`Token(name, value)` is the `Own` of that algebra: a token that changes only
-as the transitions allow.
+pub extern cut: tracked function (M: 0 Type, algebra: Algebra(M), name: Name, a: M, b: M,
+                                  own: Own(algebra, name, algebra.join(a, b)))
+    -> (left: Own(algebra, name, a), right: Own(algebra, name, b));
+
+pub extern join: tracked function (M: 0 Type, algebra: Algebra(M), name: Name, a: M, b: M,
+                                   left: Own(algebra, name, a), right: Own(algebra, name, b))
+    -> (own: Own(algebra, name, algebra.join(a, b)));
+
+pub extern valid: tracked function (M: 0 Type, algebra: Algebra(M), name: Name, value: M,
+                                    objective: Objective(algebra.Valid(value)),
+                                    own: Own(algebra, name, value))
+    -> (own, fact: algebra.Valid(value));
+
+pub extern update: tracked function (
+    M: 0 Type, algebra: Algebra(M), name: Name, a: M, b: M,
+    framed: function (frame: M, valid: algebra.Valid(algebra.join(a, frame)))
+        -> algebra.Valid(algebra.join(b, frame)),
+    own: Own(algebra, name, a),
+) -> (own: Own(algebra, name, b));
+
+pub extern forget: tracked function (M: 0 Type, algebra: Algebra(M), name: Name, value: M,
+                                     own: Own(algebra, name, value));
+```
+
+- `make` makes a name from a value that is valid, with the `Own` of that
+  value. The name is new: only the type of the `Own` speaks of it.
+- `cut` cuts an `Own` of the join of two values into the `Own` of each, and
+  `join` joins them back. A call of `cut` writes `a` and `b`: nothing is
+  found under the join, which is a field applied (section 2.3).
+- `valid` gives the fact that the value held is valid. It owes `objective`,
+  `Objective(algebra.Valid(value))`. An `Own` is objective, so it goes to any
+  thread as it is, and the fact comes out of it there. With a `Valid` that is
+  an `In(v)`, or that holds one, the fact would carry what one thread has seen
+  to another, which has not seen it. The checker decides `objective` at each
+  algebra and each value by looking at the type, and in a generic body it
+  reads the facts `Objective` in scope (section 3.8).
+- `update` changes an `Own` of `a` into an `Own` of `b`. It owes `framed`:
+  whatever is valid with `a` is valid with `b`, so what the other holders have
+  stays valid. `a` alone is `a` with its core, so there is one case.
+- `forget` ends an `Own`: it takes it and gives nothing. Ghost state is no
+  resource of the machine, so nothing is freed, and what the other holders
+  have stays valid, by `valid_part`. Nothing else ends an `Own`. `count_end`
+  of `arc.lus` gives up this way the count of an `Arc` whose last handle is
+  gone.
+- `copy` is a definition, and nothing more is assumed for it: the core of a
+  value is cut from the value, which stays as it was, by `core_left`.
+
+**`Law`.** `Law(S)` is a record of the library that describes a state machine
+over a type `S`. A value of `S` is a piece of the state: what one holder has
+of it.
+
+```
+pub Law = 0 type (S: 0 Type) {
+    pub Law(
+        join: function (a: S, b: S) -> S,
+        empty: S,
+        Inv: function (state: S) -> 0 Type,
+        Step: function (from: S, to: S) -> 0 Type,
+        plain: Objective(S),
+        assoc: function (a: S, b: S, c: S) -> Eq(join(join(a, b), c), join(a, join(b, c))),
+        comm: function (a: S, b: S) -> Eq(join(a, b), join(b, a)),
+        unit: function (a: S) -> Eq(join(empty, a), a),
+        keeps: function (from: S, to: S, rest: S, step: Step(from, to), inv: Inv(join(from, rest)))
+            -> Inv(join(to, rest)),
+    ),
+};
+
+pub Fits = 0 type (S: 0 Type, law: Law(S), piece: S) {
+    pub Fits(rest: S, holds: law.Inv(law.join(piece, rest))),
+};
+
+pub Token = function (S: 0 Type, law: Law(S), name: Name, piece: S) -> tracked Type {
+    Own(algebra(law), name, piece)
+};
+```
+
+- `join` puts two pieces together, and `empty` is the piece that holds
+  nothing. `Inv` is the invariant, which holds of the whole state. `Step` is
+  the transitions, each from a piece to a piece, and `keeps` says that a
+  transition keeps the invariant, whatever the other pieces are. `plain` says
+  that a piece does not depend on what a thread has seen.
+- `Fits(law, piece)` says that a piece is valid: some rest completes it to a
+  state that the invariant holds of.
+- `algebra(law)` is the algebra of a `Law`, a definition. Its join is that of
+  the pieces, its `Valid` is `Fits`, and the core of every piece is `empty`.
+  Its laws are proved, so a `Law` adds nothing to what is assumed.
+- `Token(law, name, piece)` is the `Own` of that algebra: a token that changes
+  only as the transitions allow. It is cut and joined by `cut` and `join`,
+  `valid` gives its `Fits`, and `forget` ends it.
+- `start(law, state, holds)` makes a new state machine from a whole state that
+  the invariant holds of, and gives its name with the `Token` of the whole
+  state.
+- `step` is one transition. It takes `by: law.Step(from, to)` and a `Token` of
+  `from`, and gives a `Token` of `to`. It owes `stepped: Objective(law.Step(from,
+  to))`: its proof of `framed` is a lambda that captures `by`, and no lambda
+  captures a fact that is not objective (section 2.5).
+- A field of the state is a field of `S`, and its kind is how `join` puts two
+  pieces of it together. `Variable(V)` is a field that one piece holds, with
+  three constructors: `.Free`, `.Held(value)`, and `.Clash`, which two pieces
+  that both hold it join to, and which the invariant of the machine refuses.
+  `variable_join` is its join, and `variable_assoc` and `variable_comm` are
+  proved. A counter is a number whose join adds. The count of handles of
+  `arc.lus` is a `Law` of two fields, a variable and a counter.
 
 **Prophecies.** `prophecy.lus` declares a token for a value that the program
 has not read yet:
@@ -5735,10 +5901,14 @@ pub extern Prophecy: function (V: Type, name: Name, values: List(V)) -> tracked 
 ```
 
 `Prophecy(name, values)` holds the values that it will be resolved with, in
-order. `prophecy.new` makes one, with a new name. An atomic extern whose
-signature takes `Prophecy(name, .Cons(v, rest))` and gives `Prophecy(name,
-rest)` resolves `v` to the value it reads. A prophecy is resolved with a
-value that runs, or with an erased value that reads no prophecy.
+order. `prophecy.new` makes one, with a new name and a new list. An atomic
+extern whose signature takes `Prophecy(name, .Cons(v, rest))` and gives
+`Prophecy(name, rest)` resolves `v` to the value it reads. A prophecy is
+resolved with a value that runs, or with an erased value that reads no
+prophecy. `prophecy.resolve` is the first of the two: it takes a `value` in
+the program and the `Prophecy`, and gives the fact that the next value is
+`value`, with the `Prophecy` of the rest. It runs, and it is no instruction
+(section 5).
 
 **`Trade`.** A `Trade(Give, Get, bound)` is a token of `trade.lus`: whoever
 gives a `Give` gets a `Get`, once. It is a declared type, with two tracked
@@ -6118,15 +6288,15 @@ Three formers say what an instruction gives by its order. The order is
 closed at every call, so each is one of its two branches there:
 
 ```
-pub Did = function (order: Order, released: View, thread: ThreadId) -> Type {
+pub Did = function (order: Order, released: View, thread: ThreadId) -> 0 Type {
     match Writes(order) { .No { Releases(released, thread) } .Yes { Unit } }
 };
 
-pub Carries = function (order: Order, released: View, now: View, wrote: View) -> Type {
+pub Carries = function (order: Order, released: View, now: View, wrote: View) -> 0 Type {
     match Writes(order) { .No { ViewLe(released, wrote) } .Yes { ViewLe(now, wrote) } }
 };
 
-pub Acquired = function (order: Order, seen: View, now: View, thread: ThreadId) -> Type {
+pub Acquired = function (order: Order, seen: View, now: View, thread: ThreadId) -> 0 Type {
     match Reads(order) { .No { Acquires(seen, thread) } .Yes { ViewLe(seen, now) } }
 };
 ```
@@ -6140,9 +6310,9 @@ pub Acquired = function (order: Order, seen: View, now: View, thread: ThreadId) 
   thread: with `.Acquire` the thread has seen that view, and with no
   `.Acquire` it will have, once it acquires.
 
-Each declares the sort `Type`, so a call of one is of a class that is not
-known until the order is, and a binder of that type writes `0` (rule 2 of
-1.3).
+Each declares the sort `0 Type`: every branch is a fact or `Unit`. So a call
+of one that does not reduce is of class `0`, and a binder of that type writes
+no mark (rule 2 of 1.3).
 
 ```
 pub extern load: function (
@@ -6154,7 +6324,7 @@ pub extern load: function (
 ) -> (got: u64, r: Write, now: View,
       cell, seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLe(before, now),
       wrote: Wrote(id, r, got),
-      read: 0 Acquired(order, view(r), now, thread),
+      read: Acquired(order, view(r), now, thread),
       mask);
 
 pub extern store: function (
@@ -6162,13 +6332,13 @@ pub extern store: function (
     id: Name, rule: function (value: u64) -> Phase, old: 0 u64, w: Write,
     part: Part, thread: ThreadId, bound: Nat, before: View, released: View,
     cell: Cell(at, id, rule, old, w), seen: Seen(at, id, part), turn: Turn(at, id, w), saw: In(before),
-    did: 0 Did(order, released, thread),
+    did: Did(order, released, thread),
     mask: Mask(thread, bound),
 ) -> (next: Write, now: View,
       cell: Cell(at, id, rule, value, next), seen: At(Seen(at, id, part), now), saw: In(now),
       turn: At(TurnOf(at, id, rule, value, next), now),
       wrote: Wrote(id, next, value), after: ViewLe(before, now), behind: ViewLe(view(next), now),
-      carries: 0 Carries(order, released, now, view(next)),
+      carries: Carries(order, released, now, view(next)),
       mask);
 
 pub Exchanged = function (
@@ -6183,12 +6353,12 @@ pub Exchanged = function (
              cell: Cell(at, id, rule, desired, next),
              above: ViewLe(view(w), view(next)), wrote: Wrote(id, next, desired),
              turn: At(TurnOf(at, id, rule, desired, next), now),
-             carries: 0 Carries(success, released, now, view(next)),
-             read: 0 Acquired(success, view(next), now, thread))
+             carries: Carries(success, released, now, view(next)),
+             read: Acquired(success, view(next), now, thread))
         }
         .No {
             (r: Write, cell: Cell(at, id, rule, value, w), wrote: Wrote(id, r, found),
-             read: 0 Acquired(failure, view(r), now, thread))
+             read: Acquired(failure, view(r), now, thread))
         }
     }
 };
@@ -6199,7 +6369,7 @@ pub extern compare_exchange: function (
     part: Part, thread: ThreadId, bound: Nat, before: View, released: View,
     open: Eq(rule(expected), .Open),
     cell: Cell(at, id, rule, value, w), seen: Seen(at, id, part), saw: In(before),
-    did: 0 Did(success, released, thread),
+    did: Did(success, released, thread),
     mask: Mask(thread, bound),
 ) -> (found: u64, ok: Dec(Eq(found, expected)), now: View,
       seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLe(before, now),
@@ -6214,7 +6384,7 @@ pub extern fetch_add: function (
     open: Eq(rule(value), .Open),
     fits: Lt(add(nat(value), nat(by)), pow2(64)),
     cell: Cell(at, id, rule, value, w), seen: Seen(at, id, part), saw: In(before),
-    did: 0 Did(order, released, thread),
+    did: Did(order, released, thread),
     mask: Mask(thread, bound),
 ) -> (old: u64, same: Eq(old, value), new: 0 u64, added: Eq(nat(new), add(nat(value), nat(by))),
       next: Write, now: View,
@@ -6222,8 +6392,8 @@ pub extern fetch_add: function (
       seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLe(before, now),
       above: ViewLe(view(w), view(next)), wrote: Wrote(id, next, new),
       turn: At(TurnOf(at, id, rule, new, next), now),
-      carries: 0 Carries(order, released, now, view(next)),
-      read: 0 Acquired(order, view(next), now, thread),
+      carries: Carries(order, released, now, view(next)),
+      read: Acquired(order, view(next), now, thread),
       mask);
 ```
 
@@ -6379,8 +6549,8 @@ peek = function (at: Ref(u64), id: Name, name: Name, level: Nat, thread: ThreadI
 accessed with `.Sequential` only (section 4.8). An access at `.Sequential`
 of such a cell reads the last write, so the cell has one state with no rule.
 
-A `.Relaxed` load never passes a later store: section 5 says what the
-compiler puts after it.
+A read whose order does not acquire never passes a later store: section 5
+says what the compiler puts after it.
 
 ## 5. Compilation
 
@@ -6540,9 +6710,12 @@ definition and every tracked function. After that:
   `fence` is a fence. The orders are those of C11: `.Relaxed`, `.Acquire`,
   `.Release`, `.AcquireRelease` for `acq_rel` and `.Sequential` for
   `seq_cst`;
-- a `.Relaxed` load never passes a later store. On Arm, POWER and RISC-V the
-  compiler puts a branch on the value loaded right after the load, and after
-  the read of a `.Relaxed` instruction that reads and writes. The branch is
+- a read whose order does not acquire never passes a later store. It is a
+  read at an order with `Reads(order)` at `.No` (section 4.10): a `.Relaxed`
+  load, and the read of a `fetch_add`, of a `fetch_sub` and of a
+  `compare_exchange` at `.Relaxed` or at `.Release`, where `success` or
+  `failure` is one of the two. On Arm, POWER and RISC-V the compiler puts a
+  branch on the value read right after each such instruction. The branch is
   written in assembly, so the optimizer neither drops it nor moves a store
   over it. On x86 nothing is put;
 - `*` values are copied bit by bit, and values of class `1` are moved. No
@@ -6578,11 +6751,19 @@ definition and every tracked function. After that:
     `memcpy`, and `freeze_bytes` a load, a `freeze` and a store. `bytes_of`
     and `value_at` give the word they are given, `bytes.number` and
     `bytes.value` the eight bits they are given, and a read of an integer
-    over the bytes of an address is a plain load. `puts` and
-    `exit` are calls to the C functions of those names. `spawn` and `join`
-    are lowered per state and result over `pthread_create` and
-    `pthread_join`, with one block from `malloc` for the state and the
-    result of the thread. The atomic instructions and the two of
+    over the bytes of an address is a plain load. Where a `Byte` is `i8`,
+    `bytes.value` is a `freeze` of those bits, which is no instruction.
+    `prophecy.resolve` is in the table and emits nothing: its `value` is
+    computed, and not used. `puts` and `exit` are calls to the C functions
+    of those names. `spawn` and `join` are lowered per state and result
+    over `pthread_create` and `pthread_join`, with one block from `malloc`
+    for each thread. The block holds the handle that the system gives the
+    thread, the code address of `run`, the state, and the place of the
+    result. `spawn` allocates it, and the `Thread(R)` is its address: the
+    new thread runs `run` on the state and stores the result in the block.
+    `join` waits for the thread, loads the result and frees the block.
+    Where `malloc` or `pthread_create` fails, `spawn` frees the block and
+    gives the state back, `.Error`. The atomic instructions and the two of
     `device.lus` are above;
   - an external **symbol** with the C calling convention, when it is not:
     anything a program declares. It receives its arguments in the program
@@ -6630,22 +6811,22 @@ All of it is `extern` declarations plus definitions. The library is in
 
 | File | Contents |
 |---|---|
-| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`, `Eq`, `sym`, `trans`, `cast`, `cong`, `Option`, `Result`, `Dec`, `Maybe`, `Bool`, `NoSize`, `Nat`, `add`, `sub`, `half`, `pow2`, `Le`, `Lt`, `Int` with its functions and orders, `Acc`, `wf_nat`, `Lex`, `wf_lex`, `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, `Content`, `Full`, `contents`, `content_at`, `update`, `Array`, `Splits`, `depth`, `Objective`, lemmas with proofs, `append_take_drop` among them, and the ten lemmas of the content of a piece of an array (section 2.10): `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update` and `update_same`. `std.prelude`, always in scope |
+| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`; `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`; `Int`, `int_diff`, `int_neg`, `magnitude`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Array`, `Content`, `Full`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the ten lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update` and `update_same`. Every lemma has its proof. `std.prelude`, always in scope |
 | `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `nat_bound`, `int_bound_low` and `int_bound_high`, and `nat_inj` and `int_inj`; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift` and `ShiftedRight`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap` (section 2.11). `std.machine`, always in scope |
-| `memory.lus` | `Ref`, `Part` with its functions and orders, `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write`, `set` and their forms at an index, `read_at`, `move_out_at`, `write_at`, `set_at`; `array_len`, `size`, `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses; `eq_ref`, `address`, `with_address`, `Exposed`, `expose`, `from_exposed`; the moves of the checker and the five facts (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
+| `memory.lus` | `Ref`; `Part`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write`, `set` and their forms at an index, `read_at`, `move_out_at`, `write_at`, `set_at`; `array_len`, `size`, `align`, `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Host`, `Str`, `puts`, `exit`, `abort`, `open_heap`, `close_heap` |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend` |
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the `Alloc` of each node, and that the search builds; and `Stack` with `empty`, `push`, `pop`, `drain`, `free` |
 | `threads.lus` | `Thread(R)`, `spawn`, `join` (section 4.2) |
-| `invariant.lus` | `ThreadId`, `first`, `Kind`, `Invariant`, `Stake`, `Permanent`, `RootMask`, `Mask`, `Above`, `Opened`; `take_mask`, `give_mask`; `Owed`, and `create`, `open`, `close`, `cancel`, `make_permanent`; the moves of the checker `split_stake`, `join_stake` and `open_permanent` (section 4.8) |
-| `ghost.lus` | `Name`, `Algebra`, `Own` with its four moves, `Law`, `Token` (section 4.9) |
-| `prophecy.lus` | `Prophecy` and `new` (section 4.9) |
+| `invariant.lus` | `ThreadId`, `first`, `Kind`, `Invariant`, `Stake`, `Permanent`, `RootMask`, `Mask`, `Above`, `Opened`; `take_mask`, `give_mask`; `Owed`, `Runs`, and `create`, `open`, `close`, `cancel`, `make_permanent`; the moves of the checker `split_stake`, `join_stake` and `open_permanent` (section 4.8) |
+| `ghost.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Fits`, `algebra`, `Token`, `start`, `step`; `Variable`, `variable_join`, `variable_assoc`, `variable_comm` (section 4.9) |
+| `prophecy.lus` | `Prophecy`, `new` and `resolve` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
 | `atomic.lus` | `Order`, `Reads`, `Writes`; `View`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub` (section 4.10) |
-| `bytes.lus` | `Byte`, `number`, `piece`, `value`, `value_number`; `to_bytes`, `bytes_len`, `content_bytes`, `Valid`, `from_bytes`, `from_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `aligned_bytes`; the three moves of the checker `as_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `freeze_bytes`; `Unaligned`, `unaligned_size`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
+| `bytes.lus` | `Byte`, `number`, `piece`, `value`, `value_number`; `to_bytes`, `bytes_len`, `content_bytes`, `Valid`, `from_bytes`, `from_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the three moves of the checker `as_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`, `freeze_bytes`; `Unaligned`, `unaligned_size`, `unaligned_align`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
 | `device.lus` | `Device`, `read`, `write` (section 4.2) |
-| `dlist.lus` | a doubly linked list. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the `Alloc` of every node are in a list that the header holds `tracked`, so the header is two words and a node three |
+| `dlist.lus` | a doubly linked list of `u64`: `DList`, with `empty`, `free`, `push_front`, `pop_front`, `push_back` and `pop_back`. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the `Alloc` of every node are in a list that the header holds `tracked`, so the header is two words and a node three |
 | `mutex.lus` | a mutex over a flag and a cell. The flag is an atomic cell whose rule makes 0 `.Open` and every other value `.Held`. Its `Cell` is in an `.Atomic` invariant, with what the mutex protects, a token of some type `P`, under the view of the write of 0, while the mutex is free. `rule`, the rule of the flag; `Guarded`, what a state of the flag guards; `Inside`, the content of the invariant; `Guard`, the `Turn` of the flag with the `In` of the write that took the mutex; `make`; `lock`, a compare and exchange at `.Acquire` in a loop, which gives the `P` and the guard; `unlock`, which takes the guard and the `P`, and is a store at `.Release`; `cancel`, which takes the whole `Stake` and the whole `Seen`, and gives the access to the flag back, with what it guarded; `was_free` and `was_taken`, which take that apart by whether the flag held 0 (section 4.10) |
 | `arc.lus` | a shared handle over a block of a count and a value. The count is an atomic cell whose value 0 is `.Final` and whose every other value is `.Open`, in an `.Atomic` invariant with the count of the handles in ghost state. A handle holds a part of the `Stake`, of the `Seen` of the count, of the access to the value and of the `Alloc`. `new`; `clone`, a compare and exchange at `.Relaxed` in a loop with a checked add, which gives `.None` where the count is full; `get`; `drop`, a subtract at `.Release`, and on the last handle a fence at `.Acquire`, a `cancel`, an `unshare` and a `free` (section 4.10) |
 
@@ -6654,6 +6835,20 @@ heap, and makes and frees a `Vec`. `binary_search.lus` is binary search
 over an array behind an address, generic in `T` with an `Ord` as a
 key, next to `binary_search.c`, the same program in C copied unchanged from
 Rosetta Code. The C file is what the compiled loop is measured against.
+
+| Program | What it shows |
+|---|---|
+| `widths.lus` | one use of each integer type, of each operator and of each conversion (sections 2.11 and 2.12) |
+| `counter.lus` | a counter in a cell of static memory (section 2.2) |
+| `table.lus` | a table that the checker builds, read from two functions (section 2.15) |
+| `exposed.lus` | an address that goes through a number and comes back (section 2.10) |
+| `tagged.lus` | a tag in the low bit of an address, proved free (section 2.10) |
+| `words.lus` | a `u64` read as eight bytes, and read as a `u64` again (section 2.10) |
+| `files.lus` | C's files, through two declared functions (below) |
+| `halves.lus` | the two halves of an array, summed by `main` and by a thread it makes, and by `main` alone where `spawn` gives the state back (section 4.2) |
+| `flag.lus` | a flag that one thread sets when it ends, and that another waits for (section 4.10) |
+| `mutex_counter.lus` | two threads that add one to a counter, under a mutex (section 4.10) |
+| `arc_shared.lus` | one value, shared by four threads through an `Arc` (section 4.10) |
 
 The pattern for machine operations is always the same: a proof of "no
 overflow" as an erased argument, and a tuple result carrying the equality
@@ -6832,7 +7027,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2028 | a closed computation without `const` | The subterm: "`crc_step(crc = 255)` depends on nothing: write `const crc_step(crc = 255)` for the checker to compute it, or give it an input". |
 | LUS2029 | a `const` is stuck | The head that stopped it, and what it is: "stuck at `input`, a parameter", "stuck at `puts`, an extern with no equation", "stuck at `spin`, which may not end". |
 | LUS2030 | a key given a term that is not closed | The key and the variable of the program the term mentions: "`n` is a key: give it a constant". For an instance, the instances of that type in scope: "`ord` is a key: give it an instance, `ord = ord.of_u64`". |
-| LUS2031 | a declared or top-level value of class `1` | The declaration or the definition, and its type, of class `1` or `tracked`. Each mention would be a fresh value used once, from nothing; a module that hands out a resource writes a function. |
+| LUS2031 | a declared value that nothing can give | The declaration or the definition, and its type. A declared or top-level value of class `1` or `tracked`: each mention would be a fresh value used once, from nothing; a module that hands out a resource writes a function. A declared value of type `Empty`: it would prove anything (section 2.2). |
 | LUS2032 | a binding takes a name already in scope | The name and where it was bound: "`x` already exists: write `mut x = e`". There is no shadowing (section 2.7). |
 | LUS2033 | a function the checker runs has a binder in the program that is not `const` | The function and the binder: "`f` runs in the checker: write `x: const u64`" (section 2.15). |
 | LUS2034 | a write to a constant, or a call the checker runs, on a path that depends on the input | The write or the call, and the `match` on a value of the program or the loop that runs around it (section 2.15). |
