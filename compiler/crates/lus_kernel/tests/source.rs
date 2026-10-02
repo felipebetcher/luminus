@@ -667,8 +667,10 @@ fn over_cells(rest: &str) -> String {
 }
 
 /// The program is refused for a list that is not of the length of its
-/// array, and for nothing else: by the checker, with the one type mismatch
-/// of that list (LUS2001), which leaves the kernel nothing to read, or by
+/// array, and for nothing else: by the checker, with the one error of that
+/// list, the length it owes (LUS3001 or LUS3002) or a type mismatch where
+/// the list has no length the checker reads (LUS2001), which leaves the
+/// kernel nothing to read, or by
 /// the kernel, which refuses `f` for a type that is not the one its place
 /// asks for. Either way the two checkers agree that the program is wrong;
 /// the rule of the kernel alone is asked of terms built by hand, in
@@ -684,8 +686,10 @@ fn wrong_length_over(prelude: &str, text: &str) {
     match judged_over(prelude, text) {
         Err(shown) => {
             let one = matches!(shown.as_slice(), [only]
-                if only.starts_with("LUS2001: expected `Array(")
-                    && only.contains("found `List("));
+                if (only.starts_with("LUS2001: expected `Array(")
+                    && only.contains("found `List("))
+                    || ((only.starts_with("LUS3001: ") || only.starts_with("LUS3002: "))
+                        && only.contains("owes that its length is")));
             assert!(one, "{}", shown.join("\n"));
         }
         Ok(refused) => {
