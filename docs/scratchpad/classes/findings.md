@@ -172,6 +172,29 @@ Found by the sixth pass, and not fixed:
 
 ## `compiler/`, taken by the next agent of the core lane
 
+- **Operators as calls, where they still fail** (each has a test or a
+  fixture case kept aside with this reason):
+  1. an operator in a lambda given to a key is LUS2016
+     (`ord = .Ord(lt = function (a, b) { a < b }, ..)` at a call);
+  2. `const` of a comparison is LUS9003, "an id that this store does not
+     hold" (`const { lt(a = 3, b = 4, ..) }`, `const { three < 4 }`);
+  3. `/`, `%` or `add_wrap` in a branch of a `match` is LUS9003
+     (`match o { .Yes { v / 2 } .No { 0 } }`); `+` and `^` pass;
+  4. a division after a binding with exits is refused by the kernel as a
+     mismatch, and inside a `loop` as "the wrong number of arguments"
+     (`.No(refutation = differ) = n == 0 else { .Yes { n } }; n / 2`);
+  5. an operator on two literals has no type even where one is expected
+     (`limit: u64 = const { 4000 + 96 }`, the example of 2.15), LUS2002;
+  6. `const` does not compute an exact operation: LUS2029, "stuck at
+     `add_exact`, an extern with no equation";
+  7. the check is exponential in the number of statements `match
+     f(closed) == literal { .Yes { } .No { puts(..); } };` in a row (six
+     take 0.3 s, eight 7.9 s, ten over 200 s): `main` of `widths.lus`,
+     85 s, and the `library` suite takes 140 s for it;
+  8. LUS2028 names the wrong term (`0` for a loop state); the LUS3001 of
+     a division by a variable prints its goal as `Empty`, not
+     `NotZero(b)`.
+
 - **Since the operators are calls of `machine.lus`**: the old path of an
   operator stays in `hoist.rs` and `top.rs` (`add_u64`, `sub_u64`,
   `half_u64`, `lt_u64`, `eq_u64`, `succ_u64`, `add_u64_checked`,
