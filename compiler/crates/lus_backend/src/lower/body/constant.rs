@@ -196,7 +196,7 @@ impl Lowering<'_> {
     /// What the place of a constant holds: the layout of its type. A value
     /// of a type of no size takes no byte, and has an address all the same,
     /// as the cell of a local has.
-    fn constant_lay(
+    pub(super) fn constant_lay(
         &mut self,
         leaves: &mut Leaves,
         depth: Lvl,

@@ -13,9 +13,9 @@ use lus_backend::rir::build::Builder;
 use lus_backend::rir::parse::parse_program;
 use lus_backend::rir::verify::{CPlace, Count, RirError, RirErrorKind, Want, verify};
 use lus_backend::rir::{
-    Block, BlockId, CArg, CType, CtorDef, DataDef, DataId, Datum, End, FuncId, Function,
-    FunctionFacts, Inst, Lay, LayoutId, Op, Order, ParamFacts, Program, StringId, Symbol, SymbolId,
-    Ty, ValueId, VariantDef, VariantId,
+    Block, BlockId, CArg, CType, CtorDef, DataDef, DataId, Datum, DeclaredId, End, FuncId,
+    Function, FunctionFacts, Inst, Lay, LayoutId, Op, Order, ParamFacts, Program, StringId, Symbol,
+    SymbolId, Ty, ValueId, VariantDef, VariantId,
 };
 
 // ---- helpers --------------------------------------------------------------
@@ -2399,6 +2399,27 @@ fn a_symbol_the_program_does_not_have_is_reported() {
             Some(0),
             Some(0),
             RirErrorKind::UnknownSymbol(SymbolId::new(0))
+        )
+    );
+}
+
+#[test]
+fn a_declared_value_the_program_does_not_have_is_reported() {
+    let built = with_insts(
+        Vec::new(),
+        vec![Inst {
+            results: vec![ValueId::new(0)],
+            op: Op::ConstDeclared(DeclaredId::new(1)),
+        }],
+        End::Return(Vec::new()),
+    );
+    assert_eq!(
+        one_of(&built),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::UnknownDeclared(DeclaredId::new(1))
         )
     );
 }

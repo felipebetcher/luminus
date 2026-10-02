@@ -1,0 +1,73 @@
+// declared.rir
+// What it shows: two declared values, each a data symbol the program names
+// and does not define. `declared NAME` is the address the linker gives it,
+// and what is there is read and written with volatile accesses of its width.
+// Two stores of one value stay two, and a load nothing reads stays a load.
+// What it stands for: `extern UART0: Ref(u64);` (lang.md 2.2 and 5), with
+// `read` and `write` of device.lus.
+// What it prints: 7, then 3. `declared.c` defines the two symbols.
+
+variant Dec { yes; no; }
+symbol putchar(int) -> int
+declared port: i64
+declared status: i32
+
+// Prints an i64 in decimal, with no line end. There is no `div` op, so ten is
+// taken away again and again: what is left under ten is the last digit, and
+// the count of the subtractions is the rest of the number, printed by one
+// recursive call.
+function print_u64(v0: i64) -> () {
+b0(v0: i64):
+    v1 = const 0
+    jump b1(v0, v1)
+b1(v2: i64, v3: i64):
+    v4 = const 10
+    v5 = compare ult i64 v2, v4 : Dec
+    switch v5 { yes => b2, no => b3 }
+b2():
+    v6 = const 0
+    v7 = compare eq i64 v3, v6 : Dec
+    switch v7 { yes => b4, no => b5 }
+b3():
+    v8 = int subnuw i64 v2, v4
+    v9 = const 1
+    v10 = int addnuw i64 v3, v9
+    jump b1(v8, v10)
+b4():
+    v11 = const 48
+    v12 = int addnuw i64 v2, v11
+    v13 = callsymbol putchar(v12)
+    return
+b5():
+    call print_u64(v3)
+    jump b4()
+}
+
+// The number and a line end.
+function print_line(v0: i64) -> () {
+b0(v0: i64):
+    call print_u64(v0)
+    v1 = const 10
+    v2 = callsymbol putchar(v1)
+    return
+}
+
+function start() -> () {
+b0():
+    v0 = declared port
+    v1 = const 7
+    store volatile v0, v1
+    store volatile v0, v1
+    v2 = load volatile v0 : i64
+    v3 = load volatile v0 : i64
+    call print_line(v3)
+    v4 = declared status
+    v5 = const i32 3
+    store volatile v4, v5
+    v6 = load volatile v4 : i32
+    v7 = convert i32 to i64 v6
+    call print_line(v7)
+    return
+}
+
+main = start

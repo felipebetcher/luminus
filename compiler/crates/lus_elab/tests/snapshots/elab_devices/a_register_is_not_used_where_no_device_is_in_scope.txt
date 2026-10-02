@@ -1,0 +1,7 @@
+error[LUS4018]: there is no access here: no `device.Device(UART0, _)` is in scope for `device`
+ --> main.lus:8:5
+  |
+8 |     device.write(at = UART0, value = byte);
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = binder: device
+  = request: device.Device(UART0, _)

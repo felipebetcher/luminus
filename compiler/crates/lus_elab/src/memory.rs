@@ -2602,6 +2602,8 @@ pub fn gives_back(by: Option<&str>) -> bool {
                     "join_alloc",
                     "split_stake",
                     "join_stake",
+                    "split_device",
+                    "join_device",
                     "split_seen",
                     "join_seen",
                     "spread",

@@ -5025,6 +5025,11 @@ pub extern read: function (T: * Type, at: Ref(T), part: Part, device: Device(at,
 
 pub extern write: function (T: * Type, at: Ref(T), part: Part, device: Device(at, part), value: T)
     -> (device);
+
+pub extern split_device: tracked function (T: Type, at: Ref(T), p: Part, q: Part,
+    device: Device(at, part_sum(p, q))) -> (left: Device(at, p), right: Device(at, q));
+pub extern join_device: tracked function (T: Type, at: Ref(T), p: Part, q: Part,
+    left: Device(at, p), right: Device(at, q)) -> (device: Device(at, part_sum(p, q)));
 ```
 
 A declared value whose type is a `Ref(T)`, `extern UART0: Ref(u64);`, is a
@@ -5645,8 +5650,9 @@ with no rule of its own.
 **The moves of the checker.** Each thing the checker does to a token is a
 call that it writes of a `tracked function` declared in `memory.lus`, in
 `bytes.lus` for the three that go between a cell and its bytes, in
-`invariant.lus` for the two of a `Stake` and for `open_permanent`, and in
-`atomic.lus` for the two of a `Seen`. So the kernel
+`invariant.lus` for the two of a `Stake` and for `open_permanent`, in
+`device.lus` for the two of a `Device`, and in `atomic.lus` for the two of
+a `Seen`. So the kernel
 counts it as any call, and what the library assumes of memory is in the
 types of those declarations (section 0). The cell of a local, the
 address of a field and the cut of a record by field, with its mend, are
@@ -5660,6 +5666,7 @@ built in, and are no declaration.
 | `split_alloc`, `join_alloc` | splits an `Alloc` by part, and joins two parts |
 | `split_stake`, `join_stake` | splits a `Stake` by part, and joins two parts. These two are of `invariant.lus` (section 4.8) |
 | `open_permanent` | opens an invariant with its `Permanent`, where no `Stake` answers. It is of `invariant.lus` (section 4.8) |
+| `split_device`, `join_device` | splits a `Device` by part, and joins two parts. These two are of `device.lus` (section 4.2) |
 | `split_seen`, `join_seen` | splits a `Seen` by part, and joins two parts. These two are of `atomic.lus` (section 4.10) |
 | `cut`, `mend` | cuts an access to an array by range, and mends it |
 | `as_cell`, `as_array` | goes between the access to an array of one cell and the access to that cell |
@@ -7260,7 +7267,7 @@ All of it is `extern` declarations plus definitions. The library is in
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
 | `atomic.lus` | `Order`, `Reads`, `Writes`; `View`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub` (section 4.10) |
 | `bytes.lus` | `Byte`, `number`, `piece`, `value`, `value_number`; `to_bytes`, `bytes_len`, `content_bytes`, `Valid`, `from_bytes`, `from_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the three moves of the checker `as_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`, `freeze_bytes`; `Unaligned`, `unaligned_size`, `unaligned_align`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
-| `device.lus` | `Device`, `read`, `write` (section 4.2) |
+| `device.lus` | `Device`, `read`, `write`, `split_device`, `join_device` (section 4.2) |
 | `dlist.lus` | a doubly linked list of `u64`: `DList`, with `empty`, `free`, `push_front`, `pop_front`, `push_back` and `pop_back`. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the `Alloc` of every node are in a list that the header holds `tracked`, so the header is two words and a node three |
 | `mutex.lus` | a mutex over a flag and a cell. The flag is an atomic cell whose rule makes 0 `.Open` and every other value `.Held`. Its `Cell` is in an `.Atomic` invariant, with what the mutex protects, a token of some type `P`, under the view of the write of 0, while the mutex is free. `rule`, the rule of the flag; `Guarded`, what a state of the flag guards; `Inside`, the content of the invariant; `Guard`, the `Turn` of the flag with the `In` of the write that took the mutex; `make`; `lock`, a compare and exchange at `.Acquire` in a loop, which gives the `P` and the guard; `unlock`, which takes the guard and the `P`, and is a store at `.Release`; `cancel`, which takes the whole `Stake` and the whole `Seen`, and gives the access to the flag back, with what it guarded; `was_free` and `was_taken`, which take that apart by whether the flag held 0 (section 4.10) |
 | `arc.lus` | a shared handle over a block of a count and a value. The count is an atomic cell whose value 0 is `.Final` and whose every other value is `.Open`, in an `.Atomic` invariant with the count of the handles in ghost state. A handle holds a part of the `Stake`, of the `Seen` of the count, of the access to the value and of the `Alloc`. `new`; `clone`, a compare and exchange at `.Relaxed` in a loop with a checked add, which gives `.None` where the count is full; `get`; `drop`, a subtract at `.Release`, and on the last handle a fence at `.Acquire`, a `cancel`, an `unshare` and a `free` (section 4.10) |

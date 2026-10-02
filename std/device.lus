@@ -20,7 +20,7 @@
 // Each is kept as it is written: none is dropped, merged with another or moved
 // over another.
 
-(Ref, Part) = std.memory;
+(Ref, Part, part_sum) = std.memory;
 
 pub extern Device: function (T: Type, at: Ref(T), part: Part = 1) -> tracked Type;
 
@@ -34,3 +34,26 @@ pub extern read: function (T: * Type, at: Ref(T), part: Part, device: Device(at,
 // relies on.
 pub extern write: function (T: * Type, at: Ref(T), part: Part, device: Device(at, part), value: T)
     -> (device);
+
+// By part, as an access is: a Device is split into two of the same register
+// whose parts sum to its part, and two are joined into one. They are moves of
+// the checker, as `split_alloc` and `join_alloc` of memory.lus are: it writes
+// them where a request takes a part of a Device, or asks more than one of the
+// parts in scope has (lang.md 4.6). A Device holds nothing, so there is
+// nothing to ask of T.
+pub extern split_device: tracked function (
+    T: Type,
+    at: Ref(T),
+    p: Part,
+    q: Part,
+    device: Device(at, part_sum(p, q)),
+) -> (left: Device(at, p), right: Device(at, q));
+
+pub extern join_device: tracked function (
+    T: Type,
+    at: Ref(T),
+    p: Part,
+    q: Part,
+    left: Device(at, p),
+    right: Device(at, q),
+) -> (device: Device(at, part_sum(p, q)));

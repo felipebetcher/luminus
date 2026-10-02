@@ -89,6 +89,7 @@ fn the_folder_holds_the_programs() {
             "binary_search",
             "closure",
             "cycle_many_results",
+            "declared",
             "exit_status",
             "facts",
             "hello",

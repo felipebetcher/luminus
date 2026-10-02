@@ -545,6 +545,7 @@ impl<'a> Func<'a> {
             | Op::ConstNull
             | Op::ConstString(_)
             | Op::ConstData(_)
+            | Op::ConstDeclared(_)
             | Op::ConstCode(_)
             | Op::SizeOf(_)
             | Op::Make { .. } => Ok(()),
@@ -2626,6 +2627,15 @@ fn constants(
                         return Err(broken(format!("no constant has the id {}", id.index())));
                     }
                     Constant::Fixed(vec![format!("@d.{}", id.index())])
+                }
+                Op::ConstDeclared(id) => {
+                    let Some(declared) = program.declared(*id) else {
+                        return Err(broken(format!(
+                            "no declared value has the id {}",
+                            id.index()
+                        )));
+                    };
+                    Constant::Fixed(vec![format!("@{}", declared.name)])
                 }
                 Op::ConstCode(id) => {
                     let callee = program

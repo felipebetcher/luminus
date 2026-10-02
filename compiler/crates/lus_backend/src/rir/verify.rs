@@ -105,8 +105,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use super::{
-    BlockId, CArg, CType, DataId, Datum, End, FuncId, Function, Lay, LayoutId, LeavesError, Op,
-    Order, Program, StringId, SymbolId, Ty, ValueId, VariantDef, VariantId,
+    BlockId, CArg, CType, DataId, Datum, DeclaredId, End, FuncId, Function, Lay, LayoutId,
+    LeavesError, Op, Order, Program, StringId, SymbolId, Ty, ValueId, VariantDef, VariantId,
 };
 
 /// How deep one variant may nest inside another. The variant itself is level
@@ -158,6 +158,8 @@ pub enum RirErrorKind {
     UnknownString(StringId),
     /// No constant of the program has this id.
     UnknownData(DataId),
+    /// No declared value of the program has this id.
+    UnknownDeclared(DeclaredId),
     /// A constant does not hold one value for each leaf of its layout.
     DataLeaves {
         /// The constant.
@@ -1513,6 +1515,11 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
                 report(errors, at, RirErrorKind::UnknownData(*id));
             }
         }
+        Op::ConstDeclared(id) => {
+            if body.program.declared(*id).is_none() {
+                report(errors, at, RirErrorKind::UnknownDeclared(*id));
+            }
+        }
         Op::ConstCode(id) => match body.program.function(*id) {
             None => report(errors, at, RirErrorKind::UnknownFunction(*id)),
             // A code address is called through `callcode`, with the plain
@@ -2214,6 +2221,9 @@ fn write_kind(
         }
         RirErrorKind::UnknownData(id) => {
             write!(out, "the program has no constant d{}", id.index())
+        }
+        RirErrorKind::UnknownDeclared(id) => {
+            write!(out, "the program has no declared value {}", id.index())
         }
         RirErrorKind::DataLeaves { data, want, got } => write!(
             out,

@@ -69,6 +69,14 @@ pub fn print_program(program: &Program) -> String {
         }
         out.push('\n');
     }
+    for declared in &program.declared {
+        let _ = writeln!(
+            out,
+            "declared {}: {}",
+            declared.name,
+            lay_text(program, &declared.lay)
+        );
+    }
     for (index, bytes) in program.strings.iter().enumerate() {
         let head = format!("string s{index} = ");
         let text = escape(bytes);
@@ -424,6 +432,12 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
         }
         Op::ConstData(id) => {
             let _ = write!(out, "data d{}", id.index());
+        }
+        Op::ConstDeclared(id) => {
+            let name = program
+                .declared(*id)
+                .map_or("?", |declared| declared.name.as_str());
+            let _ = write!(out, "declared {name}");
         }
         Op::ConstCode(id) => {
             let name = program

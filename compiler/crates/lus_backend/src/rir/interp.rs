@@ -902,6 +902,8 @@ struct Machine<'a> {
     strings: Vec<u64>,
     /// The address of each constant of static data, by its id.
     data: Vec<u64>,
+    /// The address of each declared value, by its id.
+    declared: Vec<u64>,
     /// How many value slots each function needs, by its id.
     slots: Vec<usize>,
     frames: Vec<Frame>,
@@ -940,6 +942,21 @@ impl<'a> Machine<'a> {
             strings.push(address);
         }
         let data = place_data(program, &layouts, &mut memory, &strings)?;
+        // No linker places a declared value here: each is a place of its
+        // own that holds zeros when the program starts.
+        let mut declared = Vec::with_capacity(program.declared.len());
+        for found in &program.declared {
+            let size = layouts
+                .of_lay(&found.lay)
+                .ok_or_else(|| {
+                    InterpError::Broken("a declared value of no layout the program has".to_string())
+                })?
+                .size;
+            let address = memory.alloc(size.max(1), Kind::Live).ok_or_else(|| {
+                InterpError::Broken("the declared values fill memory".to_string())
+            })?;
+            declared.push(address);
+        }
         let slots = program.functions.iter().map(slot_count).collect();
         Ok(Machine {
             program,
@@ -948,6 +965,7 @@ impl<'a> Machine<'a> {
             output: Vec::new(),
             strings,
             data,
+            declared,
             slots,
             frames: Vec::new(),
             stack: Vec::new(),
@@ -1330,6 +1348,12 @@ impl<'a> Machine<'a> {
                     .get(id.index() as usize)
                     .copied()
                     .ok_or_else(|| broken("no constant has this id"))?,
+            ),
+            Op::ConstDeclared(id) => Value::Ptr(
+                self.declared
+                    .get(id.index() as usize)
+                    .copied()
+                    .ok_or_else(|| broken("no declared value has this id"))?,
             ),
             Op::ConstCode(func) => {
                 self.function(*func)?;

@@ -1,0 +1,68 @@
+; the LLVM IR of a Luminus program
+target triple = "arm64-apple-macosx"
+
+@port = external global [8 x i8], align 8
+@status = external global [4 x i8], align 4
+
+declare i32 @putchar(i32 noundef)
+
+; function print_u64
+define internal fastcc void @f.print_u64(i64 noundef %v0) nounwind {
+b0:
+  br label %b1
+b1:
+  %v2 = phi i64 [ %v0, %b0 ], [ %v8, %b3 ]
+  %v3 = phi i64 [ 0, %b0 ], [ %v10, %b3 ]
+  %v5 = icmp uge i64 %v2, 10
+  br i1 %v5, label %b3, label %b2
+b2:
+  %v7 = icmp ne i64 %v3, 0
+  br i1 %v7, label %b5, label %b4
+b3:
+  %v8 = sub nuw i64 %v2, 10
+  %v10 = add nuw i64 %v3, 1
+  br label %b1
+b4:
+  %v12 = add nuw i64 %v2, 48
+  %t.0 = trunc i64 %v12 to i32
+  %t.1 = call i32 @putchar(i32 noundef %t.0)
+  %t.2 = freeze i32 %t.1
+  %v13 = sext i32 %t.2 to i64
+  ret void
+b5:
+  call fastcc void @f.print_u64(i64 noundef %v3)
+  br label %b4
+}
+
+; function print_line
+define internal fastcc void @f.print_line(i64 noundef %v0) nounwind {
+b0:
+  call fastcc void @f.print_u64(i64 noundef %v0)
+  %t.0 = trunc i64 10 to i32
+  %t.1 = call i32 @putchar(i32 noundef %t.0)
+  %t.2 = freeze i32 %t.1
+  %v2 = sext i32 %t.2 to i64
+  ret void
+}
+
+; function start
+define internal fastcc void @f.start() nounwind {
+b0:
+  store volatile i64 7, ptr @port
+  store volatile i64 7, ptr @port
+  %v2 = load volatile i64, ptr @port
+  %v3 = load volatile i64, ptr @port
+  call fastcc void @f.print_line(i64 noundef %v3)
+  store volatile i32 3, ptr @status
+  %v6 = load volatile i32, ptr @status
+  %v7 = zext i32 %v6 to i64
+  call fastcc void @f.print_line(i64 noundef %v7)
+  ret void
+}
+
+; the entry point of C
+define noundef i32 @main() nounwind {
+b0:
+  call fastcc void @f.start()
+  ret i32 0
+}

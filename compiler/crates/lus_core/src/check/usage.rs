@@ -1468,13 +1468,15 @@ impl<'a> Walk<'a> {
         // The `RootMask` of the first thread is bound around the body of
         // `main` and nowhere else (`lang.md` 4.8).
         let first_root = self.cx.signature().builtins().first_root;
-        // The access to each cell of static memory is bound there too
-        // (`lang.md` 4.2).
+        // The access to each cell of static memory and the `Device` of each
+        // declared value are bound there too (`lang.md` 4.2).
         let signature = self.cx.signature();
         let binds_root = matches!(
             self.cx.store().term(data.value),
             Some(Term::Global(global))
-                if Some(global) == first_root || signature.static_of_access(global).is_some()
+                if Some(global) == first_root
+                    || signature.static_of_access(global).is_some()
+                    || signature.value_of_device(global).is_some()
         );
         let outside = self.in_main;
         self.in_main = outside || binds_root;
@@ -1748,6 +1750,9 @@ impl<'a> Walk<'a> {
                         if spine.is_empty() && self.cx.signature().static_cell(cell).is_some()
                 ))
             }
+            // A `Device`, whatever its address and its part: a register
+            // does not end (`lang.md` 4.2).
+            Value::Rigid(Head::Global(id), _) if Some(id) == builtins.device => Ok(true),
             Value::Rigid(Head::Global(id), spine)
                 if builtins.first_root.is_some() && Some(id) == builtins.root_mask =>
             {

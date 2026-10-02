@@ -8,9 +8,9 @@
 
 use super::parse::MOST_ARRAY_DEPTH;
 use super::{
-    Block, BlockId, CArg, CType, CtorDef, DataDef, DataId, Datum, End, Export, FuncId, Function,
-    FunctionFacts, Inst, Lay, LayoutId, Op, ParamFacts, Program, StringId, StructDef, Symbol,
-    SymbolId, Ty, ValueId, VariantDef, VariantId,
+    Block, BlockId, CArg, CType, CtorDef, DataDef, DataId, Datum, Declared, DeclaredId, End,
+    Export, FuncId, Function, FunctionFacts, Inst, Lay, LayoutId, Op, ParamFacts, Program,
+    StringId, StructDef, Symbol, SymbolId, Ty, ValueId, VariantDef, VariantId,
 };
 
 /// What the builder refuses, and why.
@@ -273,6 +273,25 @@ impl Builder {
             result,
         });
         Ok(id)
+    }
+
+    /// Adds a declared value and gives back its id. One name is one data
+    /// symbol: a second mention of it gives the id of the first.
+    pub fn declared(&mut self, name: &str, lay: Lay) -> DeclaredId {
+        if let Some(at) = self
+            .program
+            .declared
+            .iter()
+            .position(|found| found.name == name)
+        {
+            return DeclaredId::new(as_index(at));
+        }
+        let id = DeclaredId::new(as_index(self.program.declared.len()));
+        self.program.declared.push(Declared {
+            name: name.to_string(),
+            lay,
+        });
+        id
     }
 
     /// Adds a string constant and gives back its id.
@@ -775,6 +794,10 @@ impl FunctionBuilder<'_> {
                 None => Err(unknown("string", id.index())),
             },
             Op::ConstCode(id) => self.check_func(*id),
+            Op::ConstDeclared(id) => match self.program.declared(*id) {
+                Some(_) => Ok(()),
+                None => Err(unknown("declared value", id.index())),
+            },
             Op::ConstData(id) => match self.program.data(*id) {
                 Some(_) => Ok(()),
                 None => Err(unknown("constant", id.index())),

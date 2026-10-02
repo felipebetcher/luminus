@@ -721,6 +721,15 @@ fn declare(ctx: &mut Ctx, item: ItemRef, name: Name, ty: ExprId, kind: GlobalKin
     };
     mark_checker_function(ctx, global, ty_written)?;
     note_builtin(ctx, Builtin::Global(global));
+    // A declared value whose type is a `Ref(T)` has a `Device`
+    // (`lang.md` 4.2). The ones declared before `Device` get theirs where
+    // `device.lus` declares it.
+    if is_extern {
+        match ctx.cx().signature().builtins().device == Some(global) {
+            true => crate::devices::declare_all(ctx)?,
+            false => crate::devices::declare(ctx, global)?,
+        }
+    }
     Ok(())
 }
 
@@ -1381,6 +1390,9 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.memory", "leak", Builtin::Global(id)) => builtins.leak = Some(id),
         ("std.memory", "split_alloc", Builtin::Global(id)) => builtins.split_alloc = Some(id),
         ("std.memory", "join_alloc", Builtin::Global(id)) => builtins.join_alloc = Some(id),
+        ("std.device", "Device", Builtin::Global(id)) => builtins.device = Some(id),
+        ("std.device", "split_device", Builtin::Global(id)) => builtins.split_device = Some(id),
+        ("std.device", "join_device", Builtin::Global(id)) => builtins.join_device = Some(id),
         // The other tokens that are split and joined by part (`lang.md` 4.6).
         ("std.invariant", "Stake", Builtin::Global(id)) => builtins.stake = Some(id),
         ("std.invariant", "split_stake", Builtin::Global(id)) => builtins.split_stake = Some(id),

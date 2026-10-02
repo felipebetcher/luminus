@@ -241,12 +241,12 @@ pub fn infer_function_of_class(
         false => None,
     };
     // What `main` holds from its first statement: the `RootMask` of the
-    // first thread, then the access to each cell of static memory
-    // (`lang.md` 4.2).
+    // first thread, then the access to each cell of static memory, then
+    // the `Device` of each declared value (`lang.md` 4.2).
     let mut held = |ctx: &mut Ctx| match is_main {
-        true => {
-            crate::statics::under_accesses(ctx, origin, &mut |ctx| check(ctx, body, &result_ty))
-        }
+        true => crate::statics::under_accesses(ctx, origin, &mut |ctx| {
+            crate::devices::under_devices(ctx, origin, &mut |ctx| check(ctx, body, &result_ty))
+        }),
         false => check(ctx, body, &result_ty),
     };
     let body =

@@ -7,7 +7,7 @@
 //! the state of that second check.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use lus_backend::driver::{BuildJob, Clang, OptLevel, run};
@@ -37,6 +37,14 @@ fn scratch(name: &str) -> PathBuf {
 /// The file is elaborated and checked from source, and any error of the
 /// checker or of the lowering fails the test with what it says.
 fn lowered(example: &str, target: Target) -> Program {
+    let asked = repo_root().join("examples").join(format!("{example}.lus"));
+    lowered_file(&asked, target)
+}
+
+/// The same of any file: the runtime IR lowered from its `main`.
+fn lowered_file(file: &Path, target: Target) -> Program {
+    let example = file.to_string_lossy().into_owned();
+    let example = example.as_str();
     let root = repo_root();
     let roots = vec![
         (
@@ -48,11 +56,7 @@ fn lowered(example: &str, target: Target) -> Program {
             root.join("examples").to_string_lossy().into_owned(),
         ),
     ];
-    let asked = root
-        .join("examples")
-        .join(format!("{example}.lus"))
-        .to_string_lossy()
-        .into_owned();
+    let asked = example.to_string();
     let mut session = load(&DiskFiles, &roots, std::slice::from_ref(&asked));
     collect(&mut session);
     assert!(session.input_errors().is_empty(), "{example} was not read");
@@ -178,5 +182,169 @@ fn binary_search_finds_two_and_not_five_and_exits_with_the_index() {
         );
         // The status is the index the search found 2 at.
         assert_eq!(ran.status, Some(2), "facts: {facts}");
+    }
+}
+
+/// Two registers of two widths, declared values the linker resolves
+/// (`lang.md` 2.2, 4.2 and 5). `main` writes the first twice with one value,
+/// reads it once for nothing, then copies it to the second and says what it
+/// read.
+const REGISTERS: &str = "\
+(Host, puts) = std.effects;
+(Ref) = std.memory;
+device = std.device;
+
+extern PORT: Ref(u64);
+extern STATUS: Ref(u32);
+
+main = function (host: Host) -> (host) {
+    device.write(at = PORT, value = 7);
+    device.write(at = PORT, value = 7);
+    unused = device.read(at = PORT).got;
+    seen = device.read(at = PORT).got;
+    device.write(at = STATUS, value = 3);
+    state = device.read(at = STATUS).got;
+    match seen == 7 {
+        .Yes { puts(text = \"the port holds 7\"); }
+        .No { puts(text = \"the port holds something else\"); }
+    };
+    match state == 3 {
+        .Yes { puts(text = \"the status is 3\"); }
+        .No { puts(text = \"the status is something else\"); }
+    };
+};
+";
+
+/// The C file that defines the two symbols on a machine with no such
+/// hardware: two globals.
+const REGISTERS_C: &str = "\
+unsigned long long PORT;
+unsigned int STATUS;
+";
+
+/// What is left of the accesses to the two registers in some LLVM IR: how
+/// many volatile stores and loads at each width, and whether the two
+/// symbols are declared and not defined.
+fn accesses(ir: &str) -> ((usize, usize), (usize, usize), bool) {
+    let count = |what: &str| ir.lines().filter(|line| line.contains(what)).count();
+    let on = |what: &str, symbol: &str| {
+        ir.lines()
+            .filter(|line| line.contains(what) && line.contains(symbol))
+            .count()
+    };
+    assert_eq!(
+        count("store volatile"),
+        on("store volatile", "@PORT") + on("store volatile", "@STATUS"),
+        "{ir}"
+    );
+    let external = ["@PORT = external global", "@STATUS = external global"]
+        .iter()
+        .all(|line| count(line) == 1);
+    (
+        (
+            on("store volatile i64 7, ptr @PORT", ""),
+            on("= load volatile i64, ptr @PORT", ""),
+        ),
+        (
+            on("store volatile i32 3, ptr @STATUS", ""),
+            on("= load volatile i32, ptr @STATUS", ""),
+        ),
+        external,
+    )
+}
+
+#[test]
+fn a_register_is_read_and_written_as_written_and_the_linker_gives_its_address() {
+    let Some(target) = Target::host() else {
+        return;
+    };
+    let clang = match Clang::find() {
+        Ok(clang) => clang,
+        Err(error) => panic!("{error}"),
+    };
+    let dir = scratch("registers");
+    let source = dir.join("registers.lus");
+    fs::write(&source, REGISTERS).unwrap_or_else(|error| panic!("{error}"));
+    let c_file = dir.join("registers.c");
+    fs::write(&c_file, REGISTERS_C).unwrap_or_else(|error| panic!("{error}"));
+    let program = {
+        let source = source.clone();
+        with_big_stack(move || lowered_file(&source, target))
+    };
+    for facts in [true, false] {
+        let ir = emit_for(&program, target, EmitOptions { facts }, clang.dialect())
+            .unwrap_or_else(|error| panic!("no LLVM IR (facts: {facts}): {error}"));
+        // As it is emitted: each write is a volatile store and each read a
+        // volatile load, of the width of the register, at a symbol the
+        // module declares and does not define. Two writes of one value are
+        // two stores, and the read nothing uses is a load.
+        assert_eq!(accesses(&ir), ((2, 2), (1, 1), true), "{ir}");
+        // In the order they are written.
+        let lines: Vec<&str> = ir
+            .lines()
+            .filter(|line| line.contains("volatile"))
+            .collect();
+        let kinds: Vec<&str> = lines
+            .iter()
+            .map(|line| match line.contains("store volatile") {
+                true => "store",
+                false => "load",
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            ["store", "store", "load", "load", "store", "load"],
+            "{ir}"
+        );
+
+        // After the optimizer: none is merged with another and none is
+        // removed.
+        let name = if facts { "facts" } else { "no-facts" };
+        let written = dir.join(format!("{name}.ll"));
+        fs::write(&written, &ir).unwrap_or_else(|error| panic!("{error}"));
+        let optimized = dir.join(format!("{name}.O2.ll"));
+        let made = std::process::Command::new(clang.program())
+            .args(["-O2", "-S", "-emit-llvm", "-Wno-override-module", "-o"])
+            .arg(&optimized)
+            .arg(&written)
+            .output()
+            .unwrap_or_else(|error| panic!("clang did not start: {error}"));
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+        let after = fs::read_to_string(&optimized).unwrap_or_else(|error| panic!("{error}"));
+        let on = |what: &str| after.lines().filter(|line| line.contains(what)).count();
+        assert_eq!(on("store volatile i64 7, ptr @PORT"), 2, "{after}");
+        assert_eq!(on("= load volatile i64, ptr @PORT"), 2, "{after}");
+        assert_eq!(on("store volatile i32 3, ptr @STATUS"), 1, "{after}");
+        assert_eq!(on("= load volatile i32, ptr @STATUS"), 1, "{after}");
+        assert_eq!(on("@PORT = external"), 1, "{after}");
+        assert_eq!(on("@STATUS = external"), 1, "{after}");
+
+        // Linked against a C file that defines the two symbols, the
+        // program runs and reads back what it wrote.
+        for opt in [OptLevel::O0, OptLevel::O2] {
+            let out = dir.join(format!("{name}-{}", opt.name()));
+            let job = BuildJob {
+                ir: &ir,
+                extra_c: std::slice::from_ref(&c_file),
+                out: out.clone(),
+                target,
+                opt,
+                object_only: false,
+            };
+            if let Err(error) = clang.build(&job) {
+                panic!("clang refused the IR (facts: {facts}): {error}");
+            }
+            let ran = run(&out, LIMIT).unwrap_or_else(|error| panic!("did not run: {error}"));
+            assert_eq!(
+                String::from_utf8_lossy(&ran.stdout),
+                "the port holds 7\nthe status is 3\n",
+                "facts: {facts}"
+            );
+            assert_eq!(ran.status, Some(0), "facts: {facts}");
+        }
     }
 }

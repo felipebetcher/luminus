@@ -3,7 +3,9 @@
     (field_pat
       (name Ref))
     (field_pat
-      (name Part)))
+      (name Part))
+    (field_pat
+      (name part_sum)))
   (path
     (name std)
     memory))
@@ -87,3 +89,103 @@
       (result
         (tuple_type
           (given device))))))
+(extern (pub) split_device
+  (type
+    (mark tracked
+      (function
+        (binder T
+          (type
+            (type)))
+        (binder at
+          (type
+            (call
+              (name Ref)
+              (arg
+                (name T)))))
+        (binder p
+          (type
+            (name Part)))
+        (binder q
+          (type
+            (name Part)))
+        (binder device
+          (type
+            (call
+              (name Device)
+              (arg
+                (name at))
+              (arg
+                (call
+                  (name part_sum)
+                  (arg
+                    (name p))
+                  (arg
+                    (name q)))))))
+        (result
+          (tuple_type
+            (binder left
+              (type
+                (call
+                  (name Device)
+                  (arg
+                    (name at))
+                  (arg
+                    (name p)))))
+            (binder right
+              (type
+                (call
+                  (name Device)
+                  (arg
+                    (name at))
+                  (arg
+                    (name q)))))))))))
+(extern (pub) join_device
+  (type
+    (mark tracked
+      (function
+        (binder T
+          (type
+            (type)))
+        (binder at
+          (type
+            (call
+              (name Ref)
+              (arg
+                (name T)))))
+        (binder p
+          (type
+            (name Part)))
+        (binder q
+          (type
+            (name Part)))
+        (binder left
+          (type
+            (call
+              (name Device)
+              (arg
+                (name at))
+              (arg
+                (name p)))))
+        (binder right
+          (type
+            (call
+              (name Device)
+              (arg
+                (name at))
+              (arg
+                (name q)))))
+        (result
+          (tuple_type
+            (binder device
+              (type
+                (call
+                  (name Device)
+                  (arg
+                    (name at))
+                  (arg
+                    (call
+                      (name part_sum)
+                      (arg
+                        (name p))
+                      (arg
+                        (name q)))))))))))))

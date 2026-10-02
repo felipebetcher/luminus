@@ -112,8 +112,8 @@ use super::{Entries, Exported, Instance, InstanceArg, LowerError};
 use crate::layout::{Layouts, Target};
 use crate::rir::build::FunctionBuilder;
 use crate::rir::{
-    BlockId, CType, DataId, End, FuncId, FunctionFacts, Lay, LayoutId, Op, Program, StringId, Ty,
-    ValueId,
+    BlockId, CType, DataId, DeclaredId, End, FuncId, FunctionFacts, Lay, LayoutId, Op, Program,
+    StringId, Ty, ValueId,
 };
 
 mod constant;
@@ -422,6 +422,8 @@ enum Fact {
     Str(StringId),
     /// A cell of static memory.
     Static(DataId),
+    /// A declared value.
+    Declared(DeclaredId),
     /// A call of an instance.
     Call {
         func: FuncId,
@@ -2314,11 +2316,47 @@ impl<'a> Lowering<'a> {
             (GlobalKind::Extern, Value::Pi(..), _) => {
                 Err(internal(origin, "an extern used as a function value"))
             }
-            // A declared value with a size is a data symbol (`lang.md` 2.2),
-            // which the runtime IR has no form for yet.
+            // A declared value whose type is a `Ref(T)` is the address the
+            // linker gives its name, a data symbol the program does not
+            // define (`lang.md` 2.2 and 5).
+            (GlobalKind::Extern, Value::Rigid(Head::Global(former), spine), _)
+                if Some(*former) == self.cx.signature().builtins().ref_type =>
+            {
+                let [lus_core::value::Elim::App(args)] = spine.as_slice() else {
+                    return Err(internal(origin, "a `Ref` that is not applied to one type"));
+                };
+                let [held] = args.as_ref() else {
+                    return Err(internal(origin, "a `Ref` that is not applied to one type"));
+                };
+                let held = held.clone();
+                let declared = match &mut w.out {
+                    Out::Plan(leaves) => {
+                        let name = (self.names)(decl.name);
+                        if !crate::rir::build::is_name(&name) {
+                            return Err(internal(
+                                origin,
+                                "a declared value has a name that is no C symbol",
+                            ));
+                        }
+                        let depth = self.scope.depth();
+                        let lay = self.constant_lay(leaves, depth, &held, origin)?;
+                        let declared = leaves.builder_mut().declared(&name, lay);
+                        w.tape.push(Fact::Declared(declared));
+                        declared
+                    }
+                    Out::Emit(_) => match w.take(origin)? {
+                        Fact::Declared(declared) => declared,
+                        _ => return Err(disagree(origin)),
+                    },
+                };
+                let leaves = w.one(Op::ConstDeclared(declared), origin)?;
+                self.finish_value(w, tail, leaves, origin)
+            }
+            // A declared value of any other type with a size is a symbol
+            // too (`lang.md` 2.2), which the runtime IR has no form for yet.
             (GlobalKind::Extern, _, _) => Err(LowerError::NotBuilt {
                 origin,
-                what: "a declared value with a size, which is a data symbol",
+                what: "a declared value with a size that is no address",
             }),
             // The walk of aliases stops at another global only on a cycle,
             // which no checked program has.
@@ -4649,6 +4687,7 @@ fn reads_only(op: &Op) -> bool {
             | Op::ConstNull
             | Op::ConstString(_)
             | Op::ConstData(_)
+            | Op::ConstDeclared(_)
             | Op::ConstCode(_)
             | Op::SizeOf(_)
             | Op::Equal { .. }

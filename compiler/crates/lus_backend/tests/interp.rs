@@ -26,6 +26,11 @@ const NEED_C: &[&str] = &[
     "variant_bytes",
 ];
 
+/// The programs whose `NAME.c` defines data and no function. The
+/// interpreter gives each declared value a place of its own that starts
+/// with zeros, as the C file does, so these run here.
+const C_DATA_ONLY: &[&str] = &["declared"];
+
 /// The folder of the test programs.
 fn programs() -> PathBuf {
     lus_testkit::repo_root().join("compiler/tests/rir")
@@ -115,10 +120,11 @@ fn every_program_gives_its_expected_transcript() {
             Err(error) => panic!("cannot read {}: {error}", path.display()),
         };
         let program = program(&text);
-        let needs_c = path.with_extension("c").is_file();
+        let has_c = path.with_extension("c").is_file();
+        let needs_c = has_c && !C_DATA_ONLY.contains(&name.as_str());
         assert_eq!(
-            needs_c,
-            NEED_C.contains(&name.as_str()),
+            has_c,
+            NEED_C.contains(&name.as_str()) || C_DATA_ONLY.contains(&name.as_str()),
             "`{name}` and the list of programs with C code of their own have drifted apart"
         );
         for target in [Target::Arm64Apple, Target::X8664Linux] {
@@ -150,7 +156,7 @@ fn every_program_gives_its_expected_transcript() {
             ran += 1;
         }
     }
-    assert_eq!(ran, 28, "the count of programs the interpreter runs");
+    assert_eq!(ran, 29, "the count of programs the interpreter runs");
 }
 
 #[test]
