@@ -34,7 +34,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use lus_core::check::CheckInfo;
-use lus_core::ids::{CtorId, GlobalId, LetId, Lvl, MatchId, Origin, TermId, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, LetId, Lvl, MatchId, Name, Origin, TermId, TypeConId};
 use lus_core::signature::Signature;
 use lus_core::store::TermStore;
 use lus_core::term::SortClass;
@@ -319,6 +319,16 @@ pub struct Kernel<'a> {
     /// sort (`lang.md` 1.3, rule 2). An entry stands while its `match` is
     /// checked.
     pub sorts_asked: BTreeMap<MatchId, SortClass>,
+    /// True of the name of the value among the fields of a some-type, `self`
+    /// (`lang.md` 2.3, 2.13). The core carries a name as a number, and what
+    /// made the terms knows its text.
+    pub some_value: &'a dyn Fn(Name) -> bool,
+}
+
+/// The answer of a kernel that was told no name: no field is the value of a
+/// some-type, so every tuple type in a cell is a record.
+fn no_name(_: Name) -> bool {
+    false
 }
 
 /// The locals each branch of a `match` defines, as typing found them: by the
@@ -341,7 +351,16 @@ impl<'a> Kernel<'a> {
             tracked_functions: Vec::new(),
             code_bindings: BTreeSet::new(),
             sorts_asked: BTreeMap::new(),
+            some_value: &no_name,
         }
+    }
+
+    /// The same kernel, told which name is `self`, the value among the
+    /// fields of a some-type (`lang.md` 2.3).
+    #[must_use]
+    pub fn naming(mut self, some_value: &'a dyn Fn(Name) -> bool) -> Self {
+        self.some_value = some_value;
+        self
     }
 
     /// A refusal of the global being checked, at `origin`.
@@ -375,13 +394,30 @@ impl<'a> Kernel<'a> {
 /// the branches of each of its members. The levels of the whole program are
 /// checked once, after every global, since a cycle of levels may pass
 /// through several definitions (`lang.md` 1.4).
+///
+/// No name is known here, so no tuple type is a some-type: a program that
+/// holds one in a cell is checked by [`check_named`].
 pub fn check(
     store: &TermStore,
     signature: &Signature,
     info: &CheckInfo,
     globals: &[GlobalId],
 ) -> Result<(), Vec<Refusal>> {
-    let mut kernel = Kernel::new(store, signature, info);
+    check_named(store, signature, info, globals, &no_name)
+}
+
+/// [`check`], told which name is `self`: a tuple type whose last field has
+/// that name and whose other fields are erased is a some-type, and any other
+/// tuple type is a record (`lang.md` 2.3, 2.10, 2.13). No field of the
+/// source has that name, so what made the terms says which number it is.
+pub fn check_named(
+    store: &TermStore,
+    signature: &Signature,
+    info: &CheckInfo,
+    globals: &[GlobalId],
+    some_value: &dyn Fn(Name) -> bool,
+) -> Result<(), Vec<Refusal>> {
+    let mut kernel = Kernel::new(store, signature, info).naming(some_value);
     let mut refusals: Vec<Refusal> = Vec::new();
     let refused = |refusals: &[Refusal], id: GlobalId| refusals.iter().any(|r| r.global == id);
     // Typing comes first for every global: the rules of recursion of a cycle

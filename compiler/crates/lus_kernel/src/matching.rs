@@ -788,7 +788,7 @@ fn refine(
     if !map.keys().any(|lvl| *lvl < depth) {
         return Ok(cx.clone());
     }
-    let mut refined = Context::new().with_position(cx.position());
+    let mut refined = cx.emptied();
     for level in 0..depth.0 {
         let Some(local) = cx.at_level(Lvl(level)).cloned() else {
             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));

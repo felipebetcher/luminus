@@ -321,6 +321,19 @@ impl Context {
         }
     }
 
+    /// A context with no local that stands where this one does: at the same
+    /// position, and inside the body of a tracked function when this one
+    /// is. A context read again under new definitions starts from it, so
+    /// that a branch of a tracked function is still the body of one
+    /// (`lang.md` 2.5).
+    pub(crate) fn emptied(&self) -> Self {
+        Context {
+            position: self.position,
+            tracked_function: self.tracked_function,
+            ..Context::default()
+        }
+    }
+
     /// The same locals, with the kind of function type that the function
     /// about to be typed is checked against.
     fn opening(&self, kind: Option<Kind>) -> Self {
