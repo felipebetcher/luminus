@@ -279,6 +279,14 @@ Measured on the tree of this file, in the old language.
   that it is in the range of its type, a goal of 3.1; an `Int` unknown
   carries no bound; `size` and `align` at a closed type are numbers in
   both checkers.
+- `Objective` and `depth` are judgments of the core, and a hole of each is
+  decided, with LUS3007 and LUS3006. The kernel has the length of a list
+  given for an array, read through the list functions with each equation
+  taken from the lemma the prelude proves; a mark read at each instance; a
+  `match` after a binding checked branch by branch; a cut and the address
+  of a field typed from their parts. It refuses 17 declarations of the
+  library, 15 of them until the elaborator keeps `Array(T, n)` on a binder.
+  LUS4027 is dropped: `Runs` says it with a type.
 - The core and the elaborator have what the fifth pass of `lang.md` wrote:
   a mark before `match`, the class of a call and of a `match` that do not
   reduce, a `match` checked branch by branch, a mark read at each instance,
@@ -1020,7 +1028,6 @@ for its `* ghost` and the changes of D61 to D82; step 1 writes each.
   | LUS6009 | a declared type in the program that the backend does not know |
   | LUS3007 | `Objective` fails |
   | LUS4026 | an order that the instruction does not admit |
-  | LUS4027 | a local invariant used with the mask of another thread |
   | LUS4028 | a lambda captures a fact that is not objective |
 
 - Changed text: LUS2018 (`tracked`), LUS2019 (`tracked Type`), LUS2035,
