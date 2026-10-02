@@ -448,15 +448,16 @@ Found by the sixth pass, and not fixed:
 
 ## `compiler/`, taken by the next agent of the kernel lane
 
-- **Arithmetic**: the kernel reads `nat_op` at `.Add` and `.Sub` and the
-  bound of `nat` at a width, and nothing of `Int`, nor `mul`, `div`, `rem`
-  by a literal: every hole the checker decides with them is LUS7001
-  (`of_i8..of_i64` of `ord.lus`, `unaligned_at` of `bytes.lus`). It waits
-  for 3.1 to say how an `Int` unknown and a quotient stand in a problem.
-  A sum of two `u64` after a difference does not end in
-  `arith::Translation::term`. A checked form whose result does not fit
-  stays stuck: its `.Error` needs an equation hole that `note_equations`
-  makes only for `add_u64_checked`.
+- **Arithmetic**: the kernel reads 3.1 whole now: `Int`, the quotients
+  and products by a literal, the bounds, the parameters of a hole of
+  function type as hypotheses after the stored ones. `IntLe` and `IntLt`
+  are read by name before they compute (`eval::whnf_to`). A list literal
+  checked as an array is the `contents` of its items where a type names
+  it. A checked form whose result does not fit stays stuck: its `.Error`
+  needs an equation hole that `note_equations` makes only for
+  `add_u64_checked`. An `eprintln!` inside the kernel blocks `lus check`
+  for ever (the CLI holds the lock of stderr). No hand-built test for the
+  array literal.
 - **For the slices**: the kernel reads `main` by its type and by the `Let`
   its body starts with, not by name, so another function of type
   `function (host: Host) -> (host)` that starts with the same `Let` passes.
@@ -655,6 +656,19 @@ The library states these, and the model proves another statement or none:
 
 ## `docs/lang.md`, waiting
 
+- **3.1, what the kernel had to choose** (each wants a sentence): two
+  terms are the same unknown when their arguments convert; a call whose
+  arguments are closed is its number before it is a quotient (`div(7, 2)`
+  is `3`, and so `int_floor(5, 0)` is `0`, against "by zero they are
+  atoms"); `int(x)` of a literal is that literal; `.Neg(p)` with `p` not
+  closed is an atom, though `-(p + 1)` is linear; the two facts of an
+  `Eq` are `a - b >= 0` then `b - a >= 0`; `Not(Eq)` over `Int` is read
+  as over `Nat`; `Not(IntLe(x, y))` is `x - y - 1 >= 0` and
+  `Not(IntLt(x, y))` is `x - y >= 0`; `IntLe` and `IntLt` are read by
+  name though they have bodies; `mul` by the literal zero reads its other
+  argument; the arguments of an atom are not read; the parameters of a
+  hole of function type are hypotheses after the stored ones, and the
+  `decided` term does not store them.
 - **3.1, left unsaid by the pass that wrote `Int` and the quotients**:
   when two terms are one unknown (the checker merges two of one kind
   whose arguments convert; the text says "met twice" only of
