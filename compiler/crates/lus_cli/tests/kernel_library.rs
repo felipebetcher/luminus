@@ -60,9 +60,16 @@ const UNKNOWN: &str = "an unknown of the elaborator reached the kernel";
 ///
 /// `sum_of` of `halves.lus` adds one to a `u64` that is below another. Its
 /// term holds an unknown that no error of the elaborator names.
+///
+/// `binary_search` of `binary_search.lus` reads an array inside a loop. The
+/// bound of that read is decided where the read stands, before the holes of
+/// the program are (`lang.md` 3.1), and its decided term is left as it was
+/// then: its hypotheses name the hole of the first `upper_ok`, and the locals
+/// of its goal the measure of the loop, each still an unknown.
 const KNOWN: &[(&str, &str, &str)] = &[
     ("std/arc.lus", "no_turn", USES),
     ("std/vec.lus", "size", MISMATCH),
+    ("examples/binary_search.lus", "binary_search", UNKNOWN),
     ("examples/halves.lus", "sum_of", UNKNOWN),
     ("examples/halves.lus", "Summed", MISMATCH),
 ];

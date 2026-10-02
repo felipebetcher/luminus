@@ -568,6 +568,28 @@ fn a_local_with_an_address_is_read_beside_an_operator_in_a_branch() {
     );
 }
 
+#[test]
+fn a_local_array_holds_the_contents_of_its_literal() {
+    // The cell of a local array is written with its value, so its access
+    // says the cell holds that value. An array in an erased position is
+    // the list of the contents of its cells (`lang.md` 2.10), and the cells
+    // of `[seed, 1, 2]` are full: the content is `contents([seed, 1, 2])`.
+    accepted(
+        "pub demo = function (seed: u64) -> u64 {\n\
+         \x20   numbers: Array(u64, 3) = [seed, 1, 2];\n\
+         \x20   seed\n\
+         };\n",
+    );
+    // The cells of `[seed; 4]` are full too: the content is
+    // `[.Init(seed); 4]`.
+    accepted(
+        "pub demo = function (seed: u64) -> u64 {\n\
+         \x20   numbers: Array(u64, 4) = [seed; 4];\n\
+         \x20   seed\n\
+         };\n",
+    );
+}
+
 // ---- a some-type ------------------------------------------------------------------
 
 #[test]

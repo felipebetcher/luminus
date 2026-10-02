@@ -124,6 +124,60 @@ pub(crate) fn array_value(
     Ok(true)
 }
 
+/// The value of `term` where a type names it, when `term` is a list literal
+/// or a repeat that was checked as a value of the array type `expected`. An
+/// `Array(T, n)` in an erased position is the list of the contents of its
+/// cells (`lang.md` 2.10), and the cells of a literal are full: `[a, b]` is
+/// `contents([a, b])`, and `[e; n]` is `[.Init(e); n]`. `None` for any other
+/// term, which is what it evaluates to: a list of contents given for an array
+/// is that list already.
+pub(crate) fn array_literal(
+    kernel: &mut Kernel,
+    cx: &Context,
+    term: TermId,
+    expected: &Value,
+) -> Result<Option<Value>, Refusal> {
+    let store = kernel.store;
+    let (elem, repeat) = match store.term(term) {
+        Some(Term::List(elem, _)) => (elem, None),
+        Some(Term::Repeat(elem, item, count)) => (elem, Some((item, count))),
+        _ => return Ok(None),
+    };
+    let expected = whnf(kernel, expected)?;
+    let ValueKind::Array(elem_ty, _) = expected.kind() else {
+        return Ok(None);
+    };
+    let written = eval(kernel, cx.env(), elem)?;
+    if !conv(kernel, cx.depth(), &written, elem_ty)? {
+        return Ok(None);
+    }
+    let builtins = *kernel.signature.builtins();
+    let call = |function: GlobalId, args: Vec<Value>| {
+        Value::new(ValueKind::Global(function, vec![Elim::App(args)]))
+    };
+    match repeat {
+        None => {
+            let Some(contents) = builtins.contents else {
+                return Ok(None);
+            };
+            let items = eval(kernel, cx.env(), term)?;
+            Ok(Some(call(contents, vec![written, items])))
+        }
+        Some((item, count)) => {
+            let (Some(replicate), Some(content), Some(init)) =
+                (builtins.replicate, builtins.content, builtins.init)
+            else {
+                return Ok(None);
+            };
+            let item = eval(kernel, cx.env(), item)?;
+            let count = eval(kernel, cx.env(), count)?;
+            let cell = Value::new(ValueKind::TypeCon(content, vec![written.clone()]));
+            let full = Value::new(ValueKind::Ctor(init, vec![written, item]));
+            Ok(Some(call(replicate, vec![cell, count, full])))
+        }
+    }
+}
+
 /// Checks a list of contents against `Array(T, n)` in an erased position,
 /// and says whether `term` was one. There an array is the list of the
 /// contents of its cells, a `List(Content(T))` of length `n` (`lang.md`
