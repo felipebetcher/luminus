@@ -24,6 +24,8 @@
 //! The functions, the constructors and the lemmas of the prelude are known by
 //! the ids of [`ContentNames`], which [`ContentNames::from_builtins`] reads.
 
+use std::rc::Rc;
+
 use lus_core::arith::translate::{Translated, translate};
 use lus_core::check::typing::{Locals, type_of_at};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
@@ -254,6 +256,9 @@ pub struct Scope<'a> {
     /// splits, when one did: the caller reports the limit and not a cell
     /// that is not full.
     limit: Option<Vec<(Value, Value)>>,
+    /// The splits above the side of a read that gave no constructor, when
+    /// one did not: each the two indices and whether they are equal there.
+    failed: Option<Vec<(Value, Value, bool)>>,
 }
 
 /// Writes the decided term of a goal in the scope of the caller: the goal,
@@ -291,6 +296,7 @@ impl<'a> Scope<'a> {
             outer_facts,
             close: None,
             limit: None,
+            failed: None,
         })
     }
 
@@ -299,6 +305,13 @@ impl<'a> Scope<'a> {
     /// in the scope the scope was made with.
     pub fn limit(&self) -> Option<&[(Value, Value)]> {
         self.limit.as_deref()
+    }
+
+    /// The splits above the side that failed, when a read under this scope
+    /// split and one side gave no constructor (`lang.md` 3.1). Each pair
+    /// stands in the scope the scope was made with.
+    pub fn failed_side(&self) -> Option<&[(Value, Value, bool)]> {
+        self.failed.as_deref()
     }
 
     /// The same scope, whose decided terms the caller writes.
@@ -1907,10 +1920,10 @@ pub fn join(
             other,
         } => (left, right, same, other),
     };
+    let (decision, branches) = decision_of(cx, scope, left, right)?;
     let mut bodies = Vec::with_capacity(2);
     for (holds, side) in [(true, same), (false, other)] {
-        let hypothesis = split_hypothesis(cx, scope, left, right, holds)?;
-        let body = under(cx, scope, hypothesis, |cx, scope| {
+        let body = under_split(cx, scope, (left, right), holds, |cx, scope| {
             join(cx, scope, term, side, target)
         })?;
         let Some(body) = body else {
@@ -1930,10 +1943,114 @@ pub fn join(
         nesting: 0,
     };
     let goal = run.equation(&ty, term, target)?;
-    let eq_nat = run.scope.names.eq_nat;
-    let scrutinee = run.value(Term::Global(eq_nat), &[left.clone(), right.clone()])?;
-    let scrutinee = run.quote(&scrutinee)?;
-    decision_match(cx, scope, scrutinee, &goal, (*yes_body, *no_body)).map(Some)
+    let scrutinee = run.quote(&decision)?;
+    decision_match(
+        cx,
+        scope,
+        scrutinee,
+        &goal,
+        &branches,
+        (*yes_body, *no_body),
+    )
+    .map(Some)
+}
+
+/// `eq_nat(left, right)`, the decision a split takes apart, and the two
+/// branches of the `match` on it.
+fn decision_of(
+    cx: &mut Cx,
+    scope: &mut Scope<'_>,
+    left: &Value,
+    right: &Value,
+) -> Result<(Value, [DecisionBranch; 2]), CoreError> {
+    let decision = {
+        let mut gathered = Gathered::default();
+        let mut run = Run {
+            cx: &mut *cx,
+            scope: &mut *scope,
+            gathered: &mut gathered,
+            nesting: 0,
+        };
+        let eq_nat = run.scope.names.eq_nat;
+        run.value(Term::Global(eq_nat), &[left.clone(), right.clone()])?
+    };
+    let branches = decision_branches(cx, scope, &decision)?;
+    Ok((decision, branches))
+}
+
+/// Runs `inside` under the binders of one side of a split, the ones its
+/// branch of the `match` on `eq_nat(left, right)` has: the field of the
+/// constructor, `Eq(left, right)` or its negation, and then the hypothesis
+/// of the branch, `Eq(eq_nat(left, right), .Yes(field))` or `.No`, as every
+/// branch has (`lang.md` 2.6). Both are hypotheses of the side.
+fn under_split<T>(
+    cx: &mut Cx,
+    scope: &mut Scope<'_>,
+    (left, right): (&Value, &Value),
+    holds: bool,
+    inside: impl FnOnce(&mut Cx, &mut Scope<'_>) -> Result<T, CoreError>,
+) -> Result<T, CoreError> {
+    let (decision, branches) = decision_of(cx, scope, left, right)?;
+    let [yes, no] = &branches;
+    let branch = if holds { yes } else { no };
+    let hypothesis = split_hypothesis(cx, scope, left, right, holds)?;
+    under(cx, scope, hypothesis, |cx, scope| {
+        let field = Value::var(Lvl(scope.depth().0.saturating_sub(1)));
+        let matched = branch.equation(&decision, field);
+        under(cx, scope, matched, inside)
+    })
+}
+
+/// One branch of the `match` on a decision: its constructor, and what the
+/// equation it owes needs to be written.
+struct DecisionBranch {
+    ctor: CtorId,
+    /// `Eq` of the prelude.
+    eq: TypeConId,
+    /// The type of the decision, `Dec(P)`.
+    decision: Value,
+    /// Its parameter `P`.
+    of: Value,
+}
+
+impl DecisionBranch {
+    /// `Eq(Dec(P), scrutinee, .C(field))`: the hypothesis of the branch.
+    fn equation(&self, scrutinee: &Value, field: Value) -> Value {
+        let taken = Value::Ctor(self.ctor, Rc::from(vec![self.of.clone(), field]));
+        Value::TypeCon(
+            self.eq,
+            Rc::from(vec![self.decision.clone(), scrutinee.clone(), taken]),
+        )
+    }
+}
+
+/// The two branches of a `match` on `decision`, a `Dec`: `Yes` first and
+/// `No` second, the order the prelude declares them in.
+fn decision_branches(
+    cx: &mut Cx,
+    scope: &mut Scope<'_>,
+    decision: &Value,
+) -> Result<[DecisionBranch; 2], CoreError> {
+    let ty = type_of_value(cx, scope, decision)?;
+    let ty = force_at(cx, ty, 0)?;
+    let Value::TypeCon(dec, args) = &ty else {
+        return Err(CoreError::Malformed);
+    };
+    let [of] = args.as_ref() else {
+        return Err(CoreError::Malformed);
+    };
+    let eq = cx.signature().builtins().eq.ok_or(CoreError::Malformed)?;
+    let decl = cx.signature().type_con(*dec).ok_or(CoreError::BadId)?;
+    let [yes, no] = decl.ctors.as_slice() else {
+        return Err(CoreError::Malformed);
+    };
+    let branch = |ctor: CtorId| DecisionBranch {
+        ctor,
+        eq,
+        decision: ty.clone(),
+        of: of.clone(),
+    };
+    Ok([branch(*yes), branch(*no)])
 }
 
 /// `Eq(Nat, left, right)`, or its negation.
@@ -1959,40 +2076,43 @@ fn split_hypothesis(
 }
 
 /// `match scrutinee { .Yes(proof) { yes } .No(refutation) { no } }` of type
-/// `goal`, erased: the scrutinee is a `Dec`, and the two constructors are the
-/// ones it declares, `Yes` first and `No` second.
+/// `goal`, erased. Each body stands under the field of its constructor and
+/// then the hypothesis of its branch, `Eq(scrutinee, .C(field))`.
 fn decision_match(
     cx: &mut Cx,
     scope: &mut Scope<'_>,
     scrutinee: TermId,
     goal: &Value,
+    branches: &[DecisionBranch; 2],
     (yes, no): (TermId, TermId),
 ) -> Result<TermId, CoreError> {
-    let decision = type_of_at(cx, scope.levels, scope.locals, scrutinee, 0)?;
-    let Value::TypeCon(dec, _) = force_at(cx, decision, 0)? else {
-        return Err(CoreError::Malformed);
+    let decision = eval_at(cx, scope.locals.env(), scrutinee, 0)?;
+    let dec = match &branches[0].decision {
+        Value::TypeCon(dec, _) => *dec,
+        _ => return Err(CoreError::Malformed),
     };
-    let decl = cx.signature().type_con(dec).ok_or(CoreError::BadId)?;
-    let [yes_ctor, no_ctor] = decl.ctors.as_slice() else {
-        return Err(CoreError::Malformed);
-    };
-    let (yes_ctor, no_ctor) = (*yes_ctor, *no_ctor);
+    let depth = scope.depth();
     // The motive stands under the scrutinee, which the goal does not
     // mention.
-    let inner = Lvl(scope.depth().0.checked_add(1).ok_or(CoreError::TooDeep)?);
+    let inner = Lvl(depth.0.checked_add(1).ok_or(CoreError::TooDeep)?);
     let motive = quote_at(cx, inner, goal, QuoteMode::Folded, 0)?;
-    let mut branches = Vec::with_capacity(2);
-    for (ctor, body) in [(yes_ctor, yes), (no_ctor, no)] {
+    let mut made = Vec::with_capacity(2);
+    for (branch, body) in branches.iter().zip([yes, no]) {
+        // The hypothesis stands under the field.
+        let matched = branch.equation(&decision, Value::var(depth));
+        let ty = quote_at(cx, inner, &matched, QuoteMode::Folded, 0)?;
         let names = cx.store_mut().add_names(&[]);
-        let hypotheses = cx.store_mut().add_telescope(&[]);
-        branches.push(BranchData {
-            ctor: Some(ctor),
+        let hypotheses =
+            cx.store_mut()
+                .add_telescope(&[Binder::new(Name(0), ty, Written::Ghost, false)]);
+        made.push(BranchData {
+            ctor: Some(branch.ctor),
             names,
             hypotheses,
             body,
         });
     }
-    let branches = cx.store_mut().add_branches(&branches);
+    let branches = cx.store_mut().add_branches(&made);
     let id = cx.store_mut().add_match(MatchData {
         scrutinee,
         type_con: Some(dec),
@@ -2042,9 +2162,8 @@ fn reach_at(
     *splits = splits.saturating_add(1);
     let mut sides = Vec::with_capacity(2);
     for holds in [true, false] {
-        let hypothesis = split_hypothesis(cx, scope, &left, &right, holds)?;
         cases.push((left.clone(), right.clone(), holds));
-        let answer = under(cx, scope, hypothesis, |cx, scope| {
+        let answer = under_split(cx, scope, (&left, &right), holds, |cx, scope| {
             reach_at(cx, scope, term, want, cases, splits)
         });
         cases.pop();
@@ -2154,6 +2273,7 @@ pub fn full_cell(
                 }
             }
             Reach::Limit { pairs } => scope.limit = Some(pairs),
+            Reach::Fails { cases, .. } if !cases.is_empty() => scope.failed = Some(cases),
             Reach::Holds { joined: None, .. } | Reach::Fails { .. } => {}
         }
     }

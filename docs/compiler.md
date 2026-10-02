@@ -571,7 +571,7 @@ a rule of the language.
 | Work of the search over rationals | 10,000,000 facts read | `lus_decide::fourier` | LUS9003 |
 | Splits on an undecided index in one content | 8 | `lus_decide::cells` | LUS9006 at a read |
 | Builds nested in one request for a token | 8 | `lus_elab::tokens` | LUS9006 |
-| Moves written for one statement | 64 | `lus_elab::moves` | the request is the error it would be with no move; a fact of two tokens left unstated is LUS9006 |
+| Moves written for one statement | 64 | `lus_elab::moves` | the request is the error it would be with no move, with a note that says the limit was met; a fact of two tokens left unstated is LUS9006. Freeing a block of more than about 40 full cells meets LUS9002 first |
 | Instances of one recursion cycle in a chain | 256 | `lus_backend::lower::instance` | LUS6004 |
 | Types nested by value | 256 | `lus_backend::lower::leaves` | LUS9002 |
 | Leaves of one struct, and elements of an array value outside a cell | 4,096 | `lus_backend::rir` | refused |

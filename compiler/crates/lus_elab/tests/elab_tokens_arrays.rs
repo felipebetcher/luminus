@@ -516,16 +516,15 @@ fn writes_then_a_read(count: usize) -> String {
 
 /// A read over writes at indices that 3.1 decides neither equal to its own
 /// nor apart from it is checked under each (`lang.md` 3.1): eight writes
-/// are eight splits, and every side reads one value.
-///
-/// The kernel refuses the proof of a split, an erased `match` on `eq_nat`
-/// of the two indices, as malformed.
+/// are eight splits, and every side reads one value. The proof is an erased
+/// `match` on `eq_nat` of the two indices at each split, and the kernel
+/// checks it.
 #[test]
 fn a_read_over_eight_writes_at_undecided_indices_is_split_eight_times() {
     let out = memory_lib::run(&writes_then_a_read(8));
     assert!(out.codes.is_empty(), "{}", out.text);
     assert!(out.dump.contains("eq_nat("), "the read is not split");
-    assert_eq!(out.kernel, vec!["Malformed at ``".to_string()]);
+    assert!(out.kernel.is_empty(), "{:?}", out.kernel);
 }
 
 /// A ninth split is a limit of the compiler and not a cell that is not
@@ -540,4 +539,29 @@ fn a_read_that_needs_a_ninth_split_is_a_limit_of_the_compiler() {
     );
     assert!(out.text.contains("more than 8 splits"), "{}", out.text);
     assert!(out.text.contains("nat(i0) = nat(j)"), "{}", out.text);
+}
+
+/// A read over a write at an index that 3.1 decides neither equal to the
+/// one read nor apart from it is checked on both sides (`lang.md` 3.1).
+/// Where they differ the cell read is the one of `cells`, which nothing
+/// says is full: the error is that side, with numbers that put the read
+/// there (LUS4008).
+#[test]
+fn a_read_whose_side_of_a_split_is_not_full_shows_that_side() {
+    let out = fails(
+        "a_read_whose_side_of_a_split_is_not_full_shows_that_side",
+        "LUS4008",
+        "pub store = function (n: Nat, a: Ref(Array(u64, n)), cells: 0 Array(u64, n), access: Access(a, cells),\n\
+         \x20                     i: u64, in_i: Lt(nat(i), n), j: u64, in_j: Lt(nat(j), n))\n\
+         \x20   -> (got: u64, access: Access(a, _)) {\n\
+         \x20   mut a[i] = 0;\n\
+         \x20   back = a[j];\n\
+         \x20   (got = back)\n\
+         };\n",
+    );
+    assert!(
+        out.text.contains("where `nat(i) != nat(j)`"),
+        "{}",
+        out.text
+    );
 }

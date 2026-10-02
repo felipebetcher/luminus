@@ -1,0 +1,8 @@
+error[LUS4008]: two addresses neither the same nor apart: `a[..]` is not known to be full where `nat(i) != nat(j)`: the indices may be there, `nat(i) = 0`, `n = 2`, `nat(j) = 1`
+ --> main.lus:8:12
+  |
+8 |     back = a[j];
+  |            ^^^^
+  = path: a[..]
+  = side: nat(i) != nat(j)
+  = counterexample: `nat(i) = 0`, `n = 2`, `nat(j) = 1`
