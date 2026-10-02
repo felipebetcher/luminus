@@ -531,6 +531,48 @@ pub fn open_binders(
     Ok((inner, vars))
 }
 
+/// A `match` that does not reduce, with the body of each of its branches
+/// and the context the body stands in.
+pub(crate) type Waiting = (MatchId, Vec<(Context, Value)>);
+
+/// The branches of a `match` that does not reduce, when the type `normal`,
+/// in weak head normal form, is one: the `match`, and the body of each
+/// branch, the catch-all last, with the context it stands in, `cx` with the
+/// fields of its constructor and its hypotheses as variables. A judgment
+/// that looks at a type reads such a `match` branch by branch (`lang.md`
+/// 3.6, 3.8). `None` for any other type, and where the type of what the
+/// `match` takes apart is not read.
+pub(crate) fn waiting_match(
+    kernel: &mut Kernel,
+    cx: &Context,
+    normal: &Value,
+) -> Result<Option<Waiting>, Refusal> {
+    let (head, ty, spine) = match normal.kind() {
+        ValueKind::Var(lvl, spine) => {
+            let Some(local) = cx.at_level(*lvl) else {
+                return Ok(None);
+            };
+            (Value::var(*lvl), local.ty.clone(), spine)
+        }
+        ValueKind::Global(id, spine) => {
+            let Some(decl) = kernel.signature.global(*id).copied() else {
+                return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+            };
+            let ty = crate::eval::eval(kernel, &Env::new(), decl.ty)?;
+            let head = Value::new(ValueKind::Global(*id, Vec::new()));
+            (head, ty, spine)
+        }
+        _ => return Ok(None),
+    };
+    let Some((Elim::Match(id, env), before)) = spine.split_last() else {
+        return Ok(None);
+    };
+    let mut walk = Walk::new(kernel, false);
+    let scrutinee = walk.spine_type(&head, &ty, before)?;
+    let bodies = walk.branch_bodies(cx, scrutinee, *id, env)?;
+    Ok(bodies.map(|bodies| (*id, bodies)))
+}
+
 /// Checks the class written in front of a `type` against its fields
 /// (`lang.md` 2.4): `0 type`, `1 type` and `tracked type` are always
 /// accepted, and `* type` is refused when a field is used once, or is of a

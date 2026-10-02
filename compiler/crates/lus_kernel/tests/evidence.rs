@@ -1,6 +1,8 @@
 //! The evidence of decided holes (`lang.md` section 3): a certificate runs on
 //! the negation of the goal the kernel translates itself (3.1), a `Lex` case
-//! owes what it says (2.8), and a `NoSize` goal holds by the judgment of 3.3.
+//! owes what it says (2.8), a `NoSize` goal holds by the judgment of 3.3 and
+//! an `Objective` goal by the judgment of 3.8, and a goal on `depth` owes one
+//! case for each bound its type reaches (3.6).
 //!
 //! The problem a goal is read as numbers the facts of the hypotheses first,
 //! in order, then the facts of the negated goal, then the bound of each atom
@@ -20,7 +22,7 @@ use lus_core::arith::linear::{BigInt, Linear, Unknown};
 use lus_core::ids::{GlobalId, Mark, Origin, TermId};
 use lus_core::signature::GlobalKind;
 use lus_core::store::{Evidence, LexCase};
-use lus_core::term::SOME_VALUE;
+use lus_core::term::{SOME_VALUE, SortClass};
 use lus_elab::{DiskFiles, collect, load};
 use lus_kernel::typing::check_global;
 use lus_kernel::{Kernel, Refusal, Why};
@@ -1127,4 +1129,306 @@ g = function (n: Nat) -> Nat {
 };
 ";
     assert_eq!(through_the_checker("hole-under-self", text), Ok(()));
+}
+
+// ---- Objective ------------------------------------------------------------------------
+
+/// The fixture with `Objective` of the prelude and two declared tokens the
+/// list of `lang.md` 3.8 names: `Stake`, which is objective, and `Access`,
+/// which is not.
+struct Tokens {
+    ar: Arith,
+    objective: GlobalId,
+    stake: GlobalId,
+    access: GlobalId,
+}
+
+fn tokens() -> Tokens {
+    let mut ar = arith();
+    let tracked = ar.fx.b.sort_of(SortClass::Tracked);
+    let stake = ar
+        .fx
+        .declare("Stake", tracked, None, GlobalKind::Extern, true);
+    let tracked = ar.fx.b.sort_of(SortClass::Tracked);
+    let access = ar
+        .fx
+        .declare("Access", tracked, None, GlobalKind::Extern, true);
+    // Objective: function (P: tracked Type) -> 0 Type;
+    let tracked = ar.fx.b.sort_of(SortClass::Tracked);
+    let p = ar.fx.erased("P", tracked);
+    let fact = ar.fx.b.sort_of(SortClass::Zero);
+    let former = ar.fx.b.pi(&[p], fact);
+    let objective = ar
+        .fx
+        .declare("Objective", former, None, GlobalKind::Extern, true);
+    let signature = &mut ar.fx.b.signature;
+    signature.set_objective(stake, true);
+    signature.set_objective(access, false);
+    signature.builtins_mut().objective = Some(objective);
+    Tokens {
+        ar,
+        objective,
+        stake,
+        access,
+    }
+}
+
+impl Tokens {
+    /// `Objective((first: A, second: B))`.
+    fn of_pair(&mut self, first: GlobalId, second: GlobalId) -> TermId {
+        let a = self.ar.fx.b.global(first);
+        let a = self.ar.fx.many("first", a);
+        let b = self.ar.fx.b.global(second);
+        let b = self.ar.fx.many("second", b);
+        let pair = self.ar.fx.b.tuple_ty(&[a, b]);
+        self.ar.call(self.objective, &[pair])
+    }
+
+    /// `function (P: tracked Type, Q: tracked Type, known: Objective(..))
+    /// -> Objective(P)`, the fact said of `P` or of `Q`.
+    fn generic(&mut self, of_p: bool) -> TermId {
+        let tracked = self.ar.fx.b.sort_of(SortClass::Tracked);
+        let p = self.ar.fx.erased("P", tracked);
+        let tracked = self.ar.fx.b.sort_of(SortClass::Tracked);
+        let q = self.ar.fx.erased("Q", tracked);
+        let said_of = self.ar.fx.var(if of_p { 1 } else { 0 });
+        let fact = self.ar.call(self.objective, &[said_of]);
+        let known = self.ar.fx.erased("known", fact);
+        let p_in_goal = self.ar.fx.var(2);
+        let conclusion = self.ar.call(self.objective, &[p_in_goal]);
+        self.ar.fx.b.pi(&[p, q, known], conclusion)
+    }
+}
+
+#[test]
+fn a_tuple_is_objective_when_each_field_is_and_an_access_is_not() {
+    let mut tk = tokens();
+    let goal = tk.of_pair(tk.stake, tk.stake);
+    let lemma = tk.ar.lemma(goal, &[], Some(Evidence::Objective));
+    tk.ar.accepted(lemma);
+    let mut tk = tokens();
+    let goal = tk.of_pair(tk.stake, tk.access);
+    let lemma = tk.ar.lemma(goal, &[], Some(Evidence::Objective));
+    tk.ar.refused(lemma, Why::Evidence);
+}
+
+#[test]
+fn a_type_variable_is_objective_by_a_stored_hypothesis_of_that_type() {
+    let mut tk = tokens();
+    let goal = tk.generic(true);
+    let known = tk.ar.fx.var(0);
+    let lemma = tk.ar.lemma(goal, &[known], Some(Evidence::Objective));
+    tk.ar.accepted(lemma);
+    // The fact is in scope and the hole did not store it.
+    let mut tk = tokens();
+    let goal = tk.generic(true);
+    let lemma = tk.ar.lemma(goal, &[], Some(Evidence::Objective));
+    tk.ar.refused(lemma, Why::Evidence);
+    // The stored fact says it of another type.
+    let mut tk = tokens();
+    let goal = tk.generic(false);
+    let known = tk.ar.fx.var(0);
+    let lemma = tk.ar.lemma(goal, &[known], Some(Evidence::Objective));
+    tk.ar.refused(lemma, Why::Evidence);
+}
+
+#[test]
+fn evidence_of_objective_proves_no_other_goal() {
+    let mut tk = tokens();
+    let two = tk.ar.fx.lit(2);
+    let three = tk.ar.fx.lit(3);
+    let goal = tk.ar.fx.lt_of(two, three);
+    let lemma = tk.ar.lemma(goal, &[], Some(Evidence::Objective));
+    tk.ar.refused(lemma, Why::Evidence);
+}
+
+// ---- depth ----------------------------------------------------------------------------
+
+/// The fixture with `depth` of the prelude, `ThreadId` and `Mask`.
+struct Masks {
+    ar: Arith,
+    depth: GlobalId,
+    thread: GlobalId,
+    mask: GlobalId,
+}
+
+fn masks() -> Masks {
+    let mut ar = arith();
+    // depth: function (P: Type) -> Nat;
+    let sort = ar.fx.sort();
+    let p = ar.fx.erased("P", sort);
+    let nat = ar.fx.nat_ty();
+    let depth_ty = ar.fx.b.pi(&[p], nat);
+    let depth = ar
+        .fx
+        .declare("depth", depth_ty, None, GlobalKind::Extern, true);
+    let fact = ar.fx.b.sort_of(SortClass::Zero);
+    let thread = ar
+        .fx
+        .declare("ThreadId", fact, None, GlobalKind::Extern, true);
+    // Mask: function (thread: ThreadId, bound: Nat) -> tracked Type;
+    let thread_ty = ar.fx.b.global(thread);
+    let t = ar.fx.erased("thread", thread_ty);
+    let nat = ar.fx.nat_ty();
+    let bound = ar.fx.erased("bound", nat);
+    let tracked = ar.fx.b.sort_of(SortClass::Tracked);
+    let mask_ty = ar.fx.b.pi(&[t, bound], tracked);
+    let mask = ar
+        .fx
+        .declare("Mask", mask_ty, None, GlobalKind::Extern, true);
+    let builtins = ar.fx.b.signature.builtins_mut();
+    builtins.depth = Some(depth);
+    builtins.mask = Some(mask);
+    Masks {
+        ar,
+        depth,
+        thread,
+        mask,
+    }
+}
+
+impl Masks {
+    /// `Mask(t, bound)`, with `t` the variable of index `thread`.
+    fn mask_of(&mut self, thread: u32, bound: u64) -> TermId {
+        let t = self.ar.fx.var(thread);
+        let bound = self.ar.fx.lit(bound);
+        self.ar.call(self.mask, &[t, bound])
+    }
+
+    /// `(first: Mask(t, a), second: Mask(t, b))`, with `t` the variable of
+    /// index `thread` where the tuple type stands.
+    fn pair(&mut self, thread: u32, a: u64, b: u64) -> TermId {
+        let first = self.mask_of(thread, a);
+        let first = self.ar.fx.many("first", first);
+        let second = self.mask_of(thread + 1, b);
+        let second = self.ar.fx.many("second", second);
+        self.ar.fx.b.tuple_ty(&[first, second])
+    }
+
+    /// `function (t: ThreadId) -> Lt(depth(content), level)`, the content
+    /// made under [t].
+    fn below(&mut self, content: impl FnOnce(&mut Masks) -> TermId, level: u64) -> TermId {
+        let thread = self.ar.fx.b.global(self.thread);
+        let t = self.ar.fx.erased("t", thread);
+        let content = content(self);
+        let depth = self.ar.call(self.depth, &[content]);
+        let level = self.ar.fx.lit(level);
+        let conclusion = self.ar.fx.lt_of(depth, level);
+        self.ar.fx.b.pi(&[t], conclusion)
+    }
+
+    /// `function (t: ThreadId, l: Nat, h: Lt(2, l)) ->
+    /// Lt(depth((first: Mask(t, a), second: Mask(t, b))), l)`.
+    fn below_a_level(&mut self, a: u64, b: u64) -> TermId {
+        let thread = self.ar.fx.b.global(self.thread);
+        let t = self.ar.fx.erased("t", thread);
+        let nat = self.ar.fx.nat_ty();
+        let l = self.ar.fx.erased("l", nat);
+        let two = self.ar.fx.lit(2);
+        let l_in_h = self.ar.fx.var(0);
+        let fact = self.ar.fx.lt_of(two, l_in_h);
+        let h = self.ar.fx.erased("h", fact);
+        let content = self.pair(2, a, b);
+        let depth = self.ar.call(self.depth, &[content]);
+        let l_in_goal = self.ar.fx.var(1);
+        let conclusion = self.ar.fx.lt_of(depth, l_in_goal);
+        self.ar.fx.b.pi(&[t, l, h], conclusion)
+    }
+}
+
+/// The certificate of `Lt(a, b)` on two literals with `a < b`: the negation
+/// is a negative constant.
+fn literal() -> Evidence {
+    Evidence::Arithmetic(ends_at(0))
+}
+
+/// The certificate of `Lt(n, l)` under `h: Lt(2, l)` for `n <= 2`: fact 0
+/// is `l - 3 >= 0`, fact 1 is `n - l >= 0`, and their sum is `n - 3 >= 0`.
+fn by_the_hypothesis() -> Evidence {
+    Evidence::Arithmetic(add_then(
+        &[FactRef::Problem(0), FactRef::Problem(1)],
+        Certificate::End(EndAt::Negative(FactRef::Derived(0))),
+    ))
+}
+
+#[test]
+fn a_goal_on_depth_owes_one_case_for_each_bound_reached() {
+    let mut mk = masks();
+    let goal = mk.below(|mk| mk.pair(0, 1, 2), 3);
+    let evidence = Evidence::Depth(vec![literal(), literal()]);
+    let lemma = mk.ar.lemma(goal, &[], Some(evidence));
+    mk.ar.accepted(lemma);
+    // A case is missing.
+    let mut mk = masks();
+    let goal = mk.below(|mk| mk.pair(0, 1, 2), 3);
+    let evidence = Evidence::Depth(vec![literal()]);
+    let lemma = mk.ar.lemma(goal, &[], Some(evidence));
+    mk.ar.refused(lemma, Why::Evidence);
+    // And one too many.
+    let mut mk = masks();
+    let goal = mk.below(|mk| mk.pair(0, 1, 2), 3);
+    let evidence = Evidence::Depth(vec![literal(), literal(), literal()]);
+    let lemma = mk.ar.lemma(goal, &[], Some(evidence));
+    mk.ar.refused(lemma, Why::Evidence);
+}
+
+#[test]
+fn a_content_that_reaches_no_mask_owes_zero_below_the_level() {
+    let mut mk = masks();
+    let goal = mk.below(|mk| mk.ar.fx.b.global(mk.thread), 1);
+    let lemma = mk
+        .ar
+        .lemma(goal, &[], Some(Evidence::Depth(vec![literal()])));
+    mk.ar.accepted(lemma);
+    let mut mk = masks();
+    let goal = mk.below(|mk| mk.ar.fx.b.global(mk.thread), 1);
+    let lemma = mk.ar.lemma(goal, &[], Some(Evidence::Depth(Vec::new())));
+    mk.ar.refused(lemma, Why::Evidence);
+    // No level is above zero when it is zero.
+    let mut mk = masks();
+    let goal = mk.below(|mk| mk.ar.fx.b.global(mk.thread), 0);
+    let lemma = mk
+        .ar
+        .lemma(goal, &[], Some(Evidence::Depth(vec![literal()])));
+    mk.ar.refused(lemma, Why::Evidence);
+}
+
+#[test]
+fn a_case_on_depth_is_checked_against_the_bound_of_its_number() {
+    // Both bounds are at most 2, and the hypothesis puts each below `l`.
+    let mut mk = masks();
+    let goal = mk.below_a_level(2, 1);
+    let h = mk.ar.fx.var(0);
+    let evidence = Evidence::Depth(vec![by_the_hypothesis(), by_the_hypothesis()]);
+    let lemma = mk.ar.lemma(goal, &[h], Some(evidence));
+    mk.ar.accepted(lemma);
+    // The second bound is 5, and its case proves `Lt(2, l)`.
+    let mut mk = masks();
+    let goal = mk.below_a_level(2, 5);
+    let h = mk.ar.fx.var(0);
+    let evidence = Evidence::Depth(vec![by_the_hypothesis(), by_the_hypothesis()]);
+    let lemma = mk.ar.lemma(goal, &[h], Some(evidence));
+    mk.ar.refused(lemma, Why::Evidence);
+}
+
+#[test]
+fn a_content_that_reaches_a_mask_at_the_level_is_refused() {
+    let mut mk = masks();
+    let goal = mk.below(|mk| mk.mask_of(0, 3), 4);
+    let lemma = mk
+        .ar
+        .lemma(goal, &[], Some(Evidence::Depth(vec![literal()])));
+    mk.ar.accepted(lemma);
+    let mut mk = masks();
+    let goal = mk.below(|mk| mk.mask_of(0, 3), 3);
+    let lemma = mk
+        .ar
+        .lemma(goal, &[], Some(Evidence::Depth(vec![literal()])));
+    mk.ar.refused(lemma, Why::Evidence);
+    // The second field is the one at the level.
+    let mut mk = masks();
+    let goal = mk.below(|mk| mk.pair(0, 1, 3), 3);
+    let evidence = Evidence::Depth(vec![literal(), literal()]);
+    let lemma = mk.ar.lemma(goal, &[], Some(evidence));
+    mk.ar.refused(lemma, Why::Evidence);
 }

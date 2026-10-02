@@ -263,7 +263,6 @@ fn the_kernel_checks_a_match_on_a_call_branch_by_branch() {
 /// 3.8), and its evidence says so: it is checked again by running the
 /// judgment under the facts `Objective` the decision stored.
 #[test]
-#[ignore = "waits for the kernel to check the evidence of an `Objective` goal (lang.md 3.8)"]
 fn the_kernel_checks_a_hole_of_objective() {
     let library = [
         (
@@ -296,7 +295,6 @@ fn the_kernel_checks_a_hole_of_objective() {
 /// for each bound that `P` reaches (`lang.md` 3.6), and its evidence holds
 /// one proof for each, in the order the type gives them.
 #[test]
-#[ignore = "waits for the kernel to check the evidence of a goal on `depth` (lang.md 3.6)"]
 fn the_kernel_checks_a_hole_on_depth() {
     let library = [
         (
