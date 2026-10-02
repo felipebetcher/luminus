@@ -16,10 +16,10 @@ error[LUS3002]: an equality hole fails: this hole has to prove `first_or(others,
     = left: first_or(others, None)
     = right: None
     = hypotheses: list.first, list.last, begins, ends, the hypothesis of the branch at line 473, the hypothesis of the branch `.Some(value = p)` at line 475, take_first(at = p, nodes = entries).same, take_first(at = p, nodes = entries).ends, split, keeps, the hypothesis of the branch at line 481, the hypothesis of the branch `.Refl` at line 486, p.item.same, the `same` of `p.item` at line 487, the hypothesis of the branch `p.item` at line 487, p.next.same, the `same` of `p.next` at line 488, the hypothesis of the branch `p.next` at line 488, the hypothesis of the branch `.None` at line 491
-    = difference: at = the whole type, left = match others { .Nil { None } .Cons(entry, _'6) { Some(value = entry.at) } }, right = None
+    = difference: at = the whole type, left = match others { .Nil { None } .Cons(entry, _'4) { Some(value = entry.at) } }, right = None
 note: the value `Refl` could not be brought to normal form, so the closure did not read it
    --> std/dlist.lus:493:30
-note: the value `match others { .Nil { None } .Cons(entry, _'6) { Some(value = entry.at) } }` could not be brought to normal form, so the closure did not read it
+note: the value `match others { .Nil { None } .Cons(entry, _'4) { Some(value = entry.at) } }` could not be brought to normal form, so the closure did not read it
    --> std/dlist.lus:493:30
 
 error[LUS3002]: an equality hole fails: this hole has to prove `last_or(None, shorter)` equal to `None`
