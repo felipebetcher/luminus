@@ -1100,7 +1100,19 @@ Step 0 writes each of these.
   the gate itself, reads every diff, merges, and keeps "Where it stands"
   and `findings.md` true. `opus` agents write: documents, library, code,
   proofs. `sonnet` agents check what is mechanical: that each D has its
-  rule, a count, a `grep`. No agent starts another.
+  rule, a count, a `grep`.
+- **A task is small.** One subject, one or two items, a commit or a few:
+  what an agent ends in well under an hour. A list of six items is six
+  tasks, or three, given one after the other on the lane, each from what
+  the one before reported. A task that has to be long, a proof that
+  changes the machine of the model, is cut at each point where the tree
+  builds, and reports there.
+- **An agent starts another only where it pays**: a part of its task that
+  depends on nothing else in it and that it can state in a few lines, a
+  search or a mechanical change handed to `sonnet`, a second lemma that
+  shares no file with the first. Never by default, never to review its own
+  work, and never more than two at once. It says in its report what it
+  handed over.
 - **One agent, one part of a step.** What an agent is asked is written when
   it starts, from the tree as it is then and from what the agent before it
   reported. Nothing is written ahead. It always says what to read first,
