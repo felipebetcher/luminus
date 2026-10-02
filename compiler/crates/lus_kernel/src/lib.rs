@@ -870,7 +870,7 @@ mod tests {
                 | Why::Device => 1,
             };
         }
-        assert_eq!(counted, 36);
+        assert_eq!(counted, 37);
         all
     }
 

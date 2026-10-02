@@ -700,8 +700,7 @@ impl<'k, 'a> Walk<'k, 'a> {
                 Some(Term::Global(id)) => Some(id),
                 _ => None,
             };
-            let sequential =
-                callee.is_some() && builtins.sequential_instructions.contains(&callee);
+            let sequential = callee.is_some() && builtins.sequential_instructions.contains(&callee);
             let instruction =
                 sequential || (callee.is_some() && builtins.instructions.contains(&callee));
             let resolve = callee.is_some() && builtins.resolve == callee;

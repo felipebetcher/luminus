@@ -15,7 +15,8 @@ const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
      pub Eq = type (T: Type, left: T, right: T) {\n\
      \x20   pub Refl: Self(left, left),\n\
      };\n\
-     pub Flag = * type { pub Yes, pub No };\n";
+     pub Flag = * type { pub Yes, pub No };\n\
+     pub List = 0 type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };\n";
 
 /// The machine: `u64`, and a function that runs.
 const MACHINE: &str = "pub extern u64: * Type;\n\
@@ -23,12 +24,13 @@ const MACHINE: &str = "pub extern u64: * Type;\n\
 
 /// An invariant over one token: its kinds, its fact, its masks, and `open`
 /// and `close` as the library declares them.
-const INVARIANT: &str = "pub extern ThreadId: 0 Type;\n\
+const INVARIANT: &str = "(u64) = std.machine;\n\
+     pub extern ThreadId: 0 Type;\n\
      pub extern Name: 0 Type;\n\
      pub Kind = 0 type {\n\
      \x20   pub Atomic,\n\
      \x20   pub Local(thread: ThreadId),\n\
-     \x20   pub Sequential(cells: Nat),\n\
+     \x20   pub Sequential(cells: List(u64)),\n\
      };\n\
      pub extern Token: tracked Type;\n\
      pub Held = tracked type { pub Held(token: Token) };\n\
@@ -67,7 +69,9 @@ const INVARIANT: &str = "pub extern ThreadId: 0 Type;\n\
 /// cell they act on.
 const ATOMIC: &str = "(Token) = std.invariant;\n\
      pub extern load: function (at: u64, inside: Token) -> (value: u64, inside: Token);\n\
-     pub extern store: function (at: u64, value: u64, inside: Token) -> (inside: Token);\n";
+     pub extern store: function (at: u64, value: u64, inside: Token) -> (inside: Token);\n\
+     pub extern seq_load: function (at: u64, inside: Token) -> (value: u64, inside: Token);\n\
+     pub extern seq_store: function (at: u64, value: u64, inside: Token) -> (inside: Token);\n";
 
 /// A prophecy, and `resolve`, which runs and compiles to nothing.
 const PROPHECY: &str = "pub extern Prophecy: tracked Type;\n\
@@ -78,7 +82,7 @@ const NAMES: &str = "(Nat, Eq, Flag) = std.prelude;\n\
      (u64, work) = std.machine;\n\
      (ThreadId, Name, Kind, Token, Held, Mask, Invariant, Opened, open, close, step, wrap, pass)\n\
      \x20   = std.invariant;\n\
-     (load, store) = std.atomic;\n\
+     (load, store, seq_load, seq_store) = std.atomic;\n\
      (Prophecy, resolve) = std.prophecy;\n";
 
 /// The binders every function of a test takes: a cell, and an invariant of
@@ -215,11 +219,82 @@ fn a_second_instruction_is_refused_where_it_stands() {
 #[test]
 fn a_sequential_invariant_follows_the_same_rule() {
     let shown = fails(&around(
-        ".Sequential(level)",
-        "\x20   (value = found, inside = read) = load(at = cell, inside = held);\n\
-         \x20   (inside = after) = store(at = cell, value = found, inside = read);\n",
+        ".Sequential(.Cons(cell, .Nil))",
+        "\x20   (value = found, inside = read) = seq_load(at = cell, inside = held);\n\
+         \x20   (inside = after) = seq_store(at = cell, value = found, inside = read);\n",
     ));
-    stands_at(&shown, "store(at = cell");
+    stands_at(&shown, "seq_store(at = cell");
+}
+
+/// One run that gives LUS4029 once, and its text.
+fn not_admitted(text: &str) -> String {
+    let (codes, shown) = run(text);
+    assert_eq!(codes, vec!["LUS4029".to_string()], "{shown}");
+    shown
+}
+
+/// A function `read` with one more address, `other`, that opens an
+/// invariant of kind `.Sequential(cells)` around one `seq_load` of `cell`.
+fn around_a_load(cells: &str) -> String {
+    format!(
+        "read = function (other: u64, {}) -> (value: u64, mask: Mask(thread, bound)) {{\n\
+         \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
+         \x20   (value = found, inside = after) = seq_load(at = cell, inside = held);\n\
+         \x20   (mask = back) = close(handle = shared, opened = key, inside = after, mask = low);\n\
+         \x20   (value = found, mask = back)\n\
+         }};\n",
+        binders(&format!(".Sequential({cells})"))
+    )
+}
+
+/// Under a `.Sequential(cells)` invariant one instruction over a sequential
+/// cell at an address of `cells` passes, wherever the address stands in the
+/// list.
+#[test]
+fn an_instruction_over_a_listed_cell_passes_under_a_sequential_invariant() {
+    passes(&around_a_load(".Cons(cell, .Nil)"));
+    passes(&around_a_load(".Cons(other, .Cons(cell, .Nil))"));
+}
+
+/// An instruction that takes an order is refused under a `.Sequential`
+/// invariant, though it is the only one (LUS4029).
+#[test]
+fn an_instruction_with_an_order_is_refused_under_a_sequential_invariant() {
+    let shown = not_admitted(&around(
+        ".Sequential(.Cons(cell, .Nil))",
+        "\x20   (value = found, inside = after) = load(at = cell, inside = held);\n",
+    ));
+    assert!(
+        shown.contains("an instruction that is not over a sequential cell"),
+        "{shown}"
+    );
+    stands_at(&shown, "load(at = cell");
+    let opened = "the invariant that is still open is opened here\n  --> main.lus:9:";
+    assert!(shown.contains(opened), "{shown}");
+}
+
+/// An instruction over a sequential cell that the kind does not list is
+/// refused (LUS4029): the list is empty, or holds another address.
+#[test]
+fn an_instruction_over_a_cell_that_is_not_listed_is_refused() {
+    for cells in [".Nil", ".Cons(other, .Nil)"] {
+        let shown = not_admitted(&around_a_load(cells));
+        assert!(
+            shown.contains("that is not one of the cells of the invariant"),
+            "{shown}"
+        );
+        stands_at(&shown, "seq_load(at = cell");
+    }
+}
+
+/// An `.Atomic` invariant admits an instruction over a sequential cell, as
+/// it admits any one instruction.
+#[test]
+fn an_atomic_invariant_admits_an_instruction_over_a_sequential_cell() {
+    passes(&around(
+        ".Atomic",
+        "\x20   (value = found, inside = after) = seq_load(at = cell, inside = held);\n",
+    ));
 }
 
 #[test]

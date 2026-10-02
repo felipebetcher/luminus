@@ -1184,7 +1184,9 @@ impl<'a> Walk<'a> {
                         let first = self.cx.store().terms(args).first().copied();
                         let env = self.locals.env().clone();
                         match first {
-                            Some(at) => Some((eval_at(self.cx, &env, at, rec)?, self.locals.depth())),
+                            Some(at) => {
+                                Some((eval_at(self.cx, &env, at, rec)?, self.locals.depth()))
+                            }
                             None => None,
                         }
                     }
