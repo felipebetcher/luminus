@@ -172,6 +172,22 @@ Found by the sixth pass, and not fixed:
 
 ## `compiler/`, taken by the next agent of the core lane
 
+- **For slice 6, from `table.lus`**: a function with a `const` result
+  is LUS9001 (`call.rs`, "the checker, which has no memory yet").
+  `strict.rs` stops at `Stuck::Cell` for a function that runs with a
+  cell; it needs cells and addresses as values, the `Cell` and `End`
+  forms, `read`, `write`, `set` and their `_at` forms, the allocators and
+  `checker_heap`, and the write-back of an array as a value form; the
+  call then settles as a `const` does, with LUS2033 and LUS2034; the
+  kernel computes every `const` again and builds the same memory from
+  the text. `.ref` of a constant is LUS9001 for a top-level constant and
+  LUS2038 otherwise: it needs a core form for the address and one for its
+  `Frozen` fact, as a string literal has, and read-only data in the
+  backend. A top-level array constant copied into a local is a mismatch
+  in the kernel (`contents(u64, table)` with `table` an `Array`). `items:
+  0 Array(u64, 8) = [0; 8];` as a plain binding is LUS4001, "used more
+  than once": an erased local array is taken for a local with an
+  address.
 - **Static memory, left by the code**: a cell whose value is an array
   literal passes the checker and is LUS7001 in the kernel, as any key
   given an array literal is (`pick(i = 1, table = [1, 2, 3])` with
@@ -817,6 +833,12 @@ The library states these, and the model proves another statement or none:
   of the language refuse. The files of `std` are the statement now.
 
 ## `docs/lang.md`, waiting
+
+- **2.15 and 2.10**: whether a top-level array constant mentioned in an
+  erased position is the list of its contents or of its values is not
+  said for a global; 2.10 says "an `Array(T, n)` in an erased position is
+  the list of the contents of its cells", and the checker does not apply
+  it to a global.
 
 - **Static memory, decided and not written** (2.2, 2.15, 4.2, 3.2, 8):
   a call of `memory.static` that is not the whole value of a definition

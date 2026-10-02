@@ -327,17 +327,21 @@ Measured on the tree of this file, in the old language.
   integers on literals, reads every declaration from the signature and
   has the leave rule of `main`. Rule 6 of 1.3 holds for a value of class
   `1` as for a token: the flag that kept it off is gone.
-  Slice 2 is open. `exposed.lus`, `files.lus` and `counter.lus` build
-  and run: a cell of static memory is a data symbol, and `bump` is a
-  load, an add and a store at a fixed address. `chain.lus` passes the
-  checker (the kernel refuses `drain`, a key given a key). Of `vec.lus`
-  everything passes the checker and the kernel but `grow` (a result left
-  out at a nested exit) and `lend` (the mend inside the lambda of the
-  trade), in work. A function whose result is a type is erased whatever
-  its binders are, in the text, the checker and the kernel. In work:
-  the facts the checker states of a cell (`tagged.lus`), a table computed
-  by the checker (`table.lus`), the bytes of a cell (`words.lus`), the
-  kernel on `widths.lus`. `heap.lus` follows `vec.lus`.
+  Slice 2 is open. `exposed.lus`, `files.lus`, `counter.lus` and
+  `widths.lus` build and run, beside the two of slice 1. A cell of static
+  memory is a data symbol, and `bump` is a load, an add and a store at a
+  fixed address. `chain.lus` passes the checker (the kernel refuses
+  `drain`, a key given a key, in work). Of `vec.lus` everything passes
+  the checker and the kernel but `grow` (a result left out at a nested
+  exit) and `lend` (the mend inside the lambda of the trade), in work. A
+  function whose result is a type is erased whatever its binders are, in
+  the text, the checker and the kernel. In work: the facts the checker
+  states of a cell (`tagged.lus`), the bytes of a cell (`words.lus`).
+  `heap.lus` follows `vec.lus`. `table.lus` went to slice 6: its
+  `powers` checks, and what is left is a function the checker runs with
+  the checker's memory (large: a thousand lines or two over the core and
+  the kernel) and `.ref` of a constant (a core form, a `Frozen` fact, and
+  read-only data in the backend).
 - The core and the elaborator have what the fifth pass of `lang.md` wrote:
   a mark before `match`, the class of a call and of a `match` that do not
   reduce, a `match` checked branch by branch, a mark read at each instance,
@@ -1143,15 +1147,17 @@ The order now:
    - Slice 1: `hello.lus` and `binary_search.lus`, with `prelude`,
      `machine`, `memory`, `effects`, `ord`.
    - Slice 2: `vec.lus` and `chain.lus`, with `trade`, and the examples of
-     memory: `tagged`, `exposed`, `counter`, `table`, `words`, `widths`,
-     `files`.
+     memory: `tagged`, `exposed`, `counter`, `words`, `widths`, `files`,
+     `heap`.
    - Slice 3: threads with no shared cell: `threads.lus`, `halves.lus`.
    - Slice 4: invariants and atomics at `.AcquireRelease`: `invariant`,
      `atomic`, `mutex`, `mutex_counter`, `flag`.
    - Slice 5: ghost state and `.Relaxed`: `ghost`, `arc`, `arc_shared`,
      `dlist`.
    - Slice 6: what no program above used: `prophecy`, `.Sequential`,
-     `device`, `Unaligned`, the checker's memory, what LLVM is told.
+     `device`, `Unaligned`, the checker's memory with `table.lus` (a
+     function the checker runs, and `.ref` of a constant), what LLVM is
+     told.
 4. **What no program of the open slice uses waits**, in the text and in the
    library, with no code.
 5. **The model follows.** It proves the statements of a slice after the
