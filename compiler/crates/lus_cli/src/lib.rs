@@ -303,6 +303,7 @@ fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mu
     // stands in (`lang.md` section 3), so it is already among the errors of
     // the run.
     let mut passes = lus_elab::passes::run(&mut run);
+    passes.extend(declared_layouts(&session, &run));
     clock.lap("passes over the core");
     let refused = kernel(&session, &run, &passes);
     passes.extend(refused);
@@ -408,6 +409,14 @@ fn kernel(session: &Session, run: &Elaboration, passes: &[Diagnostic]) -> Vec<Di
                 .collect()
         }
     }
+}
+
+/// The declared types of the run that the backend has no layout for
+/// (LUS6009, `lang.md` 2.2). It is asked of every run, so that `check` says
+/// what `build` would.
+fn declared_layouts(session: &Session, run: &Elaboration) -> Vec<Diagnostic> {
+    let global_name = build::qualified_names(session, run);
+    lowering::declared_types_with_no_layout(session, run, &global_name)
 }
 
 /// Every global the run declared, in the order the elaborator checked them,

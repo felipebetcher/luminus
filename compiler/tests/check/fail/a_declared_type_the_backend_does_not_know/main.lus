@@ -1,0 +1,15 @@
+// A declared type or former of class `*` or `1` is a layout of the backend's
+// table (lang.md 2.2). One the table does not have is an error at the
+// declaration, whether or not the program holds a value of it. A token is
+// declared `tracked Type` and an opaque type `0 Type`: neither has bytes, so
+// neither is asked of the table.
+
+extern Colour: * Type;   //~ ERROR LUS6009
+
+extern Crate: function (T: Type) -> 1 Type;   //~ ERROR LUS6009
+
+extern Ticket: tracked Type;
+
+extern Opaque: 0 Type;
+
+extern Family: function (T: Type) -> 0 Type;

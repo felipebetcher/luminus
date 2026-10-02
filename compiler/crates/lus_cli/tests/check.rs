@@ -484,10 +484,10 @@ fn dump_core_of_the_prelude_is_the_last_step_of_the_ladder() {
 /// A prelude that states `Le`, so that a hole of it is one the checker owes
 /// (`lang.md` section 3). `Le` has to be in the module `std.prelude` and
 /// nowhere else for the checker to know it by name (`lang.md` 2.11). `Nat`
-/// is declared `* Type`, so a `Nat` runs and a function over it is a runtime
-/// callee.
+/// is a type of class `*`, so a `Nat` runs and a function over it is a
+/// runtime callee.
 const LE_PRELUDE: &str = "\
-pub extern Nat: * Type;
+pub Nat = * type { pub Zero, pub Succ(before: Self) };
 pub Le = type (m: Nat, n: Nat) {
     pub le_refl: Self(m, m),
 };

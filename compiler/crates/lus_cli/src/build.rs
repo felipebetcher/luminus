@@ -27,7 +27,8 @@ use lus_elab::{Elaboration, Session, elaborate};
 
 use crate::args::{Build, Entry, Format};
 use crate::{
-    Clock, Settings, all_diagnostics, files, kernel, not_checked, output, session_of, status,
+    Clock, Settings, all_diagnostics, declared_layouts, files, kernel, not_checked, output,
+    session_of, status,
 };
 
 /// How long `lus run` lets a program run. The driver needs a limit; this one
@@ -185,6 +186,7 @@ fn lowered(
     let mut run = elaborate(&session);
     clock.lap("types and holes");
     let mut passes = lus_elab::passes::run(&mut run);
+    passes.extend(declared_layouts(&session, &run));
     clock.lap("passes over the core");
     // Only what the kernel accepted is compiled: a refusal is an error of the
     // run like any other, and stops the build below.

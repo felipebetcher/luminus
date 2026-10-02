@@ -184,6 +184,15 @@ impl Declared {
     }
 }
 
+/// Whether the backend has a layout for a declared type (`lang.md` 2.2):
+/// one the checker knows by name, `Ref`, `Array` or `Str`, or one of the
+/// table, by its qualified name.
+pub fn in_table(cx: &Cx, id: GlobalId, qualified: &str) -> bool {
+    let builtins = cx.signature().builtins();
+    [builtins.ref_type, builtins.array, builtins.str_type].contains(&Some(id))
+        || Declared::of_name(file_and_name(qualified)).is_some()
+}
+
 /// A variant as it is kept: its former, then each constructor with its
 /// leaves.
 type VariantEntry = (TypeConId, Vec<(CtorId, Vec<Ty>)>);

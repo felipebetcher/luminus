@@ -6,7 +6,7 @@
 
 Region = std.memory.Region;
 
-extern Share: function (region: Region, R: function (shares: Nat) -> Type) -> 1 Type;
+extern Share: function (region: Region, R: function (shares: Nat) -> Type) -> tracked Type;
 
 Bad = type (region: Region) {
     Bad(share: Share(region, function (shares) { Self(region) })),   //~ ERROR LUS5004
