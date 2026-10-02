@@ -123,13 +123,34 @@ pub enum Kind {
         /// The other.
         right: Token,
     },
+    /// An array that is `.Uninit` is its cells, each `.Uninit`
+    /// (`lang.md` 2.10).
+    Spread {
+        /// The access to the array.
+        token: Token,
+    },
+    /// An array whose cells are each `.Uninit` is `.Uninit`.
+    Gather {
+        /// The access to the array.
+        token: Token,
+    },
+    /// Each full cell of an array of a type of class `*` is forgotten.
+    ForgetCells {
+        /// The access to the array.
+        token: Token,
+    },
 }
 
 impl Move {
     /// The tokens the move names.
     fn tokens(&self) -> Vec<&Token> {
         match &self.kind {
-            Kind::Cut { token, .. } | Kind::Halve { token } | Kind::Split { token, .. } => {
+            Kind::Cut { token, .. }
+            | Kind::Halve { token }
+            | Kind::Split { token, .. }
+            | Kind::Spread { token }
+            | Kind::Gather { token }
+            | Kind::ForgetCells { token } => {
                 vec![token]
             }
             Kind::Mend { shell, .. } => vec![shell],
@@ -244,6 +265,15 @@ fn make(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> Elab<Te
             split(ctx, made, token, Some((part, rest)), expected, body)
         }
         Kind::Join { left, right } => join(ctx, made, left, right, expected, body),
+        Kind::Spread { token } => {
+            let spread = ctx.cx().signature().builtins().spread;
+            one_token(ctx, made, token, (spread, "spread"), &[], expected, body)
+        }
+        Kind::Gather { token } => {
+            let gather = ctx.cx().signature().builtins().gather;
+            one_token(ctx, made, token, (gather, "gather"), &[], expected, body)
+        }
+        Kind::ForgetCells { token } => forget_cells(ctx, made, token, expected, body),
     }
 }
 
@@ -1310,4 +1340,128 @@ fn join(
         Some(&labels),
         &mut |ctx, _| body(ctx),
     )
+}
+
+// ---- arrays ----------------------------------------------------------------------
+
+/// A move that takes one access and gives one back: a call of a `tracked
+/// function` of `memory.lus` with the token as its `access`, and these
+/// other entries, around what `body` makes. What it gives is in scope with
+/// no name, at the address it was at.
+fn one_token(
+    ctx: &mut Ctx,
+    made: &Move,
+    token: &Token,
+    (global, name): (Option<lus_core::ids::GlobalId>, &str),
+    entries: &[(&str, TermId, Value)],
+    expected: &Value,
+    body: Rest<'_>,
+) -> Elab<TermId> {
+    let (Some(global), Some(access)) = (global, ctx.cx().signature().builtins().access) else {
+        return Err(made.error());
+    };
+    let origin = made.at;
+    let loc = ctx.loc(origin);
+    let (path, _, ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
+    let place = match arguments_of(ctx, &ty, access, 4)?
+        .as_deref()
+        .and_then(|args| args.get(1))
+    {
+        Some(at) => address_text(ctx, at),
+        None => return Err(made.error()),
+    };
+    let mut given: Vec<(&str, Entry)> = entries
+        .iter()
+        .map(|(name, term, ty)| (*name, Entry::Term(*term, ty.clone())))
+        .collect();
+    given.push(("access", Entry::Term(path, ty)));
+    let floor = ctx.request_floor();
+    let called = match crate::call::apply_named(ctx, global, &given, origin, name) {
+        Ok(called) => called,
+        // The token is not what the move takes: the request has its error.
+        Err(ElabError::Mismatch(_)) => return Err(made.error()),
+        Err(other) => return Err(other),
+    };
+    crate::tokens::settle_statement(ctx, floor)?;
+    crate::tokens::used_by(ctx, path, loc, name);
+    let labels = vec![place.clone()];
+    let bound = ctx.made_name(&format!("{place}.{name}"));
+    with_tuple(
+        ctx,
+        (called.term, called.result),
+        bound,
+        origin,
+        expected,
+        Some(&labels),
+        &mut |ctx, _| body(ctx),
+    )
+}
+
+/// Forgets each full cell of an array of a type of class `*`, around what
+/// `body` makes: one call of `forget_at` of `memory.lus` for each
+/// (`lang.md` 2.10). The cells are known one by one: the array has a closed
+/// number of them, and the content at each index computes.
+fn forget_cells(
+    ctx: &mut Ctx,
+    made: &Move,
+    token: &Token,
+    expected: &Value,
+    body: Rest<'_>,
+) -> Elab<TermId> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(access), Some(content_at), Some(nat)) =
+        (builtins.access, builtins.content_at, builtins.nat)
+    else {
+        return Err(made.error());
+    };
+    let origin = made.at;
+    let (_, _, ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
+    let Some(args) = arguments_of(ctx, &ty, access, 4)? else {
+        return Err(made.error());
+    };
+    let [cell, _, content, _] = args.as_slice() else {
+        return Err(made.error());
+    };
+    let Value::Array(parts) = ctx.force(cell)? else {
+        return Err(made.error());
+    };
+    let Some(cells) = held_value(ctx, content)? else {
+        return Err(made.error());
+    };
+    let Value::Nat(count) = ctx.force(&parts.1)? else {
+        return Err(made.error());
+    };
+    let Ok(count) = u32::try_from(count) else {
+        return Err(made.error());
+    };
+    // The first full cell is forgotten, and the rest after it, in the
+    // content the call left.
+    for at in 0..count {
+        let index = Value::Nat(at.into());
+        let held = applied(
+            ctx,
+            content_at,
+            vec![parts.0.clone(), cells.clone(), index.clone()],
+        )?;
+        let held = ctx.force(&held)?;
+        if is_uninit(ctx, &held)? {
+            continue;
+        }
+        if held_value(ctx, &held)?.is_none() {
+            return Err(made.error());
+        }
+        let index = ctx.quote(&index)?;
+        let nat_ty = Value::TypeCon(nat, std::rc::Rc::from(Vec::new()));
+        let forget_at = builtins.forget_at;
+        return one_token(
+            ctx,
+            made,
+            token,
+            (forget_at, "forget_at"),
+            &[("i", index, nat_ty)],
+            expected,
+            body,
+        );
+    }
+    body(ctx)
 }

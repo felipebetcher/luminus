@@ -1623,6 +1623,15 @@ fn access_answers(
         // the content and of the part is found from it by unification.
         if !crate::equal_types::is_known(ctx, &wanted)? {
             let _ = last;
+            // A content that is asked full, whatever it holds, is not one
+            // that is `.Uninit`, and the other way.
+            if let (2, Value::Ctor(asked, _), Value::Ctor(found, _)) =
+                (place, &wanted, ctx.force(has)?)
+                && *asked != found
+            {
+                fit.trouble = Some(crate::memory::content_trouble(ctx, cell, &wanted, content)?);
+                return Ok(Answer::Chosen);
+            }
             continue;
         }
         let Some(ty) = crate::equal_types::argument_type(ctx, whole, place)? else {
