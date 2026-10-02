@@ -193,6 +193,12 @@ Found by the sixth pass, and not fixed:
   `flag.lus` (the hypothesis of a branch `.Refl` between two `Write`),
   `settle` of `mutex.lus` (the contents pass). `magnitude` is an atom to
   3.1; shifts, `bitwise` and a product of two unknowns are as they were.
+- **3.1 as written and `arith/translate.rs` differ on one point**:
+  `int_div(x, 0)` is `0` and `x` is not read, as `div(a, 0)`; the code
+  reads `x` and scales it by zero (`int_shape`, the arm
+  `(true, true) => IntShape::Scaled(BigInt::ZERO, ..)`), so the unknowns
+  of `x` are numbered. `why_not` still names the goal forms as `Le`, `Lt`
+  and `Eq` over `Nat`.
 
 - **`check/erased.rs`** still tries a function whose result is of a class
   not known as one that runs, and erases it when every error is of an
@@ -614,6 +620,18 @@ The library states these, and the model proves another statement or none:
   of the language refuse. The files of `std` are the statement now.
 
 ## `docs/lang.md`, waiting
+
+- **3.1, left unsaid by the pass that wrote `Int` and the quotients**:
+  when two terms are one unknown (the checker merges two of one kind
+  whose arguments convert; the text says "met twice" only of
+  `size(Array)`); whether a call is read by its head as written before
+  it is computed (`div(7, 2)` as `3` or as a quotient), and that `int(x)`
+  of a literal is that literal; the order of the two facts of an `Eq`
+  over `Nat` or `Int` (`a - b >= 0` then `b - a >= 0`, given only for
+  parts); "an `Eq` between terms that are not numbers identifies atoms"
+  has no counterpart found in the translation. `int(x)` at an unsigned
+  sign and an open width could be one unknown with no bound, since it is
+  at least zero; it is two today.
 
 - **4.9, `AtomicUpdate`** has rules and no signature.
 - **Bytes of an address.** No function names byte `k` of the number of an
