@@ -202,6 +202,51 @@ Found by the sixth pass, and not fixed:
   three conversions (`convert` to `.W64`, to `.W16`, `convert_checked` to
   `.W8`, lines 124 to 137) stand together, and by none or two of them.
 - **Operators as calls, where they still fail** (each has a test or a
+  fixture case kept aside with this reason): an operator in a lambda
+  given to a key is LUS2016 (`ord = .Ord(lt = function (a, b) { a < b },
+  ..)` at a call); an operator on two literals has no type even where one
+  is expected (`limit: u64 = const { 4000 + 96 }`, the example of 2.15),
+  LUS2002; the check is exponential in the number of statements `match
+  f(closed) == literal { .Yes { } .No { puts(..); } };` in a row (`main`
+  of `widths.lus`; the test of the kernel over the library gives a file
+  five minutes for it); LUS2028 names the wrong term (`0` for a loop
+  state, the first binding of a closed block); the LUS3001 of a division
+  by a variable prints its goal as `Empty`, not `NotZero(b)`. `pop` of
+  `chain.lus` is LUS9003 from `At::mend` of `check/tokens.rs`, reached
+  through `moves::mend` and `memory::forget`. `const` runs before the
+  holes are reported, so `const { y + 10 }` with `y: u8 = 250` is LUS2029
+  and not the LUS3001 of `Fits`.
+
+- **The old language is deleted from the core.** Left: the flag
+  `resources_act`, which production never sets: forced on, 58 tests
+  outside `lus_cli` fail and three of its targets change. A call through
+  a function value, or with a binder of class `1`, stops being a term
+  (LUS9001, "a call that is no term inside an expression"), and a fixture
+  definition with a `1` binder becomes an action in the kernel
+  (`Why::Actions` where `Why::Marks` is expected). `Builtins::ptr` stays
+  for six backend tests that set it to `Unaligned` or `Thread` so that
+  `nosize::in_table` gives them a size: in production `in_table` knows
+  only `u64`, `Integer` and `Ref`, so `Thread` and `Unaligned(T)` have no
+  size by rule 1. `PiClass::Runs` and `Stuck::Cell` ("a function type
+  with a `mut` parameter") are constructed by nothing. LUS4009 to LUS4013
+  of `lus_diag` are raised by nothing; the LUS5004 text still says "the
+  cell of a lend". `docs/compiler.md` section 4 still describes twins.
+- **3.1, the checker behind the kernel**: a function of the program
+  whose body is an interpreted call (`double(n)` with body `add(n, n)`)
+  is an atom to the checker, and the text and the kernel read the sum, so
+  a hole that numbers an unknown after such a call gets a certificate the
+  kernel refuses; `Not(Not(Le(a, 3)))` is refused by the checker and
+  accepted by the kernel.
+- **3.1 in the checker, what is left**: the limit `MAX_ATOMS` (24) on
+  the atoms compared reads fewer made hypotheses when it is hit, with a
+  note shown only if the hole then fails; so a goal that 3.1 says holds
+  can be refused with a counterexample, against "complete". It should be
+  an error of a limit (LUS9006), or no limit. `Not(Not(P))` is taken for
+  an arithmetic goal by `holes.rs` and refused by the translation.
+  `main` of `widths.lus` is refused by the kernel as a mismatch when its
+  three conversions (`convert` to `.W64`, to `.W16`, `convert_checked` to
+  `.W8`, lines 124 to 137) stand together, and by none or two of them.
+- **Operators as calls, where they still fail** (each has a test or a
   fixture case kept aside with this reason):
   1. an operator in a lambda given to a key is LUS2016
      (`ord = .Ord(lt = function (a, b) { a < b }, ..)` at a call);
@@ -479,6 +524,11 @@ Found by the sixth pass, and not fixed:
 
 ## `compiler/`, taken by the next agent of the kernel lane
 
+- **Under `const`**: the `.Error` of a checked form (`const {
+  add_checked(a = 250, b = 6) }` at `u8`) is refused, "a decided hole
+  carries no evidence": the checker's refutation is a decided hole with
+  no certificate, as `lt_no` is, and the kernel has no rule for it. A
+  signed `x / 2` is refused as evidence, with or without `const`.
 - **The kernel follows 3.1 as written, and compares two `decided` terms
   by their goals.** Left: two reads through one access in one function,
   `(first = values[i], second = values[j])`, are refused as a mismatch;
@@ -696,6 +746,12 @@ The library states these, and the model proves another statement or none:
 
 ## `docs/lang.md`, waiting
 
+- **2.15 and the row of LUS2029** list three ways a `const` is stuck and
+  none for an operation whose operands do not meet what it owes; the
+  compiler says "stuck at `add_exact`, whose result does not fit the type
+  of its operands", and the like for a divisor, a count and `convert`.
+  The text does not say whether the `const` or the hole of the operation
+  is reported first.
 - **3.1, sentences the kernel found missing**: "only when no rule fits
   the head is the term computed" does not say how far (the kernel stops
   at the first head 3.1 names); a call of closed arguments that does not
