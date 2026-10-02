@@ -1047,10 +1047,24 @@ fn app_type(
     if let Some(equation) = hole.and_then(|id| eval::equation_hole(kernel, id)) {
         return equation_proof_type(kernel, cx, equation, args, at);
     }
-    let fun_ty = match hole {
-        Some(id) => decided_goal(kernel, id, place(kernel, fun))?,
-        None => type_of(kernel, cx, fun)?,
+    // The goal of a hole is a term under the names in scope at the hole
+    // (`lang.md` 3.1), and there the equalities of each `match` around it
+    // are applied to the whole context (2.6). So the goal of a hole that
+    // is applied is a type at its site: each binder with the argument it is
+    // given for its value, as the evidence is read.
+    let at_site = hole.and_then(|id| match store.decided(id).map(|data| data.goal) {
+        Some(goal) => match store.term(goal) {
+            Some(Term::Pi(_, body, class)) if class != PiClass::Runs => Some((goal, body)),
+            _ => None,
+        },
+        None => None,
+    });
+    let fun_ty = match (hole, at_site) {
+        (Some(_), Some((goal, _))) => eval(kernel, &Env::new(), goal)?,
+        (Some(id), None) => decided_goal(kernel, id, place(kernel, fun))?,
+        (None, _) => type_of(kernel, cx, fun)?,
     };
+    let mut site = at_site.map(|(_, body)| (cx.erased(), body, Vec::new()));
     let fun_ty = whnf(kernel, &fun_ty)?;
     let ValueKind::Pi(telescope, closure, _) = fun_ty.kind() else {
         return Err(kernel.refuse(at, Why::Arity));
@@ -1088,6 +1102,11 @@ fn app_type(
     let mut values = Vec::with_capacity(args.len());
     for (binder, &arg) in list.iter().zip(args) {
         let expected = binder_type(kernel, telescope, binder, &values)?;
+        if let Some((site, _, levels)) = &mut site {
+            let stands = place(kernel, binder.ty);
+            levels.push((is_type(kernel, site, binder.ty)?, stands));
+            class::check_written(kernel, site, binder.written, &expected, stands)?;
+        }
         // A key is erased at the call, but its value is used where the
         // callee uses the key at runtime, so the argument stands in the
         // position of the class of its type (`lang.md` 2.15).
@@ -1114,7 +1133,18 @@ fn app_type(
                 return Err(kernel.refuse_at(arg, Why::Const));
             }
         }
-        values.push(value_at(kernel, &arg_cx, arg, &expected)?);
+        let value = value_at(kernel, &arg_cx, arg, &expected)?;
+        if let Some((site, _, _)) = &mut site {
+            *site = site.push(Local {
+                ty: expected,
+                definition: Some(value.clone()),
+            });
+        }
+        values.push(value);
+    }
+    if let Some((site, body, mut levels)) = site {
+        levels.push((is_type(kernel, &site, body)?, place(kernel, body)));
+        sort_above(kernel, &levels, at);
     }
     if let Some(id) = hole {
         arith::check_evidence_at(kernel, cx, id, &values, place(kernel, fun))?;
@@ -1892,7 +1922,9 @@ fn decided_type(kernel: &mut Kernel, id: DecidedId, at: Origin) -> Result<Value,
     Ok(goal)
 }
 
-/// The goal of a decided hole, once it is a closed type.
+/// The goal of a decided hole that stands applied to nothing, once it is a
+/// closed type. The goal of a hole applied to the locals of its site is
+/// checked there, by `app_type`.
 fn decided_goal(kernel: &mut Kernel, id: DecidedId, at: Origin) -> Result<Value, Refusal> {
     let Some(data) = kernel.store.decided(id) else {
         return Err(kernel.refuse(at, Why::Malformed));

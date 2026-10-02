@@ -8,8 +8,9 @@ use memory_lib::{Out, accepted, accepted_but, refused, refused_beside};
 
 const FILE: &str = "elab_tokens_records";
 
-/// What the kernel says of a function that cuts and mends the access to a
-/// `Stack` (below): it refuses a term the checker made there.
+/// What the kernel says of a function that stores to a cell of the block of
+/// a `Stack` (below) and mends the access: it refuses a term the checker
+/// made there.
 const STACK_KERNEL: &[&str] = &["Mismatch at ``"];
 
 /// A record of two words, and one whose constructor is its module's alone.
@@ -297,7 +298,7 @@ fn a_store_to_one_field_and_the_whole_asked_with_the_content_the_mend_gives() {
              \x20   mut s.len = 0;\n\
              }};\n"
         ),
-        STACK_KERNEL,
+        &[],
     );
     assert!(out.dump.contains("mend(Init("), "{}", out.dump);
     assert!(out.dump.contains("forget("), "{}", out.dump);
