@@ -1,10 +1,11 @@
 //! What stands while an atomic invariant is open (`lang.md` 4.8, LUS4024).
 //!
 //! While the `Opened` of an `.Atomic` or a `.Sequential` invariant is held,
-//! the code admits calls of tracked functions, statements on erased or
-//! tracked values, and at most one atomic instruction (`lang.md` 4.10). A
+//! the code admits calls of tracked and erased functions, constructors,
+//! statements on erased or tracked values, a binding with a pattern that one
+//! constructor fits, and at most one atomic instruction (`lang.md` 4.10). A
 //! second instruction, any other call that runs, a `match` that branches on
-//! a value in the program and a loop are refused, each at the first statement
+//! a value in the program and a loop are refused, at the first statement
 //! that breaks the rule and with the place the invariant was opened at. A
 //! read or a write of a cell, and the frame of a local cell, run too, and
 //! are refused as a call that runs is. An `Opened` whose kind is not forced,
@@ -16,7 +17,14 @@
 //!
 //! An `Opened` is held from the call that gives it to the call that takes
 //! it. After that call its name is still in scope, so the rule follows the
-//! use and not the scope.
+//! use and not the scope. There is one count of instructions while any such
+//! `Opened` is held: an invariant opened inside another shares it, a tracked
+//! call that takes an `Opened` and gives one keeps it, and it starts again
+//! only when none is held.
+//!
+//! Only a tracked function passes such an `Opened` on. A call that runs and
+//! takes or gives one is refused where it stands, and so is a function that
+//! runs with one among its binders or in its result.
 //!
 //! The walk of `check::usage` knows the types and the classes, and goes
 //! through a binding body first. So it only writes down what it [`Seen`]: of
@@ -42,6 +50,16 @@ const SECOND_INSTRUCTION: &str = "a second atomic instruction";
 /// What LUS4024 says of a call that is no instruction of `lang.md` 4.10.
 const CALL_THAT_RUNS: &str = "a call that runs";
 
+/// What LUS4024 says of a call that runs and takes or gives an `Opened`.
+const CALL_THAT_PASSES: &str = "a call that runs and takes or gives the `Opened`";
+
+/// What LUS4024 says of a function that runs with an `Opened` among its
+/// binders.
+const FUNCTION_THAT_TAKES: &str = "a function that runs and takes the `Opened`";
+
+/// What LUS4024 says of a function that runs with an `Opened` in its result.
+const FUNCTION_THAT_GIVES: &str = "a function that runs and gives the `Opened`";
+
 /// What LUS4024 says of a `match` that branches.
 const MATCH_IN_PROGRAM: &str = "a `match` on a value in the program";
 
@@ -60,8 +78,9 @@ pub const FRAME: &str = "the frame of a local cell";
 
 /// The rule, as every LUS4024 notes it (`lang.md` 4.8).
 const RULE: &str = "while the `Opened` of an `.Atomic` or a `.Sequential` invariant is held, the \
-     code admits calls of tracked functions, statements on erased or tracked values, and at most \
-     one atomic instruction";
+     code admits calls of tracked and erased functions, constructors, `prophecy.resolve`, \
+     statements on erased or tracked values, a binding with a pattern that one constructor fits, \
+     and at most one atomic instruction; only a tracked function takes or gives such an `Opened`";
 
 /// What LUS4024 calls the call that gave the `Opened`.
 const OPENED_HERE: &str = "the invariant that is still open is opened here";
@@ -114,6 +133,15 @@ pub struct Binder {
     pub origin: Origin,
 }
 
+/// A function that runs, as the walk of usage saw it.
+#[derive(Clone, Debug, Default)]
+pub struct Function {
+    /// The `Opened` its binders bring in.
+    pub binders: Vec<Binder>,
+    /// Where the function stands, when its result gives an `Opened`.
+    pub gives: Option<Origin>,
+}
+
 /// What the walk of usage saw of one definition. A node it did not write
 /// down is erased or in a tracked function, and nothing in it runs.
 #[derive(Clone, Debug, Default)]
@@ -128,9 +156,8 @@ pub struct Seen {
     /// end of the frame of each local cell, by its node: where it stands,
     /// and what LUS4024 says of it.
     pub cells: BTreeMap<TermId, (Origin, &'static str)>,
-    /// Each function that runs, by its body, with the `Opened` its binders
-    /// bring in.
-    pub functions: BTreeMap<TermId, Vec<Binder>>,
+    /// Each function that runs, by its body.
+    pub functions: BTreeMap<TermId, Function>,
     /// The bodies of the branches that control never gets past.
     pub stops: BTreeSet<TermId>,
     /// Whether an `Opened` of an `.Atomic` or a `.Sequential` invariant was
@@ -182,7 +209,7 @@ pub fn check(
         seen,
         errors: Vec::new(),
     };
-    follow.term(body, &mut Vec::new(), 0)?;
+    follow.term(body, &mut Held::default(), 0)?;
     Ok(follow.errors)
 }
 
@@ -195,11 +222,29 @@ struct Open {
     origin: Origin,
     /// What the error calls that place.
     what: &'static str,
-    /// Whether the one instruction has run.
+}
+
+/// What is held where the walk stands, with the one count that every
+/// `Opened` held shares (`lang.md` 4.8).
+#[derive(Clone, Debug, Default)]
+struct Held {
+    /// Each `Opened` held, in the order they were given.
+    open: Vec<Open>,
+    /// Whether the one instruction has run since the first was held.
     instruction: bool,
-    /// Whether a statement has broken the rule already. Only the first one
-    /// is an error.
+    /// Whether a statement has broken the rule since the first was held.
+    /// Only the first one is an error.
     refused: bool,
+}
+
+impl Held {
+    /// The count starts again when no `Opened` is held.
+    fn settle(&mut self) {
+        if self.open.is_empty() {
+            self.instruction = false;
+            self.refused = false;
+        }
+    }
 }
 
 /// The walk in the order of the program.
@@ -212,7 +257,7 @@ struct Follow<'a> {
 
 impl Follow<'_> {
     /// One term, with what is open before it. It leaves what is open after.
-    fn term(&mut self, term: TermId, open: &mut Vec<Open>, rec: u32) -> Result<(), CoreError> {
+    fn term(&mut self, term: TermId, open: &mut Held, rec: u32) -> Result<(), CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
@@ -271,7 +316,7 @@ impl Follow<'_> {
     fn each(
         &mut self,
         terms: crate::term::Range<TermId>,
-        open: &mut Vec<Open>,
+        open: &mut Held,
         rec: u32,
     ) -> Result<(), CoreError> {
         for term in self.cx.store().terms(terms).to_vec() {
@@ -283,33 +328,55 @@ impl Follow<'_> {
     /// A call, once its arguments have run: what it takes is closed, the
     /// call is judged against what is still open, and what it gives is open
     /// after it.
-    fn call(&mut self, call: &Call, open: &mut Vec<Open>, rec: u32) -> Result<(), CoreError> {
+    fn call(&mut self, call: &Call, open: &mut Held, rec: u32) -> Result<(), CoreError> {
+        let passes = !call.takes.is_empty() || !call.gives.is_empty();
+        let before = open.open.first().cloned();
         for (ty, depth) in &call.takes {
-            self.close(ty, *depth, open, rec)?;
+            self.close(ty, *depth, &mut open.open, rec)?;
         }
         match call.runs {
             Runs::Nothing => {}
+            // Only a tracked function passes an `Opened` on: the body of
+            // this one ran, or runs, while the invariant is open.
+            Runs::Call | Runs::Instruction if passes => {
+                self.passed(open, before, call);
+            }
             Runs::Call => self.refuse(open, call.origin, CALL_THAT_RUNS),
             Runs::Instruction => {
-                for held in open.iter_mut() {
-                    if held.instruction {
-                        self.errors
-                            .extend(refused(held, call.origin, SECOND_INSTRUCTION));
-                    }
-                    held.instruction = true;
+                if open.instruction {
+                    self.refuse(open, call.origin, SECOND_INSTRUCTION);
                 }
+                open.instruction = !open.open.is_empty();
             }
         }
         for ty in &call.gives {
-            open.push(Open {
+            open.open.push(Open {
                 ty: ty.clone(),
                 origin: call.origin,
                 what: OPENED_HERE,
-                instruction: false,
-                refused: false,
             });
         }
+        // A call that takes one and gives one keeps the count: it starts
+        // again only here, with none held after the call.
+        open.settle();
         Ok(())
+    }
+
+    /// A call that runs and takes or gives an `Opened`. It is refused under
+    /// the `Opened` that was held before it, or else where it stands.
+    fn passed(&mut self, open: &mut Held, before: Option<Open>, call: &Call) {
+        if open.refused {
+            return;
+        }
+        open.refused = true;
+        let error = CheckError::new(call.origin, CheckCode::MoreThanOneInstruction)
+            .with("statement", Datum::Text(CALL_THAT_PASSES));
+        let error = match before {
+            Some(held) => error.at(held.origin, held.what),
+            None if call.gives.is_empty() => error,
+            None => error.at(call.origin, OPENED_HERE),
+        };
+        self.errors.push(error.note(RULE));
     }
 
     /// Takes one `Opened` of this type out of what is open: the last one
@@ -349,22 +416,34 @@ impl Follow<'_> {
 
     /// A read or a write of a cell, or an instruction on the frame of a
     /// local cell: it runs, and is no instruction of `lang.md` 4.10.
-    fn cell(&mut self, term: TermId, open: &mut [Open]) {
+    fn cell(&mut self, term: TermId, open: &mut Held) {
         if let Some((origin, what)) = self.seen.cells.get(&term).copied() {
             self.refuse(open, origin, what);
         }
     }
 
-    /// A statement that breaks the rule of every invariant that is open.
-    fn refuse(&mut self, open: &mut [Open], origin: Origin, statement: &'static str) {
-        for held in open.iter_mut() {
-            self.errors.extend(refused(held, origin, statement));
+    /// A statement that breaks the rule while an invariant is open: the
+    /// first one is an error, with where the first `Opened` held was given.
+    fn refuse(&mut self, open: &mut Held, origin: Origin, statement: &'static str) {
+        let Some(held) = open.open.first() else {
+            return;
+        };
+        if open.refused {
+            return;
         }
+        open.refused = true;
+        self.errors.push(
+            CheckError::new(origin, CheckCode::MoreThanOneInstruction)
+                .with("statement", Datum::Text(statement))
+                .at(held.origin, held.what)
+                .note(RULE),
+        );
     }
 
     /// A `match`: each branch starts with what is open before it, and what
-    /// is open after is what a branch that control gets past leaves.
-    fn match_on(&mut self, id: MatchId, open: &mut Vec<Open>, rec: u32) -> Result<(), CoreError> {
+    /// is open after is what a branch that control gets past leaves, with
+    /// the instruction that any such branch ran.
+    fn match_on(&mut self, id: MatchId, open: &mut Held, rec: u32) -> Result<(), CoreError> {
         let seen = self.seen;
         let Some(taken) = seen.matches.get(&id) else {
             return Ok(());
@@ -383,15 +462,23 @@ impl Follow<'_> {
             .map(|branch| branch.body)
             .chain(data.default)
             .collect();
-        let mut after: Option<Vec<Open>> = None;
+        let mut after: Option<Held> = None;
         for body in bodies {
             let mut inside = open.clone();
             self.term(body, &mut inside, rec)?;
-            if after.is_none() && !seen.stops.contains(&body) {
-                after = Some(inside);
+            if seen.stops.contains(&body) {
+                continue;
+            }
+            match &mut after {
+                Some(after) => {
+                    after.instruction |= inside.instruction;
+                    after.refused |= inside.refused;
+                }
+                None => after = Some(inside),
             }
         }
-        if let Some(after) = after {
+        if let Some(mut after) = after {
+            after.settle();
             *open = after;
         }
         Ok(())
@@ -399,7 +486,7 @@ impl Follow<'_> {
 
     /// A loop runs where it is written, and so does a local function of no
     /// binder (`lang.md` 2.5). Any other local function is a function value.
-    fn fix(&mut self, id: FixId, open: &mut Vec<Open>, rec: u32) -> Result<(), CoreError> {
+    fn fix(&mut self, id: FixId, open: &mut Held, rec: u32) -> Result<(), CoreError> {
         let seen = self.seen;
         let Some(origin) = seen.fixes.get(&id).copied() else {
             return Ok(());
@@ -417,38 +504,32 @@ impl Follow<'_> {
         }
     }
 
-    /// The body of a function that runs, with the `Opened` its binders
-    /// bring in and nothing else.
+    /// The body of a function that runs. It captures no `Opened`, and only
+    /// a tracked function takes or gives one (`lang.md` 4.8): one that runs
+    /// with an `Opened` among its binders or in its result is refused where
+    /// it is declared, and its body is not followed.
     fn function(&mut self, body: TermId, rec: u32) -> Result<(), CoreError> {
         let seen = self.seen;
-        let Some(binders) = seen.functions.get(&body) else {
+        let Some(function) = seen.functions.get(&body) else {
             return Ok(());
         };
-        let mut open: Vec<Open> = binders
-            .iter()
-            .map(|binder| Open {
-                ty: binder.ty.clone(),
-                origin: binder.origin,
-                what: TAKEN_HERE,
-                instruction: false,
-                refused: false,
-            })
-            .collect();
-        self.term(body, &mut open, rec)
+        if let Some(binder) = function.binders.first() {
+            self.errors.push(
+                CheckError::new(binder.origin, CheckCode::MoreThanOneInstruction)
+                    .with("statement", Datum::Text(FUNCTION_THAT_TAKES))
+                    .at(binder.origin, TAKEN_HERE)
+                    .note(RULE),
+            );
+            return Ok(());
+        }
+        if let Some(origin) = function.gives {
+            self.errors.push(
+                CheckError::new(origin, CheckCode::MoreThanOneInstruction)
+                    .with("statement", Datum::Text(FUNCTION_THAT_GIVES))
+                    .note(RULE),
+            );
+            return Ok(());
+        }
+        self.term(body, &mut Held::default(), rec)
     }
-}
-
-/// The error of the first statement that breaks the rule of one invariant,
-/// and nothing for a later one.
-fn refused(held: &mut Open, origin: Origin, statement: &'static str) -> Option<CheckError> {
-    if held.refused {
-        return None;
-    }
-    held.refused = true;
-    Some(
-        CheckError::new(origin, CheckCode::MoreThanOneInstruction)
-            .with("statement", Datum::Text(statement))
-            .at(held.origin, held.what)
-            .note(RULE),
-    )
 }

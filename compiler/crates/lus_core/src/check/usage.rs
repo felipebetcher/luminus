@@ -67,7 +67,7 @@
 //! `MAX_DEPTH` is `CoreError::TooDeep` and never a deep stack.
 
 use super::action::{binds_a_new_value, call_in_erased};
-use super::atomic::{self, Binder, Call, Runs, Seen, Taken, is_opened};
+use super::atomic::{self, Binder, Call, Function, Runs, Seen, Taken, is_opened};
 use super::count::{Count, How, Limit, Tree, Uses, class_times, held_in};
 use super::ends::{global_may_not_end, runtime_may_not_end_at, term_may_not_end_at};
 use super::erased::is_zero_function;
@@ -1280,8 +1280,15 @@ impl<'a> Walk<'a> {
     }
 
     /// Writes down a function that runs, with the `Opened` that its binders
-    /// from `here` on bring in (`lang.md` 4.8).
-    fn see_function(&mut self, body: TermId, here: usize, rec: u32) -> Result<(), CoreError> {
+    /// from `here` on bring in, and whether its result, when the walk knows
+    /// it, gives one (`lang.md` 4.8). `origin` is where the function stands.
+    fn see_function(
+        &mut self,
+        body: TermId,
+        here: usize,
+        (result, origin): (Option<&Value>, Origin),
+        rec: u32,
+    ) -> Result<(), CoreError> {
         if !self.watches() {
             return Ok(());
         }
@@ -1298,8 +1305,19 @@ impl<'a> Walk<'a> {
                 });
             }
         }
-        self.seen.any = self.seen.any || !binders.is_empty();
-        self.seen.functions.insert(body, binders);
+        let gives = match result {
+            Some(result) if !self.opened_in(result, rec)?.is_empty() => {
+                Some(match origin.is_checker() {
+                    true => self.standing,
+                    false => origin,
+                })
+            }
+            _ => None,
+        };
+        self.seen.any = self.seen.any || !binders.is_empty() || gives.is_some();
+        self.seen
+            .functions
+            .insert(body, Function { binders, gives });
         Ok(())
     }
 
@@ -1882,10 +1900,6 @@ impl<'a> Walk<'a> {
         let here = self.locals.len();
         self.facts_captured((telescope, body), (here, 0), origin, rec)?;
         let classes = self.open_telescope(telescope, origin, rec)?;
-        // An erased function runs nothing.
-        if !matches!(expected, Some((_, PiClass::Zero))) {
-            self.see_function(body, here, rec)?;
-        }
         let saved = self.take_trees(here);
         // The result of the type, at the binders of the lambda.
         let result = match &expected {
@@ -1899,6 +1913,10 @@ impl<'a> Walk<'a> {
             }
             _ => None,
         };
+        // An erased function runs nothing.
+        if !matches!(expected, Some((_, PiClass::Zero))) {
+            self.see_function(body, here, (result.as_ref(), origin), rec)?;
+        }
         let position = self.result_position(result.as_ref())?;
         let flow = match &result {
             Some(result) => self.count_as(body, position, result, rec)?,
@@ -2243,14 +2261,14 @@ impl<'a> Walk<'a> {
         if self.watches() {
             self.seen.fixes.insert(id, origin);
         }
-        if data.kind == FixKind::Function {
-            self.see_function(data.body, here, rec)?;
-        }
         // The result type stands under the binders, before the name, and is
         // an erased position there.
         self.erased_position(data.result, rec)?;
         let env = self.locals.env().clone();
         let result = eval_at(self.cx, &env, data.result, rec)?;
+        if data.kind == FixKind::Function {
+            self.see_function(data.body, here, (Some(&result), origin), rec)?;
+        }
         let position = self.result_position(Some(&result))?;
         let self_level = self.push_binder(self_ty, None, (Class::Many, data.name, origin), rec)?;
         if let Some(slot) = self.slots.get_mut(self_level.0 as usize) {

@@ -57,7 +57,11 @@ const INVARIANT: &str = "pub extern ThreadId: 0 Type;\n\
      \x20   mask: Mask(thread, level),\n\
      ) -> (mask: Mask(thread, bound));\n\
      pub extern step: tracked function (inside: Token) -> (inside: Token);\n\
-     pub extern wrap: tracked function (inside: Token) -> (held: Held);\n";
+     pub extern wrap: tracked function (inside: Token) -> (held: Held);\n\
+     pub extern pass: tracked function (\n\
+     \x20   name: Name, kind: Kind, thread: ThreadId, bound: Nat,\n\
+     \x20   opened: Opened(name, kind, thread, bound),\n\
+     ) -> (opened: Opened(name, kind, thread, bound));\n";
 
 /// Two instructions of the target, which take and give the token of the
 /// cell they act on.
@@ -72,7 +76,7 @@ const PROPHECY: &str = "pub extern Prophecy: tracked Type;\n\
 /// The names of the library a test writes bare.
 const NAMES: &str = "(Nat, Eq, Flag) = std.prelude;\n\
      (u64, work) = std.machine;\n\
-     (ThreadId, Name, Kind, Token, Held, Mask, Invariant, Opened, open, close, step, wrap)\n\
+     (ThreadId, Name, Kind, Token, Held, Mask, Invariant, Opened, open, close, step, wrap, pass)\n\
      \x20   = std.invariant;\n\
      (load, store) = std.atomic;\n\
      (Prophecy, resolve) = std.prophecy;\n";
@@ -274,22 +278,143 @@ fn a_loop_is_refused() {
     stands_at(&shown, "loop (k: Nat = level)");
 }
 
-/// The rule is checked at every statement and not where the invariant is
-/// closed: a function that gives the `Opened` back is refused at its second
-/// instruction.
+/// Only a tracked function gives an `Opened`: a function that runs with one
+/// in its result is refused where it is declared, whatever its body does.
 #[test]
-fn code_that_never_closes_is_refused_at_its_first_breaking_statement() {
+fn a_function_that_runs_and_gives_an_opened_is_refused_where_it_is_declared() {
     let shown = fails(&format!(
         "leave = function ({})\n\
          \x20   -> (inside: Token, opened: Opened(name, .Atomic, thread, bound),\n\
          \x20       mask: Mask(thread, level)) {{\n\
          \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
          \x20   (value = found, inside = read) = load(at = cell, inside = held);\n\
-         \x20   (inside = after) = store(at = cell, value = found, inside = read);\n\
-         \x20   (inside = after, opened = key, mask = low)\n\
+         \x20   (inside = read, opened = key, mask = low)\n\
          }};\n",
         binders(".Atomic")
     ));
+    assert!(
+        shown.contains("a function that runs and gives the `Opened`"),
+        "{shown}"
+    );
+    stands_at(&shown, "leave = function");
+}
+
+/// A function that runs and gives an `Opened`, and one that takes one, with
+/// no body to refuse.
+const LEAVE_AND_FINISH: &str = "extern leave: function (\n\
+     \x20   cell: u64, name: Name, level: Nat, thread: ThreadId, bound: Nat,\n\
+     \x20   shared: Invariant(name, .Atomic, level), top: Mask(thread, bound),\n\
+     ) -> (value: u64, inside: Token, opened: Opened(name, .Atomic, thread, bound),\n\
+     \x20   mask: Mask(thread, level));\n\
+     extern finish: function (\n\
+     \x20   cell: u64, name: Name, level: Nat, thread: ThreadId, bound: Nat,\n\
+     \x20   shared: Invariant(name, .Atomic, level), held: Token,\n\
+     \x20   key: Opened(name, .Atomic, thread, bound), low: Mask(thread, level),\n\
+     ) -> (value: u64, mask: Mask(thread, bound));\n";
+
+/// A call that runs and gives an `Opened` ran its body while the invariant
+/// was open, so it is refused where it stands, with nothing held before it.
+#[test]
+fn a_call_that_runs_and_gives_an_opened_is_refused_where_it_stands() {
+    let shown = fails(&format!(
+        "{LEAVE_AND_FINISH}\
+         read = function ({}) -> (value: u64, mask: Mask(thread, bound)) {{\n\
+         \x20   (value = found, inside = held, opened = key, mask = low)\n\
+         \x20       = leave(cell, shared = shared, top = top);\n\
+         \x20   (mask = back) = close(handle = shared, opened = key, inside = held, mask = low);\n\
+         \x20   (value = found, mask = back)\n\
+         }};\n",
+        binders(".Atomic")
+    ));
+    assert!(
+        shown.contains("a call that runs and takes or gives the `Opened`"),
+        "{shown}"
+    );
+    stands_at(&shown, "leave(cell");
+}
+
+/// A call that runs and takes an `Opened` runs its body while the invariant
+/// is open, so it is refused where it stands, with no instruction before it.
+#[test]
+fn a_call_that_runs_and_takes_an_opened_is_refused_where_it_stands() {
+    let shown = fails(&format!(
+        "{LEAVE_AND_FINISH}\
+         read = function ({}) -> (value: u64, mask: Mask(thread, bound)) {{\n\
+         \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
+         \x20   (value = found, mask = back)\n\
+         \x20       = finish(cell, shared = shared, held = held, key = key, low = low);\n\
+         \x20   (value = found, mask = back)\n\
+         }};\n",
+        binders(".Atomic")
+    ));
+    assert!(
+        shown.contains("a call that runs and takes or gives the `Opened`"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("the invariant that is still open is opened here"),
+        "{shown}"
+    );
+    stands_at(&shown, "finish(cell");
+}
+
+/// A function that opens the invariant, runs `before`, passes the `Opened`
+/// through a tracked call, runs `after`, which leaves the token named
+/// `last`, and closes it.
+fn passed_on(before: &str, after: &str) -> String {
+    format!(
+        "read = function ({}) -> (value: u64, mask: Mask(thread, bound)) {{\n\
+         \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
+         {before}\
+         \x20   (opened = again) = pass(opened = key);\n\
+         {after}\
+         \x20   (mask = back) = close(handle = shared, opened = again, inside = last, mask = low);\n\
+         \x20   (value = cell, mask = back)\n\
+         }};\n",
+        binders(".Atomic")
+    )
+}
+
+/// A tracked call that takes the `Opened` and gives one does not start the
+/// count again: the store is a second instruction.
+#[test]
+fn a_tracked_call_that_takes_an_opened_and_gives_one_keeps_the_count() {
+    let shown = fails(&passed_on(
+        "\x20   (value = found, inside = read) = load(at = cell, inside = held);\n",
+        "\x20   (inside = last) = store(at = cell, value = found, inside = read);\n",
+    ));
+    assert!(shown.contains("a second atomic instruction"), "{shown}");
+    stands_at(&shown, "store(at = cell");
+}
+
+/// With one instruction, the same tracked call stands.
+#[test]
+fn a_tracked_call_passes_an_opened_on() {
+    passes(&passed_on(
+        "",
+        "\x20   (value = found, inside = last) = load(at = cell, inside = held);\n",
+    ));
+}
+
+/// An invariant opened inside another shares its count: the instruction
+/// that ran under the outer one alone is the one instruction of both, and
+/// the second is refused once.
+#[test]
+fn a_nested_invariant_shares_the_count() {
+    let shown = fails(&format!(
+        "read = function ({}, inner: Name, deep: Nat, other: Invariant(inner, .Atomic, deep))\n\
+         \x20   -> (value: u64, mask: Mask(thread, bound)) {{\n\
+         \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
+         \x20   (value = found, inside = read) = load(at = cell, inside = held);\n\
+         \x20   (inside = more, opened = second, mask = lower) = open(handle = other, mask = low);\n\
+         \x20   (inside = after) = store(at = cell, value = found, inside = read);\n\
+         \x20   (mask = mid) = close(handle = other, opened = second, inside = more, mask = lower);\n\
+         \x20   (mask = back) = close(handle = shared, opened = key, inside = after, mask = mid);\n\
+         \x20   (value = found, mask = back)\n\
+         }};\n",
+        binders(".Atomic")
+    ));
+    assert!(shown.contains("a second atomic instruction"), "{shown}");
     stands_at(&shown, "store(at = cell");
 }
 
@@ -352,30 +477,45 @@ fn a_kind_that_is_a_parameter_follows_the_rule_of_atomic() {
     ));
 }
 
-/// An `Opened` that came in as a parameter is held from the first statement
-/// of the function, whether its kind is `.Atomic` or is not forced, and the
-/// error names the binder.
+/// Only a tracked function takes an `Opened`: a function that runs with one
+/// among its binders is refused at the binder, whether its kind is `.Atomic`
+/// or is not forced.
 #[test]
-fn an_opened_that_came_in_as_a_parameter_is_held_from_the_start() {
+fn a_function_that_runs_and_takes_an_opened_is_refused_at_the_binder() {
     for (kinds, kind) in [("", ".Atomic"), ("kind: Kind, ", "kind")] {
         let shown = fails(&format!(
             "finish = function ({kinds}cell: u64, name: Name, level: Nat, thread: ThreadId,\n\
              \x20   bound: Nat, shared: Invariant(name, {kind}, level), held: Token,\n\
              \x20   low: Mask(thread, level), key: Opened(name, {kind}, thread, bound))\n\
              \x20   -> (value: u64, mask: Mask(thread, bound)) {{\n\
-             \x20   moved = work(a = cell);\n\
-             \x20   (value = found, inside = after) = load(at = moved, inside = held);\n\
+             \x20   (value = found, inside = after) = load(at = cell, inside = held);\n\
              \x20   (mask = back) = close(handle = shared, opened = key, inside = after, mask = low);\n\
              \x20   (value = found, mask = back)\n\
              }};\n"
         ));
-        assert!(shown.contains("a call that runs"), "{shown}");
+        assert!(
+            shown.contains("a function that runs and takes the `Opened`"),
+            "{shown}"
+        );
         assert!(
             shown.contains("the invariant that is still open comes in here"),
             "{shown}"
         );
-        stands_at(&shown, "work(a = cell)");
+        stands_at(&shown, "key: Opened(name");
     }
+}
+
+/// A tracked function takes an `Opened` and gives one.
+#[test]
+fn a_tracked_function_takes_an_opened_and_gives_one() {
+    passes(
+        "relay = tracked function (name: Name, thread: ThreadId, bound: Nat,\n\
+         \x20   key: Opened(name, .Atomic, thread, bound))\n\
+         \x20   -> (opened: Opened(name, .Atomic, thread, bound)) {\n\
+         \x20   (opened = again) = pass(opened = key);\n\
+         \x20   (opened = again)\n\
+         };\n",
+    );
 }
 
 // ---- cells ------------------------------------------------------------------

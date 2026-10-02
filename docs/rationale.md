@@ -869,6 +869,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **The `Opened` is held from the call that gives it to the call that takes it.** Its name is in scope to the end of its block, and what runs after the `close` is under no invariant: `lock` tests the result of its exchange there. Rejected: the scope of the name, which refuses every such test or asks for a block around each `open`.
 
+**One count while any atomic invariant is open, kept across calls, and only a tracked function passes the `Opened` on.** The proofs of the moves of an `.Atomic` or a `.Sequential` invariant need the mask that one step of the machine lends and takes back. No token of the thread can stand for it: a token is held across steps, and that mask is not. So this rule is what supplies it: everything between the first `open` and the last `close` is one step, whichever invariants are open in it. It has to hold across calls. A function that runs and takes or gives the `Opened` has a body that runs while the invariant is open, and the step would be the caller's instruction and the callee's. Rejected: one count for each `Opened`, which a tracked call that takes one and gives another started again; a count that follows the `Opened` into a function that runs, which asks each call for what the callee ran.
+
 **`Mask`, `RootMask`, `Above` and `Opened` are never stored.** Each says what a thread has open now. A stored one would say it at another moment, or in another thread.
 
 **A `Stake` left is a leak, and only `make_permanent` makes an invariant last for ever.** A `Stake` is a token, so it is used once (1.1): an invariant ends by `cancel`, which gives its content back, or lasts by name.
