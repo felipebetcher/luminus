@@ -116,6 +116,117 @@ pub fn is_access(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
     ))
 }
 
+/// True when `ty` is the type of a token at an address inside a cell of
+/// static memory: the access to the cell, to a field, to a cell or to a
+/// range of it, or the `Shell` of a record there. Those cells do not end,
+/// so `main` may leave each of them (`lang.md` 4.2).
+pub fn is_inside(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
+    let builtins = *kernel.signature.builtins();
+    let ty = whnf(kernel, ty)?;
+    let ValueKind::Global(former, spine) = ty.kind() else {
+        return Ok(false);
+    };
+    if Some(*former) != builtins.access && Some(*former) != builtins.shell {
+        return Ok(false);
+    }
+    let [Elim::App(args)] = spine.as_slice() else {
+        return Ok(false);
+    };
+    let [_, at, _, _] = args.as_slice() else {
+        return Ok(false);
+    };
+    let mut at = whnf(kernel, at)?;
+    // Each step goes one address outwards: from a field to its record, and
+    // from a cell or a range to its array.
+    loop {
+        let outer = match at.kind() {
+            ValueKind::Global(cell, spine) if spine.is_empty() => {
+                return Ok(kernel.signature.static_cell(*cell).is_some());
+            }
+            ValueKind::FieldAt(record, _) => record.clone(),
+            ValueKind::Global(step, spine)
+                if Some(*step) == builtins.at_cell || Some(*step) == builtins.at_offset =>
+            {
+                let [Elim::App(args)] = spine.as_slice() else {
+                    return Ok(false);
+                };
+                match args.get(2) {
+                    Some(array) => array.clone(),
+                    None => return Ok(false),
+                }
+            }
+            _ => return Ok(false),
+        };
+        at = whnf(kernel, &outer)?;
+    }
+}
+
+/// True when `term` is written as an address inside static memory
+/// (`lang.md` 2.15): a declared value of type `Ref(T)` or the name of a
+/// cell of static memory, `.ref` of a constant, the address of a field
+/// inside one of them, or the address of the element at a number inside one
+/// of them. It is a value form: a symbol and a constant offset that the
+/// linker resolves, so nothing in it runs and nothing in it is used.
+pub fn is_address_form(kernel: &mut Kernel, term: TermId) -> Result<bool, Refusal> {
+    let store = kernel.store;
+    match store.term(term) {
+        Some(Term::Global(id)) => {
+            let declared = kernel
+                .signature
+                .global(id)
+                .is_some_and(|decl| decl.body.is_none() && decl.kind == GlobalKind::Extern);
+            if !declared {
+                return Ok(false);
+            }
+            Ok(points_to(kernel, id)?.is_some())
+        }
+        Some(Term::Form(form)) => match store.form(form) {
+            Some(lus_core::term::Form::ConstantRef(_)) => Ok(true),
+            Some(lus_core::term::Form::Field(record, ..)) => is_address_form(kernel, record),
+            _ => Ok(false),
+        },
+        Some(Term::App(head, args)) => {
+            let Some(Term::Global(called)) = store.term(head) else {
+                return Ok(false);
+            };
+            if Some(called) != kernel.signature.builtins().at_cell {
+                return Ok(false);
+            }
+            // `at_cell(T, n, at, i)`: the array is the third, the index
+            // the fourth, and the index is a number.
+            let [_, _, array, index] = store.terms(args) else {
+                return Ok(false);
+            };
+            if !matches!(store.term(*index), Some(Term::Nat(_))) {
+                return Ok(false);
+            }
+            is_address_form(kernel, *array)
+        }
+        _ => Ok(false),
+    }
+}
+
+/// The type `T` when the declared type of the global `id` is `Ref(T)`.
+fn points_to(kernel: &mut Kernel, id: GlobalId) -> Result<Option<Value>, Refusal> {
+    let signature = kernel.signature;
+    let (Some(decl), Some(reference)) = (signature.global(id), signature.builtins().ref_type)
+    else {
+        return Ok(None);
+    };
+    let declared = eval(kernel, &Env::new(), decl.ty)?;
+    let declared = whnf(kernel, &declared)?;
+    let ValueKind::Global(former, spine) = declared.kind() else {
+        return Ok(None);
+    };
+    let [Elim::App(args)] = spine.as_slice() else {
+        return Ok(None);
+    };
+    let [held] = args.as_slice() else {
+        return Ok(None);
+    };
+    Ok((*former == reference).then(|| held.clone()))
+}
+
 /// What a mention found in a term is.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mention {

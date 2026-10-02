@@ -144,14 +144,14 @@ fn two_cells_are_not_equal_by_computation() {
     );
 }
 
-/// The access to one cell answers no request at another. With one access
-/// in scope no fact says the two addresses are apart, so the search stops
-/// where it does not know (`lang.md` 3.2).
+/// The access to one cell answers no request at another: two cells of
+/// static memory are apart, so there is no access, and the search never
+/// stops at not knowing (`lang.md` 3.2 and 4.2).
 #[test]
 fn the_access_to_one_cell_does_not_read_another() {
     fails(
         "the_access_to_one_cell_does_not_read_another",
-        "LUS4008",
+        "LUS4018",
         "pub left = memory.static(value = 0, T = u64);\n\
          pub right = memory.static(value = 0, T = u64);\n\
          peek = function (value: 0 u64, access: Access(left, value)) -> (got: u64, access) {\n\
@@ -232,5 +232,171 @@ fn the_value_is_computed_by_the_checker() {
             .contains("Access(u64, steps, Init(u64, 2), 1) = the access to `steps`"),
         "{}",
         out.dump
+    );
+}
+
+// ---- an address inside a top-level address (`lang.md` 2.15) -------------------
+
+/// A record in a cell, a table and a record that are constants.
+const PLACES: &str = "\
+pub Pair = type { Pair(left: u64, right: u64) };\n\
+pub cell = memory.static(value = .Pair(left = 5, right = 6), T = Pair);\n\
+pub table: Array(u64, 4) = [1, 2, 4, 8];\n\
+pub pair: Pair = .Pair(left = 3, right = 4);\n";
+
+/// The address of a field of a cell of static memory is a value form: the
+/// field is written and read through it, the access to the cell is cut by
+/// field, and `main` leaves the pieces.
+#[test]
+fn a_field_of_a_static_cell_is_written_and_read_through_its_address() {
+    let text = format!(
+        "{PLACES}\
+         pub main = function (host: Host) -> (host) {{\n\
+         \x20   at = cell.left.ref;\n\
+         \x20   mut at.deref = 9;\n\
+         \x20   got = at.deref;\n\
+         \x20   other = cell.right;\n\
+         }};\n"
+    );
+    let out = passes(
+        "a_field_of_a_static_cell_is_written_and_read_through_its_address",
+        &text,
+    );
+    assert!(
+        out.dump.contains("Ref(u64) = cell.left.ref"),
+        "{}",
+        out.dump
+    );
+}
+
+/// A definition at the top level may be such an address: it writes no
+/// `const`, and a mention of it is the address.
+#[test]
+fn an_address_inside_a_static_cell_is_a_definition_at_the_top_level() {
+    let text = format!(
+        "{PLACES}\
+         pub left_at = cell.left.ref;\n\
+         pub same: Eq(left_at, cell.left.ref) = .Refl;\n\
+         pub main = function (host: Host) -> (host) {{\n\
+         \x20   mut left_at.deref = 9;\n\
+         \x20   got = left_at.deref;\n\
+         }};\n"
+    );
+    let out = passes(
+        "an_address_inside_a_static_cell_is_a_definition_at_the_top_level",
+        &text,
+    );
+    assert!(out.dump.contains("left_at : Ref(u64)"), "{}", out.dump);
+}
+
+/// The address of a field of a constant is read through the `Frozen` of
+/// the constant, in any function, with no access passed.
+#[test]
+fn a_field_of_a_constant_is_read_through_its_address() {
+    let text = format!(
+        "{PLACES}\
+         pub right_of = function () -> u64 {{\n\
+         \x20   at = pair.right.ref;\n\
+         \x20   at.deref\n\
+         }};\n"
+    );
+    let out = passes("a_field_of_a_constant_is_read_through_its_address", &text);
+    assert!(out.dump.contains("pair.ref.right.ref"), "{}", out.dump);
+    assert!(out.dump.contains("thaw("), "{}", out.dump);
+}
+
+/// The address of an element of a constant at a closed index is a value
+/// form, and two mentions of it are one address.
+#[test]
+fn an_element_of_a_constant_at_a_closed_index_is_read_through_its_address() {
+    let text = format!(
+        "{PLACES}\
+         pub third_at = table[2].ref;\n\
+         pub same: Eq(third_at, table[2].ref) = .Refl;\n\
+         pub third = function () -> u64 {{\n\
+         \x20   at = table[2].ref;\n\
+         \x20   at.deref\n\
+         }};\n\
+         pub by_name = function () -> u64 {{\n\
+         \x20   third_at.deref\n\
+         }};\n"
+    );
+    let out = passes(
+        "an_element_of_a_constant_at_a_closed_index_is_read_through_its_address",
+        &text,
+    );
+    assert!(
+        out.dump.contains("at_cell(u64, 4, table.ref, 2)"),
+        "{}",
+        out.dump
+    );
+}
+
+/// A constant is never written: a write through the address of a field of
+/// it finds no access, and its `Frozen` does not answer.
+#[test]
+fn a_field_of_a_constant_is_not_written() {
+    let text = format!(
+        "{PLACES}\
+         pub spoil = function () -> u64 {{\n\
+         \x20   at = pair.right.ref;\n\
+         \x20   mut at.deref = 0;\n\
+         \x20   0\n\
+         }};\n"
+    );
+    fails("a_field_of_a_constant_is_not_written", "LUS4018", &text);
+}
+
+/// A `Frozen` on a parameter answers a read of a field of its cell: the
+/// access it gives is cut by field, and the record is mended and frozen
+/// again after the read (`lang.md` 4.6).
+#[test]
+fn a_field_is_read_through_a_frozen_on_a_parameter() {
+    let text = format!(
+        "{PLACES}\
+         pub through = function (at: Ref(Pair), value: 0 Pair, frozen: memory.Frozen(at, value))\n\
+         \x20   -> u64 {{\n\
+         \x20   left = at.left;\n\
+         \x20   right = at.right;\n\
+         \x20   right\n\
+         }};\n"
+    );
+    let out = passes("a_field_is_read_through_a_frozen_on_a_parameter", &text);
+    assert!(out.dump.contains("freeze(Pair, at,"), "{}", out.dump);
+}
+
+/// A constant is in read-only data, apart from every cell of static
+/// memory: a read through its address in `main`, which holds the access
+/// to each cell, is answered by its `Frozen`.
+#[test]
+fn a_constant_is_read_where_the_access_to_a_cell_is_in_scope() {
+    let text = format!(
+        "{PLACES}\
+         pub main = function (host: Host) -> (host) {{\n\
+         \x20   at = table[1].ref;\n\
+         \x20   got = at.deref;\n\
+         }};\n"
+    );
+    passes(
+        "a_constant_is_read_where_the_access_to_a_cell_is_in_scope",
+        &text,
+    );
+}
+
+/// A closed index past the end of the array is no address inside it: the
+/// index owes what `index` of `memory.lus` owes (`lang.md` 2.10).
+#[test]
+fn an_element_past_the_end_of_a_constant_is_refused() {
+    let text = format!(
+        "{PLACES}\
+         pub past = function () -> Ref(u64) {{\n\
+         \x20   at = table[5].ref;\n\
+         \x20   at\n\
+         }};\n"
+    );
+    fails(
+        "an_element_past_the_end_of_a_constant_is_refused",
+        "LUS3001",
+        &text,
     );
 }

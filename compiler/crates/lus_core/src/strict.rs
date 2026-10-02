@@ -1622,6 +1622,11 @@ impl<'c, 's> Run<'c, 's> {
             }
             other => {
                 let forced = self.whnf(other)?;
+                // An address inside static memory is a symbol and a constant
+                // offset (`lang.md` 2.15).
+                if crate::check::closed::is_static_address_value(self.cx, &forced, 0)? {
+                    return Ok(());
+                }
                 if matches!(
                     forced,
                     Value::Rigid(..) | Value::Flex(..) | Value::Unfold(..)

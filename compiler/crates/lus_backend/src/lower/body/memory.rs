@@ -185,6 +185,64 @@ impl Lowering<'_> {
         self.finish_value(w, tail, leaves, origin)
     }
 
+    /// `at_cell(T, n, at, i)` with `at` an address inside static memory and
+    /// `i` a number: the address of that element, an offset the optimizer
+    /// folds onto the symbol.
+    pub(super) fn static_element(
+        &mut self,
+        w: &mut Walk<'_>,
+        args: lus_core::term::Range<TermId>,
+        origin: Origin,
+        tail: Tail,
+        rec: u32,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        let &[ty, _, at, index] = self.cx.store().terms(args) else {
+            return Err(internal(origin, "an element address with other arguments"));
+        };
+        let index = match self.cx.store().term(index) {
+            Some(Term::Nat(id)) => self
+                .cx
+                .store()
+                .nat(id)
+                .and_then(|number| u64::try_from(number).ok()),
+            _ => None,
+        }
+        .ok_or_else(|| internal(origin, "an element address at no machine number"))?;
+        let lay = if w.planning() {
+            let lay = self.plan_cell(w, ty, origin)?;
+            w.tape.push(Fact::Cell(lay.clone()));
+            lay
+        } else {
+            match w.take(origin)? {
+                Fact::Cell(lay) => lay,
+                _ => return Err(disagree(origin)),
+            }
+        };
+        let base = self.lower(w, at, Tail::No, rec)?;
+        if !w.live {
+            return Ok(Vec::new());
+        }
+        let leaves = match w.planning() {
+            true => Vec::new(),
+            false => {
+                let base = one_of(base, origin)?;
+                let index = one_of(w.one(Op::ConstI64(index), origin)?, origin)?;
+                // Nothing proves the element inside the array: an address
+                // past it is one no access is at.
+                w.one(
+                    Op::ElemAddr {
+                        base,
+                        of: lay,
+                        index,
+                        in_bounds: false,
+                    },
+                    origin,
+                )?
+            }
+        };
+        self.finish_value(w, tail, leaves, origin)
+    }
+
     /// What the slot of a local with an address holds: the layout of its
     /// type. A cell of a type of no size takes no byte, and has an address
     /// all the same.

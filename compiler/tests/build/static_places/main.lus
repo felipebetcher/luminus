@@ -1,0 +1,57 @@
+// An address inside a top-level address is a value form (lang.md 2.15): a
+// symbol and a constant offset that the linker resolves.
+//
+// `cell` is a record in static memory. The addresses of its two fields are
+// top-level definitions, and `main` writes and reads each field through its
+// address: the access to the cell is cut by field (lang.md 4.6), and each
+// write is one store at an offset on the symbol.
+//
+// `table` and `pair` are constants. The address of an element at a closed
+// index, and of a field, is read in any function through the `Frozen` of the
+// constant: one load from read-only static data, with no access passed.
+
+(Host, puts, exit) = std.effects;
+memory = std.memory;
+
+Pair = type {
+    Pair(left: u64, right: u64),
+};
+
+cell = memory.static(value = .Pair(left = 5, right = 6), T = Pair);
+table: Array(u64, 4) = [1, 2, 4, 8];
+pair: Pair = .Pair(left = 3, right = 4);
+
+left_at = cell.left.ref;
+right_at = cell.right.ref;
+last_at = table[3].ref;
+
+second = function () -> u64 {
+    at = table[1].ref;
+    at.deref
+};
+
+last = function () -> u64 {
+    last_at.deref
+};
+
+right_of_pair = function () -> u64 {
+    at = pair.right.ref;
+    at.deref
+};
+
+main = function (host: Host) -> (host) {
+    before = left_at.deref;
+    mut left_at.deref = 20;
+    mut right_at.deref = 10;
+    left = left_at.deref;
+    right = cell.right;
+    match before == 5 {
+        .Yes { puts(text = "the fields are written in place"); }
+        .No { puts(text = "the cell is wrong"); }
+    };
+    (sum = fields) = add_wrap(a = left, b = right);
+    (sum = cells) = add_wrap(a = second(), b = last());
+    (sum = both) = add_wrap(a = fields, b = cells);
+    (sum = status) = add_wrap(a = both, b = right_of_pair());
+    exit(status);
+};

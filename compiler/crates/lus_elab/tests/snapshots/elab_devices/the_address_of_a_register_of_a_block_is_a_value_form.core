@@ -1,0 +1,12 @@
+extern UART0 : Ref(u64)
+Registers : Type
+Registers = Registers
+extern BLOCK : Ref(Registers)
+status_at : Ref(u64)
+status_at = { BLOCK.status.ref: Ref(u64) = BLOCK.status.ref; BLOCK.status.ref; }
+same : Eq(Ref(u64), status_at, BLOCK.status.ref)
+same = Refl(Ref(u64), status_at)
+data_at : function () -> Ref(u64)
+roles data_at()
+data_at = function () { { BLOCK.data.ref: Ref(u64) = BLOCK.data.ref; BLOCK.data.ref; }; }
+roles Registers.Registers(status named, data named)

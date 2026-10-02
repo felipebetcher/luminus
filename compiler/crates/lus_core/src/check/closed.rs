@@ -352,6 +352,88 @@ pub struct Computation {
     pub origin: Origin,
 }
 
+/// Whether a term is an address inside static memory, written as a value
+/// form (`lang.md` 2.15): a declared value or the name of a cell of static
+/// memory, `.ref` of a constant, or the address of a field or of an
+/// element at a number inside one of those three. The linker resolves it:
+/// a symbol and a constant offset.
+pub fn is_static_address(cx: &Cx, term: TermId) -> bool {
+    let store = cx.store();
+    let mut at = term;
+    for _ in 0..MAX_DEPTH {
+        match store.term(at) {
+            Some(Term::Global(id)) => {
+                return cx.signature().global(id).is_some_and(|decl| {
+                    decl.kind == GlobalKind::Extern
+                        && decl.body.is_none()
+                        && !matches!(store.term(decl.ty), Some(Term::Pi(..)))
+                });
+            }
+            Some(Term::Form(form)) => match store.form(form) {
+                Some(crate::term::Form::ConstantRef(_)) => return true,
+                Some(crate::term::Form::Field(base, ..)) => at = base,
+                _ => return false,
+            },
+            Some(Term::App(head, args)) => {
+                let at_cell = cx.signature().builtins().at_cell;
+                let Some(Term::Global(id)) = store.term(head) else {
+                    return false;
+                };
+                let &[_, _, base, index] = store.terms(args) else {
+                    return false;
+                };
+                if Some(id) != at_cell || !matches!(store.term(index), Some(Term::Nat(_))) {
+                    return false;
+                }
+                at = base;
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// The same of a value: an address inside static memory, as the checker
+/// computed it. A declared value or the name of a cell is a global with
+/// nothing applied, which is a value form already.
+pub fn is_static_address_value(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError> {
+    use crate::value::{Elim, FormValue, Head};
+    let mut at = force_at(cx, value.clone(), rec)?;
+    for _ in 0..MAX_DEPTH {
+        let outer = match &at {
+            Value::Rigid(Head::Global(id), spine) if spine.is_empty() => {
+                return Ok(cx.signature().global(*id).is_some_and(|decl| {
+                    decl.kind == GlobalKind::Extern
+                        && decl.body.is_none()
+                        && !matches!(cx.store().term(decl.ty), Some(Term::Pi(..)))
+                }));
+            }
+            Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &**form {
+                FormValue::ConstantRef(_) => return Ok(true),
+                FormValue::Field(base, ..) => base.clone(),
+                _ => return Ok(false),
+            },
+            Value::Rigid(Head::Global(id), spine)
+                if Some(*id) == cx.signature().builtins().at_cell =>
+            {
+                let [Elim::App(args)] = spine.as_slice() else {
+                    return Ok(false);
+                };
+                let [_, _, base, index] = &args[..] else {
+                    return Ok(false);
+                };
+                if !matches!(force_at(cx, index.clone(), rec)?, Value::Nat(_)) {
+                    return Ok(false);
+                }
+                base.clone()
+            }
+            _ => return Ok(false),
+        };
+        at = force_at(cx, outer, rec)?;
+    }
+    Ok(false)
+}
+
 /// What one subterm is, for the rule of `lang.md` 2.15.
 #[derive(Clone, Default)]
 struct Info {

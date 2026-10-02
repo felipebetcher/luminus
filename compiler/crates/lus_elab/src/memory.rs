@@ -247,6 +247,9 @@ pub struct State {
     /// The reads through a `Frozen` whose scope is open, innermost last
     /// (`lang.md` 4.6).
     thawed: Vec<Thawed>,
+    /// How many moves of the checker are being written: nothing is frozen
+    /// again between the steps of one move.
+    moving: u32,
 }
 
 /// One read through a `Frozen` (`lang.md` 4.6): what `thaw` gave, which is
@@ -259,6 +262,65 @@ pub struct Thawed {
     pub access: Lvl,
     /// The request that was answered.
     pub origin: Origin,
+    /// Whether a move of the checker took a token of that part: what
+    /// `thaw` gave was cut, and the request reads a piece of it.
+    pub cut: bool,
+    /// The tokens of that part in scope where they were last looked at,
+    /// each by its path, before the request took the one it asks. `None`
+    /// until they are looked at, and after each move.
+    pub pieces: Option<Vec<(Lvl, Vec<u32>)>>,
+    /// Whether a request took a piece and gave it back: the read is done.
+    pub done: bool,
+}
+
+/// Whether a move of the checker is being written.
+pub fn is_moving(ctx: &Ctx) -> bool {
+    ctx.memory_now().moving > 0
+}
+
+/// Says how many moves are being written, and gives how many were.
+pub fn set_moving(ctx: &mut Ctx, moving: u32) -> u32 {
+    std::mem::replace(&mut ctx.memory().moving, moving)
+}
+
+/// A move of the checker is written: the pieces of every read through a
+/// `Frozen` are looked at again under it. `cut` are the parts of the tokens
+/// the move takes.
+pub fn pieces_changed(ctx: &mut Ctx, cut: &[Lvl]) {
+    for read in &mut ctx.memory().thawed {
+        read.pieces = None;
+        if cut.contains(&read.part) {
+            read.cut = true;
+            read.done = false;
+        }
+    }
+}
+
+/// Says which tokens of the read through a `Frozen` that gave `part` are in
+/// scope, where none are known yet. `true` when they were known and are no
+/// longer those: a request took one and gave it back.
+pub fn pieces_moved(ctx: &mut Ctx, part: Lvl, pieces: Vec<(Lvl, Vec<u32>)>) -> bool {
+    let Some(read) = ctx
+        .memory()
+        .thawed
+        .iter_mut()
+        .find(|read| read.part == part)
+    else {
+        return false;
+    };
+    if read.done {
+        return true;
+    }
+    match &read.pieces {
+        Some(known) => {
+            read.done = *known != pieces;
+            read.done
+        }
+        None => {
+            read.pieces = Some(pieces);
+            false
+        }
+    }
 }
 
 /// The reads through a `Frozen` whose scope is open.
@@ -910,7 +972,7 @@ fn probe(ctx: &mut Ctx, expr: ExprId, rec: u32) -> Elab<Probe> {
                     LocalKind::Defined(value) => Probe::Value(Some((value.clone(), local.ty))),
                     _ => Probe::Value(None),
                 },
-                None => Probe::Value(None),
+                None => Probe::Value(top_address(ctx, expr)),
             }
         }
         Expr::Deref(_) => Probe::Cell,
@@ -921,7 +983,7 @@ fn probe(ctx: &mut Ctx, expr: ExprId, rec: u32) -> Elab<Probe> {
         },
         Expr::Path { base, field } => {
             if crate::names::module_of(ctx, base)?.is_some() {
-                return Ok(Probe::Value(None));
+                return Ok(Probe::Value(top_address(ctx, expr)));
             }
             match probe(ctx, base, next)? {
                 Probe::Cell => Probe::Cell,
@@ -1018,7 +1080,10 @@ fn with_place(
     match ctx.expr(expr) {
         Expr::Name(_) => {
             let Some(cell) = cell_of_name(ctx, expr) else {
-                return Err(ElabError::Core(CoreError::BadId));
+                return match constant_place(ctx, expr, text)? {
+                    Some(place) => then(ctx, place),
+                    None => Err(ElabError::Core(CoreError::BadId)),
+                };
             };
             let at = cell_field(ctx, cell.cell, CELL_AT, origin)?;
             let at_ty = ref_of(ctx, cell.ty.clone())?;
@@ -1051,6 +1116,12 @@ fn with_place(
             )
         }),
         Expr::Path { base, field } => {
+            if matches!(crate::names::module_of(ctx, base), Ok(Some(_))) {
+                return match constant_place(ctx, expr, text)? {
+                    Some(place) => then(ctx, place),
+                    None => Err(ElabError::Core(CoreError::BadId)),
+                };
+            }
             if let Expr::Deref(pointer) = ctx.expr(base) {
                 let path = crate::path::text_of(ctx, pointer);
                 let name = ctx.text(field.sym).to_string();
@@ -1200,7 +1271,8 @@ fn with_value(
 /// depth. A `Ref` held in memory is read on the way (`lang.md` 2.10).
 fn with_base(ctx: &mut Ctx, base: ExprId, front: Front<'_>, then: Then<'_, Place>) -> Elab<TermId> {
     let origin = ctx.origin_of_expr(base);
-    if is_memory(ctx, base) {
+    if is_memory(ctx, base) || constant_of(ctx, base).is_some() || in_constant(ctx, base).is_some()
+    {
         return with_place(ctx, base, front, &mut |ctx, place| {
             through(ctx, place, origin, front, &mut *then)
         });
@@ -1278,6 +1350,9 @@ fn materialized(
     let Some(number) = place.index else {
         return then(ctx, place);
     };
+    if let Some(place) = static_element(ctx, &place, number)? {
+        return then(ctx, place);
+    }
     let Some(expected) = front else {
         return Err(ElabError::not_built_yet(
             ctx.loc(origin),
@@ -1330,6 +1405,57 @@ fn materialized(
             )
         },
     )
+}
+
+/// The element of an array inside a top-level address at a closed index
+/// (`lang.md` 2.15): its address is a value form, `at_cell` of the address
+/// of the array and the number, and nothing is bound. `None` for any other
+/// element.
+fn static_element(ctx: &mut Ctx, place: &Place, number: TermId) -> Elab<Option<Place>> {
+    let Some(at_cell) = ctx.cx().signature().builtins().at_cell else {
+        return Ok(None);
+    };
+    if !lus_core::check::closed::is_static_address(ctx.cx(), place.at) {
+        return Ok(None);
+    }
+    let word = u64_type(ctx)?;
+    let index = ctx.eval(number)?;
+    let Some(index) = lus_core::integer::nat_of(ctx.cx(), &word, &index, 0)? else {
+        return Ok(None);
+    };
+    let Value::Nat(number) = ctx.force(&index)? else {
+        return Ok(None);
+    };
+    let Some(array) = pointee(ctx, &place.at_ty)? else {
+        return Ok(None);
+    };
+    let Value::Array(parts) = ctx.force(&array)? else {
+        return Ok(None);
+    };
+    // The index is inside the array or one past its end, as `index` of
+    // `memory.lus` owes (`lang.md` 2.10): one that is not is left to the
+    // call of `index`, which refuses it.
+    match ctx.force(&parts.1)? {
+        Value::Nat(count) if number <= count => {}
+        _ => return Ok(None),
+    }
+    let index = Value::Nat(number);
+    let at = ctx.eval(place.at)?;
+    let made = applied(
+        ctx,
+        at_cell,
+        vec![parts.0.clone(), parts.1.clone(), at, index],
+    )?;
+    let at = ctx.quote(&made)?;
+    let at_ty = ref_of(ctx, place.cell.clone())?;
+    Ok(Some(Place {
+        at,
+        at_ty,
+        cell: place.cell.clone(),
+        index: None,
+        text: place.text.clone(),
+        of_field: false,
+    }))
 }
 
 /// Binds what a call gives, a tuple, in front of what `then` makes, and
@@ -2061,11 +2187,33 @@ pub fn binds(ctx: &mut Ctx, expr: ExprId) -> bool {
         Expr::AddressOf(inner) => {
             (!matches!(ctx.expr(inner), Expr::Name(_)) && is_memory(ctx, inner))
                 || constant_of(ctx, inner).is_some()
+                || in_constant(ctx, inner).is_some()
         }
-        Expr::Name(_) | Expr::Path { .. } | Expr::Deref(_) | Expr::Index { .. } => {
-            is_memory(ctx, expr)
+        Expr::Name(_) | Expr::Path { .. } => {
+            is_memory(ctx, expr) || names_constant_address(ctx, expr).is_some()
         }
+        Expr::Deref(_) | Expr::Index { .. } => is_memory(ctx, expr),
         _ => false,
+    }
+}
+
+/// The constant whose value a top-level name is an address inside of, when
+/// the name is one: `entry = table[3].ref;` at the top level. A mention of
+/// the name is its value form, so the address is made where it is
+/// mentioned, with the `Frozen` of the constant (`lang.md` 2.15).
+fn names_constant_address(ctx: &mut Ctx, expr: ExprId) -> Option<GlobalId> {
+    let (term, ty) = top_global(ctx, expr)?;
+    if !matches!(pointee(ctx, &ty), Ok(Some(_))) {
+        return None;
+    }
+    let Some(Term::Global(global)) = ctx.cx().store().term(term) else {
+        return None;
+    };
+    ctx.cx().signature().global(global)?.body?;
+    let value = ctx.eval(term).ok()?;
+    match static_root(ctx, &value) {
+        Ok(Some((false, constant))) => Some(constant),
+        _ => None,
     }
 }
 
@@ -2076,30 +2224,25 @@ pub fn bind(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) -> El
     let origin = ctx.origin_of_expr(expr);
     match ctx.expr(expr) {
         Expr::Str(_) => frozen_literal(ctx, expr, expected, rest),
+        Expr::Name(_) | Expr::Path { .. }
+            if !is_memory(ctx, expr)
+                && let Some(global) = names_constant_address(ctx, expr) =>
+        {
+            frozen_fact(ctx, expr, Form::ConstantFrozen(global), expected, rest)
+        }
         Expr::AddressOf(inner) if let Some(global) = constant_of(ctx, inner) => {
             frozen_fact(ctx, expr, Form::ConstantFrozen(global), expected, rest)
         }
-        Expr::AddressOf(inner) => with_place(ctx, inner, Some(expected), &mut |ctx, place| {
-            materialized(ctx, place, origin, Some(expected), &mut |ctx, place| {
-                let here = ctx.locals_len();
-                let name = ctx.made_name(&format!("{}.ref", place.text));
-                let value = ctx.eval(place.at)?;
-                let ty = ctx.quote(&place.at_ty)?;
-                let level = ctx.push_defined(None, name, place.at_ty.clone(), value);
-                ctx.set_bound_part(expr, Some((level, place.at_ty.clone())));
-                let body = rest(ctx);
-                ctx.truncate_locals(here);
-                Ok(binding(
-                    ctx,
-                    name,
-                    ty,
-                    Written::None,
-                    place.at,
-                    body?,
-                    origin,
-                ))
-            })
-        }),
+        // A place inside a constant: the `Frozen` of the constant holds
+        // where the address is made, and a read goes through it.
+        Expr::AddressOf(inner) if let Some(global) = in_constant(ctx, inner) => frozen_fact(
+            ctx,
+            expr,
+            Form::ConstantFrozen(global),
+            expected,
+            &mut |ctx| bind_address(ctx, expr, inner, expected, &mut *rest),
+        ),
+        Expr::AddressOf(inner) => bind_address(ctx, expr, inner, expected, rest),
         _ => with_place(ctx, expr, Some(expected), &mut |ctx, place| {
             let text = place.text.clone();
             with_read(
@@ -2191,6 +2334,38 @@ fn frozen_fact(
     ))
 }
 
+/// Binds the address of the place `inner` in front of what `rest` makes.
+fn bind_address(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    inner: ExprId,
+    expected: &Value,
+    rest: Rest<'_>,
+) -> Elab<TermId> {
+    let origin = ctx.origin_of_expr(expr);
+    with_place(ctx, inner, Some(expected), &mut |ctx, place| {
+        materialized(ctx, place, origin, Some(expected), &mut |ctx, place| {
+            let here = ctx.locals_len();
+            let name = ctx.made_name(&format!("{}.ref", place.text));
+            let value = ctx.eval(place.at)?;
+            let ty = ctx.quote(&place.at_ty)?;
+            let level = ctx.push_defined(None, name, place.at_ty.clone(), value);
+            ctx.set_bound_part(expr, Some((level, place.at_ty.clone())));
+            let body = rest(ctx);
+            ctx.truncate_locals(here);
+            Ok(binding(
+                ctx,
+                name,
+                ty,
+                Written::None,
+                place.at,
+                body?,
+                origin,
+            ))
+        })
+    })
+}
+
 // ---- where nothing is bound ------------------------------------------------------------
 
 /// `place.ref` (`lang.md` 2.10): the address of a place. `.ref` of what is
@@ -2242,6 +2417,11 @@ pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Valu
             let origin = ctx.origin_of_expr(expr);
             return Ok((ctx.add(Term::Form(form), origin), ty));
         }
+        // A field or an element of a constant is a place inside its value
+        // in static data (`lang.md` 2.15).
+        if in_constant(ctx, inner).is_some() {
+            return address_of_place(ctx, expr, inner);
+        }
         return Err(ElabError::of(
             Diagnostic::new(
                 codes::REF_OF_NO_PLACE,
@@ -2251,8 +2431,19 @@ pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Valu
             .with_data("what", Data::str(text)),
         ));
     }
+    address_of_place(ctx, expr, inner)
+}
+
+/// The address of the place `inner` names, where nothing is bound.
+fn address_of_place(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Value)> {
     let mut found = None;
     let term = with_place(ctx, inner, None, &mut |ctx, place| {
+        // An element at a closed index inside static memory has an address
+        // that nothing binds (`lang.md` 2.15).
+        let place = match place.index {
+            Some(number) => static_element(ctx, &place, number)?.unwrap_or(place),
+            None => place,
+        };
         if place.index.is_some() {
             return Err(ElabError::not_built_yet(
                 ctx.expr_loc(expr),
@@ -2266,22 +2457,98 @@ pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Valu
     Ok((term, ty))
 }
 
+/// A top-level name whose value is an address the linker resolves: a
+/// declared value of type `Ref(T)`, or the name of a cell of static memory
+/// (`lang.md` 2.2). A path goes through it as through any address.
+fn top_address(ctx: &mut Ctx, expr: ExprId) -> Option<(Value, Value)> {
+    let global = top_global(ctx, expr)?;
+    let (term, ty) = global;
+    let Some(Term::Global(id)) = ctx.cx().store().term(term) else {
+        return None;
+    };
+    let declared = ctx.cx().signature().global(id).is_some_and(|decl| {
+        decl.body.is_none() && decl.kind == lus_core::signature::GlobalKind::Extern
+    });
+    if !declared || !matches!(pointee(ctx, &ty), Ok(Some(_))) {
+        return None;
+    }
+    let value = ctx.eval(term).ok()?;
+    Some((value, ty))
+}
+
+/// The top-level name `expr` writes, bare or through a module, with its
+/// type: a term that is a global. `None` for a local and for anything else.
+fn top_global(ctx: &mut Ctx, expr: ExprId) -> Option<(TermId, Value)> {
+    use crate::names::Resolved;
+    let checkpoint = ctx.checkpoint();
+    let resolved = match ctx.expr(expr) {
+        Expr::Name(name) => crate::names::resolve(ctx, name),
+        Expr::Path { base, field } => match crate::names::module_of(ctx, base) {
+            Ok(Some(target)) => crate::names::member(ctx, target, field),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let Ok(Resolved::Global(global)) = resolved else {
+        ctx.rewind(checkpoint);
+        return None;
+    };
+    let Ok(ty) = crate::expr::global_type(ctx, global) else {
+        ctx.rewind(checkpoint);
+        return None;
+    };
+    let origin = ctx.origin_of_expr(expr);
+    Some((ctx.add(Term::Global(global), origin), ty))
+}
+
+/// The constant a path of field and index steps starts at, when it has a
+/// step: it names a place inside the value of the constant in static data.
+fn in_constant(ctx: &mut Ctx, expr: ExprId) -> Option<GlobalId> {
+    let mut at = expr;
+    for _ in 0..crate::path::MAX_PATH {
+        match ctx.expr(at) {
+            Expr::Path { base, .. } | Expr::Index { base, .. } => {
+                if let Some(global) = constant_of(ctx, base) {
+                    return Some(global);
+                }
+                at = base;
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// The place of the value of the constant `expr` names: the cell at its
+/// address in static data.
+fn constant_place(ctx: &mut Ctx, expr: ExprId, text: String) -> Elab<Option<Place>> {
+    let Some(global) = constant_of(ctx, expr) else {
+        return Ok(None);
+    };
+    let form = Form::ConstantRef(global);
+    let at_ty = form_type(ctx, form)?;
+    let Some(cell) = pointee(ctx, &at_ty)? else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let form = ctx.cx_mut().store_mut().add_form(form);
+    let origin = ctx.origin_of_expr(expr);
+    let at = ctx.add(Term::Form(form), origin);
+    Ok(Some(Place {
+        at,
+        at_ty,
+        cell,
+        index: None,
+        text,
+        of_field: false,
+    }))
+}
+
 /// The top-level definition `expr` names, when it is a value in the
 /// program: one with a body, of a type of class `1` or `*` that is no
 /// function type (`lang.md` 2.15). It is a constant, and `.ref` of it is
 /// the address of its value in static data.
 fn constant_of(ctx: &mut Ctx, expr: ExprId) -> Option<GlobalId> {
-    let Expr::Name(name) = ctx.expr(expr) else {
-        return None;
-    };
-    if ctx.lookup_local(name.sym).is_some() {
-        return None;
-    }
-    let checkpoint = ctx.checkpoint();
-    let Ok((term, ty)) = infer(ctx, expr) else {
-        ctx.rewind(checkpoint);
-        return None;
-    };
+    let (term, ty) = top_global(ctx, expr)?;
     let Some(Term::Global(global)) = ctx.cx().store().term(term) else {
         return None;
     };
@@ -2444,6 +2711,15 @@ pub fn same_address(
     let Some(eq) = builtins.eq else {
         return Ok(Same::Apart);
     };
+    // Two cells of static memory are apart, and so are addresses inside
+    // two of them (`lang.md` 3.2). A constant is in read-only data, which
+    // is no cell of static memory.
+    if let (Some(one), Some(other)) = (static_root(ctx, asked)?, static_root(ctx, held)?)
+        && one != other
+        && (one.0 || other.0)
+    {
+        return Ok(Same::Apart);
+    }
     // The cells of two fields of one record are two cells.
     if let (Some((one, first)), Some((other, second))) =
         (field_of(ctx, asked)?, field_of(ctx, held)?)
@@ -2531,6 +2807,40 @@ pub fn same_address(
         asked: ctx.show(asked, &names),
         counterexample,
     }))
+}
+
+/// What an address is inside of, when it is inside static memory: a cell
+/// of static memory, which is `true`, or a constant, with its definition.
+fn static_root(ctx: &mut Ctx, at: &Value) -> Elab<Option<(bool, GlobalId)>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let mut at = ctx.force(at)?;
+    for _ in 0..crate::path::MAX_PATH {
+        let outer = match &at {
+            Value::Rigid(Head::Global(id), spine) if spine.is_empty() => {
+                let cell = ctx.cx().signature().static_cell(*id).is_some();
+                return Ok(cell.then_some((true, *id)));
+            }
+            Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &**form {
+                FormValue::ConstantRef(id) => return Ok(Some((false, *id))),
+                FormValue::Field(base, ..) => base.clone(),
+                _ => return Ok(None),
+            },
+            Value::Rigid(Head::Global(id), spine)
+                if Some(*id) == builtins.at_cell || Some(*id) == builtins.at_offset =>
+            {
+                match spine.as_slice() {
+                    [Elim::App(args)] => match args.get(2) {
+                        Some(base) => base.clone(),
+                        None => return Ok(None),
+                    },
+                    _ => return Ok(None),
+                }
+            }
+            _ => return Ok(None),
+        };
+        at = ctx.force(&outer)?;
+    }
+    Ok(None)
 }
 
 /// The innermost arguments at which two values differ: both are one name of
@@ -3106,11 +3416,37 @@ pub fn pieces(
             .filter(|local| local.kind.binds())
             .map(|local| (local.level, local.ty.clone()))
             .collect();
+        // The `Frozen` of a record answers for a field of it, at any depth:
+        // the access it gives is cut by field as any access is.
+        // And the `Frozen` of an array for a cell of it.
+        let mut asked = vec![at.clone()];
+        let mut inner = at.clone();
+        loop {
+            let base = match field_base(&inner) {
+                Some(record) => record,
+                None => match cell_of(ctx, &inner)? {
+                    Some((array, _)) => array,
+                    None => break,
+                },
+            };
+            inner = ctx.force(&base)?;
+            asked.push(inner.clone());
+        }
         for (level, ty) in locals.into_iter().rev() {
-            if let Some(found) = arguments_of(ctx, &ty, frozen, 3)?
-                && let Some(address) = found.get(1)
-                && crate::call::converts_as_is(ctx, address, &at)?
-            {
+            let Some(found) = arguments_of(ctx, &ty, frozen, 3)? else {
+                continue;
+            };
+            let Some(address) = found.get(1) else {
+                continue;
+            };
+            let mut answers = false;
+            for one in &asked {
+                if crate::call::converts_as_is(ctx, address, one)? {
+                    answers = true;
+                    break;
+                }
+            }
+            if answers {
                 return stop(crate::moves::Kind::Thaw {
                     frozen: crate::moves::Token {
                         root: level,
