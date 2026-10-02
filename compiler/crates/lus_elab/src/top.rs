@@ -12,7 +12,7 @@ use lus_core::check::CheckInfo;
 use lus_core::check::action::fill_actions;
 use lus_core::check::closed::Table;
 use lus_core::check::recursion::{self, Unproved};
-use lus_core::class::{Class4, Locals, class_of, fits};
+use lus_core::class::{Class4, Locals};
 use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
@@ -809,7 +809,7 @@ fn define(
 /// (`lang.md` 2.10). A mismatch is LUS2019.
 fn check_classes(ctx: &mut Ctx) -> Elab<()> {
     let static_region = ctx.cx().signature().builtins().static_region;
-    for check in ctx.take_class_checks() {
+    for mut check in ctx.take_class_checks() {
         // The argument may have been an unknown where it was noted; it is
         // read again with every solution written in, under the variables of
         // that scope.
@@ -828,12 +828,19 @@ fn check_classes(ctx: &mut Ctx) -> Elab<()> {
         }
         let term = zonk(ctx.cx_mut(), depth, check.arg)?;
         let arg = ctx.eval_in(&env, term)?;
-        let class = class_of(ctx.cx(), Locals::Types(&check.types), &arg)?;
-        if fits(class, check.sort) {
+        // A `match` that does not reduce is checked branch by branch, and
+        // the branch the sort does not hold is what is shown (rule 2 of
+        // `lang.md` 1.3).
+        let locals = Locals::Types(&check.types);
+        let Some(misfit) = lus_core::class::misfit(ctx.cx(), locals, &arg, check.sort)? else {
             continue;
+        };
+        let branch = misfit.term.and_then(|term| ctx.cx().store().origin(term));
+        if let Some(origin) = branch {
+            check.loc = ctx.loc(origin);
         }
-        let text = ctx.show(&arg, &check.names);
-        let found = roles::class_text(class);
+        let text = ctx.show_under(&misfit.ty, &check.names, &misfit.under);
+        let found = roles::class_text(misfit.class);
         let wanted = check.sort.as_str();
         let message = if check.when_static.is_some() {
             format!(

@@ -602,6 +602,150 @@ fn a_bare_result_entry_that_names_no_parameter_is_refused() {
     );
 }
 
+// ---- the class of a call and of a `match` that do not reduce -----------------------------
+
+/// What the tests of this section write over: a former of a marked sort
+/// given a type, and a function whose result nothing reduces.
+const FORMERS: &str = "Fits = type (P: tracked Type) { Fits(inside: 0 P) };\n\
+     Proof = type (P: 0 Type) { Proof(inside: P) };\n\
+     extern side: function (x: u64) -> Two;\n";
+
+/// One run that has to pass.
+fn passes(text: &str) {
+    let out = run(&format!("{FORMERS}{text}"));
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+}
+
+/// One run that gives one error of that code, and its text.
+fn fails(code: &str, text: &str) -> String {
+    let out = run(&format!("{FORMERS}{text}"));
+    assert_eq!(out.codes, vec![code.to_string()], "{}", out.text);
+    out.text
+}
+
+/// The body of a former that declares its sort is checked branch by branch
+/// against the sort, and a call of it that does not reduce has the class of
+/// that sort (rule 2 of `lang.md` 1.3): a fact and a token are both members
+/// of `tracked Type`, and the call counts as `tracked`.
+#[test]
+fn a_former_of_a_declared_sort_is_checked_branch_by_branch() {
+    passes(
+        "TurnOf = function (x: u64) -> tracked Type {\n\
+         \x20   match side(x) { .Left { Fact } .Right { Token } }\n\
+         };\n\
+         extern held: function (x: u64) -> Fits(TurnOf(x));\n",
+    );
+    passes(
+        "Is = function (x: u64) -> 0 Type {\n\
+         \x20   match side(x) { .Left { Fact } .Right { Eq(x, x) } }\n\
+         };\n\
+         extern shown: function (x: u64) -> Proof(Is(x));\n",
+    );
+}
+
+/// A branch whose class the declared sort does not hold is LUS2019, at the
+/// branch.
+#[test]
+fn a_branch_that_the_declared_sort_does_not_hold_is_refused() {
+    let text = fails(
+        "LUS2019",
+        "TurnOf = function (x: u64) -> tracked Type {\n\
+         \x20   match side(x) { .Left { Fact } .Right { u64 } }\n\
+         };\n",
+    );
+    assert!(text.contains("`u64` is of class `*`"), "{text}");
+    assert!(text.contains("tracked Type"), "{text}");
+    let text = fails(
+        "LUS2019",
+        "Is = function (x: u64) -> 0 Type {\n\
+         \x20   match side(x) { .Left { Token } .Right { Fact } }\n\
+         };\n",
+    );
+    assert!(text.contains("Token` is of class `tracked`"), "{text}");
+}
+
+/// A `match` written as the argument for a binder of a marked sort is
+/// checked the same way.
+#[test]
+fn a_match_given_for_a_binder_of_a_marked_sort_is_checked_branch_by_branch() {
+    passes(
+        "extern shown: function (x: u64) \
+         -> Proof(match side(x) { .Left { Fact } .Right { Eq(x, x) } });\n",
+    );
+    let text = fails(
+        "LUS2019",
+        "extern shown: function (x: u64) \
+         -> Proof(match side(x) { .Left { Fact } .Right { Token } });\n",
+    );
+    assert!(text.contains("Token` is of class `tracked`"), "{text}");
+}
+
+/// The rule of the call comes before the rule of the `match` it unfolds to:
+/// a former declared `-> Type` counts as `1` whatever its branches are, so
+/// it is no member of `0 Type`.
+#[test]
+fn a_call_of_a_former_declared_of_bare_type_counts_as_one() {
+    let text = fails(
+        "LUS2019",
+        "Loose = function (x: u64) -> Type {\n\
+         \x20   match side(x) { .Left { Fact } .Right { Fact } }\n\
+         };\n\
+         extern shown: function (x: u64) -> Proof(Loose(x));\n",
+    );
+    assert!(text.contains("`Loose(x)` is of class"), "{text}");
+}
+
+/// A `match` that does not reduce has the class its branches share, so a
+/// binder of two facts is a fact and nothing counts it; where the branches
+/// differ it counts as `1`, and a binder of it is used once.
+#[test]
+fn a_binder_whose_type_is_a_match_is_held_at_the_class_the_branches_share() {
+    passes(
+        "quiet = tracked function (x: u64, \
+         seen: match side(x) { .Left { Fact } .Right { Eq(x, x) } }) {\n\
+         };\n",
+    );
+    let text = fails(
+        "LUS4001",
+        "loud = tracked function (x: u64, \
+         held: tracked match side(x) { .Left { Fact } .Right { Token } }) {\n\
+         };\n",
+    );
+    assert!(text.contains("held"), "{text}");
+}
+
+/// A type is known to be used once when a field of it is, though its own
+/// class is not known (rule 2 of `lang.md` 1.3): a function that gives `(a:
+/// T, token: Token)` is an action (rule 6), and a call of it stands in no
+/// type.
+#[test]
+fn a_result_with_a_token_beside_a_field_of_a_class_not_known_makes_an_action() {
+    let text = fails(
+        "LUS4021",
+        "extern both: function (T: Type, a: T) -> (a: T, token: Token);\n\
+         Is = type (T: Type, x: T) { Is };\n\
+         typed = function (y: u64) -> u64 {\n\
+         \x20   proof: Is(both(a = y)) = .Is;\n\
+         \x20   y\n\
+         };\n",
+    );
+    assert!(text.contains("stands in a type"), "{text}");
+}
+
+/// A bare `T` is not known to be used once, so a function that gives one is
+/// no action and stands in a type.
+#[test]
+fn a_result_of_a_class_not_known_makes_no_action() {
+    passes(
+        "extern same: function (T: Type, a: T) -> T;\n\
+         Is = type (T: Type, x: T) { Is };\n\
+         typed = function (y: u64) -> u64 {\n\
+         \x20   proof: Is(same(a = y)) = .Is;\n\
+         \x20   y\n\
+         };\n",
+    );
+}
+
 // ---- an action is not a term ------------------------------------------------------------
 
 /// A call of an action in a type is LUS4021 (rule 6 of `lang.md` 1.3).

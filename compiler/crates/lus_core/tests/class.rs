@@ -4,7 +4,7 @@
 
 use lus_core::class::{
     Class4, ClassFormula, Locals, class_held_tracked, class_of, fits, formula, known_class_of,
-    structural,
+    misfit, structural,
 };
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
@@ -779,21 +779,21 @@ fn a_definition_that_returns_a_type_has_the_class_of_what_it_returns() {
     assert_eq!(f.class(word_ty), Class4::Many);
 }
 
-#[test]
-fn a_definition_that_does_not_unfold_is_one() {
-    let mut f = Fixture::new();
-    let sort = f.b.sort();
-    let hidden =
-        f.b.declare_global("Hidden", sort, Some(f.u64), Unfold::Opaque, GlobalKind::Def);
-    let ty = f.b.global(hidden);
-    assert_eq!(f.class(ty), Class4::One);
+/// The type under variables of the given types, with those types evaluated.
+fn open_value(cx: &Cx, types: &[TermId], ty: TermId) -> (Vec<Value>, Value) {
+    let mut env = Env::empty();
+    let mut values = Vec::new();
+    for (level, &written) in types.iter().enumerate() {
+        values.push(ok(eval(cx, &env, written)));
+        env = env.push(Value::var(Lvl(u32::try_from(level).unwrap_or(u32::MAX))));
+    }
+    let value = ok(eval(cx, &env, ty));
+    (values, value)
 }
 
-#[test]
-fn a_stuck_match_or_projection_is_one() {
-    // Under `flag: Bool`: `match flag { yes => u64, no => u64 }` is stuck on
-    // the variable. Under `pair: (A: * Type, B: * Type)`: `pair.A` is stuck.
-    let mut f = Fixture::new();
+/// `Bool` with `yes` and `no`, and under `flag: Bool` the type `match flag
+/// { yes => on_yes, no => on_no }`.
+fn stuck_match(f: &mut Fixture, on_yes: TermId, on_no: TermId) -> (TermId, TermId) {
     let bool_ty = f.b.declare_type("Bool", &[], &[]);
     let yes = f.b.declare_ctor(bool_ty, "yes", &[], &[]);
     let no = f.b.declare_ctor(bool_ty, "no", &[], &[]);
@@ -801,9 +801,155 @@ fn a_stuck_match_or_projection_is_one() {
     let scrutinee = f.b.var(0);
     let motive = f.b.sort();
     let stuck =
-        f.b.match_on(scrutinee, bool_ty, motive, &[(yes, f.u64), (no, f.u64)]);
-    // A field of bare `Type`: one of a marked sort has the class the sort
-    // says.
+        f.b.match_on(scrutinee, bool_ty, motive, &[(yes, on_yes), (no, on_no)]);
+    (flag_ty, stuck)
+}
+
+#[test]
+fn a_definition_that_does_not_unfold_has_the_class_of_its_declared_sort() {
+    // Rule 2 of `lang.md` 1.3: declared `Type` it counts as `1`, which is
+    // not known; a marked sort says the class, or what it counts as.
+    let mut f = Fixture::new();
+    let mut declared = Vec::new();
+    for (name, sort) in [
+        ("Any", SortClass::Any),
+        ("Fact", SortClass::Zero),
+        ("Word", SortClass::Many),
+        ("Owned", SortClass::One),
+        ("Token", SortClass::Tracked),
+    ] {
+        let sort = f.b.sort_of(sort);
+        let hidden =
+            f.b.declare_global(name, sort, Some(f.u64), Unfold::Opaque, GlobalKind::Def);
+        declared.push(f.b.global(hidden));
+    }
+    let mut b = f.b;
+    let cx = b.take_cx();
+    let classes: Vec<Class4> = declared.iter().map(|ty| closed_class(&cx, *ty)).collect();
+    assert_eq!(
+        classes,
+        [
+            Class4::Unknown,
+            Class4::Zero,
+            Class4::Many,
+            Class4::One,
+            Class4::Tracked
+        ]
+    );
+    // What a sort says a class counts as is not known.
+    let known: Vec<Class> = declared
+        .iter()
+        .map(|ty| {
+            let value = ok(eval(&cx, &Env::empty(), *ty));
+            ok(known_class_of(&cx, Locals::closed(), &value))
+        })
+        .collect();
+    assert_eq!(
+        known,
+        [
+            Class::Zero,
+            Class::Zero,
+            Class::Many,
+            Class::Zero,
+            Class::Zero
+        ]
+    );
+}
+
+#[test]
+fn a_call_that_unfolds_to_a_stuck_match_has_the_class_of_its_declared_sort() {
+    // `TurnOf = function (flag: Bool) -> tracked Type { match flag { yes =>
+    // Fact, no => Heap } }`: the call counts as `tracked`, and the rule of
+    // the call comes before the rule of the `match`, whose branches differ.
+    let mut f = Fixture::new();
+    let fact = f.fact();
+    let tracked = f.b.sort_of(SortClass::Tracked);
+    let token_id = f.b.declare("Token", tracked);
+    let token = f.b.global(token_id);
+    let (flag_ty, stuck) = stuck_match(&mut f, fact, token);
+    let flag = f.b.binder(Mark::Erased, "flag", flag_ty);
+    let body = f.b.lam(&[flag], stuck);
+    let tracked = f.b.sort_of(SortClass::Tracked);
+    let flag = f.b.binder(Mark::Erased, "flag", flag_ty);
+    let former_ty = f.b.pi(&[flag], tracked);
+    let former = f.b.define("TurnOf", former_ty, body);
+    let head = f.b.global(former);
+    let arg = f.b.var(0);
+    let call = f.b.app(head, &[arg]);
+    let mut b = f.b;
+    let cx = b.take_cx();
+    assert_eq!(open_class(&cx, &[flag_ty], call), Class4::Tracked);
+    assert_eq!(open_class(&cx, &[flag_ty], stuck), Class4::Unknown);
+    let (types, value) = open_value(&cx, &[flag_ty], call);
+    assert_eq!(
+        ok(known_class_of(&cx, Locals::Types(&types), &value)),
+        Class::Zero
+    );
+    assert!(
+        ok(misfit(
+            &cx,
+            Locals::Types(&types),
+            &value,
+            SortClass::Tracked
+        ))
+        .is_none()
+    );
+    // The call is refused whole where its declared sort does not fit.
+    let refused = ok(misfit(&cx, Locals::Types(&types), &value, SortClass::Zero));
+    assert!(refused.is_some_and(|found| found.term.is_none() && found.class == Class4::Tracked));
+}
+
+#[test]
+fn a_stuck_match_has_the_class_its_branches_share() {
+    let mut f = Fixture::new();
+    let word = f.u64;
+    let (flag_ty, same) = stuck_match(&mut f, word, word);
+    let cx = f.b.take_cx();
+    assert_eq!(open_class(&cx, &[flag_ty], same), Class4::Many);
+    let mut f = Fixture::new();
+    let fact = f.fact();
+    let other = f.fact();
+    let (flag_ty, facts) = stuck_match(&mut f, fact, other);
+    let cx = f.b.take_cx();
+    assert_eq!(open_class(&cx, &[flag_ty], facts), Class4::Zero);
+    // Where the branches differ the class is not known, and counts as `1`.
+    let mut f = Fixture::new();
+    let (word, heap) = (f.u64, f.heap_ty);
+    let (flag_ty, differ) = stuck_match(&mut f, word, heap);
+    let cx = f.b.take_cx();
+    assert_eq!(open_class(&cx, &[flag_ty], differ), Class4::Unknown);
+    let (types, value) = open_value(&cx, &[flag_ty], differ);
+    assert_eq!(
+        ok(known_class_of(&cx, Locals::Types(&types), &value)),
+        Class::Zero
+    );
+}
+
+#[test]
+fn a_stuck_match_belongs_to_a_sort_when_each_branch_does() {
+    // `match flag { yes => Lt(1, 2), no => Heap }` where `0 Type` is
+    // expected: the branch `no` is what the sort does not hold.
+    let mut f = Fixture::new();
+    let fact = f.fact();
+    let heap = f.heap_ty;
+    let (flag_ty, stuck) = stuck_match(&mut f, fact, heap);
+    let mut b = f.b;
+    let cx = b.take_cx();
+    let (types, value) = open_value(&cx, &[flag_ty], stuck);
+    let found = ok(misfit(&cx, Locals::Types(&types), &value, SortClass::Zero));
+    let found = found.expect("a branch of class `1` is no member of `0 Type`");
+    assert_eq!(found.class, Class4::One);
+    assert_eq!(found.term, Some(heap));
+    // `1 Type` holds neither: the first branch is a fact.
+    let found = ok(misfit(&cx, Locals::Types(&types), &value, SortClass::One));
+    assert_eq!(found.map(|found| found.term), Some(Some(fact)));
+    assert!(ok(misfit(&cx, Locals::Types(&types), &value, SortClass::Any)).is_none());
+}
+
+#[test]
+fn a_projection_to_a_field_of_bare_type_is_one() {
+    // Under `pair: (A: Type, B: * Type)`: `pair.A` is stuck.
+    let mut f = Fixture::new();
     let any = f.b.sort();
     let a = f.b.erased("A", any);
     let many = f.b.sort_of(SortClass::Many);
@@ -813,7 +959,6 @@ fn a_stuck_match_or_projection_is_one() {
     let field = f.b.proj(pair, 0, "A");
     let mut b = f.b;
     let cx = b.take_cx();
-    assert_eq!(open_class(&cx, &[flag_ty], stuck), Class4::One);
     assert_eq!(open_class(&cx, &[pair_ty], field), Class4::One);
 }
 
