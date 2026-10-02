@@ -52,8 +52,8 @@ extern:
 
 | | Externs | Names | The checker | Assumed | same | less | none |
 |---|---|---|---|---|---|---|---|
-| `memory.lus` | 73 | 20 | 3 | 50 | 47 | 2 | 1 |
-| `atomic.lus` | 60 | 17 | | 43 | 43 | | |
+| `memory.lus` | 71 | 20 | 3 | 48 | 45 | 2 | 1 |
+| `atomic.lus` | 59 | 17 | | 42 | 42 | | |
 | `invariant.lus` | 19 | 9 | | 10 | 5 | 5 | |
 | `ghost.lus` | 8 | 2 | | 6 | 6 | | |
 | `prophecy.lus` | 4 | 1 | | 3 | 1 | 2 | |
@@ -64,7 +64,14 @@ extern:
 | `bytes.lus` | 28 | 6 | | 22 | | | 22 |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
 | `prelude.lus` | 5 | 5 | | | | | |
-| all | 248 | 68 | 3 | 177 | 137 | 13 | 27 |
+| all | 245 | 68 | 3 | 174 | 134 | 13 | 27 |
+
+Three laws of the library are not externs: they are proved in Luminus
+from the others, so the model owes no lemma for them. `forget_at` and
+`apart_ranges` of `memory.lus` are proved from `cut`, `mend`, `as_cell`,
+`as_array`, `forget`, `apart` and the laws of addresses. `released_objective`
+of `atomic.lus` is proved from `at_plain`, `released_none` and
+`released_at`. The model has a lemma of each still, which no extern asks.
 
 ### Where a statement of the library is not proved as written
 
@@ -137,7 +144,6 @@ Names: `Ref` (a location), `Part` (`Qp`), `part_sum` (`+`), `part_half`
 | `move_array` | call to C | `move_array` | `heap.v` | same | |
 | `alloca` | instruction | `alloca`, ended by `local_end` | `builtin.v` | same | |
 | `forget` | move | `forget` | `access.v` | same | `T: * Type` |
-| `forget_at` | move | `forget_at` | `access.v` | same | `T: * Type` |
 | `spread` | move | `spread` | `access.v` | same | |
 | `gather` | move | `gather` | `access.v` | same | |
 | `split_part` | move | `split_part` | `access.v` | same | |
@@ -150,7 +156,6 @@ Names: `Ref` (a location), `Part` (`Qp`), `part_sum` (`+`), `part_half`
 | `thaw` | move | `thaw` | `frozen.v` | same | |
 | `bounded` | move | `bounded` | `access.v` | same | |
 | `apart` | move | `apart` | `access.v` | same | |
-| `apart_ranges` | move | `apart_ranges` | `access.v` | same | |
 | `agree` | move | `agree` | `access.v` | same | |
 | `below_frozen` | move | `below_frozen` | `frozen.v` | same | |
 | `placed` | move | `placed` | `numbers.v` | less | |
@@ -179,7 +184,7 @@ the library is read by cases: `Reads(order)` is `AcqRel ⊑ or` and
 | `at_step` | move | `at_step` | `atomics/views.v` | same |
 | `pending_at`, `pending_objective` | move | `pending_at_thread`, `pending_objective_thread` | `std/atomic.v` | same |
 | `pending_pair`, `pending_unpair` | move | `pending_sep_thread`, the two directions | `std/atomic.v` | same |
-| `released_none`, `released_at`, `released_objective` | move | `released_none_thread`, `released_at_thread`, `released_objective_thread` | `std/atomic.v` | same |
+| `released_none`, `released_at` | move | `released_none_thread`, `released_at_thread` | `std/atomic.v` | same |
 | `released_pair`, `released_unpair` | move | `released_sep_thread`, the two directions | `std/atomic.v` | same |
 | `released_view` | move | `released_view_thread` | `std/atomic.v` | same |
 | `fence` | instruction | `fence_relaxed_thread`, `fence_acquire_thread`, `fence_release_thread`, `fence_acquire_release_thread`, `fence_sequential_thread` | `std/atomic.v` | same |
