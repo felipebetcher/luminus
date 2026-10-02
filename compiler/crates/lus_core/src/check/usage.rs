@@ -167,6 +167,9 @@ const BY_ITS_FIELDS: &str = "what the cell of a local gives is used by its field
 /// What LUS4004 calls the function that captures.
 const CAPTURED_BY: &str = "the function that captures it";
 
+/// How many fields deep a fact `Objective` in scope is read.
+const FACT_FIELDS: u32 = 3;
+
 /// Counts the body of one definition, under no binder, at scale `*`.
 ///
 /// It reads `erased` and `may_not_end` as they stand and writes `let_marks`
@@ -1895,18 +1898,75 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// The `P` of each fact `Objective(P)` in scope.
+    /// The `P` of each fact `Objective(P)` in scope: the variables of that
+    /// type, and the fields of that type of every record in scope, reached
+    /// by path (`lang.md` 3.8).
     fn objective_facts(&mut self, rec: u32) -> Result<Vec<Value>, CoreError> {
         let mut known = Vec::new();
         for level in 0..self.locals.depth().0 {
             let Some(ty) = self.locals.ty(Lvl(level)).cloned() else {
                 continue;
             };
-            if let Some(of) = objective_of(self.cx, &ty, rec)? {
-                known.push(of);
-            }
+            self.objective_facts_of(&Value::var(Lvl(level)), &ty, 0, &mut known, rec)?;
         }
         Ok(known)
+    }
+
+    /// The facts `Objective` that the value `base` of type `ty` is or holds
+    /// in a field, `fields` fields deep already.
+    fn objective_facts_of(
+        &mut self,
+        base: &Value,
+        ty: &Value,
+        fields: u32,
+        known: &mut Vec<Value>,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        if let Some(of) = objective_of(self.cx, ty, rec)? {
+            known.push(of);
+            return Ok(());
+        }
+        if fields >= FACT_FIELDS {
+            return Ok(());
+        }
+        let (mut env, telescope) = match force_at(self.cx, ty.clone(), rec)? {
+            Value::TupleTy(closure, _) => (closure.env.clone(), closure.telescope),
+            Value::TypeCon(id, args) => {
+                let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+                let [only] = decl.ctors.as_slice() else {
+                    return Ok(());
+                };
+                let params = self.cx.store().telescope_len(decl.params) as usize;
+                let ctor = *self.cx.signature().ctor(*only).ok_or(CoreError::BadId)?;
+                let Some(given) = args.get(..params) else {
+                    return Ok(());
+                };
+                // A constructor that refines an index takes no path
+                // (`lang.md` 2.10).
+                if !ctor.result_indices.is_empty() {
+                    return Ok(());
+                }
+                (Env::empty().extend(given.iter().cloned()), ctor.fields)
+            }
+            _ => return Ok(()),
+        };
+        let binders: Vec<(Name, TermId)> = self
+            .cx
+            .store()
+            .telescope(telescope)
+            .ok_or(CoreError::BadId)?
+            .iter()
+            .map(|binder| (binder.name, binder.ty))
+            .collect();
+        // The type of a field stands on the projections of the fields
+        // before it.
+        for (at, (name, field_ty)) in binders.into_iter().enumerate() {
+            let field_ty = eval_at(self.cx, &env, field_ty, rec)?;
+            let value = project_at(self.cx, base.clone(), count(at), name, rec)?;
+            self.objective_facts_of(&value, &field_ty, fields.saturating_add(1), known, rec)?;
+            env = env.push(value);
+        }
+        Ok(())
     }
 
     /// The position the body of a function stands in: tracked in a tracked
