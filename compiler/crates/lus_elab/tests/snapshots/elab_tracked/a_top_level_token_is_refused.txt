@@ -1,4 +1,4 @@
-error[LUS2031]: a declared or top-level value of class `1`: a top-level value of `tokens.Token`, of class `tracked`, would be a fresh resource at each mention: write a function that gives it
+error[LUS2031]: a declared value that nothing can give: a top-level value of `tokens.Token`, of class `tracked`, would be a fresh resource at each mention: write a function that gives it
  --> main.lus:2:15
   |
 2 | extern spare: Token;

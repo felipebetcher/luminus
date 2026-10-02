@@ -34,6 +34,17 @@ pub enum Evidence {
     /// A `Splits` goal, decided by reading the type (`lang.md` 3.7). It
     /// leaves nothing, as a `NoSize` goal does.
     Splits,
+    /// An `Objective` goal, decided by reading the type (`lang.md` 3.8).
+    /// The hypotheses of the decision are the facts `Objective` in scope,
+    /// which answer for the parts the rules do not decide. It is checked
+    /// again by running the judgment under those facts.
+    Objective,
+    /// A goal `Lt(depth(P), level)`, decided by reading `P` (`lang.md`
+    /// 3.6): the evidence of `Lt(bound, level)` for each bound that `P`
+    /// reaches, in the order the judgment gives them, and of `Lt(0, level)`
+    /// alone when it reaches none. A part of `P` that nothing computes
+    /// reaches `depth` of itself, an atom of 3.1.
+    Depth(Vec<Evidence>),
 }
 
 /// Which case of `Lex` was proved, with what each case owes.

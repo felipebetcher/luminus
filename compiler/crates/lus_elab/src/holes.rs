@@ -51,12 +51,15 @@ use lus_core::arith::translate::{
 use lus_core::check::nosize::{NoSize, SizeReason, covers, is_hypothesis, no_size};
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::conv::{Conv, ConvAt, ConvMode, NoSolving, convert};
+use lus_core::depth::{Reach, depth_of, reaches};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, Unfolding, close_body, eval_at, force, force_at_with, open_telescope};
 use lus_core::ids::{
     CtorId, DecidedId, GlobalId, Ix, Lvl, Mark, MetaId, Name, Origin, TermId, TypeConId,
 };
 use lus_core::level::LevelGraph;
+use lus_core::nat::BigUint;
+use lus_core::objective::{Objective, Part, objective, objective_of};
 use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::Builtins;
@@ -85,6 +88,10 @@ pub enum GoalKind {
     Equality,
     /// `NoSize`: LUS3003.
     Layout,
+    /// `Objective`: LUS3007.
+    Objective,
+    /// `Lt(depth(P), level)` at a `P` the checker reads: LUS3006.
+    Depth,
 }
 
 impl GoalKind {
@@ -94,6 +101,8 @@ impl GoalKind {
             GoalKind::Arithmetic => codes::ARITHMETIC_HOLE_FAILS,
             GoalKind::Equality => codes::EQUALITY_HOLE_FAILS,
             GoalKind::Layout => codes::NO_SIZE_FAILS,
+            GoalKind::Objective => codes::OBJECTIVE_FAILS,
+            GoalKind::Depth => codes::DEPTH_NOT_BELOW_A_LEVEL,
         }
     }
 }
@@ -640,6 +649,10 @@ impl Decide<'_> {
             })),
             Some(Shape::NoSize(ty)) => self.no_size_hole(cx, levels, &scope, &ty, closed)?,
             Some(Shape::Lex(args)) => self.lex_hole(cx, levels, &scope, &args, closed)?,
+            Some(Shape::Objective(ty)) => self.objective_hole(cx, levels, &scope, &ty, closed)?,
+            Some(Shape::Depth { of, level }) => {
+                self.depth_hole(cx, levels, &scope, (&of, &level), closed)?
+            }
             // The type is no goal form after all: nothing here decides it, and
             // the unknown is reported as the unknown it is (`lang.md` 2.2).
             None => return Ok((None, hole)),
@@ -1058,6 +1071,257 @@ impl Decide<'_> {
                 })))
             }
         }
+    }
+
+    /// A goal `Lt(depth(P), level)` (`lang.md` 3.6): one `Lt(bound, level)`
+    /// for each bound that `P` reaches, each by 3.1, and `Lt(0, level)` when
+    /// it reaches none. A part of `P` that nothing computes reaches `depth`
+    /// of itself, which is an atom, so a `P` that is such a part as a whole
+    /// is a goal of 3.1 and nothing else.
+    fn depth_hole(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        (of, level): (&Value, &Value),
+        closed: TermId,
+    ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
+        let found = reaches(cx, lus_core::class::Locals::Types(&scope.types), of)?;
+        if let [only] = &found[..]
+            && !only.computed
+            && only.under.is_empty()
+            && only.path.is_empty()
+        {
+            let at = ConvAt {
+                depth: scope.depth,
+                mode: ConvMode::Full,
+                origin: Origin::CHECKER,
+            };
+            if convert(cx, levels, at, &only.ty, of, &mut NoSolving)?.is_equal() {
+                return self.arithmetic_hole(cx, levels, scope, closed);
+            }
+        }
+        let Some(lt) = cx.signature().builtins().lt else {
+            return Err(CoreError::Malformed);
+        };
+        let lt = cx.store_mut().add(Term::Global(lt), Origin::CHECKER);
+        let lt = eval_at(cx, &Env::empty(), lt, 0)?;
+        let mut goals = Vec::with_capacity(found.len().max(1));
+        for reach in &found {
+            // A bound that a field before it gives is no number of the
+            // scope: nothing compares it with the level.
+            match quote(cx, scope.depth, &reach.bound, QuoteMode::Folded) {
+                Ok(_) => {}
+                Err(CoreError::BadId) => {
+                    return Ok(Err(self.depth_error(
+                        cx,
+                        scope,
+                        (of, level),
+                        Some(reach),
+                        None,
+                    )?));
+                }
+                Err(error) => return Err(error),
+            }
+            goals.push(applied(cx, &lt, &[reach.bound.clone(), level.clone()])?);
+        }
+        if goals.is_empty() {
+            let zero = Value::Nat(BigUint::from(0u32));
+            goals.push(applied(cx, &lt, &[zero, level.clone()])?);
+        }
+        let failed: RefCell<Option<usize>> = RefCell::new(None);
+        let proved = self.prove_once(cx, levels, scope, |this, cx, levels| {
+            let mut cases = Vec::with_capacity(goals.len());
+            let mut facts: Option<Facts> = None;
+            for (at, goal) in goals.iter().enumerate() {
+                match this.prove(cx, levels, scope, goal, 0)? {
+                    Ok((evidence, rest)) => {
+                        cases.push(evidence);
+                        facts = Some(match facts.take() {
+                            Some(first) => union(scope, first, rest),
+                            None => rest,
+                        });
+                    }
+                    Err(error) => {
+                        *failed.borrow_mut() = Some(at);
+                        return Ok(Err(error));
+                    }
+                }
+            }
+            Ok(Ok((Evidence::Depth(cases), facts.unwrap_or_default())))
+        })?;
+        match proved {
+            Ok((evidence, facts)) => Ok(Ok(decided_meta(
+                cx,
+                scope,
+                closed,
+                &terms_of(&facts),
+                evidence,
+            )?)),
+            Err(error) => {
+                let reach = failed.borrow().and_then(|at| found.get(at));
+                Ok(Err(self.depth_error(
+                    cx,
+                    scope,
+                    (of, level),
+                    reach,
+                    Some(*error),
+                )?))
+            }
+        }
+    }
+
+    /// LUS3006: the type, the level, and the `Mask` that the type reaches,
+    /// with where (`lang.md` 3.6). `why` is what the arithmetic said of the
+    /// bound, and `None` when the bound is no number of the scope.
+    fn depth_error(
+        &self,
+        cx: &mut Cx,
+        scope: &Scope,
+        (of, level): (&Value, &Value),
+        reach: Option<&Reach>,
+        why: Option<HoleError>,
+    ) -> Result<Box<HoleError>, CoreError> {
+        let shown = self.show(cx, scope, of)?;
+        let level = self.show(cx, scope, level)?;
+        let mut data = vec![
+            ("type", Data::str(shown.clone())),
+            ("level", Data::str(level.clone())),
+        ];
+        let message = match reach {
+            Some(reach) => {
+                let mut names = scope.names.clone();
+                names.extend(reach.under.iter().copied());
+                let depth = Lvl(u32::try_from(names.len()).unwrap_or(u32::MAX));
+                let part = self.show_at(cx, depth, &names, &reach.ty)?;
+                let stands = match reach.path.is_empty() {
+                    true => String::new(),
+                    false => format!(", in the field `{}`", self.path_text(&reach.path)),
+                };
+                data.push(("reaches", Data::str(part.clone())));
+                if !reach.path.is_empty() {
+                    data.push(("field", Data::str(self.path_text(&reach.path))));
+                }
+                match (reach.computed, why.is_some()) {
+                    (_, false) => format!(
+                        "`{shown}` reaches `{part}`{stands}, whose bound a field gives: \
+                         nothing compares it with the level `{level}`"
+                    ),
+                    (true, true) => format!(
+                        "`{shown}` reaches `{part}`{stands}, whose bound is not below the \
+                         level `{level}`"
+                    ),
+                    (false, true) => format!(
+                        "`{shown}` reaches what `{part}`{stands} reaches, and nothing says \
+                         that `depth({part})` is below the level `{level}`"
+                    ),
+                }
+            }
+            None => format!(
+                "`{shown}` reaches no `Mask`, so its depth is 0, and the level `{level}` \
+                 is not above it"
+            ),
+        };
+        let mut notes = Vec::new();
+        if let Some(why) = why {
+            data.extend(why.data);
+            notes = why.notes;
+        }
+        Ok(Box::new(HoleError {
+            code: codes::DEPTH_NOT_BELOW_A_LEVEL,
+            message,
+            data,
+            notes,
+        }))
+    }
+
+    /// A goal `Objective(P)` (`lang.md` 3.8), decided by looking at `P`. A
+    /// fact `Objective` in scope answers for the part the rules do not
+    /// decide, so every one of them is stored with the decision.
+    fn objective_hole(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        ty: &Value,
+        closed: TermId,
+    ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
+        let mut facts = Vec::new();
+        let mut known = Vec::new();
+        for fact in &scope.facts {
+            if let Some(of) = objective_of(cx, &fact.ty, 0)? {
+                facts.push(fact.term);
+                known.push(of);
+            }
+        }
+        let locals = lus_core::class::Locals::Types(&scope.types);
+        let (decided, part) = match objective(cx, levels, locals, ty, &known)? {
+            Objective::Yes => {
+                return Ok(Ok(decided_meta(
+                    cx,
+                    scope,
+                    closed,
+                    &facts,
+                    Evidence::Objective,
+                )?));
+            }
+            Objective::No(part) => (true, part),
+            Objective::Open(part) => (false, part),
+        };
+        let shown = self.show(cx, scope, ty)?;
+        let (held, stands) = self.shown_part(cx, scope, &part)?;
+        let message = match decided {
+            true => format!("the content holds `{held}`{stands}: put it under `At`"),
+            false => format!(
+                "nothing says that `{held}`{stands} is objective: a fact `Objective({held})` \
+                 in scope decides it"
+            ),
+        };
+        let mut data = vec![
+            ("type", Data::str(shown)),
+            ("holds", Data::str(held)),
+            (
+                "objective",
+                Data::str(match decided {
+                    true => "no",
+                    false => "not decided",
+                }),
+            ),
+        ];
+        if !part.path.is_empty() {
+            data.push(("field", Data::str(self.path_text(&part.path))));
+        }
+        Ok(Err(Box::new(HoleError {
+            code: codes::OBJECTIVE_FAILS,
+            message,
+            data,
+            notes: Vec::new(),
+        })))
+    }
+
+    /// A part of a type as LUS3007 shows it: the part, under the names of
+    /// the fields before it, and where it stands.
+    fn shown_part(
+        &self,
+        cx: &mut Cx,
+        scope: &Scope,
+        part: &Part,
+    ) -> Result<(String, String), CoreError> {
+        let mut names = scope.names.clone();
+        names.extend(part.under.iter().copied());
+        let depth = Lvl(u32::try_from(names.len()).unwrap_or(u32::MAX));
+        let held = self.show_at(cx, depth, &names, &part.ty)?;
+        let stands = match part.path.is_empty() {
+            true => String::new(),
+            false => format!(", in the field `{}`", self.path_text(&part.path)),
+        };
+        Ok((held, stands))
+    }
+
+    /// The fields a walk went into, as a path.
+    fn path_text(&self, path: &[Name]) -> String {
+        let fields: Vec<String> = path.iter().map(|name| self.text_of(*name)).collect();
+        fields.join(".")
     }
 
     /// A goal `Lex(A, B, less_a, less_b, small, big)` (`lang.md` 2.8), decided
@@ -3090,6 +3354,10 @@ pub(crate) fn goal_kind(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
         Value::TypeCon(id, _) => type_con_kind(&builtins, id),
         // `NoSize` is an `axiom`, so it has no body and stays stuck.
         Value::Rigid(Head::Global(id), _) if builtins.no_size == Some(id) => Some(GoalKind::Layout),
+        // `Objective` is declared, and stays stuck as well (`lang.md` 3.8).
+        Value::Rigid(Head::Global(id), _) if builtins.objective == Some(id) => {
+            Some(GoalKind::Objective)
+        }
         // The orders of parts are declared, and stay stuck as well.
         Value::Rigid(Head::Global(id), _) if is_part_order(&builtins, id) => {
             Some(GoalKind::Arithmetic)
@@ -3160,6 +3428,10 @@ enum Shape {
     NoSize(Value),
     /// `Lex(A, B, less_a, less_b, small, big)`.
     Lex(Box<[Value; 6]>),
+    /// `Objective(P)`.
+    Objective(Value),
+    /// `Lt(depth(P), level)`.
+    Depth { of: Value, level: Value },
 }
 
 /// Which procedure decides a goal, with what it needs out of the type.
@@ -3184,6 +3456,14 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
             });
         }
         if builtins.lt == Some(id) {
+            // The level of an invariant owes it of the depth of its content
+            // (`lang.md` 3.6).
+            if let [left, level] = &args[..]
+                && let Some(of) = depth_of(cx, left, 0)?
+            {
+                let level = level.clone();
+                return Ok(Some(Shape::Depth { of, level }));
+            }
             return Ok(Some(Shape::Arithmetic));
         }
     }
@@ -3229,6 +3509,9 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
         Value::Rigid(Head::Global(id), _) if is_part_order(&builtins, id) => {
             Ok(Some(Shape::Arithmetic))
         }
+        ref forced @ Value::Rigid(Head::Global(id), _) if builtins.objective == Some(id) => {
+            Ok(objective_of(cx, forced, 0)?.map(Shape::Objective))
+        }
         _ => Ok(None),
     }
 }
@@ -3239,6 +3522,8 @@ fn kind_of(shape: &Shape) -> GoalKind {
         Shape::Arithmetic | Shape::Lex(_) => GoalKind::Arithmetic,
         Shape::Equality { .. } | Shape::NotEquality => GoalKind::Equality,
         Shape::NoSize(_) => GoalKind::Layout,
+        Shape::Objective(_) => GoalKind::Objective,
+        Shape::Depth { .. } => GoalKind::Depth,
     }
 }
 

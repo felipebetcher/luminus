@@ -789,11 +789,21 @@ fn message(ctx: &Ctx, error: &CheckError) -> String {
     // same for every thread (`lang.md` 2.5).
     if error.code == CheckCode::CapturesAFact {
         let name = value("variable").unwrap_or_default();
-        return match value("objective").as_deref() {
-            Some("no") => format!(
+        let field = match value("field") {
+            Some(path) => format!(", in the field `{path}`"),
+            None => String::new(),
+        };
+        return match (value("objective").as_deref(), value("part")) {
+            (Some("no"), Some(part)) => format!(
+                "`{name}` is a fact of the thread that holds it: its type holds `{part}`{field}: the lambda takes it as a binder, and its caller gives it"
+            ),
+            (Some("no"), None) => format!(
                 "`{name}` is a fact of the thread that holds it: the lambda takes it as a binder, and its caller gives it"
             ),
-            _ => format!(
+            (_, Some(part)) => format!(
+                "nothing says that `{part}`{field}, in the type of `{name}`, is objective: the lambda takes `{name}` as a binder, or a fact `Objective` of that type is in scope"
+            ),
+            (_, None) => format!(
                 "nothing says that the type of `{name}` is objective: the lambda takes it as a binder, or a fact `Objective` of its type is in scope"
             ),
         };
