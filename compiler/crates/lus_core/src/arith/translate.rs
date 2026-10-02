@@ -30,7 +30,7 @@
 //! and says no more. `int(x)` of an `x` of a signed type of `w` bits is one
 //! unknown less `pow2(w - 1)`: the unknown is at least zero, which is the
 //! lowest value of the type, and its bound is the highest. `int(x)` of an
-//! `x` of an unsigned type is the unknown of `nat(x)`.
+//! `x` of an unsigned type is the unknown of `nat(x)`, at any width.
 //!
 //! **What a part is.** `PartLe(p, q)` is `q - p >= 0` and `PartLt(p, q)` is
 //! `q - p > 0`, strict: between two rationals there is no next one. `Eq(Part,
@@ -59,6 +59,7 @@ use crate::integer::{IntegerType, Sign, Width, nat_at, sign_at, width_at};
 use crate::level::LevelGraph;
 use crate::nat::BigUint;
 use crate::signature::Builtins;
+use crate::term::Term;
 use crate::value::{Args, Elim, Head, UnfoldHead, Value};
 
 /// A goal and its hypotheses read as a problem, with what the reading stands
@@ -737,23 +738,15 @@ impl<'a> Translation<'a> {
                         jobs.push(Job::Towards(call, args, by, Which::Remainder));
                         jobs.push(Job::ReadInt(of));
                     }
-                    IntShape::Of(call, sign, width, of) => {
-                        let ty = IntegerType { sign, width };
-                        match sign {
-                            // `int(x)` of an unsigned `x` is the unknown of
-                            // `nat(x)` (`lang.md` 3.1).
-                            Sign::Unsigned => match nat_at(cx, ty, &of, 0)? {
-                                Some(number) => jobs.push(Job::Read(number)),
-                                None => done.push(self.free_atom(cx, call)?),
-                            },
-                            Sign::Signed => {
-                                let args = vec![call.clone()];
-                                let (unknown, _) =
-                                    self.name(cx, Kind::IntOf(width), &args, call)?;
-                                let lowest = BigInt::from(ty.below_zero());
-                                done.push(Linear::new(-lowest, vec![(unknown, BigInt::from(1))]));
-                            }
-                        }
+                    IntShape::Of(call, width) => {
+                        let ty = IntegerType {
+                            sign: Sign::Signed,
+                            width,
+                        };
+                        let args = vec![call.clone()];
+                        let (unknown, _) = self.name(cx, Kind::IntOf(width), &args, call)?;
+                        let lowest = BigInt::from(ty.below_zero());
+                        done.push(Linear::new(-lowest, vec![(unknown, BigInt::from(1))]));
                     }
                     IntShape::Atom(atom) => {
                         done.push(self.free_atom(cx, atom)?);
@@ -1369,7 +1362,8 @@ enum Shape {
 /// What a term of type `Int` is, by the table of interpreted heads
 /// (`lang.md` 3.1).
 enum IntShape {
-    /// `.NonNeg(n)`: the `Nat` it holds.
+    /// `.NonNeg(n)`: the `Nat` it holds. It is also what a term of type
+    /// `Int` that is a term of type `Nat` unchanged is read as.
     NonNeg(Value),
     /// `.Neg(pred)`, which is `-(pred + 1)`.
     Neg(Value),
@@ -1388,8 +1382,9 @@ enum IntShape {
     Div(Value, Value, BigInt),
     /// `int_rem(x, k)` by a literal that is not zero: the call, `x` and `k`.
     Rem(Value, Value, BigInt),
-    /// `int(x)` at a closed sign and width: the call, the keys and `x`.
-    Of(Value, Sign, Width, Value),
+    /// `int(x)` of an `x` of a signed type of a closed width: the call and
+    /// the width.
+    Of(Value, Width),
     /// Anything else, which is one integer of either sign.
     Atom(Value),
 }
@@ -1417,6 +1412,14 @@ fn shape_of(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Shape, CoreEr
     }
     if let Some(shape) = number_shape(builtins, &folded) {
         return Ok(shape);
+    }
+    // A call of closed numbers is the number it computes to, before any
+    // rule below reads it (`lang.md` 3.1): `sub(3, 5)` is `0` and no
+    // unknown, and `div(7, 2)` is `3` and no quotient.
+    if of_closed_numbers(cx, builtins, &folded)?
+        && let Some(number) = closed_nat(cx, builtins, &folded)?
+    {
+        return Ok(Shape::Number(number));
     }
     if let Some((id, args)) = global_call(&folded) {
         if builtins.add == Some(id)
@@ -1513,6 +1516,17 @@ fn int_shape(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<IntShape, Co
     if let Some(shape) = int_literal_shape(builtins, &folded) {
         return Ok(shape);
     }
+    // A call of closed numbers is the number it computes to, before any
+    // rule below reads it (`lang.md` 3.1): `int_floor(5, 0)` is the number
+    // the function gives, and no atom.
+    if of_closed_numbers(cx, builtins, &folded)? {
+        let forced = force_at(cx, folded.clone(), 0)?;
+        if closed_int(cx, builtins, &forced)?.is_some()
+            && let Some(shape) = int_literal_shape(builtins, &forced)
+        {
+            return Ok(shape);
+        }
+    }
     if let Some((id, args)) = global_call(&folded) {
         if let [left, right] = args.as_ref() {
             if builtins.int_diff == Some(id) {
@@ -1534,14 +1548,15 @@ fn int_shape(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<IntShape, Co
                     return Ok(IntShape::Scaled(by, left.clone()));
                 }
             }
-            // By zero the quotient is `0` and the remainder is what was
-            // divided, as for `div` and `rem`.
+            // By zero the quotient is `0`, and what was divided is not read.
+            // The remainder is what was divided. Both are as `div` and `rem`
+            // are (`lang.md` 3.1).
             if (builtins.int_div == Some(id) || builtins.int_rem == Some(id))
                 && let Some(by) = closed_int(cx, builtins, right)?
             {
                 let quotient = builtins.int_div == Some(id);
                 return Ok(match (quotient, by == BigInt::ZERO) {
-                    (true, true) => IntShape::Scaled(BigInt::ZERO, left.clone()),
+                    (true, true) => IntShape::NonNeg(Value::Nat(BigUint::ZERO)),
                     (false, true) => IntShape::Scaled(BigInt::from(1), left.clone()),
                     (true, false) => IntShape::Div(folded.clone(), left.clone(), by),
                     (false, false) => IntShape::Rem(folded.clone(), left.clone(), by),
@@ -1561,16 +1576,28 @@ fn int_shape(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<IntShape, Co
         {
             return Ok(IntShape::Scaled(BigInt::from(-1), only.clone()));
         }
-        // `int(x)` is bounded by the type of `x`, which its keys say. With a
-        // key that is not closed it is an atom with no bound. On a literal
-        // it reduces to that literal, which is read below.
+        // `int(x)` is read by the keys of the type of `x` (`lang.md` 3.1).
+        // At an unsigned sign it is the term of `nat(x)`, whether the width
+        // is closed or not. At a signed sign and a closed width it is one
+        // unknown above the lowest value of the type. With a sign that is
+        // not closed, and at a signed sign with a width that is not, it is
+        // an atom. On a literal it reduces to that literal, which is read
+        // below.
         if builtins.int_of == Some(id)
             && int_literal_shape(builtins, &force_at(cx, folded.clone(), 0)?).is_none()
             && let [sign, width, of] = args.as_ref()
             && let Some(sign) = sign_at(cx, sign, 0)?
-            && let Some(width) = width_at(cx, width, 0)?
         {
-            return Ok(IntShape::Of(folded.clone(), sign, width, of.clone()));
+            let closed = width_at(cx, width, 0)?;
+            match (sign, closed) {
+                (Sign::Unsigned, _) => {
+                    if let Some(number) = nat_of_unsigned(cx, builtins, closed, width, of)? {
+                        return Ok(IntShape::NonNeg(number));
+                    }
+                }
+                (Sign::Signed, Some(width)) => return Ok(IntShape::Of(folded.clone(), width)),
+                (Sign::Signed, None) => {}
+            }
         }
     }
     if let Some(shape) = int_literal_shape(builtins, &force_at(cx, folded.clone(), 0)?) {
@@ -1578,6 +1605,62 @@ fn int_shape(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<IntShape, Co
     }
     // The atom is kept as it was written, as one of type `Nat` is.
     Ok(IntShape::Atom(folded))
+}
+
+/// `nat(x)` of an `x` of an unsigned type, as a value: what `int(x)` of that
+/// `x` is the term of (`lang.md` 3.1). At a closed width it is the call
+/// `nat` of the library takes for that type. At a width that is not closed
+/// it is `nat(width, x)` with the width as it was written, which has no
+/// bound. `None` where the library has no such `nat`.
+fn nat_of_unsigned(
+    cx: &Cx,
+    builtins: &Builtins,
+    closed: Option<Width>,
+    width: &Value,
+    of: &Value,
+) -> Result<Option<Value>, CoreError> {
+    if let Some(width) = closed {
+        let ty = IntegerType {
+            sign: Sign::Unsigned,
+            width,
+        };
+        return nat_at(cx, ty, of, 0);
+    }
+    let Some(nat) = builtins.nat_of_u64 else {
+        return Ok(None);
+    };
+    // Only a `nat` that takes the width before the value is one of every
+    // unsigned type.
+    let takes_the_width =
+        cx.signature()
+            .global(nat)
+            .and_then(|decl| match cx.store().term(decl.ty) {
+                Some(Term::Pi(telescope, _, _)) => Some(cx.store().telescope_len(telescope)),
+                _ => None,
+            })
+            == Some(2);
+    if !takes_the_width {
+        return Ok(None);
+    }
+    let args = Args::from(vec![width.clone(), of.clone()]);
+    Ok(Some(apply_at(cx, global_value(cx, nat)?, args, 0)?))
+}
+
+/// True when the value is a call and every argument of it computes to a
+/// closed number, of type `Nat` or of type `Int`.
+fn of_closed_numbers(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<bool, CoreError> {
+    let Some((_, args)) = global_call(value) else {
+        return Ok(false);
+    };
+    if args.is_empty() {
+        return Ok(false);
+    }
+    for arg in args.iter() {
+        if closed_nat(cx, builtins, arg)?.is_none() && closed_int(cx, builtins, arg)?.is_none() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// One of the two constructors of `Int` applied to its `Nat`, and `None` for
@@ -1745,10 +1828,12 @@ fn why_not(cx: &mut Cx, builtins: &Builtins, ty: &Value) -> Result<String, CoreE
         &forced,
         Value::TypeCon(id, args) if builtins.eq == Some(*id) && args.len() == 3
     );
-    let forms = "`Le`, `Lt`, `Eq(Nat, ..)` or `Not` of one of those";
+    let forms = "`Le`, `Lt`, `IntLe`, `IntLt`, `PartLe`, `PartLt`, an `Eq` over `Nat`, \
+                 `Int` or `Part`, or `Not` of one of those";
+    let types = "`Nat`, `Int` or `Part`";
     Ok(match (negated, at_another_type) {
-        (false, true) => "an `Eq` at a type that is not `Nat`".to_string(),
-        (true, true) => "`Not` of an `Eq` at a type that is not `Nat`".to_string(),
+        (false, true) => format!("an `Eq` at a type that is not {types}"),
+        (true, true) => format!("`Not` of an `Eq` at a type that is not {types}"),
         (false, false) => format!("not {forms}"),
         (true, false) => format!("`Not` of a proposition that is not {forms}"),
     })

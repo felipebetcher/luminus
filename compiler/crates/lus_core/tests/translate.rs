@@ -813,6 +813,23 @@ fn half_is_an_unknown_with_two_plain_facts() {
 }
 
 #[test]
+fn a_call_of_closed_numbers_is_its_number_and_no_unknown() {
+    let mut f = Fixture::new();
+    let (three, five) = (f.p.b.nat_lit(3), f.p.b.nat_lit(5));
+    let truncated = f.sub_of(three, five);
+    let seven = f.p.b.nat_lit(7);
+    let halved = f.half_of(seven);
+    let goal = f.le(truncated, halved);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 0, goal, &[]);
+    // `sub(3, 5)` is `0` and `half(7)` is `3`: no unknown, no guarded fact
+    // and no fact of a `half`. The negated goal is `0 - 3 - 1 >= 0`.
+    assert_eq!(out.problem.unknowns, 0);
+    assert!(out.problem.guarded.is_empty());
+    assert_eq!(out.problem.facts, vec![lin(-4, &[])]);
+}
+
+#[test]
 fn a_sub_written_twice_is_one_unknown() {
     let mut f = Fixture::new();
     let (x, y) = (f.var(0), f.var(1));
@@ -945,7 +962,10 @@ fn an_eq_at_another_type_as_a_goal_is_out_of_the_fragment() {
         Err(NotInFragment::Goal(reason)) => reason,
         other => panic!("the goal was read as a proposition: {other:?}"),
     };
-    assert_eq!(reason, "an `Eq` at a type that is not `Nat`");
+    assert_eq!(
+        reason,
+        "an `Eq` at a type that is not `Nat`, `Int` or `Part`"
+    );
 }
 
 #[test]
@@ -961,7 +981,10 @@ fn a_not_of_an_eq_at_another_type_as_a_goal_says_so() {
         Err(NotInFragment::Goal(reason)) => reason,
         other => panic!("the goal was read as a proposition: {other:?}"),
     };
-    assert_eq!(reason, "`Not` of an `Eq` at a type that is not `Nat`");
+    assert_eq!(
+        reason,
+        "`Not` of an `Eq` at a type that is not `Nat`, `Int` or `Part`"
+    );
 }
 
 // ---- where each fact came from ----------------------------------------------
@@ -1328,8 +1351,8 @@ fn a_not_of_a_not_is_out_of_the_fragment_and_reads_as_a_sentence() {
     };
     assert_eq!(
         reason,
-        "`Not` of a proposition that is not `Le`, `Lt`, `Eq(Nat, ..)` \
-         or `Not` of one of those"
+        "`Not` of a proposition that is not `Le`, `Lt`, `IntLe`, `IntLt`, `PartLe`, \
+         `PartLt`, an `Eq` over `Nat`, `Int` or `Part`, or `Not` of one of those"
     );
 }
 

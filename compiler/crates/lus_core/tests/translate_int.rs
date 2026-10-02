@@ -866,6 +866,54 @@ fn an_int_at_keys_that_are_not_closed_is_an_atom_with_no_bound() {
 }
 
 #[test]
+fn an_int_of_an_unsigned_type_at_a_width_that_is_not_closed_is_the_unknown_of_its_nat() {
+    let mut f = Fixture::new();
+    let sign = f.p.b.ctor(f.unsigned);
+    let (width, x) = (f.var(1), f.var(0));
+    let as_int = f.call(f.int_of, &[sign, width, x]);
+    let (width, x) = (f.var(1), f.var(0));
+    let as_nat = f.call(f.nat_of, &[width, x]);
+    let as_nat = f.non_neg(as_nat);
+    let goal = f.eq_int(as_int, as_nat);
+    let out = run(&mut f, 2, goal, &[]);
+    // One unknown, the one of `nat(x)`, and no pair of an atom of type `Int`.
+    assert_eq!(out.kinds, vec![Kind::Atom]);
+    assert_eq!(out.problem.differ, vec![lin(0, &[])]);
+    // The width is not closed, so there is no bound.
+    assert!(out.problem.facts.is_empty());
+}
+
+#[test]
+fn an_int_of_a_signed_type_at_a_width_that_is_not_closed_is_an_atom() {
+    let mut f = Fixture::new();
+    let sign = f.p.b.ctor(f.signed);
+    let (width, x) = (f.var(1), f.var(0));
+    let a = f.call(f.int_of, &[sign, width, x]);
+    let goal = f.reads_int(a);
+    let out = run(&mut f, 2, goal, &[]);
+    assert_eq!(out.kinds, vec![Kind::Int, Kind::Below]);
+    assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1), (1, -1)])]);
+}
+
+#[test]
+fn neg_of_a_term_of_nat_is_minus_that_term_less_one() {
+    let mut f = Fixture::new();
+    let x = f.var(0);
+    let pred = f.nat_of(1, x);
+    let head = f.p.b.ctor(f.neg);
+    let below = f.p.b.app(head, &[pred]);
+    let goal = f.reads_int(below);
+    let out = run(&mut f, 1, goal, &[]);
+    // `.Neg(p)` is `-(p + 1)` over the term of `p`, and makes no unknown of
+    // its own. The negated goal is `-(p + 1) - 1 >= 0`.
+    assert_eq!(out.kinds, vec![Kind::Atom]);
+    assert_eq!(
+        out.problem.facts,
+        vec![lin(-2, &[(0, -1)]), at_most(0, 65_535)]
+    );
+}
+
+#[test]
 fn a_sum_of_two_ints_of_a_signed_type_is_read_with_both_bounds() {
     let mut f = Fixture::new();
     let x = f.var(1);
@@ -1020,6 +1068,32 @@ fn a_division_of_an_int_by_zero_is_total() {
     assert_eq!(out.kinds, vec![Kind::Int, Kind::Below]);
     assert_eq!(out.problem.facts, vec![lin(-1, &[(0, 1), (1, -1)])]);
     assert!(out.problem.guarded.is_empty());
+}
+
+#[test]
+fn a_quotient_of_an_int_by_zero_does_not_read_what_is_divided() {
+    let mut f = Fixture::new();
+    let x = f.var(0);
+    let zero = f.int(0);
+    let quotient = f.call(f.int_div, &[x, zero]);
+    let goal = f.reads_int(quotient);
+    let out = run(&mut f, 1, goal, &[]);
+    // `int_div(x, 0)` is `0`, and `x` gives no unknown.
+    assert_eq!(out.kinds, Vec::<Kind>::new());
+    assert_eq!(out.problem.facts, vec![lin(-1, &[])]);
+}
+
+#[test]
+fn a_product_of_an_int_by_zero_reads_its_other_argument() {
+    let mut f = Fixture::new();
+    let x = f.var(0);
+    let zero = f.int(0);
+    let product = f.call(f.int_mul, &[x, zero]);
+    let goal = f.reads_int(product);
+    let out = run(&mut f, 1, goal, &[]);
+    // `int_mul(x, 0)` is `0` too, and the unknowns of `x` are numbered.
+    assert_eq!(out.kinds, vec![Kind::Int, Kind::Below]);
+    assert_eq!(out.problem.facts, vec![lin(-1, &[])]);
 }
 
 // ---- what a model gives an atom ---------------------------------------------
