@@ -84,6 +84,28 @@ pub replicate = function (T: Type, count: Nat, item: T) -> List(T) {
         .Succ(rest) { .Cons(item, self(rest, item)) }
     }
 };
+pub sym = function (T: Type, a: T, b: T, eq: Eq(a, b)) -> Eq(b, a) {
+    match eq {
+        .Refl { .Refl }
+    }
+};
+pub trans = function (T: Type, a: T, b: T, c: T, ab: Eq(a, b), bc: Eq(b, c)) -> Eq(a, c) {
+    match bc {
+        .Refl { ab }
+    }
+};
+pub cast = function (
+    T: Type,
+    from: 0 T,
+    to: 0 T,
+    Family: function (x: T) -> Type,
+    value: Family(from),
+    eq: Eq(from, to),
+) -> Family(to) {
+    match eq {
+        .Refl { value }
+    }
+};
 pub cong = function (A: Type, B: Type, f: 0 function (x: A) -> B, a: A, b: A, eq: Eq(a, b))
     -> Eq(f(a), f(b)) {
     match eq {
@@ -844,5 +866,38 @@ fn a_declaration_that_states_another_equation_is_no_law_of_a_length() {
     assert_eq!(
         refused_over(&other, &longer),
         vec![("f".to_string(), Why::Mismatch)]
+    );
+}
+
+// ---- a tracked function ---------------------------------------------------------
+
+#[test]
+fn a_cast_of_a_token_in_a_tracked_function_is_a_term() {
+    // `cut` asks an `Own` of a join, and `token` is one by the law
+    // `core_left`: the checker writes a `cast` of the token. `cast` runs and
+    // is no action, since neither its binders nor its result are known to
+    // be used once, so its call in the body of a tracked function is a
+    // term, as it is in a type (rule 6 of `lang.md` 1.3). `algebra.core` is
+    // a field of a value of a type of class `0`: a function value held at
+    // `0`, and a call through it is a term too.
+    accepted(
+        "pub Algebra = 0 type (M: 0 Type) {\n\
+         \x20   pub Algebra(\n\
+         \x20       join: function (a: M, b: M) -> M,\n\
+         \x20       core: function (a: M) -> M,\n\
+         \x20       core_left: function (a: M) -> Eq(join(core(a), a), a),\n\
+         \x20   ),\n\
+         };\n\
+         pub extern Own: function (M: 0 Type, algebra: Algebra(M), value: M) -> tracked Type;\n\
+         pub extern cut: tracked function (M: 0 Type, algebra: Algebra(M), a: M, b: M,\n\
+         \x20   own: Own(algebra, algebra.join(a, b)))\n\
+         \x20   -> (left: Own(algebra, a), right: Own(algebra, b));\n\
+         pub copy = tracked function (M: 0 Type, algebra: Algebra(M), value: M,\n\
+         \x20   token: Own(algebra, value))\n\
+         \x20   -> (token, core: Own(algebra, algebra.core(value))) {\n\
+         \x20   same = algebra.core_left(a = value);\n\
+         \x20   (left = copied, right = whole) = cut(a = algebra.core(value), b = value, own = token);\n\
+         \x20   (token = whole, core = copied)\n\
+         };\n",
     );
 }

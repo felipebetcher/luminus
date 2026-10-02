@@ -38,9 +38,6 @@ const MISMATCH: &str = "the type of this term is not the type its place asks for
 /// The reason of a refusal for an entry of the table of actions.
 const ACTIONS: &str = "the table of actions is wrong for this definition";
 
-/// The reason of a refusal for a call that is no term in a type.
-const NO_TERM: &str = "a call that is no term stands where no code is";
-
 /// The refusals that are known: the file, the declaration and the reason.
 ///
 /// A list for an array. An `Array(T, n)` in an erased position is a list of
@@ -60,16 +57,11 @@ const NO_TERM: &str = "a call that is no term stands where no code is";
 /// type of that cell is a some-type, with its value in `self` (`lang.md`
 /// 2.3, 2.10). The term names the value `buf`, which makes the tuple a
 /// record.
-///
-/// `copy` of `ghost.lus` calls `algebra.core(value)` in its result type,
-/// through a field of a binder of a type of class `0`. Which of the two is
-/// wrong there is not settled.
 const KNOWN: &[(&str, &str, &str)] = &[
     ("std/bytes.lus", "as_bytes", MISMATCH),
     ("std/bytes.lus", "as_value", MISMATCH),
     ("std/bytes.lus", "copy_bytes", MISMATCH),
     ("std/bytes.lus", "freeze_bytes", MISMATCH),
-    ("std/ghost.lus", "copy", NO_TERM),
     ("std/memory.lus", "read_at", MISMATCH),
     ("std/memory.lus", "move_out_at", MISMATCH),
     ("std/memory.lus", "write_at", MISMATCH),

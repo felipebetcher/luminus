@@ -1171,12 +1171,13 @@ fn app_type(
         arith::check_evidence_at(kernel, cx, id, &values, place(kernel, fun))?;
     }
     if callee == Callee::Function {
-        // A tracked function emits no code, so what it calls where a use is
-        // counted is tracked too (`lang.md` 2.5).
-        if kind == Some(Kind::Runs) && counted && cx.in_tracked_function() {
-            return Err(kernel.refuse(at, Why::Action));
-        }
-        if !counted && !action::is_term(kernel, cx, fun, args)? {
+        // A tracked function emits no code. A call in its body of a
+        // function that runs is a term, as it is in a type, when the
+        // function is no action: nothing of it is in the program. A call
+        // of an action that runs is code, which stands nowhere there (rule
+        // 6 of `lang.md` 1.3).
+        let in_code = counted && !(kind == Some(Kind::Runs) && cx.in_tracked_function());
+        if !in_code && !action::is_term(kernel, cx, fun, args)? {
             return Err(kernel.refuse(at, Why::Action));
         }
     }
