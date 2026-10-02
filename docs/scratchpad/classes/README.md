@@ -364,7 +364,7 @@ Measured on the tree of this file, in the old language.
   `SeqCell`, whose instructions take no order, and `.Sequential(cells)`
   has a rule (LUS4029); `Unaligned` with `pack` and `unpack`,
   `copy_bytes`, `freeze_bytes` and a union of bytes run in programs.
-  Twenty-nine cases build and run.
+  Twenty-six cases build and run.
   **Two holes of soundness were found by the model and closed**:
   `fetch_add` and `fetch_sub` on a cell whose rule has a `.Held` value
   (they now ask `never_held`), and a `Ref` that address arithmetic could
