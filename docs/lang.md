@@ -5634,8 +5634,9 @@ with no rule of its own.
 **The moves of the checker.** Each thing the checker does to a token is a
 call that it writes of a `tracked function` declared in `memory.lus`, in
 `bytes.lus` for the three that go between a cell and its bytes, in
-`invariant.lus` for the two of a `Stake` and for `open_permanent`, and in
-`atomic.lus` for the two of a `Seen`. So the kernel
+`invariant.lus` for the two of a `Stake` and for `open_permanent`, in
+`device.lus` for the two of a `Device`, and in `atomic.lus` for the two of
+a `Seen`. So the kernel
 counts it as any call, and what the library assumes of memory is in the
 types of those declarations (section 0). The cell of a local, the
 address of a field and the cut of a record by field, with its mend, are
