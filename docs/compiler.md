@@ -369,24 +369,26 @@ ways. A difference in behaviour is a bug of the checker.
 | a field path through an address | 2.10 | `getelementptr inbounds` |
 | a constructor a proof ruled out | 2.6 | no arm in the `switch`; `unreachable` |
 | a `Ptr`, a `Ref` or a `Mut` in a parameter, at any depth of a record | section 4 | `nonnull` |
-| the cell of a `Ref` or a `Mut` of a closed layout | 4.6 | `dereferenceable(n)` |
-| the cell of an owned `Ptr` of a closed layout | 2.10 | `dereferenceable(n)`, only in a function that frees nothing, itself or through what it calls |
+| a `Ref` parameter whose cells the body reaches through it alone | section 5 | `noalias` |
+| the same, and nothing writes through it | section 5 | `readonly` |
+| the same, with an access at the parameter itself and a cell of a closed layout | section 5 | `dereferenceable(n)` |
+| the cell of a binder given back in place | section 5 | `dereferenceable(n)` |
 | a definition that ends, and calls only functions that end | 2.8 and the calls of the runtime IR | `mustprogress willreturn` |
 | no uninitialized value exists | the language | `noundef` on every parameter and result |
 | no unwinding | 2.1 | `nounwind` |
 | a tail call in a recursion cycle | section 5 | `musttail`, between `tailcc` functions |
 
 Under `--no-attributes` the first four rows are dropped, the fifth traps,
-and the next four are not written. The last three are not facts of a proof
+and the next six are not written. The last three are not facts of a proof
 and stay.
 
-- **`noalias` is never written.** LLVM's `noalias` follows where a pointer
-  came from, and the right to a cell follows the address: two pieces joined
-  are one name for the cells of two parameters, and a `Ref` may stand
-  beside another `Ref` of the same cell.
-- **`readonly` is never written.** LLVM's `readonly` speaks of every
-  address computed from the parameter. A `Ref` speaks of its own cell, and
-  another parameter may write a cell that is reached through it.
+- **`noalias`, `readonly` and `dereferenceable` come from the body.**
+  `lus_core::check::alias` walks the core of a function once for each
+  `Ref` binder and follows the accesses of that binder (`lang.md` 5). The
+  backend asks it when it declares the function of an instance, and writes
+  nothing where it is silent. Nothing is read off the signature: LLVM's
+  `noalias` follows where a pointer came from, and the right to a cell
+  follows the token.
 - **`willreturn` needs the whole program.** `lang.md` 2.8 counts a loop
   that may not end against the caller that mentions it. So a function
   stays total only when everything it calls is total, and it calls nothing

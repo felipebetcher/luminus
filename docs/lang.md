@@ -7141,17 +7141,43 @@ definition and every tracked function. After that:
 **What the optimizer is told.** Nothing of aliasing is read off a signature.
 A right follows the token, and `noalias` of LLVM follows where a pointer
 came from: an address is copied, so the two come apart. The compiler works
-the attributes out from the body:
+the attributes out from the body, after the checker accepted it.
 
-- a parameter `p` of type `Ref(T)` is `noalias` when the function holds an
-  access to its cell from entry to exit, every use of that access in the
-  body is at an address made from `p`, every callee that takes the access
-  takes it at such an address, in a parameter that is `noalias` itself, and
-  the access is never stored, sent to another thread or given to a call
-  through a function value. With a part below 1 it is `noalias readonly`;
-- a parameter whose cell the function never frees, itself or through what it
-  calls, is `dereferenceable`;
+For a parameter `p` of type `Ref(T)`, an address is *made from* `p` when it
+is `p`, a binding of such an address, a field of one, or what `index`,
+`slice`, `at_cell` or `at_offset` give for one. The accesses *of* `p` are the
+parameters whose type is an `Access` or a `Shell` at an address made from
+`p`, and what a read, a write or a move of the checker gives back for
+accesses of `p`. The cut of a record gives accesses of `p` for its shell and
+for the cells of its fields, and not for a token the record holds.
+
+- `p` is `noalias` when it has an access, and:
+  every read and write at an address made from `p` takes an access of `p`,
+  and every use of an access of `p` is at an address made from `p`;
+  a move of the checker that takes one takes no other access beside it;
+  a callee that takes one takes all of its own at an address made from
+  `p`, in a parameter of which all of this holds;
+  no access of `p` is stored, frozen, freed, ended, sent to another thread,
+  given to a call through a function value or to a declaration that is not
+  of memory;
+  and no address made from `p` is stored, or given where it runs to a
+  function value, to a declaration that is not of memory, or to a callee
+  in a parameter of which this does not hold.
+- It is `readonly` too when no `write`, `set` or `move_out` takes an access
+  of `p`, here or in a callee. An access held at a part below 1 is never
+  written through, so this holds of it.
+- It is `dereferenceable`, for the size of `T`, when it is `noalias` and one
+  of its accesses is a parameter of type `Access` at `p` itself, and the size
+  is known where the function is compiled. The function then holds the
+  access from entry to exit, so the cell is there. Nothing is said of an
+  address with no access: it may be one past the end of an array, or the
+  address of a cell that was freed.
 - `nonnull` is written on every `Ref`.
+
+A function that calls itself, alone or through others, says nothing of the
+parameters the cycle goes through. A `Frozen` says nothing: it is a fact,
+and the access a read finds from it is not one of `p`. Nothing is said of
+an address that is a field of a parameter or a result.
 
 Each of these is only as true as the checker, and none changes what a
 program means. `lus build --no-attributes` drops them.
