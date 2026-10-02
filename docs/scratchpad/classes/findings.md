@@ -446,6 +446,19 @@ The library states these, and the model proves another statement or none:
   whole value in `cell.v`. Expected not to hold, by reading: `as_bytes`
   below part 1 for the content `.Uninit` of an array, and `as_value` to a
   record below part 1 (its ghost levels are made at part 1 only).
+- **Bytes, first step done**: `LitPiece`, `is_byte`, the operators
+  `ByteOp`, `NumOp`, `JoinIntOp`, `HighOp`, `JoinRefOp` with a `PureExec`
+  each, and their laws in `bytes.v` (`join_ref_loc_inv`: an address comes
+  only from its own eight pieces). No store takes only bytes yet. The
+  partial address of a join is `LitPiece l (8 + k)`; it gets a constructor
+  of its own, `LitPart l k`. What the next step faces: nothing gives
+  `addr l < 2^64`, and it has to come from the cell being live; a byte of
+  a negative number is two's complement and the join rebuilds only a
+  number that is not negative; a piece is not comparable, so `EqOp` and a
+  compare-and-exchange on a cell that held a piece or poison are stuck;
+  `Rmw` reads only numbers; a cell of an address becomes eight cells of the
+  pieces of one address or eight zeros; `NumOp` has no step on poison;
+  which byte is first is a choice of the load and store programs.
 - **Bytes** are not in the machine: the cell of ORC11 becomes the byte, an
   access that is not atomic is a program over byte accesses, and an atomic
   access of 2, 4 or 8 bytes is one step over that many cells with one stamp
