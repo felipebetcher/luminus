@@ -53,18 +53,18 @@ extern:
 | | Externs | Names | The checker | Assumed | same | less | none |
 |---|---|---|---|---|---|---|---|
 | `memory.lus` | 73 | 20 | 3 | 50 | 47 | 2 | 1 |
-| `atomic.lus` | 52 | 16 | | 36 | 36 | | |
+| `atomic.lus` | 60 | 17 | | 43 | 43 | | |
 | `invariant.lus` | 19 | 9 | | 10 | 5 | 5 | |
 | `ghost.lus` | 8 | 2 | | 6 | 6 | | |
 | `prophecy.lus` | 4 | 1 | | 3 | 1 | 2 | |
 | `threads.lus` | 3 | 1 | | 2 | | 2 | |
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
-| `device.lus` | 3 | 1 | | 2 | | | 2 |
+| `device.lus` | 5 | 1 | | 4 | | 2 | 2 |
 | `effects.lus` | 6 | 2 | | 4 | 2 | | 2 |
-| `bytes.lus` | 23 | 6 | | 17 | | | 17 |
+| `bytes.lus` | 27 | 6 | | 21 | | | 21 |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
 | `prelude.lus` | 5 | 5 | | | | | |
-| all | 233 | 67 | 3 | 163 | 130 | 11 | 22 |
+| all | 247 | 68 | 3 | 176 | 137 | 13 | 26 |
 
 ### Where a statement of the library is not proved as written
 
@@ -86,6 +86,9 @@ Each of these is an extern whose lemma asks more, or gives less.
 - **`prophecy.new`** is an instruction here and a tracked function in the
   library. **`prophecy.resolve`** takes a value of one word. In the
   library it takes one value of any type of class `*`.
+- **`split_device` and `join_device` of `device.lus`** are proved of every
+  reading of `Device` that is fractional in its part. The model fixes no
+  reading: its machine has no register.
 - **`threads.spawn`** never refuses, has no `Host`, and its result is one
   word. **`threads.join`** gives one word.
 
@@ -110,7 +113,7 @@ Names: `Ref` (a location), `Part` (`Qp`), `part_sum` (`+`), `part_half`
 | `write_at` | instruction | `write_at` | `instructions.v` | same | `empty` |
 | `set_at` | instruction | `set_at` | `instructions.v` | same | `T: * Type` |
 | `array_len` | fact | `array_len` | `access.v` | less | |
-| `index` | instruction | `index`, with `at_cell` | `instructions.v`, `types.v` | same | `inside` |
+| `index` | instruction | `index`, with `at_cell` | `instructions.v`, `types.v` | same | `inside`, a strict bound |
 | `slice` | instruction | `slice`, with `at_offset` | `instructions.v`, `types.v` | same | `fits` |
 | `offset_of_offset` | fact | `at_offset_at_offset` | `access.v` | same | |
 | `cell_of_offset` | fact | `at_cell_at_offset` | `access.v` | same | |
@@ -157,7 +160,9 @@ Names: `Ref` (a location), `Part` (`Qp`), `part_sum` (`+`), `part_half`
 Names: `View` (a view), `none` (`∅`), `join` (`⊔`), `ViewLe` (`⊑`), `In`
 (`⊒V`), `Acquires`, `Releases`, `At` (`@{V} P`), `Pending`, `Released`,
 `Write` (a stamp and a view), `view`, `Cell` (`acell`), `Seen` (`aseen`),
-`Turn` (`turn`), `Wrote` (`wrote`).
+`Turn` (`turn`), `Wrote` (`wrote`), `SeqCell` (`seqcell`, which is
+objective: `seqcell_objective`). `swapped` is a function of the library,
+and `swapped` of `std/atomic.v` is the same function.
 
 The lemmas of `std/atomic.v` name the thread and take the `Mask`. An
 instruction is stated once for the orders of the machine, and the order of
@@ -188,6 +193,12 @@ the library is read by cases: `Reads(order)` is `AcqRel ⊑ or` and
 | `store` | instruction | `store_thread`, over `cell_store` | `std/atomic.v` | same |
 | `compare_exchange` | instruction | `compare_exchange_thread`, over `cell_cas` | `std/atomic.v` | same |
 | `fetch_add`, `fetch_sub` | instruction | `rmw_thread`, over `cell_rmw` | `std/atomic.v` | same |
+| `seq_share` | move | `seqcell_make` | `atomics/sequential.v` | same |
+| `seq_unshare` | move | `seqcell_unmake` | `atomics/sequential.v` | same |
+| `seq_load` | instruction | `seq_load_thread`, over `seqcell_load` | `std/atomic.v` | same |
+| `seq_store` | instruction | `seq_store_thread`, over `seqcell_store` | `std/atomic.v` | same |
+| `seq_compare_exchange` | instruction | `seq_compare_exchange_thread`, over `seqcell_cas` | `std/atomic.v` | same |
+| `seq_fetch_add`, `seq_fetch_sub` | instruction | `seq_fetch_add_thread`, `seq_fetch_sub_thread`, over `seqcell_rmw` | `std/atomic.v` | same |
 
 `fence` is one lemma for each order. At `.Acquire`, `.Release` and
 `.Sequential` it is one instruction of the machine. At `.Relaxed` it is no
@@ -195,6 +206,14 @@ step: it takes the `Mask` and gives it back. At `.AcquireRelease` it is
 the two fences, `FenceAcq` then `FenceRel`, and takes and gives what
 `.Sequential` does. These two are stated of a program (`thread_wp`), and
 not of one instruction (`instr`).
+
+`fetch_add` and `fetch_sub` take `never_held` and `open`, which
+`rmw_thread` takes as `∀ x, rule x ≠ Held` and `rule z = Open`. An
+instruction of a `SeqCell` names no order: it is the instruction of the
+machine at `SeqCst`. `seq_compare_exchange` gives the state of the cell
+and leaves the cell at `swapped z e d`. `fits` of `seq_fetch_add` and of
+`seq_fetch_sub` is a premise of the lemma and is not used: an integer of
+the machine has no width.
 
 ### `invariant.lus`
 
@@ -264,14 +283,16 @@ tokens and any masks.
 
 `open_heap` and `close_heap` of `effects.lus` are `open_heap` and
 `close_heap` of `heap.v`, the same: `Heap` is `True`, and `Host` has no
-reading, so the two hold whatever `Host` is. No other extern of these
-files has a lemma. The section "The machine" says what the
+reading, so the two hold whatever `Host` is. `split_device` and
+`join_device` of `device.lus` are the two lemmas of those names in
+`std/device.v`, for every reading of `Device` that is fractional in its
+part. No other extern of these files has a lemma. The section "The machine" says what the
 machine has of bytes: the values and the operators, and no cell of a byte.
 
 | File | Names | Instructions | Calls to C | Facts | Moves |
 |---|---|---|---|---|---|
-| `bytes.lus` | `Byte`, `piece`, `to_bytes`, `Valid`, `from_bytes`, `Unaligned` | `number`, `value`, `bytes_of`, `value_at`, `freeze_bytes` | `copy_bytes` | `value_number`, `bytes_len`, `from_to_bytes`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `unaligned_size`, `unaligned_align` | `as_bytes`, `as_value`, `as_uninit` |
-| `device.lus` | `Device` | `read`, `write` | | | |
+| `bytes.lus` | `Byte`, `piece`, `to_bytes`, `Valid`, `from_bytes`, `Unaligned` | `number`, `value`, `bytes_of`, `value_at`, `freeze_bytes`, `pack`, `unpack` | `copy_bytes` | `value_number`, `bytes_len`, `from_to_bytes`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `unaligned_size`, `unaligned_align`, `unpack_pack`, `pack_unpack` | `as_bytes`, `as_value`, `as_uninit` |
+| `device.lus` | `Device` | `read`, `write` | | | `split_device`, `join_device` |
 | `effects.lus` | `Host`, `Str` | | `puts`, `exit` | | `open_heap`, `close_heap` |
 
 ### `machine.lus`, `prelude.lus`
@@ -2738,11 +2759,11 @@ pub extern SeqCell: function (at: Ref(u64), id: Name, value: u64) -> tracked Typ
 | The library | Lemma, in `sequential.v` |
 |---|---|
 | `SeqCell(at, id, value)` | `seqcell l γ z`, defined in `cell.v`; the token `TSeqCell` of `tokens.v` |
-| the whole access makes the cell, and the whole `Seen` gives it back | `seqcell_make`, `seqcell_unmake` |
-| `load` at `.Sequential` gives `value` | `seqcell_load` |
-| `store` at `.Sequential`, by any thread | `seqcell_store` |
-| `compare_exchange` at `.Sequential` gives `value`, and wrote where it is the one expected | `seqcell_cas` |
-| `fetch_add`, `fetch_sub` at `.Sequential` give `value` | `seqcell_rmw` |
+| `seq_share`, `seq_unshare`: the whole access makes the cell, and the whole `Seen` gives it back | `seqcell_make`, `seqcell_unmake` |
+| `seq_load` gives `value` | `seqcell_load` |
+| `seq_store`, by any thread | `seqcell_store` |
+| `seq_compare_exchange` gives `value`, and leaves `swapped(value, desired, ok)` | `seqcell_cas` |
+| `seq_fetch_add`, `seq_fetch_sub` give `value` | `seqcell_rmw` |
 
 There is no rule, no `Turn` and no `Wrote`: a load gives the value of the
 cell and not the value of some write, and any thread stores. Each

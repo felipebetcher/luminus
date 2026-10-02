@@ -17,7 +17,7 @@ From iris.bi Require Import monpred.
 From iris.proofmode Require Import proofmode monpred.
 From luminus.std Require Export invariant.
 From luminus.atomics Require Export views.
-From luminus.atomics Require Import cell shared.
+From luminus.atomics Require Import cell shared sequential.
 From luminus.gpfsl.logic Require Import lifting proofmode relacq.
 From luminus.invariants Require Import world.
 From iris.prelude Require Import options.
@@ -234,6 +234,98 @@ Section instructions.
     iIntros "!>" (zn Vw V'')
       "(Hzn & HV'' & Hsh & HV0 & Hcell & HV & Hw & Ho & Hacq) Hm".
     iApply ("HΦ" with "Hm Hzn HV'' Hsh HV0 Hcell HV Hw Ho Hacq").
+  Qed.
+
+  (** ** A sequential cell *)
+
+  (** The instructions of a [SeqCell]. None takes an order: each is the
+      instruction of the machine at [SeqCst]. [seq_share] and
+      [seq_unshare] are [seqcell_make] and [seqcell_unmake] of
+      [atomics/sequential.v], and a [SeqCell] is objective
+      ([seqcell_objective]). *)
+
+  (** [seq_load] gives the state of the cell. *)
+  Lemma seq_load_thread th b l γ z q V0 E Φ :
+    ↑histN ⊆ E →
+    Mask th b -∗ seqcell l γ z -∗ aseen l γ q -∗ ⊒V0 -∗
+    (∀ V'',
+      Mask th b -∗ seqcell l γ z -∗ ⊒V'' -∗ @{V''} aseen l γ q -∗
+      ⌜V0 ⊑ V''⌝ -∗ Φ #z) -∗
+    instr th E (Read SeqCst #l) Φ.
+  Proof.
+    iIntros (?) "Hm Hcell Hsh HV0 HΦ". iApply (instr_mask with "Hm"); [done|].
+    iApply (seqcell_load with "[$Hcell $Hsh $HV0]"); [done|].
+    iIntros "!>" (V'') "(Hcell & HV'' & Hsh & HV0) Hm".
+    iApply ("HΦ" with "Hm Hcell HV'' Hsh HV0").
+  Qed.
+
+  (** [seq_store], by any thread: the cell holds the value stored. *)
+  Lemma seq_store_thread th b l γ z q (z' : Z) V0 E Φ :
+    ↑histN ⊆ E →
+    Mask th b -∗ seqcell l γ z -∗ aseen l γ q -∗ ⊒V0 -∗
+    (∀ V'',
+      Mask th b -∗ seqcell l γ z' -∗ ⊒V'' -∗ @{V''} aseen l γ q -∗
+      ⌜V0 ⊑ V''⌝ -∗ Φ #☠) -∗
+    instr th E (Write SeqCst #l #z') Φ.
+  Proof.
+    iIntros (?) "Hm Hcell Hsh HV0 HΦ". iApply (instr_mask with "Hm"); [done|].
+    iApply (seqcell_store with "[$Hcell $Hsh $HV0]"); [done|].
+    iIntros "!>" (V'') "(Hcell & HV'' & Hsh & HV0) Hm".
+    iApply ("HΦ" with "Hm Hcell HV'' Hsh HV0").
+  Qed.
+
+  (** [swapped]: the state that a compare-and-exchange leaves. *)
+  Definition swapped z e d : Z := if decide (z = e) then d else z.
+
+  (** [seq_compare_exchange] gives the state of the cell, and leaves the
+      cell at [swapped]: the value desired where the state is the value
+      expected, and the state it had where it is not. *)
+  Lemma seq_compare_exchange_thread th b l γ z q e d V0 E Φ :
+    ↑histN ⊆ E →
+    Mask th b -∗ seqcell l γ z -∗ aseen l γ q -∗ ⊒V0 -∗
+    (∀ V'',
+      Mask th b -∗ seqcell l γ (swapped z e d) -∗ ⊒V'' -∗
+      @{V''} aseen l γ q -∗ ⌜V0 ⊑ V''⌝ -∗ Φ #z) -∗
+    instr th E (CAS #l #e #d SeqCst SeqCst SeqCst) Φ.
+  Proof.
+    iIntros (?) "Hm Hcell Hsh HV0 HΦ". iApply (instr_mask with "Hm"); [done|].
+    iApply (seqcell_cas with "[$Hcell $Hsh $HV0]"); [done|].
+    iIntros "!>" (V'') "(Hcell & HV'' & Hsh & HV0) Hm".
+    iApply ("HΦ" with "Hm Hcell HV'' Hsh HV0").
+  Qed.
+
+  (** [seq_fetch_add] gives the state of the cell, and the cell holds the
+      sum. [fits] is not used: an integer of the machine has no width. *)
+  Lemma seq_fetch_add_thread th b l γ z q (k : Z) V0 E Φ :
+    ↑histN ⊆ E → (z + k < 2 ^ 64)%Z →
+    Mask th b -∗ seqcell l γ z -∗ aseen l γ q -∗ ⊒V0 -∗
+    (∀ V'',
+      Mask th b -∗ seqcell l γ (z + k) -∗ ⊒V'' -∗ @{V''} aseen l γ q -∗
+      ⌜V0 ⊑ V''⌝ -∗ Φ #z) -∗
+    instr th E (Rmw PlusOp #l #k SeqCst SeqCst) Φ.
+  Proof.
+    iIntros (? _) "Hm Hcell Hsh HV0 HΦ". iApply (instr_mask with "Hm"); [done|].
+    iApply (seqcell_rmw with "[$Hcell $Hsh $HV0]"); [done|by eexists|].
+    iIntros "!>" (zn V'') "(%Hzn & Hcell & HV'' & Hsh & HV0) Hm".
+    simpl in Hzn. simplify_eq.
+    iApply ("HΦ" with "Hm Hcell HV'' Hsh HV0").
+  Qed.
+
+  (** [seq_fetch_sub] gives the state of the cell, and the cell holds the
+      difference. [fits] is not used. *)
+  Lemma seq_fetch_sub_thread th b l γ z q (k : Z) V0 E Φ :
+    ↑histN ⊆ E → (k ≤ z)%Z →
+    Mask th b -∗ seqcell l γ z -∗ aseen l γ q -∗ ⊒V0 -∗
+    (∀ V'',
+      Mask th b -∗ seqcell l γ (z - k) -∗ ⊒V'' -∗ @{V''} aseen l γ q -∗
+      ⌜V0 ⊑ V''⌝ -∗ Φ #z) -∗
+    instr th E (Rmw MinusOp #l #k SeqCst SeqCst) Φ.
+  Proof.
+    iIntros (? _) "Hm Hcell Hsh HV0 HΦ". iApply (instr_mask with "Hm"); [done|].
+    iApply (seqcell_rmw with "[$Hcell $Hsh $HV0]"); [done|by eexists|].
+    iIntros "!>" (zn V'') "(%Hzn & Hcell & HV'' & Hsh & HV0) Hm".
+    simpl in Hzn. simplify_eq.
+    iApply ("HΦ" with "Hm Hcell HV'' Hsh HV0").
   Qed.
 
   (** ** An instruction where an invariant is open *)
