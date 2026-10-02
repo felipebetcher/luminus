@@ -386,19 +386,20 @@ Found by the sixth pass, and not fixed:
 
 ## `compiler/`, taken by the next agent of the kernel lane
 
-- **For the slices**: a rule for `Term::Integer(ty, bits)` (its type is
-  `Integer` at the constructors of `ty`, the bits are zero above the
-  width); today it is `Why::NotBuilt`. `Named` goes: `Builtins` has
-  `integer` and the widths now, and needs `length_take_any`, `align`,
-  `byte`, `unaligned` set in `top.rs`. A `main` that leaves the
-  `RootMask(first)` that `give_mask` returns is refused (LUS7001): the
-  kernel has no leave rule of 4.2, and nothing checks that the hidden
-  global of the first `RootMask` is mentioned only in `main`. LUS4025 is
+- **For the slices**: the kernel reads `main` by its type and by the `Let`
+  its body starts with, not by name, so another function of type
+  `function (host: Host) -> (host)` that starts with the same `Let` passes.
+  The driver tells the kernel which global is `main`, as it tells
+  `some_value`. A `RootMask(first)` left inside a loop of `main` is
+  excused; the leave rule of 4.2 is for the end of `main` only. A
+  `Term::Integer` at `u64` and a `Term::U64` of the same bits are not
+  equal in the kernel; `Term::U64` goes with the old language. LUS4025 is
   not in the kernel. A function that runs with an `Opened` binder or
   result is not refused at its declaration. `no_turn` of `arc.lus` is
   refused, "the uses of a binder do not fit the class of its type", and
   who is wrong is not settled; `Summed` of `halves.lus`: the kernel does
-  not take the erased fields of a record in scope as hypotheses.
+  not take the erased fields of a record in scope as hypotheses; `size`
+  of `vec.lus`: a cut and mend through the address of a `Vec`.
 
 - **LUS4024 is in the kernel** (`atomic.rs`). A list literal, a repeat, a
   lend and the address of a field are admitted while an `Opened` is held,
