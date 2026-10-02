@@ -1,26 +1,30 @@
 // tagged.lus
 // A tag in the low bit of an address.
 //
-// A cell of u64 is at an address whose number is even, so its low bit is free
-// to hold one bit of the program: a mark of a collector, the colour of a node.
-// `with_address` moves an address to another number of the same allocation,
-// and `address` reads the number back (lang.md 2.10). Neither exposes the
-// address: a number alone is never turned into one.
+// A cell of u64 is at an address whose number is a multiple of eight, so its
+// low bit is free to hold one bit of the program: a mark of a collector, the
+// colour of a node. `with_address` moves an address to another number of the
+// same allocation, and `address` reads the number back (lang.md 2.10). Neither
+// exposes the address: a number alone is never turned into one.
 //
 // The tagged address is one byte into the cell, so no access is at it. To read
 // the cell the program takes the tag out, and `with_address_back` of
 // memory.lus says that what it has then is the address it started from. The
 // access to the cell is found there.
 //
-// What the checker decides, with no word in the source:
+// Nothing is tested when the program runs. The address of an access is aligned
+// for its type, is not null and is inside its allocation (`placed`, lang.md
+// 4.6), and `Aligned` is an equation of numbers: the alignment of a u64, eight,
+// divides the number of the address. What the checker decides from the three,
+// with no word in the source but the two facts that the program states:
+//   free                the low bit of the number is zero: a multiple of eight
+//                       is even
 //   number + 1          fits: the cell ends at or before the last number of an
-//                       address, and it has eight bytes (`placed`, lang.md 4.6)
+//                       address, and it has eight bytes
 //   the tagged number   is not zero, so it is the number of an address
-//   seen - 1            does not go below zero, and is the number of `at`
-// That the low bit of `number` is zero is not among them: nothing states the
-// alignment of an address as a fact of its number. The program adds the tag
-// and takes it out with `+` and `-`, which need no such fact, and tests the
-// bit when it runs.
+//   set                 the tag that is read back is 1: an even number and one
+//                       is odd
+//   seen - tag          does not go below zero, and is the number of `at`
 
 (Host, puts) = std.effects;
 memory = std.memory;
@@ -29,21 +33,23 @@ main = function (host: Host) -> (host) {
     cell: u64 = 42;
     at = cell.ref;
     number = memory.address(at);
+    // The bit that the tag takes is free.
+    free: Eq(rem(nat(number), 2), 0) = _;
     tagged_number = number + 1;
     (to = tagged) = memory.with_address(at, a = tagged_number);
 
     // From here on the program holds `tagged` alone, as a node that keeps its
-    // colour in the address of its neighbour does.
+    // colour in the address of its neighbour does. It reads the tag and takes
+    // it out. The remainder by 2 is the low bit, in a form the arithmetic of
+    // the checker reads.
     seen = memory.address(at = tagged);
-    low_bit = seen & 1;
-    match low_bit == 1 {
-        .Yes { puts(text = "the tag is set"); }
-        .No { puts(text = "the tag is not set"); }
-    };
-    plain_number = seen - 1;
+    tag = seen % 2;
+    set: Eq(nat(tag), 1) = _;
+    puts(text = "the tag is set");
+    plain_number = seen - tag;
     (to = back) = memory.with_address(at = tagged, a = plain_number);
     // `back` is `at`: the two steps end at the number that `at` has.
-    is_at = memory.with_address_back(at, tagged_number, plain_number, _, _, _);
+    is_at = memory.with_address_back(tagged_number, plain_number, _, _, _, at = at);
     value = back.deref;
     match value == 42 {
         .Yes { puts(text = "the cell is read through the address"); }

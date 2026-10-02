@@ -27,7 +27,7 @@
 // target, what LLVM says of `load`, `store`, `memcpy` and `freeze`, and
 // IEEE-754.
 
-(Ref, Part, Access, size, Aligned) = std.memory;
+(Ref, Part, Access, size, align, Aligned, address) = std.memory;
 
 // ---- A byte ----------------------------------------------------------------
 // One byte of memory, a declared type of the backend's table, as u8 is. It is
@@ -61,11 +61,17 @@ pub extern to_bytes: function (T: Type, item: T) -> List(Content(Byte));
 pub extern bytes_len: function (T: Type, item: T) -> Eq(length(to_bytes(item)), size(T));
 
 // The bytes of the content of a cell: those of its value, and size(T) bytes
-// that nothing defined where the cell is empty.
-pub content_bytes = function (T: Type, content: Content(T)) -> List(Content(Byte)) {
+// that nothing defined where the cell is empty. It is the content of an array
+// of size(T) bytes, so its result is that array, erased: a list of contents
+// whose length is known (lang.md 2.10). `long` is what says so of the bytes of
+// a value.
+pub content_bytes = 0 function (T: Type, content: Content(T)) -> Array(Byte, size(T)) {
     match content {
         .Uninit { [.Uninit; size(T)] }
-        .Init(item) { to_bytes(item) }
+        .Init(item) {
+            long = bytes_len(item);
+            to_bytes(item)
+        }
     }
 };
 
@@ -101,12 +107,22 @@ pub extern value_at_bytes_of: function (T: Type, at: Ref(T))
 pub extern bytes_of_value_at: function (T: Type, raw: Ref(Array(Byte, size(T))))
     -> Eq(bytes_of(at = value_at(raw, T = T)), raw);
 
-// The bytes of a cell are at the address of the cell, so they are aligned for
-// its type where the cell is. `placed` of memory.lus gives the fact of the
-// address of an access, and the checker states this one where it goes from a
-// cell to its bytes (lang.md 4.6).
-pub extern aligned_bytes: function (T: Type, at: Ref(T), aligned: Aligned(T, at))
-    -> Aligned(T, bytes_of(at));
+// The bytes of a cell are at the address of the cell: the two addresses have
+// one number.
+pub extern bytes_of_address: function (T: Type, at: Ref(T))
+    -> Eq(address(at = bytes_of(at)), address(at));
+
+// So they are aligned for its type where the cell is. `placed` of memory.lus
+// gives the fact of the address of an access, and the checker states this one
+// where it goes from a cell to its bytes (lang.md 4.6).
+pub aligned_bytes = function (T: Type, at: Ref(T), aligned: Aligned(T, at))
+    -> Aligned(T, bytes_of(at)) {
+    cast(
+        value = aligned,
+        Family = function (number) { Eq(rem(nat(number), align(T)), 0) },
+        eq = sym(bytes_of_address(at)),
+    )
+};
 
 // ---- The moves of the checker ----------------------------------------------
 // Where a request asks the bytes of a cell, an access at bytes_of(at) or at a
@@ -131,7 +147,7 @@ pub extern as_bytes: tracked function (
 pub extern as_value: tracked function (
     T: Type,
     raw: Ref(Array(Byte, size(T))),
-    bytes: List(Content(Byte)),
+    bytes: 0 Array(Byte, size(T)),
     part: Part,
     valid: Valid(T, bytes),
     aligned: Aligned(T, raw),
@@ -158,8 +174,8 @@ pub extern copy_bytes: function (
     n: Nat,
     count: u64,
     same: Eq(nat(count), n),
-    cells: List(Content(Byte)),
-    old: List(Content(Byte)),
+    cells: 0 Array(Byte, n),
+    old: 0 Array(Byte, n),
     part: Part,
     source: Ref(Array(Byte, n)),
     target: Ref(Array(Byte, n)),
@@ -167,7 +183,7 @@ pub extern copy_bytes: function (
     to: Access(target, old),
 ) -> (from, to: Access(target, cells));
 
-// The bytes that a list of numbers is.
+// The bytes that a list of numbers is, one for each number.
 pub numbers = function (values: List(u8)) -> List(Byte) {
     match values {
         .Nil { .Nil }
@@ -175,19 +191,28 @@ pub numbers = function (values: List(u8)) -> List(Byte) {
     }
 };
 
+pub numbers_len = function (values: List(u8)) -> Eq(length(numbers(values)), length(values)) {
+    match values {
+        .Nil { .Refl }
+        .Cons(_, tail) { cong(function (n) { .Succ(n) }, self(tail)) }
+    }
+};
+
 // A load, a `freeze` and a store, over `count` bytes. A byte that nothing
 // defined becomes some number, which stays. A number stays: `stays`. A piece
-// of an address becomes that byte of its number. What it leaves is numbers.
+// of an address becomes that byte of its number. What it leaves is numbers,
+// `n` of them: `long`, which is what the content of the access owes, and
+// `numbers_len` says the same of `values`.
 pub extern freeze_bytes: function (
     n: Nat,
     count: u64,
     same: Eq(nat(count), n),
-    cells: List(Content(Byte)),
+    cells: 0 Array(Byte, n),
     at: Ref(Array(Byte, n)),
     access: Access(at, cells),
 ) -> (
     values: List(u8),
-    long: Eq(length(values), n),
+    long: Eq(length(numbers(values)), n),
     stays: function (i: Nat, k: u8, was: Eq(content_at(cells, i), .Init(number(n = k))))
         -> Eq(content_at(contents(numbers(values)), i), .Init(number(n = k))),
     access: Access(at, contents(numbers(values))),
@@ -200,6 +225,14 @@ pub extern freeze_bytes: function (
 pub extern Unaligned: function (T: * Type) -> * Type;
 
 pub extern unaligned_size: function (T: * Type) -> Eq(size(Unaligned(T)), size(T));
+pub extern unaligned_align: function (T: * Type) -> Eq(align(Unaligned(T)), 1);
 
-pub extern unaligned_at: function (T: * Type, raw: Ref(Array(Byte, size(Unaligned(T)))))
-    -> Aligned(Unaligned(T), raw);
+// Every address is aligned for it: 1 divides every number.
+pub unaligned_at = function (T: * Type, U: Type, raw: Ref(U)) -> Aligned(Unaligned(T), raw) {
+    whole: Eq(rem(nat(address(at = raw)), 1), 0) = _;
+    cast(
+        value = whole,
+        Family = function (k) { Eq(rem(nat(address(at = raw)), k), 0) },
+        eq = sym(unaligned_align(T)),
+    )
+};
