@@ -55,6 +55,169 @@ Proof.
   by rewrite !fmap_cons length_replicate IH.
 Qed.
 
+(** * Bytes *)
+
+(** A byte of memory: a number below 256, or byte [k] of an address. *)
+Inductive byte := Num (n : Z) | Piece (l : loc) (k : nat).
+
+Definition byte_lit (b : byte) : lit :=
+  match b with Num n => LitInt n | Piece l k => LitPiece l k end.
+
+Global Instance byte_lit_inj : Inj (=) (=) byte_lit.
+Proof. by intros [?|??] [?|??] [=]; subst. Qed.
+
+Global Instance byte_eq_dec : EqDecision byte.
+Proof. solve_decision. Defined.
+
+(** * Layout *)
+
+(** The layout of section 5 of [lang.md], in bytes. An alignment is a power
+    of two below [2^64]. *)
+Definition is_align (a : nat) : Prop := ∃ k : nat, (k < 64 ∧ a = 2 ^ k)%nat.
+
+Lemma is_align_pos a : is_align a → (0 < a)%nat.
+Proof. intros (k & _ & ->). apply Nat.neq_0_lt_0, Nat.pow_nonzero. lia. Qed.
+
+Lemma is_align_1 : is_align 1.
+Proof. exists 0%nat. split; [lia|done]. Qed.
+
+Lemma is_align_8 : is_align 8.
+Proof. exists 3%nat. split; [lia|done]. Qed.
+
+Lemma is_align_bound a : is_align a → (Z.of_nat a < 2 ^ 64)%Z.
+Proof.
+  intros (k & ? & ->). rewrite Nat2Z.inj_pow.
+  apply Z.pow_lt_mono_r; lia.
+Qed.
+
+(** The larger of two alignments is one, and both divide it. *)
+Lemma is_align_max a b : is_align a → is_align b → is_align (a `max` b).
+Proof. intros ??. destruct (Nat.max_spec a b) as [[_ ->]|[_ ->]]; done. Qed.
+
+Lemma is_align_divide a b : is_align a → is_align b → (a ≤ b)%nat → (a | b)%nat.
+Proof.
+  intros (i & _ & ->) (j & _ & ->) Hle.
+  assert (i ≤ j)%nat as Hij.
+  { destruct (decide (i ≤ j)%nat); [done|].
+    pose proof (Nat.pow_lt_mono_r 2 j i ltac:(lia) ltac:(lia)). lia. }
+  exists (2 ^ (j - i))%nat. rewrite -Nat.pow_add_r. f_equal. lia.
+Qed.
+
+(** The bytes from the offset [o] to the next offset that [a] divides. *)
+Definition pad (o a : nat) : nat := ((a - o `mod` a) `mod` a)%nat.
+
+(** [o] rounded up to a multiple of [a]. *)
+Definition round_up (o a : nat) : nat := (o + pad o a)%nat.
+
+Lemma round_up_spec o a :
+  (0 < a)%nat → (a | round_up o a)%nat ∧ (o ≤ round_up o a < o + a)%nat.
+Proof.
+  intros Ha. rewrite /round_up /pad.
+  pose proof (Nat.mod_upper_bound o a ltac:(lia)) as Hlt.
+  destruct (decide (o `mod` a = 0)%nat) as [H0|H0].
+  - rewrite H0 Nat.sub_0_r Nat.Div0.mod_same Nat.add_0_r. split; [|lia].
+    by apply Nat.Lcm0.mod_divide.
+  - rewrite (Nat.mod_small (a - o `mod` a)); [|lia]. split; [|lia].
+    exists (S (o `div` a)).
+    pose proof (Nat.div_mod_eq o a). lia.
+Qed.
+
+Lemma round_up_aligned o a : (a | o)%nat → round_up o a = o.
+Proof.
+  intros [k ->]. rewrite /round_up /pad.
+  destruct (decide (a = 0)%nat) as [->|?]; [done|].
+  rewrite Nat.Div0.mod_mul Nat.sub_0_r Nat.Div0.mod_same. lia.
+Qed.
+
+(** The fields of a C struct, each a size and an alignment: each at the
+    next offset its alignment divides, from the offset [o]. *)
+Fixpoint struct_offsets (o : nat) (fs : list (nat * nat)) : list nat :=
+  match fs with
+  | [] => []
+  | (s, a) :: fs => round_up o a :: struct_offsets (round_up o a + s) fs
+  end.
+
+(** Where the last field ends. *)
+Fixpoint struct_end (o : nat) (fs : list (nat * nat)) : nat :=
+  match fs with
+  | [] => o
+  | (s, a) :: fs => struct_end (round_up o a + s) fs
+  end.
+
+(** The largest alignment of the fields, 1 with none. *)
+Definition struct_align (fs : list (nat * nat)) : nat :=
+  foldr Nat.max 1%nat (snd <$> fs).
+
+(** The size, rounded up to the alignment. *)
+Definition struct_size (fs : list (nat * nat)) : nat :=
+  round_up (struct_end 0 fs) (struct_align fs).
+
+Lemma struct_align_is_align fs :
+  Forall (λ f, is_align f.2) fs → is_align (struct_align fs).
+Proof.
+  induction 1 as [|[s a] fs Ha _ IH]; [apply is_align_1|].
+  by apply is_align_max.
+Qed.
+
+Lemma struct_align_divide fs f :
+  Forall (λ f, is_align f.2) fs → f ∈ fs → (f.2 | struct_align fs)%nat.
+Proof.
+  intros Hfs Hf. apply is_align_divide.
+  - by eapply Forall_forall in Hfs.
+  - by apply struct_align_is_align.
+  - clear Hfs. rewrite /struct_align.
+    induction fs as [|[s a] fs IH]; [by apply elem_of_nil in Hf|].
+    rewrite fmap_cons /=.
+    apply elem_of_cons in Hf as [->|Hf]; [simpl; lia|].
+    specialize (IH Hf). lia.
+Qed.
+
+Lemma struct_size_divide fs :
+  Forall (λ f, is_align f.2) fs → (struct_align fs | struct_size fs)%nat.
+Proof.
+  intros Hfs. apply round_up_spec, is_align_pos, struct_align_is_align, Hfs.
+Qed.
+
+(** A type with a tag: the tag is one word at offset 0, and each
+    constructor is a struct of its own, at one offset: the first after the
+    tag that the largest alignment among them divides. *)
+Definition tag_fields_align (cs : list (list (nat * nat))) : nat :=
+  foldr Nat.max 1%nat (struct_align <$> cs).
+Definition tag_offset (cs : list (list (nat * nat))) : nat :=
+  round_up 8 (tag_fields_align cs).
+Definition tag_align (cs : list (list (nat * nat))) : nat :=
+  8 `max` tag_fields_align cs.
+Definition tag_size (cs : list (list (nat * nat))) : nat :=
+  round_up (tag_offset cs + foldr Nat.max 0%nat (struct_size <$> cs))
+    (tag_align cs).
+
+Lemma tag_fields_align_is_align cs :
+  Forall (Forall (λ f, is_align f.2)) cs → is_align (tag_fields_align cs).
+Proof.
+  induction 1 as [|fs cs Hfs _ IH]; [apply is_align_1|].
+  apply is_align_max; [|done]. by apply struct_align_is_align.
+Qed.
+
+Lemma tag_align_is_align cs :
+  Forall (Forall (λ f, is_align f.2)) cs → is_align (tag_align cs).
+Proof.
+  intros. apply is_align_max; [apply is_align_8|].
+  by apply tag_fields_align_is_align.
+Qed.
+
+Lemma tag_size_divide cs :
+  Forall (Forall (λ f, is_align f.2)) cs → (tag_align cs | tag_size cs)%nat.
+Proof.
+  intros. apply round_up_spec, is_align_pos, tag_align_is_align. done.
+Qed.
+
+(** The offset of the constructors is aligned for each of their fields. *)
+Lemma tag_offset_divide cs :
+  Forall (Forall (λ f, is_align f.2)) cs → (tag_fields_align cs | tag_offset cs)%nat.
+Proof.
+  intros. apply round_up_spec, is_align_pos, tag_fields_align_is_align. done.
+Qed.
+
 Section types.
   Context `{!memG Σ}.
   Local Abbreviation vProp := (vProp Σ).
@@ -78,6 +241,11 @@ Section types.
       is the erased part of [v] as one value. It is read for a type of no
       cell, which has no level to keep it: the record around it keeps it.
 
+      [ty_align] is the alignment of section 5 of [lang.md]: a power of two
+      that divides the size. [ty_bytes v] is [to_bytes] of [v]: one entry
+      for each byte, and none for a byte that nothing defines, padding and
+      an empty element.
+
       Three laws. No value marks its cells as an empty content does, or as
       an empty array around it does. A value is known from its words, its
       tokens, its marks and its erased part. Two parts of the tokens of a
@@ -91,6 +259,8 @@ Section types.
     ty_heights : list nat;
     ty_ghost : ty_car → list (list erasure);
     ty_code : ty_car → erasure;
+    ty_align : nat;
+    ty_bytes : ty_car → list (option byte);
     ty_rep_size v q ws : ty_rep v q ws ⊢ ⌜length ws = ty_size⌝;
     ty_fill_size v q ws : ty_rep v q ws ⊢ ⌜length (ty_fill v) = ty_size⌝;
     ty_empty_size : length ty_empty = ty_size;
@@ -105,6 +275,9 @@ Section types.
       ⌜ty_fill v1 = ty_fill v2 → ty_ghost v1 = ty_ghost v2 →
        (ty_size = O → ty_code v1 = ty_code v2) → v1 = v2⌝;
     ty_join v p q ws : ty_rep v p ws -∗ ty_rep v q ws -∗ ty_rep v (p + q) ws;
+    ty_align_ok : is_align ty_align;
+    ty_align_size : (ty_align | ty_size)%nat;
+    ty_bytes_size v q ws : ty_rep v q ws ⊢ ⌜length (ty_bytes v) = ty_size⌝;
     ty_rep_timeless v q ws : Timeless (ty_rep v q ws);
   }.
   Global Existing Instance ty_rep_timeless.
@@ -172,6 +345,21 @@ Section types.
     | Uninit => GenNode 0 []
     | Init v => GenNode 1 [ty_code T v]
     end.
+
+  (** The bytes of a content: those of its value, and none where it is
+      empty. *)
+  Definition content_bytes T (c : content T) : list (option byte) :=
+    match c with
+    | Uninit => replicate (ty_size T) None
+    | Init v => ty_bytes T v
+    end.
+
+  Lemma content_bytes_size T c q ws :
+    content_rep T c q ws ⊢ ⌜length (content_bytes T c) = ty_size T⌝.
+  Proof.
+    destruct c; simpl; [|apply ty_bytes_size].
+    iIntros "_". by rewrite length_replicate.
+  Qed.
 
   (** The part [q] of a run of cells at [l], whose words satisfy [A],
       whose marks are [bs] and whose erased part is [gs]. *)
@@ -309,6 +497,8 @@ Section types.
     ty_heights := [0%nat];
     ty_ghost _ := [[]];
     ty_code _ := blank;
+    ty_align := 1;
+    ty_bytes _ := [None];
   |}.
   Next Obligation. by iIntros (A f ? a q ws ->). Qed.
   Next Obligation. by iIntros (A f ? a q ws ->). Qed.
@@ -322,6 +512,9 @@ Section types.
     iIntros (A f ? a1 a2 q1 q2 ws -> [= ?%(inj f)]). by iPureIntro.
   Qed.
   Next Obligation. by iIntros (A f ? a p q ws) "$ _". Qed.
+  Next Obligation. intros. apply is_align_1. Qed.
+  Next Obligation. intros. apply Nat.divide_1_l. Qed.
+  Next Obligation. by iIntros (A f ? a q ws) "_". Qed.
   Solve All Obligations with (intros; apply _).
 
   Global Instance word_copy A f `{!Inj (=) (=) f} : Copy (word A f).
@@ -355,6 +548,8 @@ Section types.
     ty_heights := [];
     ty_ghost _ := [];
     ty_code := f;
+    ty_align := 1;
+    ty_bytes _ := [];
   |}.
   Next Obligation. by iIntros (A f ? a q ws ->). Qed.
   Next Obligation. by iIntros (A f ? a q ws ->). Qed.
@@ -367,6 +562,9 @@ Section types.
     by apply (inj f), Hc.
   Qed.
   Next Obligation. by iIntros (A f ? a p q ws) "$ _". Qed.
+  Next Obligation. intros. apply is_align_1. Qed.
+  Next Obligation. intros. apply Nat.divide_1_l. Qed.
+  Next Obligation. by iIntros (A f ? a q ws) "_". Qed.
   Solve All Obligations with (intros; apply _).
 
   Global Instance erased_copy A f `{!Inj (=) (=) f} : Copy (erased A f).
@@ -393,6 +591,8 @@ Section types.
     ty_heights := [];
     ty_ghost _ := [];
     ty_code _ := blank;
+    ty_align := 1;
+    ty_bytes _ := [];
   |}.
   Next Obligation. by iIntros (P ?? p [] q ws) "[-> _]". Qed.
   Next Obligation. by iIntros (P ?? p [] q ws) "_". Qed.
@@ -405,6 +605,9 @@ Section types.
     iIntros (P ? HP p [] q1 q2 ws) "[$ H1] [_ H2]".
     rewrite Qp.mul_add_distr_r. iApply (HP with "H1 H2").
   Qed.
+  Next Obligation. intros. apply is_align_1. Qed.
+  Next Obligation. intros. apply Nat.divide_1_l. Qed.
+  Next Obligation. by iIntros (P ?? p [] q ws) "_". Qed.
   Solve All Obligations with (intros; apply _).
 
   Global Instance token_splits P `{!∀ q, Timeless (P q)} `{!Joins P} p :
@@ -426,6 +629,8 @@ Section types.
     ty_heights := [];
     ty_ghost _ := [];
     ty_code _ := blank;
+    ty_align := 1;
+    ty_bytes _ := [];
   |}.
   Next Obligation. by iIntros (P ? [] q ws) "[-> _]". Qed.
   Next Obligation. by iIntros (P ? [] q ws) "_". Qed.
@@ -438,6 +643,9 @@ Section types.
     iIntros (P ? [] p q ws) "($ & %Hp & $) _". iPureIntro.
     etrans; [exact Hp|]. apply Qp.le_add_l.
   Qed.
+  Next Obligation. intros. apply is_align_1. Qed.
+  Next Obligation. intros. apply Nat.divide_1_l. Qed.
+  Next Obligation. by iIntros (P ? [] q ws) "_". Qed.
   Solve All Obligations with (intros; apply _).
 
   (** * A record *)
@@ -493,6 +701,13 @@ Section types.
     | T :: Ts => λ vs, ty_ghost T vs.1 ++ fields_ghost Ts vs.2
     end.
 
+  (** The bytes of a record are the bytes of its fields. *)
+  Fixpoint fields_bytes (Ts : list type) : fields Ts → list (option byte) :=
+    match Ts with
+    | [] => λ _, []
+    | T :: Ts => λ vs, ty_bytes T vs.1 ++ fields_bytes Ts vs.2
+    end.
+
   (** The fields as erased values. An erased field is there whole. *)
   Fixpoint fields_codes (Ts : list type) : fields Ts → list erasure :=
     match Ts with
@@ -512,6 +727,17 @@ Section types.
     - by iIntros (->).
     - iIntros "(%ws1 & %ws2 & -> & H1 & H2)".
       iDestruct (ty_rep_size with "H1") as %?.
+      iDestruct (IH with "H2") as %?. iPureIntro.
+      rewrite length_app. lia.
+  Qed.
+
+  Lemma fields_bytes_size Ts vs q ws :
+    fields_rep Ts vs q ws ⊢ ⌜length (fields_bytes Ts vs) = fields_size Ts⌝.
+  Proof.
+    revert vs ws. induction Ts as [|T Ts IH]; intros vs ws; simpl.
+    - by iIntros (->).
+    - iIntros "(%ws1 & %ws2 & -> & H1 & H2)".
+      iDestruct (ty_bytes_size with "H1") as %?.
       iDestruct (IH with "H2") as %?. iPureIntro.
       rewrite length_app. lia.
   Qed.
@@ -629,6 +855,8 @@ Section types.
     ty_heights := S <$> fields_heights Ts;
     ty_ghost vs := tops (fields_top Ts vs) (fields_ghost Ts vs);
     ty_code := fields_top Ts;
+    ty_align := 1;
+    ty_bytes := fields_bytes Ts;
   |}.
   Next Obligation. intros. apply fields_rep_size. Qed.
   Next Obligation. intros. apply fields_fill_size. Qed.
@@ -651,6 +879,9 @@ Section types.
       specialize (Ht Hne). rewrite /fields_top in Ht. by simplify_eq.
   Qed.
   Next Obligation. intros. apply fields_join. Qed.
+  Next Obligation. intros. apply is_align_1. Qed.
+  Next Obligation. intros. apply Nat.divide_1_l. Qed.
+  Next Obligation. intros. apply fields_bytes_size. Qed.
   Solve All Obligations with (intros; apply _).
 
   Global Instance record_copy Ts : TCForall Copy Ts → Copy (record Ts).
@@ -767,6 +998,14 @@ Section types.
     | c :: cs => content_ghost T c ++ array_ghost T cs
     end.
 
+  (** The bytes of an array are those of its elements, and none for an
+      empty element. *)
+  Fixpoint array_bytes (T : type) (cs : list (content T)) : list (option byte) :=
+    match cs with
+    | [] => []
+    | c :: cs => content_bytes T c ++ array_bytes T cs
+    end.
+
   Lemma array_rep_size T cs q ws :
     array_rep T cs q ws ⊢ ⌜length ws = (length cs * ty_size T)%nat⌝.
   Proof.
@@ -789,6 +1028,18 @@ Section types.
     - by iIntros (->).
     - iIntros "(%ws1 & %ws2 & -> & H1 & H2)".
       iDestruct (content_fill_size with "H1") as %?.
+      iDestruct (IH with "H2") as %?. iPureIntro.
+      rewrite length_app. lia.
+  Qed.
+
+  Lemma array_bytes_size T cs q ws :
+    array_rep T cs q ws ⊢
+    ⌜length (array_bytes T cs) = (length cs * ty_size T)%nat⌝.
+  Proof.
+    revert ws. induction cs as [|c cs IH]; intros ws; simpl.
+    - by iIntros (->).
+    - iIntros "(%ws1 & %ws2 & -> & H1 & H2)".
+      iDestruct (content_bytes_size with "H1") as %?.
       iDestruct (IH with "H2") as %?. iPureIntro.
       rewrite length_app. lia.
   Qed.
@@ -914,6 +1165,8 @@ Section types.
     ty_heights := array_heights T n;
     ty_ghost := array_ghost T;
     ty_code cs := GenNode 0 (content_code T <$> cs);
+    ty_align := ty_align T;
+    ty_bytes cs := array_bytes T cs;
   |}.
   Next Obligation.
     iIntros (T n cs q ws) "[<- H]". iApply (array_rep_size with "H").
@@ -937,6 +1190,11 @@ Section types.
   Qed.
   Next Obligation.
     iIntros (T n cs p q ws) "[$ H1] [_ H2]". iApply (array_join with "H1 H2").
+  Qed.
+  Next Obligation. intros. apply ty_align_ok. Qed.
+  Next Obligation. intros. apply Nat.divide_mul_r, ty_align_size. Qed.
+  Next Obligation.
+    iIntros (T n cs q ws) "[<- H]". iApply (array_bytes_size with "H").
   Qed.
   Solve All Obligations with (intros; apply _).
 

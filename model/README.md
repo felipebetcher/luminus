@@ -883,7 +883,16 @@ ty_empty   : list nat                       the mark of each cell, empty
 ty_heights : list nat                       the levels of each cell
 ty_ghost   : ty_car → list (list erasure)   the erased part, by cell and level
 ty_code    : ty_car → erasure               the erased part, as one value
+ty_align   : nat                            the alignment, a power of two below 2^64
+ty_bytes   : ty_car → list (option byte)    the bytes of a value, none for padding
 ```
+
+`ty_align` divides `ty_size`. `ty_bytes v` has `ty_size` entries: it is
+`to_bytes` of `bytes.lus`, with `None` for `.Uninit`. A `byte` is `Num n`
+or `Piece l k`. The layout of section 5 of `lang.md` is computed in
+`types.v` from sizes and alignments: `struct_offsets`, `struct_size` and
+`struct_align` for a record or a tuple, `tag_offset`, `tag_size` and
+`tag_align` for a type with a tag.
 
 `ty_rep v q ws` says that `ws` are the words of `v` in the program, and
 holds the part `q` of every token `v` holds. An erased field is in the value
