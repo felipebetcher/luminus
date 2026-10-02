@@ -713,6 +713,7 @@ impl Atomic {
             ("before", Erased),
             ("released", Erased),
             ("open", Erased),
+            ("never_held", Erased),
             ("fits", Erased),
             ("cell", Token),
             ("seen", Token),
@@ -864,7 +865,7 @@ impl Hand {
         self.param(&mut body, "by", Is::Word);
         self.param(&mut body, "held", Is::Token);
         let (at, by) = (self.v(&body, "at"), self.v(&body, "by"));
-        let args = self.atomic_args(&body, &[at, by], &[order], &[14, 15, 18], 19);
+        let args = self.atomic_args(&body, &[at, by], &[order], &[15, 16, 19], 20);
         let callee = if sub {
             atomic.fetch_sub
         } else {
@@ -1646,7 +1647,7 @@ impl Hand {
         self.param(&mut body, "held", Is::Token);
         self.param(&mut body, "root", Is::Token);
         let (at, by) = (self.field(&body, "state", 0), by(self, &body));
-        let args = self.atomic_args(&body, &[at, by], &["Relaxed"], &[14, 15, 18], 19);
+        let args = self.atomic_args(&body, &[at, by], &["Relaxed"], &[15, 16, 19], 20);
         let call = self.call(atomic.fetch_add, &args);
         self.bind(&mut body, "did", atomic.fetched, call);
         let (fields, values) = given(self, &body);

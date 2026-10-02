@@ -719,26 +719,28 @@ module std.arc
   item count_rule def after 39
   item open_above def after 40
   item final_at def after 41
-  item no_turn def after 42
-  item Parts def after 43
-  item Left def after 44
-  item Guards def after 45
-  item Inside def after 46
-  item pub Arc def after 47
-  item Seed def after 48
-  item start def after 49
-  item pub new def after 50
-  item pub get def after 51
-  item one_more def after 52
-  item pub clone def after 53
-  item Mine def after 54
-  item alive def after 55
-  item Out def after 56
-  item one_less def after 57
-  item claim def after 58
-  item not_last def after 59
-  item finish def after 60
-  item pub drop def after 61
+  item not_held def after 42
+  item never_held def after 43
+  item no_turn def after 44
+  item Parts def after 45
+  item Left def after 46
+  item Guards def after 47
+  item Inside def after 48
+  item pub Arc def after 49
+  item Seed def after 50
+  item start def after 51
+  item pub new def after 52
+  item pub get def after 53
+  item one_more def after 54
+  item pub clone def after 55
+  item Mine def after 56
+  item alive def after 57
+  item Out def after 58
+  item one_less def after 59
+  item claim def after 60
+  item not_last def after 61
+  item finish def after 62
+  item pub drop def after 63
 module std.mutex
   path std/mutex.lus
   state ok

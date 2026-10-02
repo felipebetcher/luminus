@@ -506,6 +506,22 @@ final_at = function (value: u64, zero: Dec(Eq(value, 0)), at_zero: Eq(nat(value)
     }
 };
 
+// No value of the count is .Held: what an add or a subtract owes of the rule
+// (lang.md 4.10).
+not_held = function (value: u64, zero: Dec(Eq(value, 0)), held: Eq(phase_of(zero), .Held))
+    -> Empty {
+    match zero {
+        .Yes { match held { } }
+        .No { match held { } }
+    }
+};
+
+never_held = function (value: u64) -> Not(Eq(count_rule(value), .Held)) {
+    function (held: Eq(count_rule(value), .Held)) -> Empty {
+        not_held(eq(a = value, b = 0), held)
+    }
+};
+
 // No value of the count is .Held, so a write of the count leaves no Turn. The
 // type of what it leaves is a `match` on its rule, which the two cases reduce.
 no_turn = tracked function (
@@ -1250,6 +1266,7 @@ pub drop = function (
         order = .Release,
         released = none,
         open = open_above(eq(a = count, b = 0), _),
+        never_held = never_held,
         saw = seen_shown,
         did = .Unit,
     );
