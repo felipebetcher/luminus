@@ -1,0 +1,13 @@
+// A binder used once that the body does not use is refused whatever the body
+// is (lang.md 1.1 and 1.3). A hole stands under every variable in scope and
+// only mentions them: its goal is a type. So a value that holds a token, and
+// a token, are not used by a body that is a hole.
+
+(Ref, Access) = std.memory;
+(Valid, to_bytes) = std.bytes;
+
+pub Held = type (at: Ref(u64)) { Held(count: u64, access: Access(at, .Init(count))) };
+
+pub lost = function (at: Ref(u64), item: Held(at), seven: u64) -> Valid(u64, to_bytes(seven)) { _ };   //~ ERROR LUS4001
+pub lost_number = function (at: Ref(u64), item: Held(at)) -> Le(1, 2) { _ };   //~ ERROR LUS4001
+pub lost_access = function (at: Ref(u64), count: u64, access: Access(at, .Init(count))) -> Le(1, 2) { _ };   //~ ERROR LUS4001

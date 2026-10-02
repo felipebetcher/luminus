@@ -1038,6 +1038,16 @@ impl<'a> Walk<'a> {
         rec: u32,
     ) -> Result<Flow, CoreError> {
         let args = self.cx.store().terms(args).to_vec();
+        // A decided hole stands under the variables in scope, and its goal
+        // is a type: what it is given is mentioned and never used, whatever
+        // the class of the variable (`lang.md` 1.1 and 1.3). So a binder
+        // used once that only a hole mentions is not used.
+        if matches!(self.cx.store().term(fun), Some(Term::Decided(_))) {
+            for arg in args {
+                self.count(arg, Class::Zero, rec)?;
+            }
+            return Ok(Flow::Normal);
+        }
         // A top-level callee is a call and no value: a `0 function` may be
         // called where its sizes allow it (`lang.md` 2.2).
         match self.cx.store().term(fun).ok_or(CoreError::BadId)? {

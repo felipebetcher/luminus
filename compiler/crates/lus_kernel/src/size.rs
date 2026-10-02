@@ -396,11 +396,63 @@ const LAYOUT_TYPES: u32 = 4096;
 /// `Thread`, or of a record none of whose fields has a size: each is `None`.
 pub fn layout(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<Option<Layout>, Refusal> {
     let ty = whnf(kernel, ty)?;
-    if (0..cx.depth().0).any(|lvl| matching::mentions(&ty, Lvl(lvl))) {
+    if names_a_local(kernel, cx.depth(), cx.depth(), &ty, LAYOUT_DEPTH)? {
         return Ok(None);
     }
     let mut left = LAYOUT_TYPES;
     lay(kernel, cx, &ty, LAYOUT_DEPTH, &mut left)
+}
+
+/// Whether a type names one of the locals below `locals`, as it is written
+/// (`lang.md` 3.1): in an argument, in an element or a length, or in the
+/// type of a field of a tuple type. A tuple type written under locals holds
+/// them all, so its fields are read one by one, the fields before each
+/// standing as variables from `above` on. A part that is read no further
+/// names a local when it holds one.
+fn names_a_local(
+    kernel: &mut Kernel,
+    locals: Lvl,
+    above: Lvl,
+    ty: &Value,
+    depth: u32,
+) -> Result<bool, Refusal> {
+    let holds = |value: &Value| (0..locals.0).any(|lvl| matching::mentions(value, Lvl(lvl)));
+    if !holds(ty) {
+        return Ok(false);
+    }
+    let Some(depth) = depth.checked_sub(1) else {
+        return Ok(true);
+    };
+    let ty = whnf(kernel, ty)?;
+    let parts: Vec<Value> = match ty.kind() {
+        ValueKind::TupleTy(telescope, _) => {
+            let list = binders(kernel, telescope, Origin::CHECKER)?;
+            let fields = fresh(above, list.len());
+            let count = u32::try_from(list.len()).unwrap_or(u32::MAX);
+            let past = Lvl(above.0.saturating_add(count));
+            for (at, binder) in list.iter().enumerate() {
+                let before = fields.get(..at).unwrap_or(&[]);
+                let field = eval::binder_type(kernel, telescope, binder, before)?;
+                if names_a_local(kernel, locals, past, &field, depth)? {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        }
+        ValueKind::Array(elem, len) => vec![elem.clone(), len.clone()],
+        ValueKind::TypeCon(_, args) => args.to_vec(),
+        ValueKind::Global(_, spine) => match spine.as_slice() {
+            [Elim::App(args)] => args.to_vec(),
+            _ => return Ok(true),
+        },
+        _ => return Ok(true),
+    };
+    for part in &parts {
+        if names_a_local(kernel, locals, above, part, depth)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The layout of the type `ty` as `layout` reads it, with no look at the

@@ -1,0 +1,36 @@
+// `size(T)` and `align(T)` at a closed type are the numbers that the layout
+// gives (lang.md 3.1 and section 5), and no other number: each goal below
+// names the sum of the fields, or the alignment of one field, and is false.
+
+(size, align, Ref) = std.memory;
+
+// Three bytes of padding after `small`, and four at the end: 24 bytes.
+pub Padded = type { Padded(small: u8, middle: u32, wide: u64, last: u16) };
+
+// The erased fields have no bytes: 4 bytes.
+pub Proved = type { Proved(count: u32, below: Lt(nat(count), 10), shadow: 0 u64) };
+
+// A tag, one word, then the widest constructor: 24 bytes.
+pub Shape = type {
+    Empty,
+    Narrow(byte: u8),
+    Wide(low: u64, high: u64),
+};
+
+// The one-word shape has no tag: 8 bytes.
+pub Link = type { End, Next(at: Ref(u64)) };
+
+// A record of records: 40 bytes.
+pub Nested = type { Nested(first: u8, shape: Shape, link: Link) };
+
+pub padded_size: Eq(size(Padded), 15) = _;   //~ ERROR LUS3001
+pub padded_align: Eq(align(Padded), 1) = _;   //~ ERROR LUS3001
+pub tuple_size: Eq(size((a: u8, b: u32, c: u16)), 7) = _;   //~ ERROR LUS3001
+pub proved_size: Eq(size(Proved), 12) = _;   //~ ERROR LUS3001
+pub shape_size: Eq(size(Shape), 17) = _;   //~ ERROR LUS3001
+pub shape_align: Eq(align(Shape), 1) = _;   //~ ERROR LUS3001
+pub link_size: Eq(size(Link), 16) = _;   //~ ERROR LUS3001
+pub nested_size: Eq(size(Nested), 33) = _;   //~ ERROR LUS3001
+
+// The size is 24, and a `count` at or above it may be 25.
+pub inside = function (count: Nat, fits: Le(size(Padded), count)) -> Le(count, 24) { _ };   //~ ERROR LUS3001

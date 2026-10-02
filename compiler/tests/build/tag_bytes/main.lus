@@ -1,0 +1,58 @@
+// The bytes of a type with a tag, read when the program runs (lang.md
+// section 5).
+//
+// A `Shape` is a tag, one word at offset 0 that holds the number of the
+// constructor, then the fields of the constructor at offset 8: 24 bytes, the
+// lowest byte of each number first. The count that `freeze_bytes` takes is
+// checked against `size(Shape)`, so the program is accepted only where the
+// checker gives a `Shape` 24 bytes, and it ends with the tag, 2, only where
+// the program that runs lays a `Shape` out the same way.
+
+(Host, puts, abort) = std.effects;
+(Ref) = std.memory;
+bytes = std.bytes;
+
+Shape = type {
+    Empty,
+    Narrow(byte: u8),
+    Wide(low: u64, high: u64),
+};
+
+// The one-word shape: the address, and zero for `.End`. The count 8 is
+// checked against `size(Link)`.
+Link = type { End, Next(at: Ref(u64)) };
+
+main = function (host: Host) -> (host) {
+    shape: Shape = .Wide(low = 7, high = 9);
+    raw = bytes.bytes_of(at = shape.ref);
+    // The bytes are numbers from here on, and no more a `Shape` to the
+    // checker: the cell is not used again.
+    (values) = bytes.freeze_bytes(count = 24, at = raw);
+    tag = bytes.value(b = raw[0]);
+    match bytes.value(b = raw[8]) == 7 {
+        .Yes { puts(text = "the first field is after the tag"); }
+        .No { puts(text = "the first field is elsewhere"); }
+    };
+    match bytes.value(b = raw[16]) == 9 {
+        .Yes { puts(text = "the second field is after the first"); }
+        .No { puts(text = "the second field is elsewhere"); }
+    };
+    link: Link = .End;
+    word = bytes.bytes_of(at = link.ref);
+    (values = zeros) = bytes.freeze_bytes(count = 8, at = word);
+    folded: u8 = loop (i: u64 = 0, sum: u8 = 0) {
+        .Yes = i < 8 else {
+            .No { sum }
+        };
+        byte = bytes.value(b = word[i]);
+        self(i = i + 1, sum = sum | byte)
+    };
+    match folded == 0 {
+        .Yes { puts(text = "the link of no node is a zero word"); }
+        .No { puts(text = "the link of no node is another word"); }
+    };
+
+    (to = status) = convert(x = tag, sign = .Unsigned, width = .W64);
+    // The process ends here, so the cell is never asked back.
+    match abort(status) { }
+};

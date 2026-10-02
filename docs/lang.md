@@ -3885,7 +3885,13 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   `int_mul` of two terms that are not literals, an
   `int_op` whose `op` is not closed. `size(T)` and `align(T)` at a closed `T` are
   the closed numbers the layouts of section 5 give, and atoms where `T` is
-  not closed (section 2.10). Whoever checks a certificate computes the same
+  not closed (section 2.10). A type is closed when it names no local as
+  it is written: in an argument, in the element or the length of an array,
+  or in the type of a field of a tuple type. So `(low: u8, high: u64)` is
+  closed inside any function, and `Ref(T)` is not where `T` is a parameter.
+  Every closed type that section 5 gives a layout is read: a record, a
+  tuple, a type with a tag, the one-word shape, and what is nested in them.
+  Whoever checks a certificate computes the same
   layout from the same section: `size(u64)` is `8` in every reading of a
   problem. `size(Array(T, n))` is above zero exactly when `n` and
   `size(T)` are: `Lt(0, size(Array(T, n)))` is read as `Lt(0, n)` and `Lt(0,
@@ -6963,7 +6969,7 @@ definition and every tracked function. After that:
   the constructor with none. `Option(Ref(T))` and `Option((at: Ref(T),
   access: Access(at, .Uninit), alloc: Alloc(at)))` are one word, and a
   `match` on one compares with zero. A `Ref` is never zero (section 2.10);
-- every other type with more than one constructor has a tag: one word at
+- every other type that needs a tag (section 3.3) has it as one word at
   offset 0 that holds the number of the constructor, its place in the
   declaration counted from 0. The fields in the program of each constructor
   are laid out as a struct of their own, and every one of these starts at

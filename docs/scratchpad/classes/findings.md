@@ -972,3 +972,9 @@ The library states these, and the model proves another statement or none:
 - **Bytes of an address.** No function names byte `k` of the number of an
   address, so `value` of a `piece` and `freeze_bytes` of a piece have no
   equation. It waits for bytes in the model.
+- **5 and 3.3, a type of several constructors that needs no tag**
+  (its indices leave one constructor at each instance, as `Holds` of
+  `chain.lus`) and has a field in the program: section 5 does not say
+  its layout, and a layout cannot depend on an erased index. The checker
+  leaves its `size` unsure and states no `placed` of it; no test says what
+  the kernel and the backend do.
