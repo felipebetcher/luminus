@@ -366,6 +366,24 @@ fn a_list_of_another_length_is_no_content_of_the_array() {
          pub known = 0 function (xs: List(Content(u64)), k: Nat, is: Eq(length(xs), k)) -> Eq(length(xs), k) {{ array_len(xs, T = u64, n = k) }};\n",
     ));
     assert_eq!(messages(&out), Vec::new());
+    // The length is read through what builds the list, and the arithmetic
+    // of 3.1 decides it from the facts in scope.
+    let out = with_memory(&format!(
+        "{LEN}\
+         pub both = 0 function (xs: List(Content(u64)), ys: List(Content(u64)), i: Nat, j: Nat, a: Eq(length(xs), i), b: Eq(length(ys), j)) -> Eq(length(append(xs, ys)), add(j, i)) {{ array_len(append(xs, ys), T = u64, n = add(j, i)) }};\n\
+         pub longer = 0 function (k: Nat, a: 0 Array(u64, k)) -> Eq(length(append(a, [.Uninit; 2])), add(2, k)) {{ array_len(append(a, [.Uninit; 2]), T = u64, n = add(2, k)) }};\n\
+         pub dropped = 0 function (k: Nat, a: 0 Array(u64, add(k, 3))) -> Eq(length(drop(3, a)), k) {{ array_len(drop(3, a), T = u64, n = k) }};\n\
+         pub taken = 0 function (k: Nat, a: 0 Array(u64, add(k, 3))) -> Eq(length(take(2, a)), 2) {{ array_len(take(2, a), T = u64, n = 2) }};\n\
+         pub written = 0 function (k: Nat, a: 0 Array(u64, k), i: Nat) -> Eq(length(update(a, i, .Uninit)), k) {{ array_len(update(a, i, .Uninit), T = u64, n = k) }};\n\
+         pub full = 0 function (xs: List(u64)) -> Eq(length(contents(xs)), length(xs)) {{ array_len(contents(xs), T = u64, n = length(xs)) }};\n",
+    ));
+    assert_eq!(messages(&out), Vec::new());
+    // `take` truncates: five of an array of `k` are not known to be five.
+    let out = with_memory(&format!(
+        "{LEN}\
+         pub short = 0 function (k: Nat, a: 0 Array(u64, k)) -> Eq(length(take(5, a)), 5) {{ array_len(take(5, a), T = u64, n = 5) }};\n",
+    ));
+    assert_eq!(out.codes(), vec!["LUS2001".to_string()]);
     let out = with_memory(&format!(
         "{LEN}\
          pub unknown = 0 function (xs: List(Content(u64)), k: Nat) -> Eq(length(xs), k) {{ array_len(xs, T = u64, n = k) }};\n",

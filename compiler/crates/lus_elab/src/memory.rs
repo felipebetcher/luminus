@@ -14,8 +14,8 @@
 
 use std::rc::Rc;
 
+use lus_core::check::typing;
 use lus_core::class::Class4;
-use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
 use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TermId};
 use lus_core::nat::BigUint;
@@ -174,82 +174,47 @@ pub fn array_as_content(ctx: &mut Ctx, term: TermId, found: &Value) -> Elab<Opti
 }
 
 /// Whether a list given where an `Array(T, n)` is asked has `n` items
-/// (`lang.md` 2.10): the items of a list written out, the count of
-/// `[e; n]`, or `length` of it, which converts with `n` or is equal to it by
-/// a proof in scope. `cells` is the type of the list.
-pub fn has_the_length(ctx: &mut Ctx, term: TermId, cells: &Value, len: &Value) -> Elab<bool> {
-    let origin = Origin::CHECKER;
-    let mut lengths = Vec::new();
-    match ctx.cx().store().term(term) {
-        Some(Term::List(_, items)) => {
-            let count = ctx.cx().store().terms(items).len();
-            lengths.push(Value::Nat(BigUint::from(count)));
-        }
-        Some(Term::Repeat(_, _, count)) => lengths.push(ctx.eval(count)?),
-        _ => {}
-    }
-    let builtins = *ctx.cx().signature().builtins();
-    if let Some(length) = builtins.length
-        && let Some(item) = crate::twins::list_elem(ctx, cells)?
-    {
-        let of = |ctx: &mut Ctx, item: TermId, list: TermId| -> Elab<Value> {
-            let head = ctx.add(Term::Global(length), origin);
-            let range = ctx.cx_mut().store_mut().add_terms(&[item, list]);
-            let call = ctx.add(Term::App(head, range), origin);
-            ctx.eval(call)
-        };
-        let item = ctx.quote(&item)?;
-        lengths.push(of(ctx, item, term)?);
-        // The contents of some items are as many as the items.
-        if let Some(Term::App(head, args)) = ctx.cx().store().term(term)
-            && let Some(Term::Global(id)) = ctx.cx().store().term(head)
-            && Some(id) == builtins.contents
-            && let [elem, items] = *ctx.cx().store().terms(args)
-        {
-            lengths.push(of(ctx, elem, items)?);
-        }
-    }
+/// (`lang.md` 2.10). Its length is read through what builds it, and is `n`
+/// when the two convert, when a proof in scope says so, or when the decided
+/// arithmetic of 3.1 proves it from the facts in scope. `cells` is the type
+/// of the list.
+pub fn has_the_length(
+    ctx: &mut Ctx,
+    term: TermId,
+    cells: &Value,
+    len: &Value,
+    origin: Origin,
+) -> Elab<bool> {
+    let Some(item) = crate::twins::list_elem(ctx, cells)? else {
+        return Ok(false);
+    };
+    let list = ctx.eval(term)?;
+    let mut locals = ctx.scope_locals();
+    let read = {
+        let (cx, levels) = ctx.core_mut();
+        typing::content_length(cx, levels, &mut locals, &list, &item, 0)?
+    };
+    let Some(read) = read else {
+        return Ok(false);
+    };
     // A length still unknown is the length of the list given.
     if let Value::Flex(..) = ctx.force(len)? {
-        return match lengths.first() {
-            Some(first) => ctx.unify(origin, first, len).map(|()| true),
-            None => Ok(false),
-        };
+        return ctx.unify(origin, &read, len).map(|()| true);
     }
-    let mut equations = Vec::new();
-    if let Some(eq) = builtins.eq {
-        let types: Vec<Value> = ctx.locals().iter().map(|local| local.ty.clone()).collect();
-        for ty in types {
-            if let Value::TypeCon(id, args) = ctx.force(&ty)?
-                && id == eq
-                && let [_, left, right] = args.as_ref()
-            {
-                equations.push((left.clone(), right.clone()));
-            }
-        }
-    }
-    let at = ConvAt {
-        depth: ctx.depth(),
-        mode: ConvMode::Full,
-        origin,
-    };
-    let same = |ctx: &mut Ctx, one: &Value, other: &Value| -> Elab<bool> {
+    let decided = {
         let (cx, levels) = ctx.core_mut();
-        Ok(convert(cx, levels, at, one, other, &mut NoSolving)?.is_equal())
+        typing::has_length(cx, levels, &mut locals, &list, &item, len, 0)?
     };
-    for length in &lengths {
-        if same(ctx, length, len)? {
-            return Ok(true);
-        }
-        for (left, right) in &equations {
-            if (same(ctx, left, length)? && same(ctx, right, len)?)
-                || (same(ctx, left, len)? && same(ctx, right, length)?)
-            {
-                return Ok(true);
-            }
-        }
+    if decided {
+        return Ok(true);
     }
-    Ok(false)
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(eq), Some(nat)) = (builtins.eq, builtins.nat) else {
+        return Ok(false);
+    };
+    let nat = Value::TypeCon(nat, Rc::from(Vec::new()));
+    let goal = Value::TypeCon(eq, Rc::from(vec![nat, read, len.clone()]));
+    Ok(matches!(ctx.ask(&goal, origin)?, Asked::Proved(_)))
 }
 
 // ---- the locals with an address ----------------------------------------------------

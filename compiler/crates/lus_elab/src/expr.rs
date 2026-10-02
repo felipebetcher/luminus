@@ -93,13 +93,13 @@ fn check_form(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
         return Ok(term);
     }
     // An array in an erased position is the list of the contents of its
-    // cells, so a constructor there is one of that list (`lang.md` 2.10).
-    let ctor = match ctx.expr(expr) {
-        Expr::Ctor(_) => true,
-        Expr::Call { head, .. } => matches!(ctx.expr(head), Expr::Ctor(_)),
-        _ => false,
-    };
-    if ctor && let Some((cells, len)) = crate::memory::content_of_array(ctx, expected)? {
+    // cells, so a constructor, a call, a `match` and a block there are
+    // checked as that list, and owe its length (`lang.md` 2.10).
+    if matches!(
+        ctx.expr(expr),
+        Expr::Ctor(_) | Expr::Call { .. } | Expr::Match { .. } | Expr::Block { .. }
+    ) && let Some((cells, len)) = crate::memory::content_of_array(ctx, expected)?
+    {
         let origin = ctx.origin_of_expr(expr);
         let term = check(ctx, expr, &cells)?;
         return array_of_length(ctx, term, &cells, &len, expected, origin);
@@ -297,7 +297,16 @@ fn array_of_length(
     expected: &Value,
     origin: Origin,
 ) -> Elab<TermId> {
-    if crate::memory::has_the_length(ctx, term, cells, len)? {
+    // A term that is an array itself is compared as any value is, so that
+    // two lengths that differ as written are cast (`lang.md` 3.4).
+    let mut locals = ctx.scope_locals();
+    let (cx, levels) = ctx.core_mut();
+    if let Ok(found) = lus_core::check::typing::type_of(cx, levels, &mut locals, term)
+        && matches!(ctx.force(&found)?, Value::Array(_))
+    {
+        return check_against(ctx, term, &found, expected, origin);
+    }
+    if crate::memory::has_the_length(ctx, term, cells, len, origin)? {
         return Ok(term);
     }
     Err(ElabError::Mismatch(

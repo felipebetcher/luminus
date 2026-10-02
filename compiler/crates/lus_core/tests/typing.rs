@@ -2945,14 +2945,17 @@ fn empty_cells(c: &mut Cells, count: usize) -> TermId {
 }
 
 /// The type of the list of the one item `item`, written at the element
-/// type `Array(u64, 2)`: the item is checked against the array.
+/// type `Array(u64, 2)`, under one variable of type `List(Content(u64))`:
+/// the item is checked against the array.
 fn as_an_array_of_two(item: impl FnOnce(&mut Cells) -> TermId) -> Result<Value, CoreError> {
     let mut c = cells();
     let two = c.m.b.nat_lit(2);
     let array = c.m.b.array(c.m.u64_ty, two);
+    let cell = c.m.cell_of(c.m.u64_ty);
+    let cells = c.m.list_of(cell);
     let item = item(&mut c);
     let list = c.m.b.list(array, &[item]);
-    let (mut cx, mut levels, mut locals) = twin_scope(c, &[]);
+    let (mut cx, mut levels, mut locals) = twin_scope(c, &[(cells, None)]);
     type_of(&mut cx, &mut levels, &mut locals, list)
 }
 
@@ -2965,15 +2968,29 @@ fn a_list_of_contents_is_an_array_only_at_its_length() {
     assert_eq!(found.err(), Some(CoreError::Malformed));
     let found = as_an_array_of_two(|c| empty_cells(c, 0));
     assert_eq!(found.err(), Some(CoreError::Malformed));
-    // A list whose length nothing decides is no array.
+    // The items written out are counted, whatever they end in.
+    let two_more = |c: &mut Cells, tail: TermId| {
+        let cell = c.m.cell_of(c.m.u64_ty);
+        let empty = c.m.uninit_of(c.m.u64_ty);
+        let cons = c.m.b.ctor(c.m.cons);
+        let one = c.m.b.app(cons, &[cell, empty, tail]);
+        let cons = c.m.b.ctor(c.m.cons);
+        c.m.b.app(cons, &[cell, empty, one])
+    };
     let found = as_an_array_of_two(|c| {
         let cell = c.m.cell_of(c.m.u64_ty);
-        let cells = c.m.list_of(cell);
-        let two = empty_cells(c, 2);
-        let body = c.m.b.var(0);
-        let opaque = c.m.b.binder(Mark::Many, "cells", cells);
-        let held = c.m.b.lam(&[opaque], body);
-        c.m.b.app(held, &[two])
+        let nil = c.m.b.ctor(c.m.nil);
+        let nil = c.m.b.app(nil, &[cell]);
+        two_more(c, nil)
+    });
+    assert_eq!(found.err(), None);
+    // A list whose length nothing decides is no array, and neither is one
+    // that is two items longer.
+    let found = as_an_array_of_two(|c| c.m.b.var(0));
+    assert_eq!(found.err(), Some(CoreError::Malformed));
+    let found = as_an_array_of_two(|c| {
+        let tail = c.m.b.var(0);
+        two_more(c, tail)
     });
     assert_eq!(found.err(), Some(CoreError::Malformed));
 }
