@@ -152,7 +152,7 @@
             (path
               (name bytes)
               value_at_bytes_of)
-            (arg
+            (arg at
               (address_of
                 (name word)))))
         (let
