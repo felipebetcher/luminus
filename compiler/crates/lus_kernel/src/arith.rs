@@ -1558,6 +1558,10 @@ impl Translation {
             builtins.size,
             builtins.align,
             builtins.nat_of_u64,
+            // A `bitwise` is an atom at any width (`lang.md` 3.1): its body
+            // counts down a closed width and would be read as a sum of
+            // bits, so the call is kept where it stands.
+            builtins.bitwise,
         ];
         // A call of one of those that no rule read is as it stands.
         if is_call_of(value, &heads) {
