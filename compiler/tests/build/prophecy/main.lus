@@ -1,0 +1,195 @@
+// A prophecy: main says what a load will find before the load runs.
+//
+// The flag is a local of main, made atomic, as in `examples/flag.lus`: 0 is
+// .Held and every other value is .Final, and a second thread stores 7 in it.
+// main loads the flag once, while that thread runs. The load finds 0 or 7,
+// and nothing in the program says which before it runs.
+//
+// A prophecy says it (lang.md 4.9). `prophecy.new` gives an erased list, the
+// values the prophecy will be resolved with. `first` reads the list, so
+// `will` is the value that the load is going to find, named before the other
+// thread is spawned. `look` loads, and resolves the prophecy with the value
+// loaded, beside the load, while the invariant is open: its type says that
+// the list starts with that value. So what main got is `will`, which `kept`
+// proves.
+//
+// `will` is erased: no code holds it, and the program does not branch on it.
+// `resolve` runs and is no instruction (lang.md section 5).
+//
+// The program exits with the flag after the join, 7.
+
+atomic = std.atomic;
+threads = std.threads;
+invariant = std.invariant;
+prophecy = std.prophecy;
+(Name) = std.ghost;
+(Ref, Access) = std.memory;
+(Host, exit, abort) = std.effects;
+(ThreadId, RootMask, Mask, Invariant, Stake) = std.invariant;
+(Phase, Write, Cell, Seen, Turn, none) = std.atomic;
+(Prophecy) = std.prophecy;
+
+// The rule of the flag.
+phase = function (value: u64) -> Phase {
+    match eq(a = value, b = 0) {
+        .Yes { .Held }
+        .No { .Final }
+    }
+};
+
+// The content of the invariant: the flag, with its state and its last write.
+Flag = function (at: Ref(u64), id: Name) -> tracked Type {
+    (value: 0 u64, w: Write, cell: Cell(at, id, phase, value, w))
+};
+
+// Makes the flag atomic and puts it in a new invariant. Nothing here runs.
+start = tracked function (
+    at: Ref(u64),
+    thread: ThreadId,
+    bound: Nat,
+    above: Lt(1, bound),
+    access: Access(at, 0),
+    mask: Mask(thread, bound),
+) -> (
+    id: Name,
+    name: Name,
+    first: Write,
+    shared: Invariant(name, Flag(at, id), .Atomic, 1),
+    stake: Stake(name, 1),
+    seen: Seen(at, id, 1),
+    turn: Turn(at, id, first),
+    mask,
+) {
+    (id = flag_id, w = written, published = nothing, turn = held) = atomic.share(
+        at,
+        rule = phase,
+        P = Unit,
+    );
+    atomic.at_objective(kept = nothing);
+    (name = made, handle = fact) = invariant.create(
+        P = function (name) { Flag(at, flag_id) },
+        Left = function (name) { Stake(name, 1) },
+        Kept = (cell: Cell(at, flag_id, phase, 0, written)),
+        kind = .Atomic,
+        level = 1,
+        fill = function () { },
+    );
+    (id = flag_id, name = made, first = written, shared = fact, turn = held)
+};
+
+// What the thread that sets the flag is spawned with.
+Setter = (
+    at: Ref(u64),
+    id: Name,
+    name: Name,
+    first: Write,
+    shared: Invariant(name, Flag(at, id), .Atomic, 1),
+    stake: Stake(name, 1/2),
+    seen: Seen(at, id, 1/2),
+    turn: Turn(at, id, first),
+);
+
+Back = function (state: Setter) -> Type {
+    (stake: Stake(state.name, 1/2), seen: Seen(state.at, state.id, 1/2))
+};
+
+// One store of 7, at .Release. A write of 7 leaves no Turn: 7 is .Final.
+set = function (state: Setter, thread: ThreadId, host: Host, root: RootMask(thread))
+    -> (host, root, result: Back(state)) {
+    (at = flag, shared = fact) = state;
+    invariant.take_mask(bound = 2);
+    (saw = start_view) = atomic.in_none();
+    invariant.open(handle = fact);
+    (same = is_last) = atomic.turn_last(at = flag);
+    .Refl = is_last;
+    // The one atomic instruction.
+    (seen = lent, saw = here, turn = spent) = atomic.store(
+        at = flag,
+        value = 7,
+        order = .Release,
+        released = none,
+        saw = start_view,
+        did = .Unit,
+    );
+    invariant.close(handle = fact);
+    atomic.at_elim(saw = here, kept = lent);
+    atomic.at_objective(kept = spent);
+    invariant.give_mask();
+};
+
+// The first value of a list, and 0 where it has none.
+first = 0 function (values: List(u64)) -> u64 {
+    match values {
+        .Nil { 0 }
+        .Cons(head, _) { head }
+    }
+};
+
+// One load of the flag, which resolves the prophecy with the value loaded.
+// `told` says what the list was: it starts with `got`.
+look = function (
+    at: Ref(u64),
+    id: Name,
+    name: Name,
+    seer: Name,
+    values: 0 List(u64),
+    thread: ThreadId,
+    bound: Nat,
+    shared: Invariant(name, Flag(at, id), .Atomic, 1),
+    above: Lt(1, bound),
+    stake: Stake(name, _),
+    seen: Seen(at, id, _),
+    oracle: Prophecy(seer, values),
+    mask: Mask(thread, bound),
+) -> (
+    got: u64,
+    rest: 0 List(u64),
+    told: Eq(values, .Cons(got, rest)),
+    stake,
+    seen,
+    oracle: Prophecy(seer, rest),
+    mask,
+) {
+    (saw = start_view) = atomic.in_none();
+    invariant.open(handle = shared);
+    // The one atomic instruction.
+    (got, seen = lent, saw = here) = atomic.load(at, order = .Acquire, saw = start_view);
+    // No instruction: the value loaded is the next of the prophecy.
+    (rest = later, same = said) = prophecy.resolve(value = got);
+    invariant.close(handle = shared);
+    atomic.at_elim(saw = here, kept = lent);
+    (got, rest = later, told = said)
+};
+
+// What `look` found is what was said before it ran.
+kept = function (values: List(u64), got: u64, rest: List(u64), told: Eq(values, .Cons(got, rest)))
+    -> Eq(first(values), got) {
+    .Refl = told;
+    .Refl
+};
+
+main = function (host: Host) -> (host) {
+    done: u64 = 0;
+    invariant.take_mask(bound = 2);
+    (first = written, shared = fact) = start(at = done.ref);
+    // The values the prophecy will be resolved with, and the first of them:
+    // what the load below finds. No thread but this one runs yet.
+    (values = future) = prophecy.new(V = u64);
+    will: 0 u64 = first(future);
+    .Ok(value = worker) = threads.spawn(
+        state = (at = done.ref, first = written, shared = fact),
+        run = set,
+    ) else {
+        .Error { match abort(status = 1) { } }
+    };
+    // The load: 0 where it comes before the store, 7 where it comes after.
+    (got, rest = later, told = said) = look(at = done.ref, shared = fact);
+    // Whichever it is, it is `will`.
+    as_said: 0 Eq(will, got) = kept(said);
+    prophecy.end();
+    threads.join(thread = worker);
+    invariant.cancel(handle = fact);
+    atomic.unshare(at = done.ref);
+    invariant.give_mask();
+    exit(status = done);
+};
