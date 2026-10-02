@@ -706,13 +706,7 @@ impl Decide<'_> {
                 made
             }
             Some(Shape::Equality { ty, left, right }) => {
-                let goal = (&ty, &left, &right);
-                let mut made = self.equality_hole(cx, levels, &scope, goal, parts)?;
-                if made.is_err() && self.constructor_steps(cx, levels, &mut scope, true)? {
-                    scope.read_again();
-                    made = self.equality_hole(cx, levels, &scope, goal, parts)?;
-                }
-                made
+                self.equality_hole(cx, levels, &scope, (&ty, &left, &right), parts)?
             }
             Some(Shape::NotEquality) => Err(Box::new(HoleError {
                 code: codes::EQUALITY_HOLE_FAILS,
@@ -1290,6 +1284,17 @@ impl Decide<'_> {
         if !run.closure.same(from, to) {
             self.arithmetic_leaves(cx, levels, scope, &mut run, (left, right))?;
         }
+        // The constructors that this closure makes equal say what a
+        // hypothesis between them would (`lang.md` 3.2).
+        if !run.closure.same(from, to)
+            && let Some(absurd) = self.constructors_of_the_closure(cx, levels, scope, &mut run)?
+        {
+            let arity = u32::try_from(parts.names.len()).unwrap_or(u32::MAX);
+            if scope.depth == Lvl(arity) {
+                let stated = equation(cx, ty, left, right);
+                return Ok(Some(Ok(no_branch(cx, scope.depth, absurd, &stated)?)));
+            }
+        }
         if run.closure.same(from, to)
             && let Some(term) = proof(
                 cx,
@@ -1305,7 +1310,9 @@ impl Decide<'_> {
             // that is a function type to an equality would need the
             // parameters of that type as well, which nothing writes.
             let arity = u32::try_from(parts.names.len()).unwrap_or(u32::MAX);
-            if scope.depth == Lvl(arity) {
+            if scope.depth == Lvl(arity)
+                && self.proves_at(cx, levels, &mut run, term, (ty, left, right))?
+            {
                 return Ok(Some(Ok(term)));
             }
         }
@@ -1318,6 +1325,35 @@ impl Decide<'_> {
             scope,
             (ty, left, right),
         )?)))
+    }
+
+    /// Whether the chain the closure gives is a proof of the goal at the
+    /// type the goal is stated at. The closure merges two terms whatever
+    /// type the hypothesis that equates them is stated at, and the chain has
+    /// the type of its steps: a hypothesis at `List(Content(T))` between two
+    /// erased arrays proves nothing at `Array(T, n)` (`lang.md` 2.10 and
+    /// 3.2). A chain whose type the core cannot read is left to the passes
+    /// that check the definition.
+    fn proves_at(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        run: &mut Run,
+        term: TermId,
+        goal: (&Value, &Value, &Value),
+    ) -> Result<bool, CoreError> {
+        let Ok(found) = type_of(cx, levels, &mut run.locals, term) else {
+            return Ok(true);
+        };
+        let Some((at_type, _, _)) = sides_of_equation(cx, &found)? else {
+            return Ok(true);
+        };
+        let at = ConvAt {
+            depth: run.depth,
+            mode: ConvMode::Full,
+            origin: Origin::CHECKER,
+        };
+        Ok(convert(cx, levels, at, &at_type, goal.0, &mut NoSolving)?.is_equal())
     }
 
     /// A goal `NoSize(T)` (`lang.md` 3.3).
@@ -5092,12 +5128,24 @@ impl Decide<'_> {
                     matches!(one, Value::Ctor(..)),
                     matches!(two, Value::Ctor(..)),
                 ) {
-                    (true, true) => queue.push(Built {
-                        ty,
-                        left: one,
-                        right: two,
-                        proof: fact.value.clone(),
-                    }),
+                    // A branch says its scrutinee is the constructor it took:
+                    // where the scrutinee is defined as that, the two sides
+                    // are one value and say nothing.
+                    (true, true) => {
+                        let at = ConvAt {
+                            depth: scope.depth,
+                            mode: ConvMode::Full,
+                            origin: Origin::CHECKER,
+                        };
+                        if !convert(cx, levels, at, &one, &two, &mut NoSolving)?.is_equal() {
+                            queue.push(Built {
+                                ty,
+                                left: one,
+                                right: two,
+                                proof: fact.value.clone(),
+                            });
+                        }
+                    }
                     (true, false) => lone.push((former, ty, one)),
                     (false, true) => lone.push((former, ty, two)),
                     (false, false) => {}
@@ -5133,32 +5181,30 @@ impl Decide<'_> {
                 let Some(value) = value_of(cx, scope.depth, term) else {
                     continue;
                 };
-                new = true;
-                added = true;
-                // The decided hole holds the fact as it holds the steps of
-                // the contents: after the hypotheses of the scope where it
-                // names no parameter of the goal.
-                let held = match scope.depth == scope.arity {
-                    true => Some(term),
+                // The decided hole holds the fact, with its proof, after
+                // the hypotheses of the scope: who checks the hole reads it
+                // there (`lang.md` 3.1). One that names a parameter of the
+                // goal cannot be written there, so it is not read at all.
+                let term = match scope.depth == scope.arity {
+                    true => term,
                     false => match quote(cx, scope.arity, &value, QuoteMode::Folded) {
-                        Ok(term) => Some(term),
-                        Err(CoreError::BadId) => None,
+                        Ok(term) => term,
+                        Err(CoreError::BadId) => continue,
                         Err(error) => return Err(error),
                     },
                 };
-                let fact = Fact {
-                    text,
-                    term: held.unwrap_or(term),
-                    value,
-                    ty,
-                };
-                match held {
-                    Some(_) => {
-                        scope.facts.insert(scope.held, fact);
-                        scope.held = scope.held.saturating_add(1);
-                    }
-                    None => scope.facts.push(fact),
-                }
+                new = true;
+                added = true;
+                scope.facts.insert(
+                    scope.held,
+                    Fact {
+                        text,
+                        term,
+                        value,
+                        ty,
+                    },
+                );
+                scope.held = scope.held.saturating_add(1);
             }
             // What the new equations make equal is read in the next round.
             if !new || made >= MAX_CONSTRUCTOR_STEPS {
@@ -5203,14 +5249,124 @@ impl Decide<'_> {
         };
         scope.noting.replace(outer);
         let (mut run, nodes) = nodes?;
+        equal_pairs(cx, &mut run, lone, &nodes, &mut BTreeSet::new(), queue)
+    }
+
+    /// What the constructors say of the values that one closure makes
+    /// equal, read into that closure: each equation of two fields is merged
+    /// with its proof, until nothing new is equal. It gives the proof of
+    /// `Empty` where two constructors are equal.
+    fn constructors_of_the_closure(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        run: &mut Run,
+    ) -> Result<Option<TermId>, CoreError> {
+        let builtins = *cx.signature().builtins();
+        if builtins.cong.is_none() || builtins.empty.is_none() {
+            return Ok(None);
+        }
+        let mut lone: Vec<(TypeConId, Value, Value)> = Vec::new();
+        for fact in &scope.facts {
+            let Some((ty, left, right)) = sides_of_equation(cx, &fact.ty)? else {
+                continue;
+            };
+            let written = |cx: &mut Cx, side: &Value| {
+                force_at_with(cx, side.clone(), 0, Unfolding::No)
+                    .map(|side| matches!(side, Value::Ctor(..)))
+            };
+            if !written(cx, &left)? && !written(cx, &right)? {
+                continue;
+            }
+            let Some(former) = constructed_type(cx, &builtins, &ty)? else {
+                continue;
+            };
+            for side in [left, right] {
+                let side = force_at_with(cx, side, 0, Unfolding::Yes)?;
+                if matches!(side, Value::Ctor(..)) {
+                    lone.push((former, ty.clone(), side));
+                }
+            }
+        }
+        let pairs = lone.iter().enumerate().any(|(at, (former, _, _))| {
+            lone.iter()
+                .skip(at.saturating_add(1))
+                .any(|(other, _, _)| other == former)
+        });
+        if !pairs {
+            return Ok(None);
+        }
+        let mut nodes = Vec::with_capacity(lone.len());
+        for (_, _, value) in &lone {
+            nodes.push(run.add(cx, levels, run.depth, value)?);
+        }
+        let mut done = BTreeSet::new();
+        let mut made = 0usize;
+        for _ in 0..MAX_CONSTRUCTOR_ROUNDS {
+            let mut queue: Vec<Built> = Vec::new();
+            equal_pairs(cx, run, &lone, &nodes, &mut done, &mut queue)?;
+            let mut found: Vec<(Value, TermId, String)> = Vec::new();
+            while let Some(built) = queue.pop() {
+                if made >= MAX_CONSTRUCTOR_STEPS {
+                    break;
+                }
+                made = made.saturating_add(1);
+                self.constructor_step(cx, levels, scope, built, &mut queue, &mut found)?;
+            }
+            let mut merged = false;
+            for (ty, term, _) in found {
+                let Some((_, left, right)) = sides_of_equation(cx, &ty)? else {
+                    // No equation: it is the `Empty` of two constructors.
+                    return Ok(Some(term));
+                };
+                let (Some(one), Some(two)) = (
+                    run.add(cx, levels, run.depth, &left)?,
+                    run.add(cx, levels, run.depth, &right)?,
+                ) else {
+                    continue;
+                };
+                if run.closure.same(one, two) {
+                    continue;
+                }
+                let at = u32::try_from(run.reasons.hypotheses.len()).unwrap_or(u32::MAX);
+                run.reasons.hypotheses.push(term);
+                run.closure.merge(one, two, Reason::Hypothesis(at));
+                merged = true;
+            }
+            if !merged {
+                break;
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// The pairs of values written with a constructor that a closure makes
+/// equal and that were not read yet, each as an equation with the proof the
+/// closure gives.
+fn equal_pairs(
+    cx: &mut Cx,
+    run: &mut Run,
+    lone: &[(TypeConId, Value, Value)],
+    nodes: &[Option<Node>],
+    done: &mut BTreeSet<(usize, usize)>,
+    queue: &mut Vec<Built>,
+) -> Result<(), CoreError> {
+    {
         for (at, (former, ty, left)) in lone.iter().enumerate() {
             for (other, (theirs, _, right)) in lone.iter().enumerate().skip(at.saturating_add(1)) {
                 let (Some(Some(one)), Some(Some(two))) = (nodes.get(at), nodes.get(other)) else {
                     continue;
                 };
-                if former != theirs || one == two || !run.closure.same(*one, *two) {
+                if former != theirs
+                    || one == two
+                    || done.contains(&(at, other))
+                    || !run.closure.same(*one, *two)
+                {
                     continue;
                 }
+                done.insert((at, other));
                 let Some(term) = proof(
                     cx,
                     &mut run.closure,
@@ -5236,7 +5392,9 @@ impl Decide<'_> {
         }
         Ok(())
     }
+}
 
+impl Decide<'_> {
     /// One equation between two values written with a constructor: `Empty`
     /// where the constructors differ, and the equation of each pair of
     /// fields where they are one.
@@ -5259,11 +5417,6 @@ impl Decide<'_> {
         };
         let depth = scope.depth;
         let proof = quote(cx, depth, &built.proof, QuoteMode::Folded)?;
-        let shown = self.show(
-            cx,
-            scope,
-            &equation(cx, &built.ty, &built.left, &built.right),
-        )?;
         if one != two {
             // match proof { }: no constructor of `Eq` fits two constructors.
             let motive = cx.store_mut().add(Term::TypeCon(empty), Origin::CHECKER);
@@ -5280,7 +5433,7 @@ impl Decide<'_> {
             found.push((
                 Value::TypeCon(empty, Vec::new().into()),
                 term,
-                format!("two constructors in `{shown}`"),
+                "an equation between two constructors".to_string(),
             ));
             return Ok(());
         }
@@ -5402,7 +5555,7 @@ impl Decide<'_> {
             found.push((
                 equation(cx, &part, first, second),
                 term,
-                format!("the field `{name}` of `{shown}`"),
+                format!("the field `{name}` of an equation between two constructors"),
             ));
             // A field written with a constructor says the same of its own
             // fields.
@@ -5433,9 +5586,9 @@ impl Decide<'_> {
         stated: &Value,
         parts: &Parts,
     ) -> Result<Option<TermId>, CoreError> {
-        let Some(empty) = cx.signature().builtins().empty else {
+        if cx.signature().builtins().empty.is_none() {
             return Ok(None);
-        };
+        }
         let arity = u32::try_from(parts.names.len()).unwrap_or(u32::MAX);
         if scope.depth != Lvl(arity) {
             return Ok(None);
@@ -5452,23 +5605,35 @@ impl Decide<'_> {
             return Ok(None);
         };
         let scrutinee = quote(cx, scope.depth, &absurd, QuoteMode::Folded)?;
-        let motive = quote(
-            cx,
-            Lvl(scope.depth.0.saturating_add(1)),
-            stated,
-            QuoteMode::Folded,
-        )?;
-        let branches = cx.store_mut().add_branches(&[]);
-        let id = cx.store_mut().add_match(MatchData {
-            scrutinee,
-            type_con: Some(empty),
-            motive_name: NO_NAME,
-            motive,
-            branches,
-            default: None,
-        });
-        Ok(Some(cx.store_mut().add(Term::Match(id), Origin::CHECKER)))
+        Ok(Some(no_branch(cx, scope.depth, scrutinee, stated)?))
     }
+}
+
+/// The `match` with no branch on a proof of `Empty`, at the type `stated`:
+/// the proof of any goal under a contradiction (`lang.md` 3.2).
+fn no_branch(
+    cx: &mut Cx,
+    depth: Lvl,
+    scrutinee: TermId,
+    stated: &Value,
+) -> Result<TermId, CoreError> {
+    let empty = cx.signature().builtins().empty;
+    let motive = quote(
+        cx,
+        Lvl(depth.0.saturating_add(1)),
+        stated,
+        QuoteMode::Folded,
+    )?;
+    let branches = cx.store_mut().add_branches(&[]);
+    let id = cx.store_mut().add_match(MatchData {
+        scrutinee,
+        type_con: empty,
+        motive_name: NO_NAME,
+        motive,
+        branches,
+        default: None,
+    });
+    Ok(cx.store_mut().add(Term::Match(id), Origin::CHECKER))
 }
 
 /// The value a metavariable takes for a proof written under its binders:
@@ -5495,7 +5660,7 @@ fn constructed_type(
     let Value::TypeCon(id, _) = force_at_with(cx, ty.clone(), 0, Unfolding::Yes)? else {
         return Ok(None);
     };
-    if builtins.nat == Some(id) || builtins.eq == Some(id) {
+    if builtins.nat == Some(id) || builtins.int == Some(id) || builtins.eq == Some(id) {
         return Ok(None);
     }
     let Some(decl) = cx.signature().type_con(id) else {

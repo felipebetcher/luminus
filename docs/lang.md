@@ -4616,9 +4616,20 @@ scope, and the hypothesis `Eq(e, .C(fields))` of each branch (section 2.6).
 - Both hold of what the closure makes equal: where the hypotheses say
   `Eq(e, .Some(a))` and `Eq(e, .Some(b))`, the two values written with a
   constructor are equal, and their equation is read as a hypothesis is.
-- Both are of a `type` with no index, and of no other term. `Nat` is read
-  by 3.1. A function call is not injective: `Eq(f(a), f(b))` says nothing of
-  `a` and `b`.
+- Both are of a `type` with no index, and of no other term. `Nat` and `Int`
+  are read by 3.1, which knows their constructors as numbers. A function
+  call is not injective: `Eq(f(a), f(b))` says nothing of `a` and `b`.
+- What the constructors say of a hypothesis of the scope is a fact of the
+  scope, with its proof: a `decided` term of 3.1 that reads it holds it as
+  it holds any hypothesis, so who checks the term reads the same problem.
+  A parameter of a goal that is a function type is read as it stands, and
+  its constructors say nothing more: no fact of the scope names a parameter.
+- The chain proves the goal at the type the goal is stated at. The closure
+  makes two terms equal whatever type a hypothesis states it at, and an
+  erased array is also a `List(Content(T))` (section 2.10): a hypothesis
+  between two arrays at that type proves nothing at `Array(T, n)`, and the
+  goal is not decided by it. `array_eq` of the prelude goes from one to the
+  other.
 - A call of `bitwise` is read as it is written, and is not computed: it is
   the atom that 3.1 reads it as. Two of them are equal when their arguments
   are.

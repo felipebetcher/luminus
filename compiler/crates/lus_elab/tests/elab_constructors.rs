@@ -228,3 +228,62 @@ main = function (a: u64, b: u64, c: u64, h: Eq(Option.Some(value = a), Option.So
     );
     refused(&out, "LUS3002", "");
 }
+
+/// The equation of a field is a hypothesis of 3.1 that the decided term
+/// holds: the kernel reads the same problem.
+#[test]
+fn a_field_equation_is_a_hypothesis_of_decided_arithmetic() {
+    accepted(&with(
+        "\
+main = function (n: u64, m: u64, h: Eq(Option.Some(value = n), Option.Some(value = m)))
+    -> Le(nat(n), nat(m)) {
+    _
+};
+",
+    ));
+}
+
+/// A parameter of a goal that is a function type is read as it stands: its
+/// constructors add no fact, and the goal is refused by the checker.
+#[test]
+fn a_parameter_of_the_goal_is_not_read_by_its_constructors() {
+    let out = with(
+        "\
+main = function (n: u64, m: u64) -> Unit {
+    step: 0 function (h: Eq(Option.Some(value = n), Option.Some(value = m)))
+        -> Le(nat(n), nat(m)) = _;
+    .Unit
+};
+",
+    );
+    refused(&out, "LUS3001", "");
+}
+
+/// `Int` is read by 3.1: a quotient by a literal owes `NotZero(2)`, whose
+/// parameter is an equation between two integers written with a
+/// constructor, and the kernel reads the problem the checker read.
+#[test]
+fn an_equation_between_integers_is_left_to_decided_arithmetic() {
+    accepted(&with(
+        "\
+main = function (x: i32) -> i32 {
+    x / 2 + x % 2
+};
+",
+    ));
+}
+
+/// A hypothesis between two erased arrays at `List(Content(T))` proves
+/// nothing at `Array(T, n)`: the chain has the type of its steps.
+#[test]
+fn a_hypothesis_at_another_type_does_not_prove_the_goal() {
+    let out = with(
+        "\
+main = function (T: Type, n: Nat, a: 0 Array(T, n), b: 0 Array(T, n),
+                 same: Eq(a, b, T = List(Content(T)))) -> Eq(a, b) {
+    .Refl
+};
+",
+    );
+    refused(&out, "LUS2001", "");
+}
