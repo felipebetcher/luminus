@@ -266,7 +266,11 @@ pub fn in_scope(ctx: &mut Ctx, site: &HoleSite, goal: Option<&Value>) -> InScope
     for (at, local, spoken) in stated {
         // The tuple the call gave holds the same facts as its fields, which
         // are locals of their own.
-        if !crate::tokens::is_goal_form(ctx, at, &local, &defs) {
+        // The fact of two tokens that are apart is a function type, which
+        // a value reads as it is: it is a hypothesis all the same
+        // (`lang.md` 3.2).
+        let apart = spoken == Spoken::Value && matches!(ctx.force(&local.ty), Ok(Value::Pi(..)));
+        if !apart && !crate::tokens::is_goal_form(ctx, at, &local, &defs) {
             continue;
         }
         let slot = match spoken {

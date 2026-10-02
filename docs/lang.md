@@ -4595,7 +4595,9 @@ range is brought to an address inside the array by the three laws of addresses
 of `memory.lus` (section 2.10), which the checker states where it cuts. Two
 addresses are **apart** when
 the closure holds `Not(Eq(p, q))`, which the facts the checker states of the
-tokens in scope give (section 4.6); or when they are two cells of one array at
+tokens in scope give (section 4.6): `apart` of two accesses is stated where
+the question names the address of each, in itself or through a hypothesis;
+or when they are two cells of one array at
 indices 3.1 decides different, or two ranges of one array that 3.1 decides do
 not overlap; or when they are the names of two cells of static memory (section
 2.2), or addresses inside two of them, which the checker states of the two
@@ -5726,7 +5728,7 @@ that unfold. A goal that still holds an unknown speaks of every name.
 |---|---|
 | the three of `placed` | `address`, `size`, `align` or `Aligned` |
 | `fact` of `bounded`, `fact` of `below_frozen` | `Part`, `PartLe`, `PartLt`, `part_sum`, `part_half` or `part_of` |
-| `same` of `below_frozen`, `fact` of `agree`, `fact` of `apart` and of `apart_ranges` | anything: every hole reads them |
+| `same` of `below_frozen`, `fact` of `agree`, `fact` of `apart` and of `apart_ranges` | anything: every hole reads them. A fact of two tokens is stated only where a problem reads it (below) |
 
 A fact of the first two rows is a fact of arithmetic about the number of an
 address, the size of a type or a part. Where the goal and the other
@@ -5768,6 +5770,35 @@ count = k)`, with `m` and `k` not zero, of a `T` that has a size, and with
 parts that sum above 1. Its fact is that the ranges do not meet: from
 `Lt(j, add(i, m))` follows `Le(add(j, k), i)`. 3.1 reads it as a guarded
 fact.
+
+**Where a fact of two tokens is stated.** `apart`, `apart_ranges` and
+`agree` speak of two tokens, and the pairs in scope grow as the square of
+the tokens. So a pair is stated only where a problem of 3.1 or 3.2 reads it:
+where the problem names what the fact speaks of in each token.
+
+- A problem is a goal of a hole with the hypotheses it reads, or a question
+  the search asks of two addresses: "is the address asked the address of
+  this candidate" (section 3.2, "The same address").
+- A problem names a value when its goal, or a hypothesis in scope that the
+  program wrote or that a statement, a pattern or an operator left, mentions
+  every variable of the value, read through the definitions that unfold.
+  The facts the checker states of a token, and the bindings it makes for
+  itself, name nothing.
+- `apart` is read where the problem names the address of each access.
+  `apart_ranges` is read where it names the start and the count of each
+  range, or the array where both are numbers written out. `agree` is read
+  where it names the content of each of two accesses at one address whose
+  contents are not one already.
+- The pair is stated once, in front of the statement where it is first
+  read, as a call that takes both tokens and gives both back under their
+  names, with the fact. It is not stated where what the call asks is not
+  decided there: the parts summing above 1, and the cell having a size.
+
+So a request at `r`, with a hypothesis in scope that ties `r` to `q`, reads
+`apart(p, q)` where it compares `r` with the address `p` of a candidate: the
+question names `p`, and `q` through the hypothesis. A request at an `r` that
+nothing ties to a second token reads no pair, and is LUS4008 where it is not
+decided: `apart` says nothing of an address no token is at.
 
 A fact is never stated from a binder held at `0`. An access that such a
 binder only mentions is no token in scope, and gives nothing.

@@ -2358,6 +2358,11 @@ impl<'s> Ctx<'s> {
         asked_by: Option<AskedBy>,
     ) -> Elab<(TermId, Value)> {
         let decides = self.proves_a_proposition(ty);
+        if decides {
+            // A problem that names two tokens reads the fact of the pair
+            // (`lang.md` 4.6).
+            crate::facts::pairs_read(self, ty, origin)?;
+        }
         let was = match decides {
             true => self.set_position(Position::Erased),
             false => self.position(),

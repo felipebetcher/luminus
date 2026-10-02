@@ -698,18 +698,21 @@ impl Decide<'_> {
             Some(Shape::Equality { ty, left, right }) => {
                 self.equality_hole(cx, levels, &scope, (&ty, &left, &right), parts)?
             }
-            Some(Shape::NotEquality) => Err(Box::new(HoleError {
-                code: codes::EQUALITY_HOLE_FAILS,
-                message: "this hole has to refute an equality, and congruence \
+            Some(Shape::NotEquality) => match self.not_equality_hole(cx, levels, &scope, parts)? {
+                Some(value) => Ok(value),
+                None => Err(Box::new(HoleError {
+                    code: codes::EQUALITY_HOLE_FAILS,
+                    message: "this hole has to refute an equality, and congruence \
                           closure proves no difference"
-                    .to_string(),
-                data: Vec::new(),
-                notes: vec![
-                    "a `Not` of an equality between terms that are not `Nat` is \
-                     proved by a lemma (`lang.md` 3.2)"
                         .to_string(),
-                ],
-            })),
+                    data: Vec::new(),
+                    notes: vec![
+                        "a `Not` of an equality between terms that are not `Nat` is \
+                     proved by a lemma (`lang.md` 3.2)"
+                            .to_string(),
+                    ],
+                })),
+            },
             Some(Shape::NoSize(ty)) => self.no_size_hole(cx, levels, &scope, &ty, closed)?,
             Some(Shape::Splits(ty)) => self.splits_hole(cx, levels, &scope, &ty, closed)?,
             Some(Shape::Lex(args)) => self.lex_hole(cx, levels, &scope, &args, closed)?,
@@ -4967,4 +4970,122 @@ pub(crate) fn error_of(ctx: &mut Ctx, at: u32) -> Option<Diagnostic> {
     let error = hole.error.clone()?;
     let loc = ctx.loc(origin);
     Some(diagnostic(loc, &error))
+}
+
+impl Decide<'_> {
+    /// A goal `Not(Eq(T, a, b))` at a type that is no number, where a
+    /// hypothesis in scope says that the two differ (`lang.md` 3.2): the
+    /// hypothesis is the proof, and where it says `Not(Eq(T, b, a))` the
+    /// proof is the hypothesis after `sym`.
+    fn not_equality_hole(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        parts: &Parts,
+    ) -> Result<Option<Value>, CoreError> {
+        let builtins = *cx.signature().builtins();
+        let Some((ty, left, right)) = differing(cx, &scope.goal)? else {
+            return Ok(None);
+        };
+        let at = ConvAt {
+            depth: scope.depth,
+            mode: ConvMode::Full,
+            origin: Origin::CHECKER,
+        };
+        // The same goal with its two sides turned.
+        let turned = match (builtins.not, builtins.eq) {
+            (Some(not), Some(eq)) => {
+                let head = cx.store_mut().add(Term::Global(not), Origin::CHECKER);
+                let not = eval_at(cx, &Env::empty(), head, 0)?;
+                let sides = Value::TypeCon(
+                    eq,
+                    Args::from(vec![ty.clone(), right.clone(), left.clone()]),
+                );
+                Some(lus_core::eval::apply(cx, not, Args::from(vec![sides]))?)
+            }
+            _ => None,
+        };
+        let mut found = None;
+        for fact in &scope.facts {
+            if convert(cx, levels, at, &fact.ty, &scope.goal, &mut NoSolving)?.is_equal() {
+                found = Some(quote(cx, scope.depth, &fact.value, QuoteMode::Folded)?);
+                break;
+            }
+            let (Some(sym), Some(turned)) = (builtins.sym, &turned) else {
+                continue;
+            };
+            if convert(cx, levels, at, &fact.ty, turned, &mut NoSolving)?.is_equal() {
+                // function (e: Eq(T, a, b)) { fact(sym(T, a, b, e)) }
+                let whole = Value::TypeCon(
+                    builtins.eq.ok_or(CoreError::BadId)?,
+                    Args::from(vec![ty.clone(), left.clone(), right.clone()]),
+                );
+                let binder = quote(cx, scope.depth, &whole, QuoteMode::Folded)?;
+                let under = Lvl(scope.depth.0.saturating_add(1));
+                let ty_term = quote(cx, under, &ty, QuoteMode::Folded)?;
+                let left_term = quote(cx, under, &left, QuoteMode::Folded)?;
+                let right_term = quote(cx, under, &right, QuoteMode::Folded)?;
+                let hypothesis = quote(cx, under, &fact.value, QuoteMode::Folded)?;
+                let bound = cx.store_mut().add(Term::Var(Ix(0)), Origin::CHECKER);
+                let head = cx.store_mut().add(Term::Global(sym), Origin::CHECKER);
+                let args = cx
+                    .store_mut()
+                    .add_terms(&[ty_term, left_term, right_term, bound]);
+                let turned = cx.store_mut().add(Term::App(head, args), Origin::CHECKER);
+                let args = cx.store_mut().add_terms(&[turned]);
+                let body = cx
+                    .store_mut()
+                    .add(Term::App(hypothesis, args), Origin::CHECKER);
+                let telescope = cx.store_mut().add_telescope(&[Binder::new(
+                    NO_NAME,
+                    binder,
+                    Written::None,
+                    false,
+                )]);
+                found = Some(
+                    cx.store_mut()
+                        .add(Term::Lam(telescope, body), Origin::CHECKER),
+                );
+                break;
+            }
+        }
+        let Some(term) = found else {
+            return Ok(None);
+        };
+        // The metavariable stands for a function of its binders, so the
+        // term goes under a lambda over them.
+        let term = match parts.telescope {
+            Some(telescope) if !parts.names.is_empty() => cx
+                .store_mut()
+                .add(Term::Lam(telescope, term), Origin::CHECKER),
+            _ => term,
+        };
+        Ok(Some(eval_at(cx, &Env::empty(), term, 0)?))
+    }
+}
+
+/// The type and the two sides of `Not(Eq(T, a, b))`, where a type is one.
+fn differing(cx: &mut Cx, ty: &Value) -> Result<Option<(Value, Value, Value)>, CoreError> {
+    let builtins = *cx.signature().builtins();
+    let folded = force_at_with(cx, ty.clone(), 0, Unfolding::No)?;
+    let Some((id, args)) = global_call(&folded) else {
+        return Ok(None);
+    };
+    if builtins.not != Some(id) {
+        return Ok(None);
+    }
+    let Some(inner) = args.first().cloned() else {
+        return Ok(None);
+    };
+    let Value::TypeCon(eq, sides) = force_at_with(cx, inner, 0, Unfolding::Yes)? else {
+        return Ok(None);
+    };
+    if builtins.eq != Some(eq) {
+        return Ok(None);
+    }
+    Ok(match &sides[..] {
+        [of, left, right] => Some((of.clone(), left.clone(), right.clone())),
+        _ => None,
+    })
 }
