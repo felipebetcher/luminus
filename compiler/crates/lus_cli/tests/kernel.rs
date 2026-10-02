@@ -660,3 +660,130 @@ fn the_kernel_checks_that_a_sum_fits_at_every_width() {
          };\n",
     );
 }
+
+/// The order of a signed type is `IntLt` of the two values (`lang.md`
+/// 2.12), and `int(x)` has the bounds of its type (`lang.md` 3.1). The
+/// kernel reads the order where its call stands, and each `int(x)` as one
+/// unknown, so the certificates of the two laws of an order check, and so
+/// does one that needs the bounds.
+#[test]
+fn the_kernel_checks_the_order_of_a_signed_type() {
+    accepted_over_the_library(
+        "signed_order",
+        "(Ord) = std.ord;\n\
+         mine: Ord(i8) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });\n\
+         chain = function (a: i32, b: i32, c: i32, ab: IntLt(int(a), int(b)),\n\
+         \x20   bc: IntLe(int(b), int(c))) -> Unit {\n\
+         \x20   ac: IntLt(int(a), int(c)) = _;\n\
+         \x20   .Unit\n\
+         };\n\
+         bounds = function (x: i64) -> Unit {\n\
+         \x20   low: IntLe(int_low(.W64), int(x)) = _;\n\
+         \x20   high: IntLt(int(x), int_high(.W64)) = _;\n\
+         \x20   .Unit\n\
+         };\n\
+         unsigned = function (x: u16) -> Unit {\n\
+         \x20   same: Eq(int(x), .NonNeg(nat(x))) = _;\n\
+         \x20   high: IntLt(int(x), 65536) = _;\n\
+         \x20   .Unit\n\
+         };\n",
+    );
+}
+
+/// A sum of two signed integers owes that it is not below the lowest value
+/// of its type and is below one past the highest (`lang.md` 2.12). The
+/// kernel reads the `int_op` of each goal as the sum it names, over the
+/// two values and their hypotheses.
+#[test]
+fn the_kernel_checks_that_a_signed_sum_fits() {
+    accepted_over_the_library(
+        "signed_sum",
+        "sum = function (\n\
+         \x20   x: i8, y: i8,\n\
+         \x20   x_low: IntLe(-10, int(x)), x_high: IntLe(int(x), 10),\n\
+         \x20   y_low: IntLe(-10, int(y)), y_high: IntLe(int(y), 10),\n\
+         ) -> i8 {\n\
+         \x20   x + y\n\
+         };\n\
+         scaled = function (x: i32, low: IntLe(-1000, int(x)), high: IntLe(int(x), 1000)) -> i32 {\n\
+         \x20   by = x * -5;\n\
+         \x20   bound: IntLe(-5000, int(by)) = _;\n\
+         \x20   by\n\
+         };\n",
+    );
+}
+
+/// A division by a literal is a quotient held between two multiples
+/// (`lang.md` 3.1): rounded down on an unsigned type, towards zero on a
+/// signed one, and down again for a shift right. What a signed division
+/// owes is a hole of function type, decided under its parameter.
+#[test]
+fn the_kernel_checks_a_quotient_by_a_literal() {
+    accepted_over_the_library(
+        "quotients",
+        "half = function (x: u64) -> u64 {\n\
+         \x20   h = x / 2;\n\
+         \x20   below: Le(nat(h), nat(x)) = _;\n\
+         \x20   h\n\
+         };\n\
+         third = function (x: u32) -> u32 {\n\
+         \x20   q = x / 3;\n\
+         \x20   below: Le(mul(3, nat(q)), nat(x)) = _;\n\
+         \x20   q\n\
+         };\n\
+         rest = function (x: u32) -> u32 {\n\
+         \x20   r = x % 8;\n\
+         \x20   below: Lt(nat(r), 8) = _;\n\
+         \x20   r\n\
+         };\n\
+         signed_half = function (x: i16) -> i16 {\n\
+         \x20   h = x / 2;\n\
+         \x20   low: IntLe(-16384, int(h)) = _;\n\
+         \x20   high: IntLe(int(h), 16383) = _;\n\
+         \x20   h\n\
+         };\n\
+         signed_third = function (x: i16) -> i16 {\n\
+         \x20   q = x / -3;\n\
+         \x20   low: IntLe(-10922, int(q)) = _;\n\
+         \x20   high: IntLe(int(q), 10922) = _;\n\
+         \x20   q\n\
+         };\n\
+         signed_rest = function (x: i16) -> i16 {\n\
+         \x20   r = x % 4;\n\
+         \x20   low: IntLe(-3, int(r)) = _;\n\
+         \x20   high: IntLe(int(r), 3) = _;\n\
+         \x20   r\n\
+         };\n\
+         shifted = function (x: i32) -> i32 {\n\
+         \x20   h = x >> 3;\n\
+         \x20   low: IntLe(-268435456, int(h)) = _;\n\
+         \x20   h\n\
+         };\n\
+         floored = function (x: Int, at: IntLe(-7, x)) -> Unit {\n\
+         \x20   low: IntLe(-4, int_floor(x, 2)) = _;\n\
+         \x20   bit: Lt(int_mod(x, 2), 2) = _;\n\
+         \x20   whole: Eq(int_add(int_mul(int_floor(x, 2), 2), .NonNeg(int_mod(x, 2))), x) = _;\n\
+         \x20   .Unit\n\
+         };\n",
+    );
+}
+
+/// A difference of two `u64` and then a sum with it: the sum owes that it
+/// fits, which the equation the difference left and the order of the two
+/// give. The kernel reads the problem and ends.
+#[test]
+fn the_kernel_checks_a_sum_with_a_difference() {
+    accepted_over_the_library(
+        "sum_with_difference",
+        "back = function (lower: u64, upper: u64, low: Lt(nat(lower), nat(upper))) -> u64 {\n\
+         \x20   w = upper - lower;\n\
+         \x20   lower + w\n\
+         };\n\
+         middle = function (lower: u64, upper: u64, low: Lt(nat(lower), nat(upper))) -> u64 {\n\
+         \x20   w = upper - lower;\n\
+         \x20   m = lower + w / 2;\n\
+         \x20   below: Lt(nat(m), nat(upper)) = _;\n\
+         \x20   m\n\
+         };\n",
+    );
+}

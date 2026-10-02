@@ -448,7 +448,7 @@ pub fn conversion(
 }
 
 /// The sign `value` computes to, when it is a constructor of `Sign`.
-fn sign_of(kernel: &mut Kernel, value: &Value) -> Result<Option<Sign>, Refusal> {
+pub fn sign_of(kernel: &mut Kernel, value: &Value) -> Result<Option<Sign>, Refusal> {
     let builtins = *kernel.signature.builtins();
     let value = whnf(kernel, value)?;
     let ValueKind::Ctor(id, args) = value.kind() else {

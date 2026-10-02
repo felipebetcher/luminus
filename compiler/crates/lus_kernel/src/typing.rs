@@ -1129,7 +1129,7 @@ fn app_type(
                 return Err(kernel.refuse_at(arg, Why::Const));
             }
         }
-        values.push(action::value_of(kernel, &arg_cx, arg)?);
+        values.push(value_at(kernel, &arg_cx, arg, &expected)?);
     }
     if let Some(id) = hole {
         arith::check_evidence_at(kernel, cx, id, &values, place(kernel, fun))?;
@@ -1217,6 +1217,22 @@ fn equation_proof_type(
 /// the value. The type of the body cannot mention the binder, since the
 /// binder always stands for its value. The value stands in an erased
 /// position when the binding is of class `0` (`lang.md` 1.2).
+/// The value of `term`, checked against `expected` already in `cx`, as the
+/// types after it name it. A list literal or a repeat that is a value of an
+/// array is the list of the contents of its cells (`lang.md` 2.10); any
+/// other term is its own value.
+fn value_at(
+    kernel: &mut Kernel,
+    cx: &Context,
+    term: TermId,
+    expected: &Value,
+) -> Result<Value, Refusal> {
+    match cells::array_literal(kernel, cx, term, expected)? {
+        Some(value) => Ok(value),
+        None => action::value_of(kernel, cx, term),
+    }
+}
+
 fn let_type(kernel: &mut Kernel, cx: &Context, id: LetId, at: Origin) -> Result<Value, Refusal> {
     let Some(data) = kernel.store.let_data(id) else {
         return Err(kernel.refuse(at, Why::Malformed));
@@ -1240,7 +1256,7 @@ fn let_type(kernel: &mut Kernel, cx: &Context, id: LetId, at: Origin) -> Result<
     if matches!(forms::form_of(kernel, data.value), Some(Form::Cell(_))) {
         forms::frame_mark_ends(kernel, data.body)?;
     }
-    let value = action::value_of(kernel, &value_cx, data.value)?;
+    let value = value_at(kernel, &value_cx, data.value, &ty)?;
     let local = Local {
         ty,
         definition: Some(value),
@@ -1697,7 +1713,7 @@ fn tuple_type(
         let class = class::field_held(kernel, cx, cx.holding(), binder.written, &expected)?;
         let field_cx = cx.under(class);
         check(kernel, &field_cx, field, &expected)?;
-        let value = action::value_of(kernel, &field_cx, field)?;
+        let value = value_at(kernel, &field_cx, field, &expected)?;
         env = env.push(value);
     }
     Ok(tuple_ty)

@@ -979,9 +979,21 @@ fn subst_env(kernel: &mut Kernel, work: &mut Substitution<'_>, env: &Env) -> Res
 /// eliminations run as far as the rules of evaluation go. More than
 /// `MAX_STEPS` steps refuse with `Why::Limit`.
 pub fn whnf(kernel: &mut Kernel, value: &Value) -> Result<Value, Refusal> {
+    whnf_to(kernel, value, &[])
+}
+
+/// The head of `value` unfolded as `whnf` unfolds it, but no further than
+/// a call of one of `heads`: such a call is given back as it stands. It is
+/// how a proposition that is a function with a body, as `IntLe` is, is read
+/// by its name (`lang.md` 3.1).
+pub(crate) fn whnf_to(
+    kernel: &mut Kernel,
+    value: &Value,
+    heads: &[Option<GlobalId>],
+) -> Result<Value, Refusal> {
     enter(kernel, Origin::CHECKER)?;
     begin(kernel);
-    let found = unfold_head(kernel, value.clone());
+    let found = unfold_head(kernel, value.clone(), heads);
     end(kernel);
     leave(kernel);
     found
@@ -1039,10 +1051,19 @@ pub fn whnf_term(kernel: &mut Kernel, env: &Env, term: TermId) -> Result<Value, 
     Ok(value)
 }
 
-fn unfold_head(kernel: &mut Kernel, value: Value) -> Result<Value, Refusal> {
+fn unfold_head(
+    kernel: &mut Kernel,
+    value: Value,
+    heads: &[Option<GlobalId>],
+) -> Result<Value, Refusal> {
     let mut value = value;
     loop {
         let next = match value.kind() {
+            ValueKind::Global(id, spine)
+                if heads.contains(&Some(*id)) && matches!(spine.as_slice(), [Elim::App(_)]) =>
+            {
+                return Ok(value);
+            }
             ValueKind::Global(id, spine) => {
                 if let Some(computed) = machine_rule(kernel, *id, spine)? {
                     computed
