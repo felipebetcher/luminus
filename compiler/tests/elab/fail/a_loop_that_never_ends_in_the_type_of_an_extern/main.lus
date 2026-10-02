@@ -5,4 +5,4 @@
 
 pub zero: Nat = .Zero;
 
-extern g: function (x: u64, p: 0 Eq(zero, loop (i: u64 = 0) { self(i) })) -> u64;   //~ ERROR LUS5005
+extern g: function (x: u64, p: Eq(zero, loop (i: u64 = 0) { self(i) })) -> u64;   //~ ERROR LUS5005

@@ -159,7 +159,10 @@ binder holds the value:
   = T)` in a signature, `x: 0 Option(Thread(R)) = e;` on a binding. On a
   `0 type` whose fields may be used once it says that the binder holds no
   token wherever it stands, in a value held `tracked` too: `rest: 0
-  List(Entry)` in a proposition about a list of tokens (section 2.4).
+  List(Entry)` in a proposition about a list of tokens (section 2.4). The
+  fields are read at the type as it is applied: `List(Entry)` and `List(T)`
+  with `T: Type` may hold a token, and `List(u64)` holds none, so `0` on it
+  says nothing.
 - `tracked`: the binder owns the value out of the program. The value is
   counted and has no bytes. It is written on a type of class `1`, `made:
   tracked Option(Access(at, value))`; on a `0 type` whose fields may be used
@@ -189,7 +192,7 @@ whose type is `Unit` there is not given: the checker builds the one value of
 `Unit` (section 2.3).
 
 A mark that changes nothing is an error: `tracked Heap`, `* u64`, `0 Nat`,
-and `tracked u64`, where the message says to write `0 u64`. So is a mark the
+`0 List(u64)`, and `tracked u64`, where the message says to write `0 u64`. So is a mark the
 type cannot have: `* Heap`, `1 Heap`. Both are LUS2018.
 
 In a `tracked type` and in a tracked function, `0` on a binder of a type of
@@ -211,8 +214,8 @@ selects a set of types (rule 2 of 1.3), states the class of a `type`
 | Mark | On | Result |
 |---|---|---|
 | `0` | a type of class `*`, `1` or `tracked`, or of a class not known, at the head of a binder's type | the binder only mentions the value, at every instance |
-| `0` | a `0 type` whose fields may be used once | the binder only mentions the value, in a value held `tracked` too |
-| `0` | any other type of class `0` | error: it says nothing |
+| `0` | a `0 type` whose fields, as it is applied, may be used once | the binder only mentions the value, in a value held `tracked` too |
+| `0` | any other type of class `0`: `Nat`, a proposition, `List(u64)` | error: it says nothing |
 | `0` | `const T` | error: a key is erased at the call already (section 2.15) |
 | `tracked` | a type of class `1`; a `0 type` whose fields may be used once | the binder owns the value out of the program |
 | `tracked` | a type of a class not known, `T: tracked Type` included | the same, read at each instance: where the type is of class `0` there, the binder holds a fact, and where it is of class `*` it only mentions the value |
@@ -6761,9 +6764,9 @@ order. Three functions of `prophecy.lus` make one, resolve it and end it:
 pub extern new: tracked function (V: Type)
     -> (name: Name, values: List(V), prophecy: Prophecy(name, values));
 
-pub extern resolve: function (V: * Type, name: Name, values: 0 List(V), value: V,
+pub extern resolve: function (V: * Type, name: Name, values: List(V), value: V,
                               prophecy: Prophecy(name, values))
-    -> (rest: 0 List(V), same: Eq(values, .Cons(value, rest)), prophecy: Prophecy(name, rest));
+    -> (rest: List(V), same: Eq(values, .Cons(value, rest)), prophecy: Prophecy(name, rest));
 
 pub extern end: tracked function (V: Type, name: Name, values: List(V),
                                   prophecy: Prophecy(name, values));

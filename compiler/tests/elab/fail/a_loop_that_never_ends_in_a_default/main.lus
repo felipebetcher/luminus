@@ -4,4 +4,4 @@
 // down structurally and no measure does either, so it cannot be proved to end
 // (lang.md 2.14).
 
-pub f = function (x: u64, k: 0 Nat = loop (n: Nat = .Succ(.Zero)) { self(n = n) }) -> u64 { x };   //~ ERROR LUS5005
+pub f = function (x: u64, k: Nat = loop (n: Nat = .Succ(.Zero)) { self(n = n) }) -> u64 { x };   //~ ERROR LUS5005

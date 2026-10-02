@@ -58,17 +58,17 @@ const TOKENS: &str = "pub extern Token: tracked Type;\n\
      pub extern keep: function (x: u64, token: Token) -> (got: u64, token);\n\
      pub extern halt: function (token: Token) -> Empty;\n\
      pub extern decide: function (x: u64) -> Bool;\n\
-     pub extern stake: tracked function (n: 0 Nat) -> (stake: Stake(n));\n\
-     pub extern claim: tracked function (n: 0 Nat, stake: Stake(n));\n\
-     pub extern raise: tracked function (n: 0 Nat, stake: Stake(n)) -> (stake: Stake(.Succ(n)));\n\
+     pub extern stake: tracked function (n: Nat) -> (stake: Stake(n));\n\
+     pub extern claim: tracked function (n: Nat, stake: Stake(n));\n\
+     pub extern raise: tracked function (n: Nat, stake: Stake(n)) -> (stake: Stake(.Succ(n)));\n\
      pub Maybe = tracked type { pub No, pub Yes(token: Token) };\n\
      pub extern drop_maybe: tracked function (maybe: Maybe);\n\
      pub extern Slot: function (id: Nat, content: Content(Nat)) -> tracked Type;\n\
-     pub extern fill: tracked function (id: 0 Nat, was: 0 Content(Nat), slot: Slot(id, was), value: 0 Nat)\n\
+     pub extern fill: tracked function (id: Nat, was: Content(Nat), slot: Slot(id, was), value: Nat)\n\
      \x20   -> (slot: Slot(id, .Init(value)));\n\
-     pub extern drain: tracked function (id: 0 Nat, was: 0 Content(Nat), slot: Slot(id, was));\n\
-     pub extern full_of_zero: tracked function (id: 0 Nat, slot: Slot(id, .Init(.Zero)));\n\
-     pub extern not_full: tracked function (id: 0 Nat, slot: Slot(id, .Uninit));\n";
+     pub extern drain: tracked function (id: Nat, was: Content(Nat), slot: Slot(id, was));\n\
+     pub extern full_of_zero: tracked function (id: Nat, slot: Slot(id, .Init(.Zero)));\n\
+     pub extern not_full: tracked function (id: Nat, slot: Slot(id, .Uninit));\n";
 
 /// The names of the library a test writes bare.
 const NAMES: &str = "(Token, Stake, make, take, say, spend, keep, halt, decide, stake, claim, raise, \
@@ -328,8 +328,8 @@ fn a_loop_reads_through_a_captured_token_at_every_turn() {
 fn a_loop_carries_a_token_that_changes_as_a_state() {
     accepted(
         "a_loop_carries_a_token_that_changes_as_a_state",
-        "climb = tracked function (n: Nat, held: Stake(.Zero)) -> (top: 0 Nat, stake: Stake(top)) {\n\
-         \x20   loop (n, level: 0 Nat, stake: Stake(level)) {\n\
+        "climb = tracked function (n: Nat, held: Stake(.Zero)) -> (top: Nat, stake: Stake(top)) {\n\
+         \x20   loop (n, level: Nat, stake: Stake(level)) {\n\
          \x20       match n {\n\
          \x20           .Zero { }\n\
          \x20           .Succ(rest) { raise(); self(n = rest) }\n\

@@ -61,11 +61,10 @@
           (name Name)))
       (binder values
         (type
-          (mark 0
-            (call
-              (name List)
-              (arg
-                (name V))))))
+          (call
+            (name List)
+            (arg
+              (name V)))))
       (binder value
         (type
           (name V)))
@@ -81,11 +80,10 @@
         (tuple_type
           (binder rest
             (type
-              (mark 0
-                (call
-                  (name List)
-                  (arg
-                    (name V))))))
+              (call
+                (name List)
+                (arg
+                  (name V)))))
           (binder same
             (type
               (call

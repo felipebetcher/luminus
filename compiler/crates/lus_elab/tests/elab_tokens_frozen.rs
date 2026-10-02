@@ -160,7 +160,7 @@ fn two_mentions_of_the_address_of_a_constant_are_one_address() {
          pub get = function (seed: u64) -> u64 {\n\
          \x20   one = limit.ref;\n\
          \x20   two = limit.ref;\n\
-         \x20   same: 0 Eq(one, two) = .Refl;\n\
+         \x20   same: Eq(one, two) = .Refl;\n\
          \x20   two.deref\n\
          };\n",
         &[],

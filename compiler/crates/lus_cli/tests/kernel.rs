@@ -463,7 +463,7 @@ fn the_kernel_admits_what_stands_while_an_atomic_invariant_is_open() {
              \x20   (inside = held, opened = key, mask = low) = open(handle = shared, mask = top);\n\
              \x20   (inside = stepped) = step(inside = held);\n\
              \x20   .Refl = same;\n\
-             \x20   depth: 0 Nat = level;\n\
+             \x20   depth: Nat = level;\n\
              \x20   (held = wrapped) = wrap(inside = stepped);\n\
              \x20   .Held(token = inner) = wrapped;\n\
              \x20   (value = found, inside = after) = load(at = first, inside = inner);\n\
@@ -572,7 +572,7 @@ fn accepted_over_the_library(name: &'static str, main: &'static str) {
 #[test]
 fn the_kernel_checks_three_hundred_holes_of_one_function() {
     let mut main =
-        String::from("steps = function (start: u64, small: 0 Lt(nat(start), 1000)) -> u64 {\n");
+        String::from("steps = function (start: u64, small: Lt(nat(start), 1000)) -> u64 {\n");
     for at in 1..=300 {
         main.push_str(&format!("    p{at}: Lt(nat(start), {}) = _;\n", 1000 + at));
     }

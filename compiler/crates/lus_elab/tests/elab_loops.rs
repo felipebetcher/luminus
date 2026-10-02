@@ -822,12 +822,12 @@ fn a_recursion_through_a_forward_declaration_gets_a_fuel() {
 /// A `loop` that never ends in the default of a parameter, and one in the
 /// type of an `extern`: each owes its end (`lang.md` 2.8).
 const IN_A_DEFAULT: &str = "\
-pub f = function (x: u64, k: 0 Nat = loop (n: Nat = .Succ(.Zero)) { self(n = n) }) -> u64 { x };
+pub f = function (x: u64, k: Nat = loop (n: Nat = .Succ(.Zero)) { self(n = n) }) -> u64 { x };
 ";
 
 const IN_AN_EXTERN: &str = "\
 pub zero: Nat = .Zero;
-extern g: function (x: u64, p: 0 Eq(zero, loop (i: u64 = 0) { self(i) })) -> u64;
+extern g: function (x: u64, p: Eq(zero, loop (i: u64 = 0) { self(i) })) -> u64;
 ";
 
 #[test]
@@ -843,7 +843,7 @@ fn a_loop_that_never_ends_in_a_default_or_a_declared_type_is_refused() {
 /// The same loop with a measure, in a default: it gets its fuel, and a caller
 /// that leaves the argument out is checked with it.
 const A_MEASURE_IN_A_DEFAULT: &str = "\
-pub f = function (x: u64, k: 0 Nat = loop (n: Nat = .Succ(.Succ(.Zero))) {
+pub f = function (x: u64, k: Nat = loop (n: Nat = .Succ(.Succ(.Zero))) {
     match n {
         .Zero { n }
         .Succ(m) { self(n = half(n)) }
@@ -868,7 +868,7 @@ const FORCED_IN_THE_BODY: &str = "\
 zero: u64 = 0;
 
 pub f = function (x: u64) -> u64 {
-    p: 0 Eq(zero, loop (i: u64 = x) { self(i) }) = .Refl;
+    p: Eq(zero, loop (i: u64 = x) { self(i) }) = .Refl;
     x
 };
 ";
@@ -885,7 +885,7 @@ fn a_loop_that_never_ends_forced_by_the_body_is_refused_for_its_end() {
 const MENTIONS_ONE_THAT_FAILED: &str = "\
 bad = function (x: u64) -> u64 { loop (i: u64 = x) { self(i) } };
 
-p: 0 Eq(bad(x = 3), 3) = .Refl;
+p: Eq(bad(x = 3), 3) = .Refl;
 ";
 
 #[test]

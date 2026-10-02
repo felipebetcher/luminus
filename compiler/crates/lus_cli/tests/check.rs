@@ -1162,3 +1162,54 @@ main = function (host: Host) -> (host) {
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
 }
+
+// ---- `0` on a type that holds nothing to erase ----------------------------------
+
+/// `0` on a binder whose type is of class `0` says nothing (`lang.md` 1.2):
+/// `Nat`, a proposition, and a list of copyable values are erased by their
+/// class, on a parameter and on a binding alike.
+#[test]
+fn a_zero_mark_on_a_type_of_class_zero_is_refused() {
+    for (name, text) in [
+        (
+            "zero_on_nat",
+            "pub f = function (n: 0 Nat, x: u64) -> u64 { x };\n",
+        ),
+        (
+            "zero_on_a_proposition",
+            "pub f = function (x: u64, small: 0 Lt(nat(x), 9)) -> u64 { x };\n",
+        ),
+        (
+            "zero_on_a_list_of_numbers",
+            "pub f = function (items: 0 List(u64), x: u64) -> u64 { x };\n",
+        ),
+        (
+            "zero_on_a_binding_of_nat",
+            "pub f = function (x: u64) -> u64 {\n    n: 0 Nat = nat(x);\n    x\n};\n",
+        ),
+    ] {
+        let (status, out, _) = check_on_the_library(name, text);
+        assert_eq!(status, 1, "{name}: {out}");
+        assert!(out.contains("error[LUS2018]"), "{name}: {out}");
+        assert!(out.contains("the `0` says nothing"), "{name}: {out}");
+        assert!(out.ends_with("1 error\n"), "{name}: {out}");
+    }
+}
+
+/// The mark is written where it changes how the binder holds the value
+/// (`lang.md` 1.2): on a type of class `*`, and on a list whose items are of
+/// a class not known, which may be tokens at an instance.
+#[test]
+fn a_zero_mark_on_a_type_that_may_hold_something_is_accepted() {
+    let text = "\
+pub f = function (held: 0 u64, x: u64, same: Eq(x, held)) -> u64 { x };
+pub g = function (T: Type, items: 0 List(T), x: u64) -> u64 { x };
+pub h = function (n: Nat, items: List(u64), x: u64) -> u64 {
+    m: Nat = .Succ(n);
+    x
+};
+";
+    let (status, out, _) = check_on_the_library("zero_where_it_says_something", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+}

@@ -1442,7 +1442,7 @@ fn an_implicit_binder_nothing_fixes_names_the_binder() {
 #[test]
 fn a_default_is_put_in_and_checked_at_the_call() {
     let fits = called(
-        "pub d = function (n: u64, m: 0 Nat = .Zero) -> u64 { n };\n\
+        "pub d = function (n: u64, m: Nat = .Zero) -> u64 { n };\n\
          pub g: u64 = const d(n = one);\n",
     );
     assert_eq!(fits.codes(), Vec::<String>::new(), "{:?}", fits.messages());
@@ -1458,7 +1458,7 @@ fn a_default_is_put_in_and_checked_at_the_call() {
 fn a_loop_names_its_runtime_states_and_finds_its_erased_ones() {
     let out = written(
         "pub g = function (n: u64) -> u64 {\n\
-         \x20   loop (i: u64 = n, m: 0 Nat = .Zero) unbounded { self(i, m = m) }\n\
+         \x20   loop (i: u64 = n, m: Nat = .Zero) unbounded { self(i, m = m) }\n\
          };\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new(), "{:?}", out.messages());
@@ -1471,7 +1471,7 @@ fn a_loop_names_its_runtime_states_and_finds_its_erased_ones() {
     assert!(message.contains("write `i`"), "{message}");
     let (code, message) = one_error(&written(
         "pub g = function (n: u64) -> u64 {\n\
-         \x20   loop (i: u64 = n, m: 0 Nat = .Zero) unbounded { self(i, m) }\n\
+         \x20   loop (i: u64 = n, m: Nat = .Zero) unbounded { self(i, m) }\n\
          };\n",
     ));
     assert_eq!(code, "LUS2020");

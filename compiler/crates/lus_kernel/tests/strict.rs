@@ -1902,7 +1902,7 @@ fn a_ghost_taken_from_a_decision_on_literals_is_its_proof() {
 pub probe = function (x: u64) -> u64 {
     three: u64 = 3;
     four: u64 = 4;
-    pf: 0 Lt(nat(three), nat(four)) = match lt(a = three, b = four) {
+    pf: Lt(nat(three), nat(four)) = match lt(a = three, b = four) {
         .Yes(proof = proof) { proof }
         .No { _ }
     };
@@ -1917,7 +1917,7 @@ fn a_ghost_taken_from_eq_on_equal_literals_is_refl() {
     let text = "\
 pub probe = function (x: u64) -> u64 {
     three: u64 = 3;
-    pf: 0 Eq(three, 3, T = u64) = match eq(a = three, b = 3) {
+    pf: Eq(three, 3, T = u64) = match eq(a = three, b = 3) {
         .Yes(proof = proof) { proof }
         .No { .Refl }
     };
@@ -1937,7 +1937,7 @@ down = function (n: Nat) -> Nat {
     }
 };
 
-pub both: (x: u64, p: 0 Nat) = const (x = 3, p = down(20000000));
+pub both: (x: u64, p: Nat) = const (x = 3, p = down(20000000));
 ";
     assert_eq!(through_the_checker("ghost-loop", text), Ok(()));
 }

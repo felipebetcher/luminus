@@ -295,13 +295,13 @@ fn the_default_of_a_local_function_type_is_checked_at_the_call() {
     // at each call that leaves it out; one that does not fit is LUS2022
     // there (`lang.md` 2.3).
     let text = "\
-pub f = function (g: function (x: u64, k: 0 Nat = .Zero) -> u64) -> u64 {
+pub f = function (g: function (x: u64, k: Nat = .Zero) -> u64) -> u64 {
     g(x = 1)
 };
 ";
     assert_eq!(codes_of_source(text), Vec::<String>::new());
     let wrong = "\
-pub f = function (g: function (x: u64, k: 0 Nat = x) -> u64) -> u64 {
+pub f = function (g: function (x: u64, k: Nat = x) -> u64) -> u64 {
     g(x = 1)
 };
 ";

@@ -5,7 +5,7 @@
 // caller that leaves `k` out gets the loop with its fuel, and has nothing to
 // prove about it. The one hole is the decrease the loop owes.
 
-pub f = function (x: u64, k: 0 Nat = loop (n: Nat = .Succ(.Succ(.Zero))) {
+pub f = function (x: u64, k: Nat = loop (n: Nat = .Succ(.Succ(.Zero))) {
     match n {
         .Zero { n }
         .Succ(m) { self(n = half(n)) }

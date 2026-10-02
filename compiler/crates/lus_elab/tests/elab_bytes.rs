@@ -519,7 +519,7 @@ fn a_content_not_known_to_be_full_below_part_1_is_not_its_bytes() {
     fails(
         "a_content_not_known_to_be_full_below_part_1_is_not_its_bytes",
         "LUS4019",
-        "pub half = function (word: Ref(u64), content: 0 Content(u64),\n\
+        "pub half = function (word: Ref(u64), content: Content(u64),\n\
          \x20                     access: Access(word, content, 1/2))\n\
          \x20   -> (raw: Ref(Array(Byte, size(u64))),\n\
          \x20       access: Access(raw, bytes.content_bytes(content), 1/2)) {\n\
@@ -535,7 +535,7 @@ fn a_full_cell_is_its_bytes_at_any_part() {
     passes(
         "a_full_cell_is_its_bytes_at_any_part",
         "memory = std.memory;\n\
-         pub half = function (word: Ref(u64), held: 0 u64, part: 0 Part,\n\
+         pub half = function (word: Ref(u64), held: 0 u64, part: Part,\n\
          \x20                     access: Access(word, held, part))\n\
          \x20   -> (raw: Ref(Array(Byte, size(u64))),\n\
          \x20       access: Access(raw, bytes.content_bytes(held), part)) {\n\

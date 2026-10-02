@@ -1,4 +1,4 @@
-extern seven : function (at: Ref(u64), old: 0 Content(u64), access: Access(u64, at, old, 1)) -> (access'1: Access(u64, at, Init(u64, 7), 1))
+extern seven : function (at: Ref(u64), old: Content(u64), access: Access(u64, at, old, 1)) -> (access'1: Access(u64, at, Init(u64, 7), 1))
 roles seven(at named, old implicit, access found)
 write : function (n: Nat, buf: Ref(Array(u64, n)), cells: 0 Array(u64, n), access: Access(Array(u64, n), buf, Init(Array(u64, n), cells), 1), i: u64, inside: Lt(nat(i), n)) -> (access'1: Access(Array(u64, n), buf, Init(Array(u64, n), update(u64, cells, nat(i), Init(u64, 7))), 1))
 roles write(n implicit, buf named, cells implicit, access found, i named, inside implicit)

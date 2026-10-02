@@ -172,7 +172,7 @@ fn a_binder_in_the_program_of_a_function_the_checker_runs_is_a_const() {
         vec!["LUS2033: `half` runs in the checker: write `n: const u64`".to_string()]
     );
     // An erased binder is the checker's already.
-    let errors = own("pick = function (n: 0 Nat, m: const u64) -> const u64 { m };\n").0;
+    let errors = own("pick = function (n: Nat, m: const u64) -> const u64 { m };\n").0;
     assert_eq!(errors, Vec::<String>::new());
 }
 

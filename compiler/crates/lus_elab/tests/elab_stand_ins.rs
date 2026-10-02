@@ -53,7 +53,7 @@ fn a_mark_before_type_declares_its_class() {
 #[test]
 fn a_mark_at_the_head_of_a_binder_is_its_mark() {
     assert_eq!(
-        owed("pub f = function (k: 0 Nat, m: Nat) -> Nat { m };\n"),
+        owed("pub f = function (k: Nat, m: Nat) -> Nat { m };\n"),
         Vec::new()
     );
 }

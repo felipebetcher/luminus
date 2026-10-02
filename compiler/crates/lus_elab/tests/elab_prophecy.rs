@@ -146,7 +146,7 @@ fn a_prophecy_is_made_resolved_and_ended() {
     accepted(
         "\
 foresee = function (x: u64)
-    -> (y: u64, future: 0 List(u64), rest: 0 List(u64), told: Eq(future, .Cons(y, rest))) {
+    -> (y: u64, future: List(u64), rest: List(u64), told: Eq(future, .Cons(y, rest))) {
     (values = future) = prophecy.new(V = u64);
     y = x + 0;
     (rest = later, same = said) = prophecy.resolve(value = y);
@@ -165,8 +165,8 @@ fn two_resolves_in_a_row_take_the_next_two_values() {
         "\
 two = function (x: u64, y: u64) -> (
     last: u64,
-    future: 0 List(u64),
-    rest: 0 List(u64),
+    future: List(u64),
+    rest: List(u64),
     told: Eq(future, .Cons(x, .Cons(y, rest))),
 ) {
     (values = future) = prophecy.new(V = u64);

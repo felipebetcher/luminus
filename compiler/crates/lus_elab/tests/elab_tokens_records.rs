@@ -77,7 +77,7 @@ fn a_record_cut_below_part_one_is_mended_as_it_was() {
          \x20   value = p.y;\n\
          \x20   (got = value)\n\
          };\n\
-         pub any = function (p: Ref(Point), old: 0 Point, part: 0 Part, read: Access(p, old, part)) -> (got: u64, read) {\n\
+         pub any = function (p: Ref(Point), old: 0 Point, part: Part, read: Access(p, old, part)) -> (got: u64, read) {\n\
          \x20   value = p.y;\n\
          \x20   (got = value)\n\
          };\n",

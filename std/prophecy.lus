@@ -36,10 +36,10 @@ pub extern new: tracked function (V: Type)
 pub extern resolve: function (
     V: * Type,
     name: Name,
-    values: 0 List(V),
+    values: List(V),
     value: V,
     prophecy: Prophecy(name, values),
-) -> (rest: 0 List(V), same: Eq(values, .Cons(value, rest)), prophecy: Prophecy(name, rest));
+) -> (rest: List(V), same: Eq(values, .Cons(value, rest)), prophecy: Prophecy(name, rest));
 
 // Ends a prophecy: nothing resolves it again. What its list still holds is
 // never learned.

@@ -294,7 +294,7 @@ fn codes(left: &Left) -> Vec<&str> {
 /// (`bounded`), and nothing says so of a part that no token is held at.
 #[test]
 fn the_part_of_an_access_is_at_most_one() {
-    let binders = "at: Ref(u64), x: 0 u64, p: 0 memory.Part";
+    let binders = "at: Ref(u64), x: 0 u64, p: memory.Part";
     let goal = "memory.PartLe(p, 1)";
     let held = run(&stating_with(
         binders,
@@ -324,7 +324,7 @@ fn the_part_of_an_access_is_at_most_one() {
 fn the_part_is_bounded_only_where_the_cell_has_a_size() {
     let goal = "memory.PartLe(p, 1)";
     let access = "access: Access(at, x, part = p)";
-    let any = "T: Type, at: Ref(T), x: 0 T, p: 0 memory.Part";
+    let any = "T: Type, at: Ref(T), x: 0 T, p: memory.Part";
     let unsized_cell = run(&stating_with(any, access, goal));
     assert_eq!(
         codes(&unsized_cell),
@@ -362,7 +362,7 @@ fn a_whole_access_states_no_bound() {
 /// with no `Frozen` in scope nothing says so.
 #[test]
 fn an_access_beside_the_frozen_of_its_cell_is_below_one() {
-    let binders = "at: Ref(u64), x: 0 u64, y: 0 u64, p: 0 memory.Part";
+    let binders = "at: Ref(u64), x: 0 u64, y: 0 u64, p: memory.Part";
     let access = "access: Access(at, x, part = p)";
     let goal = "memory.PartLt(p, 1)";
     let held = run(&stating_with(
@@ -391,7 +391,7 @@ fn an_access_beside_the_frozen_of_its_cell_is_below_one() {
 /// The access holds what the `Frozen` says: the two contents are one.
 #[test]
 fn an_access_holds_what_the_frozen_of_its_cell_says() {
-    let binders = "at: Ref(u64), x: 0 u64, y: 0 u64, p: 0 memory.Part";
+    let binders = "at: Ref(u64), x: 0 u64, y: 0 u64, p: memory.Part";
     let access = "access: Access(at, x, part = p)";
     let goal = "Eq(.Init(x), .Init(y), T = Content(u64))";
     let held = run(&stating_with(
@@ -411,7 +411,7 @@ pub source = function (at: Ref(u64), x: 0 u64, access: Access(at, x))
     -> (to: Ref(u64), y: 0 u64, access: Access(to, y)) {
     (to = at, y = x, access = access)
 };
-pub sink = function (to: Ref(u64), y: 0 u64, low: 0 Lt(0, nat(memory.address(at = to))),
+pub sink = function (to: Ref(u64), y: 0 u64, low: Lt(0, nat(memory.address(at = to))),
                      access: Access(to, y)) -> u64 {
     pinned = memory.freeze(at = to);
     0
@@ -444,7 +444,7 @@ fn a_token_that_arrives_inside_an_expression_has_its_facts_there() {
 fn an_address_that_arrives_with_no_token_has_no_fact() {
     let bare = run(
         "pub source = function (at: Ref(u64)) -> (to: Ref(u64)) { (to = at) };\n\
-         pub sink = function (to: Ref(u64), low: 0 Lt(0, nat(memory.address(at = to)))) -> u64 { 0 };\n\
+         pub sink = function (to: Ref(u64), low: Lt(0, nat(memory.address(at = to)))) -> u64 { 0 };\n\
          pub probe = function (at: Ref(u64)) -> u64 {\n\
          \x20   sink(to = source(at).to)\n\
          };\n",
@@ -456,7 +456,7 @@ fn an_address_that_arrives_with_no_token_has_no_fact() {
 /// scope, as the search finds it (`lang.md` 4.6).
 #[test]
 fn the_frozen_of_a_cell_is_found_in_a_field_of_a_record() {
-    let binders = "at: Ref(u64), x: 0 u64, y: 0 u64, p: 0 memory.Part";
+    let binders = "at: Ref(u64), x: 0 u64, y: 0 u64, p: memory.Part";
     let held = run(&stating_with(
         &format!("{binders}, kept: (pinned: memory.Frozen(at, y), count: u64)"),
         "access: Access(at, x, part = p)",

@@ -111,8 +111,8 @@ Slot = tracked type (ticket: Name, receipt: Name, count: Nat) {
 Counter = function (at: Ref(u64), id: Name, t1: Name, r1: Name, t2: Name, r2: Name)
     -> tracked Type {
     (
-        a: 0 Nat,
-        b: 0 Nat,
+        a: Nat,
+        b: Nat,
         value: 0 u64,
         sum: Eq(nat(value), add(a, b)),
         cell: SeqCell(at, id, value),
@@ -126,7 +126,7 @@ Counter = function (at: Ref(u64), id: Name, t1: Name, r1: Name, t2: Name, r2: Na
 pay = tracked function (
     ticket: Name,
     receipt: Name,
-    count: 0 Nat,
+    count: Nat,
     slot: Slot(ticket, receipt, count),
     mine: Mark(ticket),
 ) -> (slot: Slot(ticket, receipt, 1), paid: Mark(receipt), zero: Eq(count, 0)) {
@@ -153,7 +153,7 @@ at_most = function (ticket: Name, receipt: Name, count: Nat, slot: 0 Slot(ticket
 paid_for = tracked function (
     ticket: Name,
     receipt: Name,
-    count: 0 Nat,
+    count: Nat,
     slot: Slot(ticket, receipt, count),
     paid: Mark(receipt),
 ) -> (slot, paid, one: Eq(count, 1)) {
@@ -172,7 +172,7 @@ paid_for = tracked function (
 finish = tracked function (
     ticket: Name,
     receipt: Name,
-    count: 0 Nat,
+    count: Nat,
     slot: Slot(ticket, receipt, count),
     paid: Mark(receipt),
 ) {
