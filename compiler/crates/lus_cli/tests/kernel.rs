@@ -230,3 +230,33 @@ fn the_kernel_reads_a_mark_at_each_instance() {
     let codes = lus_testkit::with_big_stack(|| codes_of("marks", &library, main));
     assert_eq!(codes, Vec::<String>::new());
 }
+
+/// The body of a former that declares its sort is checked branch by branch
+/// against the sort (rule 2 of `lang.md` 1.3): a fact and a token are both
+/// members of `tracked Type`. The scrutinee is a call, which the core binds
+/// in front of the `match`; on a variable the same `match` is accepted.
+#[test]
+#[ignore = "waits for the kernel to check a match under the binding of its scrutinee branch by branch (lang.md 1.3)"]
+fn the_kernel_checks_a_match_on_a_call_branch_by_branch() {
+    let library = [
+        ("prelude.lus", "pub Unit = 0 type { pub Unit };\n"),
+        ("machine.lus", "pub extern u64: * Type;\n"),
+        (
+            "tokens.lus",
+            "pub extern Token: tracked Type;\n\
+             pub extern Fact: 0 Type;\n\
+             pub Side = 0 type { pub Left, pub Right };\n\
+             pub extern side: function (x: u64) -> Side;\n",
+        ),
+    ];
+    let main = "(u64) = std.machine;\n\
+         (Token, Fact, Side, side) = std.tokens;\n\
+         OnVariable = function (s: Side) -> tracked Type {\n\
+         \x20   match s { .Left { Fact } .Right { Token } }\n\
+         };\n\
+         OnCall = function (x: u64) -> tracked Type {\n\
+         \x20   match side(x) { .Left { Fact } .Right { Token } }\n\
+         };\n";
+    let codes = lus_testkit::with_big_stack(|| codes_of("branches", &library, main));
+    assert_eq!(codes, Vec::<String>::new());
+}
