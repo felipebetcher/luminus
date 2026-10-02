@@ -998,6 +998,7 @@ struct W {
     add: GlobalId,
     sub: GlobalId,
     eq_nat: GlobalId,
+    dec: TypeConId,
 }
 
 impl W {
@@ -1024,6 +1025,7 @@ impl W {
             add: s.add,
             sub: s.sub,
             eq_nat: s.eq_nat,
+            dec: s.dec,
         }
     }
     fn nat(&self) -> E {
@@ -1284,6 +1286,52 @@ fn leaves_typed(fx: &mut Fx, w: &W, tree: &Tree) -> usize {
                 };
                 let before = fx.locals.len();
                 fx.locals.push_bound(ty);
+                // The branch of the split states what it matched:
+                // `Eq(Dec(P), eq_nat(a, b), .Yes(field))`, or `.No`.
+                let matched = {
+                    let d = fx.locals.depth();
+                    let (a, b) = (
+                        ok(quote(&mut fx.cx, d, &left, QuoteMode::Folded)),
+                        ok(quote(&mut fx.cx, d, &right, QuoteMode::Folded)),
+                    );
+                    let store = fx.cx.store_mut();
+                    let nat_head = store.add(lus_core::term::Term::TypeCon(w.nat), Origin::CHECKER);
+                    let eq_head = store.add(lus_core::term::Term::TypeCon(w.eq), Origin::CHECKER);
+                    let args = store.add_terms(&[nat_head, a, b]);
+                    let p = store.add(lus_core::term::Term::App(eq_head, args), Origin::CHECKER);
+                    let dec_head = store.add(lus_core::term::Term::TypeCon(w.dec), Origin::CHECKER);
+                    let args = store.add_terms(&[p]);
+                    let decision_ty =
+                        store.add(lus_core::term::Term::App(dec_head, args), Origin::CHECKER);
+                    let eq_nat = store.add(lus_core::term::Term::Global(w.eq_nat), Origin::CHECKER);
+                    let args = store.add_terms(&[a, b]);
+                    let decision =
+                        store.add(lus_core::term::Term::App(eq_nat, args), Origin::CHECKER);
+                    let ctors = fx
+                        .cx
+                        .signature()
+                        .type_con(w.dec)
+                        .map(|decl| decl.ctors.to_vec());
+                    let Some(&[yes, no]) = ctors.as_deref() else {
+                        panic!("Dec has two constructors");
+                    };
+                    let store = fx.cx.store_mut();
+                    let ctor = store.add(
+                        lus_core::term::Term::Ctor(if holds { yes } else { no }),
+                        Origin::CHECKER,
+                    );
+                    let field_var = store.add(
+                        lus_core::term::Term::Var(lus_core::ids::Ix(0)),
+                        Origin::CHECKER,
+                    );
+                    let args = store.add_terms(&[p, field_var]);
+                    let taken = store.add(lus_core::term::Term::App(ctor, args), Origin::CHECKER);
+                    let eq_head = store.add(lus_core::term::Term::TypeCon(w.eq), Origin::CHECKER);
+                    let args = store.add_terms(&[decision_ty, decision, taken]);
+                    let term = store.add(lus_core::term::Term::App(eq_head, args), Origin::CHECKER);
+                    ok(eval(&fx.cx, fx.locals.env(), term))
+                };
+                fx.locals.push_bound(matched);
                 count += leaves_typed(fx, w, side);
                 fx.locals.truncate(before);
             }

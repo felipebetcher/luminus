@@ -516,16 +516,15 @@ fn writes_then_a_read(count: usize) -> String {
 
 /// A read over writes at indices that 3.1 decides neither equal to its own
 /// nor apart from it is checked under each (`lang.md` 3.1): eight writes
-/// are eight splits, and every side reads one value.
-///
-/// The kernel refuses the proof of a split, an erased `match` on `eq_nat`
-/// of the two indices, as malformed.
+/// are eight splits, and every side reads one value. The proof is an erased
+/// `match` on `eq_nat` of the two indices at each split, and the kernel
+/// checks it.
 #[test]
 fn a_read_over_eight_writes_at_undecided_indices_is_split_eight_times() {
     let out = memory_lib::run(&writes_then_a_read(8));
     assert!(out.codes.is_empty(), "{}", out.text);
     assert!(out.dump.contains("eq_nat("), "the read is not split");
-    assert_eq!(out.kernel, vec!["Malformed at ``".to_string()]);
+    assert!(out.kernel.is_empty(), "{:?}", out.kernel);
 }
 
 /// A ninth split is a limit of the compiler and not a cell that is not
