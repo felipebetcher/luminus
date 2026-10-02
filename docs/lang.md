@@ -3784,22 +3784,44 @@ length(items)) = _;`. So is the same over `Int`, with its orders, and over
 decided by the steps of the contents (below).
 
 There are two sorts of unknown. An unknown of the first, the integer sort,
-stands for a natural number and carries `x >= 0`. An unknown of the second, the
-rational sort, stands for a rational, and a `Part` is one that is above zero.
+stands for a natural number and carries `x >= 0`. A term of type `Int` may be
+below zero, and no unknown is: it is read as a difference of two unknowns, or
+as one unknown less a constant (below). An unknown of the second, the rational
+sort, stands for a rational, and a `Part` is one that is above zero.
 
 - **Terms.** `Nat` literals, `.Zero`, `.Succ`, `add`, `sub` (truncated),
   `half`, `mul` by a literal, and `div` and `rem` by a literal are interpreted,
-  and `pow2(w)` at a closed `w` is a closed number. Any other term of type
+  and `pow2(w)` at a closed `w` is a closed number. A literal here is a term
+  that computes to a closed number: `pow2(3)` is one. `mul` by a literal is
+  the term of its other argument times the literal. `div(a, k)` and `rem(a,
+  k)` by a literal `k` above zero are read through one quotient (below). By
+  zero, `div(a, 0)` is `0` and `a` is not read, and `rem(a, 0)` is the term of
+  `a`. `nat_op(op, a, b)` at a closed `op` is read as the function `op` names
+  (section 2.11): `nat_op(.Add, a, b)` is `add(a, b)`. Any other term of type
   `Nat` is an atom: `nat(len)`, `length(items)`, a `mul` of two terms that are
-  not literals, a `bitwise`. `Int` is read as `Nat` is, with no "at least
-  zero": its literals, the negative ones included, `.NonNeg(n)`, `int_diff`,
-  `int_neg`, `int_add` and `int_sub`, which is not truncated, are interpreted,
-  and so are `int_mul`, `int_div`, `int_rem`, `int_floor` and `int_mod` by a
-  literal. `int_div` rounds towards zero and `int_rem` has the sign of its
-  first argument; `int_floor` and `int_mod` round down (section 2.11). Any
-  other term of type `Int` is an atom, `int(x)`. `int(x)` of an `x` of an
-  unsigned type is the unknown of `nat(x)`: `int_nat` in `machine.lus` is the
-  assumption behind that reading. `size(T)` and `align(T)` at a closed `T` are
+  not literals, a `div` or a `rem` by a term that is not a literal, a `nat_op`
+  whose `op` is not closed, a `bitwise`. `Int` is read as `Nat` is, and its
+  terms may be below zero: its literals, the negative ones included,
+  `.NonNeg(n)`, `int_diff`, `int_neg`, `int_add` and `int_sub`, which is not
+  truncated, are interpreted, and so are `int_mul`, `int_div`, `int_rem`,
+  `int_floor` and `int_mod` by a literal. `int_mul` by a literal is the term
+  of its other argument times the literal, of either sign. `int_div` rounds
+  towards zero and `int_rem` has the sign of its first argument; `int_floor`
+  and `int_mod` round down (section 2.11). Each pair is read through one
+  quotient (below): `int_div(x, k)` and `int_rem(x, k)` by a literal `k` that
+  is not zero, `int_floor(x, m)` and `int_mod(x, m)` by a literal `m` above
+  zero. By zero, `int_div(x, 0)` is `0` and `x` is not read, `int_rem(x, 0)`
+  is the term of `x`, and `int_floor(x, 0)` and `int_mod(x, 0)` are atoms, the
+  first of type `Int` and the second of type `Nat`. `int_op(op, x, y)` at a
+  closed `op` is read as the function `op` names, as `nat_op` is. `int(x)` of
+  an `x` of a signed type of `w` bits is one unknown less `pow2(w - 1)`
+  (below). `int(x)` of an `x` of an unsigned type of `w` bits is the term of
+  `nat(x)`, the same unknown with the same bound: `int_nat` in `machine.lus`
+  is the assumption behind that reading. Both ask that the sign and the width
+  are closed. Any other term of type `Int` is an atom, and an atom of type
+  `Int` is the difference of two unknowns (below): an `int(x)` whose sign or
+  width is not closed, an `int_mul` of two terms that are not literals, an
+  `int_op` whose `op` is not closed. `size(T)` and `align(T)` at a closed `T` are
   closed numbers where the layouts of the target are known, and atoms otherwise
   (section 2.10). The kernel knows no layout: to it every `size(T)` and every
   `align(T)` is an atom. `size(Array(T, n))` is above zero exactly when `n` and
@@ -3825,11 +3847,15 @@ rational sort, stands for a rational, and a `Part` is one that is above zero.
   says that their values differ. `nat_inj` and `int_inj` in `machine.lus` are
   the assumptions behind that reading, on an unsigned type and on a signed
   one.
-- **Built in.** The bound of its type for every atom `nat(x)` and `int(x)`:
-  `Lt(nat(x), pow2(w))` for an unsigned type of `w` bits, and the range from
-  `-pow2(w - 1)` to below `pow2(w - 1)` for a signed one. `nat_bound`,
-  `int_bound_low` and `int_bound_high` in `machine.lus` are the assumptions
-  behind them. That a part is above
+- **Built in.** The bound of its type for every atom `nat(x)` and every
+  `int(x)` of a signed type, where the width `w` is closed, at 8, 16, 32 and
+  64 bits: `Lt(nat(x), pow2(w))` for an unsigned type of `w` bits, and the
+  range from `-pow2(w - 1)` to below `pow2(w - 1)` for a signed one. Each is
+  one fact of the problem, `2^w - 1 - u >= 0`, with `u` the unknown of
+  `nat(x)` or the unknown of `int(x)`: the low bound is the `u >= 0` the
+  unknown carries. Where the width is not closed there is no bound.
+  `nat_bound`, `int_bound_low` and `int_bound_high` in `machine.lus` are the
+  assumptions behind them. That a part is above
   zero is a strict fact of the problem, stated for every `Part` atom and for
   every product of two parts that is one unknown, and it has a number as any
   fact has (below).
@@ -3925,6 +3951,46 @@ unknown `d` with two guarded facts, `d = a - b` when `a >= b` and `d = 0` when
 `a < b`. The fact that two ranges of one array do not meet is a guarded fact
 too (section 4.6).
 
+**An integer of either sign.** An atom of type `Int` is two unknowns of the
+integer sort, `u` and then `v`, with consecutive numbers, and its term is `u -
+v`. `v` is made with `u`, and no other term names it. The problem states no
+fact of the two, so `u - v` is any integer and no more is said. An atom that is
+met again is the same two unknowns.
+
+`int(x)` of an `x` of a signed type of `w` bits is one unknown `u`, and its
+term is `u - 2^(w - 1)`: `u` is `int(x) + 2^(w - 1)`. The `u >= 0` it carries
+is the low bound of the type, and the fact `2^w - 1 - u >= 0` is the high one.
+An atom of type `Nat`, an atom of type `Int` and an `int(x)` of a signed type
+are never one unknown.
+
+**Quotients.** A division by a literal is an unknown for the quotient, and
+facts that hold it between two multiples. What is divided is read first. The
+facts are stated when the quotient is made, in the order written here, and
+once: a quotient that is met again is the same unknown and states nothing.
+
+- `div(a, k)`, with `k` above zero, is one unknown `q` with two facts, `a - k*q
+  >= 0` and `k*q - a + k - 1 >= 0`. The term of `div(a, k)` is `q`, and the
+  term of `rem(a, k)` is `a - k*q`. A `div` and a `rem` of the same `a` by the
+  same `k` share one `q`.
+- `int_floor(x, m)`, with `m` above zero, is two unknowns `u` and `v`, made as
+  those of an atom of type `Int` are, and `q` is `u - v`. It has the same two
+  facts, `x - m*q >= 0` and `m*q - x + m - 1 >= 0`. The term of `int_floor(x,
+  m)` is `q`, and the term of `int_mod(x, m)`, which is of type `Nat`, is `x -
+  m*q`. The two share one `q`, as `div` and `rem` do.
+- `int_div(x, k)`, with `k` not zero and `n` the distance of `k` from zero, is
+  two unknowns `u` and `v` again, and `q` is `u - v`, the quotient of `x` by
+  `n`. It has two guarded facts. The first has the guard `x` and the terms `x -
+  n*q` and `n*q - x + n - 1`, in that order: at or above zero the quotient is
+  rounded down. The second has the guard `-x - 1` and the terms `n*q - x` and
+  `x - n*q + n - 1`: below zero it is rounded up. The term of `int_div(x, k)`
+  is `q` when `k` is above zero and `-q` when it is below. The term of
+  `int_rem(x, k)` is `x - n*q` for both. An `int_div` and an `int_rem` of the
+  same `x` share one `q` when their literals are at the same distance from
+  zero, so `k` and `-k` share it.
+
+A quotient of one kind is never the unknown of another: `div(a, 2)` and
+`half(a)` are two unknowns.
+
 Every unknown of the integer sort carries `x >= 0`. It is not a fact of the
 problem and has no number. An unknown of the rational sort carries nothing.
 That a part is above zero is a strict fact of the problem, `p > 0`, stated for
@@ -3945,10 +4011,20 @@ A refused problem has no proof and no counterexample. It is a fault of the
 compiler.
 
 **Numbering.** Unknowns are numbered from zero in the order the reading first
-meets them. The two sides of an order over parts are read left, then right. Facts are numbered from zero in the order they are stated, strict
-or not, in one list. Differences are numbered from zero in their own list, and
-guarded facts in theirs. The facts `p > 0` are stated where the bounds of the
-atoms `nat(x)` are stated, in the order of the unknowns.
+meets them. The hypotheses are read in the order of the scope, and the negated
+goal after them. The two sides of a proposition are read left, then right. The
+arguments of an interpreted call are read left to right, and the unknown the
+call makes comes after theirs: `sub(a, b)` gives the unknowns of `a`, those of
+`b`, then `d`, and `div(a, k)` those of `a`, then `q`. The two unknowns of an
+integer of either sign are numbered together, `u` and then `v`. Facts are
+numbered from zero in the order they are stated, strict or not, in one list.
+Differences are numbered from zero in their own list, and guarded facts in
+theirs. The facts of a `half` and of a quotient are stated when its unknown is
+made, so they come before the facts of the proposition that is being read. The
+guarded facts of a `sub` and of an `int_div` are stated at that same point, in
+their list. The bounds are stated last, after the negated goal, in one pass in
+the order of the unknowns: `2^w - 1 - u >= 0` for an atom `nat(x)` and for an
+`int(x)` of a signed type, and `p > 0` for a `Part` atom and for a product.
 
 A step names a fact in one of three ways: a fact of the problem by its number;
 the `x >= 0` of an unknown of the integer sort by the number of the unknown; a
@@ -4050,7 +4126,9 @@ at a difference with no split, where both facts are in hand already.
 
 **A counterexample** gives each unknown of the integer sort a natural number
 and each unknown of the rational sort a rational. A rational is shown as `m/n`
-in lowest terms, and as `m` when `n` is one.
+in lowest terms, and as `m` when `n` is one. An atom of type `Int` is shown as
+the integer `u - v` of its two unknowns, and an `int(x)` of a signed type of
+`w` bits as `u - 2^(w - 1)`.
 
 In the core the filled hole is a `decided` term: the goal, the hypotheses it
 used and the certificate. The certificate speaks of the atoms as unknown

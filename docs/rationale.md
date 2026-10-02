@@ -609,6 +609,22 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`Int` is read as `Nat` is.** A signed word has a value below zero, so its specification is an integer with no "at least zero". `pow2(w)` is a closed number, so the bound of every width is a literal to the procedure.
 
+**`Int` does not change the problem: every unknown of the integer sort is still a natural number.** The checker of certificates is the trusted part, and it reads `x >= 0` of an unknown by its number alone. With `Int` read into the same unknowns it gains no rule, and a certificate over `Int` is checked by what checks one over `Nat`. Rejected: a sign on each unknown in the problem. It is one more thing a problem states and a second checker must agree on, one more way for a problem to be refused, and a case in every step that names the `x >= 0` of an unknown. It buys nothing the reading does not give.
+
+**A free `Int` is the difference of two unknowns, and `int(x)` of a signed type is one unknown above its lowest value.** `u - v` with both at least zero is every integer and says no more, so the reading is exact. It costs a second unknown, and only where nothing is known of the term. `int(x)` of a signed type has a lowest value, so one unknown is enough: `u = int(x) + 2^(w - 1)`. Its `u >= 0` is `int_bound_low` at no cost, and `int_bound_high` is one fact of the same shape as the bound of `nat(x)`. Rejected: two unknowns for `int(x)` and two facts for its range, which is one unknown and one fact more for every signed word in scope.
+
+**`div` and `rem` by a literal share one quotient.** `a = k*q + r` with `r` from `0` to `k - 1` is what both mean, so one unknown `q` and two facts say all of it, and `rem` is the term `a - k*q` with no unknown of its own. A goal that names both, as the check of a division does, then holds by adding facts. Rejected: an unknown for each, with an equation between them, which is the same content in more unknowns. By zero, `div` is `0` and `rem` is `a`, as the functions are defined, and no quotient is made.
+
+**`int_floor` has plain facts and `int_div` has guarded ones.** Rounding down is one pair of inequalities whatever the sign of `x`. Rounding towards zero is that pair at or above zero and the mirrored pair below, so each is under a guard, as the two cases of a `sub` are. The quotient is taken by the distance of the literal from zero, so `k` and `-k` share it: the quotient changes sign and the remainder does not. `int_floor(x, 0)` and `int_mod(x, 0)` are atoms: `int_floor` of a number below zero by `0` is `-1`, which no quotient gives, and a rule for a case no program writes is not worth its text.
+
+**A call that is a closed number reads nothing.** `div(a, 0)` and `int_div(x, 0)` are `0`, so `a` and `x` give no unknown and no fact. Rejected: reading the argument and multiplying its term by zero, which makes unknowns that no term names.
+
+**The bound of `nat(x)` and of `int(x)` is stated only at a closed width.** The bound is a literal to the procedure, and `pow2(bits(width))` at an open `width` is not one. An atom with no bound says less, which can lose a proof and cannot make one.
+
+**`nat_op` and `int_op` at a closed `op` are read as the function they name.** The operators state what they owe and give through them (2.11), and their `op` is written at each use. Read as atoms they would hide every sum and difference the operators leave behind.
+
+**The order of the unknowns and of the facts is part of the rule.** A certificate names a fact and an unknown by its number, so two readers that number them apart do not accept the same certificate. So the text says when a quotient is made, in which order its facts are stated, and where the bounds go.
+
 **A decided proof is written `_`.** `_` already means "the checker finds it", operators ask for these proofs with no word, and one spelling covers a later procedure for `List`. Rejected: a keyword `arith`.
 
 **A fact matched by `_`, or left out, stays a hypothesis.** Operators already leave facts with no name. Rejected: dropping it, a trap, since `.Yes(_)` is what one writes for "I will not use this", and the arithmetic needs the fact; dropping it as a knob on the cost, when the knob is a lemma.
