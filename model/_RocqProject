@@ -85,4 +85,6 @@ theories/threads/assumptions.v
 theories/std/invariant.v
 theories/std/moves.v
 theories/std/atomic.v
+theories/std/ghost.v
+theories/std/trade.v
 theories/std/assumptions.v
