@@ -704,14 +704,16 @@ fn integer(cx: &Cx, ty: &Value, id: GlobalId, rec: u32) -> Result<NoSize, CoreEr
 }
 
 /// Whether a declared type is one the backend lays out (`lang.md` 2.2). A
-/// `Ref(T)` is one word, whatever it points to, and `Integer` is the former
-/// of the integer types, each of the size of its width.
+/// `Ref(T)` is one word, whatever it points to, `Integer` is the former
+/// of the integer types, each of the size of its width, and `Byte` is one
+/// byte (section 5).
 pub fn in_table(cx: &Cx, id: GlobalId) -> bool {
     let builtins = cx.signature().builtins();
     builtins.u64_type == Some(id)
         || builtins.integer == Some(id)
         || builtins.ptr == Some(id)
         || builtins.ref_type == Some(id)
+        || builtins.byte == Some(id)
 }
 
 /// Rule 2: a tuple type has no size when every runtime field has none. A
