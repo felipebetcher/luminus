@@ -273,6 +273,11 @@ pub struct Local {
     /// Which local of the run this is: each one that comes into scope takes
     /// the next number, and a copy of a scope keeps the numbers.
     pushed: u64,
+    /// The tokens the search of `lang.md` 4.6 found under this local, once
+    /// it read them. It goes where the local goes: a copy of the scope made
+    /// before the read does not have it, so going back to that copy forgets
+    /// it.
+    kept: crate::tokens::Kept,
 }
 
 impl Local {
@@ -1278,6 +1283,7 @@ impl<'s> Ctx<'s> {
             once,
             env_before: self.env.clone(),
             pushed: 0,
+            kept: crate::tokens::Kept::default(),
         });
         level
     }
@@ -1387,6 +1393,7 @@ impl<'s> Ctx<'s> {
             once,
             env_before: self.env.clone(),
             pushed: 0,
+            kept: crate::tokens::Kept::default(),
         });
         level
     }
@@ -1414,6 +1421,7 @@ impl<'s> Ctx<'s> {
             once: false,
             env_before: self.env.clone(),
             pushed: 0,
+            kept: crate::tokens::Kept::default(),
         });
         level
     }
@@ -1443,6 +1451,7 @@ impl<'s> Ctx<'s> {
             once: false,
             env_before: self.env.clone(),
             pushed: 0,
+            kept: crate::tokens::Kept::default(),
         });
         level
     }
@@ -1465,6 +1474,7 @@ impl<'s> Ctx<'s> {
             once: false,
             env_before: self.env.clone(),
             pushed: 0,
+            kept: crate::tokens::Kept::default(),
         });
     }
 
@@ -1602,6 +1612,26 @@ impl<'s> Ctx<'s> {
         // its level next.
         let depth = self.depth;
         self.token_uses.retain(|used| used.root < depth);
+    }
+
+    /// What the search kept of the local at a place of the scope.
+    pub(crate) fn kept(&self, at: usize) -> Option<&crate::tokens::Kept> {
+        self.locals.get(at).map(|local| &local.kept)
+    }
+
+    /// Keeps what the search read under the local at a place of the scope,
+    /// when that local is still the one that was read.
+    pub(crate) fn keep(
+        &mut self,
+        at: usize,
+        pushed: u64,
+        keep: impl FnOnce(&mut crate::tokens::Kept),
+    ) {
+        if let Some(local) = self.locals.get_mut(at)
+            && local.pushed == pushed
+        {
+            keep(&mut local.kept);
+        }
     }
 
     /// The type of every binder in scope, the outermost first: what the

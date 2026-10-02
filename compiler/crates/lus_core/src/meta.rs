@@ -39,6 +39,10 @@ pub struct MetaStore {
     /// How many metas there were at the newest mark. A change to a meta below
     /// it goes into `undo`; with no mark taken it is zero and nothing does.
     watch: u32,
+    /// How many solutions were taken back by [`MetaStore::unsolve`]. It only
+    /// ever goes up: what was read of a value before a solution was taken
+    /// back is told from what is read after by this count.
+    taken_back: u64,
 }
 
 /// A point in the history of a [`MetaStore`], which the store can be taken
@@ -94,10 +98,20 @@ impl MetaStore {
             .get_mut(meta.index() as usize)
             .ok_or(CoreError::BadId)?;
         let was = entry.solution.take();
+        if was.is_some() {
+            self.taken_back = self.taken_back.saturating_add(1);
+        }
         if meta.index() < self.watch && was.is_some() {
             self.undo.push((meta, was));
         }
         Ok(())
+    }
+
+    /// How many solutions [`MetaStore::unsolve`] took back so far. A value
+    /// with no unsolved meta stays so while this count stays the same and
+    /// the store is not taken back to a mark.
+    pub fn taken_back(&self) -> u64 {
+        self.taken_back
     }
 
     /// The point the store stands at now, for [`MetaStore::rewind`]. From here

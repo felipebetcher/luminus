@@ -44,6 +44,11 @@ use crate::ctx::{Ctx, LocalKind, Position, TokenUse};
 use crate::error::{Elab, ElabError};
 use crate::hypotheses::line_of;
 
+mod scope;
+
+use scope::Wanted;
+pub(crate) use scope::{Defs, Kept, is_goal_form};
+
 /// How many builds one request nests (`lang.md` 4.6). More is LUS9006.
 pub const MAX_BUILDS: u32 = 8;
 
@@ -136,6 +141,8 @@ struct Candidate {
     ty: Value,
     /// Where it went, when it was used.
     used: Option<TokenUse>,
+    /// The former of its type, as it was read where the scope was.
+    former: Former,
 }
 
 /// What a candidate needs to answer a request beyond conversion.
@@ -381,7 +388,10 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: usize) -> Elab<Aske
             _ => Ok(Asked::Waits),
         };
     }
-    let scan = scan(ctx, request.limit, request.after, request.fact)?;
+    // The tokens that may answer: not used, and of the former asked. What
+    // an error names of the others is read where the error is made.
+    let former = Some(former_of(&asked));
+    let scan = scan_unused(ctx, request.limit, request.after, request.fact, former)?;
     let mut yes: Vec<&Candidate> = Vec::new();
     let mut fits: Vec<Fit> = Vec::new();
     let mut unknown: Vec<&Candidate> = Vec::new();
@@ -420,7 +430,8 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: usize) -> Elab<Aske
             false => 1,
         };
         if open && yes.len() < wanted {
-            let otherwise = no_token(ctx, request, &asked, &scan, pass == Pass::Last);
+            let all = everything(ctx, request)?;
+            let otherwise = no_token(ctx, request, &asked, &all, pass == Pass::Last);
             return Err(moved(
                 request,
                 crate::moves::Kind::Halve {
@@ -479,7 +490,8 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: usize) -> Elab<Aske
         return match take(ctx, request, only, &Fit::default()) {
             Ok(()) => Ok(Asked::Taken),
             Err(ElabError::Mismatch(_)) => {
-                Err(no_token(ctx, request, &asked, &scan, pass == Pass::Last))
+                let all = everything(ctx, request)?;
+                Err(no_token(ctx, request, &asked, &all, pass == Pass::Last))
             }
             Err(other) => Err(other),
         };
@@ -497,7 +509,8 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: usize) -> Elab<Aske
         if let (true, Some((first, _)), Some((second, _))) =
             (by_address, chosen.first(), chosen.get(1))
         {
-            let otherwise = no_token(ctx, request, &asked, &scan, pass == Pass::Last);
+            let all = everything(ctx, request)?;
+            let otherwise = no_token(ctx, request, &asked, &all, pass == Pass::Last);
             return Err(moved(
                 request,
                 crate::moves::Kind::Join {
@@ -511,7 +524,8 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: usize) -> Elab<Aske
             && let Some(trouble) = &fit.trouble
         {
             if let crate::memory::Trouble::Part = trouble {
-                return Err(another_part(ctx, request, &asked, candidate, &scan)?);
+                let all = everything(ctx, request)?;
+                return Err(another_part(ctx, request, &asked, candidate, &all)?);
             }
             let text = path_text(ctx, candidate.root, &candidate.steps);
             let path = (candidate.root, candidate.steps.as_slice());
@@ -520,7 +534,8 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: usize) -> Elab<Aske
             ));
         }
         if fit_by_address(ctx, &asked) {
-            let held: Vec<Unused> = scan
+            let all = everything(ctx, request)?;
+            let held: Vec<Unused> = all
                 .candidates
                 .iter()
                 .filter(|one| one.used.is_none())
@@ -537,7 +552,7 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: usize) -> Elab<Aske
             // search (`lang.md` 4.6): it is the error of a move that fails.
             let none = match doubted.first().and_then(|(_, fit)| fit.doubt.as_ref()) {
                 Some(doubt) => crate::memory::not_known(ctx, request, doubt),
-                None => no_token(ctx, request, &asked, &scan, pass == Pass::Last),
+                None => no_token(ctx, request, &asked, &all, pass == Pass::Last),
             };
             if let ElabError::Plain(otherwise) = none {
                 crate::memory::pieces(ctx, request, &asked, &held, &otherwise)?;
@@ -546,7 +561,8 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: usize) -> Elab<Aske
         // A `Device` is cut and mended by field as an access is, where no
         // `Device` at the address asked is in scope (`lang.md` 4.6).
         if chosen.is_empty() && is_device(ctx, &asked) {
-            let held: Vec<Unused> = scan
+            let all = everything(ctx, request)?;
+            let held: Vec<Unused> = all
                 .candidates
                 .iter()
                 .filter(|one| one.used.is_none())
@@ -557,7 +573,7 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: usize) -> Elab<Aske
                     ty: one.ty.clone(),
                 })
                 .collect();
-            let none = no_token(ctx, request, &asked, &scan, pass == Pass::Last);
+            let none = no_token(ctx, request, &asked, &all, pass == Pass::Last);
             if let ElabError::Plain(otherwise) = none {
                 crate::memory::device_pieces(ctx, request, &asked, &held, &otherwise)?;
             }
@@ -575,7 +591,7 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: usize) -> Elab<Aske
         && chosen.is_empty()
         && doubted.is_empty()
         && unknown.is_empty()
-        && let Some(error) = taken_by_its_call(ctx, request, &asked, &scan)?
+        && let Some(error) = taken_by_its_call(ctx, request, &asked)?
     {
         return Err(error);
     }
@@ -592,8 +608,9 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: usize) -> Elab<Aske
     if waits {
         return Ok(Asked::Waits);
     }
-    let none = no_token(ctx, request, &asked, &scan, pass == Pass::Last);
-    Err(inside_a_token(ctx, request, &asked, &scan, none)?)
+    let all = everything(ctx, request)?;
+    let none = no_token(ctx, request, &asked, &all, pass == Pass::Last);
+    Err(inside_a_token(ctx, request, &asked, &all, none)?)
 }
 
 /// A fact that the search reads, where more or fewer than one candidate
@@ -814,12 +831,8 @@ fn another_part(
 /// LUS4019 for a request whose access went to another binder of the same
 /// call: nothing of it is here, and the error says so. `None` when no
 /// token at the address went to the call.
-fn taken_by_its_call(
-    ctx: &mut Ctx,
-    request: &Request,
-    asked: &Value,
-    scan: &Scan,
-) -> Elab<Option<ElabError>> {
+fn taken_by_its_call(ctx: &mut Ctx, request: &Request, asked: &Value) -> Elab<Option<ElabError>> {
+    let scan = &everything(ctx, request)?;
     let at = ctx.loc(request.origin);
     let mut found = false;
     for candidate in &scan.candidates {
@@ -953,7 +966,8 @@ pub fn token_at(
         fact: false,
         after: None,
     };
-    let scan = scan(ctx, request.limit, None, request.fact)?;
+    let declared = Some(Former::Declared(former));
+    let scan = scan_unused(ctx, request.limit, None, request.fact, declared)?;
     for candidate in scan.candidates.iter().filter(|one| one.used.is_none()) {
         let Value::Rigid(Head::Global(id), spine) = ctx.force(&candidate.ty)? else {
             continue;
@@ -1202,63 +1216,25 @@ pub fn holds_any(ctx: &Ctx) -> bool {
 /// captures none (`lang.md` 2.5), and the ones from `after` on, which a
 /// move of the checker brought. For a fact, every value in scope.
 fn scan(ctx: &mut Ctx, limit: usize, after: Option<usize>, fact: bool) -> Elab<Scan> {
-    let mut out = Scan::default();
-    let first = match fact {
-        true => 0,
-        false => ctx.body_first(),
-    };
-    for at in first..ctx.locals_len() {
-        if at >= limit && after.is_none_or(|after| at < after) {
-            continue;
-        }
-        let Some(local) = ctx.local(at).cloned() else {
-            continue;
-        };
-        if !local.kind.binds() {
-            continue;
-        }
-        let value = match &local.kind {
-            LocalKind::Bound => Value::var(local.level),
-            // A name bound to a path is that path, which its own local
-            // gives.
-            LocalKind::Defined(value) => match path_of_value(value) {
-                Some(_) => continue,
-                None => value.clone(),
-            },
-            _ => continue,
-        };
-        let held = match fact {
-            true => None,
-            false => match held_of_local(&local) {
-                Some(held) => Some(held),
-                None => continue,
-            },
-        };
-        let node = Candidate {
-            root: local.level,
-            steps: Vec::new(),
-            value,
-            ty: local.ty.clone(),
-            used: None,
-        };
-        walk(ctx, node, held, &mut out, 0)?;
-    }
-    for candidate in out.candidates.iter_mut() {
-        candidate.used = use_of(ctx, candidate);
-    }
-    for whole in out.wholes.iter_mut() {
-        whole.at.used = use_of(ctx, &whole.at);
-    }
-    Ok(out)
+    scope::read(ctx, limit, after, fact, Wanted::All)
 }
 
-/// Where a candidate went, when a use covers its path.
-fn use_of(ctx: &Ctx, candidate: &Candidate) -> Option<TokenUse> {
-    let fields: Vec<u32> = candidate.steps.iter().map(|(number, _)| *number).collect();
-    ctx.token_uses()
-        .iter()
-        .find(|used| used.covers(candidate.root, &fields))
-        .cloned()
+/// The tokens in scope that no use covers. With a former, only the ones
+/// whose type former may be that one: the others answer no request for it
+/// ([`may_answer`]).
+fn scan_unused(
+    ctx: &mut Ctx,
+    limit: usize,
+    after: Option<usize>,
+    fact: bool,
+    former: Option<Former>,
+) -> Elab<Scan> {
+    scope::read(ctx, limit, after, fact, Wanted::Unused(former))
+}
+
+/// Everything a request may look at, used or not: what its error names.
+fn everything(ctx: &mut Ctx, request: &Request) -> Elab<Scan> {
+    scan(ctx, request.limit, request.after, request.fact)
 }
 
 /// One value of the scope and the fields under it. `held` is how the value
@@ -1269,6 +1245,8 @@ fn walk(ctx: &mut Ctx, node: Candidate, held: Option<Held>, out: &mut Scan, rec:
         return Ok(());
     }
     let forced = ctx.force(&node.ty)?;
+    let mut node = node;
+    node.former = former_of(&forced);
     if held != Some(Held::Program) {
         out.candidates.push(node.clone());
     }
@@ -1302,6 +1280,7 @@ fn walk(ctx: &mut Ctx, node: Candidate, held: Option<Held>, out: &mut Scan, rec:
             value,
             ty: field.ty,
             used: None,
+            former: Former::Other,
         };
         walk(ctx, next, inner, out, rec.saturating_add(1))?;
     }
@@ -1407,7 +1386,7 @@ impl Unused {
 /// The tokens in scope that nothing used, each listed once: a record of
 /// tokens is its fields (`lang.md` 2.10), so it is listed as them.
 pub fn unused(ctx: &mut Ctx) -> Elab<Vec<Unused>> {
-    let scan = scan(ctx, ctx.locals_len(), None, false)?;
+    let scan = scan_unused(ctx, ctx.locals_len(), None, false, None)?;
     let left: Vec<&Candidate> = scan
         .candidates
         .iter()
@@ -1539,7 +1518,8 @@ fn holds_as(ctx: &mut Ctx, ty: &Value, parts: bool) -> Elab<bool> {
         fact: false,
         after: None,
     };
-    let scan = scan(ctx, request.limit, None, false)?;
+    let former = Some(former_of(&asked));
+    let scan = scan_unused(ctx, request.limit, None, false, former)?;
     for candidate in scan.candidates.iter().filter(|one| one.used.is_none()) {
         // A candidate that would need a cast or that leaves a doubt does
         // not hold what is asked as it stands.
@@ -1658,6 +1638,35 @@ fn answers(
         }
         _ => whole(ctx, asked, &held),
     }
+}
+
+/// The former a type has at its head, for the two kinds a declaration
+/// names.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Former {
+    /// A type with constructors.
+    Type(TypeConId),
+    /// A declared type.
+    Declared(GlobalId),
+    /// Anything else: a tuple type, a variable, an unknown.
+    Other,
+}
+
+/// The former of a type whose head is forced.
+fn former_of(forced: &Value) -> Former {
+    match forced {
+        Value::TypeCon(id, _) => Former::Type(*id),
+        Value::Rigid(Head::Global(id), _) => Former::Declared(*id),
+        _ => Former::Other,
+    }
+}
+
+/// Whether a token whose type has the former `held` may answer a request
+/// for a type of the former `asked`. It is false only where [`answers`]
+/// says `No` whatever the arguments are: two named formers that differ.
+/// Whoever changes which former answers which changes this with it.
+fn may_answer(asked: Former, held: Former) -> bool {
+    asked == Former::Other || held == Former::Other || asked == held
 }
 
 /// Which kind of type former a type has at its head, when it has one.
@@ -2475,7 +2484,7 @@ pub(crate) struct Unspent {
 /// Every token the body holds where the checker stands that no use covers,
 /// in scope order: what the facts of `lang.md` 4.6 are stated of.
 pub(crate) fn unspent(ctx: &mut Ctx) -> Elab<Vec<Unspent>> {
-    let scan = scan(ctx, ctx.locals_len(), None, false)?;
+    let scan = scan_unused(ctx, ctx.locals_len(), None, false, None)?;
     Ok(scan
         .candidates
         .into_iter()

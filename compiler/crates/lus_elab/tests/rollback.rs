@@ -9,13 +9,13 @@
 
 mod elab_lib;
 
-use lus_core::ids::{Lvl, Origin, TermId};
+use lus_core::ids::{Lvl, Mark, Origin, TermId};
 use lus_core::print::PrintOptions;
 use lus_core::term::Term;
 use lus_core::value::Value;
 use lus_core::zonk::zonk;
 use lus_diag::diagnostic::Diagnostic;
-use lus_elab::ctx::{Ctx, Definition};
+use lus_elab::ctx::{Ctx, Definition, Position};
 use lus_elab::error::Elab;
 use lus_elab::items::ItemRef;
 use lus_elab::session::Session;
@@ -426,6 +426,47 @@ fn a_rewind_puts_back_the_equations_that_waited_and_the_unknowns_they_solved() {
     ctx.rewind(outer);
     assert_eq!(trace(ctx), at_outer);
     assert_eq!(ctx.unifier().postponed(), 0);
+    ctx.end_definition();
+}
+
+/// The search for a token keeps what it read under a local, once the type
+/// of the local holds no unknown (`lang.md` 4.6). A rewind takes the
+/// solution of the unknown back, and what was read with it.
+#[test]
+fn a_rewind_forgets_what_the_search_read_of_a_token_after_the_checkpoint() {
+    let (session, ctors) = session(&format!(
+        "{FUNCTIONS}pub step = function (n: Nat) -> Nat {{ .succ(n) }};\n"
+    ));
+    let mut run = elaborated(&session, &ctors);
+    assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
+    let step = target(&session, "step");
+    let ctx = run.ctx_mut();
+    begin(ctx, &session, &step);
+    let origin = Origin::CHECKER;
+    let nat = nat(ctx, &session);
+    let unit = unit(ctx, &session);
+    let holds = |ctx: &mut Ctx, ty: &Value| done(lus_elab::tokens::holds(ctx, ty), "a search");
+    // A token whose type is an unknown answers no request.
+    let (_, ty) = done(ctx.fresh_type_meta(origin), "an unknown type");
+    ctx.set_position(Position::Runtime);
+    let name = ctx.no_name();
+    ctx.push_bound(None, name, ty.clone(), Some(Mark::Tracked));
+    assert!(!holds(ctx, &unit));
+    let before = ctx.checkpoint();
+    // The unknown is `Unit`: the token is read as one, twice, and the
+    // second request reads what the first kept.
+    assert!(ctx.unify(origin, &ty, &unit).is_ok());
+    assert!(holds(ctx, &unit));
+    assert!(holds(ctx, &unit));
+    assert!(!holds(ctx, &nat));
+    // After the rewind the unknown is `Nat`: a search that still read the
+    // token as a `Unit` would not offer it to a request for a `Nat`.
+    ctx.rewind(before);
+    assert!(!holds(ctx, &unit));
+    assert!(ctx.unify(origin, &ty, &nat).is_ok());
+    assert!(holds(ctx, &nat));
+    assert!(holds(ctx, &nat));
+    assert!(!holds(ctx, &unit));
     ctx.end_definition();
 }
 
