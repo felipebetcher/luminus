@@ -581,6 +581,32 @@ fn a_call_given_a_code_address_that_is_not_closed_is_no_term_once_resources_act(
     tk.refused(g, Why::Action);
 }
 
+/// `extern Family: function (k: Option(function (heap: Heap) -> u64)) ->
+/// Type;` and `g = function (x: 0 Family(Some(f))) -> u64 { 0 }`, with `f`
+/// an action. A type former is of class `0`, so no binder of it is in the
+/// program and no argument of it is a code address the call could run: the
+/// call is a term whatever its argument holds.
+#[test]
+fn a_call_of_a_callee_of_class_zero_given_an_action_is_a_term() {
+    let (mut tk, f) = takes_a_token(true);
+    let (heap_ty, u64) = (tk.t.heap_ty, tk.t.u64_ty);
+    let heap = tk.plain("heap", heap_ty);
+    let f_ty = tk.t.b.pi(&[heap], u64);
+    let k_ty = tk.t.option_of(f_ty);
+    let k = tk.plain("k", k_ty);
+    let sort = tk.t.b.sort();
+    let family_ty = tk.t.b.pi(&[k], sort);
+    let family = tk.t.b.declare("Family", family_ty);
+    tk.kind(family, Kind::Erased);
+    let given = tk.t.b.global(f);
+    let instance = tk.some_of(f_ty, given);
+    let x_ty = tk.call(family, &[instance]);
+    let x = tk.ghost("x", x_ty);
+    let body = tk.lit(0);
+    tk.function("g", &[x], u64, body, Kind::Runs);
+    tk.accepted();
+}
+
 // ---- a tracked function emits no code -----------------------------------------------
 
 /// `t = tracked function (heap: Heap) -> <result> { <call> }`, where the call

@@ -273,6 +273,14 @@ pub(crate) fn is_term(
     let ValueKind::Pi(telescope, _, _) = fun_ty.kind() else {
         return Ok(true);
     };
+    // A callee whose type is of class `0`, a type former, an erased function
+    // or a tracked one, has no binder in the program (`lang.md` 1.2, 2.5):
+    // each is held at `0` or `tracked`, so no argument of it is a code
+    // address that the call could run.
+    let kind = class::kind_of_function(kernel, cx, &fun_ty)?;
+    if kind != Some(Kind::Runs) {
+        return Ok(true);
+    }
     let list = binders(kernel, telescope, Origin::CHECKER)?;
     let mut values = Vec::with_capacity(args.len());
     for (binder, &arg) in list.iter().zip(args) {
