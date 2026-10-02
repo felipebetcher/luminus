@@ -814,3 +814,93 @@ fn a_signature_with_no_entry_leaves_an_alignment_an_atom() {
     let measured = m.fx.call(m.size, &[at]);
     assert_eq!(m.reads(&[], measured, 8).unknowns, 0);
 }
+
+/// The fixture of [`Machine`] with `add`, `mul` and `rem` of the prelude,
+/// each declared with no body.
+fn with_arithmetic() -> (Machine, [GlobalId; 3]) {
+    let mut m = Machine::new();
+    let nat = m.fx.nat_ty();
+    let a = m.fx.erased("a", nat);
+    let b = m.fx.erased("b", nat);
+    let nat_nat = m.fx.b.pi(&[a, b], nat);
+    let [add, mul, rem] = ["add", "mul", "rem"]
+        .map(|name| m.fx.declare(name, nat_nat, None, GlobalKind::Extern, true));
+    let builtins = m.fx.b.signature.builtins_mut();
+    builtins.add = Some(add);
+    builtins.mul = Some(mul);
+    builtins.rem = Some(rem);
+    (m, [add, mul, rem])
+}
+
+#[test]
+fn a_remainder_by_the_alignment_of_a_closed_type_is_one_by_a_literal() {
+    // Under `x: Nat`, `rem(x, align(u64))` is `rem(x, 8)`: `x` less eight
+    // times one quotient, with the two facts of the quotient, and no atom
+    // (`lang.md` 3.1). The problem is the one of the literal, unknown for
+    // unknown and fact for fact.
+    let (mut m, [_, _, rem]) = with_arithmetic();
+    let nat = m.fx.nat_ty();
+    let word = m.unsigned(3);
+    let x = m.fx.var(0);
+    let by = m.fx.call(m.align, &[word]);
+    let measured = m.fx.call(rem, &[x, by]);
+    let by_align = m.reads(&[nat], measured, 0);
+    let eight = m.fx.lit(8);
+    let literal = m.fx.call(rem, &[x, eight]);
+    let by_literal = m.reads(&[nat], literal, 0);
+    assert_eq!(by_align.unknowns, 2);
+    assert_eq!(by_align.facts.len(), 2);
+    assert_eq!(by_align, by_literal);
+    // So is a remainder by the size.
+    let by = m.fx.call(m.size, &[word]);
+    let measured = m.fx.call(rem, &[x, by]);
+    assert_eq!(m.reads(&[nat], measured, 0), by_literal);
+}
+
+#[test]
+fn a_remainder_by_the_alignment_of_a_type_that_is_not_closed_is_an_atom() {
+    // Under `T: * Type` and `x: Nat`, `rem(x, align(T))` is one unknown
+    // with no fact, and what stands inside it is not read.
+    let (mut m, [_, _, rem]) = with_arithmetic();
+    let many = m.fx.b.sort_of(SortClass::Many);
+    let nat = m.fx.nat_ty();
+    let t = m.fx.var(1);
+    let x = m.fx.var(0);
+    let by = m.fx.call(m.align, &[t]);
+    let measured = m.fx.call(rem, &[x, by]);
+    let problem = m.reads(&[many, nat], measured, 0);
+    assert_eq!(problem.unknowns, 1);
+    assert_eq!(problem.facts.len(), 0);
+}
+
+#[test]
+fn a_size_is_a_literal_where_a_rule_asks_for_one() {
+    // Under `x: Nat`: `mul(x, size(u64))` is eight times `x`, and
+    // `rem(add(mul(x, size(u64)), 3), add(align(u64), align(u64)))` is a
+    // remainder by sixteen. So `Eq(rem(mul(x, size(u64)), align(u64)), 0)`
+    // is decided, and with `3` added to the product its negation is.
+    let (mut m, [add, mul, rem]) = with_arithmetic();
+    let nat = m.fx.nat_ty();
+    let word = m.unsigned(3);
+    let x = m.fx.var(0);
+    let size = m.fx.call(m.size, &[word]);
+    let align = m.fx.call(m.align, &[word]);
+    let product = m.fx.call(mul, &[x, size]);
+    let measured = m.fx.call(rem, &[product, align]);
+    let problem = m.reads(&[nat], measured, 0);
+    assert_eq!(problem.unknowns, 2);
+    assert!(matches!(decide(&problem, &[]), Decision::Proved(_)));
+    let three = m.fx.lit(3);
+    let moved = m.fx.call(add, &[product, three]);
+    let measured = m.fx.call(rem, &[moved, align]);
+    let problem = m.reads(&[nat], measured, 0);
+    assert!(matches!(decide(&problem, &[]), Decision::Counterexample(_)));
+    let problem = m.reads(&[nat], measured, 3);
+    assert!(matches!(decide(&problem, &[]), Decision::Proved(_)));
+    // A sum of two alignments is a literal too: the quotient is by sixteen.
+    let twice = m.fx.call(add, &[align, align]);
+    let measured = m.fx.call(rem, &[x, twice]);
+    let sixteen = m.fx.lit(16);
+    let literal = m.fx.call(rem, &[x, sixteen]);
+    assert_eq!(m.reads(&[nat], measured, 0), m.reads(&[nat], literal, 0));
+}
