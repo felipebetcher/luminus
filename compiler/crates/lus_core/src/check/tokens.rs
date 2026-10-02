@@ -86,6 +86,7 @@ use crate::eval::{Cx, apply_at, eval_at, force_at, form_value, global_value, pro
 use crate::ids::{Class, CtorId, GlobalId, Ix, Lvl, Name, Origin, TermId, TypeConId};
 use crate::level::LevelGraph;
 use crate::quote::{QuoteMode, quote_at};
+use crate::signature::GlobalKind;
 use crate::strict;
 use crate::term::{Binder, CELL_FRAME, Form, SortClass, Term, Written};
 use crate::value::{Args, Closure, Elim, Env, FormValue, Head, Lazy, Value};
@@ -1225,17 +1226,25 @@ impl At<'_> {
     /// holds of it: `Frozen` of that address and of the value of the
     /// constant (`lang.md` 2.15 and 4.6). A constant is a definition with a
     /// value that is in the program: its type is no function type, and is
-    /// of class `1` or `*`. The content of an array is the list of its full
-    /// cells (`lang.md` 2.10).
+    /// of class `1` or `*`. The name of a cell of static memory and a
+    /// declared value of type `Ref(T)` are constants with no body. The
+    /// content of an array is the list of its full cells (`lang.md` 2.10).
     fn constant(&mut self, form: Form, global: GlobalId) -> Result<Judged, CoreError> {
         let decl = *self.cx.signature().global(global).ok_or(CoreError::BadId)?;
-        if decl.body.is_none() {
-            return Err(CoreError::Malformed);
-        }
         let ty = eval_at(self.cx, &Env::empty(), decl.ty, self.rec)?;
         let forced = force_at(self.cx, ty.clone(), self.rec)?;
         if matches!(forced, Value::Pi(..)) {
             return Err(CoreError::Malformed);
+        }
+        // A name with no body is a constant when it is an address: the name
+        // of a cell of static memory or a declared value, whose value is
+        // the address it names.
+        if decl.body.is_none() {
+            let address = decl.kind == GlobalKind::Extern
+                && matches!(&forced, Value::Rigid(Head::Global(former), _) if *former == self.names.ref_type);
+            if !address {
+                return Err(CoreError::Malformed);
+            }
         }
         let class = class_of(self.cx, class::Locals::Types(&[]), &ty)?;
         if !matches!(class, Class4::One | Class4::Many) {

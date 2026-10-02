@@ -129,17 +129,69 @@ impl Lowering<'_> {
             .signature()
             .global(global)
             .ok_or_else(|| internal(origin, "a global the signature does not hold"))?;
-        let Some(value) = decl.body else {
-            return Err(internal(origin, "a constant that has no value"));
-        };
         let ty = self.eval_closed(decl.ty, origin)?;
-        let (lay, data) = self.static_data(leaves, value, &ty, rec)?;
+        let (lay, data) = match decl.body {
+            Some(value) => self.static_data(leaves, value, &ty, rec)?,
+            // The name of a cell of static memory, and a declared value,
+            // is a constant whose value is the address it names: the place
+            // is one word that holds that address (`lang.md` 2.15).
+            None => {
+                let depth = self.scope.depth();
+                let lay = self.constant_lay(leaves, depth, &ty, origin)?;
+                let datum = self.address_named(leaves, global, &ty, origin, rec)?;
+                (lay, vec![datum])
+            }
+        };
         let made = leaves
             .builder_mut()
             .data(lay, data)
             .map_err(|_| internal(origin, "the runtime IR refused a constant"))?;
         self.constants.insert(global, made);
         Ok(made)
+    }
+
+    /// The address a name with no body is: the data symbol of a cell of
+    /// static memory, or the symbol the linker gives a declared value of
+    /// type `Ref(T)` (`lang.md` 2.2 and 5).
+    fn address_named(
+        &mut self,
+        leaves: &mut Leaves,
+        global: GlobalId,
+        ty: &Value,
+        origin: Origin,
+        rec: u32,
+    ) -> Result<Datum, LowerError> {
+        if let Some(cell) = self.cx.signature().static_cell(global).copied() {
+            let data = self.static_cell(leaves, global, cell, origin, rec)?;
+            return Ok(Datum::Data(data));
+        }
+        let decl = *self
+            .cx
+            .signature()
+            .global(global)
+            .ok_or_else(|| internal(origin, "a global the signature does not hold"))?;
+        let held = match ty {
+            Value::Rigid(lus_core::value::Head::Global(former), spine)
+                if decl.kind == GlobalKind::Extern
+                    && Some(*former) == self.cx.signature().builtins().ref_type =>
+            {
+                match spine.as_slice() {
+                    [lus_core::value::Elim::App(args)] if args.len() == 1 => args[0].clone(),
+                    _ => return Err(internal(origin, "a `Ref` that is not applied to one type")),
+                }
+            }
+            _ => return Err(internal(origin, "a constant that has no value")),
+        };
+        let name = (self.names)(decl.name);
+        if !crate::rir::build::is_name(&name) {
+            return Err(internal(
+                origin,
+                "a declared value has a name that is no C symbol",
+            ));
+        }
+        let depth = self.scope.depth();
+        let lay = self.constant_lay(leaves, depth, &held, origin)?;
+        Ok(Datum::Declared(leaves.builder_mut().declared(&name, lay)))
     }
 
     /// The definition whose value the constant `global` is: the one its

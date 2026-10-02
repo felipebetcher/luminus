@@ -1249,3 +1249,67 @@ pub below = function (x: u64, small: Lt(nat(x), limit)) -> u64 { step(x) };
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
 }
+
+// ---- `.ref` of a name that is an address ------------------------------------------
+
+/// The name of a cell of static memory is a constant whose value is the
+/// address of the cell, so `.ref` of it is the address of a word of
+/// read-only static data that holds that address (`lang.md` 2.15). The
+/// word is read through its `Frozen`, and the cell is written through the
+/// address read.
+#[test]
+fn the_address_of_the_name_of_a_static_cell_is_a_word_that_holds_its_address() {
+    let text = "\
+memory = std.memory;
+(Host, exit) = std.effects;
+pub counter = memory.static(value = 40, T = u64);
+pub main = function (host: Host) -> (host) {
+    at = counter.ref;
+    cell = at.deref;
+    mut cell.deref = 42;
+    exit(status = counter.deref);
+};
+";
+    let (status, out, dump) = check_on_the_library("ref_of_a_static_cell", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+    assert!(dump.contains("at: * Ref(Ref(u64)) = counter.ref"), "{dump}");
+}
+
+/// The same for a declared value of type `Ref(T)`.
+#[test]
+fn the_address_of_a_declared_value_is_a_word_that_holds_its_address() {
+    let text = "\
+(Ref) = std.memory;
+(Host, exit) = std.effects;
+pub extern UART0: Ref(u64);
+pub main = function (host: Host) -> (host) {
+    at = UART0.ref;
+    port: Ref(u64) = at.deref;
+    exit(status = 0);
+};
+";
+    let (status, out, dump) = check_on_the_library("ref_of_a_declared_value", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+    assert!(dump.contains("at: * Ref(Ref(u64)) = UART0.ref"), "{dump}");
+}
+
+/// The word is read-only: a write through its address finds no access.
+#[test]
+fn the_word_that_holds_the_address_of_a_static_cell_is_not_written() {
+    let text = "\
+memory = std.memory;
+(Host, exit) = std.effects;
+pub counter = memory.static(value = 40, T = u64);
+pub other = memory.static(value = 1, T = u64);
+pub main = function (host: Host) -> (host) {
+    at = counter.ref;
+    mut at.deref = other;
+    exit(status = 0);
+};
+";
+    let (status, out, _) = check_on_the_library("ref_of_a_static_cell_written", text);
+    assert_eq!(status, 1, "{out}");
+    assert!(out.ends_with("1 error\n"), "{out}");
+}
