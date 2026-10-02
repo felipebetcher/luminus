@@ -2008,6 +2008,7 @@ fn waits(
 fn takes_its_type(ctx: &Ctx, expr: ExprId) -> bool {
     match ctx.expr(expr) {
         Expr::Number(_)
+        | Expr::Negative(_)
         | Expr::Lambda { .. }
         | Expr::Tuple(_)
         | Expr::Ctor(_)

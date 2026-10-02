@@ -97,6 +97,27 @@ pub struct Builtins {
     pub some_value: Option<Name>,
     /// `u64` of `machine.lus`.
     pub u64_type: Option<GlobalId>,
+    /// `Integer` of `machine.lus`, the one declared former of the integer
+    /// types: injective, as every declared former is (`lang.md` 2.11 and
+    /// 3.4).
+    pub integer: Option<GlobalId>,
+    /// `Sign` of `machine.lus`, the type of the first key of `Integer`.
+    pub sign: Option<TypeConId>,
+    /// Its `.Unsigned` constructor.
+    pub unsigned: Option<CtorId>,
+    /// Its `.Signed` constructor.
+    pub signed: Option<CtorId>,
+    /// `Width` of `machine.lus`, the type of the second key of `Integer`.
+    pub width: Option<TypeConId>,
+    /// Its constructors `.W8`, `.W16`, `.W32` and `.W64`, in that order.
+    pub widths: [Option<CtorId>; 4],
+    /// `Int` of the prelude, the integers of specification (`lang.md` 2.11).
+    pub int: Option<TypeConId>,
+    /// Its `.NonNeg` constructor, of a `Nat`.
+    pub non_neg: Option<CtorId>,
+    /// Its `.Neg` constructor, of the `Nat` before the distance to zero:
+    /// `.Neg(pred)` is `-(pred + 1)`.
+    pub neg: Option<CtorId>,
     /// `nat` of `machine.lus`, which reads a `u64` as a `Nat`.
     pub nat_of_u64: Option<GlobalId>,
     /// `add_u64` of `machine.lus`, what `a + b` stands for (`lang.md` 2.12).

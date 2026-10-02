@@ -869,7 +869,7 @@ pub(crate) fn settled(ctx: &mut Ctx, ty: &Value, depth: Lvl, rec: u32) -> Elab<O
         Value::Ctor(id, list) => {
             settled_all(ctx, list, depth, rec)?.map(|made| Value::Ctor(*id, made.into()))
         }
-        Value::Nat(_) | Value::U64(_) | Value::Str(_) => Some(forced.clone()),
+        Value::Nat(_) | Value::U64(_) | Value::Integer(..) | Value::Str(_) => Some(forced.clone()),
         Value::Rigid(head, spine) => {
             let below = match head {
                 Head::Var(level) => *level < depth,
@@ -1040,6 +1040,7 @@ fn parts_of(ctx: &Ctx, ast: &Ast, expr: ExprId, found: &mut Vec<Part>) {
         // A lend reads nothing: it names a cell.
         Expr::Ref(_) | Expr::Mut { .. } => {}
         Expr::Number(_)
+        | Expr::Negative(_)
         | Expr::Str(_)
         | Expr::Ctor(_)
         | Expr::Hole
@@ -1428,7 +1429,7 @@ fn copies(value: &Value, depth: Lvl) -> bool {
         // A top-level definition read whole is a constant.
         Value::Rigid(lus_core::value::Head::Global(_), spine)
         | Value::Unfold(lus_core::value::UnfoldHead::Global(_), spine, _) => spine.is_empty(),
-        Value::U64(_) | Value::Nat(_) | Value::Str(_) => true,
+        Value::U64(_) | Value::Integer(..) | Value::Nat(_) | Value::Str(_) => true,
         Value::Sort(..) | Value::TypeCon(..) | Value::Pi(..) | Value::TupleTy(..) => true,
         Value::Ctor(_, items) | Value::Tuple(_, items) => {
             items.iter().all(|item| copies(item, depth))
@@ -1807,9 +1808,11 @@ pub(crate) fn tail_value(ctx: &mut Ctx, tail: ExprId, expected: &Value) -> Elab<
         return check(ctx, tail, expected);
     }
     match ctx.expr(tail) {
-        Expr::Number(_) | Expr::Str(_) | Expr::Tuple(_) | Expr::Lambda { .. } => {
-            Err(block_has_a_value(ctx, tail, None))
-        }
+        Expr::Number(_)
+        | Expr::Negative(_)
+        | Expr::Str(_)
+        | Expr::Tuple(_)
+        | Expr::Lambda { .. } => Err(block_has_a_value(ctx, tail, None)),
         Expr::Block { .. }
         | Expr::Match { .. }
         | Expr::Loop(_)
@@ -2230,7 +2233,11 @@ fn written_value(ctx: &mut Ctx, target: ExprId, value: ExprId) -> Elab<(TermId, 
 /// type of the target (`lang.md` 2.3).
 fn takes_the_target_type(ctx: &Ctx, expr: ExprId) -> bool {
     match ctx.expr(expr) {
-        Expr::Number(_) | Expr::Ctor(_) | Expr::Tuple(_) | Expr::Lambda { .. } => true,
+        Expr::Number(_)
+        | Expr::Negative(_)
+        | Expr::Ctor(_)
+        | Expr::Tuple(_)
+        | Expr::Lambda { .. } => true,
         Expr::Call { head, .. } => matches!(ctx.expr(head), Expr::Ctor(_)),
         _ => false,
     }

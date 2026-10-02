@@ -34,6 +34,7 @@ pub mod items;
 pub mod lambda;
 pub mod lends;
 pub mod lent_pattern;
+mod literal;
 pub mod lookup;
 pub mod loops;
 pub mod matching;

@@ -687,10 +687,12 @@ fn item_is_pub(ctx: &Ctx, item: ItemRef) -> bool {
         .is_some_and(|found| found.is_pub)
 }
 
-/// Fills `Builtins` for `Nat`, `Acc`, `Content`, `Full` and `List` and their
-/// constructors (`lang.md` 2.11, 2.8 and 2.10), by the names the prelude
-/// writes them with, and for `Kind` of `invariant.lus` and the two kinds
-/// that are opened around one instruction (`lang.md` 4.8).
+/// Fills `Builtins` for `Nat`, `Int`, `Acc`, `Content`, `Full` and `List` and
+/// their constructors (`lang.md` 2.11, 2.8 and 2.10), by the names the prelude
+/// writes them with, for `Sign` and `Width` of `machine.lus`, the types of
+/// the keys of an integer type (`lang.md` 2.11), and for `Kind` of
+/// `invariant.lus` and the two kinds that are opened around one instruction
+/// (`lang.md` 4.8).
 ///
 /// `top::note_builtin` reads the name of the definition, which is the name of
 /// the type; a constructor has no definition of its own, so the constructors
@@ -705,7 +707,11 @@ fn builtins(ctx: &mut Ctx, type_con: TypeConId, ctors: &[CtorInfo]) {
     let of_list = known.list == Some(type_con);
     let of_full = known.full == Some(type_con);
     let of_kind = known.kind == Some(type_con);
-    if !of_nat && !of_acc && !of_cell && !of_list && !of_full && !of_kind {
+    let of_sign = known.sign == Some(type_con);
+    let of_width = known.width == Some(type_con);
+    let of_int = known.int == Some(type_con);
+    let of_number = of_sign || of_width || of_int;
+    if !of_nat && !of_acc && !of_cell && !of_list && !of_full && !of_kind && !of_number {
         return;
     }
     for ctor in ctors {
@@ -722,6 +728,14 @@ fn builtins(ctx: &mut Ctx, type_con: TypeConId, ctors: &[CtorInfo]) {
             ("Init", _, _, true) => builtins.init = Some(ctor.ctor),
             ("Nil", _, _, _) if of_list => builtins.nil = Some(ctor.ctor),
             ("Cons", _, _, _) if of_list => builtins.cons = Some(ctor.ctor),
+            ("Unsigned", _, _, _) if of_sign => builtins.unsigned = Some(ctor.ctor),
+            ("Signed", _, _, _) if of_sign => builtins.signed = Some(ctor.ctor),
+            ("W8", _, _, _) if of_width => builtins.widths[0] = Some(ctor.ctor),
+            ("W16", _, _, _) if of_width => builtins.widths[1] = Some(ctor.ctor),
+            ("W32", _, _, _) if of_width => builtins.widths[2] = Some(ctor.ctor),
+            ("W64", _, _, _) if of_width => builtins.widths[3] = Some(ctor.ctor),
+            ("NonNeg", _, _, _) if of_int => builtins.non_neg = Some(ctor.ctor),
+            ("Neg", _, _, _) if of_int => builtins.neg = Some(ctor.ctor),
             _ => {}
         }
     }

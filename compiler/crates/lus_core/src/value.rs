@@ -27,6 +27,7 @@ use crate::error::CoreError;
 use crate::eval::{Cx, DefStamp};
 use crate::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, LevelId, Lvl, MatchId};
 use crate::ids::{MetaId, Name, StrId, TelescopeId, TermId, TypeConId};
+use crate::integer::IntegerType;
 use crate::nat::BigUint;
 use crate::term::{LendKind, PiClass, SortClass};
 
@@ -64,8 +65,11 @@ pub enum Value {
     Ctor(CtorId, Rc<[Value]>),
     /// A closed natural number, in binary (`lang.md` 2.11).
     Nat(BigUint),
-    /// A machine integer.
+    /// A machine integer of type `u64`.
     U64(u64),
+    /// A literal of an integer type that is not `u64`: the type and the
+    /// bits (`lang.md` 2.11).
+    Integer(IntegerType, u64),
     /// A string literal, by the id the store interned it under.
     Str(StrId),
     /// The array type `[T; n]`: the element type and the length.
@@ -295,6 +299,7 @@ fn same_index(one: &Value, two: &Value) -> bool {
         }
         (Value::Nat(first), Value::Nat(second)) => first == second,
         (Value::U64(first), Value::U64(second)) => first == second,
+        (Value::Integer(ty, first), Value::Integer(same, second)) => ty == same && first == second,
         _ => false,
     }
 }
@@ -304,6 +309,7 @@ fn apart_numbers(one: &Value, two: &Value) -> bool {
     match (one, two) {
         (Value::Nat(first), Value::Nat(second)) => first != second,
         (Value::U64(first), Value::U64(second)) => first != second,
+        (Value::Integer(ty, first), Value::Integer(same, second)) => ty == same && first != second,
         _ => false,
     }
 }

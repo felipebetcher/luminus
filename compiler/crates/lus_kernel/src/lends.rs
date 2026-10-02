@@ -1197,9 +1197,14 @@ impl<'k, 'a> Walk<'k, 'a> {
     fn cites_of_term(&mut self, scope: &Scope, term: TermId) -> Result<Vec<Cite>, Refusal> {
         let store = self.kernel.store;
         match store.term(term) {
-            Some(Term::U64(_) | Term::Nat(_) | Term::Str(_) | Term::Global(_) | Term::Ctor(_)) => {
-                Ok(Vec::new())
-            }
+            Some(
+                Term::U64(_)
+                | Term::Integer(..)
+                | Term::Nat(_)
+                | Term::Str(_)
+                | Term::Global(_)
+                | Term::Ctor(_),
+            ) => Ok(Vec::new()),
             // An address and a token cite no cell: an address gives no
             // right, and a token is counted (`lang.md` 2.10).
             Some(Term::Form(_)) => Ok(Vec::new()),
@@ -1887,6 +1892,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             | Term::Ctor(_)
             | Term::Nat(_)
             | Term::U64(_)
+            | Term::Integer(..)
             | Term::Str(_)
             | Term::Global(_) => return Ok(out),
             Term::Var(ix) => {

@@ -47,6 +47,7 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, close_body, eval_at, force_at, force_at_with, open_telescope};
 use crate::ids::{CtorId, GlobalId, Lvl, Name, Origin, TelescopeId, TermId, TypeConId};
 use crate::index_unify::{Indices, Occurs, as_constructor, occurs, unify_indices_at};
+use crate::integer::closed_width_at;
 use crate::level::LevelGraph;
 use crate::quote::{QuoteMode, quote_at};
 use crate::signature::GlobalKind;
@@ -237,6 +238,9 @@ fn judge(
         Value::Rigid(Head::Global(id), spine)
             if !spine.iter().any(|elim| matches!(elim, Elim::Match(..))) =>
         {
+            if cx.signature().builtins().integer == Some(id) {
+                return integer(cx, ty, id, rec);
+            }
             declared(cx, id)
         }
         // Rule 2: a tuple type.
@@ -696,6 +700,18 @@ fn declared(cx: &Cx, id: GlobalId) -> Result<NoSize, CoreError> {
     })
 }
 
+/// Rule 1 for an integer type: `Integer(sign, width)` has as many bits as
+/// its width, whatever its sign (`lang.md` 3.3 and section 5), so at a closed
+/// width the backend's table gives it a layout. A width that is not closed
+/// names no row of the table: the type is not known, and counts as having a
+/// size.
+fn integer(cx: &Cx, ty: &Value, id: GlobalId, rec: u32) -> Result<NoSize, CoreError> {
+    Ok(match closed_width_at(cx, ty, rec)? {
+        Some(_) => NoSize::No(SizeReason::Extern(id)),
+        None => NoSize::No(SizeReason::Unknown),
+    })
+}
+
 /// Whether a type is the declared `Str`, which has no size of its own
 /// (`lang.md` 3.3).
 fn is_str(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
@@ -718,10 +734,14 @@ fn lend_of_str(cx: &Cx) -> SizeReason {
 }
 
 /// Whether a declared type is one the backend lays out (`lang.md` 2.2). A
-/// `Ref(T)` is one word, whatever it points to.
+/// `Ref(T)` is one word, whatever it points to, and `Integer` is the former
+/// of the integer types, each of the size of its width.
 pub fn in_table(cx: &Cx, id: GlobalId) -> bool {
     let builtins = cx.signature().builtins();
-    builtins.u64_type == Some(id) || builtins.ptr == Some(id) || builtins.ref_type == Some(id)
+    builtins.u64_type == Some(id)
+        || builtins.integer == Some(id)
+        || builtins.ptr == Some(id)
+        || builtins.ref_type == Some(id)
 }
 
 /// Rule 2: a tuple type has no size when every runtime field has none. A

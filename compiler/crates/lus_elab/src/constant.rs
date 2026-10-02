@@ -694,6 +694,7 @@ fn parts(ctx: &Ctx, node: Term) -> Vec<(TermId, u32)> {
         | Term::Sort(..)
         | Term::Nat(_)
         | Term::U64(_)
+        | Term::Integer(..)
         | Term::Str(_)
         | Term::Decided(_) => {}
         Term::Pi(tele, body, _) | Term::Lam(tele, body) => {

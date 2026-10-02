@@ -449,6 +449,9 @@ fn type_of_term(
             Some(nat) => Ok(Value::new(ValueKind::TypeCon(nat, Vec::new()))),
             None => Err(kernel.refuse(at, Why::Malformed)),
         },
+        // The kernel has no rule yet for a literal of an integer type that
+        // is not `u64` (`lang.md` 2.11).
+        Term::Integer(..) => Err(kernel.refuse(at, Why::NotBuilt)),
         Term::U64(_) => match kernel.signature.builtins().u64_type {
             Some(machine) => Ok(Value::new(ValueKind::Global(machine, Vec::new()))),
             None => Err(kernel.refuse(at, Why::Malformed)),
@@ -2011,6 +2014,7 @@ fn mentions_term(
         | Term::Sort(..)
         | Term::Nat(_)
         | Term::U64(_)
+        | Term::Integer(..)
         | Term::Str(_) => false,
         // The goal and the hypotheses of a decided hole are closed.
         Term::Decided(_) => false,

@@ -1408,7 +1408,11 @@ fn elab_default(ctx: &mut Ctx, default: ExprId, ty: &Value) -> Elab<TermId> {
 /// Whether an expression has no type of its own (`lang.md` 2.3).
 fn takes_its_type(ctx: &Ctx, expr: ExprId) -> bool {
     match ctx.expr(expr) {
-        Expr::Number(_) | Expr::Lambda { .. } | Expr::Tuple(_) | Expr::Ctor(_) => true,
+        Expr::Number(_)
+        | Expr::Negative(_)
+        | Expr::Lambda { .. }
+        | Expr::Tuple(_)
+        | Expr::Ctor(_) => true,
         Expr::Call { head, .. } => matches!(ctx.expr(head), Expr::Ctor(_)),
         _ => false,
     }

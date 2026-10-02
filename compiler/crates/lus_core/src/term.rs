@@ -6,6 +6,7 @@ use std::marker::PhantomData;
 use crate::ids::{CertificateId, Class, CtorId, DecidedId, FixId, FormId, GlobalId, Ix, LetId};
 use crate::ids::{LevelId, Mark, MatchId, MetaId, Name, NatId, PlaceId, StrId, TelescopeId};
 use crate::ids::{TermId, TypeConId};
+use crate::integer::IntegerType;
 
 /// A run of neighbours in one side vector of the store. It is four bytes for
 /// the first and four for the count, and the type says what it points at.
@@ -137,8 +138,12 @@ pub enum Term {
     Fix(FixId),
     /// A closed natural number, kept in binary.
     Nat(NatId),
-    /// A machine integer literal.
+    /// A machine integer literal of type `u64`.
     U64(u64),
+    /// A literal of an integer type that is not `u64`: the type, then its
+    /// bits in the low bits of the word, with zeros above the width
+    /// (`lang.md` 2.11). A literal of `u64` is a `U64`.
+    Integer(IntegerType, u64),
     /// A string literal, by the bytes the store holds.
     Str(StrId),
     /// A hole the checker decided (`lang.md` section 3). Its parts are in the

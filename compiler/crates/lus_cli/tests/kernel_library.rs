@@ -36,6 +36,10 @@ const ENDLESS: &[&str] = &[];
 /// The reason of a refusal for a type that is not the one its place asks.
 const MISMATCH: &str = "the type of this term is not the type its place asks for";
 
+/// The reason of a refusal for a binder that is used as its class does not
+/// allow.
+const USES: &str = "the uses of a binder do not fit the class of its type";
+
 /// The refusals that are known: the file, the declaration and the reason.
 ///
 /// Three give a list for an array whose length the kernel does not read
@@ -49,7 +53,13 @@ const MISMATCH: &str = "the type of this term is not the type its place asks for
 /// `size` of `vec.lus` reads a field through the address of a `Vec` with
 /// its `items` left out: the access to that cell is cut and mended
 /// (`lang.md` 2.10), and the kernel refuses a term the checker made there.
+///
+/// `no_turn` of `arc.lus` takes a `turn` whose type is an `At` of a `match`
+/// on a `Dec`, and gives it to `at_objective` under each branch of a `match`
+/// on that `Dec`: the kernel reads a use of `turn` that the class of its
+/// type does not allow (`lang.md` 1.3).
 const KNOWN: &[(&str, &str, &str)] = &[
+    ("std/arc.lus", "no_turn", USES),
     ("std/memory.lus", "resize_array", MISMATCH),
     ("std/memory.lus", "Allocator", MISMATCH),
     ("std/vec.lus", "size", MISMATCH),

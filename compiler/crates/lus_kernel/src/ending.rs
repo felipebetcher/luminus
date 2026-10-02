@@ -111,6 +111,7 @@ pub(crate) fn parts(store: &TermStore, signature: &Signature, term: Term) -> Opt
         | Term::Sort(..)
         | Term::Nat(_)
         | Term::U64(_)
+        | Term::Integer(..)
         | Term::Str(_) => {}
         Term::Pi(id, body, _) | Term::Lam(id, body) => {
             let under = telescope(id, &mut out)?;

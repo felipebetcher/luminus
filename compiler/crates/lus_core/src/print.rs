@@ -587,6 +587,11 @@ impl<'a> Printer<'a> {
             Term::U64(value) => {
                 let _ = write!(self.out, "{value}");
             }
+            // A literal of another integer type is written as the source
+            // writes it: the number, which its place gives the type of.
+            Term::Integer(ty, bits) => {
+                let _ = write!(self.out, "{}", ty.number_text(bits));
+            }
             Term::Str(id) => match self.store.str_bytes(id) {
                 Some(bytes) => self.out.push_str(&quoted(bytes)),
                 None => {
