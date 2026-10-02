@@ -228,6 +228,19 @@ pub struct Builtins {
     pub content_at_take: Option<GlobalId>,
     /// `content_at_drop` of the prelude, a step of the contents.
     pub content_at_drop: Option<GlobalId>,
+    /// `take_one` of the prelude: a range of one cell holds that cell.
+    pub take_one: Option<GlobalId>,
+    /// `drop_one` of the prelude: dropping one more is dropping the next.
+    pub drop_one: Option<GlobalId>,
+    /// `append_take_drop` of the prelude: the two pieces of a cut by
+    /// range, mended as they were cut, are the list.
+    pub append_take_drop: Option<GlobalId>,
+    /// `mend_cell` of the prelude: the pieces of a cut around one cell,
+    /// mended as they were cut, are the list.
+    pub mend_cell: Option<GlobalId>,
+    /// `mend_update` of the prelude: mended with the cell changed, they
+    /// are the list with that cell written.
+    pub mend_update: Option<GlobalId>,
     /// `length_update` of the prelude, a step of the contents.
     pub length_update: Option<GlobalId>,
     /// `length_append` of the prelude, a step of the contents.

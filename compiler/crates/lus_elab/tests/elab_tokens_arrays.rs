@@ -146,7 +146,60 @@ fn an_empty_array_is_spread_into_its_cells_and_gathered() {
     );
 }
 
+/// A function that takes the access to one cell and keeps it.
+const KEEP: &str =
+    "pub extern keep: function (at: Ref(u64), c: 0 Content(u64), access: Access(at, c));\n";
+
+/// `buf[i].ref` is the address of one cell of an array, and a request at
+/// it cuts the access to the array around the cell (`lang.md` 4.6): the
+/// cells before it, the cell, taken as an access to a cell, and the cells
+/// after it. The two ranges hold what `lang.md` 2.10 says: `take(i,
+/// cells)` and `drop(.Succ(i), cells)`.
+#[test]
+fn the_address_of_an_element_cuts_the_array_around_one_cell() {
+    let out = passes(
+        "the_address_of_an_element_cuts_the_array_around_one_cell",
+        &format!(
+            "{KEEP}pub around = function (n: Nat, buf: Ref(Array(u64, n)), cells: 0 Array(u64, n), access: Access(buf, cells),\n\
+             \x20                      i: u64, inside: Lt(nat(i), n))\n\
+             \x20   -> (\n\
+             \x20       front: Access(at_offset(buf, 0, count = nat(i)), take(nat(i), cells)),\n\
+             \x20       back: Access(\n\
+             \x20           at_offset(at_offset(buf, nat(i), count = sub(n, nat(i))), 1, count = sub(sub(n, nat(i)), 1)),\n\
+             \x20           drop(.Succ(nat(i)), cells),\n\
+             \x20       ),\n\
+             \x20   ) {{\n\
+             \x20   keep(at = buf[i].ref);\n\
+             }};\n"
+        ),
+        &["Mismatch at `cells`"],
+    );
+    assert_eq!(out.dump.matches("= cut(u64,").count(), 2, "{}", out.dump);
+    assert!(out.dump.contains("= as_cell(u64,"), "{}", out.dump);
+    assert!(out.dump.contains("cell_of_offset(u64,"), "{}", out.dump);
+}
+
 // ---- what is refused ------------------------------------------------------------
+
+/// A request at a cell of an array, where the access in scope is to
+/// another cell of it and nothing says the two indices are the same or
+/// differ, stops the search with the numbers that tell them apart
+/// (LUS4008, `lang.md` 4.6).
+#[test]
+fn two_indices_neither_equal_nor_apart_are_refused() {
+    let out = fails(
+        "two_indices_neither_equal_nor_apart_are_refused",
+        "LUS4008",
+        &format!(
+            "{KEEP}pub other = function (n: Nat, buf: Ref(Array(u64, n)), x: 0 Content(u64), i: u64, j: u64,\n\
+             \x20                     within: Le(nat(j), n), access: Access(at_cell(buf, nat(i)), x)) {{\n\
+             \x20   keep(at = buf[j].ref);\n\
+             }};\n"
+        ),
+    );
+    assert!(out.text.contains("`nat(j) = 1`"), "{}", out.text);
+    assert!(out.text.contains("`nat(i) = 0`"), "{}", out.text);
+}
 
 /// A read of a cell that nothing wrote is LUS4005 (`lang.md` 2.10): the
 /// content at the index is `.Uninit`.

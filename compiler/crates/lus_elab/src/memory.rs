@@ -2231,6 +2231,22 @@ pub fn same_address(
     {
         return Ok(Same::Apart);
     }
+    // Two cells of one array at two indices are two cells: the indices
+    // are numbers, which `lang.md` 3.1 tells apart.
+    let asked_inside = crate::moves::written_inside(ctx, asked)?.unwrap_or_else(|| asked.clone());
+    let held_inside = crate::moves::written_inside(ctx, held)?.unwrap_or_else(|| held.clone());
+    if let (Some((one, first)), Some((other, second))) =
+        (cell_of(ctx, &asked_inside)?, cell_of(ctx, &held_inside)?)
+        && crate::call::converts_as_is(ctx, &one, &other)?
+        && let (Some(not), Some(nat)) = (builtins.not, builtins.nat)
+    {
+        let nat = Value::TypeCon(nat, Rc::from(Vec::new()));
+        let same = Value::TypeCon(eq, Rc::from(vec![nat, first, second]));
+        let differ = applied(ctx, not, vec![same])?;
+        if let Asked::Proved(_) = ctx.ask(&differ, origin)? {
+            return Ok(Same::Apart);
+        }
+    }
     let goal = Value::TypeCon(eq, Rc::from(vec![ty.clone(), held.clone(), asked.clone()]));
     let failed = match ctx.ask(&goal, origin)? {
         Asked::Proved(proof) => return Ok(Same::Proved(proof)),
@@ -2246,7 +2262,7 @@ pub fn same_address(
     // The arithmetic of `lang.md` 3.1 says how the two may differ: it is
     // asked of the innermost arguments where they do.
     let _ = failed;
-    let (inner_held, inner_asked) = innermost(ctx, held, asked, 0)?;
+    let (inner_held, inner_asked) = innermost(ctx, &held_inside, &asked_inside, 0)?;
     let counterexample = match type_of_value(ctx, &inner_held) {
         Some(inner) => {
             // Two words are the same when their numbers are.
@@ -2364,6 +2380,10 @@ pub fn gives_back(by: Option<&str>) -> bool {
                     "spread",
                     "gather",
                     "forget_at",
+                    crate::moves::CUT_RANGE,
+                    crate::moves::MEND_RANGE,
+                    "as_cell",
+                    "as_array",
                 ]
                 .contains(&by)
         }
@@ -2769,14 +2789,10 @@ pub fn pieces(
         }
         base = field_base(&record);
     }
-    // A request at a cell or at a range of an array cuts the access to the
-    // array, and a request at the array mends its pieces.
-    let inside = |value: &Value| {
-        matches!(value, Value::Rigid(Head::Global(id), _)
-            if Some(*id) == builtins.at_cell || Some(*id) == builtins.at_offset)
-    };
-    if inside(&at) || tokens.iter().any(|(_, address, _)| inside(address)) {
-        return Err(cut_by_range(ctx, request));
+    // A request at a cell or at a range of an array cuts the access that
+    // covers it, and a request at the array mends its pieces.
+    if let Some(kind) = crate::moves::array_move(ctx, &at, held, request.origin)? {
+        return stop(kind);
     }
     // A request that only reads is answered by a `Frozen` at its address.
     // The end of a cell is no read.
@@ -2833,6 +2849,22 @@ fn at_this_address(
     })
 }
 
+/// The address of the array and the index, when an address is written as
+/// that of a cell of an array: `at_cell(at, i)`.
+fn cell_of(ctx: &Ctx, at: &Value) -> Elab<Option<(Value, Value)>> {
+    let at_cell = ctx.cx().signature().builtins().at_cell;
+    let Value::Rigid(Head::Global(id), spine) = ctx.force(at)? else {
+        return Ok(None);
+    };
+    Ok(match spine.as_slice() {
+        [Elim::App(args)] if Some(id) == at_cell => match args.as_ref() {
+            [_, _, base, index] => Some((base.clone(), index.clone())),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
 /// The address of the record and the number of the field, when an address
 /// is that of a field of a record.
 fn field_of(ctx: &Ctx, at: &Value) -> Elab<Option<(Value, u32)>> {
@@ -2862,13 +2894,6 @@ fn not_built(ctx: &Ctx, request: &Request, what: &str) -> ElabError {
         ctx.loc(request.origin),
         &format!("{what}, which `{}` asks here", request.name),
     )
-}
-
-/// The cut of the access to an array by range and by cell, and its mend:
-/// `cut`, `mend`, `as_cell`, `as_array`, `spread` and `gather` of
-/// `memory.lus`, with the laws of addresses stated where it cuts.
-fn cut_by_range(ctx: &Ctx, request: &Request) -> ElabError {
-    not_built(ctx, request, "cutting an access by range or by cell")
 }
 
 /// A request that only reads, answered by a `Frozen` at its address: `thaw`
