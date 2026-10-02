@@ -98,11 +98,22 @@ error[LUS9003]: an error inside the compiler: the compiler found its own data wr
      |     ^^^^
      = what: a core term that cannot be
 
-error[LUS9001]: this compiler cannot check this yet: a call that is no term inside an expression, where it does not name an action as its callee: bind it first, `x = f(...);`
-  --> examples/arc_shared.lus:68:26
+error[LUS4001]: usage of `name` does not match its type: `state` is used 0 times, and its binder says `1`
+  --> examples/arc_shared.lus:21:25
    |
-68 |     .Ok(value = first) = threads.spawn(state = (handle = a), run = read_and_drop) else {
-   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = what: a call that is no term inside an expression, where it does not name an action as its callee: bind it first, `x = f(...);`
+21 | Read = function (state: Holder) -> Type {
+   |                         ^^^^^^
+   = path: state
+   = mark: 1
+   = count: 0 times
+
+error[LUS4021]: a call that takes or gives a value used once stands where nothing is counted: `Read(state)` stands in a type: a call that is no term stands in code only; bind it where the program runs, and name what it gives
+  --> examples/arc_shared.lus:32:27
+   |
+32 | ) -> (host, root, result: Read(state)) {
+   |                           ^^^^^^^^^^^
+   = call: Read(state)
+   = where: a type
 not checked: std.arc.clone (mentions one_more)
-11 errors
+not checked: arc_shared.main (mentions read_and_drop)
+12 errors

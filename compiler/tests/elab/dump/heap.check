@@ -65,13 +65,4 @@ error[LUS4018]: there is no access here: no `memory.Access(vector, held)` is in 
     |                            ^^^
     = binder: get
     = request: memory.Access(vector, held)
-
-error[LUS4018]: there is no access here: no `memory.Heap` is in scope for `state`: `open_heap().heap` went to `new` at line 15
-  --> examples/heap.lus:24:5
-   |
-24 |     vec.free(vector = numbers);
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = binder: state
-   = request: memory.Heap
-   = went: `open_heap().heap` went to `new` at line 15
-9 errors
+8 errors

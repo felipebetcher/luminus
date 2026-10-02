@@ -46,18 +46,12 @@ const USES: &str = "the uses of a binder do not fit the class of its type";
 /// its `items` left out: the access to that cell is cut and mended
 /// (`lang.md` 2.10), and the kernel refuses a term the checker made there.
 ///
-/// `Summed` of `halves.lus` holds the content of a half of an array, a list
-/// whose length the kernel does not read equal to the length of the array
-/// (`lang.md` 2.10). The list is no `take`: its length is a field of the
-/// record it is a field of.
-///
 /// `main` of `widths.lus` holds a local array of three `u8`, bound to a
 /// list of literals, among other bindings: the kernel refuses a term there
 /// that it accepts where the binding stands alone in a function.
 const KNOWN: &[(&str, &str, &str)] = &[
     ("std/arc.lus", "no_turn", USES),
     ("std/vec.lus", "size", MISMATCH),
-    ("examples/halves.lus", "Summed", MISMATCH),
     ("examples/widths.lus", "main", MISMATCH),
 ];
 

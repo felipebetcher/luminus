@@ -1,7 +1,7 @@
 error[LUS4001]: usage of `name` does not match its type: `heap` is used 0 times, and its binder says `1`
-  --> compiler/tests/check/fail/an_owned_name_only_used_in_a_binding_that_is_erased/main.lus:14:11
+  --> compiler/tests/check/fail/an_owned_name_only_used_in_a_binding_that_is_erased/main.lus:16:11
    |
-14 |     heap: Heap,   //~ ERROR LUS4001
+16 |     heap: Heap,   //~ ERROR LUS4001
    |           ^^^^
    = path: heap
    = mark: 1

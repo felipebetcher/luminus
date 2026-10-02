@@ -10,26 +10,21 @@ error[LUS4028]: a lambda captures a fact that is not objective: nothing says tha
 note: the function that captures it
    --> std/ghost.lus:252:18
 
-error[LUS2002]: cannot infer: cannot infer `items`; write `items = ...`
-  --> examples/halves.lus:67:15
+error[LUS4001]: usage of `name` does not match its type: `state` is used 0 times, and its binder says `1`
+  --> examples/halves.lus:59:27
    |
-67 |     (total) = sum_of(values, count = 4);
-   |               ^^^^^^^^^^^^^^^^^^^^^^^^^
-   = type: List(u64)
-   = unknown: ?3
-   = binder: items
-   = write: items = ...
-   = waiting: `state.items` = `?3(state, thread, host, root, values, state.items, state.long, state.read, _)`, `?3(state, thread, host, root, values, state.items, state.long, state.read, _'1)` = `state.items`
-note: waits on `state.items` = `?3(state, thread, host, root, values, state.items, state.long, state.read, _)`
-  --> examples/halves.lus:67:15
-note: waits on `?3(state, thread, host, root, values, state.items, state.long, state.read, _'1)` = `state.items`
-  --> examples/halves.lus:68:15
+59 | Summed = function (state: Half) -> Type {
+   |                           ^^^^
+   = path: state
+   = mark: 1
+   = count: 0 times
 
-error[LUS4018]: there is no access here: no `memory.Access(left, _)` is in scope for `read`
-  --> examples/halves.lus:77:58
+error[LUS4021]: a call that takes or gives a value used once stands where nothing is counted: `Summed(state)` stands in a type: a call that is no term stands in code only; bind it where the program runs, and name what it gives
+  --> examples/halves.lus:64:29
    |
-77 |     sums: (a: u64, b: u64) = match threads.spawn(state = (values = left), run = sum_half) {
-   |                                                          ^^^^^^^^^^^^^^^
-   = binder: read
-   = request: memory.Access(left, _)
+64 |     -> (host, root, result: Summed(state)) {
+   |                             ^^^^^^^^^^^^^
+   = call: Summed(state)
+   = where: a type
+not checked: halves.main (mentions sum_half)
 3 errors
