@@ -264,6 +264,16 @@ fn loop_pass(
                         let name = ctx.text(state.name.sym).to_string();
                         crate::tokens::found(ctx, &name, &at_firsts, origin)?
                     }
+                    // The start value of a state of class `0` stands in an
+                    // erased position, as an argument for an erased binder
+                    // does (`lang.md` 1.3): an array there is the list of
+                    // the contents of its cells (`lang.md` 2.10).
+                    (_, Class4::Zero) => {
+                        let was = ctx.set_position(Position::Erased);
+                        let first = first_value(ctx, state, Some(&at_firsts));
+                        ctx.set_position(was);
+                        first?
+                    }
                     _ => first_value(ctx, state, Some(&at_firsts))?,
                 };
                 (ty, first, mark, class, at_firsts)
@@ -299,9 +309,11 @@ fn loop_pass(
             ty_term: let_ty,
             value: value.clone(),
             // A first value held `tracked` holds its tokens as the state
-            // does (`lang.md` 2.4).
+            // does (`lang.md` 2.4), and one of a state declared `0` is
+            // erased as the state is (`lang.md` 1.2).
             written: match written {
                 Written::Tracked => Written::Tracked,
+                Written::Ghost => Written::Ghost,
                 _ => Written::None,
             },
         });

@@ -1,30 +1,22 @@
 exit 1
-error[LUS3002]: an equality hole fails: `access` asks the cell to hold `replicate(8, 0)`, and `cells.access` says it holds `replicate(8, 0)`
-  --> examples/table.lus:39:72
+error[LUS9001]: this compiler cannot check this yet: a function with a `const` result
+  --> examples/table.lus:39:9
    |
-39 |     done: (items: 0 Array(u64, 8), access: Access(cells.ref, items)) = loop (
-   |                                                                        ^^^^^^
-   = left: replicate(8, 0)
-   = right: replicate(8, 0)
-
-error[LUS2028]: a closed computation without `const`: `powers()` depends on nothing: write `const powers()` for the checker to compute it, or give it an input
-  --> examples/table.lus:55:9
-   |
-55 | table = powers();
+39 | table = powers();
    |         ^^^^^^^^
-   = term: powers()
+   = what: a function with a `const` result
 
 error[LUS2038]: `.ref` of what is no place: `table` is no place, so it has no address: a place is a variable held at `1` or `*`, a field or an element of a place, or the `.deref` of an address
-  --> examples/table.lus:59:13
+  --> examples/table.lus:43:13
    |
-59 |     entry = table.ref;
+43 |     entry = table.ref;
    |             ^^^^^^^^^
    = what: table
 
 error[LUS2038]: `.ref` of what is no place: `table` is no place, so it has no address: a place is a variable held at `1` or `*`, a field or an element of a place, or the `.deref` of an address
-  --> examples/table.lus:66:13
+  --> examples/table.lus:50:13
    |
-66 |     entry = table.ref;
+50 |     entry = table.ref;
    |             ^^^^^^^^^
    = what: table
-4 errors
+3 errors

@@ -32,6 +32,9 @@ const ENDLESS: &[&str] = &[];
 /// allow.
 const USES: &str = "the uses of a binder do not fit the class of its type";
 
+/// The reason of a refusal for a type that is not the one its place asks.
+const MISMATCH: &str = "the type of this term is not the type its place asks for";
+
 /// The reason of a refusal for what a key is given that is no value form.
 const CONST: &str = "a constant is not a value form its term computes to";
 
@@ -45,9 +48,15 @@ const CONST: &str = "a constant is not a value form its term computes to";
 /// `drain` of `chain.lus` calls `pop` with `A = A`, the allocator it took as
 /// a key itself: the kernel does not read a key given a key as a value form
 /// (`lang.md` 2.15).
+///
+/// `powers` of `table.lus` fills a local array in a loop whose start values
+/// are closed, and reads the array whole after it. The kernel unfolds the
+/// loop as a term, and a loop that takes an access is none (rule 6 of
+/// `lang.md` 1.3): what it gives is a new value.
 const KNOWN: &[(&str, &str, &str)] = &[
     ("std/arc.lus", "no_turn", USES),
     ("std/chain.lus", "drain", CONST),
+    ("examples/table.lus", "powers", MISMATCH),
 ];
 
 /// One refusal of the kernel: the file under the library, the declaration,
