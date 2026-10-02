@@ -275,6 +275,13 @@ pub struct Local {
     pushed: u64,
 }
 
+impl Local {
+    /// Which local of the run this is: no two have the same number.
+    pub fn pushed(&self) -> u64 {
+        self.pushed
+    }
+}
+
 /// How a binder holds its value where it comes into scope.
 #[derive(Clone, Copy, Default)]
 struct Holding {
@@ -731,6 +738,9 @@ pub struct Ctx<'s> {
     branch_uses: Vec<Vec<TokenUse>>,
     /// The declared facts that the search reads (`lang.md` 4.6).
     read_facts: Vec<GlobalId>,
+    /// The declared functions that state what holds of the tokens in scope
+    /// (`lang.md` 4.6).
+    token_facts: crate::facts::Declared,
     /// Where the parameters of the signature whose result is being read
     /// stand among the locals (`lang.md` 2.5).
     parameters: Option<(usize, usize)>,
@@ -853,6 +863,7 @@ impl<'s> Ctx<'s> {
             request_floor: 0,
             branch_uses: Vec::new(),
             read_facts: Vec::new(),
+            token_facts: crate::facts::Declared::default(),
             parameters: None,
             left_out: BTreeMap::new(),
             operators: BTreeMap::new(),
@@ -1453,6 +1464,33 @@ impl<'s> Ctx<'s> {
         }
     }
 
+    /// Gives the local at a level the name the source wrote for the token it
+    /// now holds: the source reaches it by that name from here on
+    /// (`lang.md` 4.6).
+    pub fn reached_by(&mut self, level: Lvl, sym: Symbol) {
+        if let Some(local) = self
+            .locals
+            .iter_mut()
+            .rev()
+            .find(|local| local.kind.binds() && local.level == level)
+        {
+            local.sym = Some(sym);
+        }
+    }
+
+    /// Says where the local at a level comes from, as
+    /// [`Ctx::set_anonymous`] says it of the innermost one.
+    pub fn set_anonymous_at(&mut self, level: Lvl, origin: Anonymous) {
+        if let Some(local) = self
+            .locals
+            .iter_mut()
+            .rev()
+            .find(|local| local.kind.binds() && local.level == level)
+        {
+            local.anonymous = Some(origin);
+        }
+    }
+
     /// How many rebinds and stale entries are noted, to go back to.
     pub fn changes_mark(&self) -> (usize, usize) {
         (self.rebinds.len(), self.stale.len())
@@ -1807,6 +1845,16 @@ impl<'s> Ctx<'s> {
         if !self.read_facts.contains(&global) {
             self.read_facts.push(global);
         }
+    }
+
+    /// The declared functions of the facts of the tokens (`lang.md` 4.6).
+    pub fn token_facts(&self) -> &crate::facts::Declared {
+        &self.token_facts
+    }
+
+    /// The same, to say that one of them is declared.
+    pub fn token_facts_mut(&mut self) -> &mut crate::facts::Declared {
+        &mut self.token_facts
     }
 
     /// Whether a type is a fact that the search reads: a `Frozen`, an
@@ -2275,7 +2323,7 @@ impl<'s> Ctx<'s> {
         let made = self.fresh_meta(ty, origin);
         self.set_position(was);
         let (term, value) = made?;
-        self.note_hole_site(&value, origin, asked_by, decides);
+        self.note_hole_site(&value, Some(ty), origin, asked_by, decides);
         if decides && self.asks_holes_in_place {
             let asked = self.ask(ty, origin)?;
             self.asked_in_place.push((origin, asked));
@@ -2286,20 +2334,21 @@ impl<'s> Ctx<'s> {
     /// Makes an unknown a call made for a binder it left out a hole of the
     /// checker, once the other entries told that its type is a goal form
     /// (`lang.md` 2.3). The scope is the one the unknown was made in.
-    pub fn hole_for_left_out(&mut self, value: &Value, origin: Origin) {
-        self.note_hole_site(value, origin, None, true);
+    pub fn hole_for_left_out(&mut self, value: &Value, ty: &Value, origin: Origin) {
+        self.note_hole_site(value, Some(ty), origin, None, true);
     }
 
     fn note_hole_site(
         &mut self,
         value: &Value,
+        goal: Option<&Value>,
         origin: Origin,
         asked_by: Option<AskedBy>,
         decides: bool,
     ) {
         if let Value::Flex(meta, _) = value {
             let abstraction = self.abstraction();
-            let mut site = self.site_here(&abstraction, origin, decides);
+            let mut site = self.site_here(&abstraction, origin, decides, goal);
             site.meta = Some(*meta);
             site.asked_by = asked_by;
             self.hole_sites.push(site);
@@ -2313,7 +2362,13 @@ impl<'s> Ctx<'s> {
     /// A hole is decided at the end of the definition, where the scope it
     /// was written in is gone, so it is read here. A goal asked where its
     /// statement stands is read the same way and decided at once.
-    fn site_here(&mut self, abstraction: &Abstraction, origin: Origin, decides: bool) -> HoleSite {
+    fn site_here(
+        &mut self,
+        abstraction: &Abstraction,
+        origin: Origin,
+        decides: bool,
+        goal: Option<&Value>,
+    ) -> HoleSite {
         let mut site = HoleSite {
             meta: None,
             origin,
@@ -2331,7 +2386,7 @@ impl<'s> Ctx<'s> {
         };
         if decides {
             site.defs_at = crate::hypotheses::refinements(self, &site);
-            let read = crate::hypotheses::in_scope(self, &site);
+            let read = crate::hypotheses::in_scope(self, &site, goal);
             site.hypotheses = read.hypotheses;
             site.limits = read.notes;
         }
@@ -2465,7 +2520,7 @@ impl<'s> Ctx<'s> {
     fn ask_once(&mut self, goal: &Value, origin: Origin) -> Elab<Asked> {
         let abstraction = self.abstraction();
         let closed = self.closed_over(&abstraction, goal, origin)?;
-        let site = self.site_here(&abstraction, origin, true);
+        let site = self.site_here(&abstraction, origin, true, Some(goal));
         // The goal is read under the binders it is closed over, as it is at
         // the end of the definition: the locals of this scope, what its
         // branches define and which of its variables run are named by
@@ -3304,6 +3359,7 @@ impl<'s> Ctx<'s> {
         self.globals.retain(|_, global| global.index() < globals);
         self.items.retain(|global, _| global.index() < globals);
         self.read_facts.retain(|global| global.index() < globals);
+        self.token_facts.forget(globals);
         self.types
             .retain(|type_con, _| type_con.index() < type_cons);
         self.type_items

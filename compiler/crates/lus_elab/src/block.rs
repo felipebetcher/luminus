@@ -1312,8 +1312,17 @@ fn statements(
     tail: Option<ExprId>,
     expected: &Value,
 ) -> Elab<TermId> {
-    crate::moves::retried(ctx, expected, &mut |ctx| {
-        statements_in_scope(ctx, block, stmts, tail, expected)
+    // What holds of the tokens in scope is stated in front of the statement
+    // (`lang.md` 4.6), at the place of what comes next.
+    let origin = match (stmts.first(), tail) {
+        (Some(first), _) => ctx.origin_of_stmt(*first),
+        (None, Some(tail)) => ctx.origin_of_expr(tail),
+        (None, None) => ctx.origin_of_expr(block),
+    };
+    crate::facts::stated(ctx, origin, expected, &mut |ctx| {
+        crate::moves::retried(ctx, expected, &mut |ctx| {
+            statements_in_scope(ctx, block, stmts, tail, expected)
+        })
     })
 }
 

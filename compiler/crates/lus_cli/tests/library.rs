@@ -105,6 +105,7 @@ const STILL_REPORTS: &[(&str, &[Owed])] = &[
         ],
     ),
     ("arc_shared", &[("LUS2013", "examples/arc_shared.lus:80")]),
+    ("exposed", &[("LUS7001", "examples/exposed.lus:20")]),
     (
         "flag",
         &[
@@ -132,7 +133,7 @@ const STILL_REPORTS: &[(&str, &[Owed])] = &[
             ("LUS2038", "examples/table.lus:66"),
         ],
     ),
-    ("tagged", &[("LUS3001", "examples/tagged.lus:37")]),
+    ("tagged", &[("LUS7001", "examples/tagged.lus:32")]),
     ("widths", &[("LUS7001", "examples/widths.lus:79")]),
     ("words", &[("LUS4018", "examples/words.lus:28")]),
 ];

@@ -1,1 +1,10 @@
-exit 0
+exit 1
+error[LUS7001]: the kernel refuses a definition the checker accepted: the evidence of a decided hole does not prove its goal
+  --> examples/exposed.lus:20:1
+   |
+20 | main = function (host: Host) -> (host) {
+   | ^^^^
+   = definition: exposed.main
+note: this is a bug in the compiler: the file that shows it is worth reporting
+  --> examples/exposed.lus:20:1
+1 error

@@ -1142,6 +1142,13 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
     {
         ctx.note_read_fact(id);
     }
+    // The functions that state what holds of the tokens in scope
+    // (`lang.md` 4.6).
+    if let Some(id) = global
+        && module == "std.memory"
+    {
+        ctx.token_facts_mut().note(&name, id);
+    }
     // The declared types of the library that `Objective` answers by name
     // and not by their class (`lang.md` 3.8): a token that every thread
     // holds as it is, and a fact that says what its thread has seen.

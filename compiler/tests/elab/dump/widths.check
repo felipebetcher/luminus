@@ -1,5 +1,5 @@
 exit 1
-error[LUS7001]: the kernel refuses a definition the checker accepted: the type of this term is not the type its place asks for
+error[LUS7001]: the kernel refuses a definition the checker accepted: the evidence of a decided hole does not prove its goal
   --> examples/widths.lus:79:1
    |
 79 | main = function (host: Host) -> (host) {

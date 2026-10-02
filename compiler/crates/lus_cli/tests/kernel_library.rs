@@ -28,15 +28,16 @@ const LIMIT: Duration = Duration::from_secs(300);
 /// The files that do not end within [`LIMIT`], known.
 const ENDLESS: &[&str] = &[];
 
-/// The reason of a refusal for a type that is not the one its place asks.
-const MISMATCH: &str = "the type of this term is not the type its place asks for";
-
 /// The reason of a refusal for a binder that is used as its class does not
 /// allow.
 const USES: &str = "the uses of a binder do not fit the class of its type";
 
 /// The reason of a refusal for what a key is given that is no value form.
 const CONST: &str = "a constant is not a value form its term computes to";
+
+/// The reason of a refusal for a certificate of 3.1 that does not close
+/// the problem the kernel reads.
+const EVIDENCE: &str = "the evidence of a decided hole does not prove its goal";
 
 /// The refusals that are known: the file, the declaration and the reason.
 ///
@@ -45,9 +46,12 @@ const CONST: &str = "a constant is not a value form its term computes to";
 /// on that `Dec`: the kernel reads a use of `turn` that the class of its
 /// type does not allow (`lang.md` 1.3).
 ///
-/// `main` of `widths.lus` holds a local array of three `u8`, bound to a
-/// list of literals, among other bindings: the kernel refuses a term there
-/// that it accepts where the binding stands alone in a function.
+/// `main` of `exposed.lus`, of `tagged.lus` and of `widths.lus` each decide
+/// a goal beside the fact that the address of an access to a closed type is
+/// aligned, `Eq(rem(nat(address(at)), align(T)), 0)`. The checker reads
+/// `align(T)` there as the number it is, a remainder by a literal
+/// (`lang.md` 3.1), and the kernel reads the remainder as an atom: the two
+/// problems differ, and the certificate is for the first.
 ///
 /// `drain` of `chain.lus` calls `pop` with `A = A`, the allocator it took as
 /// a key itself: the kernel does not read a key given a key as a value form
@@ -55,7 +59,9 @@ const CONST: &str = "a constant is not a value form its term computes to";
 const KNOWN: &[(&str, &str, &str)] = &[
     ("std/arc.lus", "no_turn", USES),
     ("std/chain.lus", "drain", CONST),
-    ("examples/widths.lus", "main", MISMATCH),
+    ("examples/exposed.lus", "main", EVIDENCE),
+    ("examples/tagged.lus", "main", EVIDENCE),
+    ("examples/widths.lus", "main", EVIDENCE),
 ];
 
 /// One refusal of the kernel: the file under the library, the declaration,

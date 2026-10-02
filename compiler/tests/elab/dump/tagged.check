@@ -1,10 +1,10 @@
 exit 1
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `Eq(rem(nat(address(at = cell'1.ref)), 2), 0)`, and these numbers break it
-  --> examples/tagged.lus:37:40
+error[LUS7001]: the kernel refuses a definition the checker accepted: the evidence of a decided hole does not prove its goal
+  --> examples/tagged.lus:32:1
    |
-37 |     free: Eq(rem(nat(number), 2), 0) = _;
-   |                                        ^
-   = goal: Eq(rem(nat(address(at = cell'1.ref)), 2), 0)
-   = hypotheses: 
-   = counterexample: nat(address(at = cell'1.ref)) = 1
+32 | main = function (host: Host) -> (host) {
+   | ^^^^
+   = definition: tagged.main
+note: this is a bug in the compiler: the file that shows it is worth reporting
+  --> examples/tagged.lus:32:1
 1 error

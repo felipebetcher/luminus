@@ -827,6 +827,12 @@ pub struct Ends {
 }
 
 impl ExitFrame {
+    /// The depth the path was entered at: a local at or past it is the
+    /// path's own.
+    pub(crate) fn depth(&self) -> Lvl {
+        self.self_level
+    }
+
     /// The frame of a branch of a `match` whose branches leave the same
     /// tokens (`lang.md` 2.6). `level` is the depth the branch starts at: a
     /// loop inside it has its name past that.
@@ -2148,7 +2154,7 @@ fn found_at_entry(ctx: &mut Ctx, state: &LoopState, ty: &Value, origin: Origin) 
         let write = format!("{name} = ...");
         ctx.note_left_out(*meta, crate::ctx::LeftOut { name, write });
         if crate::holes::decides_a_hole(ctx.cx(), ty, 0).is_some() {
-            ctx.hole_for_left_out(&value, origin);
+            ctx.hole_for_left_out(&value, ty, origin);
         }
     }
     Ok(term)

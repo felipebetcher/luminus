@@ -27,11 +27,13 @@
 //! local of such a type is erased whatever mark the source put on it, and the
 //! marks of a context are mostly inferred and not written.
 
-use lus_core::eval::Cx;
+use lus_core::error::CoreError;
+use lus_core::eval::{Cx, Unfolding, force_at_with};
+use lus_core::ids::GlobalId;
 use lus_core::ids::{Lvl, Name, TermId};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::Term;
-use lus_core::value::{Env, Value};
+use lus_core::value::{Elim, Env, Head, UnfoldHead, Value};
 use lus_diag::span::Loc;
 
 use crate::ctx::{Ctx, HoleSite, Local, LocalKind, SelfFunction};
@@ -79,6 +81,9 @@ pub enum Anonymous {
     /// A hypothesis of a `match` branch (`lang.md` 2.6), at the place its
     /// pattern is written.
     Branch(Loc),
+    /// What the checker states of a token in scope (`lang.md` 4.6). The
+    /// local carries the name it is listed by: the call and the field.
+    Token,
 }
 
 /// The longest source text an origin quotes. A longer one, or one of more than
@@ -124,6 +129,8 @@ pub fn origin_text(ctx: &Ctx, origin: Anonymous) -> String {
                 None => format!("the fact of the statement at line {line}"),
             }
         }
+        // The caller lists it by the name of its local.
+        Anonymous::Token => String::new(),
         Anonymous::Branch(at) => {
             let line = line_of(ctx, at);
             match quoted(ctx, at) {
@@ -189,8 +196,9 @@ impl InScope {
 /// Nothing here reports: a local whose type cannot be read is passed over, as
 /// a local that says nothing about the goal is. A hole that then has too few
 /// facts is a counterexample and an error of its own (`lang.md` 3.1).
-pub fn in_scope(ctx: &mut Ctx, site: &HoleSite) -> InScope {
+pub fn in_scope(ctx: &mut Ctx, site: &HoleSite, goal: Option<&Value>) -> InScope {
     let mut found = InScope::default();
+    let mut stated = Vec::new();
     for at in 0..site.locals.len() {
         let Some(local) = site.locals.get(at).cloned() else {
             continue;
@@ -199,6 +207,12 @@ pub fn in_scope(ctx: &mut Ctx, site: &HoleSite) -> InScope {
         // where it comes from (`lang.md` 3.1). It is read only when it is a
         // goal form: a record with no name has no path a reader could follow
         // to its fields.
+        // What the checker states of a token is read after the rest, where
+        // the scope speaks of what it speaks of.
+        if let Some(Anonymous::Token) = local.anonymous {
+            stated.push(local);
+            continue;
+        }
         if let Some(origin) = local.anonymous {
             if decides_a_hole(ctx.cx(), &local.ty, 0).is_none() {
                 // What a call used as a statement gives stays in scope, and
@@ -228,7 +242,114 @@ pub fn in_scope(ctx: &mut Ctx, site: &HoleSite) -> InScope {
         let text = ctx.text_of(local.name);
         gather(ctx, site, &mut found, (term, &value, &local.ty), text, 0);
     }
+    if !stated.is_empty() && speaks(ctx, site, goal, &found) {
+        for local in stated {
+            // The tuple the call gave holds the same facts as its fields,
+            // which are locals of their own.
+            if decides_a_hole(ctx.cx(), &local.ty, 0).is_none() {
+                continue;
+            }
+            let Some((term, value)) = root_of(ctx, site, &local) else {
+                continue;
+            };
+            let text = ctx.text_of(local.name);
+            gather(ctx, site, &mut found, (term, &value, &local.ty), text, 0);
+        }
+    }
     found
+}
+
+/// How many values one search for a name reads. A scope that takes more is
+/// read as one that mentions the name.
+const MAX_MENTIONS: u32 = 4096;
+
+/// Whether the goal, or a hypothesis read so far, mentions one of the names
+/// that what the checker states of a token speaks of (`lang.md` 4.6): the
+/// number of an address, the size and the alignment of a type. Where none
+/// does, such a fact shares no unknown with the goal and the other
+/// hypotheses, so it decides nothing and is not read. A goal that is not
+/// known yet may mention anything.
+fn speaks(ctx: &mut Ctx, site: &HoleSite, goal: Option<&Value>, found: &InScope) -> bool {
+    let names = ctx.token_facts().spoken_of(ctx.cx());
+    let Some(goal) = goal else {
+        return true;
+    };
+    let mut left = MAX_MENTIONS;
+    if speaks_of(ctx.cx(), goal, &names, &mut left, 0).unwrap_or(true) {
+        return true;
+    }
+    for hypothesis in &found.hypotheses {
+        let Some(ty) = value_of(ctx.cx(), site.arity, hypothesis.ty) else {
+            return true;
+        };
+        if speaks_of(ctx.cx(), &ty, &names, &mut left, 0).unwrap_or(true) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether a value mentions one of `names`, read through what is applied
+/// and through the definitions it unfolds. A value that is not read whole
+/// counts as one that does.
+fn speaks_of(
+    cx: &Cx,
+    value: &Value,
+    names: &[GlobalId],
+    left: &mut u32,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    if *left == 0 || rec >= 64 {
+        return Ok(true);
+    }
+    *left -= 1;
+    let next = rec.saturating_add(1);
+    let in_spine = |spine: &[Elim], left: &mut u32| -> Result<bool, CoreError> {
+        for elim in spine {
+            if let Elim::App(args) = elim {
+                for arg in args.iter() {
+                    if speaks_of(cx, arg, names, left, next)? {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        Ok(false)
+    };
+    Ok(match value {
+        Value::Unfold(UnfoldHead::Global(id), spine, body) => {
+            names.contains(id)
+                || in_spine(spine, left)?
+                || speaks_of(cx, &body.get(cx, 0)?, names, left, next)?
+        }
+        Value::Unfold(_, spine, body) => {
+            in_spine(spine, left)? || speaks_of(cx, &body.get(cx, 0)?, names, left, next)?
+        }
+        Value::Rigid(Head::Global(id), spine) => names.contains(id) || in_spine(spine, left)?,
+        Value::Rigid(_, spine) => in_spine(spine, left)?,
+        // An unknown may be solved with anything.
+        Value::Flex(..) => match force_at_with(cx, value.clone(), 0, Unfolding::No)? {
+            Value::Flex(..) => true,
+            solved => speaks_of(cx, &solved, names, left, next)?,
+        },
+        Value::TypeCon(_, list) | Value::Ctor(_, list) | Value::Tuple(_, list) => {
+            for one in list.iter() {
+                if speaks_of(cx, one, names, left, next)? {
+                    return Ok(true);
+                }
+            }
+            false
+        }
+        Value::Array(parts) => {
+            speaks_of(cx, &parts.0, names, left, next)?
+                || speaks_of(cx, &parts.1, names, left, next)?
+        }
+        Value::Nat(_) | Value::U64(_) | Value::Integer(..) | Value::Str(_) | Value::Sort(..) => {
+            false
+        }
+        // A function type or a function is read where it is applied.
+        Value::Pi(..) | Value::Lam(..) | Value::TupleTy(..) => false,
+    })
 }
 
 /// The facts among the fields of what a statement left in scope with no
