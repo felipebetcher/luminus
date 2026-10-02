@@ -75,9 +75,7 @@
           (arg
             (name values))
           (arg
-            (name items))
-          (arg part
-            (hole)))))
+            (name items)))))
     (binder count
       (type
         (name u64)))
@@ -398,9 +396,6 @@
                       (field_pat same
                         (name same))))))
               (block
-                (let
-                  (ctor Refl)
-                  (name same))
                 (let
                   (tuple
                     (field_pat

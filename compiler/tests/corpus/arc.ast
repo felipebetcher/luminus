@@ -923,14 +923,7 @@
           (match
             (name step)
             (branch
-              (ctor Clone
-                (fields
-                  (field_pat handles
-                    (name h))
-                  (field_pat out
-                    (name o))
-                  (field_pat q
-                    (name p))))
+              (ctor Clone)
               (block
                 (tail
                   (match
@@ -1009,14 +1002,7 @@
                                   (match
                                     (name inv)))))))))))))
             (branch
-              (ctor Drop
-                (fields
-                  (field_pat others
-                    (name k))
-                  (field_pat rest
-                    (name s))
-                  (field_pat q
-                    (name p))))
+              (ctor Drop)
               (block
                 (tail
                   (match
@@ -1091,12 +1077,7 @@
                                   (match
                                     (name inv)))))))))))))
             (branch
-              (ctor Last
-                (fields
-                  (field_pat out
-                    (name o))
-                  (field_pat q
-                    (name p))))
+              (ctor Last)
               (block
                 (tail
                   (match
@@ -1629,13 +1610,9 @@
                 (name ghost)
                 join)
               (arg left
-                (name count))
-              (arg right
-                (name handle))))
+                (name count))))
           (let
             (tuple
-              (field_pat own
-                (name checked))
               (field_pat fact
                 (name fits)))
             (call
@@ -1646,8 +1623,6 @@
                 (name joined))))
           (tail
             (tuple
-              (arg both
-                (name checked))
               (arg told
                 (call
                   (name together)
@@ -1684,9 +1659,7 @@
           (let
             (tuple
               (field_pat name
-                (name made))
-              (field_pat token
-                (name whole)))
+                (name made)))
             (call
               (path
                 (name ghost)
@@ -1720,12 +1693,7 @@
                     (ctor Refl))
                   (arg
                     (ctor Refl))))))
-          (let
-            (tuple
-              (field_pat left
-                (name first))
-              (field_pat right
-                (name unit)))
+          (expr
             (call
               (path
                 (name ghost)
@@ -1763,17 +1731,11 @@
                       (arg
                         (number 0))
                       (arg
-                        (number 1))))))
-              (arg own
-                (name whole))))
+                        (number 1))))))))
           (tail
             (tuple
               (arg id
-                (name made))
-              (arg count
-                (name first))
-              (arg handle
-                (name unit)))))))))
+                (name made)))))))))
 (def count_clone
   (mark tracked
     (function
@@ -1846,22 +1808,14 @@
                       (name q)))))))))
       (body
         (block
-          (let
-            (tuple
-              (field_pat own
-                (name both)))
+          (expr
             (call
               (path
                 (name ghost)
                 join)
               (arg left
-                (name count))
-              (arg right
-                (name handle))))
-          (let
-            (tuple
-              (field_pat token
-                (name more)))
+                (name count))))
+          (expr
             (call
               (path
                 (name ghost)
@@ -1869,20 +1823,9 @@
               (arg law
                 (name counts))
               (arg by
-                (call
-                  (ctor Clone)
-                  (arg handles
-                    (name handles))
-                  (arg out
-                    (name out))
-                  (arg q
-                    (name q))))
-              (arg token
-                (name both))))
+                (ctor Clone))))
           (let
             (tuple
-              (field_pat left
-                (name grown))
               (field_pat right
                 (name pair)))
             (call
@@ -1925,26 +1868,15 @@
                       (arg
                         (number 1))
                       (arg
-                        (name q))))))
-              (arg own
-                (name more))))
+                        (name q))))))))
           (let
             (tuple
               (field_pat left
-                (name one))
-              (field_pat right
-                (name other)))
+                (name one)))
             (call
               (path
                 (name ghost)
                 cut)
-              (arg algebra
-                (call
-                  (path
-                    (name ghost)
-                    algebra)
-                  (arg
-                    (name counts))))
               (arg a
                 (call
                   (ctor Pieces)
@@ -1979,12 +1911,8 @@
                 (name pair))))
           (tail
             (tuple
-              (arg count
-                (name grown))
               (arg first
-                (name one))
-              (arg second
-                (name other)))))))))
+                (name one)))))))))
 (def count_drop
   (mark tracked
     (function
@@ -2070,9 +1998,7 @@
             (call
               (name weigh)
               (arg count
-                (name count))
-              (arg handle
-                (name handle))))
+                (name count))))
           (let
             (ctor Others
               (fields
@@ -2142,22 +2068,13 @@
                       (arg
                         (name q))))))
               (arg by
-                (call
-                  (ctor Drop)
-                  (arg others
-                    (name others))
-                  (arg rest
-                    (name left))
-                  (arg q
-                    (name q))))
+                (ctor Drop))
               (arg token
                 (name joined))))
           (tail
             (tuple
               (arg rest
                 (name left))
-              (arg sum
-                (name parts))
               (arg count
                 (name fewer)))))))))
 (def count_last
@@ -2214,16 +2131,12 @@
         (block
           (let
             (tuple
-              (field_pat both
-                (name joined))
               (field_pat told
                 (name said)))
             (call
               (name weigh)
               (arg count
-                (name count))
-              (arg handle
-                (name handle))))
+                (name count))))
           (let
             (ctor Only
               (fields
@@ -2251,10 +2164,7 @@
                         (name absurd)
                         (arg T
                           (name Empty)))))))))
-          (let
-            (tuple
-              (field_pat token
-                (name over)))
+          (expr
             (call
               (path
                 (name ghost)
@@ -2262,20 +2172,11 @@
               (arg law
                 (name counts))
               (arg by
-                (call
-                  (ctor Last)
-                  (arg out
-                    (name out))
-                  (arg q
-                    (name q))))
-              (arg token
-                (name joined))))
+                (ctor Last))))
           (tail
             (tuple
               (arg same
-                (name all))
-              (arg count
-                (name over)))))))))
+                (name all)))))))))
 (def count_some
   (mark tracked
     (function
@@ -2325,22 +2226,13 @@
         (block
           (let
             (tuple
-              (field_pat both
-                (name joined))
               (field_pat told
                 (name said)))
             (call
               (name weigh)
               (arg count
-                (name count))
-              (arg handle
-                (name handle))))
-          (let
-            (tuple
-              (field_pat left
-                (name first))
-              (field_pat right
-                (name unit)))
+                (name count))))
+          (expr
             (call
               (path
                 (name ghost)
@@ -2378,15 +2270,9 @@
                       (arg
                         (number 0))
                       (arg
-                        (name q))))))
-              (arg own
-                (name joined))))
+                        (name q))))))))
           (tail
             (tuple
-              (arg count
-                (name first))
-              (arg handle
-                (name unit))
               (arg some
                 (call
                   (name positive)
@@ -2535,9 +2421,6 @@
                   (field_pat proof
                     (name is_zero))))
               (block
-                (let
-                  (ctor Refl)
-                  (name is_zero))
                 (tail
                   (call
                     (name absurd)))))
@@ -3414,12 +3297,7 @@
                     (name block))
                   (arg
                     (name count_id))))))
-          (let
-            (tuple
-              (field_pat name
-                (name made))
-              (field_pat handle
-                (name fact)))
+          (expr
             (call
               (path
                 (name invariant)
@@ -3535,13 +3413,7 @@
           (tail
             (tuple
               (arg id
-                (name cell_id))
-              (arg handles
-                (name count_id))
-              (arg name
-                (name made))
-              (arg shared
-                (name fact)))))))))
+                (name cell_id)))))))))
 (def (pub) new
   (function
     (binder T
@@ -3988,17 +3860,9 @@
                       (field_pat next
                         (name written))
                       (field_pat above
-                        (name carried))
-                      (field_pat turn
-                        (name turned)))
+                        (name carried)))
                     (name outcome))
-                  (let
-                    (ctor Refl)
-                    (name was))
-                  (let
-                    (tuple
-                      (field_pat kept
-                        (name unit_at)))
+                  (expr
                     (call
                       (path
                         (name atomic)
@@ -4024,9 +3888,7 @@
                         (name atomic)
                         at_mono)
                       (arg le
-                        (name carried))
-                      (arg kept
-                        (name held))))
+                        (name carried))))
                   (let
                     (tuple
                       (field_pat kept
@@ -4036,9 +3898,7 @@
                         (name atomic)
                         at_pair)
                       (arg left
-                        (name held_at))
-                      (arg right
-                        (name unit_at))))
+                        (name held_at))))
                   (let
                     (tuple
                       (field_pat kept
@@ -4097,9 +3957,7 @@
                           (field_pat held
                             (tuple
                               (field_pat left
-                                (name guards))
-                              (field_pat right
-                                (name unit))))
+                                (name guards))))
                           (body
                             (block
                               (tail
@@ -4118,24 +3976,18 @@
                                     (ctor Live
                                       (fields
                                         (field_pat count
-                                          (name counted))
-                                        (field_pat left
-                                          (name dropped))))
+                                          (name counted))))
                                     (block
                                       (let
                                         (tuple
                                           (field_pat count
                                             (name grown))
                                           (field_pat first
-                                            (name one))
-                                          (field_pat second
-                                            (name other)))
+                                            (name one)))
                                         (call
                                           (name count_clone)
                                           (arg count
-                                            (name counted))
-                                          (arg handle
-                                            (name unit))))
+                                            (name counted))))
                                       (tail
                                         (tuple
                                           (arg got
@@ -4144,19 +3996,13 @@
                                                 (call
                                                   (ctor Live)
                                                   (arg count
-                                                    (name grown))
-                                                  (arg left
-                                                    (name dropped))))
+                                                    (name grown))))
                                               (arg right
                                                 (tuple
                                                   (arg left
-                                                    (name one))
-                                                  (arg right
-                                                    (name other))))))))))))))))))
+                                                    (name one))))))))))))))))))
                   (let
                     (tuple
-                      (field_pat left
-                        (name fresh))
                       (field_pat right
                         (name pair_at)))
                     (call
@@ -4187,10 +4033,7 @@
                         at_objective)
                       (arg kept
                         (name one_at))))
-                  (let
-                    (tuple
-                      (field_pat held
-                        (name other)))
+                  (expr
                     (call
                       (path
                         (name atomic)
@@ -4215,19 +4058,13 @@
                           (arg a
                             (name more))
                           (arg b
-                            (number 0))))
-                      (arg turn
-                        (name turned))))
+                            (number 0))))))
                   (tail
                     (tuple
-                      (arg held
-                        (name fresh))
                       (arg got
                         (tuple
                           (arg first
-                            (name one))
-                          (arg second
-                            (name other))))))))
+                            (name one))))))))
               (branch
                 (ctor No)
                 (block
@@ -4361,17 +4198,7 @@
                               (call
                                 (ctor Arc)
                                 (arg
-                                  (name block))
-                                (arg id
-                                  (name cell_id))
-                                (arg handles
-                                  (name count_id))
-                                (arg name
-                                  (name inv))
-                                (arg q
-                                  (name mine))
-                                (arg shared
-                                  (name fact))))
+                                  (name block))))
                             (arg second
                               (ctor None))))))))
                 (let
@@ -4397,17 +4224,7 @@
                               (call
                                 (ctor Arc)
                                 (arg
-                                  (name block))
-                                (arg id
-                                  (name cell_id))
-                                (arg handles
-                                  (name count_id))
-                                (arg name
-                                  (name inv))
-                                (arg q
-                                  (name mine))
-                                (arg shared
-                                  (name fact))))
+                                  (name block))))
                             (arg second
                               (ctor None))))))))
                 (let
@@ -4415,9 +4232,7 @@
                     (field_pat inside
                       (tuple
                         (field_pat w
-                          (name last))
-                        (field_pat held
-                          (name guarded)))))
+                          (name last)))))
                   (call
                     (path
                       (name invariant)
@@ -4432,12 +4247,8 @@
                       (name ok))
                     (field_pat now
                       (name here))
-                    (field_pat seen
-                      (name lent))
                     (field_pat saw
-                      (name seen_here))
-                    (field_pat outcome
-                      (name result)))
+                      (name seen_here)))
                   (call
                     (path
                       (name atomic)
@@ -4483,16 +4294,10 @@
                       (name ok))
                     (arg thread
                       (name thread))
-                    (arg last
-                      (name last))
                     (arg more
                       (name more))
                     (arg here
-                      (name here))
-                    (arg held
-                      (name guarded))
-                    (arg outcome
-                      (name result))))
+                      (name here))))
                 (expr
                   (call
                     (path
@@ -4510,9 +4315,7 @@
                       (name atomic)
                       at_elim)
                     (arg saw
-                      (name seen_here))
-                    (arg kept
-                      (name lent))))
+                      (name seen_here))))
                 (tail
                   (match
                     (name ok)
@@ -4522,9 +4325,7 @@
                         (let
                           (tuple
                             (field_pat first
-                              (name one))
-                            (field_pat second
-                              (name other)))
+                              (name one)))
                           (name taken))
                         (tail
                           (tuple
@@ -4535,17 +4336,8 @@
                                   (name block))
                                 (arg id
                                   (name cell_id))
-                                (arg handles
-                                  (name count_id))
                                 (arg name
                                   (name inv))
-                                (arg q
-                                  (call
-                                    (name part_half)
-                                    (arg
-                                      (name mine))))
-                                (arg shared
-                                  (name fact))
                                 (arg handle
                                   (name one))))
                             (arg second
@@ -4555,22 +4347,7 @@
                                   (call
                                     (ctor Arc)
                                     (arg
-                                      (name block))
-                                    (arg id
-                                      (name cell_id))
-                                    (arg handles
-                                      (name count_id))
-                                    (arg name
-                                      (name inv))
-                                    (arg q
-                                      (call
-                                        (name part_half)
-                                        (arg
-                                          (name mine))))
-                                    (arg shared
-                                      (name fact))
-                                    (arg handle
-                                      (name other))))))))))
+                                      (name block))))))))))
                     (branch
                       (ctor No)
                       (block
@@ -4744,10 +4521,7 @@
                       (name count)))))))))
       (body
         (block
-          (let
-            (tuple
-              (field_pat kept
-                (name unit_at)))
+          (expr
             (call
               (path
                 (name atomic)
@@ -4758,24 +4532,14 @@
                   (arg
                     (name handles))
                   (arg
-                    (name mine))))
-              (arg v
-                (call
-                  (name view)
-                  (arg
-                    (name last))))))
-          (let
-            (tuple
-              (field_pat kept
-                (name both)))
+                    (name mine))))))
+          (expr
             (call
               (path
                 (name atomic)
                 at_pair)
               (arg left
-                (name held))
-              (arg right
-                (name unit_at))))
+                (name held))))
           (let
             (tuple
               (field_pat kept
@@ -4824,16 +4588,12 @@
                             (name nat)
                             (arg
                               (name count)))))))))
-              (arg kept
-                (name both))
               (arg step
                 (lambda
                   (field_pat held
                     (tuple
                       (field_pat left
-                        (name guards))
-                      (field_pat right
-                        (name unit))))
+                        (name guards))))
                   (body
                     (block
                       (tail
@@ -4849,9 +4609,7 @@
                                 (call
                                   (name count_some)
                                   (arg count
-                                    (name dead))
-                                  (arg handle
-                                    (name unit))))
+                                    (name dead))))
                               (tail
                                 (match
                                   (call
@@ -4869,9 +4627,7 @@
                                       (arg left
                                         (tuple
                                           (arg left
-                                            (name whole))
-                                          (arg right
-                                            (name unit))))))))))))))))))
+                                            (name whole))))))))))))))))))
           (let
             (tuple
               (field_pat left
@@ -4881,21 +4637,15 @@
             (call
               (path
                 (name atomic)
-                at_unpair)
-              (arg kept
-                (name told))))
+                at_unpair)))
           (let
             (tuple
-              (field_pat left
-                (name held_back))
               (field_pat right
                 (name unit_back)))
             (call
               (path
                 (name atomic)
-                at_unpair)
-              (arg kept
-                (name same))))
+                at_unpair)))
           (expr
             (call
               (path
@@ -5258,13 +5008,8 @@
                 (name atomic)
                 at_mono)
               (arg le
-                (name reaches))
-              (arg kept
-                (name gift))))
-          (let
-            (tuple
-              (field_pat kept
-                (name seen_at)))
+                (name reaches))))
+          (expr
             (call
               (path
                 (name atomic)
@@ -5282,9 +5027,7 @@
                 (name atomic)
                 at_mono)
               (arg le
-                (name above))
-              (arg kept
-                (name held))))
+                (name above))))
           (let
             (tuple
               (field_pat kept
@@ -5306,9 +5049,7 @@
                 (name atomic)
                 at_pair)
               (arg left
-                (name two))
-              (arg right
-                (name seen_at))))
+                (name two))))
           (let
             (tuple
               (field_pat kept
@@ -5358,11 +5099,7 @@
                       (field_pat left
                         (tuple
                           (field_pat left
-                            (name guards))
-                          (field_pat right
-                            (name given))))
-                      (field_pat right
-                        (name part))))
+                            (name guards))))))
                   (body
                     (block
                       (tail
@@ -5378,11 +5115,7 @@
                                 (call
                                   (name count_some)
                                   (arg count
-                                    (name dead))
-                                  (arg handle
-                                    (path
-                                      (name given)
-                                      handle))))
+                                    (name dead))))
                               (tail
                                 (match
                                   (call
@@ -5414,18 +5147,11 @@
                                       (let
                                         (ctor Refl)
                                         (name is_last))
-                                      (let
-                                        (tuple
-                                          (field_pat count
-                                            (name over)))
+                                      (expr
                                         (call
                                           (name count_last)
                                           (arg count
-                                            (name counted))
-                                          (arg handle
-                                            (path
-                                              (name given)
-                                              handle))))
+                                            (name counted))))
                                       (tail
                                         (match
                                           (name dropped)
@@ -5437,10 +5163,7 @@
                                                   (arg got
                                                     (tuple
                                                       (arg left
-                                                        (call
-                                                          (ctor Over)
-                                                          (arg count
-                                                            (name over))))
+                                                        (ctor Over))
                                                       (arg right
                                                         (ctor Last))))))))
                                           (branch
@@ -5451,10 +5174,7 @@
                                                   (arg got
                                                     (tuple
                                                       (arg left
-                                                        (call
-                                                          (ctor Over)
-                                                          (arg count
-                                                            (name over))))
+                                                        (ctor Over))
                                                       (arg right
                                                         (ctor Last))))))))))))
                                   (branch
@@ -5472,11 +5192,7 @@
                                         (call
                                           (name count_drop)
                                           (arg count
-                                            (name counted))
-                                          (arg handle
-                                            (path
-                                              (name given)
-                                              handle))))
+                                            (name counted))))
                                       (tail
                                         (match
                                           (name dropped)
@@ -5495,10 +5211,7 @@
                                                           (arg count
                                                             (name fewer))
                                                           (arg left
-                                                            (call
-                                                              (ctor Dropped)
-                                                              (arg rest
-                                                                (name mine))))))
+                                                            (ctor Dropped))))
                                                       (arg right
                                                         (call
                                                           (ctor More)
@@ -5539,9 +5252,7 @@
           (let
             (tuple
               (field_pat left
-                (name fresh))
-              (field_pat right
-                (name out_at)))
+                (name fresh)))
             (call
               (path
                 (name atomic)
@@ -5566,15 +5277,11 @@
                   (arg a
                     (name after))
                   (arg b
-                    (number 0))))
-              (arg turn
-                (name turned))))
+                    (number 0))))))
           (tail
             (tuple
               (arg held
-                (name fresh))
-              (arg got
-                (name out_at)))))))))
+                (name fresh)))))))))
 (def claim
   (mark tracked
     (function
@@ -5748,8 +5455,6 @@
                 at_step)
               (arg Q
                 (name Unit))
-              (arg kept
-                (name got))
               (arg step
                 (lambda
                   (field_pat held
@@ -5923,9 +5628,6 @@
                         (number 0))))
                   (arg
                     (name at_zero))))))
-          (let
-            (ctor Refl)
-            (name zeroed))
           (tail
             (match
               (name guards)
@@ -6001,8 +5703,6 @@
             (fields
               (field_pat
                 (name block))
-              (field_pat id
-                (name cell_id))
               (field_pat handles
                 (name count_id))
               (field_pat name
@@ -6019,33 +5719,22 @@
                 (field_pat state
                   (name count))
                 (field_pat w
-                  (name last))
-                (field_pat held
-                  (name guarded)))))
+                  (name last)))))
           (call
             (path
               (name invariant)
               open)
             (arg handle
               (name fact))))
-        (let
-          (tuple
-            (field_pat held
-              (name live)))
+        (expr
           (call
             (name alive)
             (arg last
-              (name last))
-            (arg held
-              (name guarded))))
+              (name last))))
         (let
           (tuple
-            (field_pat v
-              (name shown))
             (field_pat saw
-              (name seen_shown))
-            (field_pat kept
-              (name given)))
+              (name seen_shown)))
           (call
             (path
               (name atomic)
@@ -6067,26 +5756,12 @@
           (tuple
             (field_pat
               (name old))
-            (field_pat same
-              (name was))
-            (field_pat new
-              (name left))
-            (field_pat taken
-              (name took))
-            (field_pat next
-              (name written))
-            (field_pat now
-              (name here))
-            (field_pat seen
-              (name lent))
             (field_pat after
               (name grew))
             (field_pat above
               (name over))
             (field_pat wrote
               (name final_write))
-            (field_pat turn
-              (name spent))
             (field_pat carries
               (name carried))
             (field_pat read
@@ -6127,35 +5802,15 @@
         (let
           (tuple
             (field_pat held
-              (name fresh))
-            (field_pat got
-              (name out_at)))
+              (name fresh)))
           (call
             (name one_less)
-            (arg last
-              (name last))
-            (arg after
-              (name left))
-            (arg next
-              (name written))
-            (arg same
-              (name was))
-            (arg taken
-              (name took))
             (arg above
               (name over))
             (arg grew
               (name grew))
             (arg carries
-              (name carried))
-            (arg held
-              (name live))
-            (arg gift
-              (name given))
-            (arg seen
-              (name lent))
-            (arg turned
-              (name spent))))
+              (name carried))))
         (expr
           (call
             (path
@@ -6178,45 +5833,31 @@
                   (field_pat proof
                     (name is_last))))
               (block
-                (let
-                  (tuple
-                    (field_pat pending
-                      (name waiting)))
+                (expr
                   (call
                     (path
                       (name atomic)
                       pending_at)
                     (arg will
-                      (name acquires))
-                    (arg kept
-                      (name out_at))))
-                (let
-                  (tuple
-                    (field_pat got
-                      (name out)))
+                      (name acquires))))
+                (expr
                   (call
                     (path
                       (name atomic)
                       fence)
                     (arg order
-                      (ctor Acquire))
-                    (arg pending
-                      (name waiting))))
+                      (ctor Acquire))))
                 (expr
                   (call
                     (name claim)
                     (arg last
-                      (name is_last))
-                    (arg got
-                      (name out))))
+                      (name is_last))))
                 (let
                   (tuple
                     (field_pat inside
                       (tuple
                         (field_pat state
-                          (name final))
-                        (field_pat held
-                          (name stale)))))
+                          (name final)))))
                   (call
                     (path
                       (name invariant)
@@ -6236,25 +5877,18 @@
                         (path
                           (name block)
                           count)))))
-                (let
-                  (tuple
-                    (field_pat held
-                      (name ended)))
+                (expr
                   (call
                     (path
                       (name atomic)
                       at_elim)
                     (arg saw
-                      (name seen_end))
-                    (arg kept
-                      (name stale))))
+                      (name seen_end))))
                 (expr
                   (call
                     (name finish)
                     (arg wrote
-                      (name final_write))
-                    (arg guards
-                      (name ended))))
+                      (name final_write))))
                 (expr
                   (call
                     (path
@@ -6282,6 +5916,4 @@
                   (call
                     (name not_last)
                     (arg more
-                      (name more))
-                    (arg got
-                      (name out_at))))))))))))
+                      (name more))))))))))))

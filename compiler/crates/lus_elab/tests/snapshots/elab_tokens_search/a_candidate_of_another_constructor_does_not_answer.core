@@ -1,0 +1,3 @@
+next : tracked function (none: Seat(Zero), some: Seat(Succ(Zero))) -> (none'1: Seat(0))
+roles next(none found, some found)
+next = function (none: Seat(Zero), some: Seat(Succ(Zero))) { { _: Unit = sit_next(0, some); (none); }; }

@@ -1,0 +1,8 @@
+error[LUS2002]: cannot infer: cannot infer `deal`; write `deal = ...`
+ --> main.lus:7:5
+  |
+7 |     unpair();
+  |     ^^^^^^^^
+  = type: tokens.Deal((left: _, right: _))
+  = binder: deal
+  = write: deal = ...

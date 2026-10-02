@@ -286,7 +286,7 @@ fn telescope_occurs(ctx: &Ctx, telescope: TelescopeId, target: u32, depth: u32) 
 /// declaration with no body whose type ends in a sort, or a definition whose
 /// body is a `type` (`lang.md` 2.3). A declared function that gives a value,
 /// `nat(k)`, is no former, whether its body is to come or never comes.
-fn is_former(ctx: &Ctx, global: lus_core::ids::GlobalId, rec: u32) -> bool {
+pub(crate) fn is_former(ctx: &Ctx, global: lus_core::ids::GlobalId, rec: u32) -> bool {
     if rec >= MAX_WALK {
         return false;
     }

@@ -169,7 +169,7 @@ pub drain = function (
         // is one that pop can take. Neither is an instruction. A Stack does
         // not name its allocator, so the call gives `A`.
         .Cons as whole = chain;
-        (stack = left) = pop(stack = .Stack(head, nodes = whole), A = A);
+        (stack = left) = pop(stack = .Stack(head), A = A);
         self(stack = left)
     };
     (stack = emptied)

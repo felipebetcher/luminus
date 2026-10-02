@@ -108,15 +108,14 @@ pub make = tracked function (
     // The kept part is the Cell and what `share` published. `fill` has an
     // empty body: where it ends, the content is built from the two, and the
     // Stake is what is left.
-    (name = made, handle = fact) = invariant.create(
+    invariant.create(
         P = function (name) { Inside(P, flag, flag_id) },
         Left = function (name) { Stake(name, 1) },
         Kept = (cell: Cell(flag, flag_id, rule, 0, first), held: At(Guarded(P, 0), view(first))),
         kind = .Atomic,
-        level = level,
         fill = function () { },
     );
-    (id = flag_id, name = made, shared = fact)
+    (id = flag_id)
 };
 
 // ---- lock ------------------------------------------------------------------
@@ -170,14 +169,12 @@ settle = tracked function (
         .Yes {
             (
                 same = was_free,
-                next = written,
                 above = carried,
-                turn = turned,
                 read = acquired,
             ) = outcome;
             .Refl = was_free;
             (saw = seen_written) = atomic.in_mono(le = acquired, saw = saw);
-            (kept = moved) = atomic.at_mono(le = carried, kept = held);
+            (kept = moved) = atomic.at_mono(le = carried);
             (kept = parted) = atomic.at_step(
                 Q = (left: P, right: Guarded(P, 1)),
                 kept = moved,
@@ -189,12 +186,12 @@ settle = tracked function (
                     (got = (right = .Taken))
                 },
             );
-            (left = inner_at, right = taken_at) = atomic.at_unpair(kept = parted);
+            (left = inner_at) = atomic.at_unpair();
             atomic.at_elim(saw = seen_written, kept = inner_at);
-            atomic.at_elim(saw = saw, kept = turned);
+            atomic.at_elim(saw = saw);
             // The Cell is the one the exchange left, the `P` and the Turn are
             // in scope, and the guard is built around the Turn.
-            (held = taken_at, got = (guard = .Guard(saw = seen_written)))
+            (got = (guard = .Guard(saw = seen_written)))
         }
         .No {
             (got = .Unit)
@@ -226,9 +223,9 @@ pub lock = function (
     // gives them back as they were.
     loop () unbounded {
         // The Cell and the Mask at the level are in scope with no name.
-        (inside = (w = last, held = guarded)) = invariant.open(handle = shared);
+        (inside = (w = last)) = invariant.open(handle = shared);
         // The one atomic instruction.
-        (ok, now = here, seen = lent, saw = seen_here, outcome = result) = atomic.compare_exchange(
+        (ok, saw = seen_here) = atomic.compare_exchange(
             at = flag,
             expected = 0,
             desired = 1,
@@ -243,20 +240,17 @@ pub lock = function (
             ok,
             id = id,
             thread = thread,
-            last = last,
             saw = seen_here,
-            held = guarded,
-            outcome = result,
         );
         invariant.close(handle = shared, inside = (held = fresh));
         // The part of the Seen is the thread's again.
-        atomic.at_elim(saw = seen_here, kept = lent);
+        atomic.at_elim(saw = seen_here);
         match ok {
             .Yes {
                 // The `P` and the guard leave the loop, with the Stake, the
                 // Seen and the Mask.
-                (inner = data, guard = key) = taken;
-                (inner = data, guard = key)
+                (inner = data) = taken;
+                (inner = data)
             }
             .No {
                 .Unit = taken;
@@ -322,13 +316,11 @@ pub unlock = function (
     .Guard(saw = seen_mine) = guard;
     // The `P` goes under a view that the thread has seen, which the store
     // takes as the view before it.
-    (v = shown, saw = seen_shown, kept = free) = atomic.at_intro(P = Guarded(P, 0), held = .Free);
+    (saw = seen_shown) = atomic.at_intro(P = Guarded(P, 0), held = .Free);
     (inside = (held = stale)) = invariant.open(handle = shared);
     (saw = seen_last, busy = held_flag) = own_turn(flag, saw = seen_mine);
     // The one atomic instruction. A write of 0 leaves no Turn.
     (
-        next = written,
-        now = here,
         seen = lent,
         saw = seen_here,
         turn = spent,
@@ -345,15 +337,15 @@ pub unlock = function (
     // The store has .Release, so the view of its write is above what the
     // thread had seen: the `P` is under it.
     (le = reaches) = atomic.le_trans(left = grew, right = carried);
-    (kept = fresh) = atomic.at_mono(le = reaches, kept = free);
+    (kept = fresh) = atomic.at_mono(le = reaches);
     invariant.close(handle = shared, inside = (held = fresh));
     atomic.at_elim(saw = seen_here, kept = lent);
     atomic.at_objective(kept = spent);
     // A store does not carry the view of the write before it: what the old
     // state guarded is still under its old stamp, which the thread has seen.
     // The flag was held, so it is nothing.
-    (held = left_over) = atomic.at_elim(saw = seen_last, kept = stale);
-    was_held(busy = held_flag, held = left_over);
+    atomic.at_elim(saw = seen_last);
+    was_held(busy = held_flag);
 };
 
 // ---- cancel ----------------------------------------------------------------
@@ -385,9 +377,9 @@ pub cancel = tracked function (
     seen: Seen(flag, id, 1),
     mask: Mask(thread, bound),
 ) -> (state: 0 u64, access: Access(flag, state), held: Guarded(P, state), mask) {
-    (inside = (w = last, held = stamped)) = invariant.cancel(handle = shared);
+    (inside = (w = last)) = invariant.cancel(handle = shared);
     (saw = seen_last) = atomic.whole_seen(at = flag);
-    atomic.at_elim(saw = seen_last, kept = stamped);
+    atomic.at_elim(saw = seen_last);
     atomic.unshare(at = flag);
 };
 

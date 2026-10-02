@@ -140,14 +140,14 @@ chain_snoc = function (
             .Link(holds, .Done)
         }
         .Cons(entry, rest) {
-            .Link(first, more, item = head, tail = others) = chained;
+            .Link(first, more, item = head) = chained;
             // The node after `entry` is the same one, with `last` at the end.
             moved = first_snoc(rest, last, after);
             linked = trans(
                 first,
                 cong(function (next) { Node.Node(item = head, prev = before, next) }, sym(moved)),
             );
-            .Link(linked, self(last, more, holds, init = rest))
+            .Link(linked, self(last, more, holds))
         }
     }
 };
@@ -182,16 +182,14 @@ chain_unsnoc = function (
 ) -> Ended(init, last, before, after, items) {
     match init {
         .Nil {
-            .Link(holds, more, item = only) = chained;
+            .Link(holds, more) = chained;
             .Done = more;
-            .Ended(.Refl, .Done, holds, front = .Nil, item = only)
+            .Ended(.Refl, .Done, holds, front = .Nil)
         }
         .Cons(entry, rest) {
-            .Link(first, more, item = head, tail = others) = chained;
-            .Ended(same, inner, holds, front = shorter, item = final) = self(
+            .Link(first, more, item = head) = chained;
+            .Ended(same, inner, holds, front = shorter) = self(
                 more,
-                init = rest,
-                last = last,
             );
             moved = first_snoc(rest, last, after);
             linked = trans(
@@ -203,7 +201,6 @@ chain_unsnoc = function (
                 .Link(linked, inner),
                 holds,
                 front = .Cons(head, shorter),
-                item = final,
             )
         }
     }
@@ -218,7 +215,7 @@ add_last = tracked function (id: Region, init: tracked List(Entry(id)), last: En
     match init {
         .Nil { (nodes = .Cons(last, .Nil)) }
         .Cons(entry, rest) {
-            (nodes = longer, same = grown) = self(last, init = rest);
+            (nodes = longer) = self(last);
             (nodes = .Cons(entry, longer))
         }
     }
@@ -234,7 +231,7 @@ split_last = tracked function (id: Region, first: Entry(id), rest: tracked List(
     match rest {
         .Nil { (last = first, init = .Nil) }
         .Cons(second, others) {
-            (last = final, init = shorter, same = split) = self(first = second, rest = others);
+            (last = final, init = shorter) = self(first = second);
             (last = final, init = .Cons(first, shorter))
         }
     }
@@ -313,11 +310,11 @@ take_first = tracked function (
     match nodes {
         .Nil { match starts { } }
         .Cons(entry, others) {
-            .Link(holds, further, item = found, tail = later) = chained;
+            .Link(holds, further, item = found) = chained;
             // The entry is at `at`, and its tokens go into scope.
             .Refl = starts;
             .Entry = entry;
-            (item = found, tail = later, rest = others, more = further)
+            (item = found, rest = others, more = further)
         }
     }
 };
@@ -345,7 +342,7 @@ take_last = tracked function (
     match nodes {
         .Nil { match ends { } }
         .Cons(first, others) {
-            (last = final, init = shorter, same = split) = split_last(first, rest = others);
+            (last = final, init = shorter, same = split) = split_last(first);
             // The chain, the end and the start, said of the list as it is
             // split.
             moved = cast(
@@ -353,10 +350,9 @@ take_last = tracked function (
                 Family = function (list) { Chained(list, .None, after, items) },
                 eq = split,
             );
-            .Ended(parts, inner, holds, front = kept, item = found) = chain_unsnoc(
+            .Ended(parts, inner, holds, item = found) = chain_unsnoc(
                 moved,
                 init = shorter,
-                last = final,
             );
             end_same = cong(function (list) { last_or(.None, list) }, split);
             here = trans(sym(last_snoc(.None, shorter, final)), trans(sym(end_same), ends));
@@ -367,10 +363,7 @@ take_last = tracked function (
             .Entry = final;
             (
                 init = shorter,
-                front = kept,
                 item = found,
-                same = parts,
-                starts = begins,
                 more = inner,
             )
         }
@@ -399,8 +392,8 @@ pub empty = function (id: Region) -> DList(.Nil, id) {
 
 // An empty DList owns no memory. No test runs.
 pub free = function (id: Region, list: DList(.Nil, id)) {
-    .DList(nodes = entries, chained = linked) = list;
-    no_items(nodes = entries, chained = linked);
+    .DList(chained = linked) = list;
+    no_items(chained = linked);
 };
 
 // ---- push_front ------------------------------------------------------------
@@ -421,14 +414,13 @@ pub push_front = function (
     .Some(value = (at = p)) = A.alloc(T = Node).made else {
         .None { (pushed = .Error(reason = (list, item))) }
     };
-    .DList(head, tail, nodes = entries, first = begins, last = ends, chained = linked) = list;
+    .DList(head, tail, nodes = entries, chained = linked) = list;
     mut p.deref = .Node(item, prev = .None, next = head);
     match head {
         .None {
             // No first node: the list held nothing, and the new node is its
             // first and its last.
             (empty = none) = no_first(nodes = entries, chained = linked);
-            .Refl = none;
             (pushed = .Ok(value = .DList(
                 head = .Some(value = p),
                 tail = .Some(value = p),
@@ -439,7 +431,7 @@ pub push_front = function (
         .Some(value = old) {
             // The access to the old first node comes out of the entries, and
             // the node points back to the new one.
-            (rest = others, same = split, ends = keeps, more = beyond) = take_first(
+            (rest = others, same = split, more = beyond) = take_first(
                 at = old,
                 nodes = entries,
                 chained = linked,
@@ -470,17 +462,16 @@ pub pop_front = function (
     state: A.State,
     list: DList(.Cons(item, rest), id),
 ) -> (state, got: u64, same: Eq(got, item), list: DList(rest, id)) {
-    .DList(head, tail, nodes = entries, first = begins, last = ends, chained = linked) = list;
+    .DList(head, tail, chained = linked) = list;
     // A chain that holds an item starts at a node.
     .Some(value = p) = head else {
         .None {
-            (empty = none) = no_first(nodes = entries, chained = linked);
+            (empty = none) = no_first(chained = linked);
             match none { }
         }
     };
-    (rest = others, same = split, ends = keeps, more = beyond) = take_first(
+    (rest = others, same = split, more = beyond) = take_first(
         at = p,
-        nodes = entries,
         chained = linked,
     );
     .Refl = split;
@@ -491,7 +482,6 @@ pub pop_front = function (
         .None {
             // No node after it: the list holds nothing now.
             (empty = none) = no_first(nodes = others, chained = beyond);
-            .Refl = none;
             (got, list = .DList(head = .None, tail = .None, nodes = .Nil, chained = .Done))
         }
         .Some(value = second) {
@@ -499,7 +489,6 @@ pub pop_front = function (
             (
                 rest = beyond_second,
                 same = split_second,
-                ends = keeps_second,
                 more = further,
             ) = take_first(at = second, nodes = others, chained = beyond);
             .Refl = split_second;
@@ -532,7 +521,7 @@ pub push_back = function (
     .Some(value = (at = p)) = A.alloc(T = Node).made else {
         .None { (pushed = .Error(reason = (list, item))) }
     };
-    .DList(head, tail, nodes = entries, first = begins, last = ends, chained = linked) = list;
+    .DList(head, tail, nodes = entries, chained = linked) = list;
     mut p.deref = .Node(item, prev = tail, next = .None);
     match tail {
         .None {
@@ -550,10 +539,7 @@ pub push_back = function (
             // the node points on to the new one.
             (
                 init = shorter,
-                front = kept,
-                item = old_item,
                 same = split,
-                starts = keeps,
                 more = inner,
             ) = take_last(at = old, nodes = entries, chained = linked);
             .Refl = split;
@@ -562,8 +548,8 @@ pub push_back = function (
             // them. They go to the end of the list one after the other.
             old_entry: tracked Entry(id) = .Entry(at = old);
             new_entry: tracked Entry(id) = .Entry(at = p);
-            (nodes = middle, same = one) = add_last(last = old_entry, init = shorter);
-            (nodes = whole, same = two) = add_last(last = new_entry, init = middle);
+            (same = one) = add_last(last = old_entry);
+            (same = two) = add_last(last = new_entry);
             joined = trans(cong(function (list) { snoc(list, new_entry) }, sym(one)), sym(two));
             // The chain: the old last node points on to the new one, which
             // points back to it.
@@ -572,10 +558,9 @@ pub push_back = function (
                 inner,
                 _,
                 after = .Some(value = p),
-                item = old_item,
             );
             old_last = last_snoc(.None, shorter, old_entry);
-            new_link = chain_snoc(new_entry, old_link, _, after = .None, item = item);
+            new_link = chain_snoc(new_entry, old_link, _, after = .None);
             relinked = cast(
                 value = new_link,
                 Family = function (list) { Chained(list, .None, .None, snoc(items, item)) },
@@ -590,7 +575,6 @@ pub push_back = function (
             (pushed = .Ok(value = .DList(
                 head,
                 tail = .Some(value = p),
-                nodes = whole,
                 chained = relinked,
             )))
         }
@@ -616,16 +600,16 @@ pub pop_back = function (
     same: Eq(items, snoc(front, got)),
     list: DList(front, id),
 ) {
-    .DList(head, tail, nodes = entries, first = begins, last = ends, chained = linked) = list;
+    .DList(head, tail, nodes = entries, chained = linked) = list;
     // A chain that holds an item ends at a node.
     .Some(value = p) = tail else {
         .None {
-            (empty = none) = no_last(nodes = entries, chained = linked);
+            (empty = none) = no_last(chained = linked);
             .Refl = none;
             match some { }
         }
     };
-    (init = shorter, front = kept, same = split, starts = keeps, more = inner) = take_last(
+    (init = shorter, front = kept, more = inner) = take_last(
         at = p,
         nodes = entries,
         chained = linked,
@@ -648,17 +632,14 @@ pub pop_back = function (
             // The node before it is the last now, and points on to none.
             (
                 init = least,
-                front = fewer,
-                item = second_item,
                 same = split_second,
-                starts = keeps_second,
                 more = innermost,
             ) = take_last(at = second, nodes = shorter, chained = inner);
             .Refl = split_second;
             mut second.next = .None;
             second_entry: tracked Entry(id) = .Entry(at = second);
-            (nodes = whole, same = joined) = add_last(last = second_entry, init = least);
-            link = chain_snoc(second_entry, innermost, _, after = .None, item = second_item);
+            (same = joined) = add_last(last = second_entry);
+            link = chain_snoc(second_entry, innermost, _, after = .None);
             relinked = cast(
                 value = link,
                 Family = function (list) { Chained(list, .None, .None, kept) },
@@ -674,10 +655,8 @@ pub pop_back = function (
                 list = .DList(
                     head,
                     tail = .Some(value = second),
-                    nodes = whole,
                     chained = relinked,
                 ),
-                front = kept,
             )
         }
     }

@@ -544,9 +544,7 @@
                       (call
                         (ctor Stack)
                         (arg
-                          (name head))
-                        (arg nodes
-                          (name whole))))
+                          (name head))))
                     (arg A
                       (name A))))
                 (tail

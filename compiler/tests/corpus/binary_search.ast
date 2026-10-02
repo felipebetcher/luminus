@@ -254,9 +254,7 @@
           (arg
             (name values))
           (arg
-            (name items))
-          (arg part
-            (hole)))))
+            (name items)))))
     (binder count
       (type
         (name u64)))
