@@ -42,6 +42,20 @@ pub fn stand(
             .with_data("name", Data::str(name)),
         ));
     }
+    // Nor is a branch of a `match` on a value of the program.
+    if ctx.branches_on_input() > 0 {
+        let loc = ctx.expr_loc(expr);
+        return Err(ElabError::of(
+            Diagnostic::new(
+                codes::CONSTANT_WRITTEN_ON_A_RUNTIME_PATH,
+                loc,
+                format!(
+                    "`{name}` runs in the checker, and this call stands in a branch of a `match` on a value of the program: call it before the `match`"
+                ),
+            )
+            .with_data("name", Data::str(name)),
+        ));
+    }
     // Every argument is closed and computed with the call, so a `const`
     // inside adds nothing, as inside a `const`.
     let was = ctx.set_inside_const(ctx.inside_const().saturating_add(1));

@@ -194,7 +194,17 @@ pub(crate) fn run(
     if !from_field {
         ctx.enter_branches();
     }
+    // A `match` on a value of the program takes a branch the checker does
+    // not know: no call it runs stands in one (`lang.md` 2.15).
+    let on_input = !from_field
+        && ctx.position() != crate::ctx::Position::Erased
+        && crate::constant::runtime_variable(ctx, subject.term)?.is_some();
+    let was = ctx.branches_on_input();
+    if on_input {
+        ctx.set_branches_on_input(was.saturating_add(1));
+    }
     let made = walk(ctx, subject, cases, at, expected, rest);
+    ctx.set_branches_on_input(was);
     if !from_field {
         ctx.leave_branches();
     }

@@ -1313,3 +1313,49 @@ pub main = function (host: Host) -> (host) {
     assert_eq!(status, 1, "{out}");
     assert!(out.ends_with("1 error\n"), "{out}");
 }
+
+// ---- a call the checker runs on a path it does not decide -------------------------
+
+/// A function the checker runs is called on a path the checker decides
+/// (`lang.md` 2.15): a branch of a `match` on a value of the program is
+/// none, and a branch of a `match` on a key is one.
+#[test]
+fn a_call_the_checker_runs_in_a_branch_on_a_value_of_the_program_is_refused() {
+    let text = "\
+half = function (n: const u64) -> const u64 { n / 2 };
+pub run = function (count: u64) -> u64 {
+    match count == 3 {
+        .Yes { half(n = 12) }
+        .No { count }
+    }
+};
+";
+    let (status, out, _) = check_on_the_library("checker_call_in_a_branch", text);
+    assert_eq!(status, 1, "{out}");
+    assert!(out.contains("error[LUS2034]"), "{out}");
+    assert!(out.contains("a branch of a `match` on a value of the program"), "{out}");
+    assert!(out.ends_with("1 error\n"), "{out}");
+}
+
+#[test]
+fn a_call_the_checker_runs_before_the_match_or_in_a_branch_on_a_key_is_accepted() {
+    let text = "\
+half = function (n: const u64) -> const u64 { n / 2 };
+pub before = function (count: u64) -> u64 {
+    six = half(n = 12);
+    match count == 3 {
+        .Yes { six }
+        .No { count }
+    }
+};
+pub on_key = function (count: u64, n: const u64) -> u64 {
+    match const { n == 3 } {
+        .Yes { half(n = 12) }
+        .No { count }
+    }
+};
+";
+    let (status, out, _) = check_on_the_library("checker_call_on_a_decided_path", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+}
