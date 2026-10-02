@@ -61,10 +61,10 @@ extern:
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
 | `device.lus` | 5 | 1 | | 4 | | 2 | 2 |
 | `effects.lus` | 6 | 2 | | 4 | 2 | | 2 |
-| `bytes.lus` | 28 | 6 | | 22 | | | 22 |
+| `bytes.lus` | 28 | 6 | | 22 | 14 | 1 | 7 |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
 | `prelude.lus` | 5 | 5 | | | | | |
-| all | 248 | 68 | 3 | 177 | 137 | 13 | 27 |
+| all | 248 | 68 | 3 | 177 | 151 | 14 | 12 |
 
 ### Where a statement of the library is not proved as written
 
@@ -286,12 +286,34 @@ tokens and any masks.
 reading, so the two hold whatever `Host` is. `split_device` and
 `join_device` of `device.lus` are the two lemmas of those names in
 `std/device.v`, for every reading of `Device` that is fractional in its
-part. No other extern of these files has a lemma. The section "The machine" says what the
-machine has of bytes: the values and the operators, and no cell of a byte.
+part. No other extern of `device.lus` and `effects.lus` has a lemma.
+
+Names of `bytes.lus`: `Byte` (`byte_ty`), `piece` (`Piece`), `to_bytes`
+(`ty_bytes`), `Unaligned` (`unaligned`). `Valid` and `from_bytes` have no
+reading yet. A function that gives the bits it is given is no step: its
+lemma says that the words of what it takes are the words of what it
+gives, and `bytes_of`, `value_at`, `pack` and `unpack` are the identity.
+
+| Extern | Kind | Lemma | File | Statement |
+|---|---|---|---|---|
+| `number` | instruction | `number` | `std/bytes.v` | same |
+| `value` | instruction | `value`, `NumOp` | `std/bytes.v` | same |
+| `value_number` | fact | `value_number` | `std/bytes.v` | same |
+| `bytes_len` | fact | `bytes_len` | `std/bytes.v` | less |
+| `bytes_of`, `value_at` | instruction | `bytes_of_spec`, `value_at_spec` | `std/bytes.v` | same |
+| `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address` | fact | the same names | `std/bytes.v` | same |
+| `unaligned_size`, `unaligned_align` | fact | the same names | `std/bytes.v` | same |
+| `pack`, `unpack` | instruction | `pack_spec`, `unpack_spec` | `std/bytes.v` | same |
+| `unpack_pack`, `pack_unpack` | fact | the same names | `std/bytes.v` | same |
+| `from_to_bytes`, `as_bytes`, `as_full_bytes`, `as_value`, `as_uninit` | fact, move | | | none |
+| `copy_bytes`, `freeze_bytes` | call to C, instruction | | | none |
+
+`bytes_len` is stated of a value the program holds, with its words
+(`ty_rep`): the length of the bytes of a value is a law of a type under
+its relation. The library states it of any `item`, an erased one too.
 
 | File | Names | Instructions | Calls to C | Facts | Moves |
 |---|---|---|---|---|---|
-| `bytes.lus` | `Byte`, `piece`, `to_bytes`, `Valid`, `from_bytes`, `Unaligned` | `number`, `value`, `bytes_of`, `value_at`, `freeze_bytes`, `pack`, `unpack` | `copy_bytes` | `value_number`, `bytes_len`, `from_to_bytes`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `unaligned_size`, `unaligned_align`, `unpack_pack`, `pack_unpack` | `as_bytes`, `as_full_bytes`, `as_value`, `as_uninit` |
 | `device.lus` | `Device` | `read`, `write` | | | `split_device`, `join_device` |
 | `effects.lus` | `Host`, `Str` | | `puts`, `exit` | | `open_heap`, `close_heap` |
 
@@ -1704,6 +1726,7 @@ by a free `tid`, and are what these stand on.
 | `std/atomic.v` | `Pending`, `Released`, `Acquires`, `Releases`, the fences and the instructions on a cell, each with the `Mask`. |
 | `std/ghost.v` | `Algebra`, `Own`, and the moves of `std/ghost.lus`. |
 | `std/trade.v` | The code of a `Trade`, `make` and `use`, and its depth. |
+| `std/bytes.v` | A byte and its number, the length of the bytes of a value, the address of the bytes of a cell, and `Unaligned`. |
 | `std/assumptions.v` | `Print Assumptions` on each lemma of this section. |
 
 **The reading.** A `ThreadId` is a `thread`: the name of the view of the

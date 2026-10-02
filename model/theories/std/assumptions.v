@@ -2,7 +2,7 @@
     under the global context": no axiom, and nothing admitted. *)
 
 From luminus.std Require Import invariant atomic moves.
-From luminus.std Require ghost trade device.
+From luminus.std Require ghost trade device bytes.
 From luminus.invariants Require Import world.
 
 (** The thread that runs. *)
@@ -103,3 +103,20 @@ Print Assumptions trade.trade_local.
 (** The parts of a [Device]. *)
 Print Assumptions device.split_device.
 Print Assumptions device.join_device.
+
+(** The bytes of [std/bytes.lus]. *)
+Print Assumptions luminus.std.bytes.number.
+Print Assumptions luminus.std.bytes.value.
+Print Assumptions luminus.std.bytes.value_number.
+Print Assumptions luminus.std.bytes.bytes_len.
+Print Assumptions luminus.std.bytes.bytes_of_spec.
+Print Assumptions luminus.std.bytes.value_at_spec.
+Print Assumptions luminus.std.bytes.value_at_bytes_of.
+Print Assumptions luminus.std.bytes.bytes_of_value_at.
+Print Assumptions luminus.std.bytes.bytes_of_address.
+Print Assumptions luminus.std.bytes.unaligned_size.
+Print Assumptions luminus.std.bytes.unaligned_align.
+Print Assumptions luminus.std.bytes.pack_spec.
+Print Assumptions luminus.std.bytes.unpack_spec.
+Print Assumptions luminus.std.bytes.unpack_pack.
+Print Assumptions luminus.std.bytes.pack_unpack.
