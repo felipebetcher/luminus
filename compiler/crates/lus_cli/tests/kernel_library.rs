@@ -38,6 +38,9 @@ const MISMATCH: &str = "the type of this term is not the type its place asks for
 /// The reason of a refusal for an entry of the table of actions.
 const ACTIONS: &str = "the table of actions is wrong for this definition";
 
+/// The reason of a refusal for a class that a type does not have.
+const CLASS: &str = "a class written on a type does not fit the type";
+
 /// The reason of a refusal for a call that is no term in a type.
 const NO_TERM: &str = "a call that is no term stands where no code is";
 
@@ -64,7 +67,12 @@ const NO_TERM: &str = "a call that is no term stands where no code is";
 /// `copy` of `ghost.lus` calls `algebra.core(value)` in its result type,
 /// through a field of a binder of a type of class `0`. Which of the two is
 /// wrong there is not settled.
+///
+/// `TurnOf` of `atomic.lus` is a `match` on a call where a sort is asked.
+/// The scrutinee is bound in front of the `match`, and under that binding
+/// the branches are not read against the sort (rule 2 of `lang.md` 1.3).
 const KNOWN: &[(&str, &str, &str)] = &[
+    ("std/atomic.lus", "TurnOf", CLASS),
     ("std/bytes.lus", "as_bytes", MISMATCH),
     ("std/bytes.lus", "as_value", MISMATCH),
     ("std/bytes.lus", "copy_bytes", MISMATCH),
