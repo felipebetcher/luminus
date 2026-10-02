@@ -759,7 +759,16 @@ poison it gives any number below 256, by a rule of its own
 (`wp_freeze_poison`). `freeze_spec`, in `wide.v`, is the one statement
 over every byte: the result is below 256, and it is the number of the
 byte where the byte has one. The loops `freeze_bytes` and `copy_bytes`
-come with step 8. Steps 5 to 8 are not done.
+come with step 8.
+
+Step 5 is done in part. A type has `ty_align` and `ty_bytes`; an integer,
+`Byte`, a `Ref` and the one-word shape are runs of bytes, read and
+written by `load_int`, `load_ref` and `store_word`; a record lays out its
+fields with padding, and its shell owns the padding. `access` does not
+carry the three facts of its address yet, so `placed` is still stated
+with `sized` and in no alignment, and `new` is still `new_at 1`. `int`
+stays one cell of one word for the atomic cells, which step 6 moves to
+bytes. Steps 6 to 8 are not done.
 
 What is there: the values and the operators, and no cell holds them yet.
 A literal `LitPiece l k` is byte `k` of the address `l`, and `is_byte`
