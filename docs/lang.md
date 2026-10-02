@@ -1498,7 +1498,8 @@ either side. Two applications of one constructor give an equation for each
 pair of fields. Two different constructors do not unify. A variable against
 a term that has it under a constructor does not unify. An equation between
 two terms that are already equal is dropped, which is the K rule. A closed
-`Nat` counts as `.Zero` or `.Succ`. The same procedure answers rule 5 of 1.3
+`Nat` counts as `.Zero` or `.Succ`. A proof that 3.1 decided mentions what
+its goal mentions, and nothing else. The same procedure answers rule 5 of 1.3
 and the question of 3.3.
 
 An equation that no rule fits, such as `add(a, b)` against `.Succ(n)`,
@@ -2284,6 +2285,11 @@ parameter left out by its name (section 2.3).
 - `v` by itself is one use of every field of `v`.
 - Every path held at `1` or `tracked` must reach exactly 1, and the branches of
   a `match` must agree path by path.
+- A branch of a `match` may make the type of `v` a record: the type is a
+  `match` on the scrutinee, and computes there (section 2.6). The paths of `v`
+  written in that branch are counted in it, each against the fields the type
+  has there. Outside the branch `v` counts as a whole: used once where the
+  branch used a field, and not used where it used none.
 
 `mut v.field = e;` on a local that is a value writes that path, and only that
 path. A use of `v` as a whole is the constructor applied to the fields as they
