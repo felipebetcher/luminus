@@ -689,7 +689,8 @@ fn item_is_pub(ctx: &Ctx, item: ItemRef) -> bool {
 
 /// Fills `Builtins` for `Nat`, `Acc`, `Content`, `Full` and `List` and their
 /// constructors (`lang.md` 2.11, 2.8 and 2.10), by the names the prelude
-/// writes them with.
+/// writes them with, and for `Kind` of `invariant.lus` and the two kinds
+/// that are opened around one instruction (`lang.md` 4.8).
 ///
 /// `top::note_builtin` reads the name of the definition, which is the name of
 /// the type; a constructor has no definition of its own, so the constructors
@@ -703,13 +704,16 @@ fn builtins(ctx: &mut Ctx, type_con: TypeConId, ctors: &[CtorInfo]) {
     let of_cell = known.content == Some(type_con);
     let of_list = known.list == Some(type_con);
     let of_full = known.full == Some(type_con);
-    if !of_nat && !of_acc && !of_cell && !of_list && !of_full {
+    let of_kind = known.kind == Some(type_con);
+    if !of_nat && !of_acc && !of_cell && !of_list && !of_full && !of_kind {
         return;
     }
     for ctor in ctors {
         let text = ctx.text(ctor.sym).to_string();
         let builtins = ctx.cx_mut().signature_mut().builtins_mut();
         match (text.as_str(), of_nat, of_acc, of_cell) {
+            ("Atomic", _, _, _) if of_kind => builtins.kind_atomic = Some(ctor.ctor),
+            ("Sequential", _, _, _) if of_kind => builtins.kind_sequential = Some(ctor.ctor),
             ("Full", _, _, _) if of_full => builtins.full_of = Some(ctor.ctor),
             ("Zero", true, _, _) => builtins.zero = Some(ctor.ctor),
             ("Succ", true, _, _) => builtins.succ = Some(ctor.ctor),

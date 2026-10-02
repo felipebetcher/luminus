@@ -1,12 +1,14 @@
 //! The passes over the core: typing of terms, positivity, recursion,
 //! what may not end, actions, usage, erased definitions, lends, contents,
-//! and the built-in forms of memory.
+//! the built-in forms of memory, and what stands while an atomic invariant
+//! is open.
 //!
 //! A pass reads core terms and nothing else, and never changes one. What it
 //! infers goes into [`CheckInfo`]. What it refuses is a [`CheckError`], which
 //! is data: `lus_elab` knows spans and names and makes the diagnostic.
 
 pub mod action;
+pub mod atomic;
 pub mod closed;
 pub mod contents;
 pub mod count;
@@ -101,6 +103,9 @@ pub enum CheckCode {
     /// LUS4021: a call that is no term stands where no code is: in a type,
     /// in an erased position, in an erased function.
     ActionNotInCode,
+    /// LUS4024: something that runs, past one atomic instruction, while an
+    /// `.Atomic` or a `.Sequential` invariant is open.
+    MoreThanOneInstruction,
     /// LUS4028: a lambda captures a fact that is not objective.
     CapturesAFact,
     /// LUS5001: recursion is not structural.
@@ -138,6 +143,7 @@ impl CheckCode {
             CheckCode::LeavesItsFrame => 4013,
             CheckCode::AccessNotWhole => 4019,
             CheckCode::ActionNotInCode => 4021,
+            CheckCode::MoreThanOneInstruction => 4024,
             CheckCode::CapturesAFact => 4028,
             CheckCode::NotStructural => 5001,
             CheckCode::NotInTailPosition => 5002,

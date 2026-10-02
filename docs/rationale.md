@@ -859,7 +859,9 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **The rule of an open atomic invariant is checked at every statement while it is open.** Verus checked this where the invariant is closed, and that was wrong (VerusBelt): code that never closes it is never checked. In the model an `.Atomic` invariant is open across tracked moves and one atomic instruction, and across no more: a jump on a value of the program is a step of its own, so it stands after the `close`.
 
-**What is refused while an atomic invariant is open is what runs.** The rule keeps the invariant open across one step of the machine. A binding of an erased value, a pattern on a fact, `.Refl = eq;`, and a `match` on a value held `tracked` are no step: each compiles to nothing. A tracked function called there could do the same, so refusing them between `open` and `close` only moved each into a helper.
+**What is refused while an atomic invariant is open is what runs.** The rule keeps the invariant open across one step of the machine. A binding of an erased value, a pattern on a fact, `.Refl = eq;`, and a `match` on a value held `tracked` are no step: each compiles to nothing. A tracked function called there could do the same, so refusing them between `open` and `close` only moved each into a helper. A binding with a pattern that one constructor fits, on a value in the program, moves fields and jumps nowhere, and the result of the one instruction is a tuple that has to be taken apart before the `close`: only a `match` that chooses a branch is a step of its own.
+
+**The `Opened` is held from the call that gives it to the call that takes it.** Its name is in scope to the end of its block, and what runs after the `close` is under no invariant: `lock` tests the result of its exchange there. Rejected: the scope of the name, which refuses every such test or asks for a block around each `open`.
 
 **`Mask`, `RootMask`, `Above` and `Opened` are never stored.** Each says what a thread has open now. A stored one would say it at another moment, or in another thread.
 

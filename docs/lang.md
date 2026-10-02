@@ -5687,11 +5687,14 @@ instruction (section 4.10), and nothing else that runs: no other call that
 runs, no `match` on a value in the program, and no loop. A statement on an
 erased or a tracked value may stand there: a binding of an erased value, a
 binding with a pattern on a fact, `.Refl = eq;`, a `match` on a value held
-`tracked` (rule 5 of 1.3). None of them is an instruction. What is refused
-is what runs. The rule is checked at every
-statement while the `Opened` is in scope, and not where the invariant is
-closed. So code that never closes it is refused too, at the first statement
-that breaks the rule (LUS4024). A `.Sequential` invariant follows the same
+`tracked` (rule 5 of 1.3). None of them is an instruction. A binding with a
+pattern that one constructor fits, on a value in the program, is no jump and
+may stand there too: the result of the instruction is taken apart so. What
+is refused is what runs. The `Opened` is held from the call that gives it to
+the call that takes it, and no longer, though its name stays in scope. The
+rule is checked at every statement while the `Opened` is held, and not where
+the invariant is closed. So code that never closes it is refused too, at the
+first statement that breaks the rule (LUS4024). A `.Sequential` invariant follows the same
 rule. `peek` of section 4.10 opens an `.Atomic` invariant around a load.
 
 **A local invariant.** An invariant of kind `.Local(thread)` is made,
