@@ -38,6 +38,7 @@
 
 use std::collections::BTreeMap;
 
+use lus_core::class::Class4;
 use lus_core::error::CoreError;
 use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TermId};
 use lus_core::integer::{Operation, keys_at};
@@ -206,7 +207,7 @@ fn once(
     let here = ctx.locals_len();
     // What a binding of the point defines its fields to be leaves with them.
     let defs = ctx.cx().def_count();
-    let made = bindings(ctx, &found, names, expected, body);
+    let made = bindings(ctx, (ast, roots), &found, names, expected, body);
     ctx.truncate_locals(here);
     ctx.cx_mut().truncate_defs(defs);
     ctx.swap_operators(outer);
@@ -427,8 +428,10 @@ fn place_parts(ctx: &mut Ctx, ast: &Ast, expr: ExprId, actions: Walk, found: &mu
 }
 
 /// The bindings of the point, in order, around what the rest of it makes.
+/// `at` is the tree and the expressions the point is made of.
 fn bindings(
     ctx: &mut Ctx,
+    at: (&Ast, &[ExprId]),
     found: &[ExprId],
     names: Option<(ExprId, Ident)>,
     expected: Option<&Value>,
@@ -448,7 +451,7 @@ fn bindings(
         return crate::memory::bind(ctx, first, &whole, &mut |ctx| {
             let floor = ctx.request_floor();
             crate::tokens::settle_statement(ctx, floor)?;
-            bindings(ctx, rest, names, expected, body)
+            bindings(ctx, at, rest, names, expected, body)
         });
     }
     let bound = names.filter(|(expr, _)| *expr == first).map(|(_, it)| it);
@@ -460,8 +463,82 @@ fn bindings(
     // call asks are found where it ends (`lang.md` 2.7 and 4.6).
     let floor = ctx.request_floor();
     crate::tokens::settle_statement(ctx, floor)?;
-    let inner = bindings(ctx, rest, names, expected, body)?;
+    // What holds of a token the call gave is stated right after its
+    // binding (`lang.md` 4.6).
+    let whole = match (&binding.how, expected) {
+        (How::Tuple { .. }, _) => None,
+        (How::One, _) if !reads_a_copied_field(ctx, at, first)? => None,
+        (How::One, Some(value)) => Some(value.clone()),
+        (How::One, None) => {
+            let origin = ctx.origin_of_expr(first);
+            Some(ctx.fresh_type_meta(origin)?.1)
+        }
+    };
+    let inner = match whole {
+        Some(whole) => crate::facts::stated(ctx, binding.origin, &whole, &mut |ctx| {
+            bindings(ctx, at, rest, names, expected, body)
+        })?,
+        // An operator gives a number and its equation, and no token.
+        None => bindings(ctx, at, rest, names, expected, body)?,
+    };
     wrap(ctx, &binding, inner)
+}
+
+/// Whether the statement reads a field of what this call gave that holds no
+/// token, as `source(at).to` does: the tokens of the result then stay in
+/// scope with no name, and no path of the statement reaches them. Where the
+/// statement binds the result itself or reads a token of it, a call that
+/// states a fact would take that token from under the path (`lang.md` 4.6).
+fn reads_a_copied_field(
+    ctx: &mut Ctx,
+    (ast, roots): (&Ast, &[ExprId]),
+    call: ExprId,
+) -> Elab<bool> {
+    let Some(field) = roots
+        .iter()
+        .find_map(|root| field_read(ast, *root, call, 0))
+    else {
+        return Ok(false);
+    };
+    let Some((level, result)) = ctx.bound_part(call) else {
+        return Ok(false);
+    };
+    let checkpoint = ctx.checkpoint();
+    let found = crate::path::field_by_name(ctx, &result, &Value::var(level), field);
+    let Ok(found) = found else {
+        ctx.rewind(checkpoint);
+        return Ok(false);
+    };
+    Ok(matches!(
+        crate::roles::class_here(ctx, &found.ty)?,
+        Class4::Zero | Class4::Many
+    ))
+}
+
+/// The field that a path reads of a call under these roots, when the call
+/// is the base of a path.
+fn field_read(ast: &Ast, expr: ExprId, call: ExprId, rec: u32) -> Option<Ident> {
+    if rec >= crate::path::MAX_PATH {
+        return None;
+    }
+    let next = rec.saturating_add(1);
+    match *ast.expr(expr) {
+        Expr::Path { base, field } if base == call => Some(field),
+        Expr::Path { base, .. } => field_read(ast, base, call, next),
+        Expr::Binary { lhs, rhs, .. } => {
+            field_read(ast, lhs, call, next).or_else(|| field_read(ast, rhs, call, next))
+        }
+        Expr::Call { head, args } => field_read(ast, head, call, next).or_else(|| {
+            ast.args(args)
+                .iter()
+                .find_map(|arg| field_read(ast, arg.value, call, next))
+        }),
+        Expr::Tuple(elems) => ast
+            .args(elems)
+            .iter()
+            .find_map(|elem| field_read(ast, elem.value, call, next)),
+        _ => None,
+    }
 }
 
 /// One binding of the source `lang.md` 2.12 writes out, as far as it is built

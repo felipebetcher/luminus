@@ -2112,6 +2112,8 @@ fn thaw(
     crate::tokens::settle_statement(ctx, floor)?;
     let labels = vec![format!("{place}.part"), place.clone()];
     let name = ctx.made_name(&format!("{place}.{THAW}"));
+    // What `thaw` gave is frozen again as it is, and states no fact.
+    crate::facts::quiet(ctx);
     with_tuple(
         ctx,
         (called.term, called.result),
@@ -4498,31 +4500,13 @@ fn as_bytes(
         return Err(made.error());
     };
     let place = address_text(ctx, at);
-    let floor = ctx.request_floor();
-    let called = crate::call::apply_named(
-        ctx,
-        placed,
-        &[("access", Entry::Term(path, ty))],
-        origin,
-        "placed",
-    )?;
-    crate::tokens::settle_statement(ctx, floor)?;
-    crate::tokens::used_by(ctx, path, loc, "as_bytes");
-    let labels = vec![place.clone()];
-    let name = ctx.made_name(&format!("{place}.placed"));
-    with_tuple(
-        ctx,
-        (called.term, called.result),
-        name,
-        origin,
-        expected,
-        Some(&labels),
-        &mut |ctx, levels| {
-            let [held, aligned, ..] = levels.as_slice() else {
-                return Err(ElabError::Core(CoreError::Malformed));
-            };
-            let aligned_term = crate::memory::var(ctx, *aligned, origin)?;
-            let aligned_ty = local_type(ctx, *aligned)?;
+    // What follows the fact: `held` is the access `placed` gave back here,
+    // and none where the fact was stated already and the token stands as
+    // it did.
+    let mut rest = |ctx: &mut Ctx, held: Option<Lvl>, aligned: Lvl| -> Elab<TermId> {
+        {
+            let aligned_term = crate::memory::var(ctx, aligned, origin)?;
+            let aligned_ty = local_type(ctx, aligned)?;
             let cell_ty = type_of(ctx, cell)?;
             let at_ty = crate::memory::ref_of(ctx, cell.clone())?;
             let entries = [
@@ -4535,8 +4519,17 @@ fn as_bytes(
                 crate::call::apply_named(ctx, aligned_bytes, &entries, origin, "aligned_bytes")?;
             crate::tokens::settle_statement(ctx, floor)?;
             with_fact(ctx, (fact.term, fact.result), origin, &mut |ctx| {
-                let held_term = crate::memory::var(ctx, *held, origin)?;
-                let held_ty = local_type(ctx, *held)?;
+                let (held_term, held_ty) = match held {
+                    Some(held) => (
+                        crate::memory::var(ctx, held, origin)?,
+                        local_type(ctx, held)?,
+                    ),
+                    None => {
+                        let (path, _, ty) =
+                            crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
+                        (path, ty)
+                    }
+                };
                 let floor = ctx.request_floor();
                 let called = crate::call::apply_named(
                     ctx,
@@ -4591,6 +4584,39 @@ fn as_bytes(
                     },
                 )
             })
+        }
+    };
+    // The fact the checker stated of the token where it came into scope is
+    // read (`lang.md` 4.6): `placed` is called once for one address.
+    if let Some(aligned) = crate::facts::aligned_in_scope(ctx, cell, at)? {
+        return rest(ctx, None, aligned);
+    }
+    let floor = ctx.request_floor();
+    let called = crate::call::apply_named(
+        ctx,
+        placed,
+        &[("access", Entry::Term(path, ty))],
+        origin,
+        "placed",
+    )?;
+    crate::tokens::settle_statement(ctx, floor)?;
+    crate::tokens::used_by(ctx, path, loc, "as_bytes");
+    let labels = vec![place.clone()];
+    let name = ctx.made_name(&format!("{place}.placed"));
+    crate::facts::quiet(ctx);
+    with_tuple(
+        ctx,
+        (called.term, called.result),
+        name,
+        origin,
+        expected,
+        Some(&labels),
+        &mut |ctx, levels| {
+            let [held, aligned, ..] = levels.as_slice() else {
+                return Err(ElabError::Core(CoreError::Malformed));
+            };
+            crate::facts::placed_here(ctx, *held, cell, at);
+            rest(ctx, Some(*held), *aligned)
         },
     )
 }

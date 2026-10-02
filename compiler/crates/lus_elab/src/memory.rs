@@ -1477,6 +1477,7 @@ pub(crate) fn with_tuple(
     then: Then<'_, Vec<Lvl>>,
 ) -> Elab<TermId> {
     let here = ctx.locals_len();
+    let quiet = crate::facts::take_quiet(ctx);
     let made: Elab<_> = (|ctx: &mut Ctx| {
         let at = ctx.loc(origin);
         let ty_term = ctx.quote(&ty)?;
@@ -1535,7 +1536,17 @@ pub(crate) fn with_tuple(
             }
             None => Vec::new(),
         };
-        let rest = crate::moves::retried(ctx, expected, &mut |ctx| then(ctx, levels.clone()))?;
+        // What holds of a token that came into scope here is stated right
+        // after the fields (`lang.md` 4.6). A call that states a fact gives
+        // the token back as a new local, which what follows is given.
+        let rest = match quiet {
+            true => crate::moves::retried(ctx, expected, &mut |ctx| then(ctx, levels.clone()))?,
+            false => {
+                crate::facts::stated_of(ctx, origin, expected, &levels, &mut |ctx, levels| {
+                    crate::moves::retried(ctx, expected, &mut |ctx| then(ctx, levels.to_vec()))
+                })?
+            }
+        };
         let names = ctx.cx_mut().store_mut().add_names(&names);
         let hypotheses = ctx.cx_mut().store_mut().add_telescope(&hypotheses);
         let branches = ctx.cx_mut().store_mut().add_branches(&[BranchData {

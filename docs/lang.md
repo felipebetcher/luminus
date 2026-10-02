@@ -5707,6 +5707,14 @@ token had, so the program names it as before.
   with `r` a tuple it bound, states no fact there. The call would take the
   field from under the path. It states them where it is bound to a name of
   its own.
+- The result of a call that the checker bound in front of a statement is
+  reached by the statement that holds the call. Its tokens state their facts
+  right after that binding where the statement reads of the result a field
+  that holds no token, as `sink(to = source(at).to)` does: no path of the
+  statement reaches them. Where the statement binds the result itself, or
+  reads a token of it, they state them after the statement.
+- A request that waits for the end of its statement is answered by the
+  tokens as they stand. No fact is stated while one waits.
 
 **Which holes read a fact.** A fact the checker states is a hypothesis of a
 hole where the hole speaks of what the fact speaks of. The hole speaks of a
@@ -5849,8 +5857,10 @@ are held is such a request: it is a `write`, whatever the bytes are. So a
 cell whose bytes are no value of its type any more, as after `freeze_bytes`
 on a type with a tag, is freed, ended and written again. The three are
 moves of the checker, as a cut is, and none is code. Where it goes from a
-cell to its bytes the checker states `aligned_bytes`, so the way back finds
-its `Aligned`.
+cell to its bytes the checker states `aligned_bytes` from the `Aligned` that
+`placed` gave of the cell, so the way back finds its `Aligned`. It reads
+the fact stated of the access, and calls `placed` only where none is in
+scope.
 The access to the bytes of a cell is the access to an array of `Byte`: it
 is cut by range, split by part and found by its address as any access is,
 with no rule of its own.
