@@ -10,10 +10,11 @@
 //! It is a tuple type: the parameters left out, each written `0`, in the
 //! order of the declaration, and then the value, in a field named by a word
 //! of the language, which no field of the source has.
-//! The core has no other form for it, and knows it by its marks: every
-//! field is written `0` but the last. So does this module, and the type of
-//! the cell of a field whose type names other fields is one too
-//! (`lang.md` 2.10): `(cap: 0 u64, buf: Ref(Array(T, nat(cap))))`.
+//! The core has no other form for it, and knows it by that name: the last
+//! field is `self`, and every other field is written `0`. So does this
+//! module, and the type of the cell of a field whose type names other
+//! fields is one too (`lang.md` 2.10): `(cap: 0 u64, self:
+//! Ref(Array(T, nat(cap))))`.
 //!
 //! A value of the full type where it is expected is packed: the parameters
 //! left out are read off its type. A constructor, a path and a pattern go
@@ -42,27 +43,27 @@ pub struct Inner {
     pub ty: Value,
 }
 
-/// The fields of a tuple type that is a some-type: every field written `0`
-/// but the last.
+/// The fields of a tuple type that is a some-type: its last field is the
+/// value, named by the word of the language, and every other field is
+/// written `0`. A tuple type written by hand has no field of that name, so
+/// it is a record whatever its marks (`lang.md` 2.13).
 fn shape(ctx: &Ctx, forced: &Value) -> Option<(Closure, Vec<Binder>)> {
     let Value::TupleTy(closure, None) = forced else {
         return None;
     };
     let binders = ctx.cx().store().telescope(closure.telescope)?.to_vec();
     let (last, left) = binders.split_last()?;
-    let fits = !left.is_empty()
+    let fits = ctx.text_of(last.name) == SOME_VALUE
         && last.written != Written::Ghost
         && left.iter().all(|binder| binder.written == Written::Ghost);
     fits.then(|| (closure.clone(), binders))
 }
 
-/// Whether a type is the some-type a former written with parameters left
-/// out makes: its value is the field this module names.
+/// Whether a type is a some-type: the one a former written with parameters
+/// left out makes, or the type of the cell of a field that names others.
 pub fn is_of_a_former(ctx: &Ctx, ty: &Value) -> Elab<bool> {
     let forced = ctx.force(ty)?;
-    Ok(shape(ctx, &forced)
-        .and_then(|(_, binders)| binders.last().copied())
-        .is_some_and(|last| ctx.text_of(last.name) == SOME_VALUE))
+    Ok(shape(ctx, &forced).is_some())
 }
 
 /// The value of a some-type, with its type as `base`, a value of the

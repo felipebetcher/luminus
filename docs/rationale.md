@@ -1007,4 +1007,6 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **Codes that start with 9 are limits of the compiler.** A model that reads LUS2001 repairs its program. One that reads "too deep" or "not built yet" must not: nothing in it is wrong, and a repair would make it worse.
 
+**What the checker evaluates for one definition has a limit too, under LUS9002.** A type or a goal may call a function that ends and takes `2^64` steps, such as a power written with two calls of itself, and a depth does not catch it: the calls are side by side. So the calls are counted, and past the count the definition is refused as a limit of the compiler. Rejected: a code of its own, since the repair is the same as for a depth, a lemma or a closed number in place of the call; and no limit, which is a checker that does not end.
+
 **The evaluation of a `const` has a limit, LUS9005.** A proof of termination says nothing of time: `const build(2^40)` ends in years. So the checker stops after a fixed number of steps and names the `const`, as a limit of the compiler. Zig cuts at a branch quota; Lean's kernel has no cut.

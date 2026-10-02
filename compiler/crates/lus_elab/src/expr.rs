@@ -92,6 +92,18 @@ fn check_form(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
     if let Some(term) = crate::memory::part_literal(ctx, expr, expected)? {
         return Ok(term);
     }
+    // An array in an erased position is the list of the contents of its
+    // cells, so a constructor, a call, a `match` and a block there are
+    // checked as that list, and owe its length (`lang.md` 2.10).
+    if matches!(
+        ctx.expr(expr),
+        Expr::Ctor(_) | Expr::Call { .. } | Expr::Match { .. } | Expr::Block { .. }
+    ) && let Some((cells, len)) = crate::memory::content_of_array(ctx, expected)?
+    {
+        let origin = ctx.origin_of_expr(expr);
+        let term = check(ctx, expr, &cells)?;
+        return array_of_length(ctx, term, &cells, &len, expected, origin);
+    }
     // A value of `T` where a `Content(T)` is asked is its `.Init`, and so is
     // a constructor of `T` there (`lang.md` 2.10).
     if let Some(elem) = crate::twins::content_elem(ctx, expected)? {
@@ -231,8 +243,9 @@ fn check_list(ctx: &mut Ctx, expr: ExprId, literal: Literal, expected: &Value) -
     let forced = ctx.force(expected)?;
     // An array in an erased position is the list of the contents of its
     // cells (`lang.md` 2.10): its literal there is a literal of that list.
-    if let Some(cells) = crate::memory::content_of_array(ctx, &forced)? {
-        return check_list(ctx, expr, literal, &cells);
+    if let Some((cells, len)) = crate::memory::content_of_array(ctx, &forced)? {
+        let term = check_list(ctx, expr, literal, &cells)?;
+        return array_of_length(ctx, term, &cells, &len, expected, origin);
     }
     if let Value::Array(parts) = &forced {
         return check_array(ctx, expr, literal, parts.0.clone(), expected);
@@ -272,6 +285,33 @@ fn check_list(ctx: &mut Ctx, expr: ExprId, literal: Literal, expected: &Value) -
     };
     let found = crate::twins::list_type(ctx, elem)?;
     check_against(ctx, term, &found, expected, origin)
+}
+
+/// A list that stands for an array in an erased position has the length of
+/// the array, or it is no value of its type (`lang.md` 2.10).
+fn array_of_length(
+    ctx: &mut Ctx,
+    term: TermId,
+    cells: &Value,
+    len: &Value,
+    expected: &Value,
+    origin: Origin,
+) -> Elab<TermId> {
+    // A term that is an array itself is compared as any value is, so that
+    // two lengths that differ as written are cast (`lang.md` 3.4).
+    let mut locals = ctx.scope_locals();
+    let (cx, levels) = ctx.core_mut();
+    if let Ok(found) = lus_core::check::typing::type_of(cx, levels, &mut locals, term)
+        && matches!(ctx.force(&found)?, Value::Array(_))
+    {
+        return check_against(ctx, term, &found, expected, origin);
+    }
+    if crate::memory::has_the_length(ctx, term, cells, len, origin)? {
+        return Ok(term);
+    }
+    Err(ElabError::Mismatch(
+        ctx.equation_at(origin, cells, expected),
+    ))
 }
 
 /// An array literal where an `Array(T, n)` is asked for: each element a `T`,
@@ -339,10 +379,17 @@ pub fn check_against(
     let expected = &crate::lends::settled_expected(ctx, found, expected, origin)?;
     // An array in an erased position is the list of the contents of its
     // cells (`lang.md` 2.10), so a list stands there for one.
-    if let Some(cells) = crate::memory::content_of_array(ctx, expected)?
+    if let Some((cells, len)) = crate::memory::content_of_array(ctx, expected)?
         && !matches!(ctx.force(found)?, Value::Array(_) | Value::Flex(..))
     {
-        return check_against(ctx, term, found, &cells, origin);
+        let term = check_against(ctx, term, found, &cells, origin)?;
+        return array_of_length(ctx, term, &cells, &len, expected, origin);
+    }
+    // An erased array where no array is asked is that list.
+    if !matches!(ctx.force(expected)?, Value::Array(_) | Value::Flex(..))
+        && let Some(cells) = crate::memory::array_as_content(ctx, term, found)?
+    {
+        return check_against(ctx, term, &cells, expected, origin);
     }
     // A value of the full type where the type of some value of its former
     // is expected is packed (`lang.md` 2.3).

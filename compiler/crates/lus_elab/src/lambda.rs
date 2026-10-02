@@ -154,6 +154,7 @@ fn binders(
     let mut made: Vec<Binder> = Vec::with_capacity(list.len());
     let mut opened: Vec<Opened> = Vec::new();
     let mut next = 0;
+    let first = ctx.locals_len();
     for (at, binder) in list.iter().enumerate() {
         let env = closure.env.extend(values.iter().cloned());
         let ty = ctx.eval_in(&env, binder.ty)?;
@@ -199,24 +200,31 @@ fn binders(
         }
     }
     let result = ctx.close(closure, &values)?;
-    let term = take_apart(ctx, &opened, 0, body, &result)?;
+    let term = take_apart(ctx, &opened, (0, first), body, &result, origin)?;
     let telescope = ctx.cx_mut().store_mut().add_telescope(&made);
     Ok((telescope, term))
 }
 
 /// Opens the body with every parameter that is a pattern and not a name, the
-/// leftmost outermost.
+/// leftmost outermost. A parameter whose address the body takes, and a
+/// variable a pattern binds, is a cell from the start of the body
+/// (`lang.md` 2.10): `first` is where the parameters start among the locals.
 fn take_apart(
     ctx: &mut Ctx,
     opened: &[Opened],
-    at: usize,
+    (at, first): (usize, usize),
     body: ExprId,
     expected: &Value,
+    origin: Origin,
 ) -> Elab<TermId> {
     let Some(parameter) = opened.get(at) else {
-        return check(ctx, body, expected);
+        let nodes = [lus_syntax::ast::NodeId::Expr(body)];
+        return crate::memory::with_cells(ctx, first, &nodes, body, origin, &mut |ctx| {
+            check(ctx, body, expected)
+        });
     };
-    let mut rest = |ctx: &mut Ctx| take_apart(ctx, opened, at.saturating_add(1), body, expected);
+    let next = (at.saturating_add(1), first);
+    let mut rest = |ctx: &mut Ctx| take_apart(ctx, opened, next, body, expected, origin);
     pattern::bind_pattern(
         ctx,
         parameter.scrutinee,

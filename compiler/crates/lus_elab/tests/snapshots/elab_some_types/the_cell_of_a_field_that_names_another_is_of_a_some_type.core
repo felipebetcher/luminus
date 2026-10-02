@@ -1,0 +1,10 @@
+Rows : function (n: u64) -> Type
+roles Rows(n positional)
+Rows = function (n: u64) { Rows(n); }
+Buf : Type
+Buf = Buf
+demo : function (p: Ref(Buf)) -> u64
+roles demo(p named)
+demo = function (p: Ref(Buf)) { { p.data.ref: Ref((cap: 0 u64, self: Rows(cap))) = p.data.ref; { a: Ref((cap: 0 u64, self: Rows(cap))) = p.data.ref; 0; }; }; }
+roles Rows.Rows(count named)
+roles Buf.Buf(cap named, data named)

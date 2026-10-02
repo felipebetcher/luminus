@@ -14,6 +14,7 @@
 
 use std::rc::Rc;
 
+use lus_core::check::typing;
 use lus_core::class::Class4;
 use lus_core::error::CoreError;
 use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TermId};
@@ -127,12 +128,12 @@ pub fn part_literal(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<Optio
 
 // ---- the content of an array -------------------------------------------------------
 
-/// `List(Content(T))` for an `Array(T, n)` that is expected in an erased
-/// position: there an array is the list of the contents of its cells
-/// (`lang.md` 2.10). `None` for any other type, where the program runs, and
-/// in a library that keeps the cells of `places.rs`.
-pub fn content_of_array(ctx: &mut Ctx, expected: &Value) -> Elab<Option<Value>> {
-    if ctx.position() != Position::Erased || !addresses_are_values(ctx) {
+/// `List(Content(T))` and `n` for an `Array(T, n)` that is expected in an
+/// erased position: there an array is the list of the contents of its
+/// cells, a list of length `n` (`lang.md` 2.10). `None` for any other type
+/// and where the program runs.
+pub fn content_of_array(ctx: &mut Ctx, expected: &Value) -> Elab<Option<(Value, Value)>> {
+    if ctx.position() != Position::Erased {
         return Ok(None);
     }
     let Value::Array(parts) = ctx.force(expected)? else {
@@ -143,7 +144,77 @@ pub fn content_of_array(ctx: &mut Ctx, expected: &Value) -> Elab<Option<Value>> 
         return Ok(None);
     };
     let cell = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
+    let cells = Value::TypeCon(list, Rc::from(vec![cell]));
+    Ok(Some((cells, parts.1.clone())))
+}
+
+/// `List(Content(T))` for an erased value of type `Array(T, n)` that is
+/// given where no array is asked: it is the list of the contents of its
+/// cells there (`lang.md` 2.10). A local that runs is no list.
+pub fn array_as_content(ctx: &mut Ctx, term: TermId, found: &Value) -> Elab<Option<Value>> {
+    if ctx.position() != Position::Erased {
+        return Ok(None);
+    }
+    let Value::Array(parts) = ctx.force(found)? else {
+        return Ok(None);
+    };
+    if let Some(Term::Var(index)) = ctx.cx().store().term(term)
+        && let Some(level) = ctx.depth().0.checked_sub(index.0 + 1)
+        && let Some(local) = ctx.local_at(Lvl(level))
+        && local.mark != Some(Mark::Erased)
+    {
+        return Ok(None);
+    }
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(list), Some(content)) = (builtins.list, builtins.content) else {
+        return Ok(None);
+    };
+    let cell = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
     Ok(Some(Value::TypeCon(list, Rc::from(vec![cell]))))
+}
+
+/// Whether a list given where an `Array(T, n)` is asked has `n` items
+/// (`lang.md` 2.10). Its length is read through what builds it, and is `n`
+/// when the two convert, when a proof in scope says so, or when the decided
+/// arithmetic of 3.1 proves it from the facts in scope. `cells` is the type
+/// of the list.
+pub fn has_the_length(
+    ctx: &mut Ctx,
+    term: TermId,
+    cells: &Value,
+    len: &Value,
+    origin: Origin,
+) -> Elab<bool> {
+    let Some(item) = crate::twins::list_elem(ctx, cells)? else {
+        return Ok(false);
+    };
+    let list = ctx.eval(term)?;
+    let mut locals = ctx.scope_locals();
+    let read = {
+        let (cx, levels) = ctx.core_mut();
+        typing::content_length(cx, levels, &mut locals, &list, &item, 0)?
+    };
+    let Some(read) = read else {
+        return Ok(false);
+    };
+    // A length still unknown is the length of the list given.
+    if let Value::Flex(..) = ctx.force(len)? {
+        return ctx.unify(origin, &read, len).map(|()| true);
+    }
+    let decided = {
+        let (cx, levels) = ctx.core_mut();
+        typing::has_length(cx, levels, &mut locals, &list, &item, len, 0)?
+    };
+    if decided {
+        return Ok(true);
+    }
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(eq), Some(nat)) = (builtins.eq, builtins.nat) else {
+        return Ok(false);
+    };
+    let nat = Value::TypeCon(nat, Rc::from(Vec::new()));
+    let goal = Value::TypeCon(eq, Rc::from(vec![nat, read, len.clone()]));
+    Ok(matches!(ctx.ask(&goal, origin)?, Asked::Proved(_)))
 }
 
 // ---- the locals with an address ----------------------------------------------------
@@ -1659,7 +1730,7 @@ pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Valu
         if in_program {
             return Err(ElabError::not_built_yet(
                 loc,
-                "the address of a local that a branch of a `match` or a lambda binds",
+                "the address of a local that is bound where no cell is made for it",
             ));
         }
         return Err(ElabError::of(

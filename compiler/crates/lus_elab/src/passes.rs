@@ -57,6 +57,7 @@ pub fn run(run: &mut Elaboration) -> Vec<Diagnostic> {
         types_of(run, module, &mut found);
         globals_of(run, module, &mut found);
     }
+    run.ctx().free_work();
     reported(run, found)
 }
 
@@ -118,6 +119,7 @@ fn types_of(run: &mut Elaboration, module: &Declared, found: &mut Vec<Found>) {
             .filter_map(|at| ids.get(*at).copied())
             .collect();
         let at = type_loc(run.ctx(), group.first().copied());
+        run.ctx().limit_work();
         let outcome = {
             let (ctx, info) = run.checking();
             positivity::check(ctx.cx(), &group, info)
@@ -158,6 +160,8 @@ fn globals_of(run: &mut Elaboration, module: &Declared, found: &mut Vec<Found>) 
 fn one_group(run: &mut Elaboration, group: &[GlobalId], found: &mut Vec<Found>) {
     let member = group.first().and_then(|id| run.ctx().item_of_global(*id));
     let at = item_loc(run.ctx(), member);
+    // Each group is counted apart, as each definition was.
+    run.ctx().limit_work();
     let recursive = {
         let (ctx, _) = run.checking();
         let (cx, levels) = ctx.core_mut();

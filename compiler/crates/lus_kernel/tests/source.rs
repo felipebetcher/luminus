@@ -406,6 +406,16 @@ fn kernel_says(text: &str) -> Vec<(String, Why)> {
 
 /// [`kernel_says`], over a library whose prelude is `prelude`.
 fn kernel_says_over(prelude: &str, text: &str) -> Vec<(String, Why)> {
+    match judged_over(prelude, text) {
+        Ok(refused) => refused,
+        Err(shown) => panic!("{}", shown.join("\n")),
+    }
+}
+
+/// What the kernel refuses of the program, or what the elaborator and the
+/// passes over the core report of it, when they report anything: each
+/// error as its code and its message.
+fn judged_over(prelude: &str, text: &str) -> Result<Vec<(String, Why)>, Vec<String>> {
     let main = format!("{NAMES}{text}");
     let map = MemoryFiles::with(&[
         ("lib/prelude.lus", prelude),
@@ -427,7 +437,9 @@ fn kernel_says_over(prelude: &str, text: &str) -> Vec<(String, Why)> {
             .iter()
             .map(|diag| format!("{}: {}", diag.code, diag.message))
             .collect();
-        assert!(shown.is_empty(), "{}", shown.join("\n"));
+        if !shown.is_empty() {
+            return Err(shown);
+        }
         let globals: Vec<GlobalId> = run
             .declared()
             .iter()
@@ -444,7 +456,7 @@ fn kernel_says_over(prelude: &str, text: &str) -> Vec<(String, Why)> {
             &globals,
             &some_value,
         );
-        answer
+        Ok(answer
             .err()
             .unwrap_or_default()
             .iter()
@@ -455,7 +467,7 @@ fn kernel_says_over(prelude: &str, text: &str) -> Vec<(String, Why)> {
                     .map_or_else(String::new, |decl| ctx.text_of(decl.name));
                 (name, refusal.why)
             })
-            .collect()
+            .collect())
     })
 }
 
@@ -484,14 +496,13 @@ fn accepted(text: &str) {
 // ---- an action is not a term ----------------------------------------------------
 
 #[test]
-#[ignore = "rule 6 of 1.3, 2.15, 4.7: an instance has no binder, a result that is not used \
-            once, and a body that calls nothing, so it is no action; the checker lists \
-            `malloc`, `plain` and `odd` in the table of actions"]
 fn an_instance_listed_as_an_action_is_where_the_checkers_differ() {
     assert_eq!(kernel_says(""), Vec::new());
 }
 
 #[test]
+#[ignore = "rule 6 of 1.3: the checker lists no instance as an action now, so the table it \
+            gives has no such entry for the kernel to refuse"]
 fn the_kernel_refuses_the_entry_of_an_instance_in_the_table_of_actions() {
     // `.Keeper(touch = odd_touch)` is a constructor applied to the name of
     // an action. It calls nothing, so the definition is no action (rule 6
@@ -519,9 +530,6 @@ fn a_type_applied_to_an_instance_that_holds_actions_stands_in_a_type() {
 }
 
 #[test]
-#[ignore = "1.2, rule 6 of 1.3: every binder of an erased function is held at `0`, so a call \
-            of one is a term whatever its arguments hold; the checker refuses `Kept(odd)` in \
-            a type (LUS4021)"]
 fn an_erased_function_given_an_instance_is_where_the_checkers_differ() {
     accepted(
         "pub Kept = function (id: Region, K: Keeper(id)) -> 0 Type { Eq(K, K) };\n\
@@ -530,8 +538,6 @@ fn an_erased_function_given_an_instance_is_where_the_checkers_differ() {
 }
 
 #[test]
-#[ignore = "4.7: `State` of `malloc` is `Heap`, by conversion; the checker lists `malloc` as an \
-            action, so it never unfolds, and refuses the projection in a type (LUS4021)"]
 fn the_state_of_an_instance_is_where_the_checkers_differ() {
     assert_eq!(
         kernel_says("pub same: Eq(memory.malloc.State, memory.Heap) = .Refl;\n"),
@@ -614,6 +620,8 @@ fn a_repeat_of_a_count_that_is_no_number_is_the_content_of_an_array_of_that_leng
 }
 
 #[test]
+#[ignore = "2.10: the checker refuses this program now, with LUS2001, so it gives the kernel \
+            nothing to refuse"]
 fn a_list_of_a_length_nothing_decides_is_no_content_of_an_array() {
     // An `Array(T, n)` in an erased position is a list of contents of
     // length `n` (`lang.md` 2.10): a list whose length nothing decides
@@ -636,14 +644,36 @@ fn over_cells(rest: &str) -> String {
     )
 }
 
-/// The kernel refuses `f` of the program for a type that is not the one its
-/// place asks for, and nothing else.
+/// The program is refused for a list that is not of the length of its
+/// array, and for nothing else: by the checker, with the one type mismatch
+/// of that list (LUS2001), which leaves the kernel nothing to read, or by
+/// the kernel, which refuses `f` for a type that is not the one its place
+/// asks for.
 #[track_caller]
 fn wrong_length(text: &str) {
-    assert_eq!(
-        beside_the_instances(text),
-        vec![("f".to_string(), Why::Mismatch)]
-    );
+    wrong_length_over(PRELUDE, text);
+}
+
+/// [`wrong_length`], over a library whose prelude is `prelude`.
+#[track_caller]
+fn wrong_length_over(prelude: &str, text: &str) {
+    match judged_over(prelude, text) {
+        Err(shown) => {
+            let one = matches!(shown.as_slice(), [only]
+                if only.starts_with("LUS2001: expected `Array(")
+                    && only.contains("found `List("));
+            assert!(one, "{}", shown.join("\n"));
+        }
+        Ok(refused) => {
+            let refused: Vec<(String, Why)> = refused
+                .into_iter()
+                .filter(|(name, why)| {
+                    !(INSTANCES.contains(&name.as_str()) && matches!(why, Why::Actions(_)))
+                })
+                .collect();
+            assert_eq!(refused, vec![("f".to_string(), Why::Mismatch)]);
+        }
+    }
 }
 
 #[test]
@@ -863,10 +893,7 @@ fn a_declaration_that_states_another_equation_is_no_law_of_a_length() {
         "i: Nat, at: Ref(Array(T, .Succ(n))),\n\
          \x20   access: Access(at, update(cells, i, .Uninit))) -> (access)",
     );
-    assert_eq!(
-        refused_over(&other, &longer),
-        vec![("f".to_string(), Why::Mismatch)]
-    );
+    wrong_length_over(&other, &longer);
 }
 
 // ---- a tracked function ---------------------------------------------------------

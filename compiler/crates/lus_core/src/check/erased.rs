@@ -557,12 +557,26 @@ pub(super) fn used_once(
     written: Written,
     ty: &Value,
 ) -> Result<Option<Mark>, CoreError> {
-    let acts = cx.signature().resources_act();
+    used_once_under(cx, class::Locals::Types(types), written, ty, false)
+}
+
+/// [`used_once`], with the types of the variables as a caller has them.
+/// `once` says whether a class known to be `1` is declared used once
+/// whatever the signature says: a token under a tag is a token, and
+/// `Option(Access(at, value))` is of class `1`.
+pub(super) fn used_once_under(
+    cx: &Cx,
+    locals: class::Locals<'_>,
+    written: Written,
+    ty: &Value,
+    once: bool,
+) -> Result<Option<Mark>, CoreError> {
+    let acts = once || cx.signature().resources_act();
     let declared = match written {
         Written::Ghost => Class::Zero,
         Written::Once => Class::One,
         Written::Tracked => Class::Tracked,
-        Written::None => known_class_of(cx, class::Locals::Types(types), ty)?,
+        Written::None => known_class_of(cx, locals, ty)?,
     };
     Ok(match declared {
         Class::Tracked => Some(Mark::Tracked),

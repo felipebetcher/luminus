@@ -164,7 +164,60 @@ fn calls_an_action(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> bool {
         },
         None => None,
     };
-    global.is_some_and(|global| ctx.cx().signature().is_action(global))
+    // A definition called by its name is an action when the table says so.
+    if let Some(global) = global {
+        return ctx.cx().signature().is_action(global);
+    }
+    // A call through a variable, or through a field of one, is read by the
+    // type of its callee, whatever its head.
+    if !matches!(*ast.expr(head), Expr::Name(_) | Expr::Path { .. }) {
+        return false;
+    }
+    let Some((_, ty)) = variable_path(ctx, ast, head) else {
+        return false;
+    };
+    acts_by_type(ctx, &ty)
+}
+
+/// The value and the type of a callee that is a variable in scope, a
+/// definition, or a path of fields on one: a parameter, a field of a key,
+/// a field of an instance. `None` for any other callee, and for a path
+/// with no such field, which is the call's own error.
+fn variable_path(ctx: &mut Ctx, ast: &Ast, expr: ExprId) -> Option<(Value, Value)> {
+    match *ast.expr(expr) {
+        Expr::Name(name) => match crate::names::resolve(ctx, name).ok()? {
+            Resolved::Local(at) => {
+                let local = ctx.local(at)?;
+                match local.kind {
+                    LocalKind::Bound => Some((Value::var(local.level), local.ty.clone())),
+                    _ => None,
+                }
+            }
+            // An instance of a trait: its fields are what it was built with
+            // (`lang.md` 4.7).
+            Resolved::Global(global) => {
+                let ty = ctx.cx().signature().global(global)?.ty;
+                let ty = ctx.eval_in(&lus_core::value::Env::empty(), ty).ok()?;
+                let term = ctx.add(Term::Global(global), Origin::CHECKER);
+                let value = ctx.eval(term).ok()?;
+                Some((value, ty))
+            }
+        },
+        Expr::Path { base, field } => {
+            let (value, ty) = variable_path(ctx, ast, base)?;
+            let found = crate::path::field_by_name(ctx, &ty, &value, field).ok()?;
+            let value = lus_core::eval::project(ctx.cx(), value, found.number, found.name).ok()?;
+            Some((value, found.ty))
+        }
+        _ => None,
+    }
+}
+
+/// Whether a type is a function type that acts, under the variables in
+/// scope (rule 6 of `lang.md` 1.3).
+fn acts_by_type(ctx: &Ctx, ty: &Value) -> bool {
+    let types = |level: Lvl| ctx.local_at(level).map(|local| local.ty.clone());
+    lus_core::check::action::acts_by_type(ctx.cx(), ctx.depth(), &types, ty, true).unwrap_or(false)
 }
 
 /// Whether a hoist point over this expression has anything to bind. A caller

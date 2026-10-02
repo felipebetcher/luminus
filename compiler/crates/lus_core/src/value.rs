@@ -471,6 +471,10 @@ struct Node {
     /// The local this value is, when a telescope binder was given a bare
     /// variable: a place of the binder names that local's cell.
     cell_of: Option<Lvl>,
+    /// The type of the variable this value is, when whoever brought the
+    /// binder into scope said it: what a call through the variable is read
+    /// by (rule 6 of `lang.md` 1.3).
+    ty: Option<Rc<Value>>,
     /// How many values this cell and the ones under it hold.
     len: u32,
     rest: Env,
@@ -539,6 +543,7 @@ impl Env {
             value,
             twin_of: None,
             cell_of: Some(local),
+            ty: None,
             len: self.len().saturating_add(1),
             rest: self.clone(),
         })))
@@ -577,6 +582,7 @@ impl Env {
             value,
             twin_of,
             cell_of: None,
+            ty: None,
             len: self.len().saturating_add(1),
             rest: self.clone(),
         })))
@@ -653,6 +659,32 @@ impl Env {
             {
                 return Some(Lvl(node.len.saturating_sub(1)));
             }
+            current = &node.rest;
+        }
+    }
+
+    /// The environment with one more value, a variable of that type.
+    pub fn push_typed(&self, value: Value, ty: Value) -> Env {
+        Env(Some(Rc::new(Node {
+            value,
+            twin_of: None,
+            cell_of: None,
+            ty: Some(Rc::new(ty)),
+            len: self.len().saturating_add(1),
+            rest: self.clone(),
+        })))
+    }
+
+    /// The type of the variable bound at a level, when it was said.
+    pub fn type_at(&self, level: Lvl) -> Option<&Value> {
+        let mut back = self.len().checked_sub(1)?.checked_sub(level.0)?;
+        let mut current = self;
+        loop {
+            let node = current.0.as_deref()?;
+            if back == 0 {
+                return node.ty.as_deref();
+            }
+            back -= 1;
             current = &node.rest;
         }
     }

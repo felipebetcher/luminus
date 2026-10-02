@@ -332,16 +332,17 @@ impl World {
         let n = self.c.b.written(Written::Ghost, "n", self.c.u64_ty);
         let (head, under_n) = (self.c.b.type_con(self.buffer), self.c.b.var(0));
         let value_ty = self.c.b.app(head, &[under_n]);
-        let value = self.c.b.written(Written::None, "value", value_ty);
+        let value = self.c.b.written(Written::None, "self", value_ty);
         self.c.b.tuple_ty(&[n, value])
     }
 
-    /// `(n: 0 u64, base: Block(n))`, the type of the cell of `base`.
+    /// `(n: 0 u64, self: Block(n))`, the type of the cell of `base`: a
+    /// some-type, with the field as its value.
     fn base_cell(&mut self) -> TermId {
         let n = self.c.b.written(Written::Ghost, "n", self.c.u64_ty);
         let under_n = self.c.b.var(0);
         let base_ty = self.c.call(self.block, &[under_n]);
-        let base = self.c.b.written(Written::None, "base", base_ty);
+        let base = self.c.b.written(Written::None, "self", base_ty);
         self.c.b.tuple_ty(&[n, base])
     }
 
@@ -1481,7 +1482,7 @@ fn the_fields_of_a_cell_whose_type_leaves_a_parameter_out_are_those_of_its_value
     let after = |w: &mut World, body: &Body| {
         let some = w.some_buffer();
         let (m, held, fresh) = (w.v(body, "m"), w.v(body, "held"), w.v(body, "fresh"));
-        let value = w.c.b.proj(held, 1, "value");
+        let value = w.c.b.proj(held, 1, "self");
         let len = w.c.b.proj(value, 0, "len");
         let head = w.c.b.ctor(w.buffer_of);
         let made = w.c.b.app(head, &[m, len, fresh]);
@@ -1511,7 +1512,7 @@ fn the_fields_of_a_cell_whose_type_leaves_a_parameter_out_are_those_of_its_value
     w.has_type(&body, shell, expected);
     let (b, held, one) = (w.v(&body, "b"), w.v(&body, "held"), w.c.b.whole());
     let len_at = w.c.b.field_ref(b, 0, "len");
-    let value = w.c.b.proj(held, 1, "value");
+    let value = w.c.b.proj(held, 1, "self");
     let len = w.c.b.proj(value, 0, "len");
     let expected = w.holds(u64_ty, len_at, len, one);
     let piece = w.field(&body, "pieces", 1);
@@ -1521,7 +1522,7 @@ fn the_fields_of_a_cell_whose_type_leaves_a_parameter_out_are_those_of_its_value
     let both = |w: &mut World, body: &Body| {
         let cell = w.base_cell();
         let held = w.v(body, "held");
-        let (n, value) = (w.c.b.proj(held, 0, "n"), w.c.b.proj(held, 1, "value"));
+        let (n, value) = (w.c.b.proj(held, 0, "n"), w.c.b.proj(held, 1, "self"));
         let base = w.c.b.proj(value, 1, "base");
         w.c.b.tuple(cell, &[n, base])
     };

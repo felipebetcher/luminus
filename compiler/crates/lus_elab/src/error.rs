@@ -618,14 +618,15 @@ pub fn cannot_prove_that_it_ends(
     ElabError::of(made)
 }
 
-/// LUS9002 for a term that is too deep, LUS9003 for anything else the core
+/// LUS9002 for a term that is too deep or that takes more calls than the
+/// checker counts (`lang.md` section 8), LUS9003 for anything else the core
 /// found wrong in its own data.
 pub(crate) fn core_error(error: &CoreError, at: Loc) -> Diagnostic {
     if matches!(error, CoreError::TooDeep) {
         return Diagnostic::new(
             codes::TERM_TOO_DEEP,
             at,
-            "this definition is deeper than the checker goes",
+            "this definition is deeper than the checker goes, or evaluates more calls than it counts",
         );
     }
     let what = error.to_string();

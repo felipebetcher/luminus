@@ -35,7 +35,8 @@ use super::count::held_in;
 use crate::class::{self, Class4, class_held_tracked, class_of};
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, close_body, eval_at, eval_place, force_at, open_telescope};
+use crate::eval::force_at_with;
+use crate::eval::{Cx, Unfolding, close_body, eval_at, eval_place, force_at, open_telescope};
 use crate::eval::{apply, global_value, number_of, place_value, project_at};
 use crate::ids::{Class, CtorId, GlobalId, Ix, Lvl, Origin, PlaceId, TelescopeId};
 use crate::ids::{TermId, TypeConId};
@@ -124,13 +125,16 @@ impl Locals {
     /// of a branch, the self name of a local function.
     pub fn push_bound(&mut self, ty: Value) -> Lvl {
         let level = self.depth();
+        // The environment keeps the type too: a call through the variable
+        // is read by it (rule 6 of `lang.md` 1.3).
+        let env = self.env.push_typed(Value::var(level), ty.clone());
         self.entries.push(Entry {
             ty,
             value: None,
             env_before: self.env.clone(),
             twin_of: None,
         });
-        self.env = self.env.push(Value::var(level));
+        self.env = env;
         level
     }
 
@@ -681,10 +685,7 @@ fn of_type(
     expected: &Value,
     rec: u32,
 ) -> Result<(), CoreError> {
-    let contents = cx.signature().builtins().ref_type.is_some();
-    if let Some(fits) = array_literal(cx, levels, locals, term, expected, rec)?
-        && (fits || !contents)
-    {
+    if let Some(fits) = array_literal(cx, levels, locals, term, expected, rec)? {
         return if fits {
             Ok(())
         } else {
@@ -694,7 +695,8 @@ fn of_type(
     let found = type_of_at(cx, levels, locals, term, rec)?;
     let depth = locals.depth();
     if same(cx, levels, depth, &found, expected, rec)?
-        || (contents && is_content_of_array(cx, levels, depth, &found, expected, rec)?)
+        || is_content_of_array(cx, levels, locals, term, &found, expected, rec)?
+        || is_array_as_content(cx, levels, depth, &found, expected, rec)?
     {
         Ok(())
     } else {
@@ -702,14 +704,17 @@ fn of_type(
     }
 }
 
-/// Whether `found` is the type of the content of an array of type
-/// `expected`: an `Array(T, n)` in an erased position is the list of the
-/// contents of its cells, a `List(Content(T))` (`lang.md` 2.10). Such a list
-/// is of class `0`, so it stands for an array in no position that runs.
+/// Whether a term of type `found` is the content of an array of type
+/// `expected`: an erased value of `Array(T, n)` is the list of the contents
+/// of its cells, a `List(Content(T))` of length `n` (`lang.md` 2.10), so
+/// the list stands for the array when its length is decided equal to `n`.
+/// Such a list is of class `0`, so it stands for an array in no position
+/// that runs.
 fn is_content_of_array(
     cx: &mut Cx,
     levels: &mut LevelGraph,
-    depth: Lvl,
+    locals: &mut Locals,
+    term: TermId,
     found: &Value,
     expected: &Value,
     rec: u32,
@@ -721,16 +726,197 @@ fn is_content_of_array(
     let (Some(list), Some(content)) = (builtins.list, builtins.content) else {
         return Ok(false);
     };
+    let depth = locals.depth();
+    let cell = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
+    let cells = Value::TypeCon(list, Rc::from(vec![cell.clone()]));
+    if !same(cx, levels, depth, found, &cells, rec)? {
+        return Ok(false);
+    }
+    let env = locals.env().clone();
+    let value = eval_at(cx, &env, term, rec)?;
+    has_length(cx, levels, locals, &value, &cell, &parts.1, rec)
+}
+
+/// Whether a list of items of type `item` is decided to have `len` items
+/// (`lang.md` 2.10): its length as [`content_length`] reads it converts
+/// with `len`, or a local in scope is an `Eq` between the two; and so for
+/// `length` of the list as it stands, which is what a proof in scope is
+/// most often about.
+pub fn has_length(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    list: &Value,
+    item: &Value,
+    len: &Value,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    if let Some(read) = content_length(cx, levels, locals, list, item, rec)?
+        && decided_equal(cx, levels, locals, &read, len, rec)?
+    {
+        return Ok(true);
+    }
+    let Some(length) = cx.signature().builtins().length else {
+        return Ok(false);
+    };
+    let length = global_value(cx, length)?;
+    let plain = apply(cx, length, Args::from(vec![item.clone(), list.clone()]))?;
+    decided_equal(cx, levels, locals, &plain, len, rec)
+}
+
+/// The length of a list, read through what builds it, by the equations of
+/// the prelude for each (`lang.md` 2.10): `.Nil` and `.Cons`, `[e; k]`,
+/// `append`, `take`, `drop`, `update`, `set_nth` and `contents`, and a term
+/// of type `Array(T, m)`, whose content has `m` items. `take` and `drop`
+/// truncate, as `sub` does. Anything else is `length` of it. `None` in a
+/// library that lacks the function of the prelude a reading needs.
+pub fn content_length(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    list: &Value,
+    item: &Value,
+    rec: u32,
+) -> Result<Option<Value>, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = rec.saturating_add(1);
+    let builtins = *cx.signature().builtins();
+    let call = |cx: &mut Cx, global: Option<GlobalId>, args: Vec<Value>| {
+        let Some(global) = global else {
+            return Ok(None);
+        };
+        let head = global_value(cx, global)?;
+        apply(cx, head, Args::from(args)).map(Some)
+    };
+    // The items written out, counted down to what they end in.
+    let mut written = 0u32;
+    let mut rest = force_at_with(cx, list.clone(), rec, Unfolding::No)?;
+    loop {
+        let tail = match &rest {
+            Value::Ctor(id, fields) if Some(*id) == builtins.cons => fields.last().cloned(),
+            _ => None,
+        };
+        let Some(tail) = tail else {
+            break;
+        };
+        written = written.checked_add(1).ok_or(CoreError::TooDeep)?;
+        rest = force_at_with(cx, tail, rec, Unfolding::No)?;
+    }
+    let of_rest = 'read: {
+        if matches!(&rest, Value::Ctor(id, _) if Some(*id) == builtins.nil) {
+            break 'read Some(Value::Nat(BigUint::ZERO));
+        }
+        let args_of = |global: Option<GlobalId>| global.and_then(|id| call_args(&rest, id));
+        if let Some(args) = args_of(builtins.replicate)
+            && let [_, count, _] = args.as_ref()
+        {
+            break 'read Some(count.clone());
+        }
+        if let Some(args) = args_of(builtins.append)
+            && let [of, left, right] = args.as_ref()
+        {
+            let left = content_length(cx, levels, locals, left, of, next)?;
+            let right = content_length(cx, levels, locals, right, of, next)?;
+            let (Some(left), Some(right)) = (left, right) else {
+                return Ok(None);
+            };
+            break 'read call(cx, builtins.add, vec![left, right])?;
+        }
+        if let Some(args) = args_of(builtins.take)
+            && let [of, count, items] = args.as_ref()
+        {
+            // The lesser of the two: `count - (count - length)`.
+            let all = content_length(cx, levels, locals, items, of, next)?;
+            let Some(all) = all else {
+                return Ok(None);
+            };
+            let Some(over) = call(cx, builtins.sub, vec![count.clone(), all])? else {
+                return Ok(None);
+            };
+            break 'read call(cx, builtins.sub, vec![count.clone(), over])?;
+        }
+        if let Some(args) = args_of(builtins.drop)
+            && let [of, count, items] = args.as_ref()
+        {
+            let all = content_length(cx, levels, locals, items, of, next)?;
+            let Some(all) = all else {
+                return Ok(None);
+            };
+            break 'read call(cx, builtins.sub, vec![all, count.clone()])?;
+        }
+        if let Some(args) = args_of(builtins.update)
+            && let [of, cells, _, _] = args.as_ref()
+        {
+            let cell = cell_of(cx, of.clone())?;
+            break 'read content_length(cx, levels, locals, cells, &cell, next)?;
+        }
+        if let Some(args) = args_of(builtins.set_nth)
+            && let [of, items, _, _] = args.as_ref()
+        {
+            break 'read content_length(cx, levels, locals, items, of, next)?;
+        }
+        if let Some(args) = args_of(builtins.contents)
+            && let [of, items] = args.as_ref()
+        {
+            break 'read content_length(cx, levels, locals, items, of, next)?;
+        }
+        // A term of type `Array(T, m)` is a content of `m` cells.
+        let depth = locals.depth();
+        let term = quote_at(cx, depth, &rest, QuoteMode::Folded, next)?;
+        if let Ok(ty) = type_of_at(cx, levels, locals, term, next)
+            && let Value::Array(parts) = force_at(cx, ty, next)?
+        {
+            break 'read Some(parts.1.clone());
+        }
+        call(cx, builtins.length, vec![item.clone(), rest.clone()])?
+    };
+    let Some(of_rest) = of_rest else {
+        return Ok(None);
+    };
+    if written == 0 {
+        return Ok(Some(of_rest));
+    }
+    if let Value::Nat(counted) = &of_rest {
+        return Ok(Some(Value::Nat(counted + BigUint::from(written))));
+    }
+    call(
+        cx,
+        builtins.add,
+        vec![Value::Nat(BigUint::from(written)), of_rest],
+    )
+}
+
+/// Whether `found` is an array type and `expected` the type of its content:
+/// an erased value of `Array(T, n)` is a `List(Content(T))` (`lang.md`
+/// 2.10). The length is forgotten, so nothing is owed.
+fn is_array_as_content(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: Lvl,
+    found: &Value,
+    expected: &Value,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    let Value::Array(parts) = force_at(cx, found.clone(), rec)? else {
+        return Ok(false);
+    };
+    let builtins = *cx.signature().builtins();
+    let (Some(list), Some(content)) = (builtins.list, builtins.content) else {
+        return Ok(false);
+    };
     let cell = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
     let cells = Value::TypeCon(list, Rc::from(vec![cell]));
-    same(cx, levels, depth, found, &cells, rec)
+    same(cx, levels, depth, expected, &cells, rec)
 }
 
 /// Whether a list literal fits an array type: `[a, b]` fits `[T; n]` when
 /// each element is a `T` and the number of elements converts with `n`, and
 /// `[e; m]` when `e` is a `T` and `m` converts with `n` (`lang.md` 2.10,
-/// 2.11). `None` when the term is no literal or the type no array, which
-/// the caller types as it types anything else.
+/// 2.11). `None` when the term is no literal, the type no array, or the
+/// literal is written at another element type, which the caller types as
+/// it types anything else.
 fn array_literal(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -748,27 +934,32 @@ fn array_literal(
     };
     let (elem, len) = (parts.0.clone(), parts.1.clone());
     let depth = locals.depth();
-    let (written, count) = match node {
-        Term::List(written, items) => {
+    let (Term::List(written, _) | Term::Repeat(written, ..)) = node else {
+        return Ok(None);
+    };
+    // A literal written at another element type is a list, which is typed
+    // as any term is: a list of contents stands for an erased array.
+    let written = type_value(cx, levels, locals, written, rec)?;
+    if !same(cx, levels, depth, &written, &elem, rec)? {
+        return Ok(None);
+    }
+    let count = match node {
+        Term::List(_, items) => {
             let items = cx.store().terms(items).to_vec();
             for item in &items {
                 of_type(cx, levels, locals, *item, &elem, rec)?;
             }
-            (written, Value::Nat(BigUint::from(items.len())))
+            Value::Nat(BigUint::from(items.len()))
         }
-        Term::Repeat(written, item, count) => {
+        Term::Repeat(_, item, count) => {
             of_type(cx, levels, locals, item, &elem, rec)?;
             is_nat(cx, levels, locals, count, rec)?;
             let env = locals.env().clone();
-            (written, eval_at(cx, &env, count, rec)?)
+            eval_at(cx, &env, count, rec)?
         }
         _ => return Ok(None),
     };
-    let written = type_value(cx, levels, locals, written, rec)?;
-    Ok(Some(
-        same(cx, levels, depth, &written, &elem, rec)?
-            && same(cx, levels, depth, &count, &len, rec)?,
-    ))
+    Ok(Some(same(cx, levels, depth, &count, &len, rec)?))
 }
 
 /// Checks that a term is a `Nat`: the length of an array, the count of a

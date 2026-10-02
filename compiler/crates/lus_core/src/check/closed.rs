@@ -765,7 +765,22 @@ impl Walk<'_> {
             // A call whose value is erased never runs, whatever it reads.
             return Ok(Info::leaf(true));
         }
-        self.combine(parts, is_ctor)
+        // A call through a value whose type acts is no term, whatever its
+        // head: it never reduces and runs as written (rule 6 of `lang.md`
+        // 1.3, and 2.15).
+        let acts = !is_ctor && !matches!(node, Term::Global(_)) && {
+            let callee = eval_at(self.cx, self.locals.env(), fun, rec)?;
+            let named = crate::eval::callee_global(self.cx, callee, rec)?;
+            let locals = &self.locals;
+            let types = |level: crate::ids::Lvl| locals.ty(level).cloned();
+            named.is_some_and(|id| self.cx.signature().is_action(id))
+                || super::action::acts_by_type(self.cx, locals.depth(), &types, &head_ty, true)?
+        };
+        let combined = self.combine(parts, is_ctor)?;
+        Ok(Info {
+            reaches: combined.reaches || acts,
+            ..combined
+        })
     }
 
     /// True when the result of the call is a type or of class `0`.

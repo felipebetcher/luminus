@@ -46,9 +46,13 @@ pub struct Builder {
 }
 
 impl Builder {
-    /// A builder that holds nothing.
+    /// A builder that holds nothing but the name of the value of a
+    /// some-type, which the core tells one by (`lang.md` 2.13).
     pub fn new() -> Self {
-        Builder::default()
+        let mut builder = Builder::default();
+        let value = builder.name(crate::term::SOME_VALUE);
+        builder.signature.builtins_mut().some_value = Some(value);
+        builder
     }
 
     // ---- names -------------------------------------------------------------

@@ -371,6 +371,10 @@ impl Currying<'_> {
 /// of calls that each give the next one is short in any real program.
 const MAX_UNFOLDINGS: u32 = 64;
 
+/// How many calls the reading of one value applies before it is given up:
+/// a limit of the compiler, as the depth is.
+const MAX_CALLS: u64 = 1_000_000;
+
 /// A glued call as what it computes to, one unfolding at a time
 /// (`lang.md` 3.2).
 ///
@@ -392,6 +396,21 @@ const MAX_UNFOLDINGS: u32 = 64;
 ///
 /// It is public so that the reading can be tested on its own.
 pub fn computed(cx: &Cx, value: Value, rec: u32) -> Result<Value, CoreError> {
+    // A definition that calls itself twice at each step is not deep and
+    // never ends, so the calls of one reading are counted too.
+    let allowed = cx.work_left();
+    let before = cx.set_work(allowed.min(MAX_CALLS));
+    let read = computed_within(cx, value, rec);
+    let spent = allowed.min(MAX_CALLS).saturating_sub(cx.work_left());
+    cx.set_work(match before {
+        u64::MAX => u64::MAX,
+        left => left.saturating_sub(spent),
+    });
+    read
+}
+
+/// [`computed`], under the calls it is allowed.
+fn computed_within(cx: &Cx, value: Value, rec: u32) -> Result<Value, CoreError> {
     // The last call of a definition met on the way, which is what stands for
     // the value when the way ends stuck. A global whose body is a local
     // function unfolds to a call of that function first, and such a call is

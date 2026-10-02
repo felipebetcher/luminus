@@ -1100,6 +1100,7 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.prelude", "add", Builtin::Global(id)) => builtins.add = Some(id),
         ("std.prelude", "sub", Builtin::Global(id)) => builtins.sub = Some(id),
         ("std.prelude", "half", Builtin::Global(id)) => builtins.half = Some(id),
+        ("std.prelude", "pow2", Builtin::Global(id)) => builtins.pow2 = Some(id),
         // The goal forms a hole may be decided against.
         ("std.prelude", "Le", Builtin::Type(id)) => builtins.le = Some(id),
         ("std.prelude", "Lt", Builtin::Global(id)) => builtins.lt = Some(id),

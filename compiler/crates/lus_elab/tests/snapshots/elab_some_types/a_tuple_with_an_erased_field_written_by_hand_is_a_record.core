@@ -1,0 +1,6 @@
+Point : Type
+Point = Point
+demo : function (p: Ref((k: 0 u64, v: Point))) -> u64
+roles demo(p named)
+demo = function (p: Ref((k: 0 u64, v: Point))) { { p.v.ref: Ref(Point) = p.v.ref; { whole: Ref(Point) = p.v.ref; { p.v.y.ref: Ref(u64) = p.v.ref.y.ref; { second: Ref(u64) = p.v.y.ref; 0; }; }; }; }; }
+roles Point.Point(x named, y named)
