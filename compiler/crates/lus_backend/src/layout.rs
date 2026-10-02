@@ -45,6 +45,7 @@ impl Target {
     pub fn scalar(self, ty: Ty) -> Option<SizeAlign> {
         let (arm64_apple, x86_64_linux) = match ty {
             Ty::I64 => (SizeAlign::new(8, 8), SizeAlign::new(8, 8)),
+            Ty::I8 | Ty::Byte => (SizeAlign::new(1, 1), SizeAlign::new(1, 1)),
             Ty::Ptr => (SizeAlign::new(8, 8), SizeAlign::new(8, 8)),
             Ty::Code => (SizeAlign::new(8, 8), SizeAlign::new(8, 8)),
             Ty::Variant(_) => return None,
@@ -53,6 +54,16 @@ impl Target {
             Target::Arm64Apple => arm64_apple,
             Target::X8664Linux => x86_64_linux,
         })
+    }
+
+    /// True when the machine may do a load after a store that comes later in
+    /// the program. Arm does; x86 keeps every load before the stores that
+    /// follow it (`lang.md` 5).
+    pub fn loads_pass_stores(self) -> bool {
+        match self {
+            Target::Arm64Apple => true,
+            Target::X8664Linux => false,
+        }
     }
 
     /// One machine word: what the tag of a variant in memory takes.

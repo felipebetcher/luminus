@@ -4,7 +4,11 @@
 //!
 //! Memory is one flat array of bytes, laid out by [`Layouts`] for the target,
 //! so a `load`, a `store`, a `fieldaddr` and an `elemaddr` touch the bytes the
-//! emitter would. An `i64`, a `ptr` and a `code` are eight bytes little endian;
+//! emitter would. An `i8` and a `byte` are one byte. A byte is the eight
+//! bits memory holds there, a piece of an address like any other: every
+//! byte of this memory is defined, zero before anything is written, so
+//! `freeze` gives the byte it is given.
+//! An `i64`, a `ptr` and a `code` are eight bytes little endian;
 //! a `code` is the number of its function plus one, so that 0 is never a
 //! function. A variant in memory is its tag word, then the leaves of its
 //! constructor at the offsets `Layouts` gives (`lang.md` section 5); a niche
@@ -18,7 +22,8 @@
 //! string constant is its bytes and a final 0, in a block that may not be
 //! written, and a constant of static data is its scalars at the offsets
 //! `Layouts` gives, with zero between them, in a block that may not be
-//! written either.
+//! written either. `memcpy` is `memmove` between two ranges that do not
+//! overlap, and an error between two that do.
 //!
 //! By default the facts a proof gave are trusted: `nowrap` and `inbounds`
 //! change nothing. Under [`Strict::Yes`] each one is checked where it is used,
@@ -28,6 +33,23 @@
 //! meets, are errors: the emitter traps there under `--no-attributes`, so an
 //! interpreter that meets one has found a program the checker should have
 //! refused.
+//!
+//! An address is its number, so `address` and `expose` give the word of
+//! the address, and `fromexposed` the address of a word: which numbers were
+//! exposed is not kept.
+//!
+//! A thread runs to its end where it is made: `threadcreate` writes the
+//! handle, calls the entry on the stack of the thread that made it, and gives
+//! 0 once it returned. That is one of the schedules the machine may choose,
+//! the one where the new thread ends before the old one goes on, and no other
+//! is tried: a thread that waits for what the one that made it does next
+//! never ends here, and the run stops at its bound of steps. A `threadjoin`
+//! of a handle that names no thread, or one that was joined already, is an
+//! error.
+//!
+//! So one thread runs at a time, an atomic instruction is its read and its
+//! write with nothing between them, and a fence is nothing: every order
+//! gives what `seqcst` gives, which each order allows.
 //!
 //! Frames live on a stack of their own, so a deep recursion is an error and
 //! never a crash, and a `tailcall` reuses the frame it leaves.
@@ -221,6 +243,21 @@ pub enum InterpError {
         /// The variant.
         variant: String,
     },
+    /// A `memcpy` between two ranges that overlap, which C leaves undefined.
+    Overlap {
+        /// Where the bytes go.
+        to: u64,
+        /// Where they come from.
+        from: u64,
+        /// How many there are.
+        size: u64,
+    },
+    /// A `threadjoin` of a word that is the handle of no thread, or of a
+    /// thread that was joined already.
+    NoThread {
+        /// The word.
+        handle: u64,
+    },
     /// The program is broken in a way the verifier should have refused.
     Broken(String),
 }
@@ -327,6 +364,14 @@ impl fmt::Display for InterpError {
                 out,
                 "the constructor of `{variant}` that holds an address is made from null"
             ),
+            InterpError::Overlap { to, from, size } => write!(
+                out,
+                "a `memcpy` of {size} bytes from {from:#x} to {to:#x}, which overlap"
+            ),
+            InterpError::NoThread { handle } => write!(
+                out,
+                "a `threadjoin` of {handle:#x}, which is no thread left to join"
+            ),
             InterpError::Broken(what) => write!(out, "a broken program: {what}"),
         }
     }
@@ -395,6 +440,7 @@ pub fn run_function(
 fn value_fits(program: &Program, value: &Value, ty: Ty) -> bool {
     match (value, ty) {
         (Value::I64(_), Ty::I64) | (Value::Ptr(_), Ty::Ptr) => true,
+        (Value::I8(_), Ty::I8) | (Value::Byte(_), Ty::Byte) => true,
         (Value::Code(func), Ty::Code) => program.function(*func).is_some(),
         (
             Value::Variant {
@@ -425,6 +471,10 @@ fn value_fits(program: &Program, value: &Value, ty: Ty) -> bool {
 pub enum Value {
     /// An `i64`, as its 64 bits.
     I64(u64),
+    /// An `i8`, as its 8 bits.
+    I8(u8),
+    /// A `byte`, as the 8 bits memory holds for it.
+    Byte(u8),
     /// A `ptr`, as its address in the flat memory.
     Ptr(u64),
     /// A `code`: the function it names.
@@ -552,6 +602,10 @@ impl Memory {
         let mut word = [0u8; 8];
         word.copy_from_slice(bytes);
         Ok(u64::from_le_bytes(word))
+    }
+
+    fn read_byte(&self, address: u64) -> Result<u8, InterpError> {
+        Ok(self.read(address, 1)?.first().copied().unwrap_or(0))
     }
 
     fn write_word(&mut self, address: u64, word: u64) -> Result<(), InterpError> {
@@ -697,6 +751,7 @@ enum Known {
     Realloc,
     Free,
     Memmove,
+    Memcpy,
     Puts,
     Putchar,
     Exit,
@@ -720,6 +775,7 @@ impl Known {
             "realloc" => Known::Realloc,
             "free" => Known::Free,
             "memmove" => Known::Memmove,
+            "memcpy" => Known::Memcpy,
             "puts" => Known::Puts,
             "putchar" => Known::Putchar,
             "exit" => Known::Exit,
@@ -734,7 +790,7 @@ impl Known {
             Known::Malloc => (&[Param::Word], Some(CType::Leaf(Ty::Ptr))),
             Known::Realloc => (&[Param::Address, Param::Word], Some(CType::Leaf(Ty::Ptr))),
             Known::Free => (&[Param::Address], None),
-            Known::Memmove => (
+            Known::Memmove | Known::Memcpy => (
                 &[Param::Address, Param::Address, Param::Word],
                 Some(CType::Leaf(Ty::Ptr)),
             ),
@@ -762,6 +818,11 @@ struct Machine<'a> {
     /// of the op that made each. One entry for each frame.
     stack: Vec<BTreeMap<(u32, usize), u64>>,
     values: Vec<Option<Value>>,
+    /// How many threads were made. The handle of a thread is its number,
+    /// from 1 on.
+    threads: u64,
+    /// The handles of the threads that ended and were not joined yet.
+    ended: Vec<u64>,
     steps: u64,
     limit: u64,
     strict: Strict,
@@ -800,6 +861,8 @@ impl<'a> Machine<'a> {
             frames: Vec::new(),
             stack: Vec::new(),
             values: Vec::new(),
+            threads: 0,
+            ended: Vec::new(),
             steps: 0,
             limit: limit.0,
             strict,
@@ -862,6 +925,13 @@ impl<'a> Machine<'a> {
                         return Ok(Ended::Returned(results));
                     };
                     let call = self.caller_inst(caller)?;
+                    // The entry of a thread gives nothing back: what the
+                    // instruction that made the thread gives is 0, since it
+                    // was made.
+                    let results = match call.op {
+                        Op::ThreadCreate { .. } => vec![Value::I64(0)],
+                        _ => results,
+                    };
                     self.put_all(caller.base, &call.results, results)?;
                 }
                 End::TailCall { func, args } => {
@@ -1230,6 +1300,90 @@ impl<'a> Machine<'a> {
                 self.store(address, &value)?;
                 return self.results(base, inst, Vec::new());
             }
+            Op::AtomicLoad { from, .. } => {
+                let address = self.address(base, *from)?;
+                Value::I64(self.memory.read_word(address)?)
+            }
+            Op::AtomicStore { to, value, .. } => {
+                let address = self.address(base, *to)?;
+                let word = self.word(base, *value)?;
+                self.memory.write_word(address, word)?;
+                return self.results(base, inst, Vec::new());
+            }
+            Op::AtomicExchange {
+                at,
+                expected,
+                desired,
+                dec,
+                ..
+            } => {
+                let address = self.address(base, *at)?;
+                let (expected, desired) = (self.word(base, *expected)?, self.word(base, *desired)?);
+                let found = self.memory.read_word(address)?;
+                // The cell is written either way on the machine too: a
+                // constant is no atomic cell.
+                self.memory.range(address, 8, true)?;
+                if found == expected {
+                    self.memory.write_word(address, desired)?;
+                }
+                let values = vec![Value::I64(found), decision(*dec, found == expected)];
+                return self.results(base, inst, values);
+            }
+            Op::AtomicAdd { at, by, .. } => {
+                let address = self.address(base, *at)?;
+                let found = self.memory.read_word(address)?;
+                let sum = found.wrapping_add(self.word(base, *by)?);
+                self.memory.write_word(address, sum)?;
+                Value::I64(found)
+            }
+            Op::AtomicSub { at, by, .. } => {
+                let address = self.address(base, *at)?;
+                let found = self.memory.read_word(address)?;
+                let difference = found.wrapping_sub(self.word(base, *by)?);
+                self.memory.write_word(address, difference)?;
+                Value::I64(found)
+            }
+            Op::Fence { .. } => return self.results(base, inst, Vec::new()),
+            Op::Narrow { a } => Value::I8(self.word(base, *a)? as u8),
+            Op::Widen { a } => match self.get(base, *a)? {
+                Value::I8(number) => Value::I64(u64::from(*number)),
+                _ => return Err(broken("an `i8` was expected")),
+            },
+            Op::ByteOf { number } => match self.get(base, *number)? {
+                Value::I8(number) => Value::Byte(*number),
+                _ => return Err(broken("an `i8` was expected")),
+            },
+            Op::NumberOf { byte } => match self.get(base, *byte)? {
+                Value::Byte(bits) => Value::I8(*bits),
+                _ => return Err(broken("a `byte` was expected")),
+            },
+            Op::Freeze { byte } => match self.get(base, *byte)? {
+                Value::Byte(bits) => Value::Byte(*bits),
+                _ => return Err(broken("a `byte` was expected")),
+            },
+            Op::Address { of } | Op::Expose { of } => Value::I64(self.address(base, *of)?),
+            Op::Offset { base: from, by } => Value::Ptr(
+                self.address(base, *from)?
+                    .wrapping_add(self.word(base, *by)?),
+            ),
+            Op::FromExposed { number } => Value::Ptr(self.word(base, *number)?),
+            Op::ThreadCreate { handle, entry, arg } => {
+                let at = self.address(base, *handle)?;
+                let arg = self.get(base, *arg)?.clone();
+                self.threads += 1;
+                self.memory.write_word(at, self.threads)?;
+                // The thread has ended once control is back here.
+                self.ended.push(self.threads);
+                return Ok(Flow::Call(*entry, vec![arg]));
+            }
+            Op::ThreadJoin { thread } => {
+                let handle = self.word(base, *thread)?;
+                let Some(found) = self.ended.iter().position(|ended| *ended == handle) else {
+                    return Err(InterpError::NoThread { handle });
+                };
+                self.ended.swap_remove(found);
+                return self.results(base, inst, Vec::new());
+            }
             Op::Call { func, args } => {
                 return Ok(Flow::Call(*func, self.gets(base, args)?));
             }
@@ -1361,6 +1515,17 @@ impl<'a> Machine<'a> {
                 self.memory.copy(to, from, size)?;
                 Value::Ptr(to)
             }
+            Known::Memcpy => {
+                let (to, from, size) = (arg(0)?, arg(1)?, arg(2)?);
+                // C leaves a copy between two ranges that overlap undefined.
+                let apart = to.checked_add(size).is_some_and(|end| end <= from)
+                    || from.checked_add(size).is_some_and(|end| end <= to);
+                if size != 0 && !apart {
+                    return Err(InterpError::Overlap { to, from, size });
+                }
+                self.memory.copy(to, from, size)?;
+                Value::Ptr(to)
+            }
             Known::Puts => {
                 let mut at = arg(0)?;
                 loop {
@@ -1392,6 +1557,8 @@ impl<'a> Machine<'a> {
     fn load(&self, address: u64, ty: Ty) -> Result<Value, InterpError> {
         match ty {
             Ty::I64 => Ok(Value::I64(self.memory.read_word(address)?)),
+            Ty::I8 => Ok(Value::I8(self.memory.read_byte(address)?)),
+            Ty::Byte => Ok(Value::Byte(self.memory.read_byte(address)?)),
             Ty::Ptr => Ok(Value::Ptr(self.memory.read_word(address)?)),
             Ty::Code => {
                 let word = self.memory.read_word(address)?;
@@ -1469,6 +1636,7 @@ impl<'a> Machine<'a> {
     fn store(&mut self, address: u64, value: &Value) -> Result<(), InterpError> {
         match value {
             Value::I64(word) | Value::Ptr(word) => self.memory.write_word(address, *word),
+            Value::I8(bits) | Value::Byte(bits) => self.memory.write(address, &[*bits]),
             Value::Code(func) => self.memory.write_word(address, u64::from(func.index()) + 1),
             Value::Variant {
                 variant,

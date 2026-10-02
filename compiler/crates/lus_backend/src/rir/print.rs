@@ -339,6 +339,100 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
                 value_text(*value)
             );
         }
+        Op::AtomicLoad { from, order } => {
+            let _ = write!(out, "atomicload {} {}", order.text(), value_text(*from));
+        }
+        Op::AtomicStore { to, value, order } => {
+            let _ = write!(
+                out,
+                "atomicstore {} {}, {}",
+                order.text(),
+                value_text(*to),
+                value_text(*value)
+            );
+        }
+        Op::AtomicExchange {
+            at,
+            expected,
+            desired,
+            success,
+            failure,
+            dec,
+        } => {
+            let _ = write!(
+                out,
+                "atomicexchange {} {} {}, {}, {} : {}",
+                success.text(),
+                failure.text(),
+                value_text(*at),
+                value_text(*expected),
+                value_text(*desired),
+                ty_text(program, Ty::Variant(*dec))
+            );
+        }
+        Op::AtomicAdd { at, by, order } => {
+            let _ = write!(
+                out,
+                "atomicadd {} {}, {}",
+                order.text(),
+                value_text(*at),
+                value_text(*by)
+            );
+        }
+        Op::AtomicSub { at, by, order } => {
+            let _ = write!(
+                out,
+                "atomicsub {} {}, {}",
+                order.text(),
+                value_text(*at),
+                value_text(*by)
+            );
+        }
+        Op::Fence { order } => {
+            let _ = write!(out, "fence {}", order.text());
+        }
+        Op::Narrow { a } => {
+            let _ = write!(out, "narrow {}", value_text(*a));
+        }
+        Op::Widen { a } => {
+            let _ = write!(out, "widen {}", value_text(*a));
+        }
+        Op::ByteOf { number } => {
+            let _ = write!(out, "byteof {}", value_text(*number));
+        }
+        Op::NumberOf { byte } => {
+            let _ = write!(out, "numberof {}", value_text(*byte));
+        }
+        Op::Freeze { byte } => {
+            let _ = write!(out, "freeze {}", value_text(*byte));
+        }
+        Op::Address { of } => {
+            let _ = write!(out, "address {}", value_text(*of));
+        }
+        Op::Offset { base, by } => {
+            let _ = write!(out, "offset {}, {}", value_text(*base), value_text(*by));
+        }
+        Op::Expose { of } => {
+            let _ = write!(out, "expose {}", value_text(*of));
+        }
+        Op::FromExposed { number } => {
+            let _ = write!(out, "fromexposed {}", value_text(*number));
+        }
+        Op::ThreadCreate { handle, entry, arg } => {
+            let name = program
+                .function(*entry)
+                .map(|function| function.name.clone())
+                .unwrap_or_else(|| format!("?{}", entry.index()));
+            let _ = write!(
+                out,
+                "threadcreate {}, {name}, {}",
+                value_text(*handle),
+                value_text(*arg)
+            );
+        }
+        Op::ThreadJoin { thread } => {
+            let _ = write!(out, "threadjoin {}", value_text(*thread));
+        }
         Op::Slot(lay) => {
             let _ = write!(out, "slot {}", lay_text(program, lay));
         }
@@ -488,6 +582,8 @@ fn value_text(value: ValueId) -> String {
 fn ty_text(program: &Program, ty: Ty) -> String {
     match ty {
         Ty::I64 => "i64".to_string(),
+        Ty::I8 => "i8".to_string(),
+        Ty::Byte => "byte".to_string(),
         Ty::Ptr => "ptr".to_string(),
         Ty::Code => "code".to_string(),
         Ty::Variant(id) => program

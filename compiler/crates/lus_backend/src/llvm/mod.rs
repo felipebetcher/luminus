@@ -7,6 +7,7 @@
 //! `callsymbol` that hands a struct over or takes one back crosses in the C
 //! ABI of [`crate::abi`].
 
+pub mod atomic;
 pub mod data;
 pub mod facts;
 pub mod func;
@@ -23,6 +24,7 @@ use crate::layout::{LayoutError, Layouts, Target};
 use crate::llvm::func::{Collected, convention, function_text};
 use crate::llvm::text::string_constant;
 use crate::llvm::ty::symbol_declaration;
+use crate::llvm::variant::spell_bytes;
 use crate::rir::build::is_name;
 use crate::rir::{FuncId, Program, SymbolId};
 
@@ -32,6 +34,30 @@ pub struct EmitOptions {
     /// When false, no fact that a proof gave reaches LLVM: this is
     /// `--no-attributes`.
     pub facts: bool,
+}
+
+/// What the LLVM that reads the text has beyond the oldest one this compiler
+/// writes for. Nothing is assumed of an LLVM whose version is not known.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Dialect {
+    /// `ptrtoaddr`, the number of an address that exposes nothing: LLVM 22
+    /// and later. Without it the number is `ptrtoint`, the same number
+    /// (`lang.md` 5).
+    pub ptrtoaddr: bool,
+    /// The byte type, `b8`, which holds a number or a piece of an address:
+    /// LLVM 23 and later. Without it a byte is an `i8` that is not said to
+    /// be defined.
+    pub byte_type: bool,
+}
+
+impl Dialect {
+    /// What LLVM of this major version has.
+    pub fn of_llvm(major: u32) -> Dialect {
+        Dialect {
+            ptrtoaddr: major >= 22,
+            byte_type: major >= 23,
+        }
+    }
 }
 
 /// Why a program has no LLVM IR.
@@ -52,8 +78,20 @@ impl std::fmt::Display for EmitError {
     }
 }
 
-/// The LLVM IR of a whole program, as text, for one target.
+/// The LLVM IR of a whole program, as text, for one target, as the oldest
+/// LLVM this compiler writes for reads it.
 pub fn emit(program: &Program, target: Target, options: EmitOptions) -> Result<String, EmitError> {
+    emit_for(program, target, options, Dialect::default())
+}
+
+/// The LLVM IR of a whole program, as text, for one target and for the LLVM
+/// that has what `dialect` says.
+pub fn emit_for(
+    program: &Program,
+    target: Target,
+    options: EmitOptions,
+    dialect: Dialect,
+) -> Result<String, EmitError> {
     let layouts = Layouts::new(program, target).map_err(EmitError::Layout)?;
     let mut collected = Collected::default();
     let mut bodies = String::new();
@@ -69,10 +107,14 @@ pub fn emit(program: &Program, target: Target, options: EmitOptions) -> Result<S
         bodies.push_str(&function_text(
             program,
             &layouts,
-            options,
+            (options, dialect),
             function,
             &mut collected,
         )?);
+    }
+    for index in &collected.thread_entries {
+        bodies.push('\n');
+        bodies.push_str(&thread_entry(program, FuncId::new(*index))?);
     }
     if let Some(main) = program.main {
         bodies.push('\n');
@@ -110,7 +152,7 @@ pub fn emit(program: &Program, target: Target, options: EmitOptions) -> Result<S
         out.push_str(&intrinsics);
     }
     out.push_str(&bodies);
-    Ok(out)
+    Ok(spell_bytes(&out, dialect.byte_type))
 }
 
 /// The C functions the program calls, declared once each, in the order the
@@ -133,6 +175,16 @@ fn declarations(
                 symbol.name
             )));
         }
+        if collected
+            .intrinsics
+            .c_names()
+            .any(|name| name == symbol.name)
+        {
+            return Err(EmitError::Broken(format!(
+                "a C symbol is called `{}`, which the program calls to make or join a thread",
+                symbol.name
+            )));
+        }
         if program.main.is_some() && symbol.name == "main" {
             return Err(EmitError::Broken(
                 "a C symbol is called `main`, which is the entry point of the program".to_string(),
@@ -140,6 +192,33 @@ fn declarations(
         }
         let _ = writeln!(out, "{}", symbol_declaration(program, layouts, symbol)?);
     }
+    Ok(out)
+}
+
+/// The entry of a thread as `pthread_create` calls it: a function of C that
+/// takes one address and gives one back. It calls the function of the
+/// program with that function's convention and gives null, which nothing
+/// reads: what a thread gives is in the block it was handed (`lang.md` 5).
+fn thread_entry(program: &Program, entry: FuncId) -> Result<String, EmitError> {
+    let function = program
+        .function(entry)
+        .ok_or_else(|| EmitError::Broken(format!("no function has the id {}", entry.index())))?;
+    let mut out = String::new();
+    let _ = writeln!(out, "; the entry of a thread, for {}", function.name);
+    let _ = writeln!(
+        out,
+        "define internal ptr @t.{}(ptr noundef %arg) nounwind {{",
+        function.name
+    );
+    out.push_str("b0:\n");
+    let _ = writeln!(
+        out,
+        "  call {} void @f.{}(ptr noundef %arg)",
+        convention(function),
+        function.name
+    );
+    out.push_str("  ret ptr null\n");
+    out.push_str("}\n");
     Ok(out)
 }
 

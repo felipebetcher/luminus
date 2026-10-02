@@ -78,6 +78,45 @@
 //! and nothing for an erased binder or a lend of a token (`lang.md` 5). C
 //! has one prototype for a name, so two of one symbol are refused.
 //!
+//! **Atomics** (`lang.md` 4.10 and 5). `load`, `store`, `compare_exchange`,
+//! `fetch_add`, `fetch_sub` and `fence` of `atomic.lus` are one instruction
+//! each on the cell of a `u64` at `at`. The order is a key: nothing is
+//! passed, and its value at the call, closed at every instance, is the order
+//! of the instruction. The cell, the part of the `Seen`, the turn and the
+//! mask are tokens, and the views and the facts are erased, so `load` gives
+//! one word and `compare_exchange` the word that was there and the tag of
+//! its `Dec`.
+//!
+//! **The number of an address** (`lang.md` 2.10 and 5). `address` is the
+//! number of an address, which exposes nothing. `with_address` is the
+//! address of the same allocation at another number: the address it is
+//! given, moved by the difference of the two numbers in bytes. `expose` is
+//! the number, exposed, and `from_exposed` the address of a number: the
+//! erased address, its `Exposed` and the proofs are not passed. `eq_ref`
+//! compares the numbers of two addresses.
+//!
+//! **Bytes** (`lang.md` 2.10 and 5). `number` and `value` of `bytes.lus`
+//! go between a `u8` and a `Byte`, and are nothing on the machine. `bytes_of`
+//! and `value_at` give the address they are given, at another type: a read
+//! or a write through it is a load or a store of the same bytes at that
+//! type. `copy_bytes` is `memcpy`, which copies a byte that nothing defined
+//! and a piece of an address as they are. `freeze_bytes` is a loop over its
+//! `count` bytes: a load, a `Freeze` and a store of each.
+//!
+//! **Threads** (`lang.md` 4.2 and 5). `spawn` and `join` of `threads.lus`
+//! are lowered per state and result, over `pthread_create` and
+//! `pthread_join`. A thread has one block from `malloc`: the word of its
+//! handle, then its result, the code address it runs and its state. A
+//! `Thread(R)` is the address of that block, and where the result sits in it
+//! depends on `R` alone, which is all `join` knows. `spawn` writes the code
+//! address and the state into the block and makes a thread on an entry the
+//! table builds once for each layout of state and result: it loads the
+//! state, calls the code address with it, and stores what it gave. The
+//! thread, its `Host` and its `RootMask` are not in the program. Where
+//! `malloc` gives null or no thread is made, the block is freed and the
+//! state comes back as the error. `join` waits, loads the result and frees
+//! the block.
+//!
 //! **Facts.** `add_u64`, `sub_u64` and `succ_u64` carry `no_wrap`: the erased
 //! argument of each is a proof that the result fits (`lang.md` 2.12). The
 //! address of `right` in `split` is in bounds, since `at` is at most the
@@ -85,7 +124,7 @@
 
 use std::collections::BTreeMap;
 
-use lus_core::eval::{Cx, force};
+use lus_core::eval::{Cx, close_body, force};
 use lus_core::ids::{GlobalId, Lvl, Name, Origin};
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
@@ -94,11 +133,14 @@ use lus_core::term::LendKind;
 use lus_core::value::{Head, Value};
 
 use super::body::memory::{Access, LeafPaths, leaf_paths};
-use super::erase::Presence;
+use super::erase::{Presence, open_fields};
 use super::leaves::{LeafError, Leaves};
 use super::{LowerError, NoLayout};
 use crate::rir::build::{BuildError, Builder, FunctionBuilder, is_name};
-use crate::rir::{BlockId, CArg, CType, CtorDef, End, Lay, Op, SymbolId, Ty, ValueId, VariantId};
+use crate::rir::{
+    BlockId, CArg, CType, CtorDef, End, FuncId, Lay, LayoutId, Op, Order, SymbolId, Ty, ValueId,
+    VariantId,
+};
 
 /// One extern of the table: an instruction of `lang.md` 5, or one of the
 /// symbols of the library that the backend declares itself.
@@ -170,11 +212,55 @@ pub enum Row {
     Puts,
     /// `exit(host, status)`: the C symbol `exit`, and the block ends.
     Exit,
+    /// `load(at, order, ..)` of `atomic.lus`: `AtomicLoad`.
+    AtomicLoad,
+    /// `store(at, value, order, ..)` of `atomic.lus`: `AtomicStore`.
+    AtomicStore,
+    /// `compare_exchange(at, expected, desired, success, failure, ..)` of
+    /// `atomic.lus`: `AtomicExchange`.
+    AtomicCompareExchange,
+    /// `fetch_add(at, by, order, ..)` of `atomic.lus`: `AtomicAdd`.
+    AtomicFetchAdd,
+    /// `fetch_sub(at, by, order, ..)` of `atomic.lus`: `AtomicSub`.
+    AtomicFetchSub,
+    /// `fence(order, ..)` of `atomic.lus`: `Fence`.
+    AtomicFence,
+    /// `address(T, at)` of `memory.lus`: `Address`.
+    Address,
+    /// `with_address(T, at, a, _)` of `memory.lus`: `Offset` by the
+    /// difference of `a` and the number of `at`.
+    WithAddress,
+    /// `expose(T, at, ..)` of `memory.lus`: `Expose`.
+    Expose,
+    /// `from_exposed(T, a, ..)` of `memory.lus`: `FromExposed`.
+    FromExposed,
+    /// `eq_ref(T, a, b)` of `memory.lus`: `Equal` on two addresses.
+    EqRef,
+    /// `number(n)` of `bytes.lus`: `ByteOf`.
+    ByteNumber,
+    /// `value(b)` of `bytes.lus`: `NumberOf`.
+    ByteValue,
+    /// `bytes_of(T, at)` of `bytes.lus`: `at`.
+    BytesOf,
+    /// `value_at(T, raw)` of `bytes.lus`: `raw`.
+    ValueAt,
+    /// `copy_bytes(n, count, .., source, target, ..)` of `bytes.lus`:
+    /// `memcpy`.
+    CopyBytes,
+    /// `freeze_bytes(n, count, .., at, _)` of `bytes.lus`: a load, a
+    /// `Freeze` and a store of each byte.
+    FreezeBytes,
+    /// `spawn(S, R, state, run)` of `threads.lus`: a block from `malloc`
+    /// and `ThreadCreate`.
+    ThreadSpawn,
+    /// `join(R, thread)` of `threads.lus`: `ThreadJoin`, a load of the
+    /// result, and `free` of the block.
+    ThreadJoin,
 }
 
 impl Row {
     /// Every row, in order.
-    pub const ALL: [Row; 30] = [
+    pub const ALL: [Row; 49] = [
         Row::LtU64,
         Row::EqU64,
         Row::AddU64,
@@ -205,6 +291,25 @@ impl Row {
         Row::Slice,
         Row::Puts,
         Row::Exit,
+        Row::AtomicLoad,
+        Row::AtomicStore,
+        Row::AtomicCompareExchange,
+        Row::AtomicFetchAdd,
+        Row::AtomicFetchSub,
+        Row::AtomicFence,
+        Row::Address,
+        Row::WithAddress,
+        Row::Expose,
+        Row::FromExposed,
+        Row::EqRef,
+        Row::ByteNumber,
+        Row::ByteValue,
+        Row::BytesOf,
+        Row::ValueAt,
+        Row::CopyBytes,
+        Row::FreezeBytes,
+        Row::ThreadSpawn,
+        Row::ThreadJoin,
     ];
 
     /// The qualified name of the extern in the library.
@@ -240,6 +345,25 @@ impl Row {
             Row::Slice => "memory.slice",
             Row::Puts => "effects.puts",
             Row::Exit => "effects.exit",
+            Row::AtomicLoad => "atomic.load",
+            Row::AtomicStore => "atomic.store",
+            Row::AtomicCompareExchange => "atomic.compare_exchange",
+            Row::AtomicFetchAdd => "atomic.fetch_add",
+            Row::AtomicFetchSub => "atomic.fetch_sub",
+            Row::AtomicFence => "atomic.fence",
+            Row::Address => "memory.address",
+            Row::WithAddress => "memory.with_address",
+            Row::Expose => "memory.expose",
+            Row::FromExposed => "memory.from_exposed",
+            Row::EqRef => "memory.eq_ref",
+            Row::ByteNumber => "bytes.number",
+            Row::ByteValue => "bytes.value",
+            Row::BytesOf => "bytes.bytes_of",
+            Row::ValueAt => "bytes.value_at",
+            Row::CopyBytes => "bytes.copy_bytes",
+            Row::FreezeBytes => "bytes.freeze_bytes",
+            Row::ThreadSpawn => "threads.spawn",
+            Row::ThreadJoin => "threads.join",
         }
     }
 
@@ -270,12 +394,26 @@ impl Row {
             Row::Split => 7,
             Row::Join | Row::MoveOutAt | Row::SetAt => 8,
             Row::MoveArray | Row::ReadAt | Row::WriteAt => 9,
+            Row::ByteNumber | Row::ByteValue => 1,
+            Row::ThreadJoin | Row::Address | Row::BytesOf | Row::ValueAt => 2,
+            Row::FreezeBytes => 6,
+            Row::CopyBytes => 10,
+            Row::EqRef => 3,
+            Row::ThreadSpawn | Row::WithAddress => 4,
+            Row::Expose | Row::FromExposed => 5,
+            Row::AtomicFence => 8,
+            Row::AtomicLoad => 14,
+            Row::AtomicStore => 18,
+            Row::AtomicFetchAdd | Row::AtomicFetchSub => 19,
+            Row::AtomicCompareExchange => 20,
         }
     }
 
     /// True for a row of the library the signature holds: the reads, the
-    /// writes and the addresses of cells are of the library where an address
-    /// is a `Ref`, and `split`, `join` and `whole` of the other.
+    /// writes, the addresses of cells and their numbers, the bytes, the
+    /// atomic instructions and the threads are of the library where an
+    /// address is a `Ref`, and `split`, `join` and `whole`
+    /// of the other.
     pub fn in_library(self, refs: bool) -> bool {
         match self {
             Row::Read
@@ -287,7 +425,26 @@ impl Row {
             | Row::WriteAt
             | Row::SetAt
             | Row::Index
-            | Row::Slice => refs,
+            | Row::Slice
+            | Row::AtomicLoad
+            | Row::AtomicStore
+            | Row::AtomicCompareExchange
+            | Row::AtomicFetchAdd
+            | Row::AtomicFetchSub
+            | Row::AtomicFence
+            | Row::Address
+            | Row::WithAddress
+            | Row::Expose
+            | Row::FromExposed
+            | Row::EqRef
+            | Row::ByteNumber
+            | Row::ByteValue
+            | Row::BytesOf
+            | Row::ValueAt
+            | Row::CopyBytes
+            | Row::FreezeBytes
+            | Row::ThreadSpawn
+            | Row::ThreadJoin => refs,
             Row::Split | Row::Join | Row::Whole => !refs,
             _ => true,
         }
@@ -377,6 +534,19 @@ pub struct Externs {
     /// The result of the test of two words or two addresses: constructor 0
     /// when they are equal.
     test: Option<VariantId>,
+    /// The block and the entry of the threads of each shape.
+    threads: BTreeMap<ThreadShape, (LayoutId, FuncId)>,
+    /// The head of the block of a thread, by what its result holds.
+    heads: BTreeMap<Lay, LayoutId>,
+}
+
+/// What the block and the entry of a thread are made of: the fields of the
+/// block, and what the code address the thread runs takes and gives back.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+struct ThreadShape {
+    fields: Vec<Lay>,
+    params: Vec<Ty>,
+    results: Vec<Ty>,
 }
 
 /// One of the fixed C symbols the table calls.
@@ -386,6 +556,7 @@ enum Fixed {
     Realloc,
     Free,
     Memmove,
+    Memcpy,
     Puts,
     Exit,
 }
@@ -393,7 +564,7 @@ enum Fixed {
 impl Fixed {
     /// The name and the C types: `malloc(size_t) -> void *`,
     /// `realloc(void *, size_t) -> void *`, `free(void *)`,
-    /// `memmove(void *, const void *, size_t) -> void *`,
+    /// `memmove(void *, const void *, size_t) -> void *`, `memcpy` the same,
     /// `puts(const char *) -> int`, `exit(int)`.
     fn signature(self) -> (&'static str, Vec<CType>, Option<CType>) {
         let word = CType::Leaf(Ty::I64);
@@ -404,6 +575,7 @@ impl Fixed {
             Fixed::Realloc => ("realloc", vec![address, word], Some(address)),
             Fixed::Free => ("free", vec![address], None),
             Fixed::Memmove => ("memmove", vec![address, reader, word], Some(address)),
+            Fixed::Memcpy => ("memcpy", vec![address, reader, word], Some(address)),
             Fixed::Puts => ("puts", vec![reader], Some(CType::Int)),
             Fixed::Exit => ("exit", vec![CType::Int], None),
         }
@@ -624,7 +796,172 @@ impl Externs {
                 status: 1,
                 exit: self.fixed(ask, Fixed::Exit)?,
             },
+            Row::AtomicLoad => Kind::AtomicLoad {
+                at: 0,
+                order: ask.order(1, Order::of_a_read)?,
+            },
+            Row::AtomicStore => Kind::AtomicStore {
+                at: 0,
+                value: 1,
+                order: ask.order(2, Order::of_a_write)?,
+            },
+            Row::AtomicCompareExchange => Kind::AtomicExchange {
+                at: 0,
+                expected: 1,
+                desired: 2,
+                success: ask.order(3, |_| true)?,
+                failure: ask.order(4, Order::of_a_read)?,
+                dec: ask.found_and_decision()?,
+            },
+            Row::AtomicFetchAdd | Row::AtomicFetchSub => Kind::AtomicArith {
+                sub: row == Row::AtomicFetchSub,
+                at: 0,
+                by: 1,
+                order: ask.order(2, |_| true)?,
+            },
+            Row::AtomicFence => Kind::Fence {
+                order: ask.order(0, Order::of_a_fence)?,
+            },
+            Row::Address => Kind::Address { at: 1 },
+            Row::WithAddress => Kind::WithAddress { at: 1, number: 2 },
+            Row::Expose => Kind::Expose { at: 1 },
+            Row::FromExposed => Kind::FromExposed { number: 1 },
+            Row::EqRef => Kind::Equal {
+                a: 1,
+                b: 2,
+                dec: ask.decision()?,
+            },
+            Row::ByteNumber => Kind::ByteOf { number: 0 },
+            Row::ByteValue => Kind::NumberOf { byte: 0 },
+            Row::BytesOf | Row::ValueAt => Kind::Same { from: 1 },
+            Row::CopyBytes => Kind::CopyBytes {
+                src: 6,
+                dst: 7,
+                count: 1,
+                memcpy: self.fixed(ask, Fixed::Memcpy)?,
+            },
+            Row::FreezeBytes => Kind::FreezeBytes {
+                count: 1,
+                at: 4,
+                test: self.test(ask)?,
+            },
+            Row::ThreadSpawn => Kind::Spawn(self.plan_spawn(ask)?),
+            Row::ThreadJoin => {
+                let result = ask.element()?;
+                let lay = ask.sized_lay(ask.call.depth, &result)?;
+                let paths = ask.cell_paths(lay.as_ref())?;
+                let head = match lay {
+                    Some(lay) => Some(self.thread_head(ask, lay)?),
+                    None => None,
+                };
+                Kind::Join {
+                    thread: 1,
+                    head,
+                    paths,
+                    free: self.fixed(ask, Fixed::Free)?,
+                }
+            }
         })
+    }
+
+    /// The plan of `spawn(S, R, state, run)`: the layout of the block of the
+    /// thread, the entry the thread starts at, and the `Result` of the call.
+    fn plan_spawn(&mut self, ask: &mut Ask<'_, '_>) -> Result<Spawn, LowerError> {
+        let state_ty = ask.element()?;
+        let state = ask.leaves_of(&state_ty)?;
+        let state_lay = ask.sized_lay(ask.call.depth, &state_ty)?;
+        let state_paths = ask.cell_paths(state_lay.as_ref())?;
+        let code = ask.code_of(3)?;
+        // What `run` takes in the program is the state: its thread is
+        // erased, and its `Host` and its `RootMask` are tokens.
+        if code.params != state {
+            return Err(ask.internal("what a thread runs does not take its state alone"));
+        }
+        let result_paths = ask.cell_paths(code.result_lay.as_ref())?;
+        let (ok, error) = match ask.result_ctors()? {
+            (id, ctors)
+                if ctors.len() == 2
+                    && ctors.first().is_some_and(|ok| ok.as_slice() == [Ty::Ptr])
+                    && ctors.get(1) == Some(&state) =>
+            {
+                (
+                    Answer {
+                        variant: id,
+                        held: 0,
+                        empty: 1,
+                    },
+                    state.clone(),
+                )
+            }
+            _ => return Err(ask.internal("the result of an extern is not the variant it declares")),
+        };
+        if error.len() != state_paths.len() {
+            return Err(ask.internal("a state with other leaves than its cell holds"));
+        }
+        // The handle, then the result, which `join` finds knowing `R` alone,
+        // then the code address and the state.
+        let mut fields = vec![Lay::Leaf(Ty::I64)];
+        let mut next = 1u32;
+        let mut place = |fields: &mut Vec<Lay>, lay: Option<Lay>| {
+            lay.map(|lay| {
+                fields.push(lay);
+                let number = next;
+                next = next.saturating_add(1);
+                number
+            })
+        };
+        let result_field = place(&mut fields, code.result_lay.clone());
+        let run_field = place(&mut fields, Some(Lay::Leaf(Ty::Code))).unwrap_or(0);
+        let state_field = place(&mut fields, state_lay);
+        let shape = ThreadShape {
+            fields,
+            params: code.params.clone(),
+            results: code.results.clone(),
+        };
+        let (block, entry) = match self.threads.get(&shape) {
+            Some(found) => *found,
+            None => {
+                let block = declare_struct(ask, "thread", &shape.fields)?;
+                let entry = build_entry(
+                    ask,
+                    &Entry {
+                        block,
+                        run_field,
+                        state: state_field.map(|field| (field, state_paths.clone())),
+                        result: result_field.map(|field| (field, result_paths)),
+                        params: code.params,
+                        results: code.results,
+                    },
+                )?;
+                self.threads.insert(shape, (block, entry));
+                (block, entry)
+            }
+        };
+        Ok(Spawn {
+            state: 2,
+            run: 3,
+            block,
+            run_field,
+            state_field,
+            state_paths,
+            entry,
+            malloc: self.fixed(ask, Fixed::Malloc)?,
+            free: self.fixed(ask, Fixed::Free)?,
+            test: self.test(ask)?,
+            answer: ok,
+        })
+    }
+
+    /// The head of the block of a thread as `join` reads it: the handle,
+    /// then the result.
+    fn thread_head(&mut self, ask: &mut Ask<'_, '_>, result: Lay) -> Result<LayoutId, LowerError> {
+        if let Some(id) = self.heads.get(&result) {
+            return Ok(*id);
+        }
+        let fields = [Lay::Leaf(Ty::I64), result.clone()];
+        let id = declare_struct(ask, "thread_head", &fields)?;
+        self.heads.insert(result, id);
+        Ok(id)
     }
 
     /// The plan of an extern that is not in the table: a C symbol named as
@@ -657,6 +994,15 @@ impl Externs {
             params.push((index, ctype));
         }
         let result = ask.ctype(ask.call.result)?;
+        // The C ABI written here is the one of leaves of one word, so a
+        // `u8` and a `Byte` do not cross yet, alone or in a struct.
+        for ctype in ctypes.iter().chain(result.iter()) {
+            if ask.holds_a_byte(*ctype) {
+                return Err(ask.internal(
+                    "a C symbol takes or gives a `u8` or a `Byte`, which do not cross to C",
+                ));
+            }
+        }
         let symbol = self.declare(ask, &name, ctypes, result)?;
         Ok(Kind::Symbol { symbol, params })
     }
@@ -773,6 +1119,115 @@ fn declare_variant(
         .map_err(|error| ask.built(&error))
 }
 
+/// Declares a struct of the table's own under a name that no variant or
+/// struct of the program has: `base`, or `base_N`. A name the lowering gives
+/// a record is rewritten so that no `_` of it stands before a digit.
+fn declare_struct(
+    ask: &mut Ask<'_, '_>,
+    base: &str,
+    fields: &[Lay],
+) -> Result<LayoutId, LowerError> {
+    let builder = ask.leaves.builder_mut();
+    let mut name = base.to_string();
+    let mut number = 0u32;
+    while type_name_taken(builder, &name) {
+        number = number.saturating_add(1);
+        name = format!("{base}_{number}");
+    }
+    builder
+        .struct_layout(&name, fields)
+        .map_err(|error| ask.built(&error))
+}
+
+/// What the entry of a thread reads of its block.
+struct Entry {
+    /// The struct of the block.
+    block: LayoutId,
+    /// The field that holds the code address.
+    run_field: u32,
+    /// The field that holds the state, and where each leaf of it sits.
+    state: Option<(u32, LeafPaths)>,
+    /// The field that holds the result, and where each leaf of it sits.
+    result: Option<(u32, LeafPaths)>,
+    /// What the code address takes.
+    params: Vec<Ty>,
+    /// What it gives back.
+    results: Vec<Ty>,
+}
+
+/// Builds the function a thread starts at: it takes the address of its
+/// block, loads the state, calls the code address the block holds with it,
+/// and stores what that gave where `join` reads it (`lang.md` 5).
+fn build_entry(ask: &mut Ask<'_, '_>, entry: &Entry) -> Result<FuncId, LowerError> {
+    let origin = ask.call.origin;
+    let internal = |what: &'static str| LowerError::Internal { origin, what };
+    let refused = |_: BuildError| internal("the runtime IR refused the entry of a thread");
+    let builder = ask.leaves.builder_mut();
+    // No function the lowering names has a `_` before a letter other than
+    // `d`: its names are rewritten.
+    let mut name = "thread_entry".to_string();
+    let mut number = 0u32;
+    while builder
+        .program()
+        .functions
+        .iter()
+        .any(|function| function.name == name)
+    {
+        number = number.saturating_add(1);
+        name = format!("thread_entry_{number}");
+    }
+    let func = builder
+        .declare_function(&name, Vec::new())
+        .map_err(refused)?;
+    let mut function = builder.function(func).map_err(refused)?;
+    let (start, params) = function.block(&[Ty::Ptr]).map_err(refused)?;
+    let [block] = params.as_slice() else {
+        return Err(internal("a block has other parameters than it was given"));
+    };
+    function.at(start).map_err(refused)?;
+    let mut out = Emit {
+        function: &mut function,
+        args: &[],
+        origin,
+    };
+    let run_at = out.value(Op::FieldAddr {
+        base: *block,
+        of: entry.block,
+        field: entry.run_field,
+    })?;
+    let run = out.value(Op::Load {
+        from: run_at,
+        ty: Ty::Code,
+        volatile: false,
+    })?;
+    let mut state = Vec::new();
+    if let Some((field, paths)) = &entry.state {
+        let at = out.value(Op::FieldAddr {
+            base: *block,
+            of: entry.block,
+            field: *field,
+        })?;
+        state = out.load_leaves(at, paths)?;
+    }
+    let results = out.op(Op::CallCode {
+        code: run,
+        params: entry.params.clone(),
+        results: entry.results.clone(),
+        args: state,
+    })?;
+    if let Some((field, paths)) = &entry.result {
+        let at = out.value(Op::FieldAddr {
+            base: *block,
+            of: entry.block,
+            field: *field,
+        })?;
+        out.store_leaves(at, paths, &results)?;
+    }
+    out.end(End::Return(Vec::new()))?;
+    function.finish().map_err(refused)?;
+    Ok(func)
+}
+
 /// True when a variant or a struct of the program has this name: the two
 /// share one namespace in the text form.
 fn type_name_taken(builder: &Builder, name: &str) -> bool {
@@ -842,6 +1297,67 @@ impl Ask<'_, '_> {
             .leaves
             .lay_of(self.cx, self.levels, self.names, self.call.depth, ty);
         found.map_err(|error| self.leaf_error(error, ty))
+    }
+
+    /// The leaves of a type that stands under `depth` variables.
+    fn leaves_under(&mut self, depth: Lvl, ty: &Value) -> Result<Vec<Ty>, LowerError> {
+        let found = self
+            .leaves
+            .leaves_of(self.cx, self.levels, self.names, depth, ty);
+        found.map_err(|error| self.leaf_error(error, ty))
+    }
+
+    /// What a cell of a type under `depth` variables holds, or `None` when
+    /// the type has no size and a cell of it takes no byte.
+    fn sized_lay(&mut self, depth: Lvl, ty: &Value) -> Result<Option<Lay>, LowerError> {
+        let found = self
+            .leaves
+            .lay_of(self.cx, self.levels, self.names, depth, ty);
+        match found {
+            Ok(lay) => Ok(Some(lay)),
+            Err(LeafError::NoLayout(NoLayout::NoSize)) => Ok(None),
+            Err(error) => Err(self.leaf_error(error, ty)),
+        }
+    }
+
+    /// What the function value in argument `index` takes and gives back in
+    /// the program, as a call through it is lowered, and what a cell of its
+    /// result holds.
+    fn code_of(&mut self, index: usize) -> Result<Code, LowerError> {
+        let ty = self
+            .call
+            .args
+            .get(index)
+            .map(|arg| arg.ty.clone())
+            .ok_or_else(|| self.internal("an argument of an extern is missing"))?;
+        let forced = force(self.cx, ty)
+            .map_err(|_| self.internal("an argument of an extern whose type is no type"))?;
+        let Value::Pi(pi, _) = forced else {
+            return Err(self.internal("a thread runs a value that is no function"));
+        };
+        let origin = self.call.origin;
+        let depth = self.call.depth;
+        let fields = open_fields(self.cx, self.levels, pi.telescope, pi.env.clone(), depth)
+            .map_err(|error| super::erase::core_error(origin, error))?;
+        let above = fields
+            .last()
+            .map_or(depth, |last| Lvl(last.level.0.saturating_add(1)));
+        let fresh: Vec<Value> = fields.iter().map(|field| Value::var(field.level)).collect();
+        let mut params = Vec::new();
+        for field in &fields {
+            if field.presence == Presence::Leaves {
+                params.extend(self.leaves_under(above, &field.ty)?);
+            }
+        }
+        let result = close_body(self.cx, &pi, &fresh, 0)
+            .map_err(|error| super::erase::core_error(origin, error))?;
+        let results = self.leaves_under(above, &result)?;
+        let result_lay = self.sized_lay(above, &result)?;
+        Ok(Code {
+            params,
+            results,
+            result_lay,
+        })
     }
 
     /// The `T` of the call: its first argument, given as a value.
@@ -922,6 +1438,57 @@ impl Ask<'_, '_> {
         }
     }
 
+    /// The result of `compare_exchange`: the word found, then its `Dec`,
+    /// which is one tag.
+    fn found_and_decision(&mut self) -> Result<VariantId, LowerError> {
+        let result = self.call.result.clone();
+        match self.leaves_of(&result)?.as_slice() {
+            [Ty::I64, Ty::Variant(id)] => Ok(*id),
+            _ => {
+                Err(self
+                    .internal("the result of a compare and exchange is not a word and one variant"))
+            }
+        }
+    }
+
+    /// The order a key of the call names: a constructor of `Order` of
+    /// `atomic.lus`, closed at every instance (`lang.md` 2.15 and 4.10). The
+    /// checker refuses an order its instruction does not admit, so one that
+    /// reaches here is a defect.
+    fn order(&mut self, index: usize, admits: fn(Order) -> bool) -> Result<Order, LowerError> {
+        let value = self
+            .call
+            .args
+            .get(index)
+            .and_then(|arg| arg.value.clone())
+            .ok_or_else(|| self.internal("the order of an atomic instruction is not given"))?;
+        let forced = force(self.cx, value)
+            .map_err(|_| self.internal("the order of an atomic instruction is no value"))?;
+        let Value::Ctor(ctor, fields) = forced else {
+            return Err(
+                self.internal("the order of an atomic instruction is not closed at its instance")
+            );
+        };
+        let name = self
+            .cx
+            .signature()
+            .ctor(ctor)
+            .map(|decl| (self.names)(decl.name))
+            .ok_or_else(|| self.internal("an order names a constructor the signature lacks"))?;
+        let order = match name.as_str() {
+            "Relaxed" => Order::Relaxed,
+            "Acquire" => Order::Acquire,
+            "Release" => Order::Release,
+            "AcquireRelease" => Order::AcquireRelease,
+            "Sequential" => Order::Sequential,
+            _ => return Err(self.internal("the order of an atomic instruction is no `Order`")),
+        };
+        if !fields.is_empty() || !admits(order) {
+            return Err(self.internal("an atomic instruction at an order it does not admit"));
+        }
+        Ok(order)
+    }
+
     /// The variant of the call's result that holds one leaf of type `held`
     /// in one constructor and nothing in the other: the `some` of an
     /// `Option`, the `Ok` of a `Result` whose error is a proof.
@@ -976,6 +1543,28 @@ impl Ask<'_, '_> {
         ))
     }
 
+    /// True when a C type holds a leaf of one byte, alone, in the struct it
+    /// names or in a variant.
+    fn holds_a_byte(&self, ctype: CType) -> bool {
+        let program = self.leaves.builder().program();
+        let narrow = |ty: &Ty| matches!(ty, Ty::I8 | Ty::Byte);
+        let mut leaves = program.ctype_leaves(ctype).unwrap_or_default();
+        let mut seen = Vec::new();
+        while let Some(leaf) = leaves.pop() {
+            match leaf {
+                Ty::Variant(id) if !seen.contains(&id) => {
+                    seen.push(id);
+                    if let Some(def) = program.variant(id) {
+                        leaves.extend(def.ctors.iter().flat_map(|ctor| ctor.fields.clone()));
+                    }
+                }
+                other if narrow(&other) => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+
     /// The C type of a value of a type, or `None` when it has no leaf.
     fn ctype(&mut self, ty: &Value) -> Result<Option<CType>, LowerError> {
         if self.leaves_of(ty)?.is_empty() {
@@ -1000,6 +1589,43 @@ impl Ask<'_, '_> {
             }
         }))
     }
+}
+
+/// A function value as a call through it sees it.
+struct Code {
+    /// The leaves it takes.
+    params: Vec<Ty>,
+    /// The leaves it gives back.
+    results: Vec<Ty>,
+    /// What a cell of its result holds, or `None` when it has no size.
+    result_lay: Option<Lay>,
+}
+
+/// The plan of `spawn`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Spawn {
+    /// The argument that is the state.
+    state: usize,
+    /// The argument that is the function the thread runs.
+    run: usize,
+    /// The struct of the block of the thread.
+    block: LayoutId,
+    /// The field of the block that holds the code address.
+    run_field: u32,
+    /// The field that holds the state, or `None` when it has no size.
+    state_field: Option<u32>,
+    /// Where each leaf of the state sits in its field.
+    state_paths: LeafPaths,
+    /// The function the thread starts at.
+    entry: FuncId,
+    malloc: SymbolId,
+    free: SymbolId,
+    /// The variant of the test of an address against null and of a status
+    /// against zero.
+    test: VariantId,
+    /// The `Result`: `held` is `Ok` with the handle, `empty` is `Error`
+    /// with the state.
+    answer: Answer,
 }
 
 /// A variant of two constructors, one that holds the value and one that
@@ -1157,6 +1783,75 @@ enum Kind {
         symbol: SymbolId,
         /// Each argument that crosses, with its C type.
         params: Vec<(usize, CType)>,
+    },
+    AtomicLoad {
+        at: usize,
+        order: Order,
+    },
+    AtomicStore {
+        at: usize,
+        value: usize,
+        order: Order,
+    },
+    AtomicExchange {
+        at: usize,
+        expected: usize,
+        desired: usize,
+        success: Order,
+        failure: Order,
+        dec: VariantId,
+    },
+    /// `fetch_add`, or `fetch_sub` when `sub` says so.
+    AtomicArith {
+        sub: bool,
+        at: usize,
+        by: usize,
+        order: Order,
+    },
+    Fence {
+        order: Order,
+    },
+    Address {
+        at: usize,
+    },
+    /// The address in `at`, at the number in `number`.
+    WithAddress {
+        at: usize,
+        number: usize,
+    },
+    Expose {
+        at: usize,
+    },
+    FromExposed {
+        number: usize,
+    },
+    ByteOf {
+        number: usize,
+    },
+    NumberOf {
+        byte: usize,
+    },
+    CopyBytes {
+        src: usize,
+        dst: usize,
+        count: usize,
+        memcpy: SymbolId,
+    },
+    /// `freeze_bytes`: the count, the address of the bytes, and the variant
+    /// of the test that ends the loop.
+    FreezeBytes {
+        count: usize,
+        at: usize,
+        test: VariantId,
+    },
+    Spawn(Spawn),
+    /// `join`: the argument that is the handle, the head of the block when
+    /// the result has a size, and where each leaf of the result sits.
+    Join {
+        thread: usize,
+        head: Option<LayoutId>,
+        paths: LeafPaths,
+        free: SymbolId,
     },
 }
 
@@ -1381,6 +2076,148 @@ impl Plan {
                     args: crossing,
                 })?)
             }
+            Kind::AtomicLoad { at: cell, order } => {
+                let from = out.one(*cell)?;
+                value(out.op(Op::AtomicLoad {
+                    from,
+                    order: *order,
+                })?)
+            }
+            Kind::AtomicStore {
+                at: cell,
+                value: written,
+                order,
+            } => {
+                let (to, written) = (out.one(*cell)?, out.one(*written)?);
+                value(out.op(Op::AtomicStore {
+                    to,
+                    value: written,
+                    order: *order,
+                })?)
+            }
+            Kind::AtomicExchange {
+                at: cell,
+                expected,
+                desired,
+                success,
+                failure,
+                dec,
+            } => {
+                let (cell, expected, desired) =
+                    (out.one(*cell)?, out.one(*expected)?, out.one(*desired)?);
+                value(out.op(Op::AtomicExchange {
+                    at: cell,
+                    expected,
+                    desired,
+                    success: *success,
+                    failure: *failure,
+                    dec: *dec,
+                })?)
+            }
+            Kind::AtomicArith {
+                sub,
+                at: cell,
+                by,
+                order,
+            } => {
+                let (cell, by) = (out.one(*cell)?, out.one(*by)?);
+                let order = *order;
+                value(out.op(match sub {
+                    true => Op::AtomicSub {
+                        at: cell,
+                        by,
+                        order,
+                    },
+                    false => Op::AtomicAdd {
+                        at: cell,
+                        by,
+                        order,
+                    },
+                })?)
+            }
+            Kind::Fence { order } => value(out.op(Op::Fence { order: *order })?),
+            Kind::Address { at: from } => {
+                let of = out.one(*from)?;
+                value(out.op(Op::Address { of })?)
+            }
+            Kind::WithAddress { at: from, number } => {
+                let (base, number) = (out.one(*from)?, out.one(*number)?);
+                // The difference wraps where the new number is below the old
+                // one, and so does the sum that undoes it.
+                let old = out.value(Op::Address { of: base })?;
+                let by = out.value(Op::Sub {
+                    a: number,
+                    b: old,
+                    no_wrap: false,
+                })?;
+                value(out.op(Op::Offset { base, by })?)
+            }
+            Kind::Expose { at: from } => {
+                let of = out.one(*from)?;
+                value(out.op(Op::Expose { of })?)
+            }
+            Kind::FromExposed { number } => {
+                let number = out.one(*number)?;
+                value(out.op(Op::FromExposed { number })?)
+            }
+            Kind::ByteOf { number } => {
+                let number = out.one(*number)?;
+                value(out.op(Op::ByteOf { number })?)
+            }
+            Kind::NumberOf { byte } => {
+                let byte = out.one(*byte)?;
+                value(out.op(Op::NumberOf { byte })?)
+            }
+            Kind::CopyBytes {
+                src,
+                dst,
+                count,
+                memcpy,
+            } => {
+                let (src, dst, count) = (out.one(*src)?, out.one(*dst)?, out.one(*count)?);
+                out.op(Op::CallSymbol {
+                    symbol: *memcpy,
+                    args: vec![CArg::Leaf(dst), CArg::Leaf(src), CArg::Leaf(count)],
+                })?;
+                value(Vec::new())
+            }
+            Kind::FreezeBytes {
+                count,
+                at: bytes,
+                test,
+            } => out.freeze_bytes(at, *count, *bytes, *test)?,
+            Kind::Spawn(spawn) => out.spawn(at, spawn)?,
+            Kind::Join {
+                thread,
+                head,
+                paths,
+                free,
+            } => {
+                let block = out.one(*thread)?;
+                // The handle is the first word of the block.
+                let handle = out.value(Op::Load {
+                    from: block,
+                    ty: Ty::I64,
+                    volatile: false,
+                })?;
+                out.op(Op::ThreadJoin { thread: handle })?;
+                let leaves = match head {
+                    Some(head) => {
+                        let result = out.value(Op::FieldAddr {
+                            base: block,
+                            of: *head,
+                            field: 1,
+                        })?;
+                        out.load_leaves(result, paths)?
+                    }
+                    None => Vec::new(),
+                };
+                out.op(Op::CallSymbol {
+                    symbol: *free,
+                    args: vec![CArg::Leaf(block)],
+                })?;
+                value(leaves)
+            }
         })
     }
 
@@ -1510,6 +2347,195 @@ impl Emit<'_, '_, '_> {
             };
         }
         Ok(at)
+    }
+
+    /// A load of each leaf of a cell, in order.
+    fn load_leaves(
+        &mut self,
+        cell: ValueId,
+        paths: &LeafPaths,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        let mut leaves = Vec::with_capacity(paths.len());
+        for (path, ty) in paths {
+            let from = self.leaf_address(cell, path)?;
+            leaves.push(self.value(Op::Load {
+                from,
+                ty: *ty,
+                volatile: false,
+            })?);
+        }
+        Ok(leaves)
+    }
+
+    /// A store of each leaf of a value into a cell, in order.
+    fn store_leaves(
+        &mut self,
+        cell: ValueId,
+        paths: &LeafPaths,
+        leaves: &[ValueId],
+    ) -> Result<(), LowerError> {
+        if leaves.len() != paths.len() {
+            return Err(self.internal("a value stored with other leaves than its cell holds"));
+        }
+        for ((path, _), leaf) in paths.iter().zip(leaves) {
+            let to = self.leaf_address(cell, path)?;
+            self.op(Op::Store {
+                to,
+                value: *leaf,
+                volatile: false,
+            })?;
+        }
+        Ok(())
+    }
+
+    /// `freeze_bytes`: for each of `count` bytes at an address, a load, a
+    /// `Freeze` and a store (`lang.md` 2.10). The index stays below the
+    /// count, which is the length of the array, so each byte is in bounds.
+    fn freeze_bytes(
+        &mut self,
+        at: BlockId,
+        count: usize,
+        bytes: usize,
+        test: VariantId,
+    ) -> Result<Lowered, LowerError> {
+        let (count, base) = (self.one(count)?, self.one(bytes)?);
+        let (header, index) = self.block_of_one(Ty::I64)?;
+        let (turn, _) = self.block(&[])?;
+        let (done, _) = self.block(&[])?;
+        self.at(at)?;
+        let zero = self.value(Op::ConstI64(0))?;
+        self.end(End::Jump {
+            to: header,
+            args: vec![zero],
+        })?;
+        self.at(header)?;
+        let below = self.value(Op::Less {
+            a: index,
+            b: count,
+            dec: test,
+        })?;
+        self.end(End::Switch {
+            on: below,
+            arms: vec![(0, turn), (1, done)],
+        })?;
+        self.at(turn)?;
+        let cell = self.value(Op::ElemAddr {
+            base,
+            of: Lay::Leaf(Ty::Byte),
+            index,
+            in_bounds: true,
+        })?;
+        let byte = self.value(Op::Load {
+            from: cell,
+            ty: Ty::Byte,
+            volatile: false,
+        })?;
+        let frozen = self.value(Op::Freeze { byte })?;
+        self.op(Op::Store {
+            to: cell,
+            value: frozen,
+            volatile: false,
+        })?;
+        let one = self.value(Op::ConstI64(1))?;
+        let next = self.value(Op::Add {
+            a: index,
+            b: one,
+            no_wrap: true,
+        })?;
+        self.end(End::Jump {
+            to: header,
+            args: vec![next],
+        })?;
+        self.at(done)?;
+        Ok(Lowered {
+            leaves: Vec::new(),
+            block: done,
+            ended: false,
+        })
+    }
+
+    /// `spawn`: a block from `malloc`, the code address and the state
+    /// written into it, and a thread made on the entry. Where `malloc` gives
+    /// null, or no thread is made and the block is freed, the state comes
+    /// back as the error (`lang.md` 4.2).
+    fn spawn(&mut self, at: BlockId, plan: &Spawn) -> Result<Lowered, LowerError> {
+        let state = self.arg(plan.state)?.to_vec();
+        let run = self.one(plan.run)?;
+        let (got, _) = self.block(&[])?;
+        let (undo, _) = self.block(&[])?;
+        let (made, _) = self.block(&[])?;
+        let (failed, _) = self.block(&[])?;
+        let (join, result) = self.block(&[Ty::Variant(plan.answer.variant)])?;
+        self.at(at)?;
+        let size = self.value(Op::SizeOf(Lay::Struct(plan.block)))?;
+        let block = self.value(Op::CallSymbol {
+            symbol: plan.malloc,
+            args: vec![CArg::Leaf(size)],
+        })?;
+        let null = self.value(Op::ConstNull)?;
+        let none = self.value(Op::Equal {
+            a: block,
+            b: null,
+            dec: plan.test,
+        })?;
+        self.end(End::Switch {
+            on: none,
+            arms: vec![(0, failed), (1, got)],
+        })?;
+        self.at(got)?;
+        let run_at = self.value(Op::FieldAddr {
+            base: block,
+            of: plan.block,
+            field: plan.run_field,
+        })?;
+        self.op(Op::Store {
+            to: run_at,
+            value: run,
+            volatile: false,
+        })?;
+        if let Some(field) = plan.state_field {
+            let state_at = self.value(Op::FieldAddr {
+                base: block,
+                of: plan.block,
+                field,
+            })?;
+            self.store_leaves(state_at, &plan.state_paths, &state)?;
+        }
+        // The handle is the first word of the block.
+        let status = self.value(Op::ThreadCreate {
+            handle: block,
+            entry: plan.entry,
+            arg: block,
+        })?;
+        let zero = self.value(Op::ConstI64(0))?;
+        let started = self.value(Op::Equal {
+            a: status,
+            b: zero,
+            dec: plan.test,
+        })?;
+        self.end(End::Switch {
+            on: started,
+            arms: vec![(0, made), (1, undo)],
+        })?;
+        self.at(undo)?;
+        self.op(Op::CallSymbol {
+            symbol: plan.free,
+            args: vec![CArg::Leaf(block)],
+        })?;
+        self.end(End::Jump {
+            to: failed,
+            args: Vec::new(),
+        })?;
+        self.at(made)?;
+        self.make(plan.answer.variant, plan.answer.held, vec![block], join)?;
+        self.at(failed)?;
+        self.make(plan.answer.variant, plan.answer.empty, state, join)?;
+        self.at(join)?;
+        Ok(Lowered {
+            leaves: result,
+            block: join,
+            ended: false,
+        })
     }
 
     /// `add_u64_checked`: the checked sum, then a switch that makes the

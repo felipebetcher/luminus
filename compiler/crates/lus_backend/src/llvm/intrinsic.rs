@@ -1,4 +1,5 @@
-//! The LLVM intrinsics the emitter calls and the declarations they need.
+//! The LLVM intrinsics the emitter calls and the declarations they need, and
+//! the two functions of C a thread is made and joined with.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -20,6 +21,10 @@ pub enum Intrinsic {
     /// `llvm.stackrestore.p0`: the stack pointer again, where control leaves
     /// the blocks that array lives in.
     StackRestore,
+    /// `pthread_create` of C: a thread is made (`lang.md` 5).
+    ThreadCreate,
+    /// `pthread_join` of C: a thread is waited for.
+    ThreadJoin,
 }
 
 impl Intrinsic {
@@ -31,6 +36,8 @@ impl Intrinsic {
             Intrinsic::MulOverflow => "llvm.umul.with.overflow.i64",
             Intrinsic::StackSave => "llvm.stacksave.p0",
             Intrinsic::StackRestore => "llvm.stackrestore.p0",
+            Intrinsic::ThreadCreate => "pthread_create",
+            Intrinsic::ThreadJoin => "pthread_join",
         }
     }
 
@@ -42,6 +49,10 @@ impl Intrinsic {
             Intrinsic::MulOverflow => "declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)",
             Intrinsic::StackSave => "declare ptr @llvm.stacksave.p0()",
             Intrinsic::StackRestore => "declare void @llvm.stackrestore.p0(ptr)",
+            // `pthread_t` is one word on every target: an address on Apple's,
+            // an integer on Linux. Both cross as an `i64` does.
+            Intrinsic::ThreadCreate => "declare i32 @pthread_create(ptr, ptr, ptr, ptr)",
+            Intrinsic::ThreadJoin => "declare i32 @pthread_join(i64, ptr)",
         }
     }
 }
@@ -57,6 +68,20 @@ impl Used {
     /// Says that the module calls this intrinsic.
     pub fn add(&mut self, which: Intrinsic) {
         self.used.insert(which);
+    }
+
+    /// True when the module calls this one.
+    pub fn has(&self, which: Intrinsic) -> bool {
+        self.used.contains(&which)
+    }
+
+    /// The names of the functions of C among them: a symbol of the program
+    /// may not have one of these names.
+    pub fn c_names(&self) -> impl Iterator<Item = &'static str> {
+        self.used
+            .iter()
+            .map(|which| which.name())
+            .filter(|name| !name.starts_with("llvm."))
     }
 
     /// One declaration a line, in the order of [`Intrinsic`]. It is empty when

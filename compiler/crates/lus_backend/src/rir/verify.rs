@@ -23,6 +23,19 @@
 //! | `elemaddr` | a `ptr` base, any layout, an `i64` index |
 //! | `load` | a `ptr` |
 //! | `store` | a `ptr`, and any value |
+//! | `atomicload` | a `ptr`; an order of a read: `relaxed`, `acquire` or `seqcst` |
+//! | `atomicstore` | a `ptr` and an `i64`; an order of a write: `relaxed`, `release` or `seqcst` |
+//! | `atomicexchange` | a `ptr` and two `i64`; any order when the value is the one expected, an order of a read when it is not; the same variant as `less` |
+//! | `atomicadd`, `atomicsub` | a `ptr` and an `i64`; any order |
+//! | `fence` | any order but `relaxed` |
+//! | `narrow` | an `i64` |
+//! | `widen`, `byteof` | an `i8` |
+//! | `numberof`, `freeze` | a `byte` |
+//! | `address`, `expose` | a `ptr` |
+//! | `offset` | a `ptr` base, an `i64` |
+//! | `fromexposed` | an `i64` |
+//! | `threadcreate` | two `ptr`; a function the program has, with no `cycle`, that takes one `ptr` and gives nothing back |
+//! | `threadjoin` | an `i64` |
 //! | `slot` | a layout the program has |
 //! | `alloca` | a layout the program has, an `i64` count |
 //! | `call` | one argument for each parameter of the callee, of its type |
@@ -54,6 +67,8 @@
 //! field of a constructor of a variant it holds, however deep. A variant
 //! crosses as its tag and the leaves of its largest constructor, so a `Code` in
 //! any constructor reaches C just as a field of a struct does.
+//! Nor does a C type hold an `i8` or a `byte`: the C ABI this compiler
+//! writes is the one of leaves of one word.
 //! A function of the program is called with the plain convention
 //! of the emitter, C calls what it is given with its own, and LLVM makes a call
 //! under the wrong convention undefined, silently.
@@ -82,7 +97,7 @@ use std::fmt;
 
 use super::{
     BlockId, CArg, CType, DataId, Datum, End, FuncId, Function, Lay, LayoutId, LeavesError, Op,
-    Program, StringId, SymbolId, Ty, ValueId, VariantDef, VariantId,
+    Order, Program, StringId, SymbolId, Ty, ValueId, VariantDef, VariantId,
 };
 
 /// How deep one variant may nest inside another. The variant itself is level
@@ -164,6 +179,14 @@ pub enum RirErrorKind {
     JumpToTheEntry,
     /// `code` names a function that has a cycle.
     CodeInACycle(FuncId),
+    /// A C type of a symbol holds an `i8` or a `byte`, straight or inside a
+    /// struct or a variant.
+    ByteCrossesToC {
+        /// The symbol that takes it or gives it back.
+        symbol: SymbolId,
+        /// Which of its C types holds it.
+        place: CPlace,
+    },
     /// A C type of a symbol holds a code address, straight or inside a struct.
     CodeCrossesToC {
         /// The symbol that takes it or gives it back.
@@ -230,6 +253,11 @@ pub enum RirErrorKind {
     NotAnOption(VariantId),
     /// A shift by 64 or more, which no machine word has.
     ShiftTooFar(u8),
+    /// An atomic instruction at an order it does not admit (`lang.md` 4.10).
+    OrderNotAdmitted(Order),
+    /// A thread is made to run a function that does not take one address and
+    /// give nothing back.
+    NotAThreadEntry(FuncId),
     /// A `switch` names one constructor twice.
     CtorTwice {
         /// The variant being taken apart.
@@ -699,8 +727,11 @@ fn check_ctype(
             }
         }
     }
-    if holds_code(program, ctype) {
+    if holds(program, ctype, |ty| ty == Ty::Code) {
         report(errors, at, RirErrorKind::CodeCrossesToC { symbol, place });
+    }
+    if holds(program, ctype, |ty| matches!(ty, Ty::I8 | Ty::Byte)) {
+        report(errors, at, RirErrorKind::ByteCrossesToC { symbol, place });
     }
 }
 
@@ -713,11 +744,12 @@ enum Held {
     Struct(LayoutId),
 }
 
-/// True when a C type holds a code address: as its own leaf, as a leaf of the
-/// struct it names, or in a field of a constructor of a variant it holds,
-/// however deep. A variant crosses as its tag and the leaves of its largest
-/// constructor (lang.md 5), so a `Code` in any constructor reaches C.
-fn holds_code(program: &Program, ctype: CType) -> bool {
+/// True when a C type holds a scalar that `is` what is looked for: as its
+/// own leaf, as a leaf of the struct it names, or in a field of a constructor
+/// of a variant it holds, however deep. A variant crosses as its tag and the
+/// leaves of its largest constructor (lang.md 5), so a `Code` in any
+/// constructor reaches C.
+fn holds(program: &Program, ctype: CType, is: fn(Ty) -> bool) -> bool {
     let mut stack = match ctype {
         CType::Int | CType::ConstPtr => return false,
         CType::Leaf(ty) => vec![Held::Leaf(ty)],
@@ -730,8 +762,6 @@ fn holds_code(program: &Program, ctype: CType) -> bool {
     let mut layouts = vec![false; program.layouts.len()];
     while let Some(held) = stack.pop() {
         match held {
-            Held::Leaf(Ty::Code) => return true,
-            Held::Leaf(Ty::I64 | Ty::Ptr) => {}
             Held::Leaf(Ty::Variant(id)) => {
                 // An id the program does not have is out of the vector, and it
                 // is reported where it is named.
@@ -745,6 +775,11 @@ fn holds_code(program: &Program, ctype: CType) -> bool {
                     for &field in &ctor.fields {
                         stack.push(Held::Leaf(field));
                     }
+                }
+            }
+            Held::Leaf(ty) => {
+                if is(ty) {
+                    return true;
                 }
             }
             Held::Struct(id) => {
@@ -1420,6 +1455,84 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
             body.read(*to, address, site, errors);
             body.read(*value, None, site, errors);
         }
+        Op::AtomicLoad { from, order } => {
+            body.read(*from, address, site, errors);
+            if !order.of_a_read() {
+                report(errors, at, RirErrorKind::OrderNotAdmitted(*order));
+            }
+        }
+        Op::AtomicStore { to, value, order } => {
+            body.read(*to, address, site, errors);
+            body.read(*value, int, site, errors);
+            if !order.of_a_write() {
+                report(errors, at, RirErrorKind::OrderNotAdmitted(*order));
+            }
+        }
+        Op::AtomicExchange {
+            at: cell,
+            expected,
+            desired,
+            failure,
+            dec,
+            ..
+        } => {
+            body.read(*cell, address, site, errors);
+            body.read(*expected, int, site, errors);
+            body.read(*desired, int, site, errors);
+            if !failure.of_a_read() {
+                report(errors, at, RirErrorKind::OrderNotAdmitted(*failure));
+            }
+            check_decision(body, *dec, site, errors);
+        }
+        Op::AtomicAdd { at: cell, by, .. } | Op::AtomicSub { at: cell, by, .. } => {
+            body.read(*cell, address, site, errors);
+            body.read(*by, int, site, errors);
+        }
+        Op::Fence { order } => {
+            if !order.of_a_fence() {
+                report(errors, at, RirErrorKind::OrderNotAdmitted(*order));
+            }
+        }
+        Op::Narrow { a } => {
+            body.read(*a, int, site, errors);
+        }
+        Op::Widen { a } | Op::ByteOf { number: a } => {
+            body.read(*a, Some(Want::Is(Ty::I8)), site, errors);
+        }
+        Op::NumberOf { byte } | Op::Freeze { byte } => {
+            body.read(*byte, Some(Want::Is(Ty::Byte)), site, errors);
+        }
+        Op::Address { of } | Op::Expose { of } => {
+            body.read(*of, address, site, errors);
+        }
+        Op::Offset { base, by } => {
+            body.read(*base, address, site, errors);
+            body.read(*by, int, site, errors);
+        }
+        Op::FromExposed { number } => {
+            body.read(*number, int, site, errors);
+        }
+        Op::ThreadCreate { handle, entry, arg } => {
+            body.read(*handle, address, site, errors);
+            body.read(*arg, address, site, errors);
+            match body.program.function(*entry) {
+                None => report(errors, at, RirErrorKind::UnknownFunction(*entry)),
+                Some(func) => {
+                    // C calls the function through one convention, the plain
+                    // one behind it, as a code address is called.
+                    if func.cycle.is_some() {
+                        report(errors, at, RirErrorKind::CodeInACycle(*entry));
+                    }
+                    let takes: Vec<Ty> = func.params().iter().map(|(_, ty)| *ty).collect();
+                    if takes != [Ty::Ptr] || !func.results.is_empty() {
+                        report(errors, at, RirErrorKind::NotAThreadEntry(*entry));
+                    }
+                }
+            }
+        }
+        Op::ThreadJoin { thread } => {
+            body.read(*thread, int, site, errors);
+        }
         Op::Call { func, args } => {
             let Some(callee) = body.program.function(*func) else {
                 report(errors, at, RirErrorKind::UnknownFunction(*func));
@@ -1962,6 +2075,11 @@ fn write_kind(
         RirErrorKind::JumpToTheEntry => {
             out.write_str("this goes to b0, and nothing goes to the entry block")
         }
+        RirErrorKind::ByteCrossesToC { symbol, place } => write!(
+            out,
+            "{place} of the symbol {} holds an i8 or a byte, and neither crosses to C",
+            symbol_text(names, *symbol)
+        ),
         RirErrorKind::CodeCrossesToC { symbol, place } => write!(
             out,
             "{place} of the symbol {} holds a code address, and a code address may not cross to C",
@@ -2040,6 +2158,16 @@ fn write_kind(
         RirErrorKind::ShiftTooFar(by) => {
             write!(out, "a shift by {by} leaves nothing of a 64 bit word")
         }
+        RirErrorKind::NotAThreadEntry(id) => write!(
+            out,
+            "a thread runs the function {}, which does not take one ptr and give nothing back",
+            func_text(names, *id)
+        ),
+        RirErrorKind::OrderNotAdmitted(order) => write!(
+            out,
+            "this instruction does not admit the order `{}`",
+            order.text()
+        ),
         RirErrorKind::CtorTwice { variant, ctor } => write!(
             out,
             "this switch names the constructor {} of the variant {} twice",
@@ -2107,6 +2235,8 @@ impl fmt::Display for Count {
 fn ty_text(names: Option<&Program>, ty: Ty) -> String {
     match ty {
         Ty::I64 => "an i64".to_string(),
+        Ty::I8 => "an i8".to_string(),
+        Ty::Byte => "a byte".to_string(),
         Ty::Ptr => "a ptr".to_string(),
         Ty::Code => "a code address".to_string(),
         Ty::Variant(id) => format!("the variant {}", variant_text(names, id)),
