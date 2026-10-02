@@ -1,0 +1,67 @@
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+symbol exit(int)
+string s0 = "the second read is 7"
+string s1 = "the second read is stale"
+
+function main_dmain() -> () {
+b0():
+    v0 = const 0
+    v1 = slot i64
+    store v1, v0
+    v2 = slot ptr
+    store v2, v1
+    v3 = call main_dboth(v1, v2)
+    v4 = const 8
+    v5 = compare eq i64 v3, v4 : Dec
+    switch v5 { Yes => b1, No => b2 }
+b1():
+    v6 = string s0
+    v7 = callsymbol puts(v6)
+    jump b3()
+b2():
+    v8 = string s1
+    v9 = callsymbol puts(v8)
+    jump b3()
+b3():
+    call main_dtwice(v1)
+    v10 = load v1 : i64
+    callsymbol exit(v10)
+    unreachable
+}
+
+function main_dboth(v0: ptr nonnull, v1: ptr noalias readonly nonnull deref 8) -> (i64) total {
+b0(v0: ptr, v1: ptr):
+    v2 = const 1
+    store v0, v2
+    v3 = load v0 : i64
+    call main_dpoke(v1)
+    v4 = load v0 : i64
+    v5 = int addnuw i64 v3, v4
+    return v5
+}
+
+function main_dtwice(v0: ptr noalias nonnull deref 8) -> () total {
+b0(v0: ptr):
+    v1 = const 4
+    call main_dput(v0, v1)
+    v2 = const 5
+    call main_dput(v0, v2)
+    return
+}
+
+function main_dpoke(v0: ptr noalias readonly nonnull deref 8) -> () total {
+b0(v0: ptr):
+    v1 = load v0 : ptr
+    v2 = const 7
+    store v1, v2
+    return
+}
+
+function main_dput(v0: ptr noalias nonnull deref 8, v1: i64) -> () total {
+b0(v0: ptr, v1: i64):
+    store v0, v1
+    return
+}
+
+main = main_dmain
