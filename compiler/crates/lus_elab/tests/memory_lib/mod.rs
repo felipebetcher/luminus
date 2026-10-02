@@ -2,10 +2,11 @@
 //! 4.6): the library they run over, and a run from source through the
 //! elaborator, the passes over the core and the kernel.
 //!
-//! The library is four files beside this one, under the paths the checker
-//! knows its names by: `std.prelude`, `std.machine`, `std.memory` and
-//! `std.effects`, each with the declarations of the library as it writes
-//! them.
+//! The library is four files, under the paths the checker knows its names
+//! by: `std.prelude` and `std.effects` are the ones of `std/` at the root of
+//! the repository, and `std.machine` and `std.memory` are the two files
+//! beside this one, where `u64` is a declared type and `nat` takes one
+//! argument.
 //!
 //! A program that passes leaves the dump of its core in a snapshot, and a
 //! program that is refused leaves the text of its error: the code, the
@@ -23,10 +24,10 @@ use lus_testkit::{repo_root, snapshot};
 #[path = "../elab_lib/mod.rs"]
 mod elab_lib;
 
-const PRELUDE: &str = include_str!("prelude.lus");
+const PRELUDE: &str = include_str!("../../../../../std/prelude.lus");
 const MACHINE: &str = include_str!("machine.lus");
 const MEMORY: &str = include_str!("memory.lus");
-const EFFECTS: &str = include_str!("effects.lus");
+const EFFECTS: &str = include_str!("../../../../../std/effects.lus");
 
 /// The names of the library a test writes bare.
 const NAMES: &str = "\

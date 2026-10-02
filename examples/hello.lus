@@ -1,25 +1,16 @@
 // hello.lus
 // A whole program.
 //
-// main receives the host lent, and every effect takes it lent too: the order of
-// the effects is the order of the lines. The heap is opened from the host, lent
-// to what allocates and frees, and closed at the end.
+// main takes the host and gives it back, and so does every effect: the order
+// of the effects is the order of the lines (lang.md 4.2). No call writes the
+// host. It is a token, found where it is asked, and it comes back into scope
+// with no name.
 
-(Host, puts, open_heap, close_heap) = std.effects;
-vec = std.vec;
+(Host, puts) = std.effects;
 
-main = function (host: Ref Host) {
-    puts(host, text = "hello");
-    puts(host, text = "world");
-    heap = open_heap(host);
-    // No memory: there is nothing to free, so the program says so and ends.
-    .Some(value = numbers) = vec.new(state = mut heap, cap = 16, T = u64) else {
-        .None {
-            puts(host, text = "out of memory");
-            close_heap(host, heap);
-        }
-    };
-    // numbers : Vec(.Nil, T = u64). An empty Vec may be freed.
-    vec.free(state = mut heap, vector = numbers);
-    close_heap(host, heap);
+main = function (host: Host) -> (host) {
+    // A string literal is the address of its bytes, and they are read through
+    // the fact that nobody writes them (lang.md 2.11).
+    puts(text = "hello");
+    puts(text = "world");
 };

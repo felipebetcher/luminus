@@ -12,23 +12,28 @@
 // compiled once per order and its comparisons are direct calls (lang.md 4.7).
 // At u64 it is the same code as a search written for u64.
 //
+// As in the C file, the array is behind an address and its length is a number
+// beside it. The right to read it is a token, a part of the access to the
+// array, which the search takes and gives back (lang.md 2.10). It is not in
+// the program, so the search receives what bsearch receives: an address, a
+// length and a key.
+//
 // What the type says, that the other two do not:
 //   - every read is inside the array, and no check runs to make sure;
 //   - lower + (upper - lower) / 2 does not overflow, and neither does mid + 1.
 //     Neither is checked at runtime and neither wraps: `+` compiles only with
 //     the proof, and the checker finds it;
 //   - an index that comes back is in bounds and holds the key;
+//   - the array is as it was: the access comes back with the same content;
 //   - the loop ends. Writing `mid` where `mid + 1` is, the classic way to hang
 //     a binary search, does not compile: the error is lower = 0, upper = 1.
 // What it does not say: that .None means the key is absent. That needs the
 // array sorted, which the search asks for and does not use yet.
 
-vec = std.vec;
 ord = std.ord;
-Vec = std.vec.Vec;
 Ord = std.ord.Ord;
-(Region, Allocator, Heap) = std.memory;
-(Host, puts, open_heap, close_heap, exit, abort) = std.effects;
+(Ref, Access) = std.memory;
+(Host, puts, exit) = std.effects;
 
 // ---- Specification ---------------------------------------------------------
 
@@ -60,11 +65,17 @@ pub Sorted = 0 type (T: Type, less: function (a: T, b: T) -> 0 Type, items: List
 };
 
 // ---- The loop --------------------------------------------------------------
+// `values` is the address of the array, and `read` a part of the access to it,
+// which says that its cells hold `items`. Any part reads, and the access comes
+// back as it was taken. `count` is the length as a number that runs.
+//
 // The state is the two ends of the range and one fact: upper <= length. Nothing
 // is needed about `lower`: lower < upper comes from the test at the top of each
-// turn. `vector`, `items` and `key` do not change, so the body reads them from
-// outside: `vector` is a reader, copied like a `*` value (lang.md 4.6). `lower`
-// has its type written because `0` alone could be a Nat.
+// turn. `values`, `items` and `key` do not change, so the body reads them from
+// outside. `read` is captured too: a read takes it and gives it back, so it is
+// at every `self` and at every exit what it was at the entry, and no state
+// carries it (lang.md 2.14). So the loop gives what was found and nothing
+// else. `lower` has its type written because `0` alone could be a Nat.
 //
 // There are no lemmas. The three operators in the midpoint leave their equations
 // in scope, and the holes use them with the fact of the test and `upper_ok`:
@@ -72,6 +83,10 @@ pub Sorted = 0 type (T: Type, less: function (a: T, b: T) -> 0 Type, items: List
 //   lower + ... / 2     needs the sum below 2^64: it is below upper
 //   the read at mid     mid < upper <= length
 //   mid + 1             mid < upper < 2^64
+//
+// The value read is the content of its cell, by conversion (lang.md 2.10): the
+// content at `mid` is the item of `items` at that index, so `probe` is that
+// item, and the proof that `eq` gives is the one `Holds` asks.
 //
 // The loop recurses on no parameter, so the checker finds the measure itself,
 // the width of the range, from the test that leaves (lang.md 2.14). Each
@@ -82,117 +97,103 @@ pub Sorted = 0 type (T: Type, less: function (a: T, b: T) -> 0 Type, items: List
 pub binary_search = function (
     T: * Type,
     items: List(T),
-    id: Region,
-    A: 0 Allocator(id),
-    vector: Ref Vec(items, A = A),
+    values: Ref(Array(T, length(items))),
+    read: Access(values, items, part = _),
+    count: u64,
+    count_ok: Eq(nat(count), length(items)),
     key: T,
-    ord: Const Ord(T),
+    ord: const Ord(T),
     sorted: Sorted(ord.less, items),
-) -> Found(items, key) {
-    (count, same = count_ok) = vec.size(vector);
-    loop (lower: u64 = 0, upper = count, upper_ok: Le(nat(upper), length(items))) {
+) -> (found: Found(items, key), read) {
+    place: Found(items, key) = loop (
+        lower: u64 = 0,
+        upper = count,
+        upper_ok: Le(nat(upper), length(items)),
+    ) {
         .Yes = lower < upper else {
             .No { .None }
         };
         mid = lower + { upper - lower } / 2;
-        (got = found, same = found_eq) = vec.get(vector, index = mid);
-        match ord.eq(a = found, b = key) {
+        probe = values[mid];
+        match ord.eq(a = probe, b = key) {
             .Yes(proof = same) {
-                .Some(value = (index = mid, holds = .Holds(_, trans(sym(found_eq), same))))
+                .Some(value = (index = mid, holds = .Holds(_, same)))
             }
             .No {
-                match ord.lt(a = key, b = found) {
+                match ord.lt(a = key, b = probe) {
                     .Yes { self(lower, upper = mid) }
                     .No { self(lower = mid + 1, upper) }
                 }
             }
         }
-    }
+    };
+    // `read` is in scope as it was taken, and the result finds it here.
+    (found = place)
 };
 
 // ---- A program -------------------------------------------------------------
-// The main of binary_search.c: a Vec filled with the numbers of its array, and
-// the two searches, for 2 and for 5.
+// The main of binary_search.c: an array in the frame with the numbers of its
+// array, and the two searches, for 2 and for 5.
 //
 // The C array is {-31, 0, 1, 2, 2, 4, 65, 83, 99, 782}. A u64 cannot hold -31,
-// so the Vec holds the nine numbers from 0 to 782, in the same order. Shifting
-// all ten by 31 would keep the count, but then the keys would move too, and the
-// program would search for 33 and 36 and not for 2 and 5.
+// so the array holds the nine numbers from 0 to 782, in the same order.
+// Shifting all ten by 31 would keep the count, but then the keys would move
+// too, and the program would search for 33 and 36 and not for 2 and 5.
 //
 // Nothing here prints a number, so the status carries one: the index at which
 // the search found 2, or 9, which no index of nine numbers is, when it did not.
 // The search halves [0, 9) at 4, where 4 is above 2, then [0, 4) at 2, where 2
 // is. It prints `2 is found` and `5 is not found`, and exits with 2.
 
-// Pushes one number, or aborts with 1 when the Vec cannot take it.
-put = function (
-    items: List(u64),
-    host: Ref Host,
-    heap: Mut Heap,
-    vector: Mut Vec(items) -> Vec(snoc(items, item)),
-    item: u64,
-) {
-    .Yes(proof = room) = vec.grow(state = heap, vector) else {
-        .No {
-            puts(host, text = "full");
-            match abort(host, status = 1) { }
-        }
-    };
-    vec.push(vector, item);
-};
-
-main = function (host: Ref Host) {
-    heap = open_heap(host);
-    .Some(value = vector) = vec.new(state = mut heap, cap = 16, T = u64) else {
-        .None {
-            puts(host, text = "out of memory");
-            close_heap(host, heap);
-        }
-    };
-    put(host, mut heap, mut vector, item = 0);
-    put(host, mut heap, mut vector, item = 1);
-    put(host, mut heap, mut vector, item = 2);
-    put(host, mut heap, mut vector, item = 2);
-    put(host, mut heap, mut vector, item = 4);
-    put(host, mut heap, mut vector, item = 65);
-    put(host, mut heap, mut vector, item = 83);
-    put(host, mut heap, mut vector, item = 99);
-    put(host, mut heap, mut vector, item = 782);
+main = function (host: Host) -> (host) {
+    // An array is a local with an address: it lives in the frame, and its
+    // whole access is in scope from here, with no name (lang.md 2.10). Each
+    // search takes all of it and gives it back, so it is whole at the `}`,
+    // where the cell ends.
+    numbers: Array(u64, 9) = [0, 1, 2, 2, 4, 65, 83, 99, 782];
     // The numbers are in order: each step compares two literals, which the
-    // checker decides.
+    // checker decides. `items` of the search is found from this type.
     in_order: Sorted(ord.of_u64.less, [0, 1, 2, 2, 4, 65, 83, 99, 782]) =
         .Step(_, .Step(_, .Step(_, .Step(_, .Step(_, .Step(_, .Step(_, .Step(_, .One))))))));
-    two = binary_search(ref vector, key = 2, ord = ord.of_u64, sorted = in_order);
+    (found = two) = binary_search(
+        values = numbers.ref,
+        count = 9,
+        key = 2,
+        ord = ord.of_u64,
+        sorted = in_order,
+    );
     status: u64 = match two {
-        .Some(value = at) {
-            puts(host, text = "2 is found");
-            at.index
+        .Some(value = place) {
+            puts(text = "2 is found");
+            place.index
         }
         .None {
-            puts(host, text = "2 is not found");
+            puts(text = "2 is not found");
             9
         }
     };
-    five = binary_search(ref vector, key = 5, ord = ord.of_u64, sorted = in_order);
+    (found = five) = binary_search(
+        values = numbers.ref,
+        count = 9,
+        key = 5,
+        ord = ord.of_u64,
+        sorted = in_order,
+    );
     match five {
-        .Some { puts(host, text = "5 is found"); }
-        .None { puts(host, text = "5 is not found"); }
+        .Some { puts(text = "5 is found"); }
+        .None { puts(text = "5 is not found"); }
     };
-    // The numbers are copyable, so emptying the Vec is one store, and an empty
-    // Vec is freed.
-    vec.clear(mut vector);
-    vec.free(state = mut heap, vector);
-    close_heap(host, heap);
-    exit(host, status);
+    exit(status);
 };
 
 // ---- What the backend sees -------------------------------------------------
 // One turn of the loop is: compare, subtract, shift, add, load, compare, compare,
 // and on one side an increment, then a jump to the top. There is no bounds
 // check and no overflow check. The operators are instructions, not calls
-// (lang.md section 5), and so are the comparisons of the order, which are
-// direct calls to lt_u64 and eq_u64 at u64. `get` is a direct call to a
-// function whose body is one load, and inlining it is the optimizer's job, as
-// it is for a small function in C. `vector` is one address that does not
-// change, so it stays in a register. Found is a tag and an index. Holds,
-// Sorted, the measure and every proof are gone.
+// (lang.md section 5), and so is the read: one load at the offset of `mid`
+// cells from `values`, which is one address that does not change and stays in
+// a register. The comparisons of the order are direct calls to the two
+// functions of the instance, one compare each at u64, and inlining them is the
+// optimizer's job, as it is for a small function in C. `read` is a token: it
+// is in no register and no frame, and finding it is no instruction. Found is a
+// tag and an index. Holds, Sorted, the measure and every proof are gone.

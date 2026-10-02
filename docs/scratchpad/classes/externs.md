@@ -1,6 +1,6 @@
 # The externs that run
 
-Every `extern` of `lib/std/{prelude,machine,memory,device,effects,ord,trade,ghost,prophecy,invariant,atomic,threads,mutex,arc,dlist,bytes}.lus`
+Every `extern` of `std/{prelude,machine,memory,device,effects,ord,trade,ghost,prophecy,invariant,atomic,threads,mutex,arc,dlist,bytes}.lus`
 that is in the program. A row has the binders in the program, in the order of the
 declaration, each with its type, and what the call gives back in the program.
 A binder declared `tracked` or `0` is not in a row: it is not passed. A field
