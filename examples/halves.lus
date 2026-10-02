@@ -81,11 +81,12 @@ main = function (host: Host) -> (host) {
             (total = a) = threads.join(thread = worker);
             (a, b)
         }
-        .Error(reason = (back, same)) {
+        .Error(reason = (back, same = same)) {
             // No thread was made. `back` is the state that was given, so its
-            // access is the access to `left`.
-            .Refl = same;
+            // access is the access to `left`: the fields of `back` are the
+            // ones of that state.
             (values) = back;
+            .Refl = same;
             (total = a) = sum_of(values, count = 4);
             (total = b) = sum_of(values = right, count = 4);
             (a, b)

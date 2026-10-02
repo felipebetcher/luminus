@@ -100,12 +100,13 @@ error[LUS3001]: an arithmetic hole fails: this hole has to prove `Eq(nat(left), 
      = hypotheses: alive(last = last, held = guarded).some, the `some` that `(held = live)` leaves out at line 1224, atomic.fetch_sub( at = block.count.ref, by = 1, order = .Release, released = none, open = open_above(eq(a = count, b = 0), _), saw = seen_shown, did = .Unit, ).taken, took
      = counterexample: bound = 2, nat(count) = 2, nat(left) = 1
 
-error[LUS2013]: a match on a value whose type has no constructors to look at: this is a type the checker has not worked out yet, so there is nothing to look at
-  --> examples/arc_shared.lus:80:5
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `Fits(Add, from_first, from_second)`, and these numbers break it
+  --> examples/arc_shared.lus:85:13
    |
-80 |     (got = from_first) = threads.join(thread = first);
-   |     ^^^^^^^^^^^^^^^^^^
-   = what: a type the checker has not worked out yet
-   = type: ?43(host, root, open_heap(), invariant.take_mask(bound = 2), arc.new(value = 7, T = u64), one, _'10, arc.clone(arc = one), two, spare_b, arc.clone(arc = one).mask, _'9, handle_or_end(second = spare_b), b, handle_or_end(second = spare_b).host, _'8, arc.clone(arc = two), three, spare_c, arc.clone(arc = two).mask, _'7, handle_or_end(second = spare_c), c, handle_or_end(second = spare_c).host, _'6, arc.clone(arc = three), a, spare_d, arc.clone(arc = three).mask, _'5, handle_or_end(second = spare_d), d, handle_or_end(second = spare_d).host, _'4)((a))
+85 |     total = from_first + from_second + from_third + from_fourth;
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^
+   = goal: Fits(Add, from_first, from_second)
+   = hypotheses: 
+   = counterexample: nat(from_first) = 9223372036854775808, nat(from_second) = 9223372036854775808
 not checked: std.arc.clone (mentions one_more)
 11 errors

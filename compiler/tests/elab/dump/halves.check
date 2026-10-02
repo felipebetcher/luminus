@@ -9,27 +9,4 @@ error[LUS4028]: a lambda captures a fact that is not objective: nothing says tha
     = part: S
 note: the function that captures it
    --> std/ghost.lus:252:18
-
-error[LUS2002]: cannot infer: cannot infer `items`; write `items = ...`
-  --> examples/halves.lus:67:15
-   |
-67 |     (total) = sum_of(values, count = 4);
-   |               ^^^^^^^^^^^^^^^^^^^^^^^^^
-   = type: List(u64)
-   = unknown: ?3
-   = binder: items
-   = write: items = ...
-   = waiting: `state.items` = `?3(state, thread, host, root, values, state.items, state.long, state.read, _)`, `?3(state, thread, host, root, values, state.items, state.long, state.read, _'1)` = `state.items`
-note: waits on `state.items` = `?3(state, thread, host, root, values, state.items, state.long, state.read, _)`
-  --> examples/halves.lus:67:15
-note: waits on `?3(state, thread, host, root, values, state.items, state.long, state.read, _'1)` = `state.items`
-  --> examples/halves.lus:68:15
-
-error[LUS4018]: there is no access here: no `memory.Access(right, _, _)` is in scope for `read`
-  --> examples/halves.lus:80:27
-   |
-80 |             (total = b) = sum_of(values = right, count = 4);
-   |                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = binder: read
-   = request: memory.Access(right, _, _)
-3 errors
+1 error
