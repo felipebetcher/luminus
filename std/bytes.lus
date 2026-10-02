@@ -13,8 +13,8 @@
 // `from_bytes` and written with `to_bytes`: there is no union type.
 //
 // What the types say when the program runs:
-//   a function that runs   number, value, bytes_of and value_at give the word
-//                          or the eight bits they are given, and are no
+//   a function that runs   number, value, bytes_of, value_at, pack and unpack
+//                          give the bits they are given, and are no
 //                          instruction; copy_bytes is memcpy; freeze_bytes is
 //                          a load, a `freeze` and a store (lang.md section 5)
 //   a tracked function     a move of the checker: no code
@@ -226,6 +226,15 @@ pub extern Unaligned: function (T: * Type) -> * Type;
 
 pub extern unaligned_size: function (T: * Type) -> Eq(size(Unaligned(T)), size(T));
 pub extern unaligned_align: function (T: * Type) -> Eq(align(Unaligned(T)), 1);
+
+// A value as the same value at alignment 1, and back. Each runs, and is
+// nothing at runtime: the bits it is given.
+pub extern pack: function (T: * Type, item: T) -> Unaligned(T);
+pub extern unpack: function (T: * Type, item: Unaligned(T)) -> T;
+
+pub extern unpack_pack: function (T: * Type, item: T) -> Eq(unpack(item = pack(item)), item);
+pub extern pack_unpack: function (T: * Type, item: Unaligned(T))
+    -> Eq(pack(item = unpack(item)), item);
 
 // Every address is aligned for it: 1 divides every number.
 pub unaligned_at = function (T: * Type, U: Type, raw: Ref(U)) -> Aligned(Unaligned(T), raw) {

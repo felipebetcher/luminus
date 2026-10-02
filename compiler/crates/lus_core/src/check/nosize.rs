@@ -240,6 +240,14 @@ fn judge(
             if cx.signature().builtins().integer == Some(id) {
                 return integer(cx, ty, id, rec);
             }
+            // `Unaligned(T)` is the layout of `T` at alignment 1 (`lang.md`
+            // section 5): it has no size when `T` has none.
+            if cx.signature().builtins().unaligned == Some(id)
+                && let [Elim::App(args)] = spine.as_slice()
+                && let [of] = args.as_ref()
+            {
+                return judge(cx, levels, depth, of, taken, rec);
+            }
             declared(cx, id)
         }
         // Rule 2: a tuple type.
