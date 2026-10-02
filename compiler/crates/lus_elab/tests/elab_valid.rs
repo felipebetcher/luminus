@@ -45,12 +45,11 @@ fn hole(binders: &str, ty: &str, list: &str) -> String {
     format!("pub proof = function ({binders}) -> Valid({ty}, {list}) {{ _ }};\n")
 }
 
-/// The hole is decided. The kernel does not read the rule yet, and says so
-/// of the one decided hole.
+/// The hole is decided, and the kernel reads the same rule and agrees.
 fn accepted(binders: &str, ty: &str, list: &str) {
     let out = run(&hole(binders, ty, list));
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
-    assert_eq!(out.kernel, vec!["NotBuilt at ``"], "{}", out.dump);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
 }
 
 /// The hole fails with LUS3005, and the error holds each of `said`.
@@ -91,10 +90,30 @@ fn the_pieces_of_an_address_are_an_integer() {
     accepted("at: Ref(u64)", "u64", &pieces(0, 1));
 }
 
-/// A list of numbers of a length that is no number is full at every byte.
+/// A list of numbers of a length that is no number is full at every byte,
+/// and a fact in scope says how many they are.
 #[test]
 fn numbers_are_an_integer() {
-    accepted("values: List(u8)", "u64", "contents(bytes.numbers(values))");
+    accepted(
+        "values: List(u8), long: Eq(length(bytes.numbers(values)), 8)",
+        "u64",
+        "contents(bytes.numbers(values))",
+    );
+}
+
+/// The hole owes `Eq(length(bytes), size(T))` first (`lang.md` 3.5, "The
+/// length"), and nothing in scope says how many the numbers are. The
+/// checker does not ask it of a list whose length is no number and decides
+/// the hole; the kernel asks it and refuses.
+#[test]
+fn numbers_of_no_known_length_are_decided_by_the_checker_alone() {
+    let out = run(&hole(
+        "values: List(u8)",
+        "u64",
+        "contents(bytes.numbers(values))",
+    ));
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, vec!["Evidence at ``"], "{}", out.dump);
 }
 
 #[test]

@@ -234,7 +234,7 @@ fn bytes_written_over_a_cell_are_not_the_cell_again() {
 
 /// Bytes that are numbers are a `u64` with no fact that says so: the
 /// `Valid` that `as_value` owes is a hole, decided by looking at the type
-/// (`lang.md` 3.5). The kernel does not read that rule yet.
+/// (`lang.md` 3.5).
 #[test]
 fn numbers_over_a_cell_are_the_cell_again() {
     let out = passes(
@@ -249,7 +249,7 @@ fn numbers_over_a_cell_are_the_cell_again() {
          \x20   (count) = peek(at = word);\n\
          \x20   (count)\n\
          };\n",
-        &["NotBuilt at ``"],
+        &[],
     );
     assert!(out.dump.contains("as_value("), "{}", out.dump);
 }
