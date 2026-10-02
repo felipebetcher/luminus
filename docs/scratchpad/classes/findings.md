@@ -1117,7 +1117,26 @@ The library states these, and the model proves another statement or none:
 - **`lang.md` section 8 against the code, what is left**: the search
   under each case of an address that is a `match` (4.6) is not built, so
   such a request is LUS9001 and no request meets the eight scrutinees of
-  LUS9006. A read whose sides give two values, or a side that fails
+  LUS9006. A draft is `address-match-draft.patch` (applies on 285fccde):
+  a move `Kind::Case` in `moves.rs`, `cases.rs` that splits on the
+  innermost local scrutinee under each constructor (nested, up to eight),
+  finds the token at the reduced address by conversion, and binds
+  `(found, rest..) = match s { .C(..) { (token, others..) } }` in front of
+  the statement; every branch takes every token of the set, so none is
+  used in one branch only. A field type that differs by case is the head
+  they share with a `match` at each argument that differs, the request
+  type where it fits every case. The read of the one-scrutinee case goes
+  through, and the result asking `left` and `right` back splits again and
+  finds each. Then 3.1 fails with TooDeep (LUS9002) on any goal once a
+  fact in scope holds such a `match`: `PartLt(1, part_sum(match s {..},
+  match s {..}))` and even `Eq(second, first)`. `same_address` asking
+  `Eq` of an address that is such a `match` fails the same way, so the
+  draft skips that ask when either address is stuck. Left to decide: the
+  part and content of a token that a case joins (a `match` of two parts is
+  what 3.1 cannot read), the text's own example where the address is
+  stuck only through an equation (`same: Eq(larger, match ..)`), and a
+  scrutinee that is not a local. Over the real `std`, the one-scrutinee
+  program gives LUS9002 before the request is asked. A read whose sides give two values, or a side that fails
   (`Reach::Fails`), is LUS4005 and not the LUS4008 its row describes. The
   kernel refuses the proof of a split read from source ("Malformed"). At
   64 moves a request is the error it would be with no move, with no note.
