@@ -164,6 +164,34 @@ fn a_function_type_to_a_proof_or_a_type_is_zero() {
 }
 
 #[test]
+fn a_function_type_to_a_type_is_zero_whatever_it_takes() {
+    // `function (h: Heap) -> Type` is a type former: it only mentions `h`
+    // (`lang.md` 1.2). The same binder with a fact for a result runs.
+    let mut f = Fixture::new();
+    let h = f.b.written(Written::None, "h", f.heap_ty);
+    let sort = f.b.sort();
+    let family = f.b.pi(&[h], sort);
+    let h = f.b.written(Written::None, "h", f.heap_ty);
+    let once = f.b.written(Written::Once, "n", f.u64);
+    let sort = f.b.sort_of(SortClass::Many);
+    let marked = f.b.pi(&[once], sort);
+    let lemma = f.b.pi(&[h], f.region);
+    // A function that takes a value used once and gives a type former has
+    // a result of class `0`, and runs.
+    let h = f.b.written(Written::None, "h", f.heap_ty);
+    let x = f.b.written(Written::None, "x", f.u64);
+    let sort = f.b.sort();
+    let inner = f.b.pi(&[x], sort);
+    let curried = f.b.pi(&[h], inner);
+    let mut b = f.b;
+    let cx = b.take_cx();
+    assert_eq!(closed_class(&cx, family), Class4::Zero);
+    assert_eq!(closed_class(&cx, marked), Class4::Zero);
+    assert_eq!(closed_class(&cx, lemma), Class4::Many);
+    assert_eq!(closed_class(&cx, curried), Class4::Many);
+}
+
+#[test]
 fn a_closed_type_is_read_past_what_a_branch_defined() {
     // `function (T: Type, x: T) -> Region` takes nothing known to be used
     // once. A branch that defined the first local as `Heap` says nothing of

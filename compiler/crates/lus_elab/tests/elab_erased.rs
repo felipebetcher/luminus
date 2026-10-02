@@ -81,3 +81,59 @@ fn a_lambda_that_mentions_a_runtime_variable_outside_it_is_refused() {
     assert_eq!(out.codes(), Vec::<String>::new(), "{:?}", out.messages());
     assert_eq!(out.pass_codes(), vec!["LUS4004".to_string()]);
 }
+
+/// A function whose result is a type is erased whatever its binders are
+/// (`lang.md` 1.2): `Read` only mentions `state`, of a type used once, and
+/// its call stands in a type.
+#[test]
+fn a_function_to_a_type_with_a_binder_used_once_is_erased() {
+    let out = elab_lib::main(
+        "Fd = 1 type { Fd(raw: u64) };\n\
+         Read = function (state: Fd) -> Type { u64 };\n\
+         read = function (state: Fd) -> (state: Fd, got: Read(state)) {\n\
+         \x20   (state, got = 7)\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new(), "{:?}", out.messages());
+    assert_eq!(out.pass_codes(), Vec::<String>::new());
+}
+
+/// The same binder with a result of class `0` makes the function run, so a
+/// body that never uses it is LUS4001 (`lang.md` 1.2).
+#[test]
+fn a_function_to_a_fact_with_a_binder_used_once_runs() {
+    let out = elab_lib::main(
+        "Fd = 1 type { Fd(raw: u64) };\n\
+         Proof = 0 type { Proof };\n\
+         lemma = function (state: Fd) -> Proof { .Proof };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new(), "{:?}", out.messages());
+    assert_eq!(out.pass_codes(), vec!["LUS4001".to_string()]);
+}
+
+/// Only the result of the function itself is read: a function that takes a
+/// value used once and gives a function to `Type` has a result of class
+/// `0`, and runs (`lang.md` 1.2).
+#[test]
+fn a_function_that_gives_a_function_to_a_type_runs_with_a_binder_used_once() {
+    let out = elab_lib::main(
+        "Fd = 1 type { Fd(raw: u64) };\n\
+         Curried: function (state: Fd) -> function (x: u64) -> Type =\n\
+         \x20   function (state) { function (x) { u64 } };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new(), "{:?}", out.messages());
+    assert_eq!(out.pass_codes(), vec!["LUS4001".to_string()]);
+}
+
+/// `0 function` counts nothing, so a binder of a type used once writes its
+/// `0` there, on a function to `Type` too (`lang.md` 1.2).
+#[test]
+fn a_zero_function_to_a_type_with_a_binder_used_once_writes_its_zero() {
+    let out = elab_lib::main(
+        "Fd = 1 type { Fd(raw: u64) };\n\
+         Read = 0 function (state: Fd) -> Type { u64 };\n",
+    );
+    let mut codes = out.codes();
+    codes.extend(out.pass_codes());
+    assert_eq!(codes, vec!["LUS2018".to_string()], "{:?}", out.messages());
+}

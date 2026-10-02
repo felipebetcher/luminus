@@ -867,8 +867,8 @@ impl<'a, 'f> Walk<'a, 'f> {
         Ok(false)
     }
 
-    /// A function type: its written kind, or `0` when its result is of
-    /// class `0` or a sort and no binder is declared used once, and `*`
+    /// A function type: its written kind, or `0` when its result is a sort,
+    /// or is of class `0` and no binder is declared used once, and `*`
     /// otherwise (`lang.md` 1.2). A result that waits on a parameter of the
     /// former gives `Runs` of it, so that the function type is `0` at an
     /// instance where that parameter is `0`; a binder that waits on one
@@ -903,7 +903,12 @@ impl<'a, 'f> Walk<'a, 'f> {
         fresh: &[Value],
         rec: u32,
     ) -> Result<Sym, CoreError> {
-        let result = close_body(self.cx, closure, fresh, rec)?;
+        let result = force_at(self.cx, close_body(self.cx, closure, fresh, rec)?, rec)?;
+        // A function whose result is a type is a type former: no code makes
+        // a type, so it is erased whatever its binders are.
+        if matches!(result, Value::Sort(..)) {
+            return Ok(Sym::zero());
+        }
         let mut found = self.class(result, rec)?.runs();
         if found == Sym::constant(Class4::Many) {
             return Ok(found);

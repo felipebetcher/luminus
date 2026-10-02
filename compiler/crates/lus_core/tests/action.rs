@@ -541,6 +541,25 @@ fn a_function_that_takes_a_token_for_a_fact_runs_and_is_an_action() {
     )));
 }
 
+/// A function whose result is a type is erased whatever its binders are
+/// (`lang.md` 1.2): with a binder of type `Heap` it is no action, and a call
+/// of it is a term.
+#[test]
+fn a_function_that_takes_a_token_for_a_type_is_no_action() {
+    let mut w = World::new();
+    // Read = function (heap: Heap) -> Type { u64 }
+    let heap = w.t.b.written(Written::None, "heap", w.t.heap_ty);
+    let sort = w.t.b.sort();
+    let ty = w.t.b.pi(&[heap], sort);
+    let body = w.t.b.lam(&[heap], w.t.u64_ty);
+    let read = w.t.b.define("Read", ty, body);
+    let checked = w.check();
+    assert_eq!(checked.kind(read), Kind::Erased);
+    assert!(!checked.is_action(read));
+    assert!(checked.errors_of(read).is_empty());
+    assert!(!ok(action_by_type(&checked.cx, ty)));
+}
+
 /// An erased definition is no action whatever its body holds, and a call
 /// that is no term in it is LUS4021: nothing runs there.
 #[test]

@@ -39,6 +39,10 @@ const EVIDENCE: &str = "the evidence of a decided hole does not prove its goal";
 /// allow.
 const USES: &str = "the uses of a binder do not fit the class of its type";
 
+/// The reason of a refusal for a definition the kernel reads as an action
+/// and the table does not, or the other way round.
+const ACTIONS: &str = "the table of actions is wrong for this definition";
+
 /// The refusals that are known: the file, the declaration and the reason.
 ///
 /// `no_turn` of `arc.lus` takes a `turn` whose type is an `At` of a `match`
@@ -62,11 +66,20 @@ const USES: &str = "the uses of a binder do not fit the class of its type";
 /// content is asked in another spelling, equal by the steps of the contents
 /// (`lang.md` 3.1): refused as `set` is. In `set` a hole decided with those
 /// steps comes first, and its evidence is what the kernel refuses.
+///
+/// `Back` of `flag.lus` and of `mutex_counter.lus`, and `Summed` of
+/// `halves.lus`, are functions whose result is a type and that take a state
+/// of a type used once. Such a function is erased whatever its binders are
+/// (`lang.md` 1.2), so it is no action; the kernel still reads the binder
+/// as one that makes it run.
 const KNOWN: &[(&str, &str, &str)] = &[
     ("std/arc.lus", "no_turn", USES),
     ("std/vec.lus", "set", EVIDENCE),
     ("std/vec.lus", "push", MISMATCH),
     ("std/vec.lus", "free", MISMATCH),
+    ("examples/flag.lus", "Back", ACTIONS),
+    ("examples/halves.lus", "Summed", ACTIONS),
+    ("examples/mutex_counter.lus", "Back", ACTIONS),
     ("examples/widths.lus", "main", MISMATCH),
 ];
 

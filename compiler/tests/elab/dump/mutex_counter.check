@@ -17,21 +17,11 @@ error[LUS9003]: an error inside the compiler: the compiler found its own data wr
     | ^^^^^^
     = what: a core term that cannot be
 
-error[LUS4001]: usage of `name` does not match its type: `state` is used 0 times, and its binder says `1`
-  --> examples/mutex_counter.lus:40:25
+error[LUS4018]: there is no access here: no `invariant.Stake(mutex.make(flag = flag.ref, P = Counter(counter.ref), level = 1).name, 1/2)` is in scope for `stake`
+  --> examples/mutex_counter.lus:70:17
    |
-40 | Back = function (state: Worker) -> Type {
-   |                         ^^^^^^
-   = path: state
-   = mark: 1
-   = count: 0 times
-
-error[LUS4021]: a call that takes or gives a value used once stands where nothing is counted: `Back(state)` stands in a type: a call that is no term stands in code only; bind it where the program runs, and name what it gives
-  --> examples/mutex_counter.lus:47:29
-   |
-47 |     -> (host, root, result: Back(state)) {
-   |                             ^^^^^^^^^^^
-   = call: Back(state)
-   = where: a type
-not checked: mutex_counter.main (mentions add_one)
-4 errors
+70 |         state = (flag = flag.ref, counter = counter.ref, shared = fact),
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = binder: stake
+   = request: invariant.Stake(mutex.make(flag = flag.ref, P = Counter(counter.ref), level = 1).name, 1/2)
+3 errors

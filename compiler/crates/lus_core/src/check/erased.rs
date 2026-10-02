@@ -479,18 +479,32 @@ fn ghost_constant(cx: &Cx, ty: TermId) -> Result<Option<Cause>, CoreError> {
 
 /// The kind of a definition by its type (`lang.md` 1.2): a `0 function` is
 /// erased, a `tracked function` is tracked, a function type with a `mut`
-/// parameter runs, and otherwise a binder declared used once makes it run,
-/// and with none the class of the result decides, through every `Pi` of a
+/// parameter runs, a function whose result is a type is erased whatever its
+/// binders are, and otherwise a binder declared used once makes it run, and
+/// with none the class of the result decides, through every `Pi` of a
 /// curried type. The result is read under the binders before it, whose types
 /// say the class of a variable.
+///
+/// The type is closed, and it is read inside a branch too, where a local
+/// function is declared: its binders are opened past every local a branch
+/// defined, so that none is read as that local (`lang.md` 2.6).
 fn by_type(cx: &Cx, ty: TermId) -> Result<ByType, CoreError> {
     let mut value = eval_at(cx, &Env::empty(), ty, 0)?;
     let mut term = ty;
+    let base = cx.past_defs();
     let mut types: Vec<Value> = Vec::new();
-    // Whether a binder met so far is declared used once.
+    // Whether a binder met so far is declared used once, and whether one of
+    // a list before the last one opened is.
     let mut takes = false;
+    let mut took = false;
     for depth in 0..MAX_DEPTH {
-        match open_pi(cx, value, count(types.len()), depth)? {
+        let under = Lvl(base.0.saturating_add(count(types.len())));
+        let known = types.clone();
+        let lookup = move |level: Lvl| {
+            let inner = level.0.checked_sub(base.0)?;
+            known.get(inner as usize).cloned()
+        };
+        match open_pi(cx, value, under.0, depth)? {
             Opened::Function {
                 binders,
                 open,
@@ -513,23 +527,38 @@ fn by_type(cx: &Cx, ty: TermId) -> Result<ByType, CoreError> {
                     PiClass::Runs => return Ok(ByType::Runs),
                     PiClass::Computed => {}
                 }
+                took = takes;
                 for (binder, open) in binders.iter().zip(open) {
-                    takes = takes || used_once(cx, &types, binder.written, &open.ty)?.is_some();
+                    let known = types.clone();
+                    let lookup = move |level: Lvl| {
+                        let inner = level.0.checked_sub(base.0)?;
+                        known.get(inner as usize).cloned()
+                    };
+                    let here = Lvl(base.0.saturating_add(count(types.len())));
+                    let locals = class::Locals::Lookup(here, &lookup);
+                    takes =
+                        takes || used_once_under(cx, locals, binder.written, &open.ty)?.is_some();
                     types.push(open.ty);
                 }
                 term = result;
                 value = next;
             }
+            // A function whose result is a type is a type former: it only
+            // mentions its binders, so one used once does not make it run.
+            // A function that takes a value used once and gives such a
+            // function has a result of class `0`, and runs.
+            Opened::Done(Value::Sort(..)) if !took => {
+                return Ok(ByType::Erased(a_type(cx, ty)));
+            }
             _ if takes => return Ok(ByType::Runs),
-            // Rule 3 of `lang.md` 1.3: a definition that gives a type is only
-            // usable in type positions.
-            Opened::Done(Value::Sort(..)) => return Ok(ByType::Erased(a_type(cx, ty))),
             Opened::Done(result) => {
-                return Ok(match class_of(cx, class::Locals::Types(&types), &result)? {
-                    Class4::Zero => ByType::Erased(cause_at(cx, term, ty, A_ZERO_RESULT)),
-                    Class4::One | Class4::Many | Class4::Tracked => ByType::Runs,
-                    Class4::Unknown => ByType::Tried,
-                });
+                return Ok(
+                    match class_of(cx, class::Locals::Lookup(under, &lookup), &result)? {
+                        Class4::Zero => ByType::Erased(cause_at(cx, term, ty, A_ZERO_RESULT)),
+                        Class4::One | Class4::Many | Class4::Tracked => ByType::Runs,
+                        Class4::Unknown => ByType::Tried,
+                    },
+                );
             }
         }
     }

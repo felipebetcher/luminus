@@ -112,7 +112,8 @@ pub fn global_is_action(info: &CheckInfo, id: GlobalId) -> bool {
 /// Whether a function of this type is an action by its type alone: it runs
 /// or is tracked, and a binder or the result is declared used once, through
 /// every `Pi` of a curried type. A `0 function` counts nothing and is none;
-/// neither is what its type erases, which has no such binder. A type that
+/// neither is what its type erases: a function whose result is a type,
+/// whatever its binders are, and one that has no such binder. A type that
 /// is no function type is the type of no call.
 pub fn action_by_type(cx: &Cx, ty: TermId) -> Result<bool, CoreError> {
     let value = eval_at(cx, &Env::empty(), ty, 0)?;
@@ -167,6 +168,12 @@ pub fn acts_by_type(
         let vars: Vec<Value> = (0..binders.len())
             .map(|at| Value::var(Lvl(under.0.saturating_add(count(at)))))
             .collect();
+        let result = force_at(cx, close_body(cx, &closure, &vars, step)?, step)?;
+        // A function whose result is a type is erased whatever its binders
+        // are (`lang.md` 1.2): it only mentions them, and counts nothing.
+        if class == PiClass::Computed && matches!(result, Value::Sort(..)) {
+            return Ok(false);
+        }
         let opened = open_telescope(cx, &closure, &vars, step)?;
         for (binder, open) in binders.iter().zip(opened) {
             let known = types.clone();
@@ -181,7 +188,7 @@ pub fn acts_by_type(
             }
             types.push(open.ty);
         }
-        value = force_at(cx, close_body(cx, &closure, &vars, step)?, step)?;
+        value = result;
     }
     // A type nested that deep is one no source wrote.
     Err(CoreError::TooDeep)
