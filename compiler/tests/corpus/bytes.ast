@@ -981,6 +981,54 @@
                         (name numbers)
                         (arg
                           (name values))))))))))))))
+(def (pub) Plain
+  (function
+    (binder T
+      (type
+        (type)))
+    (result
+      (mark 0
+        (type)))
+    (body
+      (block
+        (tail
+          (function
+            (binder values
+              (type
+                (call
+                  (name List)
+                  (arg
+                    (name u8)))))
+            (binder long
+              (type
+                (call
+                  (name Eq)
+                  (arg
+                    (call
+                      (name length)
+                      (arg
+                        (call
+                          (name numbers)
+                          (arg
+                            (name values))))))
+                  (arg
+                    (call
+                      (name size)
+                      (arg
+                        (name T)))))))
+            (result
+              (call
+                (name Valid)
+                (arg
+                  (name T))
+                (arg
+                  (call
+                    (name contents)
+                    (arg
+                      (call
+                        (name numbers)
+                        (arg
+                          (name values))))))))))))))
 (extern (pub) Unaligned
   (type
     (function

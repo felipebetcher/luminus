@@ -9,6 +9,13 @@
   (path
     (name std)
     memory))
+(let
+  (tuple
+    (field_pat
+      (name Plain)))
+  (path
+    (name std)
+    bytes))
 (extern (pub) Device
   (type
     (function
@@ -53,6 +60,12 @@
               (name at))
             (arg
               (name part)))))
+      (binder plain
+        (type
+          (call
+            (name Plain)
+            (arg
+              (name T)))))
       (result
         (tuple_type
           (binder got

@@ -628,9 +628,9 @@ model builds after each. Step 5 moves the types to bytes while the
 machine still lets a word in a cell, which no type puts there. Step 7
 closes that.
 
-**What the library owes.** Three things found while the design was
-written. The library was changed for each: an extern for the first and the
-second, and the rule of `Valid` for the third.
+**What the library owes.** Four things found while the design was
+written. The library was changed for each: an extern for the first, the
+second and the fourth, and the rule of `Valid` for the third.
 
 - **`index`, `slice` and the address of a field take no access**, and
   each adds to a number. `with_address(at, a)` gave a `Ref` at any `a`
@@ -686,6 +686,16 @@ second, and the rule of `Valid` for the third.
   its size. The model will ask the same in its reading of `Valid` at
   `Ref(T)`: that a cell of `T` at the number of the address ends below
   `2^64`. That reading is not written yet.
+
+- **`device.read` gave any bits at any type.** The model has no
+  register, so it has no lemma of `read`. Any reading of it gives bits
+  that the program did not write, and at `T = Ref(U)` those are a `Ref`
+  with no bound, and at a type with a tag a tag of no constructor.
+  `read` now takes `plain: Plain(T)`, a definition of `bytes.lus`: every
+  list of `size(T)` numbers is `Valid` at `T` (`lang.md` 3.5). So the
+  lemma the model owes for `read` is over a list of numbers and the
+  reading of `Valid`, and gives `from_bytes` of them. `write` is
+  unchanged.
 
 **How far.** Steps 1 to 4 are done. `in_block`, the mark of a cell, says
 that its block ends below `2^64` (`in_block_number`), and `placed` gives

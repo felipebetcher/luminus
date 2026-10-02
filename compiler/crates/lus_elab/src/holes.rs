@@ -70,7 +70,7 @@ use lus_core::signature::Builtins;
 use lus_core::store::{Evidence, LexCase, Refutation};
 use lus_core::strict::variables_named;
 use lus_core::term::{Binder, DecidedData, PiClass, SortClass, Term, Written};
-use lus_core::valid::{Bound, Fails, Found, Leaf, Length, Valid, Why, valid, valid_of};
+use lus_core::valid::{Bound, Fails, Found, Leaf, Length, Placed, Valid, Why, valid, valid_of};
 use lus_core::value::{Args, Elim, Env, Head, UnfoldHead, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_decide::cells::{self, ContentNames};
@@ -1758,6 +1758,20 @@ impl Decide<'_> {
             Why::Long(size) => {
                 let size = counted(*size);
                 format!("the type has {size}, and no rule reads {byte}")
+            }
+            Why::NoPlaceOf(from, what) => {
+                let from = self.show(cx, scope, from)?;
+                let asks = match what {
+                    Placed::Address => "the eight pieces of one address",
+                    Placed::Tag => "a tag, read from closed numbers",
+                    Placed::Word => {
+                        "the word of a type of one word, the pieces of one address or zeros"
+                    }
+                };
+                format!(
+                    "the length of `{from}` is no number, so the place of each byte past it \
+                     is not known, and the type asks {asks}{stands}"
+                )
             }
             Why::NoPlace(from) => {
                 let from = self.show(cx, scope, from)?;

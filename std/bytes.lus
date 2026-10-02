@@ -219,6 +219,17 @@ pub extern freeze_bytes: function (
     access: Access(at, contents(numbers(values))),
 );
 
+// Plain(T) says that every list of size(T) numbers is a value of T: an
+// integer type, Byte, an Unaligned of one, and an array, a tuple or a record
+// of those. No address, no tag and no function is in it. It is what a source
+// of bits that the program does not control owes, as a register of the
+// hardware is (lang.md 3.5, 4.2). A hole fills it, by the rules of Valid, and
+// a generic function takes it as a premise and passes it on.
+pub Plain = function (T: Type) -> 0 Type {
+    function (values: List(u8), long: Eq(length(numbers(values)), size(T)))
+        -> Valid(T, contents(numbers(values)))
+};
+
 // ---- Packed data -----------------------------------------------------------
 // Unaligned(T) is T at alignment 1: the same bytes, at any address. Bytes are
 // Valid at Unaligned(T) when they are at T (lang.md 3.5).

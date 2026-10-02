@@ -149,6 +149,18 @@ pub enum Found {
     OtherPiece,
 }
 
+/// What a type asks of bytes that is read at a place, and of no bytes
+/// whose place is not known.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Placed {
+    /// The pieces of an address: a `Ref`.
+    Address,
+    /// A tag.
+    Tag,
+    /// The word of a type of the one-word shape.
+    Word,
+}
+
 /// Why a reading stopped.
 #[derive(Clone, Debug)]
 pub enum Why {
@@ -170,6 +182,8 @@ pub enum Why {
     /// The length of this part of the bytes is no number, so the place of
     /// each byte after it is not known.
     NoPlace(Value),
+    /// The same, where the type asks there what is read at a place.
+    NoPlaceOf(Value, Placed),
     /// The type is, or holds, a function type.
     Function,
     /// A field is erased.
@@ -1733,12 +1747,17 @@ impl Judge<'_> {
         // a place.
         let placed = |need: Need| !matches!(need, Need::Full(_) | Need::Free);
         if let Some(address) = asked().find(|asked| placed(asked.need))
-            && let Some(why) = no_place()
+            && let Some(run) = rest.first()
         {
+            let what = match address.need {
+                Need::Tag(_) => Placed::Tag,
+                Need::Word(_) => Placed::Word,
+                _ => Placed::Address,
+            };
             return Valid::Open(Fails {
                 path: address.path.clone(),
                 byte: None,
-                why,
+                why: Why::NoPlaceOf(run.from.clone(), what),
             });
         }
         let free = asked().any(|asked| asked.need == Need::Free);

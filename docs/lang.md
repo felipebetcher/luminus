@@ -4809,6 +4809,31 @@ union, and a `Ref` in a record copied by its bytes owe the bound here.
 `from_to_bytes` asks `Valid` of `to_bytes(item)` at the type of `item`, which
 is the first case at every address in it.
 
+**`Plain`.** `Plain(T)` of `bytes.lus` says that every list of `size(T)`
+numbers is a value of `T`:
+
+```
+pub Plain = function (T: Type) -> 0 Type {
+    function (values: List(u8), long: Eq(length(numbers(values)), size(T)))
+        -> Valid(T, contents(numbers(values)))
+};
+```
+
+It is a definition, and no judgment of its own: a hole of that type is the
+hole of `Valid` under the two binders, with `long` in scope for the length
+(below), and the kernel decides it as it decides any `Valid`. The bytes are
+full, of numbers that are not known, and none has a place. So the hole is
+decided when `T` asks no more of each byte than to be full or free: an integer
+type, `Byte`, an `Unaligned` of one, and an array, a tuple or a record of
+those, with their padding. It fails at a `Ref` and at a type of the one-word
+shape, since a number is no address; at a type with a tag, since the tag is
+read from closed numbers; at a function type; at a field that is erased or
+tracked; and at a type whose layout is not known. The error is LUS3005, and
+says what the type asks there. A type variable has no `Plain` by a hole: a
+generic function takes it as a premise, and a fact of that type in scope is
+passed by name. It is what a source of bits that the program does not control
+owes: `device.read` takes it (section 4.2).
+
 **The length.** The hole owes `Eq(length(bytes), size(T))` first, a goal of
 3.1 with the hypotheses in scope: a list that is short or long fails there,
 and so does one whose length 3.1 does not decide. The length is read off the
@@ -5231,7 +5256,8 @@ access: it gives its `Frozen` wherever its address is made (section 2.15).
 ```
 pub extern Device: function (T: Type, at: Ref(T), part: Part = 1) -> tracked Type;
 
-pub extern read: function (T: * Type, at: Ref(T), part: Part, device: Device(at, part))
+pub extern read: function (T: * Type, at: Ref(T), part: Part, device: Device(at, part),
+                           plain: Plain(T))
     -> (got: T, device);
 
 pub extern write: function (T: * Type, at: Ref(T), part: Part, device: Device(at, part), value: T)
@@ -5250,7 +5276,19 @@ part of it and give it back. They are volatile: each is a load or a store
 that is kept as it is written (section 5). A value read has no fact: the
 result says nothing of `got`, since the hardware changes the cell.
 `device.read` is no function of its arguments, so it takes a token (rule 6
-of 1.3). A `Device` has a part and no content, and no `Access` is at a
+of 1.3).
+
+The hardware gives any bits, so a register is read at a type of which every
+list of `size(T)` numbers is a value: `plain: Plain(T)` of `bytes.lus`
+(section 3.5). It is an integer type, `Byte`, an `Unaligned` of one, and an
+array, a tuple or a record of those. A `Ref`, a type with a tag, a type of the
+one-word shape and a function type are none: `device.read` at one is LUS3005.
+`plain` is erased, and a call leaves it to the checker. A function that reads
+at a type variable takes `plain: Plain(T)` and passes it on, `device.read(at,
+plain = plain)`. `device.write` asks nothing of `T`: it stores a value that
+the program has, and the hardware reads its bytes as numbers.
+
+A `Device` has a part and no content, and no `Access` is at a
 declared value: `UART0.deref` is LUS4018. A `Device` is cut by field, by
 range and by part, as an access is (section 4.6): a block of registers is
 one record, declared once, and the `Device` of one register is cut from the
@@ -5630,7 +5668,10 @@ fields in the program: all of them, at one part, which is the part of the
 `Device` the mend gives. A record with no field in the program is not cut:
 its mend would make a `Device` from nothing. Each piece is a `Device`, so
 `main` may leave it (section 4.2). A `Device` is cut by range as an access
-is, with no content to spell.
+is, with no content to spell. The cut says nothing of what a register is read
+at: `device.read` asks `Plain` of the type of the piece it reads, so a field
+that is an address is not read, and the fields beside it are. Where the record
+is `Plain`, each field in the program and each element is.
 
 The pieces of a cut stay in scope as tokens with no name. They are mended
 into what they were cut from where it is asked: the access to an array where
@@ -7772,7 +7813,7 @@ All of it is `extern` declarations plus definitions. The library is in
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
 | `atomic.lus` | `Order`, `Reads`, `Writes`; `View`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add`, `seq_fetch_sub` (section 4.10) |
-| `bytes.lus` | `Byte`, `number`, `piece`, `value`, `value_number`; `to_bytes`, `bytes_len`, `content_bytes`, `Valid`, `from_bytes`, `from_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the three moves of the checker `as_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`, `freeze_bytes`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
+| `bytes.lus` | `Byte`, `number`, `piece`, `value`, `value_number`; `to_bytes`, `bytes_len`, `content_bytes`, `Valid`, `from_bytes`, `from_to_bytes`, `Plain`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the three moves of the checker `as_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`, `freeze_bytes`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
 | `device.lus` | `Device`, `read`, `write`, `split_device`, `join_device` (section 4.2) |
 | `dlist.lus` | a doubly linked list of `u64`: `DList`, with `empty`, `free`, `push_front`, `pop_front`, `push_back` and `pop_back`. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the `Alloc` of every node are in a list that the header holds `tracked`, so the header is two words and a node three |
 | `mutex.lus` | a mutex over a flag and a cell. The flag is an atomic cell whose rule makes 0 `.Open` and every other value `.Held`. Its `Cell` is in an `.Atomic` invariant, with what the mutex protects, a token of some type `P`, under the view of the write of 0, while the mutex is free. `rule`, the rule of the flag; `Guarded`, what a state of the flag guards; `Inside`, the content of the invariant; `Guard`, the `Turn` of the flag with the `In` of the write that took the mutex; `make`; `lock`, a compare and exchange at `.Acquire` in a loop, which gives the `P` and the guard; `unlock`, which takes the guard and the `P`, and is a store at `.Release`; `cancel`, which takes the whole `Stake` and the whole `Seen`, and gives the access to the flag back, with what it guarded; `was_free` and `was_taken`, which take that apart by whether the flag held 0 (section 4.10) |

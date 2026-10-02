@@ -771,6 +771,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **An address in a field that no term names is read at no larger type.** The goal of the bound names the address, and `to_bytes(item)` of a record that is a variable names only the record. The comparison of the two sizes needs no term and still reads it, so a record read with a `Ref(u8)` where it had a `Ref(u64)` stands, and at its own type the bytes of a value are `Valid` whole. Rejected: a projection written by the checker to name the field, which a nested record, an array and an `Unaligned` each need a form for, for a read that a field step and a fact already do.
 
+**`Plain` is `Valid` at every list of numbers, and a definition.** A register read at any `T` gives a null `Ref` at `T = Ref(U)`, and a tag of no constructor at a type with a tag: the hardware gives any bits. What the read owes is that every list of `size(T)` numbers is a value of `T`, and 3.5 already reads a type against bytes whose numbers are not known. So the premise is that statement, written with `Valid` under two binders, and the hole of `Valid` decides it with no rule added: the checker and the kernel have one judgment on bytes, not two that must agree. Rejected: a new judgment `Plain` with its own walk over the type, which states the layout rules a second time in each checker; `T: * Type` restricted by a sort, which no sort says; a fact on the result, `Valid` of the bytes read, which lets the read give a `Ref` and asks the proof after the value exists.
+
 **An erased or a tracked field fails the hole.** It has no bytes, so no list of bytes is a value of a type that needs one. Rejected: skipping the field, which builds a token or a proof from bytes.
 
 **The tag is read from closed numbers.** A `match` jumps on the tag, so bytes that are a value of a tagged type name one constructor, and the checker must know which to read the fields. Full bytes of unknown numbers may be a number no constructor has. Rejected: a hypothesis `Lt(n, k)` on the number of the tag, which would choose the layout of the fields by a case split over every constructor; it can be added as a reading of the same rule and no program asks it.
@@ -1134,6 +1136,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 **A generic `pub` definition of the root module is not a symbol.** It has as many C types as instances, or none when nothing calls it. Rejected: exporting one chosen instance, which picks for the program; an error, which forbids a generic helper beside `main`.
 
 **`main` has one type, LUS6005.** Every effect takes the `Host`, and the C runtime has nothing else to give.
+
+**`device.read` asks `Plain` of its type, and `device.write` asks nothing.** A read makes a value of `T` from bits the program did not write (3.5). A write stores a value the program has: the register takes its bytes, a piece of an address as that byte of its number, and nothing in the program is made from them. An address written to a register and read back is a number, and a number is no `Ref`. Rejected: `Plain` on the type of a `Device`, which refuses a block of registers with one field the program only writes.
 
 **`device.read` and `device.write` are volatile.** Hardware changes the cell, so no load or store is kept or dropped.
 

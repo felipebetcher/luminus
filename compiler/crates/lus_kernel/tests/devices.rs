@@ -21,6 +21,7 @@ const MACHINE: &str = include_str!("../../../../std/machine.lus");
 const MEMORY: &str = include_str!("../../../../std/memory.lus");
 const EFFECTS: &str = include_str!("../../../../std/effects.lus");
 const DEVICE: &str = include_str!("../../../../std/device.lus");
+const BYTES: &str = include_str!("../../../../std/bytes.lus");
 
 /// Two registers, a function that takes the `Device` of one and gives it
 /// back, two functions that a test rewrites, and `main`.
@@ -108,6 +109,7 @@ fn kernel_says_of(text: &str, change: Change) -> Vec<(String, Why)> {
         ("lib/machine.lus", MACHINE),
         ("lib/memory.lus", MEMORY),
         ("lib/effects.lus", EFFECTS),
+        ("lib/bytes.lus", BYTES),
         ("lib/device.lus", DEVICE),
         ("main.lus", text),
     ]);
