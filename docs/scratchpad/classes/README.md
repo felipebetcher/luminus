@@ -1082,6 +1082,63 @@ Step 0 writes each of these.
   a `Place` in section 5 and on a lend of class `1` go with the text they
   spoke of.
 
+## The order of the work
+
+This section replaces the order of the steps below. The steps still say
+what each part of the work is; they are no longer done in their numbers.
+
+What was wrong with the first order: every feature was written in every
+layer at once (the text, the library, the core, the kernel, the backend,
+the model) before one program of the new language ran; each rule was
+written four times while it still changed; the compiler carried two
+languages to keep old tests green; and everything waited for the part of
+the elaborator that finds tokens and writes the moves of memory by itself.
+
+The order now:
+
+1. **The old language goes first.** The library of `lib/` becomes `std/`
+   and `examples/`. Lends, `Ptr`, twins, the old passes of lends and of
+   contents, their tests and their fixtures are deleted from every crate,
+   and the switch `resources_act` is on. A test of the old language is
+   deleted, not ported, unless it tests something the new language keeps
+   and its port is a few lines. Git is the archive. From here on the gate
+   is `check.sh` with no known failure.
+2. **The explicit language first.** A token is a value like another and a
+   move of memory is a call of a function of `memory.lus`. Where the
+   elaborator already finds a token or writes a move, it keeps doing so.
+   Where it does not, the program writes the token and the call by hand,
+   and no work goes into making the search find it until the slice that
+   needs it is closed. The search is a layer that writes the same explicit
+   term, turned on one feature at a time, after.
+3. **Slices, each one from source to a program that runs.** A slice is done
+   when its files pass `lus check` with the kernel, build, and print their
+   `.expected` both ways. Each slice takes from each layer only what its
+   programs use.
+   - Slice 1: `hello.lus` and `binary_search.lus`, with `prelude`,
+     `machine`, `memory`, `effects`, `ord`.
+   - Slice 2: `vec.lus` and `chain.lus`, with `trade`, and the examples of
+     memory: `tagged`, `exposed`, `counter`, `table`, `words`, `widths`,
+     `files`.
+   - Slice 3: threads with no shared cell: `threads.lus`, `halves.lus`.
+   - Slice 4: invariants and atomics at `.AcquireRelease`: `invariant`,
+     `atomic`, `mutex`, `mutex_counter`, `flag`.
+   - Slice 5: ghost state and `.Relaxed`: `ghost`, `arc`, `arc_shared`,
+     `dlist`.
+   - Slice 6: what no program above used: `prophecy`, `.Sequential`,
+     `device`, `Unaligned`, the checker's memory, what LLVM is told.
+4. **What no program of the open slice uses waits**, in the text and in the
+   library, with no code.
+5. **The model follows.** It proves the statements of a slice after the
+   slice is closed, as the library has them then. Until then it stands as
+   it is.
+6. **The search, then the close.** With the slices closed, the search is
+   widened where the library is most verbose, each feature against the
+   explicit term it replaces; then the corpus, `compiler.md`, and this
+   folder is deleted.
+
+One lane at a time owns the elaborator. The kernel and the backend work
+beside it only on what the open slice needs.
+
 ## Plan of action
 
 ### How the work is done
