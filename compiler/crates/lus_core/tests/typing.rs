@@ -2938,6 +2938,46 @@ fn a_list_literal_of_another_length_is_no_array() {
     assert_eq!(found.err(), Some(CoreError::Malformed));
 }
 
+fn empty_cells(c: &mut Cells, count: usize) -> TermId {
+    let cell = c.m.cell_of(c.m.u64_ty);
+    let items: Vec<TermId> = (0..count).map(|_| c.m.uninit_of(c.m.u64_ty)).collect();
+    c.m.b.list(cell, &items)
+}
+
+/// The type of the list of the one item `item`, written at the element
+/// type `Array(u64, 2)`: the item is checked against the array.
+fn as_an_array_of_two(item: impl FnOnce(&mut Cells) -> TermId) -> Result<Value, CoreError> {
+    let mut c = cells();
+    let two = c.m.b.nat_lit(2);
+    let array = c.m.b.array(c.m.u64_ty, two);
+    let item = item(&mut c);
+    let list = c.m.b.list(array, &[item]);
+    let (mut cx, mut levels, mut locals) = twin_scope(c, &[]);
+    type_of(&mut cx, &mut levels, &mut locals, list)
+}
+
+#[test]
+fn a_list_of_contents_is_an_array_only_at_its_length() {
+    // `lang.md` 2.10: an erased `Array(T, n)` is a `List(Content(T))` of
+    // length `n`.
+    assert_eq!(as_an_array_of_two(|c| empty_cells(c, 2)).err(), None);
+    let found = as_an_array_of_two(|c| empty_cells(c, 3));
+    assert_eq!(found.err(), Some(CoreError::Malformed));
+    let found = as_an_array_of_two(|c| empty_cells(c, 0));
+    assert_eq!(found.err(), Some(CoreError::Malformed));
+    // A list whose length nothing decides is no array.
+    let found = as_an_array_of_two(|c| {
+        let cell = c.m.cell_of(c.m.u64_ty);
+        let cells = c.m.list_of(cell);
+        let two = empty_cells(c, 2);
+        let body = c.m.b.var(0);
+        let opaque = c.m.b.binder(Mark::Many, "cells", cells);
+        let held = c.m.b.lam(&[opaque], body);
+        c.m.b.app(held, &[two])
+    });
+    assert_eq!(found.err(), Some(CoreError::Malformed));
+}
+
 /// Whether the two tuple types, each closed, have one layout.
 fn one_layout(build: impl FnOnce(&mut Cells) -> (TermId, TermId)) -> bool {
     let mut c = cells();

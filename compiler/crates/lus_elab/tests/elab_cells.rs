@@ -316,10 +316,16 @@ fn uninit_stands_only_where_a_content_is_asked() {
 #[test]
 fn a_list_where_a_list_of_contents_is_asked_is_its_contents() {
     let out = with_memory(
-        "pub f = function (xs: 0 List(u64), a: 0 Array(u64, 2), is: Eq(a, xs)) {};\n\
+        "pub f = function (xs: 0 List(u64), two: Eq(length(xs), 2), a: 0 Array(u64, 2), is: Eq(a, xs)) {};\n\
          pub g = function (a: 0 Array(u64, 2), is: Eq(a, [1, 2])) {};\n",
     );
     assert_eq!(messages(&out), Vec::new());
+    // The items are as many as the cells, or they are no content of the array.
+    let out =
+        with_memory("pub f = function (xs: 0 List(u64), a: 0 Array(u64, 2), is: Eq(a, xs)) {};\n");
+    assert_eq!(out.codes(), vec!["LUS2001".to_string()]);
+    let out = with_memory("pub g = function (a: 0 Array(u64, 2), is: Eq(a, [1, 2, 3])) {};\n");
+    assert_eq!(out.codes(), vec!["LUS2001".to_string()]);
     let out =
         with_memory("pub f = function (xs: 0 List(Node), a: 0 Array(u64, 2), is: Eq(a, xs)) {};\n");
     assert_eq!(out.codes(), vec!["LUS2001".to_string()]);
@@ -336,6 +342,34 @@ fn a_ghost_array_is_its_content() {
     let out = with_memory(
         "pub extern array_len: 0 function (T: Type, n: Nat, a: Array(T, n)) -> Eq(length(a), n);\n",
     );
+    assert_eq!(out.codes(), vec!["LUS2001".to_string()]);
+}
+
+/// A list stands for an erased `Array(T, n)` only when it has `n` items
+/// (`lang.md` 2.10): `array_len` of a shorter list would prove a false
+/// equation.
+#[test]
+fn a_list_of_another_length_is_no_content_of_the_array() {
+    const LEN: &str = "pub extern array_len: 0 function (T: Type, n: Nat, a: 0 Array(T, n)) -> Eq(length(a), n);\n";
+    let out = with_memory(&format!(
+        "{LEN}\
+         pub worse = 0 function () -> Eq(length(.Nil, T = Content(u64)), 5) {{ array_len(.Nil, T = u64, n = 5) }};\n\
+         pub absurd = 0 function () -> Eq(Nat.Zero, 5) {{ worse() }};\n",
+    ));
+    assert_eq!(out.codes(), vec!["LUS2001".to_string()]);
+    // The list written out, the count of a repeat, and a length a proof in
+    // scope gives.
+    let out = with_memory(&format!(
+        "{LEN}\
+         pub two = 0 function () -> Eq(length(.Cons(.Uninit, .Cons(.Uninit, .Nil)), T = Content(u64)), 2) {{ array_len(.Cons(.Uninit, .Cons(.Uninit, .Nil)), T = u64, n = 2) }};\n\
+         pub many = 0 function (k: Nat) -> Eq(length([.Uninit; k], T = Content(u64)), k) {{ array_len([.Uninit; k], T = u64, n = k) }};\n\
+         pub known = 0 function (xs: List(Content(u64)), k: Nat, is: Eq(length(xs), k)) -> Eq(length(xs), k) {{ array_len(xs, T = u64, n = k) }};\n",
+    ));
+    assert_eq!(messages(&out), Vec::new());
+    let out = with_memory(&format!(
+        "{LEN}\
+         pub unknown = 0 function (xs: List(Content(u64)), k: Nat) -> Eq(length(xs), k) {{ array_len(xs, T = u64, n = k) }};\n",
+    ));
     assert_eq!(out.codes(), vec!["LUS2001".to_string()]);
 }
 

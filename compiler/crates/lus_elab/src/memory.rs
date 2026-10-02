@@ -15,6 +15,7 @@
 use std::rc::Rc;
 
 use lus_core::class::Class4;
+use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
 use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TermId};
 use lus_core::nat::BigUint;
@@ -127,12 +128,12 @@ pub fn part_literal(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<Optio
 
 // ---- the content of an array -------------------------------------------------------
 
-/// `List(Content(T))` for an `Array(T, n)` that is expected in an erased
-/// position: there an array is the list of the contents of its cells
-/// (`lang.md` 2.10). `None` for any other type, where the program runs, and
-/// in a library that keeps the cells of `places.rs`.
-pub fn content_of_array(ctx: &mut Ctx, expected: &Value) -> Elab<Option<Value>> {
-    if ctx.position() != Position::Erased || !addresses_are_values(ctx) {
+/// `List(Content(T))` and `n` for an `Array(T, n)` that is expected in an
+/// erased position: there an array is the list of the contents of its
+/// cells, a list of length `n` (`lang.md` 2.10). `None` for any other type
+/// and where the program runs.
+pub fn content_of_array(ctx: &mut Ctx, expected: &Value) -> Elab<Option<(Value, Value)>> {
+    if ctx.position() != Position::Erased {
         return Ok(None);
     }
     let Value::Array(parts) = ctx.force(expected)? else {
@@ -143,7 +144,112 @@ pub fn content_of_array(ctx: &mut Ctx, expected: &Value) -> Elab<Option<Value>> 
         return Ok(None);
     };
     let cell = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
+    let cells = Value::TypeCon(list, Rc::from(vec![cell]));
+    Ok(Some((cells, parts.1.clone())))
+}
+
+/// `List(Content(T))` for an erased value of type `Array(T, n)` that is
+/// given where no array is asked: it is the list of the contents of its
+/// cells there (`lang.md` 2.10). A local that runs is no list.
+pub fn array_as_content(ctx: &mut Ctx, term: TermId, found: &Value) -> Elab<Option<Value>> {
+    if ctx.position() != Position::Erased {
+        return Ok(None);
+    }
+    let Value::Array(parts) = ctx.force(found)? else {
+        return Ok(None);
+    };
+    if let Some(Term::Var(index)) = ctx.cx().store().term(term)
+        && let Some(level) = ctx.depth().0.checked_sub(index.0 + 1)
+        && let Some(local) = ctx.local_at(Lvl(level))
+        && local.mark != Some(Mark::Erased)
+    {
+        return Ok(None);
+    }
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(list), Some(content)) = (builtins.list, builtins.content) else {
+        return Ok(None);
+    };
+    let cell = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
     Ok(Some(Value::TypeCon(list, Rc::from(vec![cell]))))
+}
+
+/// Whether a list given where an `Array(T, n)` is asked has `n` items
+/// (`lang.md` 2.10): the items of a list written out, the count of
+/// `[e; n]`, or `length` of it, which converts with `n` or is equal to it by
+/// a proof in scope. `cells` is the type of the list.
+pub fn has_the_length(ctx: &mut Ctx, term: TermId, cells: &Value, len: &Value) -> Elab<bool> {
+    let origin = Origin::CHECKER;
+    let mut lengths = Vec::new();
+    match ctx.cx().store().term(term) {
+        Some(Term::List(_, items)) => {
+            let count = ctx.cx().store().terms(items).len();
+            lengths.push(Value::Nat(BigUint::from(count)));
+        }
+        Some(Term::Repeat(_, _, count)) => lengths.push(ctx.eval(count)?),
+        _ => {}
+    }
+    let builtins = *ctx.cx().signature().builtins();
+    if let Some(length) = builtins.length
+        && let Some(item) = crate::twins::list_elem(ctx, cells)?
+    {
+        let of = |ctx: &mut Ctx, item: TermId, list: TermId| -> Elab<Value> {
+            let head = ctx.add(Term::Global(length), origin);
+            let range = ctx.cx_mut().store_mut().add_terms(&[item, list]);
+            let call = ctx.add(Term::App(head, range), origin);
+            ctx.eval(call)
+        };
+        let item = ctx.quote(&item)?;
+        lengths.push(of(ctx, item, term)?);
+        // The contents of some items are as many as the items.
+        if let Some(Term::App(head, args)) = ctx.cx().store().term(term)
+            && let Some(Term::Global(id)) = ctx.cx().store().term(head)
+            && Some(id) == builtins.contents
+            && let [elem, items] = *ctx.cx().store().terms(args)
+        {
+            lengths.push(of(ctx, elem, items)?);
+        }
+    }
+    // A length still unknown is the length of the list given.
+    if let Value::Flex(..) = ctx.force(len)? {
+        return match lengths.first() {
+            Some(first) => ctx.unify(origin, first, len).map(|()| true),
+            None => Ok(false),
+        };
+    }
+    let mut equations = Vec::new();
+    if let Some(eq) = builtins.eq {
+        let types: Vec<Value> = ctx.locals().iter().map(|local| local.ty.clone()).collect();
+        for ty in types {
+            if let Value::TypeCon(id, args) = ctx.force(&ty)?
+                && id == eq
+                && let [_, left, right] = args.as_ref()
+            {
+                equations.push((left.clone(), right.clone()));
+            }
+        }
+    }
+    let at = ConvAt {
+        depth: ctx.depth(),
+        mode: ConvMode::Full,
+        origin,
+    };
+    let same = |ctx: &mut Ctx, one: &Value, other: &Value| -> Elab<bool> {
+        let (cx, levels) = ctx.core_mut();
+        Ok(convert(cx, levels, at, one, other, &mut NoSolving)?.is_equal())
+    };
+    for length in &lengths {
+        if same(ctx, length, len)? {
+            return Ok(true);
+        }
+        for (left, right) in &equations {
+            if (same(ctx, left, length)? && same(ctx, right, len)?)
+                || (same(ctx, left, len)? && same(ctx, right, length)?)
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 // ---- the locals with an address ----------------------------------------------------

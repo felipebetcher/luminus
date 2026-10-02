@@ -457,7 +457,14 @@ fn binders_and_result(
         // A parameter of a cell type is followed by the twin of its content
         // and, unless a fact states that content, what makes it full on
         // entry (`lang.md` 2.10).
-        for made in crate::twins::parameter_twins(ctx, &made.value, &stated)? {
+        // An erased array is its content already: it is no cell.
+        let content = made.binder.written == Written::Ghost
+            && matches!(ctx.force(&made.value)?, Value::Array(_));
+        let twins = match content {
+            true => Vec::new(),
+            false => crate::twins::parameter_twins(ctx, &made.value, &stated)?,
+        };
+        for made in twins {
             hidden.push(binders.len());
             locals.push(SignatureLocal {
                 sym: None,
@@ -765,14 +772,6 @@ pub fn elab_binder_waiting(
     let value = ctx.eval(ty)?;
     let class = roles::class_here(ctx, &value)?;
     let written_mark = mark_on(ctx, &prefix, &value, class)?;
-    // A ghost of type `Array(T, n)` is its content (`lang.md` 2.10).
-    let (ty, value, class) = match ghost_content(ctx, written_mark, &value)? {
-        Some(content) => {
-            let class = roles::class_here(ctx, &content)?;
-            (ctx.quote(&content)?, content, class)
-        }
-        None => (ty, value, class),
-    };
     if let Some(key) = prefix.key
         && holds_a_cell(ctx, &value)?
     {
@@ -1078,10 +1077,7 @@ pub fn binding_type(ctx: &mut Ctx, declared: ExprId) -> Elab<(TermId, Written)> 
     let value = ctx.eval(ty)?;
     let class = roles::class_here(ctx, &value)?;
     let written = mark_on(ctx, &prefix, &value, class)?;
-    match ghost_content(ctx, written, &value)? {
-        Some(content) => Ok((ctx.quote(&content)?, written)),
-        None => Ok((ty, written)),
-    }
+    Ok((ty, written))
 }
 
 /// The value of the binding whose declared type is this expression, when it
@@ -1112,15 +1108,6 @@ fn value_of_binding(ast: &Ast, declared: ExprId) -> Option<ExprId> {
         todo.extend(ast.children(node));
     }
     None
-}
-
-/// The type a ghost of type `Array(T, n)` has: its content, a
-/// `List(Content(T))` (`lang.md` 2.10). Any other binder keeps its type.
-fn ghost_content(ctx: &mut Ctx, written: Written, ty: &Value) -> Elab<Option<Value>> {
-    if written != Written::Ghost {
-        return Ok(None);
-    }
-    crate::twins::array_content(ctx, ty)
 }
 
 /// The errors of the prefixes that the type itself has no part in

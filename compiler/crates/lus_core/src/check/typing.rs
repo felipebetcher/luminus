@@ -681,10 +681,7 @@ fn of_type(
     expected: &Value,
     rec: u32,
 ) -> Result<(), CoreError> {
-    let contents = cx.signature().builtins().ref_type.is_some();
-    if let Some(fits) = array_literal(cx, levels, locals, term, expected, rec)?
-        && (fits || !contents)
-    {
+    if let Some(fits) = array_literal(cx, levels, locals, term, expected, rec)? {
         return if fits {
             Ok(())
         } else {
@@ -694,7 +691,8 @@ fn of_type(
     let found = type_of_at(cx, levels, locals, term, rec)?;
     let depth = locals.depth();
     if same(cx, levels, depth, &found, expected, rec)?
-        || (contents && is_content_of_array(cx, levels, depth, &found, expected, rec)?)
+        || is_content_of_array(cx, levels, locals, term, &found, expected, rec)?
+        || is_array_as_content(cx, levels, depth, &found, expected, rec)?
     {
         Ok(())
     } else {
@@ -702,14 +700,18 @@ fn of_type(
     }
 }
 
-/// Whether `found` is the type of the content of an array of type
-/// `expected`: an `Array(T, n)` in an erased position is the list of the
-/// contents of its cells, a `List(Content(T))` (`lang.md` 2.10). Such a list
-/// is of class `0`, so it stands for an array in no position that runs.
+/// Whether a term of type `found` is the content of an array of type
+/// `expected`: an erased value of `Array(T, n)` is the list of the contents
+/// of its cells, a `List(Content(T))` of length `n` (`lang.md` 2.10). The
+/// length is the number of items of a list written out, the count of
+/// `[e; n]`, or `length` of the term where that is decided equal to `n`.
+/// Such a list is of class `0`, so it stands for an array in no position
+/// that runs.
 fn is_content_of_array(
     cx: &mut Cx,
     levels: &mut LevelGraph,
-    depth: Lvl,
+    locals: &Locals,
+    term: TermId,
     found: &Value,
     expected: &Value,
     rec: u32,
@@ -721,16 +723,75 @@ fn is_content_of_array(
     let (Some(list), Some(content)) = (builtins.list, builtins.content) else {
         return Ok(false);
     };
+    let depth = locals.depth();
+    let cell = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
+    let cells = Value::TypeCon(list, Rc::from(vec![cell.clone()]));
+    if !same(cx, levels, depth, found, &cells, rec)? {
+        return Ok(false);
+    }
+    let env = locals.env().clone();
+    let mut lengths = Vec::new();
+    let node = cx.store().term(term).ok_or(CoreError::BadId)?;
+    match node {
+        Term::List(_, items) => {
+            let count = cx.store().terms(items).len();
+            lengths.push(Value::Nat(BigUint::from(count)));
+        }
+        Term::Repeat(_, _, count) => lengths.push(eval_at(cx, &env, count, rec)?),
+        _ => {}
+    }
+    if let Some(length) = builtins.length {
+        let length = global_value(cx, length)?;
+        let value = eval_at(cx, &env, term, rec)?;
+        lengths.push(apply(cx, length.clone(), Args::from(vec![cell, value]))?);
+        // The contents of some items are as many as the items.
+        if let Term::App(head, args) = node
+            && let Some(Term::Global(id)) = cx.store().term(head)
+            && Some(id) == builtins.contents
+            && let [elem, items] = *cx.store().terms(args)
+        {
+            let elem = eval_at(cx, &env, elem, rec)?;
+            let items = eval_at(cx, &env, items, rec)?;
+            lengths.push(apply(cx, length, Args::from(vec![elem, items]))?);
+        }
+    }
+    for length in &lengths {
+        if decided_equal(cx, levels, locals, length, &parts.1, rec)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether `found` is an array type and `expected` the type of its content:
+/// an erased value of `Array(T, n)` is a `List(Content(T))` (`lang.md`
+/// 2.10). The length is forgotten, so nothing is owed.
+fn is_array_as_content(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: Lvl,
+    found: &Value,
+    expected: &Value,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    let Value::Array(parts) = force_at(cx, found.clone(), rec)? else {
+        return Ok(false);
+    };
+    let builtins = *cx.signature().builtins();
+    let (Some(list), Some(content)) = (builtins.list, builtins.content) else {
+        return Ok(false);
+    };
     let cell = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
     let cells = Value::TypeCon(list, Rc::from(vec![cell]));
-    same(cx, levels, depth, found, &cells, rec)
+    same(cx, levels, depth, expected, &cells, rec)
 }
 
 /// Whether a list literal fits an array type: `[a, b]` fits `[T; n]` when
 /// each element is a `T` and the number of elements converts with `n`, and
 /// `[e; m]` when `e` is a `T` and `m` converts with `n` (`lang.md` 2.10,
-/// 2.11). `None` when the term is no literal or the type no array, which
-/// the caller types as it types anything else.
+/// 2.11). `None` when the term is no literal, the type no array, or the
+/// literal is written at another element type, which the caller types as
+/// it types anything else.
 fn array_literal(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -748,27 +809,32 @@ fn array_literal(
     };
     let (elem, len) = (parts.0.clone(), parts.1.clone());
     let depth = locals.depth();
-    let (written, count) = match node {
-        Term::List(written, items) => {
+    let (Term::List(written, _) | Term::Repeat(written, ..)) = node else {
+        return Ok(None);
+    };
+    // A literal written at another element type is a list, which is typed
+    // as any term is: a list of contents stands for an erased array.
+    let written = type_value(cx, levels, locals, written, rec)?;
+    if !same(cx, levels, depth, &written, &elem, rec)? {
+        return Ok(None);
+    }
+    let count = match node {
+        Term::List(_, items) => {
             let items = cx.store().terms(items).to_vec();
             for item in &items {
                 of_type(cx, levels, locals, *item, &elem, rec)?;
             }
-            (written, Value::Nat(BigUint::from(items.len())))
+            Value::Nat(BigUint::from(items.len()))
         }
-        Term::Repeat(written, item, count) => {
+        Term::Repeat(_, item, count) => {
             of_type(cx, levels, locals, item, &elem, rec)?;
             is_nat(cx, levels, locals, count, rec)?;
             let env = locals.env().clone();
-            (written, eval_at(cx, &env, count, rec)?)
+            eval_at(cx, &env, count, rec)?
         }
         _ => return Ok(None),
     };
-    let written = type_value(cx, levels, locals, written, rec)?;
-    Ok(Some(
-        same(cx, levels, depth, &written, &elem, rec)?
-            && same(cx, levels, depth, &count, &len, rec)?,
-    ))
+    Ok(Some(same(cx, levels, depth, &count, &len, rec)?))
 }
 
 /// Checks that a term is a `Nat`: the length of an array, the count of a
