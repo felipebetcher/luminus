@@ -136,26 +136,6 @@ Proof.
   iNext. iIntros (z) "_". by iApply HΔ'.
 Qed.
 
-Lemma tac_wp_alloc K Δ Δ' E j0 j1 j2 (n : Z) Φ tid :
-  ↑histN ⊆ E → 0 < n →
-  MaybeIntoLaterNEnvs 1 Δ Δ' →
-  (∀ l (sz: nat), n = sz → ∃ Δ'',
-    envs_app false (Esnoc (Esnoc (Esnoc Enil
-                              j0 ([∗ list] i ∈ seq 0 (Z.to_nat n), meta_token (l >> i) ⊤))
-                            j1 (l ↦∗ repeat #☠ (Z.to_nat n)))
-                    j2 ⎡†l…sz⎤) Δ'
-      = Some Δ'' ∧
-    envs_entails Δ'' (WP fill K #l @ tid; E {{ Φ }})) →
-  envs_entails Δ (WP fill K (Alloc #n) @ tid; E {{ Φ }}).
-Proof.
-  rewrite envs_entails_unseal=> ??? HΔ. rewrite -wp_bind; [|done].
-  eapply wand_apply; first by apply wand_entails, wp_alloc.
-  rewrite -persistent_and_sep. apply and_intro; first by auto.
-  rewrite into_laterN_env_sound; apply later_mono, forall_intro=> l.
-  destruct (HΔ l (Z.to_nat n)) as (Δ''&?&HΔ'); [rewrite Z2Nat.id //; lia|].
-  rewrite envs_app_sound //; simpl. by rewrite right_id HΔ'.
-Qed.
-
 Lemma tac_wp_free K Δ Δ' Δ'' Δ''' E i1 i2 (n : Z) (n' : nat) l Φ tid :
   ↑histN ⊆ E → n = n' →
   MaybeIntoLaterNEnvs 1 Δ Δ' →
@@ -263,34 +243,6 @@ Tactic Notation "wp_nd_int" ident(z) :=
   end.
 Tactic Notation "wp_nd_int" := let z := fresh "z" in wp_nd_int z.
 
-Tactic Notation "wp_alloc" ident(l) "as" constr(Hm) constr(H) constr(Hf) :=
-  iStartProof;
-  lazymatch goal with
-  | |- envs_entails _ (wp ?tid ?E ?e ?Q) =>
-    first
-      [reshape_expr e ltac:(fun K e' => eapply (tac_wp_alloc K _ _ _ Hm H Hf);
-                                [try solve [ fast_done | solve_ndisj ]|..])
-      |fail 1 "wp_alloc: cannot find 'Alloc' in" e];
-    [try fast_done
-    |apply _
-    |let sz := fresh "sz" in let Hsz := fresh "Hsz" in
-     first [intros l sz Hsz | fail 1 "wp_alloc:" l "not fresh"];
-     (* If Hsz is "constant Z = nat", change that to an equation on nat and
-        potentially substitute away the sz. *)
-     try (match goal with Hsz : ?x = _ |- _ => rewrite <-(Z2Nat.id x) in Hsz; last done end;
-          apply Nat2Z.inj in Hsz;
-          try (cbv [Z.to_nat Pos.to_nat] in Hsz;
-               simpl in Hsz;
-               (* Substitute only if we have a literal nat. *)
-               match goal with Hsz : S _ = _ |- _ => subst sz end));
-      eexists; split;
-        [pm_reflexivity || fail "wp_alloc:" Hm "or" H "or" Hf "not fresh"
-        |simpl; try wp_value_head]]
-  | _ => fail "wp_alloc: not a 'wp'"
-  end.
-
-Tactic Notation "wp_alloc" ident(l) :=
-  let Hm := iFresh in let H := iFresh in let Hf := iFresh in wp_alloc l as Hm H Hf.
 
 Tactic Notation "wp_free" :=
   iStartProof;

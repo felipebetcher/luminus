@@ -431,19 +431,25 @@ Qed.
 Lemma iwp_alloc E n 𝓥:
   ↑histN ⊆ E → 0 < n →
   {{{ ▷ seen 𝓥 }}} Alloc #n at 𝓥 @ E
-  {{{ (l: loc) 𝓥', RET #l at 𝓥';
+  {{{ (v : lit) 𝓥', RET #v at 𝓥';
         ⌜𝓥 ⊑ 𝓥'⌝ ∗ seen 𝓥'
-      ∗ †l…(Z.to_nat n)
-      ∗ (l ↦∗ repeat #☠ (Z.to_nat n)
-      ∗ [∗ list] i ∈ seq 0 (Z.to_nat n), meta_token (l >> i) ⊤) 𝓥'.(cur) }}}.
+      ∗ (⌜v = LitInt 0⌝ ∨ ∃ l : loc,
+          ⌜v = LitLoc l ∧ l.2 = 0 ∧ addr l + Z.to_nat n < 2 ^ 64⌝
+        ∗ †l…(Z.to_nat n)
+        ∗ (l ↦∗ repeat #☠ (Z.to_nat n)
+        ∗ [∗ list] i ∈ seq 0 (Z.to_nat n), meta_token (l >> i) ⊤) 𝓥'.(cur)) }}}.
 Proof.
-  iIntros (SUB ? Φ) ">Seen HΦ". iApply wp_lift_atomic_mem_step_no_fork; auto.
+  iIntros (SUB ? Φ) ">#Seen HΦ". iApply wp_lift_atomic_mem_step_no_fork; auto.
   iIntros (σ1 ? κ κs ?) "[Hσ Htime]".
   iMod (hist_interp_seen_wf _ _ _ SUB with "Hσ Seen") as "[Hσ [%WF %HC]]".
   iModIntro. iSplit; [iPureIntro|iNext].
-  - destruct (alloc_fresh_base_step n _ _ HC) as [σ2 [𝓥2 STEP]]; first done.
-    econstructor. do 3 eexists. exact STEP.
+  - eexists [], _, _, []. by apply alloc_fail_base_step.
   - iIntros (v2 σ2 efs Hstep) "_"; inv_base_step.
+    { (* No block. *)
+      iMod (time_interp_step with "Htime") as "Htime".
+      iModIntro. iSplit; [done|]. iFrame "Hσ Htime".
+      iApply ("HΦ" $! (LitInt 0)). iFrame "Seen". iSplit; [done|]. by iLeft. }
+    rename select (alloc_fits _ _ _) into FITS. destruct FITS as (Hl0 & Hend & _).
     (* accessing hist_ctx *)
     iMod (hist_interp_open _ _ SUB with "Hσ") as "[Hσ HClose]".
     rename select (drf_post _ _ _ _ _) into DRFPost.
@@ -456,10 +462,12 @@ Proof.
     iMod ("HClose" with "Hσ'") as "Hσ".
     iMod (time_interp_step with "Htime") as "Htime".
     (* done accessing hist_ctx *)
-    iModIntro; iSplit; [done|]. iFrame "Hσ Htime". iApply "HΦ".
+    iModIntro; iSplit; [done|]. iFrame "Hσ Htime".
+    iApply ("HΦ" $! (LitLoc _)).
     have Eqn: Pos.to_nat (Z.to_pos n) = Z.to_nat n
       by rewrite -Z2Nat.inj_pos Z2Pos.id.
-    rewrite Eqn. iFrame.
+    rewrite Eqn. iFrame "Seen' Ext". iRight. iExists _. iSplit; [done|].
+    iFrame "hF".
     inversion_clear PStep.
     rename select (alloc_step _ _ _ _ _ _ _) into ALLOC.
     rewrite Eqn /= in ALLOC.

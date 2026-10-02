@@ -170,43 +170,27 @@ Proof.
     etrans; [exact Ext|]. by f_equiv.
 Qed.
 
-(** Allocation *)
+(** Allocation. It gives the zero and nothing, or the first cell of a block
+    that ends below [2^64]. *)
 Lemma wp_alloc tid E n:
   ↑histN ⊆ E → 0 < n →
   {{{ True }}}
     Alloc #n @ tid; E
-  {{{ (l: loc), RET #l;
-      ⎡†l…(Z.to_nat n)⎤ ∗ l ↦∗ repeat #☠ (Z.to_nat n)
-      ∗ [∗ list] i ∈ seq 0 (Z.to_nat n), meta_token (l >> i) ⊤ }}}.
+  {{{ (v : lit), RET #v;
+      ⌜v = LitInt 0⌝ ∨ ∃ l : loc,
+        ⌜v = LitLoc l ∧ l.2 = 0 ∧ addr l + Z.to_nat n < 2 ^ 64⌝ ∗
+        ⎡†l…(Z.to_nat n)⎤ ∗ l ↦∗ repeat #☠ (Z.to_nat n)
+        ∗ [∗ list] i ∈ seq 0 (Z.to_nat n), meta_token (l >> i) ⊤ }}}.
 Proof. (* in iProp *)
   iIntros (SUB ? Φ). iStartProof (iProp _). iIntros (?) "_". iIntros (V ?) "Post".
   rewrite wp_eq /wp_def. iIntros (𝓥 ?) "H𝓥 s". iApply iwp_fupd.
   iApply (iwp_alloc with "s"); [done..|].
-  iNext. iIntros (l 𝓥') "(% & s' & hF & hC & hM)".
+  iNext. iIntros (v 𝓥') "(% & s' & H)".
   iMod (own_lat_auth_update with "H𝓥") as "[$ _]"; [done|].
   assert (V ⊑ 𝓥'.(cur)) by (etrans; [eassumption|by f_equiv]).
-  iApply ("Post" $! l). by iFrame.
-Qed.
-
-(* An allocation gives the first cell of a block. *)
-Lemma wp_alloc_offset tid E n:
-  ↑histN ⊆ E → 0 < n →
-  {{{ True }}}
-    Alloc #n @ tid; E
-  {{{ (l: loc), RET #l;
-      ⌜l.2 = 0⌝ ∗ ⎡†l…(Z.to_nat n)⎤ ∗ l ↦∗ repeat #☠ (Z.to_nat n)
-      ∗ [∗ list] i ∈ seq 0 (Z.to_nat n), meta_token (l >> i) ⊤ }}}.
-Proof.
-  iIntros (SUB ? Φ) "_ Post".
-  iAssert (WP Alloc #n @ tid; E {{ v, ∃ l : loc, ⌜v = #l⌝ ∗
-      ⎡†l…(Z.to_nat n)⎤ ∗ l ↦∗ repeat #☠ (Z.to_nat n)
-      ∗ [∗ list] i ∈ seq 0 (Z.to_nat n), meta_token (l >> i) ⊤ }})%I as "W".
-  { iApply wp_alloc; [done..|]. iIntros "!>" (l) "H". iExists l. by iFrame. }
-  iDestruct (wp_alloc_offset_post with "W") as "W2".
-  iDestruct (wp_frame_step_l' with "[$Post $W2]") as "W3"; [done|].
-  iApply (wp_wand with "W3").
-  iIntros (v) "(Post & %Hl & %l & -> & H)".
-  destruct Hl as (l' & [= <-] & ?). iApply "Post". by iFrame.
+  iApply ("Post" $! v). iDestruct "H" as "[%|(%l & % & hF & hC & hM)]".
+  - iModIntro. by iLeft.
+  - iModIntro. iRight. iExists l. by iFrame.
 Qed.
 
 (** Deallocation *)

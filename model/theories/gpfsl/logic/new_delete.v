@@ -7,10 +7,14 @@ From luminus.gpfsl.logic Require Import proofmode.
 
 Require Import iris.prelude.options.
 
+(* An allocation of the machine may give no block. [new] asks again until it
+   has one, so it gives a block or does not return. A block of no cell is
+   not asked of the machine. *)
 Definition new : val :=
-  λ: ["n"],
+  rec: "new" ["n"] :=
     if: "n" ≤ #0 then #((42%positive, 1337):loc)
-    else Alloc "n".
+    else let: "r" := Alloc "n" in
+         if: "r" = #0 then "new" ["n"] else "r".
 
 Definition delete : val :=
   λ: ["n"; "loc"],
@@ -20,6 +24,28 @@ Definition delete : val :=
 Section specs.
 Context `{!noprolG Σ}.
 
+(* The block that [new] gives starts at offset 0, where it has a cell, and
+   ends below [2^64]. The number of the address it gives is above zero. *)
+Lemma wp_new_offset E tid (n : Z):
+  ↑histN ⊆ E → (0 ≤ n)%Z →
+  {{{ True }}} new [ #n ] @ tid; E
+  {{{ l, RET LitV $ LitLoc l;
+      ⌜(0 < addr l ∧ addr l + n < 2 ^ 64)%Z⌝ ∗
+      (⎡†l…(Z.to_nat n)⎤ ∗ ⌜l.2 = 0%Z⌝ ∨ ⌜n = 0⌝) ∗
+      l ↦∗ repeat #☠ (Z.to_nat n) ∗
+      [∗ list] i ∈ seq 0 (Z.to_nat n), meta_token (l >> i) ⊤ }}}.
+Proof.
+  iIntros (?? Φ) "_ HΦ". iLöb as "IH". wp_rec. wp_op; case_bool_decide.
+  - wp_if. assert (n = 0) as -> by lia. iApply "HΦ".
+    rewrite own_loc_na_vec_nil. iSplit; [done|]. auto.
+  - wp_if. wp_bind (Alloc _). iApply wp_alloc; [done|lia|done|].
+    iIntros "!>" (v) "[->|(%l & (-> & %Hl & %Hend) & H† & H↦ & Hm)]".
+    + wp_let. wp_op. wp_if. by iApply "IH".
+    + wp_let. wp_op. wp_if. iApply "HΦ". iFrame. iSplit.
+      * iPureIntro. pose proof (place_pos l.1). rewrite /addr in Hend |- *. lia.
+      * iLeft. by iFrame.
+Qed.
+
 Lemma wp_new E tid (n : Z):
   ↑histN ⊆ E → (0 ≤ n)%Z →
   {{{ True }}} new [ #n ] @ tid; E
@@ -28,26 +54,8 @@ Lemma wp_new E tid (n : Z):
       l ↦∗ repeat #☠ (Z.to_nat n) ∗
       [∗ list] i ∈ seq 0 (Z.to_nat n), meta_token (l >> i) ⊤ }}}.
 Proof.
-  iIntros (?? Φ) "_ HΦ". wp_lam. wp_op; case_bool_decide.
-  - wp_if. assert (n = 0) as -> by lia. iApply "HΦ".
-    rewrite own_loc_na_vec_nil. auto.
-  - wp_if. wp_alloc l as "Hm" "H↦" "H†"; first lia. iApply "HΦ". subst. iFrame.
-Qed.
-
-(* The block that [new] gives starts at offset 0, where it has a cell. *)
-Lemma wp_new_offset E tid (n : Z):
-  ↑histN ⊆ E → (0 ≤ n)%Z →
-  {{{ True }}} new [ #n ] @ tid; E
-  {{{ l, RET LitV $ LitLoc l;
-      (⎡†l…(Z.to_nat n)⎤ ∗ ⌜l.2 = 0%Z⌝ ∨ ⌜n = 0⌝) ∗
-      l ↦∗ repeat #☠ (Z.to_nat n) ∗
-      [∗ list] i ∈ seq 0 (Z.to_nat n), meta_token (l >> i) ⊤ }}}.
-Proof.
-  iIntros (?? Φ) "_ HΦ". wp_lam. wp_op; case_bool_decide.
-  - wp_if. assert (n = 0) as -> by lia. iApply "HΦ".
-    rewrite own_loc_na_vec_nil. auto.
-  - wp_if. iApply wp_alloc_offset; [done|lia|done|].
-    iIntros "!>" (l) "(% & H† & H↦ & Hm)". iApply "HΦ". iFrame. iLeft. by iFrame.
+  iIntros (?? Φ) "_ HΦ". iApply wp_new_offset; [done..|].
+  iIntros "!>" (l) "(_ & [[H† _]|%] & H↦ & Hm)"; iApply "HΦ"; iFrame; auto.
 Qed.
 
 Lemma wp_delete E tid (n:Z) l vl :

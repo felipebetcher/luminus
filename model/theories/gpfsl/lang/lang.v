@@ -494,9 +494,11 @@ Module base.
       bin_op_eval M ShrOp (LitInt z) (LitInt k) (LitInt (Z.shiftr z k)).
 
   (* What an allocation asks of the address it gives: it is the first cell of
-     its block, and no cell that is live has the number of one of its cells. *)
+     its block, the block ends below [2^64], and no cell that is live has the
+     number of one of its cells. The address one past the end of the block is
+     then a number of 64 bits, and is not the zero. *)
   Definition alloc_fits M (l : loc) (n : nat) : Prop :=
-    l.2 = 0 ∧
+    l.2 = 0 ∧ addr l + n < 2 ^ 64 ∧
     ∀ l', l' ∈ dom M → ¬ cell_deallocated (M !!c l') →
       ∀ i : nat, (i < n)%nat → addr l' ≠ addr (l >> i).
 
@@ -580,6 +582,14 @@ Module base.
       base_step M 𝓥 (Alloc $ Lit $ LitInt n)
                   (Some $ event.Alloc l (Z.to_pos n))
                   (Lit $ LitLoc l)
+                  []
+  (* An allocation may give no block, and gives the zero then. It is the
+     only step where no block fits. *)
+  | AllocFailS n :
+      0 < n →
+      base_step M 𝓥 (Alloc $ Lit $ LitInt n)
+                  None
+                  (Lit $ LitInt 0)
                   []
   | FreeS n (l : loc) :
       0 < n →
@@ -1479,10 +1489,13 @@ Proof.
     by econstructor.
 Qed.
 
-(** An allocation gives the first cell of a block. *)
+(** An allocation gives the zero, or the first cell of a block that ends
+    below [2^64]. *)
 Lemma alloc_prim_step (n : Z) 𝓥 (ρ : pstate) κ e2 (ρ2 : pstate) efs :
   language.prim_step (mkExpr (Alloc (Lit (LitInt n))) 𝓥) ρ κ e2 ρ2 efs →
-  ∃ (l : loc) 𝓥', e2 = mkExpr (Lit (LitLoc l)) 𝓥' ∧ l.2 = 0.
+  ∃ 𝓥', e2 = mkExpr (Lit (LitInt 0)) 𝓥' ∨
+    ∃ l : loc, e2 = mkExpr (Lit (LitLoc l)) 𝓥' ∧ l.2 = 0 ∧
+      addr l + Z.to_nat n < 2 ^ 64.
 Proof.
   intros [K e1' e2' Heq1 Heq2 STEP].
   assert (K = []) as ->.
@@ -1494,8 +1507,9 @@ Proof.
   inversion MemStep; subst;
     lazymatch goal with [ X : base_step _ _ _ _ _ _ |- _] => inversion X end;
     subst.
-  lazymatch goal with [ X : alloc_fits _ _ _ |- _] => destruct X end.
-  by eexists _, _.
+  - by eexists; left.
+  - lazymatch goal with [ X : alloc_fits _ _ _ |- _] => destruct X as (?&?&?) end.
+    eexists. right. by eexists.
 Qed.
 
 (** Two live cells have two numbers. A cell is live where it was allocated
@@ -1575,12 +1589,12 @@ Proof.
   intros l1 l2 L1 L2 EqA.
   destruct (OLD _ L1) as [O1|(l0 & n & i1 & -> & -> & Lt1)].
   - destruct (OLD _ L2) as [O2|(l0 & n & i2 & -> & -> & Lt2)]; [by apply INV|].
-    exfalso. inversion ExprStep as [| | | | | |n' ?? [_ FITS]| | | | | | | | |].
+    exfalso. inversion ExprStep as [| | | | | |n' ?? [_ [_ FITS]]| | | | | | | | | |].
     subst. destruct O1 as [NE ND].
     apply (FITS l1) with (i := i2);
       [by apply memory_loc_elem_of_dom|done| |done].
     rewrite LEN in Lt2; done.
-  - inversion ExprStep as [| | | | | |n' ?? [_ FITS]| | | | | | | | |]. subst.
+  - inversion ExprStep as [| | | | | |n' ?? [_ [_ FITS]]| | | | | | | | | |]. subst.
     destruct (OLD _ L2) as [[NE ND]|(l0' & n0 & i2 & [= <- <-] & -> & Lt2)].
     + exfalso.
       apply (FITS l2) with (i := i1);
@@ -1624,30 +1638,39 @@ Section Progress.
   Qed.
 
   Lemma fresh_number_block_fits (M : memory) (n : nat) :
+    number_bound M + 1 + n < 2 ^ 64 →
     alloc_fits M (fresh_number_block M, 0) n.
   Proof.
-    destruct (number_bound_spec M) as [Ge0 Le].
-    split; [done|]. intros l' [_ Lt]%Le _ i _.
-    rewrite addr_shift.
-    have -> : addr (fresh_number_block M, 0) = number_bound M + 1.
+    destruct (number_bound_spec M) as [Ge0 Le]. intros Room.
+    have EqA : addr (fresh_number_block M, 0) = number_bound M + 1.
     { rewrite /addr /fresh_number_block /place /=. lia. }
-    lia.
+    split; [done|]. split; [by rewrite EqA|]. intros l' [_ Lt]%Le _ i _.
+    rewrite addr_shift EqA. lia.
   Qed.
 
-  (* The machine never fails to allocate: there is a block that is new and
-     that is placed above every address of the memory. *)
+  (* An allocation always has a step: the one that gives no block. *)
+  Lemma alloc_fail_base_step n σ 𝓥 :
+    0 < n →
+    nopro_lang.base_step (mkExpr (Alloc $ Lit n) 𝓥) σ []
+                         (mkExpr (Lit $ LitInt 0) 𝓥) σ [].
+  Proof. intros Hn. constructor; [by constructor|constructor]. Qed.
+
+  (* Where the numbers above every address of the memory have room for it,
+     the machine allocates: there is a block that is new and that is placed
+     there. *)
   Lemma alloc_fresh_base_step n σ 𝓥
     (CLOSED: 𝓥 ∈ σ.(mem)):
     let l := (fresh_number_block σ.(mem), 0) in
-    0 < n →
+    0 < n → number_bound σ.(mem) + 1 + n < 2 ^ 64 →
     ∃ σ' 𝓥', nopro_lang.base_step (mkExpr (Alloc $ Lit n) 𝓥) σ []
                                   (mkExpr (Lit $ LitLoc l) 𝓥') σ' [].
   Proof.
-    intros l Hn.
+    intros l Hn Room.
     have ALLOC : alloc σ.(mem) (Pos.to_nat $ Z.to_pos n) l.
     { constructor; [lia|]. intros i. apply fresh_number_block_fresh. }
     have STEP := (alloc_progress 𝓥 σ.(mem) σ.(sc) l (Z.to_pos n) CLOSED ALLOC).
-    have FITS := fresh_number_block_fits σ.(mem) (Z.to_nat n).
+    have FITS : alloc_fits σ.(mem) (fresh_number_block σ.(mem), 0) (Z.to_nat n).
+    { apply fresh_number_block_fits. lia. }
     eexists _, _. econstructor 2; [by econstructor..|done|done|constructor|].
     move => evt2 e2 efs2 ots 𝑚s2 𝓥2 M2 𝓢2 STEP' MSTEP'.
     inversion STEP'. constructor.

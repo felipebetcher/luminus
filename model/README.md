@@ -69,12 +69,12 @@ extern:
 
 Each of these is an extern whose lemma asks more, or gives less.
 
-- **`placed` of `memory.lus` asks no `sized`, and gives an alignment and a
-  bound.** The lemma asks `0 < ty_size T`. In the model an access to a
-  type of no cell holds at every address (`access_empty`), so nothing of
-  the address follows from holding one. The lemma says nothing of
-  alignment and gives no `Le(add(nat(address(at)), size(T)), pow2(64))`:
-  a number of the machine counts cells and has no bound.
+- **`placed` of `memory.lus` asks no `sized`, and gives an alignment.**
+  The lemma asks `0 < ty_size T`. In the model an access to a type of no
+  cell holds at every address (`access_empty`), so nothing of the address
+  follows from holding one. The lemma gives the bound, `addr l + ty_size T
+  < 2^64`, in cells and not in bytes, and says nothing of alignment: a
+  number of the machine counts cells.
 - **`array_len` of `memory.lus`** is a fact of the type alone. The lemma
   reads the length off an access: the content of `array T n` is any list.
 - **`create`, `open`, `open_permanent`, `close` and `cancel` of
@@ -442,10 +442,17 @@ the block `b`, a function fixed once, as the layout is: `Z.pos b`. `addr
 l` is `place l.1 + l.2`. Numbers count cells, since a cell of this machine
 is one word, so every address is aligned.
 
-- An allocation gives a block that starts at offset 0 and whose numbers no
-  live cell has (`alloc_fits`, a premise of `AllocS`). The machine always
-  has such a block (`fresh_number_block_fits`). The numbers of a block
-  that was freed are given again.
+- An allocation gives a block that starts at offset 0, that ends below
+  `2^64`, and whose numbers no live cell has (`alloc_fits`, a premise of
+  `AllocS`). So the address one past the end of a block is a number of 64
+  bits and is not zero. The numbers of a block that was freed are given
+  again.
+- An allocation may give no block: it gives the word of zero then
+  (`AllocFailS`), as `malloc` does. It is the step the machine always has
+  (`alloc_fail_base_step`). Where the numbers above every address of the
+  memory have room, it has the other too (`alloc_fresh_base_step`). `new`
+  asks again until it has a block, so the rule of `new` is the one it had,
+  and a program that finds no room for a local does not go on.
 - Four operators are pure steps. `AddrOp` gives the number of an address.
   `WithAddrOp` gives the address of the same block at another number.
   `EqAddrOp` compares the numbers of two addresses, and does not read the
@@ -457,14 +464,17 @@ is one word, so every address is aligned.
   (`base_step_numbers_inv`).
 
 The files changed for it: `lang/lang.v` (`place`, `addr`, `with_address`,
-the operators, `alloc_fits`, `numbers_inv`, and `alloc_fresh_base_step`,
-which names another block), `lang/notation.v`, `base_logic/history.v` (the
-state interpretation holds `numbers_inv`), `base_logic/base_lifting.v`
-(the four `PureExec` instances, and `wp_lift_atomic_mem_step_fupd_numbers`,
-which keeps the invariant at each step of memory), `base_logic/weakestpre.v`
-(`iwp_alloc_offset_post`, `wp_alloc_offset_post`), `base_logic/adequacy.v`
-(the start memory has `numbers_inv`), `logic/lifting.v` (`wp_alloc_offset`,
-`wp_eq_addr_live`) and `logic/new_delete.v` (`wp_new_offset`).
+the operators, `alloc_fits`, `AllocFailS`, `numbers_inv`, and
+`alloc_fresh_base_step`, which names another block), `lang/notation.v`,
+`base_logic/history.v` (the state interpretation holds `numbers_inv`),
+`base_logic/base_lifting.v` (the four `PureExec` instances,
+`wp_lift_atomic_mem_step_fupd_numbers`, which keeps the invariant at each
+step of memory, and `iwp_alloc`, which gives the zero or a block with the
+facts of its address), `base_logic/adequacy.v` (the start memory has
+`numbers_inv`), `logic/lifting.v` (`wp_alloc`, the same, and
+`wp_eq_addr_live`), `logic/proofmode.v` (the tactic `wp_alloc` is gone)
+and `logic/new_delete.v` (`new` is a loop, and `wp_new_offset` gives the
+facts).
 
 **Bytes.** The design, and how far it is done. The route is the one of the
 table above: the copy is changed until the cell of ORC11 is the byte. A
@@ -609,7 +619,9 @@ written. No extern was changed for them.
   only where the marks and the erased part of each byte are the same on
   both sides, and are updates at part 1 elsewhere.
 
-**How far.** None of the eight steps is done.
+**How far.** Step 1 is done. `in_block`, the mark of a cell, says that
+its block ends below `2^64` (`in_block_number`), and `placed` gives the
+bound of a cell that has a size. The other seven are not done.
 
 What is there: the values and the operators, and no cell holds them yet.
 A literal `LitPiece l k` is byte `k` of the address `l`, and `is_byte`
@@ -682,7 +694,7 @@ What the machine still lacks is in the last section of "Atomics", and in
   load that is not atomic and races with a store, and two stores that race,
   are stuck.
 - **An allocation** of `n` cells, `n` above zero, makes a new block of `n`
-  cells that hold poison. **A free** takes a whole block. A load or a store
+  cells that hold poison, or gives the word of zero and no block. **A free** takes a whole block. A load or a store
   in a block that was freed is stuck.
 - **Undefined behaviour** is a stuck step. A lemma of an instruction proves
   that the step is not stuck.
@@ -733,7 +745,7 @@ Iris would be smaller, and would be thrown away at the first weak order.
   padding, so a size is a count of cells and the layout in bytes is outside
   the model (below).
 - The number of an address counts cells, so alignment says nothing yet.
-- An allocation never fails and is never resized, so `alloc` and
+- `new` never fails and a block is never resized, so `alloc` and
   `resize_array` are small programs over it: `alloc_cells`, which may
   refuse, and `resize`, which allocates, copies and frees.
 - The points-to has no part that is given up for ever. `Frozen` is an
@@ -990,9 +1002,10 @@ Each of these is a lemma, and each shows that a premise is needed.
   told. `from_exposed` runs `AtAddrOp`, which takes the address as an
   operand; that the compiled program, which has the number alone, runs the
   same is not proved.
-- `placed` gives that the number is above zero, that the cell is inside
-  its allocation, and that its number is the number of its block plus its
-  offset. It says nothing of alignment: numbers count cells.
+- `placed` gives that the number is above zero, that the cell ends below
+  `2^64`, that it is inside its allocation, and that its number is the
+  number of its block plus its offset. It says nothing of alignment:
+  numbers count cells.
 - `numbers_apart` says more than `lang.md` 2.12: `==` on the addresses of
   two live cells decides whether they are one cell. `eq_ref_spec` is the
   rule of `lang.md`, which compares numbers and gives no more.
