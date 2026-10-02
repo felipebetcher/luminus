@@ -43,7 +43,7 @@ reaches:
 |---|---|---|
 | A compare-and-exchange that gives the value it found | No. The instruction gives a boolean, and a load after it is a second step, which may read another write. | Yes: the result of the two cases of the step, in `lang.v`. |
 | `fetch_add` and `fetch_sub` as one instruction | No. A load and a compare-and-exchange in a loop are several steps, and several steps do not stand where an invariant of kind `.Atomic` is open. | Yes: one instruction more in `lang.v`. ORC11 has its event already, the update. |
-| An access at `.Sequential` that reads the last write at that order | No. Which write a load reads is the step of ORC11. | Yes, with ORC11 copied too: the step of an access at `.Sequential` in `orc11/thread.v`. |
+| An access at `.Sequential` that reads the last write at that order | No. Which write a load reads is the step of the machine. | Yes, and ORC11 is not copied for it: the step of the language, in `lang.v`, asks more of the step of ORC11 where the order is `SeqCst`. |
 | Prophecies | No. A step of the language has no observation: their type is empty. | Yes: observations in `lang.v`, and the prophecies beside the state in `weakestpre.v`. |
 | A number for an address | In part. A placement of the blocks at numbers, taken as a parameter as the layout is, states `address` and alignment. It gives `expose`, `from_exposed` and `==` no step, and the allocator does not know it. | Yes: the placement is in the state, an allocation chooses it, and a cast reads it. |
 | Bytes | In part. A reading of a word cell as bytes states `to_bytes`. A cell of 1, 2 or 4 bytes that is atomic, a raw byte in a cell and arithmetic that wraps need values and cells of the machine. | Yes: the value of a cell and the unit of an address are the parameters of ORC11. |
@@ -68,9 +68,11 @@ changes.
   `base_logic/weakestpre.v` and `adequacy.v`, 570 lines, and by the opening
   line of each base rule. Prophecies change these.
 - The step of ORC11 for an access is read by `history.v`. An access at
-  `.Sequential` that reads the last write changes `orc11/thread.v` and
-  `progress.v`, and the rules of `history.v` for a read, a write and an
-  update: the largest of the six.
+  `.Sequential` that reads the last write does not change it: the step of
+  the language wraps the step of ORC11, with one premise more and the view
+  of all the threads moved after it. So `history.v` gains one lemma, and
+  the four base rules of an access and the four roots of `atomic_ops.v`
+  are stated once more, with what `SeqCst` gives.
 - The rest of the logic is over `vProp` and the weakest precondition, and
   stands on no part that changes: it is compiled again, and no proof of it
   is touched.
@@ -98,6 +100,10 @@ other files of `logic/` are not used and not copied.
 | `base_logic/base_lifting.v` | New: the lifting lemmas of Iris over the steps of memory (`wp_lift_atomic_mem_step` and four more), which every base rule now goes through, and `iwp_new_proph`, `iwp_resolve`. |
 | `base_logic/adequacy.v` | The machine starts from a state with its set of prophecy names, and the ghost state of the prophecies is made. |
 | `logic/lifting.v` | The rules that read a step call the lifting over the steps of memory. New: `wp_new_proph`, `wp_resolve`. |
+| `lang/lang.v` | Accesses at `SeqCst`: `sc_pre`, `sc_post`, and the constructor `impure_step` with the premise `SCPre` and the state `sc_post` gives. The progress lemmas of a load, a store, a CAS and an update take `σ.(sc) ∈ σ.(mem)`, hold at every order, and take the last message of the cell. |
+| `base_logic/history.v` | New: `hist_ctx_sc_post`, `sc_view_bot`. |
+| `base_logic/base_lifting.v` | New: `iwp_read_sc`, `iwp_write_sc`, `iwp_cas_sc`, `iwp_rmw_sc`, and `iwp_read_atomic_sc`, `iwp_write_atomic_sc`. The four rules that were there are their case with no `SeqCst` fact, with the statements they had. |
+| `logic/atomic_ops.v` | New: `AtomicSeen_readX_sc`, `AtomicSeen_writeX_sc`, `AtomicSeen_CASX_later_sc`, `AtomicSeen_RMWX_later_sc`, of which the four roots that were there are a case; and `AtomicSeen_read_sc`, `AtomicSeen_concurrent_write_sc`, `AtomicSeen_CON_CAS_int_sc`, `AtomicSeen_CON_RMW_sc`. |
 
 Every other file is the file of gpfsl with its imports renamed.
 
@@ -136,6 +142,35 @@ memory resolves nothing. The logic keeps, beside the state, the values
 that the steps to come resolve each name with (`proph_map_interp`, of
 Iris). `iwp_resolve` is the rule of HeapLang for its `Resolve`, proved for
 this machine.
+
+**An access at `.Sequential`.** ORC11 keeps one view for all the threads,
+`σ.(sc)`, which `fence(.Sequential)` joins with the view of its thread. On
+the machine of gpfsl an access does not read it. Here:
+
+- a load at `SeqCst` reads a write that is not older than what that view
+  holds of the cell (`sc_pre`);
+- a store, a compare-and-exchange that succeeds and an update in place at
+  `SeqCst` put their write after what that view holds of the cell, and the
+  view then holds that write (`sc_pre`, `sc_post`).
+
+So the writes at `SeqCst` of a cell are in one order, the order they are
+made in, and a load at `SeqCst` reads the last of them or a later write.
+The machine never blocks on it: the last write of a cell is always read,
+and a write is always put after it. In the logic `sc_view 𝓢` is a lower
+bound of that view. A rule at `SeqCst` takes one and says the stamp it
+read is not below it, and a write gives one that holds its stamp.
+
+This is stronger than the C11 model of `seq_cst` as RC11 repairs it, in
+one case. Thread 1 stores 1 in `x` at `.Sequential`, then stores in `y` at
+`.Relaxed`. Thread 2 loads that write of `y` at `.Relaxed`, then stores 2
+in `x` at `.Sequential`. RC11 lets the store of 2 be before the store of 1
+in the order of `x`, since a `.Relaxed` load orders nothing. This machine
+does not: the store of 2 is made after the store of 1, so it is after it.
+No processor does it either: it takes a compiler that moves the
+`.Relaxed` store of thread 1 before its `.Sequential` store. So the
+backend owes that an access at `.Sequential` is not moved across another
+access of its thread, as it owes that a `.Relaxed` load does not pass a
+later store.
 
 What the machine still lacks is in the last section of "Atomics", and in
 "What it costs" below.
@@ -987,6 +1022,7 @@ written against those statements and proved.
 | `counter.v` | A counter at `.Relaxed`, and a program proved safe. |
 | `window.v` | An invariant of each kind under one `Mask`, on a program proved safe. |
 | `prophecy.v` | `Prophecy`, `prophecy.new`, an atomic instruction that resolves one, and a program proved safe. |
+| `sequential.v` | A cell whose every access is at `.Sequential`, and Dekker's mutual exclusion proved safe. |
 | `assumptions.v` | `Print Assumptions` on each lemma of the tables below. |
 
 `Print Assumptions` says "Closed under the global context" of each lemma
@@ -1021,12 +1057,10 @@ What the machine does, which the statements below have to be true of:
   has seen every access to the cell, and a load that is not atomic unless
   it has seen every write.
 
-What the machine does not have:
-
-- **`.Sequential` on an access** is `.AcquireRelease`. A load or a store
-  neither reads nor changes the one view that `fence(.Sequential)` keeps
-  for all threads. So a load at `.Sequential` may read a write that is not
-  the last.
+- **An access at `.Sequential`** reads and moves the one view that
+  `fence(.Sequential)` keeps for all threads. A load reads no write older
+  than the last write at `.Sequential` of the cell. A store or an update
+  puts its write after it.
 
 ### Views
 
@@ -1125,11 +1159,12 @@ It is not sound for:
   state, and its write is not the last. `threads/mutex.v` proves a mutex
   whose `unlock` is such a store: its content speaks of each write of 0
   that no write follows, and not of one state.
-- **Every access at `.Sequential`.** On this machine an access at
-  `.Sequential` is an access at `.AcquireRelease`. Its statement here is
-  that of `.AcquireRelease`, and the rule above is still what makes the
-  last write the state. A machine whose loads at `.Sequential` read the
-  last write would need no rule for such a cell.
+
+A cell whose every access is at `.Sequential` needs no rule: its last
+write is its state. That is the cell of the section "Sequential
+consistency" below. An access at `.Sequential` to a `Cell` with a rule is
+still stated as one at `.AcquireRelease`: `cell.v` does not use what
+`.Sequential` adds.
 
 **The `Seen`.** Every instruction takes a part of the `Seen` and gives it
 back. This is how "the thread has seen the cell" is carried: by a token
@@ -1989,6 +2024,57 @@ Where it differs from `lang.md` 4.9:
   has no place in the `Resolve` of the machine.
 - **The values of a prophecy are words**, and not values of any type `V`.
 
+### Sequential consistency
+
+`lang.md` 4.10 has `.Sequential(cells)`, the kind of an invariant over
+cells that are accessed with `.Sequential` only. In the model it is an
+invariant of kind `.Atomic` whose content holds a `SeqCell` for each of
+those cells.
+
+```
+// SeqCell(at, id, value): the cell at `at` is atomic, every access to it is at
+// .Sequential, and it holds `value`. It is objective.
+pub extern SeqCell: function (at: Ref(u64), id: Name, value: u64) -> tracked Type;
+```
+
+| The library | Lemma, in `sequential.v` |
+|---|---|
+| `SeqCell(at, id, value)` | `seqcell l γ z`, defined in `cell.v`; the token `TSeqCell` of `tokens.v` |
+| the whole access makes the cell, and the whole `Seen` gives it back | `seqcell_make`, `seqcell_unmake` |
+| `load` at `.Sequential` gives `value` | `seqcell_load` |
+| `store` at `.Sequential`, by any thread | `seqcell_store` |
+| `compare_exchange` at `.Sequential` gives `value`, and wrote where it is the one expected | `seqcell_cas` |
+| `fetch_add`, `fetch_sub` at `.Sequential` give `value` | `seqcell_rmw` |
+
+There is no rule, no `Turn` and no `Wrote`: a load gives the value of the
+cell and not the value of some write, and any thread stores. Each
+instruction takes a part of the `Seen` of `cell.v` and gives it back. The
+state is "synchronized", as `lang.md` says: `seqcell` holds, with the last
+write, that the view of all the threads holds that write, so the next
+access at `.Sequential` reads it or comes after it.
+
+`dekker_safe`: two cells `x` and `y` hold 0, in one invariant. A thread
+stores 1 in `x` and loads `y`; the other stores 1 in `y` and loads `x`;
+each at `.Sequential`. A thread that loads 0 writes a third cell with a
+store that is not atomic. Two such stores would race, and a race is a
+stuck step. No thread is ever stuck: at most one thread loads 0. With the
+accesses at `.AcquireRelease` both may load 0, and the proof does not go
+through.
+
+Where it differs from `lang.md`:
+
+- **The kind is `.Atomic`.** The model has no third family of invariants.
+  What `.Sequential(cells)` adds is in the token: a content that holds
+  `SeqCell` for a cell says that every access to it is at `.Sequential`,
+  since no other instruction has a lemma that takes a `SeqCell`.
+- **The cell in the content is a `SeqCell`, not the whole `Access`**, made
+  from it by `seqcell_make`.
+- **`fence(.Sequential)` has no history of `Seen(cell, w)`.** `seqcell`
+  keeps the one fact it needs, a lower bound of the view of all the
+  threads, inside the token.
+
+Peterson's lock is not proved. It is Dekker's argument with a third cell.
+
 ### Where a statement differs from `lang.md`
 
 - **The cell in a content is a `Cell`, not an `Access`.** An atomic cell is
@@ -2017,15 +2103,16 @@ Where it differs from `lang.md` 4.9:
 - **`create` gives the name to the content.** `Arc` and `join` keep parts
   of the stake of an invariant in its own content.
 - **`fetch_add` asks a rule with no `.Held` value.**
-- **`.Sequential` on an access is `.AcquireRelease`.**
+- **`.Sequential` is stronger than `seq_cst` of C11 in one case**, which
+  the backend owes: the section "The machine" says which.
 - **`fence(.Acquire)` takes one `Pending`.** Several are paired first.
 
 ### What it does not have
 
 - A cell with no rule, as a token of the library. `threads/mutex.v` proves
   one use of it, over the tokens of the machine.
-- An invariant of kind `.Sequential(cells)`: the machine has no access at
-  `.Sequential` that reads the last write.
+- A family of invariants for the kind `.Sequential(cells)`, and Peterson's
+  lock.
 - `Own` over any algebra: the model has the count of handles, a token held
   once, and the stake.
 - The erasure of prophecies: that a program with `NewProph` and `Resolve`

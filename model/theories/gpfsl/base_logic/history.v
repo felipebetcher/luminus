@@ -654,6 +654,28 @@ Section hist.
     iModIntro. iExists _,_,_. by iFrame.
   Qed.
 
+  (* Every thread knows the empty part of the view of all the threads. *)
+  Lemma sc_view_bot : ⊢ |==> sc_view ∅.
+  Proof. rewrite sc_view_eq. iApply own_unit. Qed.
+
+  (* The view of all the threads after an access. A store or an update at
+     [SeqCst] puts the stamp of its write there, and the view stays closed
+     in the memory since the write is there. *)
+  Lemma hist_ctx_sc_post 𝓢 𝓝 M evt 𝑚s :
+    sc_post 𝓢 evt 𝑚s ∈ M →
+    hist_ctx (mkGB 𝓢 𝓝 M) ==∗
+    hist_ctx (mkGB (sc_post 𝓢 evt 𝑚s) 𝓝 M) ∗ sc_view (sc_post 𝓢 evt 𝑚s).
+  Proof.
+    iIntros (CLOSED).
+    iDestruct 1 as (hF V Vc) "(MEM & HF & ? & ? & ? & SC & VT & %WF)".
+    rewrite sc_view_eq. simpl.
+    iMod (own_lat_auth_update _ _ (sc_post 𝓢 evt 𝑚s) with "SC") as "[SC $]";
+      [apply sc_post_sqsubseteq|].
+    iModIntro. iExists _,_,_. iFrame. iPureIntro.
+    destruct WF as (WF & ? & ? & ?). split; [|done].
+    destruct WF. by constructor.
+  Qed.
+
 
   (** Properties of hist *)
   Lemma hist_own_to_hist_lookup M l q C :

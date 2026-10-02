@@ -838,6 +838,110 @@ Proof. econstructor. exact (mkPState inhabitant ∅). Qed.
 
 Canonical Structure stateO := leibnizO state.
 
+(** Accesses at [SeqCst]. The memory keeps one view for all the threads,
+    [sc]. A store or an update whose write is at [SeqCst] puts the stamp of
+    its write there. A load at [SeqCst] reads no write below what that view
+    holds of the cell, and a store or an update at [SeqCst] writes above it.
+    So a load at [SeqCst] reads the last write at [SeqCst] of the cell, or a
+    write after it. *)
+Definition sc_write_view (l : loc) (𝑚s : list message) (𝓢 : view) : view :=
+  foldr (λ 𝑚 V, V ⊔ {[l := [{ 𝑚.(mto), ∅, ∅, ∅ }] ]}) 𝓢 𝑚s.
+
+(* What the step asks of an access at [SeqCst]. [𝓥'] is the view of the
+   thread after the access and [𝑚s] the writes of the access. *)
+Definition sc_pre (𝓢 : view) (evt : event) (𝓥' : threadView)
+    (𝑚s : list message) : Prop :=
+  match evt with
+  | event.Read l _ o => o = SeqCst → 𝓢 !!w l ⊑ 𝓥'.(cur) !!w l
+  | event.Write l _ o =>
+      o = SeqCst → ∀ 𝑚, 𝑚 ∈ 𝑚s → 𝓢 !!w l ⊏ Some 𝑚.(mto)
+  | event.Update l _ _ or ow =>
+      or = SeqCst ∨ ow = SeqCst → ∀ 𝑚, 𝑚 ∈ 𝑚s → 𝓢 !!w l ⊏ Some 𝑚.(mto)
+  | _ => True
+  end.
+
+(* The view of all the threads after an access. *)
+Definition sc_post (𝓢 : view) (evt : event) (𝑚s : list message) : view :=
+  match evt with
+  | event.Write l _ o | event.Update l _ _ _ o =>
+      if decide (o = SeqCst) then sc_write_view l 𝑚s 𝓢 else 𝓢
+  | _ => 𝓢
+  end.
+Global Arguments sc_pre : simpl never.
+Global Arguments sc_post : simpl never.
+
+Lemma view_sqsubseteq_write (V1 V2 : view) l :
+  V1 ⊑ V2 → V1 !!w l ⊑ V2 !!w l.
+Proof. intros LE. by apply view_sqsubseteq, LE. Qed.
+
+(* A write leaves its stamp as what the thread has seen of the cell. *)
+Lemma write_helper_cur_write 𝓥 o l t Rr Rw 𝓥' :
+  write_helper 𝓥 o l t Rr Rw 𝓥' → 𝓥'.(cur) !!w l = Some t.
+Proof.
+  intros WH. inversion WH as [RLX]. subst. rewrite /write_tview /=.
+  apply : (anti_symm (⊑)).
+  - case_decide; rewrite view_lookup_w_join view_lookup_w_insert /=;
+      (apply lat_join_lub; [by apply strict_include|done]).
+  - case_decide; rewrite view_lookup_w_join view_lookup_w_insert /=; solve_lat.
+Qed.
+
+(* The view of all the threads with one write more is closed in a memory
+   where a thread has seen that write. *)
+Lemma sc_write_view_closed (𝓢 V : view) M l (t : time) :
+  𝓢 ∈ M → V ∈ M → Some t ⊑ V !!w l →
+  𝓢 ⊔ {[l := [{ t, ∅, ∅, ∅ }] ]} ∈ M.
+Proof.
+  intros HS HV Le. apply join_closed_view; [done|].
+  intros l' t' [-> ->]%view_lookup_w_singleton_Some. simpl.
+  destruct (V !!w l) as [tV|] eqn:EqV; [|done].
+  destruct (HV _ _ EqV) as (m & t'' & Le' & Eqm).
+  exists m, t''. split; [|done]. etrans; [exact Le|done].
+Qed.
+
+Lemma sc_write_view_lookup (𝓢 : view) l (t : time) :
+  Some t ⊑ (𝓢 ⊔ {[l := [{ t, ∅, ∅, ∅ }] ]}) !!w l.
+Proof. rewrite view_lookup_w_join view_lookup_w_insert /=. solve_lat. Qed.
+
+Lemma sc_post_sqsubseteq 𝓢 evt 𝑚s : 𝓢 ⊑ sc_post 𝓢 evt 𝑚s.
+Proof.
+  have Hw : ∀ l, 𝓢 ⊑ sc_write_view l 𝑚s 𝓢.
+  { intros l. induction 𝑚s as [|𝑚 𝑚s IH]; [done|]. simpl. solve_lat. }
+  destruct evt; rewrite /sc_post; try done; case_decide; done.
+Qed.
+
+(* An atomic read leaves the stamp it read as what the thread has seen of
+   the cell. *)
+Lemma read_helper_cur_write 𝓥 o l t tr R 𝓥' :
+  Relaxed ⊑ o → read_helper 𝓥 o l t tr R 𝓥' → 𝓥'.(cur) !!w l = Some t.
+Proof.
+  intros RLX READ. inversion READ as [PLN PLN2 V cur' acq']. subst. simpl.
+  have EqV : V !!w l = Some t.
+  { rewrite /V decide_True; [|done]. by rewrite view_lookup_w_insert. }
+  apply : (anti_symm (⊑)).
+  - case_decide; rewrite !view_lookup_w_join EqV; solve_lat.
+  - case_decide; rewrite !view_lookup_w_join EqV; solve_lat.
+Qed.
+
+(* A view that is closed in the memory is not above the last write of a
+   cell. *)
+Lemma closed_view_max_write (V : view) M l (t : time) :
+  V ∈ M → (∀ t' : time, is_Some (M !! (l, t')) → t' ⊑ t) →
+  V !!w l ⊑ Some t.
+Proof.
+  intros CLOSED MAX. destruct (V !!w l) as [tv|] eqn:Eqtv; [|done].
+  apply CLOSED in Eqtv as (m & t' & Le & Eqt').
+  change (tv ≤ t)%positive. etrans; [exact Le|]. apply MAX. by eexists.
+Qed.
+
+Lemma closed_view_max_write_lt (V : view) M l (t : time) :
+  V ∈ M → (∀ t' : time, is_Some (M !! (l, t')) → t' ⊑ t) →
+  V !!w l ⊏ Some (t + 1)%positive.
+Proof.
+  intros CLOSED MAX. eapply strict_trans_r.
+  - by eapply closed_view_max_write.
+  - apply total_not_strict, Pos.lt_nle. lia.
+Qed.
+
 Module nopro_lang.
     (** The actual language has views *)
   Record expr : Type :=
@@ -873,12 +977,14 @@ Module nopro_lang.
       (NoFork : efs = [])
       (ExprStep : base.base_step σ.(mem) 𝓥 e (Some evt) e' (expr_expr <$> efs))
       (PStep : lbl_machine_step 𝓥 σ.(mem) σ.(sc) evt ot 𝑚s 𝓥' M' 𝓢')
+      (SCPre : sc_pre 𝓢' evt 𝓥' 𝑚s)
       (DRFPost: drf_post σ.(na) evt ot 𝑚s 𝓝')
       (DRFPre: ∀ evt2 e2 efs2 ot2 𝑚s2 𝓥2 M2 𝓢2,
           base.base_step σ.(mem) 𝓥 e (Some evt2) e2 (expr_expr <$> efs2) →
           lbl_machine_step 𝓥 σ.(mem) σ.(sc) evt2 ot2 𝑚s2 𝓥2 M2 𝓢2 →
           drf_pre σ.(na) 𝓥 σ.(mem) evt2)
-    : base_step (mkExpr e 𝓥) σ [] (mkExpr e' 𝓥') (mkGB 𝓢' 𝓝' M') efs.
+    : base_step (mkExpr e 𝓥) σ [] (mkExpr e' 𝓥')
+                (mkGB (sc_post 𝓢' evt 𝑚s) 𝓝' M') efs.
   Arguments base_step _%_E _ _ _%_E _ _%_E.
 
   Lemma base_step_tview_sqsubseteq e 𝓥 σ κs e' 𝓥' σ' ef
@@ -1171,7 +1277,7 @@ Section Progress.
     have ALLOC : alloc σ.(mem) (Pos.to_nat $ Z.to_pos n) l.
     { apply lblock_alloc_fresh. lia. }
     have STEP := (alloc_progress 𝓥 σ.(mem) σ.(sc) l (Z.to_pos n) CLOSED ALLOC).
-    eexists _, _. econstructor 2; [by econstructor..|done|constructor|].
+    eexists _, _. econstructor 2; [by econstructor..|done|done|constructor|].
     move => evt2 e2 efs2 ots 𝑚s2 𝓥2 M2 𝓢2 STEP' MSTEP'.
     inversion STEP'. constructor.
   Qed.
@@ -1201,14 +1307,14 @@ Section Progress.
     have Eqn: Z.to_pos n = Pos.of_nat n.
     { destruct n=>//=. by rewrite Pos.of_nat_succ. }
     eexists _, _. econstructor 2;
-        [econstructor; lia|econstructor; lia|by rewrite Eqn|constructor|].
+        [econstructor; lia|econstructor; lia|by rewrite Eqn|done|constructor|].
     move => evt2 e2 efs2 ots 𝑚s2 𝓥2 M2 𝓢2 STEP' MSTEP'.
     inversion STEP'. subst. rewrite Eqn. by constructor.
   Qed.
 
   (* Reading doesn't need initialization, thus can return poison *)
   Lemma read_base_step l o σ 𝓥
-    (CLOSED: 𝓥 ∈ σ.(mem)) (WFM: Wf σ.(mem))
+    (CLOSED: 𝓥 ∈ σ.(mem)) (WFM: Wf σ.(mem)) (SC: σ.(sc) ∈ σ.(mem))
     (AINV: alloc_inv σ.(mem)) (ALLOC: allocated l σ.(mem))
     (NE: σ.(mem) !!c l ≠ ∅) :
     let ot :=  𝓥.(cur) in
@@ -1222,23 +1328,30 @@ Section Progress.
                            (nopro_lang.of_val (mkVal v 𝓥')) σ' [].
   Proof.
     move => otl NA RNA.
-    destruct (read_progress _ _ σ.(sc) _ _ _ CLOSED WFM AINV ALLOC NE NA RNA)
-      as [? [𝓥' [𝓝' [tr [v [RS [DRF ISVAL]]]]]]].
-    exists (mkGB σ.(sc) 𝓝' σ.(mem)), 𝓥'.
-    exists (match v with | VVal v' => v' | _ => LitV LitPoison end).
-    econstructor 2; [by econstructor| | |by constructor|..].
+    destruct (read_step_progress l o σ.(mem) 𝓥 σ.(na)
+                CLOSED WFM AINV ALLOC NE NA RNA)
+      as [DRFR [𝑚 [tr [𝓝' [EQL [_ [MAX [RS [DRF _]]]]]]]]].
+    eexists _, _.
+    exists (match 𝑚.(mbase).(mval) with
+            | VVal v' => v' | _ => LitV LitPoison end).
+    eapply (nopro_lang.impure_step σ 𝓥 𝓝' _ σ.(mem) σ.(sc) (Some tr) []
+              _ (event.Read l 𝑚.(mbase).(mval) o)); [done| | | | |].
     - constructor.
-      destruct v eqn:Eqv; [apply memval_val_AVal| |apply memval_val_VVal].
-      inversion RS. subst.
-      destruct select (read_step _ _ _ _ _ _) as [? IN].
-      by specialize (ALLOC _ _ IN).
-    - done.
-    - clear DRF RS ISVAL. move => evt2 e2 efs2 ots 𝑚s2 𝓥2 M2 𝓢2 STEP' MSTEP'.
+      destruct (mval (mbase 𝑚)) eqn:Eqv;
+        [apply memval_val_AVal| |apply memval_val_VVal].
+      destruct RS as [? IN]. subst l. by specialize (ALLOC _ _ IN).
+    - subst l. by eapply (PStepR _ _ _ 𝑚).
+    - (* The read is of the last write of the cell. *)
+      rewrite /sc_pre. intros ->. destruct RS as [READ _ _]. subst l.
+      rewrite (read_helper_cur_write _ _ _ _ _ _ _ _ READ); [|done].
+      by apply (closed_view_max_write _ σ.(mem)).
+    - by constructor.
+    - clear DRF RS. move => evt2 e2 efs2 ots 𝑚s2 𝓥2 M2 𝓢2 STEP' MSTEP'.
       inversion STEP'. by constructor.
   Qed.
 
   Lemma write_base_step l e v o σ 𝓥
-    (CLOSED: 𝓥 ∈ σ.(mem))
+    (CLOSED: 𝓥 ∈ σ.(mem)) (SC: σ.(sc) ∈ σ.(mem))
     (AINV: alloc_inv σ.(mem))
     (ALLOC: allocated l σ.(mem))
     (NEMP: ∃ t, is_Some (σ.(mem) !! (l,t)))
@@ -1256,18 +1369,33 @@ Section Progress.
                            (mkExpr (Lit LitPoison) 𝓥') σ' [].
   Proof.
     move => otl NAR NA NAW.
-    destruct (write_addins_progress 𝓥 σ.(mem) σ.(sc) σ.(na) l o v
-                CLOSED AINV ALLOC NEMP NAR NA NAW)
-      as [DRFR [𝑚 [𝓥' [M' [STEP [EQL DRF]]]]]]. subst l.
+    (* The write goes right after the last write of the cell. *)
+    destruct NEMP as [ts [ms Eqms]]. rewrite memory_lookup_cell in Eqms.
+    destruct (gmap_top_nonempty_2 (flip (⊑)) _ _ _ Eqms) as [t [m Eqm]].
+    assert (EqL := gmap_top_lookup _ _ _ _ Eqm).
+    rewrite -memory_lookup_cell in EqL.
+    have MAX : ∀ t' : time, is_Some (σ.(mem) !! (l, t')) → t' ⊑ t.
+    { move => t' [m' Eqt'].
+      apply (gmap_top_top _ _ _ _ Eqm), (elem_of_dom (M:=gmap time)).
+      rewrite -memory_lookup_cell. by eexists. }
+    destruct (write_step_addins_progress l o v t m ∅ σ.(mem) 𝓥 σ.(na)
+                CLOSED AINV ALLOC EqL MAX)
+      as [DRFR [𝓥' [M' [WRITE [_ DRF]]]]]; [done..|].
     eexists _, _.
-    econstructor 2; [by econstructor|by constructor|done|by constructor|..].
-    clear DRF STEP. move => evt2 e2 efs2 ots 𝑚s2 𝓥2 M2 𝓢2 STEP' MSTEP'.
-    inversion STEP'. by constructor.
+    eapply (nopro_lang.impure_step σ 𝓥 _ 𝓥' M' σ.(sc) None
+              [mkMsg l (t + 1) (mkBMes (VVal v) (write_new_mview o l (t + 1) ∅ 𝓥))]
+              _ (event.Write l v o)); [done|by constructor| | | |].
+    - by eapply (PStepW _ _ _ (mkMsg l _ (mkBMes (VVal v) _))).
+    - rewrite /sc_pre. intros _ 𝑚 ->%list_elem_of_singleton. simpl.
+      by apply (closed_view_max_write_lt _ σ.(mem)).
+    - by eapply (DRFPostW _ (mkMsg l _ (mkBMes (VVal v) _))).
+    - clear DRF WRITE. move => evt2 e2 efs2 ots 𝑚s2 𝓥2 M2 𝓢2 STEP' MSTEP'.
+      inversion STEP'. by constructor.
   Qed.
 
   (* Update requires allocated and non-UB for all possible comparisons *)
   Lemma update_base_step l er ew vr (vw: val) orf or ow σ 𝓥
-    (WFM: Wf σ.(mem)) (CLOSED: 𝓥 ∈ σ.(mem))
+    (WFM: Wf σ.(mem)) (CLOSED: 𝓥 ∈ σ.(mem)) (SC: σ.(sc) ∈ σ.(mem))
     (AINV: alloc_inv σ.(mem))
     (ALLOC: allocated l σ.(mem)) (NE: σ.(mem) !!c l ≠ ∅)
     (TVR: to_val er = Some $ LitV vr)
@@ -1288,57 +1416,80 @@ Section Progress.
                            (mkExpr (Lit v) 𝓥') σ' [].
   Proof.
     move => NAR ot NA INIT NUB.
-    destruct (update_read_write_addins_progress 𝓥 σ.(mem) σ.(sc) σ.(na) l
-                                                (LitV vr) vw orf or ow CLOSED)
-      as [DRFR [[𝓥' [M' [𝓝' [v [tr [NEQ [READ DRFP]]]]]]]|
-                [𝓥' [M' [𝓝' [tr [𝑚 [UPDATE [EQL DRFP]]]]]]]]];
-      [done.. | | |].
-    - destruct INIT as (t & m & Htm). exists t, m. split=>//=.
-      case (decide (ot !!w l ⊑ Some t)) as [Ht|?%total_not_strict]; [|done].
-      destruct (NUB _ _ Htm Ht) as (?&REL&COMP)=>EQ. rewrite EQ in REL.
-      inversion REL. subst. inversion COMP.
-    - assert (∃ v0 : lit, v = LitV v0 ∧ lit_neq vr v0) as (v0 & -> & NEQ0).
-      { inversion READ.
-        rename select (mval (mbase _) = VVal v) into EqV.
-        destruct select (read_step _ _ _ _ _ _) as [[PLN] IN]. subst.
-        destruct (NUB _ _ IN PLN) as [v0 [REL Comp0]].
-        inversion REL as [? EqV'|]; subst; [|by inversion Comp0].
-        rewrite EqV in EqV'. inversion EqV'. subst. exists v0. split; [done|].
-        inversion Comp0; subst; constructor; clear -NEQ; naive_solver. }
-      exists (mkGB σ.(sc) 𝓝' M'), 𝓥', v0.
-      econstructor 2;  [done| |done|by constructor|..].
+    have DRFRf : drf_pre_read l σ.(na) 𝓥 σ.(mem) orf.
+    { constructor; [done|by rewrite (decide_True _ _ RLXR)]. }
+    have DRFR : drf_pre_read l σ.(na) 𝓥 σ.(mem) or.
+    { constructor; [done|by rewrite (decide_True _ _ RLXR2)]. }
+    have DRFW : drf_pre_write l σ.(na) 𝓥 σ.(mem) ow.
+    { constructor; [done..|by rewrite (decide_True _ _ RLXW)]. }
+    have DRFPRE : ∀ evt2 e2 efs2 ot2 𝑚s2 𝓥2 M2 𝓢2,
+      base.base_step σ.(mem) 𝓥 (CAS (Lit $ LitLoc l) er ew orf or ow)
+        (Some evt2) e2 (nopro_lang.expr_expr <$> efs2) →
+      lbl_machine_step 𝓥 σ.(mem) σ.(sc) evt2 ot2 𝑚s2 𝓥2 M2 𝓢2 →
+      drf_pre σ.(na) 𝓥 σ.(mem) evt2.
+    { move => evt2 e2 efs2 ots 𝑚s2 𝓥2 M2 𝓢2 STEP' MSTEP'. inversion STEP'.
+      - subst. simplify_eq. by constructor.
+      - subst. simplify_eq. by constructor. }
+    (* The access reads the last write of the cell, and a write goes right
+       after it. *)
+    destruct (read_step_progress l orf σ.(mem) 𝓥 σ.(na)
+                CLOSED WFM AINV ALLOC NE NA)
+      as [_ [𝑚 [tr [𝓝2 [EQL [WFm [MAx [RS [DRFPS _]]]]]]]]];
+      [move => ?; by subst orf|].
+    have IN: 𝑚 ∈ σ.(mem) by destruct RS.
+    have PLN: ot !!w l ⊑ Some 𝑚.(mto).
+    { destruct RS as [[PLN] _]. by rewrite -EQL. }
+    destruct (NUB 𝑚.(mto) 𝑚.(mbase)) as [vo [REL COMP]];
+      [rewrite -EQL; exact IN|done|].
+    have Eqvm: 𝑚.(mbase).(mval) = VVal (LitV vo).
+    { inversion REL as [? EqV'|]; subst; [done|by inversion COMP]. }
+    case (decide (vo = vr)) => Eqvo.
+    - (* The value is the one expected. *)
+      subst vo l.
+      have RS':= read_step_stronger_read _ _ _ _ _ or RLXR RS.
+      have LE':= read_step_tview_sqsubseteq _ _ _ _ _ _ RS'.
+      have ?: 𝓝2 = add_aread_id σ.(na) 𝑚.(mloc) tr. {
+        clear - DRFPS RLXR. inversion DRFPS as [? POST]. subst.
+        rewrite decide_True in POST; [apply POST|done]. } subst 𝓝2.
+      destruct (write_step_addins_progress 𝑚.(mloc) ow vw 𝑚.(mto)
+                   𝑚.(mbase) (default ∅ 𝑚.(mbase).(mrel)) σ.(mem)
+                   (read_new_tview or 𝑚.(mloc) 𝑚.(mto) tr
+                      (default ∅ 𝑚.(mbase).(mrel)) 𝓥)
+                   (add_aread_id σ.(na) 𝑚.(mloc) tr))
+        as [DRFWP [𝓥3 [M2 [WRITE [_ DRFPW]]]]]; auto.
+      + by apply (read_step_closed_tview _ _ _ _ _ _ RS').
+      + have ?:= mem_wf_closed _ WFM _ _ _ IN.
+        by destruct 𝑚.(mbase).(mrel).
+      + rewrite add_aread_id_eqnr NAR. by apply view_sqsubseteq, LE'.
+      + rewrite add_aread_id_eqw NA. by apply view_sqsubseteq, LE'.
+      + move => ?. by subst.
+      + eexists _, 𝓥3, vr.
+        econstructor 2; [done| | | | |done].
+        * eapply CasSucS; [eauto..|inversion COMP; constructor|done].
+        * eapply (PStepU _ _ _ 𝑚 (mkMsg _ (𝑚.(mto) + 1) (mkBMes _ _))); eauto.
+        * rewrite /sc_pre. intros _ 𝑚' ->%list_elem_of_singleton. simpl.
+          by apply (closed_view_max_write_lt _ σ.(mem)).
+        * eapply (DRFPostU _ (mkMsg 𝑚.(mloc) (𝑚.(mto) + 1) (mkBMes _ _))).
+          inversion DRFPW. subst. constructor. split; [done|].
+          clear - DRFPS RLXR. inversion DRFPS as [? POST]. subst.
+          rewrite decide_True in POST; [apply POST|done].
+    - (* The value is another one. *)
+      eexists _, _, vo.
+      eapply (nopro_lang.impure_step σ 𝓥 𝓝2 _ σ.(mem) σ.(sc) (Some tr) []
+                _ (event.Read l (VVal (LitV vo)) orf)); [done| | | | |done].
       + eapply CasFailS; eauto.
-      + clear READ DRFP NEQ NUB.
-        move => evt2 e2 efs2 ots 𝑚s2 𝓥2 M2 𝓢2 STEP' MSTEP'. inversion STEP'.
-        * subst. simplify_eq. constructor. clear - DRFR RLXR.
-          inversion DRFR; subst.
-          destruct select (drf_pre_read _ _ _ _ _).
-          constructor; [done|]. by rewrite (decide_True _ _ RLXR).
-        * subst. simplify_eq. clear -DRFR. inversion DRFR; subst.
-          by constructor.
-    - exists (mkGB σ.(sc) 𝓝' M'), 𝓥', vr. subst l.
-      econstructor 2; [done| |done|by constructor|..].
-      + inversion UPDATE.
-        destruct select (read_step _ _ _ _ _ _) as [[PLN] IN]. subst.
-        lazymatch goal with [ X : mloc _ = mloc 𝑚 |- _] => rewrite -X in NUB end.
-        destruct (NUB _ _ IN PLN) as [v0 [Eq0 Comp0]].
-        lazymatch goal with [ X : mval (mbase _) = VVal (LitV vr) |- _] =>
-          rewrite X in Eq0 end. inversion Eq0. subst v0.
-        eapply CasSucS; [eauto..|inversion Comp0; constructor|done].
-      + clear UPDATE DRFP.
-        move => evt2 e2 efs2 ots 𝑚s2 𝓥2 M2 𝓢2 STEP' MSTEP'. inversion STEP'.
-        * subst. simplify_eq. constructor. clear - DRFR RLXR.
-          inversion DRFR; subst.
-          destruct select (drf_pre_read _ _ _ _ _).
-          constructor; [done|]. by rewrite (decide_True _ _ RLXR).
-        * subst. simplify_eq. clear -DRFR. inversion DRFR; subst.
-          by constructor.
+        inversion COMP; subst; constructor; clear -Eqvo; naive_solver.
+      + subst l. rewrite -Eqvm. by eapply (PStepR _ _ _ 𝑚).
+      + rewrite /sc_pre. intros ->. destruct RS as [READ _ _]. subst l.
+        rewrite (read_helper_cur_write _ _ _ _ _ _ _ _ READ); [|done].
+        by apply (closed_view_max_write _ σ.(mem)).
+      + by constructor.
   Qed.
 
   (* An update in place requires allocated, and that every readable value is
      an integer. It reads the latest write, and puts its own right after. *)
   Lemma rmw_base_step l op ew (zw : Z) or ow σ 𝓥
-    (WFM: Wf σ.(mem)) (CLOSED: 𝓥 ∈ σ.(mem))
+    (WFM: Wf σ.(mem)) (CLOSED: 𝓥 ∈ σ.(mem)) (SC: σ.(sc) ∈ σ.(mem))
     (AINV: alloc_inv σ.(mem))
     (ALLOC: allocated l σ.(mem)) (NE: σ.(mem) !!c l ≠ ∅)
     (TVW: to_val ew = Some $ LitV $ LitInt zw)
@@ -1385,10 +1536,12 @@ Section Progress.
     - rewrite add_aread_id_eqnr NAR. by apply view_sqsubseteq, LE'.
     - rewrite add_aread_id_eqw NA. by apply view_sqsubseteq, LE'.
     - move => ?. by subst.
-    - eexists (mkGB σ.(sc) _ M2), 𝓥3, zo.
+    - eexists _, 𝓥3, zo.
       econstructor 2; [done| |..].
       + eapply RmwS; eauto.
       + eapply (PStepU _ _ _ 𝑚 (mkMsg _ (𝑚.(mto) + 1) (mkBMes _ _))); eauto.
+      + rewrite /sc_pre. intros _ 𝑚' ->%list_elem_of_singleton. simpl.
+        by apply (closed_view_max_write_lt _ σ.(mem)).
       + eapply (DRFPostU _ (mkMsg 𝑚.(mloc) (𝑚.(mto) + 1) (mkBMes _ _))).
         inversion DRFPW. subst. constructor. split; [done|].
         clear - DRFPS RLXR. inversion DRFPS as [? POST]. subst.
@@ -1402,7 +1555,7 @@ Section Progress.
                                   (mkExpr (Lit LitPoison) 𝓥') σ' [].
   Proof.
     do 2 eexists. econstructor 2;
-      [econstructor|econstructor|by repeat econstructor|econstructor|..].
+      [econstructor|econstructor|by repeat econstructor|done|econstructor|..].
     move => ???????? STEP _. inversion STEP. constructor.
   Qed.
 
@@ -1411,7 +1564,7 @@ Section Progress.
                                   (mkExpr (Lit LitPoison) 𝓥') σ' [].
   Proof.
     do 2 eexists. econstructor 2;
-      [econstructor|econstructor|by repeat econstructor|econstructor|..].
+      [econstructor|econstructor|by repeat econstructor|done|econstructor|..].
     move => ???????? STEP _. inversion STEP. constructor.
   Qed.
 
@@ -1420,7 +1573,7 @@ Section Progress.
                                   (mkExpr (Lit LitPoison) 𝓥') σ' [].
   Proof.
     do 2 eexists. econstructor 2;
-      [econstructor|econstructor|by repeat econstructor|econstructor|..].
+      [econstructor|econstructor|by repeat econstructor|done|econstructor|..].
     move => ???????? STEP _. inversion STEP. constructor.
   Qed.
 

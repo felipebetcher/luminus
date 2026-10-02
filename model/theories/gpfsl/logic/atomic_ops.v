@@ -22,22 +22,26 @@ Context `{!noprolG Σ, !atomicG Σ}.
 #[local] Notation vProp := (vProp Σ).
 
 (** * AtomicSeen read *)
-Lemma AtomicSeen_readX l γ tx ζ ζ' mode o tid V Vb E :
-  Relaxed ⊑ o → ↑histN ⊆ E →
-  {{{ l sn⊒{γ} ζ' ∗ @{Vb} AtomicPtsToX l γ tx ζ mode ∗ ⊒V }}}
+(* A load. With [sco] it is at [SeqCst], and the write it reads is not below
+   what [𝓢0] holds of the cell. *)
+Lemma AtomicSeen_readX_sc (sco : bool) (𝓢0 : view) l γ tx ζ ζ' mode o tid V Vb E :
+  Relaxed ⊑ o → (sco → o = SeqCst) → ↑histN ⊆ E →
+  {{{ l sn⊒{γ} ζ' ∗ @{Vb} AtomicPtsToX l γ tx ζ mode ∗ ⊒V ∗
+      ⎡ if sco then sc_view 𝓢0 else True ⎤ }}}
     Read o #l @ tid; E
   {{{ t' v' V' V'' ζ'', RET v';
       ⌜ζ' ⊆ ζ'' ⊆ ζ
         ∧ ζ'' !! t' = Some (v', V')
         ∧ no_earlier_time ζ' t'
         ∧ no_earlier_time ζ'' t'
-        ∧ V ⊑ V''⌝
+        ∧ V ⊑ V''
+        ∧ (sco → 𝓢0 !!w l ⊑ Some t')⌝
       ∗ ⊒V''
       ∗ (if decide (AcqRel ⊑ o) then ⌜V' ⊑ V''⌝ else ▽{tid} ⊒V')
       ∗ @{V''} l sn⊒{γ} ζ''
       ∗ @{Vb ⊔ V''} AtomicPtsToX l γ tx ζ mode }}}.
 Proof.
-  intros RLX SUB Φ. iStartProof iProp. iIntros (V0) "(SR & Pts & sV)".
+  intros RLX SCO SUB Φ. iStartProof iProp. iIntros (V0) "(SR & Pts & sV & SC)".
   iIntros (V1 ->) "Post". iDestruct "sV" as %LeV1.
   rewrite wp_eq /wp_def /=.
   iIntros (𝓥 Le𝓥) "oL sV".
@@ -54,12 +58,12 @@ Proof.
   iAssert (⌜atr_local l rsa Vb⌝)%I as %?. { by iDestruct "ARL" as %?. }
 
   iApply iwp_fupd.
-  iApply (iwp_read_atomic with "[$sV $HC $AR]"); [done| |done..|].
+  iApply (iwp_read_atomic_sc sco 𝓢0 with "[$sV $HC $AR $SC]"); [done| |done..|].
   { apply (absHist_alloc_local_mono _ _ C' C ζ' ζ Va); [done..|].
     by eapply alloc_local_mono. }
 
   iNext. iIntros (𝓥' v' ?) "(s' & hist & at & Ext)".
-  iDestruct "Ext" as %(Le𝓥' & _ & t & m & HL & ISV & RH & AT').
+  iDestruct "Ext" as %(Le𝓥' & _ & t & m & HL & ISV & RH & AT' & SCF).
   iMod (own_lat_auth_update with "oL") as "[$ oTV]"; [done|].
   iDestruct (at_auth_fork_at_reader with "SA") as "#SR".
   specialize (toAbsHist_lookup_state_inv C Va t m v' ISV HL) as AHL.
@@ -93,7 +97,7 @@ Proof.
       case (decide (t0 = t)) => [-> //|?].
       rewrite lookup_insert_ne // in IS0.
       etrans; [by apply SL|by inversion RH].
-    - solve_lat. }
+    - split; [solve_lat|done]. }
   iSplit; [done|].
   iSplitL "oTV".
   { rewrite /V'. case decide => ?; first by rewrite decide_True in LEV2.
@@ -112,6 +116,28 @@ Proof.
       + by eapply good_hist_good_absHist. }
   iExists _, _, _, _, _.
   iSplit; [done|]. rewrite view_at_unfold_2. by iFrame "∗%".
+Qed.
+
+Lemma AtomicSeen_readX l γ tx ζ ζ' mode o tid V Vb E :
+  Relaxed ⊑ o → ↑histN ⊆ E →
+  {{{ l sn⊒{γ} ζ' ∗ @{Vb} AtomicPtsToX l γ tx ζ mode ∗ ⊒V }}}
+    Read o #l @ tid; E
+  {{{ t' v' V' V'' ζ'', RET v';
+      ⌜ζ' ⊆ ζ'' ⊆ ζ
+        ∧ ζ'' !! t' = Some (v', V')
+        ∧ no_earlier_time ζ' t'
+        ∧ no_earlier_time ζ'' t'
+        ∧ V ⊑ V''⌝
+      ∗ ⊒V''
+      ∗ (if decide (AcqRel ⊑ o) then ⌜V' ⊑ V''⌝ else ▽{tid} ⊒V')
+      ∗ @{V''} l sn⊒{γ} ζ''
+      ∗ @{Vb ⊔ V''} AtomicPtsToX l γ tx ζ mode }}}.
+Proof.
+  iIntros (RLX SUB Φ) "(SR & Pts & sV) Post".
+  iApply (AtomicSeen_readX_sc false ∅ with "[$SR $Pts $sV]");
+    [done|by intros []|done|done|].
+  iIntros "!>" (t' v' V' V'' ζ'') "(%F & H)". iApply "Post". iFrame "H".
+  iPureIntro. destruct F as (?&?&?&?&?&_). done.
 Qed.
 
 Lemma AtomicSeen_read l γ ζ ζ' mode o tid V Vb E :
@@ -286,20 +312,26 @@ Qed.
     end.
 
 (** * AtomicSeen write *)
-Lemma AtomicSeen_writeX
-  l γ ζ' ζ (m : AtomicMode) q (tx tx' : time) o tid (Vrel : view) V Vb v' E :
+(* A store. With [sco] it is at [SeqCst], its write is above what [𝓢0] holds
+   of the cell, and the view of all the threads holds the write. *)
+Lemma AtomicSeen_writeX_sc
+  (sco : bool) (𝓢0 : view) l γ ζ' ζ (m : AtomicMode) q (tx tx' : time) o tid (Vrel : view) V Vb v' E :
   Relaxed ⊑ o →
+  (sco → o = SeqCst) →
   ↑histN ⊆ E →
   {{{ l sn⊒{γ} ζ' ∗ ⎡ own_writer γ m q ζ' tx' ⎤ ∗
       @{Vb} AtomicPtsToX l γ tx ζ m ∗ ⊒V ∗
-      (if decide (AcqRel ⊑ o) then True else △{tid} ⊒Vrel) }}}
+      (if decide (AcqRel ⊑ o) then True else △{tid} ⊒Vrel) ∗
+      ⎡ if sco then sc_view 𝓢0 else True ⎤ }}}
     Write o #l v' @ tid; E
   {{{ (t' : time) V' V'', RET #☠;
       ⌜ fresh_max_time ζ' t'
         ∧ ζ !! t' = None
+        ∧ (sco → 𝓢0 !!w l ⊏ Some t')
         ∧ V ⊑ V'' ∧ V ≠ V'' ∧ (¬ V' ⊑ V)
         ∧ if decide (AcqRel ⊑ o) then V'' = V' else Vrel ⊑ V' ∧ V' ⊑ V''⌝ ∗
       ⊒V'' ∗
+      ⎡ if sco then ∃ 𝓢', sc_view 𝓢' ∗ ⌜Some t' ⊑ 𝓢' !!w l⌝ else True ⎤ ∗
       let ζ'' : absHist := <[t' := (v',V')]>ζ' in
       @{V''} l sn⊒{γ} ζ'' ∗
       ⎡ own_writer γ m q ζ'' (if m is SingleWriter then t' else tx') ⎤ ∗
@@ -308,7 +340,8 @@ Lemma AtomicSeen_writeX
       let ζn : absHist := <[t' := (v',V')]>ζ in
       @{Vb ⊔ V''} AtomicPtsToX l γ (if m is SingleWriter then t' else tx) ζn m }}}.
 Proof.
-  intros RLX SUB Φ. iStartProof iProp. iIntros (V0) "(#SR & W & Pts & sV & HV)".
+  intros RLX SCO SUB Φ. iStartProof iProp.
+  iIntros (V0) "(#SR & W & Pts & sV & HV & SC)".
   iIntros (V1 ->) "Post". iDestruct "sV" as %LeV1.
   rewrite wp_eq /wp_def /=.
   iIntros (𝓥 Le𝓥) "oL sV".
@@ -329,14 +362,14 @@ Proof.
   iAssert (⌜atw_local l ws Vb⌝)%I as %?. { by iDestruct "AWL" as %?. }
 
   iApply iwp_fupd.
-  iApply (base_lifting.iwp_write_atomic with "[$sV $HC $NA $AW]");
-    [done| | |done|done|..].
+  iApply (base_lifting.iwp_write_atomic_sc sco 𝓢0 with "[$sV $HC $NA $AW $SC]");
+    [done| | |done|done|done|..].
   { apply (absHist_alloc_local_mono _ _ C' C ζ' ζ Va); [done..|].
     by eapply alloc_local_mono. }
   { eapply na_local_mono; [..|eauto]; [done|solve_lat]. }
 
-  iIntros "!>" (𝓥' Cn tn) "(sV' & HC' & NA & AT' & %F)".
-  destruct F as (Le𝓥' & _ & GH' & AW' & mn & -> & Eqt' & Eqv' & ADD & NEQV & NLEV & WH).
+  iIntros "!>" (𝓥' Cn tn) "(sV' & HC' & NA & AT' & SC' & %F)".
+  destruct F as (Le𝓥' & _ & GH' & AW' & SCF & mn & -> & Eqt' & Eqv' & ADD & NEQV & NLEV & WH).
 
   have Ext': 𝓥.(cur) !!w l ⊏ Some tn by inversion WH.
 
@@ -423,10 +456,10 @@ Proof.
   { eapply good_absHist_mono; [apply insert_non_empty| |exact Gζn]. by etrans. }
 
   have LeVa' : Va ⊑ 𝓥'.(cur). { by rewrite LeVa LEV1. }
-  iSplit; last iSplit; last iSplitR; last iSplitL "W'"; last iSplitR;
-    last iSplitR; [|done|..].
-  - iPureIntro. split; [done|]. split; last split; last split; last split.
-    + by rewrite Eqζ.
+  iSplit; last iSplit; last iSplitL "SC'"; last iSplitR; last iSplitL "W'";
+    last iSplitR; last iSplitR; [|done|done|..].
+  - iPureIntro. split; [done|]. split; [by rewrite Eqζ|]. split; [done|].
+    split; last split; last split.
     + solve_lat.
     + clear -LeV1 Le𝓥 NEQV Le𝓥'. intros ->. apply NEQV.
       apply : (anti_symm (⊑)); [by apply cur_mono|solve_lat].
@@ -469,6 +502,35 @@ Proof.
       iPureIntro. split; [|solve_lat].
       eapply seen_local_mono; last eauto. solve_lat.
     + by iFrame (AW').
+Qed.
+
+Lemma AtomicSeen_writeX
+  l γ ζ' ζ (m : AtomicMode) q (tx tx' : time) o tid (Vrel : view) V Vb v' E :
+  Relaxed ⊑ o →
+  ↑histN ⊆ E →
+  {{{ l sn⊒{γ} ζ' ∗ ⎡ own_writer γ m q ζ' tx' ⎤ ∗
+      @{Vb} AtomicPtsToX l γ tx ζ m ∗ ⊒V ∗
+      (if decide (AcqRel ⊑ o) then True else △{tid} ⊒Vrel) }}}
+    Write o #l v' @ tid; E
+  {{{ (t' : time) V' V'', RET #☠;
+      ⌜ fresh_max_time ζ' t'
+        ∧ ζ !! t' = None
+        ∧ V ⊑ V'' ∧ V ≠ V'' ∧ (¬ V' ⊑ V)
+        ∧ if decide (AcqRel ⊑ o) then V'' = V' else Vrel ⊑ V' ∧ V' ⊑ V''⌝ ∗
+      ⊒V'' ∗
+      let ζ'' : absHist := <[t' := (v',V')]>ζ' in
+      @{V''} l sn⊒{γ} ζ'' ∗
+      ⎡ own_writer γ m q ζ'' (if m is SingleWriter then t' else tx') ⎤ ∗
+      @{V''} l sy⊒{γ} {[t' := (v', V')]} ∗
+      @{V'} l sn⊒{γ} {[t' := (v', V')]} ∗
+      let ζn : absHist := <[t' := (v',V')]>ζ in
+      @{Vb ⊔ V''} AtomicPtsToX l γ (if m is SingleWriter then t' else tx) ζn m }}}.
+Proof.
+  iIntros (RLX SUB Φ) "(SR & W & Pts & sV & HV) Post".
+  iApply (AtomicSeen_writeX_sc false ∅ with "[$SR $W $Pts $sV $HV]");
+    [done|by intros []|done|done|].
+  iIntros "!>" (t' V' V'') "(%F & sV & _ & H)". iApply "Post". iFrame "sV H".
+  iPureIntro. destruct F as (?&?&_&?). done.
 Qed.
 
 Lemma AtomicSeen_write
@@ -766,10 +828,15 @@ Proof.
 Qed.
 
 (** * AtomicSeen CAS *)
-Lemma AtomicSeen_CASX_later
-  l γ ζ' ζ tx orf or ow (vr : lit) (vw : val) (Vrel : view) (bl : bool) V Vb mo
+(* A compare-and-exchange. With [sco] its three orders are [SeqCst]. Where it
+   fails, the write it reads is not below what [𝓢0] holds of the cell. Where
+   it succeeds, its write is above that, and the view of all the threads
+   holds the write. *)
+Lemma AtomicSeen_CASX_later_sc
+  (sco : bool) (𝓢0 : view) l γ ζ' ζ tx orf or ow (vr : lit) (vw : val) (Vrel : view) (bl : bool) V Vb mo
   tid E E' Er (El: loc → coPset) (Φ : val → vProp) :
   Relaxed ⊑ orf → Relaxed ⊑ or → Relaxed ⊑ ow →
+  (sco → orf = SeqCst ∧ or = SeqCst ∧ ow = SeqCst) →
   ↑histN ⊆ E → ↑histN ⊆ Er → (∀ l', ↑histN ⊆ El l') →
   (∀ t v, no_earlier_time ζ' t → fst <$> ζ !! t = Some v →
           ∃ vl : lit, v = #vl ∧ lit_comparable vr vl) →
@@ -778,9 +845,11 @@ Lemma AtomicSeen_CASX_later
   @{Vb} AtomicPtsToX l γ tx ζ mo -∗
   ⊒V -∗
   (if decide (AcqRel ⊑ ow) then True else △{tid} ⊒Vrel) -∗
+  ⎡ if sco then sc_view 𝓢0 else True ⎤ -∗
   (∀ (b : bool) t' (v' : lit) (Vr Vw V'' : view) (ζ'' ζn : absHist),
     let tn := (t'+1)%positive in
-    ⌜ ζ' ⊆ ζ'' ⊆ ζn
+    ⌜ (sco → if b then 𝓢0 !!w l ⊏ Some tn else 𝓢0 !!w l ⊑ Some t')
+      ∧ ζ' ⊆ ζ'' ⊆ ζn
       ∧ (* read message (t', #v', Vr) *) ζ'' !! t' = Some (#v', Vr)
       ∧ no_earlier_time ζ' t'
       ∧ (* pre-view ⊑ post-view *) V ⊑ V''
@@ -814,6 +883,8 @@ Lemma AtomicSeen_CASX_later
             ∗ Wv ζn ∗ @{Vw} l sy⊒{γ} {[tn := (vw, Vw)]}
           else emp) -∗
           ⊒V'' -∗
+          ⎡ if sco && b
+            then ∃ 𝓢', sc_view 𝓢' ∗ ⌜Some tn ⊑ 𝓢' !!w l⌝ else True ⎤ -∗
           ( if b then
               (∀ ζs2,
                 (if bl then emp else Wv ζs2) ==∗
@@ -831,9 +902,9 @@ Lemma AtomicSeen_CASX_later
           ={E}[E']▷=∗ Φ #v'))) -∗
   WP CAS #l #vr vw orf or ow @ tid; E {{ Φ }}.
 Proof.
-  intros ORF OR OW SUB SubEr SubEl COMP Wv.
-  iIntros "SN P sV sR Post". iStopProof. iStartProof iProp.
-  iIntros (V1) "(SR & Pts & %LeV1 & HRel & Post)".
+  intros ORF OR OW SCO SUB SubEr SubEl COMP Wv.
+  iIntros "SN P sV sR SC Post". iStopProof. iStartProof iProp.
+  iIntros (V1) "(SR & Pts & %LeV1 & HRel & SC & Post)".
   rewrite wp_eq /wp_def /=.
   iIntros (𝓥 Le𝓥) "oL sV".
   rewrite AtomicPtsToX_eq /AtomicPtsToX_def AtomicSeen_eq /AtomicSeen_def.
@@ -857,8 +928,8 @@ Proof.
     by eapply alloc_local_mono. }
   iDestruct (SeenLocal_unfold with "SL'") as %SL'.
 
-  iApply (base_lifting.iwp_cas _ _ _ _ _ _ _ _ _ _ _ _ _ _ E' Er El
-            with "sV HC AR NA AW"); [done..| |done|done|done|].
+  iApply (base_lifting.iwp_cas_sc sco 𝓢0 _ _ _ _ _ _ _ _ _ _ _ _ _ _ E' Er El
+            with "sV HC AR NA AW SC"); [done..| |done|done|done|].
   { intros t ? v Eqt Lev VALv.
     eapply (COMP t); last first.
     - rewrite Eqζ (toAbsHist_lookup_state_inv _ _ _ _ _ VALv Eqt) //.
@@ -866,7 +937,7 @@ Proof.
       etrans; last apply Lev. etrans; last apply view_sqsubseteq, Le𝓥.
       by apply SL'. }
 
-  iIntros (b tr v0 𝓥' C0 t0 (WFC&m0&𝓥x&Eqt0&Eqv0&Ext1&Ext2&AT'&CCase)).
+  iIntros (b tr v0 𝓥' C0 t0 (WFC&SCF&m0&𝓥x&Eqt0&Eqv0&Ext1&Ext2&AT'&CCase)).
 
   have Ext3: 𝓥 ⊑ 𝓥' by etrans.
   have VAL0 : memval_val_rel m0.(mval) #v0 by rewrite Eqv0; constructor.
@@ -910,7 +981,8 @@ Proof.
       & LeRel & Let1 & Let2 & Let3 & NLet & ADD & HACQ & CUR & ATW' & WH)].
   (* CAS fail *)
   - iDestruct ("Post" $! ∅ 𝓥'.(cur) ζ0 ζ with "[%]") as (Pr) "(Pr & HPr & Post)".
-    { split; [done|]. split; [by rewrite lookup_insert_eq|]. split; [done|].
+    { split; [done|].
+      split; [done|]. split; [by rewrite lookup_insert_eq|]. split; [done|].
       split; [solve_lat|]. by left. }
     iExists (Pr _). iFrame "Pr". iSplitL "HPr". { by destruct vr. }
     iIntros "_ Pr".
@@ -925,10 +997,11 @@ Proof.
         eapply good_absHist_mono; [apply map_non_empty_singleton|..].
         + by apply map_singleton_subseteq_l. + by rewrite -Eqζ. }
 
-    iIntros "sV' HC' AR NA AW" (GH0).
+    iIntros "sV' HC' AR NA AW _" (GH0).
     iMod (own_lat_auth_update with "oL") as "[$ oTV]"; [done|].
     rewrite (monPred_at_mono (_ -∗ _)%I _ _ V1 𝓥'.(cur)); [|reflexivity|done].
-    iDestruct ("Post" with "[//] [%//] [-]") as "$".
+    iDestruct ("Post" with "[//] [%//] [] [-]") as "$".
+    { by rewrite andb_false_r. }
     rewrite 2!view_at_unfold_2.
     iSplitR; last iSplitR "oTV NA'".
     { iFrame "SL0". iDestruct (at_reader_extract _ _ _ INCL0 with "SR") as "$".
@@ -1028,6 +1101,7 @@ Proof.
     iDestruct ("Post" $! Vw 𝓥'.(cur) ζ'' ζn with "[%]")
       as (Pr) "(Pr & HPr & Post)".
     { rewrite lookup_insert_ne; [|lia]. rewrite lookup_insert_eq.
+      split; [done|].
       do 3 (split; [done|]). split; [solve_lat|]. right.
       rewrite lookup_insert_eq. do 7 (split; [done|]). split; [|done].
       clear- LeV1 Let1 Let2 Le𝓥. intros ->.
@@ -1051,7 +1125,7 @@ Proof.
         iIntros "!> !>". iMod "Pr" as (ql Cl ?) ">Pr".
         iIntros "!>". iExists _, _. iApply (own_loc_prim_hist with "Pr"). }
 
-    iIntros "-> Pr sV' HC' AR NA AW" (GH0).
+    iIntros "-> Pr sV' HC' AR NA AW SC'" (GH0).
     iMod ("Post" with "[//] [] Pr") as (ζs1) "[W1 Post]".
     { rewrite view_at_unfold_2. iSplit; last iSplit.
       - rewrite SeenLocal_unfold_singleton. iPureIntro. rewrite /seen_local.
@@ -1121,7 +1195,8 @@ Proof.
     rewrite (monPred_at_mono (_ -∗ _)%I _ _ V1 𝓥'.(cur)); [|reflexivity|done].
 
     iMod (own_lat_auth_update with "oL") as "[$ oTV]"; [done|].
-    iDestruct ("Post" with "[Wv] [//]") as "Post". { by destruct bl. }
+    iDestruct ("Post" with "[Wv] [//] [SC']") as "Post". { by destruct bl. }
+    { by rewrite andb_true_r. }
     iDestruct ("Post" with "[-]") as "$".
     iSplitR "oTV"; last first.
     { case decide => ?.
@@ -1165,6 +1240,84 @@ Proof.
       clear -WH Ext1. rewrite Ext1. solve_lat. }
     iFrame "SR''". iExists Va. iSplit; [done|]. iFrame "NA'".
     iPureIntro. clear. solve_lat.
+Qed.
+
+Lemma AtomicSeen_CASX_later
+  l γ ζ' ζ tx orf or ow (vr : lit) (vw : val) (Vrel : view) (bl : bool) V Vb mo
+  tid E E' Er (El: loc → coPset) (Φ : val → vProp) :
+  Relaxed ⊑ orf → Relaxed ⊑ or → Relaxed ⊑ ow →
+  ↑histN ⊆ E → ↑histN ⊆ Er → (∀ l', ↑histN ⊆ El l') →
+  (∀ t v, no_earlier_time ζ' t → fst <$> ζ !! t = Some v →
+          ∃ vl : lit, v = #vl ∧ lit_comparable vr vl) →
+  let Wv ζ : vProp := (if mo is SingleWriter then ⎡ at_writer γ ζ ⎤ else True)%I in
+  l sn⊒{γ} ζ' ⊢
+  @{Vb} AtomicPtsToX l γ tx ζ mo -∗
+  ⊒V -∗
+  (if decide (AcqRel ⊑ ow) then True else △{tid} ⊒Vrel) -∗
+  (∀ (b : bool) t' (v' : lit) (Vr Vw V'' : view) (ζ'' ζn : absHist),
+    let tn := (t'+1)%positive in
+    ⌜ ζ' ⊆ ζ'' ⊆ ζn
+      ∧ (* read message (t', #v', Vr) *) ζ'' !! t' = Some (#v', Vr)
+      ∧ no_earlier_time ζ' t'
+      ∧ (* pre-view ⊑ post-view *) V ⊑ V''
+      ∧ ( b = false ∧ lit_neq vr v' ∧ ζn = ζ
+        ∨ b = true (* tn is fresh *)
+          ∧ ζ !! tn = None ∧ ζn = <[tn := (vw, Vw)]>ζ
+          ∧ ζ'' !! tn = Some (vw, Vw)
+          (* release sequence: Vwrite includes Vread *)
+          ∧ Vr ⊑ Vw ∧ Vr ≠ Vw ∧ (¬ V'' ⊑ Vr) ∧ V ≠ V''
+          ∧ ( if decide (AcqRel ⊑ ow) then
+                ( if decide (AcqRel ⊑ or) then
+                    (* release-acquire CAS *) Vw = V''
+                  else (* release CAS: *) V'' ⊑ Vw )
+              else (* relaxed write CAS *) Vrel ⊑ Vw ) ) ⌝ -∗
+    ∃ (Pr : vProp), Pr ∗ (* << support for pointer comparison *)
+      (□  match vr , b with
+          | LitLoc lr, true =>
+            (Pr -∗ ((|={E, Er}=> ∃ qr Cr, ▷ <subj> lr p↦{qr} Cr) ∧
+              (∀ t (l' : loc),
+                ⌜no_earlier_time ζ' t ∧ fst <$> ζ !! t = Some #l'
+                  ∧ v' = LitLoc l' ∧ l' ≠ lr⌝
+                ={E,E'}=∗ ▷|={E', (El l')}=> ∃ q' C', ▷ <subj> l' p↦{q'} C')))
+          | _, _ => emp
+          end) ∗
+      ( ⌜if b then v' = vr else true⌝ -∗
+        @{V''} l sn⊒{γ} {[t' := (#v', Vr)]} -∗
+        Pr ={E}=∗
+        ∃ ζs1, (if b && bl then Wv ζs1 else emp) ∗
+        ((if b && bl then
+            ⌜ if mo is SingleWriter then ζs1 = ζ else True ⌝
+            ∗ Wv ζn ∗ @{Vw} l sy⊒{γ} {[tn := (vw, Vw)]}
+          else emp) -∗
+          ⊒V'' -∗
+          ( if b then
+              (∀ ζs2,
+                (if bl then emp else Wv ζs2) ==∗
+                (if bl then emp else
+                  ⌜ if mo is SingleWriter then ζs2 = ζ else True ⌝
+                  ∗ Wv ζn ∗ @{Vw} l sy⊒{γ} {[tn := (vw, Vw)]})
+                ∗ @{V''} l sn⊒{γ} ζ''
+                ∗ @{Vb ⊔ V''} AtomicPtsToX l γ tx ζn mo
+                ∗ (if decide (AcqRel ⊑ ow) then @{Vw} l sn⊒{γ} ζ'' else emp))
+              ∗ (if decide (AcqRel ⊑ or) then ⌜Vw ⊑ V''⌝ else ▽{tid} ⊒Vw)
+            else
+              @{V''} l sn⊒{γ} ζ''
+              ∗ @{Vb ⊔ V''} AtomicPtsToX l γ tx ζn mo
+              ∗ (if decide (AcqRel ⊑ orf) then ⌜Vr ⊑ V''⌝ else ▽{tid} ⊒Vr) )
+          ={E}[E']▷=∗ Φ #v'))) -∗
+  WP CAS #l #vr vw orf or ow @ tid; E {{ Φ }}.
+Proof.
+  intros ORF OR OW SUB SubEr SubEl COMP Wv.
+  iIntros "SN P sV sR Post".
+  iApply (AtomicSeen_CASX_later_sc false ∅ _ _ _ _ _ _ _ _ _ _ _ bl _ _ _ _ _ E' Er El
+            with "SN P sV sR [//]"); [done|done|done|by intros []|done..|].
+  iIntros (b t' v' Vr Vw V'' ζ'' ζn F).
+  iDestruct ("Post" $! b t' v' Vr Vw V'' ζ'' ζn with "[%]") as (Pr) "(Pr & HPr & Post)".
+  { by destruct F as [_ F]. }
+  iExists Pr. iFrame "Pr HPr". iIntros "H1 H2 Pr".
+  iMod ("Post" with "H1 H2 Pr") as (ζs1) "[W Post]".
+  iModIntro. iExists ζs1. iFrame "W". iIntros "H3 H4 _ H5".
+  iApply ("Post" with "H3 H4 H5").
 Qed.
 
 Lemma AtomicSeen_CASX'
@@ -1767,10 +1920,13 @@ Qed.
 (** * An update in place *)
 (** It is the CAS that succeeds, with no value expected: the value it wrote
     is the result of the operator on the value it read. *)
-Lemma AtomicSeen_RMWX_later
-  l γ ζ' ζ tx op (zw : Z) or ow (Vrel : view) V Vb mo
+(* With [sco] its two orders are [SeqCst], its write is above what [𝓢0]
+   holds of the cell, and the view of all the threads holds the write. *)
+Lemma AtomicSeen_RMWX_later_sc
+  (sco : bool) (𝓢0 : view) l γ ζ' ζ tx op (zw : Z) or ow (Vrel : view) V Vb mo
   tid E E' (Φ : val → vProp) :
   Relaxed ⊑ or → Relaxed ⊑ ow →
+  (sco → or = SeqCst ∧ ow = SeqCst) →
   ↑histN ⊆ E →
   (∀ z, is_Some (rmw_eval op z zw)) →
   (∀ t v, no_earlier_time ζ' t → fst <$> ζ !! t = Some v → ∃ z : Z, v = #z) →
@@ -1779,9 +1935,11 @@ Lemma AtomicSeen_RMWX_later
   @{Vb} AtomicPtsToX l γ tx ζ mo -∗
   ⊒V -∗
   (if decide (AcqRel ⊑ ow) then True else △{tid} ⊒Vrel) -∗
+  ⎡ if sco then sc_view 𝓢0 else True ⎤ -∗
   (∀ t' (zo zn : Z) (Vr Vw V'' : view) (ζ'' ζn : absHist),
     let tn := (t'+1)%positive in
-    ⌜ ζ' ⊆ ζ'' ⊆ ζn
+    ⌜ (sco → 𝓢0 !!w l ⊏ Some tn)
+      ∧ ζ' ⊆ ζ'' ⊆ ζn
       ∧ (* read message (t', #zo, Vr) *) ζ'' !! t' = Some (#zo, Vr)
       ∧ no_earlier_time ζ' t'
       ∧ (* pre-view ⊑ post-view *) V ⊑ V''
@@ -1795,6 +1953,7 @@ Lemma AtomicSeen_RMWX_later
           else Vrel ⊑ Vw ) ⌝ -∗
     @{V''} l sn⊒{γ} {[t' := (#zo, Vr)]} ={E}=∗
       (⊒V'' -∗
+        ⎡ if sco then ∃ 𝓢', sc_view 𝓢' ∗ ⌜Some tn ⊑ 𝓢' !!w l⌝ else True ⎤ -∗
         ( (∀ ζs2, Wv ζs2 ==∗
             (⌜ if mo is SingleWriter then ζs2 = ζ else True ⌝
               ∗ Wv ζn ∗ @{Vw} l sy⊒{γ} {[tn := (#zn, Vw)]})
@@ -1805,9 +1964,9 @@ Lemma AtomicSeen_RMWX_later
         ={E}[E']▷=∗ Φ #zo)) -∗
   WP Rmw op #l #zw or ow @ tid; E {{ Φ }}.
 Proof.
-  intros OR OW SUB OP INT Wv.
-  iIntros "SN P sV sR Post". iStopProof. iStartProof iProp.
-  iIntros (V1) "(SR & Pts & %LeV1 & HRel & Post)".
+  intros OR OW SCO SUB OP INT Wv.
+  iIntros "SN P sV sR SC Post". iStopProof. iStartProof iProp.
+  iIntros (V1) "(SR & Pts & %LeV1 & HRel & SC & Post)".
   rewrite wp_eq /wp_def /=.
   iIntros (𝓥 Le𝓥) "oL sV".
   rewrite AtomicPtsToX_eq /AtomicPtsToX_def AtomicSeen_eq /AtomicSeen_def.
@@ -1831,8 +1990,8 @@ Proof.
     by eapply alloc_local_mono. }
   iDestruct (SeenLocal_unfold with "SL'") as %SL'.
 
-  iApply (base_lifting.iwp_rmw _ _ _ _ _ _ _ _ _ _ _ _ _ E'
-            with "sV HC AR NA AW"); [done..| |done|].
+  iApply (base_lifting.iwp_rmw_sc sco 𝓢0 _ _ _ _ _ _ _ _ _ _ _ _ _ E'
+            with "sV HC AR NA AW SC"); [done..| |done|].
   { intros t ? v Eqt Lev VALv.
     eapply (INT t); last first.
     - rewrite Eqζ (toAbsHist_lookup_state_inv _ _ _ _ _ VALv Eqt) //.
@@ -1840,7 +1999,7 @@ Proof.
       etrans; last apply Lev. etrans; last apply view_sqsubseteq, Le𝓥.
       by apply SL'. }
 
-  iIntros (tr zo zn 𝓥' C0 t0 (WFC&Eqzn&m0&𝓥x&Eqt0&Eqv0&Ext1&Ext2&AT'&RH
+  iIntros (tr zo zn 𝓥' C0 t0 (WFC&SCF&Eqzn&m0&𝓥x&Eqt0&Eqv0&Ext1&Ext2&AT'&RH
     &m&EqC'&Eqt&Eqv&LeRel&Let1&Let2&Let3&NLet&ADD&HACQ&CUR&ATW'&WH)).
 
   have Ext3: 𝓥 ⊑ 𝓥' by etrans.
@@ -1957,6 +2116,7 @@ Proof.
 
   iDestruct ("Post" $! t0 zo zn Vr Vw 𝓥'.(cur) ζ'' ζn with "[%]") as "Post".
   { rewrite lookup_insert_ne; [|lia]. rewrite lookup_insert_eq.
+    split; [done|].
     do 3 (split; [done|]). split; [solve_lat|]. split; [done|].
     rewrite lookup_insert_eq. do 6 (split; [done|]). split; [|done].
     clear- LeV1 Let1 Let2 Le𝓥. intros ->.
@@ -1965,7 +2125,7 @@ Proof.
     eapply strict_trans_r; [|exact Let1]. apply view_sqsubseteq.
     etrans; [apply LeV1|apply Le𝓥]. }
 
-  iIntros "sV' HC' AR NA AW" (GH0).
+  iIntros "sV' HC' AR NA AW SC'" (GH0).
   iMod ("Post" with "[]") as "Post".
   { rewrite view_at_unfold_2. iSplit; last iSplit.
     - rewrite SeenLocal_unfold_singleton. iPureIntro. rewrite /seen_local.
@@ -2031,7 +2191,7 @@ Proof.
   rewrite (monPred_at_mono (_ -∗ _)%I _ _ V1 𝓥'.(cur)); [|reflexivity|done].
 
   iMod (own_lat_auth_update with "oL") as "[$ oTV]"; [done|].
-  iDestruct ("Post" with "[//]") as "Post".
+  iDestruct ("Post" with "[//] [SC']") as "Post"; [done|].
   iDestruct ("Post" with "[-]") as "$".
   iSplitR "oTV"; last first.
   { case decide => ?.
@@ -2076,6 +2236,54 @@ Proof.
   iPureIntro. clear. solve_lat.
 Qed.
 
+Lemma AtomicSeen_RMWX_later
+  l γ ζ' ζ tx op (zw : Z) or ow (Vrel : view) V Vb mo
+  tid E E' (Φ : val → vProp) :
+  Relaxed ⊑ or → Relaxed ⊑ ow →
+  ↑histN ⊆ E →
+  (∀ z, is_Some (rmw_eval op z zw)) →
+  (∀ t v, no_earlier_time ζ' t → fst <$> ζ !! t = Some v → ∃ z : Z, v = #z) →
+  let Wv ζ : vProp := (if mo is SingleWriter then ⎡ at_writer γ ζ ⎤ else True)%I in
+  l sn⊒{γ} ζ' ⊢
+  @{Vb} AtomicPtsToX l γ tx ζ mo -∗
+  ⊒V -∗
+  (if decide (AcqRel ⊑ ow) then True else △{tid} ⊒Vrel) -∗
+  (∀ t' (zo zn : Z) (Vr Vw V'' : view) (ζ'' ζn : absHist),
+    let tn := (t'+1)%positive in
+    ⌜ ζ' ⊆ ζ'' ⊆ ζn
+      ∧ (* read message (t', #zo, Vr) *) ζ'' !! t' = Some (#zo, Vr)
+      ∧ no_earlier_time ζ' t'
+      ∧ (* pre-view ⊑ post-view *) V ⊑ V''
+      ∧ rmw_eval op zo zw = Some zn
+      ∧ (* tn is fresh *) ζ !! tn = None ∧ ζn = <[tn := (#zn, Vw)]>ζ
+      ∧ ζ'' !! tn = Some (#zn, Vw)
+      (* release sequence: Vwrite includes Vread *)
+      ∧ Vr ⊑ Vw ∧ Vr ≠ Vw ∧ (¬ V'' ⊑ Vr) ∧ V ≠ V''
+      ∧ ( if decide (AcqRel ⊑ ow) then
+            ( if decide (AcqRel ⊑ or) then Vw = V'' else V'' ⊑ Vw )
+          else Vrel ⊑ Vw ) ⌝ -∗
+    @{V''} l sn⊒{γ} {[t' := (#zo, Vr)]} ={E}=∗
+      (⊒V'' -∗
+        ( (∀ ζs2, Wv ζs2 ==∗
+            (⌜ if mo is SingleWriter then ζs2 = ζ else True ⌝
+              ∗ Wv ζn ∗ @{Vw} l sy⊒{γ} {[tn := (#zn, Vw)]})
+            ∗ @{V''} l sn⊒{γ} ζ''
+            ∗ @{Vb ⊔ V''} AtomicPtsToX l γ tx ζn mo
+            ∗ (if decide (AcqRel ⊑ ow) then @{Vw} l sn⊒{γ} ζ'' else emp))
+          ∗ (if decide (AcqRel ⊑ or) then ⌜Vw ⊑ V''⌝ else ▽{tid} ⊒Vw) )
+        ={E}[E']▷=∗ Φ #zo)) -∗
+  WP Rmw op #l #zw or ow @ tid; E {{ Φ }}.
+Proof.
+  intros OR OW SUB OP INT Wv.
+  iIntros "SN P sV sR Post".
+  iApply (AtomicSeen_RMWX_later_sc false ∅ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ E'
+            with "SN P sV sR [//]"); [done|done|by intros []|done..|].
+  iIntros (t' zo zn Vr Vw V'' ζ'' ζn F) "H1".
+  iMod ("Post" $! t' zo zn Vr Vw V'' ζ'' ζn with "[%] H1") as "Post".
+  { by destruct F as [_ F]. }
+  iModIntro. iIntros "H2 _ H3". iApply ("Post" with "H2 H3").
+Qed.
+
 (** The update in place of a cell that any thread writes. *)
 Lemma AtomicSeen_CON_RMW
   l γ ζ' ζ op (zw : Z) or ow tid (Vrel : view) V Vb E :
@@ -2112,6 +2320,146 @@ Proof.
   iApply step_fupd_intro; [done|]. iIntros "!>".
   iApply ("Post" $! t' zo zn Vr Vw V'' ζ'' ζn).
   iSplit; [done|]. iFrame "sV'' S' S'' sVw". iExists tx. iFrame "P".
+Qed.
+
+(** * Accesses at [SeqCst] to a cell that any thread writes *)
+(** [𝓢0] is what the thread knows of the view of all the threads. A load
+    reads no write below what [𝓢0] holds of the cell. A write goes above it,
+    and the view of all the threads then holds that write. *)
+Lemma AtomicSeen_read_sc (𝓢0 : view) l γ ζ ζ' mode tid V Vb E :
+  ↑histN ⊆ E →
+  {{{ l sn⊒{γ} ζ' ∗ @{Vb} AtomicPtsTo l γ ζ mode ∗ ⊒V ∗ ⎡ sc_view 𝓢0 ⎤ }}}
+    Read SeqCst #l @ tid; E
+  {{{ t' v' V' V'' ζ'', RET v';
+      ⌜ζ' ⊆ ζ'' ⊆ ζ
+        ∧ ζ'' !! t' = Some (v', V')
+        ∧ no_earlier_time ζ' t'
+        ∧ no_earlier_time ζ'' t'
+        ∧ V ⊑ V''
+        ∧ 𝓢0 !!w l ⊑ Some t'⌝
+      ∗ ⊒V''
+      ∗ ⌜V' ⊑ V''⌝
+      ∗ @{V''} l sn⊒{γ} ζ''
+      ∗ @{Vb ⊔ V''} AtomicPtsTo l γ ζ mode }}}.
+Proof.
+  intros SUB Φ. rewrite AtomicPtsTo_eq.
+  iIntros "(SR & [%tx Pts] & sV & SC) Post".
+  iApply (AtomicSeen_readX_sc true 𝓢0 with "[$SR $Pts $sV $SC]"); [done..|].
+  iIntros "!>" (t' v' V' V'' ζ'') "(%F & sV'' & sV' & SN & Pts)".
+  iApply "Post". iFrame "sV'' sV' SN". iSplit; [|by iExists _].
+  iPureIntro. destruct F as (?&?&?&?&?&SCF). do 5 (split; [done|]). by apply SCF.
+Qed.
+
+Lemma AtomicSeen_concurrent_write_sc (𝓢0 : view) l γ ζ' ζ tid V Vb v' E :
+  ↑histN ⊆ E →
+  {{{ l sn⊒{γ} ζ' ∗ @{Vb} l at↦{γ} ζ ∗ ⊒V ∗ ⎡ sc_view 𝓢0 ⎤ }}}
+    Write SeqCst #l v' @ tid; E
+  {{{ t' V' V'' 𝓢', RET #☠;
+      ⌜ fresh_max_time ζ' t'
+        ∧ ζ !! t' = None
+        ∧ V ⊑ V'' ∧ V ≠ V'' ∧ (¬ V' ⊑ V)
+        ∧ V'' = V'
+        ∧ 𝓢0 !!w l ⊏ Some t' ∧ Some t' ⊑ 𝓢' !!w l⌝ ∗
+      ⊒V'' ∗ ⎡ sc_view 𝓢' ⎤ ∗
+      let ζ'' := <[t' := (v',V')]>ζ' in let ζn := <[t' := (v',V')]>ζ in
+      @{V''} l sn⊒{γ} ζ'' ∗ @{Vb ⊔ V''} l at↦{γ} ζn }}}.
+Proof.
+  intros SUB Φ. rewrite AtomicPtsTo_eq.
+  iIntros "(SS & [%tx Pts] & sV & SC) Post".
+  iApply (AtomicSeen_writeX_sc true 𝓢0 _ _ _ _ ConcurrentWriter 1 tx tx
+            _ _ ∅ with "[$SS $Pts $sV $SC]"); [done..|].
+  iIntros "!>" (t' V' V'') "(%F & #sV'' & [%𝓢' [SC' %LeS]] & SN' & _ & _ & _ & Pts)".
+  iApply ("Post" $! t' V' V'' 𝓢'). iFrame "sV'' SC' SN'".
+  iSplit; [|by iExists _].
+  iPureIntro. destruct F as (?&?&SCF&?&?&?&?).
+  do 5 (split; [done|]). split; [done|]. split; [by apply SCF|done].
+Qed.
+
+Lemma AtomicSeen_CON_CAS_int_sc
+  (𝓢0 : view) l γ ζ' ζ (vr : Z) (vw : val) tid V Vb E :
+  ↑histN ⊆ E →
+  (∀ t v, no_earlier_time ζ' t → fst <$> ζ !! t = Some v →
+            ∃ vl : lit, v = #vl ∧ lit_comparable vr vl) →
+  {{{ l sn⊒{γ} ζ' ∗ @{Vb} l at↦{γ} ζ ∗ ⊒V ∗ ⎡ sc_view 𝓢0 ⎤ }}}
+    CAS #l #vr vw SeqCst SeqCst SeqCst @ tid; E
+  {{{ b t' (v' : lit) Vr V'' ζ'' ζn, RET #v';
+      ⌜ ζ' ⊆ ζ'' ⊆ ζn
+        ∧ (* read message (t', #v', Vr) *) ζ'' !! t' = Some (#v', Vr)
+        ∧ no_earlier_time ζ' t'
+        ∧ (* pre-view ⊑ post-view *) V ⊑ V'' ⌝
+      ∗ ⊒V'' ∗ @{V''} l sn⊒{γ} ζ'' ∗ @{Vb ⊔ V''} l at↦{γ} ζn
+      ∗ ( ⌜b = false ∧ lit_neq vr v' ∧ ζn = ζ ∧ Vr ⊑ V''
+            ∧ 𝓢0 !!w l ⊑ Some t'⌝
+        ∨ (⌜b = true ∧ v' = vr⌝
+            ∧ let tn := (t'+1)%positive in ∃ Vw 𝓢',
+              ⌜ (* tn is fresh *)
+                ζ !! tn = None ∧ ζn = <[tn := (vw, Vw)]>ζ
+                ∧ ζ'' !! tn = Some (vw, Vw)
+                ∧ Vr ⊑ Vw ∧ Vr ≠ Vw
+                ∧ (¬ V'' ⊑ Vr)
+                ∧ V ≠ V''
+                ∧ Vw = V''
+                ∧ 𝓢0 !!w l ⊏ Some tn ∧ Some tn ⊑ 𝓢' !!w l ⌝
+              ∧ @{Vw} l sn⊒{γ} ζ'' ∗ ⎡ sc_view 𝓢' ⎤))
+  }}}.
+Proof.
+  iIntros (SUB COMP Φ) "(S & P & sV & SC) Post".
+  rewrite AtomicPtsTo_eq. iDestruct "P" as (tx) "P".
+  iApply (AtomicSeen_CASX_later_sc true 𝓢0 _ _ _ _ _ SeqCst SeqCst SeqCst _ _ ∅ false
+            _ _ _ _ _ E E (λ _, E) with "S P sV [//] SC"); [done..|].
+  iIntros (b t' v' Vr Vw V'' ζ'' ζn (SCF & SUBζ & Eqt' & MAX & LeV & CASE)).
+  iExists emp%I. iSplitR; [done|]. iSplitR; [by destruct b|].
+  iIntros "%Eqv _ _ !>". iExists ∅. rewrite andb_false_r. iSplitR; [done|].
+  iIntros "_ #sV'' SC' H".
+  destruct CASE as [(-> & NEQ & ->)|(-> & FRESH & -> & Eqtn & ? & ? & ? & ? & Eqw)].
+  - iDestruct "H" as "(S' & P & %LeVr)".
+    iApply step_fupd_intro; [done|]. iIntros "!>".
+    iApply ("Post" $! false t' v' Vr V'' ζ'' ζ).
+    iSplit; [done|]. iFrame "sV'' S'". iSplitL "P"; [by iExists tx|].
+    iLeft. iPureIntro. do 4 (split; [done|]). by apply SCF.
+  - iDestruct "H" as "[VS %LeVw]". iDestruct "SC'" as (𝓢') "[SC' %LeS]".
+    iMod ("VS" $! ∅ with "[//]") as "(_ & S' & P & S'')".
+    iApply step_fupd_intro; [done|]. iIntros "!>".
+    iApply ("Post" $! true t' v' Vr V'' ζ'' _).
+    iSplit; [done|]. iFrame "sV'' S'". iSplitL "P"; [by iExists tx|].
+    iRight. iSplit; [done|]. iExists Vw, 𝓢'. iFrame "S'' SC'".
+    iPureIntro. do 7 (split; [done|]). split; [done|]. split; [by apply SCF|done].
+Qed.
+
+Lemma AtomicSeen_CON_RMW_sc
+  (𝓢0 : view) l γ ζ' ζ op (zw : Z) tid V Vb E :
+  ↑histN ⊆ E →
+  (∀ z, is_Some (rmw_eval op z zw)) →
+  (∀ t v, no_earlier_time ζ' t → fst <$> ζ !! t = Some v → ∃ z : Z, v = #z) →
+  {{{ l sn⊒{γ} ζ' ∗ @{Vb} l at↦{γ} ζ ∗ ⊒V ∗ ⎡ sc_view 𝓢0 ⎤ }}}
+    Rmw op #l #zw SeqCst SeqCst @ tid; E
+  {{{ t' (zo zn : Z) Vr Vw V'' ζ'' ζn 𝓢', RET #zo;
+      ⌜ ζ' ⊆ ζ'' ⊆ ζn
+        ∧ (* read message (t', #zo, Vr) *) ζ'' !! t' = Some (#zo, Vr)
+        ∧ no_earlier_time ζ' t'
+        ∧ (* pre-view ⊑ post-view *) V ⊑ V''
+        ∧ rmw_eval op zo zw = Some zn
+        ∧ (* the new write is right after the one read *)
+          ζ !! (t'+1)%positive = None ∧ ζn = <[(t'+1)%positive := (#zn, Vw)]>ζ
+        ∧ ζ'' !! (t'+1)%positive = Some (#zn, Vw)
+        ∧ Vr ⊑ Vw ∧ Vr ≠ Vw ∧ (¬ V'' ⊑ Vr) ∧ V ≠ V''
+        ∧ Vw = V''
+        ∧ 𝓢0 !!w l ⊏ Some (t'+1)%positive
+        ∧ Some (t'+1)%positive ⊑ 𝓢' !!w l ⌝
+      ∗ ⊒V'' ∗ @{V''} l sn⊒{γ} ζ'' ∗ @{Vb ⊔ V''} l at↦{γ} ζn
+      ∗ @{Vw} l sn⊒{γ} ζ'' ∗ ⎡ sc_view 𝓢' ⎤ }}}.
+Proof.
+  iIntros (SUB OP INT Φ) "(S & P & sV & SC) Post".
+  rewrite AtomicPtsTo_eq. iDestruct "P" as (tx) "P".
+  iApply (AtomicSeen_RMWX_later_sc true 𝓢0 _ _ _ _ _ _ _ SeqCst SeqCst ∅ _ _ _ _ E E
+            with "S P sV [//] SC"); [done..|].
+  iIntros (t' zo zn Vr Vw V'' ζ'' ζn F) "_ !> sV'' [%𝓢' [SC' %LeS]] [VS %LeVw]".
+  iMod ("VS" $! ∅ with "[//]") as "(_ & S' & P & S'')".
+  iApply step_fupd_intro; [done|]. iIntros "!>".
+  iApply ("Post" $! t' zo zn Vr Vw V'' ζ'' ζn 𝓢').
+  iFrame "sV'' S' S'' SC'". iSplit; [|by iExists tx].
+  iPureIntro. destruct F as (SCF&?&?&?&?&?&?&?&?&?&?&?&?&?).
+  do 12 (split; [done|]). split; [done|]. split; [by apply SCF|done].
 Qed.
 
 End ops_rules.

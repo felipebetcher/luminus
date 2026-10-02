@@ -84,6 +84,14 @@ Definition last_write (rule : Z → phase) (ζ : absHist) (t : time) (z : Z)
         (is_Some (ζ !! (t' + 1)%positive) ∨ rule z' ≠ Open) ∧
         rule z' ≠ Final).
 
+(** [t] is the last write of [ζ], it wrote [z] at the view [V], and every
+    write of [ζ] is of an integer. What a cell whose every access is at
+    [SeqCst] asks of its writes: it has no rule. *)
+Definition seq_write (ζ : absHist) (t : time) (z : Z) (V : view) : Prop :=
+  ζ !! t = Some (#z, V) ∧
+  ∀ t' v' V', ζ !! t' = Some (v', V') →
+    (t' ≤ t)%positive ∧ ∃ z' : Z, v' = #z'.
+
 Lemma view_join_mono (A B C : view) : A ⊑ B → A ⊔ C ⊑ B ⊔ C.
 Proof. solve_lat. Qed.
 Lemma view_join_le (A B C : view) : A ⊔ B ⊑ C → A ⊑ C ∧ B ⊑ C.
@@ -123,6 +131,21 @@ Section cell.
   Definition wrote l γ t z V : vProp :=
     ∃ V1, @{V1} l sn⊒{cell_hist γ} {[t := (#z, V)]}.
 
+  (** The atomic cell at [l], every access to which is at [SeqCst], holds
+      [z], which its last write wrote. That write is the only one the cell
+      has, or the view of all the threads holds it: a load at [SeqCst] then
+      reads it and no older write, and a write at [SeqCst] goes after it.
+      So the last write is the state, with no rule and no [Turn]. It does
+      not depend on what a thread has seen. *)
+  Definition seqcell l γ z : vProp :=
+    ∃ ζ Vb Vs t V, @{Vb} l at↦{cell_hist γ} ζ ∗ ⌜seq_write ζ t z V⌝ ∗
+      (⌜ζ = {[t := (#z, V)]}⌝ ∨
+       ∃ 𝓢 : view, ⎡sc_view 𝓢⎤ ∗ ⌜Some t ⊑ 𝓢 !!w l⌝) ∗
+      ⌜Vb ⊑ Vs⌝ ∗ ⎡own (cell_seen γ) (●F (to_latT Vs))⎤ ∗
+      in_block l ∗ fill l 1 0%nat.
+
+  Global Instance seqcell_objective l γ z : Objective (seqcell l γ z).
+  Proof. apply _. Qed.
   Global Instance cell_objective l γ rule z t V :
     Objective (acell l γ rule z t V).
   Proof. apply _. Qed.
@@ -689,4 +712,4 @@ Section count.
   Qed.
 End count.
 
-Global Typeclasses Opaque acell aseen turn wrote count_auth count_frag.
+Global Typeclasses Opaque acell seqcell aseen turn wrote count_auth count_frag.

@@ -2,7 +2,7 @@
     global context": no axiom, and nothing admitted. *)
 
 From luminus.atomics Require Import cell views shared masks mutex arc counter.
-From luminus.atomics Require Import window prophecy.
+From luminus.atomics Require Import window prophecy sequential.
 From luminus.threads Require Import spawn.
 From luminus.invariants Require Import world.
 
@@ -119,6 +119,21 @@ Print Assumptions prophecy_resolve_atomic.
 Print Assumptions prophecy_once.
 Print Assumptions resolve_atomic.
 Print Assumptions foresee_safe.
+
+(** A cell whose every access is at [.Sequential]: the rules of the
+    machine, the cell, and the mutual exclusion of Dekker. *)
+Print Assumptions AtomicSeen_read_sc.
+Print Assumptions AtomicSeen_concurrent_write_sc.
+Print Assumptions AtomicSeen_CON_CAS_int_sc.
+Print Assumptions AtomicSeen_CON_RMW_sc.
+Print Assumptions seqcell_make.
+Print Assumptions seqcell_unmake.
+Print Assumptions seqcell_load.
+Print Assumptions seqcell_store.
+Print Assumptions seqcell_cas.
+Print Assumptions seqcell_rmw.
+Print Assumptions dekker_side_spec.
+Print Assumptions dekker_safe.
 
 (** Threads: [join] frees its block, and a handle is joined once. *)
 Print Assumptions spawn_spec.

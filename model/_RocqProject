@@ -75,5 +75,6 @@ theories/atomics/arc.v
 theories/atomics/counter.v
 theories/atomics/window.v
 theories/atomics/prophecy.v
+theories/atomics/sequential.v
 theories/atomics/assumptions.v
 theories/threads/assumptions.v
