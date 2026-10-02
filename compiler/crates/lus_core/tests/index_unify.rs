@@ -199,6 +199,26 @@ fn a_variable_against_a_value_that_does_not_mention_it_is_defined() {
 }
 
 #[test]
+fn a_variable_against_a_call_that_does_not_compute_is_defined_as_the_call() {
+    // `k = add(a, b)`: forcing the call gives the `match` of its body, and
+    // the definition keeps the call as it was written (`lang.md` 3.2).
+    let mut f = Fixture::new(true);
+    let stuck = f.stuck.clone();
+    let k = f.var(2);
+    let answer = f.run(3, &[(k, stuck)]);
+    let Indices::Yes(made) = &answer else {
+        panic!("expected a fit, found {answer:?}");
+    };
+    assert!(
+        matches!(
+            made.as_slice(),
+            [(Lvl(2), Value::Unfold(UnfoldHead::Global(_), _, _))]
+        ),
+        "found {made:?}"
+    );
+}
+
+#[test]
 fn the_variable_bound_later_takes_the_definition() {
     // Both sides are variables, so what the branch learns is written in terms
     // of what was in scope before it, regardless of equation order.

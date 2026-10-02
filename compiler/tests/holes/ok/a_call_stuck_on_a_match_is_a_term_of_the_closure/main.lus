@@ -1,0 +1,57 @@
+// A call of a definition that does not compute is a term of the closure as
+// it is written (lang.md 3.2). The `match` of `first_or` waits on an open
+// list, so the call stands folded where the content of the cell names it.
+// What the read gives is that call, and the equation of the branch `.None`
+// is the goal (lang.md 2.6). `last_or` calls itself, and is read the same.
+
+(Ref, Access) = std.memory;
+
+Node = type { Node(item: u64, next: Option(Ref(Self))) };
+
+first_or = 0 function (nodes: List(Ref(Node)), after: Option(Ref(Node)))
+    -> Option(Ref(Node)) {
+    match nodes {
+        .Nil { after }
+        .Cons(head, _) { .Some(value = head) }
+    }
+};
+
+ends = function (
+    at: Ref(Node),
+    nodes: 0 List(Ref(Node)),
+    item: 0 u64,
+    access: Access(at, .Node(item, next = first_or(nodes, .None))),
+) -> (access: Access(at, .Node(item, next = first_or(nodes, .None))), last: u64) {
+    next = at.next;
+    match next {
+        .None {
+            starts: Eq(first_or(nodes, .None), .None) = _;
+            (last = 1)
+        }
+        .Some { (last = 0) }
+    }
+};
+
+last_or = 0 function (before: Option(Ref(Node)), nodes: List(Ref(Node)))
+    -> Option(Ref(Node)) {
+    match nodes {
+        .Nil { before }
+        .Cons(head, rest) { self(.Some(value = head), rest) }
+    }
+};
+
+starts = function (
+    at: Ref(Node),
+    nodes: 0 List(Ref(Node)),
+    item: 0 u64,
+    access: Access(at, .Node(item, next = last_or(.None, nodes))),
+) -> (access: Access(at, .Node(item, next = last_or(.None, nodes))), first: u64) {
+    next = at.next;
+    match next {
+        .None {
+            ends: Eq(last_or(.None, nodes), .None) = _;
+            (first = 1)
+        }
+        .Some { (first = 0) }
+    }
+};
