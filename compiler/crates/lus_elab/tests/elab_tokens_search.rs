@@ -16,6 +16,7 @@ mod elab_lib;
 
 use std::path::PathBuf;
 
+use lus_core::ids::GlobalId;
 use lus_diag::text::render_text;
 use lus_elab::{dump, passes, top};
 use lus_testkit::{repo_root, snapshot};
@@ -96,6 +97,10 @@ const TOKENS: &str = "pub extern Token: tracked Type;\n\
      pub extern stash: tracked function (Kept: tracked Type, kept: Kept) -> (deal: Deal(Kept));\n\
      pub extern settle: tracked function (Give: tracked Type, deal: Deal(Give), give: Give)\n\
      \x20   -> (other: Other);\n\
+     pub extern unpair: tracked function (P: tracked Type, Q: tracked Type, deal: Deal((left: P, right: Q)))\n\
+     \x20   -> (left: Deal(P), right: Deal(Q));\n\
+     pub extern Seat: function (n: Nat) -> tracked Type;\n\
+     pub extern sit_next: tracked function (n: 0 Nat, seat: Seat(.Succ(n)));\n\
      pub extern Frozen: function (n: Nat) -> 0 Type;\n\
      pub extern freeze: tracked function (n: 0 Nat, stake: Stake(n)) -> Frozen(n);\n\
      pub extern peek: function (n: 0 Nat, frozen: Frozen(n), x: u64) -> u64;\n";
@@ -103,7 +108,7 @@ const TOKENS: &str = "pub extern Token: tracked Type;\n\
 /// The names of the library a test writes bare.
 const NAMES: &str = "(Token, Other, Stake, make, make_other, take, both, spend, keep, pass, stake, claim, \
      Pair, take_pair, Holds, take_holds, Sealed, seal, take_sealed, say, open, close, decide, known, \
-     claim_next, Deal, stash, settle, \
+     claim_next, Deal, stash, settle, unpair, Seat, sit_next, \
      with, swap, hold, Frozen, freeze, peek) = std.tokens;\n\
      (one) = std.machine;\n";
 
@@ -116,6 +121,9 @@ struct Out {
     text: String,
     /// The dump of the core of `main.lus`.
     dump: String,
+    /// What the kernel refuses of `main.lus`, where the checker reports
+    /// nothing.
+    kernel: Vec<String>,
 }
 
 /// Elaborates one file over the library and runs the passes over its core.
@@ -140,7 +148,12 @@ fn run(text: &str) -> Out {
     };
     let mut diagnostics = run.diagnostics().to_vec();
     diagnostics.extend(passes::run(&mut run));
+    let kernel = match diagnostics.is_empty() {
+        true => kernel(&session, &run),
+        false => Vec::new(),
+    };
     Out {
+        kernel,
         codes: diagnostics
             .iter()
             .map(|diag| diag.code.to_string())
@@ -151,6 +164,32 @@ fn run(text: &str) -> Out {
             .collect::<Vec<String>>()
             .join("\n"),
         dump,
+    }
+}
+
+/// The kernel over the definitions of `main.lus`: what it refuses.
+fn kernel(session: &lus_elab::session::Session, run: &top::Elaboration) -> Vec<String> {
+    let own: Vec<GlobalId> = run
+        .declared()
+        .iter()
+        .filter(|declared| session.name_of(declared.module) == "main")
+        .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
+        .collect();
+    let ctx = run.ctx();
+    let cx = ctx.cx();
+    let is_some_value = |name| ctx.text_of(name) == lus_core::term::SOME_VALUE;
+    match lus_kernel::check_named(
+        cx.store(),
+        cx.signature(),
+        run.check_info(),
+        &own,
+        &is_some_value,
+    ) {
+        Ok(()) => Vec::new(),
+        Err(refusals) => refusals
+            .iter()
+            .map(|refusal| format!("{:?}", refusal.why))
+            .collect(),
     }
 }
 
@@ -413,6 +452,45 @@ fn an_argument_open_under_a_constructor_is_found_by_unification() {
     assert!(out.dump.contains("claim_next(0, held)"), "{}", out.dump);
 }
 
+/// A request fixes the constructor that stands over what it leaves open
+/// (`lang.md` 4.6): a candidate of another constructor does not answer, so
+/// the seat above zero is the one that `sit_next` takes.
+#[test]
+fn a_candidate_of_another_constructor_does_not_answer() {
+    let out = accepted(
+        "a_candidate_of_another_constructor_does_not_answer",
+        "next = tracked function (none: Seat(.Zero), some: Seat(.Succ(.Zero))) -> (none) {\n\
+         \x20   sit_next();\n\
+         };\n",
+    );
+    assert!(out.dump.contains("sit_next(0, some)"), "{}", out.dump);
+    assert_eq!(out.kernel, Vec::<String>::new());
+}
+
+/// A request fixes the type former that stands over what it leaves open
+/// (`lang.md` 4.6): `unpair` asks a deal of a tuple of two, and of the three
+/// deals in scope only one is of a tuple type.
+#[test]
+fn a_candidate_of_another_type_former_does_not_answer() {
+    let out = accepted(
+        "a_candidate_of_another_type_former_does_not_answer",
+        "split = tracked function (\n\
+         \x20   plain: Deal(Token),\n\
+         \x20   staked: Deal(Stake(.Zero)),\n\
+         \x20   pair: Deal((left: Token, right: Other)),\n\
+         ) -> (plain, staked, left: Deal(Token), right: Deal(Other)) {\n\
+         \x20   (left = first, right = second) = unpair();\n\
+         \x20   (left = first, right = second)\n\
+         };\n",
+    );
+    assert!(
+        out.dump.contains("unpair(Token, Other, pair)"),
+        "{}",
+        out.dump
+    );
+    assert_eq!(out.kernel, Vec::<String>::new());
+}
+
 /// A token that is found fixes what the next request of the same call asks
 /// (`lang.md` 4.6): `settle` writes nothing, the deal in scope gives `Give`,
 /// and the `Token` is found after it.
@@ -617,6 +695,22 @@ fn a_candidate_that_does_not_unify_is_no_answer() {
         "LUS4018",
         "next = tracked function (held: Stake(.Zero)) -> (held) {\n\
          \x20   claim_next();\n\
+         };\n",
+    );
+}
+
+/// Two candidates of the type former that the request fixes both answer
+/// what it leaves open under it: the call names the one it means.
+#[test]
+fn two_candidates_of_the_former_asked_are_refused() {
+    refused(
+        "two_candidates_of_the_former_asked_are_refused",
+        "LUS2002",
+        "split = tracked function (\n\
+         \x20   one: Deal((left: Token, right: Other)),\n\
+         \x20   two: Deal((left: Other, right: Token)),\n\
+         ) -> (one, two) {\n\
+         \x20   unpair();\n\
          };\n",
     );
 }

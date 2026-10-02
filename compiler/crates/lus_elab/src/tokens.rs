@@ -1867,7 +1867,13 @@ fn same_argument(
     let known =
         crate::equal_types::is_known(ctx, &asked)? && crate::equal_types::is_known(ctx, held)?;
     if !known {
-        return Ok(Answer::Unknown);
+        // What the request leaves open under a former is found from the
+        // candidate (`lang.md` 2.3). The former itself is fixed: a candidate
+        // of another one is ruled out, whatever the unknowns are.
+        return Ok(match other_former(ctx, &asked, held, 0)? {
+            true => Answer::No,
+            false => Answer::Unknown,
+        });
     }
     if !crate::memory::addresses_are_values(ctx) {
         return Ok(Answer::No);
@@ -1893,6 +1899,97 @@ fn same_argument(
             }
         },
     )
+}
+
+/// How deep [`other_former`] reads two arguments.
+const MAX_FORMERS: u32 = 16;
+
+/// Whether two arguments are of two formers, so that nothing an unknown is
+/// solved by makes them the same. A constructor, a `type` and a declared
+/// former are injective, and two of them are never one (`lang.md` 2.3 and
+/// 3.4): the two differ at the head, or at an argument under one head. A
+/// tuple type is no `type` and no declared former. Anything else, a call
+/// that does not compute among them, says nothing.
+fn other_former(ctx: &mut Ctx, asked: &Value, held: &Value, rec: u32) -> Elab<bool> {
+    if rec >= MAX_FORMERS {
+        return Ok(false);
+    }
+    let asked = ctx.force(asked)?;
+    let held = ctx.force(held)?;
+    let (left, right): (Vec<Value>, Vec<Value>) = match (&asked, &held) {
+        (Value::Ctor(one, left), Value::Ctor(other, right)) => {
+            if one != other {
+                return Ok(true);
+            }
+            if left.len() != right.len() {
+                return Ok(false);
+            }
+            (left.to_vec(), right.to_vec())
+        }
+        (Value::TypeCon(one, left), Value::TypeCon(other, right)) => {
+            if one != other {
+                return Ok(true);
+            }
+            if left.len() != right.len() {
+                return Ok(false);
+            }
+            (left.to_vec(), right.to_vec())
+        }
+        (Value::Rigid(Head::Global(one), left), Value::Rigid(Head::Global(other), right)) => {
+            if !declared_former(ctx, *one) || !declared_former(ctx, *other) {
+                return Ok(false);
+            }
+            if one != other {
+                return Ok(true);
+            }
+            match (left.as_slice(), right.as_slice()) {
+                ([Elim::App(left)], [Elim::App(right)]) if left.len() == right.len() => {
+                    (left.to_vec(), right.to_vec())
+                }
+                _ => return Ok(false),
+            }
+        }
+        // A closed number is its constructors (`lang.md` 2.11).
+        (Value::Ctor(id, fields), Value::Nat(number))
+        | (Value::Nat(number), Value::Ctor(id, fields)) => {
+            let builtins = ctx.cx().signature().builtins();
+            let (zero, succ) = (builtins.zero, builtins.succ);
+            let before = lus_core::nat::pred(number);
+            return match (before, fields.as_ref()) {
+                (None, _) => Ok(Some(*id) == succ),
+                (Some(_), []) => Ok(Some(*id) == zero),
+                (Some(before), [pred]) if Some(*id) == succ => {
+                    let before = Value::Nat(before);
+                    other_former(ctx, pred, &before, rec.saturating_add(1))
+                }
+                _ => Ok(false),
+            };
+        }
+        (Value::TupleTy(..), Value::TypeCon(..)) | (Value::TypeCon(..), Value::TupleTy(..)) => {
+            return Ok(true);
+        }
+        (Value::TupleTy(..) | Value::TypeCon(..), Value::Rigid(Head::Global(id), _))
+        | (Value::Rigid(Head::Global(id), _), Value::TupleTy(..) | Value::TypeCon(..)) => {
+            return Ok(declared_former(ctx, *id));
+        }
+        _ => return Ok(false),
+    };
+    for (asked, held) in left.iter().zip(&right) {
+        if other_former(ctx, asked, held, rec.saturating_add(1))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether a global with no body is a type former, and no function that
+/// gives a value.
+fn declared_former(ctx: &Ctx, global: GlobalId) -> bool {
+    let no_body = matches!(
+        ctx.cx().signature().global(global),
+        Some(lus_core::signature::GlobalDecl { body: None, .. })
+    );
+    no_body && crate::roles::is_former(ctx, global, 0)
 }
 
 // ---- taking and building -------------------------------------------------------

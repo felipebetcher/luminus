@@ -1,0 +1,3 @@
+split : tracked function (plain: Deal(Token), staked: Deal(Stake(Zero)), pair: Deal((left: Token, right: Other))) -> (plain'1: Deal(Token), staked'1: Deal(Stake(0)), left: Deal(Token), right: Deal(Other))
+roles split(plain found, staked found, pair found)
+split = function (plain: Deal(Token), staked: Deal(Stake(Zero)), pair: Deal((left: Token, right: Other))) { { unpair(): (left: Deal(Token), right: Deal(Other)) = unpair(Token, Other, pair); match unpair() as _ return (plain'1: Deal(Token), staked'1: Deal(Stake(0)), left: Deal(Token), right: Deal(Other)) { (first, second) with (_: 0 Eq((left: Deal(Token), right: Deal(Other)), unpair(), (first, second))) => (plain, staked, first, second), }; }; }
