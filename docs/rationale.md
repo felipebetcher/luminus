@@ -655,6 +655,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 ### 3.2 Decided equality
 
+**Congruence goes through a field whose type does not depend on its value.** A lemma states its equation of the call it is about, `with_address(with_address(at, a).to, b).to`, and the program holds the names its patterns bound, `tagged` and `back`. With a field of a stuck value as one opaque leaf, nothing connected the two, and `tagged.lus` had the equation it needed in scope and no access. A field is a function of the value, so `cong` proves the step and nothing is trusted. Rejected: asking the program to restate each lemma over the names of its patterns; congruence at a field whose type depends on the value, which `cong` does not prove.
+
 **Equalities are decided by congruence closure and emit a term.** Chains of `trans`, `sym` and `cong` are the longest proofs of `vec.lus` without it, and language models do worst where every step is an explicit proof term: on the same tasks, 27% in Lean, 44% in Verus and 82% in Dafny (Bursuc et al., 2025). Verus has a solver and sits in the middle, so automation is not the whole story, but the routine steps are where it helps. The closure is decidable, complete for ground equations, and checked by the core. Rejected: a normalizer with `List` rules, a rule set to choose, to keep confluent, and that can be wrong.
 
 **Congruence only at positions that nothing depends on.** Elsewhere `cong` needs an equality between values of two types: a second equality, its lemmas and uniqueness of identity proofs in the core, the price Lean pays. A lemma per function covers it, `nth_same`.

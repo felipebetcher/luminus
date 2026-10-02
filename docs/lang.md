@@ -4315,6 +4315,15 @@ scope, and the hypothesis `Eq(e, .C(fields))` of each branch (section 2.6).
   something depends on, such as `items` and `index` of `nth(items, index,
   in_bounds)`, the two arguments have to be equal by computation. A lemma
   covers the rest, once for each such function: `nth_same`.
+- A field of a value that does not compute, `e.f`, is the function that takes
+  the field applied to `e`, where the type of the field does not depend on the
+  value: congruence is taken there, by `cong` at `function (x) { x.f }`, so
+  `e.f` and `d.f` are equal when `e` and `d` are. A field whose type depends on
+  the value is one term, as an argument something depends on is.
+- A hypothesis `Eq(e, (a, b))` between a value and a tuple written out says
+  `Eq(e.f, a)` for each field `f` whose type does not depend on the value, by
+  the same `cong`. It is what a result taken apart leaves in scope: `(to =
+  back) = with_address(..)` makes `back` the field `to` of the call.
 - No congruence is taken under a call that is no term (rule 6 of 1.3): its
   result is a new value, and two such calls with equal arguments are not equal.
 
