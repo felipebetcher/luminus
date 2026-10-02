@@ -980,7 +980,19 @@ enum Shape {
 /// name can hide a number: `pow2_64` of `machine.lus` is a definition whose
 /// body is the literal `2^64`.
 fn shape_of(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Shape, CoreError> {
-    let folded = force_at_with(cx, value.clone(), 0, Unfolding::No)?;
+    let mut folded = force_at_with(cx, value.clone(), 0, Unfolding::No)?;
+    // `nat_op(op, a, b)` of `machine.lus` is what an operation computes of
+    // two numbers, and its `op` is written at each use, so it is the
+    // function of `Nat` that `op` names (`lang.md` 2.11): `add(a, b)` for
+    // `.Add`. An `op` that is not closed leaves it an atom.
+    if let Value::Unfold(UnfoldHead::Global(id), _, work) = &folded
+        && builtins.nat_op == Some(*id)
+    {
+        let named = force_at_with(cx, work.get(cx, 0)?, 0, Unfolding::No)?;
+        if global_call(&named).is_some() {
+            folded = named;
+        }
+    }
     if let Some(shape) = number_shape(builtins, &folded) {
         return Ok(shape);
     }

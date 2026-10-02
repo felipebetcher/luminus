@@ -57,6 +57,7 @@ use lus_core::eval::{Cx, Unfolding, close_body, eval_at, force, force_at_with, o
 use lus_core::ids::{
     CtorId, DecidedId, GlobalId, Ix, Lvl, Mark, MetaId, Name, Origin, TermId, TypeConId,
 };
+use lus_core::integer::{Integer, integer_at, nat_keys};
 use lus_core::level::LevelGraph;
 use lus_core::nat::BigUint;
 use lus_core::objective::{Objective, Part, objective, objective_of};
@@ -1634,18 +1635,22 @@ impl Decide<'_> {
             let Some((of, left, right)) = not_of_an_equation(cx, &known)? else {
                 continue;
             };
-            if !is_u64(cx, &builtins, &of)? {
+            let Some(keys) = unsigned(cx, &of)? else {
                 continue;
-            }
-            let goal = numbers_differ(cx, (nat_of_u64, nat, eq, not), depth, (&left, &right))?;
-            let inner = numbers_equal(cx, (nat_of_u64, nat, eq), depth, (&left, &right))?;
+            };
+            let names = (nat_of_u64, nat, eq);
+            let goal = numbers_differ(cx, names, not, &keys, depth, (&left, &right))?;
+            let inner = numbers_equal(cx, names, &keys, depth, (&left, &right))?;
             let a = quote(cx, under, &left, QuoteMode::Folded)?;
             let b = quote(cx, under, &right, QuoteMode::Folded)?;
             let refutation = quote(cx, under, &proof, QuoteMode::Folded)?;
             // The parameter of the refutation is the innermost binder, so it
             // is index zero there.
             let p = cx.store_mut().add(Term::Var(Ix(0)), Origin::CHECKER);
-            let args = cx.store_mut().add_terms(&[a, b, p]);
+            // `nat_inj` takes what `nat` takes before the two integers.
+            let mut given = key_terms(cx, &keys);
+            given.extend([a, b, p]);
+            let args = cx.store_mut().add_terms(&given);
             let head = cx.store_mut().add(Term::Global(nat_inj), Origin::CHECKER);
             let same = cx.store_mut().add(Term::App(head, args), Origin::CHECKER);
             let args = cx.store_mut().add_terms(&[same]);
@@ -2605,10 +2610,12 @@ fn not_of_an_equation(cx: &mut Cx, ty: &Value) -> Result<Option<(Value, Value, V
     sides_of_equation(cx, &inner)
 }
 
-/// `Eq(Nat, nat(a), nat(b))` as a term of a scope of `depth` binders.
+/// `Eq(Nat, nat(a), nat(b))` as a term of a scope of `depth` binders. `keys`
+/// is what `nat` takes before each integer.
 fn numbers_equal(
     cx: &mut Cx,
     names: (GlobalId, TypeConId, TypeConId),
+    keys: &[CtorId],
     depth: Lvl,
     sides: (&Value, &Value),
 ) -> Result<TermId, CoreError> {
@@ -2616,7 +2623,9 @@ fn numbers_equal(
     let (left, right) = sides;
     let number = |cx: &mut Cx, value: &Value| -> Result<TermId, CoreError> {
         let written = quote(cx, depth, value, QuoteMode::Folded)?;
-        let args = cx.store_mut().add_terms(&[written]);
+        let mut given = key_terms(cx, keys);
+        given.push(written);
+        let args = cx.store_mut().add_terms(&given);
         let head = cx
             .store_mut()
             .add(Term::Global(nat_of_u64), Origin::CHECKER);
@@ -2633,22 +2642,32 @@ fn numbers_equal(
 /// `Not(Eq(Nat, nat(a), nat(b)))` as a term of a scope of `depth` binders.
 fn numbers_differ(
     cx: &mut Cx,
-    names: (GlobalId, TypeConId, TypeConId, GlobalId),
+    names: (GlobalId, TypeConId, TypeConId),
+    not: GlobalId,
+    keys: &[CtorId],
     depth: Lvl,
     sides: (&Value, &Value),
 ) -> Result<TermId, CoreError> {
-    let (nat_of_u64, nat, eq, not) = names;
-    let same = numbers_equal(cx, (nat_of_u64, nat, eq), depth, sides)?;
+    let same = numbers_equal(cx, names, keys, depth, sides)?;
     let args = cx.store_mut().add_terms(&[same]);
     let head = cx.store_mut().add(Term::Global(not), Origin::CHECKER);
     Ok(cx.store_mut().add(Term::App(head, args), Origin::CHECKER))
 }
 
-/// Whether a type is the `u64` of `machine.lus`.
-pub(crate) fn is_u64(cx: &mut Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreError> {
-    Ok(match force_at_with(cx, ty.clone(), 0, Unfolding::Yes)? {
-        Value::Rigid(Head::Global(id), spine) => builtins.u64_type == Some(id) && spine.is_empty(),
-        _ => false,
+/// The keys `nat` takes, as terms.
+fn key_terms(cx: &mut Cx, keys: &[CtorId]) -> Vec<TermId> {
+    keys.iter()
+        .map(|ctor| cx.store_mut().add(Term::Ctor(*ctor), Origin::CHECKER))
+        .collect()
+}
+
+/// What `nat` takes before a value of this type, when the type is an
+/// unsigned integer type whose width is closed: `u64` is one, under either
+/// way a library declares it (`lang.md` 2.11). `None` for any other type.
+pub(crate) fn unsigned(cx: &Cx, ty: &Value) -> Result<Option<Vec<CtorId>>, CoreError> {
+    Ok(match integer_at(cx, ty, 0)? {
+        Integer::Closed(found) => nat_keys(cx, found),
+        _ => None,
     })
 }
 

@@ -33,7 +33,7 @@
 
 use lus_core::check::typing::type_of;
 use lus_core::error::CoreError;
-use lus_core::ids::{GlobalId, MetaId, Origin, TermId, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, MetaId, Origin, TermId, TypeConId};
 use lus_core::term::Term;
 use lus_core::value::Value;
 use lus_syntax::ast::{BinOp, Branch, Expr, ExprId, Pat, PatId, Stmt, StmtId};
@@ -42,7 +42,7 @@ use lus_syntax::intern::Symbol;
 use crate::ctx::{Ctx, Position};
 use crate::error::{Elab, ElabError, RuledOut};
 use crate::expr::check;
-use crate::holes::{FoundHole, is_nat, is_u64};
+use crate::holes::{FoundHole, is_nat, unsigned};
 use crate::items::ItemRef;
 use crate::measure::{self, Built};
 
@@ -330,9 +330,9 @@ fn states(ctx: &mut Ctx, head: &Head) -> Elab<Vec<(Kind, TermId)>> {
         };
         let origin = Origin::CHECKER;
         let var = ctx.add(Term::Var(ix), origin);
-        if is_u64(ctx.cx_mut(), &builtins, &local.ty)? {
+        if let Some(keys) = unsigned(ctx.cx(), &local.ty)? {
             if let Some(nat) = builtins.nat_of_u64 {
-                found.push((Kind::U64, call(ctx, nat, &[var])));
+                found.push((Kind::U64, number(ctx, nat, &keys, var)));
             }
             continue;
         }
@@ -357,21 +357,36 @@ fn states(ctx: &mut Ctx, head: &Head) -> Elab<Vec<(Kind, TermId)>> {
 }
 
 /// `sub(nat(b), nat(a))` for a test `a < b`, with `a` and `b` elaborated as
-/// `u64` values where the loop's head stands. A side that is no `u64` there
-/// gives no candidate.
+/// values of one unsigned type where the loop's head stands: the type of the
+/// side that is no literal, as the operator takes it (`lang.md` 2.12). Two
+/// sides of any other type give no candidate.
 fn width(ctx: &mut Ctx, lower: ExprId, upper: ExprId) -> Option<TermId> {
     let builtins = *ctx.cx().signature().builtins();
-    let u64_type = builtins.u64_type?;
     let nat = builtins.nat_of_u64?;
     let sub = builtins.sub?;
-    let origin = Origin::CHECKER;
-    let ty = ctx.add(Term::Global(u64_type), origin);
-    let ty = ctx.eval(ty).ok()?;
+    let literal =
+        |ctx: &Ctx, expr: ExprId| matches!(ctx.expr(expr), Expr::Number(_) | Expr::Negative(_));
+    let typed = match literal(ctx, lower) {
+        true => upper,
+        false => lower,
+    };
+    let (_, ty) = crate::expr::infer(ctx, typed).ok()?;
+    let keys = unsigned(ctx.cx(), &ty).ok()??;
     let lower = check(ctx, lower, &ty).ok()?;
     let upper = check(ctx, upper, &ty).ok()?;
-    let lower = call(ctx, nat, &[lower]);
-    let upper = call(ctx, nat, &[upper]);
+    let lower = number(ctx, nat, &keys, lower);
+    let upper = number(ctx, nat, &keys, upper);
     Some(call(ctx, sub, &[upper, lower]))
+}
+
+/// `nat(x)`, with what `nat` takes before the integer.
+fn number(ctx: &mut Ctx, nat: GlobalId, keys: &[CtorId], x: TermId) -> TermId {
+    let mut args: Vec<TermId> = keys
+        .iter()
+        .map(|ctor| ctx.add(Term::Ctor(*ctor), Origin::CHECKER))
+        .collect();
+    args.push(x);
+    call(ctx, nat, &args)
 }
 
 /// A global applied to its arguments.

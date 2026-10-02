@@ -1006,11 +1006,15 @@ impl<'c, 's> Run<'c, 's> {
     /// literals.
     fn has_rule(&self, id: GlobalId) -> bool {
         let b = self.cx.signature().builtins();
+        if b.operations.contains(&Some(id)) {
+            return true;
+        }
         [
             b.add,
             b.sub,
             b.half,
             b.nat_of_u64,
+            b.int_of,
             b.add_u64,
             b.sub_u64,
             b.half_u64,

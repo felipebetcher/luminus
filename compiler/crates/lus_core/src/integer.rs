@@ -9,8 +9,10 @@
 
 use crate::error::CoreError;
 use crate::eval::{Cx, apply_at, force_at, global_value};
+use crate::ids::CtorId;
 use crate::nat::BigUint;
 use crate::signature::Builtins;
+use crate::term::Term;
 use crate::value::{Args, Elim, Head, Value};
 
 /// The sign of an integer type.
@@ -136,6 +138,20 @@ impl IntegerType {
         format!("-{}", bits.wrapping_neg() & mask)
     }
 
+    /// The number a literal of this type with these bits is: whether it is
+    /// below zero, and how far from zero it is.
+    pub fn number_of(self, bits: u64) -> (bool, u64) {
+        let top = 1u64 << (self.width.bits() - 1);
+        if self.sign == Sign::Unsigned || bits & top == 0 {
+            return (false, bits);
+        }
+        let mask = match self.width {
+            Width::W64 => u64::MAX,
+            width => (1u64 << width.bits()) - 1,
+        };
+        (true, bits.wrapping_neg() & mask)
+    }
+
     /// The bits of a number of this type, in the low bits of a `u64` with
     /// zeros above the width: the number itself, or its two's complement for
     /// one below zero. `None` when the type does not hold the number. Minus
@@ -158,6 +174,104 @@ impl IntegerType {
             true => low.wrapping_neg() & mask,
             false => low,
         })
+    }
+}
+
+/// One operation an operator stands for (`lang.md` 2.12): an extern of
+/// `machine.lus` declared once for the eight types, with the sign and the
+/// width of its operands as its first two binders.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Operation {
+    /// `a + b`.
+    Add,
+    /// `a - b`.
+    Sub,
+    /// `a * b`.
+    Mul,
+    /// `a / b`.
+    Div,
+    /// `a % b`.
+    Rem,
+    /// `a & b`.
+    And,
+    /// `a | b`.
+    Or,
+    /// `a ^ b`.
+    Xor,
+    /// `a << b`.
+    Shl,
+    /// `a >> b`.
+    Shr,
+    /// `a < b`.
+    Lt,
+    /// `a == b`.
+    Eq,
+}
+
+impl Operation {
+    /// The twelve operations, in the order `Builtins` holds their externs.
+    pub const ALL: [Operation; 12] = [
+        Operation::Add,
+        Operation::Sub,
+        Operation::Mul,
+        Operation::Div,
+        Operation::Rem,
+        Operation::And,
+        Operation::Or,
+        Operation::Xor,
+        Operation::Shl,
+        Operation::Shr,
+        Operation::Lt,
+        Operation::Eq,
+    ];
+
+    /// The name of its extern in `machine.lus`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Operation::Add => "add_exact",
+            Operation::Sub => "sub_exact",
+            Operation::Mul => "mul_exact",
+            Operation::Div => "div_exact",
+            Operation::Rem => "rem_exact",
+            Operation::And => "and",
+            Operation::Or => "or",
+            Operation::Xor => "xor",
+            Operation::Shl => "shl",
+            Operation::Shr => "shr",
+            Operation::Lt => "lt",
+            Operation::Eq => "eq",
+        }
+    }
+
+    /// The operation of that name.
+    pub fn of_name(name: &str) -> Option<Operation> {
+        Operation::ALL.into_iter().find(|op| op.name() == name)
+    }
+
+    /// Where `Builtins` holds its extern.
+    pub fn slot(self) -> usize {
+        Operation::ALL
+            .into_iter()
+            .position(|op| op == self)
+            .unwrap_or(0)
+    }
+
+    /// The operator a program writes for it.
+    pub fn written(self) -> &'static str {
+        match self {
+            Operation::Add => "+",
+            Operation::Sub => "-",
+            Operation::Mul => "*",
+            Operation::Div => "/",
+            Operation::Rem => "%",
+            Operation::And => "&",
+            Operation::Or => "|",
+            Operation::Xor => "^",
+            Operation::Shl => "<<",
+            Operation::Shr => ">>",
+            Operation::Lt => "<",
+            Operation::Eq => "==",
+        }
     }
 }
 
@@ -221,6 +335,98 @@ pub fn integer_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Integer, CoreError> {
         (Some(sign), Some(width)) => Integer::Closed(IntegerType { sign, width }),
         _ => Integer::Open,
     })
+}
+
+/// The two keys of `Integer(sign, width)`, closed or not: what an operation
+/// on a value of the type takes as its sign and its width (`lang.md` 2.12).
+/// `None` for any other type, and for the `u64` a library declares as a type
+/// of its own, which has no keys.
+pub fn keys_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>, CoreError> {
+    let builtins = *cx.signature().builtins();
+    let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
+        return Ok(None);
+    };
+    if builtins.integer != Some(id) {
+        return Ok(None);
+    }
+    let [Elim::App(keys)] = &spine[..] else {
+        return Ok(None);
+    };
+    let [sign, width] = &keys[..] else {
+        return Ok(None);
+    };
+    Ok(Some((sign.clone(), width.clone())))
+}
+
+/// A literal of an integer type as its type and its bits, when a forced
+/// value is one: a `U64` is a literal of `u64`.
+pub fn literal_of(value: &Value) -> Option<(IntegerType, u64)> {
+    match value {
+        Value::U64(bits) => Some((IntegerType::U64, *bits)),
+        Value::Integer(ty, bits) => Some((*ty, *bits)),
+        _ => None,
+    }
+}
+
+/// What `nat` of `machine.lus` takes before a value of this type: the width,
+/// where the library declares `nat` for every unsigned type, and nothing
+/// where it declares `nat` of a `u64` alone (`lang.md` 2.11). `None` for a
+/// signed type, whose value is no `Nat`, and where the library has no `nat`
+/// that takes a value of the type.
+pub fn nat_keys(cx: &Cx, ty: IntegerType) -> Option<Vec<CtorId>> {
+    if ty.sign != Sign::Unsigned {
+        return None;
+    }
+    let builtins = cx.signature().builtins();
+    let nat = builtins.nat_of_u64?;
+    let decl = cx.signature().global(nat)?;
+    let Some(Term::Pi(telescope, _, _)) = cx.store().term(decl.ty) else {
+        return None;
+    };
+    match cx.store().telescope_len(telescope) {
+        1 if ty == IntegerType::U64 => Some(Vec::new()),
+        2 => {
+            let width = Width::ALL
+                .into_iter()
+                .zip(builtins.widths)
+                .find(|(width, _)| *width == ty.width)
+                .and_then(|(_, ctor)| ctor)?;
+            Some(vec![width])
+        }
+        _ => None,
+    }
+}
+
+/// `nat(x)` of a value of a type: the number of an integer of a closed
+/// unsigned type. `None` for a value of any other type.
+pub fn nat_of(cx: &Cx, ty: &Value, value: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
+    let Integer::Closed(ty) = integer_at(cx, ty, rec)? else {
+        return Ok(None);
+    };
+    nat_at(cx, ty, value, rec)
+}
+
+/// `nat(x)` of a value of this integer type, when the type is unsigned.
+pub fn nat_at(
+    cx: &Cx,
+    ty: IntegerType,
+    value: &Value,
+    rec: u32,
+) -> Result<Option<Value>, CoreError> {
+    let (Some(keys), Some(nat)) = (nat_keys(cx, ty), cx.signature().builtins().nat_of_u64) else {
+        return Ok(None);
+    };
+    let mut args: Vec<Value> = keys
+        .into_iter()
+        .map(|ctor| Value::Ctor(ctor, Args::from(Vec::new())))
+        .collect();
+    args.push(value.clone());
+    Ok(Some(apply_at(
+        cx,
+        global_value(cx, nat)?,
+        Args::from(args),
+        rec,
+    )?))
 }
 
 /// The width of `Integer(sign, width)` when it is closed, whatever the sign

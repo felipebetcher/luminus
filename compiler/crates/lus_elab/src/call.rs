@@ -1161,6 +1161,10 @@ pub fn apply_binders(
         values.push(value);
         types.push(ty);
     }
+    // A binder that is left out whose type is `Unit` at this call is
+    // `.Unit` (`lang.md` 2.3): what an operation owes on one sign may be
+    // nothing on the other (`lang.md` 2.11).
+    build_units(ctx, binders, &list, &values, &left_out, origin)?;
     requests(
         ctx,
         binders,

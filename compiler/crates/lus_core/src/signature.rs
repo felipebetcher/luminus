@@ -118,8 +118,24 @@ pub struct Builtins {
     /// Its `.Neg` constructor, of the `Nat` before the distance to zero:
     /// `.Neg(pred)` is `-(pred + 1)`.
     pub neg: Option<CtorId>,
-    /// `nat` of `machine.lus`, which reads a `u64` as a `Nat`.
+    /// `nat` of `machine.lus`, the value of an integer of an unsigned type
+    /// as a `Nat`. Where the library declares the integer types by their
+    /// keys it takes the width first (`lang.md` 2.11).
     pub nat_of_u64: Option<GlobalId>,
+    /// `nat_op` of `machine.lus`, what an operation of arithmetic computes
+    /// of two `Nat`: the function its `op` names (`lang.md` 2.11).
+    pub nat_op: Option<GlobalId>,
+    /// `int` of `machine.lus`, the value of an integer of either sign as an
+    /// `Int` (`lang.md` 2.11).
+    pub int_of: Option<GlobalId>,
+    /// The externs of `machine.lus` the operators stand for, each declared
+    /// once for the eight types, in the order of `Operation::ALL`
+    /// (`lang.md` 2.12). A library that declares one of them is read by
+    /// these, and one that declares none by the `u64` externs below.
+    pub operations: [Option<GlobalId>; 12],
+    /// `eq_ref` of `memory.lus`, what `a == b` stands for on two addresses
+    /// (`lang.md` 2.12).
+    pub eq_ref: Option<GlobalId>,
     /// `add_u64` of `machine.lus`, what `a + b` stands for (`lang.md` 2.12).
     pub add_u64: Option<GlobalId>,
     /// `sub_u64` of `machine.lus`, what `a - b` stands for.

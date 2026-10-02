@@ -1229,7 +1229,21 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.prelude", "Int", Builtin::Type(id)) => builtins.int = Some(id),
         ("std.machine", "nat", Builtin::Global(id)) => builtins.nat_of_u64 = Some(id),
         ("std.machine", "nat_inj", Builtin::Global(id)) => builtins.nat_inj = Some(id),
-        // What the five operators are sugar for (`lang.md` 2.12).
+        ("std.machine", "int", Builtin::Global(id)) => builtins.int_of = Some(id),
+        ("std.machine", "nat_op", Builtin::Global(id)) => builtins.nat_op = Some(id),
+        ("std.memory", "eq_ref", Builtin::Global(id)) => builtins.eq_ref = Some(id),
+        // What the operators are sugar for (`lang.md` 2.12): each operation
+        // once for the eight types, or the five of a library that has `u64`
+        // alone.
+        ("std.machine", name, Builtin::Global(id))
+            if lus_core::integer::Operation::of_name(name).is_some() =>
+        {
+            if let Some(op) = lus_core::integer::Operation::of_name(name)
+                && let Some(slot) = builtins.operations.get_mut(op.slot())
+            {
+                *slot = Some(id);
+            }
+        }
         ("std.machine", "add_u64", Builtin::Global(id)) => builtins.add_u64 = Some(id),
         ("std.machine", "sub_u64", Builtin::Global(id)) => builtins.sub_u64 = Some(id),
         ("std.machine", "half_u64", Builtin::Global(id)) => builtins.half_u64 = Some(id),
@@ -1404,8 +1418,8 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
 }
 
 /// The decided holes the equations of `lang.md` 2.15 give their proofs by:
-/// for `lt_u64` the proposition of its `Dec` and its negation, for `eq_u64`
-/// the negation, for `add_u64_checked` the refutation its `.Error` carries.
+/// for `lt` and `lt_u64` the proposition of the `Dec` and its negation, for
+/// `eq` and `eq_u64` the negation, for `add_u64_checked` the refutation its `.Error` carries.
 /// Each goal is the extern's own parameters over that part of its result
 /// type, so it is read off the declaration and never written twice.
 fn note_equations(ctx: &mut Ctx, name: &str, id: GlobalId) -> Elab<()> {
@@ -1442,7 +1456,7 @@ fn note_equations(ctx: &mut Ctx, name: &str, id: GlobalId) -> Elab<()> {
             .add(Term::Pi(telescope, body, PiClass::Computed), origin)
     };
     match (name, parts.as_slice()) {
-        ("lt_u64", [proposition]) => {
+        ("lt_u64" | "lt", [proposition]) => {
             let held = pi(ctx, *proposition);
             let yes = decided(ctx, held);
             let no = match negated(ctx, *proposition) {
@@ -1456,7 +1470,7 @@ fn note_equations(ctx: &mut Ctx, name: &str, id: GlobalId) -> Elab<()> {
             equations.lt_yes = Some(yes);
             equations.lt_no = no;
         }
-        ("eq_u64", [proposition]) => {
+        ("eq_u64" | "eq", [proposition]) => {
             if let Some(body) = negated(ctx, *proposition) {
                 let refuted = pi(ctx, body);
                 let no = decided(ctx, refuted);

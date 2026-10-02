@@ -41,7 +41,7 @@ use crate::eval::{apply, global_value, number_of, place_value, project_at};
 use crate::ids::{Class, CtorId, GlobalId, Ix, Lvl, Origin, PlaceId, TelescopeId};
 use crate::ids::{TermId, TypeConId};
 use crate::index_unify::{Indices, unify_indices_at};
-use crate::integer::integer_type_value;
+use crate::integer::{Integer, IntegerType, integer_at, integer_type_value, nat_at};
 use crate::level::LevelGraph;
 use crate::nat;
 use crate::quote::{QuoteMode, quote_at};
@@ -996,12 +996,10 @@ fn is_index(
     let builtins = *cx.signature().builtins();
     match force_at(cx, ty, rec)? {
         Value::TypeCon(id, args) if Some(id) == builtins.nat && args.is_empty() => Ok(false),
-        Value::Rigid(Head::Global(id), spine)
-            if Some(id) == builtins.u64_type && spine.is_empty() =>
-        {
-            Ok(true)
-        }
-        _ => Err(CoreError::Malformed),
+        other => match integer_at(cx, &other, rec)? {
+            Integer::Closed(IntegerType::U64) => Ok(true),
+            _ => Err(CoreError::Malformed),
+        },
     }
 }
 
@@ -1231,12 +1229,7 @@ fn closed_number(cx: &Cx, value: &Value, rec: u32) -> Result<Option<BigUint>, Co
 
 /// `nat(i)`, the number of a `u64` (`lang.md` 2.11).
 fn nat_of_u64(cx: &Cx, index: Value) -> Result<Value, CoreError> {
-    let nat = cx
-        .signature()
-        .builtins()
-        .nat_of_u64
-        .ok_or(CoreError::Malformed)?;
-    apply(cx, global_value(cx, nat)?, Args::from(vec![index]))
+    nat_at(cx, IntegerType::U64, &index, 0)?.ok_or(CoreError::Malformed)
 }
 
 /// True when a local in scope proves `Lt(number, len)`: its type converts
@@ -1405,8 +1398,8 @@ pub(crate) fn decided_apart(
     // ghost, and the fact is about numbers, so both readings are tried.
     let forms = |cx: &Cx, value: &Value| -> Result<Vec<Value>, CoreError> {
         let mut found = vec![value.clone()];
-        if builtins.nat_of_u64.is_some() {
-            found.push(nat_of_u64(cx, value.clone())?);
+        if let Some(number) = nat_at(cx, IntegerType::U64, value, 0)? {
+            found.push(number);
         }
         Ok(found)
     };

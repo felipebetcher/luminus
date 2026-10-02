@@ -237,8 +237,9 @@ pub fn no_equation(cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
         builtins.eq_u64,
         builtins.add_u64_checked,
         builtins.nat_of_u64,
+        builtins.int_of,
     ];
-    if computed.contains(&Some(id)) {
+    if computed.contains(&Some(id)) || builtins.operations.contains(&Some(id)) {
         return Ok(false);
     }
     let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;

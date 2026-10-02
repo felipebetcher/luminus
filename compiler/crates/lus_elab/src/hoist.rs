@@ -17,8 +17,8 @@
 //! the point is the variable its binding made, which `operator::binary`
 //! answers.
 //!
-//! `+`, `-` and `/` give a tuple of the value and an equation, so their
-//! binding is a `Match` on that tuple: the equation has to be a binder of the
+//! An operator of arithmetic, of bits or a shift gives a tuple of the value
+//! and an equation, so its binding is a `Match` on that tuple: the equation has to be a binder of the
 //! term, because the holes after it are functions of what is in scope and
 //! `lang.md` 2.12 says the equations are hypotheses for every later hole.
 //! `<` and `==` give one value, so theirs is a `Let`.
@@ -35,11 +35,15 @@ use std::collections::BTreeMap;
 
 use lus_core::error::CoreError;
 use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TermId};
+use lus_core::integer::{Operation, keys_at};
 use lus_core::term::{Binder, BranchData, LetData, MatchData, Term, Written};
 use lus_core::value::{Closure, Lazy, Value};
+use lus_diag::codes;
+use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
 use lus_syntax::ast::{Ast, BinOp, Expr, ExprId, Ident};
 
+use crate::call::{Applied, Entry};
 use crate::ctx::{Ctx, ErasedAs, LocalKind, Position, SelfFunction};
 use crate::error::{Elab, ElabError};
 use crate::expr::{check, global_type};
@@ -459,9 +463,9 @@ fn one_call(ctx: &mut Ctx, expr: ExprId) -> Elab<Binding> {
     })
 }
 
-/// One operator: its operands are checked against `u64`, the extern is
-/// called, and the value it gives is brought into scope for the rest of the
-/// point under a name no program can write.
+/// One operator: the extern it stands for is called on its operands, and
+/// the value it gives is brought into scope for the rest of the point under
+/// a name no program can write.
 fn one_operator(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -473,8 +477,28 @@ fn one_operator(
     };
     let origin = ctx.origin_of_expr(expr);
     let at = ctx.expr_loc(expr);
+    // A library that declares each operation once for the eight types is
+    // read by those, and one that has `u64` alone by its five externs.
+    if let Some(operation) = declared_operation(ctx, op) {
+        let applied = operation_call(ctx, expr, operation, (lhs, rhs), None)?;
+        let ty = ctx.quote(&applied.result)?;
+        let how = match op {
+            BinOp::Lt | BinOp::EqEq => one_value(ctx, expr, &applied.result, applied.term)?,
+            _ => {
+                let result = &applied.result;
+                tuple_of_value_and_equation(ctx, expr, bound, result, origin, expected)?
+            }
+        };
+        return Ok(Binding {
+            origin,
+            name: ctx.no_name(),
+            value: applied.term,
+            ty,
+            how,
+        });
+    }
     // `/` is the one operator whose right side is not an operand: it is the
-    // literal `2` and nothing else (`lang.md` 2.12).
+    // literal `2` and nothing else.
     if op == BinOp::Div && !is_two(ctx, rhs) {
         return Err(operator::only_two(at));
     }
@@ -482,7 +506,7 @@ fn one_operator(
     let u64_ty = u64_type(ctx, origin, at)?;
     let fun_ty = global_type(ctx, global)?;
     let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
-        // The five externs of `machine` are function types (`lang.md` 2.12).
+        // The five externs of `machine` are function types.
         return Err(ElabError::Core(CoreError::Malformed));
     };
     let list = binders_of(ctx, &closure)?;
@@ -495,7 +519,7 @@ fn one_operator(
         _ => operands.len(),
     };
     if list.len() != wanted {
-        // The binders of the five externs are the ones `lang.md` 2.12 gives.
+        // The binders of the five externs are the ones `machine` gives.
         return Err(ElabError::Core(CoreError::Arity));
     }
     let mut args: Vec<TermId> = Vec::with_capacity(wanted);
@@ -584,7 +608,8 @@ fn tuple_of_value_and_equation(
     ctx.truncate_locals(before);
     let motive = motive?;
     let Value::TupleTy(fields, _) = ctx.force(result)? else {
-        // `+`, `-` and `/` give the value and its equation (`lang.md` 2.12).
+        // An operator that is no comparison gives the value and its
+        // equation (`lang.md` 2.12).
         return Err(ElabError::Core(CoreError::Malformed));
     };
     let list = binders_of(ctx, &fields)?;
@@ -653,16 +678,24 @@ fn tuple_of_value_and_equation(
     })
 }
 
-/// `m / 2` with `m` a literal, read where it stands (`lang.md` 2.11 and
-/// 2.12): the value field of the call of `half_u64`. Both operands are
-/// literals, so the extern computes and its equation is no hypothesis that
-/// a hole would miss.
-pub fn literal_half(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
+/// `m / n` of two literals, read where it stands (`lang.md` 2.11 and 2.12):
+/// the value field of the call of the extern `/` stands for. Both operands
+/// are literals, so its equation is no hypothesis that a hole would miss.
+/// `expected` is the type the place asks for, which is what gives the sign
+/// and the width of two literals.
+pub fn literal_half(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    expected: Option<&Value>,
+) -> Elab<(TermId, Value)> {
     let Expr::Binary { lhs, rhs, .. } = ctx.expr(expr) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
     let origin = ctx.origin_of_expr(expr);
     let at = ctx.expr_loc(expr);
+    if let Some(operation) = declared_operation(ctx, BinOp::Div) {
+        return literal_quotient(ctx, expr, operation, (lhs, rhs), expected);
+    }
     if !is_two(ctx, rhs) {
         return Err(operator::only_two(at));
     }
@@ -711,8 +744,221 @@ fn binders_of(ctx: &Ctx, closure: &Closure) -> Elab<Vec<Binder>> {
     Ok(list.to_vec())
 }
 
-/// The extern one operator is sugar for (`lang.md` 2.12). Without the module
-/// `machine` the run has no name for it.
+/// The operation an operator stands for (`lang.md` 2.12).
+fn operation_of(op: BinOp) -> Operation {
+    match op {
+        BinOp::Add => Operation::Add,
+        BinOp::Sub => Operation::Sub,
+        BinOp::Mul => Operation::Mul,
+        BinOp::Div => Operation::Div,
+        BinOp::Rem => Operation::Rem,
+        BinOp::BitAnd => Operation::And,
+        BinOp::BitOr => Operation::Or,
+        BinOp::BitXor => Operation::Xor,
+        BinOp::Shl => Operation::Shl,
+        BinOp::Shr => Operation::Shr,
+        BinOp::Lt => Operation::Lt,
+        BinOp::EqEq => Operation::Eq,
+    }
+}
+
+/// The operation of an operator, where the library declares it once for the
+/// eight types. A library that has `u64` alone declares the extern of its
+/// own that the operator stands for there, and is read by that: `None`.
+/// Where neither is declared, a library that has `Integer` or any of the
+/// operations is one of the first kind, and the error names what it lacks.
+fn declared_operation(ctx: &Ctx, op: BinOp) -> Option<Operation> {
+    let builtins = ctx.cx().signature().builtins();
+    let operation = operation_of(op);
+    if builtins
+        .operations
+        .get(operation.slot())
+        .copied()
+        .flatten()
+        .is_some()
+    {
+        return Some(operation);
+    }
+    let of_u64 = match op {
+        BinOp::Add => builtins.add_u64,
+        BinOp::Sub => builtins.sub_u64,
+        BinOp::Div => builtins.half_u64,
+        BinOp::Lt => builtins.lt_u64,
+        BinOp::EqEq => builtins.eq_u64,
+        _ => None,
+    };
+    let by_keys = builtins.integer.is_some() || builtins.operations.iter().any(Option::is_some);
+    (of_u64.is_none() && by_keys).then_some(operation)
+}
+
+/// The call an operator is sugar for: the extern of its operation, with the
+/// sign and the width found from the type of an operand, and with what the
+/// operation owes left out, which is a hole (`lang.md` 2.12 and 3.1).
+///
+/// A literal takes the type of the other operand, so the operand that has a
+/// type of its own is read first, whichever side it stands on. `asked` is
+/// the type the place asks for, which gives the keys of two literals.
+///
+/// `==` on two addresses is `eq_ref` of `memory.lus`, which takes the type
+/// they point to and no key.
+fn operation_call(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    operation: Operation,
+    operands: (ExprId, ExprId),
+    asked: Option<&Value>,
+) -> Elab<Applied> {
+    let origin = ctx.origin_of_expr(expr);
+    let at = ctx.expr_loc(expr);
+    let (lhs, rhs) = operands;
+    let typed = match (is_literal(ctx, lhs), is_literal(ctx, rhs)) {
+        (false, _) => Some(("a", lhs, "b", rhs)),
+        (true, false) => Some(("b", rhs, "a", lhs)),
+        (true, true) => None,
+    };
+    let mut entries: Vec<(&str, Entry)> = Vec::with_capacity(4);
+    let mut address = false;
+    match typed {
+        Some((name, operand, other_name, other)) => {
+            let (term, ty) = crate::expr::infer(ctx, operand)?;
+            address = operation == Operation::Eq && is_address(ctx, &ty)?;
+            if !address {
+                key_entries(ctx, &ty, &mut entries)?;
+                // A type that is known and is no integer type has no
+                // operator: the table is fixed.
+                if entries.is_empty() && !matches!(ctx.force(&ty)?, Value::Flex(..)) {
+                    return Err(no_integer(ctx, operand, operation, &ty));
+                }
+            }
+            entries.push((name, Entry::Term(term, ty)));
+            entries.push((other_name, Entry::Expr(other)));
+        }
+        None => {
+            if let Some(asked) = asked {
+                key_entries(ctx, asked, &mut entries)?;
+            }
+            entries.push(("a", Entry::Expr(lhs)));
+            entries.push(("b", Entry::Expr(rhs)));
+        }
+    }
+    let builtins = *ctx.cx().signature().builtins();
+    let (found, name, module) = match address {
+        true => (builtins.eq_ref, "eq_ref", "memory"),
+        false => (
+            builtins.operations.get(operation.slot()).copied().flatten(),
+            operation.name(),
+            "machine",
+        ),
+    };
+    let Some(global) = found else {
+        let written = operation.written();
+        let note = format!("`{written}` is `{name}` of the module `{module}`");
+        return Err(operator::unknown_builtin(at, name, module, &note));
+    };
+    crate::call::apply_named(ctx, global, &entries, origin, name)
+}
+
+/// The sign and the width of an integer type, as the two entries a call of
+/// an operation gives its keys by. A type that is no `Integer(sign, width)`
+/// gives none, and the call says what it expected of the operand.
+fn key_entries(ctx: &mut Ctx, ty: &Value, entries: &mut Vec<(&str, Entry)>) -> Elab<()> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(sign_type), Some(width_type)) = (builtins.sign, builtins.width) else {
+        return Ok(());
+    };
+    let Some((sign, width)) = keys_at(ctx.cx(), ty, 0)? else {
+        return Ok(());
+    };
+    let none = || lus_core::value::Args::from(Vec::new());
+    let sign = ctx.quote(&sign)?;
+    let width = ctx.quote(&width)?;
+    entries.push(("sign", Entry::Term(sign, Value::TypeCon(sign_type, none()))));
+    entries.push((
+        "width",
+        Entry::Term(width, Value::TypeCon(width_type, none())),
+    ));
+    Ok(())
+}
+
+/// LUS2001: an operand of a type that is no integer type, and for `==` no
+/// address either (`lang.md` 2.12).
+fn no_integer(ctx: &mut Ctx, operand: ExprId, operation: Operation, ty: &Value) -> ElabError {
+    let names = ctx.names();
+    let found = ctx.show(ty, &names);
+    let expected = match operation {
+        Operation::Eq => "an integer type or an address",
+        _ => "an integer type",
+    };
+    let written = operation.written();
+    ElabError::of(
+        Diagnostic::new(
+            codes::TYPE_MISMATCH,
+            ctx.expr_loc(operand),
+            format!("expected {expected}, found `{found}`"),
+        )
+        .with_data("expected", Data::str(expected))
+        .with_data("found", Data::str(&found))
+        .with_note(
+            ctx.expr_loc(operand),
+            format!("`{written}` takes two operands of one integer type"),
+        ),
+    )
+}
+
+/// Whether a type is `Ref(T)`, the type of an address.
+fn is_address(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
+    let ref_type = ctx.cx().signature().builtins().ref_type;
+    Ok(match ctx.force(ty)? {
+        Value::Rigid(lus_core::value::Head::Global(id), _) => Some(id) == ref_type,
+        _ => false,
+    })
+}
+
+/// Whether an operand is a decimal literal, which has no type of its own
+/// (`lang.md` 2.11).
+fn is_literal(ctx: &Ctx, expr: ExprId) -> bool {
+    matches!(ctx.expr(expr), Expr::Number(_) | Expr::Negative(_))
+}
+
+/// `m / n` of two literals where the library declares `/` for the eight
+/// types: the first field of the call of `div_exact`, at the sign and the
+/// width of the type the place asks for.
+fn literal_quotient(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    operation: Operation,
+    operands: (ExprId, ExprId),
+    expected: Option<&Value>,
+) -> Elab<(TermId, Value)> {
+    let origin = ctx.origin_of_expr(expr);
+    let applied = operation_call(ctx, expr, operation, operands, expected)?;
+    let Value::TupleTy(fields, _) = ctx.force(&applied.result)? else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let first = binders_of(ctx, &fields)?
+        .first()
+        .copied()
+        .ok_or(ElabError::Core(CoreError::Malformed))?;
+    let value_ty = ctx.eval_in(&fields.env, first.ty)?;
+    // The base of a projection is a path, so the call is bound first.
+    let ty = ctx.quote(&applied.result)?;
+    let bound = ctx.add(Term::Var(lus_core::ids::Ix(0)), origin);
+    let body = ctx.add(Term::Proj(bound, 0, first.name), origin);
+    let hidden = ctx.no_name();
+    let id = ctx.cx_mut().store_mut().add_let(LetData {
+        name: hidden,
+        ty,
+        written: Written::None,
+        twin_of: None,
+        value: applied.term,
+        body,
+    });
+    Ok((ctx.add(Term::Let(id), origin), value_ty))
+}
+
+/// The extern one operator is sugar for in a library that has `u64` alone,
+/// which declares five. Without the module `machine` the run has no name for
+/// it.
 fn extern_of(ctx: &Ctx, op: BinOp, at: Loc) -> Elab<GlobalId> {
     let builtins = *ctx.cx().signature().builtins();
     let (found, name, written) = match op {

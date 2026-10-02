@@ -106,12 +106,10 @@ pub fn u64_type(ctx: &mut Ctx) -> Elab<Value> {
 /// The number of an index: `nat(i)` for a `u64`, the index itself for a
 /// `Nat`.
 pub fn nat_of(ctx: &mut Ctx, index: &Value, ty: &Value) -> Elab<Value> {
-    let builtins = *ctx.cx().signature().builtins();
-    let forced = ctx.force(ty)?;
-    match forced {
-        Value::Rigid(Head::Global(id), _) if Some(id) == builtins.u64_type => {
-            let nat = builtin(builtins.nat_of_u64)?;
-            apply(ctx, nat, std::slice::from_ref(index))
+    match lus_core::integer::integer_at(ctx.cx(), ty, 0)? {
+        lus_core::integer::Integer::Closed(lus_core::integer::IntegerType::U64) => {
+            let number = lus_core::integer::nat_of(ctx.cx(), ty, index, 0)?;
+            number.ok_or(ElabError::Core(CoreError::BadId))
         }
         _ => Ok(index.clone()),
     }

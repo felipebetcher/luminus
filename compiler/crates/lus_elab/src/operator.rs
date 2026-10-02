@@ -8,9 +8,10 @@
 //! front of.
 //!
 //! Each entry point takes the expected type when the place has one, because
-//! `check` and `infer` both call it. Neither reads it: an operator has the
-//! type its extern gives and a string literal has `Str`, and `expr.rs`
-//! unifies afterwards.
+//! `check` and `infer` both call it. An operator has the type its extern
+//! gives and a string literal has `Str`, and `expr.rs` unifies afterwards.
+//! The one use of the expected type is `m/n` of two literals, whose sign and
+//! width nothing else gives.
 
 use lus_core::error::CoreError;
 use lus_core::ids::TermId;
@@ -29,14 +30,13 @@ use crate::error::{Elab, ElabError};
 const NO_STATEMENT: &str =
     "in a type or an erased argument, where there is no statement to put it in front of";
 
-/// The other reason: `/` is the one operator whose right side is fixed
-/// (`lang.md` 2.12).
+/// The other reason, in a library that has `u64` alone: `/` is `half_u64`
+/// there, whose right side is fixed.
 const ONLY_TWO: &str = "`/` takes only the literal `2`";
 
-/// `a + b` and the other four operators of `lang.md` 2.12. Its value is the
+/// `a + b` and the other operators of `lang.md` 2.12. Its value is the
 /// local that `hoist::point` bound in front of the statement.
 pub fn binary(ctx: &mut Ctx, expr: ExprId, expected: Option<&Value>) -> Elab<(TermId, Value)> {
-    let _ = expected;
     // A type and an erased argument have no statement in them, so the hoist
     // point around them binds nothing and the operator is an error where it
     // is written.
@@ -45,9 +45,10 @@ pub fn binary(ctx: &mut Ctx, expr: ExprId, expected: Option<&Value>) -> Elab<(Te
     }
     let Some(level) = ctx.operator(expr) else {
         // `m/n` of two literals is bound by no hoist point: it may be a
-        // literal of `Part` (`lang.md` 2.11). Here it is a `u64`.
+        // literal of `Part` (`lang.md` 2.11). Here it is an integer of the
+        // type the place asks for.
         if crate::memory::is_fraction(ctx, expr) {
-            return crate::hoist::literal_half(ctx, expr);
+            return crate::hoist::literal_half(ctx, expr, expected);
         }
         // Every form of the grammar that holds an operator stands under a
         // hoist point, so nothing of a source that parsed gets here.
