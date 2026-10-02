@@ -865,7 +865,7 @@ impl Decide<'_> {
             .iter()
             .map(|fact| (fact.term, fact.ty.clone()))
             .collect();
-        let mut locals = locals_of(scope);
+        let mut locals = locals_of(scope, scope.depth);
         let found = {
             // A condition of a step is decided as a `Nat` leaf of 3.2 is:
             // closed over the binders it needs where a branch defined some.
