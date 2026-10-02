@@ -89,3 +89,6 @@ Print Assumptions ghost.valid_both.
 (** A trade. *)
 Print Assumptions trade.make.
 Print Assumptions trade.use.
+Print Assumptions trade.trade_below.
+Print Assumptions trade.trade_depth.
+Print Assumptions trade.trade_local.
