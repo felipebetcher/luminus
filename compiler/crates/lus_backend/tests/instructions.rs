@@ -1318,6 +1318,187 @@ fn the_x86_assembly_has_no_branch_after_a_load() {
     );
 }
 
+// ---- no store passes a `.Sequential` store before it ----------------------------------------
+
+/// Each instruction that stores, at `.Sequential` and at a weaker order, and
+/// then a plain store to another cell, which Arm would be free to do first.
+const STORE_THEN_STORE: &str = "variant Dec { Yes; No; }
+
+function put(v0: ptr, v1: ptr) -> () {
+b0(v0: ptr, v1: ptr):
+    v2 = const 1
+    atomicstore seqcst v0, v2
+    store v1, v2
+    return
+}
+
+function released(v0: ptr, v1: ptr) -> () {
+b0(v0: ptr, v1: ptr):
+    v2 = const 1
+    atomicstore release v0, v2
+    store v1, v2
+    return
+}
+
+function add(v0: ptr, v1: ptr) -> (i64) {
+b0(v0: ptr, v1: ptr):
+    v2 = const 1
+    v3 = atomicadd seqcst v0, v2
+    store v1, v2
+    return v3
+}
+
+function sub(v0: ptr, v1: ptr) -> (i64) {
+b0(v0: ptr, v1: ptr):
+    v2 = const 1
+    v3 = atomicsub seqcst v0, v2
+    store v1, v2
+    return v3
+}
+
+function added(v0: ptr, v1: ptr) -> (i64) {
+b0(v0: ptr, v1: ptr):
+    v2 = const 1
+    v3 = atomicadd acqrel v0, v2
+    store v1, v2
+    return v3
+}
+
+function swap(v0: ptr, v1: ptr) -> (i64) {
+b0(v0: ptr, v1: ptr):
+    v2 = const 1
+    v3 = const 2
+    v4, v5 = atomicexchange seqcst seqcst v0, v2, v3 : Dec
+    store v1, v2
+    return v4
+}
+
+function swapped(v0: ptr, v1: ptr) -> (i64) {
+b0(v0: ptr, v1: ptr):
+    v2 = const 1
+    v3 = const 2
+    v4, v5 = atomicexchange acqrel seqcst v0, v2, v3 : Dec
+    store v1, v2
+    return v4
+}
+
+function start() -> () {
+b0():
+    v0 = slot i64
+    v1 = slot i64
+    call put(v0, v1)
+    call released(v0, v1)
+    v2 = call add(v0, v1)
+    v3 = call sub(v0, v1)
+    v4 = call added(v0, v1)
+    v5 = call swap(v0, v1)
+    v6 = call swapped(v0, v1)
+    return
+}
+
+main = start
+";
+
+/// The functions of `STORE_THEN_STORE` with the linkage of C.
+fn store_then_store(target: Target) -> String {
+    let program = parse_program(STORE_THEN_STORE).expect("the program reads");
+    verify(&program).expect("the program verifies");
+    llvm(&program, target).replace("define internal fastcc", "define")
+}
+
+#[test]
+fn on_arm_a_store_at_sequential_is_followed_by_a_fence_and_on_x86_by_nothing() {
+    let module = store_then_store(Target::Arm64Apple);
+    // What is between the instruction that stores and the plain store.
+    let between = |name: &str, stores: &str| {
+        let lines = llvm_lines(&module, name);
+        let at = lines
+            .iter()
+            .position(|line| line.contains(stores))
+            .unwrap_or_else(|| panic!("no {stores} in {lines:?}"));
+        let plain = lines
+            .iter()
+            .position(|line| line.starts_with("store i64"))
+            .unwrap_or_else(|| panic!("no plain store in {lines:?}"));
+        lines[at + 1..plain].to_vec()
+    };
+    assert_eq!(between("put", "store atomic"), ["fence seq_cst"]);
+    assert_eq!(between("add", "atomicrmw add"), ["fence seq_cst"]);
+    assert_eq!(between("sub", "atomicrmw sub"), ["fence seq_cst"]);
+    // The store of a compare and exchange is at its order of success.
+    assert_eq!(
+        between("swap", "cmpxchg").last().map(String::as_str),
+        Some("fence seq_cst")
+    );
+    for (name, stores) in [
+        ("released", "store atomic"),
+        ("added", "atomicrmw"),
+        ("swapped", "cmpxchg"),
+    ] {
+        let found = between(name, stores);
+        assert!(
+            !found.iter().any(|line| line.contains("fence")),
+            "{found:?}"
+        );
+    }
+    let module = store_then_store(Target::X8664Linux);
+    assert!(!module.contains("fence"), "{module}");
+}
+
+#[test]
+fn the_arm_assembly_at_o2_has_the_barrier_right_after_the_store() {
+    let text = assembly(
+        &store_then_store(Target::Arm64Apple),
+        Target::Arm64Apple,
+        "arm_barrier",
+    );
+    // The instruction that stores, the barrier, then the plain store.
+    let after = |name: &str, stores: &[&str]| {
+        let lines = assembly_of(&text, &format!("_f.{name}"));
+        let at = lines
+            .iter()
+            .position(|line| stores.iter().any(|store| line.starts_with(store)))
+            .unwrap_or_else(|| panic!("none of {stores:?} in {lines:?}"));
+        let plain = lines
+            .iter()
+            .position(|line| line.starts_with("str"))
+            .unwrap_or_else(|| panic!("no plain store in {lines:?}"));
+        assert!(at < plain, "{lines:?}");
+        (lines[at + 1].clone(), lines)
+    };
+    let is_barrier = |line: &str| line.starts_with("dmb") && line.ends_with("ish");
+    // An add in place and a compare and exchange are one instruction where
+    // the processor has it, and a loop that ends with a store where not.
+    for (name, stores) in [
+        ("put", &["stlr"][..]),
+        ("add", &["ldaddal", "stlxr"][..]),
+        ("sub", &["ldaddal", "stlxr"][..]),
+        ("swap", &["casal", "stlxr"][..]),
+    ] {
+        let (next, lines) = after(name, stores);
+        assert!(is_barrier(&next), "{name}: {lines:?}");
+    }
+    for name in ["released", "added", "swapped"] {
+        let lines = assembly_of(&text, &format!("_f.{name}"));
+        assert!(
+            !lines.iter().any(|line| line.starts_with("dmb")),
+            "{lines:?}"
+        );
+    }
+}
+
+#[test]
+fn the_x86_assembly_has_an_exchange_for_a_store_at_sequential_and_no_barrier() {
+    let text = assembly(
+        &store_then_store(Target::X8664Linux),
+        Target::X8664Linux,
+        "x86_barrier",
+    );
+    let put = assembly_of(&text, "f.put");
+    assert!(put.iter().any(|line| line.starts_with("xchg")), "{put:?}");
+    assert!(!text.contains("mfence"), "{text}");
+}
+
 // ---- threads ------------------------------------------------------------------------------
 
 /// `Thread`, `spawn` and `join` of `threads.lus`, with the binders the file
