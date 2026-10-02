@@ -1,0 +1,8 @@
+error[LUS4019]: an access is not whole: `right` needs part 1: nothing is here, 1 went to `swap` at line 19
+  --> main.lus:19:5
+   |
+19 |     swap(a = p, b = p);
+   |     ^^^^^^^^^^^^^^^^^^
+   = binder: right
+   = part: nothing
+   = went: 1 went to `swap` at line 19

@@ -85,6 +85,8 @@ pub enum GoalKind {
     Equality,
     /// `NoSize`: LUS3003.
     Layout,
+    /// `Splits`: LUS4019.
+    Parts,
 }
 
 impl GoalKind {
@@ -94,6 +96,7 @@ impl GoalKind {
             GoalKind::Arithmetic => codes::ARITHMETIC_HOLE_FAILS,
             GoalKind::Equality => codes::EQUALITY_HOLE_FAILS,
             GoalKind::Layout => codes::NO_SIZE_FAILS,
+            GoalKind::Parts => codes::ACCESS_NOT_WHOLE,
         }
     }
 }
@@ -639,6 +642,7 @@ impl Decide<'_> {
                 ],
             })),
             Some(Shape::NoSize(ty)) => self.no_size_hole(cx, levels, &scope, &ty, closed)?,
+            Some(Shape::Splits(ty)) => self.splits_hole(cx, levels, &scope, &ty, closed)?,
             Some(Shape::Lex(args)) => self.lex_hole(cx, levels, &scope, &args, closed)?,
             // The type is no goal form after all: nothing here decides it, and
             // the unknown is reported as the unknown it is (`lang.md` 2.2).
@@ -1055,6 +1059,63 @@ impl Decide<'_> {
                         ("reason", Data::str(self.why(cx, &reason))),
                     ],
                     notes: self.size_notes(cx, scope, &reason)?,
+                })))
+            }
+        }
+    }
+
+    /// A goal `Splits(T)` (`lang.md` 3.7), decided by looking at `T`: every
+    /// token a content of `T` holds has a part. A hypothesis `Splits(X)` in
+    /// scope counts, and each is stored with the decision.
+    fn splits_hole(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        ty: &Value,
+        closed: TermId,
+    ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
+        let splits = cx.signature().builtins().splits;
+        let mut facts = Vec::new();
+        let mut known = Vec::new();
+        for fact in &scope.facts {
+            let forced = force_at_with(cx, fact.ty.clone(), 0, Unfolding::No)?;
+            if matches!(forced, Value::Rigid(Head::Global(id), _) if Some(id) == splits) {
+                facts.push(fact.term);
+                known.push(fact.ty.clone());
+            }
+        }
+        let locals = lus_core::class::Locals::Types(&scope.types);
+        match lus_core::check::nosize::splits(cx, levels, locals, ty, &known)? {
+            lus_core::check::nosize::Splits::Yes => Ok(Ok(decided_meta(
+                cx,
+                scope,
+                closed,
+                &facts,
+                Evidence::Splits,
+            )?)),
+            lus_core::check::nosize::Splits::No(reason) => {
+                let shown = self.show(cx, scope, ty)?;
+                let message = match reason {
+                    lus_core::check::nosize::NoPart::Holds(id) => {
+                        let token = cx
+                            .signature()
+                            .global(id)
+                            .map(|decl| self.text_of(decl.name))
+                            .unwrap_or_default();
+                        format!(
+                            "an access to a `{shown}` is not split by part: the content holds a `{token}`, which has no part"
+                        )
+                    }
+                    lus_core::check::nosize::NoPart::Unknown => format!(
+                        "an access to a `{shown}` is not split by part: nothing says that every token it holds has a part"
+                    ),
+                };
+                Ok(Err(Box::new(HoleError {
+                    code: codes::ACCESS_NOT_WHOLE,
+                    message,
+                    data: vec![("type", Data::str(shown))],
+                    notes: Vec::new(),
                 })))
             }
         }
@@ -3090,6 +3151,8 @@ pub(crate) fn goal_kind(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
         Value::TypeCon(id, _) => type_con_kind(&builtins, id),
         // `NoSize` is an `axiom`, so it has no body and stays stuck.
         Value::Rigid(Head::Global(id), _) if builtins.no_size == Some(id) => Some(GoalKind::Layout),
+        // `Splits` is declared the same way (`lang.md` 3.7).
+        Value::Rigid(Head::Global(id), _) if builtins.splits == Some(id) => Some(GoalKind::Parts),
         // The orders of parts are declared, and stay stuck as well.
         Value::Rigid(Head::Global(id), _) if is_part_order(&builtins, id) => {
             Some(GoalKind::Arithmetic)
@@ -3158,6 +3221,8 @@ enum Shape {
     NotEquality,
     /// `NoSize(T)`.
     NoSize(Value),
+    /// `Splits(T)`.
+    Splits(Value),
     /// `Lex(A, B, less_a, less_b, small, big)`.
     Lex(Box<[Value; 6]>),
 }
@@ -3226,6 +3291,12 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
             };
             Ok(args.first().map(|ty| Shape::NoSize(ty.clone())))
         }
+        Value::Rigid(Head::Global(id), spine) if builtins.splits == Some(id) => {
+            let [Elim::App(args)] = &spine[..] else {
+                return Ok(None);
+            };
+            Ok(args.first().map(|ty| Shape::Splits(ty.clone())))
+        }
         Value::Rigid(Head::Global(id), _) if is_part_order(&builtins, id) => {
             Ok(Some(Shape::Arithmetic))
         }
@@ -3239,6 +3310,7 @@ fn kind_of(shape: &Shape) -> GoalKind {
         Shape::Arithmetic | Shape::Lex(_) => GoalKind::Arithmetic,
         Shape::Equality { .. } | Shape::NotEquality => GoalKind::Equality,
         Shape::NoSize(_) => GoalKind::Layout,
+        Shape::Splits(_) => GoalKind::Parts,
     }
 }
 

@@ -1,7 +1,7 @@
 error[LUS4019]: an access is not whole: `access` asks a field of `k`, whose access is below part 1: the content holds a `memory.Heap`, which has no part
- --> main.lus:6:5
+ --> main.lus:7:13
   |
-6 | pub get = function (k: Ref(Keeper), old: 0 Keeper, read: Access(k, old, 1/2)) -> (got: u64, read) {
-  |     ^^^
+7 |     value = k.count;
+  |             ^^^^^^^
   = binder: access
   = token: memory.Heap

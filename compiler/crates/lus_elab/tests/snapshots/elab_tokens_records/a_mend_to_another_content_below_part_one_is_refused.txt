@@ -1,7 +1,7 @@
 error[LUS4019]: an access is not whole: `read` asks `p` whole with another content than it was cut with, which needs part 1: 1/2 is here
- --> main.lus:5:5
+ --> main.lus:8:5
   |
-5 | pub other = function (p: Ref(Point), old: 0 Point, new: 0 Point, read: Access(p, old, 1/2))
-  |     ^^^^^
+8 |     (got = value)
+  |     ^^^^^^^^^^^^^
   = binder: read
   = part: 1/2

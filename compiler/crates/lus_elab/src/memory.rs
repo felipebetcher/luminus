@@ -154,6 +154,15 @@ pub fn content_of_array(ctx: &mut Ctx, expected: &Value) -> Elab<Option<Value>> 
 pub struct State {
     cells: Vec<CellLocal>,
     moved: Vec<(Lvl, Loc)>,
+    /// The path a read or a write that is being elaborated names, as a
+    /// message writes it.
+    asking: Option<String>,
+}
+
+/// The path of the source whose read or write asks an access now, when one
+/// does: an error of that request names the path.
+pub fn asking(ctx: &Ctx) -> Option<String> {
+    ctx.memory_now().asking.clone()
 }
 
 /// A local with an address (`lang.md` 2.10): it is a cell of the frame from
@@ -1332,8 +1341,11 @@ fn with_read(
         entries.push(("i", Entry::Term(number, u64_type(ctx)?)));
     }
     let floor = ctx.request_floor();
-    let made = apply_named(ctx, global, &entries, origin, name)?;
-    crate::tokens::settle_statement(ctx, floor)?;
+    ctx.memory().asking = Some(place.text.clone());
+    let made = apply_named(ctx, global, &entries, origin, name)
+        .and_then(|made| crate::tokens::settle_statement(ctx, floor).map(|()| made));
+    ctx.memory().asking = None;
+    let made = made?;
     full(ctx, &made, &place.text, origin)?;
     let loc = ctx.loc(origin);
     let bound = ctx.made_name(&place.text);
@@ -1554,8 +1566,11 @@ pub fn write_statement(
             None => ("value", Entry::Expr(value)),
         });
         let floor = ctx.request_floor();
-        let made = apply_named(ctx, global, &entries, origin, name)?;
-        crate::tokens::settle_statement(ctx, floor)?;
+        ctx.memory().asking = Some(place.text.clone());
+        let made = apply_named(ctx, global, &entries, origin, name)
+            .and_then(|made| crate::tokens::settle_statement(ctx, floor).map(|()| made));
+        ctx.memory().asking = None;
+        let made = made?;
         let here = ctx.locals_len();
         let bound = ctx.made_name(&place.text);
         let ty = ctx.quote(&made.result)?;
@@ -2075,6 +2090,8 @@ pub fn gives_back(by: Option<&str>) -> bool {
                     "forget",
                     crate::moves::CUT,
                     crate::moves::MEND,
+                    crate::moves::SPLIT,
+                    crate::moves::JOIN,
                 ]
                 .contains(&by)
         }
@@ -2116,8 +2133,6 @@ pub enum Trouble {
     Forget,
     /// The contents differ: the two, as a message writes them.
     Content(String, String),
-    /// Part 1 is asked and less is held: the part that is here.
-    NotWhole(String),
     /// A part is asked that is not the part held.
     Part,
 }
@@ -2186,16 +2201,6 @@ pub fn content_trouble(ctx: &mut Ctx, cell: &Value, asked: &Value, held: &Value)
     ))
 }
 
-/// The same for the part: part 1 that finds less is LUS4019, and any other
-/// part is a split.
-pub fn part_trouble(ctx: &mut Ctx, asked: &Value, held: &Value) -> Elab<Trouble> {
-    if is_whole(ctx, asked)? {
-        let names = ctx.names();
-        return Ok(Trouble::NotWhole(ctx.show(held, &names)));
-    }
-    Ok(Trouble::Part)
-}
-
 /// A content of class `*` that is forgotten in front of the statement that
 /// asks its cell `.Uninit` (`lang.md` 2.10): the token that holds it.
 #[derive(Clone)]
@@ -2244,16 +2249,9 @@ pub fn in_the_way(
             .with_data("left", Data::str(held))
             .with_data("right", Data::str(asked)),
         ),
-        Trouble::NotWhole(held) => ElabError::of(
-            Diagnostic::new(
-                codes::ACCESS_NOT_WHOLE,
-                loc,
-                format!("`{name}` needs part 1: {held} is here, in `{text}`"),
-            )
-            .with_data("binder", Data::str(name))
-            .with_data("part", Data::str(held)),
-        ),
-        Trouble::Part => split_by_part(ctx, request),
+        // A part that is not the one asked is the search's to split or
+        // to join.
+        Trouble::Part => ElabError::Core(CoreError::Malformed),
     }
 }
 
@@ -2523,12 +2521,6 @@ fn not_built(ctx: &Ctx, request: &Request, what: &str) -> ElabError {
 /// `memory.lus`, with the laws of addresses stated where it cuts.
 fn cut_by_range(ctx: &Ctx, request: &Request) -> ElabError {
     not_built(ctx, request, "cutting an access by range or by cell")
-}
-
-/// The split of a token by part and the join of two parts: `split_part`,
-/// `join_part`, `split_alloc` and `join_alloc` of `memory.lus`.
-fn split_by_part(ctx: &Ctx, request: &Request) -> ElabError {
-    not_built(ctx, request, "splitting an access by part")
 }
 
 /// A request that only reads, answered by a `Frozen` at its address: `thaw`

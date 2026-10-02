@@ -13,12 +13,13 @@
 //! mention no unknown: the elaboration that found it is undone before the
 //! move is written.
 
+use lus_core::arith::rational::Rational;
 use lus_core::check::tokens::{CutPiece, Refused};
 use lus_core::class::Class4;
 use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, Lvl, Name, Origin, TermId};
 use lus_core::term::{Form, Term, Written};
-use lus_core::value::{Closure, Head, Lazy, Value};
+use lus_core::value::{Closure, FormValue, Head, Lazy, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 
@@ -41,6 +42,12 @@ pub const CUT: &str = "the cut by field";
 
 /// What a message calls the mend of a record from its fields.
 pub const MEND: &str = "the mend by field";
+
+/// `split_part` of `memory.lus`, as a message names what took a token.
+pub const SPLIT: &str = "split_part";
+
+/// `join_part` of `memory.lus`.
+pub const JOIN: &str = "join_part";
 
 /// A token in scope, by its path.
 #[derive(Clone)]
@@ -94,14 +101,39 @@ pub enum Kind {
         /// The content that is asked, where the request fixes it.
         asked: Option<Value>,
     },
+    /// An access is split into two halves of what it is (`lang.md` 4.6):
+    /// two requests of any part of it, in one call, take a half each.
+    Halve {
+        /// The access.
+        token: Token,
+    },
+    /// An access is split into the part that is asked and the rest.
+    Split {
+        /// The access.
+        token: Token,
+        /// The part that is asked.
+        part: Value,
+        /// What is left.
+        rest: Value,
+    },
+    /// Two parts of one address are joined into one.
+    Join {
+        /// One part.
+        left: Token,
+        /// The other.
+        right: Token,
+    },
 }
 
 impl Move {
     /// The tokens the move names.
     fn tokens(&self) -> Vec<&Token> {
         match &self.kind {
-            Kind::Cut { token, .. } => vec![token],
+            Kind::Cut { token, .. } | Kind::Halve { token } | Kind::Split { token, .. } => {
+                vec![token]
+            }
             Kind::Mend { shell, .. } => vec![shell],
+            Kind::Join { left, right } => vec![left, right],
         }
     }
 
@@ -151,8 +183,31 @@ fn retried_at(ctx: &mut Ctx, expected: &Value, body: Rest<'_>, moves: u32) -> El
             other => other,
         });
     }
+    // The request stands in what is undone, and its place with it: the
+    // move is written at the same place of the source.
+    let at = match &failed {
+        ElabError::Open(opening) => Some(ctx.loc(opening.at)),
+        ElabError::Forget(forgetting) => Some(ctx.loc(forgetting.at)),
+        ElabError::Move(made) => Some(ctx.loc(made.at)),
+        _ => None,
+    };
     ctx.rewind(checkpoint);
     ctx.changes_back(changes);
+    let failed = match (failed, at) {
+        (ElabError::Open(mut opening), Some(at)) => {
+            opening.at = ctx.origin_of_span(at.span);
+            ElabError::Open(opening)
+        }
+        (ElabError::Forget(mut forgetting), Some(at)) => {
+            forgetting.at = ctx.origin_of_span(at.span);
+            ElabError::Forget(forgetting)
+        }
+        (ElabError::Move(mut made), Some(at)) => {
+            made.at = ctx.origin_of_span(at.span);
+            ElabError::Move(made)
+        }
+        (other, _) => other,
+    };
     for (node, term, origin) in waiting {
         if let Some(term) = term {
             ctx.cx_mut().store_mut().overwrite(node, term, origin);
@@ -184,6 +239,11 @@ fn make(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> Elab<Te
     match &made.kind {
         Kind::Cut { token, to } => cut(ctx, made, token, to.as_ref(), expected, body),
         Kind::Mend { shell, asked } => mend(ctx, made, shell, asked.as_ref(), expected, body),
+        Kind::Halve { token } => split(ctx, made, token, None, expected, body),
+        Kind::Split { token, part, rest } => {
+            split(ctx, made, token, Some((part, rest)), expected, body)
+        }
+        Kind::Join { left, right } => join(ctx, made, left, right, expected, body),
     }
 }
 
@@ -1078,4 +1138,176 @@ fn decided_now(ctx: &mut Ctx, given: &crate::call::Given, origin: Origin, place:
         }
     }
     Ok(())
+}
+
+// ---- parts -----------------------------------------------------------------------
+
+/// What is left of the part `held` when the part `wanted` is taken of it,
+/// when `held` is more: the difference of two literals, or the other part
+/// of a sum that `wanted` is one part of (`lang.md` 4.6). `None` when
+/// `held` is not known to be more.
+pub fn rest_of(ctx: &mut Ctx, wanted: &Value, held: &Value) -> Elab<Option<Value>> {
+    let literal = |ctx: &mut Ctx, value: &Value| -> Elab<Option<Rational>> {
+        Ok(match ctx.force(value)? {
+            Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &*form {
+                FormValue::Part(part) => Some(part.clone()),
+                _ => None,
+            },
+            _ => None,
+        })
+    };
+    if let (Some(asked), Some(here)) = (literal(ctx, wanted)?, literal(ctx, held)?) {
+        let rest = here.add(&asked.negate());
+        return Ok(rest
+            .is_positive()
+            .then(|| lus_core::eval::form_value(FormValue::Part(rest))));
+    }
+    let part_sum = ctx.cx().signature().builtins().part_sum;
+    if let Value::Rigid(Head::Global(id), spine) = ctx.force(held)?
+        && Some(id) == part_sum
+        && let [lus_core::value::Elim::App(args)] = spine.as_slice()
+        && let [one, other] = args.as_ref()
+    {
+        if crate::call::converts_as_is(ctx, wanted, one)? {
+            return Ok(Some(other.clone()));
+        }
+        if crate::call::converts_as_is(ctx, wanted, other)? {
+            return Ok(Some(one.clone()));
+        }
+    }
+    Ok(None)
+}
+
+/// The split of an access by part (`split_part` of `memory.lus`), around
+/// what `body` makes: two accesses at the same address, with the same
+/// content, whose parts sum to its part (`lang.md` 4.6). `parts` are the
+/// two parts, and with none the access is split in two halves. The split
+/// asks `Splits(T)` (`lang.md` 3.7), decided here: a content that holds a
+/// token with no part is not shared (LUS4019).
+fn split(
+    ctx: &mut Ctx,
+    made: &Move,
+    token: &Token,
+    parts: Option<(&Value, &Value)>,
+    expected: &Value,
+    body: Rest<'_>,
+) -> Elab<TermId> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(access), Some(split_part), Some(part), Some(part_half)) = (
+        builtins.access,
+        builtins.split_part,
+        builtins.part,
+        builtins.part_half,
+    ) else {
+        return Err(made.error());
+    };
+    let origin = made.at;
+    let loc = ctx.loc(origin);
+    let (path, _, ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
+    let Some(args) = arguments_of(ctx, &ty, access, 4)? else {
+        return Err(made.error());
+    };
+    let [cell, at, _, held] = args.as_slice() else {
+        return Err(made.error());
+    };
+    let place = address_text(ctx, at);
+    let (first, second) = match parts {
+        Some((first, second)) => (first.clone(), second.clone()),
+        None => {
+            let half = applied(ctx, part_half, vec![held.clone()])?;
+            let half = ctx.force(&half)?;
+            (half.clone(), half)
+        }
+    };
+    let part_ty = ctx.add(Term::Global(part), origin);
+    let part_ty = ctx.eval(part_ty)?;
+    let mut entries = vec![
+        ("p", Entry::Term(ctx.quote(&first)?, part_ty.clone())),
+        ("q", Entry::Term(ctx.quote(&second)?, part_ty)),
+        ("access", Entry::Term(path, ty.clone())),
+    ];
+    if let Some(splits) = builtins.splits {
+        let goal = applied(ctx, splits, vec![cell.clone()])?;
+        match ctx.ask(&goal, origin)? {
+            crate::holes::Asked::Proved(proof) => {
+                entries.push(("splits", Entry::Term(proof, goal)));
+            }
+            crate::holes::Asked::Waits(_) => {}
+            crate::holes::Asked::Refuted(error) => {
+                let binder = &made.binder;
+                let mut found = crate::holes::diagnostic(loc, &error);
+                found.code = codes::ACCESS_NOT_WHOLE;
+                found.message = format!(
+                    "`{binder}` asks a part of the access to `{place}`, which is not shared: {}",
+                    error.message
+                );
+                return Err(ElabError::of(found.with_data("binder", Data::str(binder))));
+            }
+        }
+    }
+    let floor = ctx.request_floor();
+    let called = crate::call::apply_named(ctx, split_part, &entries, origin, SPLIT)?;
+    crate::tokens::settle_statement(ctx, floor)?;
+    crate::tokens::used_by(ctx, path, loc, SPLIT);
+    let labels = vec![place.clone(), place.clone()];
+    let name = ctx.made_name(&format!("{place}.parts"));
+    with_tuple(
+        ctx,
+        (called.term, called.result),
+        name,
+        origin,
+        expected,
+        Some(&labels),
+        &mut |ctx, _| body(ctx),
+    )
+}
+
+/// The join of two parts of one address (`join_part` of `memory.lus`),
+/// around what `body` makes: one access whose part is their sum
+/// (`lang.md` 4.6).
+fn join(
+    ctx: &mut Ctx,
+    made: &Move,
+    left: &Token,
+    right: &Token,
+    expected: &Value,
+    body: Rest<'_>,
+) -> Elab<TermId> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(access), Some(join_part)) = (builtins.access, builtins.join_part) else {
+        return Err(made.error());
+    };
+    let origin = made.at;
+    let loc = ctx.loc(origin);
+    let (left_path, _, left_ty) = crate::tokens::at_path(ctx, left.root, &left.steps, origin)?;
+    let (right_path, _, right_ty) = crate::tokens::at_path(ctx, right.root, &right.steps, origin)?;
+    let place = match arguments_of(ctx, &left_ty, access, 4)?
+        .as_deref()
+        .and_then(|args| args.get(1))
+    {
+        Some(at) => address_text(ctx, at),
+        None => return Err(made.error()),
+    };
+    let entries = [
+        ("left", Entry::Term(left_path, left_ty)),
+        ("right", Entry::Term(right_path, right_ty)),
+    ];
+    let floor = ctx.request_floor();
+    let called = crate::call::apply_named(ctx, join_part, &entries, origin, JOIN)?;
+    crate::tokens::settle_statement(ctx, floor)?;
+    // The sum of two literals is a literal.
+    let result = ctx.force(&called.result)?;
+    crate::tokens::used_by(ctx, left_path, loc, JOIN);
+    crate::tokens::used_by(ctx, right_path, loc, JOIN);
+    let labels = vec![place.clone()];
+    let name = ctx.made_name(&format!("{place}.parts"));
+    with_tuple(
+        ctx,
+        (called.term, result),
+        name,
+        origin,
+        expected,
+        Some(&labels),
+        &mut |ctx, _| body(ctx),
+    )
 }
