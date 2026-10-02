@@ -4,8 +4,11 @@
 //! and unfolds when the heads differ. It keeps no cache.
 //!
 //! Two calls of one transparent global or of one `Fix` are first compared by
-//! their arguments in a mode that unfolds nothing, and unfolded only when
-//! that does not show them equal. The mode is an order of work and not a
+//! their arguments in a mode that unfolds nothing. Where that cannot tell,
+//! the arguments of the outermost such call are compared in full, and the
+//! calls are unfolded only when that does not show them equal: a body may
+//! hold an argument many times, and a call unfolded before its arguments
+//! are known equal compares them once for each. The mode is an order of work and not a
 //! rule: the answer is the same either way, and a comparison that unfolds
 //! nothing is cheap where a full one could unfold at every level. The
 //! equalities of levels found on the way reach the level graph only when the
@@ -126,7 +129,7 @@ fn compare_values(
                 // The arguments differ, or could only be told apart by
                 // unfolding; the call itself could still unfold or compute to
                 // one value.
-                return Ok(match call_args(kernel, depth, left, right)? {
+                return Ok(match call_args(kernel, depth, left, right, Mode::Rigid)? {
                     Answer::Equal => Answer::Equal,
                     Answer::Different | Answer::Unknown => Answer::Unknown,
                 });
@@ -139,7 +142,22 @@ fn compare_values(
         Mode::Unfold => {
             if one_call {
                 let mark = kernel.cache.levels.len();
-                if call_args(kernel, depth, left, right)? == Answer::Equal {
+                let mut found = call_args(kernel, depth, left, right, Mode::Rigid)?;
+                // Arguments that only unfolding can tell apart are compared
+                // in full before the call is unfolded: two calls of one
+                // function are equal when their arguments are, whatever its
+                // body is, and the body may hold each argument many times.
+                // The calls inside those arguments are not given the same
+                // try, so a chain of calls is not compared once for each
+                // level of it.
+                if found == Answer::Unknown && !kernel.cache.in_arguments {
+                    kernel.cache.levels.truncate(mark);
+                    kernel.cache.in_arguments = true;
+                    let full = call_args(kernel, depth, left, right, Mode::Unfold);
+                    kernel.cache.in_arguments = false;
+                    found = full?;
+                }
+                if found == Answer::Equal {
                     return Ok(Answer::Equal);
                 }
                 kernel.cache.levels.truncate(mark);
@@ -175,23 +193,23 @@ fn same_call(kernel: &Kernel, left: &Value, right: &Value) -> bool {
     }
 }
 
-/// The heads and arguments of two calls, compared without unfolding
-/// anything.
+/// The heads and arguments of two calls, compared as `mode` says and with
+/// neither call unfolded.
 fn call_args(
     kernel: &mut Kernel,
     depth: Lvl,
     left: &Value,
     right: &Value,
+    mode: Mode,
 ) -> Result<Answer, Refusal> {
-    let rigid = Mode::Rigid;
     match (left.kind(), right.kind()) {
-        (ValueKind::Global(_, s), ValueKind::Global(_, t)) => spines(kernel, depth, s, t, rigid),
+        (ValueKind::Global(_, s), ValueKind::Global(_, t)) => spines(kernel, depth, s, t, mode),
         (ValueKind::Fix(one, e, s), ValueKind::Fix(other, f, t)) => {
-            let heads = fixes(kernel, depth, (*one, e), (*other, f), rigid)?;
+            let heads = fixes(kernel, depth, (*one, e), (*other, f), mode)?;
             if heads != Answer::Equal {
                 return Ok(heads);
             }
-            spines(kernel, depth, s, t, rigid)
+            spines(kernel, depth, s, t, mode)
         }
         _ => Ok(Answer::Unknown),
     }
