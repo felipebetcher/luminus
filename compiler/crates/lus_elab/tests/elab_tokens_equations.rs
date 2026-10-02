@@ -133,7 +133,7 @@ fn two_holes_of_one_goal_are_one_proof_in_the_equation() {
          \x20   value = q.deref;\n\
          \x20   (got = value)\n\
          };\n",
-        &["Mismatch at ``"],
+        &[],
     );
     assert!(out.dump.contains("cast(Ref(u64), p,"), "{}", out.dump);
 }
