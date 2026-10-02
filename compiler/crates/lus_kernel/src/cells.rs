@@ -690,6 +690,16 @@ pub(crate) fn array_content(
 /// `None` where the library declares no `length`.
 fn list_length(kernel: &mut Kernel, elem: &Value, value: &Value) -> Result<Option<Value>, Refusal> {
     let builtins = *kernel.signature.builtins();
+    // `[item; count]` is a call of `replicate`, read as it stands: at a
+    // count that is no number its body is a `match` that waits, which names
+    // no count.
+    if let ValueKind::Global(id, spine) = value.kind()
+        && Some(*id) == builtins.replicate
+        && let [Elim::App(args)] = spine.as_slice()
+        && let [_, count, _] = args.as_slice()
+    {
+        return Ok(Some(count.clone()));
+    }
     let mut items = 0u64;
     let mut rest = whnf(kernel, value)?;
     loop {
@@ -701,14 +711,6 @@ fn list_length(kernel: &mut Kernel, elem: &Value, value: &Value) -> Result<Optio
                 [_, _, tail] => tail.clone(),
                 _ => break,
             },
-            ValueKind::Global(id, spine) if Some(*id) == builtins.replicate && items == 0 => {
-                if let [Elim::App(args)] = spine.as_slice()
-                    && let [_, count, _] = args.as_slice()
-                {
-                    return Ok(Some(count.clone()));
-                }
-                break;
-            }
             _ => break,
         };
         items = items.saturating_add(1);
