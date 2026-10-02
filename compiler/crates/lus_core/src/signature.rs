@@ -37,6 +37,23 @@ pub struct GlobalDecl {
     pub kind: GlobalKind,
 }
 
+/// A cell of static memory (`lang.md` 2.2): what the definition that made it
+/// gave `memory.static`. The cell itself is a declared value of type
+/// `Ref(T)`, a name with no body, since its address is a new one that only
+/// its type speaks of (`lang.md` 2.15).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct StaticCell {
+    /// `T`, the type of what the cell holds, closed.
+    pub ty: TermId,
+    /// The value the cell holds when the program starts, closed: a value
+    /// form of `T`, or a `const` with the value form it computes to.
+    pub value: TermId,
+    /// The access to the cell, a declared value no name of a program
+    /// reaches: it is in scope in `main` from its first statement
+    /// (`lang.md` 4.2).
+    pub access: GlobalId,
+}
+
 /// An inductive type former.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct TypeConDecl {
@@ -240,6 +257,9 @@ pub struct Builtins {
     /// reaches: it is in scope in `main` from its first statement, and
     /// `main` may leave it (`lang.md` 4.2 and 4.8).
     pub first_root: Option<GlobalId>,
+    /// `static` of `memory.lus`, which makes a cell of static memory as the
+    /// value of a definition at the top level (`lang.md` 2.2 and 2.15).
+    pub static_cell: Option<GlobalId>,
     /// `spawn` of `threads.lus`: the state it is given mentions no mask
     /// (`lang.md` 4.8).
     pub spawn: Option<GlobalId>,
@@ -622,6 +642,11 @@ pub struct Signature {
     /// The actions: a call of one is no term, so evaluation never unfolds
     /// it (rule 6 of `lang.md` 1.3).
     actions: BTreeSet<GlobalId>,
+    /// The cells of static memory, each with what its definition gave
+    /// (`lang.md` 2.2).
+    statics: BTreeMap<GlobalId, StaticCell>,
+    /// The cell each access to a cell of static memory is the access to.
+    static_accesses: BTreeMap<GlobalId, GlobalId>,
     /// The declared types of the library that `Objective` answers by name,
     /// each with its answer (`lang.md` 3.8). Any other declared type is
     /// answered by its class.
@@ -670,6 +695,25 @@ impl Signature {
         }
         decl.body = Some(body);
         // A field whose type names this global now has the class of the body.
+        self.forget_class_formulas();
+        Ok(())
+    }
+
+    /// Makes a global with no body a declared value: the name of a cell of
+    /// static memory, which a declared type or a forward declaration made a
+    /// definition before its value came (`lang.md` 2.2).
+    pub fn set_global_declared(&mut self, id: GlobalId) -> Result<(), CoreError> {
+        let decl = self
+            .globals
+            .get_mut(id.index() as usize)
+            .ok_or(CoreError::BadId)?;
+        if decl.body.is_some() {
+            return Err(CoreError::BodyAlreadySet);
+        }
+        if id.index() < self.watch.globals {
+            self.undo.push(Undo::Global(id, *decl));
+        }
+        decl.kind = GlobalKind::Extern;
         self.forget_class_formulas();
         Ok(())
     }
@@ -724,6 +768,35 @@ impl Signature {
     /// True when the global is a function whose result is `Const U`.
     pub fn runs_in_checker(&self, id: GlobalId) -> bool {
         self.checker_runs.contains(&id)
+    }
+
+    /// Makes a declared value a cell of static memory (`lang.md` 2.2). The
+    /// elaborator says so as it declares the cell and its access, so a
+    /// rewind to before the declaration takes it back with them.
+    pub fn set_static(&mut self, id: GlobalId, cell: StaticCell) -> Result<(), CoreError> {
+        let count = self.globals.len();
+        if id.index() as usize >= count || cell.access.index() as usize >= count {
+            return Err(CoreError::BadId);
+        }
+        self.statics.insert(id, cell);
+        self.static_accesses.insert(cell.access, id);
+        Ok(())
+    }
+
+    /// What the cell of static memory `id` was made with. `None` when the
+    /// global is no such cell.
+    pub fn static_cell(&self, id: GlobalId) -> Option<&StaticCell> {
+        self.statics.get(&id)
+    }
+
+    /// The cell of static memory that the global `id` is the access to.
+    pub fn static_of_access(&self, id: GlobalId) -> Option<GlobalId> {
+        self.static_accesses.get(&id).copied()
+    }
+
+    /// Every cell of static memory, in the order they were declared.
+    pub fn statics(&self) -> impl Iterator<Item = (GlobalId, &StaticCell)> {
+        self.statics.iter().map(|(id, cell)| (*id, cell))
     }
 
     /// Makes a global an action: a call of it is no term, and evaluation
@@ -1006,6 +1079,10 @@ impl Signature {
             .retain(|id| (id.index() as usize) < mark.globals);
         self.objective
             .retain(|id, _| (id.index() as usize) < mark.globals);
+        self.statics
+            .retain(|id, cell| id.index().max(cell.access.index()) < count(mark.globals));
+        self.static_accesses
+            .retain(|access, id| id.index().max(access.index()) < count(mark.globals));
         self.type_cons.truncate(mark.type_cons);
         self.ctors.truncate(mark.ctors);
         self.builtins = mark.builtins;

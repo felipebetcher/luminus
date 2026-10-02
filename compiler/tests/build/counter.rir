@@ -1,0 +1,40 @@
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+string s0 = "the counter is 3"
+string s1 = "the counter is wrong"
+cell d0: i64 = { 0 }
+
+function examples_dcounter_dmain() -> () total {
+b0():
+    call examples_dcounter_dbump()
+    call examples_dcounter_dbump()
+    call examples_dcounter_dbump()
+    v0 = data d0
+    v1 = load v0 : i64
+    v2 = const 3
+    v3 = compare eq i64 v1, v2 : Dec
+    switch v3 { Yes => b1, No => b2 }
+b1():
+    v4 = string s0
+    v5 = callsymbol puts(v4)
+    jump b3()
+b2():
+    v6 = string s1
+    v7 = callsymbol puts(v6)
+    jump b3()
+b3():
+    return
+}
+
+function examples_dcounter_dbump() -> () total {
+b0():
+    v0 = data d0
+    v1 = load v0 : i64
+    v2 = const 1
+    v3 = int addnuw i64 v1, v2
+    v4 = data d0
+    store v4, v3
+    return
+}
+
+main = examples_dcounter_dmain

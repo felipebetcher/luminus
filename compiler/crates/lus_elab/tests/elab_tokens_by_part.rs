@@ -218,10 +218,6 @@ pub Row = type (T: 1 Type, items: List(T)) {
 };
 ";
 
-/// What the kernel says of a function that cuts and mends the access to a
-/// `Row`: it refuses a term the checker made there.
-const ROW_KERNEL: &[&str] = &["Mismatch at ``"];
-
 /// A token inside a content is used by following the path (`lang.md`
 /// 2.10): the address of the block is read through `read`, cut by field,
 /// and the element through the access to the block, which comes out of
@@ -242,7 +238,7 @@ fn a_read_through_a_field_of_a_record_held_at_any_part_goes_through_the_token_in
              \x20   (got = row.buf[index])\n\
              }};\n"
         ),
-        ROW_KERNEL,
+        &[],
     );
     assert!(out.dump.contains("part_of("), "{}", out.dump);
     assert!(out.dump.contains("mend("), "{}", out.dump);

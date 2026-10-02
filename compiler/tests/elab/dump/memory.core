@@ -104,7 +104,7 @@ roles checker_heap()
 extern close_checker_heap : function (heap: Heap) -> Unit
 roles close_checker_heap(heap found)
 extern static : function (T: 1 Type, value: const T) -> Ref(T)
-roles static(T implicit, value implicit)
+roles static(T implicit, value named)
 extern alloca : function (T: 1 Type, count: u64) -> (at: Ref(Array(T, nat(W64, count))), access: Access(Array(T, nat(W64, count)), at, Init(Array(T, nat(W64, count)), [Uninit(T); nat(W64, count)]), 1))
 roles alloca(T implicit, count named)
 extern forget : tracked function (T: * Type, at: Ref(T), content: Content(T), access: Access(T, at, content, 1)) -> (access'1: Access(T, at, Uninit(T), 1))

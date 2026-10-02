@@ -764,7 +764,13 @@ fn define(
         ctx.set_definition_global(global);
         expected = Some(crate::expr::global_type(ctx, global)?);
     }
-    let (term, ty) = value_of_definition(ctx, value, expected.as_ref(), forward)?;
+    // A call that is the whole value may be the call of `memory.static`,
+    // which stands here and nowhere else (`lang.md` 2.2).
+    let site = matches!(ctx.expr(value), Expr::Call { .. }).then_some(value);
+    let outside = ctx.set_static_site(site);
+    let made = value_of_definition(ctx, value, expected.as_ref(), forward);
+    let makes_a_cell = site.is_some() && ctx.set_static_site(outside).is_none();
+    let (term, ty) = made?;
     // A `const` is run before the holes are decided: its unknown is one of
     // the definition's, and what it runs never reads a proof.
     let skipped = crate::constant::settle(ctx, closed)?;
@@ -776,6 +782,16 @@ fn define(
     // the hole it stands for (`lang.md` 3.1).
     if let Some(unknown) = has_unsolved_meta(ctx.cx(), term) {
         return Err(ElabError::Unsolved(unknown));
+    }
+    // The call of `memory.static` is no body: the definition is a cell, a
+    // name with a type, and a call the checker runs writes no `const`
+    // (`lang.md` 2.15).
+    if makes_a_cell {
+        crate::statics::define(ctx, item, name, term, &ty)?;
+        if let Some(global) = ctx.global_of_item(item) {
+            zonk_global_ty(ctx, global)?;
+        }
+        return Ok(());
     }
     // A definition of class `0`, a `0 function` or a ghost constant among
     // them, has no runtime code, so nothing in it is a closed computation
@@ -1162,6 +1178,7 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.invariant", "RootMask", Builtin::Global(id)) => builtins.root_mask = Some(id),
         ("std.invariant", "Above", Builtin::Global(id)) => builtins.above = Some(id),
         ("std.invariant", "first", Builtin::Global(id)) => builtins.first = Some(id),
+        ("std.memory", "static", Builtin::Global(id)) => builtins.static_cell = Some(id),
         // What is given to each of these to keep mentions no mask
         // (`lang.md` 4.8).
         ("std.threads", "spawn", Builtin::Global(id)) => builtins.spawn = Some(id),

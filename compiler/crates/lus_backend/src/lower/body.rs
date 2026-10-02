@@ -180,6 +180,7 @@ pub fn lower_program(
         local_selves: Vec::new(),
         current: first.unwrap_or(GlobalId::new(0)),
         current_args: Vec::new(),
+        statics: BTreeMap::new(),
         consts: BTreeSet::new(),
         ending: closed::Table::new(),
         closed_lambdas: BTreeMap::new(),
@@ -416,6 +417,8 @@ enum Fact {
     Presences(Vec<Presence>),
     /// A string constant.
     Str(StringId),
+    /// A cell of static memory.
+    Static(DataId),
     /// A call of an instance.
     Call {
         func: FuncId,
@@ -970,6 +973,9 @@ struct Lowering<'a> {
     self_types: BTreeMap<FixId, TermId>,
     /// How many lambdas were built: the number in the next one's name.
     lambdas: u32,
+    /// The cells of static memory the program mentions, each made the first
+    /// time it is met (`lang.md` 2.2).
+    statics: BTreeMap<GlobalId, DataId>,
     /// How many local functions got a cycle of their own.
     local_cycles: u32,
     /// The `self` of each local function whose body is being walked, by the
@@ -2229,11 +2235,30 @@ impl<'a> Lowering<'a> {
             .signature()
             .global(global)
             .ok_or_else(|| internal(origin, "a global the signature does not hold"))?;
+        // The name of a cell of static memory is its address, the address
+        // of a data symbol that holds the value the cell starts with
+        // (`lang.md` 2.2 and 5).
+        if let Some(cell) = self.cx.signature().static_cell(global).copied() {
+            let data = match &mut w.out {
+                Out::Plan(leaves) => {
+                    let data = self.static_cell(leaves, global, cell, origin, rec)?;
+                    w.tape.push(Fact::Static(data));
+                    data
+                }
+                Out::Emit(_) => match w.take(origin)? {
+                    Fact::Static(data) => data,
+                    _ => return Err(disagree(origin)),
+                },
+            };
+            let leaves = w.one(Op::ConstData(data), origin)?;
+            return self.finish_value(w, tail, leaves, origin);
+        }
         let ty = self.eval_closed(decl.ty, origin)?;
         // A declaration of class `0` produces nothing (`lang.md` 2.2), and
         // neither does one of class `tracked`, which is a token (`lang.md`
-        // 1.1): the `RootMask` of the first thread, bound around the body
-        // of `main`, is one (`lang.md` 4.2 and 4.8).
+        // 1.1): the `RootMask` of the first thread and the access to a
+        // cell of static memory, bound around the body of `main`, are
+        // (`lang.md` 4.2 and 4.8).
         let nothing = decl.kind == GlobalKind::Extern
             && matches!(
                 class_of(self.cx, Locals::closed(), &ty)

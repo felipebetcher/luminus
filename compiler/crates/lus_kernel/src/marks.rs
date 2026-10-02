@@ -39,7 +39,7 @@ use crate::matching::{self, Fit};
 use crate::size;
 use crate::typing::{self, Closedness, Context, Local};
 use crate::value::{Closure, Env, Telescope, Value, ValueKind};
-use crate::{Kernel, Refusal, Why, root};
+use crate::{Kernel, Refusal, Why, root, statics};
 
 /// Checks the uses of every binder of the global `id` against the classes of
 /// their types (`Why::Marks`, `Why::Capture`), and its entry in the table of
@@ -694,6 +694,10 @@ struct Walk<'k, 'a> {
     /// the first thread in scope, when the global being checked has one
     /// (`lang.md` 4.8).
     root_binding: Option<LetId>,
+    /// The bindings at the start of `main` that put the access to a cell of
+    /// static memory in scope, when the global being checked has some
+    /// (`lang.md` 4.2).
+    static_bindings: Vec<LetId>,
     /// True inside the body of that binding and outside any function
     /// written there: what `main` holds at its `}`, where the `RootMask` of
     /// the first thread may be left (`lang.md` 4.2).
@@ -706,8 +710,8 @@ struct Walk<'k, 'a> {
 enum Left {
     /// Nothing that has to be used.
     Nothing,
-    /// A `RootMask` of the first thread, and nothing else that has to be
-    /// used.
+    /// A `RootMask` of the first thread or an access to a cell of static
+    /// memory, and nothing else that has to be used.
     Root,
     /// Something that has to be used.
     Owed,
@@ -723,6 +727,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             kind: Kind::Runs,
             tracked: Vec::new(),
             root_binding: None,
+            static_bindings: Vec::new(),
             leaves_root: false,
         }
     }
@@ -841,8 +846,10 @@ impl<'k, 'a> Walk<'k, 'a> {
                     return Err(self.refuse(place, Why::Erased));
                 }
                 self.root_binding = root::binding_of_main(self.kernel, id)?;
+                self.static_bindings = statics::bindings_of_main(self.kernel, id)?;
                 self.count(&Scope::default(), body, Class::Many)?;
                 self.root_binding = None;
+                self.static_bindings = Vec::new();
             }
         }
         for (term, cx) in self.tracked.clone() {
@@ -1090,6 +1097,14 @@ impl<'k, 'a> Walk<'k, 'a> {
                 if self.root_binding == Some(id) {
                     if !root::is_first_root(self.kernel, scope.depth(), &ty)? {
                         return Err(self.refuse(at, Why::Root));
+                    }
+                    self.leaves_root = true;
+                }
+                // So does each binding of the access to a cell of static
+                // memory: the cell does not end (`lang.md` 4.2).
+                if self.static_bindings.contains(&id) {
+                    if !statics::is_access(self.kernel, &ty)? {
+                        return Err(self.refuse(at, Why::Static));
                     }
                     self.leaves_root = true;
                 }
@@ -1749,8 +1764,9 @@ impl<'k, 'a> Walk<'k, 'a> {
 
     /// Whether a value at `node`, held at `whole` with the limit `limit`
     /// and used nowhere, may be left by `main`: it is a `RootMask` of the
-    /// first thread, or a record that holds one and each of whose other
-    /// fields has nothing to use (`lang.md` 2.10, 4.2).
+    /// first thread or the access to a cell of static memory, or a record
+    /// that holds one and each of whose other fields has nothing to use
+    /// (`lang.md` 2.10, 4.2).
     fn may_be_left(
         &mut self,
         scope: &Scope,
@@ -1763,7 +1779,9 @@ impl<'k, 'a> Walk<'k, 'a> {
         if limit != Limit::One {
             return Ok(Left::Nothing);
         }
-        if root::is_first_root(self.kernel, scope.depth(), &node.ty)? {
+        if root::is_first_root(self.kernel, scope.depth(), &node.ty)?
+            || statics::is_access(self.kernel, &node.ty)?
+        {
             return Ok(Left::Root);
         }
         if depth == 0 {

@@ -504,9 +504,11 @@ pub struct StructDef {
     pub fields: Vec<Lay>,
 }
 
-/// A constant in read-only static data: what the place holds, and the value
-/// of each leaf of it, in the order of the leaves. It is the value a `.ref`
-/// of a constant points to (`lang.md` 2.15 and 5).
+/// A place in static data: what it holds, and the value of each leaf of it,
+/// in the order of the leaves. A constant is read-only: it is the value a
+/// `.ref` of a constant points to (`lang.md` 2.15 and 5). A cell of static
+/// memory is written by the program, and holds these values when the
+/// program starts (`lang.md` 2.2 and 5).
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct DataDef {
     /// What the place holds.
@@ -514,6 +516,9 @@ pub struct DataDef {
     /// The value of each leaf, in order: a field of a struct after the one
     /// before it, an element of an array after the one before it.
     pub leaves: Vec<Datum>,
+    /// True for a cell of static memory: the program writes it, and it is a
+    /// place of its own whatever it holds.
+    pub cell: bool,
 }
 
 /// The value of one leaf of a constant: what the linker or the compiler

@@ -23,7 +23,8 @@
 //! string constant is its bytes and a final 0, in a block that may not be
 //! written, and a constant of static data is its scalars at the offsets
 //! `Layouts` gives, with zero between them, in a block that may not be
-//! written either. `memcpy` is `memmove` between two ranges that do not
+//! written either. A cell of static memory is laid out the same way, in a
+//! block the program writes and never frees. `memcpy` is `memmove` between two ranges that do not
 //! overlap, and an error between two that do.
 //!
 //! An instruction on integers whose operation has no result, a division by
@@ -570,6 +571,9 @@ enum Kind {
     Live,
     Freed,
     Constant,
+    /// A cell of static memory: live as long as the program, and not one
+    /// `free` may take.
+    Static,
     /// A `slot` or an `alloca`: live, and not one `free` may take.
     Stack,
 }
@@ -642,7 +646,7 @@ impl Memory {
         match region.kind {
             Kind::Freed => return Err(InterpError::UseAfterFree { address }),
             Kind::Constant if write => return Err(InterpError::ReadOnly { address }),
-            Kind::Live | Kind::Constant | Kind::Stack => {}
+            Kind::Live | Kind::Constant | Kind::Static | Kind::Stack => {}
         }
         let end = address.checked_add(size).ok_or(outside.clone())?;
         let block_end = start.checked_add(region.size).ok_or(outside.clone())?;
@@ -754,8 +758,13 @@ fn place_data(
             .of_lay(&def.lay)
             .ok_or_else(|| broken("a constant of nothing the program has"))?
             .size;
+        let kind = if def.cell {
+            Kind::Static
+        } else {
+            Kind::Constant
+        };
         let address = memory
-            .alloc(size, Kind::Constant)
+            .alloc(size, kind)
             .ok_or_else(|| InterpError::Broken("the constants fill memory".to_string()))?;
         data.push(address);
     }
@@ -782,8 +791,8 @@ fn place_data(
                 .ok_or_else(|| broken("a constant holds a scalar with no size"))?
                 .size
                 .min(8);
-            // The block is one nothing writes once the program runs, so the
-            // bytes are put there and not stored.
+            // The bytes are what the block holds before the program runs,
+            // so they are put there and not stored.
             let range = memory.range(address.wrapping_add(offset), size, false)?;
             let bytes = word.to_le_bytes();
             if let (Some(place), Some(low)) =

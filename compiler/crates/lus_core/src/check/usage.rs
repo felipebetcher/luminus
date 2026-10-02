@@ -293,8 +293,9 @@ struct Leaf {
     held: Class,
     /// What was counted there.
     uses: Uses,
-    /// Whether what stands there is the `RootMask` of the first thread,
-    /// which `main` may leave (`lang.md` 4.2).
+    /// Whether what stands there is the `RootMask` of the first thread or
+    /// the access to a cell of static memory, which `main` may leave
+    /// (`lang.md` 4.2).
     first_root: bool,
 }
 
@@ -1421,9 +1422,13 @@ impl<'a> Walk<'a> {
         // The `RootMask` of the first thread is bound around the body of
         // `main` and nowhere else (`lang.md` 4.8).
         let first_root = self.cx.signature().builtins().first_root;
+        // The access to each cell of static memory is bound there too
+        // (`lang.md` 4.2).
+        let signature = self.cx.signature();
         let binds_root = matches!(
             self.cx.store().term(data.value),
-            Some(Term::Global(global)) if Some(global) == first_root
+            Some(Term::Global(global))
+                if Some(global) == first_root || signature.static_of_access(global).is_some()
         );
         let outside = self.in_main;
         self.in_main = outside || binds_root;
@@ -1611,19 +1616,36 @@ impl<'a> Walk<'a> {
     }
 
     /// Whether a value of type `ty` is the `RootMask` of the first thread,
-    /// `RootMask(invariant.first)`, or a tuple of nothing else: what a call
-    /// that gives it back gives (`lang.md` 4.8).
+    /// `RootMask(invariant.first)`, the access to a cell of static memory,
+    /// or a tuple of nothing else: what a call that gives one back gives
+    /// (`lang.md` 4.2 and 4.8).
     fn is_first_root(&mut self, base: &Value, ty: &Value, rec: u32) -> Result<bool, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
         let next = rec.saturating_add(1);
         let builtins = *self.cx.signature().builtins();
-        if builtins.first_root.is_none() {
-            return Ok(false);
-        }
         match force_at(self.cx, ty.clone(), rec)? {
-            Value::Rigid(Head::Global(id), spine) if Some(id) == builtins.root_mask => {
+            // The access to a cell of static memory, whatever the cell holds
+            // now and whatever its part: the cell does not end
+            // (`lang.md` 4.2).
+            Value::Rigid(Head::Global(id), spine) if Some(id) == builtins.access => {
+                let [Elim::App(args)] = spine.as_slice() else {
+                    return Ok(false);
+                };
+                let [_, at, _, _] = &args[..] else {
+                    return Ok(false);
+                };
+                let at = force_at(self.cx, at.clone(), rec)?;
+                Ok(matches!(
+                    at,
+                    Value::Rigid(Head::Global(cell), ref spine)
+                        if spine.is_empty() && self.cx.signature().static_cell(cell).is_some()
+                ))
+            }
+            Value::Rigid(Head::Global(id), spine)
+                if builtins.first_root.is_some() && Some(id) == builtins.root_mask =>
+            {
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok(false);
                 };
@@ -1657,8 +1679,9 @@ impl<'a> Walk<'a> {
     fn report_leaves(&mut self, slot: &Slot, leaves: &[Leaf]) {
         for leaf in leaves {
             let want = leaf.held;
-            // The `RootMask` of the first thread may die unused at the `}`
-            // of `main` (`lang.md` 4.2).
+            // The `RootMask` of the first thread and the access to a cell of
+            // static memory may die unused at the `}` of `main`
+            // (`lang.md` 4.2).
             let left = self.in_main && leaf.first_root && want.used_once();
             let limit = match left {
                 true => Limit::AtMostOne,

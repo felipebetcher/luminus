@@ -46,7 +46,11 @@ pub fn print_module(run: &mut Elaboration, module: ModuleId) -> String {
     for (name, kind, global, ty, body) in wanted {
         let decl_ty = ty;
         let ty = written(run, ty);
+        // A cell of static memory is a name with no body, shown with what
+        // it starts with (`lang.md` 2.2).
+        let cell = run.ctx().cx().signature().static_cell(global).copied();
         let word = match kind {
+            GlobalKind::Extern if cell.is_some() => "static ",
             GlobalKind::Extern => "extern ",
             GlobalKind::Def => "",
         };
@@ -59,6 +63,11 @@ pub fn print_module(run: &mut Elaboration, module: ModuleId) -> String {
         if let Some(body) = body {
             let body = written(run, body);
             let _ = writeln!(out, "{name} = {body}");
+        }
+        if let Some(cell) = cell {
+            let held = written(run, cell.ty);
+            let value = written(run, cell.value);
+            let _ = writeln!(out, "{name} = static({held}, {value})");
         }
     }
     for line in crate::roles::ctor_roles(run, module).lines() {

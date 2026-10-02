@@ -32,6 +32,7 @@ pub mod objective;
 pub mod positivity;
 pub mod root;
 pub mod size;
+pub mod statics;
 pub mod strict;
 pub mod typing;
 pub mod value;
@@ -189,6 +190,12 @@ pub enum Why {
     /// The `RootMask` of the first thread is mentioned other than as the
     /// value of the binding around the body of `main` (`lang.md` 4.2, 4.8).
     Root,
+    /// A cell of static memory is not a declared address of what it holds,
+    /// starts with what is no value form of that type, or has an access
+    /// that is not whole with that content; or `memory.static` is called,
+    /// or the access to a cell is mentioned, other than as the value of a
+    /// binding at the start of `main` (`lang.md` 2.2, 2.15, 4.2).
+    Static,
 }
 
 impl fmt::Display for Why {
@@ -228,6 +235,9 @@ impl fmt::Display for Why {
             Why::NoPart => "a content that holds a token with no part is cut below part 1",
             Why::Atomic => "more than one instruction runs while an atomic invariant is open",
             Why::Root => "the root mask of the first thread is mentioned outside the start of main",
+            Why::Static => {
+                "a cell of static memory or its access is not what a definition at the top level makes"
+            }
         };
         out.write_str(text)
     }
@@ -483,6 +493,9 @@ fn check_rest(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Res
     if let Some(type_con) = bound_type_con(kernel, id) {
         root::check_former_root(kernel, type_con)?;
     }
+    let made = statics::check_static(kernel, id);
+    kernel.cache.clear();
+    made?;
     marks::check_marks(kernel, id)?;
     atomic::check_atomic(kernel, id)
 }
@@ -736,6 +749,7 @@ mod tests {
             Why::NoPart,
             Why::Atomic,
             Why::Root,
+            Why::Static,
         ];
         let mut counted = 0;
         for why in &all {
@@ -773,10 +787,11 @@ mod tests {
                 | Why::Mend
                 | Why::NoPart
                 | Why::Atomic
-                | Why::Root => 1,
+                | Why::Root
+                | Why::Static => 1,
             };
         }
-        assert_eq!(counted, 34);
+        assert_eq!(counted, 35);
         all
     }
 

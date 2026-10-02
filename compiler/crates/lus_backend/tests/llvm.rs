@@ -21,7 +21,7 @@ use lus_backend::rir::{
 
 /// The programs of `compiler/tests/rir/`. Every one of them is built; nothing
 /// waits for a later implementation.
-const BUILT: [&str; 34] = [
+const BUILT: [&str; 35] = [
     "add_checked",
     "array_sum",
     "array_to_c",
@@ -39,6 +39,7 @@ const BUILT: [&str; 34] = [
     "stack_array",
     "stack_array_returned",
     "stack_slot",
+    "static_cell",
     "static_data",
     "struct_after_six",
     "struct_memory",
@@ -210,6 +211,24 @@ fn variant_bytes_has_its_ir() {
 #[test]
 fn static_data_has_its_ir() {
     snapshot_test_program("static_data");
+}
+
+/// A cell of static memory is a data symbol the program writes, with the
+/// value it starts with, and each cell is a symbol of its own
+/// (`lang.md` 2.2 and 5).
+#[test]
+fn static_cell_has_its_ir() {
+    snapshot_test_program("static_cell");
+    let found = program_ir("static_cell");
+    assert!(
+        found.contains("@d.0 = private global <{ i64 }> <{ i64 0 }>, align 8"),
+        "{found}"
+    );
+    assert!(
+        found.contains("@d.1 = private global <{ i64 }> <{ i64 0 }>, align 8"),
+        "{found}"
+    );
+    assert!(found.contains("store i64 %v3, ptr @d.0"), "{found}");
 }
 
 /// A load and a store of a variant that is flat, and of one that is not.

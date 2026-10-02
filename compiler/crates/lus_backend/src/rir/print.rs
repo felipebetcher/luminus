@@ -86,7 +86,8 @@ pub fn print_program(program: &Program) -> String {
             .iter()
             .map(|datum| datum_text(program, datum))
             .collect();
-        let head = format!("data d{index}: {} = ", lay_text(program, &def.lay));
+        let item = if def.cell { "cell" } else { "data" };
+        let head = format!("{item} d{index}: {} = ", lay_text(program, &def.lay));
         // On one line the leaves stand between `{ ` and ` }`, two bytes
         // between each two of them.
         let length = leaves.iter().fold(head.len() + 2, |length, leaf| {

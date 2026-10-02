@@ -158,14 +158,23 @@ fn call(
         ));
     }
     // A function whose result is `Const U` runs in the checker, which has no
-    // memory yet (`lang.md` 2.15).
+    // memory yet (`lang.md` 2.15). `memory.static` is the one that needs
+    // none: it stands as the value of a definition at the top level, where
+    // it makes a cell, and anywhere else it is an extern with no equation
+    // (`lang.md` 2.2 and 2.15).
     if let Some(Term::Global(global)) = ctx.cx().store().term(fun)
         && ctx.cx().signature().runs_in_checker(global)
     {
-        return Err(ElabError::not_built_yet(
-            ctx.expr_loc(expr),
-            "a function with a `const` result",
-        ));
+        let makes_a_cell = ctx.cx().signature().builtins().static_cell == Some(global);
+        if !makes_a_cell {
+            return Err(ElabError::not_built_yet(
+                ctx.expr_loc(expr),
+                "a function with a `const` result",
+            ));
+        }
+        if !ctx.take_static_site(expr) {
+            return Err(static_is_stuck(ctx, expr, callee));
+        }
     }
     let written = ctx.args(args);
     let mut binders = Binders::of(&closure);
@@ -2032,5 +2041,23 @@ pub(crate) fn wrong_count(
         )
         .with_data("parameters", Data::List(explicit))
         .with_data("found", Data::str(found.to_string())),
+    )
+}
+
+/// LUS2029: a call of `memory.static` that is not the value of a definition
+/// at the top level. The checker runs the call, and there it makes no cell
+/// (`lang.md` 2.2 and 2.15).
+fn static_is_stuck(ctx: &Ctx, expr: ExprId, callee: ExprId) -> ElabError {
+    let head = callee_name(ctx, callee).unwrap_or_else(|| "static".to_string());
+    let what =
+        "which makes a cell of static memory only as the value of a definition at the top level";
+    ElabError::of(
+        Diagnostic::new(
+            codes::CONST_IS_STUCK,
+            ctx.expr_loc(expr),
+            format!("this call is stuck at `{head}`, {what}"),
+        )
+        .with_data("head", Data::str(head))
+        .with_data("what", Data::str(what)),
     )
 }

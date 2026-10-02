@@ -3377,6 +3377,7 @@ fn a_constant_that_no_definition_has_is_reported() {
     built.data.push(DataDef {
         lay: Lay::Leaf(Ty::Ptr),
         leaves: vec![Datum::Data(DataId::new(1))],
+        cell: false,
     });
     assert_eq!(
         one_of(&built).kind,
@@ -3386,6 +3387,7 @@ fn a_constant_that_no_definition_has_is_reported() {
     built.data.push(DataDef {
         lay: Lay::Leaf(Ty::Ptr),
         leaves: vec![Datum::String(StringId::new(0))],
+        cell: false,
     });
     assert_eq!(
         one_of(&built).kind,
@@ -3395,6 +3397,7 @@ fn a_constant_that_no_definition_has_is_reported() {
     built.data.push(DataDef {
         lay: Lay::Struct(LayoutId::new(2)),
         leaves: Vec::new(),
+        cell: false,
     });
     assert_eq!(
         one_of(&built).kind,
