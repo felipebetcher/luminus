@@ -1467,8 +1467,8 @@ impl Translation {
         let builtins = *kernel.signature.builtins();
         // A number first: a call all of whose arguments compute to closed
         // numbers is the number it computes to, before any other rule.
-        if closed_call(kernel, value)?
-            && let Some(number) = closed_number(kernel, value)?
+        if closed_call(kernel, &self.cx, value)?
+            && let Some(number) = number(kernel, &self.cx, value)?
         {
             return Ok(Lin::constant(BigInt::from(number)));
         }
@@ -1579,10 +1579,10 @@ impl Translation {
     /// term of the other side times it, and an atom with none
     /// (`lang.md` 3.1).
     fn times(&mut self, kernel: &mut Kernel, value: &Value, a: &Value, b: &Value) -> Read {
-        if let Some(by) = closed_number(kernel, a)? {
+        if let Some(by) = number(kernel, &self.cx, a)? {
             return Ok(self.term(kernel, b)?.times(&BigInt::from(by)));
         }
-        if let Some(by) = closed_number(kernel, b)? {
+        if let Some(by) = number(kernel, &self.cx, b)? {
             return Ok(self.term(kernel, a)?.times(&BigInt::from(by)));
         }
         self.atom(kernel, value)
@@ -1602,7 +1602,7 @@ impl Translation {
         k: &Value,
         share: Share,
     ) -> Read {
-        let Some(by) = closed_number(kernel, k)? else {
+        let Some(by) = number(kernel, &self.cx, k)? else {
             return self.atom(kernel, value);
         };
         if by == BigUint::ZERO {
@@ -1612,7 +1612,7 @@ impl Translation {
             };
         }
         // A call on two closed numbers computes to one: it is a literal.
-        if let Some(whole) = closed_number(kernel, a)? {
+        if let Some(whole) = number(kernel, &self.cx, a)? {
             return Ok(Lin::constant(BigInt::from(match share {
                 Share::Quotient => whole / by,
                 Share::Remainder => whole % by,
@@ -1697,7 +1697,7 @@ impl Translation {
         m: &Value,
         share: Share,
     ) -> Read {
-        let by = match closed_number(kernel, m)? {
+        let by = match number(kernel, &self.cx, m)? {
             Some(by) if by != BigUint::ZERO => BigInt::from(by),
             _ => {
                 return match share {
@@ -1707,7 +1707,7 @@ impl Translation {
             }
         };
         // A call on two closed numbers computes to one: it is a literal.
-        if let Some(whole) = closed_int(kernel, x)? {
+        if let Some(whole) = closed_int(kernel, &self.cx, x)? {
             let down = floor_div(&whole, &by);
             return Ok(Lin::constant(match share {
                 Share::Quotient => down,
@@ -1742,7 +1742,7 @@ impl Translation {
         k: &Value,
         share: Share,
     ) -> Read {
-        let Some(by) = closed_int(kernel, k)? else {
+        let Some(by) = closed_int(kernel, &self.cx, k)? else {
             return self.int_atom(kernel, value);
         };
         if by == BigInt::ZERO {
@@ -1754,7 +1754,7 @@ impl Translation {
         // A call on two closed numbers computes to one: it is a literal.
         // The division of whole numbers here rounds towards zero, and its
         // remainder has the sign of what is divided.
-        if let Some(whole) = closed_int(kernel, x)? {
+        if let Some(whole) = closed_int(kernel, &self.cx, x)? {
             return Ok(Lin::constant(match share {
                 Share::Quotient => whole / by,
                 Share::Remainder => whole % by,
@@ -1786,10 +1786,10 @@ impl Translation {
     /// either sign, the term of the other side times it, and an atom with
     /// none (`lang.md` 3.1).
     fn int_times(&mut self, kernel: &mut Kernel, value: &Value, x: &Value, y: &Value) -> Read {
-        if let Some(by) = closed_int(kernel, x)? {
+        if let Some(by) = closed_int(kernel, &self.cx, x)? {
             return Ok(self.int(kernel, y)?.times(&by));
         }
-        if let Some(by) = closed_int(kernel, y)? {
+        if let Some(by) = closed_int(kernel, &self.cx, y)? {
             return Ok(self.int(kernel, x)?.times(&by));
         }
         self.int_atom(kernel, value)
@@ -1811,8 +1811,8 @@ impl Translation {
         let builtins = *kernel.signature.builtins();
         // A number first, as for a `Nat`: `int_floor(5, 0)` is the number
         // the function gives.
-        if closed_call(kernel, value)?
-            && let Some(number) = closed_int(kernel, value)?
+        if closed_call(kernel, &self.cx, value)?
+            && let Some(number) = closed_int(kernel, &self.cx, value)?
         {
             return Ok(Lin::constant(number));
         }
@@ -2192,10 +2192,86 @@ fn is_call_of(value: &Value, heads: &[Option<GlobalId>]) -> bool {
     )
 }
 
+/// The closed number `value` is to whoever reads a problem under the locals
+/// of `cx`: a term that computes to a closed number, where `size(T)` and
+/// `align(T)` at a closed `T` are the numbers the layouts of section 5 give
+/// (`lang.md` 3.1). So `align(u64)` is the literal `8` wherever a rule asks
+/// for a literal, and so is a sum or a product of such numbers. `None` for
+/// any other term.
+fn number(kernel: &mut Kernel, cx: &Context, value: &Value) -> Result<Option<BigUint>, Refusal> {
+    enter(kernel, Origin::CHECKER)?;
+    let found = read_number(kernel, cx, value);
+    leave(kernel);
+    found
+}
+
+fn read_number(
+    kernel: &mut Kernel,
+    cx: &Context,
+    value: &Value,
+) -> Result<Option<BigUint>, Refusal> {
+    if let Some(number) = closed_number(kernel, value)? {
+        return Ok(Some(number));
+    }
+    let builtins = *kernel.signature.builtins();
+    let layouts = [builtins.size, builtins.align];
+    // The functions of `Nat` that compute on closed numbers. Each is kept
+    // as a call, so that an argument of it that is a size is read as one.
+    let heads = [
+        builtins.size,
+        builtins.align,
+        builtins.add,
+        builtins.sub,
+        builtins.mul,
+        builtins.div,
+        builtins.rem,
+        builtins.half,
+        builtins.pow2,
+    ];
+    let normal = if is_call_of(value, &heads) {
+        value.clone()
+    } else {
+        whnf_to(kernel, value, &heads)?
+    };
+    match normal.kind() {
+        ValueKind::Ctor(id, args) if Some(*id) == builtins.succ => match args.as_slice() {
+            [pred] => Ok(number(kernel, cx, pred)?.map(|pred| pred + 1u32)),
+            _ => Ok(None),
+        },
+        ValueKind::Global(id, spine) if is_call_of(&normal, &heads) => {
+            let [Elim::App(args)] = spine.as_slice() else {
+                return Ok(None);
+            };
+            if layouts.contains(&Some(*id)) {
+                let [of] = args.as_slice() else {
+                    return Ok(None);
+                };
+                return Ok(size::layout(kernel, cx, of)?.map(|layout| {
+                    if Some(*id) == builtins.size {
+                        layout.size
+                    } else {
+                        layout.align
+                    }
+                }));
+            }
+            let mut closed = Vec::with_capacity(args.len());
+            for arg in args {
+                let Some(arg) = number(kernel, cx, arg)? else {
+                    return Ok(None);
+                };
+                closed.push(Value::new(ValueKind::Nat(arg)));
+            }
+            let call = Value::new(ValueKind::Global(*id, vec![Elim::App(closed)]));
+            closed_number(kernel, &call)
+        }
+        _ => Ok(None),
+    }
+}
+
 /// True when `value` is a call all of whose arguments compute to closed
 /// numbers, of type `Nat` or of type `Int`: such a call is read as the
 /// number it computes to (`lang.md` 3.1).
-fn closed_call(kernel: &mut Kernel, value: &Value) -> Result<bool, Refusal> {
+fn closed_call(kernel: &mut Kernel, cx: &Context, value: &Value) -> Result<bool, Refusal> {
     let ValueKind::Global(_, spine) = value.kind() else {
         return Ok(false);
     };
@@ -2203,7 +2279,7 @@ fn closed_call(kernel: &mut Kernel, value: &Value) -> Result<bool, Refusal> {
         return Ok(false);
     };
     for arg in args {
-        if closed_number(kernel, arg)?.is_none() && closed_int(kernel, arg)?.is_none() {
+        if number(kernel, cx, arg)?.is_none() && closed_int(kernel, cx, arg)?.is_none() {
             return Ok(false);
         }
     }
@@ -2213,7 +2289,7 @@ fn closed_call(kernel: &mut Kernel, value: &Value) -> Result<bool, Refusal> {
 /// The number `value` stands for when it computes to a literal of `Int`:
 /// `.NonNeg` of a closed number, or `.Neg` of one, which is the number
 /// before how far below zero it is (`lang.md` 2.11).
-fn closed_int(kernel: &mut Kernel, value: &Value) -> Result<Option<BigInt>, Refusal> {
+fn closed_int(kernel: &mut Kernel, cx: &Context, value: &Value) -> Result<Option<BigInt>, Refusal> {
     let builtins = *kernel.signature.builtins();
     let normal = whnf(kernel, value)?;
     let ValueKind::Ctor(id, args) = normal.kind() else {
@@ -2222,7 +2298,7 @@ fn closed_int(kernel: &mut Kernel, value: &Value) -> Result<Option<BigInt>, Refu
     let [field] = args.as_slice() else {
         return Ok(None);
     };
-    let Some(number) = closed_number(kernel, field)? else {
+    let Some(number) = number(kernel, cx, field)? else {
         return Ok(None);
     };
     let number = BigInt::from(number);

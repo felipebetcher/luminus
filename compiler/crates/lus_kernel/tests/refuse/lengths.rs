@@ -16,6 +16,7 @@
 
 use lus_core::ids::{CtorId, GlobalId, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
+use lus_core::term::{PiClass, Written};
 use lus_kernel::Why;
 
 use crate::cells::Mem;
@@ -438,6 +439,36 @@ impl Lists {
     }
 }
 
+impl Lists {
+    /// `f = 0 function (binders) -> Array(u64, length) { given }`, with the
+    /// list at `HERE`. With a `fact`, a type and its proof, the body is
+    /// `fact: type = proof; given`: the list is read under the binding, one
+    /// binder deeper, and `given` names the binders by their levels still.
+    fn gives(mut self, binders: &[X], length: &X, fact: Option<(X, X)>, given: &X) -> Case {
+        let (binders, depth) = self.binders(binders);
+        let length = self.term(length, depth);
+        let word = self.m.word();
+        let result = self.m.fx.b.array(word, length);
+        let body = match fact {
+            None => {
+                let given = self.term(given, depth);
+                self.m.fx.here(given)
+            }
+            Some((ty, proof)) => {
+                let ty = self.term(&ty, depth);
+                let proof = self.term(&proof, depth);
+                let given = self.term(given, depth + 1);
+                let given = self.m.fx.here(given);
+                self.m.fx.binding("fact", Written::None, ty, proof, given)
+            }
+        };
+        let ty = self.m.fx.b.pi_of(&binders, result, PiClass::Zero);
+        let value = self.m.fx.b.lam(&binders, body);
+        let f = self.m.fx.define("f", ty, value, true);
+        self.m.case(f)
+    }
+}
+
 /// The first binders of every case: `n: Nat`, `cells: List(Content(u64))`
 /// and `whole: Eq(length(cells), n)`, at the levels `N`, `CELLS` and 2, with
 /// `more` after them.
@@ -816,4 +847,63 @@ fn a_declaration_that_states_another_equation_is_no_law_of_a_length() {
     an_update(other, &v(N)).refused(Why::Mismatch);
     // Nor is the false equation used: no array is one longer by it.
     an_update(other, &succ(v(N))).refused(Why::Mismatch);
+}
+
+#[test]
+fn the_body_of_an_erased_function_that_gives_an_array_owes_its_length() {
+    // `f = 0 function (n, cells, whole) -> Array(u64, n) { cells }`: the
+    // body stands where the array is expected, and `whole` states its
+    // length.
+    let l = Lists::new(Library::usual());
+    let binders = over_cells(&l, vec![]);
+    l.gives(&binders, &v(N), None, &v(CELLS)).accepted();
+    let l = Lists::new(Library::usual());
+    let binders = over_cells(&l, vec![]);
+    l.gives(&binders, &succ(v(N)), None, &v(CELLS))
+        .refused(Why::Mismatch);
+    // `[.Uninit; n]` is `n` cells long, and no array of one more.
+    let l = Lists::new(Library::usual());
+    let binders = over_cells(&l, vec![]);
+    let empty = X::Repeat(Box::new(v(N)));
+    l.gives(&binders, &v(N), None, &empty).accepted();
+    let l = Lists::new(Library::usual());
+    let binders = over_cells(&l, vec![]);
+    l.gives(&binders, &succ(v(N)), None, &empty)
+        .refused(Why::Mismatch);
+}
+
+#[test]
+fn a_list_at_the_end_of_a_block_owes_its_length_under_the_bindings_of_the_block() {
+    // `extern shuffle: function (T: Type, items: List(T)) -> List(T);`
+    // `extern long: function (n: Nat, items: List(Content(u64)))
+    //     -> Eq(length(shuffle(items)), n);`
+    // `f = 0 function (n, cells, whole) -> Array(u64, n) {
+    //     fact = long(n, cells); shuffle(cells) }`
+    // The length of `shuffle(cells)` is an atom, and only `fact` states it.
+    for (stated, asked) in [(true, v(N)), (true, succ(v(N))), (false, v(N))] {
+        let mut l = Lists::new(Library::usual());
+        let shuffle = l.declare("shuffle", &[X::Sort, list(v(0))], list(v(0)), true);
+        let shuffled = |items: X| X::Call(shuffle, vec![cell(), items]);
+        let states = eq(l.len(cell(), shuffled(v(1))), v(0));
+        let long = l.declare("long", &[X::Nat, list(cell())], states, true);
+        let given = shuffled(v(CELLS));
+        // With nothing stated the binding is of the fact the scope has
+        // already, which says nothing of the list given.
+        let fact = if stated {
+            (
+                eq(l.len(cell(), given.clone()), v(N)),
+                X::Call(long, vec![v(N), v(CELLS)]),
+            )
+        } else {
+            (eq(l.len(cell(), v(CELLS)), v(N)), v(2))
+        };
+        let right = stated && matches!(asked, X::V(_));
+        let binders = over_cells(&l, vec![]);
+        let case = l.gives(&binders, &asked, Some(fact), &given);
+        if right {
+            case.accepted();
+        } else {
+            case.refused(Why::Mismatch);
+        }
+    }
 }

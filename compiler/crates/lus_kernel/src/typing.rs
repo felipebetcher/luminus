@@ -97,6 +97,9 @@ pub struct Context {
     /// The kind of the function type that the function about to be typed is
     /// checked against, when it is written where one is expected.
     opens: Option<Kind>,
+    /// The function type that the function about to be typed is checked
+    /// against, when it is written where one is expected.
+    asked: Option<Value>,
 }
 
 impl Context {
@@ -125,6 +128,7 @@ impl Context {
             refined,
             tracked_function: self.tracked_function,
             opens: None,
+            asked: None,
         }
     }
 
@@ -277,10 +281,21 @@ impl Context {
     }
 
     /// The same locals, with the kind of function type that the function
-    /// about to be typed is checked against.
+    /// about to be typed is checked against, and with no such type.
     fn opening(&self, kind: Option<Kind>) -> Self {
         Context {
             opens: kind,
+            asked: None,
+            ..self.clone()
+        }
+    }
+
+    /// The same locals, with the function type that the function about to
+    /// be typed is checked against, of that kind.
+    fn opening_at(&self, kind: Option<Kind>, asked: &Value) -> Self {
+        Context {
+            opens: kind,
+            asked: Some(asked.clone()),
             ..self.clone()
         }
     }
@@ -448,6 +463,21 @@ fn check_in(
     expected: &Value,
     binding: bool,
 ) -> Result<(), Refusal> {
+    // A block gives what its last expression gives, so that expression
+    // stands where the array is expected, with the bindings in scope: a list
+    // there is a value of the array by its length (`lang.md` 2.7, 2.10).
+    if let Some(Term::Let(id)) = kernel.store.term(term)
+        && matches!(whnf(kernel, expected)?.kind(), ValueKind::Array(..))
+    {
+        let at = place(kernel, term);
+        enter(kernel, at)?;
+        let checked = match let_body(kernel, cx, id, at) {
+            Ok((inner, body)) => check(kernel, &inner, body, expected),
+            Err(refusal) => Err(refusal),
+        };
+        leave(kernel);
+        return checked;
+    }
     // In an erased position an array is the list of the contents of its
     // cells (`lang.md` 2.10).
     // Each of the two types the term only against the one type it reads,
@@ -580,7 +610,7 @@ fn check_asked(
                     .tracked_functions
                     .push((kernel.global, term, cx.clone()));
             }
-            type_of(kernel, &cx.opening(kind), term)?
+            type_of(kernel, &cx.opening_at(kind, expected), term)?
         }
         (false, Some(found)) => found,
         (false, None) => type_of(kernel, cx, term)?,
@@ -994,15 +1024,22 @@ fn lam_type(
     at: Origin,
 ) -> Result<Value, Refusal> {
     let kind = cx.opens.unwrap_or(Kind::Runs);
+    let asked = cx.asked.clone();
     let cx = &cx.opening(None);
     let (inner, _) = open_telescope(kernel, cx, telescope, kind, at)?;
     let inner = match kind {
         Kind::Tracked => inner.tracked_function(),
         Kind::Runs | Kind::Erased => inner,
     };
-    let body_ty = type_of(kernel, &inner, body)?;
     let base = cx.depth().0;
     let count = inner.depth().0.saturating_sub(base);
+    let body_ty = match array_asked(kernel, cx, asked.as_ref(), count, at)? {
+        Some(result) => {
+            check(kernel, &inner, body, &result)?;
+            result
+        }
+        None => type_of(kernel, &inner, body)?,
+    };
     let first = kernel.cache.placeholders(count);
     let map: BTreeMap<Lvl, Value> = (0..count)
         .map(|at| {
@@ -1022,6 +1059,36 @@ fn lam_type(
         },
         PiClass::Computed,
     )))
+}
+
+/// The result that the function type `asked` gives a function of `count`
+/// binders written at `cx`, at the variables of those binders, when that
+/// result is an array type. The body of the function stands where that array
+/// is expected, so a list there is a value of it by its length (`lang.md`
+/// 2.10), which its own type never says. `None` for any other result: the
+/// type of the body is found and compared, as the type of any term is.
+fn array_asked(
+    kernel: &mut Kernel,
+    cx: &Context,
+    asked: Option<&Value>,
+    count: u32,
+    at: Origin,
+) -> Result<Option<Value>, Refusal> {
+    let Some(asked) = asked else {
+        return Ok(None);
+    };
+    let asked = whnf(kernel, asked)?;
+    let ValueKind::Pi(telescope, closure, _) = asked.kind() else {
+        return Ok(None);
+    };
+    let count = count as usize;
+    if eval::binders(kernel, telescope, at)?.len() != count {
+        return Ok(None);
+    }
+    let vars = eval::fresh(cx.depth(), count);
+    let result = eval::open(kernel, closure, &vars, at)?;
+    let normal = whnf(kernel, &result)?;
+    Ok(matches!(normal.kind(), ValueKind::Array(..)).then_some(result))
 }
 
 /// A call: the type of the head is a `Pi` of exactly as many binders as there
@@ -1258,6 +1325,18 @@ fn value_at(
 }
 
 fn let_type(kernel: &mut Kernel, cx: &Context, id: LetId, at: Origin) -> Result<Value, Refusal> {
+    let (inner, body) = let_body(kernel, cx, id, at)?;
+    type_of(kernel, &inner, body)
+}
+
+/// Checks the binding of a `Let`, and gives its body with the context the
+/// body stands in: the name is in scope there, with its value.
+fn let_body(
+    kernel: &mut Kernel,
+    cx: &Context,
+    id: LetId,
+    at: Origin,
+) -> Result<(Context, TermId), Refusal> {
     let Some(data) = kernel.store.let_data(id) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
@@ -1283,7 +1362,7 @@ fn let_type(kernel: &mut Kernel, cx: &Context, id: LetId, at: Origin) -> Result<
     // A binding is transparent, so a name bound to a closed term is closed
     // (`lang.md` 2.7, 2.15).
     let inner = cx.push_as(local, Closedness::As(data.value, cx.depth()));
-    type_of(kernel, &inner, data.body)
+    Ok((inner, data.body))
 }
 
 /// The scale the value of a binding is counted at (`lang.md` 2.7). The value
