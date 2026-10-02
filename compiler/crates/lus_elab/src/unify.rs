@@ -24,7 +24,7 @@ use std::rc::Rc;
 
 use lus_core::conv::{Conv, ConvAt, ConvMode, FlexHandler, Step, convert};
 use lus_core::error::{CoreError, MAX_DEPTH};
-use lus_core::eval::{Cx, SavedDefs, Unfolding, force, force_at_with};
+use lus_core::eval::{Cx, SavedDefs, Unfolding, close_body, force, force_at_with};
 use lus_core::ids::{FixId, GlobalId, Lvl, MatchId, MetaId, Name, Origin, TelescopeId, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::meta::MetaMode;
@@ -951,7 +951,27 @@ impl<'a> Solver<'a> {
         if !self.may_solve(cx, meta) {
             return Ok(false);
         }
-        let body = match rename(cx, meta, at.depth, &pattern.levels, value) {
+        // `?m(x)(y)` is `v` when `?m(x)` is the function of `y` whose body is
+        // `v`: the binders of that function are the ones the type of the
+        // meta gives it. A type that is no such function yet says nothing,
+        // and the equation waits.
+        let inner = match (pattern.called, pattern.more.is_empty()) {
+            (false, _) => None,
+            (true, true) => Some(cx.store_mut().add_telescope(&[])),
+            (true, false) => {
+                match inner_telescope(cx, meta, pattern.levels.len(), pattern.more.len())? {
+                    Some(telescope) => Some(telescope),
+                    None => return Ok(false),
+                }
+            }
+        };
+        let variables: Vec<Lvl> = pattern
+            .levels
+            .iter()
+            .chain(&pattern.more)
+            .copied()
+            .collect();
+        let body = match rename(cx, meta, at.depth, &variables, value) {
             Ok(body) => body,
             Err(RenameError::Blocked(_)) => return Ok(false),
             Err(RenameError::Core(error)) => return Err(error),
@@ -959,12 +979,11 @@ impl<'a> Solver<'a> {
         // `?m(x)()` is `v` when `?m(x)` is the function of no parameter whose
         // body is `v` (`lang.md` 2.3). The variables of the pattern are the
         // binders outside it, so the body reads them where it did.
-        let body = match pattern.called {
-            true => {
-                let none = cx.store_mut().add_telescope(&[]);
-                cx.store_mut().add(Term::Lam(none, body), Origin::CHECKER)
-            }
-            false => body,
+        let body = match inner {
+            Some(telescope) => cx
+                .store_mut()
+                .add(Term::Lam(telescope, body), Origin::CHECKER),
+            None => body,
         };
         let solution = solution_value(cx, meta, pattern.levels.len(), body)?;
         cx.metas_mut().solve(meta, solution)?;
@@ -1019,9 +1038,13 @@ impl FlexHandler for Solver<'_> {
 struct Pattern {
     /// The distinct variables of its context it is applied to.
     levels: Vec<Lvl>,
-    /// True when the meta, applied to its context, is then called with no
-    /// argument: it stands for a function of no parameter (`lang.md` 2.3).
+    /// True when the meta, applied to its context, is then called: it
+    /// stands for a function (`lang.md` 2.3).
     called: bool,
+    /// The distinct variables that call is made with, which are none of
+    /// `levels`. A call with no argument is the call of a function of no
+    /// parameter.
+    more: Vec<Lvl>,
 }
 
 /// The pattern of a spine, or `None` when it is no pattern.
@@ -1034,25 +1057,77 @@ struct Pattern {
 /// would when they are distinct variables: its one solution is a function of
 /// no parameter. A call with no argument and its head are two values, so
 /// `?m()` is never solved as `?m`.
+///
+/// A meta that stands for a function may be called with variables too:
+/// `?R(state)` under the binder `state`. The variables of the two calls
+/// together are distinct, so the equation has one solution, the function of
+/// `state` (`lang.md` 2.3).
 fn pattern_of(cx: &Cx, spine: &Spine) -> Result<Option<Pattern>, CoreError> {
-    let (args, called): (&[Value], bool) = match spine.as_slice() {
-        [] => (&[], false),
-        [Elim::App(args)] if args.is_empty() => (&[], true),
-        [Elim::App(args)] => (args, false),
-        [Elim::App(args), Elim::App(none)] if !args.is_empty() && none.is_empty() => (args, true),
+    let none: &[Value] = &[];
+    let (args, called, then): (&[Value], bool, &[Value]) = match spine.as_slice() {
+        [] => (none, false, none),
+        [Elim::App(args)] if args.is_empty() => (none, true, none),
+        [Elim::App(args)] => (args, false, none),
+        [Elim::App(args), Elim::App(then)] if !args.is_empty() => (args, true, then),
         _ => return Ok(None),
     };
     let mut levels: Vec<Lvl> = Vec::with_capacity(args.len());
-    for argument in args {
+    let mut more: Vec<Lvl> = Vec::with_capacity(then.len());
+    for (argument, first) in args
+        .iter()
+        .map(|one| (one, true))
+        .chain(then.iter().map(|one| (one, false)))
+    {
         let Some(level) = spine_variable(cx, argument)? else {
             return Ok(None);
         };
-        if levels.contains(&level) {
+        if levels.contains(&level) || more.contains(&level) {
             return Ok(None);
         }
-        levels.push(level);
+        match first {
+            true => levels.push(level),
+            false => more.push(level),
+        }
     }
-    Ok(Some(Pattern { levels, called }))
+    Ok(Some(Pattern {
+        levels,
+        called,
+        more,
+    }))
+}
+
+/// The binders of the function a meta stands for once it is applied to the
+/// `binders` variables of its context, written under them: the telescope of
+/// the lambda its solution is. `None` when the type of the meta is not known
+/// to be a function of `count` binders there.
+fn inner_telescope(
+    cx: &mut Cx,
+    meta: MetaId,
+    binders: usize,
+    count: usize,
+) -> Result<Option<TelescopeId>, CoreError> {
+    let ty = cx.metas().ty(meta).cloned().ok_or(CoreError::BadId)?;
+    let Value::Pi(closure, _) = force(cx, ty)? else {
+        return Ok(None);
+    };
+    if cx.store().telescope_len(closure.telescope) as usize != binders {
+        return Ok(None);
+    }
+    let depth = Lvl(u32::try_from(binders).map_err(|_| CoreError::TooDeep)?);
+    let fresh: Vec<Value> = (0..depth.0).map(|level| Value::var(Lvl(level))).collect();
+    let result = close_body(cx, &closure, &fresh, 0)?;
+    let result = force(cx, result)?;
+    let Value::Pi(inner, _) = &result else {
+        return Ok(None);
+    };
+    if cx.store().telescope_len(inner.telescope) as usize != count {
+        return Ok(None);
+    }
+    let written = quote(cx, depth, &result, QuoteMode::Folded)?;
+    Ok(match cx.store().term(written) {
+        Some(Term::Pi(telescope, _, _)) => Some(telescope),
+        _ => None,
+    })
 }
 
 /// The variable one argument of a spine stands for.
@@ -1208,6 +1283,7 @@ mod tests {
         let pattern = |levels: &[u32], called: bool| Pattern {
             levels: levels.iter().map(|&l| Lvl(l)).collect(),
             called,
+            more: Vec::new(),
         };
         assert_eq!(
             pattern_of(&cx, &variables(&[0, 1])),
@@ -1232,6 +1308,22 @@ mod tests {
             pattern_of(&cx, &then_called),
             Ok(Some(pattern(&[1, 0], true)))
         );
+        // A call with other variables after the context is the pattern of
+        // a function of them.
+        let mut then_applied = variables(&[1, 0]);
+        then_applied.extend(variables(&[2]));
+        assert_eq!(
+            pattern_of(&cx, &then_applied),
+            Ok(Some(Pattern {
+                levels: vec![Lvl(1), Lvl(0)],
+                called: true,
+                more: vec![Lvl(2)],
+            }))
+        );
+        // A variable of the context given again is no pattern.
+        let mut again = variables(&[1, 0]);
+        again.extend(variables(&[0]));
+        assert_eq!(pattern_of(&cx, &again), Ok(None));
         // Two calls with no argument are no pattern.
         let twice = vec![
             Elim::App(Args::from(Vec::new())),
