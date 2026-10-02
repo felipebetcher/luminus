@@ -566,6 +566,10 @@ pub struct Equations {
     pub eq_no: Option<DecidedId>,
     /// `add_u64_checked(a, b)` is `.Error` of this when the sum does not fit.
     pub no_room: Option<DecidedId>,
+    /// A checked form is `.Error` of its own when what its operator owes does
+    /// not hold of the two literals, in the order of `Builtins::checked`
+    /// (`lang.md` 2.11).
+    pub misses: [Option<DecidedId>; 7],
 }
 
 /// What an entry older than the newest mark was before a change, which a

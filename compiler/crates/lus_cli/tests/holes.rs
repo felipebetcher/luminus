@@ -39,7 +39,7 @@ type Found = (String, u32, String);
 const WAITS_OK: &[(&str, &str)] = &[
     (
         "a_binding_of_a_runtime_value_is_no_constant",
-        A_DIVISION_IN_A_BRANCH,
+        A_CONST_OF_TWO_LITERALS,
     ),
     (
         "a_call_into_a_cycle_that_reaches_an_extern",
@@ -63,22 +63,12 @@ const WAITS_OK: &[(&str, &str)] = &[
         "the kernel to accept the evidence of a hole decided over `Int`: it refuses the laws of \
          the signed instances of `ord.lus` (`lang.md` 3.1)",
     ),
-    ("a_sum_over_a_binding_of_a_million", A_CONST_OF_A_SUM),
     (
         "an_outer_loop_whose_second_candidate_goes_down",
         THE_KERNEL_ON_A_QUOTIENT,
     ),
-    (
-        "an_unknown_function_of_no_parameter_from_its_call",
-        A_CONST_OF_A_SUM,
-    ),
-    ("const_scan", A_DIVISION_IN_A_BRANCH),
+    ("const_scan", A_CONST_OF_TWO_LITERALS),
 ];
-
-/// What a case that divides in a branch of a `match` waits for
-/// (`lang.md` 2.12).
-const A_DIVISION_IN_A_BRANCH: &str = "a division in a branch of a `match`: the checker answers \
-     LUS9003 for the function that holds it";
 
 /// What a case that divides after a binding with exits waits for: the rest of
 /// the block is a branch of the `match` the binding stands for (`lang.md` 2.7
@@ -95,10 +85,6 @@ const THE_KERNEL_ON_A_QUOTIENT: &str = "the kernel to accept the evidence of a h
 /// and 2.15).
 const A_CONST_OF_TWO_LITERALS: &str = "an operator on two literals to take an integer type: the \
      checker answers LUS2002";
-
-/// What a case that adds under `const` waits for (`lang.md` 2.15).
-const A_CONST_OF_A_SUM: &str = "`const` to compute a sum: the checker answers LUS2029, stuck at \
-     `add_exact`";
 
 /// The cases of `fail/` whose markers no build meets yet, each with what it
 /// waits for. The test asserts that this is exactly the set of cases that

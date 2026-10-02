@@ -237,3 +237,221 @@ fn const_inside_a_larger_type_is_an_error_that_prints_const() {
         ]
     );
 }
+
+// ---- the operations of `machine.lus` under `const` (`lang.md` 2.11, 2.15) ----
+
+#[test]
+fn const_computes_an_exact_operation_on_closed_operands() {
+    // Each `.Refl` holds only when the constant is the literal it names.
+    let text = "\
+pub unsigned = function (x: u64) -> u64 {
+    y: u64 = 7;
+    sum = const { y + 4 };
+    mixed = const { { { y * 6 } / 4 % 4 } ^ { { y << 3 } >> 1 ^ 5 } };
+    one: 0 Eq(sum, 11, T = u64) = .Refl;
+    two: 0 Eq(mixed, 27, T = u64) = .Refl;
+    sum ^ x
+};
+
+pub signed = function (x: i8) -> i8 {
+    y: i8 = -7;
+    sum = const { y + 2 };
+    shifted = const { y >> 1 };
+    one: 0 Eq(sum, -5, T = i8) = .Refl;
+    two: 0 Eq(shifted, -4, T = i8) = .Refl;
+    sum ^ x
+};
+";
+    assert_eq!(own_errors(text), Vec::<String>::new());
+}
+
+#[test]
+fn const_divides_on_a_signed_type_as_the_machine_does() {
+    // The quotient is rounded towards zero, and the remainder has the sign
+    // of the dividend (`lang.md` 2.12).
+    let text = "\
+pub signed = function (x: i8) -> i8 {
+    y: i8 = -7;
+    quotient = const { y / 2 };
+    remainder = const { y % 2 };
+    one: 0 Eq(quotient, -3, T = i8) = .Refl;
+    two: 0 Eq(remainder, -1, T = i8) = .Refl;
+    quotient ^ x
+};
+";
+    assert_eq!(own_errors(text), Vec::<String>::new());
+}
+
+#[test]
+fn const_of_an_exact_operation_that_owes_what_fails_says_what() {
+    let text = "\
+pub big = function () -> u8 { 250 };
+pub none = function () -> u8 { 0 };
+pub wide = function () -> u8 { 9 };
+
+pub sum = function (x: u8) -> u8 { d = const { big() + 10 }; d ^ x };
+pub quotient = function (x: u8) -> u8 { d = const { 7 / none() }; d ^ x };
+pub shifted = function (x: u8) -> u8 { d = const { 7 << wide() }; d ^ x };
+";
+    assert_eq!(
+        own_errors(text),
+        vec![
+            "LUS2029: this `const` is stuck at `add_exact`, whose result does not fit the type \
+             of its operands"
+                .to_string(),
+            "LUS2029: this `const` is stuck at `div_exact`, whose divisor is zero, or whose \
+             quotient does not fit the type of its operands"
+                .to_string(),
+            "LUS2029: this `const` is stuck at `shl`, whose count is not below the width"
+                .to_string(),
+        ]
+    );
+}
+
+#[test]
+fn const_computes_a_comparison_to_one_side_of_its_dec() {
+    let text = "\
+pub three: u64 = 3;
+pub less = const { three < 4 };
+pub more = const { lt(a = 5, b = 4, sign = .Signed, width = .W8) };
+pub same = const { eq(a = 3, b = 3, sign = .Unsigned, width = .W64) };
+pub differ = const { eq(a = 3, b = 4, sign = .Unsigned, width = .W64) };
+
+pub sides = function (x: u64) -> u64 {
+    match less {
+        .Yes {
+            match more {
+                .Yes { x }
+                .No {
+                    match same {
+                        .Yes { match differ { .Yes { x } .No { 1 } } }
+                        .No { x }
+                    }
+                }
+            }
+        }
+        .No { x }
+    }
+};
+";
+    assert_eq!(own_errors(text), Vec::<String>::new());
+}
+
+#[test]
+fn const_computes_a_wrapping_form_modulo_the_width() {
+    let text = "\
+pub unsigned = function (x: u8) -> u8 {
+    y: u8 = 250;
+    sum = const { add_wrap(a = y, b = 10).sum };
+    one: 0 Eq(sum, 4, T = u8) = .Refl;
+    sum ^ x
+};
+
+pub signed = function (x: i8) -> i8 {
+    y: i8 = -128;
+    diff = const { sub_wrap(a = y, b = 1).diff };
+    product = const { mul_wrap(a = y, b = 3).product };
+    one: 0 Eq(diff, 127, T = i8) = .Refl;
+    two: 0 Eq(product, -128, T = i8) = .Refl;
+    diff ^ x
+};
+";
+    assert_eq!(own_errors(text), Vec::<String>::new());
+}
+
+#[test]
+fn const_computes_a_checked_form_to_one_side_of_its_result() {
+    let text = "\
+pub checked = function (x: u64) -> u64 {
+    y: u8 = 250;
+    fits = const { add_checked(a = y, b = 5) };
+    misses = const { add_checked(a = y, b = 6) };
+    by_zero = const { div_checked(a = y, b = 0) };
+    match fits {
+        .Ok {
+            match misses {
+                .Ok { x }
+                .Error { match by_zero { .Ok { x } .Error { 1 } } }
+            }
+        }
+        .Error { x }
+    }
+};
+";
+    let (errors, dump) = own(text);
+    assert_eq!(errors, Vec::<String>::new());
+    // The side each took is in the hypothesis of the branches of its `match`.
+    assert!(dump.contains("(255, Refl(Nat, 255))"), "{dump}");
+    assert!(
+        dump.contains("Error((sum: Integer(Unsigned, W8), same: Is(Unsigned, W8, Add, sum, 250, 6)), Misses(Unsigned, W8, Add, 250, 6), _)"),
+        "{dump}"
+    );
+    assert!(
+        dump.contains("DivisionMisses(Unsigned, W8, 250, 0), _)"),
+        "{dump}"
+    );
+}
+
+#[test]
+fn const_computes_a_conversion_of_a_literal() {
+    let text = "\
+pub conversions = function (x: i8) -> i8 {
+    y: u64 = 250;
+    low: u8 = 7;
+    wrapped: i8 = const { convert_wrap(x = y, sign = .Signed, width = .W8).to };
+    kept: i8 = const { convert(x = low, sign = .Signed, width = .W8).to };
+    one: 0 Eq(wrapped, -6, T = i8) = .Refl;
+    two: 0 Eq(kept, 7, T = i8) = .Refl;
+    wrapped ^ x
+};
+
+pub checked = function (x: u64) -> u64 {
+    y: u64 = 250;
+    narrow: Option((to: i8, same: Eq(int(to), int(y)))) =
+        const { convert_checked(x = y, sign = .Signed, width = .W8) };
+    wide: Option((to: i16, same: Eq(int(to), int(y)))) =
+        const { convert_checked(x = y, sign = .Signed, width = .W16) };
+    match narrow {
+        .Some { x }
+        .None { match wide { .Some { 1 } .None { x } } }
+    }
+};
+
+pub lost = function (x: u8) -> u8 {
+    d: u8 = const { convert(x = 300, from_sign = .Unsigned, from_width = .W64).to };
+    d ^ x
+};
+";
+    assert_eq!(
+        own_errors(text),
+        vec![
+            "LUS2029: this `const` is stuck at `convert`, whose value does not fit the type it \
+             is converted to"
+                .to_string()
+        ]
+    );
+}
+
+#[test]
+fn an_operation_in_a_branch_of_a_match_checks() {
+    // What `/` and `%` owe is a `Not`, a function type, decided under its
+    // own parameter in a branch that defined a name (`lang.md` 2.6, 2.12).
+    let text = "\
+pub quotient = function (o: Dec(Unit), v: u64) -> u64 {
+    match o { .Yes { v / 2 } .No { 0 } }
+};
+
+pub remainder = function (o: Dec(Unit), v: u64) -> u64 {
+    match o { .Yes { v % 2 } .No { 0 } }
+};
+
+pub wrapped = function (o: Dec(Unit), v: u64) -> u64 {
+    match o { .Yes { add_wrap(a = v, b = 2).sum } .No { 0 } }
+};
+
+pub held = function (o: Option(u64)) -> u64 {
+    match o { .Some(value) { sub_wrap(a = value, b = 2).diff } .None { 0 } }
+};
+";
+    assert_eq!(own_errors(text), Vec::<String>::new());
+}

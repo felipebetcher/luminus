@@ -1437,7 +1437,8 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
 
 /// The decided holes the equations of `lang.md` 2.15 give their proofs by:
 /// for `lt` and `lt_u64` the proposition of the `Dec` and its negation, for
-/// `eq` and `eq_u64` the negation, for `add_u64_checked` the refutation its `.Error` carries.
+/// `eq` and `eq_u64` the negation, for `add_u64_checked` and each checked
+/// form the refutation its `.Error` carries.
 /// Each goal is the extern's own parameters over that part of its result
 /// type, so it is read off the declaration and never written twice.
 fn note_equations(ctx: &mut Ctx, name: &str, id: GlobalId) -> Elab<()> {
@@ -1503,6 +1504,18 @@ fn note_equations(ctx: &mut Ctx, name: &str, id: GlobalId) -> Elab<()> {
                 .builtins_mut()
                 .equations
                 .no_room = Some(no_room);
+        }
+        (_, [_, reason]) => {
+            // The refutation a checked form carries in its `.Error`.
+            let checked = ctx.cx().signature().builtins().checked;
+            if let Some(form) = checked.iter().position(|slot| *slot == Some(id)) {
+                let refuted = pi(ctx, *reason);
+                let misses = decided(ctx, refuted);
+                let equations = &mut ctx.cx_mut().signature_mut().builtins_mut().equations;
+                if let Some(slot) = equations.misses.get_mut(form) {
+                    *slot = Some(misses);
+                }
+            }
         }
         _ => {}
     }

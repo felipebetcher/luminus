@@ -1,14 +1,14 @@
 hole compiler/tests/holes/ok/a_sum_over_a_binding_of_a_million/main.lus:11:18
-  goal Lt(1000001, pow2_64)
+  goal Fits(Add, 1000000, 1)
   decided
 hole compiler/tests/holes/ok/a_sum_over_a_binding_of_a_million/main.lus:12:9
-  goal Lt(add(1000000, nat(second)), pow2_64)
-  hypothesis the `eq` of `first + 1` at line 11: Eq(nat(second), 1000001)
+  goal Fits(Add, 1000000, second)
+  hypothesis the `same` of `first + 1` at line 11: Is(Add, second, 1000000, 1)
   decided
 hole compiler/tests/holes/ok/a_sum_over_a_binding_of_a_million/main.lus:20:18
-  goal Lt(1000001, pow2_64)
+  goal Fits(Add, 1, 1000000)
   decided
 hole compiler/tests/holes/ok/a_sum_over_a_binding_of_a_million/main.lus:21:9
-  goal Lt(add(nat(second), 1000000), pow2_64)
-  hypothesis the `eq` of `1 + first` at line 20: Eq(nat(second), 1000001)
+  goal Fits(Add, second, 1000000)
+  hypothesis the `same` of `1 + first` at line 20: Is(Add, second, 1, 1000000)
   decided

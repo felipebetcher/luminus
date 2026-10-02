@@ -239,7 +239,13 @@ pub fn no_equation(cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
         builtins.nat_of_u64,
         builtins.int_of,
     ];
-    if computed.contains(&Some(id)) || builtins.operations.contains(&Some(id)) {
+    let held = |slots: &[Option<GlobalId>]| slots.contains(&Some(id));
+    if computed.contains(&Some(id))
+        || held(&builtins.operations)
+        || held(&builtins.wrapping)
+        || held(&builtins.checked)
+        || held(&builtins.conversions)
+    {
         return Ok(false);
     }
     let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;
@@ -249,9 +255,12 @@ pub fn no_equation(cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
     if matches!(ty, Value::Sort(..)) {
         return Ok(false);
     }
-    Ok(class_of(cx, ClassLocals::closed(), &ty)?
-        .counts_as()
-        .in_program())
+    // The table is asked inside a branch too. The type is closed, and its
+    // binders are opened past every local a branch defined, so that none is
+    // read as that local (`lang.md` 2.6).
+    let none = |_: crate::ids::Lvl| None;
+    let locals = ClassLocals::Lookup(cx.past_defs(), &none);
+    Ok(class_of(cx, locals, &ty)?.counts_as().in_program())
 }
 
 /// Every global a term mentions, and whether it holds an `unbounded` loop.

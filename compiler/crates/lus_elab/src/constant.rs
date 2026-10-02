@@ -189,6 +189,7 @@ fn is_value_form(ctx: &Ctx, term: TermId) -> bool {
         ctx.cx().store().term(term),
         Some(
             Term::U64(_)
+                | Term::Integer(..)
                 | Term::Nat(_)
                 | Term::Str(_)
                 | Term::Lam(..)
@@ -312,10 +313,33 @@ fn describe(ctx: &Ctx, loc: Loc, stuck: Stuck) -> (String, String) {
             global(id),
             "which needs a cell, and no constant has one".to_string(),
         ),
+        Stuck::Owes(id) => (global(id), owes(ctx, id).to_string()),
         Stuck::Meta(_) => (
             "_".to_string(),
             "a value the checker could not infer".to_string(),
         ),
+    }
+}
+
+/// What an operation of `machine.lus` owes that did not hold of the literals
+/// it was given, in words (`lang.md` 2.12).
+fn owes(ctx: &Ctx, id: GlobalId) -> &'static str {
+    use lus_core::integer::Operation;
+    let builtins = ctx.cx().signature().builtins();
+    let operation = Operation::ALL
+        .into_iter()
+        .zip(builtins.operations)
+        .find(|(_, slot)| *slot == Some(id))
+        .map(|(operation, _)| operation);
+    match operation {
+        Some(Operation::Add | Operation::Sub | Operation::Mul) => {
+            "whose result does not fit the type of its operands"
+        }
+        Some(Operation::Div | Operation::Rem) => {
+            "whose divisor is zero, or whose quotient does not fit the type of its operands"
+        }
+        Some(Operation::Shl | Operation::Shr) => "whose count is not below the width",
+        _ => "whose value does not fit the type it is converted to",
     }
 }
 
@@ -565,6 +589,7 @@ fn is_key_form(ctx: &mut Ctx, term: TermId) -> Elab<bool> {
         };
         match node {
             Term::U64(_)
+            | Term::Integer(..)
             | Term::Nat(_)
             | Term::Str(_)
             | Term::Lam(..)

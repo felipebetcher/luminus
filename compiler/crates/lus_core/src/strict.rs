@@ -73,6 +73,10 @@ pub enum Stuck {
     Cell(GlobalId),
     /// An unknown the elaborator did not solve.
     Meta(MetaId),
+    /// An operation of `machine.lus` on literals that what it owes does not
+    /// hold of: the result does not fit, the divisor is zero, the count is
+    /// not below the width (`lang.md` 2.12). It has no value to compute.
+    Owes(GlobalId),
 }
 
 /// Why a strict evaluation did not give a value form.
@@ -503,10 +507,12 @@ impl<'c, 's> Run<'c, 's> {
         if let Some(&erased) = self.erased_globals.get(&id) {
             return Ok(erased);
         }
+        // The type is closed. Its binders are opened past every local a
+        // branch defined, so that none is read as that local (`lang.md` 2.6).
+        let none = |_: Lvl| None;
+        let locals = Locals::Lookup(self.cx.past_defs(), &none);
         let erased = self.cx.signature().is_ghost(id)
-            || !class_of(self.cx, Locals::closed(), ty)?
-                .counts_as()
-                .in_program();
+            || !class_of(self.cx, locals, ty)?.counts_as().in_program();
         self.erased_globals.insert(id, erased);
         Ok(erased)
     }
@@ -1006,7 +1012,7 @@ impl<'c, 's> Run<'c, 's> {
     /// literals.
     fn has_rule(&self, id: GlobalId) -> bool {
         let b = self.cx.signature().builtins();
-        if b.operations.contains(&Some(id)) {
+        if self.keys_of_rule(id) > 0 {
             return true;
         }
         [
@@ -1026,6 +1032,22 @@ impl<'c, 's> Run<'c, 's> {
         .contains(&Some(id))
     }
 
+    /// How many keys an extern of `machine.lus` that computes takes before
+    /// its operands (`lang.md` 2.11): the sign and the width of an operation,
+    /// of a wrapping form and of a checked form, and those of the source and
+    /// of the target of a conversion. Zero for any other global.
+    fn keys_of_rule(&self, id: GlobalId) -> usize {
+        let b = self.cx.signature().builtins();
+        let held = |slots: &[Option<GlobalId>]| slots.contains(&Some(id));
+        if held(&b.operations) || held(&b.wrapping) || held(&b.checked) {
+            2
+        } else if held(&b.conversions) {
+            4
+        } else {
+            0
+        }
+    }
+
     /// A call of a top-level function: a rule of `lang.md` 2.11 or 2.15 when
     /// one fires, the body when there is one that may be run, and stuck
     /// otherwise.
@@ -1035,16 +1057,25 @@ impl<'c, 's> Run<'c, 's> {
             // among the arguments, so an erased argument is not made for it:
             // the proof a `-` is given names every variable in scope, the
             // fuel of a loop among them.
-            let values: Args = args
-                .iter()
-                .map(|slot| match slot {
+            // The keys are erased and are read all the same: the type of
+            // the result, and what the operation gives, depend on them
+            // (`lang.md` 2.11).
+            let keys = self.keys_of_rule(id);
+            let mut values = Vec::with_capacity(args.len());
+            for (at, slot) in args.iter().enumerate() {
+                values.push(match slot {
                     Slot::Ready(value) => value.clone(),
+                    Slot::Delayed(delayed) if at < keys => self.made(delayed)?,
                     Slot::Delayed(_) => unread(),
-                })
-                .collect();
+                });
+            }
+            let values = Args::from(values);
             if let Some(value) = reduce_builtin(self.cx, id, &values, 0)? {
                 self.step()?;
                 return Ok(Next::Done(value));
+            }
+            if eval::owes_what_fails(self.cx, id, &values, 0)? {
+                return Err(Stop::Stuck(Stuck::Owes(id)));
             }
         }
         let decl = *self.cx.signature().global(id).ok_or(CoreError::BadId)?;
@@ -1504,6 +1535,7 @@ impl<'c, 's> Run<'c, 's> {
     fn form(&mut self, value: Value, todo: &mut Vec<Look>) -> Result<(), Stop> {
         match value {
             Value::U64(_)
+            | Value::Integer(..)
             | Value::Nat(_)
             | Value::Str(_)
             | Value::Sort(..)
