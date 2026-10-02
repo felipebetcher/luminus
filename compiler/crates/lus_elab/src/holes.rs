@@ -939,12 +939,41 @@ impl Decide<'_> {
                 continue;
             };
             let shown = self.show(cx, scope, &from)?;
-            scope.facts.push(Fact {
-                text: format!("the steps of the contents on `{shown}`"),
-                term,
-                value,
-                ty,
-            });
+            let text = format!("the steps of the contents on `{shown}`");
+            // The decided hole holds the equation, as it holds every
+            // hypothesis the checker makes of the scope (`lang.md` 3.1): it
+            // is a term under the names in scope at the hole, and it is read
+            // after the hypotheses of the scope and before the parameters of
+            // the goal. One that names a parameter cannot be written there,
+            // and is read with the parameters.
+            let held = match scope.depth == scope.arity {
+                true => Some(term),
+                false => match quote(cx, scope.arity, &value, QuoteMode::Folded) {
+                    Ok(term) => Some(term),
+                    Err(CoreError::BadId) => None,
+                    Err(error) => return Err(error),
+                },
+            };
+            match held {
+                Some(term) => {
+                    scope.facts.insert(
+                        scope.held,
+                        Fact {
+                            text,
+                            term,
+                            value,
+                            ty,
+                        },
+                    );
+                    scope.held = scope.held.saturating_add(1);
+                }
+                None => scope.facts.push(Fact {
+                    text,
+                    term,
+                    value,
+                    ty,
+                }),
+            }
         }
         Ok(())
     }
