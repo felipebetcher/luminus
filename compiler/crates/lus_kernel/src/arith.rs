@@ -3,8 +3,10 @@
 //! its certificate is run on the negation of the goal by the kernel's own
 //! checker of certificates; the goal `Empty` has no negation, and its
 //! certificate is run on the hypotheses alone. A `Lex` case owes what it
-//! says (2.8), a `NoSize` goal holds by the judgment of 3.3, and a `Splits`
-//! goal by the judgment of 3.7.
+//! says (2.8), a `NoSize` goal holds by the judgment of 3.3, a `Splits`
+//! goal by the judgment of 3.7 and an `Objective` goal by the judgment of
+//! 3.8, and a goal on `depth` is one goal for each bound its type reaches
+//! (3.6).
 //!
 //! The checker of certificates reads both sorts of unknown (3.1). Over
 //! rationals it multiplies and adds exact fractions of its own, and never
@@ -24,7 +26,7 @@ use num_bigint::{BigInt, BigUint};
 use crate::eval::{self, binder_type, binders, enter, eval, fresh, leave, open, whnf};
 use crate::typing::{self, Context, Local};
 use crate::value::{Elim, Env, Value, ValueKind};
-use crate::{Kernel, Refusal, Why, forms, size};
+use crate::{Kernel, Refusal, Why, depth, forms, objective, size};
 
 /// Checks the evidence of the decided hole `id` against its goal, closed:
 /// none is `Why::Unproved`, and evidence that does not prove the goal is
@@ -316,9 +318,57 @@ fn prove_goal(
                 Err(refused)
             }
         }
-        // No rule here reads this evidence yet, so its goal is not proved.
-        Evidence::Objective | Evidence::Depth(_) => Err(refused),
+        // The facts an `Objective` goal reads are the stored hypotheses.
+        Evidence::Objective => {
+            let Some(of) = objective::objective_of(kernel, goal)? else {
+                return Err(refused);
+            };
+            if objective::objective(kernel, &scope.cx, &of, &scope.hypotheses)? {
+                Ok(())
+            } else {
+                Err(refused)
+            }
+        }
+        Evidence::Depth(cases) => prove_depth(kernel, scope, goal, cases),
     }
+}
+
+/// A goal `Lt(depth(P), level)`: case `i` owes `Lt(bound, level)` of the
+/// bound of that number among those `P` reaches, and with no bound the one
+/// case owes `Lt(0, level)` (`lang.md` 3.6). A bound under binders of `P` is
+/// proved under them, and every case numbers the hypotheses of the hole.
+fn prove_depth(
+    kernel: &mut Kernel,
+    scope: &Scope,
+    goal: &Value,
+    cases: &[Evidence],
+) -> Result<(), Refusal> {
+    let refused = kernel.refuse(scope.at, Why::Evidence);
+    let Some((content, level)) = depth::goal_on_depth(kernel, goal)? else {
+        return Err(refused);
+    };
+    let mut bounds = depth::reaches(kernel, &scope.cx, &content)?;
+    if bounds.is_empty() {
+        let zero = Value::new(ValueKind::Nat(BigUint::ZERO));
+        bounds.push((scope.cx.clone(), zero));
+    }
+    if bounds.len() != cases.len() {
+        return Err(refused);
+    }
+    for ((cx, bound), case) in bounds.into_iter().zip(cases) {
+        let Some(owed) = depth::below(kernel, bound, level.clone()) else {
+            return Err(refused);
+        };
+        let under = Scope {
+            depth: cx.depth(),
+            cx,
+            hypotheses: scope.hypotheses.clone(),
+            known: scope.known.clone(),
+            at: scope.at,
+        };
+        prove(kernel, &under, &owed, case)?;
+    }
+    Ok(())
 }
 
 /// A `Lex(A, B, less_a, less_b, small, big)` goal: `lex_first` owes
