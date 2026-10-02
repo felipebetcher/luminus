@@ -278,6 +278,12 @@ pub(crate) fn is_term(
     // each is held at `0` or `tracked`, so no argument of it is a code
     // address that the call could run.
     let kind = class::kind_of_function(kernel, cx, &fun_ty)?;
+    // A function that runs or is tracked and takes or gives a value known
+    // to be used once is an action by its type, whatever names it: a
+    // definition, a field of a key, a parameter.
+    if kind != Some(Kind::Erased) && class::takes_or_gives_once_in(kernel, cx, &fun_ty)? {
+        return Ok(false);
+    }
     if kind != Some(Kind::Runs) {
         return Ok(true);
     }

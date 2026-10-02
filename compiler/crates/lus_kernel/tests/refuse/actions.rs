@@ -192,6 +192,33 @@ fn a_result_of_a_class_not_known_makes_no_action() {
 
 // ---- a call that is no term stands in code only ------------------------------------
 
+/// `f` is an action by its type. `held: Option(function (heap: Heap) -> u64)
+/// = Some(f);` is a constructor applied to the name of an action: it has no
+/// binder, its type is not used once, and its body calls nothing. So it is
+/// no action, and it is a value: an instance of a trait whose operations
+/// take a token is one such (`lang.md` 2.15, 4.7).
+fn holds_an_action(listed: bool) -> (Tk, GlobalId) {
+    let (mut tk, f) = takes_a_token(true);
+    let (heap_ty, u64) = (tk.t.heap_ty, tk.t.u64_ty);
+    let heap = tk.plain("heap", heap_ty);
+    let f_ty = tk.t.b.pi(&[heap], u64);
+    let ty = tk.t.option_of(f_ty);
+    let given = tk.t.b.global(f);
+    let body = tk.some_of(f_ty, given);
+    let held = tk.define("held", ty, body, Kind::Runs);
+    if listed {
+        tk.action(held);
+    }
+    (tk, held)
+}
+
+#[test]
+fn a_value_that_holds_an_action_and_calls_none_is_no_action() {
+    holds_an_action(false).0.accepted();
+    let (tk, held) = holds_an_action(true);
+    tk.refused_for(held, Why::Actions(held));
+}
+
 /// `f = function (heap: Heap, same: Eq(u64, <call>, <call>)) -> u64 {
 /// spend(heap) }`, where the call is `spend(heap)` or `plus(1, 2)`: a call of
 /// an action cannot stand in a type.
@@ -605,6 +632,32 @@ fn a_call_of_a_callee_of_class_zero_given_an_action_is_a_term() {
     let body = tk.lit(0);
     tk.function("g", &[x], u64, body, Kind::Runs);
     tk.accepted();
+}
+
+/// `g = function (k: 0 function (heap: Heap) -> u64, heap: 0 Heap, same: 0
+/// Eq(u64, k(heap), k(heap))) -> u64 { 0 }`: a function that runs and takes
+/// a token is an action by its type, whatever names it. A call through `k`
+/// is a call of an action, held at `0` or not, and stands in no type.
+#[test]
+fn a_call_through_a_function_value_whose_type_takes_a_token_is_no_term() {
+    let mut tk = Tk::new();
+    let (heap_ty, u64) = (tk.t.heap_ty, tk.t.u64_ty);
+    let taken = tk.plain("heap", heap_ty);
+    let k_ty = tk.t.b.pi(&[taken], u64);
+    let k = tk.ghost("k", k_ty);
+    let heap = tk.ghost("heap", heap_ty);
+    let call = |tk: &mut Tk, here: bool| {
+        let (head, token) = (tk.var(1), tk.var(0));
+        let call = tk.t.b.app(head, &[token]);
+        if here { tk.here(call) } else { call }
+    };
+    let left = call(&mut tk, true);
+    let right = call(&mut tk, false);
+    let same_ty = tk.eq_of(u64, left, right);
+    let same = tk.ghost("same", same_ty);
+    let body = tk.lit(0);
+    let g = tk.function("g", &[k, heap, same], u64, body, Kind::Runs);
+    tk.refused(g, Why::Action);
 }
 
 // ---- a tracked function emits no code -----------------------------------------------
