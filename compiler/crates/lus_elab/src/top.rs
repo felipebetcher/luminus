@@ -1373,6 +1373,13 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.memory", "leak", Builtin::Global(id)) => builtins.leak = Some(id),
         ("std.memory", "split_alloc", Builtin::Global(id)) => builtins.split_alloc = Some(id),
         ("std.memory", "join_alloc", Builtin::Global(id)) => builtins.join_alloc = Some(id),
+        // The other tokens that are split and joined by part (`lang.md` 4.6).
+        ("std.invariant", "Stake", Builtin::Global(id)) => builtins.stake = Some(id),
+        ("std.invariant", "split_stake", Builtin::Global(id)) => builtins.split_stake = Some(id),
+        ("std.invariant", "join_stake", Builtin::Global(id)) => builtins.join_stake = Some(id),
+        ("std.atomic", "Seen", Builtin::Global(id)) => builtins.seen = Some(id),
+        ("std.atomic", "split_seen", Builtin::Global(id)) => builtins.split_seen = Some(id),
+        ("std.atomic", "join_seen", Builtin::Global(id)) => builtins.join_seen = Some(id),
         ("std.memory", "bounded", Builtin::Global(id)) => builtins.bounded = Some(id),
         ("std.memory", "apart", Builtin::Global(id)) => builtins.apart = Some(id),
         ("std.memory", "apart_ranges", Builtin::Global(id)) => builtins.apart_ranges = Some(id),

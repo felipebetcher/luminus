@@ -1,0 +1,5 @@
+extern keep_alloc : tracked function (at: Ref(u64), half: Alloc(u64, at, heap, 1/2)) -> Unit
+roles keep_alloc(at named, half found)
+lend : tracked function (p: Ref(u64), alloc: Alloc(u64, p, heap, 1)) -> (rest: Alloc(u64, p, heap, 1/2))
+roles lend(p named, alloc found)
+lend = function (p: Ref(u64), alloc: Alloc(u64, p, heap, 1)) { { p.parts: (left: Alloc(u64, p, heap, 1/2), right: Alloc(u64, p, heap, 1/2)) = split_alloc(u64, p, heap, 1/2, 1/2, alloc); match p.parts as _ return (rest: Alloc(u64, p, heap, 1/2)) { (p'1, p'2) with (_: 0 Eq((left: Alloc(u64, p, heap, 1/2), right: Alloc(u64, p, heap, 1/2)), p.parts, (p'1, p'2))) => { _'1: Unit = keep_alloc(p, p'1); (p'2); }, }; }; }

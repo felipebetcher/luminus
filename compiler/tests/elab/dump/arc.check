@@ -72,14 +72,6 @@ error[LUS4023]: tokens differ where paths meet: `guards.count`, a `ghost.Own(gho
      = type: ghost.Own(ghost.algebra(counts), handles, Pieces(Held(Total(nat(count), guards.out)), Nothing))
      = fix: give it in the value of the branch
 
-error[LUS4018]: there is no access here: no `invariant.Stake(name, 1)` is in scope for `stake` of the `(stake: invariant.Stake(name, 1), seen'1: atomic.Seen(block.count.ref, id, 1), access: memory.Access(block.value.ref, value), alloc: memory.Alloc(block))` built for `parts`
-    --> std/arc.lus:1086:86
-     |
-1086 |                                 .Whole { (got = (left = .Over(count = over), right = .Last)) }
-     |                                                                                      ^^^^^
-     = binder: stake
-     = request: invariant.Stake(name, 1)
-
 error[LUS3001]: an arithmetic hole fails: this hole has to prove `Eq(nat(left), 0)`, and these numbers break it
     --> std/arc.lus:1280:13
      |
@@ -89,4 +81,4 @@ error[LUS3001]: an arithmetic hole fails: this hole has to prove `Eq(nat(left), 
      = hypotheses: alive(last = last, held = guarded).some, the `some` that `(held = live)` leaves out at line 1224, atomic.fetch_sub( at = block.count.ref, by = 1, order = .Release, released = none, open = open_above(eq(a = count, b = 0), _), saw = seen_shown, did = .Unit, ).taken, took
      = counterexample: bound = 2, nat(count) = 2, nat(left) = 1
 not checked: std.arc.clone (mentions one_more)
-9 errors
+8 errors
