@@ -24,7 +24,9 @@
 //!   unknown: a read that went through one is not kept.
 //!
 //! Whether the type of a local is a goal form (`lang.md` 3.1) is kept the
-//! same way: each hole asks it of each local in scope.
+//! same way: each hole asks it of each local in scope. So is the hypothesis
+//! such a local is, under the binders of the hole. Its values may hold an
+//! unknown: a value stands for whatever the unknown is solved to.
 //!
 //! A request then looks at the tokens that are not used and whose type
 //! former may be the one it asks. Which uses cover a token is looked up by
@@ -81,6 +83,27 @@ pub(crate) struct Kept {
     /// Whether its type is a goal form (`lang.md` 3.1), which each hole
     /// asks of each local in scope.
     goal: Option<GoalRead>,
+    /// The hypothesis it is, under the binders of a hole.
+    fact: Option<Rc<FactKept>>,
+}
+
+/// A local that is a hypothesis (`lang.md` 3.1), as a hole reads it: its
+/// proof and its type under the binders of the unknown of the hole. A value
+/// names those binders by level, and the binders before a local are the
+/// same ones for every hole the local is in scope of, so the two values
+/// stand under the binders of each of those holes.
+pub(crate) struct FactKept {
+    /// Which local of the run it is ([`Local::pushed`]).
+    pub local: u64,
+    /// Its proof.
+    pub value: Value,
+    /// What it proves.
+    pub ty: Value,
+    /// How many binders of the unknown stand at or below the local. Two
+    /// ways of closing a scope count them differently.
+    places: usize,
+    /// Under what it was read.
+    under: Under,
 }
 
 /// Whether the type of a local is a goal form, as one read of it found.
@@ -320,7 +343,7 @@ fn read_under(
 /// Whether this use of what is kept is one that is tried against a new
 /// read: one in eight, so that a build that checks its own assertions
 /// stays about as fast as one that does not.
-fn tried() -> bool {
+pub(crate) fn tried() -> bool {
     thread_local! {
         static USES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     }
@@ -411,4 +434,55 @@ pub(crate) fn is_goal_form(ctx: &mut Ctx, at: usize, local: &Local, defs: &Defs)
         ctx.keep(at, local.pushed(), |kept| kept.goal = Some(read));
     }
     is
+}
+
+impl std::fmt::Debug for FactKept {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(out, "FactKept({})", self.local)
+    }
+}
+
+/// The hypothesis that was kept of a local of a copy of the scope, for a
+/// hole with `places` binders at or below the local.
+pub(crate) fn kept_fact(
+    ctx: &Ctx,
+    at: usize,
+    local: &Local,
+    defs: &Defs,
+    places: usize,
+) -> Option<Rc<FactKept>> {
+    let now = Under::at(ctx, defs, local.level);
+    let here = ctx.local(at)?;
+    let kept = ctx.kept(at)?.fact.as_ref()?;
+    (here.pushed() == local.pushed() && kept.places == places && kept.under == now)
+        .then(|| Rc::clone(kept))
+}
+
+/// Keeps the hypothesis a local is, with the local of the scope that stands
+/// at `at` when it is the same one. The caller read the two values through
+/// no local definition.
+pub(crate) fn keep_fact(
+    ctx: &mut Ctx,
+    at: usize,
+    local: &Local,
+    defs: &Defs,
+    places: usize,
+    (value, ty): (Value, Value),
+) -> Option<Rc<FactKept>> {
+    let under = Under::at(ctx, defs, local.level);
+    let here = ctx.local(at)?;
+    if here.pushed() != local.pushed() {
+        return None;
+    }
+    let kept = Rc::new(FactKept {
+        local: local.pushed(),
+        value,
+        ty,
+        places,
+        under,
+    });
+    ctx.keep(at, local.pushed(), |slot| {
+        slot.fact = Some(Rc::clone(&kept))
+    });
+    Some(kept)
 }

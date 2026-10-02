@@ -47,7 +47,7 @@ use crate::hypotheses::line_of;
 mod scope;
 
 use scope::Wanted;
-pub(crate) use scope::{Defs, Kept, is_goal_form};
+pub(crate) use scope::{Defs, FactKept, Kept, is_goal_form, keep_fact, kept_fact, tried};
 
 /// How many builds one request nests (`lang.md` 4.6). More is LUS9006.
 pub const MAX_BUILDS: u32 = 8;

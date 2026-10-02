@@ -96,12 +96,12 @@ fn compared(count: usize) -> String {
 
 /// The most calls each statement of [`compared`] may take, at twenty, forty,
 /// one hundred and sixty and three hundred and twenty statements. They take
-/// about 1,290, 1,460, 2,480 and 3,840.
+/// about 1,350, 1,560, 2,820 and 4,500.
 ///
 /// Each statement asks for the token of `host` again. What the search read
 /// under a local it keeps with the local (`lang.md` 4.6), so a request reads
 /// what came into scope since the one before it, and three hundred and
-/// twenty statements take about 1,230,000 calls where reading the scope
+/// twenty statements take about 1,440,000 calls where reading the scope
 /// again for each request took 6,430,000.
 ///
 /// What still grows with the statements before is read once for each
@@ -142,16 +142,22 @@ fn decided(count: usize) -> String {
 }
 
 /// The most calls each statement of [`decided`] may take, at twenty, forty,
-/// one hundred and sixty and three hundred and twenty statements. They take
-/// about 385, 450, 1,470 and 1,930. A decided hole holds the hypotheses its
-/// certificate names and the locals they mention (`lang.md` section 3), so
-/// what is stored for a statement does not grow with the function. What
-/// still grows is the reading: a hole is decided under every hypothesis in
-/// scope, up to the limit of a scope, and under every binder, and each is
-/// read once for it. The decision itself takes about twenty calls. A hole
-/// that held the whole scope passed the limit of LUS9002 before one hundred
-/// statements.
-const CALLS_PER_HOLE: [(usize, u64); 4] = [(20, 600), (40, 700), (160, 2_200), (320, 2_900)];
+/// one hundred and sixty and three hundred and twenty statements. One
+/// hundred and sixty take about 320 each and three hundred and twenty about
+/// 390; twenty and forty take less than the definition of the library that
+/// takes the most, which is what the count of a run is.
+///
+/// A decided hole holds the hypotheses its certificate names and the locals
+/// they mention (`lang.md` section 3), so what is stored for a statement
+/// does not grow with the function. A hole is decided under every
+/// hypothesis in scope, up to the limit of a scope. What it reads of one is
+/// kept: its proof and its type under the binders of the hole with the
+/// local it is, and the text of its type and whether it holds a read of a
+/// content by that local. What is read again for each hole is the proof of
+/// each hypothesis, written with what its hole was decided to: about three
+/// calls for each, where reading all of it again took about eighteen and
+/// three hundred and twenty statements took 1,930 calls each.
+const CALLS_PER_HOLE: [(usize, u64); 4] = [(20, 600), (40, 450), (160, 450), (320, 500)];
 
 /// Three hundred and twenty statements with a hole at each check, and the work of one
 /// statement stays within a few times the work of one of twenty.

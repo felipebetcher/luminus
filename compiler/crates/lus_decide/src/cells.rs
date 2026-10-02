@@ -1683,6 +1683,19 @@ pub fn equations(
     Ok(found)
 }
 
+/// Whether no value of `values` holds a `content_at` or a `length` of a
+/// content: [`equations`] then proves nothing of them, under any scope.
+pub fn reads_none(cx: &Cx, names: &ContentNames, values: &[Value]) -> Result<bool, CoreError> {
+    let mut reads = Vec::new();
+    for value in values {
+        reads_in(cx, names, value, &mut reads, 0)?;
+        if !reads.is_empty() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Every call of `content_at` and of `length` of a content in a value,
 /// outermost first.
 /// What stands inside one of them is the steps' to walk.
