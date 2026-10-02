@@ -20,7 +20,7 @@ use lus_kernel::eval::eval;
 use lus_kernel::size::{Layout, layout, no_size};
 use lus_kernel::typing::{Context, Local};
 use lus_kernel::value::{Env, Value};
-use lus_kernel::{Kernel, Named, Refusal};
+use lus_kernel::{Kernel, Refusal};
 
 /// Whether the closed type `ty` has no size, with the facts `known`, each a
 /// closed type.
@@ -466,14 +466,11 @@ impl Machine {
         let builtins = fx.b.signature.builtins_mut();
         builtins.ref_type = Some(reference);
         builtins.size = Some(size);
-        fx.named = Named {
-            align: Some(align),
-            integer: Some(integer),
-            widths: widths.map(Some),
-            byte: Some(byte),
-            unaligned: Some(unaligned),
-            ..Named::default()
-        };
+        builtins.align = Some(align);
+        builtins.integer = Some(integer);
+        builtins.widths = widths.map(Some);
+        builtins.byte = Some(byte);
+        builtins.unaligned = Some(unaligned);
         Machine {
             fx,
             integer,
@@ -527,8 +524,7 @@ impl Machine {
     /// types `scope`, each closed: `None` where the kernel states none.
     fn laid_under(&self, scope: &[TermId], ty: TermId) -> Option<(u64, u64)> {
         let info = self.fx.info();
-        let mut kernel =
-            Kernel::new(&self.fx.b.store, &self.fx.b.signature, &info).knowing(self.fx.named);
+        let mut kernel = Kernel::new(&self.fx.b.store, &self.fx.b.signature, &info);
         let mut cx = Context::new();
         for &local in scope {
             let ty = eval(&mut kernel, cx.env(), local).unwrap_or_else(|no| panic!("{no:?}"));
@@ -560,8 +556,7 @@ impl Machine {
         let number = self.fx.lit(number);
         let goal = self.fx.eq_of(nat, measured, number);
         let info = self.fx.info();
-        let mut kernel =
-            Kernel::new(&self.fx.b.store, &self.fx.b.signature, &info).knowing(self.fx.named);
+        let mut kernel = Kernel::new(&self.fx.b.store, &self.fx.b.signature, &info);
         let mut cx = Context::new();
         for &local in scope {
             let ty = eval(&mut kernel, cx.env(), local).unwrap_or_else(|no| panic!("{no:?}"));
@@ -797,12 +792,17 @@ fn the_size_and_the_alignment_of_any_other_type_are_atoms() {
 }
 
 #[test]
-fn a_kernel_told_no_name_reads_an_alignment_as_an_atom() {
+fn a_signature_with_no_entry_leaves_an_alignment_an_atom() {
     // The signature names `size` and has no entry for `align`, `Integer`,
-    // `Byte` or `Unaligned`: a kernel that is told none of them reads the
-    // layout of `u64` and of an address alone.
+    // `Byte` or `Unaligned`: the kernel reads of it the layout of `u64`
+    // and of an address alone.
     let mut m = Machine::new();
-    m.fx.named = Named::default();
+    let builtins = m.fx.b.signature.builtins_mut();
+    builtins.align = None;
+    builtins.integer = None;
+    builtins.widths = [None; 4];
+    builtins.byte = None;
+    builtins.unaligned = None;
     let word = m.unsigned(3);
     assert_eq!(m.laid(word), None);
     let byte = m.byte();

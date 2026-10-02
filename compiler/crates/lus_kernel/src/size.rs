@@ -37,14 +37,15 @@ pub fn no_size(
 
 /// True when a declared type has a size: it is one of the types whose layout
 /// the backend gives, `u64` and `Ref`, one word whatever it points to
-/// (`lang.md` 2.2, 2.10, 3.3), and `Integer` and `Byte` where the kernel is
-/// told them (section 5). Every other declared type is a token or an opaque
+/// (`lang.md` 2.2, 2.10, 3.3), and `Integer` and `Byte` (section 5). Every other declared type is a token or an opaque
 /// type, with no bytes the program handles.
 pub fn in_table(kernel: &Kernel, id: GlobalId) -> bool {
     let builtins = kernel.signature.builtins();
-    let named = &kernel.named;
     let id = Some(id);
-    builtins.u64_type == id || builtins.ref_type == id || named.integer == id || named.byte == id
+    builtins.u64_type == id
+        || builtins.ref_type == id
+        || builtins.integer == id
+        || builtins.byte == id
 }
 
 /// True when a field or a binder of type `ty`, with `written` at the head of
@@ -111,7 +112,7 @@ fn judge_type(
         // nothing.
         // `Unaligned(T)` is the layout of `T` at alignment 1 (`lang.md`
         // section 5): it has no size when `T` has none.
-        ValueKind::Global(id, spine) if Some(*id) == kernel.named.unaligned => {
+        ValueKind::Global(id, spine) if Some(*id) == kernel.signature.builtins().unaligned => {
             match spine.as_slice() {
                 [Elim::App(args)] => match args.as_slice() {
                     [of] => Some(judge(kernel, cx, of, known, assumed)?),
@@ -411,7 +412,6 @@ fn lay(
     *left -= 1;
     let depth = depth - 1;
     let builtins = *kernel.signature.builtins();
-    let named = kernel.named;
     let ty = whnf(kernel, ty)?;
     match ty.kind() {
         ValueKind::Array(elem, len) => array_layout(kernel, cx, elem, len, depth, left),
@@ -425,8 +425,8 @@ fn lay(
             match args {
                 // `u64` where the library declares it with no former.
                 [] if id == builtins.u64_type => Ok(Some(Layout::of(WORD, WORD))),
-                [] if id == named.byte => Ok(Some(Layout::of(1, 1))),
-                [_, width] if id == named.integer => {
+                [] if id == builtins.byte => Ok(Some(Layout::of(1, 1))),
+                [_, width] if id == builtins.integer => {
                     let width = whnf(kernel, width)?;
                     let ValueKind::Ctor(ctor, fields) = width.kind() else {
                         return Ok(None);
@@ -434,7 +434,10 @@ fn lay(
                     if !fields.is_empty() {
                         return Ok(None);
                     }
-                    let at = named.widths.iter().position(|known| *known == Some(*ctor));
+                    let at = builtins
+                        .widths
+                        .iter()
+                        .position(|known| *known == Some(*ctor));
                     Ok(at
                         .and_then(|at| u32::try_from(at).ok())
                         .map(|at| Layout::of(1 << at, 1 << at)))
@@ -443,7 +446,7 @@ fn lay(
                 [elem, len] if id == builtins.array => {
                     array_layout(kernel, cx, elem, len, depth, left)
                 }
-                [of] if id == named.unaligned => {
+                [of] if id == builtins.unaligned => {
                     Ok(lay(kernel, cx, of, depth, left)?.map(|inner| Layout {
                         size: inner.size,
                         align: BigUint::from(1u32),

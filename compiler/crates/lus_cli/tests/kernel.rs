@@ -482,3 +482,51 @@ fn the_kernel_admits_what_stands_while_an_atomic_invariant_is_open() {
     let codes = lus_testkit::with_big_stack(|| codes_of("atomic_two", &library, &two));
     assert_eq!(codes, vec!["LUS4024".to_string()]);
 }
+
+/// The library of a `main` that handles its mask (`lang.md` 4.8).
+const MASKS: [(&str, &str); 4] = [
+    ("machine.lus", "pub extern u64: * Type;\n"),
+    (
+        "prelude.lus",
+        "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
+         pub Unit = 0 type { pub Unit };\n",
+    ),
+    ("effects.lus", "pub extern Host: tracked Type;\n"),
+    (
+        "invariant.lus",
+        "(Nat) = std.prelude;\n\
+         pub extern ThreadId: 0 Type;\n\
+         pub extern first: ThreadId;\n\
+         pub extern RootMask: function (thread: ThreadId) -> tracked Type;\n\
+         pub extern Mask: function (thread: ThreadId, bound: Nat) -> tracked Type;\n\
+         pub extern Above: function (thread: ThreadId, bound: Nat) -> tracked Type;\n\
+         pub extern take_mask: tracked function (thread: ThreadId, bound: Nat, root: RootMask(thread))\n\
+         \x20   -> (mask: Mask(thread, bound), above: Above(thread, bound));\n\
+         pub extern give_mask: tracked function (\n\
+         \x20   thread: ThreadId,\n\
+         \x20   bound: Nat,\n\
+         \x20   mask: Mask(thread, bound),\n\
+         \x20   above: Above(thread, bound),\n\
+         ) -> (root: RootMask(thread));\n",
+    ),
+];
+
+/// The `RootMask` of the first thread is in scope in `main` from its first
+/// statement, and `main` may leave it (`lang.md` 4.2, 4.8): the one it was
+/// given, and the one `give_mask` gives back.
+#[test]
+fn the_kernel_lets_main_leave_the_root_mask_of_the_first_thread() {
+    let names = "(Host) = std.effects;\n\
+         (take_mask, give_mask) = std.invariant;\n";
+    let untouched = format!("{names}main = function (host: Host) -> (host) {{\n}};\n");
+    let codes = lus_testkit::with_big_stack(|| codes_of("root_left", &MASKS, &untouched));
+    assert_eq!(codes, Vec::<String>::new());
+    let given_back = format!(
+        "{names}main = function (host: Host) -> (host) {{\n\
+         \x20   take_mask(bound = .Succ(.Zero));\n\
+         \x20   give_mask();\n\
+         }};\n"
+    );
+    let codes = lus_testkit::with_big_stack(|| codes_of("root_given_back", &MASKS, &given_back));
+    assert_eq!(codes, Vec::<String>::new());
+}

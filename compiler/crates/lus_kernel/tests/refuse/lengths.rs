@@ -270,7 +270,7 @@ impl Lists {
                 eq(self.len(t(), taken()), long),
                 true,
             );
-            self.m.fx.named.length_take_any = Some(law);
+            self.m.fx.b.signature.builtins_mut().length_take_any = Some(law);
         }
 
         // length(drop(count, items)) = sub(length(items), count)

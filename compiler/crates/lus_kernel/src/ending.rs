@@ -202,7 +202,11 @@ pub(crate) fn parts(store: &TermStore, signature: &Signature, term: Term) -> Opt
 /// of a telescope it holds, each under the binders before its own. A default
 /// is a term the call runs in place of an argument left out, so it stands
 /// where a term of the body does (`lang.md` 2.3).
-fn parts_and_defaults(store: &TermStore, signature: &Signature, term: Term) -> Option<Vec<Part>> {
+pub(crate) fn parts_and_defaults(
+    store: &TermStore,
+    signature: &Signature,
+    term: Term,
+) -> Option<Vec<Part>> {
     let mut out = parts(store, signature, term)?;
     let telescope = match term {
         Term::Pi(id, ..) | Term::Lam(id, _) | Term::TupleTy(id, _) => Some(id),

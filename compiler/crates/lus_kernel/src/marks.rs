@@ -29,7 +29,7 @@ use std::collections::BTreeMap;
 
 use lus_core::check::Kind;
 use lus_core::ids::{
-    Class, CtorId, FixId, GlobalId, Ix, Lvl, MatchId, Origin, TelescopeId, TermId,
+    Class, CtorId, FixId, GlobalId, Ix, LetId, Lvl, MatchId, Origin, TelescopeId, TermId,
 };
 use lus_core::term::{Binder, FixKind, Form, PiClass, Range, Term};
 
@@ -39,7 +39,7 @@ use crate::matching::{self, Fit};
 use crate::size;
 use crate::typing::{self, Closedness, Context, Local};
 use crate::value::{Closure, Env, Telescope, Value, ValueKind};
-use crate::{Kernel, Refusal, Why};
+use crate::{Kernel, Refusal, Why, root};
 
 /// Checks the uses of every binder of the global `id` against the classes of
 /// their types (`Why::Marks`, `Why::Capture`), and its entry in the table of
@@ -700,7 +700,31 @@ struct Walk<'k, 'a> {
     /// The tracked functions typing met in the global being checked. Each is
     /// counted apart, so the walk passes over it where it stands.
     tracked: Vec<(TermId, Context)>,
+    /// The binding around the body of `main` that puts the `RootMask` of
+    /// the first thread in scope, when the global being checked has one
+    /// (`lang.md` 4.8).
+    root_binding: Option<LetId>,
+    /// True inside the body of that binding and outside any function
+    /// written there: what `main` holds at its `}`, where the `RootMask` of
+    /// the first thread may be left (`lang.md` 4.2).
+    leaves_root: bool,
 }
+
+/// What a value that has no use holds, where `main` may leave the
+/// `RootMask` of the first thread (`lang.md` 4.2).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Left {
+    /// Nothing that has to be used.
+    Nothing,
+    /// A `RootMask` of the first thread, and nothing else that has to be
+    /// used.
+    Root,
+    /// Something that has to be used.
+    Owed,
+}
+
+/// How deep a record is read for the `RootMask`s it holds.
+const LEFT_DEPTH: u32 = 32;
 
 impl<'k, 'a> Walk<'k, 'a> {
     fn new(kernel: &'k mut Kernel<'a>) -> Self {
@@ -709,6 +733,8 @@ impl<'k, 'a> Walk<'k, 'a> {
             runs: BTreeMap::new(),
             kind: Kind::Runs,
             tracked: Vec::new(),
+            root_binding: None,
+            leaves_root: false,
         }
     }
 
@@ -825,7 +851,9 @@ impl<'k, 'a> Walk<'k, 'a> {
                 if erased || by_type == Some(Kind::Tracked) {
                     return Err(self.refuse(place, Why::Erased));
                 }
+                self.root_binding = root::binding_of_main(self.kernel, id)?;
                 self.count(&Scope::default(), body, Class::Many)?;
+                self.root_binding = None;
             }
         }
         for (term, cx) in self.tracked.clone() {
@@ -1125,10 +1153,21 @@ impl<'k, 'a> Walk<'k, 'a> {
                 let value = eval(self.kernel, scope.typing.env(), data.value)?;
                 let lvl = scope.depth();
                 let inner = scope.push(ty.clone(), Some(value), Bound::Value(class));
+                // The binding around the body of `main` binds the `RootMask`
+                // of the first thread, and from there on `main` may leave
+                // one (`lang.md` 4.2, 4.8).
+                let outer = self.leaves_root;
+                if self.root_binding == Some(id) {
+                    if !root::is_first_root(self.kernel, scope.depth(), &ty)? {
+                        return Err(self.refuse(at, Why::Root));
+                    }
+                    self.leaves_root = true;
+                }
                 let mut body = self.count(&inner, data.body, scale)?;
                 // An owned binding that nothing uses is refused at the
                 // binding (`lang.md` 1.2).
-                self.check_binder(&mut body, lvl, Limit::of(class), at)?;
+                self.check_binder(&inner, &mut body, lvl, Limit::of(class), at)?;
+                self.leaves_root = outer;
                 let value = self.count(scope, data.value, times(scale, runs))?;
                 Ok(value.then(body))
             }
@@ -1401,13 +1440,18 @@ impl<'k, 'a> Walk<'k, 'a> {
             }
             None => None,
         };
+        // Only `main` itself leaves the `RootMask` of the first thread: a
+        // function written in it gives back what it took or made
+        // (`lang.md` 4.2).
+        let leaves = std::mem::replace(&mut self.leaves_root, false);
         let mut flow = self.count(&inner, body, self.body_scale())?;
         let mut recursive = false;
         if let Some(lvl) = itself {
             let (returns, never) = flow.take(lvl);
             recursive = returns.as_ref().is_some_and(used) || never.as_ref().is_some_and(used);
         }
-        self.check_binders(&mut flow, base, &classes, at)?;
+        self.check_binders(&inner, &mut flow, base, &classes, at)?;
+        self.leaves_root = leaves;
         self.check_captures(scope, &flow)?;
         let mut flow = flow.captured();
         if recursive {
@@ -1459,7 +1503,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         inner = inner.push(ty, None, Bound::Loop);
         let mut flow = self.count(&inner, data.body, self.body_scale())?;
         flow.take(itself);
-        self.check_binders(&mut flow, base, &classes, at)?;
+        self.check_binders(&inner, &mut flow, base, &classes, at)?;
         let mut out = flow.captured().times(Class::Many).times(scale);
         let state = Telescope::of_term(scope.typing.env().clone(), data.telescope);
         let holder = Holder::Function(self.kind);
@@ -1605,7 +1649,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             let base = scope.depth();
             let inner = self.open_hypotheses(&inner, branch.hypotheses, &mut classes)?;
             let mut flow = self.count(&inner, branch.body, scale)?;
-            self.check_binders(&mut flow, base, &classes, at)?;
+            self.check_binders(&inner, &mut flow, base, &classes, at)?;
             if takes_apart && let Root::Path(lvl, path) = &root {
                 let taken = self.use_path(scope, *lvl, path, Count::at(scale), scrutinee_at)?;
                 flow = Flow::of(taken).then(flow);
@@ -1675,9 +1719,11 @@ impl<'k, 'a> Walk<'k, 'a> {
 
     /// Checks the binders bound from the level `base` on, each of the class
     /// in `classes`, against their uses, innermost first, and takes them out
-    /// of the counts. `place` is where a binder that is never used stands.
+    /// of the counts. `scope` has them in scope, and `place` is where a
+    /// binder that is never used stands.
     fn check_binders(
         &mut self,
+        scope: &Scope,
         flow: &mut Flow,
         base: Lvl,
         classes: &[Class],
@@ -1686,29 +1732,133 @@ impl<'k, 'a> Walk<'k, 'a> {
         for (number, class) in classes.iter().enumerate().rev() {
             let offset = u32::try_from(number).unwrap_or(u32::MAX);
             let lvl = Lvl(base.0.saturating_add(offset));
-            self.check_binder(flow, lvl, Limit::of(*class), place)?;
+            self.check_binder(scope, flow, lvl, Limit::of(*class), place)?;
         }
         Ok(())
     }
 
     /// Checks one binder against its uses (`lang.md` 1.1) and takes it out
-    /// of the counts.
+    /// of the counts. `scope` has the binder in scope. Where `main` may
+    /// leave the `RootMask` of the first thread, what is left unused is
+    /// read again by its type (`lang.md` 4.2).
     fn check_binder(
         &mut self,
+        scope: &Scope,
         flow: &mut Flow,
         lvl: Lvl,
         limit: Limit,
         place: Origin,
     ) -> Result<(), Refusal> {
         let (returns, never) = flow.take(lvl);
-        let blame = returns
-            .as_ref()
-            .and_then(|tree| misfit(tree, limit, true))
-            .or_else(|| never.as_ref().and_then(|tree| misfit(tree, limit, false)));
+        let mut blame = returns.as_ref().and_then(|tree| misfit(tree, limit, true));
+        if blame.is_some()
+            && self.leaves_root
+            && let Some(tree) = &returns
+        {
+            blame = self.misfit_but_roots(scope, lvl, tree, limit, place)?;
+        }
+        let blame = blame.or_else(|| never.as_ref().and_then(|tree| misfit(tree, limit, false)));
         match blame {
             Some(at) => Err(self.refuse(known(at, place), Why::Marks)),
             None => Ok(()),
         }
+    }
+
+    /// [`misfit`] on the paths that return of the binder at `lvl`, where a
+    /// value of type `RootMask(first)` may have no use (`lang.md` 4.2, 4.8):
+    /// the binder itself, or a field of the record it holds.
+    fn misfit_but_roots(
+        &mut self,
+        scope: &Scope,
+        lvl: Lvl,
+        tree: &Tree,
+        limit: Limit,
+        at: Origin,
+    ) -> Result<Option<Origin>, Refusal> {
+        let (Some(local), Some(value), Some(bound)) = (
+            scope.typing.at_level(lvl),
+            scope.value(lvl),
+            scope.bound(lvl),
+        ) else {
+            return Err(self.refuse(at, Why::Malformed));
+        };
+        let ty = local.ty.clone();
+        let node = self.node(&ty, value)?;
+        self.misfit_left(scope, tree, limit, &node, bound.class(), at)
+    }
+
+    fn misfit_left(
+        &mut self,
+        scope: &Scope,
+        tree: &Tree,
+        limit: Limit,
+        node: &Node,
+        whole: Class,
+        at: Origin,
+    ) -> Result<Option<Origin>, Refusal> {
+        match tree {
+            Tree::Leaf(uses) => {
+                if let Some(blame) = misfit(tree, limit, false) {
+                    return Ok(Some(blame));
+                }
+                let unused = limit == Limit::One && uses.least == Count::Zero;
+                if !unused
+                    || self.may_be_left(scope, node, whole, limit, LEFT_DEPTH, at)? == Left::Root
+                {
+                    return Ok(None);
+                }
+                Ok(Some(uses.unused_at))
+            }
+            Tree::Node(children) => {
+                for child in children {
+                    let field = self.child(node, child.field, at)?;
+                    let limit = limit.times(child.class);
+                    let blame =
+                        self.misfit_left(scope, &child.tree, limit, &field, child.class, at)?;
+                    if blame.is_some() {
+                        return Ok(blame);
+                    }
+                }
+                Ok(None)
+            }
+        }
+    }
+
+    /// Whether a value at `node`, held at `whole` with the limit `limit`
+    /// and used nowhere, may be left by `main`: it is a `RootMask` of the
+    /// first thread, or a record that holds one and each of whose other
+    /// fields has nothing to use (`lang.md` 2.10, 4.2).
+    fn may_be_left(
+        &mut self,
+        scope: &Scope,
+        node: &Node,
+        whole: Class,
+        limit: Limit,
+        depth: u32,
+        at: Origin,
+    ) -> Result<Left, Refusal> {
+        if limit != Limit::One {
+            return Ok(Left::Nothing);
+        }
+        if root::is_first_root(self.kernel, scope.depth(), &node.ty)? {
+            return Ok(Left::Root);
+        }
+        if depth == 0 {
+            return Ok(Left::Owed);
+        }
+        let Some(shape) = self.shape(scope, node, whole, at)? else {
+            return Ok(Left::Owed);
+        };
+        let mut found = Left::Owed;
+        for (field, held) in shape {
+            let child = self.child(node, field, at)?;
+            match self.may_be_left(scope, &child, held, limit.times(held), depth - 1, at)? {
+                Left::Owed => return Ok(Left::Owed),
+                Left::Root => found = Left::Root,
+                Left::Nothing => {}
+            }
+        }
+        Ok(found)
     }
 
     // ---- paths ------------------------------------------------------------

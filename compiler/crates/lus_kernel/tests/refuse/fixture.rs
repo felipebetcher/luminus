@@ -25,7 +25,7 @@ use lus_core::testing::Builder;
 use lus_kernel::class::erased_by_type;
 use lus_kernel::eval::eval;
 use lus_kernel::value::Env;
-use lus_kernel::{Kernel, Named, Refusal, Why, check_knowing};
+use lus_kernel::{Kernel, Refusal, Why, check_named};
 
 /// The place of the one term a test breaks a rule with.
 pub const HERE: u32 = 1;
@@ -71,9 +71,6 @@ pub struct Fx {
     pub acc_type: TypeConId,
     /// `acc(below)`, its one constructor.
     pub acc: CtorId,
-    /// The declarations the kernel is told beside the builtins: none, until
-    /// a test names one.
-    pub named: Named,
     order: Vec<GlobalId>,
     erased: Vec<bool>,
     /// The globals whose erased entry the test states as it is, even where
@@ -344,7 +341,6 @@ impl Fx {
             u64,
             acc_type,
             acc,
-            named: Named::default(),
             order,
             erased,
             pinned: Vec::new(),
@@ -620,13 +616,12 @@ impl Fx {
         }
         // `self` is the name of the value of a some-type (`lang.md` 2.3).
         let some_value = |name| self.b.text(name) == SOME_VALUE;
-        check_knowing(
+        check_named(
             &self.b.store,
             &self.b.signature,
             &settled,
             &self.order,
             &some_value,
-            self.named,
         )
     }
 

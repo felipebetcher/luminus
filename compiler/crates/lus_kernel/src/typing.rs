@@ -18,6 +18,7 @@ use std::rc::Rc;
 use lus_core::check::Kind;
 use lus_core::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, Lvl, MatchId};
 use lus_core::ids::{Origin, TelescopeId, TermId, TypeConId};
+use lus_core::integer::{IntegerType, Sign, Width};
 use lus_core::signature::GlobalKind;
 use lus_core::term::Written;
 use lus_core::term::{Binder, FixKind, Form, PiClass, Range, SortClass, Term, Unfold};
@@ -394,9 +395,7 @@ fn type_of_term(
             Some(nat) => Ok(Value::new(ValueKind::TypeCon(nat, Vec::new()))),
             None => Err(kernel.refuse(at, Why::Malformed)),
         },
-        // The kernel has no rule yet for a literal of an integer type that
-        // is not `u64` (`lang.md` 2.11).
-        Term::Integer(..) => Err(kernel.refuse(at, Why::NotBuilt)),
+        Term::Integer(ty, bits) => integer_type(kernel, ty, bits, at),
         Term::U64(_) => match kernel.signature.builtins().u64_type {
             Some(machine) => Ok(Value::new(ValueKind::Global(machine, Vec::new()))),
             None => Err(kernel.refuse(at, Why::Malformed)),
@@ -1517,6 +1516,7 @@ pub fn is_value_form(
         };
         match node {
             Term::U64(_)
+            | Term::Integer(..)
             | Term::Nat(_)
             | Term::Str(_)
             | Term::Lam(..)
@@ -1780,6 +1780,35 @@ fn match_type(
 /// the `Pi`. The `Fix` has that `Pi`, except a loop with no binder, which is
 /// its result where it is written (`lang.md` 2.14). An opaque `Fix` stands
 /// only in a definition that may not end (`lang.md` 2.8).
+/// The type of a literal of an integer type: `Integer(sign, width)` at the
+/// constructors of its sign and of its width (`lang.md` 2.11). Its bits are
+/// zero above the width, since a literal fits its type (`lang.md` 2.12): one
+/// with a bit above is no literal of that type.
+fn integer_type(kernel: &Kernel, ty: IntegerType, bits: u64, at: Origin) -> Result<Value, Refusal> {
+    let width = ty.width.bits();
+    if width < u64::BITS && bits >> width != 0 {
+        return Err(kernel.refuse(at, Why::Malformed));
+    }
+    let builtins = kernel.signature.builtins();
+    let sign = match ty.sign {
+        Sign::Unsigned => builtins.unsigned,
+        Sign::Signed => builtins.signed,
+    };
+    let width = Width::ALL
+        .iter()
+        .position(|width| *width == ty.width)
+        .and_then(|at| builtins.widths.get(at).copied().flatten());
+    let (Some(integer), Some(sign), Some(width)) = (builtins.integer, sign, width) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let key = |ctor| Value::new(ValueKind::Ctor(ctor, Vec::new()));
+    let keys = vec![key(sign), key(width)];
+    Ok(Value::new(ValueKind::Global(
+        integer,
+        vec![Elim::App(keys)],
+    )))
+}
+
 fn fix_type(kernel: &mut Kernel, cx: &Context, id: FixId, at: Origin) -> Result<Value, Refusal> {
     let Some(data) = kernel.store.fix_data(id) else {
         return Err(kernel.refuse(at, Why::Malformed));

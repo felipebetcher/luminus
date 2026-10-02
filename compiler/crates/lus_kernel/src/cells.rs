@@ -602,7 +602,7 @@ fn read_law(kernel: &mut Kernel, depth: Lvl, law: Law) -> Result<bool, Refusal> 
             &[Of::Type, Of::Items, Of::Nat, Of::Fits],
         ),
         Law::TakeAny => (
-            kernel.named.length_take_any,
+            builtins.length_take_any,
             builtins.take,
             &[Of::Type, Of::Items, Of::Nat],
         ),

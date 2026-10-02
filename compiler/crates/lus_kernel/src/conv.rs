@@ -282,6 +282,11 @@ fn structural(
         }
         (V::Ctor(..), V::Ctor(..)) => Ok(Answer::Different),
         (V::U64(one), V::U64(other)) => Ok(Answer::of(one == other)),
+        // Two literals of an integer type are one when their types and
+        // their bits are (`lang.md` 2.11).
+        (V::Integer(ty, one), V::Integer(also, other)) => {
+            Ok(Answer::of(ty == also && one == other))
+        }
         (V::Str(one), V::Str(other)) => Ok(Answer::of(one == other)),
         (V::Var(one, s), V::Var(other, t)) => {
             if one != other {
@@ -662,6 +667,28 @@ mod tests {
         let two = Value::new(ValueKind::U64(2));
         assert_eq!(conv(&mut kernel, Lvl(0), &one, &also), Ok(true));
         assert_eq!(conv(&mut kernel, Lvl(0), &one, &two), Ok(false));
+    }
+
+    #[test]
+    fn literals_of_an_integer_type_convert_by_type_and_bits() {
+        use lus_core::integer::{IntegerType, Sign, Width};
+        let program = Program::new();
+        let mut kernel = program.kernel();
+        let of =
+            |sign, width, bits| Value::new(ValueKind::Integer(IntegerType { sign, width }, bits));
+        let one = of(Sign::Signed, Width::W8, 1);
+        let same = of(Sign::Signed, Width::W8, 1);
+        assert_eq!(conv(&mut kernel, Lvl(0), &one, &same), Ok(true));
+        let other_bits = of(Sign::Signed, Width::W8, 2);
+        assert_eq!(conv(&mut kernel, Lvl(0), &one, &other_bits), Ok(false));
+        let other_sign = of(Sign::Unsigned, Width::W8, 1);
+        assert_eq!(conv(&mut kernel, Lvl(0), &one, &other_sign), Ok(false));
+        let other_width = of(Sign::Signed, Width::W16, 1);
+        assert_eq!(conv(&mut kernel, Lvl(0), &one, &other_width), Ok(false));
+        // A literal of `u64` written apart is no literal of an integer type.
+        let word = Value::new(ValueKind::U64(1));
+        let wide = of(Sign::Unsigned, Width::W64, 1);
+        assert_eq!(conv(&mut kernel, Lvl(0), &word, &wide), Ok(false));
     }
 
     #[test]

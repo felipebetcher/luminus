@@ -787,6 +787,7 @@ impl Walk<'_, '_> {
             | ValueKind::Ctor(..)
             | ValueKind::Nat(_)
             | ValueKind::U64(_)
+            | ValueKind::Integer(..)
             | ValueKind::Str(_)
             | ValueKind::Part(..)
             | ValueKind::FieldAt(..)

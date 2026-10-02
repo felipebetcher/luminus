@@ -318,9 +318,9 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
             None => return Err(kernel.refuse(at, Why::Malformed)),
         },
         Term::U64(number) => Value::new(ValueKind::U64(number)),
-        // The kernel has no rule yet for a literal of an integer type that
-        // is not `u64` (`lang.md` 2.11).
-        Term::Integer(..) => return Err(kernel.refuse(at, Why::NotBuilt)),
+        // A literal of an integer type is a value as it stands
+        // (`lang.md` 2.11).
+        Term::Integer(ty, bits) => Value::new(ValueKind::Integer(ty, bits)),
         Term::Str(id) => Value::new(ValueKind::Str(id)),
         Term::Decided(id) => Value::new(ValueKind::Decided(id, Vec::new())),
     };
@@ -827,6 +827,7 @@ fn subst_kind(
         ValueKind::Sort(..)
         | ValueKind::Nat(_)
         | ValueKind::U64(_)
+        | ValueKind::Integer(..)
         | ValueKind::Str(_)
         | ValueKind::Part(..)
         | ValueKind::Bytes(_)
