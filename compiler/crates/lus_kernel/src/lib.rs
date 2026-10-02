@@ -29,6 +29,7 @@ pub mod marks;
 pub mod matching;
 pub mod objective;
 pub mod positivity;
+pub mod root;
 pub mod size;
 pub mod strict;
 pub mod typing;
@@ -184,6 +185,9 @@ pub enum Why {
     /// a second instruction, another call that runs, a `match` on a value in
     /// the program, a loop, or the frame of a local cell (`lang.md` 4.8).
     Atomic,
+    /// The `RootMask` of the first thread is mentioned other than as the
+    /// value of the binding around the body of `main` (`lang.md` 4.2, 4.8).
+    Root,
 }
 
 impl fmt::Display for Why {
@@ -222,6 +226,7 @@ impl fmt::Display for Why {
             Why::Mend => "a mend is given a piece that the cut of its content does not give",
             Why::NoPart => "a content that holds a token with no part is cut below part 1",
             Why::Atomic => "more than one instruction runs while an atomic invariant is open",
+            Why::Root => "the root mask of the first thread is mentioned outside the start of main",
         };
         out.write_str(text)
     }
@@ -341,7 +346,8 @@ impl<'a> Kernel<'a> {
 ///
 /// Each global goes through typing (with its `match`es, holes and joins, and
 /// the type former it is bound to, whose class is checked there), then
-/// positivity and ending, its entry in the table of actions, then the uses of
+/// positivity and ending, its entry in the table of actions, the mentions of
+/// the `RootMask` of the first thread, then the uses of
 /// every binder by class and the rule of an atomic invariant, and stops at
 /// its first refusal. Typing runs over every global before the rest, since
 /// the rules of recursion of a cycle read what typing learned in the
@@ -448,7 +454,8 @@ fn check_types(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Positivity, recursion and ending, the table of actions, then marks, then
+/// Positivity, recursion and ending, the table of actions, the mentions of
+/// the `RootMask` of the first thread, then marks, then
 /// what stands while an atomic invariant is open, of one global that typing
 /// accepted. It stops at the first refusal.
 fn check_rest(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Result<(), Refusal> {
@@ -469,6 +476,12 @@ fn check_rest(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Res
     let acted = action::check_action(kernel, cycles, id);
     kernel.cache.clear();
     acted?;
+    let rooted = root::check_root(kernel, id);
+    kernel.cache.clear();
+    rooted?;
+    if let Some(type_con) = bound_type_con(kernel, id) {
+        root::check_former_root(kernel, type_con)?;
+    }
     marks::check_marks(kernel, id)?;
     atomic::check_atomic(kernel, id)
 }
@@ -546,7 +559,8 @@ fn check_former(kernel: &mut Kernel, global: GlobalId, type_con: TypeConId) -> R
     let checked = positivity::check_positivity(kernel, type_con);
     kernel.cache.clear();
     checked?;
-    ending::check_former_ending(kernel, type_con)
+    ending::check_former_ending(kernel, type_con)?;
+    root::check_former_root(kernel, type_con)
 }
 
 /// What the type and the body of a global mention: the globals, and the type
@@ -720,6 +734,7 @@ mod tests {
             Why::Mend,
             Why::NoPart,
             Why::Atomic,
+            Why::Root,
         ];
         let mut counted = 0;
         for why in &all {
@@ -756,10 +771,11 @@ mod tests {
                 | Why::Cut
                 | Why::Mend
                 | Why::NoPart
-                | Why::Atomic => 1,
+                | Why::Atomic
+                | Why::Root => 1,
             };
         }
-        assert_eq!(counted, 33);
+        assert_eq!(counted, 34);
         all
     }
 
