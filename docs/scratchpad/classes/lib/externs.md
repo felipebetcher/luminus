@@ -12,14 +12,13 @@ monomorphization, and uses the layout of `T`. `n` is erased.
 A key, `order: const Order`, is not in a row either: nothing is passed, and its
 value chooses the instruction (`lang.md` 2.15).
 
+`cells: 0 Array(T, n)` is the content of an array, erased: it is not in a row.
+
 ## Declared types in the program
 
 | Type | File | Class | Layout |
 |---|---|---|---|
-| `u8`, `i8` | `machine.lus` | `*` | one byte |
-| `u16`, `i16` | `machine.lus` | `*` | two bytes |
-| `u32`, `i32` | `machine.lus` | `*` | four bytes; `i32` is C's `int` |
-| `u64`, `i64` | `machine.lus` | `*` | eight bytes |
+| `Integer(sign, width)` | `machine.lus` | `*` | as many bits as `width`, whatever `sign` is: one, two, four or eight bytes. `u8` to `i64` are its eight definitions, and `i32` is C's `int` |
 | `Ref(T)` | `memory.lus` | `*` | one word, never zero, whatever `T` is |
 | `Array(T, n)` | `prelude.lus` | `1`, and the class of `T` by a rule of the checker | `n` times the layout of `T`, at the alignment of `T` |
 | `Str` | `effects.lus` | `*` | no size of its own: held behind a `Ref`, and `Ref(Str)` is `char *` |
@@ -29,10 +28,12 @@ value chooses the instruction (`lang.md` 2.15).
 
 ## `machine.lus`
 
-Each has the keys `sign` and `width`, and is lowered once for each pair that
-the program reaches. `W` is `Integer(sign, width)`, the type of that pair.
-`widen` and `narrow` have `sign`, `from` and `to`: `F` is `Integer(sign,
-from)` and `G` is `Integer(sign, to)`.
+Each has the keys `sign` and `width`, found from the type of an operand, and
+is lowered once for each pair that the program reaches. `W` is `Integer(sign,
+width)`, the type of that pair. A conversion has four keys, and is lowered once
+for each two pairs that the program reaches: `F` is `Integer(from_sign,
+from_width)`, the type of the source, and `G` is `Integer(sign, width)`, the
+type of the target.
 
 | Extern | Binders in the program | Gives back in the program | What runs |
 |---|---|---|---|
@@ -58,9 +59,9 @@ from)` and `G` is `Integer(sign, to)`.
 | `rem_checked` | `a: W`, `b: W` | `Result((remainder: W), _)`, as above | the same compares, and a remainder |
 | `shl_checked` | `a: W`, `b: W` | `Result((result: W), _)`, as above | a compare of `b` with the width, unsigned, and a shift left |
 | `shr_checked` | `a: W`, `b: W` | `Result((result: W), _)`, as above | a compare of `b` with the width, unsigned, and a shift right |
-| `widen` | `x: F` | `wide: G` | a zero extension on an unsigned type, a sign extension on a signed one |
-| `narrow` | `x: F` | `small: G` | a truncation |
-| `narrow_checked` | `x: F` | `Result((small: G), _)`, as above | a truncation, an extension back and a compare with `x` |
+| `convert` | `x: F` | `to: G` | to a wider `G`, a zero extension where `F` is unsigned and a sign extension where it is signed; to a narrower `G`, a truncation; to a `G` of the same width, nothing |
+| `convert_checked` | `x: F` | `Option((to: G))`: a tag, and `to: G` under `.Some` | what `convert` runs, and the compares of `x` with the bounds of `G` that `F` may pass |
+| `convert_wrap` | `x: F` | `to: G` | what `convert` runs: the bits of `x`, cut to the width of `G` or extended to it by the sign of `F` |
 
 ## `memory.lus`
 
@@ -113,7 +114,7 @@ tokens.
 
 | Extern | Type arguments | Binders in the program | Gives back in the program | What runs |
 |---|---|---|---|---|
-| `spawn` | `S: Type`, `R: function (state: S) -> Type` | `state: S`, `run`: a code address | `Result(Thread(R(state)), S)`: a tag, the handle under `.Ok`, and the fields in the program of the state under `.Error` | a `malloc` of one block for the state and the result, and `pthread_create`; where either fails, the block is freed and the state comes back |
+| `spawn` | `S: Type`, `R: function (state: S) -> Type` | `state: S`, `run`: a code address | `Result(Thread(R(state)), (back: S))`: a tag, the handle under `.Ok`, and the fields in the program of the state under `.Error` | a `malloc` of one block for the state and the result, and `pthread_create`; where either fails, the block is freed and the state comes back |
 | `join` | `R: Type` | `thread: Thread(R)` | the fields in the program of `R` | `pthread_join`, a load of the result, and a `free` of the block |
 
 The function that `spawn` runs takes `state: S` in the program and gives back
@@ -157,14 +158,15 @@ its `value` is one the program computed.
 
 ## Externs with no row
 
-- Erased functions: `depth` of `prelude.lus`; `nat`, `int`, `nat_bound`,
-  `int_bound_low`, `int_bound_high`, `nat_inj`, `int_inj` of `machine.lus`; `part_sum`, `part_half`, `part_of`, `array_len`,
-  `at_cell`, `at_offset`, `offset_of_offset`, `cell_of_offset`,
-  `offset_whole`, `with_address_same`, `with_address_twice`, `size` of
-  `memory.lus`; `join`, `view` of `atomic.lus`;
-  `piece`, `value_number`, `to_bytes`, `bytes_len`, `from_bytes`,
-  `from_to_bytes`, `value_at_bytes_of`, `bytes_of_value_at`,
-  `aligned_bytes`, `unaligned_size`, `unaligned_at` of `bytes.lus`.
+- Erased functions: `depth` of `prelude.lus`; `nat`, `int`, `int_nat`,
+  `nat_bound`, `int_bound_low`, `int_bound_high`, `nat_inj`, `int_inj` of
+  `machine.lus`; `part_sum`, `part_half`, `part_of`, `array_len`, `at_cell`,
+  `at_offset`, `offset_of_offset`, `cell_of_offset`, `offset_whole`,
+  `with_address_same`, `with_address_twice`, `size`, `align` of `memory.lus`;
+  `join`, `view` of `atomic.lus`; `piece`, `value_number`, `to_bytes`,
+  `bytes_len`, `from_bytes`, `from_to_bytes`, `value_at_bytes_of`,
+  `bytes_of_value_at`, `bytes_of_address`, `unaligned_size`,
+  `unaligned_align` of `bytes.lus`.
 - Tracked functions: `leak`, `split_alloc`, `join_alloc`, `forget`,
   `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `cut`, `mend`,
   `as_cell`, `as_array`, `freeze`, `thaw`, `bounded`, `apart`,
@@ -178,16 +180,15 @@ its `value` is one the program computed.
   `pending_unpair`, `released_none`, `released_at`, `released_view`,
   `released_objective`, `released_pair`, `released_unpair`, `share`,
   `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`,
-  `turn_last` of `atomic.lus`; `make`, `cut`, `join`, `valid`, `update` of
-  `ghost.lus`; `new` of `prophecy.lus`; `as_bytes`, `as_value`, `as_uninit`
+  `turn_last` of `atomic.lus`; `make`, `cut`, `join`, `valid`, `update`,
+  `forget` of `ghost.lus`; `new` of `prophecy.lus`; `as_bytes`, `as_value`, `as_uninit`
   of `bytes.lus`.
 - Functions that only the checker runs, since their result is `const`:
   `static`, `checker_heap`, `close_checker_heap` of `memory.lus`. A call of
   `static` leaves a data symbol that holds the value the cell starts with.
 - Types and values with no bytes: `NoSize`, `Splits`, `Objective` of
   `prelude.lus`; `Part`, `PartLe`, `PartLt`, `Access`, `Frozen`, `Shell`,
-  `Region`, `heap`, `libc`, `Heap`, `Alloc`, `Aligned`, `Exposed` of
-  `memory.lus`; `Device` of `device.lus`; `Host` of `effects.lus`; `Trade`
+  `Region`, `heap`, `libc`, `Heap`, `Alloc`, `Exposed` of `memory.lus`; `Device` of `device.lus`; `Host` of `effects.lus`; `Trade`
   of `trade.lus`; `Name`, `Own` of `ghost.lus`; `Prophecy` of
   `prophecy.lus`; `ThreadId`,
   `first`, `Invariant`, `Stake`, `Permanent`, `RootMask`, `Mask`, `Above`,
