@@ -544,6 +544,17 @@ fn ask_sorts(
     let mut expected = expected.clone();
     loop {
         let normal = whnf(kernel, &expected)?;
+        // A block gives what its last expression gives: a `match` after
+        // bindings, as one whose scrutinee is a call bound in front of it,
+        // stands where the block does (`lang.md` 2.7).
+        let (last, bound) = under_bindings(kernel, term);
+        if bound > 0 {
+            if !matches!(normal.kind(), ValueKind::Sort(..)) {
+                return Ok(asked);
+            }
+            term = last;
+            depth = Lvl(depth.0.saturating_add(bound));
+        }
         match (normal.kind(), store.term(term)) {
             (ValueKind::Sort(_, sort), Some(Term::Match(id))) if *sort != SortClass::Any => {
                 if kernel.sorts_asked.insert(id, *sort).is_none() {
@@ -578,6 +589,22 @@ fn ask_sorts(
             _ => return Ok(asked),
         }
     }
+}
+
+/// The expression that gives the value of `term`, and how many bindings
+/// stand in front of it: `term` itself and none when it is no binding.
+fn under_bindings(kernel: &Kernel, term: TermId) -> (TermId, u32) {
+    let store = kernel.store;
+    let mut last = term;
+    let mut bound = 0u32;
+    while let Some(Term::Let(id)) = store.term(last) {
+        let Some(data) = store.let_data(id) else {
+            break;
+        };
+        last = data.body;
+        bound = bound.saturating_add(1);
+    }
+    (last, bound)
 }
 
 /// [`check_in`], once the sorts `expected` asks of a `match` are noted.
@@ -643,7 +670,8 @@ fn class_fits_step(
         ValueKind::Sort(_, sort) if *sort != SortClass::Any => {
             // Each branch of a `match` was checked against the sort where
             // the `match` was typed, and its branches may differ in class.
-            if let Some(Term::Match(id)) = kernel.store.term(term)
+            let (last, _) = under_bindings(kernel, term);
+            if let Some(Term::Match(id)) = kernel.store.term(last)
                 && kernel.sorts_asked.get(&id) == Some(sort)
             {
                 return Ok(());
