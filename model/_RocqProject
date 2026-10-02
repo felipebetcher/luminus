@@ -42,6 +42,7 @@ theories/gpfsl/logic/new_delete.v
 theories/gpfsl/logic/proofmode.v
 theories/gpfsl/logic/relacq.v
 theories/ground.v
+theories/bytes.v
 theories/invariants/world.v
 theories/invariants/logic.v
 theories/invariants/plain.v

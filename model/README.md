@@ -221,6 +221,17 @@ of ORC11, whose cell and whose value are its parameters.
   cells. This is the part that is new work and not a change of a rule
   that exists.
 
+What is there: the values and the operators, and no cell holds them yet.
+A literal `LitPiece l k` is byte `k` of the address `l`, and `is_byte`
+holds of poison, of a number below 256 and of a piece below 8. `ByteOp`
+gives byte `k` of a number or of an address, `NumOp` the number of a byte,
+`JoinIntOp` a number from its bytes, and `HighOp` then `JoinRefOp` an
+address from its pieces 7 down to 0, or zero from zeros. The pieces joined
+so far are `LitPiece l (8 + k)`, which is not a byte. `bytes.v` has the
+laws: the bytes of a number joined give the number, the pieces of an
+address joined give the address and nothing else does, and their numbers
+joined give the number of the address when it is below `2^64`.
+
 Then `ty_size` counts bytes, the layout has padding, and the integers
 have a width. Arithmetic by width needs no byte: it is a program over the
 pure operators of the machine, in `widths.v` (see "The integers of every

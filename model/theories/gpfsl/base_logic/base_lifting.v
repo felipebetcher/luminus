@@ -305,6 +305,86 @@ Global Instance pure_eq_addr (l1 l2 : loc) 𝓥 :
            (#(bool_decide (addr l1 = addr l2)) at 𝓥).
 Proof. solve_pure_exec. Qed.
 
+(* The bytes of a word, and the word of its bytes. *)
+Local Hint Resolve byte_num_int byte_num_piece : core.
+
+Global Instance pure_byte_int (z k : Z) 𝓥 :
+  PureExec (0 ≤ k) 1 (BinOp ByteOp #z #k at 𝓥)
+           (#(byte_of z (Z.to_nat k)) at 𝓥).
+Proof. solve_pure_exec. Qed.
+
+Global Instance pure_byte_loc (l : loc) (k : Z) 𝓥 :
+  PureExec (0 ≤ k < 8) 1 (BinOp ByteOp #l #k at 𝓥)
+           (#(LitPiece l (Z.to_nat k)) at 𝓥).
+Proof. solve_pure_exec. Qed.
+
+Global Instance pure_num_int (n : Z) 𝓥 :
+  PureExec (0 ≤ n < 256) 1 (UnOp NumOp #n at 𝓥) (#n at 𝓥).
+Proof.
+  intros ?; apply nsteps_once, pure_base_step_pure_step;
+    constructor; [solve_exec_safe|].
+  simpl; intros; inv_base_step; inv_un_op_eval.
+  repeat case_decide; by simplify_eq.
+Qed.
+
+Global Instance pure_num_piece (l : loc) (k : nat) 𝓥 :
+  PureExec (k < 8)%nat 1 (UnOp NumOp #(LitPiece l k) at 𝓥)
+           (#(byte_of (addr l) k) at 𝓥).
+Proof.
+  intros ?; apply nsteps_once, pure_base_step_pure_step;
+    constructor; [solve_exec_safe|].
+  simpl; intros; inv_base_step; inv_un_op_eval.
+  repeat case_decide; by simplify_eq.
+Qed.
+
+Global Instance pure_join_int_int (z n : Z) 𝓥 :
+  PureExec (0 ≤ n < 256) 1 (BinOp JoinIntOp #z #n at 𝓥)
+           (#(z * 256 + n) at 𝓥).
+Proof.
+  intros ?; apply nsteps_once, pure_base_step_pure_step;
+    constructor; [solve_exec_safe|].
+  simpl; intros; inv_base_step; inv_bin_op_eval.
+  repeat case_decide; by simplify_eq.
+Qed.
+
+Global Instance pure_join_int_piece (z : Z) (l : loc) (k : nat) 𝓥 :
+  PureExec (k < 8)%nat 1 (BinOp JoinIntOp #z #(LitPiece l k) at 𝓥)
+           (#(z * 256 + byte_of (addr l) k) at 𝓥).
+Proof.
+  intros ?; apply nsteps_once, pure_base_step_pure_step;
+    constructor; [solve_exec_safe|].
+  simpl; intros; inv_base_step; inv_bin_op_eval.
+  repeat case_decide; by simplify_eq.
+Qed.
+
+Global Instance pure_high_piece (l : loc) 𝓥 :
+  PureExec True 1 (UnOp HighOp #(LitPiece l 7) at 𝓥)
+           (#(LitPiece l (8 + 7)) at 𝓥).
+Proof. solve_pure_exec. Qed.
+
+Global Instance pure_high_zero 𝓥 :
+  PureExec True 1 (UnOp HighOp #0 at 𝓥) (#0 at 𝓥).
+Proof. solve_pure_exec. Qed.
+
+Global Instance pure_join_ref_piece (l : loc) (k : nat) 𝓥 :
+  PureExec True 1
+           (BinOp JoinRefOp #(LitPiece l (8 + S (S k))) #(LitPiece l (S k)) at 𝓥)
+           (#(LitPiece l (8 + S k)) at 𝓥).
+Proof.
+  intros ?; apply nsteps_once, pure_base_step_pure_step;
+    constructor; [solve_exec_safe; apply BinOpJoinPiece|solve_exec_puredet].
+Qed.
+
+Global Instance pure_join_ref_last (l : loc) 𝓥 :
+  PureExec True 1
+           (BinOp JoinRefOp #(LitPiece l (8 + 1)) #(LitPiece l 0) at 𝓥)
+           (#l at 𝓥).
+Proof. solve_pure_exec. Qed.
+
+Global Instance pure_join_ref_zero 𝓥 :
+  PureExec True 1 (BinOp JoinRefOp #0 #0 at 𝓥) (#0 at 𝓥).
+Proof. solve_pure_exec. Qed.
+
 (* Stateful reductions *)
 Lemma iwp_nd_int E 𝓥 :
   {{{ ▷ seen 𝓥 }}}

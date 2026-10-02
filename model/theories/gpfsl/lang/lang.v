@@ -63,22 +63,81 @@ Lemma with_address_twice l a b :
 Proof. done. Qed.
 
 (** Literals **)
-Inductive lit := | LitPoison | LitLoc (l : loc) | LitInt (n : Z).
+(* [LitPiece l k] with [k] below 8 is byte [k] of the address [l], lowest
+   first: a byte that keeps the block of the address it is a piece of.
+   [LitPiece l (8 + k)] is the pieces from 7 down to [k] of [l], joined: what
+   the making of an address from its pieces holds between two steps. *)
+Inductive lit :=
+  | LitPoison | LitLoc (l : loc) | LitInt (n : Z) | LitPiece (l : loc) (k : nat).
 
 Global Instance lit_inhabited : Inhabited lit := populate LitPoison.
 
+(** A byte: a number below 256, a piece of an address, or poison, the byte
+    that nothing defined. *)
+Definition is_byte (b : lit) : Prop :=
+  match b with
+  | LitPoison => True
+  | LitInt n => 0 ≤ n < 256
+  | LitPiece _ k => (k < 8)%nat
+  | LitLoc _ => False
+  end.
+
+Global Instance is_byte_dec b : Decision (is_byte b).
+Proof. destruct b; simpl; apply _. Defined.
+
+(* Byte [k] of a number, lowest first. *)
+Definition byte_of (z : Z) (k : nat) : Z := (z `div` 256 ^ k) `mod` 256.
+
+Lemma byte_of_range z k : 0 ≤ byte_of z k < 256.
+Proof. rewrite /byte_of. by apply Z.mod_pos_bound. Qed.
+
+(* The number that a byte is: its number, and for a piece that byte of the
+   number of its address. Poison is no number. *)
+Definition byte_num (b : lit) : option Z :=
+  match b with
+  | LitInt n => if decide (0 ≤ n < 256) then Some n else None
+  | LitPiece l k => if decide (k < 8)%nat then Some (byte_of (addr l) k) else None
+  | _ => None
+  end.
+
+Lemma byte_num_int n : 0 ≤ n < 256 → byte_num (LitInt n) = Some n.
+Proof. intros. by rewrite /= decide_True. Qed.
+
+Lemma byte_num_piece l k :
+  (k < 8)%nat → byte_num (LitPiece l k) = Some (byte_of (addr l) k).
+Proof. intros. by rewrite /= decide_True. Qed.
+
+Lemma byte_num_is_byte b n : byte_num b = Some n → is_byte b.
+Proof. destruct b; simpl; try done; by case_decide. Qed.
+
+Lemma byte_num_range b n : byte_num b = Some n → 0 ≤ n < 256.
+Proof.
+  destruct b; simpl; try done; case_decide; try done; intros [= <-]; [done|].
+  apply byte_of_range.
+Qed.
+
 (** Expressions and values. *)
 
-(* [AddrOp] gives the number of an address. *)
-Inductive un_op := | NegOp | MinusUnOp | AddrOp.
+(* [AddrOp] gives the number of an address. [NumOp] gives the number of a
+   byte. [HighOp] starts the making of an address from its bytes, with the
+   highest: of piece 7 of an address it gives the pieces from 7 down to 7,
+   and of the number zero it gives zero. *)
+Inductive un_op := | NegOp | MinusUnOp | AddrOp | NumOp | HighOp.
 
 (* [WithAddrOp] gives the address of the same block that has a given number.
    [AtAddrOp] takes a number and the address it means, and gives the address;
    it has no step where the number is not the number of the address.
-   [EqAddrOp] compares the numbers of two addresses. *)
+   [EqAddrOp] compares the numbers of two addresses.
+   [ByteOp] gives byte [k] of a word: of a number, or of an address.
+   [JoinIntOp] puts the number of one byte more under a number: it makes a
+   number of its bytes, highest first. [JoinRefOp] puts the next piece under
+   the pieces already joined: the pieces from 7 down to 0 of one address make
+   that address, and zeros make the zero. It has no step on the bytes of two
+   addresses, on a piece out of its place, or on a number that is not zero. *)
 Inductive bin_op :=
   | PlusOp | MinusOp | MultOp | ModOp | LeOp | LtOp | EqOp | OffsetOp
-  | WithAddrOp | AtAddrOp | EqAddrOp.
+  | WithAddrOp | AtAddrOp | EqAddrOp
+  | ByteOp | JoinIntOp | JoinRefOp.
 
 Module base.
   (** Base expression language without views *)
@@ -285,7 +344,13 @@ Module base.
   | UnOpMinus z :
       un_op_eval MinusUnOp (LitInt z) (LitInt (-z))
   | UnOpAddr l :
-      un_op_eval AddrOp (LitLoc l) (LitInt (addr l)).
+      un_op_eval AddrOp (LitLoc l) (LitInt (addr l))
+  | UnOpNum b n :
+      byte_num b = Some n → un_op_eval NumOp b (LitInt n)
+  | UnOpHighPiece l :
+      un_op_eval HighOp (LitPiece l 7) (LitPiece l (8 + 7))
+  | UnOpHighZero :
+      un_op_eval HighOp (LitInt 0) (LitInt 0).
 
   Notation memory := (@memory loc lblock_loc val).
   Notation event := (@event loc val).
@@ -373,7 +438,24 @@ Module base.
      read the memory. *)
   | BinOpEqAddr l1 l2 :
       bin_op_eval M EqAddrOp (LitLoc l1) (LitLoc l2)
-                  (lit_of_bool $ bool_decide (addr l1 = addr l2)).
+                  (lit_of_bool $ bool_decide (addr l1 = addr l2))
+  | BinOpByteInt z k :
+      0 ≤ k →
+      bin_op_eval M ByteOp (LitInt z) (LitInt k)
+                  (LitInt (byte_of z (Z.to_nat k)))
+  | BinOpByteLoc l k :
+      0 ≤ k < 8 →
+      bin_op_eval M ByteOp (LitLoc l) (LitInt k) (LitPiece l (Z.to_nat k))
+  | BinOpJoinInt z b n :
+      byte_num b = Some n →
+      bin_op_eval M JoinIntOp (LitInt z) b (LitInt (z * 256 + n))
+  | BinOpJoinPiece l k :
+      bin_op_eval M JoinRefOp (LitPiece l (8 + S (S k))) (LitPiece l (S k))
+                  (LitPiece l (8 + S k))
+  | BinOpJoinLast l :
+      bin_op_eval M JoinRefOp (LitPiece l (8 + 1)) (LitPiece l 0) (LitLoc l)
+  | BinOpJoinZero :
+      bin_op_eval M JoinRefOp (LitInt 0) (LitInt 0) (LitInt 0).
 
   (* What an allocation asks of the address it gives: it is the first cell of
      its block, and no cell that is live has the number of one of its cells. *)
@@ -644,11 +726,13 @@ Module base.
       (λ o, match o with PlusOp => 0 | MinusOp => 1 | MultOp => 2 |
                     LeOp => 3 | LtOp => 4 | EqOp => 5 | OffsetOp => 6 |
                     ModOp => 7 | WithAddrOp => 8 | AtAddrOp => 9 |
-                    EqAddrOp => 10 end)
+                    EqAddrOp => 10 | ByteOp => 11 | JoinIntOp => 12 |
+                    JoinRefOp => 13 end)
       (λ x, match x with 0 => PlusOp | 1 => MinusOp | 2 => MultOp |
                     3 => LeOp | 4 => LtOp | 5 => EqOp | 6 => OffsetOp |
                     7 => ModOp | 8 => WithAddrOp | 9 => AtAddrOp |
-                    _ => EqAddrOp end) _);
+                    10 => EqAddrOp | 11 => ByteOp | 12 => JoinIntOp |
+                    _ => JoinRefOp end) _);
     by intros [].
   Qed.
   Global Instance un_op_dec_eq : EqDecision un_op.
@@ -656,8 +740,10 @@ Module base.
   Global Instance un_op_countable : Countable un_op.
   Proof.
     refine (inj_countable'
-      (λ o, match o with NegOp => 0 | MinusUnOp => 1 | AddrOp => 2 end)
-      (λ x, match x with 0 => NegOp | 1 => MinusUnOp | _ => AddrOp end) _);
+      (λ o, match o with NegOp => 0 | MinusUnOp => 1 | AddrOp => 2 |
+                    NumOp => 3 | HighOp => 4 end)
+      (λ x, match x with 0 => NegOp | 1 => MinusUnOp | 2 => AddrOp |
+                    3 => NumOp | _ => HighOp end) _);
     by intros [].
   Qed.
 
@@ -669,12 +755,14 @@ Module base.
       (λ v, match v with
           | LitPoison => inl ()
           | LitLoc l => inr (inl l)
-          | LitInt n => inr (inr n)
+          | LitInt n => inr (inr (inl n))
+          | LitPiece l k => inr (inr (inr (l, k)))
           end)
       (λ s, match s with
           | inl () => Some LitPoison
           | inr (inl l) => Some $ LitLoc l
-          | inr (inr n) => Some $ LitInt n
+          | inr (inr (inl n)) => Some $ LitInt n
+          | inr (inr (inr (l, k))) => Some $ LitPiece l k
           end) _); by intros [].
   Qed.
 
