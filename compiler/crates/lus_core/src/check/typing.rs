@@ -2070,8 +2070,9 @@ fn field_under(
 
 /// The class a binder is declared of, from what is written on it and the
 /// class of its type where it stands (`lang.md` 1.1 and 1.2): `0 T` is `0`,
-/// `1 T` is `1`, `tracked T` is `tracked`, and otherwise the class of `T`,
-/// where a class that is not known counts as `1`. `ty` stands under the
+/// `1 T` is `1`, `tracked T` is `tracked`, or `0` where `T` is of class `0`
+/// there and holds nothing used once, and otherwise the class of `T`, where
+/// a class that is not known counts as `1`. `ty` stands under the
 /// binders of `locals`.
 pub fn class_at(
     cx: &Cx,
@@ -2097,10 +2098,7 @@ pub fn class_above(
         // `1` stands only on a type of class `*` (`lang.md` 1.2), and there
         // it asks for exactly one use.
         Written::Once => return Ok(Class::One),
-        // `tracked` owns the value out of the program, whatever the class of
-        // the type it is written on.
-        Written::Tracked => return Ok(Class::Tracked),
-        Written::None => {}
+        Written::Tracked | Written::None => {}
     }
     let depth = locals.depth();
     let lookup = |level: Lvl| match level.0.checked_sub(depth.0) {
@@ -2108,7 +2106,18 @@ pub fn class_above(
         Some(at) => above.get(at as usize).cloned(),
     };
     let top = Lvl(depth.0.saturating_add(count(above.len())));
-    let found = class_of(cx, class::Locals::Lookup(top, &lookup), ty)?;
+    let seen = class::Locals::Lookup(top, &lookup);
+    if written == Written::Tracked {
+        // `tracked` owns the value out of the program. The mark is read at
+        // each instance: where the type is of class `0` there, with no field
+        // that may be used once, the binder holds a fact and nothing is
+        // counted (`lang.md` 1.2).
+        return Ok(match class_held_tracked(cx, seen, ty)? {
+            Class4::Zero => Class::Zero,
+            _ => Class::Tracked,
+        });
+    }
+    let found = class_of(cx, seen, ty)?;
     Ok(found.counts_as())
 }
 

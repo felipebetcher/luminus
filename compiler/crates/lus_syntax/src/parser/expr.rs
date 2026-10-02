@@ -62,6 +62,7 @@ fn a_mark_goes_before(kind: TokenKind) -> bool {
             | TokenKind::KwType
             | TokenKind::KwTypeDef
             | TokenKind::KwFunction
+            | TokenKind::KwMatch
             | TokenKind::LParen
             | TokenKind::KwConst
             | TokenKind::KwRefType

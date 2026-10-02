@@ -12,7 +12,7 @@ use lus_core::check::CheckInfo;
 use lus_core::check::action::fill_actions;
 use lus_core::check::closed::Table;
 use lus_core::check::recursion::{self, Unproved};
-use lus_core::class::{Class4, Locals, class_of, fits};
+use lus_core::class::{Class4, Locals};
 use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
@@ -589,12 +589,29 @@ const MAX_RESULTS: u32 = 512;
 
 /// The class of a declared value, which decides what it is (`lang.md` 2.2):
 /// a ghost constant for `0`, a symbol for `*`, and LUS2031 for `1`, a
-/// resource from nothing. A declared type or function keeps its kind: its
+/// resource from nothing, and for a value of type `Empty`, which is always
+/// false. A declared type or function keeps its kind: its
 /// class says whether it produces code.
 fn value_kind(ctx: &mut Ctx, ty: TermId, kind: GlobalKind, loc: Loc) -> Elab<GlobalKind> {
     let value = ctx.eval(ty)?;
-    if matches!(ctx.force(&value)?, Value::Sort(..) | Value::Pi(..)) {
+    let forced = ctx.force(&value)?;
+    if matches!(forced, Value::Sort(..) | Value::Pi(..)) {
         return Ok(kind);
+    }
+    // A declared value of type `Empty` is always false, and the checker
+    // believes what a declaration assumes (`lang.md` 2.2). A declared
+    // function whose result is `Empty` only says that its binders never
+    // hold together.
+    let empty = ctx.cx().signature().builtins().empty;
+    if matches!(forced, Value::TypeCon(id, _) if Some(id) == empty) {
+        return Err(ElabError::of(
+            Diagnostic::new(
+                codes::TOP_LEVEL_VALUE_OF_CLASS_ONE,
+                loc,
+                "a declared value of type `Empty` is a value from nothing, and it is always false: declare a function whose result is `Empty`, whose binders never hold together",
+            )
+            .with_data("type", Data::str("Empty")),
+        ));
     }
     match roles::class_here(ctx, &value)? {
         class @ (Class4::One | Class4::Tracked) => Err(value_used_once(ctx, &value, class, loc)),
@@ -809,7 +826,7 @@ fn define(
 /// (`lang.md` 2.10). A mismatch is LUS2019.
 fn check_classes(ctx: &mut Ctx) -> Elab<()> {
     let static_region = ctx.cx().signature().builtins().static_region;
-    for check in ctx.take_class_checks() {
+    for mut check in ctx.take_class_checks() {
         // The argument may have been an unknown where it was noted; it is
         // read again with every solution written in, under the variables of
         // that scope.
@@ -828,12 +845,19 @@ fn check_classes(ctx: &mut Ctx) -> Elab<()> {
         }
         let term = zonk(ctx.cx_mut(), depth, check.arg)?;
         let arg = ctx.eval_in(&env, term)?;
-        let class = class_of(ctx.cx(), Locals::Types(&check.types), &arg)?;
-        if fits(class, check.sort) {
+        // A `match` that does not reduce is checked branch by branch, and
+        // the branch the sort does not hold is what is shown (rule 2 of
+        // `lang.md` 1.3).
+        let locals = Locals::Types(&check.types);
+        let Some(misfit) = lus_core::class::misfit(ctx.cx(), locals, &arg, check.sort)? else {
             continue;
+        };
+        let branch = misfit.term.and_then(|term| ctx.cx().store().origin(term));
+        if let Some(origin) = branch {
+            check.loc = ctx.loc(origin);
         }
-        let text = ctx.show(&arg, &check.names);
-        let found = roles::class_text(class);
+        let text = ctx.show_under(&misfit.ty, &check.names, &misfit.under);
+        let found = roles::class_text(misfit.class);
         let wanted = check.sort.as_str();
         let message = if check.when_static.is_some() {
             format!(
@@ -1042,8 +1066,31 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
     {
         ctx.note_read_fact(id);
     }
+    // The declared types of the library that `Objective` answers by name
+    // and not by their class (`lang.md` 3.8): a token that every thread
+    // holds as it is, and a fact that says what its thread has seen.
+    if let Some(id) = global {
+        let answer = match (module.as_str(), name.as_str()) {
+            ("std.invariant", "Invariant" | "Permanent" | "Stake")
+            | ("std.ghost", "Own")
+            | ("std.memory", "Alloc")
+            | ("std.atomic", "Cell" | "Wrote") => Some(true),
+            ("std.memory", "Access" | "Frozen")
+            | ("std.invariant", "Mask" | "Above")
+            | (
+                "std.atomic",
+                "In" | "Seen" | "Turn" | "Pending" | "Released" | "Acquires" | "Releases",
+            ) => Some(false),
+            _ => None,
+        };
+        if let Some(answer) = answer {
+            ctx.cx_mut().signature_mut().set_objective(id, answer);
+        }
+    }
     let builtins = ctx.cx_mut().signature_mut().builtins_mut();
     match (module.as_str(), name.as_str(), what) {
+        ("std.prelude", "Objective", Builtin::Global(id)) => builtins.objective = Some(id),
+        ("std.atomic", "At", Builtin::Global(id)) => builtins.at = Some(id),
         ("std.prelude", "Nat", Builtin::Type(id)) => builtins.nat = Some(id),
         ("std.prelude", "add", Builtin::Global(id)) => builtins.add = Some(id),
         ("std.prelude", "sub", Builtin::Global(id)) => builtins.sub = Some(id),

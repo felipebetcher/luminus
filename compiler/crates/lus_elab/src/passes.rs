@@ -743,6 +743,7 @@ fn code_of(code: CheckCode) -> Code {
         CheckCode::CellUsedWhileLent => codes::CELL_USED_WHILE_LENT,
         CheckCode::LeavesItsFrame => codes::LEAVES_ITS_FRAME,
         CheckCode::ActionNotInCode => codes::ACTION_WHERE_NOTHING_IS_COUNTED,
+        CheckCode::CapturesAFact => codes::CAPTURES_A_FACT_NOT_OBJECTIVE,
         CheckCode::NoPlace | CheckCode::ContentDiffers | CheckCode::AccessNotWhole => {
             unreachable!("the elaborator writes no built-in form of memory yet")
         }
@@ -782,6 +783,19 @@ fn message(ctx: &Ctx, error: &CheckError) -> String {
         return match value("definition") {
             Some(name) => format!("a call of `{name}`, which is no term"),
             None => "a call through a function value that is not known".to_string(),
+        };
+    }
+    // The fact is of the thread that holds it, and a function value is the
+    // same for every thread (`lang.md` 2.5).
+    if error.code == CheckCode::CapturesAFact {
+        let name = value("variable").unwrap_or_default();
+        return match value("objective").as_deref() {
+            Some("no") => format!(
+                "`{name}` is a fact of the thread that holds it: the lambda takes it as a binder, and its caller gives it"
+            ),
+            _ => format!(
+                "nothing says that the type of `{name}` is objective: the lambda takes it as a binder, or a fact `Objective` of its type is in scope"
+            ),
         };
     }
     if error.code == CheckCode::MarkMissing {

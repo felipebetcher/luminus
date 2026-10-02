@@ -14,6 +14,7 @@ pub mod index_unify;
 pub mod level;
 pub mod meta;
 pub mod nat;
+pub mod objective;
 pub mod print;
 pub mod quote;
 pub mod signature;
