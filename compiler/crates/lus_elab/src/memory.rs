@@ -2900,13 +2900,14 @@ pub fn pieces(
         }
         if at_this_address(ctx, &at, address, &at_ty, request.origin)?.is_some() {
             let content = ctx.force(content)?;
-            let asked = match crate::equal_types::is_known(ctx, &content)? {
-                true => Some(content),
-                false => None,
+            let (asked, params) = match crate::equal_types::is_known(ctx, &content)? {
+                true => (Some(content), Vec::new()),
+                false => (None, params_asked(ctx, cell, &content)?),
             };
             return stop(crate::moves::Kind::Mend {
                 shell: crate::moves::Token::of(token),
                 asked,
+                params,
             });
         }
     }
@@ -2973,6 +2974,45 @@ pub fn pieces(
         }
     }
     Ok(())
+}
+
+/// The parameters that the type of a cell leaves out, as a content that is
+/// asked of it fixes them (`lang.md` 2.3 and 2.10): the type of the value
+/// that is asked says them where the value itself is still to be found.
+/// `None` for one the request does not fix, and nothing for a cell whose
+/// type leaves nothing out.
+fn params_asked(ctx: &mut Ctx, cell: &Value, content: &Value) -> Elab<Vec<Option<Value>>> {
+    let Value::TupleTy(closure, _) = ctx.force(cell)? else {
+        return Ok(Vec::new());
+    };
+    let binders = ctx
+        .cx()
+        .store()
+        .telescope(closure.telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    if !lus_core::check::tokens::is_some_type(ctx.cx(), &binders) {
+        return Ok(Vec::new());
+    }
+    let Some(value) = held_value(ctx, content)? else {
+        return Ok(Vec::new());
+    };
+    let Value::Tuple(_, entries) = ctx.force(&value)? else {
+        return Ok(Vec::new());
+    };
+    let Some((_, left)) = entries.split_last() else {
+        return Ok(Vec::new());
+    };
+    let mut params = Vec::with_capacity(left.len());
+    for one in left {
+        // Each is kept as it is written: a call that is stuck stays the
+        // call, which is what an equation in scope speaks of.
+        params.push(match crate::equal_types::is_known(ctx, one)? {
+            true => Some(one.clone()),
+            false => None,
+        });
+    }
+    Ok(params)
 }
 
 /// Whether a token at `held` is at the address `asked`: by conversion,
