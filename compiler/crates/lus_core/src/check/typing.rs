@@ -41,6 +41,7 @@ use crate::eval::{apply, global_value, number_of, place_value, project_at};
 use crate::ids::{Class, CtorId, GlobalId, Ix, Lvl, Origin, PlaceId, TelescopeId};
 use crate::ids::{TermId, TypeConId};
 use crate::index_unify::{Indices, unify_indices_at};
+use crate::integer::integer_type_value;
 use crate::level::LevelGraph;
 use crate::nat;
 use crate::quote::{QuoteMode, quote_at};
@@ -425,6 +426,9 @@ pub fn type_of_at(
             let id = cx.signature().builtins().u64_type.ok_or(CoreError::BadId)?;
             global_type(cx, id, next)
         }
+        // A literal of another integer type carries it: `Integer` of
+        // `machine.lus` at the two constructors of its keys.
+        Term::Integer(ty, _) => integer_type_value(cx, ty, next),
         // A string literal is the address of its bytes, a `Ref(Str)`
         // (`lang.md` 2.11). Where the library declares no `Ref`, it is a
         // reader of static data, `Ref Const Str`.

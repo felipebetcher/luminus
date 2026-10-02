@@ -55,6 +55,7 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
         | Term::Sort(..)
         | Term::Nat(_)
         | Term::U64(_)
+        | Term::Integer(..)
         | Term::Str(_) => Ok(term),
         Term::Meta(meta) => {
             if cx.metas().is_solved(meta) {
@@ -613,6 +614,7 @@ fn unsolved_in_term(cx: &Cx, term: TermId, rec: u32) -> Option<MetaId> {
         | Term::Sort(..)
         | Term::Nat(_)
         | Term::U64(_)
+        | Term::Integer(..)
         | Term::Str(_) => None,
         // A solved meta stands for its solution, so what counts is what the
         // solution still leaves open.
@@ -768,7 +770,9 @@ fn unsolved_in_value(cx: &Cx, value: &Value, rec: u32) -> Option<MetaId> {
             };
             inside.or_else(|| unsolved_in_spine(cx, spine, next))
         }
-        Value::Sort(..) | Value::Nat(_) | Value::U64(_) | Value::Str(_) => None,
+        Value::Sort(..) | Value::Nat(_) | Value::U64(_) | Value::Integer(..) | Value::Str(_) => {
+            None
+        }
         Value::Pi(closure, _) | Value::Lam(closure) | Value::TupleTy(closure, _) => {
             unsolved_in_closure(cx, closure, next)
         }

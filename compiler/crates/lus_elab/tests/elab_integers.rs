@@ -186,21 +186,43 @@ fn minus_zero_is_zero_of_an_unsigned_type() {
 }
 
 #[test]
-fn a_literal_in_the_range_of_a_type_that_is_not_u64_has_no_term_yet() {
+fn a_literal_in_the_range_of_each_type_is_a_literal_of_that_type() {
     for (name, _, _, lowest, highest) in TYPES {
-        if name == "u64" {
-            continue;
-        }
-        for literal in [lowest, highest] {
-            let out = run(&format!("pub n: {name} = {literal};\n"));
-            assert_eq!(out.codes(), vec!["LUS9001"], "{name} = {literal}");
-            assert_eq!(
-                out.field("what"),
-                vec![format!("a literal of `{name}`")],
-                "{name} = {literal}"
+        for literal in [lowest, highest, "0"] {
+            let out = run(&format!(
+                "pub n: {name} = {literal};\n\
+                 pub f = function () -> {name} {{ {literal} }};\n"
+            ));
+            assert_eq!(codes(&out), none(), "{name} = {literal}");
+            assert!(
+                out.dump.contains(&format!("n = {literal}\n")),
+                "{name} = {literal} in\n{}",
+                out.dump
             );
         }
     }
+}
+
+#[test]
+fn two_literals_of_one_type_are_the_same_when_their_numbers_are() {
+    let same = run("pub Same = type (x: i8, y: i8) { pub Refl: Self(x, x) };\n\
+         pub below: Same(-1, -1) = .Refl;\n\
+         pub above: Same(127, 127) = .Refl;\n");
+    assert_eq!(codes(&same), none());
+    let apart = run("pub Same = type (x: i8, y: i8) { pub Refl: Self(x, x) };\n\
+         pub apart: Same(-1, 1) = .Refl;\n");
+    assert_eq!(apart.codes(), vec!["LUS2001"]);
+}
+
+#[test]
+fn a_literal_operand_of_a_narrow_type_takes_the_keys_of_the_other() {
+    let out = run("pub f = function (y: i16) -> i16 { pick(a = -5, b = y) };\n");
+    assert_eq!(codes(&out), none());
+    assert!(
+        out.dump.contains("pick(Signed, W16, -5, y)"),
+        "{}",
+        out.dump
+    );
 }
 
 #[test]

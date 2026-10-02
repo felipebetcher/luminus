@@ -262,6 +262,7 @@ impl Rename {
                 Ok(add(cx, Term::Nat(id)))
             }
             Value::U64(number) => Ok(add(cx, Term::U64(*number))),
+            Value::Integer(ty, bits) => Ok(add(cx, Term::Integer(*ty, *bits))),
             Value::Str(id) => Ok(add(cx, Term::Str(*id))),
         }
     }

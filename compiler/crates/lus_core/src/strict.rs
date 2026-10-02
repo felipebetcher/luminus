@@ -775,6 +775,7 @@ impl<'c, 's> Run<'c, 's> {
                 | Term::TupleTy(..)
                 | Term::Nat(_)
                 | Term::U64(_)
+                | Term::Integer(..)
                 | Term::Str(_)
                 | Term::Decided(_)
                 | Term::Place(_)
@@ -1711,6 +1712,7 @@ impl Parts {
             | Term::Sort(..)
             | Term::Nat(_)
             | Term::U64(_)
+            | Term::Integer(..)
             | Term::Str(_)
             // The goal of a decided hole is closed.
             | Term::Decided(_) => {}

@@ -1645,6 +1645,7 @@ fn scan(cx: &Cx, term: TermId, ix: u32, found: &mut bool, rec: u32) -> Result<()
         | Term::Sort(..)
         | Term::Nat(_)
         | Term::U64(_)
+        | Term::Integer(..)
         | Term::Str(_)
         | Term::Decided(_) => Ok(()),
         Term::Pi(id, body, _) | Term::Lam(id, body) => {

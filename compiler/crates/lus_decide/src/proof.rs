@@ -427,7 +427,11 @@ fn computed_within(cx: &Cx, value: Value, rec: u32) -> Result<Value, CoreError> 
         let next = work.get(cx, at)?;
         let next = force_at_with(cx, next, at, Unfolding::No)?;
         match &next {
-            Value::Ctor(..) | Value::Nat(_) | Value::U64(_) | Value::Str(_) => return Ok(next),
+            Value::Ctor(..)
+            | Value::Nat(_)
+            | Value::U64(_)
+            | Value::Integer(..)
+            | Value::Str(_) => return Ok(next),
             // A call as the source writes it has one list of arguments and
             // nothing waiting on it. A `match` waiting on a call is stuck.
             Value::Unfold(UnfoldHead::Global(_), spine, _)
@@ -647,6 +651,7 @@ fn mentions(cx: &Cx, term: TermId, ix: u32, rec: u32) -> Result<bool, CoreError>
         | Term::Sort(..)
         | Term::Nat(_)
         | Term::U64(_)
+        | Term::Integer(..)
         | Term::Str(_)
         | Term::Decided(_) => Ok(false),
         Term::Pi(telescope, body, _) | Term::Lam(telescope, body) => {

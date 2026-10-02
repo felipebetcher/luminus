@@ -721,6 +721,7 @@ fn free_in(
         | Term::Sort(..)
         | Term::Nat(_)
         | Term::U64(_)
+        | Term::Integer(..)
         | Term::Str(_)
         // A decided hole's goal is closed (`lus_core::term::DecidedData`).
         | Term::Decided(_) => Ok(()),
@@ -886,6 +887,7 @@ pub(crate) fn children(
         | Term::Sort(..)
         | Term::Nat(_)
         | Term::U64(_)
+        | Term::Integer(..)
         | Term::Str(_) => {}
         Term::Pi(id, body, _) | Term::Lam(id, body) => {
             telescope(id, todo)?;

@@ -778,6 +778,11 @@ impl Conversion<'_> {
             (Value::U64(left_number), Value::U64(right_number)) => {
                 Ok(self.answer(left_number == right_number, left, right))
             }
+            // Two literals of one integer type are the same when their
+            // bits are (`lang.md` 2.11).
+            (Value::Integer(left_ty, left_bits), Value::Integer(right_ty, right_bits)) => {
+                Ok(self.answer(left_ty == right_ty && left_bits == right_bits, left, right))
+            }
             // Strings are interned, so equal bytes are equal ids.
             (Value::Str(left_id), Value::Str(right_id)) => {
                 Ok(self.answer(left_id == right_id, left, right))

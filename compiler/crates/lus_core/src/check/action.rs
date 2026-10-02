@@ -278,6 +278,7 @@ pub fn runs_an_action(
         | Term::Sort(..)
         | Term::Nat(_)
         | Term::U64(_)
+        | Term::Integer(..)
         | Term::Str(_)
         | Term::Decided(_)
         | Term::Pi(..)
@@ -508,6 +509,7 @@ impl Scan<'_> {
             | Term::Sort(..)
             | Term::Nat(_)
             | Term::U64(_)
+            | Term::Integer(..)
             | Term::Str(_)
             | Term::Decided(_) => Ok(None),
             Term::Pi(telescope, body, _) | Term::Lam(telescope, body) => {

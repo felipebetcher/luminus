@@ -53,7 +53,7 @@ pub(crate) fn check(
         }
         _ => match integer_at(ctx.cx(), &forced, 0)? {
             Integer::Closed(ty) => match ty.bits_of(negative, &number) {
-                Some(bits) => machine(ctx, expr, ty, bits, origin),
+                Some(bits) => Ok(machine(ctx, ty, bits, origin)),
                 None => Err(does_not_fit(ctx, expr, ty, negative, &text)),
             },
             // The type of the literal is one of the eight, and nothing here
@@ -91,22 +91,13 @@ fn applied(ctx: &mut Ctx, ctor: CtorId, number: BigUint, origin: Origin) -> Term
 }
 
 /// A literal of an integer type, from its bits.
-fn machine(
-    ctx: &mut Ctx,
-    expr: ExprId,
-    ty: IntegerType,
-    bits: u64,
-    origin: Origin,
-) -> Elab<TermId> {
+/// A literal of `u64` is the `U64` of the core, and one of another type
+/// carries its type.
+fn machine(ctx: &mut Ctx, ty: IntegerType, bits: u64, origin: Origin) -> TermId {
     if ty == IntegerType::U64 {
-        return Ok(ctx.add(Term::U64(bits), origin));
+        return ctx.add(Term::U64(bits), origin);
     }
-    // The core has one literal of a machine integer, and its type is
-    // `u64`: a literal of another integer type has no term yet.
-    Err(ElabError::not_built_yet(
-        ctx.expr_loc(expr),
-        &format!("a literal of `{}`", ty.name()),
-    ))
+    ctx.add(Term::Integer(ty, bits), origin)
 }
 
 /// LUS2015: the literal, the type, and the range the type holds.

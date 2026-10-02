@@ -140,6 +140,7 @@ pub fn quote_at(
             Ok(add(cx, Term::Nat(id)))
         }
         Value::U64(number) => Ok(add(cx, Term::U64(*number))),
+        Value::Integer(ty, bits) => Ok(add(cx, Term::Integer(*ty, *bits))),
         Value::Str(id) => Ok(add(cx, Term::Str(*id))),
         Value::Array(parts) => {
             let elem = quote_at(cx, depth, &parts.0, mode, next)?;

@@ -819,6 +819,7 @@ fn collect_metas(cx: &Cx, term: TermId, rec: u32, found: &mut Vec<MetaId>) {
         | Term::Sort(..)
         | Term::Nat(_)
         | Term::U64(_)
+        | Term::Integer(..)
         | Term::Str(_) => {}
         Term::Meta(meta) => {
             if !cx.metas().is_solved(meta) {

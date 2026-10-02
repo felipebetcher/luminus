@@ -8,10 +8,10 @@
 //! unsigned type of 64 bits.
 
 use crate::error::CoreError;
-use crate::eval::{Cx, force_at};
+use crate::eval::{Cx, apply_at, force_at, global_value};
 use crate::nat::BigUint;
 use crate::signature::Builtins;
-use crate::value::{Elim, Head, Value};
+use crate::value::{Args, Elim, Head, Value};
 
 /// The sign of an integer type.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -122,6 +122,20 @@ impl IntegerType {
         }
     }
 
+    /// The number a literal of this type with these bits is, as a program
+    /// writes it: the bits of a signed type are read in two's complement.
+    pub fn number_text(self, bits: u64) -> String {
+        let top = 1u64 << (self.width.bits() - 1);
+        if self.sign == Sign::Unsigned || bits & top == 0 {
+            return bits.to_string();
+        }
+        let mask = match self.width {
+            Width::W64 => u64::MAX,
+            width => (1u64 << width.bits()) - 1,
+        };
+        format!("-{}", bits.wrapping_neg() & mask)
+    }
+
     /// The bits of a number of this type, in the low bits of a `u64` with
     /// zeros above the width: the number itself, or its two's complement for
     /// one below zero. `None` when the type does not hold the number. Minus
@@ -145,6 +159,30 @@ impl IntegerType {
             false => low,
         })
     }
+}
+
+/// The type of a literal of an integer type, as a value: `Integer(sign,
+/// width)` at the constructors of its keys. A library that declares no
+/// `Integer` has no such type, which is `BadId`.
+pub fn integer_type_value(cx: &Cx, ty: IntegerType, rec: u32) -> Result<Value, CoreError> {
+    let builtins = *cx.signature().builtins();
+    let former = builtins.integer.ok_or(CoreError::BadId)?;
+    let sign = match ty.sign {
+        Sign::Unsigned => builtins.unsigned,
+        Sign::Signed => builtins.signed,
+    }
+    .ok_or(CoreError::BadId)?;
+    let width = Width::ALL
+        .into_iter()
+        .zip(builtins.widths)
+        .find(|(width, _)| *width == ty.width)
+        .and_then(|(_, ctor)| ctor)
+        .ok_or(CoreError::BadId)?;
+    let keys = vec![
+        Value::Ctor(sign, Args::from(Vec::new())),
+        Value::Ctor(width, Args::from(Vec::new())),
+    ];
+    apply_at(cx, global_value(cx, former)?, Args::from(keys), rec)
 }
 
 /// What a type is to the integer types.
@@ -300,6 +338,16 @@ mod tests {
             ty(Sign::Signed, Width::W32).bits_of(true, &number("0")),
             Some(0)
         );
+    }
+
+    #[test]
+    fn the_bits_of_a_literal_are_written_as_the_number_they_are() {
+        let i8_type = ty(Sign::Signed, Width::W8);
+        assert_eq!(i8_type.number_text(0xff), "-1");
+        assert_eq!(i8_type.number_text(0x80), "-128");
+        assert_eq!(i8_type.number_text(0x7f), "127");
+        assert_eq!(ty(Sign::Unsigned, Width::W8).number_text(0xff), "255");
+        assert_eq!(ty(Sign::Signed, Width::W64).number_text(u64::MAX), "-1");
     }
 
     #[test]

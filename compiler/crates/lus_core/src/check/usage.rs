@@ -634,6 +634,7 @@ impl<'a> Walk<'a> {
             | Term::Ctor(_)
             | Term::Nat(_)
             | Term::U64(_)
+            | Term::Integer(..)
             | Term::Str(_)
             | Term::Decided(_) => Ok(Flow::Normal),
             // No metavariable should reach the core.

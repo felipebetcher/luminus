@@ -150,6 +150,7 @@ pub fn term_may_not_end_at(
         | Term::Sort(..)
         | Term::Nat(_)
         | Term::U64(_)
+        | Term::Integer(..)
         | Term::Str(_)
         | Term::Decided(_) => Ok(None),
         Term::Pi(telescope, result, _) => {
@@ -300,6 +301,7 @@ pub fn runtime_may_not_end_at(
         | Term::Sort(..)
         | Term::Nat(_)
         | Term::U64(_)
+        | Term::Integer(..)
         | Term::Str(_)
         | Term::Decided(_)
         | Term::Pi(..)

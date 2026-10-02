@@ -352,6 +352,9 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
             None => return Err(kernel.refuse(at, Why::Malformed)),
         },
         Term::U64(number) => Value::new(ValueKind::U64(number)),
+        // The kernel has no rule yet for a literal of an integer type that
+        // is not `u64` (`lang.md` 2.11).
+        Term::Integer(..) => return Err(kernel.refuse(at, Why::NotBuilt)),
         Term::Str(id) => Value::new(ValueKind::Str(id)),
         Term::Decided(id) => Value::new(ValueKind::Decided(id, Vec::new())),
     };
