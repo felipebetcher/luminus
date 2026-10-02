@@ -697,31 +697,6 @@ The library states these, and the model proves another statement or none:
   a term under the names in scope at the hole; the checker compares such
   an atom with none, and makes no difference of a `Not(Eq(a, b))` that is
   itself a parameter. The text should say so.
-- **3.1, what the kernel had to choose** (each wants a sentence): two
-  terms are the same unknown when their arguments convert; a call whose
-  arguments are closed is its number before it is a quotient (`div(7, 2)`
-  is `3`, and so `int_floor(5, 0)` is `0`, against "by zero they are
-  atoms"); `int(x)` of a literal is that literal; `.Neg(p)` with `p` not
-  closed is an atom, though `-(p + 1)` is linear; the two facts of an
-  `Eq` are `a - b >= 0` then `b - a >= 0`; `Not(Eq)` over `Int` is read
-  as over `Nat`; `Not(IntLe(x, y))` is `x - y - 1 >= 0` and
-  `Not(IntLt(x, y))` is `x - y >= 0`; `IntLe` and `IntLt` are read by
-  name though they have bodies; `mul` by the literal zero reads its other
-  argument; the arguments of an atom are not read; the parameters of a
-  hole of function type are hypotheses after the stored ones, and the
-  `decided` term does not store them.
-- **3.1, left unsaid by the pass that wrote `Int` and the quotients**:
-  when two terms are one unknown (the checker merges two of one kind
-  whose arguments convert; the text says "met twice" only of
-  `size(Array)`); whether a call is read by its head as written before
-  it is computed (`div(7, 2)` as `3` or as a quotient), and that `int(x)`
-  of a literal is that literal; the order of the two facts of an `Eq`
-  over `Nat` or `Int` (`a - b >= 0` then `b - a >= 0`, given only for
-  parts); "an `Eq` between terms that are not numbers identifies atoms"
-  has no counterpart found in the translation. `int(x)` at an unsigned
-  sign and an open width could be one unknown with no bound, since it is
-  at least zero; it is two today.
-
 - **4.9, `AtomicUpdate`** has rules and no signature.
 - **Bytes of an address.** No function names byte `k` of the number of an
   address, so `value` of a `piece` and `freeze_bytes` of a piece have no
