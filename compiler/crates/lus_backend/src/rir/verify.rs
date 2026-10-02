@@ -714,6 +714,60 @@ fn check_datum(
                     }
                 }
             },
+            Datum::Declared(id) => {
+                if program.declared(*id).is_none() {
+                    report(errors, at, RirErrorKind::UnknownDeclared(*id));
+                } else if want != Ty::Ptr {
+                    report(errors, at, wrong);
+                }
+            }
+            Datum::Field { .. } | Datum::Elem { .. } => {
+                if want != Ty::Ptr {
+                    report(errors, at, wrong);
+                }
+                // Each step inwards names a struct and a field it has, or
+                // what an element holds, and the walk ends at a symbol.
+                let mut inner = datum;
+                loop {
+                    inner = match inner {
+                        Datum::Field { base, of, field } => {
+                            match program.layout(*of) {
+                                None => report(errors, at, RirErrorKind::UnknownLayout(*of)),
+                                Some(def) if *field as usize >= def.fields.len() => {
+                                    let (layout, field) = (*of, *field);
+                                    report(
+                                        errors,
+                                        at,
+                                        RirErrorKind::UnknownField { layout, field },
+                                    );
+                                }
+                                Some(_) => {}
+                            }
+                            base
+                        }
+                        Datum::Elem { base, of, .. } => {
+                            check_lay(program, of, at, errors);
+                            base
+                        }
+                        Datum::Data(id) => {
+                            if program.data(*id).is_none() {
+                                report(errors, at, RirErrorKind::UnknownData(*id));
+                            }
+                            break;
+                        }
+                        Datum::Declared(id) => {
+                            if program.declared(*id).is_none() {
+                                report(errors, at, RirErrorKind::UnknownDeclared(*id));
+                            }
+                            break;
+                        }
+                        _ => {
+                            report(errors, at, wrong);
+                            break;
+                        }
+                    };
+                }
+            }
             Datum::Make {
                 variant,
                 ctor,

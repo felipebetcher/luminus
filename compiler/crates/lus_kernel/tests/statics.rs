@@ -99,12 +99,19 @@ type Change<'a> = &'a (dyn Fn(&mut TermStore, &mut Signature, Find) + Sync);
 /// with the reason, once `change` has rewritten its terms. The elaborator
 /// and the passes over the core accept the program as it is written.
 fn kernel_says(change: Change) -> Vec<(String, Why)> {
+    kernel_says_of(PROGRAM, &[], change)
+}
+
+/// The same of the program `text`, where the checker says exactly the
+/// codes `said` and the kernel is asked all the same, as it would be by a
+/// checker that did not say them.
+fn kernel_says_of(text: &str, said: &[&str], change: Change) -> Vec<(String, Why)> {
     let map = MemoryFiles::with(&[
         ("lib/prelude.lus", PRELUDE),
         ("lib/machine.lus", MACHINE),
         ("lib/memory.lus", MEMORY),
         ("lib/effects.lus", EFFECTS),
-        ("main.lus", PROGRAM),
+        ("main.lus", text),
     ]);
     let roots = vec![("std".to_string(), "lib".to_string())];
     let inputs = vec!["main.lus".to_string()];
@@ -119,7 +126,11 @@ fn kernel_says(change: Change) -> Vec<(String, Why)> {
             .iter()
             .map(|diag| format!("{}: {}", diag.code, diag.message))
             .collect();
-        assert!(shown.is_empty(), "{}", shown.join("\n"));
+        let codes: Vec<String> = diagnostics
+            .iter()
+            .map(|diag| diag.code.to_string())
+            .collect();
+        assert_eq!(codes, said, "{}", shown.join("\n"));
         let globals: Vec<GlobalId> = run
             .declared()
             .iter()
@@ -282,4 +293,156 @@ fn the_access_bound_by_a_second_function_of_the_type_of_main_is_refused() {
         rewrite(store, signature, find("second"), body);
     });
     assert_eq!(refused, vec![("second".to_string(), Why::Static)]);
+}
+
+/// A record in a cell, a table that is a constant, and the address of an
+/// element of the table.
+const PLACES: &str = "\
+(Host) = std.effects;
+(Access, Ref) = std.memory;
+memory = std.memory;
+
+pub Pair = type { Pair(left: u64, right: u64) };
+pub cell = memory.static(value = .Pair(left = 5, right = 6), T = Pair);
+pub table: Array(u64, 4) = [1, 2, 4, 8];
+
+pub element = function () -> Ref(u64) {
+    table[3].ref
+};
+";
+
+/// `main` writes a field of the cell through its address: the access is
+/// cut, and the shell and the accesses to the fields are left.
+const LEAVES_INSIDE: &str = "\
+pub main = function (host: Host) -> (host) {
+    at = cell.left.ref;
+    mut at.deref = 9;
+};
+";
+
+/// `main` is lent a record that is in no cell of static memory, and cuts
+/// the access to it the same way.
+const LEAVES_OUTSIDE: &str = "\
+extern lend: function () -> (at: Ref(Pair), access: Access(at, .Pair(left = 1, right = 2)));
+
+pub main = function (host: Host) -> (host) {
+    (at) = lend();
+    mut at.left = 9;
+};
+";
+
+/// `main` is lent a cell that is no cell of static memory, and keeps the
+/// access to it.
+const LEAVES_A_CELL_OUTSIDE: &str = "\
+extern lend: function () -> (at: Ref(u64), access: Access(at, 7));
+
+pub main = function (host: Host) -> (host) {
+    (at) = lend();
+};
+";
+
+/// The first call of `at_cell` in `term`, in the order of the text.
+fn element_address(store: &TermStore, signature: &Signature, term: TermId) -> Option<TermId> {
+    let node = store.term(term)?;
+    if let Term::App(head, _) = node
+        && let Some(Term::Global(called)) = store.term(head)
+        && Some(called) == signature.builtins().at_cell
+    {
+        return Some(term);
+    }
+    let parts = match node {
+        Term::Let(id) => {
+            let data = store.let_data(id)?;
+            vec![data.value, data.body]
+        }
+        Term::Lam(_, body) => vec![body],
+        other => store.flat_parts(other)?,
+    };
+    parts
+        .into_iter()
+        .find_map(|part| element_address(store, signature, part))
+}
+
+/// Sets the index of the element address in the body of `element`.
+fn set_index(store: &mut TermStore, signature: &Signature, element: GlobalId, index: u32) {
+    let whole = signature
+        .global(element)
+        .and_then(|decl| decl.body)
+        .expect("the function has a body");
+    let at = element_address(store, signature, whole).expect("the body has an element address");
+    let Some(Term::App(head, args)) = store.term(at) else {
+        panic!("the address is no call");
+    };
+    let &[ty, length, array, old] = store.terms(args) else {
+        panic!("`at_cell` takes four arguments");
+    };
+    assert!(matches!(store.term(old), Some(Term::Nat(_))));
+    let number = store.add_nat(index.into());
+    let number = store.add(Term::Nat(number), Origin::CHECKER);
+    let args = store.add_terms(&[ty, length, array, number]);
+    assert!(store.overwrite(at, Term::App(head, args), Origin::CHECKER));
+}
+
+/// What the kernel says of the element address with that index.
+fn element_at(index: u32) -> Vec<(String, Why)> {
+    let text = format!("{PLACES}{LEAVES_INSIDE}");
+    kernel_says_of(&text, &[], &move |store, signature, find| {
+        set_index(store, signature, find("element"), index);
+    })
+}
+
+/// The address of an element at a number inside the array is a value form
+/// (`lang.md` 2.15): `at_cell` names it and nothing runs.
+#[test]
+fn an_element_address_inside_the_array_is_accepted() {
+    assert_eq!(element_at(0), Vec::new());
+    assert_eq!(element_at(3), Vec::new());
+}
+
+/// The address one past the end is an address too, as `index` owes
+/// (`lang.md` 2.10).
+#[test]
+fn an_element_address_one_past_the_end_is_accepted() {
+    assert_eq!(element_at(4), Vec::new());
+}
+
+/// A number past that names no address inside the array: the term is then
+/// a call of `at_cell`, which is erased and does not run.
+#[test]
+fn an_element_address_past_the_end_is_refused() {
+    assert_eq!(element_at(5), vec![("element".to_string(), Why::ErasedUse)]);
+    assert_eq!(
+        element_at(1000),
+        vec![("element".to_string(), Why::ErasedUse)]
+    );
+}
+
+/// The shell of a record in a cell of static memory, and the accesses to
+/// its fields, are at addresses inside the cell: `main` may leave them
+/// (`lang.md` 4.2).
+#[test]
+fn the_pieces_of_a_static_cell_are_left_by_main() {
+    let text = format!("{PLACES}{LEAVES_INSIDE}");
+    assert_eq!(kernel_says_of(&text, &[], &|_, _, _| {}), Vec::new());
+}
+
+/// The same pieces of a record that is in no cell of static memory are
+/// not left: the checker says so, and the kernel says so too.
+#[test]
+fn the_pieces_of_a_record_outside_static_memory_are_not_left_by_main() {
+    let text = format!("{PLACES}{LEAVES_OUTSIDE}");
+    assert_eq!(
+        kernel_says_of(&text, &["LUS4001"], &|_, _, _| {}),
+        vec![("main".to_string(), Why::Marks)]
+    );
+}
+
+/// Nor is the whole access to a cell that is no cell of static memory.
+#[test]
+fn an_access_outside_static_memory_is_not_left_by_main() {
+    let text = format!("{PLACES}{LEAVES_A_CELL_OUTSIDE}");
+    assert_eq!(
+        kernel_says_of(&text, &["LUS4001"], &|_, _, _| {}),
+        vec![("main".to_string(), Why::Marks)]
+    );
 }

@@ -3626,6 +3626,18 @@ memory has such an address: a declared value, the name of a cell of static
 memory (section 2.2), `.ref` of a constant. As a key it compiles the body once
 per address.
 
+Such an address is a value form, so a constant or a cell of static memory
+may hold one: `places: Array(Ref(u64), 2) = [counter, table[3].ref];` is a
+table of two address constants, which the linker resolves (section 5).
+
+The name of a cell of static memory, and a declared value of type `Ref(T)`,
+is the address already: `counter` is the address of the cell, and no step
+is written to get it. The name is a constant whose value is that address,
+as `first = counter;` is. So `.ref` of it is `.ref` of a constant:
+`counter.ref` and `first.ref` are a `Ref(Ref(u64))`, the address of a word
+of read-only static data that holds the address of the cell, with its
+`Frozen`. Neither is the address of the cell.
+
 **A closed computation.** A maximal subterm of code that runs, of class `1` or
 `*` in a position that runs, that is closed and is not a value form is a
 **closed computation**. Without `const` it is an error at that subterm
@@ -5437,8 +5449,17 @@ needs it, and nothing is written:
   whose part is their sum. An `Alloc`, a `Stake`, a `Device` and a `Seen`
   are split and joined the same way.
 
-A `Device` is cut by field and by range too, as an access is, with no
-content to cut (section 4.2).
+A `Device` is cut by field too. The `Device` of a record whose constructor
+is visible is one `Device` for each field in the program, at the address of
+the field and at the same part. A `Device` has no content, so the cut leaves
+no shell, and nothing stands for a field that is erased or that is a token.
+A request at the address of a field cuts the `Device` of the record, and a
+request at the address of the record mends it from the `Device`s of its
+fields in the program: all of them, at one part, which is the part of the
+`Device` the mend gives. A record with no field in the program is not cut:
+its mend would make a `Device` from nothing. Each piece is a `Device`, so
+`main` may leave it (section 4.2). A `Device` is cut by range as an access
+is, with no content to spell.
 
 The pieces of a cut stay in scope as tokens with no name. They are mended
 into what they were cut from where it is asked: the access to an array where

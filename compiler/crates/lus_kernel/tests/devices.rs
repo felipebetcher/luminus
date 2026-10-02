@@ -10,7 +10,7 @@
 use lus_core::ids::{GlobalId, Origin, TermId};
 use lus_core::signature::Signature;
 use lus_core::store::TermStore;
-use lus_core::term::Term;
+use lus_core::term::{Form, Term};
 use lus_elab::files::{Files, ReadError};
 use lus_elab::{collect, load};
 use lus_kernel::Why;
@@ -98,13 +98,18 @@ type Change<'a> = &'a (dyn Fn(&mut TermStore, &mut Signature, Find) + Sync);
 /// with the reason, once `change` has rewritten its terms. The elaborator
 /// and the passes over the core accept the program as it is written.
 fn kernel_says(change: Change) -> Vec<(String, Why)> {
+    kernel_says_of(PROGRAM, change)
+}
+
+/// The same of the program `text`.
+fn kernel_says_of(text: &str, change: Change) -> Vec<(String, Why)> {
     let map = MemoryFiles::with(&[
         ("lib/prelude.lus", PRELUDE),
         ("lib/machine.lus", MACHINE),
         ("lib/memory.lus", MEMORY),
         ("lib/effects.lus", EFFECTS),
         ("lib/device.lus", DEVICE),
-        ("main.lus", PROGRAM),
+        ("main.lus", text),
     ]);
     let roots = vec![("std".to_string(), "lib".to_string())];
     let inputs = vec!["main.lus".to_string()];
@@ -261,6 +266,105 @@ fn a_device_of_what_is_no_declared_address_is_refused() {
     });
     assert!(
         refused.iter().any(|(_, why)| *why == Why::Device),
+        "{refused:?}"
+    );
+}
+
+/// Two blocks of two registers, and a function that writes one register of
+/// the first: the `Device` of the block is cut by field, and mended for
+/// the result.
+const BLOCKS: &str = "\
+(Host) = std.effects;
+(Ref) = std.memory;
+(Device) = std.device;
+device = std.device;
+
+pub Block = type { Block(status: u64, data: u64) };
+pub extern BLOCK: Ref(Block);
+pub extern OTHER: Ref(Block);
+
+reset = function (held: Device(BLOCK)) -> (held) {
+    device.write(at = BLOCK.status.ref, value = 0);
+};
+
+pub main = function (host: Host) -> (host) {
+    device.write(at = BLOCK.data.ref, value = 1);
+};
+";
+
+/// What stands in the place of a mend, given its address and its parts.
+type Mended<'a> = &'a dyn Fn(&mut TermStore, TermId, Vec<TermId>) -> (TermId, Vec<TermId>);
+
+/// Rewrites every mend of the program: `change` is given the address and
+/// the parts of one, and gives those of what stands in its place.
+fn rewrite_mends(store: &mut TermStore, change: Mended) {
+    let mut found = 0;
+    for number in 0..store.term_count() {
+        let term = TermId::new(number);
+        let Some(Term::Form(form)) = store.term(term) else {
+            continue;
+        };
+        let Some(Form::Mend(at, parts)) = store.form(form) else {
+            continue;
+        };
+        let parts = store.terms(parts).to_vec();
+        let (at, parts) = change(store, at, parts);
+        let parts = store.add_terms(&parts);
+        let form = store.add_form(Form::Mend(at, parts));
+        let origin = store.origin(term).unwrap_or(Origin::CHECKER);
+        assert!(store.overwrite(term, Term::Form(form), origin));
+        found += 1;
+    }
+    assert!(found > 0, "the program mends nothing");
+}
+
+/// The `Device` of a block is cut into the `Device` of each register, with
+/// no shell, and mended from them; `main` leaves the pieces it cut
+/// (`lang.md` 4.6).
+#[test]
+fn a_device_cut_and_mended_by_field_is_accepted() {
+    assert_eq!(kernel_says_of(BLOCKS, &|_, _, _| {}), Vec::new());
+}
+
+/// The mend takes the `Device` of every field in the program: one short
+/// would leave a `Device` of the block beside the `Device` of a register
+/// of it.
+#[test]
+fn a_mend_of_a_device_with_a_field_missing_is_refused() {
+    let refused = kernel_says_of(BLOCKS, &|store, _, _| {
+        rewrite_mends(store, &|_, at, parts| (at, parts[..1].to_vec()));
+    });
+    assert!(
+        refused.contains(&("reset".to_string(), Why::Mend)),
+        "{refused:?}"
+    );
+}
+
+/// Each part is the `Device` of its own field: the `Device` of one
+/// register does not stand for another.
+#[test]
+fn a_mend_of_a_device_with_its_fields_in_another_order_is_refused() {
+    let refused = kernel_says_of(BLOCKS, &|store, _, _| {
+        rewrite_mends(store, &|_, at, parts| {
+            (at, parts.into_iter().rev().collect())
+        });
+    });
+    assert!(
+        refused.contains(&("reset".to_string(), Why::Mend)),
+        "{refused:?}"
+    );
+}
+
+/// The parts are at the fields of the record the mend names: the registers
+/// of one block do not make the `Device` of another.
+#[test]
+fn a_mend_of_a_device_at_another_address_is_refused() {
+    let refused = kernel_says_of(BLOCKS, &|store, _, find| {
+        let other = store.add(Term::Global(find("OTHER")), Origin::CHECKER);
+        rewrite_mends(store, &|_, _, parts| (other, parts));
+    });
+    assert!(
+        refused.contains(&("reset".to_string(), Why::Mend)),
         "{refused:?}"
     );
 }

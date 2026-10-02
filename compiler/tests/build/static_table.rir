@@ -1,0 +1,79 @@
+variant Dec { Yes; No; }
+layout Pair = struct { i64, i64 }
+symbol puts(const ptr) -> int
+symbol exit(int)
+string s0 = "the addresses in the table are followed"
+string s1 = "the table is wrong"
+cell d0: i64 = { 10 }
+cell d1: i64 = { 20 }
+cell d2: Pair = { 5, 6 }
+data d3: [i64; 4] = { 1, 2, 4, 8 }
+data d4: [ptr; 4] = { data d0, data d1, fieldaddr(data d2, Pair, 1), elemaddr(data d3, i64, 3) }
+cell d5: ptr = { data d1 }
+data d6: ptr = { data d0 }
+
+function main_dmain() -> () {
+b0():
+    v0 = data d4
+    v1 = const 0
+    v2 = elemaddr v0, ptr, v1
+    v3 = load v2 : ptr
+    v4 = const 11
+    store v3, v4
+    v5 = data d4
+    v6 = const 2
+    v7 = elemaddr v5, ptr, v6
+    v8 = load v7 : ptr
+    v9 = load v8 : i64
+    v10 = const 7
+    store v8, v10
+    v11 = data d4
+    v12 = const 3
+    v13 = elemaddr v11, ptr, v12
+    v14 = load v13 : ptr
+    v15 = data d3
+    v16 = const 3
+    v17 = elemaddr v15, i64, v16
+    v18 = load v14 : i64
+    v19 = data d5
+    v20 = load v19 : ptr
+    v21 = const 21
+    store v20, v21
+    v22 = data d5
+    v23 = data d0
+    store v22, v23
+    v24 = data d5
+    v25 = load v24 : ptr
+    v26 = load v25 : i64
+    v27 = data d6
+    v28 = load v27 : ptr
+    v29 = const 12
+    store v28, v29
+    v30 = const 6
+    v31 = compare eq i64 v9, v30 : Dec
+    switch v31 { Yes => b1, No => b2 }
+b1():
+    v32 = string s0
+    v33 = callsymbol puts(v32)
+    jump b3()
+b2():
+    v34 = string s1
+    v35 = callsymbol puts(v34)
+    jump b3()
+b3():
+    v36 = data d0
+    v37 = load v36 : i64
+    v38 = data d1
+    v39 = load v38 : i64
+    v40 = int add i64 v37, v39
+    v41 = data d2
+    v42 = fieldaddr v41, Pair, 1
+    v43 = load v42 : i64
+    v44 = int add i64 v43, v18
+    v45 = int add i64 v40, v44
+    v46 = int add i64 v45, v26
+    callsymbol exit(v46)
+    unreachable
+}
+
+main = main_dmain

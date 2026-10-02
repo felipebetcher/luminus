@@ -1,0 +1,6 @@
+error[LUS4018]: there is no access here: `held` asks `BLOCK` whole, and a field of it is not here: `BLOCK.status` went to `keep` at line 13
+  --> main.lus:12:49
+   |
+12 | lose = function (held: Device(BLOCK)) -> (held) {
+   |                                                 ^
+   = binder: held

@@ -1,0 +1,69 @@
+// An address stored inside static data is an address constant the linker
+// resolves (lang.md 2.15 and 5): a symbol, or a symbol and a constant offset.
+//
+// `places` is a constant: a table of four addresses. The first two are the
+// names of cells of static memory, the third is the address of a field of a
+// record in a cell, and the last the address of an element of another
+// constant. `current` is a cell that holds an address, and the program
+// writes another address into it.
+//
+// `first` is another name of `one`: its value is that address, so
+// `first.ref` is the address of a word of read-only static data that holds
+// the address of the cell.
+//
+// `main` reads each address from the table at run time and follows it: it
+// writes the cells through the addresses it read, and reads the constant
+// through its `Frozen`, which is in scope where the address of the element
+// is written.
+
+(Host, puts, exit) = std.effects;
+memory = std.memory;
+
+Pair = type {
+    Pair(left: u64, right: u64),
+};
+
+one = memory.static(value = 10, T = u64);
+two = memory.static(value = 20, T = u64);
+cell = memory.static(value = .Pair(left = 5, right = 6), T = Pair);
+table: Array(u64, 4) = [1, 2, 4, 8];
+
+places: Array(memory.Ref(u64), 4) = [one, two, cell.right.ref, table[3].ref];
+current = memory.static(value = two, T = memory.Ref(u64));
+first = one;
+
+main = function (host: Host) -> (host) {
+    start_at = places[0].ref;
+    start = start_at.deref;
+    mut start.deref = 11;
+
+    field_at = places[2].ref;
+    field = field_at.deref;
+    before = field.deref;
+    mut field.deref = 7;
+
+    last_at = places[3].ref;
+    last = last_at.deref;
+    made = table[3].ref;
+    eight = last.deref;
+
+    held = current.deref;
+    mut held.deref = 21;
+    mut current.deref = one;
+    again = current.deref;
+    eleven = again.deref;
+
+    word_at = first.ref;
+    through = word_at.deref;
+    mut through.deref = 12;
+
+    match before == 6 {
+        .Yes { puts(text = "the addresses in the table are followed"); }
+        .No { puts(text = "the table is wrong"); }
+    };
+    (sum = cells) = add_wrap(a = one.deref, b = two.deref);
+    (sum = fields) = add_wrap(a = cell.right, b = eight);
+    (sum = both) = add_wrap(a = cells, b = fields);
+    (sum = status) = add_wrap(a = both, b = eleven);
+    exit(status);
+};

@@ -354,6 +354,21 @@ impl Builder {
                     }
                 }
                 Datum::Code(id) => self.check_func(*id)?,
+                Datum::Declared(id) => {
+                    if self.program.declared(*id).is_none() {
+                        return Err(unknown("declared value", id.index()));
+                    }
+                }
+                Datum::Field { base, of, .. } => {
+                    if self.program.layout(*of).is_none() {
+                        return Err(unknown("layout", of.index()));
+                    }
+                    todo.push(base);
+                }
+                Datum::Elem { base, of, .. } => {
+                    self.check_lay(of)?;
+                    todo.push(base);
+                }
                 Datum::Make {
                     variant,
                     ctor,
@@ -1225,6 +1240,54 @@ mod tests {
         assert_eq!(
             builder.cell(Lay::Leaf(Ty::Ptr), vec![Datum::Data(DataId::new(9))]),
             Err(unknown("constant", 9))
+        );
+    }
+
+    #[test]
+    fn an_address_inside_static_data_names_what_the_program_has() {
+        let mut builder = Builder::new();
+        let pair = builder
+            .struct_layout("Pair", &[Lay::Leaf(Ty::I64), Lay::Leaf(Ty::I64)])
+            .expect("the name is free");
+        let cell = builder
+            .cell(Lay::Struct(pair), vec![Datum::I64(1), Datum::I64(2)])
+            .expect("the cell");
+        let field = |base: Datum, of: LayoutId| Datum::Field {
+            base: Box::new(base),
+            of,
+            field: 1,
+        };
+        let address = Lay::Leaf(Ty::Ptr);
+        assert!(
+            builder
+                .data(address.clone(), vec![field(Datum::Data(cell), pair)])
+                .is_ok()
+        );
+        let element = Datum::Elem {
+            base: Box::new(field(Datum::Data(cell), pair)),
+            of: Lay::Leaf(Ty::I64),
+            index: 0,
+        };
+        assert!(builder.data(address.clone(), vec![element]).is_ok());
+        // The struct, the symbol and what an element holds are the
+        // program's.
+        assert_eq!(
+            builder.data(
+                address.clone(),
+                vec![field(Datum::Data(cell), LayoutId::new(7))]
+            ),
+            Err(unknown("layout", 7))
+        );
+        assert_eq!(
+            builder.data(
+                address.clone(),
+                vec![field(Datum::Data(DataId::new(9)), pair)]
+            ),
+            Err(unknown("constant", 9))
+        );
+        assert_eq!(
+            builder.data(address, vec![Datum::Declared(DeclaredId::new(3))]),
+            Err(unknown("declared value", 3))
         );
     }
 

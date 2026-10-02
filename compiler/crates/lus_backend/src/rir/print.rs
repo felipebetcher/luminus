@@ -204,6 +204,7 @@ fn datum_text(program: &Program, datum: &Datum) -> String {
     enum Piece<'a> {
         Datum(&'a Datum),
         Text(&'static str),
+        Owned(String),
     }
     let mut out = String::new();
     let mut todo = vec![Piece::Datum(datum)];
@@ -211,6 +212,10 @@ fn datum_text(program: &Program, datum: &Datum) -> String {
         let datum = match piece {
             Piece::Text(text) => {
                 out.push_str(text);
+                continue;
+            }
+            Piece::Owned(text) => {
+                out.push_str(&text);
                 continue;
             }
             Piece::Datum(datum) => datum,
@@ -235,6 +240,30 @@ fn datum_text(program: &Program, datum: &Datum) -> String {
                     .map(|function| function.name.clone())
                     .unwrap_or_else(|| format!("?{}", id.index()));
                 let _ = write!(out, "code {name}");
+            }
+            Datum::Declared(id) => {
+                let name = program
+                    .declared(*id)
+                    .map_or("?", |declared| declared.name.as_str());
+                let _ = write!(out, "declared {name}");
+            }
+            // The base is written first, inside the brackets, as the
+            // instruction of the same name writes its operand.
+            Datum::Field { base, of, field } => {
+                out.push_str("fieldaddr(");
+                todo.push(Piece::Owned(format!(
+                    ", {}, {field})",
+                    layout_text(program, *of)
+                )));
+                todo.push(Piece::Datum(base));
+            }
+            Datum::Elem { base, of, index } => {
+                out.push_str("elemaddr(");
+                todo.push(Piece::Owned(format!(
+                    ", {}, {index})",
+                    lay_text(program, of)
+                )));
+                todo.push(Piece::Datum(base));
             }
             Datum::Make {
                 variant,

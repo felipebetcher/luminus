@@ -21,7 +21,7 @@ use lus_backend::rir::{
 
 /// The programs of `compiler/tests/rir/`. Every one of them is built; nothing
 /// waits for a later implementation.
-const BUILT: [&str; 36] = [
+const BUILT: [&str; 37] = [
     "add_checked",
     "array_sum",
     "array_to_c",
@@ -40,6 +40,7 @@ const BUILT: [&str; 36] = [
     "stack_array",
     "stack_array_returned",
     "stack_slot",
+    "static_addresses",
     "static_cell",
     "static_data",
     "struct_after_six",
@@ -1572,6 +1573,34 @@ fn volatile_has_its_ir() {
 #[test]
 fn declared_has_its_ir() {
     snapshot_test_program("declared");
+}
+
+#[test]
+fn static_addresses_has_its_ir() {
+    snapshot_test_program("static_addresses");
+}
+
+/// An address stored inside static data is an address constant: a symbol,
+/// or a symbol and an offset in bytes that the target gives the field or
+/// the element (`lang.md` 2.15 and 5).
+#[test]
+fn an_address_inside_static_data_is_a_symbol_and_a_constant_offset() {
+    let found = program_ir("static_addresses");
+    assert!(
+        found.contains(
+            "<{ ptr @d.0, ptr getelementptr (i8, ptr @d.1, i64 8), \
+             ptr getelementptr (i8, ptr @d.2, i64 24), ptr @gate, \
+             ptr getelementptr (i8, ptr @block, i64 8) }>"
+        ),
+        "{found}"
+    );
+    // A field and then an element at 0 add up to the offset of the field.
+    assert!(
+        found.contains(
+            "@d.4 = private global <{ ptr }> <{ ptr getelementptr (i8, ptr @d.1, i64 8) }>"
+        ),
+        "{found}"
+    );
 }
 
 /// A declared value is a data symbol the module does not define, with the

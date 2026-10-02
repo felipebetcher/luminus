@@ -197,11 +197,15 @@ pub enum Form {
     Field(TermId, u32, Name),
     /// The cut by field of that access to a record. It gives the shell of
     /// the record, then, for each field that is not erased, in order, the
-    /// access to its cell or the token it is.
+    /// access to its cell or the token it is. Of the `Device` of a record
+    /// it gives the `Device` of each field in the program, in order, and
+    /// no shell (`lang.md` 4.6).
     Cut(TermId),
     /// The mend of an access to a record: the content it has then, and the
     /// shell followed by what the cut of that content gives for each field
-    /// that is not erased, in order.
+    /// that is not erased, in order. The mend of the `Device` of a record
+    /// is the address of the record, and the `Device` of each field in the
+    /// program, in order.
     Mend(TermId, Range<TermId>),
     /// The bytes of a string literal, a `Str`: what the literal is in an
     /// erased position (`lang.md` 2.11).

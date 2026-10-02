@@ -750,7 +750,7 @@ fn place_data(
     program: &Program,
     layouts: &Layouts,
     memory: &mut Memory,
-    strings: &[u64],
+    (strings, declared): (&[u64], &[u64]),
 ) -> Result<Vec<u64>, InterpError> {
     let mut data = Vec::with_capacity(program.data.len());
     for def in &program.data {
@@ -785,6 +785,18 @@ fn place_data(
                     .copied()
                     .ok_or_else(|| broken("no constant has this id"))?,
                 Scalar::Code(func) => u64::from(func.index()) + 1,
+                Scalar::DataAt(id, by) => data
+                    .get(id.index() as usize)
+                    .map(|start| start.wrapping_add(by))
+                    .ok_or_else(|| broken("no constant has this id"))?,
+                Scalar::Declared(id) => declared
+                    .get(id.index() as usize)
+                    .copied()
+                    .ok_or_else(|| broken("no declared value has this id"))?,
+                Scalar::DeclaredAt(id, by) => declared
+                    .get(id.index() as usize)
+                    .map(|start| start.wrapping_add(by))
+                    .ok_or_else(|| broken("no declared value has this id"))?,
             };
             let size = layouts
                 .of_ty(scalar.ty())
@@ -941,7 +953,6 @@ impl<'a> Machine<'a> {
             }
             strings.push(address);
         }
-        let data = place_data(program, &layouts, &mut memory, &strings)?;
         // No linker places a declared value here: each is a place of its
         // own that holds zeros when the program starts.
         let mut declared = Vec::with_capacity(program.declared.len());
@@ -957,6 +968,9 @@ impl<'a> Machine<'a> {
             })?;
             declared.push(address);
         }
+        // A constant may hold the address of a declared value, so those
+        // are placed first.
+        let data = place_data(program, &layouts, &mut memory, (&strings, &declared))?;
         let slots = program.functions.iter().map(slot_count).collect();
         Ok(Machine {
             program,

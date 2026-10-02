@@ -980,6 +980,25 @@ fn cut_type(
     in_code(kernel, cx, at)?;
     let builtins = *kernel.signature.builtins();
     let access_ty = type_of(kernel, cx, access)?;
+    if let Some(args) = arguments(kernel, &access_ty, builtins.device, 3)? {
+        let cut = device_cutting(kernel, cx, &args, Why::Cut, at)?;
+        let mut types = Vec::with_capacity(cut.fields.len());
+        for number in &cut.fields {
+            let cell_ty = cell_type(kernel, &cut.record, *number, at)?;
+            let field_at = Value::new(ValueKind::FieldAt(cut.at.clone(), count(*number)));
+            types.push(applied_to(
+                cut.device,
+                vec![cell_ty, field_at, cut.part.clone()],
+            ));
+        }
+        let first = eval::placeholders(kernel, count(types.len()), at)?;
+        let name = lus_core::ids::Name(0);
+        let made = types
+            .iter()
+            .map(|_| made_binder(name, Written::None))
+            .collect();
+        return Ok(made_tuple(made, first, types, false));
+    }
     let Some(args) = arguments(kernel, &access_ty, builtins.access, 4)? else {
         return Err(kernel.refuse_at(access, Why::Mismatch));
     };
@@ -1300,6 +1319,25 @@ fn check_cut(
     in_code(kernel, cx, at)?;
     let builtins = *kernel.signature.builtins();
     let access_ty = type_of(kernel, cx, access)?;
+    if let Some(args) = arguments(kernel, &access_ty, builtins.device, 3)? {
+        let cut = device_cutting(kernel, cx, &args, Why::Cut, at)?;
+        let (telescope, list, vars) = given_tuple(kernel, cx, expected, at)?;
+        if list.len() != cut.fields.len() {
+            return Err(kernel.refuse(at, Why::Mismatch));
+        }
+        // No piece speaks of another, as in the cut of an access.
+        let under = Lvl(cx.depth().0.saturating_add(count(list.len())));
+        for (place, (binder, number)) in list.iter().zip(&cut.fields).enumerate() {
+            let earlier = vars.get(..place).unwrap_or(&[]);
+            let given = binder_type(kernel, &telescope, binder, earlier)?;
+            let mut named = BTreeSet::new();
+            occurring(kernel, &given, (cx.depth(), under), under, &mut named)?;
+            if !named.is_empty() || !device_fits(kernel, under, &cut, *number, &given)? {
+                return Err(kernel.refuse(at, Why::Mismatch));
+            }
+        }
+        return Ok(());
+    }
     let Some(args) = arguments(kernel, &access_ty, builtins.access, 4)? else {
         return Err(kernel.refuse_at(access, Why::Mismatch));
     };
@@ -1356,6 +1394,11 @@ fn mend_type(
         return Err(kernel.refuse(at, Why::Malformed));
     };
     let shell_ty = type_of(kernel, cx, shell)?;
+    // The mend of a `Device` has no shell: every part is the `Device` of a
+    // field, and what stands first is the address of the record.
+    if let Some(first) = arguments(kernel, &shell_ty, builtins.device, 3)? {
+        return mend_device_type(kernel, cx, content, parts, &first, at);
+    }
     let Some(args) = arguments(kernel, &shell_ty, builtins.shell, 4)? else {
         return Err(kernel.refuse_at(shell, Why::Mismatch));
     };
@@ -1387,6 +1430,118 @@ fn mend_type(
         [ty.clone(), record_at.clone(), content, part.clone()],
         at,
     )
+}
+
+// ---- the `Device` of a record --------------------------------------------------------
+
+/// The `Device` of a record, taken apart (`lang.md` 4.6).
+struct DeviceCutting {
+    /// `Device` of `device.lus`.
+    device: GlobalId,
+    record: Record,
+    /// The address of the record.
+    at: Value,
+    /// The part of the `Device`.
+    part: Value,
+    /// The number of each field in the program, in order.
+    fields: Vec<usize>,
+}
+
+/// Takes apart `Device(ty, at, part)`, given its three arguments
+/// (`lang.md` 4.6): one `Device` stands for each field in the program, at
+/// the address of the field and at the same part. A `Device` has no
+/// content, so there is no shell, and nothing stands for a field that is
+/// erased or a token. A type with no fields, or with none in the program,
+/// is not cut (`why`): its mend would make a `Device` from nothing.
+fn device_cutting(
+    kernel: &mut Kernel,
+    cx: &Context,
+    args: &[Value],
+    why: Why,
+    origin: Origin,
+) -> Result<DeviceCutting, Refusal> {
+    let device = named(kernel, kernel.signature.builtins().device, origin)?;
+    let [ty, at, part] = args else {
+        return Err(kernel.refuse(origin, Why::Mismatch));
+    };
+    let Some(record) = record_of(kernel, cx, ty)? else {
+        return Err(kernel.refuse(origin, why));
+    };
+    let fields: Vec<usize> = record
+        .classes
+        .iter()
+        .enumerate()
+        .filter(|(_, class)| matches!(class, Class::One | Class::Many))
+        .map(|(number, _)| number)
+        .collect();
+    if fields.is_empty() {
+        return Err(kernel.refuse(origin, why));
+    }
+    Ok(DeviceCutting {
+        device,
+        record,
+        at: at.clone(),
+        part: part.clone(),
+        fields,
+    })
+}
+
+/// True when `given` is the `Device` of the field `number` of the record
+/// that was taken apart: of the type of its cell, at its address, at the
+/// part of the record's.
+fn device_fits(
+    kernel: &mut Kernel,
+    depth: Lvl,
+    cut: &DeviceCutting,
+    number: usize,
+    given: &Value,
+) -> Result<bool, Refusal> {
+    let Some(args) = arguments(kernel, given, Some(cut.device), 3)? else {
+        return Ok(false);
+    };
+    let [cell_ty, field_at, part] = args.as_slice() else {
+        return Ok(false);
+    };
+    let wanted_at = Value::new(ValueKind::FieldAt(cut.at.clone(), count(number)));
+    Ok(is_cell_type(kernel, &cut.record, number, cell_ty)?
+        && conv(kernel, depth, field_at, &wanted_at)?
+        && conv(kernel, depth, part, &cut.part)?)
+}
+
+/// The mend of the `Device` of a record (`lang.md` 4.6): the address of
+/// the record, and the `Device` of each field in the program, in order,
+/// all at one part (`Why::Mend` else). It gives the `Device` of the record
+/// at that part. `first` are the arguments of the type of the first part.
+fn mend_device_type(
+    kernel: &mut Kernel,
+    cx: &Context,
+    record: TermId,
+    parts: &[TermId],
+    first: &[Value],
+    at: Origin,
+) -> Result<Value, Refusal> {
+    let reference = kernel.signature.builtins().ref_type;
+    let record_ty = type_of(kernel, &cx.erased(), record)?;
+    let Some(pointed) = arguments(kernel, &record_ty, reference, 1)? else {
+        return Err(kernel.refuse_at(record, Why::Mismatch));
+    };
+    let ([ty], [_, _, part]) = (pointed.as_slice(), first) else {
+        return Err(kernel.refuse_at(record, Why::Mismatch));
+    };
+    let record_at = eval(kernel, cx.env(), record)?;
+    let whole = [ty.clone(), record_at, part.clone()];
+    let cut = device_cutting(kernel, cx, &whole, Why::Mend, at)?;
+    if parts.len() != cut.fields.len() {
+        return Err(kernel.refuse(at, Why::Mend));
+    }
+    let depth = cx.depth();
+    for (&given, number) in parts.iter().zip(&cut.fields) {
+        let given_ty = type_of(kernel, cx, given)?;
+        if !device_fits(kernel, depth, &cut, *number, &given_ty)? {
+            return Err(kernel.refuse_at(given, Why::Mend));
+        }
+    }
+    Ok(applied_to(cut.device, whole.to_vec()))
 }
 
 // ---- `Splits` ---------------------------------------------------------------------

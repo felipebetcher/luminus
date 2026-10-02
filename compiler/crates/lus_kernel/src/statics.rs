@@ -165,7 +165,8 @@ pub fn is_inside(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
 /// (`lang.md` 2.15): a declared value of type `Ref(T)` or the name of a
 /// cell of static memory, `.ref` of a constant, the address of a field
 /// inside one of them, or the address of the element at a number inside one
-/// of them. It is a value form: a symbol and a constant offset that the
+/// of them, where the number is inside the array or one past its end. It is
+/// a value form: a symbol and a constant offset that the
 /// linker resolves, so nothing in it runs and nothing in it is used.
 pub fn is_address_form(kernel: &mut Kernel, term: TermId) -> Result<bool, Refusal> {
     let store = kernel.store;
@@ -192,12 +193,21 @@ pub fn is_address_form(kernel: &mut Kernel, term: TermId) -> Result<bool, Refusa
             if Some(called) != kernel.signature.builtins().at_cell {
                 return Ok(false);
             }
-            // `at_cell(T, n, at, i)`: the array is the third, the index
-            // the fourth, and the index is a number.
-            let [_, _, array, index] = store.terms(args) else {
+            // `at_cell(T, n, at, i)`: the length is the second, the array
+            // the third and the index the fourth. The index is a number
+            // inside the array or one past its end, as `index` owes
+            // (`lang.md` 2.10): past that, no symbol and offset names it.
+            let [_, length, array, index] = store.terms(args) else {
                 return Ok(false);
             };
-            if !matches!(store.term(*index), Some(Term::Nat(_))) {
+            let number = |term: TermId| match store.term(term) {
+                Some(Term::Nat(id)) => store.nat(id),
+                _ => None,
+            };
+            let (Some(length), Some(index)) = (number(*length), number(*index)) else {
+                return Ok(false);
+            };
+            if index > length {
                 return Ok(false);
             }
             is_address_form(kernel, *array)

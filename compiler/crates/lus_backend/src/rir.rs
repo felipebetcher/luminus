@@ -545,6 +545,29 @@ pub enum Datum {
     Data(DataId),
     /// The address of a function.
     Code(FuncId),
+    /// The address the linker gives a declared value.
+    Declared(DeclaredId),
+    /// The address of one field of the struct at an address of static
+    /// memory: a symbol and a constant offset (`lang.md` 2.15 and 5).
+    Field {
+        /// The address of the struct: another constant, a declared value,
+        /// or an address inside one.
+        base: Box<Datum>,
+        /// The struct it is a field of.
+        of: LayoutId,
+        /// The number of the field.
+        field: u32,
+    },
+    /// The address of one element of the array at an address of static
+    /// memory.
+    Elem {
+        /// The address of the first element.
+        base: Box<Datum>,
+        /// What one element holds.
+        of: Lay,
+        /// Which element.
+        index: u64,
+    },
     /// A value of a variant type: one constructor and the value of each of
     /// its leaves.
     Make {

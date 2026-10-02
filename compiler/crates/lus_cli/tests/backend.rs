@@ -348,3 +348,176 @@ fn a_register_is_read_and_written_as_written_and_the_linker_gives_its_address() 
         }
     }
 }
+
+/// A block of two registers of two widths behind one declared value
+/// (`lang.md` 4.2, 4.6 and 5). `main` reads what each register starts
+/// with, writes each, and reads each back: the `Device` of the block is
+/// cut by field, and each register is at its own address inside the block.
+const BLOCK: &str = "\
+(Host, puts) = std.effects;
+(Ref) = std.memory;
+device = std.device;
+
+Block = type { Block(status: u32, data: u64) };
+
+extern BLOCK: Ref(Block);
+
+main = function (host: Host) -> (host) {
+    first = device.read(at = BLOCK.status.ref).got;
+    second = device.read(at = BLOCK.data.ref).got;
+    device.write(at = BLOCK.status.ref, value = 3);
+    device.write(at = BLOCK.data.ref, value = 7);
+    state = device.read(at = BLOCK.status.ref).got;
+    seen = device.read(at = BLOCK.data.ref).got;
+    match first == 5 {
+        .Yes { puts(text = \"the status starts at 5\"); }
+        .No { puts(text = \"the status starts at something else\"); }
+    };
+    match second == 9 {
+        .Yes { puts(text = \"the data starts at 9\"); }
+        .No { puts(text = \"the data starts at something else\"); }
+    };
+    match state == 3 {
+        .Yes { puts(text = \"the status is 3\"); }
+        .No { puts(text = \"the status is something else\"); }
+    };
+    match seen == 7 {
+        .Yes { puts(text = \"the data is 7\"); }
+        .No { puts(text = \"the data is something else\"); }
+    };
+};
+";
+
+/// The C file that defines the block: one global, a struct of the two
+/// registers, with what each starts with. `left` says what the program
+/// left in it, read by C at the offsets C gives the fields.
+const BLOCK_C: &str = "\
+#include <stdio.h>
+struct block { unsigned int status; unsigned long long data; };
+struct block BLOCK = { 5, 9 };
+__attribute__((destructor)) static void left(void) {
+    printf(\"C reads %u and %llu\\n\", BLOCK.status, BLOCK.data);
+}
+";
+
+#[test]
+fn each_register_of_a_block_is_read_and_written_at_its_own_width_and_offset() {
+    let Some(target) = Target::host() else {
+        return;
+    };
+    let clang = match Clang::find() {
+        Ok(clang) => clang,
+        Err(error) => panic!("{error}"),
+    };
+    let dir = scratch("register_block");
+    let source = dir.join("block.lus");
+    fs::write(&source, BLOCK).unwrap_or_else(|error| panic!("{error}"));
+    let c_file = dir.join("block.c");
+    fs::write(&c_file, BLOCK_C).unwrap_or_else(|error| panic!("{error}"));
+    let program = {
+        let source = source.clone();
+        with_big_stack(move || lowered_file(&source, target))
+    };
+    for facts in [true, false] {
+        let ir = emit_for(&program, target, EmitOptions { facts }, clang.dialect())
+            .unwrap_or_else(|error| panic!("no LLVM IR (facts: {facts}): {error}"));
+        // As it is emitted: the block is one symbol the module declares
+        // and does not define, and each access is volatile, of the width
+        // of its register, at the offset of its field, in the order it is
+        // written.
+        assert_eq!(
+            ir.lines()
+                .filter(|line| line.contains("@BLOCK = external global"))
+                .count(),
+            1,
+            "{ir}"
+        );
+        let mut offsets: Vec<(&str, &str)> = Vec::new();
+        let mut seen: Vec<(&str, &str, &str)> = Vec::new();
+        for line in ir.lines().map(str::trim) {
+            // With the facts the address says it stays inside the block.
+            if let Some((name, rest)) = line.split_once(" = getelementptr ")
+                && let Some((_, offset)) = rest.split_once("i8, ptr @BLOCK, i64 ")
+            {
+                offsets.push((name, offset));
+            }
+            if !line.contains("volatile") {
+                continue;
+            }
+            let (kind, width) = match line.contains("store volatile") {
+                true => (
+                    "store",
+                    if line.contains("store volatile i32 ") {
+                        "i32"
+                    } else {
+                        "i64"
+                    },
+                ),
+                false => (
+                    "load",
+                    if line.contains("load volatile i32,") {
+                        "i32"
+                    } else {
+                        "i64"
+                    },
+                ),
+            };
+            let at = line.rsplit("ptr ").next().unwrap_or_default();
+            let offset = offsets
+                .iter()
+                .rev()
+                .find(|(name, _)| *name == at)
+                .map(|(_, offset)| *offset)
+                .unwrap_or_else(|| panic!("`{line}` is at no field of the block:\n{ir}"));
+            seen.push((kind, width, offset));
+        }
+        assert_eq!(
+            seen,
+            [
+                ("load", "i32", "0"),
+                ("load", "i64", "8"),
+                ("store", "i32", "0"),
+                ("store", "i64", "8"),
+                ("load", "i32", "0"),
+                ("load", "i64", "8"),
+            ],
+            "{ir}"
+        );
+        assert_eq!(
+            ir.lines()
+                .filter(|line| line.contains("store volatile i32 3,")
+                    || line.contains("store volatile i64 7,"))
+                .count(),
+            2,
+            "{ir}"
+        );
+
+        // Linked against a C file that defines the block as a struct, the
+        // program reads what C put in each field, and C reads what the
+        // program wrote: the two agree on the width and the offset of each
+        // register.
+        let name = if facts { "facts" } else { "no-facts" };
+        for opt in [OptLevel::O0, OptLevel::O2] {
+            let out = dir.join(format!("{name}-{}", opt.name()));
+            let job = BuildJob {
+                ir: &ir,
+                extra_c: std::slice::from_ref(&c_file),
+                out: out.clone(),
+                target,
+                opt,
+                object_only: false,
+            };
+            if let Err(error) = clang.build(&job) {
+                panic!("clang refused the IR (facts: {facts}): {error}");
+            }
+            let ran = run(&out, LIMIT).unwrap_or_else(|error| panic!("did not run: {error}"));
+            assert_eq!(
+                String::from_utf8_lossy(&ran.stdout),
+                "the status starts at 5\nthe data starts at 9\n\
+                 the status is 3\nthe data is 7\nC reads 3 and 7\n",
+                "facts: {facts}"
+            );
+            assert_eq!(ran.status, Some(0), "facts: {facts}");
+        }
+    }
+}

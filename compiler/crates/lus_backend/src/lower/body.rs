@@ -4623,6 +4623,21 @@ fn alias_target(cx: &Cx, global: GlobalId) -> GlobalId {
     at
 }
 
+/// The definition one step along the aliases of `global`: the global its
+/// value names, or `global` itself when its value is anything else.
+fn alias_target_once(cx: &Cx, global: GlobalId) -> GlobalId {
+    let Some(decl) = cx.signature().global(global) else {
+        return global;
+    };
+    if decl.kind != GlobalKind::Def {
+        return global;
+    }
+    match decl.body.and_then(|body| cx.store().term(body)) {
+        Some(Term::Global(next)) => next,
+        _ => global,
+    }
+}
+
 /// Ends the emission pass: every fact was read, and the function is written.
 fn finish(walk: Walk<'_>, origin: Origin) -> Result<(), LowerError> {
     if walk.cursor != walk.tape.len() {

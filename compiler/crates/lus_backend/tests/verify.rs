@@ -3457,3 +3457,53 @@ fn the_errors_of_a_constant_read_as_sentences() {
         "the program has no constant d4"
     );
 }
+
+// ---- an address inside static data --------------------------------------------------
+
+#[test]
+fn an_address_inside_static_data_verifies() {
+    clean(
+        "layout Pair = struct { i64, i64 }
+declared gate: Pair
+cell d0: Pair = { 1, 2 }
+data d1: [ptr; 4] = {
+    declared gate, fieldaddr(data d0, Pair, 1), elemaddr(data d0, i64, 1),
+    fieldaddr(declared gate, Pair, 0)
+}
+",
+    );
+}
+
+#[test]
+fn an_address_inside_static_data_names_a_field_its_struct_has() {
+    let found = one("layout Pair = struct { i64, i64 }
+cell d0: Pair = { 1, 2 }
+data d1: ptr = { fieldaddr(data d0, Pair, 2) }
+");
+    assert!(
+        matches!(found.kind, RirErrorKind::UnknownField { field: 2, .. }),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn an_address_inside_static_data_starts_at_a_symbol() {
+    let found = one("layout Pair = struct { i64, i64 }
+data d0: ptr = { fieldaddr(null, Pair, 1) }
+");
+    assert!(
+        matches!(found.kind, RirErrorKind::DataLeaf { .. }),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn an_address_inside_static_data_is_the_value_of_an_address_leaf() {
+    let found = one("declared gate: i64
+data d0: i64 = { declared gate }
+");
+    assert!(
+        matches!(found.kind, RirErrorKind::DataLeaf { .. }),
+        "{found:?}"
+    );
+}

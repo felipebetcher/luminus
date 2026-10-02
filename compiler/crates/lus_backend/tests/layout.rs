@@ -907,3 +907,43 @@ b0():
     let huge = Lay::array(Lay::Struct(LayoutId::new(0)), u64::MAX);
     assert_eq!(program.leaf_count(&counts, &huge), None);
 }
+
+#[test]
+fn an_address_inside_static_data_is_its_symbol_and_the_offset_of_its_field_or_element() {
+    let program = read(
+        "layout Pair = struct { i32, i64 }
+layout Wide = struct { i8, Pair, [Pair; 3] }
+declared gate: i64
+declared block: Wide
+cell d0: Wide = { i8 1, i32 2, 3, i32 4, 5, i32 6, 7, i32 8, 9 }
+data d1: [ptr; 6] = {
+    data d0, declared gate, fieldaddr(data d0, Wide, 1),
+    fieldaddr(elemaddr(fieldaddr(data d0, Wide, 2), Pair, 2), Pair, 1),
+    elemaddr(fieldaddr(declared block, Wide, 2), Pair, 3),
+    elemaddr(data d0, Wide, 0)
+}
+",
+    );
+    for target in [Target::Arm64Apple, Target::X8664Linux] {
+        let found = layouts(&program, target);
+        let d0 = DataId::new(0);
+        let gate = lus_backend::rir::DeclaredId::new(0);
+        let block = lus_backend::rir::DeclaredId::new(1);
+        assert_eq!(
+            found.data_scalars(&program, &program.data[1]),
+            Some(vec![
+                (0, Scalar::Data(d0)),
+                (8, Scalar::Declared(gate)),
+                // The pair starts at 8, after the byte and its padding.
+                (16, Scalar::DataAt(d0, 8)),
+                // The array starts at 24, each pair is 16 bytes, and the
+                // second field of a pair is 8 into it.
+                (24, Scalar::DataAt(d0, 24 + 2 * 16 + 8)),
+                // One past the last element is an address too.
+                (32, Scalar::DeclaredAt(block, 24 + 3 * 16)),
+                // No offset is the symbol itself.
+                (40, Scalar::Data(d0)),
+            ])
+        );
+    }
+}

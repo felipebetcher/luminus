@@ -987,6 +987,11 @@ impl At<'_> {
     /// `Cut(access)`: the shell, and what the access gives for each field.
     fn cut(&mut self, access: TermId) -> Result<Judged, CoreError> {
         let found = self.type_of(access)?;
+        if let Some((ty, at, part)) = self.device(&found)? {
+            let fields = self.device_pieces(&ty, &at, &part)?;
+            let fields = fields.into_iter().map(|(_, name, ty)| (name, ty)).collect();
+            return self.tokens(fields).map(Ok);
+        }
         let whole = token(self.cx, &found, self.names.access, self.rec)?;
         let pieces = match self.pieces(&whole)? {
             Ok(pieces) => pieces,
@@ -1004,6 +1009,12 @@ impl At<'_> {
     /// `Mend(content, shell, fields)`: the access to the record, holding
     /// `content`.
     fn mend(&mut self, content: TermId, parts: &[TermId]) -> Result<Judged, CoreError> {
+        // The mend of a `Device` is given the address of the record where
+        // the mend of an access is given a content.
+        let first = self.type_of(content)?;
+        if let Some(ty) = pointee(self.cx, &first, self.rec)? {
+            return self.mend_device(content, &ty, parts);
+        }
         let [shell, fields @ ..] = parts else {
             return Err(CoreError::Malformed);
         };
@@ -1039,6 +1050,97 @@ impl At<'_> {
             }
         }
         whole.ty(self.cx, self.names.access, self.rec).map(Ok)
+    }
+
+    /// The type of the cell, the address and the part of a `Device`, or
+    /// `None` for any other type.
+    fn device(&mut self, ty: &Value) -> Result<Option<(Value, Value, Value)>, CoreError> {
+        let Some(device) = self.cx.signature().builtins().device else {
+            return Ok(None);
+        };
+        let Some(args) = arguments(self.cx, ty, device, 3, self.rec)? else {
+            return Ok(None);
+        };
+        Ok(match args.as_ref() {
+            [ty, at, part] => Some((ty.clone(), at.clone(), part.clone())),
+            _ => None,
+        })
+    }
+
+    /// What the cut of the `Device` of a record gives (`lang.md` 4.6): for
+    /// each field in the program, in order, its number, its name and the
+    /// `Device` of its cell, at the address of the field and at the same
+    /// part. A `Device` has no content, so there is no shell and nothing
+    /// for a field that is erased or a token. A record with no field in
+    /// the program is not cut: its mend would make a `Device` from nothing.
+    fn device_pieces(
+        &mut self,
+        ty: &Value,
+        at: &Value,
+        part: &Value,
+    ) -> Result<Vec<(usize, Name, Value)>, CoreError> {
+        let device = self
+            .cx
+            .signature()
+            .builtins()
+            .device
+            .ok_or(CoreError::BadId)?;
+        let depth = self.depth();
+        let fresh =
+            record_of(self.cx, ty, Under::Fresh(depth), self.rec)?.ok_or(CoreError::Malformed)?;
+        let classes = fresh.classes(self.cx, self.locals)?;
+        let mut pieces = Vec::new();
+        for (field, class) in classes.into_iter().enumerate() {
+            if !matches!(class, Class::One | Class::Many) {
+                continue;
+            }
+            let name = fresh.field(field)?.name;
+            let cell = cell_of(self.cx, depth, ty, field, self.rec)?;
+            let args = vec![cell.ty, Self::field_at(at, field, name), part.clone()];
+            pieces.push((field, name, applied(self.cx, device, args, self.rec)?));
+        }
+        if pieces.is_empty() {
+            return Err(CoreError::Malformed);
+        }
+        Ok(pieces)
+    }
+
+    /// `Mend(at, fields)` with `at` the address of a record of type `ty`:
+    /// the `Device` of the record, at the part every field is given at.
+    fn mend_device(
+        &mut self,
+        at: TermId,
+        ty: &Value,
+        fields: &[TermId],
+    ) -> Result<Judged, CoreError> {
+        let device = self
+            .cx
+            .signature()
+            .builtins()
+            .device
+            .ok_or(CoreError::BadId)?;
+        let at = self.value(at)?;
+        let first = *fields.first().ok_or(CoreError::Malformed)?;
+        let first = self.type_of(first)?;
+        let (_, _, part) = self.device(&first)?.ok_or(CoreError::Malformed)?;
+        let pieces = self.device_pieces(ty, &at, &part)?;
+        if pieces.len() != fields.len() {
+            return Err(CoreError::Malformed);
+        }
+        for ((field, _, wanted), given) in pieces.iter().zip(fields) {
+            let found = self.type_of(*given)?;
+            let (found_ty, found_at, found_part) =
+                self.device(&found)?.ok_or(CoreError::Malformed)?;
+            let (wanted_ty, wanted_at, _) = self.device(wanted)?.ok_or(CoreError::Malformed)?;
+            if !self.same(&found_ty, &wanted_ty)? || !self.same(&found_at, &wanted_at)? {
+                return Err(CoreError::Malformed);
+            }
+            if !self.same(&found_part, &part)? {
+                self.owes(&found_part, &part);
+                return Ok(Err(Refused::AnotherPart(count(*field))));
+            }
+        }
+        applied(self.cx, device, vec![ty.clone(), at, part], self.rec).map(Ok)
     }
 
     /// Whether a token of type `found` is what the cut gives for a field,
@@ -1302,6 +1404,37 @@ pub fn cut_pieces(
         });
     }
     Ok(Ok(out))
+}
+
+/// What the cut of a token of type `device`, the `Device` of a record,
+/// gives for each field in the program, in order, under the binders of
+/// `locals`: the number of the field, its name and the `Device` of its
+/// cell. It is what the mend of the record takes.
+pub fn device_pieces(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    device: &Value,
+    rec: u32,
+) -> Result<Vec<(u32, Name, Value)>, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let names = Names::of(cx)?;
+    let mut at = At {
+        cx,
+        levels,
+        locals,
+        names,
+        rec: rec.saturating_add(1),
+        owed: None,
+    };
+    let (ty, address, part) = at.device(device)?.ok_or(CoreError::Malformed)?;
+    let pieces = at.device_pieces(&ty, &address, &part)?;
+    Ok(pieces
+        .into_iter()
+        .map(|(field, name, ty)| (count(field), name, ty))
+        .collect())
 }
 
 /// The type of the cell of a field of the record a cell of type `cell`

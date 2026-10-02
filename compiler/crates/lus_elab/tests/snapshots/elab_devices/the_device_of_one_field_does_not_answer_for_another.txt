@@ -1,0 +1,7 @@
+error[LUS4018]: there is no access here: no `device.Device(BLOCK.data.ref, _)` is in scope for `device`
+  --> main.lus:12:5
+   |
+12 |     device.write(at = BLOCK.data.ref, value = 0);
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = binder: device
+   = request: device.Device(BLOCK.data.ref, _)

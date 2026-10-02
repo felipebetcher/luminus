@@ -29,7 +29,7 @@ const NEED_C: &[&str] = &[
 /// The programs whose `NAME.c` defines data and no function. The
 /// interpreter gives each declared value a place of its own that starts
 /// with zeros, as the C file does, so these run here.
-const C_DATA_ONLY: &[&str] = &["declared"];
+const C_DATA_ONLY: &[&str] = &["declared", "static_addresses"];
 
 /// The folder of the test programs.
 fn programs() -> PathBuf {
@@ -156,7 +156,7 @@ fn every_program_gives_its_expected_transcript() {
             ran += 1;
         }
     }
-    assert_eq!(ran, 29, "the count of programs the interpreter runs");
+    assert_eq!(ran, 30, "the count of programs the interpreter runs");
 }
 
 #[test]
