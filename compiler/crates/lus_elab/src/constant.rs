@@ -51,13 +51,13 @@ pub fn settle(ctx: &mut Ctx, table: &mut Table) -> Elab<BTreeSet<Origin>> {
 fn settle_one(ctx: &mut Ctx, table: &mut Table, site: &ConstSite) -> Elab<Option<Origin>> {
     let depth = ctx.depth();
     let term = zonk(ctx.cx_mut(), depth, site.term)?;
-    if roles::class_here(ctx, &site.ty)? == Class4::Zero {
+    if !site.call && roles::class_here(ctx, &site.ty)? == Class4::Zero {
         return Err(prefix(
             site.loc,
             "a term of class `0` is the checker's already: `const` adds nothing",
         ));
     }
-    if is_value_form(ctx, term) {
+    if !site.call && is_value_form(ctx, term) {
         return Err(prefix(
             site.loc,
             "a value form has nothing to compute: write it without `const`",
@@ -85,8 +85,25 @@ fn settle_one(ctx: &mut Ctx, table: &mut Table, site: &ConstSite) -> Elab<Option
             put_as(ctx, site.node, term)?;
             Ok(Some(site.inner))
         }
-        Err(stop) => Err(stopped(ctx, site.loc, stop, None)),
+        Err(stop) => Err(stopped(ctx, site.loc, stop, subject(site.call))),
     }
+}
+
+/// What an evaluation that is no argument of a key computes, in words.
+fn subject(call: bool) -> Subject<'static> {
+    match call {
+        true => Subject::Call,
+        false => Subject::Const,
+    }
+}
+
+/// What an evaluation computes: a `const`, a call of a function the checker
+/// runs, or the argument of the key of that name.
+#[derive(Clone, Copy)]
+pub(crate) enum Subject<'a> {
+    Const,
+    Call,
+    Key(&'a str),
 }
 
 /// Writes a node into the core under an id that is already in the terms that
@@ -147,13 +164,31 @@ fn stop_error(stop: Stop) -> ElabError {
 /// The error of an evaluation that gave no value form: the head it is stuck
 /// at (LUS2029), or the limit (LUS9005). `key` names the key whose argument
 /// it was, for an argument given to a key.
-fn stopped(ctx: &Ctx, loc: Loc, stop: Stop, key: Option<&str>) -> ElabError {
+fn stopped(ctx: &Ctx, loc: Loc, stop: Stop, key: Subject<'_>) -> ElabError {
     match stop {
+        // An address of the checker's memory, or a token of it, in what
+        // leaves: it is allowed in what the checker runs and nowhere else
+        // (`lang.md` 2.15).
+        Stop::Stuck(Stuck::Memory) => {
+            let what = match key {
+                Subject::Key(name) => format!("what the key `{name}` is given"),
+                Subject::Call => "what this call gives".to_string(),
+                Subject::Const => "the value of this `const`".to_string(),
+            };
+            ElabError::of(Diagnostic::new(
+                codes::COMPUTED_VALUE_CANNOT_REACH_RUNTIME,
+                loc,
+                format!(
+                    "{what} holds an address of the checker's memory, or a token of it, which never reaches code that runs"
+                ),
+            ))
+        }
         Stop::Stuck(stuck) => stuck_error(ctx, loc, stuck, key),
         Stop::CutShort => {
             let what = match key {
-                Some(name) => format!("the argument of the key `{name}`"),
-                None => "this `const`".to_string(),
+                Subject::Key(name) => format!("the argument of the key `{name}`"),
+                Subject::Call => "this call, which the checker runs,".to_string(),
+                Subject::Const => "this `const`".to_string(),
             };
             ElabError::of(
                 Diagnostic::new(
@@ -248,18 +283,21 @@ fn local_name(ctx: &Ctx, level: Lvl) -> String {
 
 /// LUS2029: a `const`, or the argument of a key, stuck at a head, named with
 /// what it is.
-fn stuck_error(ctx: &Ctx, loc: Loc, stuck: Stuck, key: Option<&str>) -> ElabError {
+fn stuck_error(ctx: &Ctx, loc: Loc, stuck: Stuck, key: Subject<'_>) -> ElabError {
     let (head, what) = describe(ctx, loc, stuck);
     let message = match key {
-        Some(name) => format!(
+        Subject::Key(name) => format!(
             "`{name}` is a key, and the checker cannot compute what it is given: it is stuck at `{head}`, {what}"
         ),
-        None => format!("this `const` is stuck at `{head}`, {what}"),
+        Subject::Call => {
+            format!("this call runs in the checker, and it is stuck at `{head}`, {what}")
+        }
+        Subject::Const => format!("this `const` is stuck at `{head}`, {what}"),
     };
     let mut diagnostic = Diagnostic::new(codes::CONST_IS_STUCK, loc, message)
         .with_data("head", Data::str(head))
         .with_data("what", Data::str(what));
-    if let Some(name) = key {
+    if let Subject::Key(name) = key {
         diagnostic = diagnostic.with_data("key", Data::str(name));
     }
     ElabError::of(diagnostic)
@@ -314,6 +352,10 @@ fn describe(ctx: &Ctx, loc: Loc, stuck: Stuck) -> (String, String) {
             "which needs a cell, and no constant has one".to_string(),
         ),
         Stuck::Owes(id) => (global(id), owes(ctx, id).to_string()),
+        Stuck::Memory => (
+            "_".to_string(),
+            "an address of the checker's memory, or a token of it".to_string(),
+        ),
         Stuck::Meta(_) => (
             "_".to_string(),
             "a value the checker could not infer".to_string(),
@@ -564,7 +606,7 @@ fn check_key(ctx: &mut Ctx, table: &mut Table, site: &KeySite) -> Elab<()> {
                 None => Ok(()),
             }
         }
-        Err(stop) => Err(stopped(ctx, site.loc, stop, Some(&site.name))),
+        Err(stop) => Err(stopped(ctx, site.loc, stop, Subject::Key(&site.name))),
     }
 }
 
@@ -908,7 +950,7 @@ pub fn closed_computations(
 }
 
 /// The text of the source at a place, on one line.
-fn source_text(ctx: &Ctx, loc: Loc) -> String {
+pub(crate) fn source_text(ctx: &Ctx, loc: Loc) -> String {
     let text = ctx.session().sources.text(loc.file);
     let start = loc.span.start as usize;
     let end = loc.span.end as usize;

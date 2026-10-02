@@ -1,22 +1,15 @@
 exit 1
-error[LUS9001]: this compiler cannot check this yet: a function with a `const` result
-  --> examples/table.lus:39:9
-   |
-39 | table = powers();
-   |         ^^^^^^^^
-   = what: a function with a `const` result
-
-error[LUS2038]: `.ref` of what is no place: `table` is no place, so it has no address: a place is a variable held at `1` or `*`, a field or an element of a place, or the `.deref` of an address
+error[LUS9001]: this compiler cannot check this yet: `.ref` of a constant
   --> examples/table.lus:43:13
    |
 43 |     entry = table.ref;
    |             ^^^^^^^^^
-   = what: table
+   = what: `.ref` of a constant
 
-error[LUS2038]: `.ref` of what is no place: `table` is no place, so it has no address: a place is a variable held at `1` or `*`, a field or an element of a place, or the `.deref` of an address
+error[LUS9001]: this compiler cannot check this yet: `.ref` of a constant
   --> examples/table.lus:50:13
    |
 50 |     entry = table.ref;
    |             ^^^^^^^^^
-   = what: table
-3 errors
+   = what: `.ref` of a constant
+2 errors

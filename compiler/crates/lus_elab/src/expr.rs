@@ -1024,6 +1024,7 @@ fn constant(
         stands_for: value,
         node,
         ty: ty.clone(),
+        call: false,
     });
     Ok((node, ty))
 }

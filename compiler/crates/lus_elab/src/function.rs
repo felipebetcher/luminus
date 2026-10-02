@@ -217,6 +217,13 @@ pub fn infer_function_of_class(
         );
     }
     let ran = ctx.set_body_runs(signature.runs);
+    // The body of a function whose result is `const U` is run by the
+    // checker and by nothing else (`lang.md` 2.15).
+    let checker_runs = data.result.is_some_and(|result| {
+        ctx.ast()
+            .is_some_and(|ast| under_const(ast, result).is_some())
+    });
+    let checker_ran = ctx.set_checker_body(checker_runs || ctx.checker_body());
     let around = ctx.enter_body(signature.tracked);
     let first_parameter = ctx.locals_len();
     open_signature(ctx, &signature);
@@ -257,6 +264,7 @@ pub fn infer_function_of_class(
     ctx.set_stale(saved);
     ctx.leave_body(around);
     ctx.set_body_runs(ran);
+    ctx.set_checker_body(checker_ran);
     // What the value of the body read leaves no statement after it to bind.
     ctx.take_rebinds(0);
     let body = body?;
@@ -369,6 +377,22 @@ pub fn signature_of_class(
         ctx.ast()
             .is_some_and(|ast| under_const(ast, result).is_some())
     });
+    if checker_runs && callee == Callee::Runtime && pending.is_none() {
+        // Each binder of it declared `1` or `*` is a `const` (LUS2033).
+        for ((binder, entry), written) in binders.iter().zip(&entries).zip(&list) {
+            let in_program = matches!(entry.class, Class4::One | Class4::Many | Class4::Unknown);
+            if in_program && !binder.key {
+                let function = ctx
+                    .definition()
+                    .map(|definition| ctx.text(definition.sym).to_string())
+                    .unwrap_or_else(|| "this function".to_string());
+                let name = ctx.text(written.name.sym).to_string();
+                return Err(crate::checker_call::runtime_binder(
+                    ctx, &function, &name, written.ty,
+                ));
+            }
+        }
+    }
     if checker_runs && callee == Callee::Runtime {
         for (binder, entry) in binders.iter_mut().zip(&entries) {
             if binder.key && binder.role == Role::Implicit && entry.class != Class4::Zero {

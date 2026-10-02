@@ -15,6 +15,7 @@
 pub mod block;
 pub mod call;
 pub mod changes;
+pub mod checker_call;
 pub mod closest;
 pub mod constant;
 pub mod content;
