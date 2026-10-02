@@ -861,3 +861,71 @@ fn two_holes_whose_goals_differ_close_nothing() {
     });
     assert_eq!(codes, vec!["LUS3002".to_string()]);
 }
+
+/// A hole stands under what the `match`es around it refined (`lang.md` 2.6,
+/// 3.1). The first read leaves a branch where `got` is the element it
+/// read, and the hypothesis of that branch has its type only there. The
+/// bound of the second read is decided under it.
+#[test]
+fn the_kernel_reads_the_goal_of_a_hole_under_what_a_match_refined() {
+    accepted_over_the_library(
+        "two_reads_one_access",
+        "(Ref, Access) = std.memory;\n\
+         \n\
+         pub two = function (\n\
+         \x20   T: * Type,\n\
+         \x20   items: List(T),\n\
+         \x20   values: Ref(Array(T, length(items))),\n\
+         \x20   read: Access(values, items, part = _),\n\
+         \x20   i: u64,\n\
+         \x20   j: u64,\n\
+         \x20   oki: Lt(nat(i), length(items)),\n\
+         \x20   okj: Lt(nat(j), length(items)),\n\
+         ) -> (first: T, second: T, read) {\n\
+         \x20   (first = values[i], second = values[j])\n\
+         };\n",
+    );
+}
+
+/// A record with a parameter left out and an array behind one of its
+/// fields, as `Vec` of the library is.
+const STACK: &str = "\
+(Ref, Access) = std.memory;
+
+pub Stack = type (items: List(u64)) {
+    Stack(
+        len: u64,
+        cap: u64,
+        buf: Ref(Array(u64, nat(cap))),
+        len_ok: Eq(nat(len), length(items)),
+        cap_ok: Le(nat(len), nat(cap)),
+        buf_access: Access(buf, append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),
+    ),
+};
+";
+
+/// The erased fields of a record in scope are hypotheses (`lang.md` 3.1).
+/// The cut of the access to a `Stack` gives the access to its block, whose
+/// content is as long as the block only by `held.len_ok` and `held.cap_ok`
+/// (2.10): the kernel reads them through the path.
+#[test]
+fn the_kernel_reads_the_erased_fields_of_a_record_in_scope() {
+    let size = format!(
+        "{STACK}\n\
+         pub size = function (s: Ref(Stack), held: 0 Stack, read: Access(s, held, part = _))\n\
+         \x20   -> (count: u64, read) {{\n\
+         \x20   (count = s.len)\n\
+         }};\n"
+    );
+    let clear = format!(
+        "{STACK}\n\
+         pub clear = function (s: Ref(Stack), held: 0 Stack, access: Access(s, held))\n\
+         \x20   -> (after: 0 Stack(.Nil), access: Access(s, after)) {{\n\
+         \x20   mut s.len = 0;\n\
+         }};\n"
+    );
+    for (name, main) in [("stack_size", size), ("stack_clear", clear)] {
+        let codes = lus_testkit::with_big_stack(move || codes_over_the_library(name, &main));
+        assert_eq!(codes, Vec::<String>::new());
+    }
+}
