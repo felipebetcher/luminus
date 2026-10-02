@@ -46,7 +46,7 @@ pub fn lower(
         main: Some(main),
         ..Entries::default()
     };
-    let lowered = body::lower_program(cx, levels, info, names, global_name, entries)?;
+    let lowered = body::lower_program(cx, levels, info, names, global_name, entries, target)?;
     settled(lowered.program, &lowered.sized, target)
 }
 
@@ -55,8 +55,10 @@ pub fn lower(
 ///
 /// Nothing is checked of the roots' types. A root is lowered at the one
 /// instance that fixes nothing, so it has no `Type` binder and no key; each
-/// is a function of the program, named as `lower` names an instance. The
-/// program it gives passes the verifier and has a layout on `target`.
+/// is a function of the program, named as `lower` names an instance, and
+/// called as an instance is: a binder it gives back in place is the address
+/// of its cell (`lang.md` 5). The program it gives passes the verifier and
+/// has a layout on `target`.
 pub fn lower_roots(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -70,7 +72,7 @@ pub fn lower_roots(
         roots,
         ..Entries::default()
     };
-    let lowered = body::lower_program(cx, levels, info, names, global_name, entries)?;
+    let lowered = body::lower_program(cx, levels, info, names, global_name, entries, target)?;
     settled(lowered.program, &lowered.sized, target)
 }
 
@@ -122,7 +124,7 @@ pub fn lower_entries(
     entries: Entries<'_>,
     target: Target,
 ) -> Result<(Program, Vec<DataId>), Vec<LowerError>> {
-    let lowered = body::lower_program(cx, levels, info, names, global_name, entries)?;
+    let lowered = body::lower_program(cx, levels, info, names, global_name, entries, target)?;
     let program = settled(lowered.program, &lowered.sized, target)?;
     Ok((program, lowered.data))
 }

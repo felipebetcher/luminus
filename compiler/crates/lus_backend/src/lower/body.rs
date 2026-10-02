@@ -56,6 +56,20 @@
 //! static data, where every value form is emitted, once (`constant.rs`,
 //! `lang.md` 2.15).
 //!
+//! **A parameter given back in place.** A binder of a definition that a
+//! field of its result names, with the same layout, and that holds more than
+//! two words, is not passed as its leaves and returned as its leaves: the
+//! function takes the address of a cell that holds it, and leaves there what
+//! it gives back (`lang.md` 5). The binder lives in that cell as a local with
+//! an address lives in its slot, so a field of it is one load, and what the
+//! function returns for it is stored there, leaf by leaf, except a leaf that
+//! was read from its own place and is still there. Returning the binder
+//! itself writes nothing. The caller holds the value in a slot of its frame
+//! for the call, or hands on the cell of its own binder when it gives that
+//! binder up. With two words or fewer the leaves are in registers both ways.
+//! A function value, and what C calls, is a function of the plain
+//! convention that makes the slot and calls this one.
+//!
 //! **Aliases.** A definition whose value is another global, as a re-export
 //! `pub Vec = std.vec.Vec;` is, is that global: a mention or a call of it is
 //! one of the global it names, and it has no function of its own
@@ -93,6 +107,7 @@ use super::leaves::{LeafError, Leaves};
 use super::names::rewrite;
 use super::types::{children, free_levels};
 use super::{Entries, Exported, Instance, InstanceArg, LowerError};
+use crate::layout::{Layouts, Target};
 use crate::rir::build::FunctionBuilder;
 use crate::rir::{
     BlockId, CType, DataId, End, FuncId, FunctionFacts, Lay, LayoutId, Op, Program, StringId, Ty,
@@ -127,6 +142,7 @@ pub fn lower_program(
     names: &dyn Fn(Name) -> String,
     global_name: &dyn Fn(GlobalId) -> String,
     entries: Entries<'_>,
+    target: Target,
 ) -> Result<Lowered, Vec<LowerError>> {
     let Entries {
         main,
@@ -168,6 +184,7 @@ pub fn lower_program(
         closed_lambdas: BTreeMap::new(),
         count_test: None,
         sized: Vec::new(),
+        target,
     };
     let origin = first.map_or(Origin::CHECKER, |first| lowering.origin_of_global(first));
     let printer = lowering.printer();
@@ -310,17 +327,75 @@ struct Export {
 #[derive(Clone, Debug)]
 struct Declared {
     func: FuncId,
-    /// The leaves of each binder of the signature, empty for one that has
-    /// none, in order.
+    /// What the function takes for each binder of the signature, in order:
+    /// its leaves, none for one that has none, or the one address of a
+    /// binder given back in place.
     params: Vec<Vec<Ty>>,
+    /// The leaves of each binder as a value, in order: what a caller has
+    /// of it.
+    plain: Vec<Vec<Ty>>,
+    /// How each binder that is given back in place is, in order
+    /// (`lang.md` 5).
+    given: Vec<Option<Given>>,
     /// What each binder of the signature is at runtime.
     presences: Vec<Presence>,
     /// What each leaf of each binder is as an address, in the order of
     /// `params`.
     kinds: Vec<Vec<LeafFact>>,
+    /// The leaves the function gives back: those of its result, without
+    /// the ones of a binder given back in place.
     results: Vec<Ty>,
+    /// The leaves of its result as a value: what a caller has of it.
+    whole: Vec<Ty>,
     /// The recursion cycle the function belongs to (`lang.md` 5).
     cycle: Option<u32>,
+}
+
+/// A binder given back in place: the function takes the address of a cell
+/// that holds it and leaves there the field of its result that names it
+/// (`lang.md` 5).
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Given {
+    /// What the cell holds, and where each leaf sits in it.
+    slot: SlotPlan,
+    /// Which field of the result names the binder.
+    field: usize,
+    /// Where the leaves of that field start among the leaves of the result.
+    start: usize,
+}
+
+impl Given {
+    /// How many leaves the binder has.
+    fn len(&self) -> usize {
+        self.slot.paths.len()
+    }
+}
+
+/// A binder of the function being walked that is given back in place.
+#[derive(Clone, Debug)]
+struct Back {
+    /// The level of the binder.
+    level: Lvl,
+    given: Given,
+    /// The address the function was handed, in the emission pass.
+    address: Option<ValueId>,
+}
+
+/// What a call does with one binder of its callee that is given back in
+/// place.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Hand {
+    /// The argument is stored in a slot of the caller, whose address is
+    /// handed over.
+    Slot,
+    /// The argument is a binder of the caller that is given back in place
+    /// itself, and that the caller gives up: its cell is handed on, and
+    /// nothing is stored. The number is that of the caller's binder among
+    /// the ones it gives back.
+    On(usize),
+    /// The same in a tail call, where the argument is another value: it is
+    /// stored in the cell of the caller's binder, which is handed on.
+    Into(usize),
 }
 
 /// A lambda or a local function built as a function of its own.
@@ -345,7 +420,9 @@ enum Fact {
     Call {
         func: FuncId,
         presences: Vec<Presence>,
+        given: Vec<Option<Given>>,
         results: Vec<Ty>,
+        whole: Vec<Ty>,
         cycle: Option<u32>,
     },
     /// A call of an extern.
@@ -520,6 +597,16 @@ struct Walk<'b> {
     built: BTreeMap<TermId, Closed>,
     results: Vec<Ty>,
     cycle: Option<u32>,
+    /// The leaves of the result as a value: `results`, and the leaves of
+    /// the binders given back in place where their fields stand.
+    whole: Vec<Ty>,
+    /// The binders given back in place, in the order of their fields in the
+    /// result.
+    backs: Vec<Back>,
+    /// The leaves read from the cell of such a binder: the address, which
+    /// leaf of the cell, the block the load stands in, and how many
+    /// instructions that block had once the load was written.
+    read_back: BTreeMap<ValueId, (ValueId, usize, BlockId, usize)>,
 }
 
 impl<'b> Walk<'b> {
@@ -536,8 +623,11 @@ impl<'b> Walk<'b> {
             selves: Vec::new(),
             base,
             built: BTreeMap::new(),
+            whole: results.clone(),
             results,
             cycle,
+            backs: Vec::new(),
+            read_back: BTreeMap::new(),
         }
     }
 
@@ -661,19 +751,83 @@ impl<'b> Walk<'b> {
         leaves: Vec<ValueId>,
         origin: Origin,
     ) -> Result<(), LowerError> {
+        self.send_kept(exit, leaves, &[], origin)
+    }
+
+    /// The same, where the exit is the function's return and the leaves of
+    /// some binders given back in place are left out, because their cells
+    /// hold them already: `kept` numbers those binders among `backs`.
+    ///
+    /// What the function returns for any other binder given back in place
+    /// is stored in its cell (`lang.md` 5), but for a leaf that was read
+    /// from that very place in this block with nothing written since: it is
+    /// there. Every leaf was read before the first store, so two binders
+    /// may give each other's value back.
+    fn send_kept(
+        &mut self,
+        exit: usize,
+        leaves: Vec<ValueId>,
+        kept: &[usize],
+        origin: Origin,
+    ) -> Result<(), LowerError> {
         if !self.live {
             return Ok(());
         }
         let planning = self.planning();
         let (target, types) = match self.exits.get_mut(exit) {
             Some(Exit::Return) => {
-                if !planning && leaves.len() != self.results.len() {
-                    return Err(internal(
+                if planning {
+                    return self.end(End::Return(Vec::new()), origin);
+                }
+                let wrong = || {
+                    internal(
                         origin,
                         "a value returned with other leaves than the result's type",
-                    ));
+                    )
+                };
+                let backs = self.backs.clone();
+                let mut rest = leaves.as_slice();
+                let mut returned = Vec::with_capacity(self.results.len());
+                let mut stores: Vec<(ValueId, usize, ValueId)> = Vec::new();
+                let mut at = 0usize;
+                for (number, back) in backs.iter().enumerate() {
+                    let before = back.given.start.checked_sub(at).ok_or_else(wrong)?;
+                    let (taken, others) = rest.split_at_checked(before).ok_or_else(wrong)?;
+                    returned.extend_from_slice(taken);
+                    rest = others;
+                    at = back.given.start.saturating_add(back.given.len());
+                    if kept.contains(&number) {
+                        continue;
+                    }
+                    let address = back.address.ok_or_else(|| disagree(origin))?;
+                    let (own, others) =
+                        rest.split_at_checked(back.given.len()).ok_or_else(wrong)?;
+                    rest = others;
+                    for (leaf, value) in own.iter().enumerate() {
+                        if !self.is_there(address, leaf, *value) {
+                            stores.push((address, leaf, *value));
+                        }
+                    }
                 }
-                return self.end(End::Return(leaves), origin);
+                returned.extend_from_slice(rest);
+                if returned.len() != self.results.len() {
+                    return Err(wrong());
+                }
+                for (address, leaf, value) in stores {
+                    let back = backs
+                        .iter()
+                        .find(|back| back.address == Some(address))
+                        .ok_or_else(|| disagree(origin))?;
+                    let one = back
+                        .given
+                        .slot
+                        .paths
+                        .get(leaf..leaf.saturating_add(1))
+                        .ok_or_else(|| disagree(origin))?
+                        .to_vec();
+                    memory::store_all(self, address, &one, &[value], false, origin)?;
+                }
+                return self.end(End::Return(returned), origin);
             }
             Some(Exit::Join {
                 block,
@@ -734,6 +888,53 @@ impl<'b> Walk<'b> {
         let (block, params) = block.ok_or_else(|| disagree(origin))?;
         self.resume(Some(block), origin)?;
         Ok(params)
+    }
+
+    /// The binder given back in place that lives at a level, by its number
+    /// among them.
+    fn back_at(&self, level: Lvl) -> Option<usize> {
+        self.backs.iter().position(|back| back.level == level)
+    }
+
+    /// Notes that these values were read from the cell of a binder given
+    /// back in place, from its leaf `first` on, in the open block.
+    fn note_read(&mut self, level: Lvl, first: usize, values: &[ValueId]) {
+        let Some(address) = self
+            .back_at(level)
+            .and_then(|number| self.backs.get(number))
+            .and_then(|back| back.address)
+        else {
+            return;
+        };
+        let (Some(block), Out::Emit(function)) = (self.block, &self.out) else {
+            return;
+        };
+        let Some(after) = function.open_insts().map(<[_]>::len) else {
+            return;
+        };
+        for (place, value) in values.iter().enumerate() {
+            let read = (address, first.saturating_add(place), block, after);
+            self.read_back.insert(*value, read);
+        }
+    }
+
+    /// True when a leaf of a cell holds this value already: the value was
+    /// read from that very leaf in the open block, and every instruction
+    /// of the block after that load leaves memory as it was.
+    fn is_there(&self, address: ValueId, leaf: usize, value: ValueId) -> bool {
+        let Some((from, at, block, after)) = self.read_back.get(&value).copied() else {
+            return false;
+        };
+        if (from, at, Some(block)) != (address, leaf, self.block) {
+            return false;
+        }
+        let Out::Emit(function) = &self.out else {
+            return false;
+        };
+        function
+            .open_insts()
+            .and_then(|insts| insts.get(after..))
+            .is_some_and(|since| since.iter().all(|inst| reads_only(&inst.op)))
     }
 
     /// Whether a runtime variable is one of the scope around the function: a
@@ -803,6 +1004,9 @@ struct Lowering<'a> {
     /// The `dereferenceable` facts of every function, which wait for the
     /// target.
     sized: Vec<Sized>,
+    /// The machine the program is for: how many bytes a word and a value
+    /// take there says which binders are given back through an address.
+    target: Target,
 }
 
 impl<'a> Lowering<'a> {
@@ -989,7 +1193,9 @@ impl<'a> Lowering<'a> {
             declared.results.clone(),
             declared.cycle,
         );
-        self.param_slots(&mut plan, &declared.presences, body, None, origin)?;
+        plan.whole = declared.whole.clone();
+        plan.backs = backs_of(&declared, &[]);
+        self.param_slots(&mut plan, &declared, body, None, origin)?;
         self.lower(&mut plan, body, Tail::To(0), 0)?;
         let tape = std::mem::take(&mut plan.tape);
         drop(plan);
@@ -1019,6 +1225,7 @@ impl<'a> Lowering<'a> {
             declared.cycle,
         );
         emit.tape = tape;
+        emit.whole = declared.whole.clone();
         let flat: Vec<Ty> = declared.params.iter().flatten().copied().collect();
         let (entry, values) = emit.new_block(&flat, origin)?;
         emit.resume(Some(entry), origin)?;
@@ -1040,7 +1247,8 @@ impl<'a> Lowering<'a> {
             emit.bind(level, leaves.clone());
             bound.push(leaves);
         }
-        self.param_slots(&mut emit, &declared.presences, body, Some(bound), origin)?;
+        emit.backs = backs_of(&declared, &bound);
+        self.param_slots(&mut emit, &declared, body, Some(bound), origin)?;
         if let (Some(cycle), Out::Emit(function)) = (declared.cycle, &mut emit.out) {
             function.set_cycle(cycle);
         }
@@ -1134,7 +1342,14 @@ impl<'a> Lowering<'a> {
             .declare_function(&name, results.clone())
             .map_err(|_| internal(origin, "the runtime IR refused a lambda's function"))?;
         let address = match cycle {
-            Some(_) => self.wrapper(leaves, func, &params, &results, origin)?,
+            Some(_) => self.wrapper(
+                leaves,
+                func,
+                std::slice::from_ref(&params),
+                &[],
+                &results,
+                origin,
+            )?,
             None => func,
         };
         let own_self = fix.as_ref().map(|(ty, name)| {
@@ -1242,19 +1457,41 @@ impl<'a> Lowering<'a> {
     /// passes, the binders at the levels after `first`: the body is lowered
     /// at the depth of the scope as it is now. `bound` holds the leaves of
     /// each binder in the emission pass.
+    ///
+    /// A binder given back in place has its cell already, at the address
+    /// the function was handed: it lives there as a local lives in its
+    /// slot, and gets no slot of the frame (`lang.md` 5).
     fn param_slots(
         &mut self,
         w: &mut Walk<'_>,
-        presences: &[Presence],
+        declared: &Declared,
         body: TermId,
         bound: Option<Vec<Option<Vec<ValueId>>>>,
         origin: Origin,
     ) -> Result<(), LowerError> {
-        let levels: Vec<(Lvl, Presence)> = presences
-            .iter()
-            .enumerate()
-            .map(|(place, presence)| (Lvl(count(place).saturating_add(1)), *presence))
-            .collect();
+        let mut levels = Vec::with_capacity(declared.presences.len());
+        let mut kept = Vec::with_capacity(declared.presences.len());
+        for (place, presence) in declared.presences.iter().enumerate() {
+            let level = Lvl(count(place).saturating_add(1));
+            let Some(Some(given)) = declared.given.get(place) else {
+                levels.push((level, *presence));
+                kept.push(bound.as_ref().and_then(|bound| bound.get(place).cloned()));
+                continue;
+            };
+            let address = match &bound {
+                None => None,
+                Some(bound) => match bound.get(place) {
+                    Some(Some(values)) => match values.as_slice() {
+                        [address] => Some((*address, given.slot.paths.clone())),
+                        _ => return Err(internal(origin, "an address that is not one leaf")),
+                    },
+                    _ => return Err(disagree(origin)),
+                },
+            };
+            w.bind(level, None);
+            w.slots.insert(level.0, address);
+        }
+        let bound = bound.map(|_| kept.into_iter().flatten().collect());
         self.binder_slots(w, &levels, body, bound, origin)
     }
 
@@ -1395,7 +1632,28 @@ impl<'a> Lowering<'a> {
                     .map_err(|error| self.leaf_error(error, origin, depth, &ty))?,
             );
         }
-        let results = self.leaves_raw(leaves, depth, &result, origin)?;
+        let whole = self.leaves_raw(leaves, depth, &result, origin)?;
+        let plain = params.clone();
+        let given = self.given_back(leaves, instance.global, &scope, &result, &plain, &whole)?;
+        // A binder given back in place is the address of its cell, which is
+        // there for the whole call, and its leaves are not returned.
+        let mut results = whole.clone();
+        let mut backs: Vec<&Given> = given.iter().flatten().collect();
+        backs.sort_by_key(|back| std::cmp::Reverse(back.start));
+        for back in backs {
+            results.drain(back.start..back.start.saturating_add(back.len()));
+        }
+        for (place, back) in given.iter().enumerate() {
+            let Some(back) = back else {
+                continue;
+            };
+            if let Some(slot) = params.get_mut(place) {
+                *slot = vec![Ty::Ptr];
+            }
+            if let Some(slot) = kinds.get_mut(place) {
+                *slot = vec![LeafFact::Lent(Some(back.slot.lay.clone()))];
+            }
+        }
         let name = self.instances.name(self.global_name, instance);
         let cycle = if self.recursive(instance.global, origin)? {
             self.instances.group_of(instance.global)
@@ -1409,11 +1667,144 @@ impl<'a> Lowering<'a> {
         Ok(Declared {
             func,
             params,
+            plain,
+            given,
             presences,
             kinds,
             results,
+            whole,
             cycle,
         })
+    }
+
+    /// Which binders of a definition are given back in place, and how
+    /// (`lang.md` 5): a binder in the program that a field of the result
+    /// names, of the layout of the binder, when a value of it takes more
+    /// than two words. `scope` is the scope of the instance, `result` its
+    /// result type there, `plain` the leaves of each binder and `whole`
+    /// those of the result.
+    ///
+    /// The core keeps a bare name after `->` as a field of that name with
+    /// the type of the parameter (`lang.md` 2.5), so the name and the
+    /// layout are what tell it. The last binder of a name is the one the
+    /// name stands for, and a field names one binder at most.
+    fn given_back(
+        &mut self,
+        leaves: &mut Leaves,
+        global: GlobalId,
+        scope: &Scope,
+        result: &Value,
+        plain: &[Vec<Ty>],
+        whole: &[Ty],
+    ) -> Result<Vec<Option<Given>>, LowerError> {
+        let origin = self.origin_of_global(global);
+        let mut given = vec![None; plain.len()];
+        let fail = |error| core_error(origin, error);
+        let forced = force(self.cx, result.clone()).map_err(fail)?;
+        let Value::TupleTy(closure, _) = forced else {
+            return Ok(given);
+        };
+        let (Some(pi), _) = self.global_pi(global, origin)? else {
+            return Ok(given);
+        };
+        let binders = self.telescope_names(pi.telescope, origin)?;
+        let names = self.telescope_names(closure.telescope, origin)?;
+        let fields = open_fields_in(
+            self.cx,
+            self.levels,
+            scope.locals(),
+            closure.telescope,
+            closure.env.clone(),
+        )
+        .map_err(fail)?;
+        let depth = scope.depth();
+        let above = fields
+            .last()
+            .map_or(depth, |last| Lvl(last.level.0.saturating_add(1)));
+        // Where the leaves of each field start. The leaves of a tuple are
+        // those of its fields in order; a result that is not laid out so
+        // gives nothing back in place.
+        let mut starts = Vec::with_capacity(fields.len());
+        let mut at = 0usize;
+        for field in &fields {
+            starts.push(at);
+            if field.presence == Presence::Leaves {
+                let own = self.leaves_of(leaves, above, &field.ty, origin)?;
+                if whole.get(at..at.saturating_add(own.len())) != Some(own.as_slice()) {
+                    return Ok(given);
+                }
+                at = at.saturating_add(own.len());
+            }
+        }
+        if at != whole.len() {
+            return Ok(given);
+        }
+        for (index, field) in fields.iter().enumerate() {
+            if field.presence != Presence::Leaves {
+                continue;
+            }
+            let Some(name) = names.get(index) else {
+                continue;
+            };
+            let Some(place) = binders.iter().rposition(|binder| binder == name) else {
+                continue;
+            };
+            let taken = given
+                .get(place)
+                .is_none_or(|found: &Option<Given>| found.is_some());
+            if taken || scope.binder_presences().get(place) != Some(&Presence::Leaves) {
+                continue;
+            }
+            let Some(ty) = scope
+                .locals()
+                .ty(Lvl(count(place).saturating_add(1)))
+                .cloned()
+            else {
+                continue;
+            };
+            // A type with leaves and no closed layout is an error where a
+            // value of it is made, and not here.
+            let (Ok(of_binder), Ok(of_field)) = (
+                leaves.lay_of(self.cx, self.levels, self.names, depth, &ty),
+                leaves.lay_of(self.cx, self.levels, self.names, above, &field.ty),
+            ) else {
+                continue;
+            };
+            if of_binder != of_field || !self.over_two_words(leaves, &of_binder) {
+                continue;
+            }
+            let paths = memory::leaf_paths(leaves, &of_binder, origin)?;
+            let start = starts.get(index).copied().unwrap_or(0);
+            let same = plain.get(place).is_some_and(|own| {
+                own.len() == paths.len()
+                    && whole.get(start..start.saturating_add(own.len())) == Some(own.as_slice())
+            });
+            if !same {
+                continue;
+            }
+            if let Some(slot) = given.get_mut(place) {
+                *slot = Some(Given {
+                    slot: SlotPlan {
+                        lay: of_binder,
+                        paths,
+                    },
+                    field: index,
+                    start,
+                });
+            }
+        }
+        Ok(given)
+    }
+
+    /// True when a value of this layout takes more than two words on the
+    /// target: it is then given back through its address, and in registers
+    /// otherwise (`lang.md` 5).
+    fn over_two_words(&self, leaves: &Leaves, lay: &Lay) -> bool {
+        let two = self.target.word().size.saturating_mul(2);
+        Layouts::new(leaves.builder().program(), self.target)
+            .ok()
+            .and_then(|layouts| layouts.of_lay(lay))
+            .is_some_and(|found| found.size > two)
     }
 
     /// Whether a global is in a cycle of forward declarations that recurses:
@@ -1477,22 +1868,32 @@ impl<'a> Lowering<'a> {
         declared: &Declared,
         origin: Origin,
     ) -> Result<FuncId, LowerError> {
-        if declared.cycle.is_none() {
+        if declared.cycle.is_none() && declared.given.iter().all(Option::is_none) {
             return Ok(declared.func);
         }
-        let flat: Vec<Ty> = declared.params.iter().flatten().copied().collect();
-        self.wrapper(leaves, declared.func, &flat, &declared.results, origin)
+        self.wrapper(
+            leaves,
+            declared.func,
+            &declared.plain,
+            &declared.given,
+            &declared.whole,
+            origin,
+        )
     }
 
-    /// The function without a cycle that calls `func` with its parameters
-    /// and returns what it gives: the address of a function of a cycle, made
-    /// once for each.
+    /// The function without a cycle that takes the leaves of each binder of
+    /// `func`, calls it and returns the leaves of its result: the address
+    /// of a function of a cycle, or of one that takes a binder it gives
+    /// back in place, made once for each. Such a binder is put in a slot
+    /// for the call and read back from it, which is what a caller of `func`
+    /// does (`lang.md` 5).
     fn wrapper(
         &mut self,
         leaves: &mut Leaves,
         func: FuncId,
-        params: &[Ty],
-        results: &[Ty],
+        plain: &[Vec<Ty>],
+        given: &[Option<Given>],
+        whole: &[Ty],
         origin: Origin,
     ) -> Result<FuncId, LowerError> {
         if let Some(found) = self.wrappers.get(&func) {
@@ -1507,23 +1908,64 @@ impl<'a> Lowering<'a> {
         let refused = |_| internal(origin, "the runtime IR refused the address of a function");
         let builder = leaves.builder_mut();
         let made = builder
-            .declare_function(&name, results.to_vec())
+            .declare_function(&name, whole.to_vec())
             .map_err(refused)?;
-        let mut function = builder.function(made).map_err(refused)?;
-        let (_, values) = function.block(params).map_err(refused)?;
+        let function = builder.function(made).map_err(refused)?;
+        let mut w = Walk::new(Out::Emit(function), Lvl(0), whole.to_vec(), None);
+        let params: Vec<Ty> = plain.iter().flatten().copied().collect();
+        let (entry, values) = w.new_block(&params, origin)?;
+        w.resume(Some(entry), origin)?;
         // It does nothing but call `func`, so it returns when `func` does:
         // the facts of the whole program settle that.
-        function
-            .set_facts(FunctionFacts {
-                total: true,
-                params: Vec::new(),
-            })
-            .map_err(refused)?;
-        let given = function
-            .op(Op::Call { func, args: values })
-            .map_err(refused)?;
-        function.end(End::Return(given)).map_err(refused)?;
-        function.finish().map_err(refused)?;
+        if let Out::Emit(function) = &mut w.out {
+            function
+                .set_facts(FunctionFacts {
+                    total: true,
+                    params: Vec::new(),
+                })
+                .map_err(refused)?;
+        }
+        let short = || internal(origin, "fewer leaves than the binders take");
+        let mut rest = values.as_slice();
+        let mut args = Vec::with_capacity(values.len());
+        let mut cells: Vec<(usize, ValueId, &Given)> = Vec::new();
+        for (place, tys) in plain.iter().enumerate() {
+            let (own, others) = rest.split_at_checked(tys.len()).ok_or_else(short)?;
+            rest = others;
+            let Some(back) = given.get(place).and_then(Option::as_ref) else {
+                args.extend_from_slice(own);
+                continue;
+            };
+            let slot = w.one(Op::Slot(back.slot.lay.clone()), origin)?;
+            let [address] = slot.as_slice() else {
+                return Err(internal(origin, "an address that is not one leaf"));
+            };
+            memory::store_all(&mut w, *address, &back.slot.paths, own, false, origin)?;
+            args.push(*address);
+            cells.push((back.start, *address, back));
+        }
+        let returned = w.op(Op::Call { func, args }, origin)?;
+        cells.sort_by_key(|(start, _, _)| *start);
+        let mut rest = returned.as_slice();
+        let mut value = Vec::with_capacity(whole.len());
+        let mut at = 0usize;
+        for (start, address, back) in cells {
+            let before = start.checked_sub(at).ok_or_else(short)?;
+            let (taken, others) = rest.split_at_checked(before).ok_or_else(short)?;
+            value.extend_from_slice(taken);
+            rest = others;
+            at = start.saturating_add(back.len());
+            value.extend(memory::load_all(
+                &mut w,
+                address,
+                &back.slot.paths,
+                false,
+                origin,
+            )?);
+        }
+        value.extend_from_slice(rest);
+        w.end(End::Return(value), origin)?;
+        finish(w, origin)?;
         self.wrappers.insert(func, made);
         Ok(made)
     }
@@ -1818,6 +2260,7 @@ impl<'a> Lowering<'a> {
             return Ok(Vec::new());
         }
         if let Some(leaves) = self.read_slot(w, level, origin)? {
+            w.note_read(level, 0, &leaves);
             return Ok(leaves);
         }
         match w.env.get(level.0 as usize) {
@@ -2123,7 +2566,7 @@ impl<'a> Lowering<'a> {
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
         let terms = self.cx.store().terms(args).to_vec();
-        let (func, presences, results, cycle) = if w.planning() {
+        let (func, presences, given, results, whole, cycle) = if w.planning() {
             let values = self.values_here(&terms, origin)?;
             let instance =
                 self.instances
@@ -2139,13 +2582,17 @@ impl<'a> Lowering<'a> {
             w.tape.push(Fact::Call {
                 func: declared.func,
                 presences: declared.presences.clone(),
+                given: declared.given.clone(),
                 results: declared.results.clone(),
+                whole: declared.whole.clone(),
                 cycle: declared.cycle,
             });
             (
                 declared.func,
                 declared.presences,
+                declared.given,
                 declared.results,
+                declared.whole,
                 declared.cycle,
             )
         } else {
@@ -2153,29 +2600,204 @@ impl<'a> Lowering<'a> {
                 Fact::Call {
                     func,
                     presences,
+                    given,
                     results,
+                    whole,
                     cycle,
-                } => (func, presences, results, cycle),
+                } => (func, presences, given, results, whole, cycle),
                 _ => return Err(disagree(origin)),
             }
         };
-        let lowered = self.lower_args(w, args, &presences, origin, rec)?;
+        let returning = matches!(tail, Tail::To(exit) if w.returns(exit));
+        // A tail call leaves each binder the callee gives back in place in
+        // the cell where the caller owes that field of its own result, so
+        // the two give back the same fields in place.
+        let mut theirs: Vec<usize> = given.iter().flatten().map(|back| back.start).collect();
+        theirs.sort_unstable();
+        let ours: Vec<usize> = w.backs.iter().map(|back| back.given.start).collect();
+        let same_result = w.results == results && w.whole == whole;
+        let tail_call =
+            returning && cycle.is_some() && w.cycle == cycle && same_result && theirs == ours;
+        // How each binder given back in place is handed over.
+        let mut hands: Vec<Option<Hand>> = vec![None; presences.len()];
+        let mut lowered_as = presences.clone();
+        for (place, back) in given.iter().enumerate() {
+            let Some(back) = back else {
+                continue;
+            };
+            let level = match terms
+                .get(place)
+                .and_then(|term| self.cx.store().term(*term))
+            {
+                Some(Term::Var(ix)) => Lvl::of_index(self.scope.depth(), ix),
+                _ => None,
+            };
+            let own = level.and_then(|level| w.back_at(level));
+            let hand = if tail_call {
+                let cell = w
+                    .backs
+                    .iter()
+                    .position(|ours| ours.given.start == back.start)
+                    .ok_or_else(|| disagree(origin))?;
+                if own == Some(cell) {
+                    Hand::On(cell)
+                } else {
+                    Hand::Into(cell)
+                }
+            } else {
+                // A binder of class `1` is given up by the call, so its
+                // cell goes with it. One of class `*` may be read again,
+                // and is copied (`lang.md` 5).
+                let given_up = level.and_then(|level| self.scope.mark(level)) == Some(Mark::One);
+                match own {
+                    Some(cell)
+                        if given_up
+                            && w.backs
+                                .get(cell)
+                                .is_some_and(|ours| ours.given.slot == back.slot) =>
+                    {
+                        Hand::On(cell)
+                    }
+                    _ => Hand::Slot,
+                }
+            };
+            if let (Hand::On(_), Some(slot)) = (hand, lowered_as.get_mut(place)) {
+                *slot = Presence::Erased;
+            }
+            if let Some(slot) = hands.get_mut(place) {
+                *slot = Some(hand);
+            }
+        }
+        let lowered = self.lower_args(w, args, &lowered_as, origin, rec)?;
         if !w.live {
             return Ok(Vec::new());
         }
-        let flat: Vec<ValueId> = lowered.into_iter().flatten().collect();
-        let tail_call = match tail {
-            Tail::To(exit) => {
-                w.returns(exit) && cycle.is_some() && w.cycle == cycle && w.results == results
+        if w.planning() {
+            if tail_call {
+                w.end(
+                    End::TailCall {
+                        func,
+                        args: Vec::new(),
+                    },
+                    origin,
+                )?;
+                return Ok(Vec::new());
             }
-            Tail::No => false,
-        };
+            return self.finish_value(w, tail, Vec::new(), origin);
+        }
+        // Every argument is lowered, so every leaf read from a cell was read
+        // before the first store into one.
+        let mut flat: Vec<ValueId> = Vec::new();
+        let mut cells: Vec<Option<ValueId>> = vec![None; presences.len()];
+        let mut stores: Vec<(ValueId, &memory::LeafPaths, usize, ValueId)> = Vec::new();
+        for (place, leaves) in lowered.iter().enumerate() {
+            let hand = hands.get(place).copied().flatten();
+            let back = given.get(place).and_then(Option::as_ref);
+            let (Some(hand), Some(back)) = (hand, back) else {
+                flat.extend_from_slice(leaves);
+                continue;
+            };
+            let address = match hand {
+                Hand::Slot => {
+                    let slot = w.one(Op::Slot(back.slot.lay.clone()), origin)?;
+                    let [address] = slot.as_slice() else {
+                        return Err(internal(origin, "an address that is not one leaf"));
+                    };
+                    *address
+                }
+                Hand::On(cell) | Hand::Into(cell) => w
+                    .backs
+                    .get(cell)
+                    .and_then(|ours| ours.address)
+                    .ok_or_else(|| disagree(origin))?,
+            };
+            if !matches!(hand, Hand::On(_)) {
+                if leaves.len() != back.len() {
+                    return Err(internal(
+                        origin,
+                        "an argument with other leaves than its cell holds",
+                    ));
+                }
+                for (leaf, value) in leaves.iter().enumerate() {
+                    if hand == Hand::Slot || !w.is_there(address, leaf, *value) {
+                        stores.push((address, &back.slot.paths, leaf, *value));
+                    }
+                }
+            }
+            if let Some(slot) = cells.get_mut(place) {
+                *slot = Some(address);
+            }
+            flat.push(address);
+        }
+        for (address, paths, leaf, value) in stores {
+            let one = paths
+                .get(leaf..leaf.saturating_add(1))
+                .ok_or_else(|| disagree(origin))?
+                .to_vec();
+            memory::store_all(w, address, &one, &[value], false, origin)?;
+        }
         if tail_call {
             w.end(End::TailCall { func, args: flat }, origin)?;
             return Ok(Vec::new());
         }
-        let leaves = w.op(Op::Call { func, args: flat }, origin)?;
-        self.finish_value(w, tail, leaves, origin)
+        let returned = w.op(Op::Call { func, args: flat }, origin)?;
+        // The value of the call: what came back in registers, and each
+        // binder given back in place read from its cell where its field
+        // stands. One the callee left in the very cell this function owes
+        // that field in, when the call is what it returns, stays there.
+        let mut order: Vec<(usize, usize)> = given
+            .iter()
+            .enumerate()
+            .filter_map(|(place, back)| Some((back.as_ref()?.start, place)))
+            .collect();
+        order.sort_unstable();
+        let short = || internal(origin, "a call that gave fewer leaves than its result has");
+        let mut rest = returned.as_slice();
+        let mut value = Vec::with_capacity(whole.len());
+        let mut kept = Vec::new();
+        let mut at = 0usize;
+        for (start, place) in order {
+            let back = given
+                .get(place)
+                .and_then(Option::as_ref)
+                .ok_or_else(|| disagree(origin))?;
+            let before = start.checked_sub(at).ok_or_else(short)?;
+            let (taken, others) = rest.split_at_checked(before).ok_or_else(short)?;
+            value.extend_from_slice(taken);
+            rest = others;
+            at = start.saturating_add(back.len());
+            let hand = hands.get(place).copied().flatten();
+            if let Some(Hand::On(cell)) = hand
+                && returning
+                && same_result
+                && w.backs
+                    .get(cell)
+                    .is_some_and(|ours| ours.given.start == start)
+            {
+                kept.push(cell);
+                continue;
+            }
+            let address = cells
+                .get(place)
+                .copied()
+                .flatten()
+                .ok_or_else(|| disagree(origin))?;
+            let read = memory::load_all(w, address, &back.slot.paths, false, origin)?;
+            if let Some(Hand::On(cell)) = hand
+                && let Some(level) = w.backs.get(cell).map(|ours| ours.level)
+            {
+                w.note_read(level, 0, &read);
+            }
+            value.extend(read);
+        }
+        value.extend_from_slice(rest);
+        match tail {
+            Tail::To(exit) if !kept.is_empty() => {
+                w.send_kept(exit, value, &kept, origin)?;
+                Ok(Vec::new())
+            }
+            _ => self.finish_value(w, tail, value, origin),
+        }
     }
 
     /// The function of a lambda or of a local function met in the planning
@@ -2675,13 +3297,45 @@ impl<'a> Lowering<'a> {
                 _ => return Err(disagree(origin)),
             }
         };
+        // The value a function returns: a field that is the very binder
+        // it gives back in place is in its cell already, so it is neither
+        // read nor written (`lang.md` 5).
+        let (mut presences, mut sizes) = (presences, sizes);
+        let mut kept = Vec::new();
+        if let Tail::To(exit) = tail
+            && w.returns(exit)
+        {
+            let terms = self.cx.store().terms(fields).to_vec();
+            for (number, back) in w.backs.iter().enumerate() {
+                let named = terms
+                    .get(back.given.field)
+                    .and_then(|term| self.cx.store().term(*term));
+                if let Some(Term::Var(ix)) = named
+                    && Lvl::of_index(self.scope.depth(), ix) == Some(back.level)
+                    && let (Some(presence), Some(size)) = (
+                        presences.get_mut(back.given.field),
+                        sizes.get_mut(back.given.field),
+                    )
+                {
+                    *presence = Presence::Erased;
+                    *size = 0;
+                    kept.push(number);
+                }
+            }
+        }
         let lowered = self.lower_args(w, fields, &presences, origin, rec)?;
         if !w.live {
             return Ok(Vec::new());
         }
         check_sizes(w, &lowered, &sizes, origin)?;
         let flat = lowered.into_iter().flatten().collect();
-        self.finish_value(w, tail, flat, origin)
+        match tail {
+            Tail::To(exit) if !kept.is_empty() => {
+                w.send_kept(exit, flat, &kept, origin)?;
+                Ok(Vec::new())
+            }
+            _ => self.finish_value(w, tail, flat, origin),
+        }
     }
 
     /// A field: its leaves among the record's, or on a `Ptr` the address of
@@ -2702,6 +3356,28 @@ impl<'a> Lowering<'a> {
         } else {
             w.take(origin)?
         };
+        // A field of a binder given back in place is read where it sits in
+        // the binder's cell: the leaves of the field, and no other
+        // (`lang.md` 5).
+        if let Fact::Select { start, len } = &fact
+            && let Some(Term::Var(ix)) = self.cx.store().term(base)
+            && let Some(level) = Lvl::of_index(self.scope.depth(), ix)
+            && w.back_at(level).is_some()
+        {
+            if w.planning() {
+                return self.finish_value(w, tail, Vec::new(), origin);
+            }
+            let Some(Some((address, paths))) = w.slots.get(&level.0).cloned() else {
+                return Err(disagree(origin));
+            };
+            let part = paths
+                .get(*start..start.saturating_add(*len))
+                .ok_or_else(|| internal(origin, "a field past the leaves of its record"))?
+                .to_vec();
+            let leaves = memory::load_all(w, address, &part, false, origin)?;
+            w.note_read(level, *start, &leaves);
+            return self.finish_value(w, tail, leaves, origin);
+        }
         let lowered = self.lower(w, base, Tail::No, rec)?;
         if !w.live {
             return Ok(Vec::new());
@@ -4060,12 +4736,82 @@ fn pointee_of(cx: &Cx, forced: &Value) -> Option<Value> {
     args.first().cloned()
 }
 
+/// True for an instruction that writes no memory and calls nothing: one
+/// that leaves what a cell holds as it was. An instruction this does not
+/// know may write.
+fn reads_only(op: &Op) -> bool {
+    matches!(
+        op,
+        Op::ConstI64(_)
+            | Op::Const { .. }
+            | Op::ConstNull
+            | Op::ConstString(_)
+            | Op::ConstData(_)
+            | Op::ConstCode(_)
+            | Op::SizeOf(_)
+            | Op::Add { .. }
+            | Op::Sub { .. }
+            | Op::Mul { .. }
+            | Op::ShiftRight { .. }
+            | Op::AddChecked { .. }
+            | Op::MulChecked { .. }
+            | Op::Less { .. }
+            | Op::Equal { .. }
+            | Op::Int { .. }
+            | Op::IntChecked { .. }
+            | Op::IntCompare { .. }
+            | Op::Convert { .. }
+            | Op::ConvertChecked { .. }
+            | Op::Make { .. }
+            | Op::FieldAddr { .. }
+            | Op::ElemAddr { .. }
+            | Op::Load {
+                volatile: false,
+                ..
+            }
+            | Op::ByteOf { .. }
+            | Op::NumberOf { .. }
+            | Op::Freeze { .. }
+            | Op::Address { .. }
+            | Op::Offset { .. }
+            | Op::Expose { .. }
+            | Op::FromExposed { .. }
+            | Op::Slot(_)
+            | Op::Alloca { .. }
+    )
+}
+
 fn disagree(origin: Origin) -> LowerError {
     internal(origin, "the two passes over a function disagree")
 }
 
 fn internal(origin: Origin, what: &'static str) -> LowerError {
     LowerError::Internal { origin, what }
+}
+
+/// The binders of a function that are given back in place, in the order of
+/// their fields in the result, each with the address the function was
+/// handed for it: `bound` holds what each binder was bound to in the
+/// emission pass, and is empty in the planning pass.
+fn backs_of(declared: &Declared, bound: &[Option<Vec<ValueId>>]) -> Vec<Back> {
+    let mut backs: Vec<Back> = declared
+        .given
+        .iter()
+        .enumerate()
+        .filter_map(|(place, given)| {
+            let address = match bound.get(place) {
+                Some(Some(values)) => values.first().copied(),
+                _ => None,
+            };
+            Some(Back {
+                level: Lvl(count(place).saturating_add(1)),
+                given: given.clone()?,
+                address,
+            })
+        })
+        .collect();
+    backs.sort_by_key(|back| back.given.start);
+    backs
 }
 
 /// Binders of these presences at the levels from `first` on.

@@ -619,6 +619,14 @@ impl FunctionBuilder<'_> {
         Ok(results)
     }
 
+    /// The instructions of the open block so far, in order, or `None` when
+    /// no block is open.
+    pub fn open_insts(&self) -> Option<&[Inst]> {
+        self.blocks
+            .get(self.open?)
+            .map(|block| block.insts.as_slice())
+    }
+
     /// Ends the open block and closes it.
     pub fn end(&mut self, end: End) -> Result<(), BuildError> {
         self.check_end(&end)?;

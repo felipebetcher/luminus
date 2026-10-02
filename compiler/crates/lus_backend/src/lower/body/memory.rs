@@ -1496,7 +1496,7 @@ fn leaf_address(
 }
 
 /// A load of each leaf, in order.
-fn load_all(
+pub(super) fn load_all(
     w: &mut Walk<'_>,
     base: ValueId,
     paths: &LeafPaths,
@@ -1526,7 +1526,7 @@ fn load_all(
 }
 
 /// A store of each leaf, in order.
-fn store_all(
+pub(super) fn store_all(
     w: &mut Walk<'_>,
     base: ValueId,
     paths: &LeafPaths,

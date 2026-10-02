@@ -4068,3 +4068,482 @@ fn a_pub_definition_named_as_a_symbol_of_other_c_types_is_refused() {
         assert_eq!(codes, vec![6006], "{errors:?}");
     });
 }
+
+// ---- a parameter the result names is given back in place -------------------------------
+
+/// `name = type { name(a: u64, b: u64, c: u64, d: u64) }`, of the class
+/// written when one is: a record of four words.
+fn four_fields(w: &mut World, name: &str, class: Option<Class>) -> (TermId, CtorId) {
+    let u64_ty = w.c.u64_ty;
+    let id = w.c.b.declare_type_of(name, &[], &[], class);
+    let fields: Vec<Binder> = ["a", "b", "c", "d"]
+        .iter()
+        .map(|field| w.c.b.written(Written::None, field, u64_ty))
+        .collect();
+    let of = w.c.b.declare_ctor(id, name, &fields, &[]);
+    (w.c.b.type_con(id), of)
+}
+
+/// A record of four words made of these.
+fn four_of(w: &mut World, of: CtorId, fields: [TermId; 4]) -> TermId {
+    let head = w.c.b.ctor(of);
+    w.c.b.app(head, &fields)
+}
+
+/// `name = function (buffer: ty, x: u64) -> (buffer, n: u64) { (buffer, n =
+/// add_u64(buffer.b, x)) }`: the buffer is given back as it was taken.
+fn count_in(w: &mut World, name: &str, ty: TermId) -> GlobalId {
+    let u64_ty = w.c.u64_ty;
+    let mut body = Body::default();
+    w.param(&mut body, Written::None, "buffer", ty);
+    w.param(&mut body, Written::None, "x", u64_ty);
+    let (b, x, fits) = (w.field(&body, "buffer", 1), w.v(&body, "x"), w.fact());
+    let n = w.c.call(w.add, &[b, x, fits]);
+    let buffer = w.v(&body, "buffer");
+    let (result, value) = w.tuple_of(&[("buffer", ty), ("n", u64_ty)], &[buffer, n]);
+    w.define(name, body, result, value)
+}
+
+/// `set = function (buffer: ty, x: u64) -> (buffer, old: u64) { (buffer =
+/// .Big(buffer.a, x, buffer.c, buffer.d), old = buffer.b) }`: one field of
+/// the buffer changes.
+fn set_in(w: &mut World, ty: TermId, of: CtorId) -> GlobalId {
+    let u64_ty = w.c.u64_ty;
+    let mut body = Body::default();
+    w.param(&mut body, Written::None, "buffer", ty);
+    w.param(&mut body, Written::None, "x", u64_ty);
+    let fields = [
+        w.field(&body, "buffer", 0),
+        w.v(&body, "x"),
+        w.field(&body, "buffer", 2),
+        w.field(&body, "buffer", 3),
+    ];
+    let (buffer, old) = (four_of(w, of, fields), w.field(&body, "buffer", 1));
+    let (result, value) = w.tuple_of(&[("buffer", ty), ("old", u64_ty)], &[buffer, old]);
+    w.define("set", body, result, value)
+}
+
+/// The text of one function of a program.
+fn text_of(program: &Program, name: &str) -> String {
+    let text = print_program(program);
+    let head = format!("function hand_d{name}(");
+    let lines: Vec<&str> = text
+        .lines()
+        .skip_while(|line| !line.starts_with(&head))
+        .take_while(|line| *line != "}")
+        .collect();
+    assert!(!lines.is_empty(), "no function {name} in:\n{text}");
+    lines.join("\n")
+}
+
+#[test]
+fn a_binder_the_result_names_is_the_address_of_its_cell_and_is_not_returned() {
+    with_big_stack(|| {
+        let mut w = World::new();
+        let u64_ty = w.c.u64_ty;
+        let (big, big_of) = four_fields(&mut w, "Big", None);
+        let counted = count_in(&mut w, "count", big);
+        // caller = function (x: u64) -> u64 { r = count(.Big(1, x, 3, 4),
+        // 5); add_u64(r.n, r.buffer.d) }
+        let mut body = Body::default();
+        w.param(&mut body, Written::None, "x", u64_ty);
+        let fields = [
+            w.c.b.u64_lit(1),
+            w.v(&body, "x"),
+            w.c.b.u64_lit(3),
+            w.c.b.u64_lit(4),
+        ];
+        let (made, five) = (four_of(&mut w, big_of, fields), w.c.b.u64_lit(5));
+        let call = w.c.call(counted, &[made, five]);
+        w.bind(&mut body, "r", call);
+        let (n, buffer, fits) = (w.field(&body, "r", 1), w.field(&body, "r", 0), w.fact());
+        let d = w.c.b.proj(buffer, 3, "_");
+        let value = w.c.call(w.add, &[n, d, fits]);
+        let caller = w.define("caller", body, u64_ty, value);
+
+        let program = w.lower(&[caller]);
+        // The buffer goes in as one address and does not come back: what
+        // the function gives back in registers is `n` alone.
+        let found = function(&program, "count");
+        let params: Vec<Ty> = found.blocks[0].params.iter().map(|(_, ty)| *ty).collect();
+        assert_eq!(params, vec![Ty::Ptr, Ty::I64]);
+        assert_eq!(found.results, vec![Ty::I64]);
+        // Nothing of the buffer is copied: the one field the body reads is
+        // one load, and giving the buffer back writes nothing.
+        assert_eq!(
+            text_of(&program, "count"),
+            "\
+function hand_dcount(v0: ptr nonnull deref 32, v1: i64) -> (i64) {
+b0(v0: ptr, v1: i64):
+    v2 = fieldaddr v0, Big, 1
+    v3 = load v2 : i64
+    v4 = add nowrap v3, v1
+    return v4"
+        );
+        // The caller holds the buffer in a slot of its frame for the call,
+        // and reads what came back from it.
+        let found = function(&program, "caller");
+        assert_eq!(count(found, is_slot), 1);
+        assert_eq!(count(found, is_store), 4);
+        assert_eq!(ran(&program, "caller", &[10]).0, words(&[19]));
+    });
+}
+
+#[test]
+fn what_a_function_gives_back_in_place_is_stored_where_it_changed() {
+    with_big_stack(|| {
+        let mut w = World::new();
+        let u64_ty = w.c.u64_ty;
+        let (big, big_of) = four_fields(&mut w, "Big", None);
+        let set = set_in(&mut w, big, big_of);
+        // caller = function (x: u64) -> u64 { r = set(.Big(1, 2, 3, 4), x);
+        // add_u64(r.old, r.buffer.b) }
+        let mut body = Body::default();
+        w.param(&mut body, Written::None, "x", u64_ty);
+        let fields = [1, 2, 3, 4].map(|number| w.c.b.u64_lit(number));
+        let (made, x) = (four_of(&mut w, big_of, fields), w.v(&body, "x"));
+        let call = w.c.call(set, &[made, x]);
+        w.bind(&mut body, "r", call);
+        let (old, buffer, fits) = (w.field(&body, "r", 1), w.field(&body, "r", 0), w.fact());
+        let b = w.c.b.proj(buffer, 1, "_");
+        let value = w.c.call(w.add, &[old, b, fits]);
+        let caller = w.define("caller", body, u64_ty, value);
+
+        let program = w.lower(&[caller]);
+        let found = function(&program, "set");
+        assert_eq!(found.results, vec![Ty::I64]);
+        // The three fields that stay are read from their places and are
+        // there still, so the one that changes is the one store.
+        assert_eq!(count(found, is_store), 1, "{}", text_of(&program, "set"));
+        let text = text_of(&program, "set");
+        assert!(text.contains("fieldaddr v0, Big, 1"), "{text}");
+        assert!(text.contains("store v"), "{text}");
+        assert_eq!(ran(&program, "caller", &[40]).0, words(&[42]));
+    });
+}
+
+#[test]
+fn a_binder_of_two_words_the_result_names_stays_in_registers() {
+    with_big_stack(|| {
+        let mut w = World::new();
+        let u64_ty = w.c.u64_ty;
+        let point_ty = w.ty(w.point);
+        // turn = function (p: Point, x: u64) -> (p, n: u64) { (p, n =
+        // add_u64(p.x, x)) }
+        let mut body = Body::default();
+        w.param(&mut body, Written::None, "p", point_ty);
+        w.param(&mut body, Written::None, "x", u64_ty);
+        let (px, x, fits) = (w.field(&body, "p", 0), w.v(&body, "x"), w.fact());
+        let n = w.c.call(w.add, &[px, x, fits]);
+        let p = w.v(&body, "p");
+        let (result, value) = w.tuple_of(&[("p", point_ty), ("n", u64_ty)], &[p, n]);
+        let turn = w.define("turn", body, result, value);
+
+        let program = w.lower(&[turn]);
+        let found = function(&program, "turn");
+        let params: Vec<Ty> = found.blocks[0].params.iter().map(|(_, ty)| *ty).collect();
+        assert_eq!(params, vec![Ty::I64, Ty::I64, Ty::I64]);
+        assert_eq!(found.results, vec![Ty::I64, Ty::I64, Ty::I64]);
+        assert_eq!(count(found, is_load) + count(found, is_store), 0);
+        assert_eq!(ran(&program, "turn", &[1, 2, 5]).0, words(&[1, 2, 6]));
+    });
+}
+
+#[test]
+fn a_binder_given_up_to_a_call_is_handed_on_in_its_cell() {
+    with_big_stack(|| {
+        // Of class `1` the buffer is given up by the call, so its cell goes
+        // with it and nothing is copied. Of class `*` it may be read again,
+        // and the call takes a copy.
+        for (class, copies) in [(Some(Class::One), false), (None, true)] {
+            let mut w = World::new();
+            let u64_ty = w.c.u64_ty;
+            let (big, big_of) = four_fields(&mut w, "Big", class);
+            // inner = function (buffer: Big, x: u64) -> (buffer, n: u64) {
+            // (buffer, n = x) }
+            let mut body = Body::default();
+            w.param(&mut body, Written::None, "buffer", big);
+            w.param(&mut body, Written::None, "x", u64_ty);
+            let (buffer, x) = (w.v(&body, "buffer"), w.v(&body, "x"));
+            let fields = [("buffer", big), ("n", u64_ty)];
+            let (result, value) = w.tuple_of(&fields, &[buffer, x]);
+            let inner = w.define("inner", body, result, value);
+            // outer = function (buffer: Big, x: u64) -> (buffer, n: u64) {
+            // inner(buffer, x) }
+            let mut body = Body::default();
+            w.param(&mut body, Written::None, "buffer", big);
+            w.param(&mut body, Written::None, "x", u64_ty);
+            let (buffer, x) = (w.v(&body, "buffer"), w.v(&body, "x"));
+            let value = w.c.call(inner, &[buffer, x]);
+            let outer = w.define("outer", body, result, value);
+            // caller = function (x: u64) -> (buffer: Big, n: u64) {
+            // outer(.Big(x, 2, 3, 4), 7) }: it takes no buffer, so what it
+            // gives back is in registers.
+            let mut body = Body::default();
+            w.param(&mut body, Written::None, "x", u64_ty);
+            let fields = [
+                w.v(&body, "x"),
+                w.c.b.u64_lit(2),
+                w.c.b.u64_lit(3),
+                w.c.b.u64_lit(4),
+            ];
+            let (made, seven) = (four_of(&mut w, big_of, fields), w.c.b.u64_lit(7));
+            let value = w.c.call(outer, &[made, seven]);
+            let caller = w.define("caller", body, result, value);
+
+            let program = w.lower(&[caller]);
+            let found = function(&program, "outer");
+            let text = text_of(&program, "outer");
+            if copies {
+                assert_eq!(count(found, is_slot), 1, "{text}");
+                assert_eq!(count(found, is_load), 8, "{text}");
+                assert_eq!(count(found, is_store), 8, "{text}");
+            } else {
+                assert_eq!(
+                    text,
+                    "\
+function hand_douter(v0: ptr nonnull deref 32, v1: i64) -> (i64) {
+b0(v0: ptr, v1: i64):
+    v2 = call hand_dinner(v0, v1)
+    return v2"
+                );
+            }
+            assert_eq!(function(&program, "caller").results, vec![Ty::I64; 5]);
+            assert_eq!(ran(&program, "caller", &[1]).0, words(&[1, 2, 3, 4, 7]));
+        }
+    });
+}
+
+#[test]
+fn a_function_that_gives_a_binder_back_in_place_is_called_from_c_through_its_leaves() {
+    with_big_stack(|| {
+        let mut w = World::new();
+        let (big, big_of) = four_fields(&mut w, "Big", None);
+        let set = set_in(&mut w, big, big_of);
+        let exports = [Exported {
+            global: set,
+            name: "set",
+        }];
+        let entries = Entries {
+            exports: &exports,
+            ..Entries::default()
+        };
+        let (program, _) = match w.lowered(entries) {
+            Ok(lowered) => lowered,
+            Err(errors) => panic!("the lowering refused: {errors:?}"),
+        };
+        // What C calls, and what a code address names, takes the leaves of
+        // the buffer and gives the leaves of the result back: it puts the
+        // buffer in a slot for the call.
+        let entry = function(&program, "set_dcode");
+        assert_eq!(program.exports[0].func, function_id(&program, "set_dcode"));
+        let params: Vec<Ty> = entry.blocks[0].params.iter().map(|(_, ty)| *ty).collect();
+        assert_eq!(params, vec![Ty::I64; 5]);
+        assert_eq!(entry.results, vec![Ty::I64; 5]);
+        assert_eq!(count(entry, is_slot), 1);
+        assert_eq!(
+            ran(&program, "set_dcode", &[1, 2, 3, 4, 9]).0,
+            words(&[1, 9, 3, 4, 2])
+        );
+        let caller = "\
+#include <stdint.h>
+#include <stdio.h>
+
+struct big {
+    uint64_t a;
+    uint64_t b;
+    uint64_t c;
+    uint64_t d;
+};
+
+struct back {
+    struct big buffer;
+    uint64_t old;
+};
+
+struct back set(struct big buffer, uint64_t x);
+
+int main(void) {
+    struct back r = set((struct big){1, 2, 3, 4}, 9);
+    printf(\"%llu %llu %llu %llu %llu\\n\", (unsigned long long)r.buffer.a,
+           (unsigned long long)r.buffer.b, (unsigned long long)r.buffer.c,
+           (unsigned long long)r.buffer.d, (unsigned long long)r.old);
+    return 0;
+}
+";
+        assert_eq!(
+            built_with_c(&program, "in_place_from_c", caller),
+            "1 9 3 4 2\nexit 0\n"
+        );
+    });
+}
+
+#[test]
+fn a_program_that_gives_buffers_back_in_place_runs_the_same_built_and_interpreted() {
+    with_big_stack(|| {
+        let mut w = World::new();
+        let host_ty = w.host_ty;
+        let (big, big_of) = four_fields(&mut w, "Big", None);
+        let count = count_in(&mut w, "count", big);
+        let set = set_in(&mut w, big, big_of);
+        // main = function (host: Host) -> (host) {
+        //     r = count(.Big(1, 2, 3, 4), 5);   -- n = 7
+        //     s = set(r.buffer, 9);             -- old = 2, b = 9
+        //     t = count(s.buffer, s.old);       -- n = 11
+        //     exit(host, add_u64(r.n, t.n))     -- 18
+        // }
+        let mut body = Body::default();
+        w.param(&mut body, Written::None, "host", host_ty);
+        let fields = [1, 2, 3, 4].map(|number| w.c.b.u64_lit(number));
+        let (made, five) = (four_of(&mut w, big_of, fields), w.c.b.u64_lit(5));
+        let call = w.c.call(count, &[made, five]);
+        w.bind(&mut body, "r", call);
+        let (buffer, nine) = (w.field(&body, "r", 0), w.c.b.u64_lit(9));
+        let call = w.c.call(set, &[buffer, nine]);
+        w.bind(&mut body, "s", call);
+        let (buffer, old) = (w.field(&body, "s", 0), w.field(&body, "s", 1));
+        let call = w.c.call(count, &[buffer, old]);
+        w.bind(&mut body, "t", call);
+        let (first, second, fits) = (w.field(&body, "r", 1), w.field(&body, "t", 1), w.fact());
+        let status = w.c.call(w.add, &[first, second, fits]);
+        let host = w.v(&body, "host");
+        let value = w.c.call(w.exit, &[host, status]);
+        let (result, _) = w.host_back(host);
+        let main = w.define("main", body, result, value);
+
+        let program = w.lower_main(main);
+        assert_eq!(function(&program, "count").results, vec![Ty::I64]);
+        assert_eq!(function(&program, "set").results, vec![Ty::I64]);
+        assert_eq!(ran_whole(&program, "in_place"), "exit 18\n");
+    });
+}
+
+#[test]
+fn a_tail_call_hands_on_the_cell_of_the_binder_it_gives_back() {
+    with_big_stack(|| {
+        let mut w = World::new();
+        let u64_ty = w.c.u64_ty;
+        let (big, big_of) = four_fields(&mut w, "Big", None);
+        // walk = function (buffer: Big, i: u64, limit: u64) -> (buffer, n: u64) {
+        //     test = lt_u64(i, limit);
+        //     match test {
+        //         .Yes { walk(.Big(buffer.a, i, buffer.c, buffer.d), succ_u64(i), limit) }
+        //         .No { (buffer, n = buffer.b) }
+        //     }
+        // }
+        let mut params = Body::default();
+        w.param(&mut params, Written::None, "buffer", big);
+        w.param(&mut params, Written::None, "i", u64_ty);
+        w.param(&mut params, Written::None, "limit", u64_ty);
+        let given = [
+            w.c.b.written(Written::None, "buffer", big),
+            w.c.b.written(Written::None, "n", u64_ty),
+        ];
+        let result = w.c.b.tuple_ty(&given);
+        let ty = w.c.b.pi(&params.params, result);
+        let walk = w.declare("walk", ty);
+
+        let mut body = params.clone();
+        w.test_below(&mut body, "i", "limit");
+        let fields = [
+            w.field(&body, "buffer", 0),
+            w.v(&body, "i"),
+            w.field(&body, "buffer", 2),
+            w.field(&body, "buffer", 3),
+        ];
+        let (i, fits, limit) = (w.v(&body, "i"), w.fact(), w.v(&body, "limit"));
+        let (next, more) = (
+            four_of(&mut w, big_of, fields),
+            w.c.call(w.succ, &[i, fits]),
+        );
+        let yes = w.c.call(walk, &[next, more, limit]);
+        let (buffer, n) = (w.v(&body, "buffer"), w.field(&body, "buffer", 1));
+        let no = w.c.b.tuple(result, &[buffer, n]);
+        let value = w.below(&body, result, yes, no);
+        let lam = w.c.b.lam(&params.params, value);
+        w.c.b
+            .signature
+            .set_global_body(walk, lam)
+            .expect("a body set once");
+
+        // caller = function (x: u64) -> (buffer: Big, n: u64) {
+        // walk(.Big(x, 9, 3, 4), 0, 3) }
+        let mut body = Body::default();
+        w.param(&mut body, Written::None, "x", u64_ty);
+        let fields = [
+            w.v(&body, "x"),
+            w.c.b.u64_lit(9),
+            w.c.b.u64_lit(3),
+            w.c.b.u64_lit(4),
+        ];
+        let (made, zero, three) = (
+            four_of(&mut w, big_of, fields),
+            w.c.b.u64_lit(0),
+            w.c.b.u64_lit(3),
+        );
+        let value = w.c.call(walk, &[made, zero, three]);
+        let caller = w.define("caller", body, result, value);
+
+        let exports = [Exported {
+            global: caller,
+            name: "walk_from",
+        }];
+        let entries = Entries {
+            exports: &exports,
+            ..Entries::default()
+        };
+        let (program, _) = match w.lowered(entries) {
+            Ok(lowered) => lowered,
+            Err(errors) => panic!("the lowering refused: {errors:?}"),
+        };
+        let found = function(&program, "walk");
+        let text = text_of(&program, "walk");
+        assert!(found.cycle.is_some(), "{text}");
+        assert_eq!(found.results, vec![Ty::I64]);
+        // The call is a jump that takes the address this function was
+        // handed: the new buffer is written there, where it changed.
+        let own = function_id(&program, "walk");
+        let cell = found.blocks[0].params[0].0;
+        assert!(
+            found.blocks.iter().any(|block| matches!(
+                &block.end,
+                End::TailCall { func, args } if *func == own && args.first() == Some(&cell)
+            )),
+            "{text}"
+        );
+        assert_eq!(count(found, is_slot), 0, "{text}");
+        assert_eq!(count(found, is_store), 1, "{text}");
+        assert_eq!(
+            ran(&program, "caller", &[7]).0,
+            words(&[7, 2, 3, 4, 2]),
+            "{text}"
+        );
+        // The program `clang` builds gives what the interpreter gave.
+        let from_c = "\
+#include <stdint.h>
+#include <stdio.h>
+
+struct back {
+    uint64_t a;
+    uint64_t b;
+    uint64_t c;
+    uint64_t d;
+    uint64_t n;
+};
+
+struct back walk_from(uint64_t x);
+
+int main(void) {
+    struct back r = walk_from(7);
+    printf(\"%llu %llu %llu %llu %llu\\n\", (unsigned long long)r.a,
+           (unsigned long long)r.b, (unsigned long long)r.c,
+           (unsigned long long)r.d, (unsigned long long)r.n);
+    return 0;
+}
+";
+        assert_eq!(
+            built_with_c(&program, "in_place_tail_call", from_c),
+            "7 2 3 4 2\nexit 0\n"
+        );
+    });
+}
