@@ -347,33 +347,46 @@ Measured on the tree of this file, in the old language.
   `examples/` reports anything, and the kernel refuses nothing.** Sixteen
   cases build and run (`compiler/tests/build/`). `Valid` reads a `type`
   with a tag and the one-word shape; `size` and `align` of every closed
-  type are numbers to the checker, from one layout walk. **Slice 6 is
-  closed but for two programs**: a union of bytes (it waits for `size`
-  computing in conversion, in work) and a record of registers behind one
-  `Device` (the cut of a `Device` by field, in work). What it built:
-  `table.lus` builds and runs (a function with a `const` result runs in
-  the checker and again in the kernel, each with cells of its own; `.ref`
-  of a top-level constant, and the address of a field or an element
-  inside a top-level address, are value forms); the backend writes
-  `noalias`, `readonly` and `dereferenceable` from a walk of the core
+  type are numbers to the checker, from one layout walk, and compute
+  in conversion. **Slice 6 is closed, and with it every slice.** What it
+  built: `table.lus` builds and runs (a function with a `const` result
+  runs in the checker and again in the kernel, each with cells of its
+  own; `.ref` of a top-level constant, and the address of a field or an
+  element inside a top-level address, are value forms, and such an
+  address may be stored in static data); the backend writes `noalias`,
+  `readonly` and `dereferenceable` from a walk of the core
   (`lus_core/src/check/alias.rs`), and the loop of `binary_search.lus`
   is still nine instructions a turn; a `Device` is in scope in `main`,
-  splits by part, and its accesses are volatile loads and stores that
-  `-O2` keeps; a prophecy is made, resolved and ended in a program that
-  runs (`prophecy.resolve` has the form of Iris, and `prophecy.end` is
-  new); a sequential cell is a token of its own, `SeqCell`, whose
-  instructions take no order, and `.Sequential(cells)` has a rule
-  (LUS4029); `Unaligned` with `pack` and `unpack`, `copy_bytes` and
-  `freeze_bytes` run in programs. Twenty-three cases build and run.
-  **`fetch_add` and `fetch_sub` were unsound** on a cell whose rule has
-  a `.Held` value (found by the model) and now ask `never_held`.
+  splits by part, is cut by field, and its accesses are volatile loads
+  and stores that `-O2` keeps; a prophecy is made, resolved and ended in
+  a program that runs (`prophecy.resolve` has the form of Iris, and
+  `prophecy.end` is new); a sequential cell is a token of its own,
+  `SeqCell`, whose instructions take no order, and `.Sequential(cells)`
+  has a rule (LUS4029); `Unaligned` with `pack` and `unpack`,
+  `copy_bytes`, `freeze_bytes` and a union of bytes run in programs.
+  Twenty-nine cases build and run.
+  **Two holes of soundness were found by the model and closed**:
+  `fetch_add` and `fetch_sub` on a cell whose rule has a `.Held` value
+  (they now ask `never_held`), and a `Ref` that address arithmetic could
+  wrap to null (a `Ref(T)` now says its number plus `size(T)` is below
+  `2^64`; `with_address` owes `fits`, `index` owes a strict bound).
   The model builds whole, with no axiom: of 163 assumed externs, 130
   have a lemma of the extern's statement, 11 a weaker one, 22 none (the
   17 of `bytes.lus`, 2 of `device.lus`, `puts`, `exit`, `free_libc`),
-  before the new externs of `SeqCell`, `pack` and `unpack`; the memory
-  of the model is being made of bytes (in work). The term of a decided
-  hole is being made to hold only what it reads (in work): it is what
-  makes a long function quadratic today.
+  before the new externs of `SeqCell`, `pack` and `unpack`; its memory
+  is designed in bytes and the first step is in.
+  The term of a decided hole holds only the hypotheses its evidence
+  names and the locals they mention: three hundred holes in one function
+  pass the kernel in under a second, and `vec.lus` checks in about four.
+  **The search has started**: 281 named entries that the checker already
+  found were deleted from the library. In work: the checker's work made
+  linear in the length of a function (an index of tokens, the scope read
+  incrementally); three rules that lighten programs (a proposition left
+  out is answered by a hypothesis in scope; constructors are injective
+  and disjoint in 3.2; a request compares every fixed argument by 3.2);
+  the checker and the kernel made to compare how they read a decided
+  problem (a `convert` of a literal is read differently by the two
+  today, stepped around in `copy_padding`).
 - The core and the elaborator have what the fifth pass of `lang.md` wrote:
   a mark before `match`, the class of a call and of a `match` that do not
   reduce, a `match` checked branch by branch, a mark read at each instance,
