@@ -14,8 +14,8 @@ use lus_backend::rir::parse::parse_program;
 use lus_backend::rir::verify::{CPlace, Count, RirError, RirErrorKind, Want, verify};
 use lus_backend::rir::{
     Block, BlockId, CArg, CType, CtorDef, DataDef, DataId, Datum, End, FuncId, Function,
-    FunctionFacts, Inst, Lay, LayoutId, Op, ParamFacts, Program, StringId, Symbol, SymbolId, Ty,
-    ValueId, VariantDef, VariantId,
+    FunctionFacts, Inst, Lay, LayoutId, Op, Order, ParamFacts, Program, StringId, Symbol, SymbolId,
+    Ty, ValueId, VariantDef, VariantId,
 };
 
 // ---- helpers --------------------------------------------------------------
@@ -1044,6 +1044,314 @@ fn a_shift_stays_inside_a_word() {
         at(Some(0), Some(0), Some(0), RirErrorKind::ShiftTooFar(64))
     );
     clean(&around("    v2 = shr v0, 63\n"));
+}
+
+#[test]
+fn an_atomic_instruction_is_at_an_order_it_admits() {
+    let refused = |inst: &str, order: Order| {
+        assert_eq!(
+            one_around(inst),
+            at(
+                Some(0),
+                Some(0),
+                Some(0),
+                RirErrorKind::OrderNotAdmitted(order)
+            ),
+            "{inst}"
+        );
+    };
+    // A load releases nothing, a store acquires nothing, and so the read of
+    // an exchange that found another value; a fence orders something.
+    refused("    v2 = atomicload release v1\n", Order::Release);
+    refused("    v2 = atomicload acqrel v1\n", Order::AcquireRelease);
+    refused("    atomicstore acquire v1, v0\n", Order::Acquire);
+    refused("    atomicstore acqrel v1, v0\n", Order::AcquireRelease);
+    refused(
+        "    v2, v3 = atomicexchange seqcst release v1, v0, v0 : Dec\n",
+        Order::Release,
+    );
+    refused("    fence relaxed\n", Order::Relaxed);
+    // Every order an instruction admits, each value under a number of its
+    // own.
+    let mut every = String::new();
+    let mut next = 10u32;
+    let mut value = || {
+        next += 1;
+        next
+    };
+    for order in ["relaxed", "acquire", "seqcst"] {
+        every.push_str(&format!("    v{} = atomicload {order} v1\n", value()));
+    }
+    for order in ["relaxed", "release", "seqcst"] {
+        every.push_str(&format!("    atomicstore {order} v1, v0\n"));
+    }
+    for order in Order::ALL {
+        let order = order.text();
+        let (found, ok) = (value(), value());
+        every.push_str(&format!(
+            "    v{found}, v{ok} = atomicexchange {order} relaxed v1, v0, v0 : Dec\n"
+        ));
+        every.push_str(&format!("    v{} = atomicadd {order} v1, v0\n", value()));
+        every.push_str(&format!("    v{} = atomicsub {order} v1, v0\n", value()));
+    }
+    for order in ["acquire", "release", "acqrel", "seqcst"] {
+        every.push_str(&format!("    fence {order}\n"));
+    }
+    clean(&around(&every));
+}
+
+#[test]
+fn an_atomic_instruction_is_on_an_address_and_machine_words() {
+    let wrong = |value: u32, want: Ty, got: Ty| {
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::WrongType {
+                value: ValueId::new(value),
+                want: Want::Is(want),
+                got,
+            },
+        )
+    };
+    assert_eq!(
+        one_around("    v2 = atomicload seqcst v0\n"),
+        wrong(0, Ty::Ptr, Ty::I64)
+    );
+    assert_eq!(
+        one_around("    atomicstore seqcst v1, v1\n"),
+        wrong(1, Ty::I64, Ty::Ptr)
+    );
+    assert_eq!(
+        one_around("    v2 = atomicadd seqcst v1, v1\n"),
+        wrong(1, Ty::I64, Ty::Ptr)
+    );
+    assert_eq!(
+        one_around("    v2, v3 = atomicexchange seqcst seqcst v1, v0, v1 : Dec\n"),
+        wrong(1, Ty::I64, Ty::Ptr)
+    );
+    assert_eq!(
+        one_around("    v2, v3 = atomicexchange seqcst seqcst v1, v0, v0 : OptionI64\n"),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::NotADecision(VariantId::new(1))
+        )
+    );
+}
+
+#[test]
+fn the_number_of_an_address_is_a_word_and_an_offset_is_in_bytes() {
+    let wrong = |value: u32, want: Ty, got: Ty| {
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::WrongType {
+                value: ValueId::new(value),
+                want: Want::Is(want),
+                got,
+            },
+        )
+    };
+    clean(&around(
+        "    v2 = address v1\n    v3 = offset v1, v2\n    v4 = expose v3\n    v5 = fromexposed v4\n",
+    ));
+    assert_eq!(
+        one_around("    v2 = address v0\n"),
+        wrong(0, Ty::Ptr, Ty::I64)
+    );
+    assert_eq!(
+        one_around("    v2 = expose v0\n"),
+        wrong(0, Ty::Ptr, Ty::I64)
+    );
+    assert_eq!(
+        one_around("    v2 = offset v0, v0\n"),
+        wrong(0, Ty::Ptr, Ty::I64)
+    );
+    assert_eq!(
+        one_around("    v2 = offset v1, v1\n"),
+        wrong(1, Ty::I64, Ty::Ptr)
+    );
+    assert_eq!(
+        one_around("    v2 = fromexposed v1\n"),
+        wrong(1, Ty::I64, Ty::Ptr)
+    );
+}
+
+#[test]
+fn a_number_of_eight_bits_and_a_byte_are_two_types() {
+    let wrong = |inst: u32, value: u32, want: Ty, got: Ty| {
+        at(
+            Some(0),
+            Some(0),
+            Some(inst),
+            RirErrorKind::WrongType {
+                value: ValueId::new(value),
+                want: Want::Is(want),
+                got,
+            },
+        )
+    };
+    clean(&around(
+        "    v2 = narrow v0\n    v3 = widen v2\n    v4 = byteof v2\n    v5 = numberof v4\n    v6 = freeze v4\n    store v1, v6\n    v7 = load v1 : byte\n    v8 = load v1 : i8\n",
+    ));
+    assert_eq!(
+        one_around("    v2 = narrow v1\n"),
+        wrong(0, 1, Ty::I64, Ty::Ptr)
+    );
+    assert_eq!(
+        one_around("    v2 = widen v0\n"),
+        wrong(0, 0, Ty::I8, Ty::I64)
+    );
+    assert_eq!(
+        one_around("    v2 = byteof v0\n"),
+        wrong(0, 0, Ty::I8, Ty::I64)
+    );
+    // A number is no byte and a byte is no number: each is turned into the
+    // other by its own instruction.
+    assert_eq!(
+        one_around("    v2 = narrow v0\n    v3 = numberof v2\n"),
+        wrong(1, 2, Ty::Byte, Ty::I8)
+    );
+    assert_eq!(
+        one_around("    v2 = narrow v0\n    v3 = freeze v2\n"),
+        wrong(1, 2, Ty::Byte, Ty::I8)
+    );
+    assert_eq!(
+        one_around("    v2 = narrow v0\n    v3 = byteof v2\n    v4 = widen v3\n"),
+        wrong(2, 3, Ty::I8, Ty::Byte)
+    );
+    // Nothing computes with either.
+    assert_eq!(
+        one_around("    v2 = narrow v0\n    v3 = add v0, v2\n"),
+        wrong(1, 2, Ty::I64, Ty::I8)
+    );
+}
+
+#[test]
+fn neither_a_number_of_eight_bits_nor_a_byte_crosses_to_c() {
+    let crossing = |symbol: u32, place: CPlace| {
+        at(
+            None,
+            None,
+            None,
+            RirErrorKind::ByteCrossesToC {
+                symbol: SymbolId::new(symbol),
+                place,
+            },
+        )
+    };
+    let text = "variant Small { number(i8); none; }
+layout Raw = struct { i64, [byte; 8] }
+symbol putc(i8)
+symbol peek(ptr) -> byte
+symbol fill(Raw)
+symbol small() -> Small
+symbol fine(ptr, i64) -> int
+";
+    assert_eq!(
+        errors(text),
+        vec![
+            crossing(0, CPlace::Param(0)),
+            crossing(1, CPlace::Result),
+            crossing(2, CPlace::Param(0)),
+            crossing(3, CPlace::Result),
+        ]
+    );
+}
+
+/// A function of these instructions, with the functions a thread may and
+/// may not run.
+fn threads(insts: &str) -> String {
+    format!(
+        "function f(v0: ptr, v1: i64) -> () {{
+b0(v0: ptr, v1: i64):
+{insts}    return
+}}
+
+function worker(v0: ptr) -> () {{
+b0(v0: ptr):
+    return
+}}
+
+function gives(v0: ptr) -> (ptr) {{
+b0(v0: ptr):
+    return v0
+}}
+
+function takes_a_word(v0: i64) -> () {{
+b0(v0: i64):
+    return
+}}
+
+function turns(v0: ptr) -> () cycle 0 {{
+b0(v0: ptr):
+    tailcall turns(v0)
+}}
+"
+    )
+}
+
+#[test]
+fn a_thread_runs_a_function_that_takes_one_address_and_gives_nothing_back() {
+    clean(&threads(
+        "    v2 = threadcreate v0, worker, v0\n    threadjoin v2\n",
+    ));
+    for (entry, id) in [("gives", 2), ("takes_a_word", 3)] {
+        assert_eq!(
+            one(&threads(&format!(
+                "    v2 = threadcreate v0, {entry}, v0\n"
+            ))),
+            at(
+                Some(0),
+                Some(0),
+                Some(0),
+                RirErrorKind::NotAThreadEntry(FuncId::new(id))
+            ),
+            "{entry}"
+        );
+    }
+    // C calls the entry through the plain convention, as a code address is
+    // called.
+    assert_eq!(
+        one(&threads("    v2 = threadcreate v0, turns, v0\n")),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::CodeInACycle(FuncId::new(4))
+        )
+    );
+}
+
+#[test]
+fn a_thread_is_made_on_two_addresses_and_joined_by_its_word() {
+    let wrong = |value: u32, want: Ty, got: Ty| {
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::WrongType {
+                value: ValueId::new(value),
+                want: Want::Is(want),
+                got,
+            },
+        )
+    };
+    assert_eq!(
+        one(&threads("    v2 = threadcreate v1, worker, v0\n")),
+        wrong(1, Ty::Ptr, Ty::I64)
+    );
+    assert_eq!(
+        one(&threads("    v2 = threadcreate v0, worker, v1\n")),
+        wrong(1, Ty::Ptr, Ty::I64)
+    );
+    assert_eq!(
+        one(&threads("    threadjoin v0\n")),
+        wrong(0, Ty::I64, Ty::Ptr)
+    );
 }
 
 #[test]

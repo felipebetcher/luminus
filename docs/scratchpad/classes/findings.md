@@ -68,6 +68,36 @@ Everything found before the fifth pass is written, but these:
   `memory.static(value = 0)` gives the literal no type; line 681 names
   `u64_bound`; the example of 2.12 leaves `half(nat(t1))` for a division.
 
+- **4.9, ghost state, from `ghost.lus`.** The text gives rules and the file
+  the signatures: `Algebra(M)` with a total `core`, `Own`, `make`, `cut`,
+  `join`, `valid`, `update`, `forget`, `Law(S)`, `Token`, `Fits`, `start`,
+  `step`, `Variable`. As written, 4.9 is not sound: `valid` gives
+  `Valid(value)` and an `Own` is objective, so an algebra whose `Valid` is
+  an `In(v)` carries it to another thread. `valid` owes
+  `Objective(algebra.Valid(value))`. An `Own` is ended by `forget`.
+- **4.8, a local invariant.** `Runs(kind, thread)` is `Eq(owner, thread)` at
+  `.Local(owner)` and `Unit` otherwise; `create`, `open`, `open_permanent`
+  and `cancel` take it. The four formers declare `-> 0 Type`.
+- **4.2, `spawn`.** `.Error` gives the state with the fact that it is the
+  state given, `(back: S, same: Eq(back, state))`: with no equation an
+  access that comes back is at an address the caller cannot relate to its
+  own. Section 5 does not say what the block of a thread holds (the handle,
+  the result, the code address, the state), nor that `join` frees it.
+- **Rule 2 of 1.3**: an application whose head is a projection,
+  `algebra.Valid(value)`, has the class of the sort that ends the type of
+  the field, as an applied variable has. **2.3**: the head of an
+  application is no occurrence that makes a binder implicit. **3.8**: a
+  hole of `Objective(P)` reads the facts `Objective` in scope for what is
+  not decided. **4.6**: two tokens that are definitions over one `Own`
+  differ in a value argument; a request that leaves it open is LUS4020.
+- **Section 5, the branch after a read.** It follows every read whose order
+  does not acquire, `Reads(order) = .No`: a `.Relaxed` load, and the read
+  of a `fetch_add`, a `fetch_sub` and a `compare_exchange` at `.Relaxed` or
+  `.Release`. The text says `.Relaxed` only. `bytes.value` is a `freeze`
+  where a byte is `i8`, and no instruction.
+- **Section 6**: the new names of `ghost.lus`, `prophecy.lus`, `dlist.lus`,
+  `machine.lus`, `prelude.lus`, `memory.lus`, `device.lus`, `ord.lus`.
+
 ## `docs/scratchpad/classes/lib/`, taken by the next agent that writes it
 
 - **`machine.lus`**: `Integer(sign, width)` becomes one declared former and
@@ -79,19 +109,15 @@ Everything found before the fifth pass is written, but these:
 - **`arc.lus` and `mutex.lus`** name `eq_u64` and `add_u64_checked`, which
   are `eq` and `add_checked` now.
 - **No example uses `device.lus` or `eq_ref`.** `Int` has no lemma.
-- **`Owed`, `Did`, `Carries` and `Acquired`** declare `-> Type` and their
-  binders write `0`. Every branch of each is of class `0`: each declares
-  `-> 0 Type` and its binders write no mark. `lang.md` 4.8 and 4.10 print
-  them and follow.
-- **`invariant.lus`**: nothing says that a `.Local(thread)` invariant takes
-  the `Mask` of that thread.
 - **Every body of `mutex.lus` and `arc.lus`** is one reading of the rules: no
-  checker has accepted it. No example uses the files of concurrency.
-- **`ghost.lus`** has `Name` only. The count of handles of `arc.lus` is ten
-  private externs (`Count`, `Handle`, `count_new`, `count_clone`,
-  `count_drop`, `count_last`, `count_some`, `count_end`, `handle_at`,
-  `handle_of`); they become definitions over `Own` when `Own` has a
-  statement.
+  checker has accepted it, nor `dlist.lus`, nor the four examples of
+  threads.
+- **`ghost.lus`**: a move that ends an `Own`, `forget`, which `count_end`
+  of `arc.lus` uses in place of a permanent invariant, and gives its `Mask`
+  up. Only `Variable` is written of the fields of a `Law`: a map and a
+  multiset have no form under `Eq`. **`threads.lus`**: `.Error` of `spawn`
+  gives `(back: S, same: Eq(back, state))`; the examples abort there today.
+  **`trade.lus`**: `AtomicUpdate` is not written.
 
 ## `compiler/`, taken by the next agent of the core lane
 
@@ -130,6 +156,10 @@ Everything found before the fifth pass is written, but these:
   only, and `eval::gives_a_new_value` reads no type. Bound in the
   elaborator alone, the core says LUS2028. Rule 6 of 1.3 is by the type of
   the callee, whatever its head.
+- **`check/nosize.rs`, `in_table`** knows the size of `u64`, `Ptr` and
+  `Ref` only: `Thread(R)`, the integers of other widths, `Byte` and
+  `Unaligned(T)` have none, so a binder of one is lowered as holding
+  nothing. `Builtins` has no entry for them, and the elaborator sets none.
 - **A some-type is told by its marks** in the core and the elaborator, so
   `(k: 0 u64, v: u64)` in a cell is malformed to the core where the kernel
   cuts it. It is told by the field `self` (the entry of `lang.md` above).
@@ -239,13 +269,22 @@ Everything found before the fifth pass is written, but these:
   `lower/body/memory.rs`. The address of a field or an element inside a
   constant is not built. LUS9004 is still raised at its two old sites.
 - **No source test of the backend runs**: the elaborator does not yet give
-  a whole program of the new library.
+  a whole program of the new library. The rows of `bytes.lus` are planned
+  by hand in their tests, and the tests of threads set `builtins.ptr` to
+  `Thread`, since the core gives those types no size.
+- **`Unaligned(T)`** has no layout at alignment 1. **`u8` and `Byte`** do
+  not cross to C, have no constant in static data and no operator; `narrow`
+  and `widen` are in the IR and no extern lowers to them. The rows of
+  `machine.lus` are keyed on the old names. **The `.Error` path of `spawn`**
+  is taken by no test. **The interpreter** runs a thread to its end at its
+  `spawn`, so a thread that waits on its parent hits the step bound.
+- **`b8` and `ptrtoaddr`** are written and run on no LLVM: the clang here
+  is 21. `lus_cli/src/build.rs` emits before it finds clang; it has to find
+  it first and call `emit_for` with its dialect.
 - **`Row::LtU64` and `Row::AddU64`** are found through `Builtins` only;
   the text form of the runtime IR puts a constant on one line and the
   reader refuses lines over 65,536 bytes; the check of the new `main` does
   not look at how a token binder is marked.
-- **Two constants with equal values share an address** (`Builder::data`);
-  `lang.md` 2.15 does not say.
 
 ## `compiler/`, taken by the next agent of the kernel lane
 
@@ -286,9 +325,16 @@ The library states these, and the model proves another statement or none:
   nat(value))`.
 - **`at_step`** under the rule that a lambda captures nothing that is not
   objective: `step` is an entailment under facts that hold at every view.
-- **`arc.lus`**: the ten externs of the count of handles, over `count_auth`
-  and `count_frag`. The proof of `arc.lus` is not that of `arc.v`: the
-  count is `.Final` at 0, and `clone` is a compare and exchange.
+- **`ghost.lus`**: the five externs of `Own` (`make`, `cut`, `join`,
+  `valid`, `update`) and `forget`, for the discrete algebra that any
+  `Algebra(M)` record gives: `own_alloc`, `own_op` both ways, `own_valid`
+  with `Valid` read as a pure proposition, a total discrete update. It
+  needs a signature of ghost state that holds the algebras of a program,
+  or one universal algebra; the model has three instances. The count of
+  `arc.lus` is a `Law` proved in Luminus, so the model owes nothing for it.
+- **`prophecy.lus`**: `new` and `resolve`. **`invariant.lus`**: `Runs(kind,
+  thread)` is `fam n = Thread k` of `threads/local.v`. **`memory.lus`**:
+  `with_address_same`, `with_address_twice`.
 - **`mutex.lus`**: `Guard` carries `In(view(w))`; `make` takes `Lt(depth(P),
   level)`.
 - **`bytes.lus`**: every extern. The model has no bytes yet.
@@ -299,15 +345,11 @@ The library states these, and the model proves another statement or none:
 
 ## `docs/lang.md`, waiting
 
-- **4.9, 4.10.** `Own`'s four moves, `Law`, `prophecy.new`, `AtomicUpdate`,
-  the atomic instructions, `Pending`, `At`, `Seen` are rules and tables
-  with no signature. The library files of those steps write them, and
-  `lang.md` follows.
-- **4.8, D67.** How `open` says that a `.Local(thread)` invariant takes the
-  `Mask` of that thread is a rule with no type yet.
+- **4.9, prophecies.** Nothing declared resolves a prophecy at an atomic
+  instruction: `prophecy.resolve` runs, so it is refused while an `.Atomic`
+  invariant is open (LUS4024), and "an erased value that reads no prophecy"
+  has no type. It waits for prophecies in the machine of the model.
+- **4.9, `AtomicUpdate`** has rules and no signature.
 - **Bytes of an address.** No function names byte `k` of the number of an
   address, so `value` of a `piece` and `freeze_bytes` of a piece have no
   equation. It waits for bytes in the model.
-- **3.8.** A library has no way to state that a token it declares is
-  objective, but two moves, as `handle_at` and `handle_of` of `arc.lus`. It
-  goes when the token is a definition over `Own`.

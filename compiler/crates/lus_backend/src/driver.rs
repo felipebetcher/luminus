@@ -20,6 +20,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::layout::Target;
+use crate::llvm::Dialect;
 
 /// The LLVM major versions this compiler writes IR for. Textual LLVM IR is not
 /// stable across versions, so the range is narrow and it is widened only by
@@ -192,6 +193,16 @@ impl Clang {
         &self.version
     }
 
+    /// What its LLVM has beyond the oldest one this compiler writes for.
+    /// A vendor's own numbering does not say which LLVM is behind it, so
+    /// nothing is assumed of it.
+    pub fn dialect(&self) -> Dialect {
+        match &self.version {
+            Version::Llvm(major) => Dialect::of_llvm(*major),
+            Version::Vendor { .. } => Dialect::default(),
+        }
+    }
+
     /// The line the version was read from, as `clang` printed it.
     pub fn version_line(&self) -> &str {
         &self.line
@@ -267,6 +278,10 @@ impl Clang {
         }
         if job.object_only {
             args.push(OsString::from("-c"));
+        } else if makes_threads(job.ir) {
+            // The C library of some targets keeps threads in a library of
+            // its own, and this is how `clang` is told to link it.
+            args.push(OsString::from("-pthread"));
         }
         args.push(OsString::from("-o"));
         args.push(job.out.clone().into_os_string());
@@ -295,6 +310,13 @@ impl Clang {
             stderr: String::from_utf8_lossy(&ran.stderr).into_owned(),
         })
     }
+}
+
+/// True when the IR calls `pthread_create`: the program makes threads
+/// (`lang.md` 5).
+fn makes_threads(ir: &str) -> bool {
+    ir.lines()
+        .any(|line| line.starts_with("declare i32 @pthread_create("))
 }
 
 /// Where [`Clang::build`] writes the IR: the output path with `.ll` after it.
@@ -599,6 +621,30 @@ mod tests {
                 major: 17
             })
         );
+    }
+
+    #[test]
+    fn the_dialect_follows_the_version_of_llvm_and_assumes_nothing_of_a_vendor() {
+        let of = |version: Version| Clang {
+            program: PathBuf::from("clang"),
+            version,
+            line: String::new(),
+        };
+        assert_eq!(of(Version::Llvm(21)).dialect(), Dialect::default());
+        assert!(of(Version::Llvm(22)).dialect().ptrtoaddr);
+        let apple = Version::Vendor {
+            vendor: "Apple".to_string(),
+            major: 30,
+        };
+        assert_eq!(of(apple).dialect(), Dialect::default());
+    }
+
+    #[test]
+    fn a_program_that_makes_threads_is_linked_with_them() {
+        assert!(makes_threads(
+            "target triple = \"x\"\n\ndeclare i32 @pthread_create(ptr, ptr, ptr, ptr)\n"
+        ));
+        assert!(!makes_threads("declare ptr @malloc(i64 noundef)\n"));
     }
 
     #[test]

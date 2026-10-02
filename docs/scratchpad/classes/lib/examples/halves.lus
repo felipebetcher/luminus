@@ -1,0 +1,81 @@
+// halves.lus
+// The two halves of an array, summed by two threads.
+//
+// The access to the array is cut by range, and each thread takes the access to
+// one half in the state it is spawned with (lang.md 4.2). No thread holds the
+// other half, so the two run with no lock. Each gives its access back in its
+// result, and after the two joins the access to the array is whole again: main
+// writes the array, and the array ends with main.
+//
+// The program exits with the sum, 36.
+
+memory = std.memory;
+threads = std.threads;
+(Ref, Access) = std.memory;
+(Host, exit, abort) = std.effects;
+(ThreadId, RootMask) = std.invariant;
+
+// The sum of the cells of an array, through any part of the access to it.
+// Nothing bounds the cells, so the sum is checked: one that does not fit a u64
+// ends the program. The Host is captured by the loop for that, and comes back
+// as it was.
+sum_of = function (
+    n: Nat,
+    items: List(u64),
+    values: Ref(Array(u64, n)),
+    read: Access(values, items, part = _),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+    host: Host,
+) -> (total: u64, read, host) {
+    loop (i: u64 = 0, total: u64 = 0) {
+        .Yes = i < count else {
+            .No { (total) }
+        };
+        .Ok(value = (sum = next)) = add_u64_checked(a = total, b = values[i]) else {
+            .Error { match abort(status = 1) { } }
+        };
+        self(i = i + 1, total = next)
+    }
+};
+
+// What a thread is spawned with: the address of its half, and the whole access
+// to it.
+Half = (values: Ref(Array(u64, 4)), items: List(u64), read: Access(values, items));
+
+// What it gives back: the sum, and the access as it took it.
+Summed = function (state: Half) -> Type {
+    (total: u64, read: Access(state.values, state.items))
+};
+
+sum_half = function (state: Half, thread: ThreadId, host: Host, root: RootMask(thread))
+    -> (host, root, result: Summed(state)) {
+    // The access goes into scope with no name.
+    (values) = state;
+    (total) = sum_of(values, count = 4);
+    (result = (total))
+};
+
+main = function (host: Host) -> (host) {
+    data: Array(u64, 8) = [1, 2, 3, 4, 5, 6, 7, 8];
+    (piece = left) = memory.slice(at = data.ref, from = 0, count = 4);
+    (piece = right) = memory.slice(at = data.ref, from = 4, count = 4);
+    // The access to `data` is cut at 4 where the first state asks the access
+    // to `left`. A state that comes back from a `spawn` that failed is at an
+    // address that nothing says is `left`, so the program ends there.
+    .Ok(value = first) = threads.spawn(state = (values = left), run = sum_half) else {
+        .Error { match abort(status = 1) { } }
+    };
+    .Ok(value = second) = threads.spawn(state = (values = right), run = sum_half) else {
+        .Error { match abort(status = 1) { } }
+    };
+    (total = a) = threads.join(thread = first);
+    (total = b) = threads.join(thread = second);
+    // The two ranges are back, and the access to `data` is mended where the
+    // write asks it.
+    mut data[0] = 0;
+    .Ok(value = (sum = total)) = add_u64_checked(a, b) else {
+        .Error { match abort(status = 1) { } }
+    };
+    exit(status = total);
+};

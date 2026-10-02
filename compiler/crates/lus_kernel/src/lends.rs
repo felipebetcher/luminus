@@ -2152,7 +2152,17 @@ impl<'k, 'a> Walk<'k, 'a> {
         // The binding cites what its declared type cites and what its value
         // does: a type that leaves the cell to the value is fixed by it.
         let mut cites = self.cites_of_type(scope, &ty, Some(&PlaceValue::Cell(lvl)), at)?;
-        if runs != Class::Zero {
+        // Typing read the value against the declared type, where every
+        // branch around it had defined what it defines (`lang.md` 2.6). So
+        // the type of a value that is no variable, tuple or lend cites what
+        // the declared type does, and the value is not typed again here,
+        // in a context that holds none of those definitions.
+        let store = self.kernel.store;
+        let by_its_parts = matches!(
+            store.term(data.value),
+            Some(Term::Var(_) | Term::Tuple(..) | Term::Lend(..))
+        );
+        if runs != Class::Zero && by_its_parts {
             cites.extend(self.cites_of_term(scope, data.value)?);
         }
         let start = start.unwrap_or(lvl);

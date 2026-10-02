@@ -1,6 +1,6 @@
 # The externs that run
 
-Every `extern` of `lib/std/{prelude,machine,memory,device,effects,ord,trade,ghost,invariant,atomic,threads,mutex,arc,bytes}.lus`
+Every `extern` of `lib/std/{prelude,machine,memory,device,effects,ord,trade,ghost,prophecy,invariant,atomic,threads,mutex,arc,dlist,bytes}.lus`
 that is in the program. A row has the binders in the program, in the order of the
 declaration, each with its type, and what the call gives back in the program.
 A binder declared `tracked` or `0` is not in a row: it is not passed. A field
@@ -135,6 +135,15 @@ branch on the value loaded, on Arm, POWER and RISC-V (`lang.md` section 5).
 | `fetch_sub` | `order` | `at: Ref(u64)`, `by: u64` | `old: u64` | one subtract in place |
 | `fence` | `order` | none | nothing | a fence |
 
+## `prophecy.lus`
+
+| Extern | Type argument | Binders in the program | Gives back in the program | What runs |
+|---|---|---|---|---|
+| `resolve` | `V: * Type` | `value: V` | nothing | nothing: the value is computed, and not used |
+
+`resolve` is an instruction of the table that emits nothing. It runs so that
+its `value` is one the program computed.
+
 ## `bytes.lus`
 
 | Extern | Type argument | Binders in the program | Gives back in the program | What runs |
@@ -169,24 +178,26 @@ branch on the value loaded, on Arm, POWER and RISC-V (`lang.md` section 5).
   `pending_unpair`, `released_none`, `released_at`, `released_view`,
   `released_objective`, `released_pair`, `released_unpair`, `share`,
   `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`,
-  `turn_last` of `atomic.lus`; `count_new`, `count_clone`, `count_drop`,
-  `count_last`, `count_some`, `count_end`, `handle_at`, `handle_of` of
-  `arc.lus`; `as_bytes`, `as_value`, `as_uninit` of
-  `bytes.lus`.
+  `turn_last` of `atomic.lus`; `make`, `cut`, `join`, `valid`, `update` of
+  `ghost.lus`; `new` of `prophecy.lus`; `as_bytes`, `as_value`, `as_uninit`
+  of `bytes.lus`.
 - Functions that only the checker runs, since their result is `const`:
   `static`, `checker_heap`, `close_checker_heap` of `memory.lus`. A call of
   `static` leaves a data symbol that holds the value the cell starts with.
 - Types and values with no bytes: `NoSize`, `Splits`, `Objective` of
   `prelude.lus`; `Part`, `PartLe`, `PartLt`, `Access`, `Frozen`, `Shell`,
   `Region`, `heap`, `libc`, `Heap`, `Alloc`, `Aligned`, `Exposed` of
-  `memory.lus`; `Device` of `device.lus`; `Host` of `effects.lus`; `Trade` of `trade.lus`; `Name` of `ghost.lus`; `ThreadId`,
+  `memory.lus`; `Device` of `device.lus`; `Host` of `effects.lus`; `Trade`
+  of `trade.lus`; `Name`, `Own` of `ghost.lus`; `Prophecy` of
+  `prophecy.lus`; `ThreadId`,
   `first`, `Invariant`, `Stake`, `Permanent`, `RootMask`, `Mask`, `Above`,
   `Opened` of `invariant.lus`; `View`, `none`, `ViewLe`, `In`, `Acquires`,
   `Releases`, `At`, `Pending`, `Released`, `Write`, `Cell`, `Seen`, `Turn`,
-  `Wrote` of `atomic.lus`; `Count`, `Handle` of `arc.lus`; `Valid` of
-  `bytes.lus`.
+  `Wrote` of `atomic.lus`; `Valid` of `bytes.lus`.
 
 `ord.lus`, `prelude.lus`, `trade.lus`, `ghost.lus`, `invariant.lus`,
-`mutex.lus` and `arc.lus` declare no function that runs. What `mutex.lus` and
-`arc.lus` run is the instructions of `atomic.lus` and of `memory.lus` that
+`mutex.lus`, `arc.lus` and `dlist.lus` declare no function that runs, and the
+last three declare nothing at all: the count of handles of `arc.lus` is a
+definition over `Own` of `ghost.lus`. What `mutex.lus`, `arc.lus` and
+`dlist.lus` run is the instructions of `atomic.lus` and of `memory.lus` that
 their definitions call.

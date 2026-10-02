@@ -444,16 +444,25 @@ pub fn erased_unwritten(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result
 /// function of that type takes or gives a value used once. False for a type
 /// that is no function type.
 pub fn takes_or_gives_once(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
+    takes_or_gives_once_in(kernel, &Context::new(), ty)
+}
+
+/// [`takes_or_gives_once`] for a function type whose variables are the
+/// locals of `cx`.
+pub fn takes_or_gives_once_in(
+    kernel: &mut Kernel,
+    cx: &Context,
+    ty: &Value,
+) -> Result<bool, Refusal> {
     let normal = whnf(kernel, ty)?;
     let ValueKind::Pi(telescope, closure, _) = normal.kind() else {
         return Ok(false);
     };
-    let cx = Context::new();
     let mut walk = Walk::new(kernel, false);
-    if walk.takes_once(&cx, telescope)? {
+    if walk.takes_once(cx, telescope)? {
         return Ok(true);
     }
-    let (inner, vars) = open_binders(walk.kernel, &cx, telescope)?;
+    let (inner, vars) = open_binders(walk.kernel, cx, telescope)?;
     let result = open(walk.kernel, closure, &vars, Origin::CHECKER)?;
     let class = walk.class_of(&inner, &result)?;
     Ok(acts(walk.kernel, class))

@@ -11,6 +11,10 @@
 //! and a `make` are operands: [`constants`] gives each of them its text once,
 //! and every use writes that text.
 //!
+//! A `byte` is written under a name of its own, [`BYTE`], which the module
+//! spells once it is whole as the LLVM in use does. It is the one scalar
+//! that is not said to be `noundef` (`lang.md` 5).
+//!
 //! A `slot` is an `alloca` of the entry block, so it lives for the call. An
 //! `alloca` of the RIR is a dynamic `alloca` where it stands; the block it
 //! stands in saves the stack pointer before the first one, and every edge that
@@ -27,6 +31,7 @@ use crate::abi::{
     struct_parameters, struct_result, words_stay_whole, words_type,
 };
 use crate::layout::{Layouts, Target};
+use crate::llvm::atomic::{branch_on_read, order_text};
 use crate::llvm::facts::{
     function_attributes, parameter_attributes, proof_facts_written, result_address,
 };
@@ -38,13 +43,13 @@ use crate::llvm::ty::{
     results_text, returns_through_memory, scalar_types, scalars_of, symbol_crossings, ty_text,
     variant_def, variant_kind,
 };
-use crate::llvm::variant::{fields_of, make_operands, slots_of};
-use crate::llvm::{EmitError, EmitOptions};
+use crate::llvm::variant::{BYTE, defined, fields_of, make_operands, slots_of};
+use crate::llvm::{Dialect, EmitError, EmitOptions};
 use crate::rir::build::is_name;
 use crate::rir::verify::{Dominators, successors};
 use crate::rir::{
-    Block, BlockId, CArg, CType, End, FuncId, Function, Inst, Lay, Op, Program, Symbol, SymbolId,
-    Ty, ValueId, VariantId,
+    Block, BlockId, CArg, CType, End, FuncId, Function, Inst, Lay, Op, Order, Program, Symbol,
+    SymbolId, Ty, ValueId, VariantId,
 };
 
 /// What the module gathers while its functions are written: everything that is
@@ -57,6 +62,9 @@ pub struct Collected {
     pub symbols: BTreeSet<u32>,
     /// The LLVM intrinsics that are called.
     pub intrinsics: Used,
+    /// The functions a thread is made to run, by the index of their id. C
+    /// calls each through an entry of its own convention.
+    pub thread_entries: BTreeSet<u32>,
 }
 
 /// The LLVM IR of one function, with the comment line that names it. What the
@@ -64,11 +72,13 @@ pub struct Collected {
 pub fn function_text(
     program: &Program,
     layouts: &Layouts,
-    options: EmitOptions,
+    (options, dialect): (EmitOptions, Dialect),
     function: &Function,
     collected: &mut Collected,
 ) -> Result<String, EmitError> {
-    Func::new(program, layouts, options, function, collected)?.run()
+    let mut func = Func::new(program, layouts, options, function, collected)?;
+    func.dialect = dialect;
+    func.run()
 }
 
 /// The calling convention of a function: one recursion cycle shares one, and
@@ -198,7 +208,7 @@ struct CallText {
 impl CallText {
     /// The call as LLVM reads it, with nothing bound to it yet.
     fn text(&self) -> String {
-        let attribute = if self.noundef && self.ret != "void" {
+        let attribute = if self.noundef && self.ret != "void" && !self.ret.contains(BYTE) {
             "noundef "
         } else {
             ""
@@ -215,6 +225,8 @@ struct Func<'a> {
     program: &'a Program,
     layouts: &'a Layouts,
     options: EmitOptions,
+    /// What the LLVM that reads the text has.
+    dialect: Dialect,
     function: &'a Function,
     /// The type of every value the function defines.
     types: BTreeMap<u32, Ty>,
@@ -329,6 +341,7 @@ impl<'a> Func<'a> {
             program,
             layouts,
             options,
+            dialect: Dialect::default(),
             function,
             types,
             constants,
@@ -378,7 +391,8 @@ impl<'a> Func<'a> {
         };
         let mut out = String::from("define internal ");
         let _ = write!(out, "{} ", convention(function));
-        if ret != "void" {
+        // A result that holds a byte is not said to be defined (`lang.md` 5).
+        if ret != "void" && !ret.contains(BYTE) {
             out.push_str("noundef ");
         }
         let _ = write!(out, "{ret} @f.{}(", function.name);
@@ -404,7 +418,7 @@ impl<'a> Func<'a> {
                     out.push_str(", ");
                 }
                 written += 1;
-                let _ = write!(out, "{kind} noundef{fact} {name}");
+                let _ = write!(out, "{kind}{}{fact} {name}", defined(kind));
             }
         }
         let _ = write!(
@@ -629,6 +643,186 @@ impl<'a> Func<'a> {
                 value,
                 volatile,
             } => self.store(out, number, inst, (*to, *value), *volatile),
+            Op::AtomicLoad { from, order } => {
+                let result = self.one_result(inst)?;
+                self.wants(*from, Ty::Ptr, "atomicload")?;
+                let from = self.operand(*from)?;
+                let _ = writeln!(
+                    out,
+                    "  %v{result} = load atomic i64, ptr {from} {}, align 8",
+                    order_text(*order)
+                );
+                if !order.acquires() {
+                    branch_on_read(out, self.layouts.target(), &format!("%v{result}"));
+                }
+                Ok(())
+            }
+            Op::AtomicStore { to, value, order } => {
+                self.no_result(inst, "atomicstore")?;
+                self.wants(*to, Ty::Ptr, "atomicstore")?;
+                self.wants(*value, Ty::I64, "atomicstore")?;
+                let to = self.operand(*to)?;
+                let value = self.operand(*value)?;
+                let _ = writeln!(
+                    out,
+                    "  store atomic i64 {value}, ptr {to} {}, align 8",
+                    order_text(*order)
+                );
+                Ok(())
+            }
+            Op::AtomicExchange {
+                at,
+                expected,
+                desired,
+                success,
+                failure,
+                dec,
+            } => self.atomic_exchange(
+                out,
+                inst,
+                (*at, *expected, *desired),
+                (*success, *failure),
+                *dec,
+            ),
+            Op::AtomicAdd { at, by, order } => {
+                self.atomic_arith(out, inst, "add", *at, *by, *order)
+            }
+            Op::AtomicSub { at, by, order } => {
+                self.atomic_arith(out, inst, "sub", *at, *by, *order)
+            }
+            Op::Fence { order } => {
+                self.no_result(inst, "fence")?;
+                let _ = writeln!(out, "  fence {}", order_text(*order));
+                Ok(())
+            }
+            Op::Narrow { a } => {
+                let result = self.one_result(inst)?;
+                self.wants(*a, Ty::I64, "narrow")?;
+                let a = self.operand(*a)?;
+                let _ = writeln!(out, "  %v{result} = trunc i64 {a} to i8");
+                Ok(())
+            }
+            Op::Widen { a } => {
+                let result = self.one_result(inst)?;
+                self.wants(*a, Ty::I8, "widen")?;
+                let a = self.operand(*a)?;
+                let _ = writeln!(out, "  %v{result} = zext i8 {a} to i64");
+                Ok(())
+            }
+            Op::ByteOf { number } => {
+                let result = self.one_result(inst)?;
+                self.wants(*number, Ty::I8, "byteof")?;
+                let number = self.operand(*number)?;
+                // No instruction of the machine either way: where a byte is
+                // an `i8`, the cast is to the type it has.
+                let _ = writeln!(out, "  %v{result} = bitcast i8 {number} to {BYTE}");
+                Ok(())
+            }
+            Op::NumberOf { byte } => {
+                let result = self.one_result(inst)?;
+                self.wants(*byte, Ty::Byte, "numberof")?;
+                let byte = self.operand(*byte)?;
+                // A number is said to be defined and a byte is not, so the
+                // number is frozen, which is no instruction of the machine.
+                if self.dialect.byte_type {
+                    let cast = self.names.take();
+                    let _ = writeln!(out, "  {cast} = bytecast {BYTE} {byte} to i8");
+                    let _ = writeln!(out, "  %v{result} = freeze i8 {cast}");
+                } else {
+                    let _ = writeln!(out, "  %v{result} = freeze {BYTE} {byte}");
+                }
+                Ok(())
+            }
+            Op::Freeze { byte } => {
+                let result = self.one_result(inst)?;
+                self.wants(*byte, Ty::Byte, "freeze")?;
+                let byte = self.operand(*byte)?;
+                let _ = writeln!(out, "  %v{result} = freeze {BYTE} {byte}");
+                Ok(())
+            }
+            Op::Address { of } => {
+                let result = self.one_result(inst)?;
+                self.wants(*of, Ty::Ptr, "address")?;
+                let of = self.operand(*of)?;
+                // The same number either way; `ptrtoaddr` says that nothing
+                // is exposed, where LLVM has it.
+                let cast = match self.dialect.ptrtoaddr {
+                    true => "ptrtoaddr",
+                    false => "ptrtoint",
+                };
+                let _ = writeln!(out, "  %v{result} = {cast} ptr {of} to i64");
+                Ok(())
+            }
+            Op::Offset { base, by } => {
+                let result = self.one_result(inst)?;
+                self.wants(*base, Ty::Ptr, "offset")?;
+                self.wants(*by, Ty::I64, "offset")?;
+                let base = self.operand(*base)?;
+                let by = self.operand(*by)?;
+                let _ = writeln!(out, "  %v{result} = getelementptr i8, ptr {base}, i64 {by}");
+                Ok(())
+            }
+            Op::Expose { of } => {
+                let result = self.one_result(inst)?;
+                self.wants(*of, Ty::Ptr, "expose")?;
+                let of = self.operand(*of)?;
+                let _ = writeln!(out, "  %v{result} = ptrtoint ptr {of} to i64");
+                Ok(())
+            }
+            Op::FromExposed { number } => {
+                let result = self.one_result(inst)?;
+                self.wants(*number, Ty::I64, "fromexposed")?;
+                let number = self.operand(*number)?;
+                let _ = writeln!(out, "  %v{result} = inttoptr i64 {number} to ptr");
+                Ok(())
+            }
+            Op::ThreadCreate { handle, entry, arg } => {
+                let result = self.one_result(inst)?;
+                self.wants(*handle, Ty::Ptr, "threadcreate")?;
+                self.wants(*arg, Ty::Ptr, "threadcreate")?;
+                let callee = self.program.function(*entry).ok_or_else(|| {
+                    self.broken(format!("no function has the id {}", entry.index()))
+                })?;
+                if !is_name(&callee.name) {
+                    return Err(self.broken("a function has a name the text form cannot write"));
+                }
+                let takes: Vec<Ty> = callee.params().iter().map(|(_, ty)| *ty).collect();
+                if takes != [Ty::Ptr] || !callee.results.is_empty() || callee.cycle.is_some() {
+                    return Err(self.broken(format!(
+                        "a thread runs `{}`, which does not take one ptr and give nothing back",
+                        callee.name
+                    )));
+                }
+                self.collected.thread_entries.insert(entry.index());
+                self.collected.intrinsics.add(Intrinsic::ThreadCreate);
+                let handle = self.operand(*handle)?;
+                let arg = self.operand(*arg)?;
+                let (given, frozen) = (self.names.take(), self.names.take());
+                // The attributes are the default ones, and C calls the entry
+                // `@t.NAME`, which calls the function with its convention.
+                let _ = writeln!(
+                    out,
+                    "  {given} = call i32 @pthread_create(ptr {handle}, ptr null, ptr @t.{}, ptr {arg})",
+                    callee.name
+                );
+                let _ = writeln!(out, "  {frozen} = freeze i32 {given}");
+                let _ = writeln!(out, "  %v{result} = sext i32 {frozen} to i64");
+                Ok(())
+            }
+            Op::ThreadJoin { thread } => {
+                self.no_result(inst, "threadjoin")?;
+                self.wants(*thread, Ty::I64, "threadjoin")?;
+                self.collected.intrinsics.add(Intrinsic::ThreadJoin);
+                let thread = self.operand(*thread)?;
+                let given = self.names.take();
+                // The handle is of a thread that was made and not joined, so
+                // the call does not fail, and what it gives is not read.
+                let _ = writeln!(
+                    out,
+                    "  {given} = call i32 @pthread_join(i64 {thread}, ptr null)"
+                );
+                Ok(())
+            }
             // The entry block made it.
             Op::Slot(_) => self.one_result(inst).map(|_| ()),
             Op::Alloca { of, count } => {
@@ -731,6 +925,84 @@ impl<'a> Func<'a> {
             (&left, &right),
             (&sum, &tag),
         );
+        Ok(())
+    }
+
+    /// One compare and exchange. LLVM gives the value found and whether it
+    /// exchanged; constructor 0 is the one it exchanged for and its value is
+    /// 0, so the bit is turned around. The strong form is the one written: it
+    /// exchanges whenever the value is the one expected (`lang.md` 5).
+    fn atomic_exchange(
+        &mut self,
+        out: &mut String,
+        inst: &Inst,
+        (at, expected, desired): (ValueId, ValueId, ValueId),
+        (success, failure): (Order, Order),
+        dec: VariantId,
+    ) -> Result<(), EmitError> {
+        let [found, exchanged] = inst.results.as_slice() else {
+            return Err(self.broken(format!(
+                "this atomicexchange defines two values and {} are named",
+                inst.results.len()
+            )));
+        };
+        let def = variant_def(self.program, dec)?;
+        if variant_kind(def) != VariantKind::Bit {
+            return Err(self.broken(format!(
+                "the variant `{}` is not two constructors without a field",
+                def.name
+            )));
+        }
+        self.wants(at, Ty::Ptr, "atomicexchange")?;
+        self.wants(expected, Ty::I64, "atomicexchange")?;
+        self.wants(desired, Ty::I64, "atomicexchange")?;
+        let (at, expected, desired) = (
+            self.operand(at)?,
+            self.operand(expected)?,
+            self.operand(desired)?,
+        );
+        let (found, exchanged) = (found.index(), exchanged.index());
+        let pair = self.names.take();
+        let bit = self.names.take();
+        let _ = writeln!(
+            out,
+            "  {pair} = cmpxchg ptr {at}, i64 {expected}, i64 {desired} {} {}, align 8",
+            order_text(success),
+            order_text(failure)
+        );
+        let _ = writeln!(out, "  %v{found} = extractvalue {{ i64, i1 }} {pair}, 0");
+        let _ = writeln!(out, "  {bit} = extractvalue {{ i64, i1 }} {pair}, 1");
+        let _ = writeln!(out, "  %v{exchanged} = xor i1 {bit}, true");
+        // The value found was read at one order or the other.
+        if !success.acquires() || !failure.acquires() {
+            branch_on_read(out, self.layouts.target(), &format!("%v{found}"));
+        }
+        Ok(())
+    }
+
+    /// An add or a subtract in place, which gives the value that was there.
+    fn atomic_arith(
+        &mut self,
+        out: &mut String,
+        inst: &Inst,
+        kind: &str,
+        at: ValueId,
+        by: ValueId,
+        order: Order,
+    ) -> Result<(), EmitError> {
+        let result = self.one_result(inst)?;
+        self.wants(at, Ty::Ptr, "atomicrmw")?;
+        self.wants(by, Ty::I64, "atomicrmw")?;
+        let at = self.operand(at)?;
+        let by = self.operand(by)?;
+        let _ = writeln!(
+            out,
+            "  %v{result} = atomicrmw {kind} ptr {at}, i64 {by} {}, align 8",
+            order_text(order)
+        );
+        if !order.acquires() {
+            branch_on_read(out, self.layouts.target(), &format!("%v{result}"));
+        }
         Ok(())
     }
 
@@ -1531,7 +1803,7 @@ impl<'a> Func<'a> {
                     out.push_str(", ");
                 }
                 written += 1;
-                let _ = write!(out, "{kind} noundef {operand}");
+                let _ = write!(out, "{kind}{} {operand}", defined(kind));
             }
         }
         Ok(out)
@@ -1808,6 +2080,17 @@ impl<'a> Func<'a> {
             )));
         }
         Ok(())
+    }
+
+    /// Says that an instruction that defines nothing names no value.
+    fn no_result(&self, inst: &Inst, what: &str) -> Result<(), EmitError> {
+        if inst.results.is_empty() {
+            return Ok(());
+        }
+        Err(self.broken(format!(
+            "this {what} defines {} values and it defines none",
+            inst.results.len()
+        )))
     }
 
     /// The number of the one value an instruction defines.

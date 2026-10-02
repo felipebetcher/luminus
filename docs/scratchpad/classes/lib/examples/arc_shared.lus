@@ -1,0 +1,89 @@
+// arc_shared.lus
+// One value, shared by four threads through an Arc.
+//
+// main makes an Arc of 7 and clones it three times. Each of four threads takes
+// one handle in the state it is spawned with, reads the value through it, and
+// drops it. The thread that drops the last handle frees the block (arc.lus).
+// Which one that is, is known only when the program runs.
+//
+// The program exits with the sum of what the threads read, 28.
+
+arc = std.arc;
+threads = std.threads;
+invariant = std.invariant;
+(Arc) = std.arc;
+(Host, exit, abort, open_heap, close_heap) = std.effects;
+(ThreadId, RootMask) = std.invariant;
+
+Holder = (handle: Arc(7, T = u64));
+
+// What a thread read is the value of the Arc.
+Read = function (state: Holder) -> Type {
+    (got: u64, same: Eq(got, 7))
+};
+
+// Two loads, and a subtract: on the last handle a fence and a free too. A
+// thread that frees opens its own Heap (lang.md 4.2).
+read_and_drop = function (
+    state: Holder,
+    thread: ThreadId,
+    host: Host,
+    root: RootMask(thread),
+) -> (host, root, result: Read(state)) {
+    (handle) = state;
+    open_heap();
+    invariant.take_mask(bound = 2);
+    (got) = arc.get(arc = handle.ref);
+    arc.drop(arc = handle);
+    invariant.give_mask();
+    close_heap();
+    (result = (got))
+};
+
+// The handle that `clone` made. Nothing bounds the count of an Arc, so `clone`
+// gives none where the count is full, and the program ends there.
+handle_or_end = function (value: 0 u64, second: Option(Arc(value)), host: Host)
+    -> (handle: Arc(value), host) {
+    .Some(value = handle) = second else {
+        .None { match abort(status = 1) { } }
+    };
+    (handle)
+};
+
+main = function (host: Host) -> (host) {
+    open_heap();
+    invariant.take_mask(bound = 2);
+    .Some(value = one) = arc.new(value = 7, T = u64).made else {
+        .None {
+            invariant.give_mask();
+            close_heap();
+        }
+    };
+    (first = two, second = spare_b) = arc.clone(arc = one);
+    (handle = b) = handle_or_end(second = spare_b);
+    (first = three, second = spare_c) = arc.clone(arc = two);
+    (handle = c) = handle_or_end(second = spare_c);
+    (first = a, second = spare_d) = arc.clone(arc = three);
+    (handle = d) = handle_or_end(second = spare_d);
+    .Ok(value = first) = threads.spawn(state = (handle = a), run = read_and_drop) else {
+        .Error { match abort(status = 1) { } }
+    };
+    .Ok(value = second) = threads.spawn(state = (handle = b), run = read_and_drop) else {
+        .Error { match abort(status = 1) { } }
+    };
+    .Ok(value = third) = threads.spawn(state = (handle = c), run = read_and_drop) else {
+        .Error { match abort(status = 1) { } }
+    };
+    .Ok(value = fourth) = threads.spawn(state = (handle = d), run = read_and_drop) else {
+        .Error { match abort(status = 1) { } }
+    };
+    (got = from_first) = threads.join(thread = first);
+    (got = from_second) = threads.join(thread = second);
+    (got = from_third) = threads.join(thread = third);
+    (got = from_fourth) = threads.join(thread = fourth);
+    // Each is 7, so the sum fits.
+    total = from_first + from_second + from_third + from_fourth;
+    invariant.give_mask();
+    close_heap();
+    exit(status = total);
+};

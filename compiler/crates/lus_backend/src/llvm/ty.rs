@@ -8,7 +8,7 @@ use crate::abi::{
 };
 use crate::layout::Layouts;
 use crate::llvm::EmitError;
-use crate::llvm::variant::{ADDRESS, BIT, WORD, slots_of};
+use crate::llvm::variant::{ADDRESS, BIT, BYTE, OCTET, WORD, slots_of};
 use crate::rir::{CType, Function, Program, Symbol, Ty, VariantDef, VariantId};
 
 /// The name of the address a function of a cycle writes its results to. No
@@ -76,6 +76,8 @@ pub fn variant_def(program: &Program, id: VariantId) -> Result<&VariantDef, Emit
 pub fn scalar_types(program: &Program, ty: Ty) -> Result<Vec<&'static str>, EmitError> {
     match ty {
         Ty::I64 => Ok(vec![WORD]),
+        Ty::I8 => Ok(vec![OCTET]),
+        Ty::Byte => Ok(vec![BYTE]),
         Ty::Ptr | Ty::Code => Ok(vec![ADDRESS]),
         Ty::Variant(id) => Ok(slots_of(program, id)?.scalar_types()),
     }

@@ -1,0 +1,93 @@
+// mutex_counter.lus
+// Two threads add one to a counter, under a mutex.
+//
+// The counter and the flag of the mutex are two locals of main. What the mutex
+// protects is the access to the counter, whatever the counter holds: a thread
+// has it between `lock` and `unlock`, and nowhere else (mutex.lus). Each thread
+// takes, in the state it is spawned with, a half of the Stake of the mutex and
+// a half of the Seen of its flag, and gives them back in its result. After the
+// two joins main holds both whole, ends the mutex, and has the access to the
+// counter again.
+//
+// The program exits with the counter, 2.
+
+mutex = std.mutex;
+threads = std.threads;
+invariant = std.invariant;
+(Name) = std.ghost;
+(Ref, Access) = std.memory;
+(Host, exit, abort) = std.effects;
+(ThreadId, RootMask, Invariant, Stake) = std.invariant;
+(Seen) = std.atomic;
+
+// What the mutex protects.
+Counter = function (at: Ref(u64)) -> tracked Type {
+    (value: 0 u64, access: Access(at, value))
+};
+
+// What a thread is spawned with: the two addresses, the fact of the mutex, and
+// a half of what opens it.
+Worker = (
+    flag: Ref(u64),
+    counter: Ref(u64),
+    id: Name,
+    name: Name,
+    shared: Invariant(name, mutex.Inside(Counter(counter), flag, id), .Atomic, 1),
+    stake: Stake(name, 1/2),
+    seen: Seen(flag, id, 1/2),
+);
+
+Back = function (state: Worker) -> Type {
+    (stake: Stake(state.name, 1/2), seen: Seen(state.flag, state.id, 1/2))
+};
+
+// A lock, a load, a checked add, a store and an unlock. A counter that is full
+// stays as it is.
+add_one = function (state: Worker, thread: ThreadId, host: Host, root: RootMask(thread))
+    -> (host, root, result: Back(state)) {
+    (flag, counter, shared = fact) = state;
+    invariant.take_mask(bound = 2);
+    // The access to the counter and the guard are in scope, with no name.
+    mutex.lock(flag, shared = fact);
+    old = counter.deref;
+    next: u64 = match add_u64_checked(a = old, b = 1) {
+        .Ok(value = (sum = more)) { more }
+        .Error { old }
+    };
+    mut counter.deref = next;
+    // What the mutex protects is built from the access as the write left it.
+    mutex.unlock(flag, shared = fact);
+    invariant.give_mask();
+};
+
+main = function (host: Host) -> (host) {
+    flag: u64 = 0;
+    counter: u64 = 0;
+    invariant.take_mask(bound = 2);
+    // The accesses to the two locals go into the mutex.
+    (shared = fact) = mutex.make(flag = flag.ref, P = Counter(counter.ref), level = 1);
+    .Ok(value = first) = threads.spawn(
+        state = (flag = flag.ref, counter = counter.ref, shared = fact),
+        run = add_one,
+    ) else {
+        .Error { match abort(status = 1) { } }
+    };
+    .Ok(value = second) = threads.spawn(
+        state = (flag = flag.ref, counter = counter.ref, shared = fact),
+        run = add_one,
+    ) else {
+        .Error { match abort(status = 1) { } }
+    };
+    threads.join(thread = first);
+    threads.join(thread = second);
+    // The two halves are back. The flag is a plain cell again, and its value
+    // says whether the mutex was free: no thread is left to hold it, which the
+    // checker does not know.
+    mutex.cancel(flag = flag.ref, shared = fact);
+    match flag == 0 {
+        .Yes { mutex.was_free(); }
+        .No { match abort(status = 1) { } }
+    };
+    invariant.give_mask();
+    exit(status = counter);
+};

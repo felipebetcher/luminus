@@ -16,7 +16,7 @@ use lus_core::ids::{CtorId, GlobalId, Origin, TermId, TypeConId};
 use lus_core::store::Evidence;
 use lus_core::term::{Binder, DecidedData, PiClass, SortClass, Written};
 use lus_core::testing::{Cells, Scope};
-use lus_kernel::{Refusal, Why, check};
+use lus_kernel::{Refusal, Why, check_named};
 
 /// The place of the one term a test breaks a rule with.
 pub const HERE: Origin = Origin(7);
@@ -881,7 +881,15 @@ impl Fm {
         let globals: Vec<GlobalId> = (0..self.c.b.signature.global_count())
             .map(GlobalId::new)
             .collect();
-        check(&self.c.b.store, &self.c.b.signature, &self.info(), &globals)
+        // `self` is the name of the value of a some-type (`lang.md` 2.3).
+        let some_value = |name| self.c.b.text(name) == "self";
+        check_named(
+            &self.c.b.store,
+            &self.c.b.signature,
+            &self.info(),
+            &globals,
+            &some_value,
+        )
     }
 
     /// The kernel says yes.
@@ -1342,7 +1350,7 @@ pub fn grow(agree: bool) -> (Fm, GlobalId) {
     let rows = |of: E| call(E::Global(fm.rows), &[of]);
     let cell_ty = E::TupleTy(vec![
         ("#cap".to_string(), Written::Ghost, u.clone()),
-        ("#data".to_string(), Written::None, rows(v("#cap"))),
+        ("self".to_string(), Written::None, rows(v("#cap"))),
     ]);
     let old = fm.init(ty.clone(), v("old"));
     let cap_at = field(v("p"), 0);
@@ -1608,12 +1616,12 @@ pub fn through() -> (Fm, GlobalId) {
     let stack = |items: E| call(E::Con(fm.stack), &[items]);
     let some = E::TupleTy(vec![
         ("#items".to_string(), Written::Ghost, u.clone()),
-        ("#value".to_string(), Written::None, stack(v("#items"))),
+        ("self".to_string(), Written::None, stack(v("#items"))),
     ]);
     let tag_cell = E::TupleTy(vec![
         ("#items".to_string(), Written::Ghost, u.clone()),
         (
-            "#tag".to_string(),
+            "self".to_string(),
             Written::None,
             call(E::Global(fm.tag), &[v("#items")]),
         ),

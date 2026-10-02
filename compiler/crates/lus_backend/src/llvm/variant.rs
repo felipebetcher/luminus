@@ -30,12 +30,37 @@ pub const ADDRESS: &str = "ptr";
 /// The LLVM type of a tag of two constructors.
 pub const BIT: &str = "i1";
 
+/// The LLVM type of a number of eight bits.
+pub const OCTET: &str = "i8";
+
+/// The type of a byte of memory, under a name of its own: no text of a
+/// module holds it but as that type, since a name of the program is letters,
+/// digits and `_`, and a string constant writes what is not printable in
+/// hexadecimal. [`spell_bytes`] writes it as the LLVM in use spells it once
+/// the module is whole, so nothing that writes a type has to know which
+/// LLVM reads it.
+pub const BYTE: &str = "\u{1}byte";
+
+/// The module with the type of a byte as LLVM spells it: `b8` where it has
+/// the byte type, and `i8` where it has not (`lang.md` 5).
+pub fn spell_bytes(module: &str, byte_type: bool) -> String {
+    module.replace(BYTE, if byte_type { "b8" } else { OCTET })
+}
+
+/// ` noundef` for a scalar that is always defined, and nothing for a byte:
+/// a byte says nothing of the bits it holds (`lang.md` 5).
+pub fn defined(kind: &str) -> &'static str {
+    if kind.contains(BYTE) { "" } else { " noundef" }
+}
+
 /// What a slot holds where a constructor does not use it. It is never
 /// `poison`: every parameter and every result of the program is `noundef`.
 pub fn zero_of(kind: &str) -> &'static str {
     match kind {
         BIT => "false",
         ADDRESS => "null",
+        // The one zero LLVM writes the same for every type.
+        BYTE => "zeroinitializer",
         _ => "0",
     }
 }
@@ -196,14 +221,16 @@ fn held_by(def: &VariantDef) -> Vec<VariantId> {
     found
 }
 
-/// The three LLVM types a scalar can have, as places in a small table.
-const KINDS: [&str; 3] = [BIT, WORD, ADDRESS];
+/// The LLVM types a scalar can have, as places in a small table.
+const KINDS: [&str; 5] = [BIT, WORD, ADDRESS, OCTET, BYTE];
 
 /// Where one LLVM type sits in that table.
 fn kind_index(kind: &str) -> usize {
     match kind {
         BIT => 0,
         WORD => 1,
+        OCTET => 3,
+        BYTE => 4,
         _ => 2,
     }
 }
@@ -278,6 +305,8 @@ fn assign(def: &VariantDef, done: &BTreeMap<u32, Slots>) -> Result<Slots, EmitEr
 fn scalars_of_field(ty: Ty, done: &BTreeMap<u32, Slots>) -> Result<Vec<&'static str>, EmitError> {
     match ty {
         Ty::I64 => Ok(vec![WORD]),
+        Ty::I8 => Ok(vec![OCTET]),
+        Ty::Byte => Ok(vec![BYTE]),
         Ty::Ptr | Ty::Code => Ok(vec![ADDRESS]),
         Ty::Variant(id) => match done.get(&id.index()) {
             Some(found) => Ok(found.scalar_types()),
@@ -396,6 +425,49 @@ pub fn fields_of(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_type_of_a_byte_is_spelled_as_the_llvm_in_use_spells_it() {
+        let module = format!("  %v1 = load {BYTE}, ptr %v0\nb8:\n  ret {BYTE} %v1\n");
+        assert_eq!(
+            spell_bytes(&module, true),
+            "  %v1 = load b8, ptr %v0\nb8:\n  ret b8 %v1\n"
+        );
+        assert_eq!(
+            spell_bytes(&module, false),
+            "  %v1 = load i8, ptr %v0\nb8:\n  ret i8 %v1\n"
+        );
+        // No name of a program and no string constant holds the name the
+        // type goes under until then.
+        assert!(!crate::rir::build::is_name(BYTE));
+        assert!(!crate::llvm::text::string_constant(BYTE.as_bytes()).contains(BYTE));
+        assert_eq!(defined(BYTE), "");
+        assert_eq!(defined(OCTET), " noundef");
+        assert_eq!(defined(&format!("{{ i64, {BYTE} }}")), "");
+    }
+
+    #[test]
+    fn a_number_of_eight_bits_and_a_byte_take_slots_of_their_own() {
+        let mut program = Program::new();
+        program.variants = vec![VariantDef {
+            name: "Small".to_string(),
+            ctors: vec![
+                CtorDef {
+                    name: "number".to_string(),
+                    fields: vec![Ty::I8, Ty::I64],
+                },
+                CtorDef {
+                    name: "piece".to_string(),
+                    fields: vec![Ty::Byte, Ty::I8],
+                },
+            ],
+        }];
+        let slots = slots_of(&program, VariantId::new(0)).expect("the slots");
+        assert_eq!(slots.scalar_types(), vec![BIT, OCTET, WORD, BYTE]);
+        // A slot a constructor leaves alone holds a zero of its type.
+        assert_eq!(zero_of(OCTET), "0");
+        assert_eq!(zero_of(BYTE), "zeroinitializer");
+    }
     use crate::rir::CtorDef;
 
     /// A constructor and the leaves it holds.

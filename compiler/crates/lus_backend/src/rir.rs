@@ -60,17 +60,100 @@ define_id! {
     DataId,
 }
 
-/// A runtime type: a machine word, an address, a code address, or a variant.
+/// A runtime type: a machine word, an address, a code address, a number of
+/// eight bits, a byte of memory, or a variant.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Ty {
     /// A 64 bit machine integer.
     I64,
+    /// An 8 bit machine integer: a number, and never a piece of an address.
+    I8,
+    /// One byte of memory: a number, or one byte of an address (`lang.md`
+    /// 2.10). Nothing computes with it; it is read, written, and turned into
+    /// its number.
+    Byte,
     /// An address in memory.
     Ptr,
     /// The address of a function.
     Code,
     /// A value of a variant type.
     Variant(VariantId),
+}
+
+/// The memory order of an atomic instruction: the orders of C11 (`lang.md`
+/// 4.10).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Order {
+    /// `relaxed`.
+    Relaxed,
+    /// `acquire`.
+    Acquire,
+    /// `release`.
+    Release,
+    /// `acq_rel`.
+    AcquireRelease,
+    /// `seq_cst`.
+    Sequential,
+}
+
+impl Order {
+    /// Every order, in the order `lang.md` 4.10 declares them.
+    pub const ALL: [Order; 5] = [
+        Order::Relaxed,
+        Order::Acquire,
+        Order::Release,
+        Order::AcquireRelease,
+        Order::Sequential,
+    ];
+
+    /// How the text form writes it.
+    pub fn text(self) -> &'static str {
+        match self {
+            Order::Relaxed => "relaxed",
+            Order::Acquire => "acquire",
+            Order::Release => "release",
+            Order::AcquireRelease => "acqrel",
+            Order::Sequential => "seqcst",
+        }
+    }
+
+    /// The order the text form writes so, if it is one.
+    pub fn of_text(text: &str) -> Option<Order> {
+        Order::ALL.into_iter().find(|order| order.text() == text)
+    }
+
+    /// True when a read at this order acquires: `Reads` of `lang.md` 4.10.
+    pub fn acquires(self) -> bool {
+        matches!(
+            self,
+            Order::Acquire | Order::AcquireRelease | Order::Sequential
+        )
+    }
+
+    /// True when a write at this order releases: `Writes` of `lang.md` 4.10.
+    pub fn releases(self) -> bool {
+        matches!(
+            self,
+            Order::Release | Order::AcquireRelease | Order::Sequential
+        )
+    }
+
+    /// True for an order of a load, and of the read of a compare and exchange
+    /// that found another value: one that releases nothing.
+    pub fn of_a_read(self) -> bool {
+        matches!(self, Order::Relaxed | Order::Acquire | Order::Sequential)
+    }
+
+    /// True for an order of a store: one that acquires nothing.
+    pub fn of_a_write(self) -> bool {
+        matches!(self, Order::Relaxed | Order::Release | Order::Sequential)
+    }
+
+    /// True for an order of a fence: every one but `relaxed`, which orders
+    /// nothing.
+    pub fn of_a_fence(self) -> bool {
+        self != Order::Relaxed
+    }
 }
 
 /// A type with two constructors or more. It is a value, made by `Make` and
@@ -425,6 +508,138 @@ pub enum Op {
         value: ValueId,
         /// The write is one the machine does, every time and in order.
         volatile: bool,
+    },
+    /// Reads the `i64` of an atomic cell, in one instruction (`lang.md` 4.10
+    /// and 5).
+    AtomicLoad {
+        /// The address of the cell.
+        from: ValueId,
+        /// `relaxed`, `acquire` or `seqcst`.
+        order: Order,
+    },
+    /// Writes the `i64` of an atomic cell, in one instruction.
+    AtomicStore {
+        /// The address of the cell.
+        to: ValueId,
+        /// What is written, an `i64`.
+        value: ValueId,
+        /// `relaxed`, `release` or `seqcst`.
+        order: Order,
+    },
+    /// One compare and exchange on an atomic cell: `desired` is written
+    /// whenever the cell holds `expected`. It gives the `i64` that was there,
+    /// then whether it was the one expected: constructor 0 when it was.
+    AtomicExchange {
+        /// The address of the cell.
+        at: ValueId,
+        /// The value the cell is expected to hold, an `i64`.
+        expected: ValueId,
+        /// The value written when it does, an `i64`.
+        desired: ValueId,
+        /// The order when the value is the one expected.
+        success: Order,
+        /// The order of the read when it is not: `relaxed`, `acquire` or
+        /// `seqcst`.
+        failure: Order,
+        /// The variant it gives back beside the value.
+        dec: VariantId,
+    },
+    /// Adds to the `i64` of an atomic cell in place, in one instruction, and
+    /// gives the value that was there. The sum wraps.
+    AtomicAdd {
+        /// The address of the cell.
+        at: ValueId,
+        /// What is added, an `i64`.
+        by: ValueId,
+        /// Any order.
+        order: Order,
+    },
+    /// Subtracts from the `i64` of an atomic cell in place, in one
+    /// instruction, and gives the value that was there. The difference wraps.
+    AtomicSub {
+        /// The address of the cell.
+        at: ValueId,
+        /// What is subtracted, an `i64`.
+        by: ValueId,
+        /// Any order.
+        order: Order,
+    },
+    /// A fence: `acquire`, `release`, `acqrel` or `seqcst`.
+    Fence {
+        /// The order.
+        order: Order,
+    },
+    /// The low eight bits of an `i64`, an `i8`.
+    Narrow {
+        /// The word.
+        a: ValueId,
+    },
+    /// An `i8` as an `i64`, with zeroes above it.
+    Widen {
+        /// The number.
+        a: ValueId,
+    },
+    /// The byte that is a number: an `i8` as a `byte`. It is nothing on the
+    /// machine (`lang.md` 5).
+    ByteOf {
+        /// The number, an `i8`.
+        number: ValueId,
+    },
+    /// The number of a byte, an `i8`: the number it is, or that byte of the
+    /// number of the address it is a piece of. It exposes nothing.
+    NumberOf {
+        /// The byte.
+        byte: ValueId,
+    },
+    /// A byte made a number that stays: one that nothing defined becomes
+    /// some number, and any other is itself (`lang.md` 2.10).
+    Freeze {
+        /// The byte.
+        byte: ValueId,
+    },
+    /// The number of an address, an `i64`. It exposes nothing: it is no way
+    /// back to the address (`lang.md` 2.10).
+    Address {
+        /// The address.
+        of: ValueId,
+    },
+    /// The address `by` bytes from `base`, in the allocation of `base`. The
+    /// sum wraps, and nothing says the address is inside a cell.
+    Offset {
+        /// The address it starts from.
+        base: ValueId,
+        /// How many bytes further, an `i64`.
+        by: ValueId,
+    },
+    /// The number of an address, exposed: a number may be turned back into
+    /// this address from here on (`lang.md` 2.10).
+    Expose {
+        /// The address.
+        of: ValueId,
+    },
+    /// The address a number is, which an `Expose` gave.
+    FromExposed {
+        /// The number, an `i64`.
+        number: ValueId,
+    },
+    /// Makes a thread that runs `entry` on `arg`: `pthread_create` of C
+    /// (`lang.md` 4.2 and 5). `entry` takes one address and gives nothing
+    /// back. The handle of the thread, one word, is written at `handle`
+    /// before the thread runs. It gives 0 when the thread was made, and
+    /// another word when it was not: then nothing ran.
+    ThreadCreate {
+        /// Where the handle is written, an address.
+        handle: ValueId,
+        /// The function the thread runs.
+        entry: FuncId,
+        /// What it runs it on, an address.
+        arg: ValueId,
+    },
+    /// Waits for a thread to end: `pthread_join` of C. A thread is joined
+    /// once.
+    ThreadJoin {
+        /// The handle `ThreadCreate` wrote, an `i64`.
+        thread: ValueId,
     },
     /// The address of a stack slot of the function, for a local with an
     /// address. The slot lives until the function returns, and one op always
@@ -901,6 +1116,14 @@ impl Program {
             }
             Op::Load { ty, .. } => one(*ty),
             Op::Store { .. } => Some(Vec::new()),
+            Op::AtomicLoad { .. } | Op::AtomicAdd { .. } | Op::AtomicSub { .. } => one(Ty::I64),
+            Op::Address { .. } | Op::Expose { .. } | Op::Widen { .. } => one(Ty::I64),
+            Op::Narrow { .. } | Op::NumberOf { .. } => one(Ty::I8),
+            Op::ByteOf { .. } | Op::Freeze { .. } => one(Ty::Byte),
+            Op::Offset { .. } | Op::FromExposed { .. } => one(Ty::Ptr),
+            Op::AtomicStore { .. } | Op::Fence { .. } | Op::ThreadJoin { .. } => Some(Vec::new()),
+            Op::ThreadCreate { entry, .. } => self.function(*entry).and(one(Ty::I64)),
+            Op::AtomicExchange { dec, .. } => Some(vec![Ty::I64, Ty::Variant(*dec)]),
             Op::Call { func, .. } => self.function(*func).map(|func| func.results.clone()),
             Op::CallCode { results, .. } => Some(results.clone()),
             Op::CallSymbol { symbol, .. } => match self.symbol(*symbol)?.result {
