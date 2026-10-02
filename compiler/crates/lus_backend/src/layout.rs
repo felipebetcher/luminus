@@ -8,7 +8,8 @@
 //! that table and nothing else.
 
 use crate::rir::{
-    CtorDef, DataDef, DataId, Datum, FuncId, Lay, LayoutId, Program, StringId, Ty, VariantId,
+    CtorDef, DataDef, DataId, Datum, DeclaredId, FuncId, Lay, LayoutId, Program, StringId, Ty,
+    VariantId,
 };
 
 /// The machine the layout is for. A target names nothing today but its C ABI.
@@ -330,6 +331,13 @@ pub enum Scalar {
     Data(DataId),
     /// The address of a function.
     Code(FuncId),
+    /// The address the linker gives a declared value.
+    Declared(DeclaredId),
+    /// An address inside another constant, that many bytes from its start.
+    DataAt(DataId, u64),
+    /// An address that many bytes from the one the linker gives a declared
+    /// value.
+    DeclaredAt(DeclaredId, u64),
 }
 
 impl Scalar {
@@ -338,7 +346,12 @@ impl Scalar {
         match self {
             Scalar::Word(_) => Ty::I64,
             Scalar::Int(ty, _) => ty,
-            Scalar::Null | Scalar::String(_) | Scalar::Data(_) => Ty::Ptr,
+            Scalar::Null
+            | Scalar::String(_)
+            | Scalar::Data(_)
+            | Scalar::Declared(_)
+            | Scalar::DataAt(..)
+            | Scalar::DeclaredAt(..) => Ty::Ptr,
             Scalar::Code(_) => Ty::Code,
         }
     }
@@ -393,6 +406,41 @@ impl Layouts {
         Some(out)
     }
 
+    /// The symbol and the offset in bytes an address inside static memory
+    /// is: each field adds its offset in its struct, and each element its
+    /// index times the size of one (`lang.md` 2.15 and 5). `None` when it
+    /// starts at no symbol, or names a struct or a field the program does
+    /// not have.
+    pub fn static_address(&self, datum: &Datum) -> Option<Scalar> {
+        let mut by = 0u64;
+        let mut at = datum;
+        loop {
+            at = match at {
+                Datum::Field { base, of, field } => {
+                    by = by.checked_add(self.of_struct(*of)?.offset(*field)?)?;
+                    base
+                }
+                Datum::Elem { base, of, index } => {
+                    by = by.checked_add(self.of_lay(of)?.size.checked_mul(*index)?)?;
+                    base
+                }
+                Datum::Data(id) => {
+                    return Some(match by {
+                        0 => Scalar::Data(*id),
+                        _ => Scalar::DataAt(*id, by),
+                    });
+                }
+                Datum::Declared(id) => {
+                    return Some(match by {
+                        0 => Scalar::Declared(*id),
+                        _ => Scalar::DeclaredAt(*id, by),
+                    });
+                }
+                _ => return None,
+            };
+        }
+    }
+
     /// The scalars a constant puts in memory, each with its offset in bytes
     /// from the start of the constant, in the order of the offsets. A
     /// variant is its tag word and then the leaves of its constructor, and a
@@ -433,6 +481,10 @@ impl Layouts {
                     }
                     Datum::Code(id) => {
                         out.push((at, Scalar::Code(*id)));
+                        continue;
+                    }
+                    Datum::Declared(_) | Datum::Field { .. } | Datum::Elem { .. } => {
+                        out.push((at, self.static_address(datum)?));
                         continue;
                     }
                     Datum::Make {

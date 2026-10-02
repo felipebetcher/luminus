@@ -13,8 +13,26 @@ use std::fmt::Write as _;
 
 use crate::layout::{Layouts, Scalar};
 use crate::llvm::EmitError;
-use crate::rir::Program;
 use crate::rir::build::is_name;
+use crate::rir::{DeclaredId, Program};
+
+/// The name of a declared value, which the module declares as a data
+/// symbol.
+fn declared_name<'a>(
+    program: &'a Program,
+    id: DeclaredId,
+    broken: &dyn Fn(&str) -> EmitError,
+) -> Result<&'a str, EmitError> {
+    let declared = program
+        .declared(id)
+        .ok_or_else(|| broken("it names a declared value the program does not have"))?;
+    if !is_name(&declared.name) {
+        return Err(broken(
+            "a declared value has a name the text form cannot write",
+        ));
+    }
+    Ok(&declared.name)
+}
 
 /// The definition of the constant at `index`, one line with no line end.
 pub fn constant(program: &Program, layouts: &Layouts, index: usize) -> Result<String, EmitError> {
@@ -70,6 +88,24 @@ pub fn constant(program: &Program, layouts: &Layouts, index: usize) -> Result<St
                 }
                 ("ptr", format!("@d.{}", id.index()))
             }
+            Scalar::Declared(id) => ("ptr", format!("@{}", declared_name(program, id, &broken)?)),
+            // A symbol and a constant offset, which the linker resolves.
+            Scalar::DataAt(id, by) => {
+                if program.data(id).is_none() {
+                    return Err(broken("it names a constant the program does not have"));
+                }
+                (
+                    "ptr",
+                    format!("getelementptr (i8, ptr @d.{}, i64 {by})", id.index()),
+                )
+            }
+            Scalar::DeclaredAt(id, by) => (
+                "ptr",
+                format!(
+                    "getelementptr (i8, ptr @{}, i64 {by})",
+                    declared_name(program, id, &broken)?
+                ),
+            ),
             Scalar::Code(id) => {
                 let callee = program
                     .function(id)

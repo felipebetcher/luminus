@@ -1,0 +1,111 @@
+// static_addresses.rir
+// What it shows: addresses stored inside static data. A leaf of a constant
+// or of a cell is the address of another place of static data, the address
+// the linker gives a declared value, or the address of a field or of an
+// element inside one of those: a symbol and a constant offset. The program
+// reads each address from the table at run time and reads what is there.
+// What it stands for: a constant or a cell of static memory that holds
+// `UART0`, the name of a cell, `cell.left.ref` or `table[3].ref` (lang.md
+// 2.15 and 5).
+// What it prints: 10, the cell; 6, the second field of the record; 8, the
+// last element of the table; 7 and 9, what the program wrote at the declared
+// value and at the second field of the declared block; 11, written through
+// the address the last cell holds and read at the field itself.
+// `static_addresses.c` defines the two symbols.
+
+variant Dec { yes; no; }
+layout Pair = struct { i32, i64 }
+symbol putchar(int) -> int
+declared gate: i64
+declared block: Pair
+cell d0: i64 = { 10 }
+cell d1: Pair = { i32 5, 6 }
+data d2: [i64; 4] = { 1, 2, 4, 8 }
+data d3: [ptr; 5] = {
+    data d0, fieldaddr(data d1, Pair, 1), elemaddr(data d2, i64, 3),
+    declared gate, fieldaddr(declared block, Pair, 1)
+}
+cell d4: ptr = { elemaddr(fieldaddr(data d1, Pair, 1), i64, 0) }
+
+// Prints an i64 in decimal, with no line end. There is no `div` op, so ten is
+// taken away again and again: what is left under ten is the last digit, and
+// the count of the subtractions is the rest of the number, printed by one
+// recursive call.
+function print_u64(v0: i64) -> () {
+b0(v0: i64):
+    v1 = const 0
+    jump b1(v0, v1)
+b1(v2: i64, v3: i64):
+    v4 = const 10
+    v5 = compare ult i64 v2, v4 : Dec
+    switch v5 { yes => b2, no => b3 }
+b2():
+    v6 = const 0
+    v7 = compare eq i64 v3, v6 : Dec
+    switch v7 { yes => b4, no => b5 }
+b3():
+    v8 = int subnuw i64 v2, v4
+    v9 = const 1
+    v10 = int addnuw i64 v3, v9
+    jump b1(v8, v10)
+b4():
+    v11 = const 48
+    v12 = int addnuw i64 v2, v11
+    v13 = callsymbol putchar(v12)
+    return
+b5():
+    call print_u64(v3)
+    jump b4()
+}
+
+// The number and a line end.
+function print_line(v0: i64) -> () {
+b0(v0: i64):
+    call print_u64(v0)
+    v1 = const 10
+    v2 = callsymbol putchar(v1)
+    return
+}
+
+// Reads the address at an index of the table, and prints the word there.
+function follow(v0: i64) -> () {
+b0(v0: i64):
+    v1 = data d3
+    v2 = elemaddr v1, ptr, v0
+    v3 = load v2 : ptr
+    v4 = load v3 : i64
+    call print_line(v4)
+    return
+}
+
+function start() -> () {
+b0():
+    v0 = declared gate
+    v1 = const 7
+    store v0, v1
+    v2 = declared block
+    v3 = fieldaddr v2, Pair, 1
+    v4 = const 9
+    store v3, v4
+    v5 = const 0
+    call follow(v5)
+    v6 = const 1
+    call follow(v6)
+    v7 = const 2
+    call follow(v7)
+    v8 = const 3
+    call follow(v8)
+    v9 = const 4
+    call follow(v9)
+    v10 = data d4
+    v11 = load v10 : ptr
+    v12 = const 11
+    store v11, v12
+    v13 = data d1
+    v14 = fieldaddr v13, Pair, 1
+    v15 = load v14 : i64
+    call print_line(v15)
+    return
+}
+
+main = start

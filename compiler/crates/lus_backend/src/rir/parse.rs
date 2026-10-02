@@ -47,6 +47,11 @@
 //!            | "string" STRINGID                      the address of a string
 //!            | "data" DATAID                          of another constant
 //!            | "code" NAME                            of a function
+//!            | "declared" NAME                        of a declared value
+//!            | "fieldaddr" "(" datum "," lay "," NUM ")"   of a field of the
+//!                                                     struct at that address
+//!            | "elemaddr" "(" datum "," lay "," NUM ")"    of an element of
+//!                                                     the array at it
 //!            | NAME "." NAME "(" [ datum {"," datum} ] ")"   a variant, nested
 //!                                                     at most
 //!                                                     `VARIANT_DEPTH_LIMIT` deep
@@ -766,6 +771,17 @@ enum RawDatum {
     String(Tagged),
     Data(Tagged),
     Code(Named),
+    Declared(Named),
+    Field {
+        base: Box<RawDatum>,
+        of: RawTyAt,
+        field: u32,
+    },
+    Elem {
+        base: Box<RawDatum>,
+        of: RawTyAt,
+        index: u64,
+    },
     Make {
         variant: Named,
         ctor: Named,
@@ -1320,6 +1336,34 @@ fn read_datum(line: &mut Line, depth: u32) -> Result<RawDatum, TextError> {
         "string" => Ok(RawDatum::String(line.tagged('s', "the name of a string")?)),
         "data" => Ok(RawDatum::Data(line.tagged('d', "the name of a constant")?)),
         "code" => Ok(RawDatum::Code(line.named()?)),
+        "declared" => Ok(RawDatum::Declared(line.named()?)),
+        "fieldaddr" | "elemaddr" => {
+            if depth >= VARIANT_DEPTH_LIMIT {
+                return Err(error(
+                    pos,
+                    format!("an address nests at most {VARIANT_DEPTH_LIMIT} deep"),
+                ));
+            }
+            line.punct("(")?;
+            let base = Box::new(read_datum(line, depth + 1)?);
+            line.punct(",")?;
+            let of = read_ty(line)?;
+            line.punct(",")?;
+            let made = match word.as_str() {
+                "fieldaddr" => RawDatum::Field {
+                    base,
+                    of,
+                    field: line.u32()?,
+                },
+                _ => RawDatum::Elem {
+                    base,
+                    of,
+                    index: line.u64()?,
+                },
+            };
+            line.punct(")")?;
+            Ok(made)
+        }
         _ => {
             if depth >= VARIANT_DEPTH_LIMIT {
                 return Err(error(
@@ -2500,6 +2544,32 @@ fn resolve_datum(
             Some(func) => Datum::Code(func),
             None => Datum::Null,
         },
+        RawDatum::Declared(name) => match find(&names.declared, name, "declared value", errors) {
+            Some(id) => Datum::Declared(id),
+            None => Datum::Null,
+        },
+        RawDatum::Field { base, of, field } => {
+            let base = Box::new(resolve_datum(base, raw, names, program, errors));
+            match resolve_layout_id(of, names, errors) {
+                Some(of) => Datum::Field {
+                    base,
+                    of,
+                    field: *field,
+                },
+                None => Datum::Null,
+            }
+        }
+        RawDatum::Elem { base, of, index } => {
+            let base = Box::new(resolve_datum(base, raw, names, program, errors));
+            match resolve_lay(of, names, errors) {
+                Some(of) => Datum::Elem {
+                    base,
+                    of,
+                    index: *index,
+                },
+                None => Datum::Null,
+            }
+        }
         RawDatum::Make {
             variant,
             ctor,

@@ -242,6 +242,27 @@ fn folded(blocks: &[Block], results: &[Ty], origin: Origin) -> Result<Vec<Datum>
             Op::ConstString(id) => Datum::String(*id),
             Op::ConstData(id) => Datum::Data(*id),
             Op::ConstCode(id) => Datum::Code(*id),
+            // An address inside static memory is a symbol and a constant
+            // offset (`lang.md` 2.15): the field and the element are kept
+            // as they are written, and the target says the bytes.
+            Op::ConstDeclared(id) => Datum::Declared(*id),
+            Op::FieldAddr { base, of, field } => Datum::Field {
+                base: Box::new(known.get(&base.index()).cloned().ok_or_else(runs)?),
+                of: *of,
+                field: *field,
+            },
+            Op::ElemAddr {
+                base, of, index, ..
+            } => {
+                let Some(Datum::I64(index)) = known.get(&index.index()) else {
+                    return Err(runs());
+                };
+                Datum::Elem {
+                    base: Box::new(known.get(&base.index()).cloned().ok_or_else(runs)?),
+                    of: of.clone(),
+                    index: *index,
+                }
+            }
             Op::Make {
                 variant,
                 ctor,
