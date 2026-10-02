@@ -1074,3 +1074,26 @@ The library states these, and the model proves another statement or none:
   `Device` says "the access to".
 - **An address of a constant loaded from a table at run time** has no
   `Frozen` in scope.
+- **Rule 3 of the search, decided and not built**: a request for a token
+  compares every fixed argument by 3.2, not only an address and numbers.
+  A probe in `same_argument` broke `arc.lus:1226` and `chain.lus:172`
+  with "cannot infer": a candidate that was `No` becomes `Unknown` when
+  3.2 waits. It would remove `.Refl = same` and `.Refl = is_last` in
+  `arc.lus` and `flag.lus:103`.
+- **Hints, rejected for now**: lemmas that 3.2 instantiates on the terms
+  of the goal (`length_append`, `first_snoc`); about 35 statements, and a
+  search in 3.2, which is deterministic today.
+- **Work per statement** is not flat yet: 1,290 to 3,840 calls a
+  statement from 20 to 320 statements in `compared`, 385 to 1,930 with a
+  hole at each; the scope is read again per hole and the closed
+  computation pass types a block from each binding of a new value (in
+  work).
+- **Evidence written by hand as `Evidence::Arithmetic`** carries no
+  problem and is checked by the certificate alone; about forty kernel
+  tests use it. The kernel should refuse the bare form.
+- **Model, bytes**: steps 2 to 4 of the design are in (`Alloc` with its
+  alignment, `store_word`, `load_ref`, `FreezeOp`); 137 of 176 assumed
+  externs have a lemma of the extern's statement, 13 a weaker one, 26
+  none. Next is `types.v` in bytes (`ty_align`, `ty_bytes`, the record
+  with its padding, the three facts of the address in `access`).
+  `to_bytes(pack(x))` has no law that ties it to `to_bytes(x)`.
