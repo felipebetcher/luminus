@@ -225,6 +225,15 @@ pub fn has_the_length(
 pub struct State {
     cells: Vec<CellLocal>,
     moved: Vec<(Lvl, Loc)>,
+    /// The path a read or a write that is being elaborated names, as a
+    /// message writes it.
+    asking: Option<String>,
+}
+
+/// The path of the source whose read or write asks an access now, when one
+/// does: an error of that request names the path.
+pub fn asking(ctx: &Ctx) -> Option<String> {
+    ctx.memory_now().asking.clone()
 }
 
 /// A local with an address (`lang.md` 2.10): it is a cell of the frame from
@@ -290,7 +299,7 @@ fn cell_field(ctx: &mut Ctx, cell: Lvl, field: u32, origin: Origin) -> Elab<Term
 }
 
 /// The variable at a level, where the checker stands.
-fn var(ctx: &mut Ctx, level: Lvl, origin: Origin) -> Elab<TermId> {
+pub(crate) fn var(ctx: &mut Ctx, level: Lvl, origin: Origin) -> Elab<TermId> {
     let ix = level
         .to_index(ctx.depth())
         .ok_or(ElabError::Core(CoreError::BadId))?;
@@ -304,19 +313,24 @@ pub fn pointee(ctx: &Ctx, ty: &Value) -> Elab<Option<Value>> {
 }
 
 /// `Ref(ty)`.
-fn ref_of(ctx: &Ctx, ty: Value) -> Elab<Value> {
+pub(crate) fn ref_of(ctx: &Ctx, ty: Value) -> Elab<Value> {
     Ok(lus_core::check::tokens::ref_of(ctx.cx(), ty, 0)?)
 }
 
 /// A declared name of the library applied to these arguments.
-fn applied(ctx: &mut Ctx, global: GlobalId, args: Vec<Value>) -> Elab<Value> {
+pub(crate) fn applied(ctx: &mut Ctx, global: GlobalId, args: Vec<Value>) -> Elab<Value> {
     let head = ctx.add(Term::Global(global), Origin::CHECKER);
     let head = ctx.eval(head)?;
     Ok(lus_core::eval::apply(ctx.cx(), head, args.into())?)
 }
 
 /// The arguments of a type that is this declared former applied to as many.
-fn arguments_of(ctx: &Ctx, ty: &Value, former: GlobalId, arity: usize) -> Elab<Option<Vec<Value>>> {
+pub(crate) fn arguments_of(
+    ctx: &Ctx,
+    ty: &Value,
+    former: GlobalId,
+    arity: usize,
+) -> Elab<Option<Vec<Value>>> {
     let Value::Rigid(Head::Global(id), spine) = ctx.force(ty)? else {
         return Ok(None);
     };
@@ -332,6 +346,23 @@ fn form_type(ctx: &mut Ctx, form: Form) -> Elab<Value> {
     let (cx, levels) = ctx.core_mut();
     lus_core::check::tokens::form_type(cx, levels, &mut locals, form, 0)?
         .map_err(|_| ElabError::Core(CoreError::Malformed))
+}
+
+/// The same, and with a refusal for a part the equation between two parts
+/// that would let the form through.
+pub(crate) fn form_type_owing(
+    ctx: &mut Ctx,
+    form: Form,
+) -> Elab<lus_core::check::tokens::JudgedOwing> {
+    let mut locals = ctx.scope_locals();
+    let (cx, levels) = ctx.core_mut();
+    Ok(lus_core::check::tokens::form_type_owing(
+        cx,
+        levels,
+        &mut locals,
+        form,
+        0,
+    )?)
 }
 
 /// `u64` of `machine.lus`, the type of an index.
@@ -576,8 +607,9 @@ fn cells(
             &format!("the binding of `{text}`"),
         )?;
         crate::tokens::settle_statement(ctx, floor)?;
-        let wrote_ty = ctx.quote(&wrote.result)?;
-        ctx.push_bound(None, *name, wrote.result.clone(), None);
+        let wrote_result = written_content(ctx, write, &wrote, ty)?;
+        let wrote_ty = ctx.quote(&wrote_result)?;
+        ctx.push_bound(None, *name, wrote_result, None);
         ctx.memory().cells.push(CellLocal {
             name: *name,
             value: *level,
@@ -611,7 +643,7 @@ fn cells(
 }
 
 /// One binding around what follows it.
-fn binding(
+pub(crate) fn binding(
     ctx: &mut Ctx,
     name: Name,
     ty: TermId,
@@ -706,6 +738,7 @@ fn ends(ctx: &mut Ctx, ending: &[CellLocal], leaf: ExprId, body: Rest<'_>) -> El
         within: None,
         own: own.into(),
         fact: false,
+        after: None,
     };
     match crate::tokens::ask_last(ctx, &request) {
         Ok(()) => {}
@@ -764,19 +797,19 @@ fn ends(ctx: &mut Ctx, ending: &[CellLocal], leaf: ExprId, body: Rest<'_>) -> El
 }
 
 /// Whether a part is 1, by conversion.
-fn is_whole(ctx: &mut Ctx, part: &Value) -> Elab<bool> {
+pub(crate) fn is_whole(ctx: &mut Ctx, part: &Value) -> Elab<bool> {
     let whole = lus_core::check::tokens::whole();
     crate::call::converts_as_is(ctx, part, &whole)
 }
 
 /// Whether a content is `.Uninit`.
-fn is_uninit(ctx: &Ctx, content: &Value) -> Elab<bool> {
+pub(crate) fn is_uninit(ctx: &Ctx, content: &Value) -> Elab<bool> {
     let uninit = ctx.cx().signature().builtins().uninit;
     Ok(matches!(ctx.force(content)?, Value::Ctor(id, _) if Some(id) == uninit))
 }
 
 /// What a full content holds: `v` of `.Init(v)`.
-fn held_value(ctx: &Ctx, content: &Value) -> Elab<Option<Value>> {
+pub(crate) fn held_value(ctx: &Ctx, content: &Value) -> Elab<Option<Value>> {
     let init = ctx.cx().signature().builtins().init;
     Ok(match ctx.force(content)? {
         Value::Ctor(id, args) if Some(id) == init => args.get(1).cloned(),
@@ -904,6 +937,10 @@ struct Place {
     index: Option<TermId>,
     /// The path, as a message writes it.
     text: String,
+    /// Whether the cell is that of a field whose type names other fields
+    /// (`lang.md` 2.10): its type is the some-type of the field, and what a
+    /// read of it gives the program is the value of that some-type.
+    of_field: bool,
 }
 
 /// What takes what a step of a path made, and gives the term of the rest.
@@ -949,6 +986,7 @@ fn with_place(
                     cell: cell.ty,
                     index: None,
                     text,
+                    of_field: false,
                 },
             )
         }
@@ -964,6 +1002,7 @@ fn with_place(
                     cell,
                     index: None,
                     text: text.clone(),
+                    of_field: false,
                 },
             )
         }),
@@ -994,7 +1033,17 @@ fn with_place(
                         Some(inner) => inner.ty,
                         None => place.cell.clone(),
                     };
-                    let found = crate::path::field_by_name(ctx, &record, &stand_in, field)?;
+                    let found = match crate::path::field_by_name(ctx, &record, &stand_in, field) {
+                        Ok(found) => found,
+                        Err(other) => {
+                            return Err(crate::moves::field_outside(
+                                ctx,
+                                &place.cell,
+                                (&place.text, field),
+                                other,
+                            ));
+                        }
+                    };
                     let depth = ctx.depth();
                     let cell = lus_core::check::tokens::cell_type(
                         ctx.cx_mut(),
@@ -1004,6 +1053,13 @@ fn with_place(
                         0,
                     )?
                     .ok_or(ElabError::Core(CoreError::Malformed))?;
+                    let of_field = lus_core::check::tokens::names_others(
+                        ctx.cx_mut(),
+                        depth,
+                        &place.cell,
+                        found.number,
+                        0,
+                    )?;
                     let form = Form::Field(place.at, found.number, found.name);
                     let form = ctx.cx_mut().store_mut().add_form(form);
                     let at = ctx.add(Term::Form(form), origin);
@@ -1016,6 +1072,7 @@ fn with_place(
                             cell,
                             index: None,
                             text: text.clone(),
+                            of_field,
                         },
                     )
                 })
@@ -1045,6 +1102,7 @@ fn with_place(
                         cell: parts.0.clone(),
                         index: Some(number),
                         text: text.clone(),
+                        of_field: false,
                     },
                 )
             })
@@ -1114,6 +1172,7 @@ fn with_base(ctx: &mut Ctx, base: ExprId, front: Front<'_>, then: Then<'_, Place
         cell,
         index: None,
         text,
+        of_field: false,
     };
     through(ctx, place, origin, front, then)
 }
@@ -1156,6 +1215,7 @@ fn through(
             cell: cell.clone(),
             index: None,
             text: text.clone(),
+            of_field: false,
         };
         through(ctx, place, origin, front, &mut *then)
     })
@@ -1207,6 +1267,7 @@ fn materialized(
         name,
         origin,
         expected,
+        None,
         &mut |ctx, levels| {
             let Some(level) = levels.first().copied() else {
                 return Err(ElabError::Core(CoreError::Malformed));
@@ -1220,6 +1281,7 @@ fn materialized(
                     cell: place.cell.clone(),
                     index: None,
                     text: place.text.clone(),
+                    of_field: false,
                 },
             )
         },
@@ -1229,13 +1291,19 @@ fn materialized(
 /// Binds what a call gives, a tuple, in front of what `then` makes, and
 /// takes it apart: each field is a local of its own, so a token among them
 /// is in scope with no name and a fact is a hypothesis (`lang.md` 2.7).
-/// `expected` is the type of what follows.
-fn with_tuple(
+/// `expected` is the type of what follows. `labels` are what a message
+/// writes each field as, where the names of the fields do not say it.
+///
+/// What follows may ask a move of the checker on a token that came into
+/// scope here (`lang.md` 4.6): it is written right after the fields, in
+/// front of what follows.
+pub(crate) fn with_tuple(
     ctx: &mut Ctx,
     (value, ty): (TermId, Value),
     name: Name,
     origin: Origin,
     expected: &Value,
+    labels: Option<&[String]>,
     then: Then<'_, Vec<Lvl>>,
 ) -> Elab<TermId> {
     let here = ctx.locals_len();
@@ -1268,10 +1336,13 @@ fn with_tuple(
         let mut names = Vec::with_capacity(list.len());
         let mut values = Vec::with_capacity(list.len());
         let mut levels = Vec::with_capacity(list.len());
-        for binder in &list {
+        for (number, binder) in list.iter().enumerate() {
             let field_ty = ctx.eval_in(&env, binder.ty)?;
             let field = ctx.text_of(binder.name);
-            let field_name = ctx.made_name(&format!("{text}.{field}"));
+            let field_name = match labels.and_then(|labels| labels.get(number)) {
+                Some(label) => ctx.made_name(label),
+                None => ctx.made_name(&format!("{text}.{field}")),
+            };
             let level = ctx.push_bound(None, field_name, field_ty, Some(binder.mark_shim()));
             ctx.set_anonymous(Anonymous::Operator {
                 field: binder.name,
@@ -1295,7 +1366,7 @@ fn with_tuple(
             None => Vec::new(),
         };
         facts(ctx);
-        let rest = then(ctx, levels)?;
+        let rest = crate::moves::retried(ctx, expected, &mut |ctx| then(ctx, levels.clone()))?;
         let names = ctx.cx_mut().store_mut().add_names(&names);
         let hypotheses = ctx.cx_mut().store_mut().add_telescope(&hypotheses);
         let branches = ctx.cx_mut().store_mut().add_branches(&[BranchData {
@@ -1360,19 +1431,32 @@ fn with_read(
         entries.push(("i", Entry::Term(number, u64_type(ctx)?)));
     }
     let floor = ctx.request_floor();
-    let made = apply_named(ctx, global, &entries, origin, name)?;
-    crate::tokens::settle_statement(ctx, floor)?;
+    ctx.memory().asking = Some(place.text.clone());
+    let made = apply_named(ctx, global, &entries, origin, name)
+        .and_then(|made| crate::tokens::settle_statement(ctx, floor).map(|()| made));
+    ctx.memory().asking = None;
+    let made = made?;
     full(ctx, &made, &place.text, origin)?;
     let loc = ctx.loc(origin);
     let bound = ctx.made_name(&place.text);
     let cell = place.cell.clone();
     let text = place.text.clone();
+    let of_field = place.of_field;
+    // The steps are taken where the read stands, before what it gives is
+    // in scope: what they find says nothing of the value read.
+    let known = match place.index.is_some() {
+        true => content_at_index(ctx, &made, origin)?,
+        false => None,
+    };
+    let term = made.term;
+    let result = made.result.clone();
     with_tuple(
         ctx,
-        (made.term, made.result),
+        (term, result),
         bound,
         origin,
         expected,
+        None,
         &mut |ctx, levels| {
             let [got, same, access] = levels.as_slice() else {
                 return Err(ElabError::Core(CoreError::Malformed));
@@ -1381,11 +1465,162 @@ fn with_read(
                 ctx.memory().moved.push((*access, loc));
             }
             let (got, same) = (*got, *same);
-            knowing(ctx, same, &text, origin, expected, &mut |ctx| {
-                then(ctx, (got, cell.clone()))
-            })
+            let mut rest = |ctx: &mut Ctx| {
+                knowing(
+                    ctx,
+                    same,
+                    &text,
+                    origin,
+                    expected,
+                    &mut |ctx| match of_field {
+                        true => value_read(ctx, (got, &cell), &text, origin, &mut *then),
+                        false => then(ctx, (got, cell.clone())),
+                    },
+                )
+            };
+            match &known {
+                Some(known) => known_at_index(ctx, known, (got, same), origin, expected, &mut rest),
+                None => rest(ctx),
+            }
         },
     )
+}
+
+/// What the steps of `lang.md` 3.1 say the content at the index of a read
+/// is: the type of the cells, the content as the read writes it, the value
+/// it holds, and the proof that it is `.Init` of that value.
+struct KnownAt {
+    elem: Value,
+    held: Value,
+    value: Value,
+    steps: Value,
+}
+
+/// The content at the index of a read at an index, brought to a
+/// constructor by the steps of `lang.md` 3.1. `None` where it is a
+/// constructor as it stands, or the steps reach none.
+fn content_at_index(ctx: &mut Ctx, made: &Applied, origin: Origin) -> Elab<Option<KnownAt>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(content_at), Some(nat)) = (builtins.content_at, builtins.nat_of_u64) else {
+        return Ok(None);
+    };
+    let Some(names) = lus_decide::cells::ContentNames::from_builtins(&builtins) else {
+        return Ok(None);
+    };
+    let (Some((elem, _)), Some((cells, _)), Some((index, _))) = (
+        made.argument(ctx, "T"),
+        made.argument(ctx, "cells"),
+        made.argument(ctx, "i"),
+    ) else {
+        return Ok(None);
+    };
+    let index = applied(ctx, nat, vec![index])?;
+    let held = applied(ctx, content_at, vec![elem.clone(), cells, index])?;
+    if matches!(ctx.force(&held)?, Value::Ctor(..)) {
+        return Ok(None);
+    }
+    let mut facts = hypotheses_in_scope(ctx)?;
+    facts.extend(length_of_cells(ctx, made, origin)?);
+    let found = {
+        let mut locals = ctx.scope_locals();
+        let (cx, levels) = ctx.core_mut();
+        let mut scope = lus_decide::cells::Scope::new(cx, &names, levels, &mut locals, &facts)?;
+        lus_decide::cells::full_cell(cx, &mut scope, &held)?
+    };
+    let Some((value, steps)) = found else {
+        return Ok(None);
+    };
+    let steps = ctx.eval(steps)?;
+    Ok(Some(KnownAt {
+        elem,
+        held,
+        value,
+        steps,
+    }))
+}
+
+/// Reading is knowing at an index (`lang.md` 2.10): the content at `i` is
+/// brought to a constructor by the steps of `lang.md` 3.1, and the value
+/// read is what that constructor holds. The equation the read gives, at the
+/// local `same`, is joined with the one the steps prove, in front of what
+/// `rest` makes: `.Init(got)` is then `.Init(v)`, which `rest` takes apart.
+fn known_at_index(
+    ctx: &mut Ctx,
+    known: &KnownAt,
+    (got, same): (Lvl, Lvl),
+    origin: Origin,
+    expected: &Value,
+    rest: Rest<'_>,
+) -> Elab<TermId> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(eq), Some(trans), Some(init), Some(content)) =
+        (builtins.eq, builtins.trans, builtins.init, builtins.content)
+    else {
+        return rest(ctx);
+    };
+    // trans(Content(T), .Init(got), content, .Init(v), same, steps)
+    let elem = known.elem.clone();
+    let cell_ty = Value::TypeCon(content, Rc::from(vec![elem.clone()]));
+    let read = Value::Ctor(init, Rc::from(vec![elem.clone(), Value::var(got)]));
+    let value = Value::Ctor(init, Rc::from(vec![elem, known.value.clone()]));
+    let mut terms = Vec::with_capacity(6);
+    for part in [&cell_ty, &read, &known.held, &value] {
+        terms.push(ctx.quote(part)?);
+    }
+    terms.push(var(ctx, same, origin)?);
+    terms.push(ctx.quote(&known.steps)?);
+    let head = ctx.add(Term::Global(trans), origin);
+    let range = ctx.cx_mut().store_mut().add_terms(&terms);
+    let joined = ctx.add(Term::App(head, range), origin);
+    let joined_ty = Value::TypeCon(eq, Rc::from(vec![cell_ty, read, value]));
+    let ty = ctx.quote(&joined_ty)?;
+    let here = ctx.locals_len();
+    let defs = ctx.cx().def_count();
+    let name = ctx.no_name();
+    let level = ctx.push_bound(None, name, joined_ty, Some(Mark::Erased));
+    // The value read is the value the steps found, as they wrote it: the
+    // pattern below teaches the same, and would write it unfolded.
+    if ctx.cx().def(got).is_none() {
+        ctx.cx_mut().push_def(got, known.value.clone());
+    }
+    let body = knowing(ctx, level, "", origin, expected, rest);
+    ctx.cx_mut().truncate_defs(defs);
+    ctx.truncate_locals(here);
+    Ok(binding(
+        ctx,
+        name,
+        ty,
+        Written::Ghost,
+        joined,
+        body?,
+        origin,
+    ))
+}
+
+/// What a read of the cell of a field whose type names other fields gives
+/// the program (`lang.md` 2.10): the cell holds a some-type, and the field
+/// is the value of it, bound in front of what `then` makes. Its type names
+/// what the cell held of the fields it leaves out.
+fn value_read(
+    ctx: &mut Ctx,
+    (got, cell): (Lvl, &Value),
+    text: &str,
+    origin: Origin,
+    then: Then<'_, (Lvl, Value)>,
+) -> Elab<TermId> {
+    let Some(inner) = crate::some::inner(ctx, cell, &Value::var(got))? else {
+        return then(ctx, (got, cell.clone()));
+    };
+    let base = var(ctx, got, origin)?;
+    let term = ctx.add(Term::Proj(base, inner.number, inner.name), origin);
+    let value = ctx.eval(term)?;
+    let ty = ctx.quote(&inner.ty)?;
+    let here = ctx.locals_len();
+    let name = ctx.made_name(text);
+    let level = ctx.push_defined(None, name, inner.ty.clone(), value);
+    let body = then(ctx, (level, inner.ty));
+    ctx.truncate_locals(here);
+    Ok(binding(ctx, name, ty, Written::None, term, body?, origin))
 }
 
 /// The proof that the cell a read asks is full, which the steps of the
@@ -1407,7 +1642,8 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
     let names = lus_decide::cells::ContentNames::from_builtins(ctx.cx().signature().builtins());
     let proof = match names {
         Some(names) => {
-            let facts = crate::places::facts_in_scope(ctx)?;
+            let mut facts = hypotheses_in_scope(ctx)?;
+            facts.extend(length_of_cells(ctx, made, origin)?);
             let mut locals = ctx.scope_locals();
             let (cx, levels) = ctx.core_mut();
             let mut scope = lus_decide::cells::Scope::new(cx, &names, levels, &mut locals, &facts)?;
@@ -1422,7 +1658,14 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
     let loc = ctx.loc(origin);
     let empty = match made.argument(ctx, "content") {
         Some((content, _)) => is_uninit(ctx, &content)?,
-        None => false,
+        // At an index, the content is the one of the cell there.
+        None => match ctx.force(&goal)? {
+            Value::TypeCon(_, args) => match args.as_ref() {
+                [_, content] => is_uninit(ctx, content)?,
+                _ => false,
+            },
+            _ => false,
+        },
     };
     // The access that answered says where it was emptied.
     let since = made.argument(ctx, "access").and_then(|(access, _)| {
@@ -1444,6 +1687,109 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
     Err(ElabError::of(
         Diagnostic::new(codes::CELL_NOT_FULL, loc, message).with_data("path", Data::str(text)),
     ))
+}
+
+/// What the checker knows of the content of the array a read at an index
+/// goes through (`lang.md` 2.10): it is as many cells as the array has,
+/// by `array_len` of `memory.lus`. It is the fact a step over that content
+/// asks its bounds under.
+fn length_of_cells(ctx: &mut Ctx, made: &Applied, origin: Origin) -> Elab<Vec<(TermId, Value)>> {
+    let Some(array_len) = ctx.cx().signature().builtins().array_len else {
+        return Ok(Vec::new());
+    };
+    let mut args = Vec::with_capacity(3);
+    for name in ["T", "n", "cells"] {
+        match made.argument(ctx, name) {
+            Some((value, _)) => args.push(value),
+            None => return Ok(Vec::new()),
+        }
+    }
+    let mut terms = Vec::with_capacity(args.len());
+    for value in &args {
+        // An argument that is still an unknown says nothing yet.
+        if !crate::equal_types::is_known(ctx, value)? {
+            return Ok(Vec::new());
+        }
+        terms.push(ctx.quote(value)?);
+    }
+    let head = ctx.add(Term::Global(array_len), origin);
+    let range = ctx.cx_mut().store_mut().add_terms(&terms);
+    let call = ctx.add(Term::App(head, range), origin);
+    let mut calls = vec![call];
+    // A write leaves `update` in the content, and a list with one cell
+    // written is as long as it was: `length_update` of the prelude says so
+    // of each write, down to the content the writes started from.
+    let builtins = *ctx.cx().signature().builtins();
+    if let (Some(update), Some(length_update), [elem, _, cells]) =
+        (builtins.update, builtins.length_update, args.as_slice())
+    {
+        let mut current = cells.clone();
+        for _ in 0..crate::path::MAX_PATH {
+            // `update` is a definition: its call is read as it is written.
+            let folded = lus_core::eval::force_at_with(
+                ctx.cx(),
+                current.clone(),
+                0,
+                lus_core::eval::Unfolding::No,
+            )?;
+            let (id, spine) = match &folded {
+                Value::Rigid(Head::Global(id), spine) => (*id, spine),
+                Value::Unfold(lus_core::value::UnfoldHead::Global(id), spine, _) => (*id, spine),
+                _ => break,
+            };
+            let [Elim::App(written)] = spine.as_slice() else {
+                break;
+            };
+            let [_, base, index, value] = written.as_ref() else {
+                break;
+            };
+            if id != update {
+                break;
+            }
+            let mut terms = Vec::with_capacity(4);
+            for part in [elem, base, index, value] {
+                terms.push(ctx.quote(part)?);
+            }
+            let head = ctx.add(Term::Global(length_update), origin);
+            let range = ctx.cx_mut().store_mut().add_terms(&terms);
+            calls.push(ctx.add(Term::App(head, range), origin));
+            current = base.clone();
+        }
+    }
+    let mut facts = Vec::with_capacity(calls.len());
+    for call in calls {
+        let mut locals = ctx.scope_locals();
+        let (cx, levels) = ctx.core_mut();
+        let ty = lus_core::check::typing::type_of(cx, levels, &mut locals, call)?;
+        facts.push((call, ty));
+    }
+    Ok(facts)
+}
+
+/// Every local whose type is a goal form of `lang.md` section 3, as its
+/// variable and that type: the hypotheses the steps of the contents ask
+/// their conditions under, an order between two numbers among them.
+fn hypotheses_in_scope(ctx: &mut Ctx) -> Elab<Vec<(TermId, Value)>> {
+    let depth = ctx.depth();
+    let locals: Vec<(Lvl, Value)> = ctx
+        .locals()
+        .iter()
+        .filter(|local| matches!(local.kind, LocalKind::Bound | LocalKind::Defined(_)))
+        .map(|local| (local.level, local.ty.clone()))
+        .collect();
+    let mut facts = Vec::new();
+    for (level, ty) in locals {
+        let forced = ctx.force(&ty)?;
+        if crate::holes::goal_kind(ctx.cx(), &forced, 0).is_none() {
+            continue;
+        }
+        let Some(ix) = level.to_index(depth) else {
+            continue;
+        };
+        let term = ctx.add(Term::Var(ix), Origin::CHECKER);
+        facts.push((term, forced));
+    }
+    Ok(facts)
 }
 
 /// Reading is knowing (`lang.md` 2.10): the equation a read gives, at the
@@ -1536,14 +1882,24 @@ pub fn write_statement(
         if let Some(number) = place.index {
             entries.push(("i", Entry::Term(number, u64_type(ctx)?)));
         }
-        entries.push(("value", Entry::Expr(value)));
+        entries.push(match value_written(ctx, &place.cell, value, origin)? {
+            Some(term) => ("value", Entry::Term(term, place.cell.clone())),
+            None => ("value", Entry::Expr(value)),
+        });
         let floor = ctx.request_floor();
-        let made = apply_named(ctx, global, &entries, origin, name)?;
-        crate::tokens::settle_statement(ctx, floor)?;
+        ctx.memory().asking = Some(place.text.clone());
+        let made = apply_named(ctx, global, &entries, origin, name)
+            .and_then(|made| crate::tokens::settle_statement(ctx, floor).map(|()| made));
+        ctx.memory().asking = None;
+        let made = made?;
+        let result = match place.index {
+            Some(_) => made.result.clone(),
+            None => written_content(ctx, global, &made, &place.cell)?,
+        };
         let here = ctx.locals_len();
         let bound = ctx.made_name(&place.text);
-        let ty = ctx.quote(&made.result)?;
-        ctx.push_bound(None, bound, made.result.clone(), None);
+        let ty = ctx.quote(&result)?;
+        ctx.push_bound(None, bound, result, None);
         facts(ctx);
         let body = rest(ctx);
         ctx.truncate_locals(here);
@@ -1558,6 +1914,90 @@ pub fn write_statement(
         ))
     })
     .map(Some)
+}
+
+/// The value written to a cell whose type leaves other fields out
+/// (`lang.md` 2.10): the cell takes a value of the field's type at any
+/// value of those fields, which are found from the type of what is
+/// written. It is the tuple of them and of the value. `None` for any other
+/// cell, and for a value that is such a tuple already.
+fn value_written(
+    ctx: &mut Ctx,
+    cell: &Value,
+    value: ExprId,
+    origin: Origin,
+) -> Elab<Option<TermId>> {
+    let Value::TupleTy(closure, _) = ctx.force(cell)? else {
+        return Ok(None);
+    };
+    let binders = ctx
+        .cx()
+        .store()
+        .telescope(closure.telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    if !lus_core::check::tokens::is_some_type(ctx.cx(), &binders) {
+        return Ok(None);
+    }
+    let Some((last, left)) = binders.split_last() else {
+        return Ok(None);
+    };
+    let checkpoint = ctx.checkpoint();
+    let made: Elab<TermId> = (|ctx: &mut Ctx| {
+        let mut env = closure.env.clone();
+        let mut terms = Vec::with_capacity(binders.len());
+        for binder in left {
+            let ty = ctx.eval_in(&env, binder.ty)?;
+            let was = ctx.set_erased(ErasedAs::Argument);
+            let fresh = ctx.fresh_meta(&ty, origin);
+            ctx.set_position(was);
+            let (term, found) = fresh?;
+            env = env.push(found);
+            terms.push(term);
+        }
+        let ty = ctx.eval_in(&env, last.ty)?;
+        terms.push(check(ctx, value, &ty)?);
+        let whole = ctx.quote(cell)?;
+        let range = ctx.cx_mut().store_mut().add_terms(&terms);
+        Ok(ctx.add(Term::Tuple(whole, range), origin))
+    })(ctx);
+    match made {
+        Ok(term) => Ok(Some(term)),
+        // The value is checked against the type of the cell as it stands.
+        Err(ElabError::Mismatch(_)) => {
+            ctx.rewind(checkpoint);
+            Ok(None)
+        }
+        Err(other) => Err(other),
+    }
+}
+
+/// What a write of a whole cell gives, with the content of an array read
+/// as it is in an erased position (`lang.md` 2.10): a value of `Array(T,
+/// n)` that runs is its `n` values, and the content of its cell is the
+/// list of those cells, each full. The access that the write gives says
+/// so. For a cell of any other type it is what the call gives.
+fn written_content(ctx: &mut Ctx, global: GlobalId, made: &Applied, cell: &Value) -> Elab<Value> {
+    let Value::Array(parts) = ctx.force(cell)? else {
+        return Ok(made.result.clone());
+    };
+    let Some(at) = made
+        .binders
+        .iter()
+        .position(|binder| ctx.text_of(binder.name) == "value")
+    else {
+        return Ok(made.result.clone());
+    };
+    let fun_ty = crate::expr::global_type(ctx, global)?;
+    let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
+        return Ok(made.result.clone());
+    };
+    let mut values = made.values.clone();
+    let Some(slot) = values.get_mut(at) else {
+        return Ok(made.result.clone());
+    };
+    *slot = crate::twins::contents(ctx, parts.0.clone(), slot.clone())?;
+    ctx.close(&closure, &values)
 }
 
 /// Whether `mut x = e;` writes the cell of a local with an address, and so
@@ -1904,6 +2344,30 @@ pub fn same_address(
     let Some(eq) = builtins.eq else {
         return Ok(Same::Apart);
     };
+    // The cells of two fields of one record are two cells.
+    if let (Some((one, first)), Some((other, second))) =
+        (field_of(ctx, asked)?, field_of(ctx, held)?)
+        && first != second
+        && crate::call::converts_as_is(ctx, &one, &other)?
+    {
+        return Ok(Same::Apart);
+    }
+    // Two cells of one array at two indices are two cells: the indices
+    // are numbers, which `lang.md` 3.1 tells apart.
+    let asked_inside = crate::moves::written_inside(ctx, asked)?.unwrap_or_else(|| asked.clone());
+    let held_inside = crate::moves::written_inside(ctx, held)?.unwrap_or_else(|| held.clone());
+    if let (Some((one, first)), Some((other, second))) =
+        (cell_of(ctx, &asked_inside)?, cell_of(ctx, &held_inside)?)
+        && crate::call::converts_as_is(ctx, &one, &other)?
+        && let (Some(not), Some(nat)) = (builtins.not, builtins.nat)
+    {
+        let nat = Value::TypeCon(nat, Rc::from(Vec::new()));
+        let same = Value::TypeCon(eq, Rc::from(vec![nat, first, second]));
+        let differ = applied(ctx, not, vec![same])?;
+        if let Asked::Proved(_) = ctx.ask(&differ, origin)? {
+            return Ok(Same::Apart);
+        }
+    }
     let goal = Value::TypeCon(eq, Rc::from(vec![ty.clone(), held.clone(), asked.clone()]));
     let failed = match ctx.ask(&goal, origin)? {
         Asked::Proved(proof) => return Ok(Same::Proved(proof)),
@@ -1919,7 +2383,7 @@ pub fn same_address(
     // The arithmetic of `lang.md` 3.1 says how the two may differ: it is
     // asked of the innermost arguments where they do.
     let _ = failed;
-    let (inner_held, inner_asked) = innermost(ctx, held, asked, 0)?;
+    let (inner_held, inner_asked) = innermost(ctx, &held_inside, &asked_inside, 0)?;
     let counterexample = match type_of_value(ctx, &inner_held) {
         Some(inner) => {
             // Two words are the same when their numbers are.
@@ -2005,7 +2469,7 @@ fn innermost(ctx: &mut Ctx, one: &Value, other: &Value, rec: u32) -> Elab<(Value
 }
 
 /// The type of a value where the checker stands, when the core reads it.
-fn type_of_value(ctx: &mut Ctx, value: &Value) -> Option<Value> {
+pub(crate) fn type_of_value(ctx: &mut Ctx, value: &Value) -> Option<Value> {
     let term = ctx.quote(value).ok()?;
     let mut locals = ctx.scope_locals();
     let (cx, levels) = ctx.core_mut();
@@ -2030,6 +2494,17 @@ pub fn gives_back(by: Option<&str>) -> bool {
                     "move_out",
                     "move_out_at",
                     "forget",
+                    crate::moves::CUT,
+                    crate::moves::MEND,
+                    crate::moves::SPLIT,
+                    crate::moves::JOIN,
+                    "spread",
+                    "gather",
+                    "forget_at",
+                    crate::moves::CUT_RANGE,
+                    crate::moves::MEND_RANGE,
+                    "as_cell",
+                    "as_array",
                 ]
                 .contains(&by)
         }
@@ -2071,10 +2546,18 @@ pub enum Trouble {
     Forget,
     /// The contents differ: the two, as a message writes them.
     Content(String, String),
-    /// Part 1 is asked and less is held: the part that is here.
-    NotWhole(String),
     /// A part is asked that is not the part held.
     Part,
+    /// The cells of an array are asked and the array is `.Uninit`: it is
+    /// that many cells that are `.Uninit` (`spread` of `memory.lus`).
+    Spread,
+    /// An array is asked `.Uninit` and each of its cells is: the other
+    /// way (`gather`).
+    Gather,
+    /// The cells of an array of a type of class `*` are asked `.Uninit`:
+    /// each cell that is full is forgotten (`forget_at`). The two contents
+    /// are what the error shows where the cells are not known one by one.
+    ForgetCells(String, String),
 }
 
 /// An argument of a request for an `Access` after its address, the content
@@ -2104,6 +2587,12 @@ pub fn same_by_proof(
     if crate::call::converts_as_is(ctx, asked, held)? {
         return Ok(Rest4::Yes);
     }
+    // Two constructors are never the same value: `.Uninit` is no `.Init`.
+    if let (Value::Ctor(one, _), Value::Ctor(other, _)) = (ctx.force(asked)?, ctx.force(held)?)
+        && one != other
+    {
+        return Ok(Rest4::Differs);
+    }
     if !crate::equal_types::is_known(ctx, asked)? || !crate::equal_types::is_known(ctx, held)? {
         return Ok(Rest4::Waits);
     }
@@ -2129,20 +2618,47 @@ pub fn content_trouble(ctx: &mut Ctx, cell: &Value, asked: &Value, held: &Value)
         return Ok(Trouble::Forget);
     }
     let names = ctx.names();
-    Ok(Trouble::Content(
-        ctx.show(held, &names),
-        ctx.show(asked, &names),
-    ))
+    let shown = (ctx.show(held, &names), ctx.show(asked, &names));
+    // An array is `.Uninit`, or the list of the contents of its cells, and
+    // the checker goes from one to the other (`lang.md` 2.10).
+    if let Value::Array(parts) = ctx.force(cell)? {
+        let empty = empty_cells(ctx, &parts.0, &parts.1)?;
+        let asked_cells = held_value(ctx, asked)?;
+        let held_cells = held_value(ctx, held)?;
+        if is_uninit(ctx, held)?
+            && ctx.force(asked).is_ok_and(|v| matches!(v, Value::Ctor(..)))
+            && asked_cells.is_some()
+        {
+            return Ok(Trouble::Spread);
+        }
+        if is_uninit(ctx, asked)?
+            && let Some(cells) = &held_cells
+            && crate::call::converts_as_is(ctx, cells, &empty)?
+        {
+            return Ok(Trouble::Gather);
+        }
+        if let (Some(wanted), Some(_)) = (&asked_cells, &held_cells)
+            && crate::equal_types::is_known(ctx, wanted)?
+            && crate::call::converts_as_is(ctx, wanted, &empty)?
+            && crate::roles::class_here(ctx, &parts.0)? == Class4::Many
+        {
+            return Ok(Trouble::ForgetCells(shown.0, shown.1));
+        }
+    }
+    Ok(Trouble::Content(shown.0, shown.1))
 }
 
-/// The same for the part: part 1 that finds less is LUS4019, and any other
-/// part is a split.
-pub fn part_trouble(ctx: &mut Ctx, asked: &Value, held: &Value) -> Elab<Trouble> {
-    if is_whole(ctx, asked)? {
-        let names = ctx.names();
-        return Ok(Trouble::NotWhole(ctx.show(held, &names)));
-    }
-    Ok(Trouble::Part)
+/// `[.Uninit; n]` at the type of the cells of an array of `elem`.
+pub(crate) fn empty_cells(ctx: &mut Ctx, elem: &Value, count: &Value) -> Elab<Value> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(replicate), Some(content), Some(uninit)) =
+        (builtins.replicate, builtins.content, builtins.uninit)
+    else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let cell = Value::TypeCon(content, Rc::from(vec![elem.clone()]));
+    let empty = Value::Ctor(uninit, Rc::from(vec![elem.clone()]));
+    applied(ctx, replicate, vec![cell, count.clone(), empty])
 }
 
 /// A content of class `*` that is forgotten in front of the statement that
@@ -2193,16 +2709,38 @@ pub fn in_the_way(
             .with_data("left", Data::str(held))
             .with_data("right", Data::str(asked)),
         ),
-        Trouble::NotWhole(held) => ElabError::of(
-            Diagnostic::new(
-                codes::ACCESS_NOT_WHOLE,
+        // A part that is not the one asked is the search's to split or
+        // to join.
+        Trouble::Part => ElabError::Core(CoreError::Malformed),
+        Trouble::Spread | Trouble::Gather | Trouble::ForgetCells(..) => {
+            let token = crate::moves::Token {
+                root,
+                steps: steps.to_vec(),
+            };
+            let (held, asked) = match trouble {
+                Trouble::ForgetCells(held, asked) => (held.clone(), asked.clone()),
+                _ => (text.to_string(), name.clone()),
+            };
+            let otherwise = Diagnostic::new(
+                codes::EQUALITY_HOLE_FAILS,
                 loc,
-                format!("`{name}` needs part 1: {held} is here, in `{text}`"),
+                format!(
+                    "`{name}` asks the cell to hold `{asked}`, and `{text}` says it holds `{held}`"
+                ),
             )
-            .with_data("binder", Data::str(name))
-            .with_data("part", Data::str(held)),
-        ),
-        Trouble::Part => split_by_part(ctx, request),
+            .with_data("left", Data::str(held))
+            .with_data("right", Data::str(asked));
+            ElabError::Move(Box::new(crate::moves::Move {
+                kind: match trouble {
+                    Trouble::Spread => crate::moves::Kind::Spread { token },
+                    Trouble::Gather => crate::moves::Kind::Gather { token },
+                    _ => crate::moves::Kind::ForgetCells { token },
+                },
+                at: request.origin,
+                binder: name.clone(),
+                otherwise,
+            }))
+        }
     }
 }
 
@@ -2283,10 +2821,17 @@ pub fn forget(ctx: &mut Ctx, forgetting: &Forgetting, body: Rest<'_>) -> Elab<Te
 // None is built: a program that needs one is refused with LUS9001.
 
 /// Looks at a request for an `Access` that no candidate answers, and says
-/// which move of the checker would answer it: a cut or a mend by field, by
-/// range or by cell, or a read through a `Frozen`. `types` are the types of
-/// the tokens in scope that were not used.
-pub fn pieces(ctx: &mut Ctx, request: &Request, asked: &Value, types: &[Value]) -> Elab<()> {
+/// which move of the checker answers it: a cut or a mend by field, by
+/// range or by cell, or a read through a `Frozen` (`lang.md` 4.6). `held`
+/// are the tokens in scope that were not used, and `otherwise` the error of
+/// the request where no move answers it.
+pub fn pieces(
+    ctx: &mut Ctx,
+    request: &Request,
+    asked: &Value,
+    held: &[crate::tokens::Unused],
+    otherwise: &Diagnostic,
+) -> Elab<()> {
     let builtins = *ctx.cx().signature().builtins();
     let Some(access) = builtins.access else {
         return Ok(());
@@ -2294,48 +2839,81 @@ pub fn pieces(ctx: &mut Ctx, request: &Request, asked: &Value, types: &[Value]) 
     let Some(args) = arguments_of(ctx, asked, access, 4)? else {
         return Ok(());
     };
-    let Some(at) = args.get(1).cloned() else {
+    let [cell, at, content, _] = args.as_slice() else {
         return Ok(());
     };
-    let at = ctx.force(&at)?;
-    let mut held = Vec::new();
-    for ty in types {
+    let at = ctx.force(at)?;
+    // A move is written from what the request fixes: an address that still
+    // mentions an unknown says nothing yet.
+    if !crate::equal_types::is_known(ctx, &at)? {
+        return Ok(());
+    }
+    let stop = |kind: crate::moves::Kind| -> Elab<()> {
+        Err(ElabError::Move(Box::new(crate::moves::Move {
+            kind,
+            at: request.origin,
+            binder: request.name.clone(),
+            otherwise: otherwise.clone(),
+        })))
+    };
+    let mut tokens = Vec::new();
+    for token in held {
         for former in [Some(access), builtins.shell].into_iter().flatten() {
-            if let Some(found) = arguments_of(ctx, ty, former, 4)?
+            if let Some(found) = arguments_of(ctx, &token.ty, former, 4)?
                 && let Some(address) = found.get(1)
             {
-                held.push((former, ctx.force(address)?));
+                tokens.push((former, ctx.force(address)?, token));
             }
         }
     }
-    // A request at the address of a field cuts the access to the record, and
-    // a request at the address of a record mends it from its fields.
-    if let Some(base) = field_base(&at) {
-        for (_, address) in &held {
-            if crate::call::converts_as_is(ctx, &base, address)? || field_base(address).is_some() {
-                return Err(cut_by_field(ctx, request));
+    // A request at the address of a record whose shell is in scope mends
+    // the record from its shell and its fields.
+    let at_ty = ref_of(ctx, cell.clone())?;
+    for (former, address, token) in &tokens {
+        if Some(*former) != builtins.shell {
+            continue;
+        }
+        if at_this_address(ctx, &at, address, &at_ty, request.origin)?.is_some() {
+            let content = ctx.force(content)?;
+            let asked = match crate::equal_types::is_known(ctx, &content)? {
+                true => Some(content),
+                false => None,
+            };
+            return stop(crate::moves::Kind::Mend {
+                shell: crate::moves::Token::of(token),
+                asked,
+            });
+        }
+    }
+    // A request at the address of a field cuts the access to the record,
+    // and so on outwards: a field of a field cuts the outer record first.
+    let mut base = field_base(&at);
+    while let Some(record) = base {
+        let record = ctx.force(&record)?;
+        for (former, address, token) in &tokens {
+            if *former != access {
+                continue;
+            }
+            let Some(pointed) =
+                arguments_of(ctx, &token.ty, access, 4)?.and_then(|found| found.first().cloned())
+            else {
+                continue;
+            };
+            let record_ty = ref_of(ctx, pointed)?;
+            if let Some(cast) = at_this_address(ctx, &record, address, &record_ty, request.origin)?
+            {
+                return stop(crate::moves::Kind::Cut {
+                    token: crate::moves::Token::of(token),
+                    to: cast.then(|| record.clone()),
+                });
             }
         }
+        base = field_base(&record);
     }
-    for (former, address) in &held {
-        let of_record = match field_base(address) {
-            Some(base) => crate::call::converts_as_is(ctx, &base, &at)?,
-            None => false,
-        };
-        let shell =
-            Some(*former) == builtins.shell && crate::call::converts_as_is(ctx, address, &at)?;
-        if of_record || shell {
-            return Err(mend_by_field(ctx, request));
-        }
-    }
-    // A request at a cell or at a range of an array cuts the access to the
-    // array, and a request at the array mends its pieces.
-    let inside = |value: &Value| {
-        matches!(value, Value::Rigid(Head::Global(id), _)
-            if Some(*id) == builtins.at_cell || Some(*id) == builtins.at_offset)
-    };
-    if inside(&at) || held.iter().any(|(_, address)| inside(address)) {
-        return Err(cut_by_range(ctx, request));
+    // A request at a cell or at a range of an array cuts the access that
+    // covers it, and a request at the array mends its pieces.
+    if let Some(kind) = crate::moves::array_move(ctx, &at, held, request.origin)? {
+        return stop(kind);
     }
     // A request that only reads is answered by a `Frozen` at its address.
     // The end of a cell is no read.
@@ -2364,6 +2942,62 @@ pub fn pieces(ctx: &mut Ctx, request: &Request, asked: &Value, types: &[Value]) 
     Ok(())
 }
 
+/// Whether a token at `held` is at the address `asked`: by conversion,
+/// which is `Some(false)`, or by a proof the token is cast along, which is
+/// `Some(true)`.
+fn at_this_address(
+    ctx: &mut Ctx,
+    asked: &Value,
+    held: &Value,
+    ty: &Value,
+    origin: Origin,
+) -> Elab<Option<bool>> {
+    if crate::call::converts_as_is(ctx, asked, held)? {
+        return Ok(Some(false));
+    }
+    if !crate::equal_types::is_known(ctx, held)? {
+        return Ok(None);
+    }
+    // Two addresses of two types are two addresses.
+    let held_ty = type_of_value(ctx, held);
+    match held_ty {
+        Some(held_ty) if crate::call::converts_as_is(ctx, &held_ty, ty)? => {}
+        _ => return Ok(None),
+    }
+    Ok(match same_address(ctx, asked, held, ty, origin)? {
+        Same::Proved(_) => Some(true),
+        _ => None,
+    })
+}
+
+/// The address of the array and the index, when an address is written as
+/// that of a cell of an array: `at_cell(at, i)`.
+fn cell_of(ctx: &Ctx, at: &Value) -> Elab<Option<(Value, Value)>> {
+    let at_cell = ctx.cx().signature().builtins().at_cell;
+    let Value::Rigid(Head::Global(id), spine) = ctx.force(at)? else {
+        return Ok(None);
+    };
+    Ok(match spine.as_slice() {
+        [Elim::App(args)] if Some(id) == at_cell => match args.as_ref() {
+            [_, _, base, index] => Some((base.clone(), index.clone())),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+/// The address of the record and the number of the field, when an address
+/// is that of a field of a record.
+fn field_of(ctx: &Ctx, at: &Value) -> Elab<Option<(Value, u32)>> {
+    let Value::Rigid(Head::Form(form), spine) = ctx.force(at)? else {
+        return Ok(None);
+    };
+    Ok(match (&*form, spine.is_empty()) {
+        (FormValue::Field(base, field, _), true) => Some((base.clone(), *field)),
+        _ => None,
+    })
+}
+
 /// The address of the record, when an address is that of a field of it.
 fn field_base(at: &Value) -> Option<Value> {
     let Value::Rigid(Head::Form(form), spine) = at else {
@@ -2381,31 +3015,6 @@ fn not_built(ctx: &Ctx, request: &Request, what: &str) -> ElabError {
         ctx.loc(request.origin),
         &format!("{what}, which `{}` asks here", request.name),
     )
-}
-
-/// The cut of the access to a record into the accesses to its fields and
-/// its shell (`Form::Cut`), where a request asks the cell of a field.
-fn cut_by_field(ctx: &Ctx, request: &Request) -> ElabError {
-    not_built(ctx, request, "cutting an access by field")
-}
-
-/// The mend of the access to a record from its shell and its fields
-/// (`Form::Mend`), where a request asks the record.
-fn mend_by_field(ctx: &Ctx, request: &Request) -> ElabError {
-    not_built(ctx, request, "mending an access from its fields")
-}
-
-/// The cut of the access to an array by range and by cell, and its mend:
-/// `cut`, `mend`, `as_cell`, `as_array`, `spread` and `gather` of
-/// `memory.lus`, with the laws of addresses stated where it cuts.
-fn cut_by_range(ctx: &Ctx, request: &Request) -> ElabError {
-    not_built(ctx, request, "cutting an access by range or by cell")
-}
-
-/// The split of a token by part and the join of two parts: `split_part`,
-/// `join_part`, `split_alloc` and `join_alloc` of `memory.lus`.
-fn split_by_part(ctx: &Ctx, request: &Request) -> ElabError {
-    not_built(ctx, request, "splitting an access by part")
 }
 
 /// A request that only reads, answered by a `Frozen` at its address: `thaw`

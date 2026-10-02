@@ -1,0 +1,7 @@
+error[LUS4019]: an access is not whole: `half` asks a part of the access to `k`, which is not shared: an access to a `Keeper` is not split by part: the content holds a `Heap`, which has no part
+  --> main.lus:14:5
+   |
+14 |     share(at = k);
+   |     ^^^^^^^^^^^^^
+   = type: Keeper
+   = binder: half

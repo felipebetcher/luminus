@@ -70,6 +70,7 @@ dependencies = [
  "lus_core",
  "lus_decide",
  "lus_diag",
+ "lus_kernel",
  "lus_syntax",
  "lus_testkit",
 ]

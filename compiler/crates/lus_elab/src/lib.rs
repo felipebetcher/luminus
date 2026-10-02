@@ -41,6 +41,7 @@ pub mod measure;
 pub mod measure_search;
 pub mod meets;
 pub mod memory;
+pub mod moves;
 pub mod names;
 pub mod opened;
 pub mod operator;

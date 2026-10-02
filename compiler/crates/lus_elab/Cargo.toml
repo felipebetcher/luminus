@@ -22,4 +22,5 @@ lus_testkit = { workspace = true, optional = true }
 
 [dev-dependencies]
 lus_core = { workspace = true, features = ["testing"] }
+lus_kernel = { workspace = true }
 lus_testkit = { workspace = true }

@@ -1,0 +1,10 @@
+error[LUS3002]: an equality hole fails: the field `ok` of `c` does not hold where the record is asked whole: this hole has to prove `old.held` equal to `other`
+ --> main.lus:9:53
+  |
+9 |     -> (after: 0 Counted, access: Access(c, after)) {
+  |                                                     ^
+  = left: old.held
+  = right: other
+  = hypotheses: old.ok, the `ok` that `mut c.count = other;` leaves out at line 10, the hypothesis of the branch `mut c.count = other;` at line 10
+  = difference: at = the whole type, left = old.held, right = other
+  = field: ok
