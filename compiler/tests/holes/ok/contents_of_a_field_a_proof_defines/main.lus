@@ -1,0 +1,27 @@
+// `same` says what `back` is, and a pattern takes `back` apart. Whichever
+// comes first, `items` is the list that `same` wrote: with `.Refl` first the
+// pattern leaves the hypothesis `Eq((7, [1, 2, 3, 4]), (count, items))`,
+// which says so field by field (lang.md 3.2). A list of full cells is
+// `contents` of the list of their values, so the goal is decided as the goal
+// between `items` and that list, under `contents`.
+
+Pair = (
+    count: u64,
+    items: List(u64),
+);
+
+proof_first = function (back: Pair, same: Eq(back, (count = 7, items = [1, 2, 3, 4]))) -> u64 {
+    .Refl = same;
+    (count, items = items) = back;
+    cells: List(Content(u64)) = [.Init(1), .Init(2), .Init(3), .Init(4)];
+    full: Eq(contents(items), cells) = _;
+    count
+};
+
+pattern_first = function (back: Pair, same: Eq(back, (count = 7, items = [1, 2, 3, 4]))) -> u64 {
+    (count, items = items) = back;
+    .Refl = same;
+    cells: List(Content(u64)) = [.Init(1), .Init(2), .Init(3), .Init(4)];
+    full: Eq(contents(items), cells) = _;
+    count
+};

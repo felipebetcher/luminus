@@ -1,0 +1,178 @@
+variant Result_ptr_ptr { Ok(ptr); Error(ptr); }
+variant ptr_test { equal; differ; }
+variant u64_checked { value(i64); overflow; }
+variant Result_i64 { Ok(i64); Error; }
+variant Dec { Yes; No; }
+layout thread = struct { i64, i64, code, ptr }
+layout thread_head = struct { i64, i64 }
+symbol malloc(i64) -> ptr
+symbol free(ptr)
+symbol exit(int)
+
+function examples_dhalves_dmain() -> () {
+b0():
+    v0 = const 1
+    v1 = const 2
+    v2 = const 3
+    v3 = const 4
+    v4 = const 5
+    v5 = const 6
+    v6 = const 7
+    v7 = const 8
+    v8 = slot [i64; 8]
+    v9 = const 0
+    v10 = elemaddr inbounds v8, i64, v9
+    store v10, v0
+    v11 = const 1
+    v12 = elemaddr inbounds v8, i64, v11
+    store v12, v1
+    v13 = const 2
+    v14 = elemaddr inbounds v8, i64, v13
+    store v14, v2
+    v15 = const 3
+    v16 = elemaddr inbounds v8, i64, v15
+    store v16, v3
+    v17 = const 4
+    v18 = elemaddr inbounds v8, i64, v17
+    store v18, v4
+    v19 = const 5
+    v20 = elemaddr inbounds v8, i64, v19
+    store v20, v5
+    v21 = const 6
+    v22 = elemaddr inbounds v8, i64, v21
+    store v22, v6
+    v23 = const 7
+    v24 = elemaddr inbounds v8, i64, v23
+    store v24, v7
+    v25 = const 0
+    v26 = const 4
+    v27 = elemaddr inbounds v8, i64, v25
+    v28 = const 4
+    v29 = const 4
+    v30 = elemaddr inbounds v8, i64, v28
+    v31 = code examples_dhalves_dsum__half
+    v33 = sizeof thread
+    v34 = callsymbol malloc(v33)
+    v35 = null
+    v36 = equal v34, v35 : ptr_test
+    switch v36 { equal => b4, differ => b1 }
+b1():
+    v37 = fieldaddr v34, thread, 2
+    store v37, v31
+    v38 = fieldaddr v34, thread, 3
+    store v38, v27
+    v39 = threadcreate v34, thread_entry, v34
+    v40 = const 0
+    v41 = compare eq i64 v39, v40 : ptr_test
+    switch v41 { equal => b3, differ => b2 }
+b2():
+    callsymbol free(v34)
+    jump b4()
+b3():
+    v42 = make Result_ptr_ptr.Ok(v34)
+    jump b5(v42)
+b4():
+    v43 = make Result_ptr_ptr.Error(v27)
+    jump b5(v43)
+b5(v32: Result_ptr_ptr):
+    switch v32 { Ok => b6, Error => b7 }
+b6(v44: ptr):
+    v46 = const 4
+    v47 = call examples_dhalves_dsum__of(v30, v46)
+    v48 = load v44 : i64
+    threadjoin v48
+    v49 = fieldaddr v44, thread_head, 1
+    v50 = load v49 : i64
+    callsymbol free(v44)
+    jump b8(v50, v47)
+b7(v45: ptr):
+    v53 = const 4
+    v54 = call examples_dhalves_dsum__of(v45, v53)
+    v55 = const 4
+    v56 = call examples_dhalves_dsum__of(v30, v55)
+    jump b8(v54, v56)
+b8(v51: i64, v52: i64):
+    v57 = const 0
+    v58 = const 0
+    v59 = elemaddr inbounds v8, i64, v57
+    store v59, v58
+    v60 = checked add i64 v51, v52 : u64_checked
+    switch v60 { value => b9, overflow => b10 }
+b9(v61: i64):
+    v63 = make Result_i64.Ok(v61)
+    jump b11(v63)
+b10():
+    v64 = make Result_i64.Error()
+    jump b11(v64)
+b11(v62: Result_i64):
+    switch v62 { Ok => b12, Error => b13 }
+b12(v65: i64):
+    callsymbol exit(v65)
+    unreachable
+b13():
+    v66 = const 1
+    call std_deffects_dabort(v66)
+    unreachable
+}
+
+function thread_entry(v0: ptr) -> () {
+b0(v0: ptr):
+    v1 = fieldaddr v0, thread, 2
+    v2 = load v1 : code
+    v3 = fieldaddr v0, thread, 3
+    v4 = load v3 : ptr
+    v5 = callcode v2(v4) : (ptr) -> (i64)
+    v6 = fieldaddr v0, thread, 1
+    store v6, v5
+    return
+}
+
+function examples_dhalves_dsum__half(v0: ptr nonnull) -> (i64) {
+b0(v0: ptr):
+    v1 = const 4
+    v2 = call examples_dhalves_dsum__of(v0, v1)
+    return v2
+}
+
+function examples_dhalves_dsum__of(v0: ptr nonnull, v1: i64) -> (i64) {
+b0(v0: ptr, v1: i64):
+    v2 = const 0
+    v3 = const 0
+    jump b1(v2, v3)
+b1(v4: i64, v5: i64):
+    v6 = compare ult i64 v4, v1 : Dec
+    switch v6 { Yes => b2, No => b3 }
+b2():
+    v7 = elemaddr inbounds v0, i64, v4
+    v8 = load v7 : i64
+    v9 = checked add i64 v5, v8 : u64_checked
+    switch v9 { value => b4, overflow => b5 }
+b3():
+    return v5
+b4(v10: i64):
+    v12 = make Result_i64.Ok(v10)
+    jump b6(v12)
+b5():
+    v13 = make Result_i64.Error()
+    jump b6(v13)
+b6(v11: Result_i64):
+    switch v11 { Ok => b7, Error => b8 }
+b7(v14: i64):
+    v15 = const 1
+    v16 = int addnuw i64 v4, v15
+    jump b1(v16, v14)
+b8():
+    v17 = const 1
+    call std_deffects_dabort(v17)
+    unreachable
+}
+
+function std_deffects_dabort(v0: i64) -> () {
+b0(v0: i64):
+    jump b1()
+b1():
+    callsymbol exit(v0)
+    unreachable
+}
+
+main = examples_dhalves_dmain

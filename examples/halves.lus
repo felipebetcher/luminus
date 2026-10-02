@@ -85,8 +85,8 @@ main = function (host: Host) -> (host) {
             // No thread was made. `back` is the state that was given, so its
             // access is the access to `left`: the fields of `back` are the
             // ones of that state.
-            (values) = back;
             .Refl = same;
+            (values) = back;
             (total = a) = sum_of(values, count = 4);
             (total = b) = sum_of(values = right, count = 4);
             (a, b)

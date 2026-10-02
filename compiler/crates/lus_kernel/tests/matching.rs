@@ -11,7 +11,7 @@ use lus_core::ids::{CtorId, GlobalId, Lvl, Origin, TermId, TypeConId};
 use lus_core::testing::Arm;
 use lus_kernel::matching::{Fit, fits};
 use lus_kernel::typing::{Context, Local, check_global};
-use lus_kernel::value::{Env, Value, ValueKind};
+use lus_kernel::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
 use lus_kernel::{Kernel, Refusal, Why};
 
 /// What the kernel says of one global of the fixture.
@@ -183,16 +183,61 @@ fn an_equation_no_rule_decides_is_left_open_and_fits() {
     let cx = nats(&fx, 1);
     // `Count(f(n))` for a variable `f` applied: neither a variable nor a
     // constructor, so both constructors are kept.
-    let applied = Value::new(ValueKind::Var(
-        Lvl(0),
-        vec![lus_kernel::value::Elim::App(vec![nat_value(1)])],
-    ));
+    let applied = Value::new(ValueKind::Var(Lvl(0), vec![Elim::App(vec![nat_value(1)])]));
     let ty = Value::new(ValueKind::TypeCon(count.ty, vec![applied]));
     for ctor in [count.at_zero, count.at_succ] {
         match fit(&fx, &cx, &ty, ctor) {
             Fit::Fits(bindings) => assert!(bindings.is_empty()),
             Fit::NoFit => panic!("an open equation keeps the constructor"),
         }
+    }
+}
+
+/// `Count(succ(f(function (x: Nat) { body })))` under [f], where the function
+/// was written under `f` and the field `k` of `at_succ`, so it holds both.
+/// `body` is under them and then `x`.
+fn count_of_applied_function(fx: &mut Fx, count: &Count, body: u32) -> Value {
+    let nat = fx.nat_ty();
+    let x = fx.many("x", nat);
+    let telescope = fx.b.telescope(&[x]);
+    let term = fx.var(body);
+    let held = Env::new().push(Value::var(Lvl(0))).push(Value::var(Lvl(1)));
+    let function = Value::new(ValueKind::Lam(
+        Telescope::of_term(held.clone(), telescope),
+        Closure::Term { env: held, term },
+    ));
+    let applied = Value::new(ValueKind::Var(Lvl(0), vec![Elim::App(vec![function])]));
+    Value::new(ValueKind::TypeCon(count.ty, vec![succ_value(fx, applied)]))
+}
+
+#[test]
+fn a_variable_a_function_holds_and_does_not_read_is_solved() {
+    let mut fx = Fx::new();
+    let count = count(&mut fx);
+    let cx = nats(&fx, 1);
+    // `function (x: Nat) { x }` mentions no variable, whatever was in scope
+    // where it was written: `k := f(function (x: Nat) { x })`.
+    let ty = count_of_applied_function(&mut fx, &count, 0);
+    match fit(&fx, &cx, &ty, count.at_succ) {
+        Fit::Fits(bindings) => {
+            let bound: Vec<Lvl> = bindings.iter().map(|(lvl, _)| *lvl).collect();
+            assert_eq!(bound, vec![Lvl(1)]);
+        }
+        Fit::NoFit => panic!("the equation is solved"),
+    }
+}
+
+#[test]
+fn a_variable_a_function_reads_is_not_solved() {
+    let mut fx = Fx::new();
+    let count = count(&mut fx);
+    let cx = nats(&fx, 1);
+    // `function (x: Nat) { k }` mentions `k`, so `k` against the call of `f`
+    // on it is an equation no rule decides.
+    let ty = count_of_applied_function(&mut fx, &count, 1);
+    match fit(&fx, &cx, &ty, count.at_succ) {
+        Fit::Fits(bindings) => assert!(bindings.is_empty()),
+        Fit::NoFit => panic!("an open equation keeps the constructor"),
     }
 }
 

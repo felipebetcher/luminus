@@ -37,8 +37,9 @@ pub fn no_size(
 
 /// True when a declared type has a size: it is one of the types whose layout
 /// the backend gives, `u64` and `Ref`, one word whatever it points to
-/// (`lang.md` 2.2, 2.10, 3.3), and `Integer` and `Byte` (section 5). Every other declared type is a token or an opaque
-/// type, with no bytes the program handles.
+/// (`lang.md` 2.2, 2.10, 3.3), `Integer` and `Byte`, and `Thread`, the
+/// address of the block of a thread (section 5). Every other declared type
+/// is a token or an opaque type, with no bytes the program handles.
 pub fn in_table(kernel: &Kernel, id: GlobalId) -> bool {
     let builtins = kernel.signature.builtins();
     let id = Some(id);
@@ -46,6 +47,7 @@ pub fn in_table(kernel: &Kernel, id: GlobalId) -> bool {
         || builtins.ref_type == id
         || builtins.integer == id
         || builtins.byte == id
+        || builtins.thread == id
 }
 
 /// True when a field or a binder of type `ty`, with `written` at the head of

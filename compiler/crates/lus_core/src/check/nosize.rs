@@ -678,7 +678,7 @@ impl Matcher {
 }
 
 /// Rule 1: a declared type has a size when it is in the backend's table,
-/// `Integer` and `Ref`, and none otherwise (`lang.md` 2.2, 3.3). `Str` is not
+/// `Integer`, `Ref` and `Thread`, and none otherwise (`lang.md` 2.2, 3.3). `Str` is not
 /// in it: it has no size of its own, and its bytes are held behind a `Ref`.
 /// A definition that is stuck never unfolds, so nothing of it can be
 /// read.
@@ -706,7 +706,8 @@ fn integer(cx: &Cx, ty: &Value, id: GlobalId, rec: u32) -> Result<NoSize, CoreEr
 /// Whether a declared type is one the backend lays out (`lang.md` 2.2). A
 /// `Ref(T)` is one word, whatever it points to, `Integer` is the former
 /// of the integer types, each of the size of its width, and `Byte` is one
-/// byte (section 5).
+/// byte. A `Thread(R)` is one word too, the address of the block of the
+/// thread (`lang.md` section 5).
 pub fn in_table(cx: &Cx, id: GlobalId) -> bool {
     let builtins = cx.signature().builtins();
     builtins.u64_type == Some(id)
@@ -714,6 +715,7 @@ pub fn in_table(cx: &Cx, id: GlobalId) -> bool {
         || builtins.ptr == Some(id)
         || builtins.ref_type == Some(id)
         || builtins.byte == Some(id)
+        || builtins.thread == Some(id)
 }
 
 /// Rule 2: a tuple type has no size when every runtime field has none. A
