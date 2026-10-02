@@ -494,3 +494,62 @@ fn the_move_to_the_bytes_reads_the_fact_that_was_stated() {
         out.dump
     );
 }
+
+/// Two accesses to cells of `u64` beside a goal that names both addresses,
+/// with the parts each access is held at.
+fn two_cells(left: &str, right: &str, goal: &str) -> String {
+    format!(
+        "pub probe = function (p: Ref(u64), q: Ref(u64), x: 0 u64, y: 0 u64,\n\
+         \x20                    left: {left}, right: {right})\n\
+         \x20   -> (fact: {goal}, left, right) {{\n\
+         \x20   fact: {goal} = _;\n\
+         \x20   (fact)\n\
+         }};\n"
+    )
+}
+
+/// Two whole accesses are at two addresses (`apart`): a goal that names
+/// both is decided by the fact, in either order.
+#[test]
+fn two_whole_accesses_are_at_two_addresses() {
+    for goal in ["Not(Eq(p, q))", "Not(Eq(q, p))"] {
+        let held = run(&two_cells("Access(p, x)", "Access(q, y)", goal));
+        assert_eq!(held.errors, Vec::new(), "{}", held.dump);
+        assert_eq!(held.dump.matches("= apart(u64").count(), 1, "{}", held.dump);
+    }
+}
+
+/// With the second access only mentioned, or with two halves, whose parts
+/// do not sum above 1, nothing says that the addresses differ.
+#[test]
+fn two_addresses_are_not_apart_without_two_parts_above_one() {
+    let goal = "Not(Eq(p, q))";
+    for (left, right) in [
+        ("Access(p, x)", "0 Access(q, y)"),
+        ("Access(p, x, 1/2)", "Access(q, y, 1/2)"),
+    ] {
+        let bare = run(&two_cells(left, right, goal));
+        assert_eq!(codes(&bare), ["LUS3002"], "{:?}", bare.errors);
+        assert!(!bare.dump.contains("= apart("), "{}", bare.dump);
+    }
+}
+
+/// A goal that names neither address states no pair.
+#[test]
+fn a_goal_that_names_no_address_states_no_pair() {
+    let out = run(&two_cells("Access(p, x)", "Access(q, y)", "Le(0, 1)"));
+    assert_eq!(out.errors, Vec::new(), "{}", out.dump);
+    assert!(!out.dump.contains("= apart("), "{}", out.dump);
+}
+
+/// Two accesses at one address hold one content (`agree`), and with the
+/// second only mentioned nothing says so.
+#[test]
+fn two_accesses_at_one_address_hold_one_content() {
+    let goal = "Eq(.Init(x), .Init(y), T = Content(u64))";
+    let held = run(&two_cells("Access(p, x, 1/2)", "Access(p, y, 1/2)", goal));
+    assert_eq!(held.errors, Vec::new(), "{}", held.dump);
+    assert_eq!(held.dump.matches("= agree(u64").count(), 1, "{}", held.dump);
+    let bare = run(&two_cells("Access(p, x, 1/2)", "0 Access(p, y, 1/2)", goal));
+    assert_eq!(codes(&bare), ["LUS3002"], "{:?}", bare.errors);
+}

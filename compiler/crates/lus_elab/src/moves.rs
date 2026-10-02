@@ -193,6 +193,16 @@ pub enum Kind {
         /// The fact, which is a local.
         frozen: Token,
     },
+    /// A fact of two tokens is stated: the call takes both and gives both
+    /// back with the fact (`lang.md` 4.6).
+    Pair {
+        /// Which fact.
+        fact: crate::facts::PairFact,
+        /// The two tokens.
+        left: Token,
+        /// The second.
+        right: Token,
+    },
     /// The access to a cell is taken as the access to its bytes
     /// (`lang.md` 4.6).
     AsBytes {
@@ -234,7 +244,7 @@ impl Move {
             Kind::MendArray { .. } | Kind::MendDevice { .. } => Vec::new(),
             Kind::Mend { shell, .. } => vec![shell],
             Kind::Thaw { frozen } => vec![frozen],
-            Kind::Join { left, right } => vec![left, right],
+            Kind::Join { left, right } | Kind::Pair { left, right, .. } => vec![left, right],
         }
     }
 
@@ -412,6 +422,9 @@ fn write_move(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> E
             split(ctx, made, token, Some((part, rest)), expected, body)
         }
         Kind::Join { left, right } => join(ctx, made, left, right, expected, body),
+        Kind::Pair { fact, left, right } => {
+            crate::facts::state_pair(ctx, made.at, *fact, (left, right), expected, body)
+        }
         Kind::Spread { token } => {
             let spread = ctx.cx().signature().builtins().spread;
             one_token(ctx, made, token, (spread, "spread"), &[], expected, body)

@@ -11,10 +11,18 @@
 //! token that a write or a move gives back at the same address says nothing
 //! new of where it is placed.
 
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
 use lus_core::arith::layout::{Layout, layout};
 use lus_core::arith::rational::Rational;
+use lus_core::class::Class4;
+use lus_core::ids::Mark;
 use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId};
+use lus_core::strict::variables_named;
 use lus_core::value::{FormValue, Head, Value};
+use lus_diag::codes;
+use lus_diag::diagnostic::Diagnostic;
 
 use crate::call::{Entry, apply_named, converts_as_is};
 use crate::ctx::{Ctx, LocalKind};
@@ -63,6 +71,8 @@ pub struct Declared {
     placed: Option<GlobalId>,
     bounded: Option<GlobalId>,
     below_frozen: Option<GlobalId>,
+    apart: Option<GlobalId>,
+    agree: Option<GlobalId>,
     /// `address` and `Aligned` of `memory.lus`, which the facts of `placed`
     /// speak of.
     address: Option<GlobalId>,
@@ -76,6 +86,12 @@ pub struct Declared {
     /// Whether the next tuple that is taken apart states nothing: it is
     /// what a call that states a fact gives, or what `thaw` gives.
     quiet: bool,
+    /// The pairs of tokens a fact was not stated of, since what it asks is
+    /// not decided: the two locals and the function.
+    declined_pairs: Vec<(u64, u64, GlobalId)>,
+    /// The variables that the type of a hypothesis names, by which local of
+    /// the run it is.
+    named: BTreeMap<u64, Rc<[Lvl]>>,
 }
 
 /// One fact that was stated: the token its call gave back, which is in
@@ -99,6 +115,8 @@ impl Declared {
             "placed" => self.placed = Some(id),
             "bounded" => self.bounded = Some(id),
             "below_frozen" => self.below_frozen = Some(id),
+            "apart" => self.apart = Some(id),
+            "agree" => self.agree = Some(id),
             "address" => self.address = Some(id),
             "Aligned" => self.aligned = Some(id),
             _ => {}
@@ -133,6 +151,8 @@ impl Declared {
             &mut self.placed,
             &mut self.bounded,
             &mut self.below_frozen,
+            &mut self.apart,
+            &mut self.agree,
             &mut self.address,
             &mut self.aligned,
         ] {
@@ -607,4 +627,399 @@ pub fn placed_here(ctx: &mut Ctx, token: Lvl, cell: &Value, at: &Value) {
         function,
         of: vec![cell.clone(), at.clone()],
     });
+}
+
+// ---- the facts of two tokens ------------------------------------------------
+
+/// A fact of two tokens (`lang.md` 4.6).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PairFact {
+    /// `apart`: two accesses whose parts sum above 1 are at two addresses.
+    Apart,
+    /// `agree`: two accesses at one address hold one content.
+    Agree,
+}
+
+impl PairFact {
+    fn name(self) -> &'static str {
+        match self {
+            PairFact::Apart => "apart",
+            PairFact::Agree => "agree",
+        }
+    }
+
+    fn function(self, declared: &Declared) -> Option<GlobalId> {
+        match self {
+            PairFact::Apart => declared.apart,
+            PairFact::Agree => declared.agree,
+        }
+    }
+}
+
+/// An access in scope that a fact of two tokens may take.
+struct Held {
+    root: Lvl,
+    steps: Vec<(u32, Name)>,
+    pushed: u64,
+    cell: Value,
+    at: Value,
+    content: Value,
+}
+
+/// The accesses in scope that nothing used and that a call may take: one
+/// the source reaches only by a path through a name stays under that path,
+/// and what `thaw` gave is frozen again as it is.
+fn accesses(ctx: &mut Ctx) -> Elab<Vec<Held>> {
+    let Some(access) = ctx.cx().signature().builtins().access else {
+        return Ok(Vec::new());
+    };
+    let thawed: Vec<Lvl> = crate::memory::thawed(ctx)
+        .iter()
+        .map(|one| one.part)
+        .collect();
+    let mut under_a_name = Vec::new();
+    for local in ctx.locals() {
+        if let (Some(_), LocalKind::Defined(value)) = (local.sym, &local.kind) {
+            fields_of(value, &mut under_a_name, 0);
+        }
+    }
+    let mut found = Vec::new();
+    for token in unspent(ctx)? {
+        if under_a_name.contains(&token.root) {
+            continue;
+        }
+        let Some(local) = ctx.local_at(token.root) else {
+            continue;
+        };
+        if local.sym.is_some() && !token.steps.is_empty() {
+            continue;
+        }
+        let pushed = local.pushed();
+        let Some(args) = arguments_of(ctx, &token.ty, access, 4)? else {
+            continue;
+        };
+        let [cell, at, content, part] = args.as_slice() else {
+            continue;
+        };
+        if let Value::Rigid(Head::Var(part), _) = ctx.force(part)?
+            && thawed.contains(&part)
+        {
+            continue;
+        }
+        found.push(Held {
+            root: token.root,
+            steps: token.steps,
+            pushed,
+            cell: cell.clone(),
+            at: at.clone(),
+            content: content.clone(),
+        });
+    }
+    Ok(found)
+}
+
+/// Which fact holds of two accesses, what it speaks of, and what a problem
+/// names to read it: for each token, the values whose variables it has to
+/// mention.
+type Reading = (PairFact, Vec<Value>, Vec<Value>, Vec<Value>);
+
+fn reading(ctx: &mut Ctx, left: &Held, right: &Held) -> Elab<Option<Reading>> {
+    if converts_as_is(ctx, &left.at, &right.at)? {
+        // Two accesses at one address: the fact is of their contents, and
+        // says nothing where they are one already.
+        if !converts_as_is(ctx, &left.cell, &right.cell)?
+            || converts_as_is(ctx, &left.content, &right.content)?
+        {
+            return Ok(None);
+        }
+        return Ok(Some((
+            PairFact::Agree,
+            vec![left.at.clone(), left.content.clone(), right.content.clone()],
+            vec![left.content.clone()],
+            vec![right.content.clone()],
+        )));
+    }
+    if !converts_as_is(ctx, &left.cell, &right.cell)? {
+        return Ok(None);
+    }
+    Ok(Some((
+        PairFact::Apart,
+        vec![left.at.clone(), right.at.clone()],
+        vec![left.at.clone()],
+        vec![right.at.clone()],
+    )))
+}
+
+/// The variables that these values name.
+fn levels_of(ctx: &mut Ctx, values: &[Value]) -> Elab<Vec<Lvl>> {
+    let depth = ctx.depth();
+    let mut found = Vec::new();
+    for value in values {
+        let term = ctx.quote(value)?;
+        for ix in variables_named(ctx.cx(), term)? {
+            if let Some(level) = Lvl::of_index(depth, lus_core::ids::Ix(ix)) {
+                found.push(level);
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    Ok(found)
+}
+
+/// The variables that a problem with this goal names (`lang.md` 4.6): the
+/// ones of the goal, and the ones of each hypothesis in scope that the
+/// checker did not state of a token.
+fn named_by(ctx: &mut Ctx, goal: &Value) -> Elab<Vec<Lvl>> {
+    let mut found = levels_of(ctx, std::slice::from_ref(goal))?;
+    let locals: Vec<(u64, Value)> = ctx
+        .locals()
+        .iter()
+        .filter(|local| local.kind.binds() && !local.tracked)
+        .filter(|local| !matches!(local.anonymous, Some(Anonymous::Token(_))))
+        // A binding the checker made for itself is no hypothesis: it has
+        // no name and comes from nowhere a hole lists.
+        .filter(|local| local.sym.is_some() || local.anonymous.is_some())
+        .filter(|local| {
+            local.anonymous.is_some()
+                || local.mark == Some(Mark::Erased)
+                || matches!(crate::roles::class_here(ctx, &local.ty), Ok(Class4::Zero))
+        })
+        .map(|local| (local.pushed(), local.ty.clone()))
+        .collect();
+    for (pushed, ty) in locals {
+        let known = ctx.token_facts().named.get(&pushed).cloned();
+        let levels = match known {
+            Some(levels) => levels,
+            None => {
+                let levels: Rc<[Lvl]> = levels_of(ctx, std::slice::from_ref(&ty))?.into();
+                ctx.token_facts_mut().named.insert(pushed, levels.clone());
+                levels
+            }
+        };
+        found.extend(levels.iter().copied());
+    }
+    found.sort();
+    found.dedup();
+    Ok(found)
+}
+
+/// Stops the statement where a problem with this goal reads a fact of two
+/// tokens in scope that is not stated yet (`lang.md` 4.6): the problem
+/// names what the fact speaks of in each token. The call is then written in
+/// front of the statement, which is elaborated again under it.
+pub fn pairs_read(ctx: &mut Ctx, goal: &Value, origin: Origin) -> Elab<()> {
+    let declared = ctx.token_facts();
+    if declared.apart.is_none() && declared.agree.is_none() {
+        return Ok(());
+    }
+    if crate::memory::is_moving(ctx)
+        || !ctx.waiting_requests().is_empty()
+        || !crate::tokens::holds_any(ctx)
+    {
+        return Ok(());
+    }
+    let held = accesses(ctx)?;
+    if held.len() < 2 {
+        return Ok(());
+    }
+    let mut named: Option<Vec<Lvl>> = None;
+    for (number, left) in held.iter().enumerate() {
+        for right in held.iter().skip(number.saturating_add(1)) {
+            let Some((fact, of, first, second)) = reading(ctx, left, right)? else {
+                continue;
+            };
+            let Some(function) = fact.function(ctx.token_facts()) else {
+                continue;
+            };
+            if ctx
+                .token_facts()
+                .declined_pairs
+                .contains(&(left.pushed, right.pushed, function))
+                || in_scope(ctx, function, &of)?
+            {
+                continue;
+            }
+            let mut asked = levels_of(ctx, &first)?;
+            asked.extend(levels_of(ctx, &second)?);
+            if named.is_none() {
+                named = Some(named_by(ctx, goal)?);
+            }
+            let known = named.as_deref().unwrap_or_default();
+            if !asked.iter().all(|level| known.contains(level)) {
+                continue;
+            }
+            let loc = ctx.loc(origin);
+            return Err(ElabError::Move(Box::new(crate::moves::Move {
+                kind: crate::moves::Kind::Pair {
+                    fact,
+                    left: crate::moves::Token {
+                        root: left.root,
+                        steps: left.steps.clone(),
+                    },
+                    right: crate::moves::Token {
+                        root: right.root,
+                        steps: right.steps.clone(),
+                    },
+                },
+                at: origin,
+                binder: fact.name().to_string(),
+                otherwise: Diagnostic::new(
+                    codes::CONTENT_SPLIT_TOO_OFTEN,
+                    loc,
+                    "the facts of the tokens in scope are more than the checker states in front of one statement",
+                ),
+            })));
+        }
+    }
+    Ok(())
+}
+
+/// The proof of a goal that the scope decides, as an entry of a call.
+fn decided(ctx: &mut Ctx, goal: Value, origin: Origin) -> Elab<Option<(TermId, Value)>> {
+    Ok(match ctx.ask(&goal, origin)? {
+        Asked::Proved(proof) => Some((proof, goal)),
+        Asked::Refuted(_) | Asked::Waits(_) => None,
+    })
+}
+
+/// What `body` makes, with one fact of two tokens stated in front of it:
+/// the call takes both and gives both back under their names, with the
+/// fact. Where what the call asks is not decided, nothing is stated, and
+/// the pair is not asked again.
+pub fn state_pair(
+    ctx: &mut Ctx,
+    origin: Origin,
+    fact: PairFact,
+    (left, right): (&crate::moves::Token, &crate::moves::Token),
+    expected: &Value,
+    body: Rest<'_>,
+) -> Elab<TermId> {
+    let Some(function) = fact.function(ctx.token_facts()) else {
+        return body(ctx);
+    };
+    let builtins = *ctx.cx().signature().builtins();
+    let pushed = |ctx: &Ctx, token: &crate::moves::Token| {
+        ctx.local_at(token.root).map(|local| local.pushed())
+    };
+    let (Some(access), Some(left_pushed), Some(right_pushed)) =
+        (builtins.access, pushed(ctx, left), pushed(ctx, right))
+    else {
+        return body(ctx);
+    };
+    let checkpoint = ctx.checkpoint();
+    let changes = ctx.changes_mark();
+    let called = (|ctx: &mut Ctx| {
+        let (left_path, _, left_ty) = at_path(ctx, left.root, &left.steps, origin)?;
+        let (right_path, _, right_ty) = at_path(ctx, right.root, &right.steps, origin)?;
+        let (Some(one), Some(other)) = (
+            arguments_of(ctx, &left_ty, access, 4)?,
+            arguments_of(ctx, &right_ty, access, 4)?,
+        ) else {
+            return Ok(None);
+        };
+        let ([cell, at, x, p], [_, to, y, q]) = (one.as_slice(), other.as_slice()) else {
+            return Ok(None);
+        };
+        let mut entries: Vec<(&str, Entry)> = Vec::new();
+        let mut of = vec![at.clone(), to.clone()];
+        if fact == PairFact::Agree {
+            of = vec![at.clone(), x.clone(), y.clone()];
+        }
+        if fact != PairFact::Agree {
+            let (Some(part_lt), Some(part_sum)) = (builtins.part_lt, builtins.part_sum) else {
+                return Ok(None);
+            };
+            // The two parts are written: the proof is of their sum, which
+            // no unknown stands in.
+            let Some(part) = builtins.part else {
+                return Ok(None);
+            };
+            let part_term = ctx.add(lus_core::term::Term::Global(part), origin);
+            let part_ty = ctx.eval(part_term)?;
+            for (name, value) in [("p", p), ("q", q)] {
+                entries.push((name, Entry::Term(ctx.quote(value)?, part_ty.clone())));
+            }
+            let sum = applied(ctx, part_sum, vec![p.clone(), q.clone()])?;
+            let one = lus_core::eval::form_value(FormValue::Part(Rational::one()));
+            let goal = applied(ctx, part_lt, vec![one, sum])?;
+            let Some((proof, goal)) = decided(ctx, goal, origin)? else {
+                return Ok(None);
+            };
+            entries.push(("above", Entry::Term(proof, goal)));
+        }
+        let Some((proof, goal)) = sized(ctx, cell, origin)? else {
+            return Ok(None);
+        };
+        entries.push(("sized", Entry::Term(proof, goal)));
+        entries.push(("left", Entry::Term(left_path, left_ty)));
+        entries.push(("right", Entry::Term(right_path, right_ty)));
+        let floor = ctx.request_floor();
+        let called = apply_named(ctx, function, &entries, origin, fact.name())?;
+        settle_statement(ctx, floor)?;
+        let loc = ctx.loc(origin);
+        used_by(ctx, left_path, loc, fact.name());
+        used_by(ctx, right_path, loc, fact.name());
+        Ok::<_, ElabError>(Some((called, of)))
+    })(ctx);
+    let (called, of) = match called {
+        Ok(Some(called)) => called,
+        Ok(None) | Err(_) => {
+            ctx.rewind(checkpoint);
+            ctx.changes_back(changes);
+            ctx.token_facts_mut()
+                .declined_pairs
+                .push((left_pushed, right_pushed, function));
+            return body(ctx);
+        }
+    };
+    let callee = fact.name();
+    let places = [
+        path_text(ctx, left.root, &left.steps),
+        path_text(ctx, right.root, &right.steps),
+    ];
+    let names: Vec<_> = [left, right]
+        .iter()
+        .map(|token| match token.steps.is_empty() {
+            true => ctx.local_at(token.root).and_then(|local| local.sym),
+            false => None,
+        })
+        .collect();
+    let name = ctx.made_name(&format!("{callee}({}, {})", places[0], places[1]));
+    let labels = places.to_vec();
+    quiet(ctx);
+    with_tuple(
+        ctx,
+        (called.term, called.result.clone()),
+        name,
+        origin,
+        expected,
+        Some(&labels),
+        &mut |ctx, levels| {
+            let [first, second, stated] = levels.as_slice() else {
+                return body(ctx);
+            };
+            if let Some(pushed) = ctx.local_at(*first).map(|local| local.pushed()) {
+                ctx.token_facts_mut().stated.push(Stated {
+                    level: *first,
+                    pushed,
+                    function,
+                    of: of.clone(),
+                });
+            }
+            // Every hole reads a fact of two tokens.
+            ctx.set_anonymous_at(*stated, Anonymous::Token(Spoken::Value));
+            if let Some(tuple) = first.0.checked_sub(1).map(Lvl)
+                && ctx.local_at(tuple).is_some_and(|local| local.name == name)
+            {
+                ctx.set_anonymous_at(tuple, Anonymous::Token(Spoken::Value));
+            }
+            for (token, sym) in [first, second].into_iter().zip(&names) {
+                if let Some(sym) = sym {
+                    ctx.reached_by(*token, *sym);
+                }
+            }
+            body(ctx)
+        },
+    )
 }
