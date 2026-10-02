@@ -1043,8 +1043,8 @@ pub enum Builtin {
 }
 
 /// Fills `Builtins` when the definition being elaborated is one of the names
-/// the checker knows, in `std.prelude`, `std.machine`, `std.effects` or
-/// `std.memory` and in no other module.
+/// the checker knows, in the module of the library that declares it and in
+/// no other.
 pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
     let Some(definition) = ctx.definition().copied() else {
         return;
@@ -1095,6 +1095,20 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.prelude", "depth", Builtin::Global(id)) => builtins.depth = Some(id),
         ("std.invariant", "Mask", Builtin::Global(id)) => builtins.mask = Some(id),
         ("std.invariant", "Invariant", Builtin::Global(id)) => builtins.invariant = Some(id),
+        // What the rule of an atomic invariant reads (`lang.md` 4.8): the
+        // `Opened`, the kind, the instructions of `lang.md` 4.10 and
+        // `resolve`, which stands beside one.
+        ("std.invariant", "Opened", Builtin::Global(id)) => builtins.opened = Some(id),
+        ("std.invariant", "Kind", Builtin::Type(id)) => builtins.kind = Some(id),
+        ("std.atomic", "load", Builtin::Global(id)) => builtins.instructions[0] = Some(id),
+        ("std.atomic", "store", Builtin::Global(id)) => builtins.instructions[1] = Some(id),
+        ("std.atomic", "compare_exchange", Builtin::Global(id)) => {
+            builtins.instructions[2] = Some(id);
+        }
+        ("std.atomic", "fetch_add", Builtin::Global(id)) => builtins.instructions[3] = Some(id),
+        ("std.atomic", "fetch_sub", Builtin::Global(id)) => builtins.instructions[4] = Some(id),
+        ("std.atomic", "fence", Builtin::Global(id)) => builtins.instructions[5] = Some(id),
+        ("std.prophecy", "resolve", Builtin::Global(id)) => builtins.resolve = Some(id),
         ("std.trade", "Trade", Builtin::Global(id)) => builtins.trade = Some(id),
         ("std.prelude", "Nat", Builtin::Type(id)) => builtins.nat = Some(id),
         ("std.prelude", "add", Builtin::Global(id)) => builtins.add = Some(id),

@@ -743,6 +743,9 @@ fn code_of(code: CheckCode) -> Code {
         CheckCode::CellUsedWhileLent => codes::CELL_USED_WHILE_LENT,
         CheckCode::LeavesItsFrame => codes::LEAVES_ITS_FRAME,
         CheckCode::ActionNotInCode => codes::ACTION_WHERE_NOTHING_IS_COUNTED,
+        CheckCode::MoreThanOneInstruction => {
+            codes::MORE_THAN_ONE_INSTRUCTION_UNDER_AN_ATOMIC_INVARIANT
+        }
         CheckCode::CapturesAFact => codes::CAPTURES_A_FACT_NOT_OBJECTIVE,
         CheckCode::NoPlace | CheckCode::ContentDiffers | CheckCode::AccessNotWhole => {
             unreachable!("the elaborator writes no built-in form of memory yet")
@@ -807,6 +810,11 @@ fn message(ctx: &Ctx, error: &CheckError) -> String {
                 "nothing says that the type of `{name}` is objective: the lambda takes it as a binder, or a fact `Objective` of its type is in scope"
             ),
         };
+    }
+    // The title says the rule, and the message what broke it (`lang.md`
+    // 4.8).
+    if error.code == CheckCode::MoreThanOneInstruction {
+        return value("statement").unwrap_or_default();
     }
     if error.code == CheckCode::MarkMissing {
         return match (value("binder"), value("class")) {

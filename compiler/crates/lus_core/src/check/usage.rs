@@ -56,12 +56,18 @@
 //! once, and the frame mark once, by the end of the cell and nowhere else.
 //! So the cell ends in the body of its binding (`lang.md` 2.10).
 //!
+//! The walk also writes down what the rule of an atomic invariant reads
+//! (`lang.md` 4.8): which calls run, which take or give an `Opened`, which
+//! `match` branches on a value in the program. `check::atomic` follows the
+//! body in the order it runs with that, once the count is done.
+//!
 //! Nothing here changes a term. Types come from `check::typing`, which adds
 //! the nodes it has to write, and one depth count goes through the walk and
 //! through every call into `typing` and `ends`, so a term nested past
 //! `MAX_DEPTH` is `CoreError::TooDeep` and never a deep stack.
 
 use super::action::{binds_a_new_value, call_in_erased};
+use super::atomic::{self, Binder, Call, Runs, Seen, Taken, is_opened};
 use super::count::{Count, How, Limit, Tree, Uses, class_times, held_in};
 use super::ends::{global_may_not_end, runtime_may_not_end_at, term_may_not_end_at};
 use super::erased::is_zero_function;
@@ -72,7 +78,7 @@ use super::typing::{Locals, class_at, enter_branch_at, field_type_at, held_at, l
 use super::{CheckCode, CheckError, CheckInfo, Datum, Kind};
 use crate::class::{self, Class4, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, close_body, eval_at, force_at, open_telescope, project_at};
+use crate::eval::{Cx, OpenBinder, close_body, eval_at, force_at, open_telescope, project_at};
 use crate::ids::{Class, FixId, FormId, GlobalId, Ix, LetId, Lvl, Mark, MatchId, Name, Origin};
 use crate::ids::{PlaceId, TelescopeId, TermId};
 use crate::level::LevelGraph;
@@ -232,6 +238,7 @@ fn check_typed(
         walk.expected = Some(eval_at(walk.cx, &Env::empty(), ty, 0)?);
     }
     let counted = walk.count(body, Class::Many, 0);
+    let seen = std::mem::take(&mut walk.seen);
     let mut errors = walk.errors;
     // The walk says which variables are in the program as it goes under
     // their binders; none is left in scope when it is done.
@@ -243,6 +250,9 @@ fn check_typed(
         for error in super::lends::check_body(cx, levels, cycle, body)? {
             errors.push(UsageError { error, kind: None });
         }
+    }
+    for error in atomic::check(cx, levels, &seen, body)? {
+        errors.push(UsageError { error, kind: None });
     }
     Ok(errors)
 }
@@ -350,6 +360,9 @@ struct Walk<'a> {
     /// Whether the walk stands at the frame mark an `End` takes: the one
     /// place where the frame mark of a cell is used (`lang.md` 2.10).
     ending: bool,
+    /// What the rule of an atomic invariant reads of this body (`lang.md`
+    /// 4.8).
+    seen: Seen,
 }
 
 impl<'a> Walk<'a> {
@@ -367,6 +380,7 @@ impl<'a> Walk<'a> {
             tracked: false,
             expected: None,
             ending: false,
+            seen: Seen::default(),
         }
     }
 
@@ -633,7 +647,7 @@ impl<'a> Walk<'a> {
                 self.erased_position(term, next)?;
                 Ok(Flow::Normal)
             }
-            Term::App(fun, args) => self.app(fun, args, scale, next),
+            Term::App(fun, args) => self.app(term, (fun, args), scale, next),
             Term::Tuple(ty, fields) => {
                 self.tuple(ty, fields, scale, next)?;
                 Ok(Flow::Normal)
@@ -1056,8 +1070,8 @@ impl<'a> Walk<'a> {
     /// the arguments of such a call (`lang.md` 2.14).
     fn app(
         &mut self,
-        fun: TermId,
-        args: Range<TermId>,
+        term: TermId,
+        (fun, args): (TermId, Range<TermId>),
         scale: Class,
         rec: u32,
     ) -> Result<Flow, CoreError> {
@@ -1085,6 +1099,7 @@ impl<'a> Walk<'a> {
         // parameter, or a loop of no state, which is called where it is
         // written and whose name stands for its result.
         if args.is_empty() {
+            self.see_call(term, fun, None, rec)?;
             return Ok(Flow::Normal);
         }
         let builds = matches!(self.cx.store().term(fun), Some(Term::Ctor(_)));
@@ -1120,7 +1135,154 @@ impl<'a> Walk<'a> {
             };
             self.count_as(*arg, position, &binder.ty, rec)?;
         }
+        if !builds && self.watches() {
+            let result = close_body(self.cx, &closure, &values, rec)?;
+            self.see_call(term, fun, Some((kind, &opened, result)), rec)?;
+        }
         Ok(Flow::Normal)
+    }
+
+    /// Whether the rule of an atomic invariant reads anything where the
+    /// walk stands (`lang.md` 4.8): the library declares `Opened`, and the
+    /// function runs.
+    fn watches(&self) -> bool {
+        !self.tracked && self.cx.signature().builtins().opened.is_some()
+    }
+
+    /// Writes down a call for the rule of an atomic invariant (`lang.md`
+    /// 4.8): what it is at runtime, the `Opened` its binders take, and the
+    /// `Opened` its result gives. `typed` is the kind of the callee, its
+    /// binders and its result, for a call with arguments.
+    fn see_call(
+        &mut self,
+        term: TermId,
+        fun: TermId,
+        typed: Option<(PiClass, &[OpenBinder], Value)>,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        if !self.watches() {
+            return Ok(());
+        }
+        let kind = typed.as_ref().map(|(kind, _, _)| *kind);
+        let Some(runs) = self.runs(fun, kind)? else {
+            return Ok(());
+        };
+        let mut takes = Vec::new();
+        let mut gives = Vec::new();
+        if let Some((_, binders, result)) = typed {
+            let depth = self.locals.depth();
+            for binder in binders {
+                if is_opened(self.cx, &binder.ty, rec)? {
+                    takes.push((binder.ty.clone(), depth));
+                }
+            }
+            gives = self.opened_in(&result, rec)?;
+        }
+        self.seen.any = self.seen.any || !takes.is_empty() || !gives.is_empty();
+        let origin = self.origin_of(term);
+        let origin = match origin.is_checker() {
+            true => self.standing,
+            false => origin,
+        };
+        let call = Call {
+            origin,
+            runs,
+            takes,
+            gives,
+        };
+        self.seen.calls.insert(term, call);
+        Ok(())
+    }
+
+    /// What a call is at runtime, for the rule of an atomic invariant
+    /// (`lang.md` 4.8). Nothing for a loop, which is a `Fix` applied where
+    /// it is written and is no call.
+    fn runs(&mut self, fun: TermId, kind: Option<PiClass>) -> Result<Option<Runs>, CoreError> {
+        let builtins = *self.cx.signature().builtins();
+        let silent = matches!(kind, Some(PiClass::Tracked | PiClass::Zero));
+        Ok(Some(
+            match self.cx.store().term(fun).ok_or(CoreError::BadId)? {
+                Term::Fix(_) => return Ok(None),
+                Term::Ctor(_) | Term::TypeCon(_) => Runs::Nothing,
+                Term::Global(id) if builtins.instructions.contains(&Some(id)) => Runs::Instruction,
+                // `resolve` runs and compiles to nothing.
+                Term::Global(id) if builtins.resolve == Some(id) => Runs::Nothing,
+                // A function with no code is no instruction; one that may
+                // not end runs whatever its type says (`lang.md` 1.2).
+                Term::Global(id) => {
+                    let no_code = erased_global(self.info, id)
+                        || (!global_may_not_end(self.info, id) && is_zero_function(self.cx, id)?);
+                    match no_code {
+                        true => Runs::Nothing,
+                        false => Runs::Call,
+                    }
+                }
+                _ if silent => Runs::Nothing,
+                // With no argument, the name of a loop or of a local
+                // function is a jump to it; any other name stands for a
+                // value.
+                Term::Var(ix) if kind.is_none() => {
+                    let code = (self.slots.len().checked_sub(ix.0 as usize + 1))
+                        .and_then(|level| self.slots.get(level))
+                        .is_some_and(|slot| slot.code);
+                    match code {
+                        true => Runs::Call,
+                        false => Runs::Nothing,
+                    }
+                }
+                _ => Runs::Call,
+            },
+        ))
+    }
+
+    /// The type of each `Opened` of an `.Atomic` or a `.Sequential`
+    /// invariant that a result gives: the result itself, or a field of the
+    /// tuple it is (`lang.md` 4.8).
+    fn opened_in(&mut self, result: &Value, rec: u32) -> Result<Vec<Value>, CoreError> {
+        if is_opened(self.cx, result, rec)? {
+            return Ok(vec![result.clone()]);
+        }
+        let Value::TupleTy(closure, _) = force_at(self.cx, result.clone(), rec)? else {
+            return Ok(Vec::new());
+        };
+        // The fields stand for themselves: a later field is read under
+        // variables that nothing else names.
+        let width = self.cx.store().telescope_len(closure.telescope);
+        let depth = self.locals.depth().0;
+        let fields: Vec<Value> = (0..width)
+            .map(|at| Value::var(Lvl(depth.saturating_add(at))))
+            .collect();
+        let mut gives = Vec::new();
+        for binder in open_telescope(self.cx, &closure, &fields, rec)? {
+            if is_opened(self.cx, &binder.ty, rec)? {
+                gives.push(binder.ty);
+            }
+        }
+        Ok(gives)
+    }
+
+    /// Writes down a function that runs, with the `Opened` that its binders
+    /// from `here` on bring in (`lang.md` 4.8).
+    fn see_function(&mut self, body: TermId, here: usize, rec: u32) -> Result<(), CoreError> {
+        if !self.watches() {
+            return Ok(());
+        }
+        let mut binders = Vec::new();
+        for at in here..self.locals.len() {
+            let Some(ty) = self.locals.ty(Lvl(count(at))).cloned() else {
+                continue;
+            };
+            if is_opened(self.cx, &ty, rec)? {
+                let origin = self.slots.get(at).map(|slot| slot.origin);
+                binders.push(Binder {
+                    ty,
+                    origin: origin.unwrap_or(self.standing),
+                });
+            }
+        }
+        self.seen.any = self.seen.any || !binders.is_empty();
+        self.seen.functions.insert(body, binders);
+        Ok(())
     }
 
     /// Whether a callee is a value of a tracked function type.
@@ -1702,6 +1864,10 @@ impl<'a> Walk<'a> {
         let here = self.locals.len();
         self.facts_captured((telescope, body), (here, 0), origin, rec)?;
         let classes = self.open_telescope(telescope, origin, rec)?;
+        // An erased function runs nothing.
+        if !matches!(expected, Some((_, PiClass::Zero))) {
+            self.see_function(body, here, rec)?;
+        }
         let saved = self.take_trees(here);
         // The result of the type, at the binders of the lambda.
         let result = match &expected {
@@ -2010,7 +2176,7 @@ impl<'a> Walk<'a> {
         rec: u32,
     ) -> Result<(), CoreError> {
         let data = self.cx.store().fix_data(id).ok_or(CoreError::BadId)?;
-        let classes = self.fix_body(&data, origin, scale, rec)?;
+        let classes = self.fix_body((id, &data), origin, scale, rec)?;
         if data.kind == FixKind::Loop {
             set_loop_marks(self.info, id, classes.into_iter().map(mark_of).collect());
         }
@@ -2041,7 +2207,7 @@ impl<'a> Walk<'a> {
     /// gives the class of each binder.
     fn fix_body(
         &mut self,
-        data: &FixData,
+        (id, data): (FixId, &FixData),
         origin: Origin,
         scale: Class,
         rec: u32,
@@ -2056,6 +2222,12 @@ impl<'a> Walk<'a> {
             self.facts_mentioned((under.saturating_add(1), data.body), (here, 0), origin, rec)?;
         }
         let classes = self.open_telescope(data.telescope, origin, rec)?;
+        if self.watches() {
+            self.seen.fixes.insert(id, origin);
+        }
+        if data.kind == FixKind::Function {
+            self.see_function(data.body, here, rec)?;
+        }
         // The result type stands under the binders, before the name, and is
         // an erased position there.
         self.erased_position(data.result, rec)?;
@@ -2137,6 +2309,16 @@ impl<'a> Walk<'a> {
         // mentioned at runtime at all (`lang.md` 2.2).
         if let Base::Global(global) = path.base {
             self.mention(global, scale, path.base_origin);
+        }
+        // A `match` that at most one constructor fits is a binding with a
+        // pattern, and one on an erased or a tracked value reads nothing:
+        // neither branches on a value in the program (`lang.md` 4.8).
+        if self.watches() {
+            let taken = Taken {
+                origin,
+                branches: class.in_program() && !at_most_one_fits(&data),
+            };
+            self.seen.matches.insert(id, taken);
         }
         self.branches(&data, &path, class, origin, scale, rec)
     }
@@ -2231,6 +2413,9 @@ impl<'a> Walk<'a> {
                 origin,
             };
             let (delta, flow) = self.branch(data, branch, &taking, scale, rec)?;
+            if flow == Flow::Neutral {
+                self.seen.stops.insert(branch.body);
+            }
             let delta = excuse(delta, flow, rec)?;
             joined = Some(fold(joined, delta, stands, rec)?);
             flows = either(flows, flow);
@@ -2242,6 +2427,9 @@ impl<'a> Walk<'a> {
             let stands = self.origin_of(default);
             let saved = self.take_trees(width);
             let flow = self.count(default, scale, rec)?;
+            if flow == Flow::Neutral {
+                self.seen.stops.insert(default);
+            }
             let delta = self.take_trees(width);
             self.put_trees(saved);
             let delta = excuse(delta, flow, rec)?;

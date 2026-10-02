@@ -136,6 +136,23 @@ pub struct Builtins {
     pub mask: Option<GlobalId>,
     /// `Invariant` of `invariant.lus`, the fact of an invariant.
     pub invariant: Option<GlobalId>,
+    /// `Opened` of `invariant.lus`, what `open` gives and `close` takes:
+    /// while one of an `.Atomic` or a `.Sequential` invariant is held, at
+    /// most one atomic instruction runs (`lang.md` 4.8).
+    pub opened: Option<GlobalId>,
+    /// `Kind` of `invariant.lus`, the kind of an invariant.
+    pub kind: Option<TypeConId>,
+    /// Its `Atomic` constructor.
+    pub kind_atomic: Option<CtorId>,
+    /// Its `Sequential` constructor.
+    pub kind_sequential: Option<CtorId>,
+    /// The functions of `atomic.lus` that are one instruction of the target
+    /// each (`lang.md` 4.10): `load`, `store`, `compare_exchange`,
+    /// `fetch_add`, `fetch_sub` and `fence`, in that order.
+    pub instructions: [Option<GlobalId>; 6],
+    /// `resolve` of `prophecy.lus`, which runs and compiles to nothing
+    /// (`lang.md` 4.8).
+    pub resolve: Option<GlobalId>,
     /// `Trade` of `trade.lus`, which records a bound as a `Mask` does.
     pub trade: Option<GlobalId>,
     /// `At` of `atomic.lus`: a type as a thread that has seen a view holds
