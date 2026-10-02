@@ -5,9 +5,9 @@
 //! erased or tracked values, a binding with a pattern that one constructor
 //! fits, at most one atomic instruction (4.10), and `resolve`, which runs
 //! and compiles to nothing. Anything else that runs is refused where it
-//! stands: a second instruction, any other call that runs, a `match` that
-//! more than one constructor fits, a loop, a read or a write of a cell, and
-//! the frame of a local cell.
+//! stands: a second instruction, any other call that runs, a read or a write
+//! of a cell among them (2.10), a `match` that more than one constructor
+//! fits, a loop, and the frame of a local cell.
 //!
 //! One walk over the body of a global does it, in the order the program
 //! runs. A call gives an `Opened` when its result type is one, or a tuple
@@ -281,11 +281,15 @@ impl<'k, 'a> Walk<'k, 'a> {
                 }
                 Ok(())
             }
-            Term::Read(_) => self.runs(*state, at),
-            Term::Write(_, value) => {
-                self.walk(cx, value, scale, state)?;
-                self.runs(*state, at)
-            }
+            // A term that names a cell by a place is of no rule of the
+            // language (`lang.md` 2.10).
+            Term::Read(_)
+            | Term::Write(..)
+            | Term::Place(_)
+            | Term::Ref(..)
+            | Term::Mut(..)
+            | Term::Lend(..)
+            | Term::Val(_) => Err(self.refuse(at, Why::Malformed)),
             Term::List(_, items) => {
                 for &item in store.terms(items) {
                     self.walk(cx, item, scale, state)?;
@@ -298,7 +302,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             Term::Const(_, form) => self.walk(cx, form, scale, state),
             Term::Proj(base, _, _) => self.walk(cx, base, scale, state),
             Term::Meta(_) => Err(self.refuse(at, Why::Meta)),
-            // A name, a literal, a type, a place and a proof run nothing.
+            // A name, a literal, a type and a proof run nothing.
             Term::Var(_)
             | Term::Global(_)
             | Term::TypeCon(_)
@@ -310,12 +314,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             | Term::U64(_)
             | Term::Str(_)
             | Term::Decided(_)
-            | Term::Place(_)
-            | Term::Array(..)
-            | Term::Ref(..)
-            | Term::Mut(..)
-            | Term::Lend(..)
-            | Term::Val(_) => Ok(()),
+            | Term::Array(..) => Ok(()),
             // A function written here runs where it is called. Its body is
             // a function of its own.
             Term::Lam(telescope, body) => self.function(cx, telescope, None, body, at),

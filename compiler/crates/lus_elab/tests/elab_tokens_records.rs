@@ -137,7 +137,7 @@ fn a_field_is_read_and_written_and_the_result_finds_what_it_holds() {
 /// it, the fact of the record is decided again.
 #[test]
 fn a_fact_of_a_record_is_decided_again_after_a_write() {
-    let out = passes_but(
+    let out = passes(
         "a_fact_of_a_record_is_decided_again_after_a_write",
         "pub Counted = type {\n\
          \x20   Counted(count: u64, at: Ref(u64), held: 0 u64, access: Access(at, held), ok: Eq(held, count)),\n\
@@ -149,10 +149,6 @@ fn a_fact_of_a_record_is_decided_again_after_a_write() {
          \x20   mut at.deref = 5;\n\
          \x20   (same = .Refl)\n\
          };\n",
-        // The address was read from a cell, and the kernel does not take
-        // the access at the address the cell held for the access at what
-        // was read. It says so at a term the checker made.
-        &["Mismatch at ``"],
     );
     assert!(
         out.dump.contains("mend(Init(Counted, Counted(5,"),

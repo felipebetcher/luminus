@@ -748,38 +748,6 @@ fn a_copyable_type_over_copyable_fields_passes() {
     copyable_type(false).accepted();
 }
 
-/// `function (g: <class> function (u: u64) -> u64) -> u64 { 0 }` with the
-/// class that says the function type runs because it writes, against the
-/// class its result gives: a function type runs so only with a `mut`
-/// parameter (`lang.md` 2.5), and none of these binders is one.
-fn runs_without_mut(broken: bool) -> Case {
-    let mut fx = Fx::new();
-    let u64 = fx.u64_ty();
-    let u = fx.many("u", u64);
-    let class = if broken {
-        PiClass::Runs
-    } else {
-        PiClass::Computed
-    };
-    let g_ty = fx.b.pi_of(&[u], u64, class);
-    let g_ty = fx.here(g_ty);
-    let g = fx.many("g", g_ty);
-    let zero = fx.u64_lit(0);
-    let f = function(&mut fx, "f", &[g], u64, zero, false);
-    let info = fx.info();
-    fx.case(info, f)
-}
-
-#[test]
-fn a_function_type_said_to_run_with_no_mut_parameter_is_refused() {
-    runs_without_mut(true).refused(Why::Class);
-}
-
-#[test]
-fn a_function_type_of_the_class_its_result_gives_passes() {
-    runs_without_mut(false).accepted();
-}
-
 // ---- a token is held `tracked` (`lang.md` 1.1, 1.2) ---------------------------------
 
 /// `f = function (heap: <0> Heap) -> u64 { spend(heap) }`: a binder that only

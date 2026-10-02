@@ -70,8 +70,6 @@ pub enum E {
     Cut(Box<E>),
     /// The mend to that content, from the shell and the pieces.
     Mend(Box<E>, Box<E>, Vec<E>),
-    /// A read of the cell of the variable of that name, named as a place.
-    ReadCell(String),
     /// A string literal: the address of its bytes.
     Str(String),
     /// The bytes of a string literal.
@@ -512,14 +510,6 @@ impl Fm {
                 let pieces: Vec<TermId> =
                     pieces.iter().map(|piece| self.term(scope, piece)).collect();
                 self.c.b.mend(content, shell, &pieces)
-            }
-            E::ReadCell(name) => {
-                let var = scope.var(b, name);
-                let Some(lus_core::term::Term::Var(ix)) = b.store.term(var) else {
-                    panic!("a variable is no variable");
-                };
-                let place = b.cell(ix.0);
-                b.read(place)
             }
             E::Str(text) => b.str_lit(text),
             E::Bytes(text) => b.str_bytes(text),

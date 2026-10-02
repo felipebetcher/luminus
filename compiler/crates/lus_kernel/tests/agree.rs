@@ -330,15 +330,22 @@ fn vector_tuple(p: &mut Prelude, vect: &Vect) -> TermId {
     p.b.tuple_ty(&[len, data])
 }
 
-/// `u64` and `Str`, known by name.
+/// `u64`, `Str` and `Ref`, known by name.
 fn literals(p: &mut Prelude) {
     let sort = p.b.sort();
     let u64_type =
         p.b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
     let sort = p.b.sort();
     let str_type = p.b.declare("Str", sort);
+    // extern Ref: function (T: Type) -> * Type;
+    let sort = p.b.sort();
+    let t = p.b.erased("T", sort);
+    let many = p.b.sort_of(SortClass::Many);
+    let ref_ty = p.b.pi(&[t], many);
+    let ref_type = p.b.declare("Ref", ref_ty);
     p.b.signature.builtins_mut().u64_type = Some(u64_type);
     p.b.signature.builtins_mut().str_type = Some(str_type);
+    p.b.signature.builtins_mut().ref_type = Some(ref_type);
 }
 
 // ---- typing -----------------------------------------------------------------------

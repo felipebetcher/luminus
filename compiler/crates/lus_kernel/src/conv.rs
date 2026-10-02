@@ -20,7 +20,7 @@ use lus_core::term::Unfold;
 use num_bigint::BigUint;
 
 use crate::eval::{self, begin, binder_type, binders, end, enter, fresh, leave, open, whnf};
-use crate::value::{Closure, Elim, Env, MemoryHead, PlaceValue, Telescope, Value, ValueKind};
+use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
 /// True when `left` and `right`, under `depth` variables, are convertible.
@@ -221,15 +221,15 @@ fn structural(
                 return Ok(found);
             }
             let inner = deeper(depth, vars.len());
-            let body = eval::open_call(kernel, one, c, &vars, Origin::CHECKER)?;
-            let other_body = eval::open_call(kernel, other, d, &vars, Origin::CHECKER)?;
+            let body = eval::open(kernel, c, &vars, Origin::CHECKER)?;
+            let other_body = eval::open(kernel, d, &vars, Origin::CHECKER)?;
             compare(kernel, inner, &body, &other_body, mode)
         }
         (V::Lam(telescope, closure), _) => eta(kernel, depth, telescope, closure, right, mode),
         (_, V::Lam(telescope, closure)) => eta(kernel, depth, telescope, closure, left, mode),
         (V::Tuple(one), V::Tuple(other)) => values(kernel, depth, one, other, mode),
         // Two function types are one only with the same class: `0 function`
-        // is no code and one with a `mut` parameter runs (`lang.md` 2.5).
+        // is no code and `tracked function` emits none (`lang.md` 2.5).
         (V::Pi(_, _, one_class), V::Pi(_, _, other_class)) if one_class != other_class => {
             Ok(Answer::Different)
         }
@@ -239,8 +239,8 @@ fn structural(
                 return Ok(found);
             }
             let inner = deeper(depth, vars.len());
-            let result = eval::open_call(kernel, one, c, &vars, Origin::CHECKER)?;
-            let other_result = eval::open_call(kernel, other, d, &vars, Origin::CHECKER)?;
+            let result = eval::open(kernel, c, &vars, Origin::CHECKER)?;
+            let other_result = eval::open(kernel, d, &vars, Origin::CHECKER)?;
             compare(kernel, inner, &result, &other_result, mode)
         }
         // A class written in front of a tuple type is part of the type, as the
@@ -316,16 +316,6 @@ fn structural(
             }
             compare(kernel, depth, n, m, mode)
         }
-        // The type a lend names and the cell it names are both part of it: a
-        // reader of one cell is no reader of another (`lang.md` 4.6).
-        (V::Ref(one, p), V::Ref(other, q)) | (V::Mut(one, p), V::Mut(other, q)) => {
-            let types = compare(kernel, depth, one, other, mode)?;
-            if types != Answer::Equal {
-                return Ok(types);
-            }
-            cells(kernel, depth, p, q, mode)
-        }
-        (V::Lent(one, p), V::Lent(other, q)) if one == other => cells(kernel, depth, p, q, mode),
         // Two `Part` literals are equal when their fractions are, and both
         // are in lowest terms (`lang.md` 2.11).
         (V::Part(a, b), V::Part(c, d)) => Ok(Answer::of(a == c && b == d)),
@@ -342,75 +332,8 @@ fn structural(
         (V::Bytes(one), V::Bytes(other)) | (V::FrozenStr(one), V::FrozenStr(other)) => {
             Ok(Answer::of(one == other))
         }
-        (V::Place(p), V::Place(q)) => cells(kernel, depth, p, q, mode),
-        (V::Memory(one, s), V::Memory(other, t)) => {
-            let heads = heads(kernel, depth, one, other, mode)?;
-            if heads != Answer::Equal {
-                return Ok(heads);
-            }
-            spines(kernel, depth, s, t, mode)
-        }
         // A tuple against anything but a tuple is not equal: there is no eta
         // for tuples (`lang.md` 2.10).
-        _ => Ok(Answer::Different),
-    }
-}
-
-/// Two places: the same cell, part by part. A place is compared by the cell
-/// it names and never by the value that cell holds.
-fn cells(
-    kernel: &mut Kernel,
-    depth: Lvl,
-    one: &PlaceValue,
-    other: &PlaceValue,
-    mode: Mode,
-) -> Result<Answer, Refusal> {
-    match (one, other) {
-        (PlaceValue::Cell(a), PlaceValue::Cell(b)) => Ok(Answer::of(a == b)),
-        (PlaceValue::Abstract(a), PlaceValue::Abstract(b))
-        | (PlaceValue::Term(a), PlaceValue::Term(b)) => compare(kernel, depth, a, b, mode),
-        (PlaceValue::Val(a), PlaceValue::Val(b)) => cells(kernel, depth, a, b, mode),
-        (PlaceValue::Proj(a, first), PlaceValue::Proj(b, second)) => {
-            if first != second {
-                return Ok(Answer::Different);
-            }
-            cells(kernel, depth, a, b, mode)
-        }
-        (PlaceValue::Index(a, first), PlaceValue::Index(b, second)) => {
-            let inner = cells(kernel, depth, a, b, mode)?;
-            if inner != Answer::Equal {
-                return Ok(inner);
-            }
-            compare(kernel, depth, first, second, mode)
-        }
-        (PlaceValue::Static, PlaceValue::Static) => Ok(Answer::Equal),
-        _ => Ok(Answer::Different),
-    }
-}
-
-/// Two stuck operations on cells: the same operation on the same cell, and a
-/// `Val` or a read at the same time, under the same twin or both under none
-/// (`lang.md` 2.10).
-fn heads(
-    kernel: &mut Kernel,
-    depth: Lvl,
-    one: &MemoryHead,
-    other: &MemoryHead,
-    mode: Mode,
-) -> Result<Answer, Refusal> {
-    match (one, other) {
-        (MemoryHead::Val(p), MemoryHead::Val(q)) | (MemoryHead::Read(p), MemoryHead::Read(q)) => {
-            cells(kernel, depth, p, q, mode)
-        }
-        (MemoryHead::ValAt(p, a), MemoryHead::ValAt(q, b))
-        | (MemoryHead::ReadAt(p, a), MemoryHead::ReadAt(q, b))
-        | (MemoryHead::Write(p, a), MemoryHead::Write(q, b)) => {
-            let at = cells(kernel, depth, p, q, mode)?;
-            if at != Answer::Equal {
-                return Ok(at);
-            }
-            compare(kernel, depth, a, b, mode)
-        }
         _ => Ok(Answer::Different),
     }
 }
@@ -423,10 +346,10 @@ fn deeper(depth: Lvl, count: usize) -> Lvl {
 }
 
 /// Two telescopes, binder by binder: the same number of binders, the same
-/// mark and the same `implicit` on each, a twin where the other is one, and
-/// convertible types, each under fresh variables for the binders before it.
-/// The names do not count. The fresh variables are returned with the
-/// answer, for what stands under the binders.
+/// mark and the same `implicit` on each, and convertible types, each under
+/// fresh variables for the binders before it. The names do not count. The
+/// fresh variables are returned with the answer, for what stands under the
+/// binders.
 fn telescopes(
     kernel: &mut Kernel,
     depth: Lvl,
@@ -450,13 +373,6 @@ fn telescopes(
         let found = compare(kernel, deeper(depth, at), &a_ty, &b_ty, mode)?;
         if found != Answer::Equal {
             return Ok((found, vars));
-        }
-        // A twin binder says what a cell holds: a caller gives it the
-        // content of that cell, and a result the content its callee left
-        // there. A twin and a binder that is none are two contracts
-        // (`lang.md` 2.10, 4.6).
-        if a.twin_of.is_some() != b.twin_of.is_some() {
-            return Ok((Answer::Different, vars));
         }
     }
     Ok((Answer::Equal, vars))

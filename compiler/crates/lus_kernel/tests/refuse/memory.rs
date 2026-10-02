@@ -538,19 +538,7 @@ fn a_cell_bound_in_a_tracked_function_is_refused() {
     fm.refused(id, Why::Action);
 }
 
-// ---- names by place, value parameters, bytes in code ----------------------------
-
-#[test]
-fn the_binder_of_a_cell_read_as_a_place_is_refused() {
-    // leak = function () -> <what a cell gives> { x = cell(u64); <x, read whole> };
-    let mut fm = Fm::new();
-    let u = fm.u64();
-    let cell_ty = fm.cell_ty(u.clone());
-    let bindings = [("x", cell_ty.clone(), cell(u))];
-    let body = block(&bindings, here(E::ReadCell("x".to_string())));
-    let id = fm.acting("leak", &[], cell_ty, body);
-    fm.refused(id, Why::FrameMark);
-}
+// ---- value parameters, bytes in code -------------------------------------------
 
 #[test]
 fn splits_reads_a_type_again_where_a_value_parameter_differs() {

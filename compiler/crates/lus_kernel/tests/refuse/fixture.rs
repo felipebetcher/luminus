@@ -67,8 +67,6 @@ pub struct Fx {
     pub token: GlobalId,
     /// `u64`, a declared `* Type` in the backend's table: it has a size.
     pub u64: GlobalId,
-    /// `Ptr`, a declared former in the backend's table.
-    pub ptr: GlobalId,
     /// `Acc(T, less, x)`, the fuel of a `decreases` (`lang.md` 2.8).
     pub acc_type: TypeConId,
     /// `acc(below)`, its one constructor.
@@ -265,15 +263,6 @@ impl Fx {
         order.push(u64);
         erased.push(false);
 
-        // extern Ptr: function (T: Type) -> 1 Type;
-        let sort = b.sort();
-        let t = b.erased("T", sort);
-        let sort = b.sort_of(SortClass::One);
-        let ptr_ty = b.pi(&[t], sort);
-        let ptr = b.declare_global("Ptr", ptr_ty, None, Unfold::Transparent, GlobalKind::Extern);
-        order.push(ptr);
-        erased.push(false);
-
         // Cell = type (T: Type) { Uninit; Init(value: T); };
         let sort = b.sort();
         let t = b.erased("T", sort);
@@ -330,7 +319,6 @@ impl Fx {
         builtins.lex = Some(lex);
         builtins.no_size = Some(no_size);
         builtins.u64_type = Some(u64);
-        builtins.ptr = Some(ptr);
         builtins.uninit = Some(uninit);
         builtins.init = Some(init);
         builtins.acc_type = Some(acc_type);
@@ -354,7 +342,6 @@ impl Fx {
             no_size,
             token,
             u64,
-            ptr,
             acc_type,
             acc,
             named: Named::default(),
@@ -490,13 +477,6 @@ impl Fx {
         self.call(self.lt, &[a, b])
     }
 
-    /// `Ptr(t)`.
-    pub fn ptr_of(&mut self, t: TermId) -> TermId {
-        self.call(self.ptr, &[t])
-    }
-
-    /// A binder with nothing written at the head of its type: it has the
-    /// class of its type.
     pub fn many(&mut self, name: &str, ty: TermId) -> Binder {
         self.b.written(Written::None, name, ty)
     }
@@ -840,17 +820,6 @@ fn shift_from(b: &mut Builder, term: TermId, by: u32, cutoff: u32) -> TermId {
             };
             Term::Form(b.store.add_form(form))
         }
-        Term::Array(..)
-        | Term::Ref(..)
-        | Term::Mut(..)
-        | Term::Lend(..)
-        | Term::Read(_)
-        | Term::Write(..)
-        | Term::Val(_)
-        | Term::Place(_)
-        | Term::List(..)
-        | Term::Repeat(..)
-        | Term::Const(..) => panic!("no fixture shifts a memory term or a const yet"),
         Term::Var(_)
         | Term::Global(_)
         | Term::TypeCon(_)
@@ -928,6 +897,7 @@ fn shift_from(b: &mut Builder, term: TermId, by: u32, cutoff: u32) -> TermId {
             data.body = shift_from(b, data.body, by, cutoff + len + 1);
             Term::Fix(b.store.add_fix(data))
         }
+        _ => panic!("no fixture shifts an array, a list or a const yet"),
     };
     b.add_at(made, origin)
 }

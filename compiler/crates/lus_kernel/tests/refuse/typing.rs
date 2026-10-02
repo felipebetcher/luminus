@@ -26,18 +26,6 @@ fn two_nats(fx: &mut Fx) -> lus_core::ids::TermId {
     fx.b.tuple_ty(&[a, b])
 }
 
-/// `Rec = type { rec(* a: u64, tag: u64, * b: u64); };`: the field `tag` is
-/// erased, so it occupies no cell and has no path in memory (`lang.md` 2.10).
-fn record(fx: &mut Fx) -> lus_core::ids::TypeConId {
-    let rec = fx.b.declare_type("Rec", &[], &[]);
-    let u64 = fx.u64_ty();
-    let a = fx.many("a", u64);
-    let tag = fx.erased("tag", u64);
-    let b = fx.many("b", u64);
-    let _ = fx.b.declare_ctor(rec, "rec", &[a, tag, b], &[]);
-    rec
-}
-
 // ---- App: each argument has its binder's type ------------------------------
 
 /// `g: Nat = f(unit);` against `g: Nat = f(zero);`.
@@ -295,42 +283,6 @@ fn a_loop_whose_body_has_not_its_result_is_refused() {
 #[test]
 fn a_loop_whose_body_has_its_result_passes() {
     loop_body(false).accepted();
-}
-
-// ---- Proj in memory: only a field with a path (lang.md 2.10) ----------------
-
-/// `function (* p: Ptr(Rec)) -> Ptr(u64) { p.tag; }` against `p.b`. `tag` is
-/// erased, so it occupies no cell and has no address.
-fn memory_path(broken: bool) -> Case {
-    let mut fx = Fx::new();
-    let rec = record(&mut fx);
-    let rec_ty = fx.b.type_con(rec);
-    let ptr_rec = fx.ptr_of(rec_ty);
-    let p = fx.many("p", ptr_rec);
-    let u64 = fx.u64_ty();
-    let ptr_u64 = fx.ptr_of(u64);
-    let ty = fx.b.pi(&[p], ptr_u64);
-    let base = fx.var(0);
-    let field = if broken {
-        fx.b.proj(base, 1, "tag")
-    } else {
-        fx.b.proj(base, 2, "b")
-    };
-    let field = fx.here(field);
-    let value = fx.b.lam(&[p], field);
-    let f = fx.define("f", ty, value, false);
-    let info = fx.info();
-    fx.case(info, f)
-}
-
-#[test]
-fn the_address_of_an_erased_field_is_refused() {
-    memory_path(true).refused(Why::Malformed);
-}
-
-#[test]
-fn the_address_of_a_field_with_a_path_passes() {
-    memory_path(false).accepted();
 }
 
 // ---- A global's type is a type ----------------------------------------------

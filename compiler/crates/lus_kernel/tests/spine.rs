@@ -1611,12 +1611,12 @@ fn two_function_types_convert_only_with_one_class() {
     let computed = f.b().pi(&[x], word);
     let again = f.b().pi(&[x], word);
     let zero = f.b().pi_of(&[x], word, PiClass::Zero);
-    let runs = f.b().pi_of(&[x], word, PiClass::Runs);
+    let tracked = f.b().pi_of(&[x], word, PiClass::Tracked);
     let info = CheckInfo::default();
     let mut k = kernel(&f.p.b, &info);
     assert!(convertible(&mut k, computed, again));
     assert!(!convertible(&mut k, computed, zero));
-    assert!(!convertible(&mut k, zero, runs));
+    assert!(!convertible(&mut k, zero, tracked));
 }
 
 #[test]

@@ -29,17 +29,16 @@ use std::collections::BTreeMap;
 
 use lus_core::check::Kind;
 use lus_core::ids::{
-    Class, CtorId, FixId, GlobalId, Ix, Lvl, MatchId, Origin, PlaceId, TelescopeId, TermId,
+    Class, CtorId, FixId, GlobalId, Ix, Lvl, MatchId, Origin, TelescopeId, TermId,
 };
-use lus_core::term::{Binder, FixKind, Form, PiClass, Place, Range, Term};
+use lus_core::term::{Binder, FixKind, Form, PiClass, Range, Term};
 
-use crate::cells::{self, Held};
 use crate::class::{self, open_binders};
 use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf, whnf_term};
 use crate::matching::{self, Fit};
 use crate::size;
 use crate::typing::{self, Closedness, Context, Local};
-use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
+use crate::value::{Closure, Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
 /// Checks the uses of every binder of the global `id` against the classes of
@@ -92,7 +91,6 @@ impl Count {
         match limit {
             Limit::Zero => self == Count::Zero,
             Limit::One => self == Count::One,
-            Limit::AtMostOne => self != Count::Many,
             Limit::Many => true,
         }
     }
@@ -105,17 +103,13 @@ impl Count {
 
 /// What the uses of a binder must add up to on a path that returns: none for
 /// a `0` binder, exactly one for a binder held `1` or `tracked`, any number
-/// for a `*` one. A
-/// writer lends its cell back when it ends, so it may be used once or not at
-/// all (`lang.md` 4.6).
+/// for a `*` one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Limit {
     /// Never used at runtime.
     Zero,
     /// Used exactly once.
     One,
-    /// Used once or not at all.
-    AtMostOne,
     /// Used any number of times.
     Many,
 }
@@ -131,8 +125,7 @@ impl Limit {
     }
 
     /// The limit of a field held at `class` in a whole with this limit: the
-    /// product of `lang.md` 1.1, where a field of a value used at most once
-    /// is used at most once as well.
+    /// product of `lang.md` 1.1.
     fn times(self, class: Class) -> Limit {
         match (self, class) {
             (Limit::Zero, _) | (_, Class::Zero) => Limit::Zero,
@@ -178,11 +171,6 @@ struct Uses {
     most: Count,
     unused_at: Origin,
     most_at: Origin,
-    /// Where a path names the variable at runtime without using it up: a
-    /// read, a write or a lend of a cell it heads (`lang.md` 2.10, 4.6). It
-    /// adds to no count, but a variable that is erased or captured may not be
-    /// named.
-    touched: Option<Origin>,
 }
 
 impl Uses {
@@ -193,15 +181,6 @@ impl Uses {
             most: Count::Zero,
             unused_at: at,
             most_at: Origin::CHECKER,
-            touched: None,
-        }
-    }
-
-    /// A mention at `at` that uses nothing up.
-    fn mention(at: Origin) -> Uses {
-        Uses {
-            touched: Some(at),
-            ..Uses::none(Origin::CHECKER)
         }
     }
 
@@ -212,7 +191,6 @@ impl Uses {
             most: count,
             unused_at: Origin::CHECKER,
             most_at: at,
-            touched: None,
         }
     }
 
@@ -228,7 +206,6 @@ impl Uses {
             most: self.most.plus(other.most),
             unused_at: known(self.unused_at, other.unused_at),
             most_at,
-            touched: self.touched.or(other.touched),
         }
     }
 
@@ -237,11 +214,6 @@ impl Uses {
         Uses {
             least: self.least.times(class),
             most: self.most.times(class),
-            touched: if class == Class::Zero {
-                None
-            } else {
-                self.touched
-            },
             ..self
         }
     }
@@ -263,7 +235,6 @@ impl Uses {
             most,
             unused_at,
             most_at,
-            touched: self.touched.or(other.touched),
         }
     }
 }
@@ -398,15 +369,11 @@ fn misfit(tree: &Tree, limit: Limit, returns: bool) -> Option<Origin> {
         Tree::Leaf(uses) => {
             let too_many = match limit {
                 Limit::Zero => uses.most != Count::Zero,
-                Limit::One | Limit::AtMostOne => uses.most == Count::Many,
+                Limit::One => uses.most == Count::Many,
                 Limit::Many => false,
             };
             if too_many {
                 return Some(uses.most_at);
-            }
-            // A mention at runtime is a use of what is erased.
-            if limit == Limit::Zero && uses.touched.is_some() {
-                return uses.touched;
             }
             (returns && limit == Limit::One && uses.least == Count::Zero).then_some(uses.unused_at)
         }
@@ -419,9 +386,7 @@ fn misfit(tree: &Tree, limit: Limit, returns: bool) -> Option<Origin> {
 /// The place of the first use a leaf of the tree has, when it has one.
 fn first_use(tree: &Tree) -> Option<Origin> {
     match tree {
-        Tree::Leaf(uses) => (uses.most != Count::Zero)
-            .then_some(uses.most_at)
-            .or(uses.touched),
+        Tree::Leaf(uses) => (uses.most != Count::Zero).then_some(uses.most_at),
         Tree::Node(children) => children.iter().find_map(|child| first_use(&child.tree)),
     }
 }
@@ -698,12 +663,11 @@ enum Root {
     Other,
 }
 
-/// A node of a path: a value whose fields are read by projection, or a record
-/// in memory whose fields are read through an address or a permission
-/// (`lang.md` 2.10).
-enum Node {
-    Value { ty: Value, value: Value },
-    Memory { record: Value },
+/// A node of a path: a value whose fields are read by projection, with its
+/// type in weak head normal form (`lang.md` 2.10).
+struct Node {
+    ty: Value,
+    value: Value,
 }
 
 /// What holds the binders an argument list is given to.
@@ -1023,13 +987,9 @@ impl<'k, 'a> Walk<'k, 'a> {
         if self.tracked.iter().any(|(tracked, _)| *tracked == term) {
             return Ok(Flow::empty());
         }
-        // A tracked function emits no code, so no cell is lent, read or
-        // written where it counts a use, and no array is made (`lang.md`
-        // 2.5).
-        let runs = matches!(
-            node,
-            Term::Lend(..) | Term::Read(_) | Term::Write(..) | Term::List(..) | Term::Repeat(..)
-        );
+        // A tracked function emits no code, so no array is made where it
+        // counts a use (`lang.md` 2.5).
+        let runs = matches!(node, Term::List(..) | Term::Repeat(..));
         if runs && self.kind == Kind::Tracked {
             return Err(self.refuse(at, Why::Action));
         }
@@ -1053,33 +1013,17 @@ impl<'k, 'a> Walk<'k, 'a> {
                 }
                 Ok(flow)
             }
-            // A type, a place and the content of a cell are erased
-            // (`lang.md` 1.3, 2.10).
-            Term::Array(..) | Term::Ref(..) | Term::Mut(..) | Term::Place(_) | Term::Val(_) => {
-                Ok(Flow::empty())
-            }
-            // A lend, a read and a write name the variable that heads the
-            // cell without using it up: a `1` pointer is still freed once
-            // after a read through it, and a writer is used through its
-            // paths any number of times (`lang.md` 2.10, 4.6). A write uses
-            // its value. Which cell holds what is the content's rule.
-            Term::Lend(_, cell) => Ok(self.name_cell(scope, cell, at)),
-            // A local that is no array has no twin to say what its cell
-            // holds, so a read of it, or of a field of it, is a use of that
-            // path at the class of its content: reading a `1` value out
-            // copies it (`lang.md` 2.10).
-            Term::Read(cell) => match self.local_path(scope, cell, at)? {
-                Some((lvl, path)) => {
-                    let counts = self.use_path(scope, lvl, &path, Count::at(scale), at)?;
-                    Ok(Flow::of(counts))
-                }
-                None => Ok(self.name_cell(scope, cell, at)),
-            },
-            Term::Write(cell, value) => {
-                let named = self.name_cell(scope, cell, at);
-                let written = self.count(scope, value, scale)?;
-                Ok(named.then(written))
-            }
+            // A type is erased (`lang.md` 1.3).
+            Term::Array(..) => Ok(Flow::empty()),
+            // A term that names a cell by a place is of no rule of the
+            // language (`lang.md` 2.10).
+            Term::Ref(..)
+            | Term::Mut(..)
+            | Term::Place(_)
+            | Term::Val(_)
+            | Term::Lend(..)
+            | Term::Read(_)
+            | Term::Write(..) => Err(self.refuse(at, Why::Malformed)),
             Term::List(_, items) => {
                 let mut flow = Flow::empty();
                 for &item in store.terms(items) {
@@ -1150,12 +1094,11 @@ impl<'k, 'a> Walk<'k, 'a> {
                     true => class::held(Class::Tracked, declared),
                     false => declared,
                 };
-                // A binding written `0` whose value may not end, or writes a
-                // cell, runs, and a value used once that it returns has no
-                // binder to go to: it is dropped (`lang.md` 2.5, 2.7).
+                // A binding written `0` whose value may not end runs, and a
+                // value used once that it returns has no binder to go to: it
+                // is dropped (`lang.md` 2.7, 2.8).
                 if class == Class::Zero
-                    && (typing::may_not_end(self.kernel, data.value)
-                        || typing::writes(self.kernel, &scope.typing, data.value)?)
+                    && typing::may_not_end(self.kernel, data.value)
                     && matches!(
                         class::class_of(self.kernel, &scope.typing, &ty)?.counted(),
                         Class::One | Class::Tracked
@@ -1184,8 +1127,7 @@ impl<'k, 'a> Walk<'k, 'a> {
                 let mut body = self.count(&inner, data.body, scale)?;
                 // An owned binding that nothing uses is refused at the
                 // binding (`lang.md` 1.2).
-                let limit = self.limit_of(&inner, lvl, class)?;
-                self.check_binder(&mut body, lvl, limit, at)?;
+                self.check_binder(&mut body, lvl, Limit::of(class), at)?;
                 let value = self.count(scope, data.value, times(scale, runs))?;
                 Ok(value.then(body))
             }
@@ -1464,7 +1406,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             let (returns, never) = flow.take(lvl);
             recursive = returns.as_ref().is_some_and(used) || never.as_ref().is_some_and(used);
         }
-        self.check_binders(&mut flow, &inner, base, &classes, at)?;
+        self.check_binders(&mut flow, base, &classes, at)?;
         self.check_captures(scope, &flow)?;
         let mut flow = flow.captured();
         if recursive {
@@ -1516,7 +1458,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         inner = inner.push(ty, None, Bound::Loop);
         let mut flow = self.count(&inner, data.body, self.body_scale())?;
         flow.take(itself);
-        self.check_binders(&mut flow, &inner, base, &classes, at)?;
+        self.check_binders(&mut flow, base, &classes, at)?;
         let mut out = flow.captured().times(Class::Many).times(scale);
         let state = Telescope::of_term(scope.typing.env().clone(), data.telescope);
         let holder = Holder::Function(self.kind);
@@ -1662,7 +1604,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             let base = scope.depth();
             let inner = self.open_hypotheses(&inner, branch.hypotheses, &mut classes)?;
             let mut flow = self.count(&inner, branch.body, scale)?;
-            self.check_binders(&mut flow, &inner, base, &classes, at)?;
+            self.check_binders(&mut flow, base, &classes, at)?;
             if takes_apart && let Root::Path(lvl, path) = &root {
                 let taken = self.use_path(scope, *lvl, path, Count::at(scale), scrutinee_at)?;
                 flow = Flow::of(taken).then(flow);
@@ -1736,7 +1678,6 @@ impl<'k, 'a> Walk<'k, 'a> {
     fn check_binders(
         &mut self,
         flow: &mut Flow,
-        scope: &Scope,
         base: Lvl,
         classes: &[Class],
         place: Origin,
@@ -1744,28 +1685,9 @@ impl<'k, 'a> Walk<'k, 'a> {
         for (number, class) in classes.iter().enumerate().rev() {
             let offset = u32::try_from(number).unwrap_or(u32::MAX);
             let lvl = Lvl(base.0.saturating_add(offset));
-            let limit = self.limit_of(scope, lvl, *class)?;
-            self.check_binder(flow, lvl, limit, place)?;
+            self.check_binder(flow, lvl, Limit::of(*class), place)?;
         }
         Ok(())
-    }
-
-    /// What the uses of the binder at `lvl` must add up to: as its class
-    /// says, and at most once for a writer, which lends its cell back when it
-    /// ends and so may die unused (`lang.md` 4.6).
-    fn limit_of(&mut self, scope: &Scope, lvl: Lvl, class: Class) -> Result<Limit, Refusal> {
-        if class != Class::One {
-            return Ok(Limit::of(class));
-        }
-        let Some(local) = scope.typing.at_level(lvl) else {
-            return Ok(Limit::of(class));
-        };
-        let ty = whnf(self.kernel, &local.ty.clone())?;
-        Ok(if matches!(ty.kind(), ValueKind::Mut(..)) {
-            Limit::AtMostOne
-        } else {
-            Limit::of(class)
-        })
     }
 
     /// Checks one binder against its uses (`lang.md` 1.1) and takes it out
@@ -1813,90 +1735,6 @@ impl<'k, 'a> Walk<'k, 'a> {
                 _ => return Ok(Root::Other),
             }
         }
-    }
-
-    /// The variable that heads a place, when a local does: the cell of a
-    /// local, or a cell reached from one.
-    fn head(&self, scope: &Scope, cell: PlaceId) -> Option<Lvl> {
-        match self.kernel.store.place(cell)? {
-            Place::Cell(ix) => scope.level(ix),
-            Place::Val(inner) | Place::Proj(inner, ..) | Place::Index(inner, _) => {
-                self.head(scope, inner)
-            }
-            Place::Abstract(_) | Place::Term(_) | Place::Static => None,
-        }
-    }
-
-    /// The variable and the fields of a place that is a path of a local
-    /// with no twin: a variable under projections, whose cell holds no
-    /// array. A place with a `.deref` or an index step, or of an array,
-    /// is `None`: its content has a twin.
-    fn local_path(
-        &mut self,
-        scope: &Scope,
-        cell: PlaceId,
-        at: Origin,
-    ) -> Result<Option<(Lvl, Vec<u32>)>, Refusal> {
-        let store = self.kernel.store;
-        let mut fields = Vec::new();
-        let mut current = cell;
-        let lvl = loop {
-            match store.place(current) {
-                Some(Place::Proj(inner, field, _)) => {
-                    fields.push(field);
-                    current = inner;
-                }
-                Some(Place::Cell(ix)) => match scope.level(ix) {
-                    Some(lvl) => break lvl,
-                    None => return Err(self.refuse(at, Why::Malformed)),
-                },
-                _ => return Ok(None),
-            }
-        };
-        fields.reverse();
-        let Held::Cell(ty) = cells::check_place(self.kernel, &scope.typing, cell, at)? else {
-            return Ok(None);
-        };
-        let ty = whnf(self.kernel, &ty)?;
-        if matches!(ty.kind(), ValueKind::Array(..)) {
-            return Ok(None);
-        }
-        Ok(Some((lvl, fields)))
-    }
-
-    /// The uses of a runtime mention of a cell: the variable that heads it
-    /// is named and not used up.
-    fn name_cell(&self, scope: &Scope, cell: PlaceId, at: Origin) -> Flow {
-        match self.head(scope, cell) {
-            Some(lvl) => {
-                let mut counts = Counts::new();
-                counts.insert(lvl, Tree::Leaf(Uses::mention(at)));
-                Flow::of(counts)
-            }
-            None => Flow::empty(),
-        }
-    }
-
-    /// True when a place mentions one of the `count` variables past the first
-    /// `depth`, in its head or in an index.
-    fn place_mentions(&mut self, cell: PlaceId, count: u32, depth: u32) -> Result<bool, Refusal> {
-        let Some(node) = self.kernel.store.place(cell) else {
-            return Ok(true);
-        };
-        enter(self.kernel, Origin::CHECKER)?;
-        let found = match node {
-            Place::Cell(ix) | Place::Abstract(ix) => ix.0 >= depth && ix.0 - depth < count,
-            Place::Val(inner) | Place::Proj(inner, ..) => {
-                self.place_mentions(inner, count, depth)?
-            }
-            Place::Index(inner, index) => {
-                self.place_mentions(inner, count, depth)? || self.mentions(index, count, depth)?
-            }
-            Place::Term(term) => self.mentions(term, count, depth)?,
-            Place::Static => false,
-        };
-        leave(self.kernel);
-        Ok(found)
     }
 
     /// One use of the path `lvl.path`, counted `count` times, at `at`.
@@ -1975,20 +1813,10 @@ impl<'k, 'a> Walk<'k, 'a> {
         Ok(shapes)
     }
 
-    /// The node of a value of type `ty`: a record in memory when `ty` is the
-    /// address of one (`lang.md` 2.10).
+    /// The node of a value of type `ty`.
     fn node(&mut self, ty: &Value, value: Value) -> Result<Node, Refusal> {
-        let builtins = *self.kernel.signature.builtins();
         let ty = whnf(self.kernel, ty)?;
-        if let ValueKind::Global(head, spine) = ty.kind()
-            && Some(*head) == builtins.ptr
-            && let [Elim::App(args)] = spine.as_slice()
-            && let Some(record) = args.first()
-        {
-            let record = whnf(self.kernel, record)?;
-            return Ok(Node::Memory { record });
-        }
-        Ok(Node::Value { ty, value })
+        Ok(Node { ty, value })
     }
 
     /// The fields of a record type in weak head normal form, and the
@@ -2020,11 +1848,8 @@ impl<'k, 'a> Walk<'k, 'a> {
     }
 
     /// The fields a path can reach from `node`, which is held at `whole`,
-    /// each with the class it is held at. Of a value those are its fields,
-    /// each by the class of its type under the fields before it (`lang.md`
-    /// 2.4). In memory they are the fields with a cell: not erased, of a type
-    /// that mentions no earlier field and has a size (`lang.md` 2.10, 3.3).
-    /// `None` when the node is no record.
+    /// each with the class it is held at: by the class of its type under the
+    /// fields before it (`lang.md` 2.4). `None` when the node is no record.
     fn shape(
         &mut self,
         scope: &Scope,
@@ -2032,263 +1857,42 @@ impl<'k, 'a> Walk<'k, 'a> {
         whole: Class,
         at: Origin,
     ) -> Result<Option<Shape>, Refusal> {
-        match node {
-            Node::Value { ty, value } => {
-                let Some((fields, env)) = self.fields_of(ty, at)? else {
-                    return Ok(None);
-                };
-                let mut shape = Vec::with_capacity(fields.len());
-                let mut earlier = Vec::with_capacity(fields.len());
-                for (binder, number) in fields.iter().zip(0u32..) {
-                    let field_ty = eval(self.kernel, &env.extend(&earlier), binder.ty)?;
-                    // A value in the program holds each field at the class of
-                    // its type, whatever the class of the variable itself.
-                    let whole = match whole {
-                        Class::Many => Class::One,
-                        whole => whole,
-                    };
-                    let held = class::field_held(
-                        self.kernel,
-                        &scope.typing,
-                        whole,
-                        binder.written,
-                        &field_ty,
-                    )?;
-                    shape.push((number, held));
-                    earlier.push(eval::project(self.kernel, value, number, at)?);
-                }
-                Ok(Some(shape))
-            }
-            Node::Memory { record } => {
-                let Some((fields, env)) = self.fields_of(record, at)? else {
-                    return Ok(None);
-                };
-                let mut shape = Vec::new();
-                for (binder, number) in fields.iter().zip(0u32..) {
-                    if self.mentions(binder.ty, number, 0)? {
-                        continue;
-                    }
-                    let ty = self.field_in_memory(&env, binder, number)?;
-                    let class = self.counting(&scope.typing, binder, &ty)?;
-                    if class != Class::Zero && !size::no_size(self.kernel, &scope.typing, &ty, &[])?
-                    {
-                        shape.push((number, class));
-                    }
-                }
-                Ok(Some(shape))
-            }
+        let Some((fields, env)) = self.fields_of(&node.ty, at)? else {
+            return Ok(None);
+        };
+        let mut shape = Vec::with_capacity(fields.len());
+        let mut earlier = Vec::with_capacity(fields.len());
+        for (binder, number) in fields.iter().zip(0u32..) {
+            let field_ty = eval(self.kernel, &env.extend(&earlier), binder.ty)?;
+            // A value in the program holds each field at the class of
+            // its type, whatever the class of the variable itself.
+            let whole = match whole {
+                Class::Many => Class::One,
+                whole => whole,
+            };
+            let held =
+                class::field_held(self.kernel, &scope.typing, whole, binder.written, &field_ty)?;
+            shape.push((number, held));
+            earlier.push(eval::project(self.kernel, &node.value, number, at)?);
         }
-    }
-
-    /// The type of field `number` of a record in memory. Its type mentions no
-    /// earlier field, so what stands for them is never read.
-    fn field_in_memory(
-        &mut self,
-        env: &Env,
-        binder: &Binder,
-        number: u32,
-    ) -> Result<Value, Refusal> {
-        let first = self.kernel.cache.placeholders(number);
-        let unread: Vec<Value> = (0..number)
-            .map(|at| Value::var(Lvl(first.0.saturating_add(at))))
-            .collect();
-        eval(self.kernel, &env.extend(&unread), binder.ty)
+        Ok(Some(shape))
     }
 
     /// The node of field `field` of `node`.
     fn child(&mut self, node: &Node, field: u32, at: Origin) -> Result<Node, Refusal> {
-        match node {
-            Node::Value { ty, value } => {
-                let Some((fields, env)) = self.fields_of(ty, at)? else {
-                    return Err(self.refuse(at, Why::Malformed));
-                };
-                let Some(binder) = fields.get(field as usize) else {
-                    return Err(self.refuse(at, Why::Malformed));
-                };
-                let mut earlier = Vec::with_capacity(field as usize);
-                for number in 0..field {
-                    earlier.push(eval::project(self.kernel, value, number, at)?);
-                }
-                let field_ty = eval(self.kernel, &env.extend(&earlier), binder.ty)?;
-                let field_value = eval::project(self.kernel, value, field, at)?;
-                self.node(&field_ty, field_value)
-            }
-            Node::Memory { record } => {
-                let Some((fields, env)) = self.fields_of(record, at)? else {
-                    return Err(self.refuse(at, Why::Malformed));
-                };
-                let Some(binder) = fields.get(field as usize) else {
-                    return Err(self.refuse(at, Why::Malformed));
-                };
-                let field_ty = self.field_in_memory(&env, binder, field)?;
-                let record = whnf(self.kernel, &field_ty)?;
-                Ok(Node::Memory { record })
-            }
-        }
-    }
-
-    /// True when `term`, read under `depth` binders of its own, mentions one
-    /// of the `count` variables just outside them. A term the store does not
-    /// hold counts as mentioning them.
-    fn mentions(&mut self, term: TermId, count: u32, depth: u32) -> Result<bool, Refusal> {
-        if count == 0 {
-            return Ok(false);
-        }
-        enter(self.kernel, Origin::CHECKER)?;
-        let found = self.mentions_term(term, count, depth);
-        leave(self.kernel);
-        found
-    }
-
-    fn mentions_term(&mut self, term: TermId, count: u32, depth: u32) -> Result<bool, Refusal> {
-        let store = self.kernel.store;
-        let signature = self.kernel.signature;
-        let Some(node) = store.term(term) else {
-            return Ok(true);
+        let Some((fields, env)) = self.fields_of(&node.ty, at)? else {
+            return Err(self.refuse(at, Why::Malformed));
         };
-        let deeper = |by: u32| depth.saturating_add(by);
-        let found = match node {
-            Term::Form(_) => match store.flat_parts(node) {
-                Some(parts) => self.any(&parts, count, depth)?,
-                None => true,
-            },
-            Term::Array(elem, len) => {
-                self.mentions(elem, count, depth)? || self.mentions(len, count, depth)?
-            }
-            Term::Ref(ty, cell) | Term::Mut(ty, cell) => {
-                self.mentions(ty, count, depth)? || self.place_mentions(cell, count, depth)?
-            }
-            Term::Lend(_, cell) | Term::Read(cell) | Term::Val(cell) | Term::Place(cell) => {
-                self.place_mentions(cell, count, depth)?
-            }
-            Term::Write(cell, value) => {
-                self.place_mentions(cell, count, depth)? || self.mentions(value, count, depth)?
-            }
-            Term::List(elem, items) => {
-                let mut found = self.mentions(elem, count, depth)?;
-                for &item in store.terms(items) {
-                    found = found || self.mentions(item, count, depth)?;
-                }
-                found
-            }
-            Term::Repeat(elem, item, times) => {
-                self.mentions(elem, count, depth)?
-                    || self.mentions(item, count, depth)?
-                    || self.mentions(times, count, depth)?
-            }
-            Term::Const(written, form) => {
-                self.mentions(written, count, depth)? || self.mentions(form, count, depth)?
-            }
-            Term::Var(ix) => ix.0 >= depth && ix.0 - depth < count,
-            Term::Global(_)
-            | Term::TypeCon(_)
-            | Term::Ctor(_)
-            | Term::Meta(_)
-            | Term::Sort(..)
-            | Term::Nat(_)
-            | Term::U64(_)
-            | Term::Str(_)
-            // The goal and the hypotheses of a decided hole are closed.
-            | Term::Decided(_) => false,
-            Term::Pi(id, body, _) | Term::Lam(id, body) => match self.telescope_mentions(id, count, depth)? {
-                None => true,
-                Some(len) => self.mentions(body, count, deeper(len))?,
-            },
-            Term::TupleTy(id, _) => self.telescope_mentions(id, count, depth)?.is_none(),
-            Term::App(fun, args) => {
-                self.mentions(fun, count, depth)? || self.any(store.terms(args), count, depth)?
-            }
-            Term::Let(id) => match store.let_data(id) {
-                None => true,
-                Some(data) => {
-                    self.mentions(data.ty, count, depth)?
-                        || self.mentions(data.value, count, depth)?
-                        || self.mentions(data.body, count, deeper(1))?
-                }
-            },
-            Term::Tuple(ty, fields) => {
-                self.mentions(ty, count, depth)? || self.any(store.terms(fields), count, depth)?
-            }
-            Term::Proj(base, ..) => self.mentions(base, count, depth)?,
-            Term::Match(id) => match store.match_data(id) {
-                None => true,
-                Some(data) => {
-                    let mut found = self.mentions(data.scrutinee, count, depth)?
-                        || self.mentions(data.motive, count, deeper(1))?;
-                    for branch in store.branches(data.branches) {
-                        if found {
-                            break;
-                        }
-                        let bound = match branch.ctor {
-                            Some(ctor) => signature
-                                .ctor(ctor)
-                                .map(|decl| store.telescope_len(decl.fields)),
-                            None => Some(branch.names.len()),
-                        };
-                        // The hypotheses stand after the fields, and the
-                        // body after them (`lang.md` 2.6).
-                        found = match bound {
-                            None => true,
-                            Some(bound) => match self.telescope_mentions(
-                                branch.hypotheses,
-                                count,
-                                deeper(bound),
-                            )? {
-                                None => true,
-                                Some(len) => self.mentions(
-                                    branch.body,
-                                    count,
-                                    deeper(bound).saturating_add(len),
-                                )?,
-                            },
-                        };
-                    }
-                    if let (false, Some(default)) = (found, data.default) {
-                        found = self.mentions(default, count, depth)?;
-                    }
-                    found
-                }
-            },
-            Term::Fix(id) => match store.fix_data(id) {
-                None => true,
-                Some(data) => match self.telescope_mentions(data.telescope, count, depth)? {
-                    None => true,
-                    Some(len) => {
-                        self.mentions(data.result, count, deeper(len))?
-                            || self.mentions(data.body, count, deeper(len).saturating_add(1))?
-                    }
-                },
-            },
+        let Some(binder) = fields.get(field as usize) else {
+            return Err(self.refuse(at, Why::Malformed));
         };
-        Ok(found)
-    }
-
-    /// The length of a telescope none of whose types mentions the variables,
-    /// or `None` when one does or the store does not hold it.
-    fn telescope_mentions(
-        &mut self,
-        id: TelescopeId,
-        count: u32,
-        depth: u32,
-    ) -> Result<Option<u32>, Refusal> {
-        let Some(list) = self.kernel.store.telescope(id) else {
-            return Ok(None);
-        };
-        for (binder, at) in list.iter().zip(0u32..) {
-            if self.mentions(binder.ty, count, depth.saturating_add(at))? {
-                return Ok(None);
-            }
+        let mut earlier = Vec::with_capacity(field as usize);
+        for number in 0..field {
+            earlier.push(eval::project(self.kernel, &node.value, number, at)?);
         }
-        Ok(Some(u32::try_from(list.len()).unwrap_or(u32::MAX)))
-    }
-
-    fn any(&mut self, terms: &[TermId], count: u32, depth: u32) -> Result<bool, Refusal> {
-        for &term in terms {
-            if self.mentions(term, count, depth)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        let field_ty = eval(self.kernel, &env.extend(&earlier), binder.ty)?;
+        let field_value = eval::project(self.kernel, &node.value, field, at)?;
+        self.node(&field_ty, field_value)
     }
 
     // ---- types ------------------------------------------------------------
@@ -2412,24 +2016,6 @@ mod tests {
         for count in ALL {
             assert!(count.fits(Limit::of(Class::Many)));
         }
-    }
-
-    #[test]
-    fn a_writer_is_used_once_or_not_at_all() {
-        assert!(Count::Zero.fits(Limit::AtMostOne));
-        assert!(Count::One.fits(Limit::AtMostOne));
-        assert!(!Count::Many.fits(Limit::AtMostOne));
-        let unused = Tree::Leaf(Uses::none(Origin(4)));
-        assert_eq!(misfit(&unused, Limit::AtMostOne, true), None);
-        assert_eq!(misfit(&unused, Limit::One, true), Some(Origin(4)));
-        let twice =
-            Tree::Leaf(Uses::once(Count::One, Origin(2)).add(Uses::once(Count::One, Origin(6))));
-        assert_eq!(misfit(&twice, Limit::AtMostOne, true), Some(Origin(6)));
-        // A field of a writer is written at most once too.
-        assert_eq!(Limit::AtMostOne.times(Class::One), Limit::AtMostOne);
-        assert_eq!(Limit::AtMostOne.times(Class::Tracked), Limit::AtMostOne);
-        assert_eq!(Limit::AtMostOne.times(Class::Many), Limit::Many);
-        assert_eq!(Limit::AtMostOne.times(Class::Zero), Limit::Zero);
     }
 
     #[test]

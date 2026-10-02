@@ -36,7 +36,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::ids::{FixId, GlobalId, Lvl, MatchId, Origin, TermId};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{PiClass, Range, Term, Unfold, Written};
+use lus_core::term::{Range, Term, Unfold, Written};
 use num_bigint::BigUint;
 
 use crate::class::{self, Class4};
@@ -68,10 +68,6 @@ pub enum Stuck {
     MayNotEnd(GlobalId),
     /// An `unbounded` loop, which never reduces (`lang.md` 2.8).
     Unbounded(FixId),
-    /// A function that takes a `mut` or a `Ptr`, or whose type says it runs:
-    /// it needs a cell, which no closed term has (`lang.md` 2.15). The global
-    /// when the function is one.
-    Cell(Option<GlobalId>),
     /// Something that is no value form and has no head of those kinds: a
     /// decided hole or a permission where a value that runs is asked for.
     Other,
@@ -227,16 +223,8 @@ fn children_of(value: &Value, envs: &mut BTreeSet<usize>, out: &mut Vec<Value>) 
         | ValueKind::Part(..)
         | ValueKind::Bytes(_)
         | ValueKind::FrozenStr(_) => {}
-        ValueKind::Array(..)
-        | ValueKind::Ref(..)
-        | ValueKind::Mut(..)
-        | ValueKind::Lent(..)
-        | ValueKind::Place(_)
-        | ValueKind::Frame(_)
-        | ValueKind::FieldAt(..) => out.extend(value.memory_parts()),
-        ValueKind::Memory(_, elims) => {
+        ValueKind::Array(..) | ValueKind::Frame(_) | ValueKind::FieldAt(..) => {
             out.extend(value.memory_parts());
-            spine(elims, envs, out);
         }
     }
 }
@@ -1106,9 +1094,6 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
                 if count != args.len() {
                     return Err(self.kernel.refuse(at, Why::Arity));
                 }
-                if self.takes_a_cell(telescope, &args)? {
-                    return Ok(Next::Stuck(Stuck::Cell(None)));
-                }
                 self.tick()?;
                 Ok(Next::Go(Control::Eval(*term, env.extend(&args))))
             }
@@ -1123,10 +1108,6 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
                 let wanted = store.telescope_len(data.telescope) as usize;
                 if args.len() != wanted {
                     return Err(self.kernel.refuse(at, Why::Arity));
-                }
-                let telescope = Telescope::of_term(env.clone(), data.telescope);
-                if self.takes_a_cell(&telescope, &args)? {
-                    return Ok(Next::Stuck(Stuck::Cell(None)));
                 }
                 let inner = if stateless {
                     env.push(fun.clone())
@@ -1191,11 +1172,6 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
             let value = apart(self.kernel, |kernel| eval::apply(kernel, &fun, args, at))?;
             return Ok(Next::Go(Control::Return(value)));
         }
-        if let ValueKind::Pi(telescope, _, class) = ty.kind()
-            && (*class == PiClass::Runs || self.takes_a_cell(telescope, &args)?)
-        {
-            return Ok(Next::Stuck(Stuck::Cell(Some(id))));
-        }
         if self.may_not_end(id) {
             return Ok(Next::Stuck(Stuck::MayNotEnd(id)));
         }
@@ -1215,58 +1191,6 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
     /// global otherwise.
     fn waiting(&self, id: GlobalId, args: Vec<Value>) -> Stuck {
         self.head(&Value::new(ValueKind::Global(id, vec![Elim::App(args)])))
-    }
-
-    /// True when a binder of `telescope` at `args` is a `Ptr`: a pointer is a
-    /// cell, which no closed term holds (`lang.md` 2.15). The core has no
-    /// lend yet, so no binder is a `mut`. A type written as a type former, a
-    /// function type, a tuple type or a global with no body other than `Ptr`
-    /// is none, and is not evaluated.
-    fn takes_a_cell(&mut self, telescope: &Telescope, args: &[Value]) -> Result<bool, Refusal> {
-        let Some(ptr) = self.kernel.signature.builtins().ptr else {
-            return Ok(false);
-        };
-        let list = eval::binders(self.kernel, telescope, self.at)?;
-        if list.len() != args.len() {
-            return Ok(false);
-        }
-        for (at, binder) in list.iter().enumerate() {
-            if !self.may_be(ptr, binder.ty) {
-                continue;
-            }
-            let before = args.get(..at).unwrap_or(args);
-            let ty = apart(self.kernel, |kernel| {
-                let ty = eval::binder_type(kernel, telescope, binder, before)?;
-                eval::whnf(kernel, &ty)
-            })?;
-            if matches!(ty.kind(), ValueKind::Global(id, _) if *id == ptr) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    /// False when the type term `ty` cannot evaluate to the global `ptr`
-    /// applied: its head is a type former, a function type, a tuple type, a
-    /// sort, or a global with no body that is not `ptr`.
-    fn may_be(&self, ptr: GlobalId, ty: TermId) -> bool {
-        let store = self.kernel.store;
-        let head = match store.term(ty) {
-            Some(Term::App(head, _)) => store.term(head),
-            other => other,
-        };
-        match head {
-            Some(Term::Global(id)) => {
-                id == ptr
-                    || self
-                        .kernel
-                        .signature
-                        .global(id)
-                        .is_none_or(|decl| decl.body.is_some())
-            }
-            Some(Term::TypeCon(_) | Term::Pi(..) | Term::TupleTy(..) | Term::Sort(..)) => false,
-            _ => true,
-        }
     }
 
     /// The `match` `id`, under `env`, on `scrutinee`: the branch of its

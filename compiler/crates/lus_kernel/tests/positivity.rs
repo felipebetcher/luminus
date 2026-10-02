@@ -200,15 +200,15 @@ fn a_type_in_itself_applied_is_refused() {
 
 #[test]
 fn a_declared_former_is_positive_in_its_type_parameters_only() {
-    // axiom Ptr: function (T: Type) -> Type; Node { node(next: Ptr(Node)) }.
+    // axiom Ref: function (T: Type) -> Type; Node { node(next: Ref(Node)) }.
     let mut types = Types::new();
     let sort = types.b.sort();
     let t = types.b.erased("T", sort);
     let result = types.b.sort();
-    let ptr_ty = types.b.pi(&[t], result);
-    let ptr = types.b.declare("Ptr", ptr_ty);
+    let ref_ty = types.b.pi(&[t], result);
+    let reference = types.b.declare("Ref", ref_ty);
     let node = types.b.declare_type("Node", &[], &[]);
-    let head = types.b.global(ptr);
+    let head = types.b.global(reference);
     let itself = types.b.type_con(node);
     let next_ty = types.b.app(head, &[itself]);
     let next = types.b.binder(Mark::Many, "next", next_ty);

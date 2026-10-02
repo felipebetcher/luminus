@@ -19,13 +19,11 @@ pub mod arith;
 pub mod atomic;
 pub mod cells;
 pub mod class;
-pub mod contents;
 pub mod conv;
 pub mod depth;
 pub mod ending;
 pub mod eval;
 pub mod forms;
-pub mod lends;
 pub mod level;
 pub mod marks;
 pub mod matching;
@@ -111,9 +109,9 @@ pub enum Why {
     Ending(GlobalId),
     /// A call that is no term stands where no code is: in a type, in a
     /// binding written `0`, as an argument held at `0`, in an erased
-    /// function; or a call of what runs, or an operation on a cell, stands
-    /// in a tracked function, which emits no code (rule 6 of `lang.md` 1.3,
-    /// 2.5).
+    /// function; or a call of what runs, the cell of a local or a literal
+    /// of an array stands in a tracked function, which emits no code (rule
+    /// 6 of `lang.md` 1.3, 2.5).
     Action,
     /// The table of actions is wrong at this entry: it names a definition
     /// that neither its type nor its body makes an action, or leaves out one
@@ -140,10 +138,9 @@ pub enum Why {
     /// on a type of class `0` or `1`, `tracked T` on a type of class `*` or
     /// `tracked`, a binder of a `0 function` whose type is used once and
     /// that does not write its `0`, `* type` over an owned field, a tuple
-    /// type written other than `0`, a type given for `c Type` that is not of
-    /// class `c` (the body of a lambda included), a `Ptr` into static memory
-    /// over a content that is not copyable, or a function type said to run
-    /// with no `mut` parameter (`lang.md` 1.2, 1.3, 2.4, 2.5, 2.10, 2.13).
+    /// type written other than `0`, or a type given for `c Type` that is not
+    /// of class `c`, the body of a lambda included (`lang.md` 1.2, 1.3, 2.4,
+    /// 2.5, 2.13).
     Class,
     /// A lambda or a local function mentions at runtime a variable of class
     /// `1` or `*` bound outside it (`lang.md` 2.5).
@@ -156,59 +153,12 @@ pub enum Why {
     /// closed term that is neither a value form nor such a `const`
     /// (`lang.md` 2.15).
     Const,
-    /// A place names no cell where one is needed, a read or a write goes to
-    /// a place that only names an allocation, or a twin keyed by an index is
-    /// made where nothing decides that index apart from the index of another
-    /// twin of the same array (`lang.md` 2.10, 3.1).
+    /// The cell of a local is made of a type that is not in the program, or
+    /// the address of a field is asked of what is no record, or of a field
+    /// that is not in the program (`lang.md` 2.10).
     Cell,
-    /// A write, or a twin, gives a cell a type of another layout than the one
-    /// it has: the same type once the erased indices are removed, with the
-    /// lengths of arrays decided equal (`lang.md` 4.6).
-    Layout,
-    /// A cell is written, or lent to be written, while a live value cites it
-    /// or a cell that overlaps it (`lang.md` 4.6, "The rule").
-    LendWrite,
-    /// A cell is read, or lent to be read, while a live writer cites it or a
-    /// cell that overlaps it (`lang.md` 4.6, "The rule").
-    LendRead,
-    /// A cell is moved or consumed while a live value cites it or a cell that
-    /// overlaps it (`lang.md` 4.6, "The rule").
-    LendMove,
-    /// The allocation behind a pointer is given away, and may be freed, while
-    /// a live value cites it or a cell that overlaps it (`lang.md` 4.6, "The
-    /// rule").
-    LendFree,
-    /// The arguments of one call lend a cell, or a cell that overlaps it, to
-    /// more than one of them and one is a writer, or one reads what another
-    /// writes (`lang.md` 4.6, "The rule").
-    LendAlias,
-    /// A lend of a local is returned, stored in what leaves the block, or
-    /// passed on to the next turn of a loop, and outlives the local; or a
-    /// field of a record that moves lends a cell an earlier field holds
-    /// inline (`lang.md` 4.6, "Alive", "A lend into the same value").
-    LendScope,
-    /// A cell is written, lent to be written, or moved out of through a
-    /// reader (`lang.md` 4.6, "The body").
-    LendReader,
-    /// A writer is used whole, stored, returned or passed on, more than once
-    /// on a path (`lang.md` 4.6, "The types").
-    LendUnique,
-    /// The cell a `Mut` parameter lends is freed or stored by the body: it is
-    /// the caller's (`lang.md` 4.6, "The body").
-    LendCaller,
-    /// A twin is bound to what no operation beside it prescribes, or an
-    /// operation on a cell is not followed by the twin it prescribes
-    /// (`lang.md` 2.10).
-    Twin,
-    /// A cell is read while its content is not decided full, written while
-    /// a linear content is not decided empty, or a field of it is written
-    /// while the record is not decided full (`lang.md` 2.10).
-    Content,
     /// A cell dies at its `}` holding a linear content (`lang.md` 2.10).
     Dies,
-    /// A `Ptr(T, stack)` leaves its frame: stored, returned, made a loop
-    /// state or passed to a tail call (`lang.md` 4.2).
-    Frame,
     /// The frame mark of the cell of a local stands where no end of that
     /// cell takes it, the binder of the cell is used other than through its
     /// fields, or an end takes what no binding of a cell gave (`lang.md`
@@ -232,8 +182,7 @@ pub enum Why {
     /// Something that runs stands while the `Opened` of an `.Atomic` or a
     /// `.Sequential` invariant is held, other than one atomic instruction:
     /// a second instruction, another call that runs, a `match` on a value in
-    /// the program, a loop, a read or a write of a cell, or the frame of a
-    /// local cell (`lang.md` 4.8).
+    /// the program, a loop, or the frame of a local cell (`lang.md` 4.8).
     Atomic,
 }
 
@@ -265,23 +214,8 @@ impl fmt::Display for Why {
             Why::Capture => "a function mentions a runtime variable from outside it",
             Why::Key => "a key is given a term that is not closed",
             Why::Const => "a constant is not a value form its term computes to",
-            Why::Cell => "a place names no cell, or a twin of a cell cannot be told apart",
-            Why::Layout => "a cell is given a type of another layout",
-            Why::LendWrite => "a cell is written while a lend of it is still alive",
-            Why::LendRead => "a cell is read while a writer of it is still alive",
-            Why::LendMove => "a cell is moved while a lend of it is still alive",
-            Why::LendFree => "an allocation is given away while a lend of it is still alive",
-            Why::LendAlias => "the arguments of one call lend a cell to a writer and to another",
-            Why::LendScope => "a lend of a local outlives it",
-            Why::LendReader => "a cell is written or moved out of through a reader",
-            Why::LendUnique => "a writer is used whole more than once",
-            Why::LendCaller => "the caller's cell of a writer parameter is freed or stored",
-            Why::Twin => "a twin holds what no operation on its cell prescribes",
-            Why::Content => {
-                "a cell is read empty, written full, or a field of it written while empty"
-            }
+            Why::Cell => "a cell is made, or a field addressed, of what is not in the program",
             Why::Dies => "a cell dies holding a linear content",
-            Why::Frame => "a stack address leaves its frame",
             Why::FrameMark => "the frame mark of a cell is used other than by the end of that cell",
             Why::Whole => "a cell ends or a record changes with an access that is not whole",
             Why::Cut => "an access is cut that is to no record, or whose content is not known",
@@ -446,10 +380,10 @@ impl<'a> Kernel<'a> {
 /// Each global goes through typing (with its `match`es, holes and joins, and
 /// the type former it is bound to, whose class is checked there), then
 /// positivity and ending, its entry in the table of actions, then the uses of
-/// every binder by class, the rule of an atomic invariant and the rule of
-/// lends, and stops at its first refusal. Typing runs over every global before the
-/// rest, since the rules of recursion of a cycle read what typing learned in
-/// the branches of each of its members. The levels of the whole program are
+/// every binder by class and the rule of an atomic invariant, and stops at
+/// its first refusal. Typing runs over every global before the rest, since
+/// the rules of recursion of a cycle read what typing learned in the
+/// branches of each of its members. The levels of the whole program are
 /// checked once, after every global, since a cycle of levels may pass
 /// through several definitions (`lang.md` 1.4).
 ///
@@ -574,9 +508,9 @@ fn check_types(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Positivity, recursion and ending, the table of actions, then marks, what
-/// stands while an atomic invariant is open, then lends, of one global that
-/// typing accepted. It stops at the first refusal.
+/// Positivity, recursion and ending, the table of actions, then marks, then
+/// what stands while an atomic invariant is open, of one global that typing
+/// accepted. It stops at the first refusal.
 fn check_rest(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Result<(), Refusal> {
     kernel.global = id;
     kernel.cache.clear();
@@ -596,9 +530,7 @@ fn check_rest(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Res
     kernel.cache.clear();
     acted?;
     marks::check_marks(kernel, id)?;
-    atomic::check_atomic(kernel, id)?;
-    lends::check_lends(kernel, id, cycles.cycle(id))?;
-    contents::check_contents(kernel, id, cycles.cycle(id))
+    atomic::check_atomic(kernel, id)
 }
 
 /// Checks every type former that no global is bound to, in id order, as a
@@ -841,20 +773,7 @@ mod tests {
             Why::Key,
             Why::Const,
             Why::Cell,
-            Why::Layout,
-            Why::LendWrite,
-            Why::LendRead,
-            Why::LendMove,
-            Why::LendFree,
-            Why::LendAlias,
-            Why::LendScope,
-            Why::LendReader,
-            Why::LendUnique,
-            Why::LendCaller,
-            Why::Twin,
-            Why::Content,
             Why::Dies,
-            Why::Frame,
             Why::FrameMark,
             Why::Whole,
             Why::Cut,
@@ -891,20 +810,7 @@ mod tests {
                 | Why::Key
                 | Why::Const
                 | Why::Cell
-                | Why::Layout
-                | Why::LendWrite
-                | Why::LendRead
-                | Why::LendMove
-                | Why::LendFree
-                | Why::LendAlias
-                | Why::LendScope
-                | Why::LendReader
-                | Why::LendUnique
-                | Why::LendCaller
-                | Why::Twin
-                | Why::Content
                 | Why::Dies
-                | Why::Frame
                 | Why::FrameMark
                 | Why::Whole
                 | Why::Cut
@@ -913,7 +819,7 @@ mod tests {
                 | Why::Atomic => 1,
             };
         }
-        assert_eq!(counted, 46);
+        assert_eq!(counted, 33);
         all
     }
 

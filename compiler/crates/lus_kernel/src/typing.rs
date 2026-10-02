@@ -17,16 +17,16 @@ use std::rc::Rc;
 
 use lus_core::check::Kind;
 use lus_core::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, Lvl, MatchId};
-use lus_core::ids::{Origin, PlaceId, TelescopeId, TermId, TypeConId};
+use lus_core::ids::{Origin, TelescopeId, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
 use lus_core::term::Written;
-use lus_core::term::{Binder, FixKind, Form, LendKind, PiClass, Range, SortClass, Term, Unfold};
+use lus_core::term::{Binder, FixKind, Form, PiClass, Range, SortClass, Term, Unfold};
 
 use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf, whnf_term};
 use crate::level::Level;
 use crate::strict;
-use crate::value::{Closure, Elim, Env, PlaceValue, Telescope, Value, ValueKind};
-use crate::{Kernel, Refusal, Why, action, arith, cells, class, ending, forms, matching, size};
+use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
+use crate::{Kernel, Refusal, Why, action, arith, cells, class, ending, forms, matching};
 
 /// One local in scope: its type, and its value when it is defined, as a
 /// `let` is or as a `match` defines the variables its unification bound
@@ -105,49 +105,9 @@ impl Context {
 
     /// This context with one more local, bound last.
     pub fn push(&self, local: Local) -> Self {
-        self.push_noted(local, None, None)
-    }
-
-    /// This context with one more local, bound last, that is the twin of
-    /// `place`: the content of that cell from here on (`lang.md` 2.10).
-    pub fn push_twin(&self, local: Local, place: PlaceValue) -> Self {
-        let place = self.env.resolve(&place);
-        self.push_noted(local, Some(Rc::new(place)), None)
-    }
-
-    /// This context with one more local, bound last, that is the twin of
-    /// `place` and holds the value of the full cell: the content is
-    /// `.Init` of the local, given as `content` (`lang.md` 2.14).
-    pub fn push_twin_holding(
-        &self,
-        local: Local,
-        place: PlaceValue,
-        closedness: Closedness,
-        content: Value,
-    ) -> Self {
-        let place = self.env.resolve(&place);
-        let mut cx = self.push_noted(local, Some(Rc::new(place)), Some(content));
-        if let Some(last) = cx.closedness.last_mut() {
-            *last = closedness;
-        }
-        cx
-    }
-
-    fn push_noted(
-        &self,
-        local: Local,
-        twin_of: Option<Rc<PlaceValue>>,
-        content: Option<Value>,
-    ) -> Self {
         let value = match &local.definition {
             Some(value) => value.clone(),
             None => Value::var(self.depth()),
-        };
-        // A local whose type is a lend stands for the cell that type names:
-        // `.deref` of it is that cell (`lang.md` 4.6).
-        let lends = match local.ty.kind() {
-            ValueKind::Ref(_, cell) | ValueKind::Mut(_, cell) => Some(Rc::new(cell.clone())),
-            _ => None,
         };
         let mut locals = self.locals.clone();
         locals.push(Rc::new(local));
@@ -157,33 +117,13 @@ impl Context {
         refined.push(false);
         Context {
             locals,
-            env: match (twin_of, content) {
-                (Some(place), Some(content)) => {
-                    self.env.push_twin_holding(value, (*place).clone(), content)
-                }
-                (twin_of, _) => self.env.push_noted(value, twin_of, lends),
-            },
+            env: self.env.push(value),
             position: self.position,
             closedness,
             refined,
             tracked_function: self.tracked_function,
             opens: None,
         }
-    }
-
-    /// This context with one more local that is the twin of `place`, and
-    /// that stands to the rule of closed terms as `closedness` says.
-    pub fn push_twin_as(&self, local: Local, place: PlaceValue, closedness: Closedness) -> Self {
-        let mut cx = self.push_twin(local, place);
-        if let Some(last) = cx.closedness.last_mut() {
-            *last = closedness;
-        }
-        cx
-    }
-
-    /// The place the local at `lvl` is a twin of, when it is one.
-    pub fn twin_at(&self, lvl: Lvl) -> Option<PlaceValue> {
-        self.env.notes(lvl).0.map(|place| (*place).clone())
     }
 
     /// The locals in scope, the first bound first.
@@ -381,13 +321,16 @@ fn type_of_term(
     match node {
         Term::Form(_) => forms::type_of_form(kernel, cx, term, at),
         Term::Array(elem, len) => cells::array_type(kernel, cx, elem, len, at),
-        Term::Ref(ty, cell) => cells::lend_type(kernel, cx, ty, cell, LendKind::Ref, at),
-        Term::Mut(ty, cell) => cells::lend_type(kernel, cx, ty, cell, LendKind::Mut, at),
-        Term::Lend(kind, cell) => cells::lend_value_type(kernel, cx, kind, cell, at),
-        Term::Read(cell) => cells::read_type(kernel, cx, cell, at),
-        Term::Write(cell, value) => cells::write_type(kernel, cx, cell, value, at),
-        Term::Val(pointer) => cells::val_type(kernel, cx, pointer, at),
-        Term::Place(cell) => cells::place_term_type(kernel, cx, cell, at),
+        // An address is a value and the right to use it a token: a term
+        // that names a cell by a place is of no rule of the language
+        // (`lang.md` 2.10).
+        Term::Ref(..)
+        | Term::Mut(..)
+        | Term::Lend(..)
+        | Term::Read(_)
+        | Term::Write(..)
+        | Term::Val(_)
+        | Term::Place(_) => Err(kernel.refuse(at, Why::Malformed)),
         Term::List(elem, items) => {
             let items = store.terms(items).to_vec();
             cells::list_type(kernel, cx, elem, &items, at)
@@ -415,8 +358,10 @@ fn type_of_term(
             Ok(Value::new(ValueKind::Sort(upper, SortClass::Any)))
         }
         Term::Pi(telescope, body, class) => {
-            if class == PiClass::Runs && !has_mut_binder(kernel, telescope, at)? {
-                return Err(kernel.refuse(at, Why::Class));
+            // A function type has one of three kinds, and none is stated
+            // by a parameter (`lang.md` 2.5).
+            if class == PiClass::Runs {
+                return Err(kernel.refuse(at, Why::Malformed));
             }
             let (inner, mut levels) = open_telescope(kernel, cx, telescope, Kind::Runs, at)?;
             let inner = held_by_kind(kernel, cx, &inner, term)?;
@@ -454,20 +399,20 @@ fn type_of_term(
             None => Err(kernel.refuse(at, Why::Malformed)),
         },
         // A string literal is the address of its bytes, a `Ref(Str)`
-        // (`lang.md` 2.11). Where the library declares no `Ref`, it is a
-        // reader of static data, `Ref Const Str` (4.6).
+        // (`lang.md` 2.11).
         Term::Str(_) => {
             let builtins = kernel.signature.builtins();
             let Some(text) = builtins.str_type else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
             let text = Value::new(ValueKind::Global(text, Vec::new()));
-            Ok(match builtins.ref_type {
-                Some(reference) => {
-                    Value::new(ValueKind::Global(reference, vec![Elim::App(vec![text])]))
-                }
-                None => Value::new(ValueKind::Ref(text, PlaceValue::Static)),
-            })
+            let Some(reference) = builtins.ref_type else {
+                return Err(kernel.refuse(at, Why::Malformed));
+            };
+            Ok(Value::new(ValueKind::Global(
+                reference,
+                vec![Elim::App(vec![text])],
+            )))
         }
         Term::Decided(id) => decided_type(kernel, id, at),
     }
@@ -847,18 +792,6 @@ fn function_class(
     }
 }
 
-/// True when a binder of the telescope lends a cell to write (`lang.md`
-/// 2.5), which is what a function type said to run needs: its type is a
-/// `Mut`.
-fn has_mut_binder(kernel: &Kernel, telescope: TelescopeId, at: Origin) -> Result<bool, Refusal> {
-    match kernel.store.telescope(telescope) {
-        Some(list) => Ok(list
-            .iter()
-            .any(|binder| matches!(kernel.store.term(binder.ty), Some(Term::Mut(..))))),
-        None => Err(kernel.refuse(at, Why::Malformed)),
-    }
-}
-
 /// True when a value of type `found` may stand where `expected` is asked for.
 fn fits(
     kernel: &mut Kernel,
@@ -922,6 +855,11 @@ fn open_telescope(
     let mut inner = cx.clone();
     let mut levels = Vec::with_capacity(list.len());
     for binder in list {
+        // A binder is a variable and nothing more: one the core ties to a
+        // place is of no rule of the language (`lang.md` 2.10).
+        if binder.twin_of.is_some() {
+            return Err(kernel.refuse(place(kernel, binder.ty), Why::Malformed));
+        }
         let level = is_type(kernel, &inner.erased(), binder.ty)?;
         levels.push((level, place(kernel, binder.ty)));
         let ty = eval(kernel, inner.env(), binder.ty)?;
@@ -949,14 +887,7 @@ fn open_telescope(
             ty,
             definition: None,
         };
-        inner = cells::push_binder(
-            kernel,
-            &inner,
-            local,
-            closedness,
-            binder.twin_of,
-            place(kernel, binder.ty),
-        )?;
+        inner = inner.push_as(local, closedness);
     }
     Ok((inner, levels))
 }
@@ -1211,7 +1142,7 @@ fn app_type(
             return Err(kernel.refuse(at, Why::Action));
         }
     }
-    eval::open_call(kernel, telescope, closure, &values, at)
+    eval::open(kernel, closure, &values, at)
 }
 
 /// What a call calls, for the positions of its arguments.
@@ -1272,6 +1203,11 @@ fn let_type(kernel: &mut Kernel, cx: &Context, id: LetId, at: Origin) -> Result<
     let Some(data) = kernel.store.let_data(id) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
+    // A binding binds a value and nothing more: one the core ties to a
+    // place is of no rule of the language (`lang.md` 2.7, 2.10).
+    if data.twin_of.is_some() {
+        return Err(kernel.refuse(at, Why::Malformed));
+    }
     is_type(kernel, &cx.erased(), data.ty)?;
     let ty = eval(kernel, cx.env(), data.ty)?;
     class::check_written(kernel, cx, data.written, &ty, place(kernel, data.ty))?;
@@ -1293,14 +1229,7 @@ fn let_type(kernel: &mut Kernel, cx: &Context, id: LetId, at: Origin) -> Result<
     };
     // A binding is transparent, so a name bound to a closed term is closed
     // (`lang.md` 2.7, 2.15).
-    let inner = cells::push_binder(
-        kernel,
-        cx,
-        local,
-        Closedness::As(data.value, cx.depth()),
-        data.twin_of,
-        at,
-    )?;
+    let inner = cx.push_as(local, Closedness::As(data.value, cx.depth()));
     type_of(kernel, &inner, data.body)
 }
 
@@ -1309,12 +1238,12 @@ fn let_type(kernel: &mut Kernel, cx: &Context, id: LetId, at: Origin) -> Result<
 /// at the binder's class. A variable, a path, a lambda or a local function
 /// as the value is no computation: it flows into the binder, and is counted
 /// at the binder's class. A binding of class `0` does not run, so its value
-/// stands in an erased position, unless the value may not end or is a call
-/// that writes a cell: such a binding runs where it is written whatever its
-/// class (1.2, 2.5, 2.8). So does a binding with nothing written whose value
-/// is a call that is no term: the call stands in code whatever the class of
-/// what it gives, as `pinned = memory.freeze(at = table);` does (rule 6 of
-/// 1.3). Written `0`, the binding is erased, and the call is refused there.
+/// stands in an erased position, unless the value may not end: such a
+/// binding runs where it is written whatever its class (1.2, 2.8). So does
+/// a binding with nothing written whose value is a call that is no term:
+/// the call stands in code whatever the class of what it gives, as `pinned
+/// = memory.freeze(at = table);` does (rule 6 of 1.3). Written `0`, the
+/// binding is erased, and the call is refused there.
 pub fn binding_scale(
     kernel: &mut Kernel,
     cx: &Context,
@@ -1350,13 +1279,11 @@ pub fn binding_scale_in(
                 Some(known) => known,
                 None => action::is_action_call(kernel, cx, value)?,
             };
-        return Ok(
-            if in_code || may_not_end(kernel, value) || writes(kernel, cx, value)? {
-                Class::One
-            } else {
-                Class::Zero
-            },
-        );
+        return Ok(if in_code || may_not_end(kernel, value) {
+            Class::One
+        } else {
+            Class::Zero
+        });
     }
     Ok(if flows_in(kernel, value) {
         class
@@ -1382,50 +1309,6 @@ fn flows_in(kernel: &Kernel, value: TermId) -> bool {
             _ => return false,
         }
     }
-}
-
-/// True when a term is a call of a function that lends a cell to write: it
-/// runs whatever the class of its result, even when the result is only a
-/// fact about what it wrote (`lang.md` 2.5).
-pub(crate) fn writes(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool, Refusal> {
-    let Some(Term::App(head, _)) = kernel.store.term(term) else {
-        return Ok(false);
-    };
-    if matches!(
-        kernel.store.term(head),
-        Some(Term::TypeCon(_) | Term::Ctor(_) | Term::Decided(_))
-    ) {
-        return Ok(false);
-    }
-    let ty = type_of(kernel, &cx.erased(), head)?;
-    let ty = whnf(kernel, &ty)?;
-    let ValueKind::Pi(telescope, _, class) = ty.kind() else {
-        return Ok(false);
-    };
-    match class {
-        // A tracked function emits no code, so it writes no cell.
-        PiClass::Zero | PiClass::Tracked => Ok(false),
-        PiClass::Runs => Ok(true),
-        PiClass::Computed => lends_to_write(kernel, telescope),
-    }
-}
-
-/// True when a binder of a telescope is a writer, a `Mut`, by its type
-/// under fresh variables for the binders before it (`lang.md` 2.5).
-pub(crate) fn lends_to_write(kernel: &mut Kernel, telescope: &Telescope) -> Result<bool, Refusal> {
-    let list = binders(kernel, telescope, Origin::CHECKER)?;
-    let mut vars = Vec::with_capacity(list.len());
-    let count =
-        u32::try_from(list.len()).map_err(|_| kernel.refuse(Origin::CHECKER, Why::Limit))?;
-    let base = eval::placeholders(kernel, count, Origin::CHECKER)?;
-    for (at, binder) in (0u32..).zip(&list) {
-        let ty = binder_type(kernel, telescope, binder, &vars)?;
-        if matches!(whnf(kernel, &ty)?.kind(), ValueKind::Mut(..)) {
-            return Ok(true);
-        }
-        vars.push(Value::var(Lvl(base.0.saturating_add(at))));
-    }
-    Ok(false)
 }
 
 /// True when a term holds an `unbounded` loop or mentions a definition that
@@ -1768,10 +1651,7 @@ fn runtime_parts(
 
 /// A tuple: its type term is a type whose normal form is a tuple type of as
 /// many binders as there are fields, and each field checks against its
-/// binder's type with the earlier fields in it. An earlier field that is a
-/// local stands for that local's cell as well as its value, so `(q, ref
-/// q.deref)` is a `(p: Ptr(u64), r: Ref(u64, p.deref))` (`lang.md` 2.10,
-/// 4.6).
+/// binder's type with the earlier fields in it.
 fn tuple_type(
     kernel: &mut Kernel,
     cx: &Context,
@@ -1799,24 +1679,14 @@ fn tuple_type(
         let field_cx = cx.under(class);
         check(kernel, &field_cx, field, &expected)?;
         let value = action::value_of(kernel, &field_cx, field)?;
-        let local = match store.term(field) {
-            Some(Term::Var(ix)) if binder.twin_of.is_none() => {
-                Lvl::of_index(Lvl(cx.env().len()), ix)
-            }
-            _ => None,
-        };
-        env = match local {
-            Some(local) => env.push_cell_of(value, local),
-            None => eval::bind_binder(kernel, &env, value, binder, at)?,
-        };
+        env = env.push(value);
     }
     Ok(tuple_ty)
 }
 
 /// A projection: the field of a tuple or of a record, at the projections of
-/// the earlier fields; or the field in memory of an address or a permission
-/// (`lang.md` 2.10). A field past the end, or a base that has no fields, is
-/// `Why::Malformed`.
+/// the earlier fields (`lang.md` 2.10). A field past the end, or a base that
+/// has no fields, is `Why::Malformed`.
 fn proj_type(
     kernel: &mut Kernel,
     cx: &Context,
@@ -1827,7 +1697,6 @@ fn proj_type(
     let base_ty = type_of(kernel, cx, base)?;
     let base_ty = whnf(kernel, &base_ty)?;
     let base_value = eval(kernel, cx.env(), base)?;
-    let builtins = *kernel.signature.builtins();
     let earlier = |kernel: &mut Kernel| -> Result<Vec<Value>, Refusal> {
         (0..field)
             .map(|number| eval::project(kernel, &base_value, number, at))
@@ -1849,19 +1718,6 @@ fn proj_type(
             };
             let earlier = earlier(kernel)?;
             eval(kernel, &env.extend(&earlier), binder.ty)
-        }
-        ValueKind::Global(id, spine) if Some(*id) == builtins.ptr => {
-            let [Elim::App(args)] = spine.as_slice() else {
-                return Err(kernel.refuse(at, Why::Malformed));
-            };
-            let [record] = args.as_slice() else {
-                return Err(kernel.refuse(at, Why::Malformed));
-            };
-            let field_ty = memory_field(kernel, cx, record, field, at)?;
-            Ok(Value::new(ValueKind::Global(
-                *id,
-                vec![Elim::App(vec![field_ty])],
-            )))
         }
         _ => Err(kernel.refuse(at, Why::Malformed)),
     }
@@ -1893,249 +1749,6 @@ fn record_fields(
         Some(fields) => Ok((fields, Env::new().extend(args))),
         None => Err(kernel.refuse(at, Why::Malformed)),
     }
-}
-
-/// The type of field `field` of the record `record` in memory, when that
-/// field has a path (`lang.md` 2.10): its class is not `0`, its type
-/// mentions no earlier field, and its type has a size. Anything else is
-/// `Why::Malformed`.
-fn memory_field(
-    kernel: &mut Kernel,
-    cx: &Context,
-    record: &Value,
-    field: u32,
-    at: Origin,
-) -> Result<Value, Refusal> {
-    let record = whnf(kernel, record)?;
-    let (fields, env) = match record.kind() {
-        ValueKind::TupleTy(telescope, _) => {
-            (binders(kernel, telescope, at)?, telescope.env.clone())
-        }
-        ValueKind::TypeCon(id, args) => record_fields(kernel, *id, args, at)?,
-        _ => return Err(kernel.refuse(at, Why::Malformed)),
-    };
-    let Some(binder) = fields.get(field as usize) else {
-        return Err(kernel.refuse(at, Why::Malformed));
-    };
-    if mentions(kernel, binder.ty, field, 0)? {
-        return Err(kernel.refuse(at, Why::Malformed));
-    }
-    // The type mentions no earlier field, so what stands for them is never
-    // read; the closure variables keep that true of any value it could meet.
-    let first = kernel.cache.placeholders(field);
-    let unread: Vec<Value> = (0..field)
-        .map(|at| Value::var(Lvl(first.0.saturating_add(at))))
-        .collect();
-    let ty = eval(kernel, &env.extend(&unread), binder.ty)?;
-    if size::is_erased(kernel, cx, binder, &ty)? || size::no_size(kernel, cx, &ty, &[])? {
-        return Err(kernel.refuse(at, Why::Malformed));
-    }
-    Ok(ty)
-}
-
-/// True when `term`, read under `depth` binders of its own, mentions one of
-/// the `count` variables just outside them. A term the store does not hold
-/// counts as mentioning them.
-fn mentions(kernel: &mut Kernel, term: TermId, count: u32, depth: u32) -> Result<bool, Refusal> {
-    if count == 0 {
-        return Ok(false);
-    }
-    enter(kernel, Origin::CHECKER)?;
-    let found = mentions_term(kernel, term, count, depth);
-    leave(kernel);
-    found
-}
-
-fn mentions_term(
-    kernel: &mut Kernel,
-    term: TermId,
-    count: u32,
-    depth: u32,
-) -> Result<bool, Refusal> {
-    let store = kernel.store;
-    let signature = kernel.signature;
-    let Some(node) = store.term(term) else {
-        return Ok(true);
-    };
-    let deeper = |by: u32| depth.saturating_add(by);
-    let telescope = |kernel: &mut Kernel, id: TelescopeId| -> Result<Option<u32>, Refusal> {
-        let Some(list) = store.telescope(id) else {
-            return Ok(None);
-        };
-        for (at, binder) in list.iter().enumerate() {
-            let at = u32::try_from(at).unwrap_or(u32::MAX);
-            if mentions(kernel, binder.ty, count, deeper(at))? {
-                return Ok(None);
-            }
-            if let Some(cell) = binder.twin_of
-                && mentions_place_node(kernel, cell, count, deeper(at))?
-            {
-                return Ok(None);
-            }
-        }
-        Ok(Some(u32::try_from(list.len()).unwrap_or(u32::MAX)))
-    };
-    let found = match node {
-        Term::Form(_) => match store.flat_parts(node) {
-            Some(parts) => any(kernel, &parts, count, depth)?,
-            None => true,
-        },
-        Term::Array(elem, len) => {
-            mentions(kernel, elem, count, depth)? || mentions(kernel, len, count, depth)?
-        }
-        Term::Ref(ty, cell) | Term::Mut(ty, cell) => {
-            mentions(kernel, ty, count, depth)? || mentions_place(kernel, cell, count, depth)?
-        }
-        Term::Lend(_, cell) | Term::Read(cell) | Term::Val(cell) | Term::Place(cell) => {
-            mentions_place(kernel, cell, count, depth)?
-        }
-        Term::Write(cell, value) => {
-            mentions_place(kernel, cell, count, depth)? || mentions(kernel, value, count, depth)?
-        }
-        Term::List(elem, items) => {
-            mentions(kernel, elem, count, depth)? || any(kernel, store.terms(items), count, depth)?
-        }
-        Term::Repeat(elem, item, times) => {
-            mentions(kernel, elem, count, depth)?
-                || mentions(kernel, item, count, depth)?
-                || mentions(kernel, times, count, depth)?
-        }
-        Term::Const(written, form) => {
-            mentions(kernel, written, count, depth)? || mentions(kernel, form, count, depth)?
-        }
-        Term::Var(ix) => ix.0 >= depth && ix.0 - depth < count,
-        Term::Global(_)
-        | Term::TypeCon(_)
-        | Term::Ctor(_)
-        | Term::Meta(_)
-        | Term::Sort(..)
-        | Term::Nat(_)
-        | Term::U64(_)
-        | Term::Str(_) => false,
-        // The goal and the hypotheses of a decided hole are closed.
-        Term::Decided(_) => false,
-        Term::Pi(id, body, _) | Term::Lam(id, body) => match telescope(kernel, id)? {
-            None => true,
-            Some(len) => mentions(kernel, body, count, deeper(len))?,
-        },
-        Term::TupleTy(id, _) => telescope(kernel, id)?.is_none(),
-        Term::App(fun, args) => {
-            mentions(kernel, fun, count, depth)? || any(kernel, store.terms(args), count, depth)?
-        }
-        Term::Let(id) => match store.let_data(id) {
-            None => true,
-            Some(data) => {
-                let twin = match data.twin_of {
-                    Some(cell) => mentions_place_node(kernel, cell, count, depth)?,
-                    None => false,
-                };
-                twin || mentions(kernel, data.ty, count, depth)?
-                    || mentions(kernel, data.value, count, depth)?
-                    || mentions(kernel, data.body, count, deeper(1))?
-            }
-        },
-        Term::Tuple(ty, fields) => {
-            mentions(kernel, ty, count, depth)? || any(kernel, store.terms(fields), count, depth)?
-        }
-        Term::Proj(base, ..) => mentions(kernel, base, count, depth)?,
-        Term::Match(id) => match store.match_data(id) {
-            None => true,
-            Some(data) => {
-                let mut found = mentions(kernel, data.scrutinee, count, depth)?
-                    || mentions(kernel, data.motive, count, deeper(1))?;
-                for branch in store.branches(data.branches) {
-                    if found {
-                        break;
-                    }
-                    let bound = match branch.ctor {
-                        Some(ctor) => signature
-                            .ctor(ctor)
-                            .and_then(|decl| store.telescope(decl.fields))
-                            .map(|fields| u32::try_from(fields.len()).unwrap_or(u32::MAX)),
-                        None => Some(branch.names.len()),
-                    };
-                    // The hypotheses stand after the fields, and the body
-                    // after them (`lang.md` 2.6).
-                    found = match (bound, store.telescope(branch.hypotheses)) {
-                        (Some(bound), Some(list)) => {
-                            let mut found = false;
-                            for (at, binder) in (0u32..).zip(list) {
-                                let under = deeper(bound).saturating_add(at);
-                                if mentions(kernel, binder.ty, count, under)? {
-                                    found = true;
-                                    break;
-                                }
-                            }
-                            let under = deeper(bound).saturating_add(count_of(list.len()));
-                            found || mentions(kernel, branch.body, count, under)?
-                        }
-                        _ => true,
-                    };
-                }
-                if let (false, Some(default)) = (found, data.default) {
-                    found = mentions(kernel, default, count, depth)?;
-                }
-                found
-            }
-        },
-        Term::Fix(id) => match store.fix_data(id) {
-            None => true,
-            Some(data) => match telescope(kernel, data.telescope)? {
-                None => true,
-                Some(len) => {
-                    mentions(kernel, data.result, count, deeper(len))?
-                        || mentions(kernel, data.body, count, deeper(len).saturating_add(1))?
-                }
-            },
-        },
-    };
-    Ok(found)
-}
-
-/// True when a place names one of the `count` variables past the first
-/// `depth`, in its head or in an index.
-fn mentions_place(
-    kernel: &mut Kernel,
-    cell: PlaceId,
-    count: u32,
-    depth: u32,
-) -> Result<bool, Refusal> {
-    let Some(node) = kernel.store.place(cell) else {
-        return Ok(true);
-    };
-    mentions_place_node(kernel, node, count, depth)
-}
-
-fn mentions_place_node(
-    kernel: &mut Kernel,
-    node: lus_core::term::Place,
-    count: u32,
-    depth: u32,
-) -> Result<bool, Refusal> {
-    use lus_core::term::Place;
-    Ok(match node {
-        Place::Cell(ix) | Place::Abstract(ix) => ix.0 >= depth && ix.0 - depth < count,
-        Place::Val(inner) | Place::Proj(inner, ..) => mentions_place(kernel, inner, count, depth)?,
-        Place::Index(inner, index) => {
-            mentions_place(kernel, inner, count, depth)? || mentions(kernel, index, count, depth)?
-        }
-        Place::Term(term) => mentions(kernel, term, count, depth)?,
-        Place::Static => false,
-    })
-}
-
-/// A length as a count of binders. No telescope is `u32::MAX` long.
-fn count_of(length: usize) -> u32 {
-    u32::try_from(length).unwrap_or(u32::MAX)
-}
-
-fn any(kernel: &mut Kernel, terms: &[TermId], count: u32, depth: u32) -> Result<bool, Refusal> {
-    for &term in terms {
-        if mentions(kernel, term, count, depth)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 /// A `match`: the scrutinee is typed, and the motive is a type under one

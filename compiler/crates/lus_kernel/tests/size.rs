@@ -65,10 +65,17 @@ fn a_declared_type_has_a_size_only_in_the_backends_table() {
     let machine = fx.u64_ty();
     assert!(flat(&fx, token, &[]));
     assert!(!flat(&fx, machine, &[]));
-    // `Ptr` is in the table, whatever it points to (`lang.md` 3.3).
-    let token = fx.b.global(fx.token);
-    let pointer = fx.ptr_of(token);
-    assert!(!flat(&fx, pointer, &[]));
+    // `Ref` is in the table, whatever it points to (`lang.md` 2.10, 3.3).
+    let sort = fx.b.sort();
+    let t = fx.b.erased("T", sort);
+    let many = fx.b.sort_of(SortClass::Many);
+    let ty = fx.b.pi(&[t], many);
+    let reference =
+        fx.b.declare_global("Ref", ty, None, Unfold::Transparent, GlobalKind::Extern);
+    fx.b.signature.builtins_mut().ref_type = Some(reference);
+    let (head, token) = (fx.b.global(reference), fx.b.global(fx.token));
+    let address = fx.b.app(head, &[token]);
+    assert!(!flat(&fx, address, &[]));
     // A type declared the way `u64` is, but not in the table, has none: a
     // token and an opaque type are the same thing (`lang.md` 2.2).
     let sort = fx.b.sort_of(SortClass::Many);
