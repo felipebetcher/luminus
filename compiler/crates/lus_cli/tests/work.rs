@@ -95,22 +95,34 @@ fn compared(count: usize) -> String {
 }
 
 /// The most calls `main` of forty such statements may take. It takes about
-/// 125,000: each statement reads the scope the ones before it left. A
-/// check that read every path through the statements would pass any bound.
+/// 138,000, and one hundred and sixty take about 1,700,000: each statement
+/// asks for the token of `host` again, and the search reads the scope the
+/// statements before it left. A check that read every path through the
+/// statements would pass any bound.
 const FORTY_STATEMENTS: u64 = 500_000;
 
-/// Forty statements that each end in a `match` are checked one after the
-/// other, and not once for each path through the ones before.
+/// The same for one hundred and sixty of them.
+const MANY_STATEMENTS: u64 = 4_000_000;
+
+/// Statements that each end in a `match` are checked one after the other,
+/// and not once for each path through the ones before.
 #[test]
 fn a_statement_is_checked_once_whatever_the_branches_before_it() {
     let twenty = check(&compared(20));
     let forty = check(&compared(40));
-    assert_eq!(twenty.codes, Vec::<String>::new());
-    assert_eq!(forty.codes, Vec::<String>::new());
+    let many = check(&compared(160));
+    for run in [&twenty, &forty, &many] {
+        assert_eq!(run.codes, Vec::<String>::new());
+    }
     assert!(
         forty.work <= FORTY_STATEMENTS,
         "forty statements took {} calls",
         forty.work
+    );
+    assert!(
+        many.work <= MANY_STATEMENTS,
+        "one hundred and sixty statements took {} calls",
+        many.work
     );
     // Twice the statements is at most a few times the work.
     assert!(
@@ -119,6 +131,44 @@ fn a_statement_is_checked_once_whatever_the_branches_before_it() {
         twenty.work,
         forty.work
     );
+}
+
+/// A function of `count` statements with a hole at each: every statement
+/// asks the checker for one more bound of the same number.
+fn decided(count: usize) -> String {
+    let mut text =
+        String::from("steps = function (start: u64, small: 0 Lt(nat(start), 1000)) -> u64 {\n");
+    for at in 1..=count {
+        text.push_str(&format!("    p{at}: Lt(nat(start), {}) = _;\n", 1000 + at));
+    }
+    text.push_str("    start\n};\n");
+    text
+}
+
+/// The most calls each statement of [`decided`] may take, at twenty, forty,
+/// one hundred and sixty and three hundred statements. They take about
+/// 385, 450, 1,470 and 1,900. A decided hole holds the hypotheses its
+/// certificate names and the locals they mention (`lang.md` section 3), so
+/// what is stored for a statement does not grow with the function. What
+/// still grows is the reading: a hole is decided under every hypothesis in
+/// scope, and each is read once for it. A hole that held the whole scope
+/// passed the limit of LUS9002 before one hundred statements.
+const CALLS_PER_HOLE: [(usize, u64); 4] = [(20, 600), (40, 700), (160, 2_200), (300, 2_900)];
+
+/// Three hundred statements with a hole at each check, and the work of one
+/// statement stays within a few times the work of one of twenty.
+#[test]
+fn a_hole_costs_what_it_reads_and_not_what_the_scope_holds() {
+    for (count, most) in CALLS_PER_HOLE {
+        let run = check(&decided(count));
+        assert_eq!(run.codes, Vec::<String>::new(), "{count} statements");
+        let each = run.work / u64::try_from(count).unwrap_or(1);
+        assert!(
+            each <= most,
+            "{count} statements took {} calls, {each} for each",
+            run.work
+        );
+    }
 }
 
 /// `Vec` and `grow` of `std/vec.lus`: a record behind an address, the facts
@@ -202,9 +252,9 @@ pub grow = function (
 };
 "#;
 
-/// The most calls `grow` may take. It takes about 1,500,000, and LUS9002
+/// The most calls `grow` may take. It takes about 1,800,000, and LUS9002
 /// stops a definition at 10,000,000.
-const GROW_WORK: u64 = 4_000_000;
+const GROW_WORK: u64 = 2_500_000;
 
 /// Every request of `grow` for an access is answered in the scope of some
 /// thirty facts, under branches that defined names. What a goal reads of

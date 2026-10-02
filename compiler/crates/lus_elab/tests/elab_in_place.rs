@@ -414,11 +414,10 @@ fn a_goal_of_arithmetic_is_proved_from_the_hypotheses_bound_before_it() {
     let out = run(BEFORE_AND_AFTER);
     let proof = out.proved_at(7);
     let decided = proof.decided.as_deref().expect("a decided term");
-    // The goal is closed over the binders in scope at line 7, `low` and the
-    // equation of the `<` among them, and the certificate rests on both.
+    // The goal is closed over the binders it reads of the scope at line 7,
+    // `low` among them, and the certificate rests on `low` alone.
     assert!(
-        decided.contains("low: Less(Unsigned, W64, i, n)")
-            && decided.contains("hypotheses: #1, #0"),
+        decided.contains("low: Less(Unsigned, W64, i, n)") && decided.contains("hypotheses: #0"),
         "{decided}"
     );
     snapshot(&snapshot_path("before_and_after.txt"), &out.answers());
@@ -499,7 +498,7 @@ pub probe = function (i: u64) -> u64 {
     }
     // At the end the unknown is `3`, and the hole is decided.
     let filled = out.filled_at(6).decided.as_deref().expect("a decided term");
-    assert!(filled.contains("-> Le(1, 3)"), "{filled}");
+    assert!(filled.contains("goal: Le(1, 3)"), "{filled}");
 }
 
 #[test]
