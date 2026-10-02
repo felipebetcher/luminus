@@ -51,11 +51,6 @@ const KNOWN: &[(&str, &str, &str)] = &[
     ("std/arc.lus", "no_turn", USES),
     ("std/mutex.lus", "settle", MALFORMED),
     ("std/mutex.lus", "lock", MALFORMED),
-    (
-        "examples/words.lus",
-        "main",
-        "the kernel reached one of its limits of depth, steps or size",
-    ),
 ];
 
 /// One refusal of the kernel: the file under the library, the declaration,
