@@ -1975,3 +1975,102 @@ fn a_function_to_a_fact_with_a_binder_used_once_still_runs() {
     fx.erased.push(fact);
     assert_eq!(fx.check(fact), refused(fact, Why::Erased));
 }
+
+// ---- a record only inside a branch ----------------------------------------------
+
+/// What each branch of `settle` does with `outcome`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Settles {
+    /// Each branch takes every field its tuple has.
+    Each,
+    /// The branch `.No` takes its one field twice.
+    Twice,
+    /// The branch `.Yes` takes one of its two fields.
+    Leaves,
+    /// The branch `.No` takes nothing.
+    Skips,
+}
+
+/// `Pick = function (ok: Bool) -> tracked Type { match ok { Yes => (a: Heap,
+/// b: Heap), No => (c: Heap) } };` and `settle = tracked function (ok: Bool,
+/// outcome: tracked Pick(ok)) -> Heap { match ok { Yes => join(outcome.a,
+/// outcome.b), No => outcome.c } };`, with the branches as `settles` says.
+fn settle(settles: Settles) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let (heap_ty, bool_ty) = (tk.t.heap_ty, tk.bool_ty());
+    let sort = tk.t.b.sort_of(SortClass::Tracked);
+    let a = tk.plain("a", heap_ty);
+    let b = tk.plain("b", heap_ty);
+    let two = tk.t.b.tuple_ty(&[a, b]);
+    let c = tk.plain("c", heap_ty);
+    let one = tk.t.b.tuple_ty(&[c]);
+    let ok = tk.plain("ok", bool_ty);
+    let scrutinee = tk.var(0);
+    let body = tk.by_cases(scrutinee, sort, two, one);
+    let pick = tk.function("Pick", &[ok], sort, body, Kind::Erased);
+
+    let ok_use = tk.var(0);
+    let picked = tk.call(pick, &[ok_use]);
+    let outcome = tk.tracked("outcome", picked);
+    // A branch is written under [ok, outcome].
+    let field = |tk: &mut Tk, number: u32, name: &str| {
+        let base = tk.var(0);
+        tk.t.b.proj(base, number, name)
+    };
+    let first = field(&mut tk, 0, "a");
+    let on_yes = if settles == Settles::Leaves {
+        tk.here(first)
+    } else {
+        let second = field(&mut tk, 1, "b");
+        tk.call(tk.t.join, &[first, second])
+    };
+    let only = field(&mut tk, 0, "c");
+    let on_no = match settles {
+        Settles::Each | Settles::Leaves => only,
+        Settles::Twice => {
+            let again = field(&mut tk, 0, "c");
+            let again = tk.here(again);
+            tk.call(tk.t.join, &[only, again])
+        }
+        Settles::Skips => {
+            let made = tk.call(tk.fresh, &[]);
+            tk.here(made)
+        }
+    };
+    let scrutinee = tk.var(1);
+    let body = tk.by_cases(scrutinee, heap_ty, on_yes, on_no);
+    let settle = tk.function("settle", &[ok, outcome], heap_ty, body, Kind::Tracked);
+    tk.action(settle);
+    (tk, settle)
+}
+
+/// A branch gives the scrutinee its constructor, so a type that is a `match`
+/// on it is a tuple there, and a path goes into the value (`lang.md` 2.6,
+/// 2.10). Each branch takes every field its tuple has, and the value is
+/// used once as a whole.
+#[test]
+fn the_paths_of_a_value_that_is_a_record_only_inside_a_branch_are_counted_there() {
+    let (tk, _) = settle(Settles::Each);
+    tk.accepted();
+}
+
+#[test]
+fn a_field_taken_twice_inside_the_branch_that_makes_the_record_is_refused() {
+    let (tk, settle) = settle(Settles::Twice);
+    tk.refused(settle, Why::Marks);
+}
+
+/// A field that the branch leaves is refused in the branch.
+#[test]
+fn a_field_left_inside_the_branch_that_makes_the_record_is_refused() {
+    let (tk, settle) = settle(Settles::Leaves);
+    tk.refused(settle, Why::Marks);
+}
+
+/// Outside the branches the value counts as a whole: a branch that takes
+/// no field leaves it, beside one that used it.
+#[test]
+fn a_branch_that_uses_the_record_beside_one_that_leaves_it_is_refused() {
+    let (tk, settle) = settle(Settles::Skips);
+    tk.refused(settle, Why::Marks);
+}

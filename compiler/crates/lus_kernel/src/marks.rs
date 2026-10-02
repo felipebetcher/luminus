@@ -19,6 +19,11 @@
 //! (`lang.md` 2.10): the use of a path lands on that field, and the use of
 //! the whole lands on every field, times the field's own class.
 //!
+//! A branch of a `match` is counted with what it says the scrutinee is
+//! (`lang.md` 2.6): a type that is a `match` on the scrutinee computes there.
+//! A value that is a record only inside the branch has its paths counted in
+//! the branch, and leaves it as one whole use or none (2.10).
+//!
 //! A path that ends in a `match` with no branch never returns (`lang.md`
 //! 2.6). What such a path leaves unused is excused there, and only that: a
 //! second use on the way, or a runtime use of an erased binder, is still
@@ -31,7 +36,7 @@ use lus_core::check::Kind;
 use lus_core::ids::{
     Class, CtorId, FixId, GlobalId, Ix, LetId, Lvl, MatchId, Origin, TelescopeId, TermId,
 };
-use lus_core::term::{Binder, FixKind, Form, PiClass, Range, Term};
+use lus_core::term::{Binder, FixKind, Form, MatchData, PiClass, Range, Term};
 
 use crate::class;
 use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf, whnf_term};
@@ -388,6 +393,14 @@ fn first_use(tree: &Tree) -> Option<Origin> {
     match tree {
         Tree::Leaf(uses) => (uses.most != Count::Zero).then_some(uses.most_at),
         Tree::Node(children) => children.iter().find_map(|child| first_use(&child.tree)),
+    }
+}
+
+/// True when some leaf of the tree is used on every path.
+fn always_used(tree: &Tree) -> bool {
+    match tree {
+        Tree::Leaf(uses) => uses.least != Count::Zero,
+        Tree::Node(children) => children.iter().any(|child| always_used(&child.tree)),
     }
 }
 
@@ -1536,7 +1549,12 @@ impl<'k, 'a> Walk<'k, 'a> {
                     let has_branch = branches.iter().any(|branch| branch.ctor == Some(ctor));
                     let fits =
                         has_branch || (data.default.is_some() && self.fits(scope, &ty, ctor)?);
-                    if fits {
+                    if has_branch {
+                        let taking = Some((ctor, params.as_slice()));
+                        let (inner, classes) =
+                            self.open_branch(scope, &data, &ty, taking, whole, at)?;
+                        fitting.push((Some(ctor), inner, classes));
+                    } else if fits {
                         let Some(fields) = signature.ctor(ctor).map(|decl| decl.fields) else {
                             return Err(self.refuse(at, Why::Malformed));
                         };
@@ -1546,8 +1564,13 @@ impl<'k, 'a> Walk<'k, 'a> {
                     }
                 }
             }
-            ValueKind::TupleTy(telescope, _) => {
+            // A catch-all takes the tuple as it is and refines nothing.
+            ValueKind::TupleTy(telescope, _) if branches.is_empty() => {
                 let (inner, classes) = self.open_fields(scope, telescope, whole)?;
+                fitting.push((None, inner, classes));
+            }
+            ValueKind::TupleTy(..) => {
+                let (inner, classes) = self.open_branch(scope, &data, &ty, None, whole, at)?;
                 fitting.push((None, inner, classes));
             }
             _ => return Err(self.refuse(at, Why::Malformed)),
@@ -1588,6 +1611,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             let inner = self.open_hypotheses(&inner, branch.hypotheses, &mut classes)?;
             let mut flow = self.count(&inner, branch.body, scale)?;
             self.check_binders(&inner, &mut flow, base, &classes, at)?;
+            self.leave_branch(scope, &mut flow, self.origin(branch.body))?;
             if takes_apart && let Root::Path(lvl, path) = &root {
                 let taken = self.use_path(scope, *lvl, path, Count::at(scale), scrutinee_at)?;
                 flow = Flow::of(taken).then(flow);
@@ -1601,9 +1625,141 @@ impl<'k, 'a> Walk<'k, 'a> {
         Ok(before.then(Flow::join(arms)))
     }
 
+    /// The scope of a branch that takes the scrutinee apart: the scope
+    /// around the `match` as the branch reads it (`lang.md` 2.6), then the
+    /// fields, each at the class it is held at in a value held at `whole`,
+    /// by the class of its type in the branch (2.4). `taking` is the
+    /// constructor with the parameters of its type, or `None` for a tuple.
+    fn open_branch(
+        &mut self,
+        scope: &Scope,
+        data: &MatchData,
+        ty: &Value,
+        taking: Option<(CtorId, &[Value])>,
+        whole: Class,
+        at: Origin,
+    ) -> Result<(Scope, Vec<Class>), Refusal> {
+        let branch = matching::branch_scope(self.kernel, &scope.typing, data, ty, taking, at)?;
+        let mut inner = Scope {
+            typing: branch.outer,
+            bound: scope.bound.clone(),
+        };
+        let mut classes = Vec::with_capacity(branch.fields.len());
+        for field in branch.fields {
+            let class =
+                class::field_held(self.kernel, &inner.typing, whole, field.written, &field.ty)?;
+            classes.push(class);
+            let lvl = inner.depth();
+            let defined = field.definition.is_some();
+            inner = inner.push(field.ty, field.definition, Bound::Value(class));
+            if defined {
+                inner.typing = inner.typing.with_refined([lvl]);
+            }
+        }
+        Ok((inner, classes))
+    }
+
+    /// What a branch leaves of the locals around it (`lang.md` 2.10). A
+    /// branch may make the type of a value a record: its paths are counted
+    /// in the branch, against the fields the type has there. Outside the
+    /// branch the value is no record, and counts as a whole: used once
+    /// where the branch used a field, and not used where it used none.
+    /// `scope` is the one around the `match`, and `place` is the branch.
+    fn leave_branch(
+        &mut self,
+        scope: &Scope,
+        flow: &mut Flow,
+        place: Origin,
+    ) -> Result<(), Refusal> {
+        if let Some(counts) = flow.returns.take() {
+            flow.returns = Some(self.wholes(scope, counts, true, place)?);
+        }
+        if let Some(counts) = flow.never.take() {
+            flow.never = Some(self.wholes(scope, counts, false, place)?);
+        }
+        Ok(())
+    }
+
+    /// The counts of one set of paths of a branch, each local read as the
+    /// scope around the `match` has it.
+    fn wholes(
+        &mut self,
+        scope: &Scope,
+        counts: Counts,
+        returns: bool,
+        place: Origin,
+    ) -> Result<Counts, Refusal> {
+        let mut out = Counts::new();
+        for (lvl, tree) in counts {
+            let tree = match tree {
+                Tree::Node(_) if lvl < scope.depth() => {
+                    let (Some(local), Some(value), Some(bound)) = (
+                        scope.typing.at_level(lvl),
+                        scope.value(lvl),
+                        scope.bound(lvl),
+                    ) else {
+                        return Err(self.refuse(place, Why::Malformed));
+                    };
+                    let ty = local.ty.clone();
+                    let node = self.node(&ty, value)?;
+                    let limit = Limit::of(bound.class());
+                    self.whole(tree, &node, limit, returns, place)?
+                }
+                tree => tree,
+            };
+            out.insert(lvl, tree);
+        }
+        Ok(out)
+    }
+
+    /// The uses a branch counted at `node`, as the scope around the `match`
+    /// reads them. Where the node is a record there, its fields are read
+    /// one by one. Where it is none, every path the branch counted has to
+    /// fit there, and the node is one leaf.
+    fn whole(
+        &mut self,
+        tree: Tree,
+        node: &Node,
+        limit: Limit,
+        returns: bool,
+        place: Origin,
+    ) -> Result<Tree, Refusal> {
+        let Tree::Node(children) = tree else {
+            return Ok(tree);
+        };
+        if self.fields_of(&node.ty, place)?.is_some() {
+            let mut fields = Vec::with_capacity(children.len());
+            for child in children {
+                let field = self.child(node, child.field, place)?;
+                let limit = limit.times(child.class);
+                let tree = self.whole(child.tree, &field, limit, returns, place)?;
+                fields.push(Child { tree, ..child });
+            }
+            return Ok(Tree::Node(fields));
+        }
+        let tree = Tree::Node(children);
+        if let Some(at) = misfit(&tree, limit, returns) {
+            return Err(self.refuse(known(at, place), Why::Marks));
+        }
+        let uses = match first_use(&tree) {
+            Some(at) => Uses {
+                least: match always_used(&tree) {
+                    true => Count::One,
+                    false => Count::Zero,
+                },
+                most: Count::One,
+                unused_at: place,
+                most_at: at,
+            },
+            None => Uses::none(place),
+        };
+        Ok(Tree::Leaf(uses))
+    }
+
     /// The fields of a constructor or a tuple, opened after the scope as a
-    /// branch binds them: each at the class it is held at in a value held at
-    /// `whole`, by the class of its type at this instance (`lang.md` 2.4).
+    /// catch-all that stands for it reads them: each at the class it is held
+    /// at in a value held at `whole`, by the class of its type at this
+    /// instance (`lang.md` 2.4).
     fn open_fields(
         &mut self,
         scope: &Scope,

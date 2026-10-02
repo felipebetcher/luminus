@@ -16,7 +16,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use lus_core::ids::{CtorId, Lvl, MatchId, Origin, TelescopeId, TermId, TypeConId};
-use lus_core::term::{BranchData, MatchData, SortClass, Term};
+use lus_core::term::{BranchData, MatchData, SortClass, Term, Written};
 use num_bigint::BigUint;
 
 use crate::eval::{self, binders, ctor_shape, enter, eval, fresh, leave, whnf};
@@ -796,6 +796,114 @@ fn refine(
         .map(Lvl)
         .filter(|lvl| cx.refined(*lvl) || map.contains_key(lvl));
     Ok(refined.closedness_of(cx).with_refined(defined))
+}
+
+/// What a branch that takes the scrutinee apart stands under, for a walk
+/// of a term that typing accepted.
+pub(crate) struct BranchScope {
+    /// The context around the `match`, as the branch reads it.
+    pub(crate) outer: Context,
+    /// The fields the branch binds after it, in order.
+    pub(crate) fields: Vec<BranchField>,
+}
+
+/// One field a branch binds: the mark written on it, its type in the
+/// branch, and its value when the branch knows it.
+pub(crate) struct BranchField {
+    pub(crate) written: Written,
+    pub(crate) ty: Value,
+    pub(crate) definition: Option<Value>,
+}
+
+/// The scope of a branch that takes the scrutinee apart (`lang.md` 2.6).
+/// The equalities between the indices of the scrutinee's type and the ones
+/// of the constructor are applied to the whole context, and the scrutinee,
+/// when it is a local, is the constructor of its fields there: a type that
+/// is a `match` on it computes. Where an equation stayed open the scrutinee
+/// is not refined. A local that a binding gave a value of that constructor
+/// is not defined again: the fields are the parts of that value (2.7).
+/// `ty` is the scrutinee's type in weak head normal form, and `taking` the
+/// constructor with the parameters of its type, or `None` for a tuple.
+pub(crate) fn branch_scope(
+    kernel: &mut Kernel,
+    cx: &Context,
+    data: &MatchData,
+    ty: &Value,
+    taking: Option<(CtorId, &[Value])>,
+    at: Origin,
+) -> Result<BranchScope, Refusal> {
+    let depth = cx.depth();
+    let scrutinee = eval(kernel, cx.env(), data.scrutinee)?;
+    let mut map: BTreeMap<Lvl, Value> = BTreeMap::new();
+    let mut stuck = false;
+    let mut params_now = Vec::new();
+    let telescope = match (taking, ty.kind()) {
+        (Some((ctor, params)), ValueKind::TypeCon(..)) => {
+            let Some(solution) = unify_ctor(kernel, cx, ty, ctor)? else {
+                return Err(kernel.refuse(at, Why::Malformed));
+            };
+            stuck = !solution.open.is_empty();
+            map.extend(solution.bindings);
+            let Some(fields) = kernel.signature.ctor(ctor).map(|decl| decl.fields) else {
+                return Err(kernel.refuse(at, Why::Malformed));
+            };
+            for param in params {
+                params_now.push(eval::substitute(kernel, param, &map)?);
+            }
+            Telescope::of_term(Env::new().extend(&params_now), fields)
+        }
+        (None, ValueKind::TupleTy(telescope, _)) => telescope.clone(),
+        _ => return Err(kernel.refuse(at, Why::Malformed)),
+    };
+    let list = binders(kernel, &telescope, at)?;
+    let level = |number: usize| Lvl(depth.0.saturating_add(count(number)));
+    let limit = level(list.len());
+    let fields: Vec<Value> = (0..list.len())
+        .map(|number| {
+            let lvl = level(number);
+            map.get(&lvl).cloned().unwrap_or_else(|| Value::var(lvl))
+        })
+        .collect();
+    let mut taken = match taking {
+        Some((ctor, _)) => {
+            let mut args = params_now;
+            args.extend(fields.iter().cloned());
+            let head = Value::new(ValueKind::Ctor(ctor, Vec::new()));
+            eval::apply(kernel, &head, args, at)?
+        }
+        None => Value::new(ValueKind::Tuple(fields.clone())),
+    };
+    let mut known = false;
+    if !stuck && is_binding(kernel, cx, data) {
+        let value = whnf(kernel, &scrutinee)?;
+        let value = eval::substitute(kernel, &value, &map)?;
+        let solvable = |lvl: Lvl| lvl >= depth && lvl < limit;
+        if let Unified::Solved(found) =
+            unify(kernel, limit, vec![(value, taken.clone())], &solvable)?
+            && found.open.is_empty()
+        {
+            known = true;
+            for (lvl, value) in found.bindings {
+                bind(kernel, &mut map, lvl, value)?;
+            }
+            taken = eval::substitute(kernel, &taken, &map)?;
+        }
+    }
+    if !stuck && !known {
+        define_scrutinee(kernel, cx, data, &scrutinee, &taken, &mut map)?;
+    }
+    let outer = refine(kernel, cx, &map)?;
+    let mut out = Vec::with_capacity(list.len());
+    for (number, binder) in list.iter().enumerate() {
+        let before = fields.get(..number).unwrap_or(&[]);
+        let ty = eval::binder_type(kernel, &telescope, binder, before)?;
+        out.push(BranchField {
+            written: binder.written,
+            ty: eval::substitute(kernel, &ty, &map)?,
+            definition: map.get(&level(number)).cloned(),
+        });
+    }
+    Ok(BranchScope { outer, fields: out })
 }
 
 // ---- the unification ------------------------------------------------------------
