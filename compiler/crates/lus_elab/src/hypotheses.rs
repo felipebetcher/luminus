@@ -81,9 +81,22 @@ pub enum Anonymous {
     /// A hypothesis of a `match` branch (`lang.md` 2.6), at the place its
     /// pattern is written.
     Branch(Loc),
-    /// What the checker states of a token in scope (`lang.md` 4.6). The
-    /// local carries the name it is listed by: the call and the field.
-    Token,
+    /// What the checker states of a token in scope (`lang.md` 4.6), with
+    /// what it speaks of. The local carries the name it is listed by: the
+    /// call and the field.
+    Token(Spoken),
+}
+
+/// What a fact the checker states of a token speaks of, which says the
+/// holes that read it (`lang.md` 4.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spoken {
+    /// The number of an address, the size or the alignment of a type.
+    Layout,
+    /// A part.
+    Part,
+    /// A value of the program: every hole reads it.
+    Value,
 }
 
 /// The longest source text an origin quotes. A longer one, or one of more than
@@ -130,7 +143,7 @@ pub fn origin_text(ctx: &Ctx, origin: Anonymous) -> String {
             }
         }
         // The caller lists it by the name of its local.
-        Anonymous::Token => String::new(),
+        Anonymous::Token(_) => String::new(),
         Anonymous::Branch(at) => {
             let line = line_of(ctx, at);
             match quoted(ctx, at) {
@@ -209,8 +222,8 @@ pub fn in_scope(ctx: &mut Ctx, site: &HoleSite, goal: Option<&Value>) -> InScope
         // to its fields.
         // What the checker states of a token is read after the rest, where
         // the scope speaks of what it speaks of.
-        if let Some(Anonymous::Token) = local.anonymous {
-            stated.push(local);
+        if let Some(Anonymous::Token(spoken)) = local.anonymous {
+            stated.push((local, spoken));
             continue;
         }
         if let Some(origin) = local.anonymous {
@@ -242,19 +255,40 @@ pub fn in_scope(ctx: &mut Ctx, site: &HoleSite, goal: Option<&Value>) -> InScope
         let text = ctx.text_of(local.name);
         gather(ctx, site, &mut found, (term, &value, &local.ty), text, 0);
     }
-    if !stated.is_empty() && speaks(ctx, site, goal, &found) {
-        for local in stated {
-            // The tuple the call gave holds the same facts as its fields,
-            // which are locals of their own.
-            if decides_a_hole(ctx.cx(), &local.ty, 0).is_none() {
-                continue;
-            }
-            let Some((term, value)) = root_of(ctx, site, &local) else {
-                continue;
-            };
-            let text = ctx.text_of(local.name);
-            gather(ctx, site, &mut found, (term, &value, &local.ty), text, 0);
+    // The facts read so far say what the hole speaks of: a stated fact is
+    // no part of that.
+    let read = found.hypotheses.len();
+    let mut speaks_of_it: [Option<bool>; 2] = [None, None];
+    for (local, spoken) in stated {
+        // The tuple the call gave holds the same facts as its fields, which
+        // are locals of their own.
+        if decides_a_hole(ctx.cx(), &local.ty, 0).is_none() {
+            continue;
         }
+        let slot = match spoken {
+            Spoken::Layout => Some(0),
+            Spoken::Part => Some(1),
+            Spoken::Value => None,
+        };
+        let reads = match slot.and_then(|slot| speaks_of_it.get(slot).copied()) {
+            None => true,
+            Some(Some(known)) => known,
+            Some(None) => {
+                let known = speaks(ctx, site, goal, &found, read, spoken);
+                if let Some(kept) = slot.and_then(|slot| speaks_of_it.get_mut(slot)) {
+                    *kept = Some(known);
+                }
+                known
+            }
+        };
+        if !reads {
+            continue;
+        }
+        let Some((term, value)) = root_of(ctx, site, &local) else {
+            continue;
+        };
+        let text = ctx.text_of(local.name);
+        gather(ctx, site, &mut found, (term, &value, &local.ty), text, 0);
     }
     found
 }
@@ -263,14 +297,20 @@ pub fn in_scope(ctx: &mut Ctx, site: &HoleSite, goal: Option<&Value>) -> InScope
 /// read as one that mentions the name.
 const MAX_MENTIONS: u32 = 4096;
 
-/// Whether the goal, or a hypothesis read so far, mentions one of the names
-/// that what the checker states of a token speaks of (`lang.md` 4.6): the
-/// number of an address, the size and the alignment of a type. Where none
-/// does, such a fact shares no unknown with the goal and the other
-/// hypotheses, so it decides nothing and is not read. A goal that is not
-/// known yet may mention anything.
-fn speaks(ctx: &mut Ctx, site: &HoleSite, goal: Option<&Value>, found: &InScope) -> bool {
-    let names = ctx.token_facts().spoken_of(ctx.cx());
+/// Whether the goal, or one of the first `read` hypotheses, mentions one of
+/// the names that a fact the checker states of a token speaks of
+/// (`lang.md` 4.6). Where none does, the fact shares no unknown with the
+/// goal and the other hypotheses, so it decides nothing and is not read. A
+/// goal that is not known yet may mention anything.
+fn speaks(
+    ctx: &mut Ctx,
+    site: &HoleSite,
+    goal: Option<&Value>,
+    found: &InScope,
+    read: usize,
+    spoken: Spoken,
+) -> bool {
+    let names = ctx.token_facts().spoken_of(ctx.cx(), spoken);
     let Some(goal) = goal else {
         return true;
     };
@@ -278,7 +318,7 @@ fn speaks(ctx: &mut Ctx, site: &HoleSite, goal: Option<&Value>, found: &InScope)
     if speaks_of(ctx.cx(), goal, &names, &mut left, 0).unwrap_or(true) {
         return true;
     }
-    for hypothesis in &found.hypotheses {
+    for hypothesis in found.hypotheses.iter().take(read) {
         let Some(ty) = value_of(ctx.cx(), site.arity, hypothesis.ty) else {
             return true;
         };
