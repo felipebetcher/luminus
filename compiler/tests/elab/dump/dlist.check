@@ -17,13 +17,14 @@ error[LUS4001]: usage of `name` does not match its type: `inner` is used once, a
     = mark: 0
     = count: once
 
-error[LUS4006]: a cell that cannot die: `old.prev` holds a `Option(memory.Ref(Node))`: it cannot be dropped
-   --> std/dlist.lus:448:17
+error[LUS4023]: tokens differ where paths meet: `take_first(at = old, nodes = entries).alloc`, a `memory.Alloc(old, id)`, does not leave this branch: its type names what only the branch has: give it in the value of the branch
+   --> std/dlist.lus:451:13
     |
-448 |             mut old.prev = .Some(value = p);
-    |                 ^^^^^^^^
-    = cell: old.prev
-    = type: Option(memory.Ref(Node))
+451 |             (pushed = .Ok(value = .DList(
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = token: take_first(at = old, nodes = entries).alloc
+    = type: memory.Alloc(old, id)
+    = fix: give it in the value of the branch
 
 error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
    --> std/dlist.lus:465:5
@@ -32,13 +33,14 @@ error[LUS9003]: an error inside the compiler: the compiler found its own data wr
     |     ^^^^^^^^^
     = what: a core term that cannot be
 
-error[LUS4006]: a cell that cannot die: `old.next` holds a `Option(memory.Ref(Node))`: it cannot be dropped
-   --> std/dlist.lus:560:17
+error[LUS4008]: two addresses neither the same nor apart: I do not know that `p` is `old`
+   --> std/dlist.lus:563:44
     |
-560 |             mut old.next = .Some(value = p);
-    |                 ^^^^^^^^
-    = cell: old.next
-    = type: Option(memory.Ref(Node))
+563 |             old_entry: tracked Entry(id) = .Entry(at = old);
+    |                                            ^^^^^^^^^^^^^^^^
+    = binder: access
+    = asked: old
+    = held: p
 
 error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
    --> std/dlist.lus:605:5

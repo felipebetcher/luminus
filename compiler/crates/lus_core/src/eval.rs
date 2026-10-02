@@ -929,21 +929,30 @@ fn code_binders(cx: &Cx, id: GlobalId, depth: u32) -> Result<Vec<bool>, CoreErro
         .telescope(closure.telescope)
         .ok_or(CoreError::BadId)?
         .to_vec();
-    let class = crate::class::class_of(cx, crate::class::Locals::closed(), &forced)?;
+    let class = crate::class::class_of(cx, crate::class::Locals::closed_in(cx), &forced)?;
     if class == crate::class::Class4::Zero {
         return Ok(vec![false; binders.len()]);
     }
+    // The type is closed and is read inside a branch too: its binders are
+    // opened past every local a branch defined (`lang.md` 2.6).
+    let base = cx.past_defs();
     let vars: Vec<Value> = (0..binders.len())
-        .map(|at| Value::var(Lvl(count(at))))
+        .map(|at| Value::var(Lvl(base.0.saturating_add(count(at)))))
         .collect();
     let opened = open_telescope(cx, closure, &vars, depth)?;
     let mut types: Vec<Value> = Vec::with_capacity(opened.len());
     let mut found = Vec::with_capacity(opened.len());
     for (binder, open) in binders.iter().zip(opened) {
         let in_program = !matches!(binder.written, Written::Ghost | Written::Tracked);
-        let holds = in_program
-            && !binder.key
-            && crate::class::holds_code_address(cx, crate::class::Locals::Types(&types), &open.ty)?;
+        let known = &types;
+        let lookup = |level: Lvl| {
+            let inner = level.0.checked_sub(base.0)?;
+            known.get(inner as usize).cloned()
+        };
+        let under = Lvl(base.0.saturating_add(count(types.len())));
+        let locals = crate::class::Locals::Lookup(under, &lookup);
+        let holds =
+            in_program && !binder.key && crate::class::holds_code_address(cx, locals, &open.ty)?;
         found.push(holds);
         types.push(open.ty);
     }

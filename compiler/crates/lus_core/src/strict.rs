@@ -507,10 +507,7 @@ impl<'c, 's> Run<'c, 's> {
         if let Some(&erased) = self.erased_globals.get(&id) {
             return Ok(erased);
         }
-        // The type is closed. Its binders are opened past every local a
-        // branch defined, so that none is read as that local (`lang.md` 2.6).
-        let none = |_: Lvl| None;
-        let locals = Locals::Lookup(self.cx.past_defs(), &none);
+        let locals = Locals::closed_in(self.cx);
         let erased = self.cx.signature().is_ghost(id)
             || !class_of(self.cx, locals, ty)?.counts_as().in_program();
         self.erased_globals.insert(id, erased);
@@ -606,7 +603,7 @@ impl<'c, 's> Run<'c, 's> {
             // written.
             Term::Global(_) => {
                 let value = eval::eval(self.cx, &Env::empty(), ty)?;
-                let class = class_of(self.cx, Locals::closed(), &value)?;
+                let class = class_of(self.cx, Locals::closed_in(self.cx), &value)?;
                 Ok(Some(!class.counts_as().in_program()))
             }
             _ => Ok(None),

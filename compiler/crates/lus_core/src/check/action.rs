@@ -116,7 +116,9 @@ pub fn global_is_action(info: &CheckInfo, id: GlobalId) -> bool {
 /// is no function type is the type of no call.
 pub fn action_by_type(cx: &Cx, ty: TermId) -> Result<bool, CoreError> {
     let value = eval_at(cx, &Env::empty(), ty, 0)?;
-    acts_by_type(cx, Lvl(0), &|_| None, &value)
+    // The type is closed and is read inside a branch too: its binders are
+    // opened past every local a branch defined (`lang.md` 2.6).
+    acts_by_type(cx, cx.past_defs(), &|_| None, &value)
 }
 
 /// The same of a type that stands under variables: `depth` of them, each

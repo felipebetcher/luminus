@@ -255,12 +255,9 @@ pub fn no_equation(cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
     if matches!(ty, Value::Sort(..)) {
         return Ok(false);
     }
-    // The table is asked inside a branch too. The type is closed, and its
-    // binders are opened past every local a branch defined, so that none is
-    // read as that local (`lang.md` 2.6).
-    let none = |_: crate::ids::Lvl| None;
-    let locals = ClassLocals::Lookup(cx.past_defs(), &none);
-    Ok(class_of(cx, locals, &ty)?.counts_as().in_program())
+    Ok(class_of(cx, ClassLocals::closed_in(cx), &ty)?
+        .counts_as()
+        .in_program())
 }
 
 /// Every global a term mentions, and whether it holds an `unbounded` loop.

@@ -315,7 +315,7 @@ pub fn is_zero_function(cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
     if !matches!(ty, Value::Pi(..)) {
         return Ok(false);
     }
-    Ok(class_of(cx, class::Locals::closed(), &ty)? == Class4::Zero)
+    Ok(class_of(cx, class::Locals::closed_in(cx), &ty)? == Class4::Zero)
 }
 
 // ---- the chain of LUS4002 ----------------------------------------------------
@@ -471,7 +471,7 @@ fn ghost_constant(cx: &Cx, ty: TermId) -> Result<Option<Cause>, CoreError> {
     if matches!(value, Value::Sort(..) | Value::Pi(..)) {
         return Ok(None);
     }
-    if class_of(cx, class::Locals::closed(), &value)? != Class4::Zero {
+    if class_of(cx, class::Locals::closed_in(cx), &value)? != Class4::Zero {
         return Ok(None);
     }
     Ok(Some(cause_at(cx, ty, ty, A_GHOST_CONSTANT)))
@@ -700,7 +700,7 @@ fn declared_size(
     let mut value = eval_at(cx, &Env::empty(), ty, 0)?;
     let forced = force_at(cx, value.clone(), 0)?;
     if !matches!(forced, Value::Pi(..))
-        || class_of(cx, class::Locals::closed(), &forced)? != Class4::Zero
+        || class_of(cx, class::Locals::closed_in(cx), &forced)? != Class4::Zero
     {
         return Ok(None);
     }

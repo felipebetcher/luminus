@@ -164,6 +164,34 @@ fn a_function_type_to_a_proof_or_a_type_is_zero() {
 }
 
 #[test]
+fn a_closed_type_is_read_past_what_a_branch_defined() {
+    // `function (T: Type, x: T) -> Region` takes nothing known to be used
+    // once. A branch that defined the first local as `Heap` says nothing of
+    // `T` (`lang.md` 2.6).
+    let mut f = Fixture::new();
+    let sort = f.b.sort();
+    let t = f.b.erased("T", sort);
+    let t_var = f.b.var(0);
+    let x = f.b.written(Written::None, "x", t_var);
+    let ty = f.b.pi(&[t, x], f.region);
+    let heap_ty = f.heap_ty;
+    let mut b = f.b;
+    let mut cx = b.take_cx();
+    let heap = ok(eval(&cx, &Env::empty(), heap_ty));
+    let value = ok(eval(&cx, &Env::empty(), ty));
+    assert_eq!(
+        ok(class_of(&cx, Locals::closed_in(&cx), &value)),
+        Class4::Zero
+    );
+    cx.push_def(Lvl(0), heap);
+    assert_eq!(
+        ok(class_of(&cx, Locals::closed_in(&cx), &value)),
+        Class4::Zero
+    );
+    assert_eq!(ok(class_of(&cx, Locals::closed(), &value)), Class4::Many);
+}
+
+#[test]
 fn a_function_type_written_zero_is_zero_whatever_it_returns() {
     let mut f = Fixture::new();
     let x = f.b.binder(Mark::Many, "x", f.u64);

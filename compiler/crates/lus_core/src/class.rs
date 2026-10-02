@@ -178,9 +178,19 @@ pub enum Locals<'a> {
 }
 
 impl Locals<'_> {
-    /// No variable: the type is closed.
+    /// No variable: the type is closed, and its binders are opened from the
+    /// first level. It is for a reader that runs with no definition of a
+    /// branch in force; any other takes [`Locals::closed_in`].
     pub fn closed() -> Locals<'static> {
         Locals::Types(&[])
+    }
+
+    /// The locals of a closed type: none has a type, and the binders of
+    /// the type are opened past every local a branch defined. A closed type
+    /// is read inside a branch too, and a binder opened at the level of a
+    /// local the branch defined would be read as that local (`lang.md` 2.6).
+    pub fn closed_in(cx: &Cx) -> Locals<'static> {
+        Locals::Lookup(cx.past_defs(), &no_local)
     }
 
     /// How many variables there are.
@@ -198,6 +208,11 @@ impl Locals<'_> {
             Locals::Lookup(_, lookup) => lookup(level),
         }
     }
+}
+
+/// The type of no local: a closed type stands under none.
+fn no_local(_: Lvl) -> Option<Value> {
+    None
 }
 
 /// The class of a type that stands under `locals`. The type is forced
@@ -382,7 +397,7 @@ fn fields_class(cx: &Cx, id: TypeConId, fixpoint: &mut Fixpoint) -> Result<Sym, 
         .to_vec();
     let ctors = decl.ctors.clone();
     let held = fixpoint.held;
-    let mut walk = Walk::new(cx, Locals::closed(), Some(fixpoint));
+    let mut walk = Walk::new(cx, Locals::closed_in(cx), Some(fixpoint));
     walk.held = held;
     walk.own = Some(id);
     walk.params = count(params.len());
