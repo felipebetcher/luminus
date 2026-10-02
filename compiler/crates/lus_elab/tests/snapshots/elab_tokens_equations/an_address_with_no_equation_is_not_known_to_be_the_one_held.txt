@@ -1,0 +1,8 @@
+error[LUS4008]: two addresses neither the same nor apart: I do not know that `cell'1.ref` is `q`
+  --> main.lus:19:13
+   |
+19 |     value = q.deref;
+   |             ^^^^^^^
+   = binder: access
+   = asked: q
+   = held: cell'1.ref

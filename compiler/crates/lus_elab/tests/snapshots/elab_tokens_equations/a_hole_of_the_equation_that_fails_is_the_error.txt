@@ -1,0 +1,8 @@
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `Not(Eq(nat(a), 0))`, and these numbers break it
+  --> main.lus:22:16
+   |
+22 |     (to = q) = moved(at = p, a);
+   |                ^^^^^^^^^^^^^^^^
+   = goal: Not(Eq(nat(a), 0))
+   = hypotheses: same
+   = counterexample: nat(a) = 0, nat(number(at = p)) = 0

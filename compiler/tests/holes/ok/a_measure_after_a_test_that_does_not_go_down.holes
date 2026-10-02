@@ -1,8 +1,16 @@
-hole compiler/tests/holes/ok/a_measure_after_a_test_that_does_not_go_down/main.lus:17:9
-  goal Lt(nat(h), nat(n))
-  hypothesis below: Lt(nat(n), nat(limit))
-  hypothesis the hypothesis of the branch `.Yes(proof = below)` at line 11: Eq(lt_u64(a = n, b = limit), Yes)
+hole compiler/tests/holes/ok/a_measure_after_a_test_that_does_not_go_down/main.lus:17:18
+  goal NotZero(2)
+  hypothesis below: Less(n, limit)
+  hypothesis the hypothesis of the branch `.Yes(proof = below)` at line 11: Eq(lt(a = n, b = limit), Yes)
   hypothesis differ: Not(Eq(n, 0))
-  hypothesis the hypothesis of the branch `.No(refutation = differ)` at line 14: Eq(eq_u64(a = n, b = 0), No)
-  hypothesis the `eq` of `n / 2` at line 17: Eq(nat(h), half(nat(n)))
+  hypothesis the hypothesis of the branch `.No(refutation = differ)` at line 14: Eq(eq(a = n, b = 0), No)
+  hypothesis proof: Eq(2, 0)
+  decided
+hole compiler/tests/holes/ok/a_measure_after_a_test_that_does_not_go_down/main.lus:17:9
+  goal Lt(nat(quotient), nat(n))
+  hypothesis below: Less(n, limit)
+  hypothesis the hypothesis of the branch `.Yes(proof = below)` at line 11: Eq(lt(a = n, b = limit), Yes)
+  hypothesis differ: Not(Eq(n, 0))
+  hypothesis the hypothesis of the branch `.No(refutation = differ)` at line 14: Eq(eq(a = n, b = 0), No)
+  hypothesis the `same` of `n / 2` at line 17: Is(Div, quotient, n, 2)
   decided

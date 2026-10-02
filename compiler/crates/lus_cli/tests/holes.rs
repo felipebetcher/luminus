@@ -46,14 +46,6 @@ const WAITS_OK: &[(&str, &str)] = &[
         A_CONST_OF_TWO_LITERALS,
     ),
     ("a_const_in_runtime_code", A_CONST_OF_TWO_LITERALS),
-    (
-        "a_measure_after_a_test_that_does_not_go_down",
-        THE_KERNEL_ON_A_DIVISION_IN_A_BRANCH,
-    ),
-    (
-        "a_measure_from_a_u64_state",
-        THE_KERNEL_ON_A_DIVISION_IN_A_BRANCH,
-    ),
     ("a_sum_over_a_binding_of_a_million", A_CONST_OF_A_SUM),
     (
         "an_unknown_function_of_no_parameter_from_its_call",
@@ -66,12 +58,6 @@ const WAITS_OK: &[(&str, &str)] = &[
 /// (`lang.md` 2.12).
 const A_DIVISION_IN_A_BRANCH: &str = "a division in a branch of a `match`: the checker answers \
      LUS9003 for the function that holds it";
-
-/// What a case that divides after a binding with exits waits for: the rest of
-/// the block is a branch of the `match` the binding stands for (`lang.md` 2.7
-/// and 2.12).
-const THE_KERNEL_ON_A_DIVISION_IN_A_BRANCH: &str = "the kernel to accept a division after a \
-     binding with exits: it refuses the function, LUS7001";
 
 /// What a case that writes `const { 4000 + 96 }` waits for (`lang.md` 2.11
 /// and 2.15).

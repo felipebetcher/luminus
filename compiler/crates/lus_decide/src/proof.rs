@@ -33,12 +33,17 @@
 //! merge nothing. A call that is no term is no function of its arguments
 //! (rule 6 of `lang.md` 1.3), so congruence is taken at none of them.
 //!
+//! A field of a stuck value is read as the field applied to the value, so two
+//! fields of two equal values are equal: `cong` at `function (x) { x.f }`. It
+//! is taken where the type of the field does not depend on the value; a field
+//! whose type does is one leaf with its value.
+//!
 //! Nothing here is trusted. A term it builds has the type of its goal, and the
 //! checker reads it like any other term.
 
 use std::rc::Rc;
 
-use lus_core::check::typing::{Locals, type_of_at};
+use lus_core::check::typing::{Locals, field_type_at, type_of_at};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, Unfolding, call_is_term, force_at_with};
@@ -73,10 +78,14 @@ enum HeadKind {
 /// argument positions, whether congruence may be taken there.
 struct Leaf {
     /// The value, so that the head can be written out again under one more
-    /// binder when a family for `cong` is built.
-    value: Value,
+    /// binder when a family for `cong` is built. A field has none: the core
+    /// has no term for a field with no base.
+    value: Option<Value>,
     /// Position by position, whether nothing depends on that argument.
     congruent: Vec<bool>,
+    /// The field this head reads of its one argument, by its number and its
+    /// name, when the head is a field.
+    field: Option<(u32, Name)>,
 }
 
 /// What a node of the closure stands for, when it stands for a whole term.
@@ -173,7 +182,34 @@ impl Terms {
 
     /// The value of the head numbered `leaf`.
     fn head_value(&self, leaf: u32) -> Option<&Value> {
-        self.leaves.get(leaf as usize).map(|head| &head.value)
+        self.leaves
+            .get(leaf as usize)
+            .and_then(|head| head.value.as_ref())
+    }
+
+    /// The field the head numbered `leaf` reads, when it is a field.
+    fn field_of(&self, leaf: u32) -> Option<(u32, Name)> {
+        self.leaves.get(leaf as usize).and_then(|head| head.field)
+    }
+
+    /// The number of the head that reads one field of its argument. Two
+    /// bases that are equal have one type, so the number of the field says
+    /// which field it is.
+    fn field(&mut self, number: u32, name: Name) -> Result<u32, CoreError> {
+        let known = self
+            .leaves
+            .iter()
+            .position(|leaf| leaf.field.is_some_and(|(held, _)| held == number));
+        if let Some(at) = known {
+            return u32::try_from(at).map_err(|_| CoreError::BadId);
+        }
+        let at = u32::try_from(self.leaves.len()).map_err(|_| CoreError::BadId)?;
+        self.leaves.push(Leaf {
+            value: None,
+            congruent: vec![true],
+            field: Some((number, name)),
+        });
+        Ok(at)
     }
 
     /// The number of a head or a leaf: the number of the one it is convertible
@@ -196,10 +232,9 @@ impl Terms {
             origin: Origin::CHECKER,
         };
         for number in 0..self.leaves.len() {
-            let Some(leaf) = self.leaves.get(number) else {
+            let Some(known) = self.leaves.get(number).and_then(|leaf| leaf.value.clone()) else {
                 continue;
             };
-            let known = leaf.value.clone();
             if convert(cx, levels, at, value, &known, &mut NoSolving)?.is_equal() {
                 return Ok(u32::try_from(number).unwrap_or(u32::MAX));
             }
@@ -207,8 +242,9 @@ impl Terms {
         let number = u32::try_from(self.leaves.len()).map_err(|_| CoreError::BadId)?;
         let congruent = congruent_positions(cx, kind)?;
         self.leaves.push(Leaf {
-            value: value.clone(),
+            value: Some(value.clone()),
             congruent,
+            field: None,
         });
         Ok(number)
     }
@@ -295,6 +331,22 @@ impl Currying<'_> {
         } else {
             computed(self.cx, forced, rec)?
         };
+        // A field of a value is the field applied to the value, so two
+        // fields of two equal values are equal (`lang.md` 3.2).
+        if let Some((base, number, name)) = self.field(&forced, rec)? {
+            let leaf = terms.field(number, name)?;
+            let head = closure.node(Shape::Const(leaf));
+            let arg = self.node(closure, terms, &base, next)?;
+            if head == Node::NONE || arg == Node::NONE {
+                return Ok(Node::NONE);
+            }
+            let node = closure.node(Shape::Apply {
+                fun: head,
+                arg,
+                congruent: true,
+            });
+            return self.recorded(terms, node, forced, rec);
+        }
         let (head, kind, args) = split(&forced);
         let leaf = terms.number(self.cx, self.levels, self.depth, &head, kind)?;
         // A call that is no term gives a new value each time (rule 6 of
@@ -316,6 +368,18 @@ impl Currying<'_> {
                 congruent: term && terms.congruent(leaf, at),
             });
         }
+        self.recorded(terms, node, forced, rec)
+    }
+
+    /// Writes down the value a node stands for, with its term and its type,
+    /// the first time the node is seen.
+    fn recorded(
+        &mut self,
+        terms: &mut Terms,
+        node: Node,
+        forced: Value,
+        rec: u32,
+    ) -> Result<Node, CoreError> {
         if node == Node::NONE {
             return Ok(node);
         }
@@ -332,6 +396,43 @@ impl Currying<'_> {
             );
         }
         Ok(node)
+    }
+
+    /// A stuck value that is a field of another, as that other value and the
+    /// field, when congruence may be taken there: the type of the field
+    /// does not depend on the value it is a field of (`lang.md` 3.2), which
+    /// is what `cong` of the prelude asks of its function.
+    ///
+    /// It is read by changing the base and comparing: a type that is the
+    /// same under a variable nothing else names does not mention the base.
+    fn field(&mut self, forced: &Value, rec: u32) -> Result<Option<(Value, u32, Name)>, CoreError> {
+        let Value::Rigid(head, spine) = forced else {
+            return Ok(None);
+        };
+        let Some((Elim::Proj(number, name), before)) = spine.split_last() else {
+            return Ok(None);
+        };
+        let base = Value::Rigid(head.clone(), before.to_vec());
+        let Ok(term) = quote_at(self.cx, self.depth, &base, QuoteMode::Folded, rec) else {
+            return Ok(None);
+        };
+        let Ok(base_ty) = type_of_at(self.cx, self.levels, self.locals, term, rec) else {
+            return Ok(None);
+        };
+        let fresh = Value::var(self.depth);
+        let (Ok((_, here)), Ok((_, there))) = (
+            field_type_at(self.cx, &base, &base_ty, *number, rec),
+            field_type_at(self.cx, &fresh, &base_ty, *number, rec),
+        ) else {
+            return Ok(None);
+        };
+        let at = ConvAt {
+            depth: Lvl(self.depth.0.saturating_add(1)),
+            mode: ConvMode::Full,
+            origin: Origin::CHECKER,
+        };
+        let same = convert(self.cx, self.levels, at, &here, &there, &mut NoSolving)?.is_equal();
+        Ok(same.then_some((base, *number, *name)))
     }
 
     /// The type of a term, written out in the scope of the table.
@@ -465,9 +566,8 @@ fn split(forced: &Value) -> (Value, HeadKind, Vec<Value>) {
                 HeadKind::Global(*id),
                 args.to_vec(),
             ),
-            // Anything else waiting on the call, such as a field of its
-            // result, is one leaf: taking it apart would need a head the core
-            // has no term for.
+            // Anything else waiting on the call of a definition, such as a
+            // field of its result, is one leaf.
             _ => (forced.clone(), HeadKind::Opaque, Vec::new()),
         },
         // A decided hole is one leaf with what it is applied to: two of them
@@ -1220,6 +1320,32 @@ fn congruence(
     };
     if left.len() != right.len() {
         return Ok(None);
+    }
+    // The same field of two equal values: `cong` at `function (x) { x.f }`.
+    if let Some(Shape::Const(leaf)) = closure.shape(head)
+        && let Some((number, name)) = run.terms.field_of(leaf)
+    {
+        let ([(base, _)], [(other, _)]) = (left.as_slice(), right.as_slice()) else {
+            return Ok(None);
+        };
+        if head != other_head {
+            return Ok(None);
+        }
+        let (Some(a), Some(b), Some(base_ty), Some(ty)) = (
+            run.term(*base),
+            run.term(*other),
+            run.ty(*base),
+            run.ty(from),
+        ) else {
+            return Ok(None);
+        };
+        let Some(made) = read.between(run, *base, *other)? else {
+            return Ok(None);
+        };
+        let bound = run.add(Term::Var(Ix(0)));
+        let body = run.add(Term::Proj(bound, number, name));
+        let family = wrap(run, body, base_ty)?;
+        return Ok(Some(run.cong((base_ty, ty), family, (a, b), made)));
     }
     let (Some(start), Some(end), Some(ty)) = (run.term(from), run.term(to), run.ty(from)) else {
         return Ok(None);

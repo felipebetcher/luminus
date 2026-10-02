@@ -1,0 +1,36 @@
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+string s0 = "the cell is read through the number"
+string s1 = "the cell holds another value"
+
+function examples_dexposed_dmain() -> () total {
+b0():
+    v0 = const 7
+    v1 = slot i64
+    store v1, v0
+    v2 = expose v1
+    v3 = slot [i64; 1]
+    v4 = const 0
+    v5 = elemaddr inbounds v3, i64, v4
+    store v5, v2
+    v6 = const 0
+    v7 = elemaddr inbounds v3, i64, v6
+    v8 = load v7 : i64
+    v9 = fromexposed v8
+    v10 = load v9 : i64
+    v11 = const 7
+    v12 = compare eq i64 v10, v11 : Dec
+    switch v12 { Yes => b1, No => b2 }
+b1():
+    v13 = string s0
+    v14 = callsymbol puts(v13)
+    jump b3()
+b2():
+    v15 = string s1
+    v16 = callsymbol puts(v15)
+    jump b3()
+b3():
+    return
+}
+
+main = examples_dexposed_dmain
