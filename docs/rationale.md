@@ -597,6 +597,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 ### 3.1 Decided arithmetic
 
+**The equations of the steps of the contents are hypotheses of the problem, held by the hole.** A step rewrites `length(append(l, r))` to a sum, and the certificate is over the problem after the step. Who checks the certificate builds the problem again from what the `decided` term holds, so the equation has to be there, with its chain of lemmas, at a place the text fixes: after the hypotheses of the scope, before the ones made of them. Rejected: rewriting the terms where they are read and holding nothing, which makes every reader of the problem take the same steps in the same order with no term to show for them.
+
 **The checker decides linear arithmetic; nothing else is automated.** Bounds and overflow are most of what machine code proves, and the fragment is decidable: a proof or a counterexample, never a timeout. It is erased, so it hides nothing that runs.
 
 **A hole whose type is fixed is decided where a goal needs the fact it stands in.** `filled = snoc_spare(.., _, ..)` in `push` of `vec.lus` is an equation the mend of the next line needs, and its proof holds a hole. Decided last, the hole comes after the goal that waits for it. It is decided under the hypotheses in scope where it stands whenever that happens, so deciding it early gives the same answer. Rejected: setting such a hypothesis aside until the end, which leaves the goal with no answer; asking the program to state the fact of the hole on a line of its own.

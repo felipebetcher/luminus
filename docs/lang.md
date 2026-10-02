@@ -3882,9 +3882,20 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   4.6); and the hypotheses of each branch: its `Eq(e, .C(fields))` and the
   index equations that unification left open (section 2.6).
 
+  The steps of the contents (below) are hypotheses too. For each `content_at`
+  and each `length` of a content that the goal or a hypothesis of the scope
+  holds and that a step brings to another term, `Eq(read, normal)` between
+  what is written and what the steps give is a hypothesis, with the chain of
+  lemmas as its proof. They are read after the hypotheses of the scope and
+  before the two groups below, in the order the steps found them: the goal
+  first, then the hypotheses in the order of the scope, each from left to
+  right. A read that a hypothesis already ties to a constructor, as the
+  `same` of a read at an index does, gets none.
+
   An `Eq` and a `Not(Eq)` between terms that are not numbers state no fact.
   What they say of numbers is stated by hypotheses the checker makes, each
-  with its proof. They are read after the hypotheses of the scope, in two
+  with its proof. They are read after the hypotheses of the scope and the
+  equations of the steps, in two
   groups. The first is of the values that differ: for each `Not(Eq(a, b))` in
   scope between two values of an integer type, which is what the `.No` branch
   of `==` gives, `Not(Eq(nat(a), nat(b)))` on an unsigned type and
