@@ -29,7 +29,7 @@ use crate::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, LevelId, 
 use crate::ids::{MetaId, Name, StrId, TelescopeId, TermId, TypeConId};
 use crate::integer::IntegerType;
 use crate::nat::BigUint;
-use crate::term::{LendKind, PiClass, SortClass};
+use crate::term::{PiClass, SortClass};
 
 /// What a term evaluates to. A value is in weak head normal form only after
 /// `force`: `Unfold`, a solved `Flex` and a defined variable are
@@ -74,269 +74,6 @@ pub enum Value {
     Str(StrId),
     /// The array type `[T; n]`: the element type and the length.
     Array(Rc<(Value, Value)>),
-    /// The type `ref T` or `mut T`: the type of the cell and the cell
-    /// (`lang.md` 4.6).
-    Lent(LendKind, Rc<(Value, PlaceValue)>),
-    /// A concrete place, where a term of the prelude's `Place` is expected.
-    Place(Rc<PlaceValue>),
-}
-
-/// A place whose parts are evaluated: what a `Place` of the store names under
-/// one environment.
-#[derive(Clone, Debug)]
-pub enum PlaceValue {
-    /// A local or a parameter, by the position of its binder in the
-    /// environment it was read in. A cell is its binder and never the value
-    /// the binder holds: `y = x` makes two cells that hold one value, so the
-    /// twin map, conversion and quoting all read the position (`lang.md`
-    /// 4.6).
-    Cell(Lvl),
-    /// A variable of type `Place`, by its value.
-    Abstract(Value),
-    /// The cell a pointer in that place points to.
-    Val(Rc<PlaceValue>),
-    /// A field of the record that place holds, by its number.
-    Proj(Rc<PlaceValue>, u32, Name),
-    /// A cell of the array that place holds, at that index.
-    Index(Rc<PlaceValue>, Value),
-    /// A place a term gives that evaluation could not reduce to one: a stuck
-    /// `match` whose branches are places.
-    Term(Value),
-    /// The place of static data. It names no cell and overlaps nothing.
-    Static,
-}
-
-impl PlaceValue {
-    /// True when both name one cell by the positions of their binders: the
-    /// test the twin map runs, which needs no conversion. An index is the same
-    /// only when both are the same closed number or the same variable, so an
-    /// index nothing decides finds no twin and the content stays stuck.
-    pub fn same_cell(&self, other: &PlaceValue) -> bool {
-        match (self, other) {
-            (PlaceValue::Cell(one), PlaceValue::Cell(two)) => one == two,
-            (PlaceValue::Abstract(one), PlaceValue::Abstract(two)) => same_index(one, two),
-            (PlaceValue::Val(one), PlaceValue::Val(two)) => one.same_cell(two),
-            (PlaceValue::Proj(one, first, _), PlaceValue::Proj(two, second, _)) => {
-                first == second && one.same_cell(two)
-            }
-            (PlaceValue::Index(one, first), PlaceValue::Index(two, second)) => {
-                same_index(first, second) && one.same_cell(two)
-            }
-            // Static data names no cell, so it is no cell twice, and a stuck
-            // term names one that is not known.
-            _ => false,
-        }
-    }
-}
-
-impl PlaceValue {
-    /// True when `other` lies strictly under this place: it is reached from
-    /// it through `Val`, `Proj` or `Index`, however many steps.
-    pub fn is_under(&self, other: &PlaceValue) -> bool {
-        let mut current = other;
-        loop {
-            current = match current {
-                PlaceValue::Val(inner)
-                | PlaceValue::Proj(inner, ..)
-                | PlaceValue::Index(inner, _) => inner,
-                PlaceValue::Cell(_)
-                | PlaceValue::Abstract(_)
-                | PlaceValue::Term(_)
-                | PlaceValue::Static => return false,
-            };
-            if self.same_cell(current) {
-                return true;
-            }
-        }
-    }
-
-    /// True when `other` is a part of the content of this place: a field or
-    /// an element of it, however deep, reached through no `Val`. The cell a
-    /// pointer points to is no part of the cell that holds the pointer.
-    pub fn holds(&self, other: &PlaceValue) -> bool {
-        let mut current = other;
-        loop {
-            current = match current {
-                PlaceValue::Proj(inner, ..) | PlaceValue::Index(inner, _) => inner,
-                _ => return false,
-            };
-            if self.same_cell(current) {
-                return true;
-            }
-        }
-    }
-
-    /// True when the two places may be one cell, or one may lie inside the
-    /// other, for all the twin map knows: they differ only at indices that
-    /// are not the same closed number or variable, or at a stuck term. Two
-    /// cells of one array at indices nothing tells apart may be one cell.
-    pub fn may_be(&self, other: &PlaceValue) -> bool {
-        let mine = self.steps();
-        let theirs = other.steps();
-        let (Some(my_root), Some(their_root)) = (mine.first(), theirs.first()) else {
-            return false;
-        };
-        let roots = match (my_root, their_root) {
-            (PlaceValue::Term(_), _) | (_, PlaceValue::Term(_)) => return true,
-            (one, two) => one.same_cell(two),
-        };
-        if !roots {
-            return false;
-        }
-        for (one, two) in mine.iter().zip(theirs.iter()).skip(1) {
-            match (one, two) {
-                (PlaceValue::Val(_), PlaceValue::Val(_)) => {}
-                (PlaceValue::Proj(_, first, _), PlaceValue::Proj(_, second, _)) => {
-                    if first != second {
-                        return false;
-                    }
-                }
-                (PlaceValue::Index(_, first), PlaceValue::Index(_, second)) => {
-                    if apart_numbers(first, second) {
-                        return false;
-                    }
-                }
-                // A place that goes on in another way is not the same path:
-                // the typing of places keeps one shape per cell.
-                _ => return false,
-            }
-        }
-        true
-    }
-
-    /// The place and every place it is reached from, from the root outwards.
-    fn steps(&self) -> Vec<&PlaceValue> {
-        let mut found = vec![self];
-        let mut current = self;
-        loop {
-            current = match current {
-                PlaceValue::Val(inner)
-                | PlaceValue::Proj(inner, ..)
-                | PlaceValue::Index(inner, _) => inner,
-                _ => break,
-            };
-            found.push(current);
-        }
-        found.reverse();
-        found
-    }
-
-    /// The root of the place: the cell, the abstract place, the term or the
-    /// static data every step of it starts from.
-    pub fn root(&self) -> &PlaceValue {
-        let mut current = self;
-        loop {
-            current = match current {
-                PlaceValue::Val(inner)
-                | PlaceValue::Proj(inner, ..)
-                | PlaceValue::Index(inner, _) => inner,
-                root => return root,
-            };
-        }
-    }
-
-    /// True when the place stands on a term that did not reduce to a place:
-    /// it may name any cell its branches name.
-    pub fn is_unknown(&self) -> bool {
-        matches!(self.root(), PlaceValue::Term(_))
-    }
-
-    /// Every value the place holds, from its binder outwards: the variable
-    /// of its cell or the value of its abstract place, then each index. A walk
-    /// that looks for a variable or a meta reads these.
-    pub fn values(&self) -> Vec<Value> {
-        let mut found = Vec::new();
-        let mut current = self;
-        let mut indices = Vec::new();
-        loop {
-            match current {
-                PlaceValue::Cell(level) => {
-                    found.push(Value::var(*level));
-                    break;
-                }
-                PlaceValue::Abstract(value) | PlaceValue::Term(value) => {
-                    found.push(value.clone());
-                    break;
-                }
-                PlaceValue::Static => break,
-                PlaceValue::Val(inner) | PlaceValue::Proj(inner, ..) => current = inner,
-                PlaceValue::Index(inner, index) => {
-                    indices.push(index.clone());
-                    current = inner;
-                }
-            }
-        }
-        found.extend(indices.into_iter().rev());
-        found
-    }
-}
-
-impl MemoryHead {
-    /// Every value the operation holds: those of its place, then the value
-    /// written.
-    pub fn values(&self) -> Vec<Value> {
-        match self {
-            MemoryHead::Val(place)
-            | MemoryHead::Read(place)
-            | MemoryHead::ValAt(place, _)
-            | MemoryHead::ReadAt(place, _)
-            | MemoryHead::Lend(_, place) => place.values(),
-            MemoryHead::Write(place, value) => {
-                let mut found = place.values();
-                found.push(value.clone());
-                found
-            }
-        }
-    }
-}
-
-/// True when two values are one variable or one closed number, read without
-/// forcing: the cheap equality the twin map uses for an index.
-fn same_index(one: &Value, two: &Value) -> bool {
-    match (one, two) {
-        (Value::Rigid(Head::Var(first), left), Value::Rigid(Head::Var(second), right)) => {
-            first == second && left.is_empty() && right.is_empty()
-        }
-        (Value::Nat(first), Value::Nat(second)) => first == second,
-        (Value::U64(first), Value::U64(second)) => first == second,
-        (Value::Integer(ty, first), Value::Integer(same, second)) => ty == same && first == second,
-        _ => false,
-    }
-}
-
-/// True when two indices are closed numbers that differ.
-fn apart_numbers(one: &Value, two: &Value) -> bool {
-    match (one, two) {
-        (Value::Nat(first), Value::Nat(second)) => first != second,
-        (Value::U64(first), Value::U64(second)) => first != second,
-        (Value::Integer(ty, first), Value::Integer(same, second)) => ty == same && first != second,
-        _ => false,
-    }
-}
-
-/// A memory operation that evaluation cannot run: it waits on the place it
-/// names (`lang.md` 2.10).
-#[derive(Clone, Debug)]
-pub enum MemoryHead {
-    /// The content of the cell a pointer or a lend in this place points to,
-    /// when the environment holds no twin for it: the place of the pointer.
-    /// Facts equate it.
-    Val(PlaceValue),
-    /// A runtime read of the cell, whose content is not known to be full.
-    Read(PlaceValue),
-    /// `Val` under a twin: the content of the cell a pointer in this place
-    /// points to, where the twin bound at the level stopped the search for
-    /// it. A cell's content changes at each write, so the operation is
-    /// the content at the time of that twin (`lang.md` 2.10).
-    ValAt(PlaceValue, Lvl),
-    /// `Read` under a twin: a read of the cell, whose content the twin
-    /// bound at the level does not know to be full. It is the read at the
-    /// time of that twin (`lang.md` 2.10).
-    ReadAt(PlaceValue, Lvl),
-    /// A runtime write of the value into the cell.
-    Write(PlaceValue, Value),
-    /// `ref place` or `mut place`.
-    Lend(LendKind, PlaceValue),
 }
 
 impl Value {
@@ -361,8 +98,6 @@ pub enum Head {
     /// its goal is closed, so it carries no environment; two of them are
     /// convertible whatever their ids (`lang.md` 3.1).
     Decided(DecidedId),
-    /// A memory operation, which erased evaluation leaves as it is.
-    Memory(Rc<MemoryHead>),
     /// What a binding whose value is a call that is no term names: a new
     /// value that only its type speaks of (rule 6 of `lang.md` 1.3). It is
     /// the binding and the environment it was read in, so two bindings are
@@ -470,13 +205,6 @@ pub struct Env(Option<Rc<Node>>);
 #[derive(Debug)]
 struct Node {
     value: Value,
-    /// The place this value is the content of, when its binder is a twin.
-    /// It sits behind an `Rc` so that a node that is no twin grows by one
-    /// word only.
-    twin_of: Option<Rc<TwinOf>>,
-    /// The local this value is, when a telescope binder was given a bare
-    /// variable: a place of the binder names that local's cell.
-    cell_of: Option<Lvl>,
     /// The type of the variable this value is, when whoever brought the
     /// binder into scope said it: what a call through the variable is read
     /// by (rule 6 of `lang.md` 1.3).
@@ -484,15 +212,6 @@ struct Node {
     /// How many values this cell and the ones under it hold.
     len: u32,
     rest: Env,
-}
-
-/// The cell a twin binder is the content of, and, for a binder that holds
-/// the value inside a full cell, the content `.Init(v)` it stands for
-/// (`lang.md` 2.14).
-#[derive(Debug)]
-struct TwinOf {
-    place: PlaceValue,
-    held: Option<Value>,
 }
 
 impl Env {
@@ -519,162 +238,18 @@ impl Env {
     /// The environment with one more value, innermost. The old one stays
     /// valid, which is what lets a closure keep it.
     pub fn push(&self, value: Value) -> Env {
-        self.push_with(value, None)
-    }
-
-    /// The environment with one more value, the content of the cell at the
-    /// place: a twin, which `twin` finds again.
-    pub fn push_twin(&self, value: Value, place: PlaceValue) -> Env {
-        let place = self.resolved(&place).unwrap_or(place);
-        self.push_with(value, Some(Rc::new(TwinOf { place, held: None })))
-    }
-
-    /// The environment with one more value, the value inside the full cell
-    /// at the place: the twin of that cell is `content`, its `.Init`, which
-    /// `twin` finds (`lang.md` 2.14).
-    pub fn push_twin_holding(&self, value: Value, content: Value, place: PlaceValue) -> Env {
-        let place = self.resolved(&place).unwrap_or(place);
-        let twin = TwinOf {
-            place,
-            held: Some(content),
-        };
-        self.push_with(value, Some(Rc::new(twin)))
-    }
-
-    /// The environment with one more value, a variable given to a binder
-    /// of a telescope: a place of that binder names the cell of the local at
-    /// `local` (`lang.md` 2.10 and 4.6).
-    pub fn push_cell_of(&self, value: Value, local: Lvl) -> Env {
         Env(Some(Rc::new(Node {
             value,
-            twin_of: None,
-            cell_of: Some(local),
             ty: None,
             len: self.len().saturating_add(1),
             rest: self.clone(),
         })))
-    }
-
-    /// The environment with every value of `values`, the first one
-    /// outermost, where a bare variable stands for that local's cell as well
-    /// as its value (`lang.md` 2.10 and 4.6).
-    pub fn extend_cells(&self, values: impl IntoIterator<Item = Value>) -> Env {
-        let mut env = self.clone();
-        for value in values {
-            env = match &value {
-                Value::Rigid(Head::Var(local), spine) if spine.is_empty() => {
-                    let local = *local;
-                    env.push_cell_of(value, local)
-                }
-                _ => env.push(value),
-            };
-        }
-        env
-    }
-
-    /// The local a binder at that position stands for as a cell, when it was
-    /// given a bare variable.
-    pub fn cell_of(&self, position: Lvl) -> Option<Lvl> {
-        let back = self.len().checked_sub(1)?.checked_sub(position.0)?;
-        let mut at = self.0.as_deref()?;
-        for _ in 0..back {
-            at = at.rest.0.as_deref()?;
-        }
-        at.cell_of
-    }
-
-    fn push_with(&self, value: Value, twin_of: Option<Rc<TwinOf>>) -> Env {
-        Env(Some(Rc::new(Node {
-            value,
-            twin_of,
-            cell_of: None,
-            ty: None,
-            len: self.len().saturating_add(1),
-            rest: self.clone(),
-        })))
-    }
-
-    /// The innermost twin of the cell at the place: the value its content is
-    /// bound to, or `None` when no binder of the environment is its twin.
-    /// Every operation on a cell binds a new twin after it, so the innermost
-    /// one is the content now (`lang.md` 2.10).
-    ///
-    /// A newer twin of a place the cell lies under ends the search with
-    /// `None`: writing a pointer, or an element of an array, changes what the
-    /// cells under it are, so a twin bound before that write says nothing
-    /// about them now.
-    ///
-    /// A newer twin of a field or an element of the place ends it too: the
-    /// content of the place is then partly that twin's, which a twin bound
-    /// before it does not hold. A newer twin keyed at a place a stuck term
-    /// gives may be any cell, so it ends every search.
-    pub fn twin(&self, place: &PlaceValue) -> Option<&Value> {
-        self.twin_at(place).map(|(_, value)| value)
-    }
-
-    /// The innermost twin of the cell at the place, as [`Env::twin`] finds
-    /// it, with the level of its binder: the type of that binder is the type
-    /// the cell holds now (`lang.md` 2.10).
-    pub fn twin_at(&self, place: &PlaceValue) -> Option<(Lvl, &Value)> {
-        self.twin_entry(place)
-            .map(|(level, content, _)| (level, content))
-    }
-
-    /// The innermost twin of the cell at the place, as [`Env::twin_at`]
-    /// finds it, and whether its binder holds the value inside the full cell
-    /// rather than the content: its type is then the type of the cell, not
-    /// `Content` of it (`lang.md` 2.14).
-    pub fn twin_entry(&self, place: &PlaceValue) -> Option<(Lvl, &Value, bool)> {
-        let resolved = self.resolved(place);
-        let place = resolved.as_ref().unwrap_or(place);
-        let mut current = self;
-        loop {
-            let node = current.0.as_deref()?;
-            if let Some(twin) = node.twin_of.as_ref() {
-                let of = &twin.place;
-                if of.same_cell(place) {
-                    let content = twin.held.as_ref().unwrap_or(&node.value);
-                    let holds = twin.held.is_some();
-                    return Some((Lvl(node.len.saturating_sub(1)), content, holds));
-                }
-                if of.is_under(place) || place.holds(of) || of.is_unknown() {
-                    return None;
-                }
-            }
-            current = &node.rest;
-        }
-    }
-
-    /// The level of the innermost twin that decides what the cell at the
-    /// place holds now: its own twin, or a newer twin of a place it lies
-    /// under, of a part of it, or of a cell that may be it. `None` when no
-    /// twin of the environment touches the cell. A stuck read of the cell
-    /// is the read at the time of that twin (`lang.md` 2.10).
-    pub fn waited_on(&self, place: &PlaceValue) -> Option<Lvl> {
-        let resolved = self.resolved(place);
-        let place = resolved.as_ref().unwrap_or(place);
-        let mut current = self;
-        loop {
-            let node = current.0.as_deref()?;
-            if let Some(of) = node.twin_of.as_ref().map(|twin| &twin.place)
-                && (of.same_cell(place)
-                    || of.is_under(place)
-                    || place.holds(of)
-                    || of.is_unknown()
-                    || place.may_be(of))
-            {
-                return Some(Lvl(node.len.saturating_sub(1)));
-            }
-            current = &node.rest;
-        }
     }
 
     /// The environment with one more value, a variable of that type.
     pub fn push_typed(&self, value: Value, ty: Value) -> Env {
         Env(Some(Rc::new(Node {
             value,
-            twin_of: None,
-            cell_of: None,
             ty: Some(Rc::new(ty)),
             len: self.len().saturating_add(1),
             rest: self.clone(),
@@ -699,38 +274,6 @@ impl Env {
     pub fn at_level(&self, level: Lvl) -> Option<&Value> {
         let back = self.len().checked_sub(1)?.checked_sub(level.0)?;
         self.lookup(Ix(back))
-    }
-
-    /// The place with every `Val` of a cell that holds a lend replaced by the
-    /// cell the lend names: the cell a lend points to is the place its type
-    /// names, and the value of a lend is that place (`lang.md` 4.6). `None`
-    /// when nothing changes. Only a lend that is already a value is seen; one
-    /// behind a definition is seen by evaluation, which forces.
-    pub fn resolved(&self, place: &PlaceValue) -> Option<PlaceValue> {
-        match place {
-            PlaceValue::Val(inner) => {
-                let moved = self.resolved(inner);
-                if let PlaceValue::Cell(level) = moved.as_ref().unwrap_or(inner)
-                    && let Some(Value::Rigid(Head::Memory(operation), spine)) =
-                        self.at_level(*level)
-                    && spine.is_empty()
-                    && let MemoryHead::Lend(_, target) = &**operation
-                {
-                    return Some(target.clone());
-                }
-                moved.map(|inner| PlaceValue::Val(Rc::new(inner)))
-            }
-            PlaceValue::Proj(inner, field, name) => self
-                .resolved(inner)
-                .map(|inner| PlaceValue::Proj(Rc::new(inner), *field, *name)),
-            PlaceValue::Index(inner, index) => self
-                .resolved(inner)
-                .map(|inner| PlaceValue::Index(Rc::new(inner), index.clone())),
-            PlaceValue::Cell(_)
-            | PlaceValue::Abstract(_)
-            | PlaceValue::Term(_)
-            | PlaceValue::Static => None,
-        }
     }
 
     /// The environment with every value of `values`, the first one outermost.

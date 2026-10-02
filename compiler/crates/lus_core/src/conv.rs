@@ -48,14 +48,14 @@ use std::fmt;
 
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, apply_at, close_body, eval_at, force_at, force_at_with};
-use crate::eval::{OpenBinder, bind_fields, ctor_binders, open_telescope};
+use crate::eval::{OpenBinder, open_telescope};
 use crate::ids::{CtorId, FixId, Ix, LevelId, Lvl, MatchId, MetaId, Name, Origin, TelescopeId};
 use crate::level::LevelGraph;
 use crate::nat::{self, BigUint};
 use crate::term::BranchData;
 use crate::value::UnfoldHead;
 use crate::value::Value;
-use crate::value::{Args, Closure, Elim, Env, FormValue, Head, MemoryHead, PlaceValue, Spine};
+use crate::value::{Args, Closure, Elim, Env, FormValue, Head, Spine};
 
 /// What a comparison says about two values.
 #[derive(Clone, Debug)]
@@ -794,29 +794,6 @@ impl Conversion<'_> {
                 let theirs = [right_parts.0.clone(), right_parts.1.clone()];
                 self.list(at, (left, right), (&mine, &theirs), Step::Argument)
             }
-            // A lend type is its kind, the type of its cell and the cell: two
-            // readers of different cells are different types (`lang.md` 4.6).
-            (Value::Lent(left_kind, left_parts), Value::Lent(right_kind, right_parts)) => {
-                if left_kind != right_kind {
-                    return Ok(self.different(left, right));
-                }
-                let mut places = Places::default();
-                let ty = self.step(Step::Argument(0), |run| {
-                    run.values(at, &left_parts.0, &right_parts.0)
-                })?;
-                if let Some(settled) = places.add(ty) {
-                    return Ok(settled);
-                }
-                let cell = self.step(Step::Argument(1), |run| {
-                    run.places(at, (left, right), &left_parts.1, &right_parts.1)
-                })?;
-                Ok(places.add(cell).unwrap_or_else(|| places.done()))
-            }
-            // A concrete place is the cell it names, compared by structure
-            // like the place of a lend type.
-            (Value::Place(mine), Value::Place(theirs)) => {
-                self.places(at, (left, right), mine, theirs)
-            }
             _ => Ok(self.different(left, right)),
         }
     }
@@ -835,10 +812,6 @@ impl Conversion<'_> {
             // and conversion runs on values whose types already agree, so the
             // ids and the goals are not looked at.
             (Head::Decided(_), Head::Decided(_)) => Ok(Conv::Equal),
-            (Head::Memory(left_stuck), Head::Memory(right_stuck)) => {
-                let (bare_left, bare_right) = (bare(left), bare(right));
-                self.memory(at, (&bare_left, &bare_right), left_stuck, right_stuck)
-            }
             (Head::Form(left_form), Head::Form(right_form)) => {
                 let (bare_left, bare_right) = (bare(left), bare(right));
                 self.forms(at, (&bare_left, &bare_right), left_form, right_form)
@@ -865,51 +838,6 @@ impl Conversion<'_> {
                 let (left, right) = (bare(left), bare(right));
                 Ok(self.different(&left, &right))
             }
-        }
-    }
-
-    /// Two stuck memory operations: the same operation on the same place, and
-    /// the same value for a write.
-    fn memory(
-        &mut self,
-        at: At,
-        here: (&Value, &Value),
-        left: &MemoryHead,
-        right: &MemoryHead,
-    ) -> Result<Conv, CoreError> {
-        match (left, right) {
-            (MemoryHead::Val(mine), MemoryHead::Val(theirs))
-            | (MemoryHead::Read(mine), MemoryHead::Read(theirs)) => {
-                self.places(at, here, mine, theirs)
-            }
-            // A cell's content changes at each write: two reads of it are
-            // one value only under the same twin (`lang.md` 2.10).
-            (MemoryHead::ValAt(mine, left_twin), MemoryHead::ValAt(theirs, right_twin))
-            | (MemoryHead::ReadAt(mine, left_twin), MemoryHead::ReadAt(theirs, right_twin)) => {
-                if left_twin != right_twin {
-                    return Ok(self.different(here.0, here.1));
-                }
-                self.places(at, here, mine, theirs)
-            }
-            (MemoryHead::Lend(left_kind, mine), MemoryHead::Lend(right_kind, theirs)) => {
-                if left_kind != right_kind {
-                    return Ok(self.different(here.0, here.1));
-                }
-                self.places(at, here, mine, theirs)
-            }
-            (MemoryHead::Write(mine, left_value), MemoryHead::Write(theirs, right_value)) => {
-                let mut places = Places::default();
-                let cell =
-                    self.step(Step::Argument(0), |run| run.places(at, here, mine, theirs))?;
-                if let Some(settled) = places.add(cell) {
-                    return Ok(settled);
-                }
-                let value = self.step(Step::Argument(1), |run| {
-                    run.values(at, left_value, right_value)
-                })?;
-                Ok(places.add(value).unwrap_or_else(|| places.done()))
-            }
-            _ => Ok(self.different(here.0, here.1)),
         }
     }
 
@@ -944,51 +872,6 @@ impl Conversion<'_> {
         self.list(at, here, (&mine, &theirs), Step::Argument)
     }
 
-    /// Two places, by their structure: the same path from binders that
-    /// convert, with indices that convert. `here` is what a difference is
-    /// reported on.
-    fn places(
-        &mut self,
-        at: At,
-        here: (&Value, &Value),
-        left: &PlaceValue,
-        right: &PlaceValue,
-    ) -> Result<Conv, CoreError> {
-        let at = at.deeper()?;
-        match (left, right) {
-            // A cell is its binder: two cells that hold one value are two
-            // cells (`lang.md` 4.6).
-            (PlaceValue::Cell(mine), PlaceValue::Cell(theirs)) => {
-                Ok(self.answer(mine == theirs, here.0, here.1))
-            }
-            (PlaceValue::Abstract(mine), PlaceValue::Abstract(theirs)) => {
-                self.values(at, mine, theirs)
-            }
-            // Static data is one place, and a place a term gives is that term.
-            (PlaceValue::Static, PlaceValue::Static) => Ok(Conv::Equal),
-            (PlaceValue::Term(mine), PlaceValue::Term(theirs)) => self.values(at, mine, theirs),
-            (PlaceValue::Val(mine), PlaceValue::Val(theirs)) => self.places(at, here, mine, theirs),
-            (PlaceValue::Proj(mine, left_field, _), PlaceValue::Proj(theirs, right_field, _)) => {
-                if left_field != right_field {
-                    return Ok(self.different(here.0, here.1));
-                }
-                self.places(at, here, mine, theirs)
-            }
-            (PlaceValue::Index(mine, left_index), PlaceValue::Index(theirs, right_index)) => {
-                let mut places = Places::default();
-                let base = self.places(at, here, mine, theirs)?;
-                if let Some(settled) = places.add(base) {
-                    return Ok(settled);
-                }
-                let index = self.step(Step::Argument(1), |run| {
-                    run.values(at, left_index, right_index)
-                })?;
-                Ok(places.add(index).unwrap_or_else(|| places.done()))
-            }
-            _ => Ok(self.different(here.0, here.1)),
-        }
-    }
-
     /// Two function types, or two lambdas: the binders first, and then what
     /// stands under them, the result or the body, under the same fresh
     /// variables. A difference in a binder is at that binder.
@@ -1019,7 +902,7 @@ impl Conversion<'_> {
 
     /// The binders of two telescopes, under the same fresh variables. The
     /// written marks, the implicit flags and the keys must be equal; the
-    /// names, the roles, the defaults and the twins are not compared.
+    /// names, the roles and the defaults are not compared.
     fn binders(
         &mut self,
         at: At,
@@ -1244,22 +1127,8 @@ impl Conversion<'_> {
             let bound = fields.saturating_add(hypotheses);
             let fresh = fresh_values(at.depth, bound);
             let (own, proofs) = fresh.split_at((fields as usize).min(fresh.len()));
-            // A field the constructor declares as a twin is a twin here too,
-            // so the two bodies read the content of a cell as evaluation does.
-            let left_env = bind_fields(
-                self.cx,
-                left.1,
-                ctor_binders(self.cx, left_branch.ctor),
-                own,
-                at.rec,
-            )?;
-            let right_env = bind_fields(
-                self.cx,
-                right.1,
-                ctor_binders(self.cx, right_branch.ctor),
-                own,
-                at.rec,
-            )?;
+            let left_env = left.1.extend(own.iter().cloned());
+            let right_env = right.1.extend(own.iter().cloned());
             let left_body = eval_at(
                 self.cx,
                 &left_env.extend(proofs.iter().cloned()),

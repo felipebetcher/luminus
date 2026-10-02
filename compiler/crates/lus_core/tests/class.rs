@@ -24,18 +24,14 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
 }
 
 /// The declarations every test reads: `u64: * Type`, `Heap: 1 Type`,
-/// `Region: 0 Type` with its values `heap` and `static`, `Lt: function (a:
-/// u64, b: u64) -> 0 Type`, and `Ptr: function (T: 1 Type, id: Region) -> 1
-/// Type` and `Str: * Type`, which the checker knows by name.
+/// `Region: 0 Type`, `Lt: function (a: u64, b: u64) -> 0 Type`, and `Str: *
+/// Type`, which the checker knows by name.
 struct Fixture {
     b: Builder,
     u64: TermId,
     heap_ty: TermId,
     region: TermId,
-    heap: GlobalId,
-    static_region: GlobalId,
     lt: GlobalId,
-    ptr: GlobalId,
     str_type: GlobalId,
 }
 
@@ -51,34 +47,21 @@ impl Fixture {
         let zero = b.sort_of(SortClass::Zero);
         let region_id = b.declare("Region", zero);
         let region = b.global(region_id);
-        let heap = b.declare("heap", region);
-        let static_region = b.declare("static", region);
         let a = b.binder(Mark::Many, "a", u64);
         let second = b.binder(Mark::Many, "b", u64);
         let proof = b.sort_of(SortClass::Zero);
         let lt_ty = b.pi(&[a, second], proof);
         let lt = b.declare("Lt", lt_ty);
-        let item = b.sort_of(SortClass::One);
-        let t = b.erased("T", item);
-        let id = b.erased("id", region);
-        let owned = b.sort_of(SortClass::One);
-        let ptr_ty = b.pi(&[t, id], owned);
-        let ptr = b.declare_global("Ptr", ptr_ty, None, Unfold::Transparent, GlobalKind::Extern);
         let many = b.sort_of(SortClass::Many);
         let str_type = b.declare_global("Str", many, None, Unfold::Transparent, GlobalKind::Extern);
         let builtins = b.signature.builtins_mut();
-        builtins.ptr = Some(ptr);
-        builtins.static_region = Some(static_region);
         builtins.str_type = Some(str_type);
         Fixture {
             b,
             u64,
             heap_ty,
             region,
-            heap,
-            static_region,
             lt,
-            ptr,
             str_type,
         }
     }
@@ -460,8 +443,7 @@ fn a_parameter_of_a_classed_sort_has_the_class_of_the_sort() {
 #[test]
 fn a_formula_waits_on_a_parameter_through_another_former() {
     // type Wrap(T: Type) { wrap(inner: Box(T)); } waits on `T` the way `Box`
-    // does, and type Pointer(R: Region) { pointer(at: Ptr(u64, R)); } waits
-    // on whether `R` is `static`.
+    // does.
     let mut f = Fixture::new();
     let boxed = boxed(&mut f, SortClass::Any);
     let sort = f.b.sort();
@@ -472,23 +454,10 @@ fn a_formula_waits_on_a_parameter_through_another_former() {
     let box_of = f.b.app(head, &[t_var]);
     let inner = f.b.binder(Mark::Many, "inner", box_of);
     f.b.declare_ctor(wrap, "wrap", &[inner], &[]);
-    let r = f.b.erased("R", f.region);
-    let pointer = f.b.declare_type("Pointer", &[r], &[]);
-    let head = f.b.global(f.ptr);
-    let r_var = f.b.var(0);
-    let ptr_of = f.b.app(head, &[f.u64, r_var]);
-    let at = f.b.binder(Mark::Many, "at", ptr_of);
-    f.b.declare_ctor(pointer, "pointer", &[at], &[]);
     let head = f.b.type_con(wrap);
     let wrap_region = f.b.app(head, &[f.region]);
     let head = f.b.type_con(wrap);
     let wrap_u64 = f.b.app(head, &[f.u64]);
-    let head = f.b.type_con(pointer);
-    let static_region = f.b.global(f.static_region);
-    let into_static = f.b.app(head, &[static_region]);
-    let head = f.b.type_con(pointer);
-    let heap = f.b.global(f.heap);
-    let into_heap = f.b.app(head, &[heap]);
     let mut b = f.b;
     let cx = b.take_cx();
     assert_eq!(
@@ -497,9 +466,6 @@ fn a_formula_waits_on_a_parameter_through_another_former() {
     );
     assert_eq!(closed_class(&cx, wrap_region), Class4::Zero);
     assert_eq!(closed_class(&cx, wrap_u64), Class4::Many);
-    assert_eq!(ok(formula(&cx, pointer)), ClassFormula::ByRegion(0));
-    assert_eq!(closed_class(&cx, into_static), Class4::Many);
-    assert_eq!(closed_class(&cx, into_heap), Class4::One);
 }
 
 #[test]
@@ -979,32 +945,6 @@ fn a_stuck_loop_or_a_decided_hole_is_one() {
 // ---- what the checker knows by name ----------------------------------------------------
 
 #[test]
-fn a_pointer_into_static_memory_is_many_and_any_other_is_one() {
-    let mut f = Fixture::new();
-    let head = f.b.global(f.ptr);
-    let static_region = f.b.global(f.static_region);
-    let into_static = f.b.app(head, &[f.u64, static_region]);
-    let head = f.b.global(f.ptr);
-    let heap = f.b.global(f.heap);
-    let into_heap = f.b.app(head, &[f.u64, heap]);
-    let mut b = f.b;
-    let cx = b.take_cx();
-    assert_eq!(closed_class(&cx, into_static), Class4::Many);
-    assert_eq!(closed_class(&cx, into_heap), Class4::One);
-}
-
-#[test]
-fn a_pointer_is_one_when_no_region_is_static() {
-    // With no `static` declared, no argument is the static region.
-    let mut f = Fixture::new();
-    f.b.signature.builtins_mut().static_region = None;
-    let head = f.b.global(f.ptr);
-    let static_region = f.b.global(f.static_region);
-    let ty = f.b.app(head, &[f.u64, static_region]);
-    assert_eq!(f.class(ty), Class4::One);
-}
-
-#[test]
 fn a_string_is_many() {
     let mut f = Fixture::new();
     let ty = f.b.global(f.str_type);
@@ -1121,45 +1061,6 @@ fn a_new_type_of_a_global_changes_the_class_of_a_former_that_names_it() {
     assert_eq!(closed_class(&cx, ty), Class4::One);
     assert!(cx.signature().class_formula(holder).is_some());
     ok(cx.signature_mut().set_global_ty(later, many));
-    assert_eq!(cx.signature().class_formula(holder), None);
-    assert_eq!(closed_class(&cx, ty), Class4::Many);
-}
-
-#[test]
-fn a_pointer_field_asked_before_static_is_set_is_asked_again() {
-    // `A` holds a `Ptr(u64, static)` and is asked before the library sets
-    // `static`: it is `1` then and not kept, and `*` once `static` is set.
-    let mut f = Fixture::new();
-    f.b.signature.builtins_mut().static_region = None;
-    let head = f.b.global(f.ptr);
-    let static_region = f.b.global(f.static_region);
-    let field = f.b.app(head, &[f.u64, static_region]);
-    let (holder, ty) = holder(&mut f.b, field);
-    let static_id = f.static_region;
-    let mut b = f.b;
-    let mut cx = b.take_cx();
-    assert_eq!(closed_class(&cx, ty), Class4::One);
-    assert_eq!(cx.signature().class_formula(holder), None);
-    cx.signature_mut().builtins_mut().static_region = Some(static_id);
-    assert_eq!(closed_class(&cx, ty), Class4::Many);
-}
-
-#[test]
-fn a_change_to_the_builtins_forgets_a_kept_formula() {
-    // With `Ptr` not set yet, `Ptr(u64, static)` is a declared former of
-    // `1 Type`, and the formula `1` is kept. Setting `Ptr` forgets it.
-    let mut f = Fixture::new();
-    f.b.signature.builtins_mut().ptr = None;
-    let head = f.b.global(f.ptr);
-    let static_region = f.b.global(f.static_region);
-    let field = f.b.app(head, &[f.u64, static_region]);
-    let (holder, ty) = holder(&mut f.b, field);
-    let ptr = f.ptr;
-    let mut b = f.b;
-    let mut cx = b.take_cx();
-    assert_eq!(closed_class(&cx, ty), Class4::One);
-    assert!(cx.signature().class_formula(holder).is_some());
-    cx.signature_mut().builtins_mut().ptr = Some(ptr);
     assert_eq!(cx.signature().class_formula(holder), None);
     assert_eq!(closed_class(&cx, ty), Class4::Many);
 }

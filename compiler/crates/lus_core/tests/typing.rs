@@ -21,11 +21,9 @@ use lus_core::level::LevelGraph;
 use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
-use lus_core::term::Place;
 use lus_core::term::Written;
 use lus_core::term::{Binder, BranchData, FixKind, MatchData, Range, SortClass, Term, Unfold};
 use lus_core::testing::{Arm, Memory, Prelude};
-use lus_core::value::Head;
 use lus_core::value::Value;
 
 /// The value, or a test that fails saying why.
@@ -622,23 +620,30 @@ fn a_sort_and_a_function_type_are_types() {
 fn a_literal_has_the_type_the_checker_knows_by_name() {
     // `extern u64: Type;` of `machine.lus` and `extern Str: Type;` of
     // `effects.lus`: both are globals with no body, and the type of a literal
-    // is the value of that global.
+    // is the value of that global, behind `Ref` of `memory.lus` for a string.
     let mut p = Prelude::new(true);
     let sort = p.b.sort();
     let u64_type =
         p.b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
     let sort = p.b.sort();
     let str_type = p.b.declare("Str", sort);
+    let sort = p.b.sort();
+    let pointee = p.b.erased("T", sort);
+    let sort = p.b.sort();
+    let ref_ty = p.b.pi(&[pointee], sort);
+    let ref_type =
+        p.b.declare_global("Ref", ref_ty, None, Unfold::Transparent, GlobalKind::Extern);
     p.b.signature.builtins_mut().u64_type = Some(u64_type);
     p.b.signature.builtins_mut().str_type = Some(str_type);
+    p.b.signature.builtins_mut().ref_type = Some(ref_type);
     let three = p.b.nat_lit(3);
     let word = p.b.u64_lit(7);
     let text = p.b.str_lit("hello");
     let mut run = Run::of(p);
     assert_eq!(run.type_text(three), "Nat");
     assert_eq!(run.type_text(word), "u64");
-    // A string literal is a reader of static data (`lang.md` 2.11).
-    assert_eq!(run.type_text(text), "Ref Const Str");
+    // A string literal is the address of its bytes (`lang.md` 2.11).
+    assert_eq!(run.type_text(text), "Ref(Str)");
 }
 
 #[test]
@@ -2195,389 +2200,11 @@ fn a_term_nested_past_the_limit_is_too_deep_and_not_a_crash() {
     assert_eq!(answer, Some(CoreError::TooDeep));
 }
 
-// ---- twins in the scope ------------------------------------------------------
-
-/// `Boxed = type { Boxed(a: 0 Place, p: Ptr(u64, heap, whole, a), p_in: 0
-/// Cell(u64)) }` with `p_in` the twin of `p.val`, then `b: Boxed` in scope and
-/// `match b { Boxed(a, p, p_in) { p.val } }`: the term of the match, its body
-/// and the context with `b` bound.
-fn boxed_twin() -> (Cx, LevelGraph, Locals, TermId, TermId) {
-    let mut m = Memory::new();
-    let boxed = m.b.declare_type("Boxed", &[], &[]);
-    let a = m.b.erased("a", m.place_ty);
-    let alloc = m.b.var(0);
-    let ptr = m.ptr_of(m.u64_ty, m.heap, alloc);
-    let p = m.b.binder(Mark::Many, "p", ptr);
-    let cell = m.cell_of(m.u64_ty);
-    let pointer = m.b.cell(0);
-    let p_in = m.b.twin("p_in", cell, Place::Val(pointer));
-    let ctor = m.b.declare_ctor(boxed, "Boxed", &[a, p, p_in], &[]);
-    let ty = m.b.type_con(boxed);
-    // In the body `p` is the second field of three.
-    let pointer = m.b.cell(1);
-    let body = m.b.val(pointer);
-    let scrutinee = m.b.var(0);
-    let motive = m.cell_of(m.u64_ty);
-    let term = m.b.match_on(scrutinee, boxed, motive, &[(ctor, body)]);
-    let levels = m.b.level_graph();
-    let cx = m.b.take_cx();
-    let mut locals = Locals::new();
-    let env = locals.env().clone();
-    let ty = ok(eval(&cx, &env, ty));
-    locals.push_bound(ty);
-    (cx, levels, locals, term, body)
-}
-
-#[test]
-fn a_field_that_is_a_twin_is_the_content_of_its_place_in_the_branch() {
-    let (mut cx, mut levels, mut locals, term, body) = boxed_twin();
-    let Some(Term::Match(id)) = cx.store().term(term) else {
-        panic!("that term is no match");
-    };
-    let Some(data) = cx.store().match_data(id) else {
-        panic!("the store lost the match");
-    };
-    let Some(branch) = cx.store().branches(data.branches).first().copied() else {
-        panic!("the match has no branch");
-    };
-    let entered = ok(enter_branch(
-        &mut cx,
-        &mut levels,
-        &mut locals,
-        data,
-        branch,
-    ));
-    let env = locals.env().clone();
-    // `p.val` is `p_in`, the third field, at level 3.
-    let found = ok(eval(&cx, &env, body));
-    assert!(
-        matches!(&found, Value::Rigid(Head::Var(level), spine) if level.0 == 3 && spine.is_empty())
-    );
-    leave_branch(&mut cx, &mut locals, entered);
-}
-
-#[test]
-fn the_match_on_a_value_that_holds_a_twin_has_the_type_of_its_motive() {
-    let (mut cx, mut levels, mut locals, term, _) = boxed_twin();
-    let found = ok(type_of(&mut cx, &mut levels, &mut locals, term));
-    assert!(matches!(found, Value::TypeCon(..)));
-}
-
-// ---- concrete places ----------------------------------------------------------
-
-/// Under [a, x, p] where `a: Place`, `x: u64` and `p: Ptr(u64, heap, whole,
-/// a)`: the context to type place terms in, and the terms `build` made.
-fn place_scope(
-    build: impl FnOnce(&mut Memory) -> Vec<TermId>,
-) -> (Cx, LevelGraph, Locals, Vec<TermId>) {
-    let mut m = Memory::new();
-    let alloc = m.b.var(1);
-    let ptr = m.ptr_of(m.u64_ty, m.heap, alloc);
-    let terms = build(&mut m);
-    let levels = m.b.level_graph();
-    let cx = m.b.take_cx();
-    let mut locals = Locals::new();
-    let place_ty = ok(eval(&cx, &locals.env().clone(), m.place_ty));
-    locals.push_bound(place_ty);
-    let u64_ty = ok(eval(&cx, &locals.env().clone(), m.u64_ty));
-    locals.push_bound(u64_ty);
-    let ptr_ty = ok(eval(&cx, &locals.env().clone(), ptr));
-    locals.push_bound(ptr_ty);
-    (cx, levels, locals, terms)
-}
-
-#[test]
-fn a_concrete_place_that_names_a_cell_in_scope_is_a_term_of_place() {
-    let (mut cx, mut levels, mut locals, terms) = place_scope(|m| {
-        let x = m.b.cell(1);
-        let p = m.b.cell(0);
-        let pointee = m.b.val_place(p);
-        vec![m.b.place_term(x), m.b.place_term(pointee)]
-    });
-    for term in terms {
-        let found = ok(type_of(&mut cx, &mut levels, &mut locals, term));
-        let place = cx.signature().builtins().place;
-        assert!(
-            matches!(found, Value::Rigid(Head::Global(id), _) if Some(id) == place),
-            "a place is a term of `Place`"
-        );
-    }
-}
-
-#[test]
-fn a_concrete_place_that_names_no_cell_is_refused() {
-    // `x` holds no pointer, so it has no `val`; a variable of type `Place`
-    // is no cell; and a variable past the scope is not in it.
-    let (mut cx, mut levels, mut locals, terms) = place_scope(|m| {
-        let x = m.b.cell(1);
-        let no_pointee = m.b.val_place(x);
-        let a = m.b.abstract_place(2);
-        let far = m.b.cell(9);
-        vec![
-            m.b.place_term(no_pointee),
-            m.b.place_term(a),
-            m.b.place_term(far),
-        ]
-    });
-    for term in terms {
-        assert!(type_of(&mut cx, &mut levels, &mut locals, term).is_err());
-    }
-}
-
-// ---- places, in the spelling of places -------------------------------------------
-
-/// The context whose binders have the types `types`, each a term under the
-/// binders before it, with the terms the caller built in `m` meanwhile.
-fn scope_of_types(mut m: Memory, types: &[TermId]) -> (Cx, LevelGraph, Locals, Memory) {
-    let levels = m.b.level_graph();
-    let cx = m.b.take_cx();
-    let mut locals = Locals::new();
-    for ty in types {
-        let value = ok(eval(&cx, &locals.env().clone(), *ty));
-        locals.push_bound(value);
-    }
-    (cx, levels, locals, m)
-}
-
-/// Whether the term is of the type `Place`.
-fn is_place(cx: &Cx, found: &Value) -> bool {
-    let place = cx.signature().builtins().place;
-    matches!(found, Value::Rigid(Head::Global(id), _) if Some(*id) == place)
-}
-
-/// A `match` on the list `l` of the scope `[x, y, l]` whose branches are the
-/// concrete places `nil` and `cons`, each an index under its own fields: none
-/// for `.Nil` and two for `.Cons`.
-fn a_match_giving(m: &mut Memory, nil: u32, cons: u32) -> TermId {
-    let l = m.b.var(0);
-    let nil_cell = m.b.cell(nil);
-    let cons_cell = m.b.cell(cons);
-    let for_nil = m.b.place_term(nil_cell);
-    let for_cons = m.b.place_term(cons_cell);
-    m.b.match_on(
-        l,
-        m.list,
-        m.place_ty,
-        &[(m.nil, for_nil), (m.cons, for_cons)],
-    )
-}
-
-/// The scope `[x: u64, y: u64, l: List(u64)]` and the terms `build` made.
-fn list_scope(
-    build: impl FnOnce(&mut Memory) -> Vec<TermId>,
-) -> (Cx, LevelGraph, Locals, Vec<TermId>) {
-    let mut m = Memory::new();
-    let list = m.list_of(m.u64_ty);
-    let types = [m.u64_ty, m.u64_ty, list];
-    let terms = build(&mut m);
-    let (cx, levels, locals, _) = scope_of_types(m, &types);
-    (cx, levels, locals, terms)
-}
-
-#[test]
-fn a_place_given_by_a_match_of_places_is_a_term_of_place() {
-    // Each branch names a cell in scope under its own fields: `x` for `.Nil`,
-    // and for `.Cons` its `head` (the second binder out) and `y`.
-    let (mut cx, mut levels, mut locals, terms) = list_scope(|m| {
-        let of_x = a_match_giving(m, 2, 1);
-        let of_y = a_match_giving(m, 1, 3);
-        let mut found = Vec::new();
-        for branches in [of_x, of_y] {
-            let given = m.b.place(Place::Term(branches));
-            found.push(m.b.place_term(given));
-            found.push(branches);
-        }
-        found
-    });
-    for term in terms {
-        let found = ok(type_of(&mut cx, &mut levels, &mut locals, term));
-        assert!(is_place(&cx, &found), "a place a term gives is a `Place`");
-    }
-}
-
-#[test]
-fn a_place_given_by_a_match_that_names_no_cell_in_a_branch_is_refused() {
-    // `.Nil` binds no field, so the fourth binder out is past the scope
-    // there; and `.Cons` names a cell that does not exist at all.
-    let (mut cx, mut levels, mut locals, terms) = list_scope(|m| {
-        let in_nil = a_match_giving(m, 3, 3);
-        let in_cons = a_match_giving(m, 2, 9);
-        let mut found = Vec::new();
-        for branches in [in_nil, in_cons] {
-            let given = m.b.place(Place::Term(branches));
-            found.push(m.b.place_term(given));
-        }
-        found
-    });
-    for term in terms {
-        assert!(type_of(&mut cx, &mut levels, &mut locals, term).is_err());
-    }
-}
-
-#[test]
-fn a_place_given_by_a_term_that_is_not_of_type_place_is_refused() {
-    let (mut cx, mut levels, mut locals, terms) = list_scope(|m| {
-        // A number, and a `match` whose branches are numbers.
-        let number = m.b.u64_lit(4);
-        let l = m.b.var(0);
-        let one = m.b.u64_lit(1);
-        let two = m.b.u64_lit(2);
-        let numbers =
-            m.b.match_on(l, m.list, m.u64_ty, &[(m.nil, one), (m.cons, two)]);
-        let mut found = Vec::new();
-        for term in [number, numbers] {
-            let given = m.b.place(Place::Term(term));
-            found.push(m.b.place_term(given));
-        }
-        found
-    });
-    for term in terms {
-        assert!(type_of(&mut cx, &mut levels, &mut locals, term).is_err());
-    }
-}
-
-#[test]
-fn a_lend_type_over_a_place_a_term_gives_is_a_type() {
-    let (mut cx, mut levels, mut locals, terms) = list_scope(|m| {
-        let branches = a_match_giving(m, 2, 3);
-        let given = m.b.place(Place::Term(branches));
-        let reader = m.b.ref_ty(m.u64_ty, given);
-        // A branch that names no cell makes the type ill-formed.
-        let broken = a_match_giving(m, 7, 3);
-        let given = m.b.place(Place::Term(broken));
-        let refused = m.b.ref_ty(m.u64_ty, given);
-        vec![reader, refused]
-    });
-    let ok_type = ok(type_of(&mut cx, &mut levels, &mut locals, terms[0]));
-    assert!(matches!(ok_type, Value::Sort(..)));
-    assert!(type_of(&mut cx, &mut levels, &mut locals, terms[1]).is_err());
-}
-
-#[test]
-fn the_place_of_static_data_is_a_term_of_place_and_types_a_frozen_reader() {
-    let (mut cx, mut levels, mut locals, terms) = list_scope(|m| {
-        let fixed = m.b.place(Place::Static);
-        let frozen = m.b.ref_ty(m.u64_ty, fixed);
-        let three = m.b.nat_lit(3);
-        let array = m.b.array(m.u64_ty, three);
-        let of_array = m.b.ref_ty(array, fixed);
-        vec![m.b.place_term(fixed), frozen, of_array]
-    });
-    let found = ok(type_of(&mut cx, &mut levels, &mut locals, terms[0]));
-    assert!(is_place(&cx, &found));
-    for ty in &terms[1..] {
-        let found = ok(type_of(&mut cx, &mut levels, &mut locals, *ty));
-        assert!(matches!(found, Value::Sort(..)));
-    }
-}
-
-#[test]
-fn static_data_is_no_cell_to_read_lend_or_point_into() {
-    // Nothing is known of what it holds, so a lend of it, a read of it and
-    // a `deref` of it are refused.
-    let (mut cx, mut levels, mut locals, terms) = list_scope(|m| {
-        let fixed = m.b.place(Place::Static);
-        let lend = m.b.lend(lus_core::term::LendKind::Ref, fixed);
-        let read = m.b.read(fixed);
-        let into = m.b.val_place(fixed);
-        let content = m.b.val(fixed);
-        let inside = m.b.place_term(into);
-        vec![lend, read, content, inside]
-    });
-    for term in terms {
-        assert!(type_of(&mut cx, &mut levels, &mut locals, term).is_err());
-    }
-}
-
-/// The scope `[x: u64, r: Ref u64 x, rr: Ref (Ref u64 x) r]`: a lend of a lend,
-/// and the terms `build` made.
-fn lend_scope(
-    build: impl FnOnce(&mut Memory) -> Vec<TermId>,
-) -> (Cx, LevelGraph, Locals, Vec<TermId>) {
-    let mut m = Memory::new();
-    let x = m.b.cell(0);
-    let r_type = m.b.ref_ty(m.u64_ty, x);
-    // Under `[x, r]`, `x` is one binder out and `r` is the innermost.
-    let x_out = m.b.cell(1);
-    let of_x = m.b.ref_ty(m.u64_ty, x_out);
-    let r = m.b.cell(0);
-    let rr_type = m.b.ref_ty(of_x, r);
-    let types = [m.u64_ty, r_type, rr_type];
-    let terms = build(&mut m);
-    let (cx, levels, locals, _) = scope_of_types(m, &types);
-    (cx, levels, locals, terms)
-}
-
-#[test]
-fn a_lend_of_a_lend_points_to_the_variable_that_holds_the_lend() {
-    // In the scope [x, r, rr]: `rr.deref` is the cell of `r`, which holds a
-    // `Ref u64`, and `rr.deref.deref` is the cell of `x`, which holds a
-    // `u64`. The value `ref r` lends the variable `r`.
-    let (mut cx, mut levels, mut locals, terms) = lend_scope(|m| {
-        let rr = m.b.cell(0);
-        let once = m.b.val(rr);
-        let rr_again = m.b.cell(0);
-        let through = m.b.val_place(rr_again);
-        let twice = m.b.val(through);
-        let r = m.b.cell(1);
-        let of_r = m.b.lend(lus_core::term::LendKind::Ref, r);
-        vec![once, twice, of_r]
-    });
-    let content = cx.signature().builtins().content;
-    let held: Vec<Value> = terms
-        .iter()
-        .map(|term| ok(type_of(&mut cx, &mut levels, &mut locals, *term)))
-        .collect();
-    // `Content(Ref u64 x)`, then `Content(u64)`.
-    let Value::TypeCon(id, args) = &held[0] else {
-        panic!("the content of a cell is a `Content`");
-    };
-    assert_eq!(Some(*id), content);
-    assert!(matches!(
-        args.first(),
-        Some(Value::Lent(lus_core::term::LendKind::Ref, _))
-    ));
-    let Value::TypeCon(id, args) = &held[1] else {
-        panic!("the content of a cell is a `Content`");
-    };
-    assert_eq!(Some(*id), content);
-    assert!(!matches!(args.first(), Some(Value::Lent(..))));
-    // `ref r` is a reader of the variable `r`, whose content is a reader.
-    let Value::Lent(lus_core::term::LendKind::Ref, parts) = &held[2] else {
-        panic!("a lend has the type of a lend");
-    };
-    assert!(matches!(
-        parts.0,
-        Value::Lent(lus_core::term::LendKind::Ref, _)
-    ));
-    assert!(matches!(parts.1, lus_core::value::PlaceValue::Cell(Lvl(1))));
-}
-
-#[test]
-fn a_cell_that_holds_no_pointer_and_no_lend_has_no_deref() {
-    let (mut cx, mut levels, mut locals, terms) = lend_scope(|m| {
-        // `x` holds a `u64`.
-        let x = m.b.cell(2);
-        let content = m.b.val(x);
-        // Past the lend of a lend, `rr.deref.deref.deref` reaches a `u64`.
-        let rr = m.b.cell(0);
-        let once = m.b.val_place(rr);
-        let twice = m.b.val_place(once);
-        let thrice = m.b.val(twice);
-        vec![content, thrice]
-    });
-    for term in terms {
-        assert!(type_of(&mut cx, &mut levels, &mut locals, term).is_err());
-    }
-}
-
-// ---- the type a cell holds, and its twins ---------------------------------------
+// ---- arrays, lists of contents and layouts ---------------------------------
 
 /// The memory fixture with `Eq(T, left, right)` and its `refl`, and `Unit`.
 struct Cells {
     m: Memory,
-    eq: TypeConId,
-    refl: CtorId,
 }
 
 fn cells() -> Cells {
@@ -2590,352 +2217,25 @@ fn cells() -> Cells {
     let right = m.b.erased("right", t_again);
     let eq = m.b.declare_type("Eq", &[t_param, left], &[right]);
     let left_in_result = m.b.var(0);
-    let refl = m.b.declare_ctor(eq, "refl", &[], &[left_in_result]);
+    let _ = m.b.declare_ctor(eq, "refl", &[], &[left_in_result]);
     m.b.signature.builtins_mut().eq = Some(eq);
     let unit = m.b.declare_type_of("Unit", &[], &[], Some(Class::Many));
     let _ = m.b.declare_ctor(unit, "unit", &[], &[]);
     m.b.signature.builtins_mut().unit = Some(unit);
-    Cells { m, eq, refl }
+    Cells { m }
 }
 
-impl Cells {
-    /// `Eq(u64, left, right)`.
-    fn eq_u64(&mut self, left: TermId, right: TermId) -> TermId {
-        let head = self.m.b.type_con(self.eq);
-        let u64_ty = self.m.u64_ty;
-        self.m.b.app(head, &[u64_ty, left, right])
-    }
-
-    /// `(a: u64, h: 0 Eq(u64, a, right))`, where `right` is a term under `a`.
-    fn pair_with_proof(&mut self, right: TermId) -> TermId {
-        let a = self.m.b.binder(Mark::Many, "a", self.m.u64_ty);
-        let left = self.m.b.var(0);
-        let proof = self.eq_u64(left, right);
-        let h = self.m.b.written(Written::Ghost, "h", proof);
-        self.m.b.tuple_ty(&[a, h])
-    }
-
-    /// `a: Place, p: Ptr(elem, heap, whole, a)`, `elem` a term under `a`.
-    fn pointer(&mut self, elem: TermId) -> Vec<(TermId, Option<Place>)> {
-        let alloc = self.m.b.var(0);
-        let ptr = self.m.ptr_of(elem, self.m.heap, alloc);
-        vec![(self.m.place_ty, None), (ptr, None)]
-    }
-}
-
-/// The context of `scope`, each binder a twin of its place when it names
-/// one, as a function brings its parameters in.
-fn twin_scope(c: Cells, scope: &[(TermId, Option<Place>)]) -> (Cx, LevelGraph, Locals) {
+/// The context of `scope`, as a function brings its parameters in.
+fn scope_of(c: Cells, scope: &[TermId]) -> (Cx, LevelGraph, Locals) {
     let mut m = c.m;
     let levels = m.b.level_graph();
     let cx = m.b.take_cx();
     let mut locals = Locals::new();
-    for (ty, twin) in scope {
+    for ty in scope {
         let value = ok(eval(&cx, &locals.env().clone(), *ty));
-        ok(locals.push_bound_twin(&cx, value, *twin, 0));
+        locals.push_bound(value);
     }
     (cx, levels, locals)
-}
-
-/// Whether two types convert under the scope.
-fn converts(
-    cx: &mut Cx,
-    levels: &mut LevelGraph,
-    locals: &Locals,
-    one: &Value,
-    other: &Value,
-) -> bool {
-    let at = lus_core::conv::ConvAt {
-        depth: locals.depth(),
-        mode: lus_core::conv::ConvMode::Full,
-        origin: Origin::CHECKER,
-    };
-    ok(lus_core::conv::convert(
-        cx,
-        levels,
-        at,
-        one,
-        other,
-        &mut lus_core::conv::NoSolving,
-    ))
-    .is_equal()
-}
-
-#[test]
-fn a_read_after_a_write_of_another_type_has_the_type_written_and_proves_no_more() {
-    // function (a: 0 Place, p: Ptr((a: u64, h: 0 Eq(u64, a, 0)))) {
-    //     twin p.val = .Init((5, refl)) at `(a: u64, h: 0 Eq(u64, a, a))`;
-    //     (read p.val).h
-    // }
-    // The cell holds the type written, which has the layout declared, so the
-    // proof read back is `Eq(u64, 5, 5)` and never `Eq(u64, 5, 0)`.
-    let mut c = cells();
-    let zero = c.m.b.u64_lit(0);
-    let declared = c.pair_with_proof(zero);
-    let scope = c.pointer(declared);
-    let same_a = c.m.b.var(0);
-    let written = c.pair_with_proof(same_a);
-    let five = c.m.b.u64_lit(5);
-    let refl = c.m.b.ctor(c.refl);
-    let u64_ty = c.m.u64_ty;
-    let five_again = c.m.b.u64_lit(5);
-    let proof = c.m.b.app(refl, &[u64_ty, five_again]);
-    let pair = c.m.b.tuple(written, &[five, proof]);
-    let full = c.m.init_of(written, pair);
-    let content = c.m.cell_of(written);
-    let p = c.m.b.cell(0);
-    let p_after = c.m.b.cell(1);
-    let pointee = c.m.b.val_place(p_after);
-    let read = c.m.b.read(pointee);
-    let field = c.m.b.proj(read, 1, "h");
-    let term = c.m.b.twin_let(Place::Val(p), content, full, field);
-    let (five, zero) = (c.m.b.u64_lit(5), c.m.b.u64_lit(0));
-    let proved = c.eq_u64(five, zero);
-    let (five, five_again) = (c.m.b.u64_lit(5), c.m.b.u64_lit(5));
-    let honest = c.eq_u64(five, five_again);
-    let (mut cx, mut levels, mut locals) = twin_scope(c, &scope);
-    let found = ok(type_of(&mut cx, &mut levels, &mut locals, term));
-    let env = locals.env().clone();
-    let proved = ok(eval(&cx, &env, proved));
-    let honest = ok(eval(&cx, &env, honest));
-    assert!(converts(&mut cx, &mut levels, &locals, &found, &honest));
-    assert!(!converts(&mut cx, &mut levels, &locals, &found, &proved));
-}
-
-/// The globals a bound and an apartness are read with: `nat` of a `u64`,
-/// `Lt` and `Not`, each declared with no body and set as the builtin.
-struct Facts {
-    nat: GlobalId,
-    lt: GlobalId,
-    not: GlobalId,
-}
-
-impl Cells {
-    fn facts(&mut self) -> Facts {
-        let i = self.m.b.binder(Mark::Many, "i", self.m.u64_ty);
-        let nat_ty = self.m.nat_ty;
-        let ty = self.m.b.pi(&[i], nat_ty);
-        let nat = self.m.b.declare("nat", ty);
-        let m = self.m.b.binder(Mark::Many, "m", nat_ty);
-        let n = self.m.b.binder(Mark::Many, "n", nat_ty);
-        let sort = self.m.b.sort();
-        let ty = self.m.b.pi(&[m, n], sort);
-        let lt = self.m.b.declare("Lt", ty);
-        let sort = self.m.b.sort();
-        let fact = self.m.b.binder(Mark::Many, "P", sort);
-        let sort = self.m.b.sort();
-        let ty = self.m.b.pi(&[fact], sort);
-        let not = self.m.b.declare("Not", ty);
-        let builtins = self.m.b.signature.builtins_mut();
-        builtins.nat_of_u64 = Some(nat);
-        builtins.lt = Some(lt);
-        builtins.not = Some(not);
-        Facts { nat, lt, not }
-    }
-
-    /// `nat(i)`.
-    fn nat_of(&mut self, facts: &Facts, index: TermId) -> TermId {
-        let nat = self.m.b.global(facts.nat);
-        self.m.b.app(nat, &[index])
-    }
-
-    /// `Lt(nat(i), n)`.
-    fn lt_nat(&mut self, facts: &Facts, index: TermId, len: TermId) -> TermId {
-        let number = self.nat_of(facts, index);
-        let lt = self.m.b.global(facts.lt);
-        self.m.b.app(lt, &[number, len])
-    }
-
-    /// `Not(Eq(Nat, nat(i), nat(j)))`.
-    fn apart(&mut self, facts: &Facts, i: TermId, j: TermId) -> TermId {
-        let (one, other) = (self.nat_of(facts, i), self.nat_of(facts, j));
-        let head = self.m.b.type_con(self.eq);
-        let nat_ty = self.m.nat_ty;
-        let same = self.m.b.app(head, &[nat_ty, one, other]);
-        let not = self.m.b.global(facts.not);
-        self.m.b.app(not, &[same])
-    }
-}
-
-/// `a: Place, p: Ptr([u64; 4], heap, whole, a), i: u64`, and a read of
-/// `p.val[index]`, where `index` is built under that scope.
-fn read_of_an_element(index: impl FnOnce(&mut Cells) -> TermId) -> Result<Value, CoreError> {
-    let mut c = cells();
-    c.facts();
-    let four = c.m.b.nat_lit(4);
-    let array = c.m.b.array(c.m.u64_ty, four);
-    let mut scope = c.pointer(array);
-    scope.push((c.m.u64_ty, None));
-    let index = index(&mut c);
-    let p = c.m.b.cell(1);
-    let pointee = c.m.b.val_place(p);
-    let at = c.m.b.index_place(pointee, index);
-    let read = c.m.b.read(at);
-    let (mut cx, mut levels, mut locals) = twin_scope(c, &scope);
-    type_of(&mut cx, &mut levels, &mut locals, read)
-}
-
-#[test]
-fn a_read_at_a_closed_index_past_the_length_is_refused() {
-    let past = read_of_an_element(|c| c.m.b.u64_lit(7));
-    assert_eq!(past.err(), Some(CoreError::Malformed));
-    let past = read_of_an_element(|c| c.m.b.nat_lit(4));
-    assert_eq!(past.err(), Some(CoreError::Malformed));
-    let inside = read_of_an_element(|c| c.m.b.u64_lit(3));
-    assert!(inside.is_ok());
-}
-
-#[test]
-fn a_read_at_a_variable_index_with_no_bound_in_scope_is_refused() {
-    let found = read_of_an_element(|c| c.m.b.var(0));
-    assert_eq!(found.err(), Some(CoreError::Malformed));
-}
-
-#[test]
-fn a_read_and_a_write_at_a_variable_index_with_its_bound_in_scope_are_accepted() {
-    // a: Place, p: Ptr([u64; 4]), i: u64, in_bounds: Lt(nat(i), 4), and
-    // `p.val[i]` read, then written.
-    let mut c = cells();
-    let facts = c.facts();
-    let four = c.m.b.nat_lit(4);
-    let array = c.m.b.array(c.m.u64_ty, four);
-    let mut scope = c.pointer(array);
-    scope.push((c.m.u64_ty, None));
-    let (i, four) = (c.m.b.var(0), c.m.b.nat_lit(4));
-    let bound = c.lt_nat(&facts, i, four);
-    scope.push((bound, None));
-    let at = |c: &mut Cells| {
-        let p = c.m.b.cell(2);
-        let pointee = c.m.b.val_place(p);
-        let i = c.m.b.var(1);
-        c.m.b.index_place(pointee, i)
-    };
-    let read = at(&mut c);
-    let read = c.m.b.read(read);
-    let written = at(&mut c);
-    let seven = c.m.b.u64_lit(7);
-    let write = c.m.b.write(written, seven);
-    let (mut cx, mut levels, mut locals) = twin_scope(c, &scope);
-    assert!(type_of(&mut cx, &mut levels, &mut locals, read).is_ok());
-    assert!(type_of(&mut cx, &mut levels, &mut locals, write).is_ok());
-}
-
-/// `a: Place, p: Ptr([u64; 4]), i: u64, j: u64`, with `apart:
-/// Not(Eq(Nat, nat(i), nat(j)))` after them when `with_apart`, and twins of
-/// `p.val[first]` then of `p.val[second]`, each index built under the scope.
-fn two_element_twins(
-    with_apart: bool,
-    first: impl Fn(&mut Cells) -> TermId,
-    second: impl Fn(&mut Cells) -> TermId,
-) -> Result<Value, CoreError> {
-    let mut c = cells();
-    let facts = c.facts();
-    let four = c.m.b.nat_lit(4);
-    let array = c.m.b.array(c.m.u64_ty, four);
-    let mut scope = c.pointer(array);
-    scope.push((c.m.u64_ty, None));
-    scope.push((c.m.u64_ty, None));
-    if with_apart {
-        let (i, j) = (c.m.b.var(1), c.m.b.var(0));
-        let apart = c.apart(&facts, i, j);
-        scope.push((apart, None));
-    }
-    let pointer = if with_apart { 3 } else { 2 };
-    let element = |c: &mut Cells, index: TermId, under: u32| {
-        let p = c.m.b.cell(pointer + under);
-        let pointee = c.m.b.val_place(p);
-        Place::Index(pointee, index)
-    };
-    let u64_ty = c.m.u64_ty;
-    let body = c.m.b.u64_lit(0);
-    let index = second(&mut c);
-    let shifted = shift(&mut c, index);
-    let place = element(&mut c, shifted, 1);
-    let content = c.m.cell_of(u64_ty);
-    let seven = c.m.b.u64_lit(7);
-    let full = c.m.init_of(u64_ty, seven);
-    let inner = c.m.b.twin_let(place, content, full, body);
-    let index = first(&mut c);
-    let place = element(&mut c, index, 0);
-    let content = c.m.cell_of(u64_ty);
-    let five = c.m.b.u64_lit(5);
-    let full = c.m.init_of(u64_ty, five);
-    let term = c.m.b.twin_let(place, content, full, inner);
-    let (mut cx, mut levels, mut locals) = twin_scope(c, &scope);
-    type_of(&mut cx, &mut levels, &mut locals, term)
-}
-
-/// An index built under the scope, read one binder deeper: a variable
-/// moves out by one, and a literal stays.
-fn shift(c: &mut Cells, index: TermId) -> TermId {
-    match c.m.b.store.term(index) {
-        Some(Term::Var(ix)) => c.m.b.var(ix.0 + 1),
-        _ => index,
-    }
-}
-
-/// `i` and `j` in the scope of [`two_element_twins`].
-fn index_i(with_apart: bool) -> impl Fn(&mut Cells) -> TermId {
-    move |c| c.m.b.var(if with_apart { 2 } else { 1 })
-}
-
-fn index_j(with_apart: bool) -> impl Fn(&mut Cells) -> TermId {
-    move |c| c.m.b.var(if with_apart { 1 } else { 0 })
-}
-
-#[test]
-fn twins_of_two_cells_of_one_array_are_made_where_their_indices_are_decided_apart() {
-    assert!(two_element_twins(true, index_i(true), index_j(true)).is_ok());
-    // Two closed numbers that differ are apart, and one index twice is one cell.
-    assert!(two_element_twins(false, |c| c.m.b.u64_lit(0), |c| c.m.b.u64_lit(1)).is_ok());
-    assert!(two_element_twins(false, index_i(false), index_i(false)).is_ok());
-}
-
-#[test]
-fn twins_of_two_cells_of_one_array_are_refused_where_nothing_decides_them_apart() {
-    let found = two_element_twins(false, index_i(false), index_j(false));
-    assert_eq!(found.err(), Some(CoreError::Malformed));
-    let found = two_element_twins(false, |c| c.m.b.u64_lit(2), |c| c.m.b.u64_lit(2));
-    assert!(found.is_ok(), "one closed index twice is one cell");
-}
-
-/// A write of `value` into `p.val`, with `p: Ptr([u64; 2])`.
-fn write_of_an_array(value: impl FnOnce(&mut Cells) -> TermId) -> Result<Value, CoreError> {
-    let mut c = cells();
-    let two = c.m.b.nat_lit(2);
-    let array = c.m.b.array(c.m.u64_ty, two);
-    let scope = c.pointer(array);
-    let value = value(&mut c);
-    let p = c.m.b.cell(0);
-    let pointee = c.m.b.val_place(p);
-    let write = c.m.b.write(pointee, value);
-    let (mut cx, mut levels, mut locals) = twin_scope(c, &scope);
-    type_of(&mut cx, &mut levels, &mut locals, write)
-}
-
-fn numbers(c: &mut Cells, count: u64) -> TermId {
-    let items: Vec<TermId> = (0..count).map(|n| c.m.b.u64_lit(n)).collect();
-    let u64_ty = c.m.u64_ty;
-    c.m.b.list(u64_ty, &items)
-}
-
-fn repeated(c: &mut Cells, count: u64) -> TermId {
-    let (u64_ty, seven, count) = (c.m.u64_ty, c.m.b.u64_lit(7), c.m.b.nat_lit(count));
-    c.m.b.repeat(u64_ty, seven, count)
-}
-
-#[test]
-fn a_list_literal_of_the_length_of_an_array_is_one() {
-    assert!(write_of_an_array(|c| numbers(c, 2)).is_ok());
-    assert!(write_of_an_array(|c| repeated(c, 2)).is_ok());
-}
-
-#[test]
-fn a_list_literal_of_another_length_is_no_array() {
-    let found = write_of_an_array(|c| numbers(c, 3));
-    assert_eq!(found.err(), Some(CoreError::Malformed));
-    let found = write_of_an_array(|c| repeated(c, 1));
-    assert_eq!(found.err(), Some(CoreError::Malformed));
 }
 
 fn empty_cells(c: &mut Cells, count: usize) -> TermId {
@@ -2955,7 +2255,7 @@ fn as_an_array_of_two(item: impl FnOnce(&mut Cells) -> TermId) -> Result<Value, 
     let cells = c.m.list_of(cell);
     let item = item(&mut c);
     let list = c.m.b.list(array, &[item]);
-    let (mut cx, mut levels, mut locals) = twin_scope(c, &[(cells, None)]);
+    let (mut cx, mut levels, mut locals) = scope_of(c, &[cells]);
     type_of(&mut cx, &mut levels, &mut locals, list)
 }
 
@@ -2999,7 +2299,7 @@ fn a_list_of_contents_is_an_array_only_at_its_length() {
 fn one_layout(build: impl FnOnce(&mut Cells) -> (TermId, TermId)) -> bool {
     let mut c = cells();
     let (one, other) = build(&mut c);
-    let (mut cx, mut levels, mut locals) = twin_scope(c, &[]);
+    let (mut cx, mut levels, mut locals) = scope_of(c, &[]);
     let env = locals.env().clone();
     let one = ok(eval(&cx, &env, one));
     let other = ok(eval(&cx, &env, other));
@@ -3065,15 +2365,4 @@ fn an_erased_family_of_types_is_part_of_the_layout() {
     };
     assert!(!one_layout(|c| wrap_of(c, &["F", "G"])));
     assert!(one_layout(|c| wrap_of(c, &["F"])));
-}
-
-#[test]
-fn a_twin_keyed_at_static_data_is_refused() {
-    // Static data names no cell, so nothing stands for its content.
-    let mut c = cells();
-    let content = c.m.cell_of(c.m.u64_ty);
-    let (cx, _, mut locals) = twin_scope(c, &[]);
-    let ty = ok(eval(&cx, &locals.env().clone(), content));
-    let pushed = locals.push_bound_twin(&cx, ty, Some(Place::Static), 0);
-    assert_eq!(pushed.err(), Some(CoreError::Malformed));
 }

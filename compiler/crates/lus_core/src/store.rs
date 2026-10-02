@@ -11,9 +11,9 @@ use num_bigint::BigUint;
 
 use crate::arith::certificate::Certificate;
 use crate::ids::{CertificateId, DecidedId, FixId, FormId, LetId, MatchId, Name, NatId, Origin};
-use crate::ids::{PlaceId, StrId, TelescopeId, TermId};
+use crate::ids::{StrId, TelescopeId, TermId};
 use crate::term::{
-    Binder, BranchData, DecidedData, FixData, Form, LetData, MatchData, Place, Range, Term,
+    Binder, BranchData, DecidedData, FixData, Form, LetData, MatchData, Range, Term,
 };
 
 /// What stands behind a decided hole (`lang.md` section 3).
@@ -81,7 +81,6 @@ pub struct StoreMark {
     fixes: usize,
     decided: usize,
     evidence: usize,
-    places: usize,
     forms: usize,
     nats: usize,
     strings: usize,
@@ -114,8 +113,6 @@ pub struct TermStore {
     decided: Vec<DecidedData>,
     /// The evidence every decided hole holds. `CertificateId` indexes this.
     evidence: Vec<Evidence>,
-    /// Every place another place is built on. `PlaceId` indexes this.
-    places: Vec<Place>,
     /// Every built-in form of memory. `FormId` indexes this.
     forms: Vec<Form>,
     /// Every closed natural number. `NatId` indexes this.
@@ -292,18 +289,6 @@ impl TermStore {
         self.evidence.get(id.index() as usize)
     }
 
-    /// Adds a place, so that a larger place can be built on it.
-    pub fn add_place(&mut self, place: Place) -> PlaceId {
-        let id = PlaceId::new(count(self.places.len()));
-        self.places.push(place);
-        id
-    }
-
-    /// The place under `id`.
-    pub fn place(&self, id: PlaceId) -> Option<Place> {
-        self.places.get(id.index() as usize).copied()
-    }
-
     /// Adds a built-in form of memory.
     pub fn add_form(&mut self, form: Form) -> FormId {
         let id = FormId::new(count(self.forms.len()));
@@ -369,58 +354,14 @@ impl TermStore {
         }
     }
 
-    /// The terms a place holds: the index of each array cell on its path,
-    /// the outermost first, and the term of a place a term gives. A place the store does not hold, or one nested
-    /// deeper than the store has places, gives what was found up to there.
-    pub fn place_terms(&self, id: PlaceId) -> Vec<TermId> {
-        let mut found = Vec::new();
-        let mut current = id;
-        // A place is built on places added before it, so a walk takes at most
-        // as many steps as there are places.
-        for _ in 0..=self.places.len() {
-            match self.place(current) {
-                Some(Place::Val(inner)) | Some(Place::Proj(inner, ..)) => current = inner,
-                Some(Place::Index(inner, index)) => {
-                    found.push(index);
-                    current = inner;
-                }
-                Some(Place::Term(term)) => {
-                    found.push(term);
-                    break;
-                }
-                Some(Place::Cell(_)) | Some(Place::Abstract(_)) | Some(Place::Static) | None => {
-                    break;
-                }
-            }
-        }
-        found.reverse();
-        found
-    }
-
-    /// The terms a memory term, a built-in form or a `Const` holds, a place's
-    /// indices among them, in the order they are written; `None` for any
-    /// other term. None of these binds a variable, so a walk over terms reads
-    /// their parts here with nothing to shift. The variable a place starts
-    /// from is no term and is not among them: a walk that looks for variables
-    /// reads the root of each place itself, and must not take this list for
-    /// every mention.
+    /// The terms an array type, a list, a built-in form or a `Const` holds,
+    /// in the order they are written; `None` for any other term. None of
+    /// these binds a variable, so a walk over terms reads their parts here
+    /// with nothing to shift.
     pub fn flat_parts(&self, term: Term) -> Option<Vec<TermId>> {
         Some(match term {
             Term::Const(written, value) => vec![written, value],
             Term::Array(elem, len) => vec![elem, len],
-            Term::Ref(ty, place) | Term::Mut(ty, place) => {
-                let mut found = vec![ty];
-                found.extend(self.place_terms(place));
-                found
-            }
-            Term::Lend(_, place) | Term::Read(place) | Term::Val(place) | Term::Place(place) => {
-                self.place_terms(place)
-            }
-            Term::Write(place, value) => {
-                let mut found = self.place_terms(place);
-                found.push(value);
-                found
-            }
             Term::List(elem, items) => {
                 let mut found = vec![elem];
                 found.extend_from_slice(self.terms(items));
@@ -481,7 +422,6 @@ impl TermStore {
             fixes: self.fixes.len(),
             decided: self.decided.len(),
             evidence: self.evidence.len(),
-            places: self.places.len(),
             forms: self.forms.len(),
             nats: self.nats.len(),
             strings: self.strings.len(),
@@ -504,7 +444,6 @@ impl TermStore {
         self.fixes.truncate(mark.fixes);
         self.decided.truncate(mark.decided);
         self.evidence.truncate(mark.evidence);
-        self.places.truncate(mark.places);
         self.forms.truncate(mark.forms);
         self.nats.truncate(mark.nats);
         if self.strings.len() > mark.strings {
@@ -680,7 +619,6 @@ mod tests {
             name: Name(5),
             ty,
             written: Written::Ghost,
-            twin_of: None,
             value,
             body,
         };
@@ -801,19 +739,6 @@ mod tests {
         assert_eq!(store.fix_data(id).map(|f| f.unfold), Some(Unfold::Opaque));
         assert_eq!(store.fix_data(id).map(|f| f.name), Some(Name(2)));
         assert_eq!(store.fix_data(id).map(|f| f.kind), Some(FixKind::Loop));
-    }
-
-    #[test]
-    fn a_place_built_on_another_keeps_it() {
-        let mut store = TermStore::new();
-        let cell = store.add_place(Place::Cell(Ix(2)));
-        let val = store.add_place(Place::Val(cell));
-        let index = store.add(Term::U64(1), Origin::CHECKER);
-        let at = store.add_place(Place::Index(val, index));
-        assert_eq!(store.place(cell), Some(Place::Cell(Ix(2))));
-        assert_eq!(store.place(val), Some(Place::Val(cell)));
-        assert_eq!(store.place(at), Some(Place::Index(val, index)));
-        assert_eq!(store.place(PlaceId::new(9)), None);
     }
 
     #[test]

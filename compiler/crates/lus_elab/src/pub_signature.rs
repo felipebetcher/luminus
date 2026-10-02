@@ -186,17 +186,7 @@ impl Mentioned {
                 }
                 // A memory term or a `const` binds nothing, so its parts
                 // are walked as they are.
-                Term::Array(..)
-                | Term::Ref(..)
-                | Term::Mut(..)
-                | Term::Lend(..)
-                | Term::Read(_)
-                | Term::Write(..)
-                | Term::Val(_)
-                | Term::Place(_)
-                | Term::List(..)
-                | Term::Repeat(..)
-                | Term::Const(..) => {
+                Term::Array(..) | Term::List(..) | Term::Repeat(..) | Term::Const(..) => {
                     for term in store.flat_parts(node).unwrap_or_default() {
                         push(term);
                     }

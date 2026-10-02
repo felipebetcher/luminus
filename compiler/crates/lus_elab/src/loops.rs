@@ -535,7 +535,6 @@ fn loop_pass(
             name: start.name,
             ty: start.ty_term,
             written: start.written,
-            twin_of: None,
             value: *first,
             body: term,
         });
@@ -739,7 +738,6 @@ fn loop_term(
         name: crate::content::HIDDEN,
         ty,
         written: Written::None,
-        twin_of: None,
         value: made.term,
         body: read,
     });
@@ -1267,7 +1265,6 @@ pub(crate) fn value_first(
         name: crate::content::HIDDEN,
         ty,
         written: Written::None,
-        twin_of: None,
         value,
         body,
     });

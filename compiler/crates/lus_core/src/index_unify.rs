@@ -410,11 +410,9 @@ pub(crate) fn occurs(
             let held = in_values(cx, level, depth, &form.values(), false, next)?;
             Ok(held.and(in_spine(cx, level, depth, &spine, next)?))
         }
-        // Not built for the memory terms yet: an occurrence there is taken
+        // Not built for the array type yet: an occurrence there is taken
         // to be an occurrence elsewhere, which only keeps an index unsolved.
-        Value::Array(_) | Value::Lent(..) | Value::Place(_) | Value::Rigid(Head::Memory(_), _) => {
-            Ok(Occurs::Elsewhere)
-        }
+        Value::Array(_) => Ok(Occurs::Elsewhere),
     }
 }
 

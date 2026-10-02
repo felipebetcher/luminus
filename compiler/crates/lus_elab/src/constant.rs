@@ -750,17 +750,7 @@ fn parts(ctx: &Ctx, node: Term) -> Vec<(TermId, u32)> {
                 out.push((data.body, len.saturating_add(1)));
             }
         }
-        Term::Array(..)
-        | Term::Ref(..)
-        | Term::Mut(..)
-        | Term::Lend(..)
-        | Term::Read(_)
-        | Term::Write(..)
-        | Term::Val(_)
-        | Term::Place(_)
-        | Term::List(..)
-        | Term::Repeat(..)
-        | Term::Const(..) => {
+        Term::Array(..) | Term::List(..) | Term::Repeat(..) | Term::Const(..) => {
             out.extend(
                 store
                     .flat_parts(node)

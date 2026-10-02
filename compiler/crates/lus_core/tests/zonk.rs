@@ -978,18 +978,7 @@ fn metas_of_term(cx: &Cx, term: TermId, found: &mut Vec<MetaId>) {
         Term::Proj(base, _, _) => metas_of_term(cx, base, found),
         // A memory term, a built-in form or a `const` binds nothing: its parts
         // are part of the term.
-        Term::Form(_)
-        | Term::Array(..)
-        | Term::Ref(..)
-        | Term::Mut(..)
-        | Term::Lend(..)
-        | Term::Read(_)
-        | Term::Write(..)
-        | Term::Val(_)
-        | Term::Place(_)
-        | Term::List(..)
-        | Term::Repeat(..)
-        | Term::Const(..) => {
+        Term::Form(_) | Term::Array(..) | Term::List(..) | Term::Repeat(..) | Term::Const(..) => {
             for part in cx.store().flat_parts(node).unwrap_or_default() {
                 metas_of_term(cx, part, found);
             }
@@ -1020,45 +1009,4 @@ fn metas_of_term(cx: &Cx, term: TermId, found: &mut Vec<MetaId>) {
             }
         }
     }
-}
-
-// ---- places, in the spelling of places -------------------------------------------
-
-#[test]
-fn a_meta_in_a_place_a_term_gives_is_found_and_zonked() {
-    // `Ref Nat` over the place `?0` gives, where `?0` is solved to the place
-    // of static data.
-    let mut f = Fixture::new();
-    let meta = f.b.meta(0);
-    let given = f.b.place(lus_core::term::Place::Term(meta));
-    let term = f.b.ref_ty(f.nat_ty, given);
-    let mut cx = f.b.take_cx();
-    let unsolved = fresh_next(&mut cx, 0);
-    // Nothing changed, so nothing was copied.
-    assert_eq!(zonk(&mut cx, Lvl(0), term), Ok(term));
-    assert_eq!(has_unsolved_meta(&cx, term), Some(unsolved));
-    let solution = Value::Place(std::rc::Rc::new(lus_core::value::PlaceValue::Static));
-    assert!(cx.metas_mut().solve(unsolved, solution).is_ok());
-    let zonked = ok(zonk(&mut cx, Lvl(0), term));
-    assert_eq!(has_unsolved_meta(&cx, zonked), None);
-    let Some(Term::Ref(_, place)) = cx.store().term(zonked) else {
-        panic!("a reader stays a reader");
-    };
-    let Some(lus_core::term::Place::Term(inner)) = cx.store().place(place) else {
-        panic!("the place stays the term that gives it");
-    };
-    let Some(Term::Place(fixed)) = cx.store().term(inner) else {
-        panic!("the solution is a place");
-    };
-    assert_eq!(cx.store().place(fixed), Some(lus_core::term::Place::Static));
-}
-
-#[test]
-fn a_place_of_static_data_has_nothing_to_zonk() {
-    let mut f = Fixture::new();
-    let fixed = f.b.place(lus_core::term::Place::Static);
-    let term = f.b.ref_ty(f.nat_ty, fixed);
-    let mut cx = f.b.take_cx();
-    assert_eq!(zonk(&mut cx, Lvl(0), term), Ok(term));
-    assert_eq!(has_unsolved_meta(&cx, term), None);
 }

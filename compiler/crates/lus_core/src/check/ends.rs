@@ -12,10 +12,10 @@
 //! or in an argument no caller ever passes counts like any other.
 
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::ids::{GlobalId, Origin, PlaceId, TelescopeId, TermId};
+use crate::ids::{GlobalId, Origin, TelescopeId, TermId};
 use crate::signature::Signature;
 use crate::store::TermStore;
-use crate::term::{Place, Range, Term, Unfold};
+use crate::term::{Range, Term, Unfold};
 
 use super::CheckInfo;
 
@@ -92,8 +92,8 @@ pub fn term_may_not_end(
 /// `Let` its type, its value and then its body; `Tuple` its type term and then
 /// its fields; `Match` its scrutinee, its motive, its branches in order and
 /// then its catch-all; `Fix` its binders, its result type and then its body;
-/// a memory term its type, then the indices of its place, then the value it
-/// writes; `Const` the term written and then its value form.
+/// an array type its element and then its length; a list its element type
+/// and then its items; `Const` the term written and then its value form.
 pub fn term_may_not_end_at(
     store: &TermStore,
     info: &CheckInfo,
@@ -107,21 +107,6 @@ pub fn term_may_not_end_at(
     let node = store.term(term).ok_or(CoreError::BadId)?;
     match node {
         Term::Array(elem, len) => in_parts(store, info, &[elem, len], next),
-        Term::Ref(ty, place) | Term::Mut(ty, place) => {
-            if let Some(origin) = term_may_not_end_at(store, info, ty, next)? {
-                return Ok(Some(origin));
-            }
-            in_place(store, info, place, next)
-        }
-        Term::Lend(_, place) | Term::Read(place) | Term::Val(place) | Term::Place(place) => {
-            in_place(store, info, place, next)
-        }
-        Term::Write(place, value) => {
-            if let Some(origin) = in_place(store, info, place, next)? {
-                return Ok(Some(origin));
-            }
-            term_may_not_end_at(store, info, value, next)
-        }
         Term::List(elem, items) => {
             if let Some(origin) = term_may_not_end_at(store, info, elem, next)? {
                 return Ok(Some(origin));
@@ -255,17 +240,6 @@ pub fn runtime_may_not_end_at(
     let next = rec.saturating_add(1);
     let node = store.term(term).ok_or(CoreError::BadId)?;
     match node {
-        // A read, a write and a lend run the indices of their place, and a
-        // write runs its value too. The content of a cell is erased.
-        Term::Lend(_, place) | Term::Read(place) => {
-            runtime_in_place(store, signature, info, place, next)
-        }
-        Term::Write(place, value) => {
-            if let Some(origin) = runtime_in_place(store, signature, info, place, next)? {
-                return Ok(Some(origin));
-            }
-            runtime_may_not_end_at(store, signature, info, value, next)
-        }
         Term::List(_, items) => {
             for part in store.terms(items) {
                 if let Some(origin) = runtime_may_not_end_at(store, signature, info, *part, next)? {
@@ -306,11 +280,7 @@ pub fn runtime_may_not_end_at(
         | Term::Decided(_)
         | Term::Pi(..)
         | Term::TupleTy(..)
-        | Term::Array(..)
-        | Term::Ref(..)
-        | Term::Mut(..)
-        | Term::Val(_)
-        | Term::Place(_) => Ok(None),
+        | Term::Array(..) => Ok(None),
         Term::Lam(_, body) => runtime_may_not_end_at(store, signature, info, body, next),
         Term::App(fun, args) => {
             if let Some(origin) = runtime_may_not_end_at(store, signature, info, fun, next)? {
@@ -434,59 +404,6 @@ fn in_parts(
         }
     }
     Ok(None)
-}
-
-/// The first one in the indices of a place, from its head outwards
-/// (`lang.md` 2.10). A variable is no term that runs.
-fn in_place(
-    store: &TermStore,
-    info: &CheckInfo,
-    id: PlaceId,
-    rec: u32,
-) -> Result<Option<Origin>, CoreError> {
-    if rec >= MAX_DEPTH {
-        return Err(CoreError::TooDeep);
-    }
-    let next = rec.saturating_add(1);
-    match store.place(id).ok_or(CoreError::BadId)? {
-        Place::Cell(_) | Place::Abstract(_) | Place::Static => Ok(None),
-        Place::Term(term) => term_may_not_end_at(store, info, term, next),
-        Place::Val(inner) | Place::Proj(inner, ..) => in_place(store, info, inner, next),
-        Place::Index(inner, index) => {
-            if let Some(origin) = in_place(store, info, inner, next)? {
-                return Ok(Some(origin));
-            }
-            term_may_not_end_at(store, info, index, next)
-        }
-    }
-}
-
-/// The same, for what runs: the index of a cell of an array is computed where
-/// the place is read, written or lent.
-fn runtime_in_place(
-    store: &TermStore,
-    signature: &Signature,
-    info: &CheckInfo,
-    id: PlaceId,
-    rec: u32,
-) -> Result<Option<Origin>, CoreError> {
-    if rec >= MAX_DEPTH {
-        return Err(CoreError::TooDeep);
-    }
-    let next = rec.saturating_add(1);
-    match store.place(id).ok_or(CoreError::BadId)? {
-        Place::Cell(_) | Place::Abstract(_) | Place::Static => Ok(None),
-        Place::Term(term) => runtime_may_not_end_at(store, signature, info, term, next),
-        Place::Val(inner) | Place::Proj(inner, ..) => {
-            runtime_in_place(store, signature, info, inner, next)
-        }
-        Place::Index(inner, index) => {
-            if let Some(origin) = runtime_in_place(store, signature, info, inner, next)? {
-                return Ok(Some(origin));
-            }
-            runtime_may_not_end_at(store, signature, info, index, next)
-        }
-    }
 }
 
 /// Where a node stands. A node the store does not hold is a fault of the

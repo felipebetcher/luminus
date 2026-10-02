@@ -41,10 +41,10 @@ use crate::class::{self, Class4, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Code, Cx, close_body, code_given, eval_at, force_at, gives_a_new_value};
 use crate::eval::{open_telescope, project_at};
-use crate::ids::{GlobalId, Lvl, Name, Origin, PlaceId, TelescopeId, TermId};
+use crate::ids::{GlobalId, Lvl, Name, Origin, TelescopeId, TermId};
 use crate::signature::{GlobalKind, Signature};
 use crate::store::TermStore;
-use crate::term::{Binder, Form, PiClass, Place, Range, Term, Written};
+use crate::term::{Binder, Form, PiClass, Range, Term, Written};
 use crate::value::{Env, Value};
 
 // ---- the table ---------------------------------------------------------------
@@ -283,20 +283,7 @@ pub fn runs_an_action(
         | Term::Decided(_)
         | Term::Pi(..)
         | Term::TupleTy(..)
-        | Term::Array(..)
-        | Term::Ref(..)
-        | Term::Mut(..)
-        | Term::Val(_)
-        | Term::Place(_) => Ok(None),
-        Term::Lend(_, place) | Term::Read(place) => {
-            run_in_place(store, signature, acts, place, next)
-        }
-        Term::Write(place, value) => {
-            if let Some(origin) = run_in_place(store, signature, acts, place, next)? {
-                return Ok(Some(origin));
-            }
-            all(&[value])
-        }
+        | Term::Array(..) => Ok(None),
         Term::List(_, items) => all(store.terms(items)),
         Term::Repeat(_, item, _) => all(&[item]),
         // What runs is the value form (`lang.md` 2.15).
@@ -358,34 +345,6 @@ pub fn runs_an_action(
                     _ => Ok(None),
                 },
             }
-        }
-    }
-}
-
-/// The same, in the indices of a place: the index of a cell of an array is
-/// computed where the place is read, written or lent.
-fn run_in_place(
-    store: &TermStore,
-    signature: &Signature,
-    acts: &dyn Fn(GlobalId) -> bool,
-    id: PlaceId,
-    rec: u32,
-) -> Result<Option<Origin>, CoreError> {
-    if rec >= MAX_DEPTH {
-        return Err(CoreError::TooDeep);
-    }
-    let next = rec.saturating_add(1);
-    match store.place(id).ok_or(CoreError::BadId)? {
-        Place::Cell(_) | Place::Abstract(_) | Place::Static => Ok(None),
-        Place::Term(term) => runs_an_action(store, signature, acts, term, next),
-        Place::Val(inner) | Place::Proj(inner, ..) => {
-            run_in_place(store, signature, acts, inner, next)
-        }
-        Place::Index(inner, index) => {
-            if let Some(origin) = run_in_place(store, signature, acts, inner, next)? {
-                return Ok(Some(origin));
-            }
-            runs_an_action(store, signature, acts, index, next)
         }
     }
 }
@@ -556,21 +515,6 @@ impl Scan<'_> {
                 found
             }
             Term::Array(elem, len) => self.parts(&[elem, len], next),
-            Term::Ref(ty, place) | Term::Mut(ty, place) => {
-                if let Some(found) = self.term(ty, next)? {
-                    return Ok(Some(found));
-                }
-                self.place(place, next)
-            }
-            Term::Lend(_, place) | Term::Read(place) | Term::Val(place) | Term::Place(place) => {
-                self.place(place, next)
-            }
-            Term::Write(place, value) => {
-                if let Some(found) = self.place(place, next)? {
-                    return Ok(Some(found));
-                }
-                self.term(value, next)
-            }
             Term::List(elem, items) => {
                 if let Some(found) = self.term(elem, next)? {
                     return Ok(Some(found));
@@ -703,25 +647,6 @@ impl Scan<'_> {
         match data.default {
             Some(body) => self.term(body, rec),
             None => Ok(None),
-        }
-    }
-
-    /// The indices of a place, from its head outwards.
-    fn place(&mut self, id: PlaceId, rec: u32) -> Result<Option<NoTerm>, CoreError> {
-        if rec >= MAX_DEPTH {
-            return Err(CoreError::TooDeep);
-        }
-        let next = rec.saturating_add(1);
-        match self.cx.store().place(id).ok_or(CoreError::BadId)? {
-            Place::Cell(_) | Place::Abstract(_) | Place::Static => Ok(None),
-            Place::Term(term) => self.term(term, next),
-            Place::Val(inner) | Place::Proj(inner, ..) => self.place(inner, next),
-            Place::Index(inner, index) => {
-                if let Some(found) = self.place(inner, next)? {
-                    return Ok(Some(found));
-                }
-                self.term(index, next)
-            }
         }
     }
 

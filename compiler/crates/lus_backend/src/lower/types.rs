@@ -464,9 +464,6 @@ fn free_in(
             free_in(cx, data.result, inner, found, next)?;
             free_in(cx, data.body, inner.saturating_add(1), found, next)
         }
-        // Any other term is none of the language: memory is the forms above
-        // and the calls of the library (`lang.md` 2.10).
-        _ => Err(CoreError::Malformed),
     }
 }
 
@@ -573,9 +570,6 @@ pub(crate) fn children(
             let data = store.decided(id).ok_or(CoreError::BadId)?;
             todo.push(data.goal);
         }
-        // Any other term is none of the language: memory is the forms above
-        // and the calls of the library (`lang.md` 2.10).
-        _ => return Err(CoreError::Malformed),
     }
     Ok(())
 }

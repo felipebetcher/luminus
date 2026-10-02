@@ -76,7 +76,6 @@ fn let_at(
         name,
         ty,
         written: Written::None,
-        twin_of: None,
         value,
         body,
     });
@@ -89,7 +88,6 @@ fn let_in(b: &mut Builder, name: &str, ty: TermId, value: TermId, body: TermId) 
         name,
         ty,
         written: Written::None,
-        twin_of: None,
         value,
         body,
     });

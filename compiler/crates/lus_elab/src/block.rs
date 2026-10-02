@@ -422,7 +422,6 @@ fn in_front(
         name: crate::content::HIDDEN,
         ty: ty_term,
         written: Written::None,
-        twin_of: None,
         value: term,
         body: rest,
     });
@@ -857,7 +856,6 @@ fn bind_in_order(
         name: crate::content::HIDDEN,
         ty: ty_term,
         written: Written::None,
-        twin_of: None,
         value: term,
         body: inner,
     });
@@ -2143,7 +2141,6 @@ fn binding_term(
         name,
         ty,
         written,
-        twin_of: None,
         value,
         body,
     });

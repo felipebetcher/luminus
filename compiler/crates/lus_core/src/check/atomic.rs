@@ -66,12 +66,6 @@ const MATCH_IN_PROGRAM: &str = "a `match` on a value in the program";
 /// What LUS4024 says of a loop.
 const LOOP: &str = "a loop";
 
-/// What LUS4024 says of a read of a cell.
-pub const READ: &str = "a read of a cell";
-
-/// What LUS4024 says of a write of a cell.
-pub const WRITE: &str = "a write of a cell";
-
 /// What LUS4024 says of the frame of a local cell, where it starts and where
 /// it ends.
 pub const FRAME: &str = "the frame of a local cell";
@@ -298,13 +292,7 @@ impl Follow<'_> {
             Term::Repeat(_, item, _) => self.term(item, open, next),
             Term::Const(_, value) => self.term(value, open, next),
             Term::Proj(base, ..) => self.term(base, open, next),
-            // The value is computed, and then the write runs.
-            Term::Write(_, value) => {
-                self.term(value, open, next)?;
-                self.cell(term, open);
-                Ok(())
-            }
-            Term::Read(_) | Term::Form(_) => {
+            Term::Form(_) => {
                 self.cell(term, open);
                 Ok(())
             }

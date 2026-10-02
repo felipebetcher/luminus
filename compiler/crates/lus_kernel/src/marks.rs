@@ -1043,15 +1043,6 @@ impl<'k, 'a> Walk<'k, 'a> {
             }
             // A type is erased (`lang.md` 1.3).
             Term::Array(..) => Ok(Flow::empty()),
-            // A term that names a cell by a place is of no rule of the
-            // language (`lang.md` 2.10).
-            Term::Ref(..)
-            | Term::Mut(..)
-            | Term::Place(_)
-            | Term::Val(_)
-            | Term::Lend(..)
-            | Term::Read(_)
-            | Term::Write(..) => Err(self.refuse(at, Why::Malformed)),
             Term::List(_, items) => {
                 let mut flow = Flow::empty();
                 for &item in store.terms(items) {

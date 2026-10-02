@@ -4,7 +4,7 @@
 use std::marker::PhantomData;
 
 use crate::ids::{CertificateId, Class, CtorId, DecidedId, FixId, FormId, GlobalId, Ix, LetId};
-use crate::ids::{LevelId, Mark, MatchId, MetaId, Name, NatId, PlaceId, StrId, TelescopeId};
+use crate::ids::{LevelId, Mark, MatchId, MetaId, Name, NatId, StrId, TelescopeId};
 use crate::ids::{TermId, TypeConId};
 use crate::integer::IntegerType;
 
@@ -149,31 +149,9 @@ pub enum Term {
     /// A hole the checker decided (`lang.md` section 3). Its parts are in the
     /// store under the id.
     Decided(DecidedId),
-    /// A concrete place, as a term of the prelude's `Place`: it names a cell
-    /// in scope, and stands where a `Place` is expected, as the cell a lend
-    /// type names (`lang.md` 4.6).
-    Place(PlaceId),
     /// The array type `Array(T, n)`: the element type, then the length, a
     /// `Nat` (`lang.md` 2.10).
     Array(TermId, TermId),
-    /// The type `Ref e` of a reader of the cell at the place, or `Ref Const T`
-    /// when the place is static data, the frozen reader (`lang.md` 4.6).
-    Ref(TermId, PlaceId),
-    /// The type `Mut e` of the owner for a while of the cell at the place. The
-    /// type it leaves there lives in the out twin (`lang.md` 4.6).
-    Mut(TermId, PlaceId),
-    /// `ref place` or `mut place` as a value.
-    Lend(LendKind, PlaceId),
-    /// A read of the cell at the place, at runtime. It has the type the cell
-    /// holds.
-    Read(PlaceId),
-    /// A write of the value into the cell at the place. It is the value of a
-    /// `Let` of type `Unit`.
-    Write(PlaceId, TermId),
-    /// The erased content of the cell a pointer or a lend in this place points
-    /// to: `p.deref` in an erased position, of type `Content(T)`, or
-    /// `List(Content(T))` for an array.
-    Val(PlaceId),
     /// `[a, b]`: the element type, then the elements. It is the prelude's
     /// `List` of them.
     List(TermId, Range<TermId>),
@@ -254,25 +232,6 @@ impl Form {
             self,
             Form::Cell(_) | Form::End(..) | Form::Cut(_) | Form::Mend(..)
         )
-    }
-}
-
-/// Which lend a `Lend` makes (`lang.md` 4.6).
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub enum LendKind {
-    /// `ref`: a reader. Any number of them may stand at once.
-    Ref,
-    /// `mut`: the owner for a while. It stands alone.
-    Mut,
-}
-
-impl LendKind {
-    /// The word the lend is written with.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            LendKind::Ref => "ref",
-            LendKind::Mut => "mut",
-        }
     }
 }
 
@@ -400,33 +359,6 @@ pub enum Role {
     Defaulted,
 }
 
-/// A place: what names a cell. The parts of a place that hold another place
-/// point at it in the store, so a place is small and cheap to copy, as a
-/// term is.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Place {
-    /// A local or a parameter that is a cell.
-    Cell(Ix),
-    /// A variable of type `Place`: an identity nothing writes.
-    Abstract(Ix),
-    /// The cell a pointer in that place points to. For a place that holds a
-    /// lend it is the place the lend names, and evaluation says so
-    /// (`lang.md` 4.6).
-    Val(PlaceId),
-    /// A field of the record that place holds, by its number. The name rides
-    /// along so that an error can write `p.len`, as it does on `Term::Proj`.
-    Proj(PlaceId, u32, Name),
-    /// A cell of the array that place holds, at that index.
-    Index(PlaceId, TermId),
-    /// A place given by a term of type `Place`: a `match` whose branches are
-    /// places. It stays a term so that a stuck `match` can be quoted back
-    /// (`lang.md` 4.6).
-    Term(TermId),
-    /// The place of static data. It names no cell and overlaps nothing, so
-    /// the reader of it never dies (`lang.md` 4.6, "The frozen reader").
-    Static,
-}
-
 /// One binder of a telescope. In a telescope the type of binder `i` is under
 /// binders `0..i`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -447,14 +379,11 @@ pub struct Binder {
     /// What stands for the argument when a call leaves it out, under the
     /// binders before this one. Conversion does not read it.
     pub default: Option<TermId>,
-    /// The place whose content this binder is, when it is a twin. Conversion
-    /// does not read it.
-    pub twin_of: Option<Place>,
 }
 
 impl Binder {
     /// A binder with nothing written but its mark and whether it is implicit:
-    /// no key, no default, and no twin. Its role follows from `implicit`.
+    /// no key and no default. Its role follows from `implicit`.
     pub fn new(name: Name, ty: TermId, written: Written, implicit: bool) -> Binder {
         Binder {
             name,
@@ -468,7 +397,6 @@ impl Binder {
             },
             key: false,
             default: None,
-            twin_of: None,
         }
     }
 
@@ -506,8 +434,6 @@ pub struct LetData {
     pub ty: TermId,
     /// The mark written at the head of the declared type, when one was.
     pub written: Written,
-    /// The place whose content this binding is, when it is a twin.
-    pub twin_of: Option<Place>,
     /// The value. The binding is transparent, so the checker may unfold it.
     pub value: TermId,
     /// The rest, under the binding.
@@ -606,13 +532,12 @@ mod tests {
     }
 
     #[test]
-    fn a_new_binder_is_no_key_has_no_default_and_is_no_twin() {
+    fn a_new_binder_is_no_key_and_has_no_default() {
         let ty = TermId::new(3);
         let plain = Binder::new(Name(1), ty, Written::Once, false);
         assert_eq!(plain.role, Role::Positional);
         assert!(!plain.key);
         assert_eq!(plain.default, None);
-        assert_eq!(plain.twin_of, None);
         assert_eq!(plain.mark_shim(), Mark::One);
         let left_out = Binder::new(Name(1), ty, Written::Ghost, true);
         assert_eq!(left_out.role, Role::Implicit);
@@ -625,11 +550,6 @@ mod tests {
         assert!(size_of::<Form>() <= size_of::<Term>());
         assert!(Form::Cut(TermId::new(0)).acts());
         assert!(!Form::Field(TermId::new(0), 1, Name(2)).acts());
-    }
-
-    #[test]
-    fn a_place_is_as_small_as_a_term() {
-        assert!(size_of::<Place>() <= size_of::<Term>());
     }
 
     #[test]

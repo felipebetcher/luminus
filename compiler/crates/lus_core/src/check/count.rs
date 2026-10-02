@@ -166,7 +166,7 @@ pub fn held_in(holder: Class, field: Class) -> Class {
 }
 
 /// How many uses a variable takes: the class it is held at, or at most one,
-/// which is what a writer asks of the cell it lends (`lang.md` 4.6).
+/// which is what the `RootMask` of the first thread takes (`lang.md` 4.2).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Limit {
     /// Never used at runtime: class `0`.
@@ -509,11 +509,6 @@ pub struct Tree {
     /// By field number, in order, so that nothing that reaches an error
     /// depends on the order the fields were met in.
     fields: Vec<(u32, Tree)>,
-    /// Where the first runtime mention of the variable that is no use of its
-    /// value stands: a read, a write or a lend through it of a cell of its
-    /// own (`lang.md` 2.10). It counts nothing, and it is still a runtime
-    /// mention, which a lambda may not make of a variable outside it.
-    touched: Option<Origin>,
 }
 
 impl Tree {
@@ -541,24 +536,9 @@ impl Tree {
             .map(|(_, tree)| tree)
     }
 
-    /// True when nothing has been counted anywhere in the tree, and the
-    /// variable was not mentioned at runtime either.
+    /// True when nothing has been counted anywhere in the tree.
     pub fn is_empty(&self) -> bool {
-        matches!(self.rest.count, Count::Zero | Count::Excused)
-            && self.fields.is_empty()
-            && self.touched.is_none()
-    }
-
-    /// Where the first runtime mention that uses no value stands, when there
-    /// was one.
-    pub fn touched(&self) -> Option<Origin> {
-        self.touched
-    }
-
-    /// Notes a runtime mention of the variable that is no use of its value:
-    /// a read, a write or a lend through it of a cell of its own.
-    pub fn touch(&mut self, at: Origin) {
-        self.touched = earlier(self.touched, Some(at));
+        matches!(self.rest.count, Count::Zero | Count::Excused) && self.fields.is_empty()
     }
 
     /// The uses of a path that control never gets past (`lang.md` 2.6): every
@@ -581,11 +561,7 @@ impl Tree {
             },
             _ => self.rest.clone(),
         };
-        Ok(Tree {
-            rest,
-            fields,
-            touched: self.touched,
-        })
+        Ok(Tree { rest, fields })
     }
 
     /// The count of a path, the fields it does not reach standing for the
@@ -629,7 +605,6 @@ impl Tree {
                         Tree {
                             rest: inherited,
                             fields: Vec::new(),
-                            touched: None,
                         },
                     ),
                 );
@@ -671,15 +646,9 @@ impl Tree {
         for (number, tree) in &self.fields {
             fields.push((*number, tree.times(class, notes, next)?));
         }
-        // A mention in an erased position is no runtime mention.
-        let touched = match class {
-            Class::Zero => None,
-            Class::One | Class::Many | Class::Tracked => self.touched,
-        };
         Ok(Tree {
             rest: self.rest.times(class, notes),
             fields,
-            touched,
         })
     }
 
@@ -706,7 +675,6 @@ impl Tree {
         Ok(Tree {
             rest: combine_uses(&self.rest, &other.rest, how),
             fields,
-            touched: earlier(self.touched, other.touched),
         })
     }
 
@@ -715,7 +683,6 @@ impl Tree {
         Tree {
             rest: self.rest.clone(),
             fields: Vec::new(),
-            touched: None,
         }
     }
 }

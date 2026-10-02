@@ -21,10 +21,10 @@
 
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::open_telescope;
-use crate::eval::{Cx, apply_spine, bind_fields, close_body, ctor_binders, eval_at, force_at};
-use crate::ids::{FixId, Ix, LetId, Lvl, MatchId, Origin, PlaceId, TelescopeId, TermId};
-use crate::term::{Binder, BranchData, FixData, Form, LendKind, LetData, MatchData, Place, Term};
-use crate::value::{Closure, Elim, Env, FormValue, Head, MemoryHead, PlaceValue, Spine};
+use crate::eval::{Cx, apply_spine, close_body, eval_at, force_at};
+use crate::ids::{FixId, Ix, LetId, Lvl, MatchId, Origin, TelescopeId, TermId};
+use crate::term::{Binder, BranchData, FixData, Form, LetData, MatchData, Term};
+use crate::value::{Closure, Elim, Env, FormValue, Head, Spine};
 use crate::value::{UnfoldHead, Value};
 
 /// How much of a glued value a quoted term shows.
@@ -72,7 +72,6 @@ pub fn quote_at(
                 // Its goal is closed, so the term it came from stands here as
                 // it stood there and nothing is built again.
                 Head::Decided(id) => add(cx, Term::Decided(*id)),
-                Head::Memory(stuck) => quote_memory(cx, depth, stuck, mode, next)?,
                 Head::Bound(id, env) => quote_bound(cx, depth, *id, &env.clone(), mode, next)?,
                 Head::Form(form) => quote_form(cx, depth, form, mode, next)?,
             };
@@ -147,63 +146,7 @@ pub fn quote_at(
             let len = quote_at(cx, depth, &parts.1, mode, next)?;
             Ok(add(cx, Term::Array(elem, len)))
         }
-        Value::Lent(kind, parts) => {
-            let ty = quote_at(cx, depth, &parts.0, mode, next)?;
-            let place = quote_place(cx, depth, &parts.1, mode, next)?;
-            Ok(add(
-                cx,
-                match kind {
-                    LendKind::Ref => Term::Ref(ty, place),
-                    LendKind::Mut => Term::Mut(ty, place),
-                },
-            ))
-        }
-        // A variable of type `Place` is no cell: it is written as itself
-        // (`lang.md` 4.6).
-        Value::Place(place) => match &**place {
-            PlaceValue::Abstract(value) => quote_at(cx, depth, value, mode, next),
-            _ => {
-                let place = quote_place(cx, depth, place, mode, next)?;
-                Ok(add(cx, Term::Place(place)))
-            }
-        },
     }
-}
-
-/// A memory operation that evaluation left stuck, written back.
-fn quote_memory(
-    cx: &mut Cx,
-    depth: Lvl,
-    stuck: &MemoryHead,
-    mode: QuoteMode,
-    rec: u32,
-) -> Result<TermId, CoreError> {
-    Ok(match stuck {
-        MemoryHead::Val(pointer) => {
-            let pointer = quote_place(cx, depth, pointer, mode, rec)?;
-            add(cx, Term::Val(pointer))
-        }
-        // A term names no time: evaluated again in the scope it was quoted
-        // into, the operation waits on the same twin, the innermost one
-        // that touches its cell there.
-        MemoryHead::ValAt(pointer, _) => {
-            let pointer = quote_place(cx, depth, pointer, mode, rec)?;
-            add(cx, Term::Val(pointer))
-        }
-        MemoryHead::Read(place) | MemoryHead::ReadAt(place, _) => {
-            let place = quote_place(cx, depth, place, mode, rec)?;
-            add(cx, Term::Read(place))
-        }
-        MemoryHead::Write(place, value) => {
-            let place = quote_place(cx, depth, place, mode, rec)?;
-            let value = quote_at(cx, depth, value, mode, rec)?;
-            add(cx, Term::Write(place, value))
-        }
-        MemoryHead::Lend(kind, place) => {
-            let place = quote_place(cx, depth, place, mode, rec)?;
-            add(cx, Term::Lend(*kind, place))
-        }
-    })
 }
 
 /// A built-in form of memory written back, part by part.
@@ -243,60 +186,6 @@ fn quote_form(
     Ok(add(cx, Term::Form(id)))
 }
 
-/// A place value written back into the store, in a context of `depth`
-/// binders.
-pub fn quote_place(
-    cx: &mut Cx,
-    depth: Lvl,
-    place: &PlaceValue,
-    mode: QuoteMode,
-    rec: u32,
-) -> Result<PlaceId, CoreError> {
-    let parts = quote_place_parts(cx, depth, place, mode, rec)?;
-    Ok(cx.store_mut().add_place(parts))
-}
-
-/// The parts of a place value, as a place of the store. A cell is its binder,
-/// so it is written back as that variable, whatever the binder holds. An
-/// abstract place names a variable too: one that stands for anything else,
-/// an unknown most often, is written back as the place that term gives.
-fn quote_place_parts(
-    cx: &mut Cx,
-    depth: Lvl,
-    place: &PlaceValue,
-    mode: QuoteMode,
-    rec: u32,
-) -> Result<Place, CoreError> {
-    if rec >= MAX_DEPTH {
-        return Err(CoreError::TooDeep);
-    }
-    let next = rec.saturating_add(1);
-    Ok(match place {
-        PlaceValue::Cell(level) => Place::Cell(level.to_index(depth).ok_or(CoreError::BadId)?),
-        PlaceValue::Abstract(value) => match value {
-            Value::Rigid(Head::Var(level), spine) if spine.is_empty() => {
-                Place::Abstract(level.to_index(depth).ok_or(CoreError::BadId)?)
-            }
-            // A variable of type `Place` that stands for an unknown, or for
-            // a term that is not a variable, is the place that term gives:
-            // it reads the same once the unknown is solved (`lang.md` 4.6).
-            other => Place::Term(quote_at(cx, depth, other, mode, next)?),
-        },
-        PlaceValue::Term(value) => Place::Term(quote_at(cx, depth, value, mode, next)?),
-        PlaceValue::Static => Place::Static,
-        PlaceValue::Val(inner) => Place::Val(quote_place(cx, depth, inner, mode, next)?),
-        PlaceValue::Proj(inner, field, name) => {
-            Place::Proj(quote_place(cx, depth, inner, mode, next)?, *field, *name)
-        }
-        PlaceValue::Index(inner, index) => {
-            let inner = quote_place(cx, depth, inner, mode, next)?;
-            let index = quote_at(cx, depth, index, mode, next)?;
-            Place::Index(inner, index)
-        }
-    })
-}
-
-/// Adds a node the checker made.
 fn add(cx: &mut Cx, term: Term) -> TermId {
     cx.store_mut().add(term, Origin::CHECKER)
 }
@@ -372,40 +261,13 @@ fn quote_telescope(
         .map(|step| Value::var(Lvl(depth.0.saturating_add(step))))
         .collect();
     let open = open_telescope(cx, closure, &fresh, rec)?;
-    let written: Vec<Option<Place>> = cx
-        .store()
-        .telescope(closure.telescope)
-        .ok_or(CoreError::BadId)?
-        .iter()
-        .map(|binder| binder.twin_of)
-        .collect();
     let mut out = Vec::with_capacity(open.len());
     let mut level = depth;
-    for (position, binder) in open.into_iter().enumerate() {
+    for binder in open {
         let ty = quote_at(cx, level, &binder.ty, mode, rec)?;
         let default = match &binder.default {
             Some(default) => Some(quote_at(cx, level, default, mode, rec)?),
             None => None,
-        };
-        // A place is read under the binders before its own, as the type is,
-        // and written back against the new ones.
-        let at = Opened {
-            env: &closure.env,
-            depth,
-            position,
-        };
-        let placed = written
-            .get(position)
-            .copied()
-            .flatten()
-            .and_then(|place| cells_of_written(cx, at, place, rec));
-        let twin_of = match (&binder.twin, placed) {
-            (_, Some(place)) => Some(quote_place_parts(cx, level, &place, mode, rec)?),
-            (Some(place), None) => {
-                let place = cells_at_levels(&closure.env, depth, place, rec)?;
-                Some(quote_place_parts(cx, level, &place, mode, rec)?)
-            }
-            (None, None) => None,
         };
         out.push(Binder {
             name: binder.name,
@@ -415,130 +277,11 @@ fn quote_telescope(
             role: binder.role,
             key: binder.key,
             default,
-            twin_of,
         });
         level = Lvl(level.0.saturating_add(1));
     }
     let id = cx.store_mut().add_telescope(&out);
     Ok((id, fresh, level))
-}
-
-/// Where a binder of a telescope is opened: the closure's environment, the
-/// level of the first fresh variable, and the binder's position.
-#[derive(Clone, Copy)]
-struct Opened<'e> {
-    env: &'e Env,
-    depth: Lvl,
-    position: usize,
-}
-
-/// The place a binder of a telescope names, as written, with each cell at
-/// the level of the context: a binder of the telescope before it is its
-/// fresh variable, and a cell of the environment is the variable it holds,
-/// or, under a `Val`, the cell the lend it holds names (`lang.md` 4.6).
-/// `None` for a place this cannot read, which is then read through the
-/// environment.
-fn cells_of_written(cx: &Cx, at: Opened<'_>, place: Place, rec: u32) -> Option<PlaceValue> {
-    if rec >= MAX_DEPTH {
-        return None;
-    }
-    let next = rec.saturating_add(1);
-    let base = at.env.len();
-    // The value an index names in the environment, when it names one.
-    let slot_value = |ix: crate::ids::Ix| -> Option<Result<Lvl, Value>> {
-        let ix = ix.0 as usize;
-        if ix < at.position {
-            let back = u32::try_from(at.position - 1 - ix).ok()?;
-            return Some(Ok(Lvl(at.depth.0.saturating_add(back))));
-        }
-        let from_end = u32::try_from(ix - at.position).ok()?;
-        let slot = base.checked_sub(1)?.checked_sub(from_end)?;
-        let value = at.env.at_level(Lvl(slot))?.clone();
-        match force_at(cx, value, rec).ok()? {
-            Value::Rigid(Head::Var(level), spine) if spine.is_empty() && level < at.depth => {
-                Some(Ok(level))
-            }
-            other => Some(Err(other)),
-        }
-    };
-    Some(match place {
-        Place::Cell(ix) => match slot_value(ix)? {
-            Ok(level) => PlaceValue::Cell(level),
-            Err(_) => return None,
-        },
-        Place::Val(inner) => {
-            let inner = cx.store().place(inner)?;
-            if let Place::Cell(ix) = inner
-                && let Err(value) = slot_value(ix)?
-            {
-                let Value::Rigid(Head::Memory(operation), spine) = value else {
-                    return None;
-                };
-                let crate::value::MemoryHead::Lend(_, target) = &*operation else {
-                    return None;
-                };
-                if !spine.is_empty() {
-                    return None;
-                }
-                return Some(target.clone());
-            }
-            PlaceValue::Val(std::rc::Rc::new(cells_of_written(cx, at, inner, next)?))
-        }
-        Place::Proj(inner, field, name) => {
-            let inner = cx.store().place(inner)?;
-            PlaceValue::Proj(
-                std::rc::Rc::new(cells_of_written(cx, at, inner, next)?),
-                field,
-                name,
-            )
-        }
-        _ => return None,
-    })
-}
-
-/// A place a binder of a closure's telescope names, with each cell moved from
-/// its position in the closure's environment to the level of the context it
-/// is quoted at. A cell is the position of its binder in the environment it
-/// was read in (`lang.md` 4.6): a binder of the telescope is at the level of
-/// its fresh variable, and a cell of the environment is the variable it
-/// holds, when it holds one. The closure's environment need not be as long
-/// as the context: a result type read before the locals of a body is quoted
-/// among them.
-fn cells_at_levels(
-    env: &Env,
-    depth: Lvl,
-    place: &PlaceValue,
-    rec: u32,
-) -> Result<PlaceValue, CoreError> {
-    if rec >= MAX_DEPTH {
-        return Err(CoreError::TooDeep);
-    }
-    let next = rec.saturating_add(1);
-    let base = env.len();
-    Ok(match place {
-        PlaceValue::Cell(slot) if slot.0 >= base => {
-            PlaceValue::Cell(Lvl(depth.0.saturating_add(slot.0 - base)))
-        }
-        PlaceValue::Cell(slot) => match env.at_level(*slot) {
-            Some(Value::Rigid(Head::Var(level), spine)) if spine.is_empty() && *level < depth => {
-                PlaceValue::Cell(*level)
-            }
-            _ => place.clone(),
-        },
-        PlaceValue::Val(inner) => {
-            PlaceValue::Val(std::rc::Rc::new(cells_at_levels(env, depth, inner, next)?))
-        }
-        PlaceValue::Proj(inner, field, name) => PlaceValue::Proj(
-            std::rc::Rc::new(cells_at_levels(env, depth, inner, next)?),
-            *field,
-            *name,
-        ),
-        PlaceValue::Index(inner, index) => PlaceValue::Index(
-            std::rc::Rc::new(cells_at_levels(env, depth, inner, next)?),
-            index.clone(),
-        ),
-        PlaceValue::Abstract(_) | PlaceValue::Term(_) | PlaceValue::Static => place.clone(),
-    })
 }
 
 /// A local function, built again over a fresh variable for each of its binders
@@ -571,7 +314,6 @@ fn quote_bound(
         ty,
         value,
         body,
-        twin_of: None,
         ..data
     });
     Ok(add(cx, Term::Let(made)))
@@ -651,8 +393,7 @@ fn quote_match(
             own.push(Value::var(level));
             level = Lvl(level.0.saturating_add(1));
         }
-        // A field the constructor declares as a twin is a twin here too.
-        let env = bind_fields(cx, made_in, ctor_binders(cx, branch.ctor), &own, rec)?;
+        let env = made_in.extend(own);
         // The hypotheses stand under the fields, and the body under both.
         let hypotheses = Closure {
             env: env.clone(),

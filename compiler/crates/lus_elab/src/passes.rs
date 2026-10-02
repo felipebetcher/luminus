@@ -418,17 +418,7 @@ fn children(store: &TermStore, term: &Term, todo: &mut Vec<TermId>) {
         }
         // A memory term or a `const` binds nothing, so its parts are gathered
         // as they are.
-        Term::Array(..)
-        | Term::Ref(..)
-        | Term::Mut(..)
-        | Term::Lend(..)
-        | Term::Read(_)
-        | Term::Write(..)
-        | Term::Val(_)
-        | Term::Place(_)
-        | Term::List(..)
-        | Term::Repeat(..)
-        | Term::Const(..) => {
+        Term::Array(..) | Term::List(..) | Term::Repeat(..) | Term::Const(..) => {
             todo.extend(store.flat_parts(*term).unwrap_or_default());
         }
         Term::Var(_)
