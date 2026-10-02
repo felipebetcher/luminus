@@ -100,15 +100,9 @@ const STILL_REPORTS: &[(&str, &[Owed])] = &[
             ("LUS7001", "std/mutex.lus:258"),
         ],
     ),
-    ("arc_shared", &[("LUS2013", "examples/arc_shared.lus:80")]),
+    ("arc_shared", &[("LUS3001", "examples/arc_shared.lus:85")]),
     ("flag", &[("LUS4018", "examples/flag.lus:157")]),
-    (
-        "halves",
-        &[
-            ("LUS2002", "examples/halves.lus:67"),
-            ("LUS4018", "examples/halves.lus:80"),
-        ],
-    ),
+    ("halves", &[("LUS7001", "examples/halves.lus:71")]),
     (
         "mutex_counter",
         &[("LUS4018", "examples/mutex_counter.lus:70")],

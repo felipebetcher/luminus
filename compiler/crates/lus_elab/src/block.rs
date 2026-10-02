@@ -765,6 +765,11 @@ pub(crate) fn settled(ctx: &mut Ctx, ty: &Value, depth: Lvl, rec: u32) -> Elab<O
             settled_all(ctx, list, depth, rec)?.map(|made| Value::Ctor(*id, made.into()))
         }
         Value::Nat(_) | Value::U64(_) | Value::Integer(..) | Value::Str(_) => Some(forced.clone()),
+        // A part is a number, and the bytes of a literal are a constant: a
+        // built-in form that holds no value names nothing (`lang.md` 2.10).
+        Value::Rigid(Head::Form(form), spine) if spine.is_empty() && form.values().is_empty() => {
+            Some(forced.clone())
+        }
         Value::Rigid(head, spine) => {
             let below = match head {
                 Head::Var(level) => *level < depth,

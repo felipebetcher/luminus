@@ -1,24 +1,10 @@
 exit 1
-error[LUS2002]: cannot infer: cannot infer `items`; write `items = ...`
-  --> examples/halves.lus:67:15
+error[LUS7001]: the kernel refuses a definition the checker accepted: the type of this term is not the type its place asks for
+  --> examples/halves.lus:71:1
    |
-67 |     (total) = sum_of(values, count = 4);
-   |               ^^^^^^^^^^^^^^^^^^^^^^^^^
-   = type: List(u64)
-   = unknown: ?7
-   = binder: items
-   = write: items = ...
-   = waiting: `state.items` = `?7(state, thread, host, root, values, state.items, state.long, state.read'1, _'1, placed(state.read), state.read, placed(state.read).aligned, placed(state.read).not_null, placed(state.read).inside, _)`, `?7(state, thread, host, root, values, state.items, state.long, state.read'1, _'2, placed(state.read), state.read, placed(state.read).aligned, placed(state.read).not_null, placed(state.read).inside, _'1)` = `state.items`
-note: waits on `state.items` = `?7(state, thread, host, root, values, state.items, state.long, state.read'1, _'1, placed(state.read), state.read, placed(state.read).aligned, placed(state.read).not_null, placed(state.read).inside, _)`
-  --> examples/halves.lus:67:15
-note: waits on `?7(state, thread, host, root, values, state.items, state.long, state.read'1, _'2, placed(state.read), state.read, placed(state.read).aligned, placed(state.read).not_null, placed(state.read).inside, _'1)` = `state.items`
-  --> examples/halves.lus:68:15
-
-error[LUS4018]: there is no access here: no `memory.Access(right, _, _)` is in scope for `read`
-  --> examples/halves.lus:80:27
-   |
-80 |             (total = b) = sum_of(values = right, count = 4);
-   |                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = binder: read
-   = request: memory.Access(right, _, _)
-2 errors
+71 | main = function (host: Host) -> (host) {
+   | ^^^^
+   = definition: halves.main
+note: this is a bug in the compiler: the file that shows it is worth reporting
+  --> examples/halves.lus:71:1
+1 error

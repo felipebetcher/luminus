@@ -348,6 +348,31 @@ impl Conversion<'_> {
         if self.is_function(&left) || self.is_function(&right) {
             return self.eta(at, &left, &right);
         }
+        // `contents` of the prelude is injective, so two calls of it are the
+        // same list exactly when their arguments are the same (`lang.md`
+        // 2.3). The arguments are compared where the calls stand, and an
+        // unknown among them is found there: nothing is unfolded.
+        if let (
+            Value::Unfold(UnfoldHead::Global(left_id), left_spine, _),
+            Value::Unfold(UnfoldHead::Global(right_id), right_spine, _),
+        ) = (&left, &right)
+            && left_id == right_id
+            && Some(*left_id) == self.cx.signature().builtins().contents
+        {
+            return self.spines(at, (&left, &right), left_spine, right_spine);
+        }
+        // `contents(x)`, with `x` unknown, against a list whose cells are
+        // all `.Init` gives `x` as the list of their values (`lang.md` 2.3).
+        if let Some(items) = self.contents_of_an_unknown(at, &left)?
+            && let Some(values) = self.full_cells(at, &right)?
+        {
+            return self.values(at, &items, &values);
+        }
+        if let Some(items) = self.contents_of_an_unknown(at, &right)?
+            && let Some(values) = self.full_cells(at, &left)?
+        {
+            return self.values(at, &values, &items);
+        }
         if let (Value::Unfold(left_head, left_spine, _), Value::Unfold(right_head, right_spine, _)) =
             (&left, &right)
             && same_head(left_head, right_head)
@@ -377,6 +402,94 @@ impl Conversion<'_> {
             return self.unfolded(at, &left, &right);
         }
         self.shapes(at, &left, &right)
+    }
+
+    /// The list `contents` is called with, when the value is that call and
+    /// the list is an unknown: unfolding the call would wait on it.
+    fn contents_of_an_unknown(
+        &mut self,
+        at: At,
+        value: &Value,
+    ) -> Result<Option<Value>, CoreError> {
+        let Value::Unfold(UnfoldHead::Global(id), spine, _) = value else {
+            return Ok(None);
+        };
+        if Some(*id) != self.cx.signature().builtins().contents {
+            return Ok(None);
+        }
+        let [Elim::App(args)] = spine.as_slice() else {
+            return Ok(None);
+        };
+        let [_, items] = args.as_ref() else {
+            return Ok(None);
+        };
+        Ok(match force_at(self.cx, items.clone(), at.rec)? {
+            Value::Flex(..) => Some(items.clone()),
+            _ => None,
+        })
+    }
+
+    /// The list of the values of a list of contents whose cells are all
+    /// `.Init`, and `None` for any other list. `contents` is injective, so it
+    /// is the one list whose `contents` the value is (`lang.md` 2.3). A tail
+    /// that is itself a call of `contents` gives the list it is called with.
+    fn full_cells(&mut self, at: At, list: &Value) -> Result<Option<Value>, CoreError> {
+        let builtins = *self.cx.signature().builtins();
+        let (Some(nil), Some(cons), Some(init)) = (builtins.nil, builtins.cons, builtins.init)
+        else {
+            return Ok(None);
+        };
+        let mut heads: Vec<(Value, Value)> = Vec::new();
+        let mut rest = list.clone();
+        let mut end = loop {
+            if let Value::Unfold(UnfoldHead::Global(id), spine, _) = &rest
+                && Some(*id) == builtins.contents
+                && let [Elim::App(args)] = spine.as_slice()
+                && let [_, items] = args.as_ref()
+            {
+                break items.clone();
+            }
+            match force_at(self.cx, rest, at.rec)? {
+                Value::Ctor(id, args) if id == nil => {
+                    let [content] = args.as_ref() else {
+                        return Ok(None);
+                    };
+                    // The cells are of `Content(T)`, and the values of `T`.
+                    let Value::TypeCon(former, of) = force_at(self.cx, content.clone(), at.rec)?
+                    else {
+                        return Ok(None);
+                    };
+                    let [elem] = of.as_ref() else {
+                        return Ok(None);
+                    };
+                    if Some(former) != builtins.content {
+                        return Ok(None);
+                    }
+                    break Value::Ctor(nil, Args::from(vec![elem.clone()]));
+                }
+                Value::Ctor(id, args) if id == cons => {
+                    let [_, head, tail] = args.as_ref() else {
+                        return Ok(None);
+                    };
+                    let Value::Ctor(full, cell) = force_at(self.cx, head.clone(), at.rec)? else {
+                        return Ok(None);
+                    };
+                    let [elem, value] = cell.as_ref() else {
+                        return Ok(None);
+                    };
+                    if full != init {
+                        return Ok(None);
+                    }
+                    heads.push((elem.clone(), value.clone()));
+                    rest = tail.clone();
+                }
+                _ => return Ok(None),
+            }
+        };
+        for (elem, value) in heads.into_iter().rev() {
+            end = Value::Ctor(cons, Args::from(vec![elem, value, end]));
+        }
+        Ok(Some(end))
     }
 
     /// A speculative attempt, in `Rigid` mode. An answer that is not `Equal`
