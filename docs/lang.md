@@ -404,6 +404,8 @@ position that runs or is tracked is reported at the mention (LUS4002).
    result is declared of a type known to be used once (rule 2). A
    definition is an **action** when its type is such a type, or when its
    body calls an action or binds a local with an address (section 2.10). A
+   call under `const` is not in the body: the checker runs it, and the body
+   holds its value form (section 2.15). A
    binder or a result of a type that is not known to be used once makes no
    action: `absurd` and `cast` of the prelude, which give a bare `T` and a
    `Family(to)`, stand in a type. The checker works this out, as it works
@@ -3537,7 +3539,9 @@ program there is LUS2030. So what the checker computed may reach the program
 that runs, and what the program computes never reaches the checker.
 
 **Value forms, and what is closed.** A **value form** is a literal, a string, a
-constructor or a tuple applied to value forms with its erased fields dropped, a
+constructor or a tuple applied to value forms with its erased fields dropped,
+an array literal `[a, b]` or `[e; n]` of value forms, which is the value form
+of an `Array(T, n)` and its only one (section 2.10), a
 lambda (it captures erased variables only, section 2.5), the name of a
 function, a type (`Type`, a `type`, a function type, a tuple type), a declared
 value in the program, the name of a cell of static memory, `.ref` of a constant
@@ -3560,7 +3564,9 @@ value of `const e`. Otherwise it is an error that names the head that stopped
 it (LUS2029): "stuck at `input`, a parameter", "stuck at `puts`, an extern with
 no equation", "stuck at `spin`, which may not end". The evaluation has a limit
 of 10,000,000 steps, and a `const` cut short there is a limit of the compiler,
-not of the language (LUS9005).
+not of the language (LUS9005). A cell of an array that is built, read or
+written whole is a step, and the checker's memory (below) is bounded: a `const`
+that asks for more is cut short the same way.
 
 **In code that runs.** A value of `const T` that code that runs receives is
 materialized, and the code receives the value form:
@@ -3782,6 +3788,10 @@ section with no variable of the program in scope, and section 2.2 states them.
   reaches one is stuck at it, and a closed call of it runs.
 - Everything else reduces as the checker reduces erased code, bodies of
   functions that run included: `loop`, `match` on a `Dec`, tuples, field paths.
+- A `match` on a proof of a type declared `0` that has one constructor takes
+  its branch whether the proof reduces or not: nothing of the proof runs (rule
+  5 of 1.3). The fuel of a loop is such a proof (section 2.8), so a loop turns
+  as many times as its test says, and never as many as a proof unfolds.
 
 **What stays.** In a type or a proof every variable counts 0 (rule 1 of 1.3),
 and `const` is not looked at there either. A mention of a `const` value in a

@@ -1,0 +1,99 @@
+variant Dec { Yes; No; }
+variant Option_i64 { None; Some(i64); }
+symbol puts(const ptr) -> int
+string s0 = "2 to the 5 is 32"
+string s1 = "the table is wrong"
+string s2 = "32 is not in the table"
+string s3 = "32 is 2 to the 5"
+string s4 = "the scan is wrong"
+data d0: [i64; 8] = { 1, 2, 4, 8, 16, 32, 64, 128 }
+
+function examples_dtable_dmain() -> () total {
+b0():
+    v0 = const 5
+    v1 = const 32
+    v2 = slot [i64; 2]
+    v3 = const 0
+    v4 = elemaddr inbounds v2, i64, v3
+    store v4, v0
+    v5 = const 1
+    v6 = elemaddr inbounds v2, i64, v5
+    store v6, v1
+    v7 = const 0
+    v8 = elemaddr inbounds v2, i64, v7
+    v9 = load v8 : i64
+    v10 = call examples_dtable_dpower(v9)
+    v11 = const 32
+    v12 = compare eq i64 v10, v11 : Dec
+    switch v12 { Yes => b1, No => b2 }
+b1():
+    v13 = string s0
+    v14 = callsymbol puts(v13)
+    jump b3()
+b2():
+    v15 = string s1
+    v16 = callsymbol puts(v15)
+    jump b3()
+b3():
+    v17 = const 1
+    v18 = elemaddr inbounds v2, i64, v17
+    v19 = load v18 : i64
+    v20 = call examples_dtable_dexponent(v19)
+    switch v20 { None => b4, Some => b5 }
+b4():
+    v22 = string s2
+    v23 = callsymbol puts(v22)
+    jump b6()
+b5(v21: i64):
+    v24 = const 5
+    v25 = compare eq i64 v21, v24 : Dec
+    switch v25 { Yes => b7, No => b8 }
+b6():
+    return
+b7():
+    v26 = string s3
+    v27 = callsymbol puts(v26)
+    jump b9()
+b8():
+    v28 = string s4
+    v29 = callsymbol puts(v28)
+    jump b9()
+b9():
+    jump b6()
+}
+
+function examples_dtable_dpower(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = data d0
+    v2 = elemaddr inbounds v1, i64, v0
+    v3 = load v2 : i64
+    return v3
+}
+
+function examples_dtable_dexponent(v0: i64) -> (Option_i64) total {
+b0(v0: i64):
+    v1 = data d0
+    v2 = const 0
+    jump b1(v2)
+b1(v3: i64):
+    v4 = const 8
+    v5 = compare ult i64 v3, v4 : Dec
+    switch v5 { Yes => b2, No => b3 }
+b2():
+    v6 = elemaddr inbounds v1, i64, v3
+    v7 = load v6 : i64
+    v8 = compare eq i64 v7, v0 : Dec
+    switch v8 { Yes => b4, No => b5 }
+b3():
+    v12 = make Option_i64.None()
+    return v12
+b4():
+    v9 = make Option_i64.Some(v3)
+    return v9
+b5():
+    v10 = const 1
+    v11 = int addnuw i64 v3, v10
+    jump b1(v11)
+}
+
+main = examples_dtable_dmain

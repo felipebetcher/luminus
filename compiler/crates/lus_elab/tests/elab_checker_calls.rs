@@ -123,7 +123,7 @@ fn a_function_that_fills_an_array_in_a_loop_gives_the_array() {
     assert_eq!(errors, Vec::<String>::new());
     assert_eq!(
         value_of(&computed, "powers()"),
-        "Cons(1, Cons(2, Cons(4, Cons(8, Cons(16, Cons(32, Cons(64, Cons(128, Nil))))))))"
+        "[1, 2, 4, 8, 16, 32, 64, 128]"
     );
 }
 
