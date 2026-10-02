@@ -1,0 +1,60 @@
+// An address is copied, so the right to a cell does not follow the pointer
+// it is used through (lang.md 5). `both` writes 1 through `p`, reads it,
+// has `poke` write 7 to the same cell through the copy of the address that
+// a record holds, and reads `p` again. The second read is 7. An optimizer
+// told that `p` is the only way to its cell would keep the 1.
+//
+// `put` and `twice` reach the cell through `p` alone, and are told so.
+
+(Host, puts, exit) = std.effects;
+(Ref, Access) = std.memory;
+
+Box = type {
+    Box(p: Ref(u64)),
+};
+
+poke = function (
+    p: 0 Ref(u64),
+    old: 0 u64,
+    w: Access(p, old),
+    b: Ref(Box),
+    rb: Access(b, .Box(p), part = _),
+) -> (w: Access(p, 7), rb) {
+    q = b.p;
+    mut q.deref = 7;
+};
+
+both = function (
+    p: Ref(u64),
+    old: 0 u64,
+    w: Access(p, old),
+    b: Ref(Box),
+    rb: Access(b, .Box(p), part = _),
+) -> (x: u64, w: Access(p, 7), rb) {
+    mut p.deref = 1;
+    first = p.deref;
+    poke(b);
+    second = p.deref;
+    (x = first + second)
+};
+
+put = function (p: Ref(u64), old: 0 u64, w: Access(p, old), value: u64) -> (w: Access(p, value)) {
+    mut p.deref = value;
+};
+
+twice = function (p: Ref(u64), old: 0 u64, w: Access(p, old)) -> (w: Access(p, 5)) {
+    put(p, value = 4);
+    put(p, value = 5);
+};
+
+main = function (host: Host) -> (host) {
+    cell: u64 = 0;
+    box: Box = .Box(p = cell.ref);
+    (x = x) = both(p = cell.ref, b = box.ref);
+    match x == 8 {
+        .Yes { puts(text = "the second read is 7"); }
+        .No { puts(text = "the second read is stale"); }
+    };
+    twice(p = cell.ref);
+    exit(status = cell);
+};

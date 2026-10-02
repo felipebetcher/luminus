@@ -14,13 +14,17 @@
 //! address.
 //!
 //! **An address** has what its own type says (`lang.md` 2.10). A `Ref` is
-//! never null, wherever it sits among the leaves of a parameter. Nothing
-//! else is written of it: no signature says what may be done through it,
-//! since the right to use it is a token (`lang.md` 5). The cell of a binder
-//! given back in place is there for the whole call, so its address is
-//! `dereferenceable` for the size of what it holds. The size is the
-//! target's, so it is settled with the layouts. `noalias` and `readonly` are
-//! never written.
+//! never null, wherever it sits among the leaves of a parameter. No
+//! signature says what may be done through it, since the right to use it is
+//! a token (`lang.md` 5). The body says it: where every use of the cells
+//! behind a binder that is a `Ref` goes through that binder, it is
+//! `noalias`; where nothing writes through it, `readonly` too; and where
+//! the function holds an access to its own cell from entry to exit, it is
+//! `dereferenceable` for the size of that cell. The walk of the core that
+//! finds this is `lus_core::check::alias`, and nothing is written where it
+//! is silent. The cell of a binder given back in place is there for the
+//! whole call, so its address is `dereferenceable` for the size of what it
+//! holds. A size is the target's, so it is settled with the layouts.
 
 use lus_core::check::CheckInfo;
 use lus_core::ids::GlobalId;
@@ -39,6 +43,15 @@ pub enum LeafFact {
     /// The cell of a binder given back in place: never null, and a cell of
     /// this layout behind it for the whole call.
     Cell(Lay),
+    /// A `Ref` whose cells the function reaches through it alone
+    /// (`lang.md` 5): never null, and `noalias`.
+    Alone {
+        /// Nothing writes through it.
+        readonly: bool,
+        /// The layout of its own cell, when the function holds an access to
+        /// it from entry to exit and the cell has a size that is known.
+        cell: Option<Lay>,
+    },
 }
 
 /// The instance whose facts are asked, as the lowering of its body has it.
@@ -74,8 +87,9 @@ pub fn total(info: &CheckInfo, global: GlobalId) -> bool {
     info.may_not_end.get(global.index() as usize) == Some(&false)
 }
 
-/// The facts of the function of one instance: where `total` starts, and
-/// `nonnull` on each address its types give; with the sizes of the cells
+/// The facts of the function of one instance: where `total` starts,
+/// `nonnull` on each address its types give, and `noalias` and `readonly`
+/// on each the body reaches its cells through alone; with the sizes of the cells
 /// behind them that wait for the target, by the number of the parameter.
 pub fn facts_of(of: &FactsOf<'_>) -> (FunctionFacts, Vec<(usize, Lay)>) {
     let width: usize = of.params.iter().map(Vec::len).sum();
@@ -88,16 +102,19 @@ pub fn facts_of(of: &FactsOf<'_>) -> (FunctionFacts, Vec<(usize, Lay)>) {
         if tys.len() == kinds.len() {
             for (place, (ty, kind)) in tys.iter().zip(kinds.iter()).enumerate() {
                 let index = at.saturating_add(place);
-                let lay = match kind {
+                let (lay, alone, readonly) = match kind {
                     LeafFact::None => continue,
-                    LeafFact::Address => None,
-                    LeafFact::Cell(lay) => Some(lay),
+                    LeafFact::Address => (None, false, false),
+                    LeafFact::Cell(lay) => (Some(lay), false, false),
+                    LeafFact::Alone { readonly, cell } => (cell.as_ref(), true, *readonly),
                 };
                 if *ty != Ty::Ptr {
                     continue;
                 }
                 if let Some(param) = params.get_mut(index) {
                     param.nonnull = true;
+                    param.noalias = alone;
+                    param.readonly = readonly;
                 }
                 if let Some(lay) = lay {
                     sized.push((index, lay.clone()));
@@ -246,6 +263,55 @@ fn calls_of(program: &Program, function: &Function) -> Calls {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_reached_alone_is_noalias_and_its_cell_is_sized() {
+        let info = CheckInfo {
+            may_not_end: vec![false],
+            ..CheckInfo::default()
+        };
+        let lay = Lay::Leaf(Ty::I64);
+        let kinds = vec![
+            vec![LeafFact::Address],
+            vec![LeafFact::None],
+            vec![LeafFact::Alone {
+                readonly: true,
+                cell: None,
+            }],
+            vec![LeafFact::Alone {
+                readonly: false,
+                cell: Some(lay.clone()),
+            }],
+        ];
+        let params = vec![vec![Ty::Ptr], vec![Ty::I64], vec![Ty::Ptr], vec![Ty::Ptr]];
+        let (facts, sized) = facts_of(&FactsOf {
+            info: &info,
+            global: GlobalId::new(0),
+            params: &params,
+            kinds: &kinds,
+        });
+        let plain = ParamFacts {
+            nonnull: true,
+            ..ParamFacts::default()
+        };
+        assert_eq!(
+            facts.params,
+            vec![
+                plain,
+                ParamFacts::default(),
+                ParamFacts {
+                    noalias: true,
+                    readonly: true,
+                    ..plain
+                },
+                ParamFacts {
+                    noalias: true,
+                    ..plain
+                },
+            ]
+        );
+        assert_eq!(sized, vec![(3, lay)]);
+    }
 
     #[test]
     fn a_definition_the_table_does_not_reach_is_not_total() {

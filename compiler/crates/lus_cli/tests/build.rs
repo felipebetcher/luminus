@@ -25,7 +25,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use lus_backend::driver::{Clang, RunResult, run};
+use lus_backend::driver::{BuildJob, Clang, OptLevel, RunResult, ir_path, run};
+use lus_backend::layout::Target;
 use lus_testkit::{expectations, repo_root, snapshot};
 
 /// The programs the command cannot build yet, each with the code of the
@@ -236,6 +237,112 @@ fn every_program_builds_and_runs_as_expected_with_and_without_facts() {
         waiting, wanted,
         "the list of programs that wait is not exact"
     );
+}
+
+/// The LLVM IR the command writes for one program, with or without the
+/// facts.
+fn ir_of(dir: &Path, name: &str, attributes: bool) -> String {
+    let variant = if attributes { "facts" } else { "no-facts" };
+    let out = dir.join(format!("{name}-{variant}"));
+    let out_arg = out.to_string_lossy().into_owned();
+    let std = std_arg();
+    let file = main_of(name);
+    let mut args = vec!["build", "--root", std.as_str(), "--emit-ir", "-o", &out_arg];
+    if !attributes {
+        args.push("--no-attributes");
+    }
+    args.push(file.as_str());
+    let (status, _, err) = call(&args);
+    assert_eq!(status, 0, "{name} ({variant}) did not build:\n{err}");
+    let ir = ir_path(&out);
+    fs::read_to_string(&ir).unwrap_or_else(|error| panic!("cannot read {}: {error}", ir.display()))
+}
+
+/// The line that defines the function of that name in the IR.
+fn define_of<'a>(ir: &'a str, function: &str) -> &'a str {
+    let wanted = format!("@f.main_d{function}(");
+    ir.lines()
+        .find(|line| line.starts_with("define ") && line.contains(&wanted))
+        .unwrap_or_else(|| panic!("no function {function} in\n{ir}"))
+}
+
+#[test]
+fn an_address_is_noalias_only_where_the_body_reaches_its_cell_through_it() {
+    require_clang();
+    let dir = scratch("alias-ir");
+    let ir = ir_of(&dir, "alias", true);
+    // `both` gives the access to the cell of `p` to `poke`, which uses it at
+    // a copy of the address: nothing is said of `p` but that it is no null.
+    // The record at `b` is only read, through `b`.
+    assert_eq!(
+        define_of(&ir, "both"),
+        "define internal fastcc noundef i64 @f.main_dboth(ptr noundef nonnull %v0, \
+         ptr noundef noalias readonly nonnull dereferenceable(8) %v1) \
+         mustprogress willreturn nounwind {"
+    );
+    // The `p` of `poke` is erased, and so is no parameter.
+    assert_eq!(
+        define_of(&ir, "poke"),
+        "define internal fastcc void @f.main_dpoke(\
+         ptr noundef noalias readonly nonnull dereferenceable(8) %v0) \
+         mustprogress willreturn nounwind {"
+    );
+    // `put` writes through `p` with the access it is given, and `twice`
+    // gives both to `put`.
+    assert_eq!(
+        define_of(&ir, "put"),
+        "define internal fastcc void @f.main_dput(\
+         ptr noundef noalias nonnull dereferenceable(8) %v0, i64 noundef %v1) \
+         mustprogress willreturn nounwind {"
+    );
+    assert_eq!(
+        define_of(&ir, "twice"),
+        "define internal fastcc void @f.main_dtwice(\
+         ptr noundef noalias nonnull dereferenceable(8) %v0) \
+         mustprogress willreturn nounwind {"
+    );
+    // Without the facts nothing is said of any address.
+    let plain = ir_of(&dir, "alias", false);
+    for function in ["both", "poke", "put", "twice"] {
+        let line = define_of(&plain, function);
+        for word in ["noalias", "readonly", "nonnull", "dereferenceable"] {
+            assert!(!line.contains(word), "{line}");
+        }
+    }
+}
+
+#[test]
+fn a_cell_written_through_a_copy_of_its_address_is_read_again_at_every_level() {
+    require_clang();
+    let clang = Clang::find().unwrap_or_else(|error| panic!("{error}"));
+    let target = Target::host().unwrap_or_else(|| panic!("this machine is no target"));
+    let dir = scratch("alias-levels");
+    let expected = fs::read_to_string(cases_dir().join("alias.expected"))
+        .unwrap_or_else(|error| panic!("alias.expected: {error}"));
+    for attributes in [true, false] {
+        let ir = ir_of(&dir, "alias", attributes);
+        for opt in [OptLevel::O0, OptLevel::O2] {
+            let out = dir.join(format!("alias-{attributes}-{}", opt.name()));
+            let job = BuildJob {
+                ir: &ir,
+                extra_c: &[],
+                out: out.clone(),
+                target,
+                opt,
+                object_only: false,
+            };
+            clang
+                .build(&job)
+                .unwrap_or_else(|error| panic!("{}: {error}", opt.name()));
+            let ran = run(&out, LIMIT).unwrap_or_else(|error| panic!("{}: {error}", opt.name()));
+            assert_eq!(
+                transcript(&ran),
+                expected,
+                "attributes: {attributes}, at {}",
+                opt.name()
+            );
+        }
+    }
 }
 
 #[test]
