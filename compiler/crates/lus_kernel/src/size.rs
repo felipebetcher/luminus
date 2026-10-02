@@ -388,9 +388,11 @@ const LAYOUT_TYPES: u32 = 4096;
 /// | `Array(T, n)`, `n` a closed number | `n` times that of `T` | that of `T` |
 /// | `Unaligned(T)` | that of `T` | 1 |
 /// | a tuple type, a `type` of one constructor | its fields in the program that have a size, each at the next offset its alignment divides, rounded up to the largest alignment | the largest of its fields |
+/// | a `type` of the one-word shape | one word | one word |
+/// | any other `type` of several constructors | the tag, one word, then the largest constructor at the offset where all start, rounded up to the alignment | the largest of the word and of the constructors |
 ///
 /// A type that mentions a local is not closed. Section 5 states no layout
-/// of a `type` of several constructors, of a function type, of `Str`, of
+/// of a `type` of no constructor, of a function type, of `Str`, of
 /// `Thread`, or of a record none of whose fields has a size: each is `None`.
 pub fn layout(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<Option<Layout>, Refusal> {
     let ty = whnf(kernel, ty)?;
@@ -482,31 +484,206 @@ fn lay(
             record_layout(kernel, cx, &list, &types, depth, left)
         }
         ValueKind::TypeCon(id, args) => {
-            let store = kernel.store;
-            let Some(decl) = kernel.signature.type_con(*id) else {
-                return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
-            };
-            let [ctor] = decl.ctors.as_slice() else {
+            let Some((params, ctors)) = constructors(kernel, *id, args)? else {
                 return Ok(None);
             };
-            let ctor = *ctor;
-            let params = store.telescope_len(decl.params) as usize;
-            let arity = params + store.telescope_len(decl.indices) as usize;
-            if args.len() != arity {
-                return Ok(None);
+            match ctors.as_slice() {
+                [] => Ok(None),
+                [ctor] => {
+                    let (list, types) = ctor_types(kernel, cx, &params, *ctor)?;
+                    record_layout(kernel, cx, &list, &types, depth, left)
+                }
+                _ => Ok(several(kernel, cx, &params, &ctors, depth, left)?.map(|laid| laid.layout)),
             }
-            let env = Env::new().extend(args.get(..params).unwrap_or(&[]));
-            let list = ctor_fields(kernel, ctor)?;
-            let fields = fresh(cx.depth(), list.len());
-            let mut types = Vec::with_capacity(list.len());
-            for (at, binder) in list.iter().enumerate() {
-                let before = fields.get(..at).unwrap_or(&[]);
-                types.push(eval(kernel, &env.extend(before), binder.ty)?);
-            }
-            record_layout(kernel, cx, &list, &types, depth, left)
         }
         _ => Ok(None),
     }
+}
+
+/// The parameters a type is applied to, and its constructors in the order
+/// they are declared.
+pub(crate) type Constructors = (Vec<Value>, Vec<CtorId>);
+
+/// The parameters and the constructors of the type `id` applied to `args`.
+/// `None` when the former is short of arguments.
+pub(crate) fn constructors(
+    kernel: &Kernel,
+    id: TypeConId,
+    args: &[Value],
+) -> Result<Option<Constructors>, Refusal> {
+    let store = kernel.store;
+    let Some(decl) = kernel.signature.type_con(id) else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    let params = store.telescope_len(decl.params) as usize;
+    let arity = params + store.telescope_len(decl.indices) as usize;
+    if args.len() != arity {
+        return Ok(None);
+    }
+    let params = args.get(..params).unwrap_or(&[]).to_vec();
+    Ok(Some((params, decl.ctors.clone())))
+}
+
+/// The fields of the constructor `ctor` of a type at the parameters
+/// `params`, and the type of each, read under the fields before it.
+pub(crate) fn ctor_types(
+    kernel: &mut Kernel,
+    cx: &Context,
+    params: &[Value],
+    ctor: CtorId,
+) -> Result<(Vec<Binder>, Vec<Value>), Refusal> {
+    let env = Env::new().extend(params);
+    let list = ctor_fields(kernel, ctor)?;
+    let fields = fresh(cx.depth(), list.len());
+    let mut types = Vec::with_capacity(list.len());
+    for (at, binder) in list.iter().enumerate() {
+        let before = fields.get(..at).unwrap_or(&[]);
+        types.push(eval(kernel, &env.extend(before), binder.ty)?);
+    }
+    Ok((list, types))
+}
+
+/// How a `type` of several constructors is laid out (`lang.md` section 5).
+pub(crate) struct Several {
+    pub layout: Layout,
+    /// The place in the declaration of the constructor that holds the
+    /// address, when the type is one word: the address, and zero for the
+    /// other constructor. `None` when the type has a tag.
+    pub word: Option<usize>,
+    /// The offset where the fields of every constructor start, in a type
+    /// with a tag.
+    pub fields_at: BigUint,
+}
+
+/// What a constructor holds in the program, as far as the one-word shape
+/// asks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Held {
+    /// No field in the program that has a size.
+    Nothing,
+    /// One leaf, a `Ref`.
+    Address,
+    /// Anything else.
+    More,
+}
+
+/// The layout of a type of several constructors at the parameters `params`.
+/// A type of two constructors, one with no field in the program and one
+/// whose one leaf in the program is a `Ref`, is one word. Every other one
+/// has a tag: one word at offset 0, then the fields of each constructor as
+/// a struct of its own, every one starting at the first offset after the
+/// tag that the largest alignment among them divides.
+pub(crate) fn several(
+    kernel: &mut Kernel,
+    cx: &Context,
+    params: &[Value],
+    ctors: &[CtorId],
+    depth: u32,
+    left: &mut u32,
+) -> Result<Option<Several>, Refusal> {
+    let mut records = Vec::with_capacity(ctors.len());
+    let mut held = Vec::with_capacity(ctors.len());
+    for &ctor in ctors {
+        let (list, types) = ctor_types(kernel, cx, params, ctor)?;
+        held.push(leaves_held(kernel, cx, &list, &types, depth)?);
+        records.push((list, types));
+    }
+    let word = match held.as_slice() {
+        [Held::Nothing, Held::Address] => Some(1),
+        [Held::Address, Held::Nothing] => Some(0),
+        _ => None,
+    };
+    if word.is_some() {
+        return Ok(Some(Several {
+            layout: Layout::of(WORD, WORD),
+            word,
+            fields_at: BigUint::ZERO,
+        }));
+    }
+    let word_size = BigUint::from(WORD);
+    let mut among = BigUint::from(1u32);
+    let mut largest = BigUint::ZERO;
+    for (list, types) in &records {
+        let Some((laid, _)) = struct_layout(kernel, cx, list, types, depth, left)? else {
+            return Ok(None);
+        };
+        among = among.max(laid.align);
+        largest = largest.max(laid.size);
+    }
+    let fields_at = rounded_up(&word_size, &among);
+    let align = among.max(word_size);
+    Ok(Some(Several {
+        layout: Layout {
+            size: rounded_up(&(&fields_at + largest), &align),
+            align,
+        },
+        word: None,
+        fields_at,
+    }))
+}
+
+/// What the fields `list`, of the types `types`, hold in the program: the
+/// leaves are read through tuple types and types of one constructor.
+fn leaves_held(
+    kernel: &mut Kernel,
+    cx: &Context,
+    list: &[Binder],
+    types: &[Value],
+    depth: u32,
+) -> Result<Held, Refusal> {
+    if depth == 0 {
+        return Ok(Held::More);
+    }
+    let depth = depth - 1;
+    let ref_type = kernel.signature.builtins().ref_type;
+    let mut inner = cx.clone();
+    let mut found = Held::Nothing;
+    for (binder, field) in list.iter().zip(types) {
+        let erased = is_erased(kernel, &inner, binder, field)?;
+        inner = inner.push(Local {
+            ty: field.clone(),
+            definition: None,
+        });
+        if erased || no_size(kernel, &inner, field, &[])? {
+            continue;
+        }
+        let normal = whnf(kernel, field)?;
+        let here = match normal.kind() {
+            ValueKind::Global(id, spine)
+                if Some(*id) == ref_type
+                    && matches!(spine.as_slice(), [Elim::App(args)] if args.len() == 1) =>
+            {
+                Held::Address
+            }
+            ValueKind::TupleTy(telescope, _) => {
+                let list = binders(kernel, telescope, Origin::CHECKER)?;
+                let fields = fresh(inner.depth(), list.len());
+                let mut types = Vec::with_capacity(list.len());
+                for (at, binder) in list.iter().enumerate() {
+                    let before = fields.get(..at).unwrap_or(&[]);
+                    types.push(eval::binder_type(kernel, telescope, binder, before)?);
+                }
+                leaves_held(kernel, &inner, &list, &types, depth)?
+            }
+            ValueKind::TypeCon(id, args) => match constructors(kernel, *id, args)? {
+                Some((params, ctors)) if ctors.len() == 1 => {
+                    let Some(&ctor) = ctors.first() else {
+                        return Ok(Held::More);
+                    };
+                    let (list, types) = ctor_types(kernel, &inner, &params, ctor)?;
+                    leaves_held(kernel, &inner, &list, &types, depth)?
+                }
+                _ => Held::More,
+            },
+            _ => Held::More,
+        };
+        found = match (found, here) {
+            (found, Held::Nothing) => found,
+            (Held::Nothing, here) => here,
+            _ => return Ok(Held::More),
+        };
+    }
+    Ok(found)
 }
 
 /// `n` times the layout of `T`, with the alignment of `T`.
@@ -529,7 +706,8 @@ fn array_layout(
 
 /// The layout of a record whose fields are `list`, of the types `types`,
 /// each read under the fields before it: a C struct of the fields that are
-/// in the program and have a size (`lang.md` section 5).
+/// in the program and have a size (`lang.md` section 5). `None` when no
+/// field is one: section 5 states no layout of such a record.
 fn record_layout(
     kernel: &mut Kernel,
     cx: &Context,
@@ -538,6 +716,20 @@ fn record_layout(
     depth: u32,
     left: &mut u32,
 ) -> Result<Option<Layout>, Refusal> {
+    Ok(struct_layout(kernel, cx, list, types, depth, left)?
+        .and_then(|(laid, any)| any.then_some(laid)))
+}
+
+/// The C struct of the fields that are in the program and have a size, and
+/// whether there is one. With none it takes no byte, at alignment 1.
+fn struct_layout(
+    kernel: &mut Kernel,
+    cx: &Context,
+    list: &[Binder],
+    types: &[Value],
+    depth: u32,
+    left: &mut u32,
+) -> Result<Option<(Layout, bool)>, Refusal> {
     let mut inner = cx.clone();
     let mut end = BigUint::ZERO;
     let mut largest: Option<BigUint> = None;
@@ -559,10 +751,15 @@ fn record_layout(
             None => held.align,
         });
     }
-    Ok(largest.map(|align| Layout {
-        size: rounded_up(&end, &align),
-        align,
-    }))
+    let any = largest.is_some();
+    let align = largest.unwrap_or_else(|| BigUint::from(1u32));
+    Ok(Some((
+        Layout {
+            size: rounded_up(&end, &align),
+            align,
+        },
+        any,
+    )))
 }
 
 /// The least multiple of `by` that is at least `offset`. An alignment is

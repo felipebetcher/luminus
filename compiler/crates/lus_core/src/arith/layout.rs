@@ -5,10 +5,10 @@
 //! declaration (`lang.md` section 5): an integer, a `Byte`, a `Ref`, an
 //! `Array` of a closed length and an `Unaligned`, each with no local in it.
 //! A type that mentions a local has no layout, and neither has a declared
-//! type outside that list, a type of several constructors or a function
-//! type: its `size` and its `align` are atoms. A record or a tuple type
-//! that mentions no local is left unsure: its layout is the walk of its
-//! fields, which is not made here.
+//! type outside that list, a type of no constructor or a function type: its
+//! `size` and its `align` are atoms. A `type` with a constructor or a tuple
+//! type that mentions no local is left unsure: its layout is the walk of
+//! its fields, which is not made here.
 
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, force_at};
@@ -90,16 +90,16 @@ fn lay(cx: &Cx, builtins: &Builtins, ty: &Value, rec: u32) -> Result<Layout, Cor
             _ => return Ok(unread(closed(cx, &forced, next)?)),
         },
         Value::Rigid(Head::Var(_), _) => return Ok(Layout::None),
-        // A type of several constructors and a function type have no
-        // layout. A record is the walk of its fields.
+        // A type of no constructor and a function type have no layout. Any
+        // other `type` is the walk of its fields.
         Value::TypeCon(id, _) => {
             let ctors = cx
                 .signature()
                 .type_con(*id)
                 .map_or(0, |decl| decl.ctors.len());
             return Ok(match ctors {
-                1 => unread(closed(cx, &forced, next)?),
-                _ => Layout::None,
+                0 => Layout::None,
+                _ => unread(closed(cx, &forced, next)?),
             });
         }
         Value::Pi(..) | Value::Sort(..) => return Ok(Layout::None),

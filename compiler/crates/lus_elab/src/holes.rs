@@ -1642,8 +1642,6 @@ impl Decide<'_> {
             let depth = Lvl(u32::try_from(names.len()).unwrap_or(u32::MAX));
             this.show_at(cx, depth, &names, ty)
         };
-        let mut code = codes::VALID_FAILS;
-        let mut tag = None;
         let why = match &fails.why {
             Why::Uninit(leaf) => format!("{byte} is `.Uninit`{stands}, and {}", full(leaf)),
             Why::NotFull(leaf, from) => {
@@ -1658,6 +1656,7 @@ impl Decide<'_> {
                     Found::Uninit => "is `.Uninit`".to_string(),
                     Found::Number => "is a number, and a number is no address".to_string(),
                     Found::NotKnown => "is not known to be a piece of an address".to_string(),
+                    Found::Piece => "is a piece of an address".to_string(),
                     Found::OtherPiece => match piece {
                         0 => "is not piece 0 of an address".to_string(),
                         _ => format!("is not piece {piece} of the address of the pieces before it"),
@@ -1692,25 +1691,52 @@ impl Decide<'_> {
             Why::Tracked => {
                 format!("the field `{field}` is tracked, and a token is not made from bytes")
             }
-            Why::Tag(of, under) => {
-                code = codes::NOT_BUILT_YET;
-                let of = part(self, cx, of, under)?;
-                tag = Some(format!(
-                    "the bytes of `{of}`{stands}, a `type` with a tag, are not read yet"
-                ));
-                String::new()
+            Why::NotTag(found) => {
+                let is = match found {
+                    Found::Uninit => "is `.Uninit`",
+                    Found::Piece => "is a piece of an address",
+                    Found::Number | Found::NotKnown | Found::OtherPiece => {
+                        "is not known to be a number"
+                    }
+                };
+                format!(
+                    "{byte} {is}{stands}: the bytes of a tag are `bytes.number`s that make \
+                     the number of one constructor"
+                )
+            }
+            Why::NoConstructor(number, count) => {
+                format!(
+                    "the tag at {byte} is {number}{stands}, and the type has {count} \
+                     constructors, numbered from 0"
+                )
+            }
+            Why::NotZero(found) => {
+                let is = match found {
+                    Found::Uninit => "is `.Uninit`",
+                    Found::Number => "is a number that is not zero",
+                    Found::Piece | Found::OtherPiece => "is a piece of an address",
+                    Found::NotKnown => "is not known to be zero",
+                };
+                format!(
+                    "{byte} {is}{stands}: at a type of one word the bytes are the eight \
+                     pieces of one address, in order, or eight `bytes.number(0)`"
+                )
+            }
+            Why::NotConstructor(value) => {
+                let value = self.show(cx, scope, value)?;
+                format!(
+                    "`{value}` computes to no constructor{stands}, and the bytes of a value \
+                     whose type has a tag are read only where it does"
+                )
             }
             Why::Layout(of, under) => {
                 let of = part(self, cx, of, under)?;
                 format!("the layout of `{of}`{stands} is not known")
             }
         };
-        let message = match (tag, decided) {
-            (Some(tag), _) => tag,
-            (None, true) => format!("these bytes are no value of `{shown}`: {why}"),
-            (None, false) => {
-                format!("these bytes are not known to be a value of `{shown}`: {why}")
-            }
+        let message = match decided {
+            true => format!("these bytes are no value of `{shown}`: {why}"),
+            false => format!("these bytes are not known to be a value of `{shown}`: {why}"),
         };
         let mut data = vec![("type", Data::str(shown)), ("bytes", Data::str(listed))];
         if let Some(byte) = fails.byte {
@@ -1720,7 +1746,7 @@ impl Decide<'_> {
             data.push(("field", Data::str(field)));
         }
         Ok(Box::new(HoleError {
-            code,
+            code: codes::VALID_FAILS,
             message,
             data,
             notes: Vec::new(),

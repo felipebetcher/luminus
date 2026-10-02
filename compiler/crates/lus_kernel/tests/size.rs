@@ -680,24 +680,145 @@ fn a_field_that_is_erased_or_has_no_size_has_no_representation() {
 #[test]
 fn a_type_whose_layout_is_not_stated_has_none() {
     let mut m = Machine::new();
-    // Several constructors: the tag is not laid out here.
-    let boolean = m.fx.b.type_con(m.fx.boolean);
-    assert_eq!(m.laid(boolean), None);
+    // A type of no constructor.
+    let empty = plain_type(&mut m.fx, "Empty", &[]);
+    let empty = m.fx.b.type_con(empty);
+    assert_eq!(m.laid(empty), None);
     // A token, and a record that holds nothing with a size.
     let token = m.fx.b.global(m.fx.token);
     assert_eq!(m.laid(token), None);
     let hollow = m.record("Hollow", &[token]);
     assert_eq!(m.laid(hollow), None);
-    // A record of a type with none has none, and so has an array of it.
+    // A field of no size has no representation. A record of a type with
+    // no layout has none, and so has an array of it.
     let tag = m.unsigned(0);
-    let over = m.record("Over", &[tag, boolean]);
-    assert_eq!(m.laid(over), None);
-    let row = m.array(boolean, 4);
-    assert_eq!(m.laid(row), None);
-    // A function type.
+    let over = m.record("Over", &[tag, hollow]);
+    assert_eq!(m.laid(over), Some((1, 1)));
     let x = m.fx.many("x", tag);
     let function = m.fx.b.pi(&[x], tag);
+    let holds = m.record("Holds", &[tag, function]);
+    assert_eq!(m.laid(holds), None);
+    let row = m.array(function, 4);
+    assert_eq!(m.laid(row), None);
+    // A function type.
     assert_eq!(m.laid(function), None);
+}
+
+#[test]
+fn a_type_whose_constructors_have_no_field_in_the_program_is_the_tag_alone() {
+    // One word at offset 0 that holds the number of the constructor
+    // (`lang.md` section 5).
+    let mut m = Machine::new();
+    let boolean = m.fx.b.type_con(m.fx.boolean);
+    assert_eq!(m.laid(boolean), Some((8, 8)));
+    // A field that is erased has no representation.
+    let word = m.unsigned(3);
+    let ty = plain_type(
+        &mut m.fx,
+        "Decided",
+        &[&[(Mark::Erased, word)], &[(Mark::Erased, word)]],
+    );
+    let decided = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(decided), Some((8, 8)));
+}
+
+#[test]
+fn a_type_with_a_tag_is_the_tag_then_its_largest_constructor() {
+    let mut m = Machine::new();
+    let byte = m.unsigned(0);
+    let half = m.unsigned(2);
+    let word = m.unsigned(3);
+    // The fields start right after the tag where no alignment asks more.
+    let ty = plain_type(
+        &mut m.fx,
+        "Small",
+        &[
+            &[],
+            &[(Mark::Many, byte)],
+            &[(Mark::Many, byte), (Mark::Many, byte)],
+        ],
+    );
+    let small = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(small), Some((16, 8)));
+    // Each constructor is a struct of its own: `(u8, u32)` takes 8 bytes and
+    // `(u64, u8)` takes 16, so the type takes 8 + 16.
+    let ty = plain_type(
+        &mut m.fx,
+        "Mixed",
+        &[
+            &[(Mark::Many, byte), (Mark::Many, half)],
+            &[(Mark::Many, word), (Mark::Many, byte)],
+        ],
+    );
+    let mixed = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(mixed), Some((24, 8)));
+    // A type with a tag in a record and in an array.
+    let pair = m.record("Pair", &[byte, small]);
+    assert_eq!(m.laid(pair), Some((24, 8)));
+    let row = m.array(small, 3);
+    assert_eq!(m.laid(row), Some((48, 8)));
+    // At alignment 1 it keeps its size.
+    let packed = m.unaligned(mixed);
+    assert_eq!(m.laid(packed), Some((24, 1)));
+    // A constructor whose layout is not stated leaves the type with none.
+    let x = m.fx.many("x", byte);
+    let function = m.fx.b.pi(&[x], byte);
+    let ty = plain_type(&mut m.fx, "Calls", &[&[], &[(Mark::Many, function)]]);
+    let calls = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(calls), None);
+}
+
+#[test]
+fn two_constructors_one_empty_and_one_with_one_address_are_one_word() {
+    let mut m = Machine::new();
+    let word = m.unsigned(3);
+    let at = m.reference(word);
+    let token = m.fx.b.global(m.fx.token);
+    // In either order, and with fields that have no representation beside
+    // the address.
+    let ty = plain_type(&mut m.fx, "Maybe", &[&[], &[(Mark::Many, at)]]);
+    let maybe = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(maybe), Some((8, 8)));
+    let ty = plain_type(
+        &mut m.fx,
+        "Owned",
+        &[
+            &[(Mark::Erased, word), (Mark::Many, at), (Mark::One, token)],
+            &[(Mark::Erased, word)],
+        ],
+    );
+    let owned = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(owned), Some((8, 8)));
+    // The one leaf is read through a record.
+    let held = m.record("Held", &[at]);
+    let ty = plain_type(&mut m.fx, "Deep", &[&[], &[(Mark::Many, held)]]);
+    let deep = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(deep), Some((8, 8)));
+    // Every other type has a tag: a leaf that is no address, two leaves,
+    // an address in each constructor, three constructors.
+    let ty = plain_type(&mut m.fx, "Number", &[&[], &[(Mark::Many, word)]]);
+    let number = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(number), Some((16, 8)));
+    let ty = plain_type(
+        &mut m.fx,
+        "Two",
+        &[&[], &[(Mark::Many, at), (Mark::Many, at)]],
+    );
+    let two = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(two), Some((24, 8)));
+    let ty = plain_type(
+        &mut m.fx,
+        "Either",
+        &[&[(Mark::Many, at)], &[(Mark::Many, at)]],
+    );
+    let either = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(either), Some((16, 8)));
+    let ty = plain_type(&mut m.fx, "Three", &[&[], &[(Mark::Many, at)], &[]]);
+    let three = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(three), Some((16, 8)));
+    let ty = plain_type(&mut m.fx, "Nested", &[&[], &[(Mark::Many, maybe)]]);
+    let nested = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(nested), Some((16, 8)));
 }
 
 #[test]
@@ -768,10 +889,10 @@ fn the_size_and_the_alignment_of_any_other_type_are_atoms() {
     let many = m.fx.b.sort_of(SortClass::Many);
     let nat = m.fx.nat_ty();
     let scope = [many, nat];
-    let boolean = m.fx.b.type_con(m.fx.boolean);
+    let token = m.fx.b.global(m.fx.token);
     let t = m.fx.var(1);
     let at = m.reference(t);
-    for ty in [t, at, boolean] {
+    for ty in [t, at, token] {
         for measure in [m.size, m.align] {
             let measured = m.fx.call(measure, &[ty]);
             let problem = m.reads(&scope, measured, 8);
