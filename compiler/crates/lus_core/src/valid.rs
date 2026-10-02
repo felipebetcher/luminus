@@ -1180,11 +1180,8 @@ impl Judge<'_> {
             }
             _ => {}
         }
-        // A value that is not written out is read as its type is laid. No
-        // bytes are known of a field with no representation.
-        if laid.never.is_some() {
-            return Ok(false);
-        }
+        // A value that is not written out is read as its type is laid: a
+        // field that is erased or tracked has no bytes.
         // The pieces are those of the value where the value is the address,
         // and those of the address it holds where one stands in a field.
         let whole = matches!(laid.runs.as_slice(), [only] if only.need == Need::Address);

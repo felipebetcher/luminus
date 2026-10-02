@@ -4526,25 +4526,40 @@ is:
 - at a `type` with a tag (section 5), when the bytes of the tag are
   `bytes.number`s that make the number of one of its constructors, in the
   byte order of the target, and the bytes of the fields of that constructor
-  are `Valid`. Every other byte is free: the padding after the tag, the
+  are `Valid`. Every target the compiler has puts the lowest byte first.
+  Every other byte is free: the padding after the tag, the
   padding of that constructor, and what the largest constructor has past
   it. So the tag is read from closed numbers: bytes that are full and whose
-  numbers are not known choose no constructor, and fail the hole;
+  numbers are not known choose no constructor, and fail the hole. A
+  constructor with a field that is erased or tracked is chosen by no bytes:
+  the hole fails at its number, and names the field. The other
+  constructors are chosen as ever;
 - at a type of the one-word shape of section 5, when the bytes are the
-  eight pieces of one address, in order, or eight `bytes.number(0)`;
+  eight pieces of one address, in order, or eight `bytes.number(0)`. Each
+  of the two fails where its constructor has a field that is erased or
+  tracked;
 - at `Unaligned(T)`, when they are `Valid` at `T`;
 - at a function type, never: no bytes are a code address;
 - at a type whose layout is not known, a type variable, it is not decided.
 
 `to_bytes(value)` with `value: T` is `Valid` at `T`, and `from_bytes` of it is
-`value`. At another type the rules above are read on the bytes as far as they
+`value`. Where a constructor of `T`, or of a type with a tag that `T` holds,
+has a field that is erased or tracked, the bytes are read instead, and are
+`Valid` where `value` computes to another constructor. At another type the
+rules above are read on the bytes as far as they
 are known: on `to_bytes(value)` byte by byte, by the layout of the type of
 `value`. The bytes of a field of `value` that is an address are the eight
-pieces of that address, and the bytes of its padding are `.Uninit`. The
+pieces of that address, and the bytes of its padding are `.Uninit`. A field
+of `value` that is erased or tracked has no bytes, as in its layout. A
+`value` that is a written tuple or constructor is read field by field. The
 bytes of a `value` whose type has a tag are known where `value` computes to
 a constructor: the tag is the bytes of its number, the fields are read by
 the layout of that constructor, and every other byte is `.Uninit`. Where it
-does not compute to one, no rule reads its bytes at another type. A byte
+does not compute to one, no rule reads its bytes at another type. The bytes
+of a `value` of the one-word shape are the eight pieces of its address where
+it computes to the constructor that holds one, eight `bytes.number(0)` where
+it computes to the other, and eight full bytes of no known number where it
+computes to neither. A byte
 that no rule reads fails the hole, and the error names it.
 
 **The length.** The hole owes `Eq(length(bytes), size(T))` first, a goal of

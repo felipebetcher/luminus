@@ -725,6 +725,14 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **What a smaller constructor leaves is free.** Nothing reads those bytes: a `match` reads the fields of the constructor the tag names. So `.Uninit` there is a value, as padding is.
 
+**A constructor with an erased or a tracked field is chosen by no bytes, and the others still are.** Bytes that name it would build its proof or its token. Bytes that name another constructor build none, so `Maybe(P)` read from a tag is `.No` and never `.Yes`. For the same reason `to_bytes(value)` at the type of `value` is read by its tag where the type has such a constructor: the value has to compute to another one. Rejected: failing the whole type, as a type with one constructor fails, which refuses an `Option` of a token read as `.None`; and accepting `to_bytes(value)` at its own type whatever `value` is, which is sound, and is refused today for a type with one constructor, so the two would differ.
+
+**The tag is read lowest byte first.** Every target the compiler has is little-endian, and the checker has no target of its own. A big-endian target is a change of this rule and of the checker with it. Rejected: leaving the order open in the checker, which then reads no tag.
+
+**An erased or a tracked field of a value has no bytes.** `to_bytes(value)` is the bytes of the layout, and the layout has no place for the field. So a record that carries a proof is written out, or read as integers, as the record without it. At its own type the bytes are still refused: reading them back would build the proof. Rejected: no rule reads the bytes of such a value, which keeps a record with a ghost field from being copied out as bytes.
+
+**The word of a one-word type that is not known is full.** It is an address or zero, and both are full bytes, so it reads as a `u64`. It is not known to be an address, so it does not read as a `Ref`. Rejected: no rule reads it, as for a type with a tag, where the constructor chooses which bytes are `.Uninit`; here no byte ever is.
+
 ### 3.6 Depth
 
 **The level of an invariant is above the depth of its content, and the checker computes the depth.** Levels keep a content from opening the invariant that holds it. PulseCore has a scheme by levels, mechanized. Verus avoids the paradox by having no closure in erased code. A `Trade` is one, so it counts in the depth. Without the premise on depth the rules prove `False`: the model has that proof, so the premise is needed and not only enough. Rejected: a level written by hand, with the rule of one more for each nesting.

@@ -722,3 +722,19 @@ fn an_address_in_a_constructor_keeps_its_pieces() {
     let bytes = fx.bytes_of(ty, item);
     fx.no(record, bytes);
 }
+
+/// A field that is erased has no bytes: the bytes of a value that holds one
+/// are those of its other fields, at any type but its own.
+#[test]
+fn an_erased_field_of_a_value_has_no_bytes() {
+    let mut fx = Fx::new();
+    let word = fx.m.u64_ty;
+    let held = fx.m.b.binder(Mark::Many, "held", word);
+    let ghost = fx.m.b.erased("ghost", fx.byte_ty);
+    let ty = fx.m.b.tuple_ty(&[held, ghost]);
+    let item = fx.m.b.declare("proved", ty);
+    let item = fx.m.b.global(item);
+    let bytes = fx.bytes_of(ty, item);
+    fx.yes(word, bytes);
+    fx.no(ty, bytes);
+}

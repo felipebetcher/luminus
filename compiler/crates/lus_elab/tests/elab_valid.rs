@@ -929,3 +929,20 @@ fn the_bytes_of_a_value_of_one_word_are_its_address_or_zero() {
         &["byte 0 is not known to be a piece of an address"],
     );
 }
+
+/// A field that is erased or tracked has no bytes: the bytes of a value
+/// that holds one are those of its other fields, at any type but its own.
+#[test]
+fn an_erased_field_of_a_value_has_no_bytes() {
+    accepted("item: Proved", "u64", "bytes.to_bytes(item)");
+    accepted(
+        "at: Ref(u64), item: 0 Held(at)",
+        "Array(u16, 4)",
+        "bytes.to_bytes(item)",
+    );
+    accepted(
+        "n: u8, small: Lt(nat(n), 10)",
+        "(tag: u64, n: u8)",
+        "bytes.to_bytes(Checked.Sure(n, small = small))",
+    );
+}

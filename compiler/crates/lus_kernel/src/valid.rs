@@ -156,6 +156,9 @@ struct Asked {
     /// True once a part of the type was met that no bytes make: a field
     /// that is erased or tracked, a function type.
     never: bool,
+    /// True where the bytes of a value are laid, and none are made: a field
+    /// that is erased or tracked has no bytes, and is passed over.
+    laid: bool,
 }
 
 /// Adds to `out` what the type `ty`, whose first byte is byte `base`, asks
@@ -288,7 +291,10 @@ fn several(
     let mut alternatives = Vec::with_capacity(ctors.len());
     for &ctor in ctors {
         let (list, types) = ctor_types(kernel, cx, params, ctor)?;
-        let mut asked = Asked::default();
+        let mut asked = Asked {
+            laid: out.laid,
+            ..Asked::default()
+        };
         let start = base.saturating_add(fields_at);
         if record(kernel, cx, &list, &types, start, depth, &mut asked)? {
             alternatives.push(Some(asked.leaves));
@@ -347,7 +353,8 @@ fn elements(
 
 /// The fields of a record, each at the offset the layout of section 5 gives
 /// it. A field that is erased or tracked is not made from bytes: no bytes
-/// are a value of the record.
+/// are a value of the record. Where the bytes of a value are laid, such a
+/// field has none.
 fn record(
     kernel: &mut Kernel,
     cx: &Context,
@@ -365,11 +372,11 @@ fn record(
             ty: field.clone(),
             definition: None,
         });
-        if erased {
+        if erased && !out.laid {
             out.never = true;
             return Ok(false);
         }
-        if size::no_size(kernel, &inner, field, &[])? {
+        if erased || size::no_size(kernel, &inner, field, &[])? {
             continue;
         }
         let Some(held) = size::layout_as_written(kernel, &inner, field)? else {
@@ -924,7 +931,10 @@ fn as_laid(
     item: &Value,
     size: usize,
 ) -> Result<Option<Vec<Cell>>, Refusal> {
-    let mut held = Asked::default();
+    let mut held = Asked {
+        laid: true,
+        ..Asked::default()
+    };
     if !leaves(kernel, cx, of, 0, DEPTH, &mut held)? {
         return Ok(None);
     }
