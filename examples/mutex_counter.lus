@@ -86,11 +86,10 @@ main = function (host: Host) -> (host) {
     mutex.cancel(flag = flag.ref, shared = fact);
     // What the mutex protected holds the value of the counter, which only
     // the branch has: it leaves the branch in its value (lang.md 2.6).
-    freed = match flag == 0 {
+    (inner = (value = total)) = match flag == 0 {
         .Yes { mutex.was_free() }
         .No { match abort(status = 1) { } }
     };
-    (inner = (value = total)) = freed;
     invariant.give_mask();
     exit(status = counter);
 };

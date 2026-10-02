@@ -1115,3 +1115,50 @@ pub through = function (start: u64) -> u64 {
     assert!(out.is_empty(), "{out}");
     assert!(dump.contains("kept: * u64"), "{dump}");
 }
+
+// ---- a block that is the value of a pattern binding -----------------------------
+
+/// A `match` that is the whole value of a binding runs before the pattern
+/// takes its value apart, so a branch that never returns leaves nothing to
+/// the rest of the block, as under a plain name (`lang.md` 2.6 and 2.7).
+#[test]
+fn a_pattern_binds_a_match_whose_other_branch_never_returns() {
+    let text = "\
+(Host, abort, exit) = std.effects;
+pair = function (n: u64) -> (a: u64, b: u64) { (a = n, b = n) };
+main = function (host: Host) -> (host) {
+    n: u64 = 3;
+    (a = x) = match lt(a = n, b = 9) {
+        .Yes { pair(n) }
+        .No { match abort(status = 1) { } }
+    };
+    exit(status = x);
+};
+";
+    let (status, out, _) = check_on_the_library("pattern_over_match", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+}
+
+/// The same with an `else`: its branches run after the `match` gave its
+/// value.
+#[test]
+fn a_pattern_with_exits_binds_a_match_whose_other_branch_never_returns() {
+    let text = "\
+(Host, abort, exit) = std.effects;
+find = function (n: u64) -> Option(u64) { .Some(value = n) };
+main = function (host: Host) -> (host) {
+    n: u64 = 3;
+    .Some(value = x) = match lt(a = n, b = 9) {
+        .Yes { find(n) }
+        .No { match abort(status = 1) { } }
+    } else {
+        .None { match abort(status = 2) { } }
+    };
+    exit(status = x);
+};
+";
+    let (status, out, _) = check_on_the_library("pattern_with_exits_over_match", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+}
