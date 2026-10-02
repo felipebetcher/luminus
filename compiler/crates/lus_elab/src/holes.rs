@@ -654,6 +654,10 @@ struct Scope {
     written: Value,
     /// How many binders that type stands under.
     arity: Lvl,
+    /// Whether who decides the goal writes the lambda over the parameters
+    /// of a goal that is a function type: a proof of the closure may then
+    /// stand under them.
+    opened: bool,
     /// Every fact in scope: those of the scope of the hole, then the
     /// parameters of a goal that is a function type.
     facts: Vec<Fact>,
@@ -793,21 +797,23 @@ impl Decide<'_> {
             Some(Shape::Equality { ty, left, right }) => {
                 self.equality_hole(cx, levels, &scope, (&ty, &left, &right), parts)?
             }
-            Some(Shape::NotEquality) => match self.not_equality_hole(cx, levels, &scope, parts)? {
-                Some(value) => Ok(value),
-                None => Err(Box::new(HoleError {
-                    code: codes::EQUALITY_HOLE_FAILS,
-                    message: "this hole has to refute an equality, and congruence \
+            Some(Shape::NotEquality) => {
+                match self.not_equality_hole(cx, levels, &scope, parts, site)? {
+                    Some(value) => Ok(value),
+                    None => Err(Box::new(HoleError {
+                        code: codes::EQUALITY_HOLE_FAILS,
+                        message: "this hole has to refute an equality, and congruence \
                           closure proves no difference"
-                        .to_string(),
-                    data: Vec::new(),
-                    notes: vec![
-                        "a `Not` of an equality between terms that are not `Nat` is \
-                     proved by a lemma (`lang.md` 3.2)"
                             .to_string(),
-                    ],
-                })),
-            },
+                        data: Vec::new(),
+                        notes: vec![
+                            "a `Not` of an equality between terms that are not `Nat` is \
+                     proved by a lemma (`lang.md` 3.2)"
+                                .to_string(),
+                        ],
+                    })),
+                }
+            }
             Some(Shape::NoSize(ty)) => self.no_size_hole(cx, levels, &scope, &ty, closed)?,
             Some(Shape::Splits(ty)) => self.splits_hole(cx, levels, &scope, &ty, closed)?,
             Some(Shape::Lex(args)) => self.lex_hole(cx, levels, &scope, &args, closed)?,
@@ -884,6 +890,7 @@ impl Decide<'_> {
             goal: written.clone(),
             written,
             arity,
+            opened: false,
             facts: Vec::new(),
             held: 0,
             set_aside: Vec::new(),
@@ -1131,42 +1138,50 @@ impl Decide<'_> {
     /// proposition, bringing each one into the scope.
     fn under_the_parameters(&self, cx: &mut Cx, scope: &mut Scope) -> Result<(), CoreError> {
         for _ in 0..MAX_TELESCOPES {
-            if shape_of(cx, &scope.goal, 0)?.is_some() {
+            if shape_of(cx, &scope.goal, 0)?.is_some() || !self.under_one_telescope(cx, scope)? {
                 return Ok(());
             }
-            let Value::Pi(closure, _) = force_at_with(cx, scope.goal.clone(), 0, Unfolding::Yes)?
-            else {
-                return Ok(());
-            };
-            let count = cx.store().telescope_len(closure.telescope);
-            let fresh: Vec<Value> = (0..count)
-                .map(|at| Value::var(Lvl(scope.depth.0.saturating_add(at))))
-                .collect();
-            let binders = open_telescope(cx, &closure, &fresh, 0)?;
-            for (at, binder) in binders.iter().enumerate() {
-                let level = Lvl(scope.depth.0.saturating_add(u32::try_from(at).unwrap_or(0)));
-                scope.names.push(binder.name);
-                scope.marks.push(binder.mark);
-                scope.types.push(binder.ty.clone());
-                if decides_a_hole(cx, &binder.ty, 0).is_none() {
-                    continue;
-                }
-                let Some(ix) = level.to_index(Lvl(scope.depth.0.saturating_add(count))) else {
-                    continue;
-                };
-                let term = cx.store_mut().add(Term::Var(ix), Origin::CHECKER);
-                scope.facts.push(Fact {
-                    text: self.text_of(binder.name),
-                    term,
-                    value: Value::var(level),
-                    ty: binder.ty.clone(),
-                    local: None,
-                });
-            }
-            scope.goal = close_body(cx, &closure, &fresh, 0)?;
-            scope.depth = Lvl(scope.depth.0.saturating_add(count));
         }
         Ok(())
+    }
+
+    /// Opens the goal where it is a function type: its parameters are
+    /// binders of the scope, the ones that are goal forms are hypotheses,
+    /// and the goal is its result. `false` where the goal is no function
+    /// type.
+    fn under_one_telescope(&self, cx: &mut Cx, scope: &mut Scope) -> Result<bool, CoreError> {
+        let Value::Pi(closure, _) = force_at_with(cx, scope.goal.clone(), 0, Unfolding::Yes)?
+        else {
+            return Ok(false);
+        };
+        let count = cx.store().telescope_len(closure.telescope);
+        let fresh: Vec<Value> = (0..count)
+            .map(|at| Value::var(Lvl(scope.depth.0.saturating_add(at))))
+            .collect();
+        let binders = open_telescope(cx, &closure, &fresh, 0)?;
+        for (at, binder) in binders.iter().enumerate() {
+            let level = Lvl(scope.depth.0.saturating_add(u32::try_from(at).unwrap_or(0)));
+            scope.names.push(binder.name);
+            scope.marks.push(binder.mark);
+            scope.types.push(binder.ty.clone());
+            if decides_a_hole(cx, &binder.ty, 0).is_none() {
+                continue;
+            }
+            let Some(ix) = level.to_index(Lvl(scope.depth.0.saturating_add(count))) else {
+                continue;
+            };
+            let term = cx.store_mut().add(Term::Var(ix), Origin::CHECKER);
+            scope.facts.push(Fact {
+                text: self.text_of(binder.name),
+                term,
+                value: Value::var(level),
+                ty: binder.ty.clone(),
+                local: None,
+            });
+        }
+        scope.goal = close_body(cx, &closure, &fresh, 0)?;
+        scope.depth = Lvl(scope.depth.0.saturating_add(count));
+        Ok(true)
     }
 
     // ---- the three procedures ------------------------------------------------
@@ -1423,7 +1438,18 @@ impl Decide<'_> {
             && let Some(absurd) = self.constructors_of_the_closure(cx, levels, scope, &mut run)?
         {
             let arity = u32::try_from(parts.names.len()).unwrap_or(u32::MAX);
-            if scope.depth == Lvl(arity) {
+            if scope.depth == Lvl(arity) || scope.opened {
+                let stated = equation(cx, ty, left, right);
+                return Ok(Some(Ok(no_branch(cx, scope.depth, absurd, &stated)?)));
+            }
+        }
+        // A hypothesis that two values differ, whose two sides this closure
+        // makes equal, is a contradiction (`lang.md` 3.2).
+        if !run.closure.same(from, to)
+            && let Some(absurd) = self.differences_of_the_closure(cx, levels, scope, &mut run)?
+        {
+            let arity = u32::try_from(parts.names.len()).unwrap_or(u32::MAX);
+            if scope.depth == Lvl(arity) || scope.opened {
                 let stated = equation(cx, ty, left, right);
                 return Ok(Some(Ok(no_branch(cx, scope.depth, absurd, &stated)?)));
             }
@@ -1443,7 +1469,7 @@ impl Decide<'_> {
             // that is a function type to an equality would need the
             // parameters of that type as well, which nothing writes.
             let arity = u32::try_from(parts.names.len()).unwrap_or(u32::MAX);
-            if scope.depth == Lvl(arity)
+            if (scope.depth == Lvl(arity) || scope.opened)
                 && self.proves_at(cx, levels, &mut run, term, (ty, left, right))?
             {
                 return Ok(Some(Ok(term)));
@@ -5366,7 +5392,21 @@ impl Decide<'_> {
                 let goal = scope.goal.clone();
                 match self.by_a_contradiction(cx, scope, &goal, parts)? {
                     Some(term) => Ok(under_the_binders(cx, parts, term)?),
-                    None => Err(why),
+                    None => {
+                        // The goal `Empty` itself is read by 3.2 too: a
+                        // hypothesis that two values differ, whose sides
+                        // the closure makes equal, proves it.
+                        let forced = force_at_with(cx, goal.clone(), 0, Unfolding::Yes)?;
+                        let arity = u32::try_from(parts.names.len()).unwrap_or(u32::MAX);
+                        let found = match is_empty_type(cx, &forced) && scope.depth == Lvl(arity) {
+                            true => self.by_a_difference(cx, levels, scope, parts)?,
+                            false => None,
+                        };
+                        match found {
+                            Some(term) => Ok(under_the_binders(cx, parts, term)?),
+                            None => Err(why),
+                        }
+                    }
                 }
             }
         })
@@ -5974,110 +6014,193 @@ fn constructed_type(
 }
 
 impl Decide<'_> {
-    /// A goal `Not(Eq(T, a, b))` at a type that is no number, where a
-    /// hypothesis in scope says that the two differ (`lang.md` 3.2): the
-    /// hypothesis is the proof, and where it says `Not(Eq(T, b, a))` the
-    /// proof is the hypothesis after `sym`.
+    /// A goal `Not(Eq(T, a, b))` at a type that is no number
+    /// (`lang.md` 3.2). It is a function type from the equation to `Empty`,
+    /// so it is decided under its parameter: with `Eq(T, a, b)` among the
+    /// hypotheses, a hypothesis `Not(Eq(T, c, d))` whose two sides the
+    /// closure makes equal gives `Empty`. The proof is the function of the
+    /// equation that applies that hypothesis to the chain of the closure.
     fn not_equality_hole(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        read: &Scope,
+        parts: &Parts,
+        site: Option<&HoleSite>,
+    ) -> Result<Option<Value>, CoreError> {
+        // Only a hypothesis that two values differ refutes an equation.
+        let mut any = false;
+        for fact in &read.facts {
+            if differing(cx, &fact.ty)?.is_some() {
+                any = true;
+                break;
+            }
+        }
+        if !any {
+            return Ok(None);
+        }
+        // The scope is read again, to be opened under the parameter.
+        let mut scope = self.scope(cx, parts, site)?;
+        self.content_steps(cx, levels, &mut scope)?;
+        let outer = scope.depth;
+        let held = scope.facts.len();
+        if !self.under_one_telescope(cx, &mut scope)? {
+            return Ok(None);
+        }
+        scope.opened = true;
+        // The proofs of the hypotheses were written under the binders of
+        // the metavariable: the closure names them under the parameter too.
+        for at in 0..held {
+            let Some(value) = scope.facts.get(at).map(|fact| fact.value.clone()) else {
+                continue;
+            };
+            let term = quote(cx, scope.depth, &value, QuoteMode::Folded)?;
+            if let Some(fact) = scope.facts.get_mut(at) {
+                fact.term = term;
+            }
+        }
+        let Some(mut term) = self.by_a_difference(cx, levels, &scope, parts)? else {
+            return Ok(None);
+        };
+        // The proof stands under the parameters of the goal: one lambda
+        // over them, each type written under the ones before it.
+        let mut binders = Vec::new();
+        for at in outer.0..scope.depth.0 {
+            let (Some(name), Some(ty)) = (
+                scope.names.get(at as usize).copied(),
+                scope.types.get(at as usize).cloned(),
+            ) else {
+                return Ok(None);
+            };
+            let ty = quote(cx, Lvl(at), &ty, QuoteMode::Folded)?;
+            binders.push(Binder::new(name, ty, Written::None, false));
+        }
+        if !binders.is_empty() {
+            let telescope = cx.store_mut().add_telescope(&binders);
+            term = cx
+                .store_mut()
+                .add(Term::Lam(telescope, term), Origin::CHECKER);
+        }
+        Ok(Some(under_the_binders(cx, parts, term)?))
+    }
+
+    /// A proof of `Empty` under the binders of the scope, from a
+    /// hypothesis `Not(Eq(T, c, d))` whose two sides the closure proves
+    /// equal: the hypothesis applied to that proof (`lang.md` 3.2).
+    fn by_a_difference(
         &self,
         cx: &mut Cx,
         levels: &mut LevelGraph,
         scope: &Scope,
         parts: &Parts,
-    ) -> Result<Option<Value>, CoreError> {
-        let builtins = *cx.signature().builtins();
-        let Some((ty, left, right)) = differing(cx, &scope.goal)? else {
-            return Ok(None);
-        };
-        let at = ConvAt {
-            depth: scope.depth,
-            mode: ConvMode::Full,
-            origin: Origin::CHECKER,
-        };
-        // The same goal with its two sides turned.
-        let turned = match (builtins.not, builtins.eq) {
-            (Some(not), Some(eq)) => {
-                let head = cx.store_mut().add(Term::Global(not), Origin::CHECKER);
-                let not = eval_at(cx, &Env::empty(), head, 0)?;
-                let sides = Value::TypeCon(
-                    eq,
-                    Args::from(vec![ty.clone(), right.clone(), left.clone()]),
-                );
-                Some(lus_core::eval::apply(cx, not, Args::from(vec![sides]))?)
-            }
-            _ => None,
-        };
-        let mut found = None;
+    ) -> Result<Option<TermId>, CoreError> {
         for fact in &scope.facts {
-            if convert(cx, levels, at, &fact.ty, &scope.goal, &mut NoSolving)?.is_equal() {
-                found = Some(quote(cx, scope.depth, &fact.value, QuoteMode::Folded)?);
-                break;
-            }
-            let (Some(sym), Some(turned)) = (builtins.sym, &turned) else {
+            let Some((ty, left, right)) = differing(cx, &fact.ty)? else {
                 continue;
             };
-            if convert(cx, levels, at, &fact.ty, turned, &mut NoSolving)?.is_equal() {
-                // function (e: Eq(T, a, b)) { fact(sym(T, a, b, e)) }
-                let whole = Value::TypeCon(
-                    builtins.eq.ok_or(CoreError::BadId)?,
-                    Args::from(vec![ty.clone(), left.clone(), right.clone()]),
-                );
-                let binder = quote(cx, scope.depth, &whole, QuoteMode::Folded)?;
-                let under = Lvl(scope.depth.0.saturating_add(1));
-                let ty_term = quote(cx, under, &ty, QuoteMode::Folded)?;
-                let left_term = quote(cx, under, &left, QuoteMode::Folded)?;
-                let right_term = quote(cx, under, &right, QuoteMode::Folded)?;
-                let hypothesis = quote(cx, under, &fact.value, QuoteMode::Folded)?;
-                let bound = cx.store_mut().add(Term::Var(Ix(0)), Origin::CHECKER);
-                let head = cx.store_mut().add(Term::Global(sym), Origin::CHECKER);
-                let args = cx
-                    .store_mut()
-                    .add_terms(&[ty_term, left_term, right_term, bound]);
-                let turned = cx.store_mut().add(Term::App(head, args), Origin::CHECKER);
-                let args = cx.store_mut().add_terms(&[turned]);
-                let body = cx
-                    .store_mut()
-                    .add(Term::App(hypothesis, args), Origin::CHECKER);
-                let telescope = cx.store_mut().add_telescope(&[Binder::new(
-                    NO_NAME,
-                    binder,
-                    Written::None,
-                    false,
-                )]);
-                found = Some(
-                    cx.store_mut()
-                        .add(Term::Lam(telescope, body), Origin::CHECKER),
-                );
-                break;
-            }
+            let noted = scope.notes.borrow().len();
+            let proved = self.equality_proof(cx, levels, scope, (&ty, &left, &right), parts)?;
+            let Ok(same) = proved else {
+                // What a reading that proved nothing met says nothing of
+                // the goal of the hole. The one closure read every
+                // hypothesis, so the others say no more.
+                scope.notes.borrow_mut().truncate(noted);
+                return Ok(None);
+            };
+            // The closure answered with the two sides equal, or with the
+            // `match` on a contradiction, at the type of the equation.
+            let hypothesis = quote(cx, scope.depth, &fact.value, QuoteMode::Folded)?;
+            let args = cx.store_mut().add_terms(&[same]);
+            return Ok(Some(
+                cx.store_mut()
+                    .add(Term::App(hypothesis, args), Origin::CHECKER),
+            ));
         }
-        let Some(term) = found else {
-            return Ok(None);
-        };
-        // The metavariable stands for a function of its binders, so the
-        // term goes under a lambda over them.
-        let term = match parts.telescope {
-            Some(telescope) if !parts.names.is_empty() => cx
-                .store_mut()
-                .add(Term::Lam(telescope, term), Origin::CHECKER),
-            _ => term,
-        };
-        Ok(Some(eval_at(cx, &Env::empty(), term, 0)?))
+        Ok(None)
+    }
+
+    /// The proof of `Empty` from a hypothesis `Not(Eq(T, c, d))` in scope
+    /// whose two sides one closure makes equal: the hypothesis applied to
+    /// the chain of the closure between them.
+    fn differences_of_the_closure(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        run: &mut Run,
+    ) -> Result<Option<TermId>, CoreError> {
+        for fact in &scope.facts {
+            let Some((ty, left, right)) = differing(cx, &fact.ty)? else {
+                continue;
+            };
+            let (Some(one), Some(two)) = (
+                run.add(cx, levels, run.depth, &left)?,
+                run.add(cx, levels, run.depth, &right)?,
+            ) else {
+                continue;
+            };
+            if !run.closure.same(one, two) {
+                continue;
+            }
+            let Some(same) = proof(
+                cx,
+                &mut run.closure,
+                &run.terms,
+                &run.reasons,
+                one,
+                two,
+                scope.depth,
+            )?
+            else {
+                continue;
+            };
+            if !self.proves_at(cx, levels, run, same, (&ty, &left, &right))? {
+                continue;
+            }
+            let hypothesis = quote(cx, scope.depth, &fact.value, QuoteMode::Folded)?;
+            let args = cx.store_mut().add_terms(&[same]);
+            return Ok(Some(
+                cx.store_mut()
+                    .add(Term::App(hypothesis, args), Origin::CHECKER),
+            ));
+        }
+        Ok(None)
     }
 }
 
-/// The type and the two sides of `Not(Eq(T, a, b))`, where a type is one.
+/// The type and the two sides of `Not(Eq(T, a, b))`, where a type is one:
+/// written with `Not`, or as the function type from the equation to
+/// `Empty` that `Not` is.
 fn differing(cx: &mut Cx, ty: &Value) -> Result<Option<(Value, Value, Value)>, CoreError> {
     let builtins = *cx.signature().builtins();
     let folded = force_at_with(cx, ty.clone(), 0, Unfolding::No)?;
-    let Some((id, args)) = global_call(&folded) else {
-        return Ok(None);
+    let inner = match global_call(&folded) {
+        Some((id, args)) if builtins.not == Some(id) => args.first().cloned(),
+        _ => None,
     };
-    if builtins.not != Some(id) {
-        return Ok(None);
-    }
-    let Some(inner) = args.first().cloned() else {
-        return Ok(None);
+    let inner = match inner {
+        Some(inner) => inner,
+        None => {
+            let Value::Pi(closure, _) = force_at_with(cx, folded, 0, Unfolding::Yes)? else {
+                return Ok(None);
+            };
+            if cx.store().telescope_len(closure.telescope) != 1 {
+                return Ok(None);
+            }
+            // The result says nothing of the proof it takes, so any value
+            // stands for it.
+            let fresh = [Value::var(Lvl(1 << 30))];
+            let binders = open_telescope(cx, &closure, &fresh, 0)?;
+            let result = close_body(cx, &closure, &fresh, 0)?;
+            let result = force_at_with(cx, result, 0, Unfolding::Yes)?;
+            if !is_empty_type(cx, &result) {
+                return Ok(None);
+            }
+            match binders.first() {
+                Some(binder) => binder.ty.clone(),
+                None => return Ok(None),
+            }
+        }
     };
     let Value::TypeCon(eq, sides) = force_at_with(cx, inner, 0, Unfolding::Yes)? else {
         return Ok(None);

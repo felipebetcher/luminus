@@ -198,6 +198,8 @@ pub enum Kind {
     Pair {
         /// Which fact.
         fact: crate::facts::PairFact,
+        /// What the fact speaks of.
+        of: Vec<Value>,
         /// The two tokens.
         left: Token,
         /// The second.
@@ -355,6 +357,12 @@ fn moved(ctx: &mut Ctx, made: Move, expected: &Value, body: Rest<'_>, moves: u32
     // move stands further in, or nowhere.
     let depth = ctx.depth();
     if made.tokens().iter().any(|token| token.root >= depth) {
+        // A fact of two tokens that cannot be stated where they stand is
+        // not stated: the statement is read again without it.
+        if let Kind::Pair { fact, of, .. } = &made.kind {
+            crate::facts::decline(ctx, *fact, of);
+            return retried_at(ctx, expected, body, moves);
+        }
         return Err(ElabError::Move(Box::new(made)));
     }
     // A move on what a read through a `Frozen` gave cuts it: the read is
@@ -422,9 +430,12 @@ fn write_move(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> E
             split(ctx, made, token, Some((part, rest)), expected, body)
         }
         Kind::Join { left, right } => join(ctx, made, left, right, expected, body),
-        Kind::Pair { fact, left, right } => {
-            crate::facts::state_pair(ctx, made.at, *fact, (left, right), expected, body)
-        }
+        Kind::Pair {
+            fact,
+            of,
+            left,
+            right,
+        } => crate::facts::state_pair(ctx, made.at, *fact, (left, right), of, expected, body),
         Kind::Spread { token } => {
             let spread = ctx.cx().signature().builtins().spread;
             one_token(ctx, made, token, (spread, "spread"), &[], expected, body)

@@ -11,9 +11,6 @@
 //! token that a write or a move gives back at the same address says nothing
 //! new of where it is placed.
 
-use std::collections::BTreeMap;
-use std::rc::Rc;
-
 use lus_core::arith::layout::{Layout, layout};
 use lus_core::arith::rational::Rational;
 use lus_core::class::Class4;
@@ -87,11 +84,10 @@ pub struct Declared {
     /// what a call that states a fact gives, or what `thaw` gives.
     quiet: bool,
     /// The pairs of tokens a fact was not stated of, since what it asks is
-    /// not decided: the two locals and the function.
-    declined_pairs: Vec<(u64, u64, GlobalId)>,
-    /// The variables that the type of a hypothesis names, by which local of
-    /// the run it is.
-    named: BTreeMap<u64, Rc<[Lvl]>>,
+    /// not decided: the body they stand in, the function and what the fact
+    /// speaks of. A statement that is elaborated again brings its tokens
+    /// into scope as new locals, so a pair is known by what it speaks of.
+    declined_pairs: Vec<(Option<u64>, GlobalId, Vec<Value>)>,
 }
 
 /// One fact that was stated: the token its call gave back, which is in
@@ -660,7 +656,6 @@ impl PairFact {
 struct Held {
     root: Lvl,
     steps: Vec<(u32, Name)>,
-    pushed: u64,
     cell: Value,
     at: Value,
     content: Value,
@@ -694,7 +689,6 @@ fn accesses(ctx: &mut Ctx) -> Elab<Vec<Held>> {
         if local.sym.is_some() && !token.steps.is_empty() {
             continue;
         }
-        let pushed = local.pushed();
         let Some(args) = arguments_of(ctx, &token.ty, access, 4)? else {
             continue;
         };
@@ -709,7 +703,6 @@ fn accesses(ctx: &mut Ctx) -> Elab<Vec<Held>> {
         found.push(Held {
             root: token.root,
             steps: token.steps,
-            pushed,
             cell: cell.clone(),
             at: at.clone(),
             content: content.clone(),
@@ -772,7 +765,7 @@ fn levels_of(ctx: &mut Ctx, values: &[Value]) -> Elab<Vec<Lvl>> {
 /// checker did not state of a token.
 fn named_by(ctx: &mut Ctx, goal: &Value) -> Elab<Vec<Lvl>> {
     let mut found = levels_of(ctx, std::slice::from_ref(goal))?;
-    let locals: Vec<(u64, Value)> = ctx
+    let locals: Vec<Value> = ctx
         .locals()
         .iter()
         .filter(|local| local.kind.binds() && !local.tracked)
@@ -785,18 +778,10 @@ fn named_by(ctx: &mut Ctx, goal: &Value) -> Elab<Vec<Lvl>> {
                 || local.mark == Some(Mark::Erased)
                 || matches!(crate::roles::class_here(ctx, &local.ty), Ok(Class4::Zero))
         })
-        .map(|local| (local.pushed(), local.ty.clone()))
+        .map(|local| local.ty.clone())
         .collect();
-    for (pushed, ty) in locals {
-        let known = ctx.token_facts().named.get(&pushed).cloned();
-        let levels = match known {
-            Some(levels) => levels,
-            None => {
-                let levels: Rc<[Lvl]> = levels_of(ctx, std::slice::from_ref(&ty))?.into();
-                ctx.token_facts_mut().named.insert(pushed, levels.clone());
-                levels
-            }
-        };
+    for ty in locals {
+        let levels = levels_of(ctx, std::slice::from_ref(&ty))?;
         found.extend(levels.iter().copied());
     }
     found.sort();
@@ -808,13 +793,24 @@ fn named_by(ctx: &mut Ctx, goal: &Value) -> Elab<Vec<Lvl>> {
 /// tokens in scope that is not stated yet (`lang.md` 4.6): the problem
 /// names what the fact speaks of in each token. The call is then written in
 /// front of the statement, which is elaborated again under it.
-pub fn pairs_read(ctx: &mut Ctx, goal: &Value, origin: Origin) -> Elab<()> {
+///
+/// `candidate` is the address of the candidate, where the problem is a
+/// question of the search for a token: the pair is of the token at that
+/// address and a second one. The request that asks waits, and is asked
+/// again under the call.
+pub fn pairs_read(
+    ctx: &mut Ctx,
+    goal: &Value,
+    origin: Origin,
+    candidate: Option<&Value>,
+) -> Elab<()> {
+    let of_a_request = candidate.is_some();
     let declared = ctx.token_facts();
     if declared.apart.is_none() && declared.agree.is_none() {
         return Ok(());
     }
     if crate::memory::is_moving(ctx)
-        || !ctx.waiting_requests().is_empty()
+        || (!of_a_request && !ctx.waiting_requests().is_empty())
         || !crate::tokens::holds_any(ctx)
     {
         return Ok(());
@@ -826,18 +822,19 @@ pub fn pairs_read(ctx: &mut Ctx, goal: &Value, origin: Origin) -> Elab<()> {
     let mut named: Option<Vec<Lvl>> = None;
     for (number, left) in held.iter().enumerate() {
         for right in held.iter().skip(number.saturating_add(1)) {
+            if let Some(candidate) = candidate
+                && !converts_as_is(ctx, &left.at, candidate)?
+                && !converts_as_is(ctx, &right.at, candidate)?
+            {
+                continue;
+            }
             let Some((fact, of, first, second)) = reading(ctx, left, right)? else {
                 continue;
             };
             let Some(function) = fact.function(ctx.token_facts()) else {
                 continue;
             };
-            if ctx
-                .token_facts()
-                .declined_pairs
-                .contains(&(left.pushed, right.pushed, function))
-                || in_scope(ctx, function, &of)?
-            {
+            if declined(ctx, function, &of)? || in_scope(ctx, function, &of)? {
                 continue;
             }
             let mut asked = levels_of(ctx, &first)?;
@@ -853,6 +850,7 @@ pub fn pairs_read(ctx: &mut Ctx, goal: &Value, origin: Origin) -> Elab<()> {
             return Err(ElabError::Move(Box::new(crate::moves::Move {
                 kind: crate::moves::Kind::Pair {
                     fact,
+                    of: of.clone(),
                     left: crate::moves::Token {
                         root: left.root,
                         steps: left.steps.clone(),
@@ -875,6 +873,55 @@ pub fn pairs_read(ctx: &mut Ctx, goal: &Value, origin: Origin) -> Elab<()> {
     Ok(())
 }
 
+/// Which function body the checker stands in, by its first local.
+fn body_here(ctx: &Ctx) -> Option<u64> {
+    ctx.locals()
+        .get(ctx.body_first())
+        .map(|local| local.pushed())
+}
+
+/// Says that a fact of two tokens is not stated of these values in the
+/// body the checker stands in.
+pub fn decline(ctx: &mut Ctx, fact: PairFact, of: &[Value]) {
+    let Some(function) = fact.function(ctx.token_facts()) else {
+        return;
+    };
+    let body_of = body_here(ctx);
+    ctx.token_facts_mut()
+        .declined_pairs
+        .push((body_of, function, of.to_vec()));
+}
+
+/// Whether a fact of this function was not stated of these values in the
+/// body the checker stands in.
+fn declined(ctx: &mut Ctx, function: GlobalId, of: &[Value]) -> Elab<bool> {
+    let here = body_here(ctx);
+    let known: Vec<Vec<Value>> = ctx
+        .token_facts()
+        .declined_pairs
+        .iter()
+        .filter(|(body, global, values)| {
+            *body == here && *global == function && values.len() == of.len()
+        })
+        .map(|(_, _, values)| values.clone())
+        .collect();
+    for values in known {
+        let mut same = true;
+        for (one, other) in values.iter().zip(of) {
+            // A value of a statement that was undone may name a local that
+            // is gone: it is not the one asked.
+            if !converts_as_is(ctx, one, other).unwrap_or(false) {
+                same = false;
+                break;
+            }
+        }
+        if same {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// The proof of a goal that the scope decides, as an entry of a call.
 fn decided(ctx: &mut Ctx, goal: Value, origin: Origin) -> Elab<Option<(TermId, Value)>> {
     Ok(match ctx.ask(&goal, origin)? {
@@ -892,6 +939,7 @@ pub fn state_pair(
     origin: Origin,
     fact: PairFact,
     (left, right): (&crate::moves::Token, &crate::moves::Token),
+    spoken_of: &[Value],
     expected: &Value,
     body: Rest<'_>,
 ) -> Elab<TermId> {
@@ -899,12 +947,7 @@ pub fn state_pair(
         return body(ctx);
     };
     let builtins = *ctx.cx().signature().builtins();
-    let pushed = |ctx: &Ctx, token: &crate::moves::Token| {
-        ctx.local_at(token.root).map(|local| local.pushed())
-    };
-    let (Some(access), Some(left_pushed), Some(right_pushed)) =
-        (builtins.access, pushed(ctx, left), pushed(ctx, right))
-    else {
+    let Some(access) = builtins.access else {
         return body(ctx);
     };
     let checkpoint = ctx.checkpoint();
@@ -967,9 +1010,7 @@ pub fn state_pair(
         Ok(None) | Err(_) => {
             ctx.rewind(checkpoint);
             ctx.changes_back(changes);
-            ctx.token_facts_mut()
-                .declined_pairs
-                .push((left_pushed, right_pushed, function));
+            decline(ctx, fact, spoken_of);
             return body(ctx);
         }
     };

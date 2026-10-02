@@ -553,3 +553,127 @@ fn two_accesses_at_one_address_hold_one_content() {
     let bare = run(&two_cells("Access(p, x, 1/2)", "0 Access(p, y, 1/2)", goal));
     assert_eq!(codes(&bare), ["LUS3002"], "{:?}", bare.errors);
 }
+
+/// Two cells and a third address `r` that a hypothesis ties to `q`, with
+/// what the function does written as its body.
+fn tied(right: &str, more: &str, result: &str, body: &str) -> String {
+    format!(
+        "pub peek = function (at: Ref(u64), held: 0 u64, access: Access(at, held))\n\
+         \x20   -> (count: u64, access) {{\n\
+         \x20   (count = at.deref)\n\
+         }};\n\
+         pub keep = function (at: Ref(u64), alloc: memory.Alloc(at)) -> u64 {{\n\
+         \x20   memory.leak(at);\n\
+         \x20   0\n\
+         }};\n\
+         pub probe = function (p: Ref(u64), q: Ref(u64), r: Ref(u64), x: 0 u64, y: 0 u64,\n\
+         \x20                    tied: Eq(r, q), left: Access(p, x), right: {right}{more})\n\
+         \x20   -> ({result}) {{\n\
+         {body}\
+         }};\n"
+    )
+}
+
+/// The closure reads a hypothesis that two values differ (`lang.md` 3.2):
+/// from `Not(Eq(p, q))`, which `apart` gives, and `Eq(r, q)`, the address
+/// `p` is not `r`. With the second access only mentioned nothing says so.
+#[test]
+fn an_address_tied_to_a_second_token_is_apart_from_the_first() {
+    let goal = "fact: Not(Eq(p, r))";
+    let body = "    fact: Not(Eq(p, r)) = _;\n    (fact)\n";
+    let held = run(&tied(
+        "Access(q, y)",
+        "",
+        &format!("{goal}, left, right"),
+        body,
+    ));
+    assert_eq!(held.errors, Vec::new(), "{}", held.dump);
+    assert_eq!(held.dump.matches("= apart(u64").count(), 1, "{}", held.dump);
+    let bare = run(&tied("0 Access(q, y)", "", &format!("{goal}, left"), body));
+    assert_eq!(codes(&bare), ["LUS3002"], "{:?}", bare.errors);
+}
+
+/// A hypothesis that two values differ, whose two sides the closure makes
+/// equal, is a contradiction: it decides an equality goal in scope.
+#[test]
+fn two_whole_accesses_at_one_address_are_a_contradiction() {
+    let program = |right: &str, back: &str| {
+        format!(
+            "pub probe = function (p: Ref(u64), q: Ref(u64), x: 0 u64, y: 0 u64, a: u64, b: u64,\n\
+             \x20                    same: Eq(p, q), left: Access(p, x), right: {right})\n\
+             \x20   -> (fact: Eq(a, b), left{back}) {{\n\
+             \x20   fact: Eq(a, b) = _;\n\
+             \x20   (fact)\n\
+             }};\n"
+        )
+    };
+    let held = run(&program("Access(q, y)", ", right"));
+    assert_eq!(held.errors, Vec::new(), "{}", held.dump);
+    assert_eq!(held.dump.matches("= apart(u64").count(), 1, "{}", held.dump);
+    let bare = run(&program("0 Access(q, y)", ""));
+    assert_eq!(codes(&bare), ["LUS3002"], "{:?}", bare.errors);
+}
+
+/// A read at `r` is answered by the access at the address `r` is tied to:
+/// the same-address rule of 3.2 answers it, with the first access apart or
+/// not.
+#[test]
+fn a_request_at_a_tied_address_is_answered_by_the_token_there() {
+    let out = run(&tied(
+        "Access(q, y)",
+        "",
+        "count: u64, left, right",
+        "    (count) = peek(at = r);\n    (count)\n",
+    ));
+    assert_eq!(out.errors, Vec::new(), "{}", out.dump);
+}
+
+/// A request for the `Alloc` at `r` compares `r` with the address `p` of
+/// the one `Alloc` in scope. With two whole accesses the pair is stated and
+/// the comparison is decided apart: there is no `Alloc` at `r` (LUS4018).
+/// With the second access only mentioned it is not decided (LUS4008).
+#[test]
+fn a_request_at_a_tied_address_is_decided_apart_from_a_first_token() {
+    let body = "    count = keep(at = r);\n    (count)\n";
+    let held = run(&tied(
+        "Access(q, y)",
+        ", mine: memory.Alloc(p)",
+        "count: u64, left, right, mine",
+        body,
+    ));
+    assert_eq!(codes(&held), ["LUS4018"], "{:?}", held.errors);
+    let bare = run(&tied(
+        "0 Access(q, y)",
+        ", mine: memory.Alloc(p)",
+        "count: u64, left, mine",
+        body,
+    ));
+    assert_eq!(codes(&bare), ["LUS4008"], "{:?}", bare.errors);
+}
+
+/// `.Init` is injective (`lang.md` 3.2): two accesses at one address hold
+/// one value, at the type of the cell.
+#[test]
+fn two_accesses_at_one_address_hold_one_value() {
+    let goal = "Eq(x, y)";
+    let held = run(&two_cells("Access(p, x, 1/2)", "Access(p, y, 1/2)", goal));
+    assert_eq!(held.errors, Vec::new(), "{}", held.dump);
+    let bare = run(&two_cells("Access(p, x, 1/2)", "0 Access(p, y, 1/2)", goal));
+    assert_eq!(codes(&bare), ["LUS3002"], "{:?}", bare.errors);
+}
+
+/// The goal `Empty` is decided by the same contradiction, so a goal of 3.1
+/// holds beside it once the program states `Empty`.
+#[test]
+fn the_contradiction_of_two_whole_accesses_proves_empty() {
+    let out = run(
+        "pub probe = function (p: Ref(u64), q: Ref(u64), x: 0 u64, y: 0 u64, a: u64,\n\
+         \x20                    same: Eq(p, q), left: Access(p, x), right: Access(q, y))\n\
+         \x20   -> (fact: Lt(nat(a), 1), left, right) {\n\
+         \x20   none: Empty = _;\n\
+         \x20   fact: Lt(nat(a), 1) = _;\n\
+         \x20   (fact)\n\
+         };\n",
+    );
+    assert_eq!(out.errors, Vec::new(), "{}", out.dump);
+}

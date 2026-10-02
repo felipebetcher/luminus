@@ -2366,7 +2366,7 @@ impl<'s> Ctx<'s> {
         if decides {
             // A problem that names two tokens reads the fact of the pair
             // (`lang.md` 4.6).
-            crate::facts::pairs_read(self, ty, origin)?;
+            crate::facts::pairs_read(self, ty, origin, None)?;
         }
         let was = match decides {
             true => self.set_position(Position::Erased),
