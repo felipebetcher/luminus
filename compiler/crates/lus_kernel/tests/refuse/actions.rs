@@ -698,3 +698,36 @@ fn a_call_of_an_action_that_runs_from_a_tracked_function_is_refused() {
 fn a_call_of_a_tracked_action_from_a_tracked_function_passes() {
     tracked_caller(false).0.accepted();
 }
+
+/// `t = tracked function (heap: Heap, n: u64, same: Eq(u64, n, 0)) -> u64 {
+/// match same { Refl => spend(heap) } }`: the branch makes `n` the number
+/// `0`, and it is still the body of a tracked function, where nothing runs.
+#[test]
+fn a_call_of_an_action_that_runs_in_a_branch_of_a_tracked_function_is_refused() {
+    let mut tk = Tk::new();
+    let (heap_ty, u64) = (tk.t.heap_ty, tk.t.u64_ty);
+    let heap = tk.plain("heap", heap_ty);
+    let n = tk.plain("n", u64);
+    let (left, right) = (tk.var(0), tk.lit(0));
+    let same_ty = tk.eq_of(u64, left, right);
+    let same = tk.plain("same", same_ty);
+    // Under [heap, n, same].
+    let (left, right) = (tk.var(1), tk.lit(0));
+    let scrutinee_ty = tk.eq_of(u64, left, right);
+    let token = tk.var(2);
+    let call = tk.call(tk.t.spend, &[token]);
+    let call = tk.here(call);
+    let scrutinee = tk.var(0);
+    let (eq, refl) = (tk.eq, tk.refl);
+    let body = tk.match_on(scrutinee, eq, scrutinee_ty, u64, &[(refl, call)]);
+    let caller = tk.function_of(
+        "caller",
+        &[heap, n, same],
+        u64,
+        body,
+        PiClass::Tracked,
+        Kind::Tracked,
+    );
+    tk.action(caller);
+    tk.refused(caller, Why::Action);
+}
