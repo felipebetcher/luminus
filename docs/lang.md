@@ -27,9 +27,9 @@ Two layers, and only the first is the language:
 The `extern` declarations are the trust boundary of a program. Everything
 else in the source is checked. Each `extern` of memory and of concurrency in
 the library is a lemma proved in the model, in `model/`, but for these, which
-have no lemma yet: the four moves of `Own` and `prophecy.new` (section 4.9),
-`take_mask` and `give_mask` (section 4.8), and an access at `.Sequential`
-(section 4.10).
+have no lemma yet: the moves of `Own`, `prophecy.new` and `prophecy.resolve`
+(section 4.9), `take_mask` and `give_mask` (section 4.8), and an access at
+`.Sequential` (section 4.10).
 
 The checker is trusted too, and it is more than the rules of section 1. Its
 trusted parts are named here: closed `Nat` values computed in binary
@@ -230,7 +230,7 @@ declared `0`. A function is erased, is tracked, or runs:
   Type, a: T, b: T, eq: Eq(a, b)) -> Eq(b, a)`, is erased. An erased
   function counts nothing: every binder is held at `0`, whatever its type.
   `function (a: u64, b: u64, same: Eq(nat(a), nat(b))) -> Eq(a, b)`, the
-  type of `nat_inj`, writes no mark on `a` and `b`. A binder of a type
+  type of `nat_inj` at `u64`, writes no mark on `a` and `b`. A binder of a type
   known to be used once in a `0 function` writes its `0` (LUS2018). `0
   function` on a function that its result erases already is an error too
   (LUS2018).
@@ -678,7 +678,7 @@ a `Heap` this way (section 4.2). It is how the library states what it
 assumes of tokens.
 
 A declared erased function is a lemma or a specification function: `nat`,
-`u64_bound`. It is mentioned in erased positions only, as any erased
+`nat_bound`. It is mentioned in erased positions only, as any erased
 function is (section 1.2).
 
 An erased or a tracked function has no address. Used as a value in a
@@ -686,14 +686,14 @@ position that runs, it is an error (LUS4002). In an erased position it is
 allowed.
 
 **Declared types.** A declared type or former writes its class in the place
-of `Type` (rule 2 of 1.3): `extern u64: * Type`, `extern Heap: tracked
+of `Type` (rule 2 of 1.3): `extern Byte: * Type`, `extern Heap: tracked
 Type`, `extern Region: 0 Type`, `extern Ref: function (T: Type) -> * Type`.
 Bare `Type` in a declaration is the error "declare the class" (LUS2017). The
 class says what the type is:
 
 | Declared | What it is | Examples |
 |---|---|---|
-| `* Type` | a layout of the backend's table, copied | `u64`, `Ref(T)` |
+| `* Type` | a layout of the backend's table, copied | `Integer(sign, width)`, `Ref(T)`, `Byte` |
 | `1 Type` | a layout of the backend's table, used once | `Array(T, n)` |
 | `tracked Type` | a token: no bytes, used once | `Heap`, `Host`, `Access`, `Alloc` |
 | `0 Type` | no bytes, and not counted | `Region`, `Part`, `Frozen` |
@@ -767,11 +767,12 @@ immediate, never a call (section 5).
 at the top level and nowhere else:
 
 ```
-pub counter = memory.static(value = 0);
+pub counter = memory.static(value = 0, T = u64);
 ```
 
 The name is the address of the cell, a `const Ref(u64)` that the linker
-resolves. It is a value like every top-level name: no top-level name is ever
+resolves. Nothing but the call gives the type of the cell, so the call writes
+`T`: a literal is typed by the type that is expected (section 2.11). It is a value like every top-level name: no top-level name is ever
 written. The cell is read as `counter.deref` and written as `mut
 counter.deref = e;`, with the access that section 4.2 gives.
 
@@ -2666,23 +2667,160 @@ program, in the order they are declared. Everything else of this section is an
 
 ### 2.11 Literals
 
-A decimal literal is typed by the expected type: `Nat`, `Int`, an integer type,
-or a `Part` (below). A literal that does not fit its integer type is an error
-(LUS2015). A literal is a value form (section 2.15), so it never needs `const`.
+A decimal literal is typed by the expected type: `Nat`, `Int`, an integer type
+whose sign and width are closed, or a `Part` (below). A literal that does not
+fit its integer type is an error (LUS2015). A literal is a value form (section
+2.15), so it never needs `const`.
 
 `-` right before a number, where an operand starts, is part of the literal:
 `-1`. A negative literal is an `Int` or a value of a signed type. There is no
 unary minus: the negation of `x` is the difference `0 - x`, which owes that it
 fits as any difference does (section 2.12).
 
-**Integers.** There is one integer type for each width and sign: `u8`, `u16`,
-`u32`, `u64`, `i8`, `i16`, `i32` and `i64`. Each is a declared `* Type` of the
-backend's table, in `machine.lus`. There is no implicit conversion: a value of
-one integer type never stands where another is expected. `widen` goes to a
-wider type of the same sign and owes nothing. `narrow` goes to a narrower one
-and takes a proof that the value fits, or is checked when the program runs.
-`nat(x)` is the value of an unsigned word, a `Nat`, and `int(x)` the value of a
-signed one, an `Int`.
+**Integers.** There is one integer type for each sign and width. The eight are
+one declared former of `machine.lus`, of class `*`, in the backend's table:
+
+```
+pub Sign = 0 type { pub Unsigned, pub Signed };
+pub Width = 0 type { pub W8, pub W16, pub W32, pub W64 };
+
+pub extern Integer: function (sign: Sign, width: Width) -> * Type;
+
+pub u8 = Integer(.Unsigned, .W8);
+pub i64 = Integer(.Signed, .W64);
+```
+
+`u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64` are its eight
+definitions. `Integer` is injective, as `Ref` is (section 3.4): two integer
+types are the same when their signs and their widths are, and unification finds
+a sign and a width from the type of a value. `bits(width)` is the number of bits
+of a width, a `Nat`.
+
+`nat(x)` is the value of an integer of an unsigned type, a `Nat`. `int(x)` is
+the value of an integer of any type, an `Int`. The sign and the width of each
+are found from the type of `x`:
+
+```
+pub extern nat: function (width: Width, x: Integer(.Unsigned, width)) -> Nat;
+pub extern int: function (sign: Sign, width: Width, x: Integer(sign, width)) -> Int;
+```
+
+So `nat(x)` of an `x` of a signed type is a type error. Of an unsigned `x` the
+two are one number: the law `int_nat` gives `Eq(int(x), .NonNeg(nat(x)))`.
+`int_low(width)` is the lowest value of a signed type and `int_high(width)` one
+past its highest. `range_low(sign, width)` and `range_high(sign, width)` are the
+same of a type of either sign: an unsigned type goes from zero to below
+`pow2(bits(width))`.
+
+**The operations.** Every operation on integers is an extern of `machine.lus`,
+and each is one instruction (section 5):
+
+| Externs | What each is |
+|---|---|
+| `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact` | `+`, `-`, `*`, `/` and `%`. Each owes what section 2.12 says, and gives the result with the equation between its value and what it computes |
+| `and`, `or`, `xor` | `&`, `\|` and `^`. They owe nothing |
+| `shl`, `shr` | `<<` and `>>` |
+| `lt`, `eq` | `<` and `==`. Each gives a `Dec`: of `Less(a, b)`, the order of the two values, and of `Eq(a, b)` |
+| `add_wrap`, `sub_wrap`, `mul_wrap` | the wrapping forms. They owe nothing, and give the value modulo `pow2` of the width. No operator stands for one |
+| `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked`, `shr_checked` | the checked forms. Each decides when the program runs what its operator owes, and gives a `Result` whose `.Error` carries the refutation |
+| `convert`, `convert_checked`, `convert_wrap` | the conversions (below) |
+
+Each is declared once, for the eight types. Its sign and its width are keys
+(section 2.15), and `Integer(sign, width)` is the type of its operands:
+
+```
+pub extern add_exact: function (
+    sign: const Sign,
+    width: const Width,
+    a: Integer(sign, width),
+    b: Integer(sign, width),
+    fits: Fits(.Add, a, b),
+    under: Under(.Add, a, b),
+) -> (sum: Integer(sign, width), same: Is(.Add, sum, a, b));
+```
+
+A call finds the two keys from the type of an operand, and writes neither:
+`add_checked(a = total, b = item)`. Where both operands are literals nothing
+gives the keys, and the call writes them, `sign = .Signed, width = .W32`.
+
+What an operation owes and what it gives is a `match` on the sign, written once
+as a former of `machine.lus` that declares `-> 0 Type`. The sign is a key, so at
+a call each is one branch: a fact about `Nat` on an unsigned type, and about
+`Int` on a signed one. `nat` stands under the branch `.Unsigned` only, where the
+operands are of an unsigned type. A binder whose branch is `Unit` is left out
+(section 2.3).
+
+| Former | On an unsigned type | On a signed type |
+|---|---|---|
+| `Is(op, result, a, b)` | `Eq(nat(result), nat_op(op, nat(a), nat(b)))` | `Eq(int(result), int_op(op, int(a), int(b)))` |
+| `Fits(op, a, b)` | for `.Sub`, `Le(nat(b), nat(a))`; for any other, `Lt(nat_op(op, nat(a), nat(b)), pow2(bits(width)))` | `IntLe(int_low(width), int_op(op, int(a), int(b)))` |
+| `Under(op, a, b)` | `Unit` | `IntLt(int_op(op, int(a), int(b)), int_high(width))` |
+| `Misses(op, a, b)` | `Not(Fits(op, a, b))` | a function from `Fits(op, a, b)` to `Not(Under(op, a, b))` |
+| `Less(a, b)` | `Lt(nat(a), nat(b))` | `IntLt(int(a), int(b))` |
+| `NotZero(b)` | `Not(Eq(nat(b), 0))` | `Not(Eq(int(b), 0))` |
+| `Divides(a, b)` | `Unit` | a function from `Eq(int(a), int_low(width))` to `Not(Eq(int(b), -1))` |
+| `DivisionMisses(a, b)` | `Eq(nat(b), 0)` | a function from `Not(Eq(int(b), 0))` to `Eq(int(a), int_low(width))` and `Eq(int(b), -1)` |
+| `Counts(b)` | `Unit` | `IntLe(0, int(b))` |
+| `Shifts(b)` | `Lt(nat(b), bits(width))` | `IntLt(int(b), .NonNeg(bits(width)))` |
+| `ShiftMisses(b)` | `Not(Shifts(b))` | a function from `Counts(b)` to `Not(Shifts(b))` |
+| `ShiftedRight(result, a, b)` | `Eq(nat(result), div(nat(a), pow2(shift(b))))` | `Eq(int(result), int_floor(int(a), pow2(shift(b))))` |
+
+`Arith` is the five operations of arithmetic, `.Add`, `.Sub`, `.Mul`, `.Div` and
+`.Rem`. `nat_op(op, a, b)` is what one computes of two `Nat`, `add`, `sub`,
+`mul`, `div` or `rem`, and `int_op(op, x, y)` the same of two `Int`. An `op` is
+written at each use, so each reduces there. `shift(b)` is the count of a shift,
+a `Nat`: `nat(b)`, and `magnitude(int(b))` on a signed type. `pattern(x)` is the
+bits of an integer as a number below `pow2` of its width: `nat(x)`, and
+`int_mod(int(x), pow2(bits(width)))` on a signed type. The operations on bits,
+`shl` and the wrapping forms give an equation over it, on either sign: `and`
+gives `Eq(pattern(result), bitwise(.And, bits(width), pattern(a), pattern(b)))`.
+
+**Conversions.** There is no implicit conversion: a value of one integer type
+never stands where another is expected. Three externs go from any integer type
+to any other, between two signs too:
+
+```
+pub extern convert: function (
+    from_sign: const Sign,
+    from_width: const Width,
+    sign: const Sign,
+    width: const Width,
+    x: Integer(from_sign, from_width),
+    fits: IntLe(range_low(sign, width), int(x)),
+    under: IntLt(int(x), range_high(sign, width)),
+) -> (to: Integer(sign, width), same: Eq(int(to), int(x)));
+
+pub extern convert_checked: function (
+    from_sign: const Sign,
+    from_width: const Width,
+    sign: const Sign,
+    width: const Width,
+    x: Integer(from_sign, from_width),
+) -> Option((to: Integer(sign, width), same: Eq(int(to), int(x))));
+
+pub extern convert_wrap: function (
+    from_sign: const Sign,
+    from_width: const Width,
+    sign: const Sign,
+    width: const Width,
+    x: Integer(from_sign, from_width),
+) -> (to: Integer(sign, width), same: Eq(pattern(to), int_mod(int(x), pow2(bits(width)))));
+```
+
+- `from_sign` and `from_width` are those of the source, found from the type of
+  `x`. `sign` and `width` are those of the target: the call writes them, or the
+  type that is expected gives them. `convert(x = count, sign = .Unsigned, width
+  = .W64)` makes an index of a C `int`.
+- `convert` keeps the value. It owes that the value fits the target: `fits`,
+  that it is not below the lowest value, and `under`, that it is below one past
+  the highest. Both are holes of 3.1. To a type that holds every value of the
+  source they are decided from the bounds of the source, and nothing is
+  written.
+- `convert_checked` decides the two when the program runs, and gives `.None`
+  where the value does not fit.
+- `convert_wrap` owes nothing and gives the bits: those of the source, cut to
+  the width of the target, or extended to it by the sign of the source. Its
+  value is that of the source modulo `pow2` of the width.
 
 **Parts.** Where a `Part` is expected, `1` and `m/n`, with `m` and `n` two
 numbers that are not zero, are literals. `m/n` there is one literal and no
@@ -2708,33 +2846,62 @@ is not a pattern: the error says to write `.Cons(a, rest)`.
 `[.Uninit; n]`, never as a value in the program, so `x = .Uninit;` is an error,
 a value of an erased type in a position that runs (LUS4002).
 
-**`Nat` and `Int`.** `Nat` is declared in the prelude with `Zero` and `Succ`,
-and the checker keeps closed `Nat` values in binary. `3` and
+**`Nat`.** `Nat` is declared in the prelude with `Zero` and `Succ`, and the
+checker keeps closed `Nat` values in binary. `3` and
 `.Succ(.Succ(.Succ(.Zero)))` are the same value, and `match` sees `.Zero` and
-`.Succ`. On closed values `add`, `sub`, `half` and `pow2` compute in binary as
-well, so `pow2(64)` is the literal `18446744073709551616`, and `sub(pow2(64),
-1)` is one step and not `2^64` of them. `Int` is the integers of specification,
-in the prelude beside `Nat`, with its own functions and orders, which mirror
-those of `Nat`. Its closed values are kept in binary too.
+`.Succ`. Its functions are definitions of the prelude:
+
+| | |
+|---|---|
+| `add(a, b)`, `mul(a, b)` | the sum and the product |
+| `sub(a, b)` | the difference, truncated: `0` where `b` is above `a` |
+| `half(n)` | `n / 2`, rounded down |
+| `pow2(w)` | 2 to the power `w` |
+| `div(a, b)`, `rem(a, b)` | the quotient, rounded down, and the remainder. Both are total: `div(a, 0)` is `0` and `rem(a, 0)` is `a`. What divides on the machine owes that the divisor is not zero (section 2.12) |
+| `bitwise(op, w, a, b)` | the operation `op` on the low `w` bits of `a` and `b`, bit by bit. `op` is a `Bitwise`: `.And`, `.Or` or `.Xor` |
+| `Le(m, n)`, `Lt(m, n)` | the orders |
+
+On closed values they compute in binary as well, so `pow2(64)` is the literal
+`18446744073709551616`, and `sub(pow2(64), 1)` is one step and not `2^64` of
+them.
+
+**`Int`.** `Int` is the integers of specification, in the prelude beside `Nat`:
+the value of a machine integer is one (above). It has two constructors,
+`.NonNeg(value)` with `value: Nat`, and `.Neg(pred)`, the number `-(pred + 1)`,
+so every integer has one spelling. A literal where an `Int` is expected is one
+of the two: `5` is `.NonNeg(5)` and `-1` is `.Neg(0)`. Its closed values are
+kept in binary too. Its functions are definitions of the prelude:
+
+| | |
+|---|---|
+| `int_diff(a, b)` | `a - b`, of two `Nat` |
+| `int_neg(x)`, `magnitude(x)` | the negation, and how far from zero, a `Nat` |
+| `int_add(x, y)`, `int_sub(x, y)`, `int_mul(x, y)` | the sum, the difference, which is not truncated, and the product |
+| `int_div(x, y)`, `int_rem(x, y)` | the quotient rounded towards zero, and the remainder that goes with it, which has the sign of `x`: what the division of the machine gives |
+| `int_floor(x, m)`, `int_mod(x, m)` | with `m: Nat`, the quotient rounded down, an `Int`, and the remainder that goes with it, a `Nat` that is never below zero: `-1` and `m` give `-1` and `m - 1`. They say what a shift right of a signed integer gives, and what its bits are |
+| `IntLe(x, y)`, `IntLt(x, y)` | the orders, of class `0` |
 
 The names the checker treats specially are the definitions of `prelude.lus`,
 `machine.lus` and `memory.lus` themselves: `Nat`, `add`, `sub`, `half`, `pow2`,
-`Int` with its functions and orders, `nat`, `int`, `Eq`, `Le`, `Lt`, `Not`,
-`List`, `length`, `Acc`, `wf_nat`, `Full`, `Part` with its functions and
-orders, `size`, and the externs of `machine.lus` that the operators stand for,
-with their checked forms. A local definition with one of those names is just
-another function, and an atom.
+`mul`, `div`, `rem`, `Int` with its functions and orders, `nat`, `int`, `Eq`,
+`Le`, `Lt`, `Not`, `List`, `length`, `Acc`, `wf_nat`, `Full`, `Part` with its
+functions and orders, `size`, `align`, and the externs of `machine.lus` that
+compute. A local definition with one of those names is just another function,
+and an atom.
 
-The checker knows two facts about `nat` and `int` from `machine.lus`. On a
+The checker knows three facts about `nat` and `int` from `machine.lus`. On a
 literal each reduces to the same literal as a `Nat` or an `Int`, so `nat(1)`
-and `.Succ(.Zero)` are definitionally equal. And decided arithmetic (section
-3.1) assumes the bound of its type for every `nat(x)` and `int(x)` it meets.
+and `.Succ(.Zero)` are definitionally equal. Decided arithmetic (section 3.1)
+assumes the bound of its type for every `nat(x)` and `int(x)` it meets:
+`nat_bound`, `int_bound_low` and `int_bound_high` are the declarations behind
+that. And it reads `int(x)` of an unsigned `x` as `nat(x)`: `int_nat`.
 
-The externs of `machine.lus` that compute, the ones the operators stand for and
-their checked and wrapping forms, reduce on literals to the value their
-equation names. Every other declared function has no equation and never reduces
-(section 2.15). A checked form decides when the program runs what its operator
-owes: it returns a `Result`, whose `.Error` carries the refutation.
+The externs of `machine.lus` that compute, the ones the operators stand for,
+their checked and wrapping forms and the conversions, reduce on literals to the
+value their equation names. Every other declared function has no equation and
+never reduces (section 2.15). A checked form decides when the program runs what
+its operator owes: it returns a `Result`, whose `.Error` carries the
+refutation.
 
 ### 2.12 Operators
 
@@ -2743,24 +2910,26 @@ fixed: no user type can use them and there is no overloading, so an operator is
 never a hidden call. Each one is sugar for an extern of `machine.lus`, and each
 of those is one instruction (section 5). How they bind is section 2.1.
 
-An operator takes two operands of one integer type, and it takes their width:
+An operator takes two operands of one integer type, and it takes their sign and
+their width: the keys of its extern are found from the type of an operand, and
 the result of an arithmetic operator has that type. A literal operand takes the
 type of the other. Two operands of two types are a type error, and one of them
 is converted by name first (section 2.11).
 
-What each operator owes is a hole, decided as in 3.1. Below, `w` is the width
-of the operands:
+What each operator owes is a hole, decided as in 3.1. Each is a former of
+section 2.11 at the sign of the operands. Below, `w` is the number of bits of
+their width:
 
-| Operator | Owes |
-|---|---|
-| `a + b` | that the sum fits: on an unsigned type `Lt(add(nat(a), nat(b)), pow2(w))`, and on a signed type that the sum of `int(a)` and `int(b)` is in the range of the type |
-| `a - b` | that the difference fits: on an unsigned type `Le(nat(b), nat(a))`, and on a signed type that the difference is in the range of the type |
-| `a * b` | that the product fits. By a literal it is decided. A product of two variables is one atom of 3.1, so it takes a proof in scope that bounds it, or the program calls `mul_checked` |
-| `a / b`, `a % b` | by a literal, what 3.1 decides: nothing on an unsigned type. By a variable, that it is not zero. On a signed type, also that the quotient fits |
-| `a & b`, `a \| b`, `a ^ b` | nothing |
-| `a << b`, `a >> b` | that the shift is below the width: `Lt(nat(b), w)` |
-| `a < b` | nothing; the value is a `Dec` of the order of the two values |
-| `a == b` | nothing; the value is a `Dec(Eq(a, b))` |
+| Operator | Extern | Owes |
+|---|---|---|
+| `a + b` | `add_exact` | that the sum fits, `Fits(.Add, a, b)` and `Under(.Add, a, b)`: on an unsigned type `Lt(add(nat(a), nat(b)), pow2(w))`, and on a signed type that `int_add(int(a), int(b))` is not below `int_low` and is below `int_high` |
+| `a - b` | `sub_exact` | that the difference fits: on an unsigned type `Le(nat(b), nat(a))`, and on a signed type the same two bounds of `int_sub(int(a), int(b))` |
+| `a * b` | `mul_exact` | that the product fits, as the sum does. By a literal it is decided. A product of two variables is one atom of 3.1, so it takes a proof in scope that bounds it, or the program calls `mul_checked` |
+| `a / b`, `a % b` | `div_exact`, `rem_exact` | that the divisor is not zero, `NotZero(b)`. On a signed type also `Divides(a, b)`: the divisor is not `-1` where the dividend is the lowest value of the type, the one quotient that does not fit. By a literal both are decided |
+| `a & b`, `a \| b`, `a ^ b` | `and`, `or`, `xor` | nothing |
+| `a << b`, `a >> b` | `shl`, `shr` | that the count is below the width. On an unsigned type `Shifts(b)` is `Lt(nat(b), w)`. On a signed type the count has the type of the value that is shifted, so it owes two facts of `int(b)`: `Counts(b)`, which is `IntLe(0, int(b))`, and `Shifts(b)`, which is `IntLt(int(b), w)` |
+| `a < b` | `lt` | nothing; the value is a `Dec(Less(a, b))`, the order of the two values |
+| `a == b` | `eq` | nothing; the value is a `Dec(Eq(a, b))` |
 
 `+` does not wrap and does not trap. It compiles only when the checker proves
 that the sum fits, and when it cannot, the error is the counterexample. Where
@@ -2769,17 +2938,21 @@ handles the `Result` (section 2.11). Wrapping is by name too: `add_wrap`,
 `sub_wrap` and `mul_wrap` owe nothing, and give the value modulo `pow2(w)`.
 
 `+`, `-`, `*`, `/` and `%` leave the equation between the value of the result
-and the function of `Nat` or of `Int` they compute. `&`, `|`, `^`, `<<` and
-`>>` leave an equation that 3.1 reads as an atom: what a program needs of it is
-a lemma.
+and the function of `Nat` or of `Int` they compute, `Is` of section 2.11. On a
+signed type `/` rounds towards zero and `%` has the sign of its first operand:
+they compute `int_div` and `int_rem`. `>>` leaves the quotient by `pow2` of the
+count, rounded down: `div` on an unsigned type, and `int_floor` on a signed one,
+which keeps the sign. `&`, `|`, `^` and `<<` leave an equation over the bits of
+their operands, `pattern`, that 3.1 reads as an atom: what a program needs of it
+is a lemma.
 
 `*` is a mark where an operand starts and the product after an operand (section
 2.1). There is no unary minus (section 2.11).
 
 **Addresses.** `a == b` on two `Ref(T)` compares their numbers. Its value is a
-`Dec(Eq(address(a), address(b)))`, never a `Dec(Eq(a, b))`: two addresses of
-two allocations are never equal, whatever their numbers (section 2.10). It is
-`eq_ref` of `memory.lus`. No other operator takes an address.
+`Dec(Eq(address(at = a), address(at = b)))`, never a `Dec(Eq(a, b))`: two
+addresses of two allocations are never equal, whatever their numbers (section
+2.10). It is `eq_ref` of `memory.lus`. No other operator takes an address.
 
 **Hoisting.** An operator expression is hoisted, left to right, into bindings
 in front of the statement it appears in. `mid = lower + { upper - lower } / 2;`
@@ -2787,7 +2960,7 @@ is
 
 ```
 t1 = upper - lower;                // e1: Eq(nat(t1), sub(nat(upper), nat(lower)))
-t2 = t1 / 2;                       // e2: Eq(nat(t2), half(nat(t1)))
+t2 = t1 / 2;                       // e2: Eq(nat(t2), div(nat(t1), 2))
 mid = lower + t2;                  // e3: Eq(nat(mid), add(nat(lower), nat(t2)))
 ```
 
@@ -3418,8 +3591,10 @@ section with no variable of the program in scope, and section 2.2 states them.
   `.Refl`, `3 < 4` is `.Yes`, and so for the others. A checked form reduces to
   `.Ok` of the value when it fits and to `.Error` when it does not, and the
   `.Error` carries the refutation in its type, so the checker has no rule of
-  its own for it. These are among the names the checker treats specially
-  (section 2.11). Equality changes with them: the `nat` of a sum of two
+  its own for it. A wrapping form and a conversion reduce the same way:
+  `convert_checked` reduces to `.Some` of the value where it fits the target,
+  and to `.None` where it does not. These are among the names the checker
+  treats specially (section 2.11). Equality changes with them: the `nat` of a sum of two
   literals and the literal of the sum are equal by computation, not by the
   equation of the call.
 - The allocators and the functions of a read and a write run in the checker's
@@ -3480,16 +3655,23 @@ stands for a natural number and carries `x >= 0`. An unknown of the second, the
 rational sort, stands for a rational, and a `Part` is one that is above zero.
 
 - **Terms.** `Nat` literals, `.Zero`, `.Succ`, `add`, `sub` (truncated),
-  `half`, and the quotient and the remainder by a literal are interpreted, and
-  `pow2(w)` at a closed `w` is a closed number. Any other term of type `Nat` is
-  an atom: `nat(len)`, `length(items)`. `Int` is read as `Nat` is, with no "at
-  least zero": its literals, the negative ones included, and its functions that
-  mirror those of `Nat` are interpreted, its difference is not truncated, and
-  any other term of type `Int` is an atom, `int(x)`. `size(T)` at a closed `T`
-  is a closed number where the layouts of the target are known, and an atom
-  otherwise (section 2.10). The kernel knows no layout: to it every `size(T)`
-  is an atom. `size(Array(T, n))` is above zero exactly when `n` and `size(T)`
-  are: `Lt(0, size(Array(T, n)))` is read as `Lt(0, n)` and `Lt(0, size(T))`.
+  `half`, `mul` by a literal, and `div` and `rem` by a literal are interpreted,
+  and `pow2(w)` at a closed `w` is a closed number. Any other term of type
+  `Nat` is an atom: `nat(len)`, `length(items)`, a `mul` of two terms that are
+  not literals, a `bitwise`. `Int` is read as `Nat` is, with no "at least
+  zero": its literals, the negative ones included, `.NonNeg(n)`, `int_diff`,
+  `int_neg`, `int_add` and `int_sub`, which is not truncated, are interpreted,
+  and so are `int_mul`, `int_div`, `int_rem`, `int_floor` and `int_mod` by a
+  literal. `int_div` rounds towards zero and `int_rem` has the sign of its
+  first argument; `int_floor` and `int_mod` round down (section 2.11). Any
+  other term of type `Int` is an atom, `int(x)`. `int(x)` of an `x` of an
+  unsigned type is the unknown of `nat(x)`: `int_nat` in `machine.lus` is the
+  assumption behind that reading. `size(T)` and `align(T)` at a closed `T` are
+  closed numbers where the layouts of the target are known, and atoms otherwise
+  (section 2.10). The kernel knows no layout: to it every `size(T)` and every
+  `align(T)` is an atom. `size(Array(T, n))` is above zero exactly when `n` and
+  `size(T)` are: `Lt(0, size(Array(T, n)))` is read as `Lt(0, n)` and `Lt(0,
+  size(T))`.
   A `size(Array(T, n))` that is met twice is one unknown, and its facts are
   stated once. Of `Part`, the
   literals, `part_sum`, `part_half`, and `part_of` with a literal on one side
@@ -3507,11 +3689,14 @@ rational sort, stands for a rational, and a `Part` is one that is above zero.
   terms that are not numbers identifies atoms: with `Eq(a, b)` between two
   `u64` in scope, `nat(a)` and `nat(b)` are one atom. A `Not(Eq(a, b))` between
   two values of an integer type, which is what the `.No` branch of `==` gives,
-  says that their values differ. `nat_inj` in `machine.lus` is the assumption
-  behind that reading.
+  says that their values differ. `nat_inj` and `int_inj` in `machine.lus` are
+  the assumptions behind that reading, on an unsigned type and on a signed
+  one.
 - **Built in.** The bound of its type for every atom `nat(x)` and `int(x)`:
-  `Lt(nat(x), pow2(w))` for an unsigned type of width `w`, and the range from
-  `-pow2(w - 1)` to below `pow2(w - 1)` for a signed one. That a part is above
+  `Lt(nat(x), pow2(w))` for an unsigned type of `w` bits, and the range from
+  `-pow2(w - 1)` to below `pow2(w - 1)` for a signed one. `nat_bound`,
+  `int_bound_low` and `int_bound_high` in `machine.lus` are the assumptions
+  behind them. That a part is above
   zero is a strict fact of the problem, stated for every `Part` atom and for
   every product of two parts that is one unknown, and it has a number as any
   fact has (below).
@@ -3941,9 +4126,10 @@ the type of a later argument depends on position `i` it is not, and the checker
 tries nothing else: the error is the ordinary mismatch, and the program writes
 the `cast` with its `Family`. `F` is a `type`, a declared former, or a stuck
 call of a type former. Tuple types and function types are compared as they are.
-`Ref` and `Array` are formers the checker knows, and both are injective:
-unification takes `Ref(A)` against `Ref(B)` apart into one equation, and
-`Array(T, m)` against `Array(U, n)` into two, as it does a `type`.
+`Ref`, `Array` and `Integer` are formers the checker knows, and each is
+injective: unification takes `Ref(A)` against `Ref(B)` apart into one equation,
+and `Array(T, m)` against `Array(U, n)` and `Integer(s, w)` against `Integer(t,
+v)` into two, as it does a `type`.
 
 ```
 // joined: Ref(Array(T, add(nat(len), sub(nat(cap), nat(len))))), and cap_ok: Le(nat(len), nat(cap)) in scope
@@ -6089,8 +6275,9 @@ definition and every tracked function. After that:
   held at `0` or `tracked` and a field of no size (section 3.3) have no
   representation. A `Ref(T)` is one word whatever `T` is, the address of a
   cell, so a record may hold the address of its own type. An `Array(T, n)`
-  is `n` times the layout of `T`, with the alignment of `T`. An integer type
-  has its width, and `Unaligned(T)` is the layout of `T` at alignment 1.
+  is `n` times the layout of `T`, with the alignment of `T`. An
+  `Integer(sign, width)` has as many bits as its width, whatever its sign, and
+  `Unaligned(T)` is the layout of `T` at alignment 1.
   `Byte` is one byte: the byte type `b8` where the LLVM in use has it, and
   `i8` with no `noundef` where it has not (section 2.10).
   `size(T)` of `memory.lus` is the size in bytes that this layout gives `T`,
@@ -6141,8 +6328,8 @@ definition and every tracked function. After that:
   address of its own type and never the type. The same holds of a type that
   holds itself at a larger type, `Nest(T)` holding `Nest(Pair(T))`: its
   layout would never end. A declared type of class `*` or `1` has the layout
-  the backend's table gives it (section 2.2): the integer types, `Byte`,
-  `Ref`, `Array` and `Thread` are in it, and `Str` is in it with no size of
+  the backend's table gives it (section 2.2): `Integer`, `Byte`, `Ref`,
+  `Array` and `Thread` are in it, and `Str` is in it with no size of
   its own. This is also what lets `cast` compile to its argument: `Family(from)`
   and `Family(to)` have the same layout, because a layout cannot depend on
   an erased value;
@@ -6248,8 +6435,13 @@ definition and every tracked function. After that:
   - an **instruction**, when the backend has it in its table. It is lowered
     in place, after monomorphization, so it may use the size of `T`. The
     table has the externs of `machine.lus` that the operators stand for,
-    lowered per width and sign, with their checked and wrapping forms and
-    the conversions. Of `memory.lus` it has the loads and stores above;
+    lowered per width and sign, with their checked and wrapping forms. It
+    has the three conversions, lowered per pair of types: to a wider type a
+    zero extension where the source is unsigned and a sign extension where
+    it is signed, to a narrower type a truncation, and to a type of the
+    same width nothing. `convert_checked` adds the compares of the value
+    with the bounds of the target. Of `memory.lus` it has the loads and
+    stores above;
     `eq_ref`, a comparison of two words; `address`, which is `ptrtoaddr`
     where the LLVM in use has it and `ptrtoint` where it has not, the same
     number; `with_address`, a byte offset by the difference of the two
@@ -6316,7 +6508,7 @@ All of it is `extern` declarations plus definitions. The library is in
 | File | Contents |
 |---|---|
 | `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`, `Eq`, `sym`, `trans`, `cast`, `cong`, `Option`, `Result`, `Dec`, `Maybe`, `Bool`, `NoSize`, `Nat`, `add`, `sub`, `half`, `pow2`, `Le`, `Lt`, `Int` with its functions and orders, `Acc`, `wf_nat`, `Lex`, `wf_lex`, `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, `Content`, `Full`, `contents`, `content_at`, `update`, `Array`, `Splits`, `depth`, `Objective`, lemmas with proofs, `append_take_drop` among them, and the ten lemmas of the content of a piece of an array (section 2.10): `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update` and `update_same`. `std.prelude`, always in scope |
-| `machine.lus` | the integer types `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `nat` and `int`, with the bound of each type; `nat_inj`; the externs that the operators stand for, with their checked forms and the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; `widen` and `narrow`. `std.machine`, always in scope |
+| `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `nat_bound`, `int_bound_low` and `int_bound_high`, and `nat_inj` and `int_inj`; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift` and `ShiftedRight`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap` (section 2.11). `std.machine`, always in scope |
 | `memory.lus` | `Ref`, `Part` with its functions and orders, `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write`, `set` and their forms at an index, `read_at`, `move_out_at`, `write_at`, `set_at`; `array_len`, `size`, `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses; `eq_ref`, `address`, `with_address`, `Exposed`, `expose`, `from_exposed`; the moves of the checker and the five facts (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Host`, `Str`, `puts`, `exit`, `abort`, `open_heap`, `close_heap` |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |
@@ -6344,9 +6536,10 @@ The pattern for machine operations is always the same: a proof of "no
 overflow" as an erased argument, and a tuple result carrying the equality
 with the mathematical operation. Where the proof is not available, a checked
 variant returns a `Result`, whose `.Error` carries the refutation. The
-externs of `machine.lus` are generic in the width and the sign of their
-operands, which are keys (section 2.15): each is declared once and lowered
-per width and sign (section 5).
+externs of `machine.lus` are generic in the sign and the width of their
+operands, which are keys (section 2.15): each is declared once, finds its
+keys from the type of an operand, and is lowered per sign and width
+(section 5).
 
 The pattern for memory is in sections 2.10, 4.2 and 4.6: an address, the
 access to its cell, and the `Alloc` that frees it. A program that uses C's
