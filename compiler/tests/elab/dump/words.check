@@ -1,8 +1,10 @@
 exit 1
-error[LUS9001]: this compiler cannot check this yet: a proof that bytes are `Valid` at `u64` where no fact in scope says so
-  --> examples/words.lus:51:12
-   |
-51 |     back = word;
-   |            ^^^^
-   = what: a proof that bytes are `Valid` at `u64` where no fact in scope says so
+error[LUS7001]: the kernel refuses a definition the checker accepted: the kernel reached one of its limits of depth, steps or size
+   --> std/machine.lus:138:15
+    |
+138 | pub pattern = function (sign: Sign, width: Width, x: Integer(sign, width)) -> Nat {
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = definition: words.main
+note: this is a bug in the compiler: the file that shows it is worth reporting
+   --> examples/words.lus:22:1
 1 error

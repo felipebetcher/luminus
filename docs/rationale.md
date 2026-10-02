@@ -701,6 +701,14 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **No number is `Valid` at a `Ref`, and the bytes of an address are `Valid` at an integer.** From an address to a number through bytes gives the number and exposes nothing. The other way a number says nothing of the allocation: `with_address` or `from_exposed` is used (2.10).
 
+**The length of the bytes is a goal of 3.1.** `Valid` is of `size(T)` bytes, and a hole written by hand has no move to give the length by its type. One goal says it for both, with the hypotheses in scope. Rejected: fullness alone for a list of open length, which calls nine bytes a `u64`.
+
+**An address in a field keeps its pieces.** `to_bytes` of a record that holds an address gives the pieces of that address at the field, so the bytes read back at the same record type, or at a `Ref`, are that address with what it may reach. Rejected: full bytes with no origin, which make a copy of a record through its bytes lose every address in it.
+
+**The pieces of an address are a value of every `Ref(T)`.** The address is one number whatever its type says, and a `Ref(T)` alone reads nothing: the access is what the type of the cell is owed to. Rejected: asking the type of `of`, which no byte holds.
+
+**An erased or a tracked field fails the hole.** It has no bytes, so no list of bytes is a value of a type that needs one. Rejected: skipping the field, which builds a token or a proof from bytes.
+
 ### 3.6 Depth
 
 **The level of an invariant is above the depth of its content, and the checker computes the depth.** Levels keep a content from opening the invariant that holds it. PulseCore has a scheme by levels, mechanized. Verus avoids the paradox by having no closure in erased code. A `Trade` is one, so it counts in the depth. Without the premise on depth the rules prove `False`: the model has that proof, so the premise is needed and not only enough. Rejected: a level written by hand, with the rule of one more for each nesting.

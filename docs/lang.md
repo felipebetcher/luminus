@@ -4495,11 +4495,14 @@ is:
 - at `Byte`, one byte is `Valid` when it is full;
 - at a `Ref(T)`, bytes are `Valid` only when they are the eight pieces of one
   address, in order: `bytes.piece(of, 0)` to `bytes.piece(of, 7)`. No list of
-  numbers is: a number is no address;
+  numbers is: a number is no address. The type of `of` is not asked: an
+  address is a value of every `Ref(T)`, and no access comes with it;
 - at an `Array(T, n)`, when the bytes of each element are `Valid` at `T`;
 - at a tuple type and at a `type` with one constructor, when the bytes of each
   field in the program are `Valid` at the type of the field. The bytes of
-  padding are free, and may be `.Uninit`;
+  padding are free, and may be `.Uninit`. A type with a field
+  that is erased or tracked fails the hole, which names the field: no bytes
+  give that field;
 - at a `type` with a tag, when the bytes of the tag are those of one of its
   constructors and the bytes of the fields of that constructor are `Valid`;
 - at `Unaligned(T)`, when they are `Valid` at `T`;
@@ -4509,7 +4512,17 @@ is:
 `to_bytes(value)` with `value: T` is `Valid` at `T`, and `from_bytes` of it is
 `value`. At another type the rules above are read on the bytes as far as they
 are known: on `to_bytes(value)` byte by byte, by the layout of the type of
-`value`. A byte that no rule reads fails the hole, and the error names it.
+`value`. The bytes of a field of `value` that is an address are the eight
+pieces of that address, and the bytes of its padding are `.Uninit`. A byte
+that no rule reads fails the hole, and the error names it.
+
+**The length.** The hole owes `Eq(length(bytes), size(T))` first, a goal of
+3.1 with the hypotheses in scope: a list that is short or long fails there,
+and so does one whose length 3.1 does not decide. Then the bytes are read as
+a written list, `contents(l)`, `append`, `replicate` and `to_bytes(v)` give
+them; a stretch whose count is no number is read as a whole, and is `Valid`
+only at a type that asks every byte of it to be full and no more, when the
+stretch is full.
 
 ### 3.6 Depth
 

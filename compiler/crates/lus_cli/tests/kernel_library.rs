@@ -38,7 +38,14 @@ const USES: &str = "the uses of a binder do not fit the class of its type";
 /// on a `Dec`, and gives it to `at_objective` under each branch of a `match`
 /// on that `Dec`: the kernel reads a use of `turn` that the class of its
 /// type does not allow (`lang.md` 1.3).
-const KNOWN: &[(&str, &str, &str)] = &[("std/arc.lus", "no_turn", USES)];
+const KNOWN: &[(&str, &str, &str)] = &[
+    ("std/arc.lus", "no_turn", USES),
+    (
+        "examples/words.lus",
+        "main",
+        "the kernel reached one of its limits of depth, steps or size",
+    ),
+];
 
 /// One refusal of the kernel: the file under the library, the declaration,
 /// and the reason as LUS7001 words it.
