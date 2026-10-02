@@ -70,7 +70,7 @@ Chained = 0 type (
     Done(from: Option(Ref(Node)), to: Option(Ref(Node))): Self(.Nil, from, to, .Nil, id = id),
     Link(
         entry: 0 Entry(id),
-        rest: List(Entry(id)),
+        rest: 0 List(Entry(id)),
         from: Option(Ref(Node)),
         to: Option(Ref(Node)),
         item: u64,

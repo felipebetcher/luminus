@@ -279,13 +279,14 @@
                     (name id))))))
           (binder rest
             (type
-              (call
-                (name List)
-                (arg
-                  (call
-                    (name Entry)
-                    (arg
-                      (name id)))))))
+              (mark 0
+                (call
+                  (name List)
+                  (arg
+                    (call
+                      (name Entry)
+                      (arg
+                        (name id))))))))
           (binder from
             (type
               (call

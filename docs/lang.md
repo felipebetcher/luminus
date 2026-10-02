@@ -156,7 +156,10 @@ binder holds the value:
 
 - `0`: the binder only mentions the value. It is a variable the checker
   reasons about, which is neither in the program nor counted: `held: 0 Vec(T
-  = T)` in a signature, `x: 0 Option(Thread(R)) = e;` on a binding.
+  = T)` in a signature, `x: 0 Option(Thread(R)) = e;` on a binding. On a
+  `0 type` whose fields may be used once it says that the binder holds no
+  token wherever it stands, in a value held `tracked` too: `rest: 0
+  List(Entry)` in a proposition about a list of tokens (section 2.4).
 - `tracked`: the binder owns the value out of the program. The value is
   counted and has no bytes. It is written on a type of class `1`, `made:
   tracked Option(Access(at, value))`; on a `0 type` whose fields may be used
@@ -208,7 +211,8 @@ selects a set of types (rule 2 of 1.3), states the class of a `type`
 | Mark | On | Result |
 |---|---|---|
 | `0` | a type of class `*`, `1` or `tracked`, or of a class not known, at the head of a binder's type | the binder only mentions the value, at every instance |
-| `0` | a type of class `0` | error: it says nothing |
+| `0` | a `0 type` whose fields may be used once | the binder only mentions the value, in a value held `tracked` too |
+| `0` | any other type of class `0` | error: it says nothing |
 | `0` | `const T` | error: a key is erased at the call already (section 2.15) |
 | `tracked` | a type of class `1`; a `0 type` whose fields may be used once | the binder owns the value out of the program |
 | `tracked` | a type of a class not known, `T: tracked Type` included | the same, read at each instance: where the type is of class `0` there, the binder holds a fact, and where it is of class `*` it only mentions the value |
@@ -1222,7 +1226,13 @@ A mark before `type` states the class instead:
   as the table below says, so a list of tokens is `nodes: tracked
   List(Entry)`. Inside a value held `tracked` the mark is not looked at: a
   field whose type is a `0 type` is read by its own fields, at any depth
-  (below).
+  (below). A field that writes `0` is held at `0` there as everywhere. So a
+  proposition whose fields mention a list of tokens writes `0` on them:
+  `Link(entry: 0 Entry, rest: 0 List(Entry), ...)` of `Chained` in
+  `dlist.lus`. With the mark, no field of the proposition may be used once,
+  and it stays a fact in a tuple of tokens and in a tracked function. Without
+  it the proposition is read as a list of tokens is, and a value of it is
+  counted wherever a value held `tracked` holds it.
 - `tracked type` is a token that a module makes. It has no bytes and no tag,
   and with its constructor private only its module makes one and takes one
   apart. `Holds` in `chain.lus` is one: it holds the access and the `Alloc`

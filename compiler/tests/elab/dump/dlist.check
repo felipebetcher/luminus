@@ -1,22 +1,4 @@
 exit 1
-error[LUS4001]: usage of `name` does not match its type: `further` is used once, and its binder says `0`
-   --> std/dlist.lus:320:64
-    |
-320 |             (item = found, tail = later, rest = others, more = further)
-    |                                                                ^^^^^^^
-    = path: further
-    = mark: 0
-    = count: once
-
-error[LUS4001]: usage of `name` does not match its type: `inner` is used once, and its binder says `0`
-   --> std/dlist.lus:374:24
-    |
-374 |                 more = inner,
-    |                        ^^^^^
-    = path: inner
-    = mark: 0
-    = count: once
-
 error[LUS4023]: tokens differ where paths meet: `take_first(at = old, nodes = entries).alloc`, a `memory.Alloc(old, id)`, does not leave this branch: its type names what only the branch has: give it in the value of the branch
    --> std/dlist.lus:451:13
     |
@@ -26,30 +8,31 @@ error[LUS4023]: tokens differ where paths meet: `take_first(at = old, nodes = en
     = type: memory.Alloc(old, id)
     = fix: give it in the value of the branch
 
-error[LUS4023]: tokens differ where paths meet: `further`, a `Chained(beyond_second, Some(value = second), None, take_first(at = second, nodes = others).tail)`, does not leave this branch: its type names what only the branch has: give it in the value of the branch
-   --> std/dlist.lus:507:13
+error[LUS3002]: an equality hole fails: this hole has to prove `first_or(others, None)` equal to `None`
+   --> std/dlist.lus:493:30
     |
-507 |             (got, list = .DList(
-    |             ^^^^^^^^^^^^^^^^^^^^
-    = token: further
-    = type: Chained(beyond_second, Some(value = second), None, take_first(at = second, nodes = others).tail)
-    = fix: give it in the value of the branch
+493 |             (empty = none) = no_first(nodes = others, chained = beyond);
+    |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = left: first_or(others, None)
+    = right: None
+    = hypotheses: list.first, list.last, begins, ends, the hypothesis of the branch at line 473, the hypothesis of the branch `.Some(value = p)` at line 475, take_first(at = p, nodes = entries).same, take_first(at = p, nodes = entries).ends, split, keeps, the hypothesis of the branch at line 481, the hypothesis of the branch `.Refl` at line 486, p.item.same, the `same` of `p.item` at line 487, the hypothesis of the branch `p.item` at line 487, p.next.same, the `same` of `p.next` at line 488, the hypothesis of the branch `p.next` at line 488, the hypothesis of the branch `.None` at line 491
+    = difference: at = the whole type, left = match others { .Nil { None } .Cons(entry, _'6) { Some(value = entry.at) } }, right = None
+note: the value `Refl` could not be brought to normal form, so the closure did not read it
+   --> std/dlist.lus:493:30
+note: the value `match others { .Nil { None } .Cons(entry, _'6) { Some(value = entry.at) } }` could not be brought to normal form, so the closure did not read it
+   --> std/dlist.lus:493:30
 
-error[LUS4008]: two addresses neither the same nor apart: I do not know that `p` is `old`
-   --> std/dlist.lus:563:44
+error[LUS3002]: an equality hole fails: this hole has to prove `last_or(None, shorter)` equal to `None`
+   --> std/dlist.lus:639:30
     |
-563 |             old_entry: tracked Entry(id) = .Entry(at = old);
-    |                                            ^^^^^^^^^^^^^^^^
-    = binder: access
-    = asked: old
-    = held: p
-
-error[LUS4023]: tokens differ where paths meet: `innermost`, a `Chained(least, None, Some(value = second), fewer)`, does not leave this branch: its type names what only the branch has: give it in the value of the branch
-   --> std/dlist.lus:672:13
-    |
-672 |             (
-    |             ^
-    = token: innermost
-    = type: Chained(least, None, Some(value = second), fewer)
-    = fix: give it in the value of the branch
-6 errors
+639 |             (empty = none) = no_last(nodes = shorter, chained = inner);
+    |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = left: last_or(None, shorter)
+    = right: None
+    = hypotheses: some, list.first, list.last, begins, ends, the hypothesis of the branch at line 619, the hypothesis of the branch `.Some(value = p)` at line 621, take_last(at = p, nodes = entries).same, take_last(at = p, nodes = entries).starts, split, keeps, the hypothesis of the branch at line 628, p.item.same, the `same` of `p.item` at line 633, the hypothesis of the branch `p.item` at line 633, p.prev.same, the `same` of `p.prev` at line 634, the hypothesis of the branch `p.prev` at line 634, the hypothesis of the branch `.None` at line 637
+    = difference: at = the whole type, left = match shorter { .Nil { None } .Cons(entry, rest) { last_or(Some(value = entry.at), rest) } }, right = None
+note: the value `Refl` could not be brought to normal form, so the closure did not read it
+   --> std/dlist.lus:639:30
+note: the value `match shorter { .Nil { None } .Cons(entry, rest) { last_or(Some(value = entry.at), rest) } }` could not be brought to normal form, so the closure did not read it
+   --> std/dlist.lus:639:30
+3 errors

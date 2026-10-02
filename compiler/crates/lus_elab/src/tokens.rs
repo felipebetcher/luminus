@@ -519,11 +519,6 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: usize) -> Elab<Aske
                 ctx, request, path, &text, trouble,
             ));
         }
-        if let Some((_, fit)) = doubted.first()
-            && let Some(doubt) = &fit.doubt
-        {
-            return Err(crate::memory::not_known(ctx, request, doubt));
-        }
         if fit_by_address(ctx, &asked) {
             let held: Vec<Unused> = scan
                 .candidates
@@ -536,10 +531,22 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: usize) -> Elab<Aske
                     ty: one.ty.clone(),
                 })
                 .collect();
-            let none = no_token(ctx, request, &asked, &scan, pass == Pass::Last);
+            // Pieces proved at the address answer, whatever is known of the
+            // other candidates. Only where none does, a candidate that is
+            // neither proved at the address nor apart from it stops the
+            // search (`lang.md` 4.6): it is the error of a move that fails.
+            let none = match doubted.first().and_then(|(_, fit)| fit.doubt.as_ref()) {
+                Some(doubt) => crate::memory::not_known(ctx, request, doubt),
+                None => no_token(ctx, request, &asked, &scan, pass == Pass::Last),
+            };
             if let ElabError::Plain(otherwise) = none {
                 crate::memory::pieces(ctx, request, &asked, &held, &otherwise)?;
             }
+        }
+        if let Some((_, fit)) = doubted.first()
+            && let Some(doubt) = &fit.doubt
+        {
+            return Err(crate::memory::not_known(ctx, request, doubt));
         }
     }
     // Another request of the same call took the access this one asks: the

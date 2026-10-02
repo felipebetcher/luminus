@@ -219,6 +219,25 @@ fn a_record_is_cut_at_an_address_proved_the_same() {
     assert!(out.dump.contains("cut(cast("), "{}", out.dump);
 }
 
+/// The pieces of a record are proved at its address, so they answer a
+/// request for the whole whatever is known of the access to another record:
+/// one that is neither proved at the address nor apart from it stops the
+/// search only where nothing at the address answers (`lang.md` 4.6).
+#[test]
+fn a_record_is_mended_beside_an_access_not_proved_apart() {
+    let out = passes(
+        "a_record_is_mended_beside_an_access_not_proved_apart",
+        "pub Held = type { Held(at: Ref(Point), value: 0 Point, access: Access(at, value)) };\n\
+         pub set = function (p: Ref(Point), q: Ref(Point), a: 0 Point, b: 0 Point,\n\
+         \x20                   left: Access(p, a), right: Access(q, b))\n\
+         \x20   -> (held: Held, right) {\n\
+         \x20   mut p.x = 1;\n\
+         \x20   (held = .Held(at = p))\n\
+         };\n",
+    );
+    assert!(out.dump.contains("mend("), "{}", out.dump);
+}
+
 /// A record whose field mentions another: the address of a block of `n`
 /// cells.
 const PAIR: &str = "pub Pair = type { Pair(n: u64, at: Ref(Array(u64, nat(n)))) };\n";
