@@ -2,6 +2,7 @@
     under the global context": no axiom, and nothing admitted. *)
 
 From luminus.std Require Import invariant atomic moves.
+From luminus.std Require ghost trade.
 From luminus.invariants Require Import world.
 
 (** The thread that runs. *)
@@ -71,3 +72,18 @@ Print Assumptions moves.cancel.
 Print Assumptions moves.make_permanent.
 Print Assumptions opened_not_lent.
 Print Assumptions one_mask_twice.
+
+(** Ghost state over any algebra. *)
+Print Assumptions ghost.carrier_ra_mixin.
+Print Assumptions ghost.carrier_update.
+Print Assumptions ghost.make.
+Print Assumptions ghost.cut.
+Print Assumptions ghost.join.
+Print Assumptions ghost.valid.
+Print Assumptions ghost.update.
+Print Assumptions ghost.forget.
+Print Assumptions ghost.valid_both.
+
+(** A trade. *)
+Print Assumptions trade.make.
+Print Assumptions trade.use.

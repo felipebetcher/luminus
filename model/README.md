@@ -24,6 +24,263 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `assumptions.v` | `Print Assumptions` on each lemma of the tables below. |
 | `gpfsl/` | The language and the logic of gpfsl, copied, with the instructions the model adds. |
 
+## The library against the model
+
+Every `extern` of `std/`, as the library is written today, with what the
+model has for it. An extern is of one of these kinds:
+
+- **a name**: a type, a token or an erased function. It has no statement
+  to prove. The model gives it a reading, a definition.
+- **an instruction**: it runs, and the backend emits it.
+- **a call to C**.
+- **a fact**: an erased function whose result is an equation or an order.
+- **a move**: a tracked function, which takes tokens and gives tokens.
+- **the checker**: it runs in the checker only, and nothing of it is in
+  the program.
+
+An instruction, a call to C, a fact and a move are assumed, and each owes a
+lemma. The column "Statement" says how the lemma stands against the
+extern:
+
+- **same**: the binders, the premises and the result of the extern, read
+  as "The form of a statement" says. A premise that the proof does not use
+  is named.
+- **less**: a lemma is there and its statement is not the extern's. The
+  note says what differs.
+- **by name**: a lemma is there, and its statement was not read against
+  the extern since `machine.lus` last changed.
+- **none**: no lemma.
+
+| | Externs | Names | The checker | Assumed | same | less | by name | none |
+|---|---|---|---|---|---|---|---|---|
+| `memory.lus` | 73 | 20 | 3 | 50 | 47 | 2 | | 1 |
+| `atomic.lus` | 52 | 16 | | 36 | 33 | 3 | | |
+| `invariant.lus` | 19 | 9 | | 10 | 5 | 5 | | |
+| `ghost.lus` | 8 | 2 | | 6 | 6 | | | |
+| `prophecy.lus` | 3 | 1 | | 2 | | 2 | | |
+| `threads.lus` | 3 | 1 | | 2 | | 2 | | |
+| `trade.lus` | 3 | 1 | | 2 | 2 | | | |
+| `device.lus` | 3 | 1 | | 2 | | | | 2 |
+| `effects.lus` | 6 | 2 | | 4 | | | | 4 |
+| `bytes.lus` | 23 | 6 | | 17 | | | | 17 |
+| `machine.lus` | 34 | 3 | | 31 | | | 24 | 7 |
+| `prelude.lus` | 5 | 5 | | | | | | |
+| all | 232 | 67 | 3 | 162 | 93 | 14 | 24 | 31 |
+
+### Where a statement of the library is not proved as written
+
+Each of these is an extern whose lemma asks more, or gives less. The
+first is a statement the machine refutes.
+
+- **`fetch_add` and `fetch_sub` of `atomic.lus` ask `open: Eq(rule(value),
+  .Open)` and no more. `cell_rmw` asks also that no value of the rule is
+  `.Held`, and the extern is false without it.** The instruction reads a
+  write that its thread has not seen past, which need not be the last, and
+  puts its own right after it. Take the rule of the flag of a mutex, 0
+  `.Open` and 1 `.Held`, a ghost token `tok`, and the content
+  `Cell(v)` with `tok` where `v` is 1. Thread A holds `tok`, exchanges 0
+  for 1 and leaves `tok` in the content, then stores 0 as the holder of
+  the `Turn` and takes `tok` out. A token of ghost state is objective, so
+  A hands `tok` to thread B through a second invariant, with no write that
+  B acquires. B opens the first invariant with `tok` in hand, so the state
+  is not 1: it is 0, an `.Open` value, and B calls `fetch_add`. B has not
+  seen the store of A. The instruction reads the write of 1, writes 2
+  right after it, and gives 1. The extern says `same: Eq(old, value)`,
+  with `value` 0, and that the new write is the last: both are false. On a
+  processor this is the store of A still in its store buffer when B runs.
+  A compare and exchange is not caught by this: it names the value that it
+  expects, and a write of an `.Open` value that is not the last has a
+  write right after it.
+- **`placed` of `memory.lus` asks no `sized`, and gives an alignment and a
+  bound.** The lemma asks `0 < ty_size T`. In the model an access to a
+  type of no cell holds at every address (`access_empty`), so nothing of
+  the address follows from holding one. The lemma says nothing of
+  alignment and gives no `Le(add(nat(address(at)), size(T)), pow2(64))`:
+  a number of the machine counts cells and has no bound.
+- **`array_len` of `memory.lus`** is a fact of the type alone. The lemma
+  reads the length off an access: the content of `array T n` is any list.
+- **`create`, `open`, `open_permanent`, `close` and `cancel` of
+  `invariant.lus`** take one more token at the kinds `.Atomic` and
+  `.Sequential`, `Lent kd bs`, and one more premise, `Under kd l bs`. The
+  section "The thread that runs" says why. At the kind `.Local` the
+  statement is the extern's.
+- **`fence` of `atomic.lus`** has a lemma at `.Acquire`, `.Release` and
+  `.Sequential`, and none at `.Relaxed` and `.AcquireRelease`.
+- **`prophecy.new`** is an instruction here and a tracked function in the
+  library. **`prophecy.resolve`** is here a wrapper of one atomic
+  instruction, and the value is the pair of what that instruction gave and
+  one word. In the library it stands alone and takes one value of any type
+  of class `*`.
+- **`threads.spawn`** never refuses, has no `Host`, and its result is one
+  word. **`threads.join`** gives one word.
+
+### `memory.lus`
+
+Names: `Ref` (a location), `Part` (`Qp`), `part_sum` (`+`), `part_half`
+(`/ 2`), `part_of` (`*`), `PartLe`, `PartLt`, `Access` (`access`), `Frozen`
+(`frozen`), `Shell` (`shell`), `at_cell`, `at_offset`, `Exposed`
+(`exposed`, which is `True`), `Region` and `heap` (an `Alloc` is read for
+`heap` only), `Heap` (`heap`, which is `True`), `Alloc` (`alloc`), `size`
+(`ty_size`, in cells). `libc` and `align` have no reading. The checker:
+`checker_heap`, `close_checker_heap`, `static`.
+
+| Extern | Kind | Lemma | File | Statement | Not used |
+|---|---|---|---|---|---|
+| `read` | instruction | `read` | `instructions.v` | same | |
+| `move_out` | instruction | `move_out` | `instructions.v` | same | |
+| `write` | instruction | `write` | `instructions.v` | same | |
+| `set` | instruction | `set` | `instructions.v` | same | `T: * Type` |
+| `read_at` | instruction | `read_at` | `instructions.v` | same | `inside` |
+| `move_out_at` | instruction | `move_out_at` | `instructions.v` | same | `inside` |
+| `write_at` | instruction | `write_at` | `instructions.v` | same | `empty` |
+| `set_at` | instruction | `set_at` | `instructions.v` | same | `T: * Type` |
+| `array_len` | fact | `array_len` | `access.v` | less | |
+| `index` | instruction | `index`, with `at_cell` | `instructions.v`, `types.v` | same | `within` |
+| `slice` | instruction | `slice`, with `at_offset` | `instructions.v`, `types.v` | same | `fits` |
+| `offset_of_offset` | fact | `at_offset_at_offset` | `access.v` | same | |
+| `cell_of_offset` | fact | `at_cell_at_offset` | `access.v` | same | |
+| `offset_whole` | fact | `at_offset_0` | `access.v` | same | |
+| `address` | instruction | `address_spec`, with `addr` | `numbers.v` | same | |
+| `eq_ref` | instruction | `eq_ref_spec`; of two live cells, `numbers_apart` | `numbers.v` | same | |
+| `with_address` | instruction | `with_address_spec` | `numbers.v` | same | `not_null` |
+| `with_address_same` | fact | `with_address_address` | `numbers.v` | same | `not_null` |
+| `with_address_twice` | fact | `with_address_with_address` | `numbers.v` | same | `first`, `second` |
+| `expose` | instruction | `expose_spec` | `numbers.v` | same | |
+| `from_exposed` | instruction | `from_exposed_spec` | `numbers.v` | same | `exposed` |
+| `leak` | move | `leak` | `heap.v` | same | |
+| `split_alloc` | move | `split_alloc` | `heap.v` | same | |
+| `join_alloc` | move | `join_alloc` | `heap.v` | same | |
+| `alloc` | call to C | `alloc_spec` | `heap.v` | same | |
+| `alloc_array` | call to C | `alloc_array` | `heap.v` | same | |
+| `resize_array` | call to C | `resize_array` | `heap.v` | same | `spare` |
+| `free` | call to C | `free` | `heap.v` | same | |
+| `free_array` | call to C | `free_array` | `heap.v` | same | |
+| `free_libc` | call to C | | | none | |
+| `move_array` | call to C | `move_array` | `heap.v` | same | |
+| `alloca` | instruction | `alloca`, ended by `local_end` | `builtin.v` | same | |
+| `forget` | move | `forget` | `access.v` | same | `T: * Type` |
+| `forget_at` | move | `forget_at` | `access.v` | same | `T: * Type` |
+| `spread` | move | `spread` | `access.v` | same | |
+| `gather` | move | `gather` | `access.v` | same | |
+| `split_part` | move | `split_part` | `access.v` | same | |
+| `join_part` | move | `join_part` | `types.v` | same | |
+| `cut` | move | `cut` | `access.v` | same | |
+| `mend` | move | `mend` | `access.v` | same | |
+| `as_cell` | move | `as_cell` | `access.v` | same | |
+| `as_array` | move | `as_array` | `access.v` | same | |
+| `freeze` | move | `freeze` | `frozen.v` | same | |
+| `thaw` | move | `thaw` | `frozen.v` | same | |
+| `bounded` | move | `bounded` | `access.v` | same | |
+| `apart` | move | `apart` | `access.v` | same | |
+| `apart_ranges` | move | `apart_ranges` | `access.v` | same | |
+| `agree` | move | `agree` | `access.v` | same | |
+| `below_frozen` | move | `below_frozen` | `frozen.v` | same | |
+| `placed` | move | `placed` | `numbers.v` | less | |
+
+### `atomic.lus`
+
+Names: `View` (a view), `none` (`∅`), `join` (`⊔`), `ViewLe` (`⊑`), `In`
+(`⊒V`), `Acquires`, `Releases`, `At` (`@{V} P`), `Pending`, `Released`,
+`Write` (a stamp and a view), `view`, `Cell` (`acell`), `Seen` (`aseen`),
+`Turn` (`turn`), `Wrote` (`wrote`).
+
+The lemmas of `std/atomic.v` name the thread and take the `Mask`. An
+instruction is stated once for the orders of the machine, and the order of
+the library is read by cases: `Reads(order)` is `AcqRel ⊑ or` and
+`Writes(order)` is `AcqRel ⊑ ow`. An integer has no width.
+
+| Extern | Kind | Lemma | File | Statement |
+|---|---|---|---|---|
+| `le_refl`, `le_trans` | move | `view_le_refl`, `view_le_trans` | `atomics/views.v` | same |
+| `in_none`, `in_mono`, `in_join` | move | the same names | `atomics/views.v` | same |
+| `at_intro`, `at_elim`, `at_mono` | move | the same names | `atomics/views.v` | same |
+| `at_pair`, `at_unpair` | move | `at_sep`, the two directions | `atomics/views.v` | same |
+| `at_plain`, `at_objective` | move | `at_objective`, the two directions | `atomics/views.v` | same |
+| `at_step` | move | `at_step` | `atomics/views.v` | same |
+| `pending_at`, `pending_objective` | move | `pending_at_thread`, `pending_objective_thread` | `std/atomic.v` | same |
+| `pending_pair`, `pending_unpair` | move | `pending_sep_thread`, the two directions | `std/atomic.v` | same |
+| `released_none`, `released_at`, `released_objective` | move | `released_none_thread`, `released_at_thread`, `released_objective_thread` | `std/atomic.v` | same |
+| `released_pair`, `released_unpair` | move | `released_sep_thread`, the two directions | `std/atomic.v` | same |
+| `released_view` | move | `released_view_thread` | `std/atomic.v` | same |
+| `fence` | instruction | `fence_acquire_thread`, `fence_release_thread`, `fence_sequential_thread` | `std/atomic.v` | less |
+| `share` | move | `cell_make` | `atomics/cell.v` | same |
+| `unshare` | move | `cell_unmake` | `atomics/cell.v` | same |
+| `split_seen`, `join_seen` | move | `aseen_cut`, `aseen_join` | `atomics/cell.v` | same |
+| `whole_seen` | move | `cell_whole_seen` | `atomics/cell.v` | same |
+| `wrote_last` | move | `cell_wrote` | `atomics/cell.v` | same |
+| `turn_last` | move | `cell_turn_last` | `atomics/cell.v` | same |
+| `load` | instruction | `load_thread`, over `cell_load` | `std/atomic.v` | same |
+| `store` | instruction | `store_thread`, over `cell_store` | `std/atomic.v` | same |
+| `compare_exchange` | instruction | `compare_exchange_thread`, over `cell_cas` | `std/atomic.v` | same |
+| `fetch_add`, `fetch_sub` | instruction | `rmw_thread`, over `cell_rmw` | `std/atomic.v` | less |
+
+### `invariant.lus`
+
+Names: `ThreadId` (`thread`), `first`, `Invariant`, `Stake`, `Permanent`,
+`RootMask`, `Mask`, `Above`, `Opened`.
+
+| Extern | Kind | Lemma | File | Statement |
+|---|---|---|---|---|
+| `take_mask`, `give_mask` | move | the same names | `std/invariant.v` | same |
+| `split_stake`, `join_stake` | move | the same names | `std/moves.v` | same |
+| `create` | move | `create` | `std/moves.v` | less |
+| `open` | move | `open` | `std/moves.v` | less |
+| `open_permanent` | move | `open_permanent` | `std/moves.v` | less |
+| `close` | move | `close` | `std/moves.v` | less |
+| `cancel` | move | `cancel` | `std/moves.v` | less |
+| `make_permanent` | move | `make_permanent` | `std/moves.v` | same |
+
+### `ghost.lus`, `trade.lus`, `prophecy.lus`, `threads.lus`
+
+Names: `Name` (`gname`), `Own` (`Own A γ a`), `Trade` (`Trade Give Get`),
+`Prophecy` (`prophecy p pvs`), `Thread` (`thread h Q`).
+
+| Extern | Kind | Lemma | File | Statement | Not used |
+|---|---|---|---|---|---|
+| `ghost.make` | move | `make` | `std/ghost.v` | same | |
+| `ghost.cut`, `ghost.join` | move | `cut`, `join` | `std/ghost.v` | same | |
+| `ghost.valid` | move | `valid` | `std/ghost.v` | same | `objective` |
+| `ghost.update` | move | `update` | `std/ghost.v` | same | |
+| `ghost.forget` | move | `forget` | `std/ghost.v` | same | |
+| `trade.make` | move | `make` | `std/trade.v` | same | `bound`, `shallow` |
+| `trade.use` | move | `use` | `std/trade.v` | same | `bound` |
+| `prophecy.new` | move | `prophecy_new` | `atomics/prophecy.v` | less | |
+| `prophecy.resolve` | instruction | `prophecy_resolve`, `prophecy_resolve_atomic` | `atomics/prophecy.v` | less | |
+| `threads.spawn` | call to C | `spawn_spec` | `threads/spawn.v` | less | |
+| `threads.join` | call to C | `join_spec` | `threads/spawn.v` | less | |
+
+`Algebra(M)` is `algebra M`, with the fields and the laws of the library,
+which are those of a resource algebra with a total core. `Own` is the
+`own` of Iris at that camera, for a signature that has it. The theorems of
+soundness fix their signature, and are not stated again with a camera of
+the program in it.
+
+A `Trade` is a proposition here and no code, so it is not yet the content
+of an invariant: `bound` and `shallow` are what that needs.
+
+### `bytes.lus`, `device.lus`, `effects.lus`
+
+No extern of these has a lemma. The section "The machine" says what the
+machine has of bytes: the values and the operators, and no cell of a byte.
+
+| File | Names | Instructions | Calls to C | Facts | Moves |
+|---|---|---|---|---|---|
+| `bytes.lus` | `Byte`, `piece`, `to_bytes`, `Valid`, `from_bytes`, `Unaligned` | `number`, `value`, `bytes_of`, `value_at`, `freeze_bytes` | `copy_bytes` | `value_number`, `bytes_len`, `from_to_bytes`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `unaligned_size`, `unaligned_align` | `as_bytes`, `as_value`, `as_uninit` |
+| `device.lus` | `Device` | `read`, `write` | | | |
+| `effects.lus` | `Host`, `Str` | | `puts`, `exit` | | `open_heap`, `close_heap` |
+
+### `machine.lus`, `prelude.lus`
+
+Names of `machine.lus`: `Integer` (`integer`), `nat` (`nat_of`), `int`
+(`int_of`). The six facts and eighteen of the instructions have a lemma in
+`widths.v`, by name: the section "The integers of every width" lists
+them. `and`, `or`, `xor`, `shl`, `shr`, `shl_checked` and `shr_checked`
+have none.
+
+The externs of `prelude.lus` are names: `NoSize` (`ty_size T = 0`),
+`Splits` (`Splits T`), `Objective` (`Objective P`, and `objective c` on a
+code), `depth` (`below c l`), `Array` (`array T n`).
+
 ## The machine
 
 The machine is the language of gpfsl with its memory ORC11 and its logic
@@ -506,55 +763,16 @@ any offset. The table says which.
 
 ## The lemmas
 
-Each `extern` of `std/memory.lus` that speaks of memory, and each form of
-memory the checkers have built in, with the lemma that proves it. `Print
-Assumptions` says "Closed under the global context" of each: see
-`assumptions.v`. Every lemma is its signature. The last column names a
-premise of the signature that the proof does not use.
+The forms of memory that the checkers have built in, each with the lemma
+that proves it. The externs of `std/memory.lus` are in the table of the
+section "The library against the model". `Print Assumptions` says "Closed
+under the global context" of each lemma of both tables: see
+`assumptions.v`. The last column names a premise that the proof does not
+use.
 
-| Extern | Lemma | File | Not used |
+| Form | Lemma | File | Not used |
 |---|---|---|---|
-| `read` | `read` | `instructions.v` | |
-| `move_out` | `move_out` | `instructions.v` | |
-| `write` | `write` | `instructions.v` | |
-| `set` | `set` | `instructions.v` | `T: * Type` |
-| `read_at` | `read_at` | `instructions.v` | `inside` |
-| `move_out_at` | `move_out_at` | `instructions.v` | `inside` |
-| `write_at` | `write_at` | `instructions.v` | `empty` |
-| `set_at` | `set_at` | `instructions.v` | `T: * Type` |
-| `index` | `index`, with `at_cell` | `instructions.v`, `types.v` | `within` |
-| `slice` | `slice`, with `at_offset` | `instructions.v`, `types.v` | `fits` |
-| `offset_of_offset` | `at_offset_at_offset` | `access.v` | |
-| `cell_of_offset` | `at_cell_at_offset` | `access.v` | |
-| `offset_whole` | `at_offset_0` | `access.v` | |
-| `forget` | `forget` | `access.v` | `T: * Type` |
-| `forget_at` | `forget_at` | `access.v` | `T: * Type` |
-| `spread` | `spread` | `access.v` | |
-| `gather` | `gather` | `access.v` | |
-| `split_part` | `split_part` | `access.v` | |
-| `join_part` | `join_part` | `types.v` | |
-| `cut` | `cut` | `access.v` | |
-| `mend` | `mend` | `access.v` | |
-| `as_cell` | `as_cell` | `access.v` | |
-| `as_array` | `as_array` | `access.v` | |
-| `freeze` | `freeze` | `frozen.v` | |
-| `thaw` | `thaw` | `frozen.v` | |
-| `leak` | `leak` | `heap.v` | |
-| `split_alloc` | `split_alloc` | `heap.v` | |
-| `join_alloc` | `join_alloc` | `heap.v` | |
-| `bounded` | `bounded` | `access.v` | |
-| `apart` | `apart` | `access.v` | |
-| `apart_ranges` | `apart_ranges` | `access.v` | |
-| `agree` | `agree` | `access.v` | |
-| `below_frozen` | `below_frozen` | `frozen.v` | |
 | `size` of an array | `array_sized` | `access.v` | |
-| `alloc` | `alloc_spec` | `heap.v` | |
-| `alloc_array` | `alloc_array` | `heap.v` | |
-| `resize_array` | `resize_array` | `heap.v` | `spare` |
-| `free` | `free` | `heap.v` | |
-| `free_array` | `free_array` | `heap.v` | |
-| `move_array` | `move_array` | `heap.v` | |
-| `alloca` | `alloca`, ended by `local_end` | `builtin.v` | |
 | the cell of a local | `local_begin`, `local_end` | `builtin.v` | the content of the end |
 | the address of a field | `field`, with `at_field` | `builtin.v` | |
 | the cut of a record by field | `record_cut_mend`, `record_uninit_cut_mend`, left to right | `builtin.v` | |
@@ -563,12 +781,6 @@ premise of the signature that the proof does not use.
 | the mend at part 1 | `record_mend_whole`, `record_uninit_mend_whole` | `builtin.v` | |
 | a token inside a content | `token_out`, `access_token_out`, `alloc_token_out`, `whole_token_out` | `builtin.v` | |
 | a piece of an array | `piece`, `piece_same`, `cell_piece` | `access.v` | |
-| `address` | `address_spec`, with `addr` | `numbers.v` | |
-| `with_address` | `with_address_spec`, with `with_address`; its laws `with_address_address`, `with_address_with_address` | `numbers.v` | `not_null` |
-| `expose` | `expose_spec` | `numbers.v` | |
-| `from_exposed` | `from_exposed_spec` | `numbers.v` | `exposed` |
-| `==` on two addresses | `eq_ref_spec`; of two live cells, `numbers_apart` | `numbers.v` | |
-| `placed` | `placed` | `numbers.v` | |
 
 The lemmas on a record take the layout: `tiles 0 Ts os`.
 
@@ -1193,6 +1405,8 @@ by a free `tid`, and are what these stand on.
 | `std/invariant.v` | `RootMask`, `Mask`, `Above`, `take_mask`, `give_mask`, and soundness with the thread named. |
 | `std/moves.v` | `kind`, `Invariant`, `Stake`, `Permanent`, `Opened`, `Lent`, and one lemma for each move of `std/invariant.lus`. |
 | `std/atomic.v` | `Pending`, `Released`, `Acquires`, `Releases`, the fences and the instructions on a cell, each with the `Mask`. |
+| `std/ghost.v` | `Algebra`, `Own`, and the moves of `std/ghost.lus`. |
+| `std/trade.v` | `Trade`, `make` and `use`. |
 | `std/assumptions.v` | `Print Assumptions` on each lemma of this section. |
 
 **The reading.** A `ThreadId` is a `thread`: the name of the view of the
@@ -2403,8 +2617,9 @@ Peterson's lock is not proved. It is Dekker's argument with a third cell.
   one use of it, over the tokens of the machine.
 - A family of invariants for the kind `.Sequential(cells)`, and Peterson's
   lock.
-- `Own` over any algebra: the model has the count of handles, a token held
-  once, and the stake.
+- An algebra of the library in the signature of the theorems of soundness:
+  `Own` over any algebra is in `std/ghost.v`, for a signature that has its
+  camera.
 - The erasure of prophecies: that a program with `NewProph` and `Resolve`
   taken out has the same runs.
 - A width for an integer: `fetch_add` adds integers.
