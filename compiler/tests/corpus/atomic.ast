@@ -3769,14 +3769,6 @@
           (binder found
             (type
               (name u64)))
-          (binder same
-            (type
-              (call
-                (name Eq)
-                (arg
-                  (name found))
-                (arg
-                  (name value)))))
           (binder ok
             (type
               (call
@@ -3788,6 +3780,14 @@
                       (name found))
                     (arg
                       (name expected)))))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (name found))
+                (arg
+                  (name value)))))
           (binder now
             (type
               (name View)))

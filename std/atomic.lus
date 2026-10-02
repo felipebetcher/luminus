@@ -842,8 +842,8 @@ pub extern seq_compare_exchange: function (
     mask: Mask(thread, bound),
 ) -> (
     found: u64,
-    same: Eq(found, value),
     ok: Dec(Eq(found, expected)),
+    same: Eq(found, value),
     now: View,
     cell: SeqCell(at, id, swapped(value, desired, ok)),
     seen: At(Seen(at, id, part), now),
