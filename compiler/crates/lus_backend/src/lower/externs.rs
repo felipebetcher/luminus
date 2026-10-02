@@ -26,46 +26,33 @@
 //! ```
 //!
 //! **Recognition.** An extern is in the table when it is the one of the
-//! library: the operators through the `Builtins` of the signature, the others
-//! by their qualified name (`memory.read`), each resolved once for the whole
-//! program to its `GlobalId`. An extern that a program declares in a module of
-//! its own is a symbol, whatever its name: `read` of another module is a C
-//! function called `read`.
+//! library, found by its qualified name (`memory.read`) and resolved once
+//! for the whole program to its `GlobalId`. An extern that a program
+//! declares in a module of its own is a symbol, whatever its name: `read` of
+//! another module is a C function called `read`.
 //!
 //! **Arguments.** A call gives one [`ExternArg`] for each binder of the
 //! extern, erased ones included, and at `emit` one list of leaves for each,
-//! empty for an argument that is `Erased` or `Empty`, or a lend of a token.
-//! A `Type` argument is given as a value, since `T` in `alloc(T, ..)`
-//! decides how many bytes are asked for. A binder of type `Place` is the
-//! hidden cell the elaborator puts before a lend parameter written with a
-//! type, `host: Ref Host` (`lang.md` 4.6). It is erased, and the table does
-//! not count it: the positions of a row are those of the binders the library
-//! writes.
+//! empty for an argument that is `Erased` or `Empty`. A `Type` argument is
+//! given as a value, since `T` in `alloc(T, ..)` decides how many bytes are
+//! asked for.
 //!
-//! **Memory** (`lang.md` 2.10 and 5). `alloc` and `alloc_array` are
-//! `malloc` of the size, checked against overflow for an array, and a test
-//! of the address against null; `resize_array` is `realloc`, and on failure
-//! the same pointer comes back in the `Result`; an allocation of zero bytes,
-//! a resize to zero included, is `malloc(0)`; `free`, `free_array` and
-//! `free_libc` are `free`. `split` is a move of the address for `left` and
-//! an `ElemAddr` for `right`; `join` and `whole` are moves; `move_array` is
-//! `memmove` of the count times the size; `alloca` is an array on the
-//! stack. The heap and the host are tokens, and a lend of a token is no
-//! leaf.
+//! **Memory** (`lang.md` 2.10 and 5). An address is a `Ref`, and the right
+//! to use it is a token, which is no argument at all. `alloc` and
+//! `alloc_array` are `malloc` of the size, checked against overflow for an
+//! array, and give one word, the address or zero; `resize_array` is
+//! `realloc`, and gives nothing back on failure: the caller holds the
+//! address still; an allocation of zero bytes, a resize to zero included,
+//! is `malloc(0)`; `free`, `free_array` and `free_libc` are `free`;
+//! `move_array` is `memmove` of the count times the size; `alloca` is an
+//! array on the stack. The heap and the host are tokens.
 //!
-//! **Where an address is a `Ref`** (`lang.md` 2.10 and 5), the library the
-//! signature holds declares `Ref`, and the table is the one of that library:
-//! the right to use an address is a token, which is no argument at all.
 //! `read` and `move_out` are a load of each leaf of `T`, `write` and `set` a
 //! store of each, and their forms at an index the same at the address of
 //! cell `i`, marked in bounds since the call owes `Lt(nat(i), n)`. A leaf
 //! of a cell of `Unaligned(T)`, or under a field of that type, is loaded and
-//! stored as one whose address may be any. `index`
-//! and `slice` are that address alone, which may be one past the end. The
-//! allocators give one word, the address or zero, and `resize_array` gives
-//! nothing back on failure: the caller holds the address still. `split`,
-//! `join` and `whole` are not of that library, where cutting an access is
-//! the checker's.
+//! stored as one whose address may be any. `index` and `slice` are that
+//! address alone, which may be one past the end.
 //!
 //! **Variants.** A decision (`Dec`), an `Option` and a `Result` are the
 //! variants that the table of leaves makes for the result type at this call,
@@ -76,11 +63,10 @@
 //! and turns their answer into the program's variant with a switch.
 //!
 //! **C prototypes.** An extern that is no row is a C symbol whose prototype
-//! reads `const T *` for a `Ref T`, `T *` for a `Mut T` and a `Ptr(T, ..)`,
-//! and nothing for an erased binder or a lend of a token (`lang.md` 5). An
-//! integer crosses at its width, a signed one as the signed integer of C of
-//! that width, and a `Byte` as an `unsigned char`. C has one prototype for a
-//! name, so two of one symbol are refused.
+//! reads `T *` for a `Ref(T)`, and nothing for an erased binder or a token
+//! (`lang.md` 5). An integer crosses at its width, a signed one as the
+//! signed integer of C of that width, and a `Byte` as an `unsigned char`. C
+//! has one prototype for a name, so two of one symbol are refused.
 //!
 //! **Atomics** (`lang.md` 4.10 and 5). `load`, `store`, `compare_exchange`,
 //! `fetch_add`, `fetch_sub` and `fence` of `atomic.lus` are one instruction
@@ -144,10 +130,7 @@
 //! reads the type it goes from off its operand and the one it goes to off
 //! its result, and of its keys the sign of the type it goes to.
 //!
-//! **Facts.** `add_u64`, `sub_u64` and `succ_u64` carry `no_wrap`: the erased
-//! argument of each is a proof that the result fits (`lang.md` 2.12). The
-//! address of `right` in `split` is in bounds, since `at` is at most the
-//! length. The product of `move_array` is not marked.
+//! **Facts.** The product of `move_array` is not marked.
 
 use std::collections::BTreeMap;
 
@@ -156,8 +139,7 @@ use lus_core::ids::{GlobalId, Lvl, Name, Origin};
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
-use lus_core::term::LendKind;
-use lus_core::value::{Head, Value};
+use lus_core::value::Value;
 
 use super::body::memory::{Access, LeafPaths, is_unaligned, leaf_paths};
 use super::erase::{Presence, open_fields};
@@ -174,42 +156,20 @@ use crate::rir::{
 /// symbols of the library that the backend declares itself.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Row {
-    /// `lt_u64(a, b)`: `Less`.
-    LtU64,
-    /// `eq_u64(a, b)`: `Equal`.
-    EqU64,
-    /// `add_u64(a, b, _)`: `Add` with `no_wrap`.
-    AddU64,
-    /// `succ_u64(x, _)`: `Add` of 1 with `no_wrap`.
-    SuccU64,
-    /// `sub_u64(a, b, _)`: `Sub` with `no_wrap`.
-    SubU64,
-    /// `half_u64(x)`: a shift right by one.
-    HalfU64,
-    /// `add_u64_checked(a, b)`: `AddChecked`, then the program's `Result`.
-    AddU64Checked,
-    /// `alloc(X, state)`: `malloc` of the size of `X`, and the test of the
+    /// `alloc(T, state)`: `malloc` of the size of `T`, and the test of the
     /// address against null.
     Alloc,
     /// `alloc_array(T, state, count)`: `malloc` of the checked product.
     AllocArray,
-    /// `resize_array(T, n, state, buf, count, _)`: `realloc` of the checked
-    /// product, or `malloc(0)` and `free(buf)` for zero bytes, and on
-    /// failure `buf` again.
+    /// `resize_array(T, n, state, at, _, count, ..)`: `realloc` of the
+    /// checked product, or `malloc(0)` and `free(at)` for zero bytes.
     Resize,
-    /// `free(X, state, ptr, _)`: `free`.
+    /// `free(T, state, at, ..)`: `free`.
     Free,
-    /// `free_array(T, n, state, ptr, _)`: `free`.
+    /// `free_array(T, n, state, at, ..)`: `free`.
     FreeArray,
-    /// `free_libc(X, ptr, _)`: `free`.
+    /// `free_libc(T, at, ..)`: `free`.
     FreeLibc,
-    /// `split(T, n, id, w, buf, at, _)`: `buf` for `left`, and the address of
-    /// element `at` for `right`.
-    Split,
-    /// `join(T, m, n, id, k, o, left, right)`: `left`.
-    Join,
-    /// `whole(T, k, id, p)`: `p`.
-    Whole,
     /// `move_array(T, n, count, ..)`: `memmove` of the product.
     MoveArray,
     /// `alloca(T, count)`: an array on the stack.
@@ -236,7 +196,7 @@ pub enum Row {
     Index,
     /// `slice(T, n, at, from, count, _)`: the address of cell `from`.
     Slice,
-    /// `puts(host, text)`: the C symbol `puts`.
+    /// `puts(host, text, ..)`: the C symbol `puts`.
     Puts,
     /// `exit(host, status)`: the C symbol `exit`, and the block ends.
     Exit,
@@ -487,23 +447,13 @@ enum IntegerShape {
 
 impl Row {
     /// Every row that is not of the integers, in order.
-    pub const FIXED: [Row; 52] = [
-        Row::LtU64,
-        Row::EqU64,
-        Row::AddU64,
-        Row::SuccU64,
-        Row::SubU64,
-        Row::HalfU64,
-        Row::AddU64Checked,
+    pub const FIXED: [Row; 42] = [
         Row::Alloc,
         Row::AllocArray,
         Row::Resize,
         Row::Free,
         Row::FreeArray,
         Row::FreeLibc,
-        Row::Split,
-        Row::Join,
-        Row::Whole,
         Row::MoveArray,
         Row::Alloca,
         Row::Read,
@@ -552,22 +502,12 @@ impl Row {
     /// The qualified name of the extern in the library.
     pub fn qualified_name(self) -> &'static str {
         match self {
-            Row::LtU64 => "machine.lt_u64",
-            Row::EqU64 => "machine.eq_u64",
-            Row::AddU64 => "machine.add_u64",
-            Row::SuccU64 => "machine.succ_u64",
-            Row::SubU64 => "machine.sub_u64",
-            Row::HalfU64 => "machine.half_u64",
-            Row::AddU64Checked => "machine.add_u64_checked",
             Row::Alloc => "memory.alloc",
             Row::AllocArray => "memory.alloc_array",
             Row::Resize => "memory.resize_array",
             Row::Free => "memory.free",
             Row::FreeArray => "memory.free_array",
             Row::FreeLibc => "memory.free_libc",
-            Row::Split => "memory.split",
-            Row::Join => "memory.join",
-            Row::Whole => "memory.whole",
             Row::MoveArray => "memory.move_array",
             Row::Alloca => "memory.alloca",
             Row::Read => "memory.read",
@@ -609,120 +549,39 @@ impl Row {
     }
 
     /// How many binders the extern has, erased ones and tokens included.
-    /// `refs` says the library is the one where an address is a `Ref`, whose
-    /// externs of memory take their tokens one by one (`std/memory.lus`).
     /// `None` for a row that finds its arguments by what they are and not
     /// by their place: the rows of the integers.
-    pub fn arity(self, refs: bool) -> Option<usize> {
+    pub fn arity(self) -> Option<usize> {
         let count = match self {
             Row::Integer(_) => return None,
-            Row::HalfU64 => 1,
-            Row::LtU64
-            | Row::EqU64
-            | Row::SuccU64
-            | Row::AddU64Checked
-            | Row::Alloc
-            | Row::Alloca
-            | Row::Exit => 2,
-            Row::AddU64 | Row::SubU64 | Row::AllocArray => 3,
-            Row::Puts if refs => 5,
-            Row::Puts => 2,
-            Row::FreeLibc if refs => 4,
-            Row::FreeLibc => 3,
-            Row::Free if refs => 5,
-            Row::Free | Row::Whole | Row::Write => 4,
-            Row::FreeArray if refs => 6,
-            Row::FreeArray | Row::MoveOut | Row::Set | Row::Index => 5,
-            Row::Resize if refs => 9,
-            Row::Resize | Row::Read | Row::Slice => 6,
-            Row::Split => 7,
-            Row::Join | Row::MoveOutAt | Row::SetAt => 8,
-            Row::MoveArray | Row::ReadAt | Row::WriteAt => 9,
             Row::ByteNumber | Row::ByteValue => 1,
-            Row::ThreadJoin | Row::Address | Row::BytesOf | Row::ValueAt => 2,
-            Row::FreezeBytes => 6,
+            Row::Alloc
+            | Row::Alloca
+            | Row::Exit
+            | Row::ThreadJoin
+            | Row::Address
+            | Row::BytesOf
+            | Row::ValueAt => 2,
+            Row::AllocArray | Row::EqRef => 3,
+            Row::FreeLibc | Row::Write | Row::ThreadSpawn | Row::WithAddress | Row::DeviceRead => 4,
+            Row::Puts
+            | Row::Free
+            | Row::MoveOut
+            | Row::Set
+            | Row::Index
+            | Row::Expose
+            | Row::FromExposed
+            | Row::DeviceWrite => 5,
+            Row::FreeArray | Row::Read | Row::Slice | Row::FreezeBytes | Row::ProphecyResolve => 6,
+            Row::MoveOutAt | Row::SetAt | Row::AtomicFence => 8,
+            Row::Resize | Row::MoveArray | Row::ReadAt | Row::WriteAt => 9,
             Row::CopyBytes => 10,
-            Row::EqRef => 3,
-            Row::ThreadSpawn | Row::WithAddress | Row::DeviceRead => 4,
-            Row::Expose | Row::FromExposed | Row::DeviceWrite => 5,
-            Row::ProphecyResolve => 6,
-            Row::AtomicFence => 8,
             Row::AtomicLoad => 14,
             Row::AtomicStore => 18,
             Row::AtomicFetchAdd | Row::AtomicFetchSub => 19,
             Row::AtomicCompareExchange => 20,
         };
         Some(count)
-    }
-
-    /// True for a row of the library the signature holds: the reads, the
-    /// writes, the addresses of cells and their numbers, the bytes, the
-    /// atomic instructions, the registers, the prophecies and the threads
-    /// are of the library where an address is a `Ref`, and `split`, `join` and `whole`
-    /// of the other.
-    pub fn in_library(self, refs: bool) -> bool {
-        match self {
-            Row::Read
-            | Row::MoveOut
-            | Row::Write
-            | Row::Set
-            | Row::ReadAt
-            | Row::MoveOutAt
-            | Row::WriteAt
-            | Row::SetAt
-            | Row::Index
-            | Row::Slice
-            | Row::AtomicLoad
-            | Row::AtomicStore
-            | Row::AtomicCompareExchange
-            | Row::AtomicFetchAdd
-            | Row::AtomicFetchSub
-            | Row::AtomicFence
-            | Row::DeviceRead
-            | Row::DeviceWrite
-            | Row::ProphecyResolve
-            | Row::Address
-            | Row::WithAddress
-            | Row::Expose
-            | Row::FromExposed
-            | Row::EqRef
-            | Row::ByteNumber
-            | Row::ByteValue
-            | Row::BytesOf
-            | Row::ValueAt
-            | Row::CopyBytes
-            | Row::FreezeBytes
-            | Row::ThreadSpawn
-            | Row::ThreadJoin
-            | Row::Integer(_) => refs,
-            Row::Split | Row::Join | Row::Whole => !refs,
-            _ => true,
-        }
-    }
-
-    /// The global the signature names for the row through its `Builtins`:
-    /// the operators, and what a path through an address stands for
-    /// (`lang.md` 2.10). `None` for a row found by its qualified name.
-    fn builtin(self, cx: &Cx) -> Option<Option<GlobalId>> {
-        let builtins = cx.signature().builtins();
-        Some(match self {
-            Row::LtU64 => builtins.lt_u64,
-            Row::EqU64 => builtins.eq_u64,
-            Row::AddU64 => builtins.add_u64,
-            Row::SubU64 => builtins.sub_u64,
-            Row::HalfU64 => builtins.half_u64,
-            Row::Read => builtins.read,
-            Row::MoveOut => builtins.move_out,
-            Row::Write => builtins.write,
-            Row::Set => builtins.set,
-            Row::ReadAt => builtins.read_at,
-            Row::MoveOutAt => builtins.move_out_at,
-            Row::WriteAt => builtins.write_at,
-            Row::SetAt => builtins.set_at,
-            Row::Index => builtins.index,
-            Row::Slice => builtins.slice,
-            _ => return None,
-        })
     }
 }
 
@@ -776,9 +635,6 @@ pub struct Lowered {
 pub struct Externs {
     /// The externs of the library, by their global.
     rows: BTreeMap<GlobalId, Row>,
-    /// The library declares `Ref`: an address is a value and the right to
-    /// use it a token (`lang.md` 2.10).
-    refs: bool,
     /// Every C symbol declared, by its name.
     symbols: BTreeMap<String, SymbolId>,
     /// The result of a checked operation at each integer type: constructor
@@ -840,7 +696,6 @@ impl Externs {
     /// `global_name` gives the qualified name of a global, `module.name`.
     pub fn new(cx: &Cx, global_name: &dyn Fn(GlobalId) -> String) -> Externs {
         let signature = cx.signature();
-        let refs = signature.builtins().ref_type.is_some();
         let mut rows = BTreeMap::new();
         for index in 0..signature.global_count() {
             let id = GlobalId::new(index);
@@ -850,20 +705,13 @@ impl Externs {
             if !is_extern {
                 continue;
             }
-            let found =
-                Row::all()
-                    .filter(|row| row.in_library(refs))
-                    .find(|row| match row.builtin(cx) {
-                        Some(named) => named == Some(id),
-                        None => global_name(id) == row.qualified_name(),
-                    });
-            if let Some(row) = found {
+            let name = global_name(id);
+            if let Some(row) = Row::all().find(|row| row.qualified_name() == name) {
                 rows.insert(id, row);
             }
         }
         Externs {
             rows,
-            refs,
             ..Externs::default()
         }
     }
@@ -889,28 +737,6 @@ impl Externs {
         leaves: &mut Leaves,
         call: &ExternCall<'_>,
     ) -> Result<Plan, LowerError> {
-        let total = call.args.len();
-        let place = cx.signature().builtins().place;
-        let mut kept = Vec::with_capacity(call.args.len());
-        for (index, arg) in call.args.iter().enumerate() {
-            let forced = force(cx, arg.ty.clone()).map_err(|_| LowerError::Internal {
-                origin: call.origin,
-                what: "an argument of an extern whose type is no type",
-            })?;
-            let hidden = matches!(&forced, Value::Rigid(Head::Global(id), elims)
-                if Some(*id) == place && elims.is_empty());
-            if !hidden {
-                kept.push(index);
-            }
-        }
-        let written: Vec<ExternArg> = kept
-            .iter()
-            .filter_map(|index| call.args.get(*index).cloned())
-            .collect();
-        let call = &ExternCall {
-            args: &written,
-            ..*call
-        };
         let mut ask = Ask {
             cx,
             levels,
@@ -920,10 +746,7 @@ impl Externs {
         };
         let kind = match self.row(call.extern_id) {
             Some(row) => {
-                if row
-                    .arity(self.refs)
-                    .is_some_and(|arity| call.args.len() != arity)
-                {
+                if row.arity().is_some_and(|arity| call.args.len() != arity) {
                     return Err(
                         ask.internal("a call of an extern with the wrong number of arguments")
                     );
@@ -935,14 +758,12 @@ impl Externs {
         Ok(Plan {
             kind,
             origin: call.origin,
-            args: total,
-            kept,
+            args: call.args.len(),
         })
     }
 
     /// The plan of a row of the table.
     fn plan_row(&mut self, ask: &mut Ask<'_, '_>, row: Row) -> Result<Kind, LowerError> {
-        let refs = self.refs;
         Ok(match row {
             Row::Read | Row::MoveOut => ask.load(1, None, false)?,
             Row::ReadAt => ask.load(2, Some(5), false)?,
@@ -959,30 +780,6 @@ impl Externs {
                 index: 3,
                 of: ask.cell_lay()?,
             },
-            Row::LtU64 => Kind::Less {
-                a: 0,
-                b: 1,
-                dec: ask.decision()?,
-            },
-            Row::EqU64 => Kind::Equal {
-                a: 0,
-                b: 1,
-                dec: ask.decision()?,
-            },
-            Row::AddU64 => Kind::Add { a: 0, b: 1 },
-            Row::SuccU64 => Kind::Succ { x: 0 },
-            Row::SubU64 => Kind::Sub { a: 0, b: 1 },
-            Row::HalfU64 => Kind::Half { x: 0 },
-            Row::AddU64Checked => {
-                let answer = ask.answer(Ty::I64)?;
-                let checked = self.checked(ask)?;
-                Kind::AddChecked {
-                    a: 0,
-                    b: 1,
-                    checked,
-                    answer,
-                }
-            }
             Row::Alloc | Row::AllocArray => {
                 let count = (row == Row::AllocArray).then_some(2);
                 let answer = ask.answer(Ty::Ptr)?;
@@ -990,7 +787,7 @@ impl Externs {
                 let malloc = self.fixed(ask, Fixed::Malloc)?;
                 let test = self.test(ask)?;
                 let checked = match count {
-                    Some(_) => Some(self.checked(ask)?),
+                    Some(_) => Some(self.checked_of(ask, Ty::I64)?),
                     None => None,
                 };
                 Kind::Alloc(Alloc {
@@ -1004,21 +801,16 @@ impl Externs {
             }
             Row::Resize => Kind::Resize(Resize {
                 buf: 3,
-                count: if refs { 5 } else { 4 },
+                count: 5,
                 lay: ask.element_lay()?,
                 malloc: self.fixed(ask, Fixed::Malloc)?,
                 realloc: self.fixed(ask, Fixed::Realloc)?,
                 free: self.fixed(ask, Fixed::Free)?,
                 test: self.test(ask)?,
-                checked: self.checked(ask)?,
-                // Where an address is a `Ref`, the error holds the tokens
-                // of the block that stays and no address.
-                answer: if refs {
-                    ask.answer(Ty::Ptr)?
-                } else {
-                    ask.result()?
-                },
-                gives_back: !refs,
+                checked: self.checked_of(ask, Ty::I64)?,
+                // The error holds the tokens of the block that stays and no
+                // address.
+                answer: ask.answer(Ty::Ptr)?,
             }),
             Row::Free | Row::FreeArray | Row::FreeLibc => Kind::Free {
                 ptr: match row {
@@ -1028,13 +820,6 @@ impl Externs {
                 },
                 free: self.fixed(ask, Fixed::Free)?,
             },
-            Row::Split => Kind::Split {
-                buf: 4,
-                at: 5,
-                of: ask.element_lay()?,
-            },
-            Row::Join => Kind::Same { from: 6 },
-            Row::Whole => Kind::Same { from: 3 },
             Row::MoveArray => Kind::MoveArray {
                 src: 5,
                 dst: 6,
@@ -1309,7 +1094,7 @@ impl Externs {
     /// The plan of an extern that is not in the table: a C symbol named as
     /// the extern is declared, taking one C type for each argument that
     /// holds a leaf and giving back the C type of the result (`lang.md` 5).
-    /// An erased argument and a lend of a token cross as nothing.
+    /// An erased argument and a token cross as nothing.
     fn plan_symbol(&mut self, ask: &mut Ask<'_, '_>) -> Result<Kind, LowerError> {
         let (name, kind) = ask
             .cx
@@ -1431,11 +1216,6 @@ impl Externs {
             .map_err(|error| ask.built(&error))?;
         self.symbols.insert(name.to_string(), id);
         Ok(id)
-    }
-
-    /// The variant a checked operation on two words gives back.
-    fn checked(&mut self, ask: &mut Ask<'_, '_>) -> Result<VariantId, LowerError> {
-        self.checked_of(ask, Ty::I64)
     }
 
     /// The variant a checked operation at an integer type gives back. The
@@ -1965,23 +1745,6 @@ impl Ask<'_, '_> {
         }
     }
 
-    /// The `Result` of the call's result, whose two constructors each hold
-    /// one address: `Ok` first and `Error` second, as the prelude declares
-    /// them.
-    fn result(&mut self) -> Result<Answer, LowerError> {
-        let (id, ctors) = self.result_ctors()?;
-        match ctors.as_slice() {
-            [ok, error] if ok.as_slice() == [Ty::Ptr] && error.as_slice() == [Ty::Ptr] => {
-                Ok(Answer {
-                    variant: id,
-                    held: 0,
-                    empty: 1,
-                })
-            }
-            _ => Err(self.internal("the result of an extern is not the variant it declares")),
-        }
-    }
-
     /// The variant of the call's result and the leaves of each constructor.
     fn result_ctors(&mut self) -> Result<(VariantId, Vec<Vec<Ty>>), LowerError> {
         let result = self.call.result.clone();
@@ -2005,17 +1768,13 @@ impl Ask<'_, '_> {
         if self.leaves_of(ty)?.is_empty() {
             return Ok(Some(None));
         }
-        let forced =
-            force(self.cx, ty.clone()).map_err(|_| self.internal("a type that is no type"))?;
-        if !matches!(forced, Value::Lent(..)) {
-            let lay = self.lay_of(ty)?;
-            let mut held = &lay;
-            while let Lay::Unaligned(of) = held {
-                held = of;
-            }
-            if matches!(held, Lay::Array { .. }) {
-                return Ok(None);
-            }
+        let lay = self.lay_of(ty)?;
+        let mut held = &lay;
+        while let Lay::Unaligned(of) = held {
+            held = of;
+        }
+        if matches!(held, Lay::Array { .. }) {
+            return Ok(None);
         }
         let Some(ctype) = self.ctype(ty)? else {
             return Ok(Some(None));
@@ -2028,17 +1787,6 @@ impl Ask<'_, '_> {
     fn ctype(&mut self, ty: &Value) -> Result<Option<CType>, LowerError> {
         if self.leaves_of(ty)?.is_empty() {
             return Ok(None);
-        }
-        // A lend is an address whatever it lends, even an array whose length
-        // runs, or `Str`; C reads through a reader and writes through a
-        // writer (`lang.md` 5).
-        let forced =
-            force(self.cx, ty.clone()).map_err(|_| self.internal("a type that is no type"))?;
-        if let Value::Lent(kind, _) = forced {
-            return Ok(Some(match kind {
-                LendKind::Ref => CType::ConstPtr,
-                LendKind::Mut => CType::Leaf(Ty::Ptr),
-            }));
         }
         // A signed integer crosses with its sign: the C ABI extends one
         // narrower than a register by it.
@@ -2140,11 +1888,8 @@ struct Resize {
     free: SymbolId,
     test: VariantId,
     checked: VariantId,
-    /// The `Result`: `Ok` with the new address, `Error` with the old one
-    /// when it gives it back.
+    /// The `Result`: `Ok` with the new address, `Error` with nothing.
     answer: Answer,
-    /// The error holds the address of the block that stays.
-    gives_back: bool,
 }
 
 /// What a call of an extern lowers to, decided with every id it needs.
@@ -2154,45 +1899,17 @@ pub struct Plan {
     origin: Origin,
     /// How many arguments the call has, binders of every mark counted.
     args: usize,
-    /// The arguments the library writes, by their number among all of
-    /// them: every one but the hidden `Place` binders.
-    kept: Vec<usize>,
 }
 
 /// The shapes of the plans. A field that names an argument holds its number
-/// among the binders the library writes, the hidden `Place` binders left
-/// out.
+/// among the binders of the extern.
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Kind {
-    Less {
-        a: usize,
-        b: usize,
-        dec: VariantId,
-    },
+    /// Whether two addresses are one.
     Equal {
         a: usize,
         b: usize,
         dec: VariantId,
-    },
-    Add {
-        a: usize,
-        b: usize,
-    },
-    Succ {
-        x: usize,
-    },
-    Sub {
-        a: usize,
-        b: usize,
-    },
-    Half {
-        x: usize,
-    },
-    AddChecked {
-        a: usize,
-        b: usize,
-        checked: VariantId,
-        answer: Answer,
     },
     /// One operation on two integers of a type.
     Int {
@@ -2245,11 +1962,6 @@ enum Kind {
     Free {
         ptr: usize,
         free: SymbolId,
-    },
-    Split {
-        buf: usize,
-        at: usize,
-        of: Option<Lay>,
     },
     MoveArray {
         src: usize,
@@ -2389,14 +2101,9 @@ impl Plan {
         if args.len() != self.args {
             return Err(self.internal("a call of an extern with the wrong number of arguments"));
         }
-        let written: Vec<Vec<ValueId>> = self
-            .kept
-            .iter()
-            .filter_map(|index| args.get(*index).cloned())
-            .collect();
         let mut out = Emit {
             function,
-            args: &written,
+            args,
             origin: self.origin,
         };
         let value = |leaves: Vec<ValueId>| Lowered {
@@ -2405,56 +2112,9 @@ impl Plan {
             ended: false,
         };
         Ok(match &self.kind {
-            Kind::Less { a, b, dec } => {
-                let (a, b) = (out.one(*a)?, out.one(*b)?);
-                value(out.op(Op::Less { a, b, dec: *dec })?)
-            }
             Kind::Equal { a, b, dec } => {
                 let (a, b) = (out.one(*a)?, out.one(*b)?);
                 value(out.op(Op::Equal { a, b, dec: *dec })?)
-            }
-            Kind::Add { a, b } => {
-                let (a, b) = (out.one(*a)?, out.one(*b)?);
-                value(out.op(Op::Add {
-                    a,
-                    b,
-                    no_wrap: true,
-                })?)
-            }
-            Kind::Succ { x } => {
-                let a = out.one(*x)?;
-                let b = out.value(Op::ConstI64(1))?;
-                value(out.op(Op::Add {
-                    a,
-                    b,
-                    no_wrap: true,
-                })?)
-            }
-            Kind::Sub { a, b } => {
-                let (a, b) = (out.one(*a)?, out.one(*b)?);
-                value(out.op(Op::Sub {
-                    a,
-                    b,
-                    no_wrap: true,
-                })?)
-            }
-            Kind::Half { x } => {
-                let a = out.one(*x)?;
-                value(out.op(Op::ShiftRight { a, by: 1 })?)
-            }
-            Kind::AddChecked {
-                a,
-                b,
-                checked,
-                answer,
-            } => {
-                let (a, b) = (out.one(*a)?, out.one(*b)?);
-                let sum = out.value(Op::AddChecked {
-                    a,
-                    b,
-                    option: *checked,
-                })?;
-                out.answer_of(at, sum, Ty::I64, *answer)?
             }
             Kind::Int { op, ty, a, b } => {
                 let (a, b) = (out.one(*a)?, out.one(*b)?);
@@ -2590,21 +2250,6 @@ impl Plan {
                 })?;
                 value(Vec::new())
             }
-            Kind::Split { buf, at: index, of } => {
-                let (base, index) = (out.one(*buf)?, out.one(*index)?);
-                let right = match of {
-                    // A place of no size takes no byte, so every element of
-                    // the array is at its base.
-                    None => base,
-                    Some(of) => out.value(Op::ElemAddr {
-                        base,
-                        of: of.clone(),
-                        index,
-                        in_bounds: true,
-                    })?,
-                };
-                value(vec![base, right])
-            }
             Kind::MoveArray {
                 src,
                 dst,
@@ -2616,10 +2261,11 @@ impl Plan {
                 // Cells of no size take no byte, and there is nothing to move.
                 if let Some(lay) = lay {
                     let size = out.value(Op::SizeOf(lay.clone()))?;
-                    let bytes = out.value(Op::Mul {
+                    let bytes = out.value(Op::Int {
+                        op: IntOp::Mul(Wrap::May),
+                        ty: Ty::I64,
                         a: size,
                         b: count,
-                        no_wrap: false,
                     })?;
                     out.op(Op::CallSymbol {
                         symbol: *memmove,
@@ -2751,10 +2397,11 @@ impl Plan {
                 // The difference wraps where the new number is below the old
                 // one, and so does the sum that undoes it.
                 let old = out.value(Op::Address { of: base })?;
-                let by = out.value(Op::Sub {
+                let by = out.value(Op::Int {
+                    op: IntOp::Sub(Wrap::May),
+                    ty: Ty::I64,
                     a: number,
                     b: old,
-                    no_wrap: false,
                 })?;
                 value(out.op(Op::Offset { base, by })?)
             }
@@ -3019,7 +2666,9 @@ impl Emit<'_, '_, '_> {
             args: vec![zero],
         })?;
         self.at(header)?;
-        let below = self.value(Op::Less {
+        let below = self.value(Op::IntCompare {
+            op: Compare::LessUnsigned,
+            ty: Ty::I64,
             a: index,
             b: count,
             dec: test,
@@ -3049,10 +2698,11 @@ impl Emit<'_, '_, '_> {
             unaligned: false,
         })?;
         let one = self.value(Op::ConstI64(1))?;
-        let next = self.value(Op::Add {
+        let next = self.value(Op::Int {
+            op: IntOp::Add(Wrap::NotUnsigned),
+            ty: Ty::I64,
             a: index,
             b: one,
-            no_wrap: true,
         })?;
         self.end(End::Jump {
             to: header,
@@ -3121,7 +2771,9 @@ impl Emit<'_, '_, '_> {
             arg: block,
         })?;
         let zero = self.value(Op::ConstI64(0))?;
-        let started = self.value(Op::Equal {
+        let started = self.value(Op::IntCompare {
+            op: Compare::Equal,
+            ty: Ty::I64,
             a: status,
             b: zero,
             dec: plan.test,
@@ -3198,7 +2850,10 @@ impl Emit<'_, '_, '_> {
             Some(lay) => self.value(Op::SizeOf(lay))?,
             None => self.value(Op::ConstI64(0))?,
         };
-        let product = self.value(Op::MulChecked {
+        let product = self.value(Op::IntChecked {
+            op: CheckedOp::Mul,
+            signed: false,
+            ty: Ty::I64,
             a: size,
             b: count,
             option: checked,
@@ -3295,7 +2950,6 @@ impl Emit<'_, '_, '_> {
             test,
             checked,
             answer,
-            gives_back,
         } = plan.clone();
         let (buf, count) = (self.one(buf)?, self.one(count)?);
         let (fits, bytes) = self.block_of_one(Ty::I64)?;
@@ -3309,7 +2963,9 @@ impl Emit<'_, '_, '_> {
         self.checked_bytes(lay, count, checked, fits, failed)?;
         self.at(fits)?;
         let zero = self.value(Op::ConstI64(0))?;
-        let nothing = self.value(Op::Equal {
+        let nothing = self.value(Op::IntCompare {
+            op: Compare::Equal,
+            ty: Ty::I64,
             a: bytes,
             b: zero,
             dec: test,
@@ -3357,8 +3013,7 @@ impl Emit<'_, '_, '_> {
         self.at(got)?;
         self.make(answer.variant, answer.held, vec![address], join)?;
         self.at(failed)?;
-        let kept = if gives_back { vec![buf] } else { Vec::new() };
-        self.make(answer.variant, answer.empty, kept, join)?;
+        self.make(answer.variant, answer.empty, Vec::new(), join)?;
         self.at(join)?;
         Ok(Lowered {
             leaves: result,

@@ -171,11 +171,6 @@ impl Checked {
             Checked::Mul => "mul",
         }
     }
-
-    /// The intrinsic it calls on unsigned numbers of 64 bits.
-    pub fn intrinsic(self) -> Intrinsic {
-        Intrinsic::Overflow(self, Sign::Unsigned, Width::W64)
-    }
 }
 
 /// Writes an overflow intrinsic and binds its two halves. `operands` are
@@ -215,9 +210,17 @@ mod tests {
     fn a_module_declares_each_intrinsic_once_and_in_one_order() {
         let mut used = Used::default();
         assert_eq!(used.declarations(), "");
-        used.add(Checked::Mul.intrinsic());
+        used.add(Intrinsic::Overflow(
+            Checked::Mul,
+            Sign::Unsigned,
+            Width::W64,
+        ));
         used.add(Intrinsic::Trap);
-        used.add(Checked::Mul.intrinsic());
+        used.add(Intrinsic::Overflow(
+            Checked::Mul,
+            Sign::Unsigned,
+            Width::W64,
+        ));
         assert_eq!(
             used.declarations(),
             "declare void @llvm.trap()\n\
@@ -234,7 +237,7 @@ mod tests {
             &mut out,
             &mut names,
             &mut used,
-            Checked::Add.intrinsic(),
+            Intrinsic::Overflow(Checked::Add, Sign::Unsigned, Width::W64),
             ("%v0", "%v1"),
             ("%v2.1", "%v2.0"),
         );
@@ -259,7 +262,7 @@ mod tests {
             &mut out,
             &mut names,
             &mut used,
-            Checked::Mul.intrinsic(),
+            Intrinsic::Overflow(Checked::Mul, Sign::Unsigned, Width::W64),
             ("7", "%v1"),
             ("%v2.1", "%v2.0"),
         );

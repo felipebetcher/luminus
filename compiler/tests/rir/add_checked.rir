@@ -1,9 +1,9 @@
 // add_checked.rir
-// What it shows: `add checked` both ways. Constructor 0 holds the sum when it
+// What it shows: `checked add` both ways. Constructor 0 holds the sum when it
 // fits, constructor 1 holds nothing when it wraps. The sum is unsigned.
-// What it stands for: `add_u64_checked` of std/machine.lus, which a
-// program uses where it has no proof that the sum is below 2^64. Where it has
-// the proof it writes `add nowrap` instead, as sum_loop.rir does.
+// What it stands for: `add_checked` of machine.lus at `u64`, which a program
+// uses where it has no proof that the sum is below 2^64. Where it has the
+// proof it writes `int addnuw` instead, as sum_loop.rir does.
 // What it prints: 5, then `overflow`.
 
 variant Dec { yes; no; }
@@ -22,20 +22,20 @@ b0(v0: i64):
     jump b1(v0, v1)
 b1(v2: i64, v3: i64):
     v4 = const 10
-    v5 = less v2, v4 : Dec
+    v5 = compare ult i64 v2, v4 : Dec
     switch v5 { yes => b2, no => b3 }
 b2():
     v6 = const 0
-    v7 = equal v3, v6 : Dec
+    v7 = compare eq i64 v3, v6 : Dec
     switch v7 { yes => b4, no => b5 }
 b3():
-    v8 = sub nowrap v2, v4
+    v8 = int subnuw i64 v2, v4
     v9 = const 1
-    v10 = add nowrap v3, v9
+    v10 = int addnuw i64 v3, v9
     jump b1(v8, v10)
 b4():
     v11 = const 48
-    v12 = add nowrap v2, v11
+    v12 = int addnuw i64 v2, v11
     v13 = callsymbol putchar(v12)
     return
 b5():
@@ -54,7 +54,7 @@ b0(v0: i64):
 
 function show_add(v0: i64, v1: i64) -> () {
 b0(v0: i64, v1: i64):
-    v2 = add checked v0, v1 : OptionI64
+    v2 = checked add i64 v0, v1 : OptionI64
     switch v2 { some => b1, none => b2 }
 b1(v3: i64):
     call print_line(v3)

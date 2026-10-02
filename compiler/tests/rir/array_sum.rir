@@ -2,9 +2,9 @@
 // What it shows: an array of 1000 i64 from `malloc`, filled and summed with
 // `elemaddr inbounds`, then freed. The null `malloc` may give back is checked
 // with `equal` on two addresses.
-// What it stands for: `alloc_array`, `at`, `write`, `read` and `free_array`
-// of std/memory.lus. The ArrayPerm and the Block have no size, so the
-// array is its base alone; `inbounds` is all that is left of the proof that
+// What it stands for: `alloc_array`, `write_at`, `read_at` and `free_array`
+// of memory.lus. The Access and the Alloc are tokens, so the array is its
+// base alone; `inbounds` is all that is left of the proof that
 // the index is below the count, and the null branch is the `none` of the
 // Option that `alloc_array` gives back.
 // What it prints: 499500, the sum of 0 to 999.
@@ -27,20 +27,20 @@ b0(v0: i64):
     jump b1(v0, v1)
 b1(v2: i64, v3: i64):
     v4 = const 10
-    v5 = less v2, v4 : Dec
+    v5 = compare ult i64 v2, v4 : Dec
     switch v5 { yes => b2, no => b3 }
 b2():
     v6 = const 0
-    v7 = equal v3, v6 : Dec
+    v7 = compare eq i64 v3, v6 : Dec
     switch v7 { yes => b4, no => b5 }
 b3():
-    v8 = sub nowrap v2, v4
+    v8 = int subnuw i64 v2, v4
     v9 = const 1
-    v10 = add nowrap v3, v9
+    v10 = int addnuw i64 v3, v9
     jump b1(v8, v10)
 b4():
     v11 = const 48
-    v12 = add nowrap v2, v11
+    v12 = int addnuw i64 v2, v11
     v13 = callsymbol putchar(v12)
     return
 b5():
@@ -61,7 +61,7 @@ function start() -> () {
 b0():
     v0 = const 1000
     v1 = sizeof i64
-    v2 = mul nowrap v0, v1
+    v2 = int mulnuw i64 v0, v1
     v3 = callsymbol malloc(v2)
     v4 = null
     v5 = equal v3, v4 : Dec
@@ -76,27 +76,27 @@ b2():
     v9 = const 0
     jump b3(v9)
 b3(v10: i64):
-    v11 = less v10, v0 : Dec
+    v11 = compare ult i64 v10, v0 : Dec
     switch v11 { yes => b4, no => b5 }
 b4():
     v12 = elemaddr inbounds v3, i64, v10
     store v12, v10
     v13 = const 1
-    v14 = add nowrap v10, v13
+    v14 = int addnuw i64 v10, v13
     jump b3(v14)
 b5():
     v15 = const 0
     v16 = const 0
     jump b6(v15, v16)
 b6(v17: i64, v18: i64):
-    v19 = less v17, v0 : Dec
+    v19 = compare ult i64 v17, v0 : Dec
     switch v19 { yes => b7, no => b8 }
 b7():
     v20 = elemaddr inbounds v3, i64, v17
     v21 = load v20 : i64
-    v22 = add nowrap v18, v21
+    v22 = int addnuw i64 v18, v21
     v23 = const 1
-    v24 = add nowrap v17, v23
+    v24 = int addnuw i64 v17, v23
     jump b6(v24, v22)
 b8():
     call print_line(v18)

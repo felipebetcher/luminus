@@ -56,9 +56,12 @@ impl Hand {
         let value = b.written(Written::None, "value", t_var);
         let some = b.declare_ctor(option, "Some", &[value], &[]);
         b.signature.builtins_mut().u64_type = Some(word);
+        // The backend's table knows the integer types of `machine.lus` by
+        // their qualified names (`lang.md` 5).
+        let names = BTreeMap::from([(word, "machine.u64".to_string())]);
         Hand {
             b,
-            names: BTreeMap::new(),
+            names,
             info: CheckInfo::default(),
             word,
             token,

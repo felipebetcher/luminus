@@ -35,19 +35,18 @@
 //! functions share a name.
 
 use std::collections::BTreeMap;
-use std::rc::Rc;
 
 use lus_core::check::CheckInfo;
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, close_body, eval, force, open_telescope};
-use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
+use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::print::print_term;
 use lus_core::signature::GlobalKind;
 use lus_core::store::TermStore;
-use lus_core::term::{LendKind, PiClass, Term, Written};
-use lus_core::value::{Env, Head, PlaceValue, Value};
+use lus_core::term::{PiClass, Term, Written};
+use lus_core::value::{Env, Head, Value};
 
 use super::erase::{Scope, core_error, global_exists, internal, is_type_or_family, origin_of};
 use super::names::rewrite;
@@ -468,34 +467,17 @@ fn type_args(instance: &Instance) -> Vec<Option<TypeKey>> {
         .collect()
 }
 
-/// The type `main` has where the library declares `Ref`: it takes the `Host`
-/// and gives it back (`lang.md` 4.2).
+/// The type `main` has: it takes the `Host` and gives it back
+/// (`lang.md` 4.2).
 pub const MAIN_TYPE: &str = "function (host: Host) -> (host)";
 
-/// The type `main` has where the library lends: a reader of the `Host`.
-pub const LENT_MAIN_TYPE: &str = "function (host: Ref Host)";
-
-/// The type `main` has to have, written as the source writes it: the one of
-/// the library whose names the signature holds.
-pub fn main_type(cx: &Cx) -> &'static str {
-    if cx.signature().builtins().ref_type.is_some() {
-        MAIN_TYPE
-    } else {
-        LENT_MAIN_TYPE
-    }
-}
-
-/// Checks that `main` is a definition of the type the library in use gives
-/// it (`lang.md` 4.2 and 5), or gives LUS6005.
+/// Checks that `main` is a definition of the type the language gives it
+/// (`lang.md` 4.2 and 5), or gives LUS6005.
 ///
-/// Where the library declares `Ref`, an address is a value and the `Host` a
-/// token: `main` is `function (host: Host) -> (host)`, one explicit binder
-/// with no mark and a tuple of the one `Host` as the result. The token is
-/// erased, so the function takes nothing and gives nothing. Where it does
-/// not, `main` is `function (host: Ref Host)`, with no value: in the core
-/// the lend written with a type is over a cell of its own, so a hidden
-/// erased binder `c: Place` stands before `host`, whose type is `Ref(Host,
-/// c)`, and the result is the `Unit` of a function with no value.
+/// An address is a value and the `Host` a token: `main` is
+/// `function (host: Host) -> (host)`, one explicit binder with no mark and a
+/// tuple of the one `Host` as the result. The token is erased, so the
+/// function takes nothing and gives nothing.
 ///
 /// `Host` is the declared type the elaborator records in the builtins; a
 /// `Host` a program declares itself is another type. The types are compared
@@ -517,23 +499,15 @@ pub fn main_of(
         origin,
         found: decl.ty,
         found_text: print_term(cx.store(), cx.signature(), names, decl.ty),
-        expected: main_type(cx),
+        expected: MAIN_TYPE,
     };
     if decl.kind != GlobalKind::Def || !global_exists(cx, levels, info, main)? {
         return Err(wrong);
     }
-    let builtins = *cx.signature().builtins();
-    let Some(host) = builtins.host else {
+    let Some(host) = cx.signature().builtins().host else {
         return Err(wrong);
     };
-    let fits = if builtins.ref_type.is_some() {
-        takes_and_gives_host(cx, levels, decl.ty, host)
-    } else {
-        let (Some(unit), Some(place)) = (builtins.unit, builtins.place) else {
-            return Err(wrong);
-        };
-        has_main_type(cx, levels, decl.ty, Known { host, unit, place })
-    };
+    let fits = takes_and_gives_host(cx, levels, decl.ty, host);
     if fits.map_err(|error| core_error(origin, error))? {
         Ok(())
     } else {
@@ -542,58 +516,6 @@ pub fn main_of(
 }
 
 // ---- main ----------------------------------------------------------------------
-
-/// The declarations the type of `main` is made of.
-#[derive(Clone, Copy)]
-struct Known {
-    host: GlobalId,
-    unit: TypeConId,
-    place: GlobalId,
-}
-
-/// Whether a closed type is `function (host: Ref Host)`: a hidden erased
-/// binder of type `Place`, then one explicit binder with no mark whose type
-/// lends `Host` over that place, and `Unit` as the result.
-fn has_main_type(
-    cx: &mut Cx,
-    levels: &mut LevelGraph,
-    ty: TermId,
-    known: Known,
-) -> Result<bool, CoreError> {
-    let Value::Pi(closure, _) = force(cx, eval(cx, &Env::empty(), ty)?)? else {
-        return Ok(false);
-    };
-    let binders = cx
-        .store()
-        .telescope(closure.telescope)
-        .ok_or(CoreError::BadId)?;
-    let [cell, binder] = binders else {
-        return Ok(false);
-    };
-    if cell.written != Written::Ghost || cell.key {
-        return Ok(false);
-    }
-    if binder.written != Written::None || binder.implicit || binder.key {
-        return Ok(false);
-    }
-    let params = [Value::var(Lvl(0)), Value::var(Lvl(1))];
-    let open = open_telescope(cx, &closure, &params, 0)?;
-    let [cell_ty, param_ty] = open.as_slice() else {
-        return Ok(false);
-    };
-    let (cell_ty, param_ty) = (cell_ty.ty.clone(), param_ty.ty.clone());
-    let place = Value::Rigid(Head::Global(known.place), Vec::new());
-    if !same(cx, levels, Lvl(0), &cell_ty, &place)? {
-        return Ok(false);
-    }
-    let result = close_body(cx, &closure, &params, 0)?;
-    let unit = Value::TypeCon(known.unit, Rc::from(Vec::new()));
-    if !same(cx, levels, Lvl(2), &result, &unit)? {
-        return Ok(false);
-    }
-    let host = Value::Rigid(Head::Global(known.host), Vec::new());
-    lends_host(cx, levels, &param_ty, &host, &params[0])
-}
 
 /// Whether a closed type is `function (host: Host) -> (host)`: a function
 /// that runs, of one explicit binder with no mark whose type is `Host`, to
@@ -649,25 +571,6 @@ fn takes_and_gives_host(
     let field = field.ty;
     let given = eval(cx, &fields.env, field)?;
     same(cx, levels, Lvl(1), &given, &host)
-}
-
-/// Whether a type is `Ref(Host, c)`: a reader of `Host` over the cell `c`,
-/// the hidden binder before it.
-fn lends_host(
-    cx: &mut Cx,
-    levels: &mut LevelGraph,
-    ty: &Value,
-    host: &Value,
-    cell: &Value,
-) -> Result<bool, CoreError> {
-    let Value::Lent(LendKind::Ref, lent) = force(cx, ty.clone())? else {
-        return Ok(false);
-    };
-    let (held, at) = &*lent;
-    let PlaceValue::Abstract(at) = at else {
-        return Ok(false);
-    };
-    Ok(same(cx, levels, Lvl(2), held, host)? && same(cx, levels, Lvl(2), at, cell)?)
 }
 
 /// Whether two values are one by conversion, with nothing solved.

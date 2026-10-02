@@ -18,7 +18,7 @@
 //! `0` at the instance, is nothing at runtime, and no runtime position may
 //! name it; a type and a family of types are of class `0` (`lang.md` 1.3 rule
 //! 3). A binder of class `1` or `*` whose type has no size is named at runtime
-//! (`host` in `puts(ref host, text)`) but holds no leaf. Only the third kind
+//! (a value of `Unit`) but holds no leaf. Only the third kind
 //! exists: a runtime class and a type with a size.
 //!
 //! **A token is erased, and still named.** A binder held `tracked` is not in
@@ -1045,8 +1045,7 @@ pub fn runtime_position_check(cx: &Cx, scope: &Scope, term: TermId) -> Result<()
         | Term::Pi(..)
         | Term::TypeCon(_)
         | Term::TupleTy(..)
-        | Term::Decided(_)
-        | Term::Place(_) => Err(internal(
+        | Term::Decided(_) => Err(internal(
             origin,
             "a term with no runtime form in a runtime position",
         )),

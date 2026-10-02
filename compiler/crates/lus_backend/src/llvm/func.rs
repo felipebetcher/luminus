@@ -41,7 +41,7 @@ use crate::llvm::text::Names;
 use crate::llvm::ty::{
     RESULT_ADDRESS, VariantKind, ctype_extension, ctype_is_a_bit, ctype_text, direct_parameter,
     no_code_across_c, result_types, results_text, returns_through_memory, scalar_types, scalars_of,
-    symbol_crossings, ty_text, variant_def, variant_kind,
+    symbol_crossings, variant_def, variant_kind,
 };
 use crate::llvm::variant::{BYTE, defined, fields_of, integer_kind, make_operands, slots_of};
 use crate::llvm::{Dialect, EmitError, EmitOptions};
@@ -160,34 +160,6 @@ enum Back {
     /// A struct comes back written into the block of memory the call handed
     /// the callee.
     Block(String),
-}
-
-/// Which comparison an `icmp` is for.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Compare {
-    /// `less`: two machine words, unsigned.
-    Less,
-    /// `equal`: two words or two addresses, both the same type.
-    Equal,
-}
-
-impl Compare {
-    /// The condition of the `icmp`. Constructor 0 is the one the comparison
-    /// holds for and its value is 0, so the condition is turned around.
-    fn condition(self) -> &'static str {
-        match self {
-            Compare::Less => "uge",
-            Compare::Equal => "ne",
-        }
-    }
-
-    /// What it is called in a message.
-    fn name(self) -> &'static str {
-        match self {
-            Compare::Less => "less",
-            Compare::Equal => "equal",
-        }
-    }
 }
 
 /// One call, ready to be written.
@@ -576,29 +548,6 @@ impl<'a> Func<'a> {
             | Op::ConstCode(_)
             | Op::SizeOf(_)
             | Op::Make { .. } => Ok(()),
-            Op::Add { a, b, no_wrap } => self.arith(out, inst, "add", *a, *b, *no_wrap),
-            Op::Sub { a, b, no_wrap } => self.arith(out, inst, "sub", *a, *b, *no_wrap),
-            Op::Mul { a, b, no_wrap } => self.arith(out, inst, "mul", *a, *b, *no_wrap),
-            Op::ShiftRight { a, by } => {
-                let result = self.one_result(inst)?;
-                self.wants(*a, Ty::I64, "shr")?;
-                // A shift of 64 or more is poison in LLVM, and the verifier
-                // refuses it, so it never reaches the text.
-                if *by >= 64 {
-                    return Err(
-                        self.broken(format!("this shr goes {by} places, and 64 is the most"))
-                    );
-                }
-                let left = self.operand(*a)?;
-                let _ = writeln!(out, "  %v{result} = lshr i64 {left}, {by}");
-                Ok(())
-            }
-            Op::AddChecked { a, b, option } => {
-                self.checked(out, inst, Checked::Add, *a, *b, *option)
-            }
-            Op::MulChecked { a, b, option } => {
-                self.checked(out, inst, Checked::Mul, *a, *b, *option)
-            }
             Op::Int { op, ty, a, b } => self.int(out, inst, *op, *ty, *a, *b),
             Op::IntChecked {
                 op,
@@ -656,8 +605,7 @@ impl<'a> Func<'a> {
                 *a,
                 *option,
             ),
-            Op::Less { a, b, dec } => self.compare(out, inst, Compare::Less, *a, *b, *dec),
-            Op::Equal { a, b, dec } => self.compare(out, inst, Compare::Equal, *a, *b, *dec),
+            Op::Equal { a, b, dec } => self.equal(out, inst, *a, *b, *dec),
             Op::FieldAddr { base, of, field } => {
                 let result = self.one_result(inst)?;
                 self.wants(*base, Ty::Ptr, "fieldaddr")?;
@@ -912,31 +860,6 @@ impl<'a> Func<'a> {
         }
     }
 
-    /// An add, a subtraction or a multiplication of two words.
-    fn arith(
-        &mut self,
-        out: &mut String,
-        inst: &Inst,
-        kind: &str,
-        a: ValueId,
-        b: ValueId,
-        no_wrap: bool,
-    ) -> Result<(), EmitError> {
-        let result = self.one_result(inst)?;
-        self.wants(a, Ty::I64, kind)?;
-        self.wants(b, Ty::I64, kind)?;
-        let left = self.operand(a)?;
-        let right = self.operand(b)?;
-        // `nuw` is a fact a proof gave, so `--no-attributes` drops it.
-        let flag = if no_wrap && proof_facts_written(self.options) {
-            " nuw"
-        } else {
-            ""
-        };
-        let _ = writeln!(out, "  %v{result} = {kind}{flag} i64 {left}, {right}");
-        Ok(())
-    }
-
     /// The LLVM type of the integer type an instruction names.
     fn integer(&self, ty: Ty, what: &str) -> Result<&'static str, EmitError> {
         integer_kind(ty)
@@ -1173,56 +1096,6 @@ impl<'a> Func<'a> {
         Ok(())
     }
 
-    /// A checked add or multiply. The overflow bit is the tag of the option it
-    /// gives back and the sum is its one slot, so there is no branch: the two
-    /// halves of the intrinsic are the two scalars of the value.
-    fn checked(
-        &mut self,
-        out: &mut String,
-        inst: &Inst,
-        which: Checked,
-        a: ValueId,
-        b: ValueId,
-        option: VariantId,
-    ) -> Result<(), EmitError> {
-        let result = self.one_result_value(inst)?;
-        let name = match which {
-            Checked::Mul => "mul checked",
-            _ => "add checked",
-        };
-        self.wants(a, Ty::I64, name)?;
-        self.wants(b, Ty::I64, name)?;
-        let def = variant_def(self.program, option)?;
-        // Constructor 0 holds the sum and constructor 1 holds nothing. The
-        // verifier says so too; the emitter says where instead of writing IR
-        // that means something else.
-        let shaped = def.ctors.len() == 2
-            && def.ctor(0).is_some_and(|ctor| ctor.fields == [Ty::I64])
-            && def.ctor(1).is_some_and(|ctor| ctor.fields.is_empty());
-        if !shaped {
-            return Err(self.broken(format!(
-                "the variant `{}` is not one constructor of an i64 and one of nothing",
-                def.name
-            )));
-        }
-        let left = self.operand(a)?;
-        let right = self.operand(b)?;
-        let names = self.names_of(result)?;
-        let [tag, sum] = names.as_slice() else {
-            return Err(self.broken(format!("a value of `{}` is not a tag and a slot", def.name)));
-        };
-        let (tag, sum) = (tag.clone(), sum.clone());
-        checked_overflow(
-            out,
-            &mut self.names,
-            &mut self.collected.intrinsics,
-            which.intrinsic(),
-            (&left, &right),
-            (&sum, &tag),
-        );
-        Ok(())
-    }
-
     /// One compare and exchange. LLVM gives the value found and whether it
     /// exchanged; constructor 0 is the one it exchanged for and its value is
     /// 0, so the bit is turned around. The strong form is the one written: it
@@ -1304,50 +1177,23 @@ impl<'a> Func<'a> {
         Ok(())
     }
 
-    /// A `less` or an `equal`.
-    fn compare(
+    /// An `equal` of two addresses. Constructor 0 is the one the comparison
+    /// holds for and its value is 0, so the condition is turned around.
+    fn equal(
         &mut self,
         out: &mut String,
         inst: &Inst,
-        which: Compare,
         a: ValueId,
         b: ValueId,
         dec: VariantId,
     ) -> Result<(), EmitError> {
         let result = self.one_result(inst)?;
-        let def = variant_def(self.program, dec)?;
-        if variant_kind(def) != VariantKind::Bit {
-            return Err(self.broken(format!(
-                "the variant `{}` is not two constructors without a field",
-                def.name
-            )));
-        }
-        let left_ty = self.ty_of(a)?;
-        match which {
-            Compare::Less => {
-                self.wants(a, Ty::I64, which.name())?;
-                self.wants(b, Ty::I64, which.name())?;
-            }
-            // An `equal` is on two words or on two addresses, and both have to
-            // be the same: LLVM has one `icmp` for one type.
-            Compare::Equal => {
-                if left_ty != Ty::I64 && left_ty != Ty::Ptr {
-                    return Err(self.broken(format!(
-                        "the value v{} is {left_ty:?}, and `equal` is on two words or two addresses",
-                        a.index()
-                    )));
-                }
-                self.wants(b, left_ty, which.name())?;
-            }
-        }
-        let ty = ty_text(self.program, left_ty)?;
+        self.decision(dec)?;
+        self.wants(a, Ty::Ptr, "equal")?;
+        self.wants(b, Ty::Ptr, "equal")?;
         let left = self.operand(a)?;
         let right = self.operand(b)?;
-        let _ = writeln!(
-            out,
-            "  %v{result} = icmp {} {ty} {left}, {right}",
-            which.condition()
-        );
+        let _ = writeln!(out, "  %v{result} = icmp ne ptr {left}, {right}");
         Ok(())
     }
 

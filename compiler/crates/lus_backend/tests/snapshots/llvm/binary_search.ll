@@ -52,33 +52,33 @@ define internal fastcc noundef { i1, i64 } @f.search(ptr noundef noalias readonl
 b0:
   br label %b1
 b1:
-  %v4 = phi i64 [ 0, %b0 ], [ %v4, %b6 ], [ %v17, %b7 ]
-  %v5 = phi i64 [ %v2, %b0 ], [ %v9, %b6 ], [ %v5, %b7 ]
+  %v4 = phi i64 [ 0, %b0 ], [ %v4, %b6 ], [ %v18, %b7 ]
+  %v5 = phi i64 [ %v2, %b0 ], [ %v10, %b6 ], [ %v5, %b7 ]
   %v6 = icmp uge i64 %v4, %v5
   br i1 %v6, label %b3, label %b2
 b2:
   %v7 = sub nuw i64 %v5, %v4
-  %v8 = lshr i64 %v7, 1
-  %v9 = add nuw i64 %v4, %v8
-  %v10 = getelementptr inbounds [8 x i8], ptr %v0, i64 %v9
-  %v11 = load i64, ptr %v10
-  %v12 = icmp ne i64 %v11, %v1
-  br i1 %v12, label %b5, label %b4
+  %v9 = lshr i64 %v7, 1
+  %v10 = add nuw i64 %v4, %v9
+  %v11 = getelementptr inbounds [8 x i8], ptr %v0, i64 %v10
+  %v12 = load i64, ptr %v11
+  %v13 = icmp ne i64 %v12, %v1
+  br i1 %v13, label %b5, label %b4
 b3:
   %t.0 = insertvalue { i1, i64 } poison, i1 true, 0
   %t.1 = insertvalue { i1, i64 } %t.0, i64 0, 1
   ret { i1, i64 } %t.1
 b4:
   %t.2 = insertvalue { i1, i64 } poison, i1 false, 0
-  %t.3 = insertvalue { i1, i64 } %t.2, i64 %v9, 1
+  %t.3 = insertvalue { i1, i64 } %t.2, i64 %v10, 1
   ret { i1, i64 } %t.3
 b5:
-  %v15 = icmp uge i64 %v1, %v11
-  br i1 %v15, label %b7, label %b6
+  %v16 = icmp uge i64 %v1, %v12
+  br i1 %v16, label %b7, label %b6
 b6:
   br label %b1
 b7:
-  %v17 = add nuw i64 %v9, 1
+  %v18 = add nuw i64 %v10, 1
   br label %b1
 }
 

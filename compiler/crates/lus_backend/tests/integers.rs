@@ -1536,10 +1536,6 @@ impl Rows {
         builtins.u64_type = Some(former);
         builtins.ref_type = Some(reference);
         builtins.ptr = Some(unaligned);
-        builtins.read = ids.get("memory.read").copied();
-        builtins.set = ids.get("memory.set").copied();
-        builtins.read_at = ids.get("memory.read_at").copied();
-        builtins.set_at = ids.get("memory.set_at").copied();
         let levels = b.level_graph();
         let cx = b.take_cx();
         let values = terms

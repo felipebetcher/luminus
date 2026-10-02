@@ -7,15 +7,15 @@ symbol memmove(ptr, ptr, i64) -> ptr
 
 function grow_push(v0: ptr, v1: i64, v2: i64, v3: i64) -> (Pushed) {
 b0(v0: ptr, v1: i64, v2: i64, v3: i64):
-    v4 = add checked v2, v2 : OptionU64
+    v4 = checked add i64 v2, v2 : OptionU64
     switch v4 { some => b1, none => b6 }
 b1(v5: i64):
     v6 = const 1
-    v7 = add checked v5, v6 : OptionU64
+    v7 = checked add i64 v5, v6 : OptionU64
     switch v7 { some => b2, none => b6 }
 b2(v8: i64):
     v9 = sizeof i64
-    v10 = mul checked v8, v9 : OptionU64
+    v10 = checked mul i64 v8, v9 : OptionU64
     switch v10 { some => b3, none => b6 }
 b3(v11: i64):
     v12 = callsymbol malloc(v11)
@@ -23,7 +23,7 @@ b3(v11: i64):
     v14 = equal v12, v13 : Dec
     switch v14 { yes => b6, no => b4 }
 b4():
-    v15 = mul nowrap v1, v9
+    v15 = int mulnuw i64 v1, v9
     v16 = callsymbol memmove(v12, v0, v15)
     callsymbol free(v0)
     jump b5(v12, v1, v8)
@@ -31,7 +31,7 @@ b5(v17: ptr, v18: i64, v19: i64):
     v20 = elemaddr inbounds v17, i64, v18
     store v20, v3
     v21 = const 1
-    v22 = add nowrap v18, v21
+    v22 = int addnuw i64 v18, v21
     v23 = make Pushed.ok(v17, v22, v19)
     return v23
 b6():

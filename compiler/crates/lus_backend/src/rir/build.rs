@@ -756,16 +756,12 @@ impl FunctionBuilder<'_> {
                 None => Err(unknown("constant", id.index())),
             },
             Op::SizeOf(lay) | Op::Slot(lay) | Op::Alloca { of: lay, .. } => self.check_lay(lay),
-            Op::Add { .. } | Op::Sub { .. } | Op::Mul { .. } | Op::ShiftRight { .. } => Ok(()),
             Op::Const { .. } | Op::Int { .. } | Op::Convert { .. } => Ok(()),
             Op::IntChecked { option, .. } | Op::ConvertChecked { option, .. } => {
                 self.check_variant(*option)
             }
             Op::IntCompare { dec, .. } => self.check_variant(*dec),
-            Op::AddChecked { option, .. } | Op::MulChecked { option, .. } => {
-                self.check_variant(*option)
-            }
-            Op::Less { dec, .. } | Op::Equal { dec, .. } => self.check_variant(*dec),
+            Op::Equal { dec, .. } => self.check_variant(*dec),
             Op::Make { variant, ctor, .. } => {
                 self.check_variant(*variant)?;
                 match self
@@ -902,6 +898,7 @@ fn as_index(index: usize) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rir::{IntOp, Wrap};
 
     /// Two constructors with no fields, the least a variant may have.
     fn two_ctors() -> Vec<CtorDef> {
@@ -990,10 +987,11 @@ mod tests {
         let mut body = builder.function(func).expect("the function was declared");
         let (_, params) = body.block(&[Ty::I64]).expect("the types are there");
         let sum = body
-            .op(Op::Add {
+            .op(Op::Int {
+                op: IntOp::Add(Wrap::NotUnsigned),
+                ty: Ty::I64,
                 a: params[0],
                 b: params[0],
-                no_wrap: true,
             })
             .expect("add has one result");
         assert_eq!(sum, vec![ValueId::new(1)]);

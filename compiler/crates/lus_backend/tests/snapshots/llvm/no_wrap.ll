@@ -9,9 +9,9 @@ b0:
   %v2 = add nuw i64 %v0, %v1
   %v3 = sub nuw i64 %v2, %v1
   %v4 = mul nuw i64 %v3, %v0
-  %v5 = lshr i64 %v4, 1
-  %v6 = add i64 %v5, %v1
-  ret i64 %v6
+  %v6 = lshr i64 %v4, 1
+  %v7 = add i64 %v6, %v1
+  ret i64 %v7
 }
 
 ; function start

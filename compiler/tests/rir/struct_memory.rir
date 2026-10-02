@@ -2,11 +2,10 @@
 // What it shows: a struct of two fields in memory from `malloc`, written and
 // read back field by field with `fieldaddr`, then freed. A field address is
 // an addition of a constant, and nothing else (lang.md 5).
-// What it stands for: `alloc_cell`, `write`, `read` and `free_cell` of
-// std/memory.lus on a record of two u64. The CellPerm and the Block have
-// no size, so nothing of them is left. `malloc` may give back null and a
-// Luminus program switches on that Option; array_sum.rir is the one that
-// shows the check.
+// What it stands for: `alloc`, `write`, `read` and `free` of memory.lus on a
+// record of two u64. The Access and the Alloc are tokens, so nothing of them
+// is left. `malloc` may give back null and a Luminus program switches on
+// that Option; array_sum.rir is the one that shows the check.
 // What it prints: 11, then 22.
 
 variant Dec { yes; no; }
@@ -25,20 +24,20 @@ b0(v0: i64):
     jump b1(v0, v1)
 b1(v2: i64, v3: i64):
     v4 = const 10
-    v5 = less v2, v4 : Dec
+    v5 = compare ult i64 v2, v4 : Dec
     switch v5 { yes => b2, no => b3 }
 b2():
     v6 = const 0
-    v7 = equal v3, v6 : Dec
+    v7 = compare eq i64 v3, v6 : Dec
     switch v7 { yes => b4, no => b5 }
 b3():
-    v8 = sub nowrap v2, v4
+    v8 = int subnuw i64 v2, v4
     v9 = const 1
-    v10 = add nowrap v3, v9
+    v10 = int addnuw i64 v3, v9
     jump b1(v8, v10)
 b4():
     v11 = const 48
-    v12 = add nowrap v2, v11
+    v12 = int addnuw i64 v2, v11
     v13 = callsymbol putchar(v12)
     return
 b5():
