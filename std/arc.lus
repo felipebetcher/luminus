@@ -767,7 +767,7 @@ one_more = tracked function (
     w: Write,
     cell: Cell(block.count.ref, id, count_rule, state, w),
     held: At(Guards(block, id, handles, name, value, state), view(w)),
-    got: tracked match ok {
+    got: match ok {
         .Yes { (first: Handle(handles, part_half(mine)), second: Handle(handles, part_half(mine))) }
         .No { (handle: Handle(handles, mine)) }
     },
