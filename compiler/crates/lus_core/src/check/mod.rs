@@ -62,8 +62,9 @@ pub enum Kind {
 /// Which row of `lang.md` section 8 an error of a pass is.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum CheckCode {
-    /// LUS2018: a mark that is missing. A binder of a type of class `1` or
-    /// `tracked` in a `0 function` writes its `0`.
+    /// LUS2018: a mark that is missing or says nothing. A binder of a type of
+    /// class `1` or `tracked` in a `0 function` writes its `0`, and a
+    /// function that its result erases already is not written `0 function`.
     MarkMissing,
     /// LUS2038: an address of what is no place: a field that is erased or
     /// a token, a value of a type that is not in the program.

@@ -137,3 +137,16 @@ fn a_zero_function_to_a_type_with_a_binder_used_once_writes_its_zero() {
     codes.extend(out.pass_codes());
     assert_eq!(codes, vec!["LUS2018".to_string()], "{:?}", out.messages());
 }
+
+/// `0 function` on a function that its result erases already says nothing
+/// (`lang.md` 1.2): a result of class `0` with no binder declared used once.
+#[test]
+fn a_zero_function_that_its_result_erases_already_is_refused() {
+    let out = elab_lib::main(
+        "Fact = 0 type { Fact };\n\
+         lemma = 0 function (n: u64) -> Fact { .Fact };\n",
+    );
+    let mut codes = out.codes();
+    codes.extend(out.pass_codes());
+    assert_eq!(codes, vec!["LUS2018".to_string()], "{:?}", out.messages());
+}

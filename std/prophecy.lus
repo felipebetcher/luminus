@@ -10,7 +10,9 @@
 //
 //   (values = future) = prophecy.new(V = u64);     // the Prophecy is in scope
 //   ...                                            // proofs speak of `future`
-//   prophecy.resolve(value = got);                 // the first of `future` is `got`
+//   (same = told) = prophecy.resolve(value = got); // `future` starts with `got`
+//   ...
+//   prophecy.end();                                // the Prophecy goes
 //
 // A Prophecy has no part: it is not split, and a content that holds one is not
 // cut below part 1 (lang.md 3.7). It is not objective (lang.md 3.8).
@@ -24,16 +26,25 @@ pub extern Prophecy: function (V: Type, name: Name, values: List(V)) -> tracked 
 pub extern new: tracked function (V: Type)
     -> (name: Name, values: List(V), prophecy: Prophecy(name, values));
 
-// Resolves the next value: it is `value`. It runs, and it is no instruction:
-// `value` is in the program, so the program computed it, and nothing in the
-// program reads an erased value. A tracked function would take any erased
-// `value`, one that reads the prophecy too, and `next` would be whatever a
-// proof wants.
+// Resolves the next value: it is `value`. The call owes nothing of the list:
+// it gives `same`, that the list starts with `value`, and the Prophecy of the
+// rest. It runs, and it is no instruction: `value` is in the program, so the
+// program computed it, and nothing in the program reads an erased value. A
+// tracked function would take any erased `value`, one that reads the prophecy
+// too, and the first value would be whatever a proof wants.
 pub extern resolve: function (
     V: * Type,
     name: Name,
-    next: 0 V,
-    rest: List(V),
+    values: 0 List(V),
     value: V,
-    prophecy: Prophecy(name, .Cons(next, rest)),
-) -> (same: Eq(next, value), prophecy: Prophecy(name, rest));
+    prophecy: Prophecy(name, values),
+) -> (rest: 0 List(V), same: Eq(values, .Cons(value, rest)), prophecy: Prophecy(name, rest));
+
+// Ends a prophecy: nothing resolves it again. What its list still holds is
+// never learned.
+pub extern end: tracked function (
+    V: Type,
+    name: Name,
+    values: List(V),
+    prophecy: Prophecy(name, values),
+);

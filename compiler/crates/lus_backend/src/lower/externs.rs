@@ -220,7 +220,7 @@ pub enum Row {
     /// `write(T, at, part, device, value)` of `device.lus`: a volatile store
     /// of each leaf of `T`.
     DeviceWrite,
-    /// `resolve(V, name, next, rest, value, prophecy)` of `prophecy.lus`:
+    /// `resolve(V, name, values, value, prophecy)` of `prophecy.lus`:
     /// nothing.
     ProphecyResolve,
     /// `address(T, at)` of `memory.lus`: `Address`.
@@ -572,8 +572,9 @@ impl Row {
             | Row::Index
             | Row::Expose
             | Row::FromExposed
-            | Row::DeviceWrite => 5,
-            Row::FreeArray | Row::Read | Row::Slice | Row::FreezeBytes | Row::ProphecyResolve => 6,
+            | Row::DeviceWrite
+            | Row::ProphecyResolve => 5,
+            Row::FreeArray | Row::Read | Row::Slice | Row::FreezeBytes => 6,
             Row::MoveOutAt | Row::SetAt | Row::AtomicFence => 8,
             Row::Resize | Row::MoveArray | Row::ReadAt | Row::WriteAt => 9,
             Row::CopyBytes => 10,

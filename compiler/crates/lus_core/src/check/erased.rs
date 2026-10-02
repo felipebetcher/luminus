@@ -77,6 +77,11 @@ const A_GHOST_CONSTANT: &str = "a ghost constant";
 const WRITE_ZERO: &str = "a `0 function` counts nothing, so it takes nothing that is used once: \
      write `0` on the binder, which then only mentions the value";
 
+/// What LUS2018 says of a `0 function` that its result erases already
+/// (`lang.md` 1.2).
+const SAYS_NOTHING: &str = "the `0` says nothing: the result erases the function already, so \
+     write `function`";
+
 /// What LUS4021 says of a call that is no term in an erased function (rule
 /// 6 of `lang.md` 1.3).
 const IN_AN_ERASED_FUNCTION: &str = "an erased function runs nothing, so no call that is no \
@@ -156,8 +161,13 @@ pub fn check_group(
         let by_type = by_type(cx, decl.ty)?;
         // A binder of a `0 function` that is used once writes its `0`
         // (`lang.md` 1.2).
+        // And `0 function` on a function that its result erases already says
+        // nothing: with it gone no binder owes a `0`.
         if matches!(by_type, ByType::Erased(_)) {
-            member.own.extend(unmarked(cx, decl.ty)?);
+            match says_nothing(cx, decl.ty)? {
+                Some(error) => member.own.push(error),
+                None => member.own.extend(unmarked(cx, decl.ty)?),
+            }
         }
         match decl.kind {
             // A tracked function emits no code and counts its tokens, and
@@ -489,6 +499,13 @@ fn ghost_constant(cx: &Cx, ty: TermId) -> Result<Option<Cause>, CoreError> {
 /// function is declared: its binders are opened past every local a branch
 /// defined, so that none is read as that local (`lang.md` 2.6).
 fn by_type(cx: &Cx, ty: TermId) -> Result<ByType, CoreError> {
+    by_type_written(cx, ty, true)
+}
+
+/// [`by_type`], with the `0` of a `0 function` read when `zero` is set, and
+/// left out when it is not: the kind the type gives with no such mark on the
+/// function itself.
+fn by_type_written(cx: &Cx, ty: TermId, zero: bool) -> Result<ByType, CoreError> {
     let mut value = eval_at(cx, &Env::empty(), ty, 0)?;
     let mut term = ty;
     let base = cx.past_defs();
@@ -513,6 +530,7 @@ fn by_type(cx: &Cx, ty: TermId) -> Result<ByType, CoreError> {
                 class,
             } => {
                 match class {
+                    PiClass::Zero if depth == 0 && !zero => {}
                     PiClass::Zero => {
                         return Ok(ByType::Erased(cause_at(cx, term, ty, A_ZERO_FUNCTION)));
                     }
@@ -603,6 +621,23 @@ pub(super) fn used_once_under(
         Class::One => Some(Mark::One),
         Class::Zero | Class::Many => None,
     })
+}
+
+/// LUS2018 for a `0 function` that its result erases already: its result is
+/// a type, or is of class `0` with no binder declared used once, so the mark
+/// says nothing (`lang.md` 1.2).
+fn says_nothing(cx: &Cx, ty: TermId) -> Result<Option<CheckError>, CoreError> {
+    let value = eval_at(cx, &Env::empty(), ty, 0)?;
+    let Value::Pi(_, PiClass::Zero) = force_at(cx, value, 0)? else {
+        return Ok(None);
+    };
+    if !matches!(by_type_written(cx, ty, false)?, ByType::Erased(_)) {
+        return Ok(None);
+    }
+    let at = cx.store().origin(ty).unwrap_or_default();
+    Ok(Some(
+        CheckError::new(at, CheckCode::MarkMissing).note(SAYS_NOTHING),
+    ))
 }
 
 /// LUS2018 for each binder of a `0 function` with nothing written whose type

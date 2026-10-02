@@ -777,7 +777,7 @@ fn message(ctx: &Ctx, error: &CheckError) -> String {
             (Some(name), Some(class)) => {
                 format!("`{name}` is of class `{class}` in a `0 function`")
             }
-            _ => String::new(),
+            _ => "this function is erased with no `0`".to_string(),
         };
     }
     if error.code != CheckCode::Usage {

@@ -27,8 +27,8 @@ Two layers, and only the first is the language:
 The `extern` declarations are the trust boundary of a program. Everything
 else in the source is checked. Each `extern` of memory and of concurrency in
 the library is a lemma proved in the model, in `model/`, but for these, which
-have no lemma yet: the moves of `Own`, `prophecy.new` and `prophecy.resolve`
-(section 4.9), `take_mask` and `give_mask` (section 4.8), and an access at
+have no lemma yet: the moves of `Own`, `prophecy.new`, `prophecy.resolve` and
+`prophecy.end` (section 4.9), `take_mask` and `give_mask` (section 4.8), and an access at
 `.Sequential` (section 4.10).
 
 The checker is trusted too, and it is more than the rules of section 1. Its
@@ -6303,14 +6303,58 @@ pub extern Prophecy: function (V: Type, name: Name, values: List(V)) -> tracked 
 ```
 
 `Prophecy(name, values)` holds the values that it will be resolved with, in
-order. `prophecy.new` makes one, with a new name and a new list. An atomic
-extern whose signature takes `Prophecy(name, .Cons(v, rest))` and gives
-`Prophecy(name, rest)` resolves `v` to the value it reads. A prophecy is
-resolved with a value that runs, or with an erased value that reads no
-prophecy. `prophecy.resolve` is the first of the two: it takes a `value` in
-the program and the `Prophecy`, and gives the fact that the next value is
-`value`, with the `Prophecy` of the rest. It runs, and it is no instruction
-(section 5).
+order. Three functions of `prophecy.lus` make one, resolve it and end it:
+
+```
+pub extern new: tracked function (V: Type)
+    -> (name: Name, values: List(V), prophecy: Prophecy(name, values));
+
+pub extern resolve: function (V: * Type, name: Name, values: 0 List(V), value: V,
+                              prophecy: Prophecy(name, values))
+    -> (rest: 0 List(V), same: Eq(values, .Cons(value, rest)), prophecy: Prophecy(name, rest));
+
+pub extern end: tracked function (V: Type, name: Name, values: List(V),
+                                  prophecy: Prophecy(name, values));
+```
+
+- `prophecy.new` makes a `Prophecy`, with a new name and a new list. The
+  list is erased, and nothing is known of it: a proof reads it before the
+  program has the values.
+- `prophecy.resolve` takes a `value` in the program and the `Prophecy`. It
+  owes nothing of the list. It gives `same`, the fact that the list is
+  `value` and then some `rest`, with the `Prophecy` of the rest. So a list
+  is known value by value, each where the program has it. It runs, and it
+  is no instruction (section 5): it stands beside the one instruction of an
+  atomic invariant that is open (section 4.8), and resolves the prophecy
+  with what that instruction read.
+- `prophecy.end` takes the `Prophecy`, whatever is left of its list, and
+  gives nothing. A `Prophecy` left at the `}` of its scope is a leak
+  (LUS4001), as any token is: it is ended, or given to a caller.
+- A prophecy is resolved with a value that runs, or with an erased value
+  that reads no prophecy. `resolve` is the first of the two, and the library
+  has none of the second. An atomic extern whose signature takes
+  `Prophecy(name, values)` and gives `Eq(values, .Cons(v, rest))` with
+  `Prophecy(name, rest)` resolves the next value to the `v` it reads.
+- A `Prophecy` is used once and has no part: it is not split, and an access
+  whose content holds one is not split by part (section 3.7, LUS4019). It is
+  not objective (section 3.8).
+
+A function says in its type what it is going to find, before it runs:
+
+```
+first = 0 function (values: List(u64)) -> u64 {
+    match values { .Nil { 0 } .Cons(head, _) { head } }
+};
+
+(values = future) = prophecy.new(V = u64);
+will: 0 u64 = first(future);                             // the value the load below gives, named here
+...
+(got, saw = here) = atomic.load(at, order = .Acquire, saw = start);
+(rest = later, same = said) = prophecy.resolve(value = got);
+                                                         // said: Eq(future, .Cons(got, later)), so `will` is `got`
+...
+prophecy.end();
+```
 
 **`Trade`.** A `Trade(Give, Get, bound)` is a token of `trade.lus`: whoever
 gives a `Give` gets a `Get`, once. It is a declared type, with two tracked
@@ -7263,7 +7307,7 @@ All of it is `extern` declarations plus definitions. The library is in
 | `threads.lus` | `Thread(R)`, `spawn`, `join` (section 4.2) |
 | `invariant.lus` | `ThreadId`, `first`, `Kind`, `Invariant`, `Stake`, `Permanent`, `RootMask`, `Mask`, `Above`, `Opened`; `take_mask`, `give_mask`; `Owed`, `Runs`, and `create`, `open`, `close`, `cancel`, `make_permanent`; the moves of the checker `split_stake`, `join_stake` and `open_permanent` (section 4.8) |
 | `ghost.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Fits`, `algebra`, `Token`, `start`, `step`; `Variable`, `variable_join`, `variable_assoc`, `variable_comm` (section 4.9) |
-| `prophecy.lus` | `Prophecy`, `new` and `resolve` (section 4.9) |
+| `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
 | `atomic.lus` | `Order`, `Reads`, `Writes`; `View`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub` (section 4.10) |
 | `bytes.lus` | `Byte`, `number`, `piece`, `value`, `value_number`; `to_bytes`, `bytes_len`, `content_bytes`, `Valid`, `from_bytes`, `from_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the three moves of the checker `as_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`, `freeze_bytes`; `Unaligned`, `unaligned_size`, `unaligned_align`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
