@@ -23,14 +23,10 @@ use lus_elab::{DiskFiles, Elaboration, Session, collect, load};
 
 /// How long one file may take. A file that does not end is skipped and
 /// named.
-const LIMIT: Duration = Duration::from_secs(30);
+const LIMIT: Duration = Duration::from_secs(120);
 
-/// The files that do not end within [`LIMIT`], known.
-///
-/// `widths.lus` uses every integer type and every operator. Its
-/// elaboration and the passes over its core take minutes. The kernel is
-/// not what takes that time: it answers at once on what it is asked there.
-const ENDLESS: &[&str] = &["examples/widths.lus"];
+/// The files that do not end within [`LIMIT`], known. Every file ends.
+const ENDLESS: &[&str] = &[];
 
 /// The reason of a refusal for a type that is not the one its place asks.
 const MISMATCH: &str = "the type of this term is not the type its place asks for";
@@ -38,9 +34,6 @@ const MISMATCH: &str = "the type of this term is not the type its place asks for
 /// The reason of a refusal for a binder that is used as its class does not
 /// allow.
 const USES: &str = "the uses of a binder do not fit the class of its type";
-
-/// The reason of a refusal for a term that still holds an unknown.
-const UNKNOWN: &str = "an unknown of the elaborator reached the kernel";
 
 /// The refusals that are known: the file, the declaration and the reason.
 ///
@@ -58,20 +51,15 @@ const UNKNOWN: &str = "an unknown of the elaborator reached the kernel";
 /// (`lang.md` 2.10). The list is no `take`: its length is a field of the
 /// record it is a field of.
 ///
-/// `sum_of` of `halves.lus` adds one to a `u64` that is below another. Its
-/// term holds an unknown that no error of the elaborator names.
-///
-/// `binary_search` of `binary_search.lus` reads an array inside a loop. The
-/// bound of that read is decided where the read stands, before the holes of
-/// the program are (`lang.md` 3.1), and its decided term is left as it was
-/// then: its hypotheses name the hole of the first `upper_ok`, and the locals
-/// of its goal the measure of the loop, each still an unknown.
+/// `main` of `widths.lus` reads the cells of its arrays, some of them more
+/// than once, and gives them to every operation. Each of its statements is
+/// accepted on its own. Taken together the kernel refuses a term the
+/// checker made, at no place of the source.
 const KNOWN: &[(&str, &str, &str)] = &[
     ("std/arc.lus", "no_turn", USES),
     ("std/vec.lus", "size", MISMATCH),
-    ("examples/binary_search.lus", "binary_search", UNKNOWN),
-    ("examples/halves.lus", "sum_of", UNKNOWN),
     ("examples/halves.lus", "Summed", MISMATCH),
+    ("examples/widths.lus", "main", MISMATCH),
 ];
 
 /// One refusal of the kernel: the file under the library, the declaration,
