@@ -11,7 +11,7 @@ use lus_core::testing::Arm;
 use lus_kernel::Why;
 use num_bigint::BigUint;
 
-use crate::fixture::{Case, Fx, shift};
+use crate::fixture::{Case, Fx, shift, unread};
 
 /// The certificate of a closed goal whose negation is one fact with no
 /// unknown and a constant below zero: `Lt(2, 3)` is negated as
@@ -663,7 +663,7 @@ fn no_evidence(broken: bool) -> Case {
     let evidence = if broken {
         None
     } else {
-        Some(Evidence::Arithmetic(at_once()))
+        Some(fx.refuted(goal, &[], at_once()))
     };
     let hole = fx.decided(goal, &[], evidence);
     let hole = fx.here(hole);
@@ -737,7 +737,7 @@ fn goal_under_a_refinement(outside: bool) -> Case {
     let a_in_goal = fx.var(3);
     let conclusion = fx.le_of(a_in_goal, a_in_goal);
     let goal = fx.b.pi(&[a, b, e, k], conclusion);
-    let hole = fx.decided(goal, &[], Some(Evidence::Arithmetic(at_once())));
+    let hole = fx.decided_refuted(goal, &[], at_once());
     // The call stands under [a, b, e].
     let (a_arg, b_arg, e_arg) = (fx.var(2), fx.var(1), fx.var(0));
     let call = fx.b.app(hole, &[a_arg, b_arg, e_arg, a_arg]);
@@ -807,7 +807,7 @@ fn other_goal(broken: bool) -> Case {
         ],
         then: Box::new(Certificate::End(EndAt::Negative(FactRef::Derived(0)))),
     };
-    let hole = fx.decided(goal, &[h_in_goal], Some(Evidence::Arithmetic(certificate)));
+    let hole = fx.decided_refuted(goal, &[h_in_goal], certificate);
     let hole = fx.here(hole);
     let lemma = fx.define("le_lemma", goal, hole, true);
     let info = fx.info();
@@ -845,13 +845,14 @@ fn lex_case(broken: bool) -> Case {
     let goal = fx.type_app(fx.lex, &[nat, nat, less, less, small, big]);
     let case = if broken {
         LexCase::Second {
-            same: Evidence::Arithmetic(at_once()),
-            smaller: Evidence::Arithmetic(at_once()),
+            same: unread(at_once()),
+            smaller: unread(at_once()),
         }
     } else {
-        LexCase::First(Evidence::Arithmetic(at_once()))
+        LexCase::First(unread(at_once()))
     };
-    let hole = fx.decided(goal, &[], Some(Evidence::Lex(Box::new(case))));
+    let evidence = fx.read(goal, &[], Evidence::Lex(Box::new(case)));
+    let hole = fx.decided(goal, &[], Some(evidence));
     let hole = fx.here(hole);
     let lemma = fx.define("goes_down", goal, hole, true);
     let info = fx.info();

@@ -1088,9 +1088,6 @@ The library states these, and the model proves another statement or none:
   hole at each; the scope is read again per hole and the closed
   computation pass types a block from each binding of a new value (in
   work).
-- **Evidence written by hand as `Evidence::Arithmetic`** carries no
-  problem and is checked by the certificate alone; about forty kernel
-  tests use it. The kernel should refuse the bare form.
 - **Model, bytes**: steps 2 to 4 of the design are in (`Alloc` with its
   alignment, `store_word`, `load_ref`, `FreezeOp`); 137 of 176 assumed
   externs have a lemma of the extern's statement, 13 a weaker one, 26
@@ -1125,6 +1122,4 @@ The library states these, and the model proves another statement or none:
   kernel refuses the proof of a split read from source ("Malformed"). At
   64 moves a request is the error it would be with no move, with no note.
   A hole that fails after 128 hypotheses keeps its code and has a note;
-  the row of a code of its own was rejected (`rationale.md` 8). The bare
-  `Evidence::Arithmetic` is still read by the kernel and built by about
-  forty of its tests.
+  the row of a code of its own was rejected (`rationale.md` 8).

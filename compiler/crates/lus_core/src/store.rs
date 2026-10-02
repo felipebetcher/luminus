@@ -26,10 +26,6 @@ use crate::term::{
 /// and writes down no proof, so the type itself is the evidence.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Evidence {
-    /// A goal of linear arithmetic, refuted with this certificate. Nothing
-    /// says what problem the certificate was found for, so whoever checks it
-    /// runs it on the problem it reads and compares nothing.
-    Arithmetic(Certificate),
     /// A goal of linear arithmetic, refuted with a certificate, with the
     /// problem the certificate was found for (`lang.md` 3.1, "The reading
     /// is compared"). The checker writes this one.

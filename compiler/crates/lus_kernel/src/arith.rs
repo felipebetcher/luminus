@@ -18,7 +18,7 @@ use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_core::arith::linear::{Linear, Unknown};
 use lus_core::arith::problem;
 use lus_core::arith::rational::Rational;
-use lus_core::ids::{DecidedId, GlobalId, Lvl, Origin};
+use lus_core::ids::{DecidedId, GlobalId, Lvl, Origin, TermId};
 use lus_core::integer::{Sign, Width};
 use lus_core::store::{Evidence, LexCase};
 
@@ -64,14 +64,104 @@ pub fn check_evidence_at(
     let Some(evidence) = store.evidence(certificate).cloned() else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    let goal = eval(kernel, &Env::new(), data.goal)?;
+    let hypotheses = store.terms(data.hypotheses).to_vec();
+    let (scope, conclusion) = opened_scope(kernel, cx, data.goal, &hypotheses, args, at)?;
+    prove(kernel, &scope, &conclusion, &evidence)
+}
+
+/// `evidence` for a hole of the closed `goal` that read `hypotheses`, with
+/// each certificate in it given the problem the kernel reads where that
+/// certificate is checked: the goal itself, or what a case of `Lex` or of a
+/// depth owes (`lang.md` 3.1). The checker writes its own reading beside
+/// each certificate; a test that builds evidence by hand writes this one.
+/// A certificate that came with a problem keeps it, and so does one the
+/// walk does not reach, past a refusal.
+pub fn read(
+    kernel: &mut Kernel,
+    goal: TermId,
+    hypotheses: &[TermId],
+    evidence: Evidence,
+) -> Evidence {
+    let outer = kernel.readings.replace(Vec::new());
+    let walked = opened_scope(
+        kernel,
+        &Context::new(),
+        goal,
+        hypotheses,
+        &[],
+        Origin::CHECKER,
+    )
+    .and_then(|(scope, conclusion)| prove(kernel, &scope, &conclusion, &evidence));
+    let readings = std::mem::replace(&mut kernel.readings, outer).unwrap_or_default();
+    let _ = walked;
+    let mut readings = readings.into_iter();
+    filled(evidence, &mut readings)
+}
+
+/// The problem the kernel reads for each certificate of `global`, in the
+/// order it checks them, where each hole stands: at a hole applied in a
+/// branch, with what the branch refined (`lang.md` 3.1). No certificate is
+/// run. A test that builds a hole by hand for such a place writes this
+/// problem beside its certificate.
+pub fn readings_of(kernel: &mut Kernel, global: GlobalId) -> Vec<Option<problem::Problem>> {
+    let outer = kernel.readings.replace(Vec::new());
+    let _ = crate::typing::check_global(kernel, global);
+    std::mem::replace(&mut kernel.readings, outer).unwrap_or_default()
+}
+
+/// `evidence` with the problem of each certificate taken from `readings`,
+/// in the order [`prove`] walks them.
+fn filled(
+    evidence: Evidence,
+    readings: &mut impl Iterator<Item = Option<problem::Problem>>,
+) -> Evidence {
+    match evidence {
+        Evidence::Refuted(mut found) => {
+            if let Some(read) = readings.next()
+                && found.problem == problem::Problem::default()
+            {
+                found.problem = read.unwrap_or_default();
+            }
+            Evidence::Refuted(found)
+        }
+        Evidence::Lex(case) => Evidence::Lex(Box::new(match *case {
+            LexCase::First(first) => LexCase::First(filled(first, readings)),
+            LexCase::Second { same, smaller } => {
+                let same = filled(same, readings);
+                LexCase::Second {
+                    same,
+                    smaller: filled(smaller, readings),
+                }
+            }
+        })),
+        Evidence::Depth(cases) => Evidence::Depth(
+            cases
+                .into_iter()
+                .map(|case| filled(case, readings))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+/// The scope a decided hole is checked in, and what its evidence proves:
+/// the goal opened at `args` in `cx`, and the types of the hypotheses.
+fn opened_scope(
+    kernel: &mut Kernel,
+    cx: &Context,
+    goal: TermId,
+    hypothesis_terms: &[TermId],
+    args: &[Value],
+    at: Origin,
+) -> Result<(Scope, Value), Refusal> {
+    let goal = eval(kernel, &Env::new(), goal)?;
     let opened = open_goal(kernel, cx, &goal, args, at)?;
     // The hypotheses are terms under the locals of the site alone. Values
     // name variables by level, so a type read under those locals stands as
     // it is under the parameters opened after them: that is the weakening
     // past the parameters of a hole of function type (`lang.md` section 3).
     let mut hypotheses = Vec::new();
-    for &term in store.terms(data.hypotheses) {
+    for &term in hypothesis_terms {
         hypotheses.push(typing::type_of(kernel, &opened.locals, term)?);
     }
     // The facts a `NoSize` goal may read: the hypotheses, and the erased
@@ -88,7 +178,7 @@ pub fn check_evidence_at(
         known,
         at,
     };
-    prove(kernel, &scope, &opened.conclusion, &evidence)
+    Ok((scope, opened.conclusion))
 }
 
 /// The problem the kernel reads `goal` as in `cx` under `hypotheses`, the
@@ -404,21 +494,13 @@ fn prove_goal(
 ) -> Result<(), Refusal> {
     let refused = kernel.refuse(scope.at, Why::Evidence);
     match evidence {
-        Evidence::Arithmetic(certificate) => {
-            let Some(problem) = translate(kernel, scope, goal)? else {
-                return Err(refused);
-            };
-            match refutes(&problem, certificate) {
-                Checked::Refuted => Ok(()),
-                // The translation states each fact over one sort, a strict
-                // fact over parts alone, and a guarded fact over integers
-                // alone, so no problem it makes is unfit.
-                Checked::Wrong | Checked::Unfit => Err(refused),
-                Checked::TooDeep => Err(kernel.refuse(scope.at, Why::Limit)),
-            }
-        }
         Evidence::Refuted(found) => {
-            let Some(problem) = translate(kernel, scope, goal)? else {
+            let read = translate(kernel, scope, goal)?;
+            if let Some(readings) = kernel.readings.as_mut() {
+                readings.push(read.map(|problem| problem.stated()));
+                return Ok(());
+            }
+            let Some(problem) = read else {
                 return Err(refused);
             };
             // The problem is read here from the goal and the hypotheses, and
