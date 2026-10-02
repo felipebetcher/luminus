@@ -94,6 +94,12 @@ pub struct Cx {
     /// How many local definitions were read. A `Lazy` watches it to learn
     /// whether its value rests on one.
     def_reads: Cell<u64>,
+    /// How many calls may still be applied before the evaluation is cut
+    /// short. A function that calls itself twice at each step goes no
+    /// deeper than its argument and still never ends, so the depth alone is
+    /// no limit.
+    /// `None` is no limit, which is what a context is made with.
+    work: Cell<Option<u64>>,
     /// The number the next `push_def` takes. It only ever goes up.
     next_number: Cell<u64>,
     /// The variables of the program in scope, by level, the outermost
@@ -112,6 +118,7 @@ impl Cx {
             defs: Vec::new(),
             forces: Cell::new(0),
             def_reads: Cell::new(0),
+            work: Cell::new(None),
             next_number: Cell::new(0),
             program: Vec::new(),
         }
@@ -226,6 +233,33 @@ impl Cx {
         let found = self.defs.iter().rev().find(|def| def.level == level)?;
         self.count_def_read();
         Some(&found.value)
+    }
+
+    /// Allows that many more calls, and says how many were allowed before.
+    /// A context is made with no limit; whoever evaluates what a program
+    /// wrote sets one, and puts back what is left of the one it found.
+    /// `u64::MAX` is no limit.
+    pub fn set_work(&self, calls: u64) -> u64 {
+        let limit = (calls != u64::MAX).then_some(calls);
+        self.work.replace(limit).unwrap_or(u64::MAX)
+    }
+
+    /// How many more calls are allowed, `u64::MAX` when nothing limits them.
+    pub fn work_left(&self) -> u64 {
+        self.work.get().unwrap_or(u64::MAX)
+    }
+
+    /// Counts one call against the work allowed, and is `TooDeep` when none
+    /// is left.
+    fn spend(&self) -> Result<(), CoreError> {
+        match self.work.get() {
+            None => Ok(()),
+            Some(0) => Err(CoreError::TooDeep),
+            Some(left) => {
+                self.work.set(Some(left - 1));
+                Ok(())
+            }
+        }
     }
 
     /// How many local definitions have been read. A `Lazy` notes it before and
@@ -1015,6 +1049,7 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Args, depth: u32) -> Result<Value, Co
     if depth >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
+    cx.spend()?;
     let next = depth.saturating_add(1);
     match fun {
         Value::Lam(closure) => {
@@ -1407,6 +1442,14 @@ fn builtin_call(
             return Ok(None);
         };
         return Ok(number_of(cx, only.clone(), depth)?.map(|value| Value::Nat(nat::half(&value))));
+    }
+    if builtins.pow2 == Some(id) {
+        let [only] = args else {
+            return Ok(None);
+        };
+        return Ok(number_of(cx, only.clone(), depth)?
+            .and_then(|width| nat::pow2(&width))
+            .map(Value::Nat));
     }
     if builtins.nat_of_u64 == Some(id) {
         return Ok(match one(cx)? {

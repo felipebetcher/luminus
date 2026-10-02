@@ -462,6 +462,29 @@ pub use_it = function (
 }
 
 #[test]
+fn a_function_that_ends_in_years_is_cut_short() {
+    // `twice(64)` calls itself twice at each step: it is 64 calls deep and
+    // `2^64` calls long. The calls are counted, so the check ends, with the
+    // limit of the compiler (`lang.md` section 8, LUS9002).
+    let out = run("
+pub twice = function (w: Nat) -> Nat {
+    match w {
+        .Zero { 1 }
+        .Succ(w1) { add(self(w1), self(w1)) }
+    }
+};
+
+pub small = function (x: Nat, below: Lt(x, twice(64))) -> Lt(x, .Succ(twice(64))) { _ };
+");
+    let codes: Vec<String> = out
+        .diagnostics
+        .iter()
+        .map(|diag| diag.code.to_string())
+        .collect();
+    assert_eq!(codes, vec!["LUS9002".to_string()], "{:#?}", out.shown());
+}
+
+#[test]
 fn a_goal_the_computed_reading_cannot_decide_is_read_again_folded() {
     // Here the goal itself holds `replicate(16384, 0)`, so the computed
     // reading leaves a side out and proves nothing. Read as written, `big`

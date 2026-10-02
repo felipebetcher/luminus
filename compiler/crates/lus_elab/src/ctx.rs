@@ -52,6 +52,10 @@ fn end_error(ended: Result<(), EndError>) -> Elab<()> {
 /// environment already holds its value, so nothing reaches this.
 const OUT_OF_SCOPE: Lvl = Lvl(u32::MAX);
 
+/// How many calls the checking of one definition applies before it is cut
+/// short (LUS9002): a limit of the compiler, not of the language.
+const WORK_OF_A_DEFINITION: u64 = 10_000_000;
+
 /// Where a term stands: inside a type, or where the program runs.
 /// The mode is recorded for metavariables and later resource checking.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -3358,10 +3362,24 @@ impl<'s> Ctx<'s> {
         self.meta_base
     }
 
+    /// Counts what is evaluated from here against the work of one
+    /// definition, so that a function that never ends without going deep is
+    /// cut short as a deep one is (LUS9002).
+    pub fn limit_work(&self) {
+        self.cx.set_work(WORK_OF_A_DEFINITION);
+    }
+
+    /// Stops counting: what runs between two definitions is the compiler's
+    /// own.
+    pub fn free_work(&self) {
+        self.cx.set_work(u64::MAX);
+    }
+
     /// Starts a definition: it owns the metavariables and the origins from
     /// here on.
     pub fn begin_definition(&mut self, definition: Definition) {
         self.clear_locals();
+        self.limit_work();
         self.position = Position::Runtime;
         self.body_runs = true;
         self.parameters = None;
@@ -3390,6 +3408,7 @@ impl<'s> Ctx<'s> {
     /// Ends a definition, whether it passed or failed.
     pub fn end_definition(&mut self) {
         self.definition = None;
+        self.free_work();
         // Outside a definition there is nothing to count from, so an unknown
         // is written with the number it really has.
         self.meta_base = 0;

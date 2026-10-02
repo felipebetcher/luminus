@@ -6572,7 +6572,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS6009 | a declared type in the program that the backend does not know | The declaration: a declared `* Type` or `1 Type` has to be in the backend's table. A token is declared `tracked Type`, and an opaque C type `0 Type`, held behind a `Ref` (section 2.2). |
 | LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. |
 | LUS9001 | this compiler cannot check this yet | What is not built. The row goes away when the compiler is complete. |
-| LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. |
+| LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. |
 | LUS9003 | an error inside the compiler | The definition, and what the compiler found wrong in its own data. It is a defect of the compiler. A hole of 3.1 that passes the compiler's budget of work is refused under this code too: it says nothing about the program. |
 | LUS9004 | `ref const` of this content has no emitter yet | The `ref const e`. Only a string literal is emitted. |
 | LUS9005 | the evaluation of a `const` was cut short | The `const`, and the limit: 10,000,000 steps. |

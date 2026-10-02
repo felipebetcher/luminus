@@ -19,6 +19,16 @@ pub fn half(a: &BigUint) -> BigUint {
     a >> 1u32
 }
 
+/// The widest `w` that `pow2(w)` is computed at: a number of more bits than
+/// this stays the call it was written as.
+pub const MAX_POW2_WIDTH: u32 = 65_536;
+
+/// `2` to the power `w`, or `None` for a `w` past [`MAX_POW2_WIDTH`].
+pub fn pow2(w: &BigUint) -> Option<BigUint> {
+    let width = u32::try_from(w).ok()?;
+    (width <= MAX_POW2_WIDTH).then(|| BigUint::from(1u32) << width)
+}
+
 /// The number before `a`, or `None` for zero. It is how a `match` on a closed
 /// number finds what `succ` holds.
 pub fn pred(a: &BigUint) -> Option<BigUint> {
@@ -49,6 +59,14 @@ mod tests {
         assert_eq!(half(&n(0)), n(0));
         assert_eq!(half(&n(1)), n(0));
         assert_eq!(half(&n(7)), n(3));
+    }
+
+    #[test]
+    fn a_power_of_two_is_one_shifted() {
+        assert_eq!(pow2(&n(0)), Some(n(1)));
+        assert_eq!(pow2(&n(10)), Some(n(1024)));
+        assert_eq!(pow2(&n(64)), Some(BigUint::from(1u128 << 64)));
+        assert_eq!(pow2(&n(u64::from(MAX_POW2_WIDTH) + 1)), None);
     }
 
     #[test]

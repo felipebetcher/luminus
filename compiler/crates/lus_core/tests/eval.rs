@@ -1062,6 +1062,52 @@ fn numbers_past_the_machine_word_compute_in_binary() {
 }
 
 #[test]
+fn a_power_of_two_at_a_closed_width_is_a_closed_number() {
+    // `pow2` of the prelude calls itself twice at each step, so its body is
+    // never run on a closed width: `pow2(64)` is the literal (`lang.md`
+    // 2.11). On an open width it stays the call.
+    let mut p = Prelude::new(true);
+    let w = p.b.binder(Mark::Many, "w", p.nat_ty);
+    let ty = p.b.pi(&[w], p.nat_ty);
+    let pow2 = p.b.declare("pow2", ty);
+    p.b.signature.builtins_mut().pow2 = Some(pow2);
+    let width = p.b.nat_lit(64);
+    let closed = p.call(pow2, &[width]);
+    let one = p.b.nat_lit(1);
+    let below = p.call(p.sub, &[closed, one]);
+    let open = p.b.var(0);
+    let stuck = p.call(pow2, &[open]);
+
+    let mut cx = p.b.take_cx();
+    let show = |cx: &mut Cx, depth: u32, term: TermId| {
+        let value = ok(eval(cx, &context(depth), term));
+        let term = ok(quote(cx, Lvl(depth), &value, QuoteMode::Folded));
+        lus_core::print::print_term(cx.store(), cx.signature(), &|_| "?".to_string(), term)
+    };
+    assert_eq!(show(&mut cx, 0, closed), "18446744073709551616");
+    assert_eq!(show(&mut cx, 0, below), "18446744073709551615");
+    let stuck = show(&mut cx, 1, stuck);
+    assert_eq!(stuck, "?(#0)");
+}
+
+#[test]
+fn an_evaluation_past_the_calls_allowed_is_cut_short() {
+    let mut p = Prelude::new(true);
+    let left = p.b.nat_lit(3);
+    let right = p.b.nat_lit(4);
+    let sum = p.call(p.add, &[left, right]);
+    let cx = p.b.take_cx();
+    assert_eq!(cx.set_work(0), u64::MAX);
+    assert_eq!(
+        eval(&cx, &Env::empty(), sum).err(),
+        Some(CoreError::TooDeep)
+    );
+    assert_eq!(cx.set_work(8), 0);
+    assert!(eval(&cx, &Env::empty(), sum).is_ok());
+    assert!(cx.work_left() < 8);
+}
+
+#[test]
 fn a_glued_argument_is_forced_before_the_binary_rule() {
     let mut p = Prelude::new(true);
     let two_to_64 = big(1) << 64u32;

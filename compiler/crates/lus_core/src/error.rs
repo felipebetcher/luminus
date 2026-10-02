@@ -11,7 +11,8 @@ pub const MAX_DEPTH: u32 = 10_000;
 /// returns one of these instead of panicking.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum CoreError {
-    /// An operation went past `MAX_DEPTH`.
+    /// An operation went past `MAX_DEPTH`, or an evaluation past the calls
+    /// its caller allowed.
     TooDeep,
     /// A function was applied to the wrong number of arguments. Terms the
     /// elaborator made cannot do this.
