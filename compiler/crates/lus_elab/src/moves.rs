@@ -288,17 +288,46 @@ fn retried_at(ctx: &mut Ctx, expected: &Value, body: Rest<'_>, moves: u32) -> El
     match failed {
         ElabError::Open(opening) => crate::tokens::open(ctx, &opening, expected, &mut again),
         ElabError::Forget(forgetting) => crate::memory::forget(ctx, &forgetting, &mut again),
-        ElabError::Move(made) => {
-            // A token that came into scope inside what was undone is gone:
-            // the move stands further in, or nowhere.
-            let depth = ctx.depth();
-            if made.tokens().iter().any(|token| token.root >= depth) {
-                return Err(ElabError::Move(made));
-            }
-            make(ctx, &made, expected, &mut again)
-        }
+        ElabError::Move(made) => moved(ctx, *made, expected, body, next),
         other => Err(other),
     }
+}
+
+/// Writes a move around `body`, which is elaborated again under it.
+///
+/// The mend of a record asks each `tracked` field as a request
+/// (`lang.md` 2.10), and that request may need a move of its own: the access
+/// to a block that a record holds is mended from its pieces before the
+/// record is. Such a move is asked before `body` is reached, so it belongs
+/// to this scope and not to a statement around it: the mend is undone, the
+/// move is written first, and `body` asks the mend again under it.
+fn moved(ctx: &mut Ctx, made: Move, expected: &Value, body: Rest<'_>, moves: u32) -> Elab<TermId> {
+    // A token that came into scope inside what was undone is gone: the
+    // move stands further in, or nowhere.
+    let depth = ctx.depth();
+    if made.tokens().iter().any(|token| token.root >= depth) {
+        return Err(ElabError::Move(Box::new(made)));
+    }
+    let mut again = |ctx: &mut Ctx| retried_at(ctx, expected, &mut *body, moves);
+    if !matches!(made.kind, Kind::Mend { .. }) || moves >= MAX_MOVES {
+        return make(ctx, &made, expected, &mut again);
+    }
+    let checkpoint = ctx.checkpoint();
+    let changes = ctx.changes_mark();
+    let mut reached = false;
+    let outcome = make(ctx, &made, expected, &mut |ctx| {
+        reached = true;
+        again(ctx)
+    });
+    let mut first = match outcome {
+        Err(ElabError::Move(first)) if !reached => first,
+        other => return other,
+    };
+    let at = ctx.loc(first.at);
+    ctx.rewind(checkpoint);
+    ctx.changes_back(changes);
+    first.at = ctx.origin_of_span(at.span);
+    moved(ctx, *first, expected, body, moves.saturating_add(1))
 }
 
 /// Writes one move around what `body` makes.
@@ -857,7 +886,10 @@ fn mend(
                     Err(_) => false,
                 };
             match as_cut {
-                true => held.clone(),
+                true => match packed_as_asked(ctx, record, held, params)? {
+                    Some(packed) => packed,
+                    None => held.clone(),
+                },
                 false => {
                     let empty = builtins
                         .uninit
@@ -967,6 +999,66 @@ fn mend(
     let rest = body(ctx);
     ctx.truncate_locals(here);
     Ok(binding(ctx, name, ty, Written::None, value, rest?, origin))
+}
+
+/// The content of a shell, spelled as a request spells the content it asks:
+/// a value of the full type, packed with the parameters the type of the cell
+/// leaves out (`lang.md` 2.3).
+///
+/// A request asks `(items, self = ?v)` where the type of its result fixes
+/// every parameter left out and leaves the value to be found. The shell
+/// holds a variable, `held`, and a tuple is not its fields by conversion.
+/// So the record is mended to the tuple of the parameters asked and of
+/// `held.self`: each field holds what that content has, and the unknown is
+/// then found as `held.self`. The content is another spelling than the one
+/// of the shell, so this is the mend that asks part 1 (`lang.md` 2.10).
+/// `None` where the request spells no tuple, where the shell holds one
+/// already, or below part 1.
+fn packed_as_asked(
+    ctx: &mut Ctx,
+    (cell, _, part): (&Value, &Value, &Value),
+    held: &Value,
+    params: &[Option<Value>],
+) -> Elab<Option<Value>> {
+    let Some(init) = ctx.cx().signature().builtins().init else {
+        return Ok(None);
+    };
+    let Value::TupleTy(closure, _) = ctx.force(cell)? else {
+        return Ok(None);
+    };
+    let binders = ctx
+        .cx()
+        .store()
+        .telescope(closure.telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let Some((last, left)) = binders.split_last() else {
+        return Ok(None);
+    };
+    if !lus_core::check::tokens::is_some_type(ctx.cx(), &binders) || params.len() != left.len() {
+        return Ok(None);
+    }
+    let mut values: Vec<Value> = Vec::with_capacity(binders.len());
+    for asked in params {
+        match asked {
+            Some(asked) => values.push(asked.clone()),
+            None => return Ok(None),
+        }
+    }
+    let Some(value) = held_value(ctx, held)? else {
+        return Ok(None);
+    };
+    let value = ctx.force(&value)?;
+    if matches!(value, Value::Tuple(..)) || !is_whole(ctx, part)? {
+        return Ok(None);
+    }
+    let number = u32::try_from(left.len()).unwrap_or(u32::MAX);
+    values.push(lus_core::eval::project(ctx.cx(), value, number, last.name)?);
+    let packed = Value::Tuple(Lazy::ready(cell.clone()), values.into());
+    Ok(Some(Value::Ctor(
+        init,
+        std::rc::Rc::from(vec![cell.clone(), packed]),
+    )))
 }
 
 /// A content that a request asks, written at the type of the cell it is
@@ -2012,6 +2104,28 @@ fn array_of(ctx: &Ctx, cell: &Value) -> Elab<Option<(Value, Value)>> {
     })
 }
 
+/// How many cells `start` is after `base`, as a number, where `start` is
+/// written as `base` under that many `.Succ`: the piece a cut leaves is
+/// then written with that count, as a request writes it. `None` where the
+/// two are not written so.
+fn cells_after(ctx: &mut Ctx, start: &Value, base: &Value) -> Elab<Option<Value>> {
+    let succ = ctx.cx().signature().builtins().succ;
+    let mut current = start.clone();
+    for steps in 0..crate::path::MAX_PATH {
+        if crate::call::converts_as_is(ctx, &current, base)? {
+            return Ok(Some(Value::Nat(steps.into())));
+        }
+        current = match ctx.force(&current)? {
+            Value::Ctor(id, args) if Some(id) == succ => match args.as_ref() {
+                [inner] => inner.clone(),
+                _ => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+    }
+    Ok(None)
+}
+
 /// The move that answers a request at an address inside an array, or at
 /// the address of an array whose pieces are in scope (`lang.md` 4.6): the
 /// access that covers the cell or the range asked is cut, and where none
@@ -2068,7 +2182,10 @@ pub fn array_move(
         }
         let relative = match ctx.force(&place.start)? {
             Value::Nat(number) if number == 0u32.into() => asked.start.clone(),
-            _ => applied(ctx, sub, vec![asked.start.clone(), place.start.clone()])?,
+            _ => match cells_after(ctx, &asked.start, &place.start)? {
+                Some(number) => number,
+                None => applied(ctx, sub, vec![asked.start.clone(), place.start.clone()])?,
+            },
         };
         match &asked.count {
             None => {
@@ -2304,6 +2421,20 @@ fn cut_cell(
     let outer = block_of(ctx, made, &ty)?;
     let one = Value::Nat(1u32.into());
     let index = index.clone();
+    // A range of one cell that a cut left is that cell: nothing is cut, and
+    // no empty range is left beside it.
+    if token.steps.is_empty()
+        && let Some((cells, at)) = one_cell_range(ctx, &outer, &index)?
+    {
+        let whole = Block {
+            elem: outer.elem.clone(),
+            count: outer.count.clone(),
+            at: inside(ctx, &outer.at)?.root,
+            cells,
+            part: outer.part.clone(),
+        };
+        return as_cell(ctx, made, token.root, (&whole, &at, to), expected, body);
+    }
     cut_range(ctx, made, token, &index, expected, &mut |ctx, levels| {
         let [_, right] = levels else {
             return Err(ElabError::Core(CoreError::Malformed));
@@ -2316,16 +2447,52 @@ fn cut_cell(
             let [single, rest] = levels else {
                 return Err(ElabError::Core(CoreError::Malformed));
             };
-            after_cell(
-                ctx,
-                made,
-                (*single, *rest),
-                (&outer, &index, to),
-                expected,
-                &mut *body,
-            )
+            // The cells after the cell are a range of a range: the law
+            // says where they are in the array (`lang.md` 2.10).
+            inside_the_array(ctx, made, *rest, &mut |ctx| {
+                after_cell(
+                    ctx,
+                    made,
+                    (*single, *rest),
+                    (&outer, &index, to),
+                    expected,
+                    &mut *body,
+                )
+            })
         })
     })
+}
+
+/// The content of the array and the index of the cell, for a range of one
+/// cell that holds what a cut left in it, `take(1, drop(i, cells))`
+/// (`lang.md` 2.10), where its cell 0 is asked. `None` for any other access.
+fn one_cell_range(ctx: &mut Ctx, block: &Block, index: &Value) -> Elab<Option<(Value, Value)>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(take), Some(drop)) = (builtins.take, builtins.drop) else {
+        return Ok(None);
+    };
+    let is = |ctx: &mut Ctx, value: &Value, number: u32| -> Elab<bool> {
+        Ok(matches!(ctx.force(value)?, Value::Nat(found) if found == number.into()))
+    };
+    if !is(ctx, &block.count, 1)? || !is(ctx, index, 0)? {
+        return Ok(None);
+    }
+    let Some((id, taken)) = folded_call(ctx, &block.cells)? else {
+        return Ok(None);
+    };
+    let [_, count, rest] = taken.as_slice() else {
+        return Ok(None);
+    };
+    if id != take || !is(ctx, count, 1)? {
+        return Ok(None);
+    }
+    let Some((id, dropped)) = folded_call(ctx, rest)? else {
+        return Ok(None);
+    };
+    let [_, at, cells] = dropped.as_slice() else {
+        return Ok(None);
+    };
+    Ok((id == drop).then(|| (cells.clone(), at.clone())))
 }
 
 /// The law that says where a range of a range is in the array the outer
@@ -2334,40 +2501,9 @@ fn cut_cell(
 /// is then known at an address inside the array. A piece of the array
 /// itself needs no law.
 fn inside_the_array(ctx: &mut Ctx, made: &Move, piece: Lvl, body: Rest<'_>) -> Elab<TermId> {
-    let builtins = *ctx.cx().signature().builtins();
     let ty = local_type(ctx, piece)?;
     let block = block_of(ctx, made, &ty)?;
-    let Some(Step::Range {
-        base,
-        from: inner_from,
-        count: inner_count,
-    }) = written_step(ctx, &block.at)?
-    else {
-        return body(ctx);
-    };
-    let Some(Step::Range {
-        base: outer,
-        from,
-        count,
-    }) = written_step(ctx, &base)?
-    else {
-        return body(ctx);
-    };
-    let outer_ty = type_of(ctx, &outer)?;
-    let Some((elem, cells)) = crate::memory::pointee(ctx, &outer_ty)?
-        .map(|pointed| array_of(ctx, &pointed))
-        .transpose()?
-        .flatten()
-    else {
-        return body(ctx);
-    };
-    let law = stated(
-        ctx,
-        builtins.offset_of_offset,
-        &[elem, cells, outer, from, count, inner_from, inner_count],
-        made.at,
-    )?;
-    with_fact(ctx, law, made.at, body)
+    range_in_the_array(ctx, made, &block.at, body)
 }
 
 /// The back of a cut of the back of an array, spelled as `lang.md` 2.10
@@ -2849,6 +2985,9 @@ fn cut_point(ctx: &mut Ctx, at: &Value) -> Elab<Option<Value>> {
         .builtins()
         .access
         .ok_or(ElabError::Core(CoreError::BadId))?;
+    // The front of the cut says where it was. The pieces of a back that was
+    // cut again start further on, and are read only where no front is here.
+    let mut further = None;
     for token in crate::tokens::unused(ctx)? {
         let Some(args) = arguments_of(ctx, &token.ty, access, 4)? else {
             continue;
@@ -2861,10 +3000,11 @@ fn cut_point(ctx: &mut Ctx, at: &Value) -> Elab<Option<Value>> {
             match step_of(ctx, &current)? {
                 Some(Step::Range { base, from, count }) => {
                     if crate::call::converts_as_is(ctx, &base, at)? {
-                        return Ok(Some(match ctx.force(&from)? {
-                            Value::Nat(number) if number == 0u32.into() => count,
-                            _ => from,
-                        }));
+                        match ctx.force(&from)? {
+                            Value::Nat(number) if number == 0u32.into() => return Ok(Some(count)),
+                            _ => further = further.or(Some(from)),
+                        }
+                        break;
                     }
                     current = ctx.force(&base)?;
                 }
@@ -2873,7 +3013,160 @@ fn cut_point(ctx: &mut Ctx, at: &Value) -> Elab<Option<Value>> {
             }
         }
     }
-    Ok(None)
+    Ok(further)
+}
+
+/// Where the range at `at` is cut, read off a piece in scope that is
+/// written at an address of the array the range is of, and not of the range
+/// (`lang.md` 2.10): a token that a call gave back, or a field of a tuple,
+/// names its piece that way. A piece that starts where the range does and
+/// is written with another count says how many cells the cut left before
+/// it, and a piece that starts further on and ends inside the range says
+/// where the cut was. `count` is how many cells the range has.
+fn cut_inside(ctx: &mut Ctx, at: &Value, count: &Value, origin: Origin) -> Elab<Option<Value>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(access), Some(sub)) = (builtins.access, builtins.sub) else {
+        return Ok(None);
+    };
+    let here = inside(ctx, at)?;
+    if here.steps == 0 {
+        return Ok(None);
+    }
+    let end = sum(ctx, &here.start, count)?;
+    let one = Value::Nat(1u32.into());
+    // The piece that starts the range says how long the front is, as its
+    // count is written. One that starts further on is read only where no
+    // such piece is here.
+    let mut further = None;
+    for token in crate::tokens::unused(ctx)? {
+        let Some(args) = arguments_of(ctx, &token.ty, access, 4)? else {
+            continue;
+        };
+        let Some(address) = args.get(1) else {
+            continue;
+        };
+        let place = inside(ctx, address)?;
+        if place.steps == 0 || !crate::call::converts_as_is(ctx, &place.root, &here.root)? {
+            continue;
+        }
+        let cells = place.count.clone().unwrap_or_else(|| one.clone());
+        let same_start = crate::call::converts_as_is(ctx, &place.start, &here.start)? || {
+            let after = order(ctx, false, &here.start, &place.start)?;
+            let before = order(ctx, false, &place.start, &here.start)?;
+            proved(ctx, &after, origin)? && proved(ctx, &before, origin)?
+        };
+        if same_start {
+            if crate::call::converts_as_is(ctx, &cells, count)? {
+                continue;
+            }
+            // The back of the cut may have no cell: it is a piece all the
+            // same, and the mend takes it.
+            let fits = order(ctx, false, &cells, count)?;
+            if proved(ctx, &fits, origin)? {
+                return Ok(Some(cells));
+            }
+            continue;
+        }
+        if further.is_some() {
+            continue;
+        }
+        let after = order(ctx, true, &here.start, &place.start)?;
+        if !proved(ctx, &after, origin)? {
+            continue;
+        }
+        let piece_end = sum(ctx, &place.start, &cells)?;
+        let within = order(ctx, false, &piece_end, &end)?;
+        if proved(ctx, &within, origin)? {
+            further = Some(applied(
+                ctx,
+                sub,
+                vec![place.start.clone(), here.start.clone()],
+            )?);
+        }
+    }
+    Ok(further)
+}
+
+/// The law that says where a range of a range is in the array the outer
+/// range is of (`offset_of_offset` of `memory.lus`), stated for an address,
+/// around what `body` makes: a piece in scope that is written at an address
+/// of the array is then proved at this one (`lang.md` 3.2).
+fn range_in_the_array(ctx: &mut Ctx, made: &Move, at: &Value, body: Rest<'_>) -> Elab<TermId> {
+    let builtins = *ctx.cx().signature().builtins();
+    let Some(Step::Range {
+        base,
+        from: inner_from,
+        count: inner_count,
+    }) = written_step(ctx, at)?
+    else {
+        return body(ctx);
+    };
+    let Some(Step::Range {
+        base: outer,
+        from,
+        count,
+    }) = written_step(ctx, &base)?
+    else {
+        return body(ctx);
+    };
+    let outer_ty = type_of(ctx, &outer)?;
+    let Some((elem, cells)) = crate::memory::pointee(ctx, &outer_ty)?
+        .map(|pointed| array_of(ctx, &pointed))
+        .transpose()?
+        .flatten()
+    else {
+        return body(ctx);
+    };
+    let law = stated(
+        ctx,
+        builtins.offset_of_offset,
+        &[elem, cells, outer, from, count, inner_from, inner_count],
+        made.at,
+    )?;
+    with_fact(ctx, law, made.at, body)
+}
+
+/// The laws that say where a cell of a range is in the array the range is
+/// of (`cell_of_offset` of `memory.lus`), one for each range the address
+/// goes through, stated around what `body` makes: an access to that cell
+/// that is written at an index of the array is then proved at this address
+/// (`lang.md` 3.2).
+fn cell_in_the_array(ctx: &mut Ctx, made: &Move, at: &Value, body: Rest<'_>) -> Elab<TermId> {
+    let builtins = *ctx.cx().signature().builtins();
+    let Some(Step::Cell { base, index }) = written_step(ctx, at)? else {
+        return body(ctx);
+    };
+    let Some(Step::Range {
+        base: outer,
+        from,
+        count,
+    }) = written_step(ctx, &base)?
+    else {
+        return body(ctx);
+    };
+    let outer_ty = type_of(ctx, &outer)?;
+    let Some((elem, cells)) = crate::memory::pointee(ctx, &outer_ty)?
+        .map(|pointed| array_of(ctx, &pointed))
+        .transpose()?
+        .flatten()
+    else {
+        return body(ctx);
+    };
+    let law = stated(
+        ctx,
+        builtins.cell_of_offset,
+        &[elem, cells, outer, from, count, index],
+        made.at,
+    )?;
+    let Value::TypeCon(_, sides) = ctx.force(&law.1)? else {
+        return body(ctx);
+    };
+    let Some(next) = sides.get(2).cloned() else {
+        return body(ctx);
+    };
+    with_fact(ctx, law, made.at, &mut |ctx| {
+        cell_in_the_array(ctx, made, &next, &mut *body)
+    })
 }
 
 /// Puts the access to the array at `at` back in scope, around what `then`
@@ -2896,7 +3189,6 @@ fn restore(
     }
     let builtins = *ctx.cx().signature().builtins();
     let origin = made.at;
-    let loc = ctx.loc(origin);
     if found_at(ctx, at, origin)?.is_some() {
         return then(ctx);
     }
@@ -2930,6 +3222,34 @@ fn restore(
             })
         });
     }
+    // The pieces are written at addresses of the array this range is of:
+    // the law of each of the two ranges of the cut is stated first.
+    if let Some(k) = cut_inside(ctx, at, &count, origin)? {
+        let (Some(at_offset), Some(sub)) = (builtins.at_offset, builtins.sub) else {
+            return Err(made.error());
+        };
+        let zero = Value::Nat(0u32.into());
+        let left = applied(
+            ctx,
+            at_offset,
+            vec![elem.clone(), count.clone(), at.clone(), zero, k.clone()],
+        )?;
+        let after = applied(ctx, sub, vec![count.clone(), k.clone()])?;
+        let right = applied(
+            ctx,
+            at_offset,
+            vec![elem.clone(), count.clone(), at.clone(), k.clone(), after],
+        )?;
+        return range_in_the_array(ctx, made, &left, &mut |ctx| {
+            range_in_the_array(ctx, made, &right, &mut |ctx| {
+                restore(ctx, made, &left, next, expected, &mut |ctx| {
+                    restore(ctx, made, &right, next, expected, &mut |ctx| {
+                        mend_two(ctx, made, (at, &k), (&left, &right), expected, &mut *then)
+                    })
+                })
+            })
+        });
+    }
     // A range of one cell whose cell was taken out.
     let (Some(at_cell), Some(as_array), Some(access)) =
         (builtins.at_cell, builtins.as_array, builtins.access)
@@ -2939,6 +3259,26 @@ fn restore(
     let zero = Value::Nat(0u32.into());
     let cell_at = applied(ctx, at_cell, vec![elem.clone(), count, at.clone(), zero])?;
     let cell_ty = crate::memory::ref_of(ctx, elem.clone())?;
+    let cell = (&elem, &cell_at, &cell_ty);
+    let globals = (as_array, access);
+    // A cell that a cut took out of this range is known at this address.
+    // One written at an index of the array is proved here by the laws.
+    if cell_here(ctx, cell, access, origin)?.is_some() {
+        return cell_as_array(ctx, made, (at, &at_ty), cell, globals, expected, then);
+    }
+    cell_in_the_array(ctx, made, &cell_at, &mut |ctx| {
+        cell_as_array(ctx, made, (at, &at_ty), cell, globals, expected, &mut *then)
+    })
+}
+
+/// The unused access in scope to the cell at `cell_at`, by conversion, or
+/// by a proof that its address is that one, which is given with it.
+fn cell_here(
+    ctx: &mut Ctx,
+    (elem, cell_at, cell_ty): (&Value, &Value, &Value),
+    access: lus_core::ids::GlobalId,
+    origin: Origin,
+) -> Elab<Option<(Unused, Option<TermId>)>> {
     for token in crate::tokens::unused(ctx)? {
         let Some(args) = arguments_of(ctx, &token.ty, access, 4)? else {
             continue;
@@ -2946,53 +3286,72 @@ fn restore(
         let [held, address, _, _] = args.as_slice() else {
             continue;
         };
-        if !crate::call::converts_as_is(ctx, held, &elem)? {
+        if !crate::call::converts_as_is(ctx, held, elem)? {
             continue;
         }
-        // The cell is known at the address the outermost array gives it,
-        // or at the one a call gave back: the access is cast along the
-        // proof that it is cell 0 of this range.
-        let proof = match crate::call::converts_as_is(ctx, address, &cell_at)? {
-            true => None,
-            false => match crate::memory::same_address(ctx, &cell_at, address, &cell_ty, origin)? {
-                crate::memory::Same::Proved(proof) => Some(proof),
-                _ => continue,
-            },
-        };
-        let (path, _, ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
-        let (given, given_ty) = match proof {
-            None => (path, ty),
-            Some(proof) => {
-                let Some(cast) =
-                    crate::equal_types::cast_along(ctx, origin, path, &ty, (1, &cell_at), proof)?
-                else {
-                    return Err(made.error());
-                };
-                cast
-            }
-        };
-        let entries = [
-            ("at", Entry::Term(ctx.quote(at)?, at_ty.clone())),
-            ("access", Entry::Term(given, given_ty)),
-        ];
-        let floor = ctx.request_floor();
-        let called = crate::call::apply_named(ctx, as_array, &entries, origin, "as_array")?;
-        crate::tokens::settle_statement(ctx, floor)?;
-        crate::tokens::used_by(ctx, path, loc, "as_array");
-        let place = address_text(ctx, at);
-        let labels = vec![place.clone()];
-        let name = ctx.made_name(&format!("{place}.array"));
-        return with_tuple(
-            ctx,
-            (called.term, called.result),
-            name,
-            origin,
-            expected,
-            Some(&labels),
-            &mut |ctx, _| then(ctx),
-        );
+        if crate::call::converts_as_is(ctx, address, cell_at)? {
+            return Ok(Some((token, None)));
+        }
+        if let crate::memory::Same::Proved(proof) =
+            crate::memory::same_address(ctx, cell_at, address, cell_ty, origin)?
+        {
+            return Ok(Some((token, Some(proof))));
+        }
     }
-    Err(made.error())
+    Ok(None)
+}
+
+/// The access to a cell in scope as the access to the range of one cell at
+/// `at` (`as_array` of `memory.lus`), around what `then` makes. The cell is
+/// known at the address the outermost array gives it, or at the one a call
+/// gave back: the access is cast along the proof that it is cell 0 of this
+/// range.
+fn cell_as_array(
+    ctx: &mut Ctx,
+    made: &Move,
+    (at, at_ty): (&Value, &Value),
+    (elem, cell_at, cell_ty): (&Value, &Value, &Value),
+    (as_array, access): (lus_core::ids::GlobalId, lus_core::ids::GlobalId),
+    expected: &Value,
+    then: Rest<'_>,
+) -> Elab<TermId> {
+    let origin = made.at;
+    let loc = ctx.loc(origin);
+    let Some((token, proof)) = cell_here(ctx, (elem, cell_at, cell_ty), access, origin)? else {
+        return Err(made.error());
+    };
+    let (path, _, ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
+    let (given, given_ty) = match proof {
+        None => (path, ty),
+        Some(proof) => {
+            let Some(cast) =
+                crate::equal_types::cast_along(ctx, origin, path, &ty, (1, cell_at), proof)?
+            else {
+                return Err(made.error());
+            };
+            cast
+        }
+    };
+    let entries = [
+        ("at", Entry::Term(ctx.quote(at)?, at_ty.clone())),
+        ("access", Entry::Term(given, given_ty)),
+    ];
+    let floor = ctx.request_floor();
+    let called = crate::call::apply_named(ctx, as_array, &entries, origin, "as_array")?;
+    crate::tokens::settle_statement(ctx, floor)?;
+    crate::tokens::used_by(ctx, path, loc, "as_array");
+    let place = address_text(ctx, at);
+    let labels = vec![place.clone()];
+    let name = ctx.made_name(&format!("{place}.array"));
+    with_tuple(
+        ctx,
+        (called.term, called.result),
+        name,
+        origin,
+        expected,
+        Some(&labels),
+        &mut |ctx, _| then(ctx),
+    )
 }
 
 /// A call of a definition as it is written, when a value is one.

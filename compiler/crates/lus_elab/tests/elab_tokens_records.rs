@@ -521,3 +521,201 @@ fn a_record_freed_with_a_field_used_once_still_in_it_is_refused() {
         out.text
     );
 }
+
+/// A result that is left out and is found where a path ends
+/// (`lang.md` 2.3 and 2.5): `after` is asked with the items its type says
+/// and its value still to find. Nothing was stored on these paths, so each
+/// field holds what `held` has, and the record is mended to `held.items`
+/// and `held.self`, which is the value `after` is then. The last two exits
+/// stand in a branch of a `match` that bound locals, and one of them in the
+/// `else` of a binding there.
+#[test]
+fn a_result_left_out_is_found_by_the_mend_at_an_exit_inside_a_branch() {
+    let out = accepted(
+        FILE,
+        "a_result_left_out_is_found_by_the_mend_at_an_exit_inside_a_branch",
+        &format!(
+            "{STACK}pub room = function (state: Heap, s: Ref(Stack), held: 0 Stack, access: Access(s, held))\n\
+             \x20   -> (state, after: 0 Stack(held.items), access: Access(s, after),\n\
+             \x20       room: Maybe(Lt(nat(after.len), nat(after.cap)))) {{\n\
+             \x20   len = s.len;\n\
+             \x20   cap = s.cap;\n\
+             \x20   .No = len < cap else {{\n\
+             \x20       .Yes {{ (room = .Yes) }}\n\
+             \x20   }};\n\
+             \x20   match memory.alloc_array(count = 4, T = u64).made {{\n\
+             \x20       .None {{ (room = .No) }}\n\
+             \x20       .Some(value = (at = fresh)) {{\n\
+             \x20           .Some(value = (at = other)) = memory.alloc_array(count = 4, T = u64).made else {{\n\
+             \x20               .None {{\n\
+             \x20                   memory.free_array(at = fresh);\n\
+             \x20                   (room = .No)\n\
+             \x20               }}\n\
+             \x20           }};\n\
+             \x20           memory.free_array(at = fresh);\n\
+             \x20           memory.free_array(at = other);\n\
+             \x20           (room = .No)\n\
+             \x20       }}\n\
+             \x20   }}\n\
+             }};\n"
+        ),
+    );
+    assert!(
+        out.dump.contains(
+            "mend(Init((items: 0 List(u64), self: Stack(items)), (held.items, held.self)),"
+        ),
+        "{}",
+        out.dump
+    );
+}
+
+/// The same result where a path stored to a field before its exit: the
+/// fields no longer hold what `held` has, so the record is mended as its
+/// fields are, with the items the type of `after` says (`lang.md` 2.10).
+/// `len` is then 0 and the items are still those of `held`: the block does
+/// not hold what such a record asks of it, and the error is at that exit.
+#[test]
+fn a_result_left_out_at_an_exit_after_a_store_owes_the_facts_of_the_record() {
+    let out = refused(
+        FILE,
+        "a_result_left_out_at_an_exit_after_a_store_owes_the_facts_of_the_record",
+        "LUS3002",
+        &format!(
+            "{STACK}pub room = function (state: Heap, s: Ref(Stack), held: 0 Stack, access: Access(s, held))\n\
+             \x20   -> (state, after: 0 Stack(held.items), access: Access(s, after), room: Maybe(Unit)) {{\n\
+             \x20   match memory.alloc_array(count = 4, T = u64).made {{\n\
+             \x20       .None {{\n\
+             \x20           mut s.len = 0;\n\
+             \x20           (room = .No)\n\
+             \x20       }}\n\
+             \x20       .Some(value = (at = fresh)) {{\n\
+             \x20           memory.free_array(at = fresh);\n\
+             \x20           (room = .Yes)\n\
+             \x20       }}\n\
+             \x20   }}\n\
+             }};\n"
+        ),
+    );
+    assert!(
+        out.text
+            .contains("`buf_access` asks the cell to hold `append(held.items, replicate(sub(nat(held.cap), 0), Uninit))`"),
+        "{}",
+        out.text
+    );
+}
+
+/// A trade, as `trade.lus` declares it, with no bound: what `make` keeps
+/// and the function that makes the `Get` from it and a `Give`.
+const TRADE: &str = "\
+pub extern Trade: function (Give: tracked Type, Get: tracked Type) -> tracked Type;
+pub extern make: tracked function (
+    Give: tracked Type,
+    Get: tracked Type,
+    Kept: tracked Type,
+    kept: Kept,
+    step: tracked function (kept: Kept, give: Give) -> (get: Get),
+) -> (trade: Trade(Give, Get));
+";
+
+/// What is kept of the access to a `Stack` while one cell of its block is
+/// lent: the cells of its fields and its shell, and the block before the
+/// cell and after it, each written at an address of the block.
+const REST: &str = "\
+Rest = function (s: Ref(Stack), held: 0 Stack, index: Nat, in_bounds: Lt(index, length(held.items)))
+    -> tracked Type {
+    (
+        len_cell: Access(s.len.ref, held.len),
+        cap_cell: Access(s.cap.ref, held.cap),
+        buf_cell: Access(s.buf.ref, held.buf),
+        shell: memory.Shell(s, held),
+        left: Access(
+            at_offset(held.buf, 0, count = index),
+            take(index, append(contents(held.items), [.Uninit; sub(nat(held.cap), nat(held.len))])),
+        ),
+        right: Access(
+            at_offset(held.buf, .Succ(index), count = sub(sub(nat(held.cap), index), 1)),
+            drop(.Succ(index), append(contents(held.items), [.Uninit; sub(nat(held.cap), nat(held.len))])),
+        ),
+    )
+};
+";
+
+/// The same with the block after the cell left out.
+const REST_NO_BACK: &str = "\
+Rest = function (s: Ref(Stack), held: 0 Stack, index: Nat, in_bounds: Lt(index, length(held.items)))
+    -> tracked Type {
+    (
+        len_cell: Access(s.len.ref, held.len),
+        cap_cell: Access(s.cap.ref, held.cap),
+        buf_cell: Access(s.buf.ref, held.buf),
+        shell: memory.Shell(s, held),
+        left: Access(
+            at_offset(held.buf, 0, count = index),
+            take(index, append(contents(held.items), [.Uninit; sub(nat(held.cap), nat(held.len))])),
+        ),
+    )
+};
+";
+
+/// The body of a function that lends the cell at `index` of the block of a
+/// `Stack`, over one of the two `Rest` above.
+const LEND: &str = "\
+pub lend = function (s: Ref(Stack), held: 0 Stack, access: Access(s, held), index: u64,
+                     in_bounds: Lt(nat(index), length(held.items)))
+    -> (element: Ref(u64), same: Eq(element, at_cell(held.buf, nat(index))),
+        piece: Access(element, nth(held.items, nat(index), in_bounds)),
+        back: Trade(Access(element, nth(held.items, nat(index), in_bounds)), Access(s, held))) {
+    buf = s.buf;
+    (cell = element, same = cell_at) = memory.index(at = buf, i = index);
+    item: 0 u64 = nth(held.items, nat(index), in_bounds);
+    cells = append(contents(held.items), [.Uninit; sub(nat(held.cap), nat(held.len))]);
+    any_bound = nth_same(held.items, nat(index), in_bounds, _);
+    unchanged = update_same(nat(index), c = cells);
+    make(
+        Give = Access(element, item),
+        Get = Access(s, held),
+        Kept = Rest(s, held, nat(index), in_bounds),
+        step = function () { },
+    );
+    (element)
+};
+";
+
+/// A lambda with an empty body whose result is the access to a record
+/// (`lang.md` 4.9): its kept part is the record cut by field and its block
+/// cut around one cell, and the cell comes back as the `Give`. Where the
+/// body ends the record is mended, and its `tracked` field, the access to
+/// the block, is a request of that mend (`lang.md` 2.10): the block is
+/// mended first, in the body of the lambda, from the two ranges and the
+/// cell, each written at an address of the block and proved at the address
+/// the mend names it by. The kept part is found field by field where the
+/// lambda is given: the block is cut before the cell and after it, and the
+/// range of one cell that is left is the cell the function gives.
+#[test]
+fn a_lambda_with_an_empty_body_mends_a_block_from_its_pieces_and_then_the_record() {
+    let out = accepted_but(
+        FILE,
+        "a_lambda_with_an_empty_body_mends_a_block_from_its_pieces_and_then_the_record",
+        &format!("{STACK}{TRADE}{REST}{LEND}"),
+        STACK_KERNEL,
+    );
+    assert!(out.dump.contains("as_array("), "{}", out.dump);
+    assert!(out.dump.contains("mend_update("), "{}", out.dump);
+    assert!(out.dump.contains("cell_of_offset("), "{}", out.dump);
+    assert!(out.dump.contains("offset_of_offset("), "{}", out.dump);
+}
+
+/// The same where the kept part has no block after the cell: the body of
+/// the lambda holds the block before the cell and the cell, which do not
+/// cover the block, so the access the record holds is not mended and the
+/// record is not either (LUS4018).
+#[test]
+fn a_lambda_whose_kept_part_lacks_a_piece_of_the_block_is_refused() {
+    let out = refused(
+        FILE,
+        "a_lambda_whose_kept_part_lacks_a_piece_of_the_block_is_refused",
+        "LUS4018",
+        &format!("{STACK}{TRADE}{REST_NO_BACK}{LEND}"),
+    );
+    assert!(out.text.contains("buf_access"), "{}", out.text);
+}
