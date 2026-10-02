@@ -616,8 +616,6 @@
                       (path
                         (name atomic)
                         in_mono)
-                      (arg le
-                        (name acquired))
                       (arg saw
                         (name saw))))
                   (let
@@ -691,8 +689,6 @@
                       (path
                         (name atomic)
                         at_elim)
-                      (arg saw
-                        (name seen_written))
                       (arg kept
                         (name inner_at))))
                   (expr
@@ -870,11 +866,7 @@
                     (arg success
                       (ctor Acquire))
                     (arg failure
-                      (ctor Relaxed))
-                    (arg saw
-                      (name start))
-                    (arg did
-                      (name quiet))))
+                      (ctor Relaxed))))
                 (let
                   (tuple
                     (field_pat held
@@ -908,9 +900,7 @@
                   (call
                     (path
                       (name atomic)
-                      at_elim)
-                    (arg saw
-                      (name seen_here))))
+                      at_elim)))
                 (tail
                   (match
                     (name ok)
@@ -1238,9 +1228,7 @@
           (call
             (name own_turn)
             (arg
-              (name flag))
-            (arg saw
-              (name seen_mine))))
+              (name flag))))
         (let
           (tuple
             (field_pat seen
@@ -1307,8 +1295,6 @@
             (path
               (name atomic)
               at_elim)
-            (arg saw
-              (name seen_here))
             (arg kept
               (name lent))))
         (expr
@@ -1322,9 +1308,7 @@
           (call
             (path
               (name atomic)
-              at_elim)
-            (arg saw
-              (name seen_last))))
+              at_elim)))
         (expr
           (call
             (name was_held)
@@ -1462,9 +1446,7 @@
             (call
               (path
                 (name atomic)
-                at_elim)
-              (arg saw
-                (name seen_last))))
+                at_elim)))
           (expr
             (call
               (path

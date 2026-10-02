@@ -844,6 +844,7 @@ fn ends(ctx: &mut Ctx, ending: &[CellLocal], leaf: ExprId, body: Rest<'_>) -> El
         within: None,
         own: own.into(),
         fact: false,
+        proposition: false,
         after: None,
     };
     match crate::tokens::ask_last(ctx, &request) {

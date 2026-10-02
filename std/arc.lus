@@ -896,8 +896,6 @@ pub clone = function (
             success = .Relaxed,
             failure = .Relaxed,
             open = open_above(eq(a = guess, b = 0), _),
-            saw = start,
-            did = quiet,
         );
         // The two cases, before the close.
         (held = fresh, got = taken) = one_more(
@@ -907,7 +905,7 @@ pub clone = function (
             here = here,
         );
         invariant.close(handle = fact, inside = (held = fresh));
-        atomic.at_elim(saw = seen_here);
+        atomic.at_elim();
         match ok {
             .Yes {
                 (first = one) = taken;
@@ -1041,7 +1039,7 @@ one_less = tracked function (
     .Refl = same;
     (le = reaches) = atomic.le_trans(left = grew, right = carries);
     (kept = gift_at) = atomic.at_mono(le = reaches);
-    atomic.at_mono(le = carries, kept = seen);
+    atomic.at_mono(kept = seen);
     (kept = held_at) = atomic.at_mono(le = above);
     (kept = two) = atomic.at_pair(left = held_at, right = gift_at);
     (kept = three) = atomic.at_pair(left = two);
@@ -1174,7 +1172,7 @@ finish = tracked function (
     cell: Cell(block.count.ref, id, count_rule, final, end),
     guards: Guards(block, id, handles, name, value, final),
 ) -> (cell) {
-    (fact = is_last) = atomic.wrote_last(at = block.count.ref, wrote = wrote);
+    (fact = is_last) = atomic.wrote_last(at = block.count.ref);
     (_, zeroed) = is_last(final_at(eq(a = after, b = 0), at_zero));
     match guards {
         .Live { match absurd(T = Empty) { } }
@@ -1222,7 +1220,6 @@ pub drop = function (
         released = none,
         open = open_above(eq(a = count, b = 0), _),
         never_held = never_held,
-        saw = seen_shown,
         did = .Unit,
     );
     // What the handle held goes under the view of the write, before the close.
@@ -1235,13 +1232,13 @@ pub drop = function (
     match old == 1 {
         .Yes(proof = is_last) {
             // The subtract did not acquire: what its write holds is pending.
-            atomic.pending_at(will = acquires);
+            atomic.pending_at();
             atomic.fence(order = .Acquire);
             claim(last = is_last);
             (inside = (state = final)) = invariant.cancel(handle = fact);
             // The whole Seen has seen the last write of the count.
             (saw = seen_end) = atomic.whole_seen(at = block.count.ref);
-            atomic.at_elim(saw = seen_end);
+            atomic.at_elim();
             finish(wrote = final_write);
             atomic.unshare(at = block.count.ref);
             // The block is mended from its shell and its two cells, and its

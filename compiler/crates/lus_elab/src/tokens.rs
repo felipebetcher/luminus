@@ -88,6 +88,9 @@ pub struct Request {
     pub own: Rc<[MetaId]>,
     /// True for a fact that the search reads: finding one uses nothing.
     pub fact: bool,
+    /// True for a proposition of its call, which any hypothesis of its type
+    /// answers (`lang.md` 2.3). It is a fact too.
+    pub proposition: bool,
     /// Where the locals that a move of the checker brought into scope after
     /// the request was made start: each is a candidate too. What the call
     /// itself gave, between `limit` and this, is none.
@@ -260,7 +263,10 @@ fn settle(ctx: &mut Ctx, from: usize, last: bool) -> Elab<()> {
         true => Pass::Last,
         false => Pass::Rest,
     };
-    let batch = ctx.take_requests(from);
+    // The propositions are asked after the tokens: a hypothesis fixes only
+    // what no token fixed (`lang.md` 2.3).
+    let mut batch = ctx.take_requests(from);
+    batch.sort_by_key(|request| request.proposition);
     for (at, request) in batch.iter().enumerate() {
         let later = batch.get(at.saturating_add(1)..).unwrap_or_default();
         let rivals = rivals(ctx, request, later, from)?;
@@ -380,6 +386,9 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: usize) -> Elab<Aske
             Pass::Last => Err(cannot_infer(ctx, request)),
             _ => Ok(Asked::Waits),
         };
+    }
+    if request.proposition {
+        return proposition(ctx, request, &asked, pass);
     }
     let scan = scan(ctx, request.limit, request.after, request.fact)?;
     let mut yes: Vec<&Candidate> = Vec::new();
@@ -624,6 +633,109 @@ fn fact(
         }
     }
     Ok(Asked::Taken)
+}
+
+/// A proposition of a call, asked of the hypotheses in scope
+/// (`lang.md` 2.3). A goal form that holds no unknown is left to the
+/// decisions of section 3. A type that holds no unknown is answered by the
+/// innermost hypothesis of that type: any proof says the same. One that
+/// still holds an unknown is answered only where the hypotheses that unify
+/// with it all state one proposition, which then fixes the unknown; where
+/// they state several, the call says which it means. One that nothing
+/// answers stays an unknown, as an implicit binder that nothing fixes does.
+fn proposition(ctx: &mut Ctx, request: &Request, asked: &Value, pass: Pass) -> Elab<Asked> {
+    let last = pass == Pass::Last;
+    let known = crate::equal_types::is_known(ctx, asked)?;
+    if known && crate::holes::decides_a_hole(ctx.cx(), asked, 0).is_some() {
+        return Ok(Asked::Taken);
+    }
+    // A hypothesis fixes an unknown last: where the statement ends, after
+    // unification, the tokens and the defaults fixed what they fix.
+    if !known && !last {
+        return Ok(Asked::Waits);
+    }
+    let scan = scan(ctx, request.limit, request.after, true)?;
+    let mut found: Vec<&Candidate> = Vec::new();
+    for candidate in scan.candidates.iter().rev() {
+        let held = ctx.force(&candidate.ty)?;
+        if !same_head(asked, &held) {
+            continue;
+        }
+        if known {
+            if crate::call::converts_as_is(ctx, asked, &held)? {
+                found.push(candidate);
+                break;
+            }
+            continue;
+        }
+        let checkpoint = ctx.checkpoint();
+        let unifies = ctx.unify(request.origin, &held, &request.ty).is_ok();
+        ctx.rewind(checkpoint);
+        if !unifies {
+            continue;
+        }
+        // Two hypotheses of one proposition are one answer.
+        let mut new = true;
+        for one in &found {
+            new = new && !crate::call::converts_as_is(ctx, &one.ty, &held)?;
+        }
+        if new {
+            found.push(candidate);
+        }
+    }
+    match found.as_slice() {
+        [only] => {
+            take(ctx, request, only, &Fit::default())?;
+            Ok(Asked::Taken)
+        }
+        [] => Ok(Asked::Taken),
+        _ => Err(several_propositions(ctx, request, &found)),
+    }
+}
+
+/// Whether two types have one head: the same `type`, the same declared
+/// former, or two types of one other kind, which only conversion tells
+/// apart.
+fn same_head(asked: &Value, held: &Value) -> bool {
+    match (asked, held) {
+        (Value::TypeCon(one, _), Value::TypeCon(other, _)) => one == other,
+        (Value::Rigid(Head::Global(one), _), Value::Rigid(Head::Global(other), _)) => one == other,
+        (Value::Rigid(Head::Var(one), _), Value::Rigid(Head::Var(other), _)) => one == other,
+        (Value::Pi(..), Value::Pi(..)) | (Value::TupleTy(..), Value::TupleTy(..)) => true,
+        _ => false,
+    }
+}
+
+/// LUS2002: several hypotheses in scope unify with a proposition that the
+/// call leaves an unknown in, and they state different propositions
+/// (`lang.md` 2.3).
+fn several_propositions(ctx: &mut Ctx, request: &Request, found: &[&Candidate]) -> ElabError {
+    let texts: Vec<String> = found
+        .iter()
+        .map(|one| path_text(ctx, one.root, &one.steps))
+        .collect();
+    let asked = request.ty.clone();
+    let ty = asked_text(ctx, &asked);
+    let loc = ctx.loc(request.origin);
+    let name = &request.name;
+    let listed: Vec<String> = texts.iter().map(|text| format!("`{text}`")).collect();
+    ElabError::of(
+        Diagnostic::new(
+            codes::CANNOT_INFER,
+            loc,
+            format!(
+                "cannot infer `{name}`: {} are each a `{ty}`; write `{name} = ...`",
+                listed.join(", ")
+            ),
+        )
+        .with_data("type", Data::str(ty))
+        .with_data("binder", Data::str(name))
+        .with_data("write", Data::str(format!("{name} = ...")))
+        .with_data(
+            "candidates",
+            Data::List(texts.into_iter().map(Data::Str).collect()),
+        ),
+    )
 }
 
 /// Whether a request is for a `Device`.
@@ -951,6 +1063,7 @@ pub fn token_at(
         within: None,
         own: Rc::from(Vec::new()),
         fact: false,
+        proposition: false,
         after: None,
     };
     let scan = scan(ctx, request.limit, None, request.fact)?;
@@ -1456,6 +1569,7 @@ fn request_here(
         within: None,
         own: Rc::from(open),
         fact: false,
+        proposition: false,
         after: None,
     })
 }
@@ -1537,6 +1651,7 @@ fn holds_as(ctx: &mut Ctx, ty: &Value, parts: bool) -> Elab<bool> {
         within: None,
         own: Rc::from([]),
         fact: false,
+        proposition: false,
         after: None,
     };
     let scan = scan(ctx, request.limit, None, false)?;
