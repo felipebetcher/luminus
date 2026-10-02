@@ -56,6 +56,8 @@ const UNKNOWN: &str = "an unknown of the elaborator reached the kernel";
 /// `size` of `vec.lus` reads a field through the address of a `Vec` with
 /// its `items` left out: the access to that cell is cut and mended
 /// (`lang.md` 2.10), and the kernel refuses a term the checker made there.
+/// `set` and `clear` write through that address, and are mended to the
+/// constructor applied to the fields as they are: the same refusal.
 ///
 /// `Summed` of `halves.lus` holds the content of a half of an array, a list
 /// whose length the kernel does not read equal to the length of the array
@@ -80,6 +82,8 @@ const KNOWN: &[(&str, &str, &str)] = &[
     ("std/ord.lus", "of_i32", EVIDENCE),
     ("std/ord.lus", "of_i64", EVIDENCE),
     ("std/vec.lus", "size", MISMATCH),
+    ("std/vec.lus", "set", MISMATCH),
+    ("std/vec.lus", "clear", MISMATCH),
     ("examples/halves.lus", "sum_of", UNKNOWN),
     ("examples/halves.lus", "Summed", MISMATCH),
 ];
