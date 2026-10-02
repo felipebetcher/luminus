@@ -207,7 +207,7 @@ impl Fx {
         let mut kernel = Kernel::new(&self.m.b.store, &self.m.b.signature, &info);
         let answer = eval(&mut kernel, &Env::new(), ty).and_then(|ty| {
             let bytes = eval(&mut kernel, &Env::new(), bytes)?;
-            valid(&mut kernel, &Context::new(), &ty, &bytes)
+            valid(&mut kernel, &Context::new(), &ty, &bytes, &[])
         });
         answer.map_err(|refusal| refusal.why)
     }

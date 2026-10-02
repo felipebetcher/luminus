@@ -102,18 +102,69 @@ fn numbers_are_an_integer() {
 }
 
 /// The hole owes `Eq(length(bytes), size(T))` first (`lang.md` 3.5, "The
-/// length"), and nothing in scope says how many the numbers are. The
-/// checker does not ask it of a list whose length is no number and decides
-/// the hole; the kernel asks it and refuses.
+/// length"), and nothing in scope says how many the numbers are.
 #[test]
-fn numbers_of_no_known_length_are_decided_by_the_checker_alone() {
-    let out = run(&hole(
+fn numbers_of_no_known_length_are_no_integer() {
+    refused(
         "values: List(u8)",
         "u64",
         "contents(bytes.numbers(values))",
-    ));
+        &[
+            "these bytes are not known to be as many as `u64` has",
+            "length(numbers(values))",
+        ],
+    );
+}
+
+/// A length that a fact in scope says is another fails there too.
+#[test]
+fn numbers_of_another_length_are_no_integer() {
+    refused(
+        "values: List(u8), long: Eq(length(bytes.numbers(values)), 4)",
+        "u64",
+        "contents(bytes.numbers(values))",
+        &["these bytes are not known to be as many as `u64` has"],
+    );
+}
+
+/// The fact may be one a statement of the body gives.
+#[test]
+fn the_length_is_read_from_a_fact_of_a_statement() {
+    let out = run("pub proof = function (values: List(u8), \
+         known: function () -> Eq(length(bytes.numbers(values)), 8))\n\
+         \x20   -> Valid(u64, contents(bytes.numbers(values))) {\n\
+         \x20   long = known();\n\
+         \x20   _\n\
+         };\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
-    assert_eq!(out.kernel, vec!["Evidence at ``"], "{}", out.dump);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+}
+
+/// The bytes written before a part of no known length have a place, and
+/// the lengths add up.
+#[test]
+fn bytes_before_a_part_of_no_known_length_are_read_at_their_place() {
+    let list = format!("append({}, contents(bytes.numbers(values)))", pieces(0, 1));
+    accepted(
+        "at: Ref(u64), values: List(u8), long: Eq(length(bytes.numbers(values)), 8)",
+        "(next: Ref(u64), count: u64)",
+        &list,
+    );
+    accepted(
+        "a: Byte, n: Nat, values: List(u8), \
+         long: Eq(add(n, length(bytes.numbers(values))), 6)",
+        "(low: u16, high: u16, rest: u32)",
+        "append([.Init(a); 2], append([.Init(a); n], contents(bytes.numbers(values))))",
+    );
+    refused(
+        "at: Ref(u64), values: List(u8), long: Eq(length(bytes.numbers(values)), 8)",
+        "(count: u64, next: Ref(u64))",
+        &list,
+        &[
+            "the length of `numbers(values)` is no number",
+            "in the field `next`",
+        ],
+    );
 }
 
 #[test]
@@ -133,7 +184,7 @@ fn an_empty_byte_is_no_byte_of_an_integer() {
 #[test]
 fn bytes_that_nothing_says_are_full_are_no_integer() {
     refused(
-        "cells: List(Content(Byte))",
+        "cells: List(Content(Byte)), long: Eq(length(cells), 2)",
         "u16",
         "cells",
         &["`cells` is not known to be full"],
@@ -360,7 +411,7 @@ fn a_type_with_a_tracked_field_is_no_type_of_bytes() {
 #[test]
 fn an_empty_byte_with_no_place_is_not_decided() {
     refused(
-        "values: List(u8)",
+        "values: List(u8), long: Eq(length(bytes.numbers(values)), 3)",
         "(low: u8, high: u16)",
         "append(contents(bytes.numbers(values)), [.Uninit])",
         &["the length of `numbers(values)` is no number"],
@@ -492,6 +543,61 @@ fn the_bytes_of_a_value_are_read_at_another_type() {
     accepted("item: u32", "(low: u16, high: u16)", "bytes.to_bytes(item)");
     accepted("item: Ref(u8)", "u64", "bytes.to_bytes(item)");
     accepted("item: Ref(u8)", "Ref(u64)", "bytes.to_bytes(item)");
+}
+
+/// The bytes of a field that is an address are the eight pieces of that
+/// address: read at the same offset, they are an address again.
+#[test]
+fn an_address_in_a_field_of_a_value_keeps_its_pieces() {
+    accepted(
+        "item: (count: u64, next: Ref(u64))",
+        "(length: u64, link: Ref(u8))",
+        "bytes.to_bytes(item)",
+    );
+    accepted(
+        "item: Array(Ref(u64), 2)",
+        "(first: Ref(u8), second: Ref(u8))",
+        "bytes.to_bytes(item)",
+    );
+    accepted(
+        "item: (count: u64, next: Ref(u64))",
+        "Array(u64, 2)",
+        "bytes.to_bytes(item)",
+    );
+    accepted(
+        "item: (next: Ref(u64), low: u8), a: Byte",
+        "(next: Ref(u64), low: u8)",
+        "append(bytes.to_bytes(item), [.Init(a); 0])",
+    );
+}
+
+/// The bytes of a number in a field are no address, and two halves of two
+/// addresses are no address.
+#[test]
+fn the_bytes_of_a_field_that_is_no_address_are_no_address() {
+    refused(
+        "item: (count: u64, next: Ref(u64))",
+        "(link: Ref(u8), length: u64)",
+        "bytes.to_bytes(item)",
+        &["byte 0 is not known to be a piece of an address, in the field `link`"],
+    );
+    refused(
+        "item: (low: u32, first: Unaligned(Ref(u64)), second: Unaligned(Ref(u64)), high: u32)",
+        "(low: u64, link: Ref(u8), high: u64)",
+        "bytes.to_bytes(item)",
+        &["byte 8 is not piece 0 of an address"],
+    );
+}
+
+/// The padding of a value with an address in a field is `.Uninit`.
+#[test]
+fn the_padding_of_a_value_with_an_address_is_no_byte_of_an_integer() {
+    refused(
+        "item: (next: Ref(u64), low: u8)",
+        "Array(u64, 2)",
+        "bytes.to_bytes(item)",
+        &["byte 9 is `.Uninit`", "byte: 9"],
+    );
 }
 
 /// The padding of the value is `.Uninit`, and no integer holds it.

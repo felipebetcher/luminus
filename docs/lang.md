@@ -4538,11 +4538,18 @@ that no rule reads fails the hole, and the error names it.
 
 **The length.** The hole owes `Eq(length(bytes), size(T))` first, a goal of
 3.1 with the hypotheses in scope: a list that is short or long fails there,
-and so does one whose length 3.1 does not decide. Then the bytes are read as
+and so does one whose length 3.1 does not decide. The length is read off the
+form of the list first, by the table of 2.10, so the content of an array is as
+long as the array. The error is LUS3005, with
+what LUS3001 shows of the equation. A type that no bytes are a value of, and
+one whose layout is not known, fail before the length is asked: there is no
+size to compare with. `to_bytes(value)` at the type of `value` owes none.
+Then the bytes are read as
 a written list, `contents(l)`, `append`, `replicate` and `to_bytes(v)` give
-them; a stretch whose count is no number is read as a whole, and is `Valid`
-only at a type that asks every byte of it to be full and no more, when the
-stretch is full.
+them. The bytes before the first stretch whose count is no number have a
+place, and are read at it. From that stretch on no byte has one: they are
+read as a whole, and are `Valid` only where the type asks every byte left to
+be full and no more, when each of them is full.
 
 ### 3.6 Depth
 
@@ -7365,7 +7372,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. For a request that fixes the content of an access: the content that is asked and the content of the access found (section 4.6). |
 | LUS3003 | `NoSize` fails | The field that has a size, or the two constructors whose results unify or may unify. |
 | LUS3004 | retired | Was "cannot infer the measure". A recursion that no rule proves to end is LUS5005. |
-| LUS3005 | `Valid` fails | The type, and the byte that no rule reads: a byte that is `.Uninit` at an integer, a number at a `Ref`, a tag of no constructor (section 3.5). |
+| LUS3005 | `Valid` fails | The type, and the byte that no rule reads: a byte that is `.Uninit` at an integer, a number at a `Ref`, a tag of no constructor (section 3.5). Where the length is what fails, what LUS3001 shows of `Eq(length(bytes), size(T))`. |
 | LUS3006 | the depth of a type is not below a level | The type, the level, and the `Mask` that the type reaches, with the field it stands in, and what LUS3001 shows of the `Lt(bound, level)` that failed. Where a part of the type is not computed, a type variable or an application of a variable, that part: the fact `Lt(depth(P), level)` of it in scope decides it. A level of `0` is above no depth (section 3.6). |
 | LUS3007 | `Objective` fails | The type, the token or the fact in it that is not objective, and the field it stands in: "the content holds an `Access`: put it under `At`". Where a part of the type is not decided, a type variable or an application of a variable, that part, and the fact `Objective(P)` that would decide it (section 3.8). |
 | LUS4001 | usage of `name` does not match its type | The path (`vector.buf`), the class of its type, the count that was found, and the branch or exit where it differs, with its line. A token left at a `}` with nowhere to go: an `Alloc` is a leak, a `Thread` was not joined, a `Stake` was neither cancelled nor made permanent. `[e; n]` with `e` of class `1`: `e` is used `n` times. A token given where a value has to exist (rule 6 of 1.3). |

@@ -119,7 +119,20 @@ pub fn problem_of(
 /// certificate that refutes its negation here. A goal that is not of the
 /// fragment, a counterexample and a search that fails all decide nothing.
 pub(crate) fn decides(kernel: &mut Kernel, cx: &Context, goal: &Value) -> Result<bool, Refusal> {
+    decides_under(kernel, cx, &[], goal)
+}
+
+/// As `decides`, with the types of `facts` read as hypotheses too: those a
+/// decided hole holds, for a goal its rule owes before anything else
+/// (`lang.md` 3.5, "The length").
+pub(crate) fn decides_under(
+    kernel: &mut Kernel,
+    cx: &Context,
+    facts: &[Value],
+    goal: &Value,
+) -> Result<bool, Refusal> {
     let mut hypotheses: Vec<Value> = cx.locals().map(|local| local.ty.clone()).collect();
+    hypotheses.extend(facts.iter().cloned());
     let records: Vec<(Value, Value)> = (0u32..)
         .zip(cx.locals())
         .map(|(number, local)| {
@@ -447,7 +460,7 @@ fn prove_goal(
             let Some((of, bytes)) = valid::valid_of(kernel, goal)? else {
                 return Err(refused);
             };
-            match valid::valid(kernel, &scope.cx, &of, &bytes) {
+            match valid::valid(kernel, &scope.cx, &of, &bytes, &scope.hypotheses) {
                 Ok(true) => Ok(()),
                 Ok(false) => Err(refused),
                 // What is not read yet stands at the hole.

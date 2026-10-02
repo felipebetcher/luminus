@@ -711,6 +711,10 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **The length of the bytes is a goal of 3.1.** `Valid` is of `size(T)` bytes, and a hole written by hand has no move to give the length by its type. One goal says it for both, with the hypotheses in scope. Rejected: fullness alone for a list of open length, which calls nine bytes a `u64`.
 
+**A length that fails is LUS3005, with what LUS3001 shows.** The hole that failed is a hole of `Valid`, and the code says which rule to read. The counterexample is the useful part, so it is shown as 3.1 shows it, as LUS3006 shows the bound that is not below a level. Rejected: LUS3001 alone, which names a goal the program did not write.
+
+**The bytes before a stretch of open length keep their place.** Their offsets are numbers, so an address or padding among them is read as it is in a written list. Past the stretch no offset is known, and only fullness is left to ask. Rejected: reading the whole list with no place once one count is open, which refuses a header written out before a payload.
+
 **An address in a field keeps its pieces.** `to_bytes` of a record that holds an address gives the pieces of that address at the field, so the bytes read back at the same record type, or at a `Ref`, are that address with what it may reach. Rejected: full bytes with no origin, which make a copy of a record through its bytes lose every address in it.
 
 **The pieces of an address are a value of every `Ref(T)`.** The address is one number whatever its type says, and a `Ref(T)` alone reads nothing: the access is what the type of the cell is owed to. Rejected: asking the type of `of`, which no byte holds.
