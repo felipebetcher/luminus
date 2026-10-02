@@ -16,7 +16,9 @@ use lus_backend::rir::{CArg, CType, CtorDef, End, FunctionFacts, Lay, Op, ParamF
 /// Every instruction and every end of a block, in one program.
 const EVERY_OP: &str = r#"variant Dec { yes; no; }
 variant OptionI64 { some(i64); none; }
+variant Small { number(i8); piece(byte); }
 layout Node = struct { i64, ptr }
+layout Raw = struct { i8, byte, [byte; 6], i64 }
 symbol puts(ptr) -> int
 symbol pair(i64) -> Node
 symbol take(Node)
@@ -62,6 +64,11 @@ b0(v0: ptr, v1: i64):
     v37 = offset v0, v36
     v38 = expose v37
     v39 = fromexposed v38
+    v40 = narrow v1
+    v41 = widen v40
+    v42 = byteof v40
+    v43 = numberof v42
+    v44 = freeze v42
     callsymbol take(Node{v2, v3})
     switch v16 { yes => b1, no => b2 }
 b1():
@@ -312,7 +319,7 @@ fn every_op_gives_the_instructions_the_text_names() {
     let function = program.functions.first().expect("there is a function");
     let entry = function.blocks.first().expect("there is an entry block");
     // Every instruction is here, the last a `callsymbol` of a struct.
-    assert_eq!(entry.insts.len(), 39);
+    assert_eq!(entry.insts.len(), 44);
     let last = entry.insts.last().expect("the block is not empty");
     assert!(matches!(
         last.op,

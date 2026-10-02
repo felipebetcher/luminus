@@ -24,6 +24,7 @@ use crate::layout::{LayoutError, Layouts, Target};
 use crate::llvm::func::{Collected, convention, function_text};
 use crate::llvm::text::string_constant;
 use crate::llvm::ty::symbol_declaration;
+use crate::llvm::variant::spell_bytes;
 use crate::rir::build::is_name;
 use crate::rir::{FuncId, Program, SymbolId};
 
@@ -43,6 +44,10 @@ pub struct Dialect {
     /// and later. Without it the number is `ptrtoint`, the same number
     /// (`lang.md` 5).
     pub ptrtoaddr: bool,
+    /// The byte type, `b8`, which holds a number or a piece of an address:
+    /// LLVM 23 and later. Without it a byte is an `i8` that is not said to
+    /// be defined.
+    pub byte_type: bool,
 }
 
 impl Dialect {
@@ -50,6 +55,7 @@ impl Dialect {
     pub fn of_llvm(major: u32) -> Dialect {
         Dialect {
             ptrtoaddr: major >= 22,
+            byte_type: major >= 23,
         }
     }
 }
@@ -146,7 +152,7 @@ pub fn emit_for(
         out.push_str(&intrinsics);
     }
     out.push_str(&bodies);
-    Ok(out)
+    Ok(spell_bytes(&out, dialect.byte_type))
 }
 
 /// The C functions the program calls, declared once each, in the order the

@@ -30,7 +30,7 @@
 //!                                                     `VARIANT_DEPTH_LIMIT` deep
 //! main     ::= "main" "=" NAME
 //!
-//! ty       ::= "i64" | "ptr" | "code" | NAME          a variant
+//! ty       ::= "i64" | "i8" | "byte" | "ptr" | "code" | NAME   a variant
 //! lay      ::= ty | NAME                              a leaf, or a struct layout
 //!            | "[" lay ";" NUM "]"                    an array, nested at most
 //!                                                     `MOST_ARRAY_DEPTH` deep
@@ -70,6 +70,11 @@
 //!                                                     it is not
 //!            | ("atomicadd" | "atomicsub") order VALUE "," VALUE
 //!            | "fence" order
+//!            | "narrow" VALUE                         an `i64` as an `i8`
+//!            | "widen" VALUE                          an `i8` as an `i64`
+//!            | "byteof" VALUE                         an `i8` as a `byte`
+//!            | "numberof" VALUE                       a `byte` as an `i8`
+//!            | "freeze" VALUE                         a `byte` that stays
 //!            | "address" VALUE                        the number of an address
 //!            | "offset" VALUE "," VALUE               an address and bytes
 //!            | "expose" VALUE                         the number, exposed
@@ -822,6 +827,11 @@ enum RawOp {
         order: Order,
     },
     Fence(Order),
+    Narrow(Tagged),
+    Widen(Tagged),
+    ByteOf(Tagged),
+    NumberOf(Tagged),
+    Freeze(Tagged),
     Address(Tagged),
     Offset {
         base: Tagged,
@@ -1143,6 +1153,8 @@ fn read_ty(line: &mut Line) -> Result<RawTyAt, TextError> {
     let word = line.word()?;
     let ty = match word.as_str() {
         "i64" => RawTy::Scalar(Ty::I64),
+        "i8" => RawTy::Scalar(Ty::I8),
+        "byte" => RawTy::Scalar(Ty::Byte),
         "ptr" => RawTy::Scalar(Ty::Ptr),
         "code" => RawTy::Scalar(Ty::Code),
         "int" => RawTy::Int,
@@ -1483,6 +1495,11 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
         "atomicadd" => read_atomic_arith(line, false),
         "atomicsub" => read_atomic_arith(line, true),
         "fence" => Ok(RawOp::Fence(read_order(line)?)),
+        "narrow" => Ok(RawOp::Narrow(line.tagged('v', "a value")?)),
+        "widen" => Ok(RawOp::Widen(line.tagged('v', "a value")?)),
+        "byteof" => Ok(RawOp::ByteOf(line.tagged('v', "a value")?)),
+        "numberof" => Ok(RawOp::NumberOf(line.tagged('v', "a value")?)),
+        "freeze" => Ok(RawOp::Freeze(line.tagged('v', "a value")?)),
         "address" => Ok(RawOp::Address(line.tagged('v', "a value")?)),
         "offset" => {
             let base = line.tagged('v', "a value")?;
@@ -1743,7 +1760,10 @@ fn declare(raw: &RawProgram, names: &mut Names, errors: &mut Errors) {
 /// Says that a variant or a layout is not named after a type of the grammar.
 /// Such a name would never be read back, since the type wins everywhere.
 fn not_a_type_word(name: &Named, errors: &mut Errors) {
-    if matches!(name.name.as_str(), "i64" | "ptr" | "code" | "int" | "const") {
+    if matches!(
+        name.name.as_str(),
+        "i64" | "i8" | "byte" | "ptr" | "code" | "int" | "const"
+    ) {
         errors.at(
             name.pos,
             format!(
@@ -2504,6 +2524,21 @@ fn resolve_op(raw: &RawOp, body: &Body<'_>, program: &Program, errors: &mut Erro
             }
         }
         RawOp::Fence(order) => Op::Fence { order: *order },
+        RawOp::Narrow(a) => Op::Narrow {
+            a: body.value(*a, errors)?,
+        },
+        RawOp::Widen(a) => Op::Widen {
+            a: body.value(*a, errors)?,
+        },
+        RawOp::ByteOf(number) => Op::ByteOf {
+            number: body.value(*number, errors)?,
+        },
+        RawOp::NumberOf(byte) => Op::NumberOf {
+            byte: body.value(*byte, errors)?,
+        },
+        RawOp::Freeze(byte) => Op::Freeze {
+            byte: body.value(*byte, errors)?,
+        },
         RawOp::Address(of) => Op::Address {
             of: body.value(*of, errors)?,
         },

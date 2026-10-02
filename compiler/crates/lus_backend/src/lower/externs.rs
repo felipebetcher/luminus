@@ -95,6 +95,14 @@
 //! erased address, its `Exposed` and the proofs are not passed. `eq_ref`
 //! compares the numbers of two addresses.
 //!
+//! **Bytes** (`lang.md` 2.10 and 5). `number` and `value` of `bytes.lus`
+//! go between a `u8` and a `Byte`, and are nothing on the machine. `bytes_of`
+//! and `value_at` give the address they are given, at another type: a read
+//! or a write through it is a load or a store of the same bytes at that
+//! type. `copy_bytes` is `memcpy`, which copies a byte that nothing defined
+//! and a piece of an address as they are. `freeze_bytes` is a loop over its
+//! `count` bytes: a load, a `Freeze` and a store of each.
+//!
 //! **Threads** (`lang.md` 4.2 and 5). `spawn` and `join` of `threads.lus`
 //! are lowered per state and result, over `pthread_create` and
 //! `pthread_join`. A thread has one block from `malloc`: the word of its
@@ -228,6 +236,20 @@ pub enum Row {
     FromExposed,
     /// `eq_ref(T, a, b)` of `memory.lus`: `Equal` on two addresses.
     EqRef,
+    /// `number(n)` of `bytes.lus`: `ByteOf`.
+    ByteNumber,
+    /// `value(b)` of `bytes.lus`: `NumberOf`.
+    ByteValue,
+    /// `bytes_of(T, at)` of `bytes.lus`: `at`.
+    BytesOf,
+    /// `value_at(T, raw)` of `bytes.lus`: `raw`.
+    ValueAt,
+    /// `copy_bytes(n, count, .., source, target, ..)` of `bytes.lus`:
+    /// `memcpy`.
+    CopyBytes,
+    /// `freeze_bytes(n, count, .., at, _)` of `bytes.lus`: a load, a
+    /// `Freeze` and a store of each byte.
+    FreezeBytes,
     /// `spawn(S, R, state, run)` of `threads.lus`: a block from `malloc`
     /// and `ThreadCreate`.
     ThreadSpawn,
@@ -238,7 +260,7 @@ pub enum Row {
 
 impl Row {
     /// Every row, in order.
-    pub const ALL: [Row; 43] = [
+    pub const ALL: [Row; 49] = [
         Row::LtU64,
         Row::EqU64,
         Row::AddU64,
@@ -280,6 +302,12 @@ impl Row {
         Row::Expose,
         Row::FromExposed,
         Row::EqRef,
+        Row::ByteNumber,
+        Row::ByteValue,
+        Row::BytesOf,
+        Row::ValueAt,
+        Row::CopyBytes,
+        Row::FreezeBytes,
         Row::ThreadSpawn,
         Row::ThreadJoin,
     ];
@@ -328,6 +356,12 @@ impl Row {
             Row::Expose => "memory.expose",
             Row::FromExposed => "memory.from_exposed",
             Row::EqRef => "memory.eq_ref",
+            Row::ByteNumber => "bytes.number",
+            Row::ByteValue => "bytes.value",
+            Row::BytesOf => "bytes.bytes_of",
+            Row::ValueAt => "bytes.value_at",
+            Row::CopyBytes => "bytes.copy_bytes",
+            Row::FreezeBytes => "bytes.freeze_bytes",
             Row::ThreadSpawn => "threads.spawn",
             Row::ThreadJoin => "threads.join",
         }
@@ -360,7 +394,10 @@ impl Row {
             Row::Split => 7,
             Row::Join | Row::MoveOutAt | Row::SetAt => 8,
             Row::MoveArray | Row::ReadAt | Row::WriteAt => 9,
-            Row::ThreadJoin | Row::Address => 2,
+            Row::ByteNumber | Row::ByteValue => 1,
+            Row::ThreadJoin | Row::Address | Row::BytesOf | Row::ValueAt => 2,
+            Row::FreezeBytes => 6,
+            Row::CopyBytes => 10,
             Row::EqRef => 3,
             Row::ThreadSpawn | Row::WithAddress => 4,
             Row::Expose | Row::FromExposed => 5,
@@ -373,9 +410,9 @@ impl Row {
     }
 
     /// True for a row of the library the signature holds: the reads, the
-    /// writes, the addresses of cells and their numbers, the atomic
-    /// instructions and the threads are of the library where an address is
-    /// a `Ref`, and `split`, `join` and `whole`
+    /// writes, the addresses of cells and their numbers, the bytes, the
+    /// atomic instructions and the threads are of the library where an
+    /// address is a `Ref`, and `split`, `join` and `whole`
     /// of the other.
     pub fn in_library(self, refs: bool) -> bool {
         match self {
@@ -400,6 +437,12 @@ impl Row {
             | Row::Expose
             | Row::FromExposed
             | Row::EqRef
+            | Row::ByteNumber
+            | Row::ByteValue
+            | Row::BytesOf
+            | Row::ValueAt
+            | Row::CopyBytes
+            | Row::FreezeBytes
             | Row::ThreadSpawn
             | Row::ThreadJoin => refs,
             Row::Split | Row::Join | Row::Whole => !refs,
@@ -513,6 +556,7 @@ enum Fixed {
     Realloc,
     Free,
     Memmove,
+    Memcpy,
     Puts,
     Exit,
 }
@@ -520,7 +564,7 @@ enum Fixed {
 impl Fixed {
     /// The name and the C types: `malloc(size_t) -> void *`,
     /// `realloc(void *, size_t) -> void *`, `free(void *)`,
-    /// `memmove(void *, const void *, size_t) -> void *`,
+    /// `memmove(void *, const void *, size_t) -> void *`, `memcpy` the same,
     /// `puts(const char *) -> int`, `exit(int)`.
     fn signature(self) -> (&'static str, Vec<CType>, Option<CType>) {
         let word = CType::Leaf(Ty::I64);
@@ -531,6 +575,7 @@ impl Fixed {
             Fixed::Realloc => ("realloc", vec![address, word], Some(address)),
             Fixed::Free => ("free", vec![address], None),
             Fixed::Memmove => ("memmove", vec![address, reader, word], Some(address)),
+            Fixed::Memcpy => ("memcpy", vec![address, reader, word], Some(address)),
             Fixed::Puts => ("puts", vec![reader], Some(CType::Int)),
             Fixed::Exit => ("exit", vec![CType::Int], None),
         }
@@ -785,6 +830,20 @@ impl Externs {
                 a: 1,
                 b: 2,
                 dec: ask.decision()?,
+            },
+            Row::ByteNumber => Kind::ByteOf { number: 0 },
+            Row::ByteValue => Kind::NumberOf { byte: 0 },
+            Row::BytesOf | Row::ValueAt => Kind::Same { from: 1 },
+            Row::CopyBytes => Kind::CopyBytes {
+                src: 6,
+                dst: 7,
+                count: 1,
+                memcpy: self.fixed(ask, Fixed::Memcpy)?,
+            },
+            Row::FreezeBytes => Kind::FreezeBytes {
+                count: 1,
+                at: 4,
+                test: self.test(ask)?,
             },
             Row::ThreadSpawn => Kind::Spawn(self.plan_spawn(ask)?),
             Row::ThreadJoin => {
@@ -1735,6 +1794,25 @@ enum Kind {
     FromExposed {
         number: usize,
     },
+    ByteOf {
+        number: usize,
+    },
+    NumberOf {
+        byte: usize,
+    },
+    CopyBytes {
+        src: usize,
+        dst: usize,
+        count: usize,
+        memcpy: SymbolId,
+    },
+    /// `freeze_bytes`: the count, the address of the bytes, and the variant
+    /// of the test that ends the loop.
+    FreezeBytes {
+        count: usize,
+        at: usize,
+        test: VariantId,
+    },
     Spawn(Spawn),
     /// `join`: the argument that is the handle, the head of the block when
     /// the result has a size, and where each leaf of the result sits.
@@ -2051,6 +2129,32 @@ impl Plan {
                 let number = out.one(*number)?;
                 value(out.op(Op::FromExposed { number })?)
             }
+            Kind::ByteOf { number } => {
+                let number = out.one(*number)?;
+                value(out.op(Op::ByteOf { number })?)
+            }
+            Kind::NumberOf { byte } => {
+                let byte = out.one(*byte)?;
+                value(out.op(Op::NumberOf { byte })?)
+            }
+            Kind::CopyBytes {
+                src,
+                dst,
+                count,
+                memcpy,
+            } => {
+                let (src, dst, count) = (out.one(*src)?, out.one(*dst)?, out.one(*count)?);
+                out.op(Op::CallSymbol {
+                    symbol: *memcpy,
+                    args: vec![CArg::Leaf(dst), CArg::Leaf(src), CArg::Leaf(count)],
+                })?;
+                value(Vec::new())
+            }
+            Kind::FreezeBytes {
+                count,
+                at: bytes,
+                test,
+            } => out.freeze_bytes(at, *count, *bytes, *test)?,
             Kind::Spawn(spawn) => out.spawn(at, spawn)?,
             Kind::Join {
                 thread,
@@ -2251,6 +2355,72 @@ impl Emit<'_, '_, '_> {
             })?;
         }
         Ok(())
+    }
+
+    /// `freeze_bytes`: for each of `count` bytes at an address, a load, a
+    /// `Freeze` and a store (`lang.md` 2.10). The index stays below the
+    /// count, which is the length of the array, so each byte is in bounds.
+    fn freeze_bytes(
+        &mut self,
+        at: BlockId,
+        count: usize,
+        bytes: usize,
+        test: VariantId,
+    ) -> Result<Lowered, LowerError> {
+        let (count, base) = (self.one(count)?, self.one(bytes)?);
+        let (header, index) = self.block_of_one(Ty::I64)?;
+        let (turn, _) = self.block(&[])?;
+        let (done, _) = self.block(&[])?;
+        self.at(at)?;
+        let zero = self.value(Op::ConstI64(0))?;
+        self.end(End::Jump {
+            to: header,
+            args: vec![zero],
+        })?;
+        self.at(header)?;
+        let below = self.value(Op::Less {
+            a: index,
+            b: count,
+            dec: test,
+        })?;
+        self.end(End::Switch {
+            on: below,
+            arms: vec![(0, turn), (1, done)],
+        })?;
+        self.at(turn)?;
+        let cell = self.value(Op::ElemAddr {
+            base,
+            of: Lay::Leaf(Ty::Byte),
+            index,
+            in_bounds: true,
+        })?;
+        let byte = self.value(Op::Load {
+            from: cell,
+            ty: Ty::Byte,
+            volatile: false,
+        })?;
+        let frozen = self.value(Op::Freeze { byte })?;
+        self.op(Op::Store {
+            to: cell,
+            value: frozen,
+            volatile: false,
+        })?;
+        let one = self.value(Op::ConstI64(1))?;
+        let next = self.value(Op::Add {
+            a: index,
+            b: one,
+            no_wrap: true,
+        })?;
+        self.end(End::Jump {
+            to: header,
+            args: vec![next],
+        })?;
+        self.at(done)?;
+        Ok(Lowered {
+            leaves: Vec::new(),
+            block: done,
+            ended: false,
+        })
     }
 
     /// `spawn`: a block from `malloc`, the code address and the state

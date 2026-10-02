@@ -391,6 +391,21 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
         Op::Fence { order } => {
             let _ = write!(out, "fence {}", order.text());
         }
+        Op::Narrow { a } => {
+            let _ = write!(out, "narrow {}", value_text(*a));
+        }
+        Op::Widen { a } => {
+            let _ = write!(out, "widen {}", value_text(*a));
+        }
+        Op::ByteOf { number } => {
+            let _ = write!(out, "byteof {}", value_text(*number));
+        }
+        Op::NumberOf { byte } => {
+            let _ = write!(out, "numberof {}", value_text(*byte));
+        }
+        Op::Freeze { byte } => {
+            let _ = write!(out, "freeze {}", value_text(*byte));
+        }
         Op::Address { of } => {
             let _ = write!(out, "address {}", value_text(*of));
         }
@@ -567,6 +582,8 @@ fn value_text(value: ValueId) -> String {
 fn ty_text(program: &Program, ty: Ty) -> String {
     match ty {
         Ty::I64 => "i64".to_string(),
+        Ty::I8 => "i8".to_string(),
+        Ty::Byte => "byte".to_string(),
         Ty::Ptr => "ptr".to_string(),
         Ty::Code => "code".to_string(),
         Ty::Variant(id) => program

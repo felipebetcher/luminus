@@ -9,8 +9,9 @@
 //! niche variant as its address), `Int`, a struct, and a variant with fields,
 //! which crosses as the struct of lang.md 5: the tag word, then the payload.
 //! An array inside a struct is its elements one after the other, which is
-//! what C makes of `T a[n]` in a struct. Every leaf is 8 bytes today, so
-//! every size here is a multiple of 8. A struct of size 0 does not cross,
+//! what C makes of `T a[n]` in a struct. Every leaf that crosses is 8 bytes,
+//! so every size here is a multiple of 8: an `i8` and a `byte` do not cross,
+//! which the verifier says of a symbol that holds one. A struct of size 0 does not cross,
 //! because C has no empty struct.
 //!
 //! **The rule, both targets.** A struct of 8 bytes is [`Pass::Words`] of one,
@@ -244,6 +245,7 @@ pub fn crossing(program: &Program, layouts: &Layouts, ctype: CType) -> Result<Cr
         // C's `int` is four bytes and crosses in one register.
         CType::Int => Ok(direct(4)),
         CType::Leaf(Ty::I64 | Ty::Ptr | Ty::Code) | CType::ConstPtr => Ok(direct(8)),
+        CType::Leaf(Ty::I8 | Ty::Byte) => Err(narrow()),
         CType::Leaf(Ty::Variant(id)) => {
             let def = program
                 .variant(id)
@@ -554,6 +556,7 @@ fn scalar_parts(
             // A code address never reaches here: `no_code_across_c` refuses a
             // symbol that holds one. It is an address all the same.
             Scalar::Leaf(Ty::Ptr | Ty::Code, offset) => found.push((offset, Word::Pointer)),
+            Scalar::Leaf(Ty::I8 | Ty::Byte, _) => return Err(narrow()),
             Scalar::Leaf(Ty::Variant(id), offset) => {
                 let kids = variant_parts(program, layouts, id, offset)?;
                 stack.extend(kids.into_iter().rev());
@@ -619,6 +622,11 @@ fn variant_parts(
         }
     }
     Ok(found)
+}
+
+/// The error for a leaf of one byte, which no C type of a symbol holds.
+fn narrow() -> AbiError {
+    AbiError::Broken("an i8 or a byte does not cross to C".to_string())
 }
 
 /// The error for an offset past the machine word.

@@ -11,6 +11,10 @@
 //! and a `make` are operands: [`constants`] gives each of them its text once,
 //! and every use writes that text.
 //!
+//! A `byte` is written under a name of its own, [`BYTE`], which the module
+//! spells once it is whole as the LLVM in use does. It is the one scalar
+//! that is not said to be `noundef` (`lang.md` 5).
+//!
 //! A `slot` is an `alloca` of the entry block, so it lives for the call. An
 //! `alloca` of the RIR is a dynamic `alloca` where it stands; the block it
 //! stands in saves the stack pointer before the first one, and every edge that
@@ -39,7 +43,7 @@ use crate::llvm::ty::{
     results_text, returns_through_memory, scalar_types, scalars_of, symbol_crossings, ty_text,
     variant_def, variant_kind,
 };
-use crate::llvm::variant::{fields_of, make_operands, slots_of};
+use crate::llvm::variant::{BYTE, defined, fields_of, make_operands, slots_of};
 use crate::llvm::{Dialect, EmitError, EmitOptions};
 use crate::rir::build::is_name;
 use crate::rir::verify::{Dominators, successors};
@@ -204,7 +208,7 @@ struct CallText {
 impl CallText {
     /// The call as LLVM reads it, with nothing bound to it yet.
     fn text(&self) -> String {
-        let attribute = if self.noundef && self.ret != "void" {
+        let attribute = if self.noundef && self.ret != "void" && !self.ret.contains(BYTE) {
             "noundef "
         } else {
             ""
@@ -387,7 +391,8 @@ impl<'a> Func<'a> {
         };
         let mut out = String::from("define internal ");
         let _ = write!(out, "{} ", convention(function));
-        if ret != "void" {
+        // A result that holds a byte is not said to be defined (`lang.md` 5).
+        if ret != "void" && !ret.contains(BYTE) {
             out.push_str("noundef ");
         }
         let _ = write!(out, "{ret} @f.{}(", function.name);
@@ -413,7 +418,7 @@ impl<'a> Func<'a> {
                     out.push_str(", ");
                 }
                 written += 1;
-                let _ = write!(out, "{kind} noundef{fact} {name}");
+                let _ = write!(out, "{kind}{}{fact} {name}", defined(kind));
             }
         }
         let _ = write!(
@@ -688,6 +693,51 @@ impl<'a> Func<'a> {
             Op::Fence { order } => {
                 self.no_result(inst, "fence")?;
                 let _ = writeln!(out, "  fence {}", order_text(*order));
+                Ok(())
+            }
+            Op::Narrow { a } => {
+                let result = self.one_result(inst)?;
+                self.wants(*a, Ty::I64, "narrow")?;
+                let a = self.operand(*a)?;
+                let _ = writeln!(out, "  %v{result} = trunc i64 {a} to i8");
+                Ok(())
+            }
+            Op::Widen { a } => {
+                let result = self.one_result(inst)?;
+                self.wants(*a, Ty::I8, "widen")?;
+                let a = self.operand(*a)?;
+                let _ = writeln!(out, "  %v{result} = zext i8 {a} to i64");
+                Ok(())
+            }
+            Op::ByteOf { number } => {
+                let result = self.one_result(inst)?;
+                self.wants(*number, Ty::I8, "byteof")?;
+                let number = self.operand(*number)?;
+                // No instruction of the machine either way: where a byte is
+                // an `i8`, the cast is to the type it has.
+                let _ = writeln!(out, "  %v{result} = bitcast i8 {number} to {BYTE}");
+                Ok(())
+            }
+            Op::NumberOf { byte } => {
+                let result = self.one_result(inst)?;
+                self.wants(*byte, Ty::Byte, "numberof")?;
+                let byte = self.operand(*byte)?;
+                // A number is said to be defined and a byte is not, so the
+                // number is frozen, which is no instruction of the machine.
+                if self.dialect.byte_type {
+                    let cast = self.names.take();
+                    let _ = writeln!(out, "  {cast} = bytecast {BYTE} {byte} to i8");
+                    let _ = writeln!(out, "  %v{result} = freeze i8 {cast}");
+                } else {
+                    let _ = writeln!(out, "  %v{result} = freeze {BYTE} {byte}");
+                }
+                Ok(())
+            }
+            Op::Freeze { byte } => {
+                let result = self.one_result(inst)?;
+                self.wants(*byte, Ty::Byte, "freeze")?;
+                let byte = self.operand(*byte)?;
+                let _ = writeln!(out, "  %v{result} = freeze {BYTE} {byte}");
                 Ok(())
             }
             Op::Address { of } => {
@@ -1753,7 +1803,7 @@ impl<'a> Func<'a> {
                     out.push_str(", ");
                 }
                 written += 1;
-                let _ = write!(out, "{kind} noundef {operand}");
+                let _ = write!(out, "{kind}{} {operand}", defined(kind));
             }
         }
         Ok(out)

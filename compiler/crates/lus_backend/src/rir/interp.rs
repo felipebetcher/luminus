@@ -4,7 +4,11 @@
 //!
 //! Memory is one flat array of bytes, laid out by [`Layouts`] for the target,
 //! so a `load`, a `store`, a `fieldaddr` and an `elemaddr` touch the bytes the
-//! emitter would. An `i64`, a `ptr` and a `code` are eight bytes little endian;
+//! emitter would. An `i8` and a `byte` are one byte. A byte is the eight
+//! bits memory holds there, a piece of an address like any other: every
+//! byte of this memory is defined, zero before anything is written, so
+//! `freeze` gives the byte it is given.
+//! An `i64`, a `ptr` and a `code` are eight bytes little endian;
 //! a `code` is the number of its function plus one, so that 0 is never a
 //! function. A variant in memory is its tag word, then the leaves of its
 //! constructor at the offsets `Layouts` gives (`lang.md` section 5); a niche
@@ -18,7 +22,8 @@
 //! string constant is its bytes and a final 0, in a block that may not be
 //! written, and a constant of static data is its scalars at the offsets
 //! `Layouts` gives, with zero between them, in a block that may not be
-//! written either.
+//! written either. `memcpy` is `memmove` between two ranges that do not
+//! overlap, and an error between two that do.
 //!
 //! By default the facts a proof gave are trusted: `nowrap` and `inbounds`
 //! change nothing. Under [`Strict::Yes`] each one is checked where it is used,
@@ -238,6 +243,15 @@ pub enum InterpError {
         /// The variant.
         variant: String,
     },
+    /// A `memcpy` between two ranges that overlap, which C leaves undefined.
+    Overlap {
+        /// Where the bytes go.
+        to: u64,
+        /// Where they come from.
+        from: u64,
+        /// How many there are.
+        size: u64,
+    },
     /// A `threadjoin` of a word that is the handle of no thread, or of a
     /// thread that was joined already.
     NoThread {
@@ -350,6 +364,10 @@ impl fmt::Display for InterpError {
                 out,
                 "the constructor of `{variant}` that holds an address is made from null"
             ),
+            InterpError::Overlap { to, from, size } => write!(
+                out,
+                "a `memcpy` of {size} bytes from {from:#x} to {to:#x}, which overlap"
+            ),
             InterpError::NoThread { handle } => write!(
                 out,
                 "a `threadjoin` of {handle:#x}, which is no thread left to join"
@@ -422,6 +440,7 @@ pub fn run_function(
 fn value_fits(program: &Program, value: &Value, ty: Ty) -> bool {
     match (value, ty) {
         (Value::I64(_), Ty::I64) | (Value::Ptr(_), Ty::Ptr) => true,
+        (Value::I8(_), Ty::I8) | (Value::Byte(_), Ty::Byte) => true,
         (Value::Code(func), Ty::Code) => program.function(*func).is_some(),
         (
             Value::Variant {
@@ -452,6 +471,10 @@ fn value_fits(program: &Program, value: &Value, ty: Ty) -> bool {
 pub enum Value {
     /// An `i64`, as its 64 bits.
     I64(u64),
+    /// An `i8`, as its 8 bits.
+    I8(u8),
+    /// A `byte`, as the 8 bits memory holds for it.
+    Byte(u8),
     /// A `ptr`, as its address in the flat memory.
     Ptr(u64),
     /// A `code`: the function it names.
@@ -579,6 +602,10 @@ impl Memory {
         let mut word = [0u8; 8];
         word.copy_from_slice(bytes);
         Ok(u64::from_le_bytes(word))
+    }
+
+    fn read_byte(&self, address: u64) -> Result<u8, InterpError> {
+        Ok(self.read(address, 1)?.first().copied().unwrap_or(0))
     }
 
     fn write_word(&mut self, address: u64, word: u64) -> Result<(), InterpError> {
@@ -724,6 +751,7 @@ enum Known {
     Realloc,
     Free,
     Memmove,
+    Memcpy,
     Puts,
     Putchar,
     Exit,
@@ -747,6 +775,7 @@ impl Known {
             "realloc" => Known::Realloc,
             "free" => Known::Free,
             "memmove" => Known::Memmove,
+            "memcpy" => Known::Memcpy,
             "puts" => Known::Puts,
             "putchar" => Known::Putchar,
             "exit" => Known::Exit,
@@ -761,7 +790,7 @@ impl Known {
             Known::Malloc => (&[Param::Word], Some(CType::Leaf(Ty::Ptr))),
             Known::Realloc => (&[Param::Address, Param::Word], Some(CType::Leaf(Ty::Ptr))),
             Known::Free => (&[Param::Address], None),
-            Known::Memmove => (
+            Known::Memmove | Known::Memcpy => (
                 &[Param::Address, Param::Address, Param::Word],
                 Some(CType::Leaf(Ty::Ptr)),
             ),
@@ -1315,6 +1344,23 @@ impl<'a> Machine<'a> {
                 Value::I64(found)
             }
             Op::Fence { .. } => return self.results(base, inst, Vec::new()),
+            Op::Narrow { a } => Value::I8(self.word(base, *a)? as u8),
+            Op::Widen { a } => match self.get(base, *a)? {
+                Value::I8(number) => Value::I64(u64::from(*number)),
+                _ => return Err(broken("an `i8` was expected")),
+            },
+            Op::ByteOf { number } => match self.get(base, *number)? {
+                Value::I8(number) => Value::Byte(*number),
+                _ => return Err(broken("an `i8` was expected")),
+            },
+            Op::NumberOf { byte } => match self.get(base, *byte)? {
+                Value::Byte(bits) => Value::I8(*bits),
+                _ => return Err(broken("a `byte` was expected")),
+            },
+            Op::Freeze { byte } => match self.get(base, *byte)? {
+                Value::Byte(bits) => Value::Byte(*bits),
+                _ => return Err(broken("a `byte` was expected")),
+            },
             Op::Address { of } | Op::Expose { of } => Value::I64(self.address(base, *of)?),
             Op::Offset { base: from, by } => Value::Ptr(
                 self.address(base, *from)?
@@ -1469,6 +1515,17 @@ impl<'a> Machine<'a> {
                 self.memory.copy(to, from, size)?;
                 Value::Ptr(to)
             }
+            Known::Memcpy => {
+                let (to, from, size) = (arg(0)?, arg(1)?, arg(2)?);
+                // C leaves a copy between two ranges that overlap undefined.
+                let apart = to.checked_add(size).is_some_and(|end| end <= from)
+                    || from.checked_add(size).is_some_and(|end| end <= to);
+                if size != 0 && !apart {
+                    return Err(InterpError::Overlap { to, from, size });
+                }
+                self.memory.copy(to, from, size)?;
+                Value::Ptr(to)
+            }
             Known::Puts => {
                 let mut at = arg(0)?;
                 loop {
@@ -1500,6 +1557,8 @@ impl<'a> Machine<'a> {
     fn load(&self, address: u64, ty: Ty) -> Result<Value, InterpError> {
         match ty {
             Ty::I64 => Ok(Value::I64(self.memory.read_word(address)?)),
+            Ty::I8 => Ok(Value::I8(self.memory.read_byte(address)?)),
+            Ty::Byte => Ok(Value::Byte(self.memory.read_byte(address)?)),
             Ty::Ptr => Ok(Value::Ptr(self.memory.read_word(address)?)),
             Ty::Code => {
                 let word = self.memory.read_word(address)?;
@@ -1577,6 +1636,7 @@ impl<'a> Machine<'a> {
     fn store(&mut self, address: u64, value: &Value) -> Result<(), InterpError> {
         match value {
             Value::I64(word) | Value::Ptr(word) => self.memory.write_word(address, *word),
+            Value::I8(bits) | Value::Byte(bits) => self.memory.write(address, &[*bits]),
             Value::Code(func) => self.memory.write_word(address, u64::from(func.index()) + 1),
             Value::Variant {
                 variant,

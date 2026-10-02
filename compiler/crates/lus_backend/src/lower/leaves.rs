@@ -41,6 +41,14 @@
 //! closed, or the array has no layout. The layout of a type is read from
 //! its shape, so an array too long to be a value still has one.
 //!
+//! **Declared types** (`lang.md` 2.2 and 5). A declared type of class `*` or
+//! `1` has the layout the backend's table gives it. `u64`, `Ref`, `Array`
+//! and `Str` are the ones the checker knows by name. The table here has the
+//! others, each found by its qualified name: `u8` of `machine.lus` is a
+//! number of eight bits, `Byte` of `bytes.lus` one byte of memory, and
+//! `Thread(R)` of `threads.lus` one word. The table answers before the rules
+//! of size are asked, since it is what gives a declared type its size.
+//!
 //! **Keys.** Every type is asked with the depth of its scope, and its key
 //! folds the variables of that scope (`types.rs`): the leaves of a type do
 //! not depend on an erased value, so the type of a field that mentions an
@@ -137,6 +145,11 @@ pub enum Declared {
     /// `Thread(R)` of `threads.lus`: one word, the address of the block that
     /// holds the state and the result of the thread.
     Thread,
+    /// `u8` of `machine.lus`: one byte as a number.
+    U8,
+    /// `Byte` of `bytes.lus`: one byte of memory, a number or a piece of an
+    /// address.
+    Byte,
 }
 
 impl Declared {
@@ -145,6 +158,8 @@ impl Declared {
     pub fn of_name(qualified: &str) -> Option<Declared> {
         match qualified {
             "threads.Thread" => Some(Declared::Thread),
+            "machine.u8" => Some(Declared::U8),
+            "bytes.Byte" => Some(Declared::Byte),
             _ => None,
         }
     }
@@ -425,7 +440,8 @@ impl Leaves {
             return Ok(Vec::new());
         }
         let builtins = *ask.cx.signature().builtins();
-        // The handle of a thread says nothing of a cell.
+        // The handle of a thread says nothing of a cell, and a number and
+        // a byte are no address.
         if self.declared_of(&forced).is_some() {
             return Ok(vec![LeafFact::None; leaves.len()]);
         }
@@ -835,6 +851,8 @@ impl Leaves {
                     // `Thread(R)` is one word whatever `R` is: the address
                     // of the block of the thread (`lang.md` 5).
                     Some(Declared::Thread) => return Ok(Shape::Scalar(Ty::Ptr)),
+                    Some(Declared::U8) => return Ok(Shape::Scalar(Ty::I8)),
+                    Some(Declared::Byte) => return Ok(Shape::Scalar(Ty::Byte)),
                     None => {}
                 }
                 let builtins = *ask.cx.signature().builtins();
@@ -1033,6 +1051,8 @@ impl Leaves {
     fn leaf_text(&self, leaf: Ty) -> String {
         match leaf {
             Ty::I64 => "i64".to_string(),
+            Ty::I8 => "i8".to_string(),
+            Ty::Byte => "byte".to_string(),
             Ty::Ptr => "ptr".to_string(),
             Ty::Code => "code".to_string(),
             Ty::Variant(id) => self

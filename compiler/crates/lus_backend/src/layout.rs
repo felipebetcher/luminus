@@ -45,6 +45,7 @@ impl Target {
     pub fn scalar(self, ty: Ty) -> Option<SizeAlign> {
         let (arm64_apple, x86_64_linux) = match ty {
             Ty::I64 => (SizeAlign::new(8, 8), SizeAlign::new(8, 8)),
+            Ty::I8 | Ty::Byte => (SizeAlign::new(1, 1), SizeAlign::new(1, 1)),
             Ty::Ptr => (SizeAlign::new(8, 8), SizeAlign::new(8, 8)),
             Ty::Code => (SizeAlign::new(8, 8), SizeAlign::new(8, 8)),
             Ty::Variant(_) => return None,

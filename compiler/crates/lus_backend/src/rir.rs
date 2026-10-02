@@ -60,11 +60,18 @@ define_id! {
     DataId,
 }
 
-/// A runtime type: a machine word, an address, a code address, or a variant.
+/// A runtime type: a machine word, an address, a code address, a number of
+/// eight bits, a byte of memory, or a variant.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Ty {
     /// A 64 bit machine integer.
     I64,
+    /// An 8 bit machine integer: a number, and never a piece of an address.
+    I8,
+    /// One byte of memory: a number, or one byte of an address (`lang.md`
+    /// 2.10). Nothing computes with it; it is read, written, and turned into
+    /// its number.
+    Byte,
     /// An address in memory.
     Ptr,
     /// The address of a function.
@@ -561,6 +568,34 @@ pub enum Op {
     Fence {
         /// The order.
         order: Order,
+    },
+    /// The low eight bits of an `i64`, an `i8`.
+    Narrow {
+        /// The word.
+        a: ValueId,
+    },
+    /// An `i8` as an `i64`, with zeroes above it.
+    Widen {
+        /// The number.
+        a: ValueId,
+    },
+    /// The byte that is a number: an `i8` as a `byte`. It is nothing on the
+    /// machine (`lang.md` 5).
+    ByteOf {
+        /// The number, an `i8`.
+        number: ValueId,
+    },
+    /// The number of a byte, an `i8`: the number it is, or that byte of the
+    /// number of the address it is a piece of. It exposes nothing.
+    NumberOf {
+        /// The byte.
+        byte: ValueId,
+    },
+    /// A byte made a number that stays: one that nothing defined becomes
+    /// some number, and any other is itself (`lang.md` 2.10).
+    Freeze {
+        /// The byte.
+        byte: ValueId,
     },
     /// The number of an address, an `i64`. It exposes nothing: it is no way
     /// back to the address (`lang.md` 2.10).
@@ -1082,7 +1117,9 @@ impl Program {
             Op::Load { ty, .. } => one(*ty),
             Op::Store { .. } => Some(Vec::new()),
             Op::AtomicLoad { .. } | Op::AtomicAdd { .. } | Op::AtomicSub { .. } => one(Ty::I64),
-            Op::Address { .. } | Op::Expose { .. } => one(Ty::I64),
+            Op::Address { .. } | Op::Expose { .. } | Op::Widen { .. } => one(Ty::I64),
+            Op::Narrow { .. } | Op::NumberOf { .. } => one(Ty::I8),
+            Op::ByteOf { .. } | Op::Freeze { .. } => one(Ty::Byte),
             Op::Offset { .. } | Op::FromExposed { .. } => one(Ty::Ptr),
             Op::AtomicStore { .. } | Op::Fence { .. } | Op::ThreadJoin { .. } => Some(Vec::new()),
             Op::ThreadCreate { entry, .. } => self.function(*entry).and(one(Ty::I64)),

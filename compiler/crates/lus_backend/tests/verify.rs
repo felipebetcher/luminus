@@ -1180,6 +1180,88 @@ fn the_number_of_an_address_is_a_word_and_an_offset_is_in_bytes() {
     );
 }
 
+#[test]
+fn a_number_of_eight_bits_and_a_byte_are_two_types() {
+    let wrong = |inst: u32, value: u32, want: Ty, got: Ty| {
+        at(
+            Some(0),
+            Some(0),
+            Some(inst),
+            RirErrorKind::WrongType {
+                value: ValueId::new(value),
+                want: Want::Is(want),
+                got,
+            },
+        )
+    };
+    clean(&around(
+        "    v2 = narrow v0\n    v3 = widen v2\n    v4 = byteof v2\n    v5 = numberof v4\n    v6 = freeze v4\n    store v1, v6\n    v7 = load v1 : byte\n    v8 = load v1 : i8\n",
+    ));
+    assert_eq!(
+        one_around("    v2 = narrow v1\n"),
+        wrong(0, 1, Ty::I64, Ty::Ptr)
+    );
+    assert_eq!(
+        one_around("    v2 = widen v0\n"),
+        wrong(0, 0, Ty::I8, Ty::I64)
+    );
+    assert_eq!(
+        one_around("    v2 = byteof v0\n"),
+        wrong(0, 0, Ty::I8, Ty::I64)
+    );
+    // A number is no byte and a byte is no number: each is turned into the
+    // other by its own instruction.
+    assert_eq!(
+        one_around("    v2 = narrow v0\n    v3 = numberof v2\n"),
+        wrong(1, 2, Ty::Byte, Ty::I8)
+    );
+    assert_eq!(
+        one_around("    v2 = narrow v0\n    v3 = freeze v2\n"),
+        wrong(1, 2, Ty::Byte, Ty::I8)
+    );
+    assert_eq!(
+        one_around("    v2 = narrow v0\n    v3 = byteof v2\n    v4 = widen v3\n"),
+        wrong(2, 3, Ty::I8, Ty::Byte)
+    );
+    // Nothing computes with either.
+    assert_eq!(
+        one_around("    v2 = narrow v0\n    v3 = add v0, v2\n"),
+        wrong(1, 2, Ty::I64, Ty::I8)
+    );
+}
+
+#[test]
+fn neither_a_number_of_eight_bits_nor_a_byte_crosses_to_c() {
+    let crossing = |symbol: u32, place: CPlace| {
+        at(
+            None,
+            None,
+            None,
+            RirErrorKind::ByteCrossesToC {
+                symbol: SymbolId::new(symbol),
+                place,
+            },
+        )
+    };
+    let text = "variant Small { number(i8); none; }
+layout Raw = struct { i64, [byte; 8] }
+symbol putc(i8)
+symbol peek(ptr) -> byte
+symbol fill(Raw)
+symbol small() -> Small
+symbol fine(ptr, i64) -> int
+";
+    assert_eq!(
+        errors(text),
+        vec![
+            crossing(0, CPlace::Param(0)),
+            crossing(1, CPlace::Result),
+            crossing(2, CPlace::Param(0)),
+            crossing(3, CPlace::Result),
+        ]
+    );
+}
+
 /// A function of these instructions, with the functions a thread may and
 /// may not run.
 fn threads(insts: &str) -> String {

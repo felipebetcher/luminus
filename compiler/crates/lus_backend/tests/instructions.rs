@@ -1,8 +1,8 @@
 //! The instructions of the library that the backend has in its table
 //! (`lang.md` 5), on core terms made by hand with `lus_core::testing`: the
 //! atomic instructions of `atomic.lus` (`lang.md` 4.10), `spawn` and `join`
-//! of `threads.lus` (`lang.md` 4.2), and the numbers of addresses of
-//! `memory.lus` (`lang.md` 2.10).
+//! of `threads.lus` (`lang.md` 4.2), the numbers of addresses of
+//! `memory.lus` and the bytes of `bytes.lus` (`lang.md` 2.10).
 //!
 //! The programs are written in the core with no library under them. `u64`,
 //! `Ref`, a token, a fact and `Dec` are declared here, and each extern of the
@@ -16,6 +16,12 @@
 //! program is run both ways: by the interpreter of the runtime IR, and built
 //! by `clang` at `-O0` and at `-O2`, with the facts of the proofs and without
 //! them. The two have to agree.
+//!
+//! The checker gives a declared type a size when it knows it by name
+//! (`lang.md` 3.3), and it has no name for `u8` and `Byte`: a binder of one
+//! would be lowered as one that holds nothing. So the rows of `bytes.lus`
+//! are planned with the types a call gives them and written into a `main` by
+//! hand, and that program is run both ways.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -25,16 +31,25 @@ use std::time::Duration;
 use lus_backend::driver::{BuildJob, Clang, OptLevel, run as run_built};
 use lus_backend::layout::Target;
 use lus_backend::llvm::{Dialect, EmitOptions, emit, emit_for};
+use lus_backend::lower::erase::Presence;
+use lus_backend::lower::externs::{ExternArg, ExternCall, Externs};
+use lus_backend::lower::leaves::Leaves;
 use lus_backend::lower::{Entries, lower_entries};
+use lus_backend::rir::build::FunctionBuilder;
 use lus_backend::rir::interp::{InterpError, Steps, Strict, run_with};
 use lus_backend::rir::parse::parse_program;
 use lus_backend::rir::print::print_program;
 use lus_backend::rir::verify::verify;
-use lus_backend::rir::{BlockId, End, Function, Op, Order, Program, Ty, VariantId};
+use lus_backend::rir::{
+    BlockId, CArg, CType, CtorDef, End, Function, Lay, Op, Order, Program, Ty, ValueId, VariantId,
+};
 use lus_core::check::CheckInfo;
-use lus_core::ids::{Class, CtorId, GlobalId, Name, TermId, TypeConId};
+use lus_core::eval::{Cx, eval};
+use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Name, Origin, TermId, TypeConId};
+use lus_core::level::LevelGraph;
 use lus_core::term::{Binder, SortClass, Written};
 use lus_core::testing::{Builder, Scope};
+use lus_core::value::{Env, Value};
 use lus_testkit::with_big_stack;
 
 // ---- the fixture ------------------------------------------------------------------
@@ -2133,4 +2148,797 @@ fn address_is_ptrtoaddr_where_llvm_has_it_and_ptrtoint_where_it_has_not() {
         let there = llvm_lines(&module, "hand_dthere");
         assert_eq!(there[1], "%v1 = ptrtoint ptr %v0 to i64");
     });
+}
+
+// ---- one byte: a number of eight bits, and a byte of memory ---------------------------------
+
+/// A number of eight bits is narrowed from a word, stored, loaded, held in
+/// a variant and widened again; a byte of the cell of a word is read at its
+/// index, and one is written over its first. The status is 44 and 44, the
+/// third byte, 3, and the first byte once it is written, 9: 100.
+const ONE_BYTE: &str = "variant OptionI8 { some(i8); none; }
+symbol exit(int)
+
+function low(v0: i64) -> (i8) {
+b0(v0: i64):
+    v1 = narrow v0
+    return v1
+}
+
+function keep(v0: ptr, v1: i8) -> (i64) {
+b0(v0: ptr, v1: i8):
+    store v0, v1
+    v2 = load v0 : i8
+    v3 = widen v2
+    return v3
+}
+
+function pick(v0: ptr) -> (i8) {
+b0(v0: ptr):
+    v1 = load v0 : OptionI8
+    switch v1 { some => b1, none => b2 }
+b1(v2: i8):
+    return v2
+b2():
+    v3 = const 0
+    v4 = narrow v3
+    return v4
+}
+
+function piece(v0: ptr, v1: i64) -> (byte) {
+b0(v0: ptr, v1: i64):
+    v2 = elemaddr inbounds v0, byte, v1
+    v3 = load v2 : byte
+    return v3
+}
+
+function put(v0: ptr, v1: byte) -> () {
+b0(v0: ptr, v1: byte):
+    v2 = freeze v1
+    store v0, v2
+    return
+}
+
+function start() -> () {
+b0():
+    v0 = slot i64
+    v1 = const 578437695752307201
+    store v0, v1
+    v2 = const 300
+    v3 = call low(v2)
+    v4 = slot i8
+    v5 = call keep(v4, v3)
+    v6 = slot OptionI8
+    v7 = make OptionI8.some(v3)
+    store v6, v7
+    v8 = call pick(v6)
+    v9 = widen v8
+    v10 = const 2
+    v11 = call piece(v0, v10)
+    v12 = numberof v11
+    v13 = widen v12
+    v14 = const 9
+    v15 = narrow v14
+    v16 = byteof v15
+    call put(v0, v16)
+    v17 = load v0 : i64
+    v18 = narrow v17
+    v19 = widen v18
+    v20 = add v5, v9
+    v21 = add v20, v13
+    v22 = add v21, v19
+    callsymbol exit(v22)
+    unreachable
+}
+
+main = start
+";
+
+/// A text program, read and verified.
+fn read(text: &str) -> Program {
+    let program = match parse_program(text) {
+        Ok(program) => program,
+        Err(errors) => {
+            let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
+            panic!("{}\ndoes not read:\n{text}", lines.join("\n"));
+        }
+    };
+    if let Err(found) = verify(&program) {
+        let lines: Vec<String> = found.iter().map(|error| error.describe(&program)).collect();
+        panic!("{}\ndoes not verify:\n{text}", lines.join("\n"));
+    }
+    program
+}
+
+#[test]
+fn a_number_of_eight_bits_and_a_byte_are_moved_interpreted_and_built() {
+    let program = read(ONE_BYTE);
+    assert_eq!(ran_both_ways(&program, "one_byte"), "exit 100\n");
+}
+
+#[test]
+fn a_byte_is_one_byte_in_memory_and_a_variant_keeps_one_after_its_tag() {
+    let program = read(ONE_BYTE);
+    for target in [Target::Arm64Apple, Target::X8664Linux] {
+        let layouts = lus_backend::layout::Layouts::new(&program, target).expect("the layouts");
+        for ty in [Ty::I8, Ty::Byte] {
+            let found = layouts.of_ty(ty).expect("a scalar");
+            assert_eq!((found.size, found.align), (1, 1), "{ty:?}");
+            let array = layouts
+                .of_lay(Lay::array(Lay::Leaf(ty), 5))
+                .expect("an array");
+            assert_eq!((array.size, array.align), (5, 1), "{ty:?}");
+        }
+        let option = layouts.of_variant(VariantId::new(0)).expect("the variant");
+        assert_eq!((option.size, option.align), (16, 8));
+    }
+}
+
+#[test]
+fn a_byte_is_an_i8_that_is_not_said_to_be_defined_where_llvm_has_no_byte_type() {
+    let program = read(ONE_BYTE);
+    let module = llvm(&program, target());
+    let head = |name: &str| -> String {
+        let start = format!("@f.{name}(");
+        module
+            .lines()
+            .find(|line| line.starts_with("define") && line.contains(&start))
+            .unwrap_or_else(|| panic!("no {name} in:\n{module}"))
+            .to_string()
+    };
+    // A number is said to be defined, as every other value is.
+    assert_eq!(
+        head("low"),
+        "define internal fastcc noundef i8 @f.low(i64 noundef %v0) nounwind {"
+    );
+    assert_eq!(
+        head("keep"),
+        "define internal fastcc noundef i64 @f.keep(ptr noundef %v0, i8 noundef %v1) nounwind {"
+    );
+    // A byte is not, where it is given back and where it is taken.
+    assert_eq!(
+        head("piece"),
+        "define internal fastcc i8 @f.piece(ptr noundef %v0, i64 noundef %v1) nounwind {"
+    );
+    assert_eq!(
+        head("put"),
+        "define internal fastcc void @f.put(ptr noundef %v0, i8 %v1) nounwind {"
+    );
+    assert_eq!(
+        llvm_lines(&module, "piece"),
+        vec![
+            "b0:",
+            "%v2 = getelementptr inbounds [1 x i8], ptr %v0, i64 %v1",
+            "%v3 = load i8, ptr %v2",
+            "ret i8 %v3",
+        ]
+    );
+    assert_eq!(
+        llvm_lines(&module, "put"),
+        vec![
+            "b0:",
+            "%v2 = freeze i8 %v1",
+            "store i8 %v2, ptr %v0",
+            "ret void",
+        ]
+    );
+    let start = llvm_lines(&module, "start").join("\n");
+    assert!(
+        start.contains("%v3 = call fastcc noundef i8 @f.low("),
+        "{start}"
+    );
+    assert!(start.contains("%v11 = call fastcc i8 @f.piece("), "{start}");
+    // The number of a byte is frozen, and the byte of a number is the number.
+    assert!(start.contains("%v12 = freeze i8 %v11"), "{start}");
+    assert!(start.contains("%v16 = bitcast i8 %v15 to i8"), "{start}");
+    assert!(
+        start.contains("call fastcc void @f.put(ptr noundef %v0, i8 %v16)"),
+        "{start}"
+    );
+}
+
+#[test]
+fn a_byte_is_a_b8_where_llvm_has_the_byte_type() {
+    let program = read(ONE_BYTE);
+    assert!(!Dialect::of_llvm(22).byte_type);
+    let newer = Dialect::of_llvm(23);
+    assert!(newer.byte_type && newer.ptrtoaddr);
+    let module = match emit_for(&program, target(), EmitOptions { facts: true }, newer) {
+        Ok(module) => module,
+        Err(error) => panic!("the program has no LLVM IR: {error:?}"),
+    };
+    assert_eq!(
+        llvm_lines(&module, "piece"),
+        vec![
+            "b0:",
+            "%v2 = getelementptr inbounds [1 x i8], ptr %v0, i64 %v1",
+            "%v3 = load b8, ptr %v2",
+            "ret b8 %v3",
+        ]
+    );
+    assert_eq!(
+        llvm_lines(&module, "put"),
+        vec![
+            "b0:",
+            "%v2 = freeze b8 %v1",
+            "store b8 %v2, ptr %v0",
+            "ret void",
+        ]
+    );
+    let start = llvm_lines(&module, "start").join("\n");
+    assert!(start.contains("= bytecast b8 %v11 to i8"), "{start}");
+    assert!(start.contains("%v16 = bitcast i8 %v15 to b8"), "{start}");
+    // A number of eight bits is an `i8` on every LLVM.
+    assert!(
+        start.contains("%v3 = call fastcc noundef i8 @f.low("),
+        "{start}"
+    );
+}
+
+// ---- the rows of bytes.lus --------------------------------------------------------------------
+
+/// The table of externs and the table of leaves over a core that declares
+/// `u64`, `u8`, `Byte` and `Ref`, and the externs of `bytes.lus` and of
+/// `memory.lus` the tests call, each under its qualified name. The table
+/// reads the name of an extern and the types of a call, so each extern is
+/// declared at a type of no interest.
+struct Rows {
+    b: Builder,
+    cx: Cx,
+    levels: LevelGraph,
+    table: Leaves,
+    externs: Externs,
+    ids: BTreeMap<&'static str, GlobalId>,
+    types: BTreeMap<&'static str, Value>,
+}
+
+impl Rows {
+    fn new() -> Rows {
+        let mut b = Builder::new();
+        let mut qualified = BTreeMap::new();
+        let mut terms = Vec::new();
+        let mut scalar = |b: &mut Builder, name: &'static str, module: &str| {
+            let many = b.sort_of(SortClass::Many);
+            let short = name.rsplit('.').next().unwrap_or(name);
+            let id = b.declare(short, many);
+            qualified.insert(id, format!("{module}.{short}"));
+            (id, b.global(id))
+        };
+        let (word_id, word) = scalar(&mut b, "u64", "machine");
+        let (_, number) = scalar(&mut b, "u8", "machine");
+        let (_, byte) = scalar(&mut b, "Byte", "bytes");
+        let sort = b.sort();
+        let param = b.written(Written::None, "T", sort);
+        let many = b.sort_of(SortClass::Many);
+        let ty = b.pi(&[param], many);
+        let reference = b.declare("Ref", ty);
+        qualified.insert(reference, "memory.Ref".to_string());
+        terms.extend([("u64", word), ("u8", number), ("Byte", byte)]);
+        for (name, of) in [("Ref(u64)", word), ("Ref(Byte)", byte)] {
+            let head = b.global(reference);
+            terms.push((name, b.app(head, &[of])));
+        }
+        let mut ids = BTreeMap::new();
+        for name in [
+            "bytes.number",
+            "bytes.value",
+            "bytes.bytes_of",
+            "bytes.value_at",
+            "bytes.copy_bytes",
+            "bytes.freeze_bytes",
+            "memory.read_at",
+            "memory.set_at",
+        ] {
+            let short = name.rsplit('.').next().unwrap_or(name);
+            let id = b.declare(short, word);
+            qualified.insert(id, name.to_string());
+            ids.insert(name, id);
+        }
+        let builtins = b.signature.builtins_mut();
+        builtins.u64_type = Some(word_id);
+        builtins.ref_type = Some(reference);
+        builtins.read_at = ids.get("memory.read_at").copied();
+        builtins.set_at = ids.get("memory.set_at").copied();
+        let levels = b.level_graph();
+        let cx = b.take_cx();
+        let types = terms
+            .into_iter()
+            .map(|(name, term)| {
+                let value = eval(&cx, &Env::empty(), term).expect("a type evaluates");
+                (name, value)
+            })
+            .collect();
+        let global_name = move |id: GlobalId| qualified.get(&id).cloned().unwrap_or_default();
+        let externs = Externs::new(&cx, &global_name);
+        let mut table = Leaves::new();
+        table.declare_types(&cx, &global_name);
+        Rows {
+            b,
+            cx,
+            levels,
+            table,
+            externs,
+            ids,
+            types,
+        }
+    }
+
+    fn ty(&self, name: &str) -> Value {
+        self.types
+            .get(name)
+            .cloned()
+            .unwrap_or_else(|| panic!("no type {name}"))
+    }
+
+    /// An argument that holds nothing at runtime.
+    fn erased(&self) -> ExternArg {
+        ExternArg {
+            presence: Presence::Erased,
+            ty: self.ty("u64"),
+            value: None,
+        }
+    }
+
+    /// A `Type` argument.
+    fn of_type(&self, name: &str) -> ExternArg {
+        ExternArg {
+            presence: Presence::Erased,
+            ty: self.ty("u64"),
+            value: Some(self.ty(name)),
+        }
+    }
+
+    /// An argument of that type, in the program.
+    fn runtime(&self, name: &str) -> ExternArg {
+        ExternArg {
+            presence: Presence::Leaves,
+            ty: self.ty(name),
+            value: None,
+        }
+    }
+
+    /// Plans a call of an extern of the library with these arguments.
+    fn plan(&mut self, qualified: &str, args: &[ExternArg]) -> lus_backend::lower::externs::Plan {
+        let id = *self.ids.get(qualified).expect("the extern is declared");
+        let result = self.ty("u64");
+        let call = ExternCall {
+            extern_id: id,
+            origin: Origin(1),
+            depth: Lvl(0),
+            args,
+            result: &result,
+        };
+        let b = &self.b;
+        let names = |name: Name| b.text(name);
+        self.externs
+            .plan(
+                &mut self.cx,
+                &mut self.levels,
+                &names,
+                &mut self.table,
+                &call,
+            )
+            .unwrap_or_else(|error| panic!("{qualified} is planned: {error:?}"))
+    }
+
+    /// The leaves of a type.
+    fn leaves(&mut self, name: &str) -> Vec<Ty> {
+        let ty = self.ty(name);
+        let b = &self.b;
+        let names = |name: Name| b.text(name);
+        self.table
+            .leaves_of(&mut self.cx, &mut self.levels, &names, Lvl(0), &ty)
+            .expect("the type has leaves")
+    }
+}
+
+/// The plans of the calls `bytes_main` writes.
+struct BytePlans {
+    bytes_of: lus_backend::lower::externs::Plan,
+    value_at: lus_backend::lower::externs::Plan,
+    number: lus_backend::lower::externs::Plan,
+    value: lus_backend::lower::externs::Plan,
+    read_at: lus_backend::lower::externs::Plan,
+    set_at: lus_backend::lower::externs::Plan,
+    copy_bytes: lus_backend::lower::externs::Plan,
+    freeze_bytes: lus_backend::lower::externs::Plan,
+}
+
+impl BytePlans {
+    fn new(rows: &mut Rows) -> BytePlans {
+        let (erased, cell, raw) = (
+            rows.erased(),
+            rows.runtime("Ref(u64)"),
+            rows.runtime("Ref(Byte)"),
+        );
+        let (word, byte) = (rows.runtime("u64"), rows.runtime("Byte"));
+        // bytes_of(T, at) and value_at(T, raw).
+        let bytes_of = rows.plan("bytes.bytes_of", &[rows.of_type("u64"), cell]);
+        let value_at = rows.plan("bytes.value_at", &[rows.of_type("u64"), raw.clone()]);
+        let number = rows.plan("bytes.number", &[rows.runtime("u8")]);
+        let value = rows.plan("bytes.value", std::slice::from_ref(&byte));
+        // read_at(T, n, at, cells, part, i, inside, full, access)
+        let args = [
+            rows.of_type("Byte"),
+            erased.clone(),
+            raw.clone(),
+            erased.clone(),
+            erased.clone(),
+            word.clone(),
+            erased.clone(),
+            erased.clone(),
+            erased.clone(),
+        ];
+        let read_at = rows.plan("memory.read_at", &args);
+        // set_at(T, n, at, cells, i, inside, access, value)
+        let args = [
+            rows.of_type("Byte"),
+            erased.clone(),
+            raw.clone(),
+            erased.clone(),
+            word.clone(),
+            erased.clone(),
+            erased.clone(),
+            byte,
+        ];
+        let set_at = rows.plan("memory.set_at", &args);
+        // copy_bytes(n, count, same, cells, old, part, source, target, from, to)
+        let args = [
+            erased.clone(),
+            word.clone(),
+            erased.clone(),
+            erased.clone(),
+            erased.clone(),
+            erased.clone(),
+            raw.clone(),
+            raw.clone(),
+            erased.clone(),
+            erased.clone(),
+        ];
+        let copy_bytes = rows.plan("bytes.copy_bytes", &args);
+        // freeze_bytes(n, count, same, cells, at, access)
+        let args = [
+            erased.clone(),
+            word,
+            erased.clone(),
+            erased.clone(),
+            raw,
+            erased,
+        ];
+        let freeze_bytes = rows.plan("bytes.freeze_bytes", &args);
+        BytePlans {
+            bytes_of,
+            value_at,
+            number,
+            value,
+            read_at,
+            set_at,
+            copy_bytes,
+            freeze_bytes,
+        }
+    }
+}
+
+/// Writes one planned call where the function has got to, and gives its
+/// leaves and the block that is open after it.
+fn call(
+    plan: &lus_backend::lower::externs::Plan,
+    function: &mut FunctionBuilder<'_>,
+    at: BlockId,
+    args: &[Vec<ValueId>],
+) -> (Vec<ValueId>, BlockId) {
+    let done = plan
+        .emit(function, at, args)
+        .unwrap_or_else(|error| panic!("the call is written: {error:?}"));
+    assert!(!done.ended);
+    (done.leaves, done.block)
+}
+
+/// One instruction that defines one value.
+fn one(function: &mut FunctionBuilder<'_>, op: Op) -> ValueId {
+    function.op(op).expect("an instruction")[0]
+}
+
+/// A program whose `main` goes through the rows of `bytes.lus`:
+///
+/// ```text
+/// cell: u64 = 0x0807060504030201;
+/// raw = bytes_of(cell.ref);
+/// second = value(raw[1]);                    // 2
+/// mut raw[0] = number(171);
+/// held = read(value_at(raw));                // 0x08070605040302AB
+/// copy_bytes(count = 8, source = raw, target = bytes_of(other.ref));
+/// freeze_bytes(count = 8, at = bytes_of(other.ref));
+/// there: Ref(u64) = cell.ref;                // an address in a cell,
+/// for i in 0..8 { back_raw[i] = there_raw[i] }   // copied byte by byte
+/// through = read(read(back.ref));            // and read through
+/// ```
+///
+/// The status is `second` and the low byte of what `other` holds, 173, or 1
+/// when the address that was copied byte by byte does not read what `cell`
+/// holds.
+fn bytes_program() -> Program {
+    let mut rows = Rows::new();
+    let plans = BytePlans::new(&mut rows);
+    let builder = rows.table.builder_mut();
+    let exit = builder
+        .symbol("exit", vec![CType::Int], None)
+        .expect("exit is declared");
+    let ctor = |name: &str| CtorDef {
+        name: name.to_string(),
+        fields: Vec::new(),
+    };
+    let same = builder
+        .variant("Same", vec![ctor("yes"), ctor("no")])
+        .expect("a variant");
+    let main = builder
+        .declare_function("main", Vec::new())
+        .expect("main is declared");
+    let mut function = builder.function(main).expect("main opens");
+    let f = &mut function;
+    let (mut at, _) = f.block(&[]).expect("an entry");
+    let word = Lay::Leaf(Ty::I64);
+    let load = |f: &mut FunctionBuilder<'_>, from: ValueId, ty: Ty| {
+        one(
+            f,
+            Op::Load {
+                from,
+                ty,
+                volatile: false,
+            },
+        )
+    };
+    let store = |f: &mut FunctionBuilder<'_>, to: ValueId, value: ValueId| {
+        f.op(Op::Store {
+            to,
+            value,
+            volatile: false,
+        })
+        .expect("a store");
+    };
+    let cell = one(f, Op::Slot(word.clone()));
+    let other = one(f, Op::Slot(word.clone()));
+    let start = one(f, Op::ConstI64(0x0807_0605_0403_0201));
+    store(f, cell, start);
+    let none = Vec::new();
+    // raw = bytes_of(cell.ref): the same address.
+    let (raw, _) = call(&plans.bytes_of, f, at, &[none.clone(), vec![cell]]);
+    assert_eq!(raw, vec![cell]);
+    // second = value(raw[1]).
+    let index = one(f, Op::ConstI64(1));
+    let args = [
+        none.clone(),
+        none.clone(),
+        raw.clone(),
+        none.clone(),
+        none.clone(),
+        vec![index],
+        none.clone(),
+        none.clone(),
+        none.clone(),
+    ];
+    let (byte, _) = call(&plans.read_at, f, at, &args);
+    let (second, _) = call(&plans.value, f, at, &[byte]);
+    let second = one(f, Op::Widen { a: second[0] });
+    // mut raw[0] = number(171).
+    let wide = one(f, Op::ConstI64(171));
+    let narrow = one(f, Op::Narrow { a: wide });
+    let (byte, _) = call(&plans.number, f, at, &[vec![narrow]]);
+    let first = one(f, Op::ConstI64(0));
+    let set = |index: ValueId, raw: &[ValueId], byte: &[ValueId]| {
+        [
+            Vec::new(),
+            Vec::new(),
+            raw.to_vec(),
+            Vec::new(),
+            vec![index],
+            Vec::new(),
+            Vec::new(),
+            byte.to_vec(),
+        ]
+    };
+    call(&plans.set_at, f, at, &set(first, &raw, &byte));
+    // held = read(value_at(raw)).
+    let (back, _) = call(&plans.value_at, f, at, &[none.clone(), raw.clone()]);
+    assert_eq!(back, vec![cell]);
+    let held = load(f, back[0], Ty::I64);
+    // copy_bytes(count = 8, source = raw, target = bytes_of(other.ref)).
+    let (other_raw, _) = call(&plans.bytes_of, f, at, &[none.clone(), vec![other]]);
+    let count = one(f, Op::ConstI64(8));
+    let args = [
+        none.clone(),
+        vec![count],
+        none.clone(),
+        none.clone(),
+        none.clone(),
+        none.clone(),
+        raw.clone(),
+        other_raw.clone(),
+        none.clone(),
+        none.clone(),
+    ];
+    call(&plans.copy_bytes, f, at, &args);
+    // freeze_bytes(count = 8, at = bytes_of(other.ref)): a loop.
+    let args = [
+        none.clone(),
+        vec![count],
+        none.clone(),
+        none.clone(),
+        other_raw,
+        none.clone(),
+    ];
+    let (_, after) = call(&plans.freeze_bytes, f, at, &args);
+    assert_ne!(after, at);
+    at = after;
+    let copied = load(f, other, Ty::I64);
+    // An address in a cell, copied byte by byte into another cell.
+    let there = one(f, Op::Slot(Lay::Leaf(Ty::Ptr)));
+    let landed = one(f, Op::Slot(Lay::Leaf(Ty::Ptr)));
+    store(f, there, cell);
+    for number in 0..8 {
+        let index = one(f, Op::ConstI64(number));
+        let args = [
+            none.clone(),
+            none.clone(),
+            vec![there],
+            none.clone(),
+            none.clone(),
+            vec![index],
+            none.clone(),
+            none.clone(),
+            none.clone(),
+        ];
+        let (byte, _) = call(&plans.read_at, f, at, &args);
+        call(&plans.set_at, f, at, &set(index, &[landed], &byte));
+    }
+    let address = load(f, landed, Ty::Ptr);
+    let through = load(f, address, Ty::I64);
+    // The status.
+    let low = one(f, Op::Narrow { a: copied });
+    let low = one(f, Op::Widen { a: low });
+    let status = one(
+        f,
+        Op::Add {
+            a: second,
+            b: low,
+            no_wrap: false,
+        },
+    );
+    let agree = one(
+        f,
+        Op::Equal {
+            a: through,
+            b: held,
+            dec: same,
+        },
+    );
+    let (yes, _) = f.block(&[]).expect("a block");
+    let (no, _) = f.block(&[]).expect("a block");
+    f.at(at).expect("the block is open");
+    f.end(End::Switch {
+        on: agree,
+        arms: vec![(0, yes), (1, no)],
+    })
+    .expect("a switch");
+    for (block, status) in [(yes, Some(status)), (no, None)] {
+        f.at(block).expect("the block");
+        let status = match status {
+            Some(status) => status,
+            None => one(f, Op::ConstI64(1)),
+        };
+        f.op(Op::CallSymbol {
+            symbol: exit,
+            args: vec![CArg::Leaf(status)],
+        })
+        .expect("a call of exit");
+        f.end(End::Unreachable).expect("an end");
+    }
+    function.finish().expect("main is whole");
+    let mut table = rows.table;
+    table.builder_mut().set_main(main).expect("main is set");
+    let (_, builder) = table.into_parts();
+    let program = builder.finish().expect("the program is whole");
+    if let Err(found) = verify(&program) {
+        let lines: Vec<String> = found.iter().map(|error| error.describe(&program)).collect();
+        panic!("the program does not verify:\n{}", lines.join("\n"));
+    }
+    program
+}
+
+#[test]
+fn u8_and_byte_are_one_leaf_each_of_the_table_of_declared_types() {
+    let mut rows = Rows::new();
+    assert_eq!(rows.leaves("u8"), vec![Ty::I8]);
+    assert_eq!(rows.leaves("Byte"), vec![Ty::Byte]);
+    assert_eq!(rows.leaves("Ref(Byte)"), vec![Ty::Ptr]);
+}
+
+#[test]
+fn the_rows_of_bytes_give_the_same_interpreted_and_built() {
+    let program = bytes_program();
+    assert_eq!(ran_both_ways(&program, "bytes"), "exit 173\n");
+}
+
+#[test]
+fn each_row_of_bytes_is_what_the_table_says_of_it() {
+    let program = bytes_program();
+    let main = &program.functions[0];
+    let ops = ops_of(main);
+    let count = |is: &dyn Fn(&Op) -> bool| ops.iter().filter(|op| is(op)).count();
+    // `number` and `value` are one conversion each: once for the byte that
+    // is read and once for the one that is written.
+    assert_eq!(count(&|op| matches!(op, Op::NumberOf { .. })), 1);
+    assert_eq!(count(&|op| matches!(op, Op::ByteOf { .. })), 1);
+    // `copy_bytes` is one call of `memcpy`, with the target first.
+    let copies: Vec<&Op> = ops
+        .iter()
+        .filter(|op| {
+            matches!(op, Op::CallSymbol { symbol, .. }
+                if program.symbol(*symbol).is_some_and(|found| found.name == "memcpy"))
+        })
+        .collect();
+    assert_eq!(copies.len(), 1);
+    // `freeze_bytes` is a load, a `freeze` and a store, in a loop.
+    let turn = main
+        .blocks
+        .iter()
+        .find(|block| {
+            block
+                .insts
+                .iter()
+                .any(|inst| matches!(inst.op, Op::Freeze { .. }))
+        })
+        .expect("the turn of the loop");
+    let kinds: Vec<&str> = turn
+        .insts
+        .iter()
+        .map(|inst| match &inst.op {
+            Op::ElemAddr {
+                of: Lay::Leaf(Ty::Byte),
+                in_bounds: true,
+                ..
+            } => "address",
+            Op::Load { ty: Ty::Byte, .. } => "load",
+            Op::Freeze { .. } => "freeze",
+            Op::Store { .. } => "store",
+            Op::ConstI64(1) => "one",
+            Op::Add { no_wrap: true, .. } => "next",
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        vec!["address", "load", "freeze", "store", "one", "next"]
+    );
+    assert!(matches!(turn.end, End::Jump { .. }));
+    // A byte of the cell of an address is read and written as a byte: the
+    // loads and stores of the copy are of that type.
+    let byte_loads = count(&|op| matches!(op, Op::Load { ty: Ty::Byte, .. }));
+    assert_eq!(byte_loads, 1 + 1 + 8);
+}
+
+/// A `memcpy` whose target starts inside its source.
+const COPY_OVER_ITSELF: &str = "symbol memcpy(ptr, const ptr, i64) -> ptr
+
+function start() -> () {
+b0():
+    v0 = slot [i64; 2]
+    v1 = const 1
+    v2 = elemaddr v0, byte, v1
+    v3 = const 8
+    v4 = callsymbol memcpy(v2, v0, v3)
+    return
+}
+
+main = start
+";
+
+#[test]
+fn the_interpreter_refuses_a_memcpy_between_two_ranges_that_overlap() {
+    let program = read(COPY_OVER_ITSELF);
+    let found = run_with(&program, target(), Steps::DEFAULT, Strict::Yes);
+    assert!(
+        matches!(found, Err(InterpError::Overlap { size: 8, .. })),
+        "{found:?}"
+    );
 }

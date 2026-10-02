@@ -39,7 +39,7 @@ use crate::layout::Layouts;
 use crate::llvm::EmitError;
 use crate::llvm::text::Names;
 use crate::llvm::ty::{scalar_types, tag_text, variant_def};
-use crate::llvm::variant::{ADDRESS, BIT, Slots, WORD, slots_of, zero_of};
+use crate::llvm::variant::{ADDRESS, BIT, BYTE, OCTET, Slots, WORD, slots_of, zero_of};
 use crate::rir::{Program, Ty, VariantId};
 
 /// Where a load or a store stands: the labels it makes up for the blocks it
@@ -116,9 +116,15 @@ pub fn splits(program: &Program, layouts: &Layouts, ty: Ty) -> bool {
 }
 
 /// The LLVM type one scalar has in memory. A variant with no field is a word
-/// there, and an `i1` in registers when it has two constructors.
+/// there, and an `i1` in registers when it has two constructors; a number of
+/// eight bits and a byte are one byte there.
 fn memory_of(kind: &str) -> &'static str {
-    if kind == ADDRESS { ADDRESS } else { WORD }
+    match kind {
+        ADDRESS => ADDRESS,
+        OCTET => OCTET,
+        BYTE => BYTE,
+        _ => WORD,
+    }
 }
 
 /// What a load and a store of a whole type need: the program, its layout, and

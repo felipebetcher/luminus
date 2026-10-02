@@ -1,6 +1,8 @@
 variant Dec { yes; no; }
 variant OptionI64 { some(i64); none; }
+variant Small { number(i8); piece(byte); }
 layout Node = struct { i64, ptr }
+layout Raw = struct { i8, byte, [byte; 6], i64 }
 symbol puts(ptr) -> int
 symbol pair(i64) -> Node
 symbol take(Node)
@@ -46,6 +48,11 @@ b0(v0: ptr, v1: i64):
     v37 = offset v0, v36
     v38 = expose v37
     v39 = fromexposed v38
+    v40 = narrow v1
+    v41 = widen v40
+    v42 = byteof v40
+    v43 = numberof v42
+    v44 = freeze v42
     callsymbol take(Node{v2, v3})
     switch v16 { yes => b1, no => b2 }
 b1():

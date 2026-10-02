@@ -126,11 +126,13 @@ pub fn facts_of(of: &FactsOf<'_>) -> (FunctionFacts, Vec<(usize, Lay, bool)>) {
 // ---- the whole program -------------------------------------------------------
 
 /// The C symbols that return to their caller. `exit` does not.
-const RETURNS: [&str; 6] = ["puts", "putchar", "malloc", "realloc", "free", "memmove"];
+const RETURNS: [&str; 7] = [
+    "puts", "putchar", "malloc", "realloc", "free", "memmove", "memcpy",
+];
 
 /// The C symbols that free nothing. Any other may, since a symbol a program
 /// declares is C code the lowering cannot look into.
-const FREES_NOTHING: [&str; 5] = ["puts", "putchar", "malloc", "memmove", "exit"];
+const FREES_NOTHING: [&str; 6] = ["puts", "putchar", "malloc", "memmove", "memcpy", "exit"];
 
 /// What the blocks of one function call.
 struct Calls {

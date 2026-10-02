@@ -147,7 +147,7 @@ fn check_depth(lay: &Lay) -> Result<(), BuildError> {
 /// True when the text form can write this name: a letter or `_`, then letters,
 /// digits and `_`, and not one of the words that name a type.
 pub fn is_name(name: &str) -> bool {
-    if matches!(name, "i64" | "ptr" | "code" | "int") {
+    if matches!(name, "i64" | "i8" | "byte" | "ptr" | "code" | "int") {
         return false;
     }
     let mut bytes = name.bytes();
@@ -738,6 +738,11 @@ impl FunctionBuilder<'_> {
             | Op::Offset { .. }
             | Op::Expose { .. }
             | Op::FromExposed { .. }
+            | Op::Narrow { .. }
+            | Op::Widen { .. }
+            | Op::ByteOf { .. }
+            | Op::NumberOf { .. }
+            | Op::Freeze { .. }
             | Op::ThreadJoin { .. } => Ok(()),
             Op::ThreadCreate { entry, .. } => self.check_func(*entry),
             Op::AtomicExchange { dec, .. } => self.check_variant(*dec),
