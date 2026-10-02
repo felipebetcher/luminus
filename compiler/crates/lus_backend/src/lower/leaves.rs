@@ -80,7 +80,7 @@ use lus_core::value::{Elim, Env, Head, Value};
 
 use super::erase::{Field, Presence, is_type_or_family, open_fields};
 use super::facts::LeafFact;
-use super::names::rewrite;
+use super::names::{file_and_name, rewrite};
 use super::types::{TypeKeys, free_levels};
 use super::{NoLayout, TypeKey};
 use crate::rir::build::{BuildError, Builder};
@@ -288,7 +288,7 @@ impl Leaves {
             if !is_extern {
                 continue;
             }
-            if let Some(declared) = Declared::of_name(&global_name(id)) {
+            if let Some(declared) = Declared::of_name(file_and_name(&global_name(id))) {
                 self.declared.insert(id, declared);
             }
         }

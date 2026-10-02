@@ -3,6 +3,8 @@
 //! and without them (`--no-attributes`), on this machine's target, and run.
 //! Every program is given `std/` and `examples/` as roots, so it may import
 //! the library and the whole programs of the repository.
+//! A case may be one of those whole programs: `NAME.example` holds its path
+//! from the repository root, and the program is built from where it is.
 //! What it prints and the status it ends with are its `NAME.expected`. What
 //! `lus dump rir` prints of it is its `NAME.rir`.
 //!
@@ -40,16 +42,30 @@ fn cases_dir() -> PathBuf {
     repo_root().join("compiler").join("tests").join("build")
 }
 
+/// The path of the whole program a case names, when `NAME.example` is there:
+/// its one line, from the repository root.
+fn example_of(name: &str) -> Option<PathBuf> {
+    let named = fs::read_to_string(cases_dir().join(format!("{name}.example"))).ok()?;
+    Some(repo_root().join(named.trim()))
+}
+
 /// The name of every program, in order, and none when the folder is not
-/// there.
+/// there: a folder with a `main.lus`, or a `NAME.example`.
 fn cases() -> Vec<String> {
     let Ok(listing) = fs::read_dir(cases_dir()) else {
         return Vec::new();
     };
     let mut found: Vec<String> = listing
         .filter_map(Result::ok)
-        .filter(|entry| entry.path().join("main.lus").is_file())
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter_map(|entry| {
+            let path = entry.path();
+            if path.join("main.lus").is_file() {
+                return Some(entry.file_name().to_string_lossy().into_owned());
+            }
+            let is_example = path.extension().is_some_and(|ext| ext == "example");
+            let stem = path.file_stem().filter(|_| is_example)?;
+            Some(stem.to_string_lossy().into_owned())
+        })
         .collect();
     found.sort();
     found
@@ -57,9 +73,8 @@ fn cases() -> Vec<String> {
 
 /// The file of a program, as the command is given it.
 fn main_of(name: &str) -> String {
-    cases_dir()
-        .join(name)
-        .join("main.lus")
+    example_of(name)
+        .unwrap_or_else(|| cases_dir().join(name).join("main.lus"))
         .to_string_lossy()
         .into_owned()
 }

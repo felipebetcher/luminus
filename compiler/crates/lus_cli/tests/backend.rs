@@ -1,0 +1,182 @@
+//! `examples/binary_search.lus` from its source to a program that runs.
+//!
+//! The path is this test's own: the modules, the elaborator and the passes
+//! over the core, as `lus build` runs them, then the lowering, the LLVM IR
+//! and `clang`. The second check of the definitions is not on it, so the test
+//! says what the backend makes of a program the checker accepts, whatever
+//! the state of that second check.
+
+use std::fs;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use lus_backend::driver::{BuildJob, Clang, OptLevel, run};
+use lus_backend::layout::Target;
+use lus_backend::llvm::{EmitOptions, emit_for};
+use lus_backend::lower::{Entries, Exported, lower_entries};
+use lus_backend::rir::Program;
+use lus_core::ids::{GlobalId, Name};
+use lus_elab::{DiskFiles, collect, elaborate, load};
+use lus_testkit::{repo_root, with_big_stack};
+
+/// The time the program gets before it is killed.
+const LIMIT: Duration = Duration::from_secs(20);
+
+/// A fresh directory of this test, under the one Cargo gives the test binary.
+fn scratch(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("backend")
+        .join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir)
+        .unwrap_or_else(|error| panic!("cannot make {}: {error}", dir.display()));
+    dir
+}
+
+/// The runtime IR of an example, lowered from its `main` for this target.
+/// The file is elaborated and checked from source, and any error of the
+/// checker or of the lowering fails the test with what it says.
+fn lowered(example: &str, target: Target) -> Program {
+    let root = repo_root();
+    let roots = vec![
+        (
+            "std".to_string(),
+            root.join("std").to_string_lossy().into_owned(),
+        ),
+        (
+            "examples".to_string(),
+            root.join("examples").to_string_lossy().into_owned(),
+        ),
+    ];
+    let asked = root
+        .join("examples")
+        .join(format!("{example}.lus"))
+        .to_string_lossy()
+        .into_owned();
+    let mut session = load(&DiskFiles, &roots, std::slice::from_ref(&asked));
+    collect(&mut session);
+    assert!(session.input_errors().is_empty(), "{example} was not read");
+    let mut run = elaborate(&session);
+    let passes = lus_elab::passes::run(&mut run);
+    let said: Vec<String> = session
+        .diagnostics()
+        .iter()
+        .chain(run.diagnostics())
+        .chain(&passes)
+        .map(|diag| format!("{diag:?}"))
+        .collect();
+    assert!(said.is_empty(), "{}", said.join("\n"));
+    assert!(run.not_checked().is_empty(), "a definition was not checked");
+
+    let module = session
+        .modules()
+        .iter()
+        .find(|module| session.path_of(module.id) == asked)
+        .unwrap_or_else(|| panic!("{asked} is not a module of the run"));
+    let main = run
+        .definitions()
+        .iter()
+        .find(|defined| defined.module == module.id && run.ctx().text_of(defined.name) == "main")
+        .map(|defined| defined.global)
+        .unwrap_or_else(|| panic!("{example} has no `main`"));
+
+    let signature = run.ctx().cx().signature();
+    let mut qualified = vec![String::new(); signature.global_count() as usize];
+    for declared in run.declared() {
+        let module = session.name_of(declared.module);
+        for index in declared.globals.0..declared.globals.1 {
+            let bare = signature
+                .global(GlobalId::new(index))
+                .map_or_else(String::new, |decl| run.ctx().text_of(decl.name));
+            if let Some(slot) = qualified.get_mut(index as usize) {
+                *slot = format!("{module}.{bare}");
+            }
+        }
+    }
+    let global_name = move |id: GlobalId| {
+        qualified
+            .get(id.index() as usize)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let texts = run.ctx().name_texts().to_vec();
+    let names = move |name: Name| {
+        texts
+            .get(name.0 as usize)
+            .cloned()
+            .unwrap_or_else(|| "_".to_string())
+    };
+    let info = run.check_info().clone();
+    // The `pub` definitions of the file are C symbols (`lang.md` 5), as they
+    // are when the command builds it.
+    let public: Vec<(GlobalId, String)> = run
+        .definitions()
+        .iter()
+        .filter(|defined| defined.module == module.id)
+        .filter(|defined| {
+            session
+                .items(module.id)
+                .get(defined.item.index as usize)
+                .is_some_and(|item| item.is_pub)
+        })
+        .map(|defined| (defined.global, run.ctx().text_of(defined.name)))
+        .collect();
+    let exports: Vec<Exported<'_>> = public
+        .iter()
+        .map(|(global, name)| Exported {
+            global: *global,
+            name,
+        })
+        .collect();
+    let entries = Entries {
+        main: Some(main),
+        exports: &exports,
+        ..Entries::default()
+    };
+    let (cx, levels) = run.ctx_mut().core_mut();
+    match lower_entries(cx, levels, &info, &names, &global_name, entries, target) {
+        Ok((program, _)) => program,
+        Err(errors) => {
+            let said: Vec<String> = errors.iter().map(|error| format!("{error:?}")).collect();
+            panic!("{example} was not lowered:\n{}", said.join("\n"))
+        }
+    }
+}
+
+#[test]
+fn binary_search_finds_two_and_not_five_and_exits_with_the_index() {
+    let Some(target) = Target::host() else {
+        // No program runs on a machine that is neither of the two targets.
+        return;
+    };
+    let clang = match Clang::find() {
+        Ok(clang) => clang,
+        Err(error) => panic!("{error}"),
+    };
+    let program = with_big_stack(move || lowered("binary_search", target));
+    let dir = scratch("binary_search");
+    for facts in [true, false] {
+        let ir = emit_for(&program, target, EmitOptions { facts }, clang.dialect())
+            .unwrap_or_else(|error| panic!("no LLVM IR (facts: {facts}): {error}"));
+        let out = dir.join(if facts { "facts" } else { "no-facts" });
+        let job = BuildJob {
+            ir: &ir,
+            extra_c: &[],
+            out: out.clone(),
+            target,
+            opt: OptLevel::O2,
+            object_only: false,
+        };
+        if let Err(error) = clang.build(&job) {
+            panic!("clang refused the IR (facts: {facts}): {error}");
+        }
+        let ran = run(&out, LIMIT).unwrap_or_else(|error| panic!("did not run: {error}"));
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout),
+            "2 is found\n5 is not found\n",
+            "facts: {facts}"
+        );
+        // The status is the index the search found 2 at.
+        assert_eq!(ran.status, Some(2), "facts: {facts}");
+    }
+}

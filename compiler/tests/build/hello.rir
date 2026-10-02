@@ -1,0 +1,14 @@
+symbol puts(const ptr) -> int
+string s0 = "hello"
+string s1 = "world"
+
+function examples_dhello_dmain() -> () total {
+b0():
+    v0 = string s0
+    v1 = callsymbol puts(v0)
+    v2 = string s1
+    v3 = callsymbol puts(v2)
+    return
+}
+
+main = examples_dhello_dmain

@@ -144,6 +144,7 @@ use lus_core::value::Value;
 use super::body::memory::{Access, LeafPaths, is_unaligned, leaf_paths};
 use super::erase::{Presence, open_fields};
 use super::leaves::{IntegerKey, LeafError, Leaves, integer_key};
+use super::names::file_and_name;
 use super::{LowerError, NoLayout};
 use crate::rir::build::{BuildError, Builder, FunctionBuilder, is_name};
 use crate::rir::verify::crosses;
@@ -705,7 +706,8 @@ impl Externs {
             if !is_extern {
                 continue;
             }
-            let name = global_name(id);
+            let qualified = global_name(id);
+            let name = file_and_name(&qualified);
             if let Some(row) = Row::all().find(|row| row.qualified_name() == name) {
                 rows.insert(id, row);
             }
