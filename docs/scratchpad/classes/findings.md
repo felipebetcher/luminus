@@ -518,6 +518,18 @@ The library states these, and the model proves another statement or none:
   from an invariant of the memory kept by each step. Sizes still count
   cells of words: the bound is stated so that the change of unit is one
   definition.
+- **Bytes, the allocation step was stopped half way** when the model was
+  put behind the slices; `model-alloc-draft.patch` in this folder is its
+  diff, which does not build past `lifting.v`. What it settled: a map
+  beside the state makes `addr l` no function of `l`, so the number
+  operators stop being pure and every statement over `addr l` needs a
+  ghost fact; instead `place` stays a function of the block id that is not
+  injective, `16 * (1 + (b - 1) mod (2^60 - 1))`, so a number is chosen by
+  choosing a fresh block that has it, and a freed number is given again.
+  `addr l` counts bytes through `cell_size`; `with_address` asks an
+  aligned number; `AllocFailS` is the last constructor; `new` retries on
+  zero so its callers keep their statements. `wp_addr_live` fails where a
+  wand is held at a view.
 - **Bytes** are not in the machine: the cell of ORC11 becomes the byte, an
   access that is not atomic is a program over byte accesses, and an atomic
   access of 2, 4 or 8 bytes is one step over that many cells with one stamp
