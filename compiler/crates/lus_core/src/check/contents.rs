@@ -3168,11 +3168,8 @@ impl Walk<'_, '_> {
 
     /// `nat(i)` of a `u64` index that runs.
     fn nat_index(&self, index: &Value) -> Result<Value, CoreError> {
-        let builtins = self.cx.signature().builtins();
-        match builtins.nat_of_u64 {
-            Some(nat) => self.call(Some(nat), vec![index.clone()]),
-            None => Ok(index.clone()),
-        }
+        let number = crate::integer::nat_at(self.cx, crate::integer::IntegerType::U64, index, 0)?;
+        Ok(number.unwrap_or_else(|| index.clone()))
     }
 
     /// What a full content holds: `v` of `.Init(v)`, or the items of the

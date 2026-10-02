@@ -18,6 +18,7 @@ use crate::arith::rational::Rational;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, Mark, MatchId, MetaId, Name};
 use crate::ids::{Ix, PlaceId, TelescopeId, TermId};
+use crate::integer::{IntegerType, Operation, Width, literal_of};
 use crate::meta::MetaStore;
 use crate::nat::{self, BigUint};
 use crate::signature::Signature;
@@ -1470,12 +1471,6 @@ fn builtin_call(
         };
         Ok(number_of(cx, right.clone(), depth)?.map(|right| (left, right)))
     };
-    let one = |cx: &Cx| -> Result<Option<Value>, CoreError> {
-        let [only] = args else {
-            return Ok(None);
-        };
-        Ok(Some(force_at(cx, only.clone(), depth)?))
-    };
     if builtins.add == Some(id) {
         return Ok(two(cx)?.map(|(left, right)| Value::Nat(nat::add(&left, &right))));
     }
@@ -1496,11 +1491,35 @@ fn builtin_call(
             .and_then(|width| nat::pow2(&width))
             .map(Value::Nat));
     }
-    if builtins.nat_of_u64 == Some(id) {
-        return Ok(match one(cx)? {
-            Some(Value::U64(value)) => Some(Value::Nat(BigUint::from(value))),
-            _ => None,
-        });
+    // `nat(x)` and `int(x)` of a literal are that literal as a `Nat` and as
+    // an `Int` (`lang.md` 2.11). The literal is the last argument: the keys
+    // of its type come before it, and it carries them itself.
+    if builtins.nat_of_u64 == Some(id) || builtins.int_of == Some(id) {
+        let Some(last) = args.last() else {
+            return Ok(None);
+        };
+        let forced = force_at(cx, last.clone(), depth)?;
+        let Some((ty, bits)) = literal_of(&forced) else {
+            return Ok(None);
+        };
+        let (negative, magnitude) = ty.number_of(bits);
+        if builtins.nat_of_u64 == Some(id) {
+            return Ok(match ty.sign {
+                crate::integer::Sign::Unsigned => Some(Value::Nat(BigUint::from(magnitude))),
+                crate::integer::Sign::Signed => None,
+            });
+        }
+        // Every integer has one spelling: `.NonNeg(n)`, and `.Neg(n - 1)`
+        // for `-n`.
+        let (Some(non_neg), Some(neg)) = (builtins.non_neg, builtins.neg) else {
+            return Ok(None);
+        };
+        let (ctor, field) = match negative {
+            true => (neg, magnitude.saturating_sub(1)),
+            false => (non_neg, magnitude),
+        };
+        let field = Value::Nat(BigUint::from(field));
+        return Ok(Some(Value::Ctor(ctor, Args::from(vec![field]))));
     }
     if builtins.part_sum == Some(id) || builtins.part_of == Some(id) {
         let [left, right] = args else {
@@ -1567,6 +1586,13 @@ fn machine_call(
 ) -> Result<Option<Value>, CoreError> {
     let builtins = cx.signature.builtins();
     let is = |slot: Option<GlobalId>| slot == Some(id);
+    let operation = Operation::ALL
+        .into_iter()
+        .zip(builtins.operations)
+        .find(|(_, slot)| is(*slot));
+    if let Some((operation, _)) = operation {
+        return operation_call(cx, id, operation, args, depth);
+    }
     if !(is(builtins.add_u64)
         || is(builtins.sub_u64)
         || is(builtins.half_u64)
@@ -1632,6 +1658,103 @@ fn machine_call(
         return decision(cx, id, args, proof, depth);
     }
     checked_sum(cx, id, args, a.checked_add(b), depth)
+}
+
+/// The equation of an operation an operator stands for, at the type of its
+/// operands (`lang.md` 2.11 and 2.12): on two literals of one integer type
+/// it is the value the operation gives, with `.Refl` for its equation, or
+/// the side of the `Dec` a comparison decides.
+///
+/// The arguments are the sign, the width, the two operands, and then what
+/// the operation owes, which is never read. Where what is owed does not
+/// hold, a result that does not fit, a divisor that is zero, a count that
+/// is not below the width, no rule fires and the call stays stuck.
+fn operation_call(
+    cx: &Cx,
+    id: GlobalId,
+    operation: Operation,
+    args: &[Value],
+    depth: u32,
+) -> Result<Option<Value>, CoreError> {
+    let (Some(a), Some(b)) = (args.get(2), args.get(3)) else {
+        return Ok(None);
+    };
+    let a = force_at(cx, a.clone(), depth)?;
+    let b = force_at(cx, b.clone(), depth)?;
+    let (Some((ty, a_bits)), Some((other, b_bits))) = (literal_of(&a), literal_of(&b)) else {
+        return Ok(None);
+    };
+    if ty != other {
+        return Ok(None);
+    }
+    let number = |bits: u64| -> i128 {
+        let (negative, magnitude) = ty.number_of(bits);
+        match negative {
+            true => -i128::from(magnitude),
+            false => i128::from(magnitude),
+        }
+    };
+    let (x, y) = (number(a_bits), number(b_bits));
+    let equations = cx.signature.builtins().equations;
+    // A number as a literal of the type, when the type holds it.
+    let fitted = |value: Option<i128>| -> Option<u64> {
+        let value = value?;
+        let magnitude = BigUint::from(value.unsigned_abs());
+        ty.bits_of(value < 0, &magnitude)
+    };
+    // The count of a shift, when it is not below zero and is below the
+    // width.
+    let count = u32::try_from(y).ok().filter(|by| *by < ty.width.bits());
+    let bits = match operation {
+        Operation::Lt => {
+            let proof = match x < y {
+                true => Proof::Held(equations.lt_yes),
+                false => Proof::Refuted(equations.lt_no),
+            };
+            return decision(cx, id, args, proof, depth);
+        }
+        Operation::Eq => {
+            let proof = match x == y {
+                true => Proof::Same,
+                false => Proof::Refuted(equations.eq_no),
+            };
+            return decision(cx, id, args, proof, depth);
+        }
+        Operation::Add => fitted(x.checked_add(y)),
+        Operation::Sub => fitted(x.checked_sub(y)),
+        Operation::Mul => fitted(x.checked_mul(y)),
+        // The division of the machine: the quotient is rounded towards
+        // zero, and the remainder has the sign of the dividend. The lowest
+        // value by `-1` has no quotient in the type.
+        Operation::Div => fitted(x.checked_div(y)),
+        Operation::Rem => match fitted(x.checked_div(y)) {
+            Some(_) => fitted(x.checked_rem(y)),
+            None => None,
+        },
+        Operation::And => Some(a_bits & b_bits),
+        Operation::Or => Some(a_bits | b_bits),
+        Operation::Xor => Some(a_bits ^ b_bits),
+        // The bits a shift left pushes past the width are lost.
+        Operation::Shl => count.map(|by| {
+            let mask = match ty.width {
+                Width::W64 => u64::MAX,
+                width => (1u64 << width.bits()) - 1,
+            };
+            (a_bits << by) & mask
+        }),
+        // A shift right is the quotient by `pow2` of the count, rounded
+        // down, which keeps the sign.
+        Operation::Shr => count.and_then(|by| fitted(Some(x >> by))),
+    };
+    let Some(bits) = bits else {
+        return Ok(None);
+    };
+    let value = match ty == IntegerType::U64 {
+        true => Value::U64(bits),
+        false => Value::Integer(ty, bits),
+    };
+    let ty = result_type(cx, id, args, depth)?;
+    pair_with_refl(cx, &ty, value, depth)
 }
 
 /// What a `Dec` of an equation holds.

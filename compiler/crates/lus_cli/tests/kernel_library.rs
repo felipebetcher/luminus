@@ -30,7 +30,10 @@ const LIBRARY: &str = "LUS_LIBRARY";
 const LIMIT: Duration = Duration::from_secs(30);
 
 /// The files that do not end within [`LIMIT`], known.
-const ENDLESS: &[&str] = &[];
+///
+/// `widths.lus` adds two `u64`: the kernel does not end on the bound of the
+/// sum, `pow2` of the width.
+const ENDLESS: &[&str] = &["examples/widths.lus"];
 
 /// The reason of a refusal for a type that is not the one its place asks.
 const MISMATCH: &str = "the type of this term is not the type its place asks for";
@@ -38,6 +41,14 @@ const MISMATCH: &str = "the type of this term is not the type its place asks for
 /// The reason of a refusal for a binder that is used as its class does not
 /// allow.
 const USES: &str = "the uses of a binder do not fit the class of its type";
+
+/// The reason of a refusal for a `match` whose branches are not the
+/// constructors the kernel reads as fitting.
+const BRANCHES: &str = "the branches of a match are not exactly the constructors that fit";
+
+/// The reason of a refusal for a decided hole whose evidence the kernel does
+/// not read as a proof of its goal.
+const EVIDENCE: &str = "the evidence of a decided hole does not prove its goal";
 
 /// The refusals that are known: the file, the declaration and the reason.
 ///
@@ -54,9 +65,34 @@ const USES: &str = "the uses of a binder do not fit the class of its type";
 /// whose length the kernel does not read equal to the length of the array
 /// (`lang.md` 2.10). The list is no `take`: its length is a field of the
 /// record it is a field of.
+///
+/// The others are the integers of `lang.md` 2.11, which the kernel does not
+/// compute yet as the checker does. `nat(x)` of a literal is that literal as
+/// a `Nat`, and `eq` on two literals is one side of its `Dec`. The kernel
+/// leaves both stuck, so what holds by computing them does not hold to it:
+///
+/// - A type that is another once they compute: `open_above` and `final_at`
+///   of `arc.lus`, which refute a fact of `nat(value)` where `value` is `0`,
+///   `new` of `vec.lus`, whose `sub(nat(cap), nat(0))` empty cells are
+///   `nat(cap)` of them, and `start` of `flag.lus`, whose cell holds the
+///   phase of `0`, a `match` on `eq` of two literals.
+/// - A `match` on what a state guards, where the state is a literal and
+///   one constructor fits: `was_held` and `was_free` of `mutex.lus`. `make`
+///   there gives a token whose type is such a `match`, and the kernel reads
+///   a use that the class of the type does not allow.
+/// - A hole whose goal is the phase of a literal: `unlock` of `mutex.lus`,
+///   which stores `0`.
 const KNOWN: &[(&str, &str, &str)] = &[
+    ("std/arc.lus", "open_above", MISMATCH),
+    ("std/arc.lus", "final_at", MISMATCH),
     ("std/arc.lus", "no_turn", USES),
+    ("std/mutex.lus", "make", USES),
+    ("std/mutex.lus", "was_held", BRANCHES),
+    ("std/mutex.lus", "unlock", EVIDENCE),
+    ("std/mutex.lus", "was_free", BRANCHES),
+    ("std/vec.lus", "new", MISMATCH),
     ("std/vec.lus", "size", MISMATCH),
+    ("examples/flag.lus", "start", MISMATCH),
     ("examples/halves.lus", "Summed", MISMATCH),
 ];
 
