@@ -132,7 +132,7 @@ pub fn part_literal(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<Optio
 /// cells, a list of length `n` (`lang.md` 2.10). `None` for any other type
 /// and where the program runs.
 pub fn content_of_array(ctx: &mut Ctx, expected: &Value) -> Elab<Option<(Value, Value)>> {
-    if ctx.position() != Position::Erased {
+    if !ctx.stands_erased() {
         return Ok(None);
     }
     let Value::Array(parts) = ctx.force(expected)? else {
@@ -151,7 +151,7 @@ pub fn content_of_array(ctx: &mut Ctx, expected: &Value) -> Elab<Option<(Value, 
 /// given where no array is asked: it is the list of the contents of its
 /// cells there (`lang.md` 2.10). A local that runs is no list.
 pub fn array_as_content(ctx: &mut Ctx, term: TermId, found: &Value) -> Elab<Option<Value>> {
-    if ctx.position() != Position::Erased {
+    if !ctx.stands_erased() {
         return Ok(None);
     }
     let Value::Array(parts) = ctx.force(found)? else {
@@ -3005,6 +3005,12 @@ pub fn pieces(
             }
         }
         base = field_base(&record);
+    }
+    // A request at the bytes of a cell takes the access to the cell as the
+    // access to its bytes, and a request at a cell whose bytes are held
+    // takes them as the access to the cell.
+    if let Some(kind) = crate::moves::bytes_move(ctx, &at, held)? {
+        return stop(kind);
     }
     // A request at a cell or at a range of an array cuts the access that
     // covers it, and a request at the array mends its pieces.

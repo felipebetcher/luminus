@@ -1307,6 +1307,12 @@ impl<'s> Ctx<'s> {
         }
     }
 
+    /// Whether a term here is erased: it stands in an erased position, or in
+    /// the body of an erased function, which is one (`lang.md` 1.1).
+    pub fn stands_erased(&self) -> bool {
+        self.position == Position::Erased || (!self.body_runs && !self.body_tracked)
+    }
+
     /// Says whether the body being elaborated is the body of a function
     /// that runs, and gives what was said before, which the caller puts
     /// back.

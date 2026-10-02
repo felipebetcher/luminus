@@ -178,6 +178,22 @@ pub enum Kind {
         /// The fact, which is a local.
         frozen: Token,
     },
+    /// The access to a cell is taken as the access to its bytes
+    /// (`lang.md` 4.6).
+    AsBytes {
+        /// The access to the cell.
+        token: Token,
+    },
+    /// The access to bytes is taken as the access to a cell over them.
+    AsValue {
+        /// The access to the bytes.
+        token: Token,
+        /// The type of the cell.
+        cell: Value,
+        /// The address of the cell where the bytes are at `bytes_of` of
+        /// it: the access is brought to it.
+        to: Option<Value>,
+    },
 }
 
 impl Move {
@@ -191,7 +207,9 @@ impl Move {
             | Kind::Gather { token }
             | Kind::ForgetCells { token }
             | Kind::CutRange { token, .. }
-            | Kind::CutCell { token, .. } => {
+            | Kind::CutCell { token, .. }
+            | Kind::AsBytes { token }
+            | Kind::AsValue { token, .. } => {
                 vec![token]
             }
             Kind::MendArray { .. } => Vec::new(),
@@ -341,6 +359,10 @@ fn make(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> Elab<Te
         }
         Kind::MendArray { at } => restore(ctx, made, at, 0, expected, body),
         Kind::Thaw { frozen } => thaw(ctx, made, frozen, expected, body),
+        Kind::AsBytes { token } => as_bytes(ctx, made, token, expected, body),
+        Kind::AsValue { token, cell, to } => {
+            as_value(ctx, made, token, (cell, to.as_ref()), expected, body)
+        }
     }
 }
 
@@ -3332,4 +3354,418 @@ fn same_cell(
     let head = ctx.add(Term::Global(cong), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&terms);
     Ok(Some(ctx.add(Term::App(head, range), origin)))
+}
+
+// ---- a cell and its bytes --------------------------------------------------------
+
+/// The type of the cell and the argument of an address written as a call
+/// of this function of `bytes.lus`: `T` and `at` of `bytes_of(at)`, `T` and
+/// `raw` of `value_at(raw)`.
+fn address_under(
+    ctx: &Ctx,
+    global: Option<lus_core::ids::GlobalId>,
+    at: &Value,
+) -> Elab<Option<(Value, Value)>> {
+    let Value::Rigid(Head::Global(id), spine) = ctx.force(at)? else {
+        return Ok(None);
+    };
+    Ok(match spine.as_slice() {
+        [lus_core::value::Elim::App(args)] if Some(id) == global => match args.as_ref() {
+            [cell, inner] => Some((cell.clone(), inner.clone())),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+/// The move that answers a request between a cell and its bytes
+/// (`lang.md` 4.6). A request at `bytes_of(at)`, or at a range or a cell of
+/// it, takes the access to the cell at `at` as the access to its bytes. A
+/// request at a cell whose bytes are held, at `value_at(raw)` or at the
+/// cell the bytes are `bytes_of`, takes them as the access to the cell:
+/// their pieces are mended first, and bytes that are `.Uninit` are spread.
+/// `Ok(None)` where no such move answers.
+pub fn bytes_move(ctx: &mut Ctx, at: &Value, held: &[Unused]) -> Elab<Option<Kind>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(access), Some(bytes_of)) = (builtins.access, builtins.bytes_of) else {
+        return Ok(None);
+    };
+    let asked = inside(ctx, at)?;
+    let mut tokens = Vec::new();
+    for token in held {
+        let Some(args) = arguments_of(ctx, &token.ty, access, 4)? else {
+            continue;
+        };
+        let [_, address, content, _] = args.as_slice() else {
+            continue;
+        };
+        let place = inside(ctx, address)?;
+        tokens.push((token, ctx.force(address)?, content.clone(), place));
+    }
+    if let Some((_, of)) = address_under(ctx, Some(bytes_of), &asked.root)? {
+        // The bytes, or pieces of them, are held already: what is asked of
+        // them is cut or mended as of any array.
+        for (_, _, _, place) in &tokens {
+            if crate::call::converts_as_is(ctx, &place.root, &asked.root)? {
+                return Ok(None);
+            }
+        }
+        for (token, address, _, _) in &tokens {
+            if crate::call::converts_as_is(ctx, address, &of)? {
+                return Ok(Some(Kind::AsBytes {
+                    token: Token::of(token),
+                }));
+            }
+        }
+        return Ok(None);
+    }
+    let over = address_under(ctx, builtins.value_at, at)?;
+    for (token, _, content, place) in &tokens {
+        let (cell, to) = match (&over, address_under(ctx, Some(bytes_of), &place.root)?) {
+            (Some((cell, raw)), _) if crate::call::converts_as_is(ctx, &place.root, raw)? => {
+                (cell.clone(), None)
+            }
+            (_, Some((cell, of))) if crate::call::converts_as_is(ctx, &of, at)? => {
+                (cell, Some(at.clone()))
+            }
+            _ => continue,
+        };
+        if place.steps > 0 {
+            return Ok(Some(Kind::MendArray {
+                at: place.root.clone(),
+            }));
+        }
+        if crate::memory::is_uninit(ctx, content)? {
+            return Ok(Some(Kind::Spread {
+                token: Token::of(token),
+            }));
+        }
+        return Ok(Some(Kind::AsValue {
+            token: Token::of(token),
+            cell,
+            to,
+        }));
+    }
+    Ok(None)
+}
+
+/// The access to a cell as the access to its bytes (`as_bytes` of
+/// `bytes.lus`), around what `body` makes. `placed` of `memory.lus` says
+/// first that the address of the cell is aligned for its type, and
+/// `aligned_bytes` states the same of the address of its bytes, so the
+/// way back finds its `Aligned` (`lang.md` 4.6).
+fn as_bytes(
+    ctx: &mut Ctx,
+    made: &Move,
+    token: &Token,
+    expected: &Value,
+    body: Rest<'_>,
+) -> Elab<TermId> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(access), Some(placed), Some(as_bytes), Some(aligned_bytes)) = (
+        builtins.access,
+        builtins.placed,
+        builtins.as_bytes,
+        builtins.aligned_bytes,
+    ) else {
+        return Err(made.error());
+    };
+    let origin = made.at;
+    let loc = ctx.loc(origin);
+    let (path, _, ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
+    let Some(args) = arguments_of(ctx, &ty, access, 4)? else {
+        return Err(made.error());
+    };
+    let [cell, at, _, _] = args.as_slice() else {
+        return Err(made.error());
+    };
+    let place = address_text(ctx, at);
+    let floor = ctx.request_floor();
+    let called = crate::call::apply_named(
+        ctx,
+        placed,
+        &[("access", Entry::Term(path, ty))],
+        origin,
+        "placed",
+    )?;
+    crate::tokens::settle_statement(ctx, floor)?;
+    crate::tokens::used_by(ctx, path, loc, "as_bytes");
+    let labels = vec![place.clone()];
+    let name = ctx.made_name(&format!("{place}.placed"));
+    with_tuple(
+        ctx,
+        (called.term, called.result),
+        name,
+        origin,
+        expected,
+        Some(&labels),
+        &mut |ctx, levels| {
+            let [held, aligned, ..] = levels.as_slice() else {
+                return Err(ElabError::Core(CoreError::Malformed));
+            };
+            let aligned_term = crate::memory::var(ctx, *aligned, origin)?;
+            let aligned_ty = local_type(ctx, *aligned)?;
+            let cell_ty = type_of(ctx, cell)?;
+            let at_ty = crate::memory::ref_of(ctx, cell.clone())?;
+            let entries = [
+                ("T", Entry::Term(ctx.quote(cell)?, cell_ty)),
+                ("at", Entry::Term(ctx.quote(at)?, at_ty)),
+                ("aligned", Entry::Term(aligned_term, aligned_ty)),
+            ];
+            let floor = ctx.request_floor();
+            let fact =
+                crate::call::apply_named(ctx, aligned_bytes, &entries, origin, "aligned_bytes")?;
+            crate::tokens::settle_statement(ctx, floor)?;
+            with_fact(ctx, (fact.term, fact.result), origin, &mut |ctx| {
+                let held_term = crate::memory::var(ctx, *held, origin)?;
+                let held_ty = local_type(ctx, *held)?;
+                let floor = ctx.request_floor();
+                let called = crate::call::apply_named(
+                    ctx,
+                    as_bytes,
+                    &[("access", Entry::Term(held_term, held_ty))],
+                    origin,
+                    "as_bytes",
+                )?;
+                crate::tokens::settle_statement(ctx, floor)?;
+                crate::tokens::used_by(ctx, held_term, loc, "as_bytes");
+                let text = format!("bytes_of({place})");
+                let labels = vec![text.clone()];
+                let name = ctx.made_name(&format!("{text}.bytes"));
+                with_tuple(
+                    ctx,
+                    (called.term, called.result),
+                    name,
+                    origin,
+                    expected,
+                    Some(&labels),
+                    &mut |ctx, _| body(ctx),
+                )
+            })
+        },
+    )
+}
+
+/// The access to bytes as the access to a cell of `cell` over them, around
+/// what `body` makes: `as_uninit` of `bytes.lus` where the bytes are all
+/// `.Uninit`, and `as_value` where they are not, which owes that they are
+/// `Valid` at the type. Each owes that the address is aligned for it
+/// (`lang.md` 4.6). Where the bytes are those of the cell at `to`, the
+/// access is brought to that address by the law `value_at_bytes_of`.
+fn as_value(
+    ctx: &mut Ctx,
+    made: &Move,
+    token: &Token,
+    (cell, to): (&Value, Option<&Value>),
+    expected: &Value,
+    body: Rest<'_>,
+) -> Elab<TermId> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(access), Some(as_value), Some(as_uninit)) =
+        (builtins.access, builtins.as_value, builtins.as_uninit)
+    else {
+        return Err(made.error());
+    };
+    let origin = made.at;
+    let loc = ctx.loc(origin);
+    let (path, _, ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
+    let Some(args) = arguments_of(ctx, &ty, access, 4)? else {
+        return Err(made.error());
+    };
+    let [bytes_ty, raw, content, _] = args.as_slice() else {
+        return Err(made.error());
+    };
+    let Some((byte, count)) = array_of(ctx, bytes_ty)? else {
+        return Err(made.error());
+    };
+    let empty = crate::memory::empty_cells(ctx, &byte, &count)?;
+    let nothing = match crate::memory::held_value(ctx, content)? {
+        Some(cells) => crate::call::converts_as_is(ctx, &cells, &empty)?,
+        None => false,
+    };
+    let (global, name) = match nothing {
+        true => (as_uninit, "as_uninit"),
+        false => (as_value, "as_value"),
+    };
+    let cell_ty = type_of(ctx, cell)?;
+    let mut entries = vec![
+        ("T", Entry::Term(ctx.quote(cell)?, cell_ty)),
+        ("access", Entry::Term(path, ty.clone())),
+    ];
+    if !nothing {
+        entries.push(("valid", owed_valid(ctx, cell, content, origin)?));
+    }
+    let floor = ctx.request_floor();
+    let called = match crate::call::apply_named(ctx, global, &entries, origin, name) {
+        Ok(called) => called,
+        // The bytes are not as many as the type has: the request has its
+        // error.
+        Err(ElabError::Mismatch(_)) => return Err(made.error()),
+        Err(other) => return Err(other),
+    };
+    crate::tokens::settle_statement(ctx, floor)?;
+    crate::tokens::used_by(ctx, path, loc, name);
+    let place = match to {
+        Some(to) => address_text(ctx, to),
+        None => {
+            let raw = address_text(ctx, raw);
+            format!("value_at({raw})")
+        }
+    };
+    let labels = vec![place.clone()];
+    let bound = ctx.made_name(&format!("{place}.{name}"));
+    with_tuple(
+        ctx,
+        (called.term, called.result),
+        bound,
+        origin,
+        expected,
+        Some(&labels),
+        &mut |ctx, levels| {
+            let (Some(to), [given]) = (to, levels.as_slice()) else {
+                return body(ctx);
+            };
+            // value_at(bytes_of(at)) is at.
+            let law = stated(
+                ctx,
+                builtins.value_at_bytes_of,
+                &[cell.clone(), to.clone()],
+                origin,
+            )?;
+            let given_term = crate::memory::var(ctx, *given, origin)?;
+            let given_ty = local_type(ctx, *given)?;
+            let Some(cast) = cast_token(
+                ctx,
+                origin,
+                given_term,
+                &given_ty,
+                (1, to),
+                Along::Argument(law.0),
+            )?
+            else {
+                return Err(made.error());
+            };
+            crate::tokens::used_by(ctx, given_term, loc, name);
+            bound_token(ctx, &place, cast, origin, &mut *body)
+        },
+    )
+}
+
+/// The `Valid(T, bytes)` that `as_value` owes (`lang.md` 3.5), as the
+/// entry of its call. A fact in scope of that type is the proof. With none,
+/// bytes that are not known to be full are no value of an integer type:
+/// LUS3005, with the bytes that no rule reads. The proof of any other
+/// `Valid` is not made here yet.
+fn owed_valid(ctx: &mut Ctx, cell: &Value, content: &Value, origin: Origin) -> Elab<Entry> {
+    let bytes = match held_value(ctx, content)? {
+        Some(bytes) => bytes,
+        None => content.clone(),
+    };
+    if let Some(valid) = ctx.cx().signature().builtins().valid {
+        let goal = applied(ctx, valid, vec![cell.clone(), bytes.clone()])?;
+        let locals: Vec<(Lvl, Value)> = ctx
+            .locals()
+            .iter()
+            .filter(|local| local.kind.binds())
+            .map(|local| (local.level, local.ty.clone()))
+            .collect();
+        for (level, ty) in locals.into_iter().rev() {
+            if crate::call::converts_as_is(ctx, &ty, &goal)? {
+                let term = crate::memory::var(ctx, level, origin)?;
+                return Ok(Entry::Term(term, ty));
+            }
+        }
+    }
+    let loc = ctx.loc(origin);
+    let shown = show(ctx, cell);
+    let integer = !matches!(
+        lus_core::integer::integer_at(ctx.cx(), cell, 0)?,
+        lus_core::integer::Integer::Other
+    );
+    if integer && let Some(why) = not_full(ctx, &bytes, 0)? {
+        let listed = show(ctx, &bytes);
+        return Err(ElabError::of(
+            Diagnostic::new(
+                codes::VALID_FAILS,
+                loc,
+                format!(
+                    "these bytes are not known to be a value of `{shown}`: {why}, and at an integer type every byte is full"
+                ),
+            )
+            .with_data("type", Data::str(shown))
+            .with_data("bytes", Data::str(listed)),
+        ));
+    }
+    Err(ElabError::not_built_yet(
+        loc,
+        &format!("a proof that bytes are `Valid` at `{shown}` where no fact in scope says so"),
+    ))
+}
+
+/// The first bytes of a list of contents that are not known to be full,
+/// as an error says it. `None` where every byte is full: a list of values
+/// read as contents, a list of full cells, and what is appended of such.
+fn not_full(ctx: &mut Ctx, bytes: &Value, rec: u32) -> Elab<Option<String>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let unknown = |ctx: &mut Ctx| {
+        let shown = show(ctx, bytes);
+        Ok(Some(format!("`{shown}` is not known to be full")))
+    };
+    if rec >= crate::path::MAX_PATH {
+        return unknown(ctx);
+    }
+    let next = rec.saturating_add(1);
+    // A function of the prelude over a content is read as it is written.
+    let folded =
+        lus_core::eval::force_at_with(ctx.cx(), bytes.clone(), 0, lus_core::eval::Unfolding::No)?;
+    let call = match &folded {
+        Value::Rigid(Head::Global(id), spine) => Some((*id, spine.clone())),
+        Value::Unfold(lus_core::value::UnfoldHead::Global(id), spine, _) => {
+            Some((*id, spine.clone()))
+        }
+        _ => None,
+    };
+    if let Some((id, spine)) = call
+        && let [lus_core::value::Elim::App(args)] = spine.as_slice()
+    {
+        if Some(id) == builtins.contents {
+            return Ok(None);
+        }
+        if Some(id) == builtins.append
+            && let [_, left, right] = args.as_ref()
+        {
+            return match not_full(ctx, left, next)? {
+                Some(why) => Ok(Some(why)),
+                None => not_full(ctx, right, next),
+            };
+        }
+        if Some(id) == builtins.replicate
+            && let [_, _, item] = args.as_ref()
+        {
+            if held_value(ctx, item)?.is_some() {
+                return Ok(None);
+            }
+            if is_uninit(ctx, item)? {
+                let shown = show(ctx, bytes);
+                return Ok(Some(format!("each byte of `{shown}` is `.Uninit`")));
+            }
+            return unknown(ctx);
+        }
+    }
+    match ctx.force(bytes)? {
+        Value::Ctor(id, _) if Some(id) == builtins.nil => Ok(None),
+        Value::Ctor(id, args) if Some(id) == builtins.cons => match args.as_ref() {
+            [_, head, tail] => {
+                if is_uninit(ctx, head)? {
+                    return Ok(Some("a byte is `.Uninit`".to_string()));
+                }
+                if held_value(ctx, head)?.is_none() {
+                    return unknown(ctx);
+                }
+                not_full(ctx, tail, next)
+            }
+            _ => unknown(ctx),
+        },
+        _ => unknown(ctx),
+    }
 }

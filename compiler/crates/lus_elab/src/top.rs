@@ -1371,6 +1371,20 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.memory", "apart_ranges", Builtin::Global(id)) => builtins.apart_ranges = Some(id),
         ("std.memory", "agree", Builtin::Global(id)) => builtins.agree = Some(id),
         ("std.memory", "below_frozen", Builtin::Global(id)) => builtins.below_frozen = Some(id),
+        ("std.memory", "placed", Builtin::Global(id)) => builtins.placed = Some(id),
+        // The address of the bytes of a cell and the moves between the
+        // access to a cell and the access to its bytes (`lang.md` 2.10 and
+        // 4.6).
+        ("std.bytes", "bytes_of", Builtin::Global(id)) => builtins.bytes_of = Some(id),
+        ("std.bytes", "value_at", Builtin::Global(id)) => builtins.value_at = Some(id),
+        ("std.bytes", "value_at_bytes_of", Builtin::Global(id)) => {
+            builtins.value_at_bytes_of = Some(id);
+        }
+        ("std.bytes", "aligned_bytes", Builtin::Global(id)) => builtins.aligned_bytes = Some(id),
+        ("std.bytes", "Valid", Builtin::Global(id)) => builtins.valid = Some(id),
+        ("std.bytes", "as_bytes", Builtin::Global(id)) => builtins.as_bytes = Some(id),
+        ("std.bytes", "as_value", Builtin::Global(id)) => builtins.as_value = Some(id),
+        ("std.bytes", "as_uninit", Builtin::Global(id)) => builtins.as_uninit = Some(id),
         // The type of an array, which the checker knows as it knows `Ref`
         // (`lang.md` 2.10).
         ("std.prelude", "Array", Builtin::Global(id)) => builtins.array = Some(id),

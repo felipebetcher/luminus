@@ -49,11 +49,17 @@ const CONST: &str = "a constant is not a value form its term computes to";
 /// list of literals, among other bindings: the kernel refuses a term there
 /// that it accepts where the binding stands alone in a function.
 ///
+/// `content_bytes` of `bytes.lus` is an erased function whose result is an
+/// `Array(Byte, size(T))`, and its last expression is a list under a binding
+/// of the fact that says its length: the kernel does not read the length of
+/// a list that stands under a binding (`lang.md` 2.10).
+///
 /// `drain` of `chain.lus` calls `pop` with `A = A`, the allocator it took as
 /// a key itself: the kernel does not read a key given a key as a value form
 /// (`lang.md` 2.15).
 const KNOWN: &[(&str, &str, &str)] = &[
     ("std/arc.lus", "no_turn", USES),
+    ("std/bytes.lus", "content_bytes", MISMATCH),
     ("std/chain.lus", "drain", CONST),
     ("examples/widths.lus", "main", MISMATCH),
 ];

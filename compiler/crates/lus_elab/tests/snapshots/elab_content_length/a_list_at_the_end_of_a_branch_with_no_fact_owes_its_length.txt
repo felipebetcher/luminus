@@ -1,0 +1,10 @@
+error[LUS3001]: an arithmetic hole fails: this list is given as the content of `Array(u64, n)` and owes that its length is `n`: its length is `length(cells_of(n, item))`, and these numbers break the equation
+ --> main.lus:9:23
+  |
+9 |         .Init(item) { cells_of(n, item) }
+  |                       ^^^^^^^^^^^^^^^^^
+  = goal: Eq(length(cells_of(n, item)), n)
+  = hypotheses: 
+  = counterexample: length(cells_of(n, item)) = 0, n = 1
+  = length: length(cells_of(n, item))
+  = owed: n

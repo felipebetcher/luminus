@@ -1,0 +1,7 @@
+extern cells_of : function (n: Nat, item: u64) -> List(Content(u64))
+roles cells_of(n positional, item positional)
+extern cells_len : function (n: Nat, item: u64) -> Eq(Nat, length(Content(u64), cells_of(n, item)), n)
+roles cells_len(n implicit, item positional)
+held : 0 function (n: Nat, content: Content(u64)) -> Array(u64, n)
+roles held(n implicit, content positional)
+held = function (n: Nat, content: Content(u64)) { match content as _ return Array(u64, n) { Uninit with (_: 0 Eq(Content(u64), content, Uninit(u64))) => [Uninit(u64); n], Init(item) with (_: 0 Eq(Content(u64), content, Init(u64, item))) => { long: Eq(Nat, length(Content(u64), cells_of(n, item)), n) = cells_len(n, item); cells_of(n, item); }, }; }

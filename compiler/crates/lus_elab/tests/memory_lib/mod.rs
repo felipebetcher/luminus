@@ -58,24 +58,31 @@ pub fn run(text: &str) -> Out {
 /// The same with more modules of the library beside the four: each is a
 /// path under `lib/` and its text.
 pub fn run_beside(beside: &[(&str, &str)], text: &str) -> Out {
-    let main = format!("{NAMES}{text}");
-    let beside: Vec<(String, String)> = beside
+    let mut library = vec![
+        ("lib/prelude.lus", PRELUDE),
+        ("lib/machine.lus", MACHINE),
+        ("lib/memory.lus", MEMORY),
+        ("lib/effects.lus", EFFECTS),
+    ];
+    library.extend(beside.iter().copied());
+    run_over(&library, &format!("{NAMES}{text}"))
+}
+
+/// Elaborates `main.lus` over these files of a library, each a path under
+/// `lib/` and its text, runs the passes over its core, and then the kernel
+/// when nothing was reported.
+pub fn run_over(library: &[(&str, &str)], main: &str) -> Out {
+    let main = main.to_string();
+    let library: Vec<(String, String)> = library
         .iter()
         .map(|(path, text)| (path.to_string(), text.to_string()))
         .collect();
     lus_testkit::with_big_stack(move || {
-        let mut files = vec![
-            ("lib/prelude.lus", PRELUDE),
-            ("lib/machine.lus", MACHINE),
-            ("lib/memory.lus", MEMORY),
-            ("lib/effects.lus", EFFECTS),
-            ("main.lus", main.as_str()),
-        ];
-        files.extend(
-            beside
-                .iter()
-                .map(|(path, text)| (path.as_str(), text.as_str())),
-        );
+        let mut files: Vec<(&str, &str)> = library
+            .iter()
+            .map(|(path, text)| (path.as_str(), text.as_str()))
+            .collect();
+        files.push(("main.lus", main.as_str()));
         let session = elab_lib::session(&files);
         let phase_one: Vec<String> = session
             .diagnostics()
@@ -163,7 +170,7 @@ pub fn run_beside(beside: &[(&str, &str)], text: &str) -> Out {
 }
 
 /// Where the snapshots of one test file live.
-fn snapshot_path(file: &str, name: &str) -> PathBuf {
+pub fn snapshot_path(file: &str, name: &str) -> PathBuf {
     repo_root()
         .join("compiler/crates/lus_elab/tests/snapshots")
         .join(file)

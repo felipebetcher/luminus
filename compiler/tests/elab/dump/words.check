@@ -1,18 +1,8 @@
 exit 1
-error[LUS2024]: an unknown constructor: `.Uninit` stands where `Byte` is expected, which has no constructors
-  --> std/bytes.lus:70:21
+error[LUS4005]: a read of a cell that is not full: `raw[..]` is not known to be full
+  --> examples/words.lus:30:29
    |
-70 |         .Uninit { [.Uninit; size(T)] }
-   |                     ^^^^^^
-   = name: Uninit
-   = expected: Byte
-   = constructors: 
-
-error[LUS4018]: there is no access here: no `memory.Access(bytes.bytes_of(at = word'1.ref), _)` is in scope for `access`
-  --> examples/words.lus:28:16
-   |
-28 |     (values) = bytes.freeze_bytes(count = 8, at = raw);
-   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = binder: access
-   = request: memory.Access(bytes.bytes_of(at = word'1.ref), _)
-2 errors
+30 |     first = bytes.value(b = raw[0]);
+   |                             ^^^^^^
+   = path: raw[..]
+1 error

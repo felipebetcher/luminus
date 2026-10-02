@@ -133,3 +133,57 @@ fn an_erased_array_in_a_tuple_type_owes_nothing() {
         &[],
     );
 }
+
+/// What a list of contents is built from, and the law of its length.
+const CELLS_OF: &str = "\
+pub extern cells_of: function (n: Nat, item: u64) -> List(Content(u64));\n\
+pub extern cells_len: function (n: Nat, item: u64) -> Eq(length(cells_of(n, item)), n);\n";
+
+/// The body of an erased function is an erased position (`lang.md` 1.1), so
+/// an `Array(T, n)` it gives is the list of its contents. The value of a
+/// `match` is that of a branch and the value of a block is its last
+/// expression: the list is given there, and owes its length with the facts
+/// in scope there.
+#[test]
+fn a_list_at_the_end_of_a_branch_owes_its_length_there() {
+    passes(
+        "a_list_at_the_end_of_a_branch_owes_its_length_there",
+        &format!(
+            "{CELLS_OF}\
+             pub held = 0 function (n: Nat, content: Content(u64)) -> Array(u64, n) {{\n\
+             \x20   match content {{\n\
+             \x20       .Uninit {{ [.Uninit; n] }}\n\
+             \x20       .Init(item) {{\n\
+             \x20           long = cells_len(item, n = n);\n\
+             \x20           cells_of(n, item)\n\
+             \x20       }}\n\
+             \x20   }}\n\
+             }};\n"
+        ),
+        &["Mismatch at `long = cells_len(item, n = n);`"],
+    );
+}
+
+/// With no fact in scope at the end of the branch, the length is owed.
+#[test]
+fn a_list_at_the_end_of_a_branch_with_no_fact_owes_its_length() {
+    let out = fails(
+        "a_list_at_the_end_of_a_branch_with_no_fact_owes_its_length",
+        "LUS3001",
+        &format!(
+            "{CELLS_OF}\
+             pub held = 0 function (n: Nat, content: Content(u64)) -> Array(u64, n) {{\n\
+             \x20   match content {{\n\
+             \x20       .Uninit {{ [.Uninit; n] }}\n\
+             \x20       .Init(item) {{ cells_of(n, item) }}\n\
+             \x20   }}\n\
+             }};\n"
+        ),
+    );
+    assert!(
+        out.text
+            .contains("owes that its length is `n`: its length is `length(cells_of(n, item))`"),
+        "{}",
+        out.text
+    );
+}

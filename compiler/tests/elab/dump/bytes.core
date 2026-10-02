@@ -13,6 +13,7 @@ extern bytes_len erased : function (T: Type, item: T) -> Eq(Nat, length(Content(
 roles bytes_len(T implicit, item positional)
 content_bytes erased : 0 function (T: Type, content: Content(T)) -> Array(Byte, size(T))
 roles content_bytes(T implicit, content positional)
+content_bytes = function (T: Type, content: Content(T)) { match content as _ return Array(Byte, size(T)) { Uninit with (_: 0 Eq(Content(T), content, Uninit(T))) => [Uninit(Byte); size(T)], Init(item) with (_: 0 Eq(Content(T), content, Init(T, item))) => { long: Eq(Nat, length(Content(Byte), to_bytes(T, item)), size(T)) = bytes_len(T, item); to_bytes(T, item); }, }; }
 extern Valid : function (T: Type, bytes: List(Content(Byte))) -> 0 Type
 roles Valid(T positional, bytes positional)
 extern from_bytes erased : 0 function (T: Type, bytes: List(Content(Byte)), valid: Valid(T, bytes)) -> T

@@ -1,10 +1,10 @@
 exit 1
-error[LUS2024]: an unknown constructor: `.Uninit` stands where `Byte` is expected, which has no constructors
-  --> std/bytes.lus:70:21
+error[LUS7001]: the kernel refuses a definition the checker accepted: the type of this term is not the type its place asks for
+  --> std/bytes.lus:72:13
    |
-70 |         .Uninit { [.Uninit; size(T)] }
-   |                     ^^^^^^
-   = name: Uninit
-   = expected: Byte
-   = constructors: 
+72 |             long = bytes_len(item);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^
+   = definition: std.bytes.content_bytes
+note: this is a bug in the compiler: the file that shows it is worth reporting
+  --> std/bytes.lus:68:5
 1 error

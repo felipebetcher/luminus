@@ -82,7 +82,7 @@ const STILL_REPORTS: &[(&str, &[Owed])] = &[
             ("LUS3001", "std/arc.lus:1280"),
         ],
     ),
-    ("bytes", &[("LUS2024", "std/bytes.lus:70")]),
+    ("bytes", &[("LUS7001", "std/bytes.lus:72")]),
     ("chain", &[("LUS7001", "std/chain.lus:172")]),
     (
         "dlist",
@@ -134,7 +134,7 @@ const STILL_REPORTS: &[(&str, &[Owed])] = &[
     ),
     ("tagged", &[("LUS3001", "examples/tagged.lus:37")]),
     ("widths", &[("LUS7001", "examples/widths.lus:79")]),
-    ("words", &[("LUS4018", "examples/words.lus:28")]),
+    ("words", &[("LUS4005", "examples/words.lus:30")]),
 ];
 
 #[test]
