@@ -14,7 +14,7 @@
 //! The list functions and their equations are declared with no body: the
 //! kernel reads an equation where a declaration states it.
 
-use lus_core::ids::{CtorId, GlobalId, TermId};
+use lus_core::ids::{CtorId, GlobalId, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
 use lus_kernel::Why;
 
@@ -50,6 +50,13 @@ enum X {
     Le(Box<X>, Box<X>),
     /// A call of a declaration.
     Call(GlobalId, Vec<X>),
+    /// A tuple type, each field erased and its type read under the binders
+    /// around it and the fields before it.
+    Tuple(Vec<X>),
+    /// A type former applied to its parameters.
+    Type(TypeConId, Vec<X>),
+    /// The field of that number of a record.
+    Field(Box<X>, u32),
 }
 
 fn v(level: u32) -> X {
@@ -376,6 +383,22 @@ impl Lists {
                 let args: Vec<TermId> = args.iter().map(|arg| self.term(arg, depth)).collect();
                 self.m.fx.call(*id, &args)
             }
+            X::Tuple(fields) => {
+                let mut binders = Vec::with_capacity(fields.len());
+                for (inner, field) in (depth..).zip(fields) {
+                    let ty = self.term(field, inner);
+                    binders.push(self.m.fx.erased(&format!("f{inner}"), ty));
+                }
+                self.m.fx.b.tuple_ty(&binders)
+            }
+            X::Type(id, args) => {
+                let args: Vec<TermId> = args.iter().map(|arg| self.term(arg, depth)).collect();
+                self.m.fx.type_app(*id, &args)
+            }
+            X::Field(of, field) => {
+                let of = self.term(of, depth);
+                self.m.fx.b.proj(of, *field, "field")
+            }
         }
     }
 
@@ -452,6 +475,61 @@ fn a_list_whose_length_a_fact_in_scope_states_is_the_content_of_an_array() {
     let l = Lists::new(Library::usual());
     let binders = over_cells(&l, vec![]);
     wrong(l, &binders, &succ(v(N)), &v(CELLS));
+}
+
+#[test]
+fn an_erased_field_of_a_tuple_in_scope_states_the_length_of_a_list() {
+    // `n: Nat`, `pair: (cells: List(Content(u64)), whole: Eq(length(cells), n))`.
+    // The fact is a field of `pair`, and the list is the field before it
+    // (`lang.md` 3.1).
+    let case = || {
+        let l = Lists::new(Library::usual());
+        let pair = X::Tuple(vec![list(cell()), eq(l.len(cell(), v(1)), v(0))]);
+        (l, vec![X::Nat, pair])
+    };
+    let given = X::Field(Box::new(v(1)), 0);
+    let (l, binders) = case();
+    right(l, &binders, &v(0), &given);
+    // The field states that length and no other.
+    let (l, binders) = case();
+    wrong(l, &binders, &succ(v(0)), &given);
+    // A tuple with no such field states nothing of its list.
+    let l = Lists::new(Library::usual());
+    let binders = vec![X::Nat, X::Tuple(vec![list(cell()), X::Nat])];
+    wrong(l, &binders, &v(0), &given);
+}
+
+#[test]
+fn an_erased_field_of_a_record_with_a_parameter_left_out_states_a_length() {
+    // Holder = type (n: Nat) { Holder(cells: List(Content(u64)), whole: Eq(length(cells), n)) };
+    // `held: (n: Nat, self: Holder(n))`: the path to the fact goes through
+    // the value of the some-type (`lang.md` 2.10).
+    let case = |stated: bool| {
+        let mut l = Lists::new(Library::usual());
+        let nat = l.m.nat();
+        let n = l.m.fx.erased("n", nat);
+        let holder = l.m.fx.b.declare_type_of("Holder", &[n], &[], None);
+        let cells = l.term(&list(cell()), 1);
+        let cells = l.m.fx.erased("cells", cells);
+        let mut fields = vec![cells];
+        if stated {
+            let whole = l.term(&eq(l.len(cell(), v(1)), v(0)), 2);
+            fields.push(l.m.fx.erased("whole", whole));
+        }
+        l.m.fx.b.declare_ctor(holder, "Holder", &fields, &[]);
+        let held = X::Tuple(vec![X::Nat, X::Type(holder, vec![v(0)])]);
+        (l, vec![held])
+    };
+    let held = || Box::new(v(0));
+    let length = X::Field(held(), 0);
+    let given = X::Field(Box::new(X::Field(held(), 1)), 0);
+    let (l, binders) = case(true);
+    right(l, &binders, &length, &given);
+    let (l, binders) = case(true);
+    wrong(l, &binders, &succ(length.clone()), &given);
+    // A record that holds the list and not the fact states no length.
+    let (l, binders) = case(false);
+    wrong(l, &binders, &length, &given);
 }
 
 #[test]
