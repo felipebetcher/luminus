@@ -882,6 +882,72 @@ fn the_size_and_the_alignment_of_a_closed_type_are_numbers_to_the_arithmetic() {
     assert!(matches!(decide(&problem, &[]), Decision::Proved(_)));
 }
 
+/// Whether two terms under locals of the types `scope` convert.
+fn converts(m: &mut Machine, scope: &[TermId], left: TermId, right: TermId) -> bool {
+    let info = m.fx.info();
+    let mut kernel = Kernel::new(&m.fx.b.store, &m.fx.b.signature, &info);
+    let mut cx = Context::new();
+    for &local in scope {
+        let ty = eval(&mut kernel, cx.env(), local).unwrap_or_else(|no| panic!("{no:?}"));
+        cx = cx.push(Local {
+            ty,
+            definition: None,
+        });
+    }
+    let left = eval(&mut kernel, cx.env(), left).unwrap_or_else(|no| panic!("{no:?}"));
+    let right = eval(&mut kernel, cx.env(), right).unwrap_or_else(|no| panic!("{no:?}"));
+    lus_kernel::conv::conv(&mut kernel, cx.depth(), &left, &right)
+        .unwrap_or_else(|no| panic!("{no:?}"))
+}
+
+#[test]
+fn the_size_and_the_alignment_of_a_closed_type_compute_in_conversion() {
+    // `size(u64)`, `size(Halves)` and `8` are one number, so the three
+    // arrays of bytes are one type (`lang.md` 2.10).
+    let mut m = Machine::new();
+    let (half, word, byte) = (m.unsigned(2), m.unsigned(3), m.byte());
+    let halves = m.record("Halves", &[half, half]);
+    let of_word = m.fx.call(m.size, &[word]);
+    let of_halves = m.fx.call(m.size, &[halves]);
+    let eight = m.fx.lit(8);
+    assert!(converts(&mut m, &[], of_word, eight));
+    assert!(converts(&mut m, &[], of_halves, eight));
+    let first = m.fx.b.array(byte, of_word);
+    let second = m.fx.b.array(byte, of_halves);
+    let third = m.fx.b.array(byte, eight);
+    assert!(converts(&mut m, &[], first, second));
+    assert!(converts(&mut m, &[], first, third));
+    // A size inside a type that is measured is computed too.
+    let nested = m.fx.call(m.size, &[first]);
+    assert!(converts(&mut m, &[], nested, eight));
+    let four = m.fx.lit(4);
+    let aligned = m.fx.call(m.align, &[halves]);
+    assert!(converts(&mut m, &[], aligned, four));
+    assert!(!converts(&mut m, &[], aligned, eight));
+}
+
+#[test]
+fn the_size_of_a_type_that_is_not_closed_is_stuck_in_conversion() {
+    // Under `T: * Type`: `size(T)` and `size(Ref(T))` are no number, though
+    // an address is one word whatever it points to.
+    let mut m = Machine::new();
+    let many = m.fx.b.sort_of(SortClass::Many);
+    let scope = [many];
+    let t = m.fx.var(0);
+    let at = m.reference(t);
+    let eight = m.fx.lit(8);
+    for ty in [t, at] {
+        let measured = m.fx.call(m.size, &[ty]);
+        assert!(!converts(&mut m, &scope, measured, eight));
+        let again = m.fx.call(m.size, &[ty]);
+        assert!(converts(&mut m, &scope, measured, again));
+    }
+    // A closed type under the same local is computed.
+    let word = m.unsigned(3);
+    let measured = m.fx.call(m.size, &[word]);
+    assert!(converts(&mut m, &scope, measured, eight));
+}
+
 #[test]
 fn the_size_and_the_alignment_of_any_other_type_are_atoms() {
     // Under `T: * Type` and `n: Nat`.

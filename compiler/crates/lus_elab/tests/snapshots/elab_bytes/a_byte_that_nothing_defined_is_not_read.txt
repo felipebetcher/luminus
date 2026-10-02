@@ -1,4 +1,4 @@
-error[LUS4005]: a read of a cell that is not full: `raw[..]` is not known to be full
+error[LUS4005]: a read of a cell that is not full: `raw[..]` is uninit: nothing was written to it
   --> main.lus:15:12
    |
 15 |     byte = raw[0];

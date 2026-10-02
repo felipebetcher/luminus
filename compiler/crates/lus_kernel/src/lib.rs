@@ -320,6 +320,10 @@ pub struct Kernel<'a> {
     /// cell of static memory (`lang.md` 4.2). The core carries a name as a
     /// number, and what made the terms knows which definition has that name.
     pub mains: Option<&'a [GlobalId]>,
+    /// The declared types whose `size` or `align` is being computed. One
+    /// that is asked again inside its own layout holds itself, and has no
+    /// layout (`lang.md` section 5).
+    pub sizing: Vec<TypeConId>,
 }
 
 /// The answer of a kernel that was told no name: no field is the value of a
@@ -354,6 +358,7 @@ impl<'a> Kernel<'a> {
             laws: BTreeMap::new(),
             some_value: &no_name,
             mains: None,
+            sizing: Vec::new(),
         }
     }
 

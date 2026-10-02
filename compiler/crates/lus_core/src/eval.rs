@@ -11,11 +11,12 @@
 //! borrow checker then says, with no interior mutability and no way to panic,
 //! that evaluation reads and quoting alone writes.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::arith::rational::Rational;
 use crate::error::{CoreError, MAX_DEPTH};
+use crate::ids::TypeConId;
 use crate::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, Mark, MatchId, MetaId, Name};
 use crate::ids::{TelescopeId, TermId};
 use crate::integer::{IntegerType, Operation, Width, literal_of};
@@ -107,6 +108,10 @@ pub struct Cx {
     /// first: the binders held at `1` or `*` (`lang.md` 2.15). A function
     /// value stuck on one is not closed.
     program: Vec<Lvl>,
+    /// The declared types whose `size` or `align` is being computed. One
+    /// that is asked again inside its own layout holds itself, and has no
+    /// layout (`lang.md` section 5).
+    sizing: RefCell<Vec<TypeConId>>,
 }
 
 impl Cx {
@@ -122,6 +127,7 @@ impl Cx {
             work: Cell::new(None),
             next_number: Cell::new(0),
             program: Vec::new(),
+            sizing: RefCell::new(Vec::new()),
         }
     }
 
@@ -1068,6 +1074,31 @@ fn numbers_now(
     Ok(Some((value, rest.to_vec())))
 }
 
+/// `size(T)` or `align(T)` of a closed type: the number its layout gives
+/// (`lang.md` 2.10). A type that names a local, and one whose layout is not
+/// known, leave the call stuck.
+///
+/// The layout of a declared type reads the types of its fields, and one of
+/// them may ask the size of the type itself. Such a type holds itself and
+/// has no layout, so the call asked inside its own layout is stuck.
+fn layout_number(cx: &Cx, of: &Value, size: bool, depth: u32) -> Result<Option<Value>, CoreError> {
+    let former = match force_at(cx, of.clone(), depth)? {
+        Value::TypeCon(id, _) => Some(id),
+        _ => None,
+    };
+    if let Some(id) = former {
+        if cx.sizing.borrow().contains(&id) {
+            return Ok(None);
+        }
+        cx.sizing.borrow_mut().push(id);
+    }
+    let found = crate::arith::layout::number(cx, cx.signature.builtins(), of, size);
+    if former.is_some() {
+        cx.sizing.borrow_mut().pop();
+    }
+    Ok(found?.map(Value::Nat))
+}
+
 /// The value of a call of a global the checker knows, when a rule of
 /// `lang.md` 2.11 or an equation of 2.15 fires on these arguments. The strict
 /// evaluator of `const` asks this before it looks at a body.
@@ -1097,6 +1128,12 @@ fn builtin_call(
     depth: u32,
 ) -> Result<Option<Value>, CoreError> {
     let builtins = cx.signature.builtins();
+    if builtins.size == Some(id) || builtins.align == Some(id) {
+        let [of] = args else {
+            return Ok(None);
+        };
+        return layout_number(cx, of, builtins.size == Some(id), depth);
+    }
     let two = |cx: &Cx| -> Result<Option<(BigUint, BigUint)>, CoreError> {
         let [left, right] = args else {
             return Ok(None);

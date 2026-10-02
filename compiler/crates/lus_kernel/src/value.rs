@@ -78,6 +78,12 @@ impl Reach {
         context || closures
     }
 
+    /// True when no variable is mentioned. False says nothing: an
+    /// environment may hold a variable that nothing reads.
+    pub fn mentions_none(self) -> bool {
+        self.context == 0 && self.closures.is_none()
+    }
+
     /// False when the variable `lvl` is not mentioned. True says nothing:
     /// the variable is inside the bounds, and may be mentioned or not.
     pub fn may_mention(self, lvl: Lvl) -> bool {

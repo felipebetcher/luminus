@@ -24,7 +24,7 @@ const BYTES: &str = include_str!("../../../../std/bytes.lus");
 /// ask an access: `fill` writes over `n` bytes, `fill_word` leaves bytes
 /// that are a `u64`, and `peek` reads a cell of `u64`.
 const NAMES: &str = "\
-(Ref, Part, Access, size, Aligned) = std.memory;
+(Ref, Part, Access, size, align, Aligned) = std.memory;
 bytes = std.bytes;
 (Byte, Valid) = std.bytes;
 pub extern fill: function (n: Nat, at: Ref(Array(Byte, n)), cells: 0 Array(Byte, n),
@@ -376,4 +376,34 @@ fn a_write_over_bytes_that_are_no_value_forgets_them() {
     for call in ["as_uninit(", "write("] {
         assert!(out.dump.contains(call), "{call} in\n{}", out.dump);
     }
+}
+
+/// `size(T)` of a closed type computes to its number in conversion
+/// (`lang.md` 2.10): the bytes of a `u64`, the bytes of a record of two
+/// `u32` and eight bytes are one type, with no cast, to both checkers.
+#[test]
+fn the_size_of_a_closed_type_is_its_number() {
+    passes(
+        "the_size_of_a_closed_type_is_its_number",
+        "pub Halves = type { Halves(low: u32, high: u32) };\n\
+         pub as_halves = function (at: Ref(Array(Byte, size(u64))))\n\
+         \x20   -> Ref(Array(Byte, size(Halves))) { at };\n\
+         pub as_eight = function (at: Ref(Array(Byte, size(Halves))))\n\
+         \x20   -> Ref(Array(Byte, 8)) { at };\n\
+         pub aligned = function (at: Ref(Array(Byte, align(Halves))))\n\
+         \x20   -> Ref(Array(Byte, 4)) { at };\n",
+        &[],
+    );
+}
+
+/// The size of a type that names a local stays stuck: it is no number,
+/// even where every type the local could be has one size.
+#[test]
+fn the_size_of_a_type_that_is_not_closed_is_stuck() {
+    fails(
+        "the_size_of_a_type_that_is_not_closed_is_stuck",
+        "LUS2001",
+        "pub open = function (T: Type, at: Ref(Array(Byte, size(Ref(T)))))\n\
+         \x20   -> Ref(Array(Byte, 8)) { at };\n",
+    );
 }

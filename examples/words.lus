@@ -47,7 +47,6 @@ main = function (host: Host) -> (host) {
     };
 
     // The cell again: its address is the address of its bytes.
-    same_address = bytes.value_at_bytes_of(at = word.ref);
     back = word;
     match back == 72623859790382856 {
         .Yes { puts(text = "the word is the same"); }

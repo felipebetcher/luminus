@@ -1,3 +1,4 @@
+variant Dec { Yes; No; }
 layout Entry = struct { i8, i64, i8 }
 symbol memcpy(ptr, const ptr, i64) -> ptr
 symbol exit(int)
@@ -26,17 +27,29 @@ b0():
     store v13, v9
     v14 = const 24
     v15 = callsymbol memcpy(v10, v3, v14)
-    v16 = fieldaddr v10, Entry, 0
-    v17 = load v16 : i8
-    v18 = convert i8 to i64 v17
-    v19 = fieldaddr v10, Entry, 2
-    v20 = load v19 : i8
-    v21 = convert i8 to i64 v20
-    v22 = fieldaddr v10, Entry, 1
-    v23 = load v22 : i64
-    v24 = int addnuw i64 v18, v23
-    v25 = int addnuw i64 v24, v21
-    callsymbol exit(v25)
+    v16 = fieldaddr v10, Entry, 1
+    v17 = load v16 : i64
+    v18 = fieldaddr v10, Entry, 0
+    v19 = load v18 : i8
+    v20 = const i8 3
+    v21 = compare eq i8 v19, v20 : Dec
+    switch v21 { Yes => b1, No => b2 }
+b1():
+    v22 = fieldaddr v10, Entry, 2
+    v23 = load v22 : i8
+    v24 = const i8 1
+    v25 = compare eq i8 v23, v24 : Dec
+    switch v25 { Yes => b3, No => b4 }
+b2():
+    v27 = const 1
+    callsymbol exit(v27)
+    unreachable
+b3():
+    callsymbol exit(v17)
+    unreachable
+b4():
+    v26 = const 2
+    callsymbol exit(v26)
     unreachable
 }
 
