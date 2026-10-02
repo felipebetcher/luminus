@@ -16,8 +16,9 @@ const MEMORY: &str = include_str!("../../../../std/memory.lus");
 const EFFECTS: &str = include_str!("../../../../std/effects.lus");
 const BYTES: &str = include_str!("../../../../std/bytes.lus");
 
-/// The names of the library a test writes bare, and three types: one with
-/// padding, one with a proof and one with a token.
+/// The names of the library a test writes bare, and the types of the tests:
+/// one with padding, one with a proof, one with a token, one with a tag,
+/// one of one word, and one with a tag and a proof in a constructor.
 const NAMES: &str = "\
 (Ref, Access) = std.memory;
 bytes = std.bytes;
@@ -25,6 +26,9 @@ bytes = std.bytes;
 pub Pair = type { pub Pair(low: u8, high: u32), };
 pub Proved = type { pub Proved(n: u64, small: Lt(nat(n), 10)), };
 pub Held = type (at: Ref(u64)) { pub Held(n: u64, access: Access(at, .Init(n))), };
+pub Shape = type { pub Dot, pub Line(length: u8), pub Box(width: u32, height: u32), };
+pub Link = type { pub Null, pub At(at: Ref(u64)), };
+pub Checked = type { pub Sure(n: u8, small: Lt(nat(n), 10)), pub Not, };
 ";
 
 fn run(text: &str) -> Out {
@@ -420,16 +424,220 @@ fn an_empty_byte_with_no_place_is_not_decided() {
 
 // ---- a `type` with a tag ------------------------------------------------------
 
-/// The rule of a tag is not read yet, and the error says so.
+/// The eight bytes of a tag that holds `number`, lowest byte first.
+fn tag(number: u8) -> String {
+    format!("append([.Init(bytes.number(n = {number}))], [.Init(bytes.number(n = 0)); 7])")
+}
+
+/// `Shape` is 16 bytes: the tag, then the fields of each constructor from
+/// byte 8. The tag names the constructor whose fields are read.
 #[test]
-fn a_type_with_a_tag_is_not_read_yet() {
-    let out = run(&hole(
-        "values: List(u8)",
-        "Option(u64)",
+fn the_tag_of_each_constructor_chooses_its_fields() {
+    accepted("", "Shape", &format!("append({}, [.Uninit; 8])", tag(0)));
+    accepted(
+        "a: Byte",
+        "Shape",
+        &format!("append({}, append([.Init(a)], [.Uninit; 7]))", tag(1)),
+    );
+    accepted(
+        "a: Byte",
+        "Shape",
+        &format!("append({}, [.Init(a); 8])", tag(2)),
+    );
+}
+
+#[test]
+fn an_empty_byte_in_a_field_of_the_constructor_is_no_value() {
+    refused(
+        "",
+        "Shape",
+        &format!("append({}, [.Uninit; 8])", tag(1)),
+        &[
+            "byte 8 is `.Uninit`, in the field `length`",
+            "field: length",
+        ],
+    );
+    refused(
+        "a: Byte",
+        "Shape",
+        &format!("append({}, append([.Init(a); 4], [.Uninit; 4]))", tag(2)),
+        &["byte 12 is `.Uninit`, in the field `height`"],
+    );
+}
+
+/// What the largest constructor has past a smaller one is free, and so is
+/// the padding of the constructor.
+#[test]
+fn the_bytes_past_a_smaller_constructor_are_free() {
+    accepted(
+        "a: Byte",
+        "Shape",
+        &format!("append({}, [.Init(a); 8])", tag(0)),
+    );
+    accepted(
+        "a: Byte",
+        "Shape",
+        &format!("append({}, [.Init(a); 8])", tag(1)),
+    );
+    refused(
+        "",
+        "Shape",
+        &tag(0),
+        &["they are 8 bytes, and the type has 16 bytes"],
+    );
+}
+
+#[test]
+fn a_number_no_constructor_has_is_no_tag() {
+    refused(
+        "a: Byte",
+        "Shape",
+        &format!("append({}, [.Init(a); 8])", tag(3)),
+        &["the tag at byte 0 is 3", "the type has 3 constructors"],
+    );
+    // The byte order is that of the target: the lowest byte first.
+    refused(
+        "a: Byte",
+        "Shape",
+        "append([.Init(bytes.number(n = 0)); 7], append([.Init(bytes.number(n = 1))], [.Init(a); 8]))",
+        &["the tag at byte 0 is 72057594037927936"],
+    );
+}
+
+/// Bytes that are full and whose numbers are not known choose no
+/// constructor.
+#[test]
+fn the_tag_is_read_from_closed_numbers() {
+    refused(
+        "a: Byte",
+        "Shape",
+        "[.Init(a); 16]",
+        &["byte 0 is not known to be a number", "byte: 0"],
+    );
+    refused(
+        "n: u8, a: Byte",
+        "Shape",
+        "append([.Init(bytes.number(n))], append([.Init(bytes.number(n = 0)); 7], [.Init(a); 8]))",
+        &["byte 0 is not known to be a number"],
+    );
+    refused(
+        "values: List(u8), long: Eq(length(bytes.numbers(values)), 16)",
+        "Shape",
         "contents(bytes.numbers(values))",
-    ));
-    assert_eq!(out.codes, vec!["LUS9001".to_string()], "{}", out.text);
-    assert!(out.text.contains("a `type` with a tag"), "{}", out.text);
+        &["the length of `numbers(values)` is no number"],
+    );
+    refused(
+        "at: Ref(u64), a: Byte",
+        "Shape",
+        &format!("append({}, [.Init(a); 8])", pieces(0, 1)),
+        &["byte 0 is a piece of an address"],
+    );
+    refused(
+        "a: Byte",
+        "Shape",
+        "append([.Uninit; 8], [.Init(a); 8])",
+        &["byte 0 is `.Uninit`"],
+    );
+}
+
+/// A type with a tag in a field, in an element and under `Unaligned`.
+#[test]
+fn a_type_with_a_tag_is_read_where_it_stands() {
+    accepted(
+        "a: Byte",
+        "(first: u8, shape: Shape)",
+        &format!(
+            "append([.Init(a)], append([.Uninit; 7], append({}, [.Uninit; 8])))",
+            tag(0)
+        ),
+    );
+    accepted(
+        "a: Byte",
+        "Array(Shape, 2)",
+        &format!(
+            "append({}, append([.Uninit; 8], append({}, [.Init(a); 8])))",
+            tag(0),
+            tag(2)
+        ),
+    );
+    accepted(
+        "a: Byte",
+        "Unaligned(Option(u64))",
+        &format!("append({}, [.Init(a); 8])", tag(1)),
+    );
+    refused(
+        "a: Byte",
+        "(first: u8, shape: Shape)",
+        &format!(
+            "append([.Init(a)], append([.Uninit; 7], append({}, [.Uninit; 8])))",
+            tag(1)
+        ),
+        &["byte 16 is `.Uninit`, in the field `shape.length`"],
+    );
+}
+
+/// No bytes give a proof, so no bytes choose the constructor that holds
+/// one. The other constructor is chosen as ever.
+#[test]
+fn a_constructor_with_an_erased_field_is_chosen_by_no_bytes() {
+    accepted("", "Checked", &format!("append({}, [.Uninit; 8])", tag(1)));
+    refused(
+        "a: Byte",
+        "Checked",
+        &format!("append({}, [.Init(a); 8])", tag(0)),
+        &["the field `small` is erased"],
+    );
+    accepted("", "Checked", "bytes.to_bytes(Checked.Not)");
+    refused(
+        "item: Checked",
+        "Checked",
+        "bytes.to_bytes(item)",
+        &["the field `small` is erased"],
+    );
+}
+
+// ---- the one-word shape -------------------------------------------------------
+
+#[test]
+fn a_type_of_one_word_is_the_pieces_of_one_address() {
+    accepted("at: Ref(u64)", "Link", &pieces(0, 1));
+    accepted("at: Ref(u64)", "Option(Ref(u8))", &pieces(0, 1));
+    refused(
+        "at: Ref(u64)",
+        "Link",
+        &pieces(1, 0),
+        &["byte 0 is not piece 0 of an address"],
+    );
+    refused(
+        "a: Byte",
+        "Link",
+        "[.Init(a); 8]",
+        &["byte 0 is not known to be a piece of an address"],
+    );
+}
+
+#[test]
+fn a_type_of_one_word_is_eight_zeros() {
+    accepted("", "Link", "[.Init(bytes.number(n = 0)); 8]");
+    accepted("", "Option(Ref(u8))", "[.Init(bytes.number(n = 0)); 8]");
+    refused(
+        "",
+        "Link",
+        "append([.Init(bytes.number(n = 0))], [.Init(bytes.number(n = 1)); 7])",
+        &["byte 1 is a number that is not zero"],
+    );
+    refused(
+        "",
+        "Link",
+        "[.Init(bytes.number(n = 1)); 8]",
+        &["byte 0 is a number, and a number is no address"],
+    );
+    refused(
+        "",
+        "Link",
+        "[.Init(bytes.number(n = 0)); 16]",
+        &["the type has 8 bytes"],
+    );
 }
 
 // ---- `Ref(T)` -----------------------------------------------------------------
@@ -633,4 +841,91 @@ fn a_fact_in_scope_is_the_proof() {
          \x20   -> Valid(T, cells) { _ };\n",
     );
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+}
+
+// ---- `to_bytes` of a value whose type has a tag -------------------------------
+
+/// Where the value computes to a constructor, the tag is the bytes of its
+/// number and the fields are read by the layout of that constructor.
+#[test]
+fn the_bytes_of_a_constructor_are_read_at_another_type() {
+    accepted(
+        "",
+        "(tag: u64, width: u32, height: u32)",
+        "bytes.to_bytes(Shape.Box(width = 1, height = 2))",
+    );
+    accepted(
+        "n: u8",
+        "(tag: u64, length: u8)",
+        "bytes.to_bytes(Shape.Line(length = n))",
+    );
+    accepted(
+        "n: u64",
+        "Result(u64, u8)",
+        "bytes.to_bytes(Option.Some(value = n))",
+    );
+    // Every byte past the tag of a constructor with no field is `.Uninit`.
+    refused(
+        "",
+        "(tag: u64, rest: u64)",
+        "bytes.to_bytes(Shape.Dot)",
+        &["byte 8 is `.Uninit`, in the field `rest`"],
+    );
+    refused(
+        "n: u8",
+        "(tag: u64, width: u32, height: u32)",
+        "bytes.to_bytes(Shape.Line(length = n))",
+        &["byte 9 is `.Uninit`, in the field `width`"],
+    );
+    // The number of `Line` is 1, which is `Some` of an `Option`.
+    refused(
+        "n: u8",
+        "Option(u64)",
+        "bytes.to_bytes(Shape.Line(length = n))",
+        &["byte 9 is `.Uninit`, in the field `value`"],
+    );
+}
+
+/// Where it does not compute to one, no rule reads its bytes at another
+/// type. At its own type they are a value.
+#[test]
+fn the_bytes_of_a_value_that_is_no_constructor_are_not_read() {
+    accepted("item: Shape", "Shape", "bytes.to_bytes(item)");
+    refused(
+        "item: Shape",
+        "(tag: u64, rest: u64)",
+        "bytes.to_bytes(item)",
+        &["`item` computes to no constructor"],
+    );
+    refused(
+        "item: Shape",
+        "Array(Byte, 16)",
+        "bytes.to_bytes(item)",
+        &["`item` computes to no constructor"],
+    );
+}
+
+/// The bytes of a value of one word: its address, zeros, or eight full
+/// bytes where it computes to neither constructor.
+#[test]
+fn the_bytes_of_a_value_of_one_word_are_its_address_or_zero() {
+    accepted("at: Ref(u64)", "Ref(u64)", "bytes.to_bytes(Link.At(at))");
+    accepted("at: Ref(u64)", "u64", "bytes.to_bytes(Link.At(at))");
+    accepted("", "u64", "bytes.to_bytes(Link.Null)");
+    accepted("", "Option(Ref(u8))", "bytes.to_bytes(Link.Null)");
+    accepted("item: Link", "u64", "bytes.to_bytes(item)");
+    accepted("item: Link", "Link", "bytes.to_bytes(item)");
+    accepted("at: Ref(u64)", "Link", "bytes.to_bytes(at)");
+    refused(
+        "",
+        "Ref(u64)",
+        "bytes.to_bytes(Link.Null)",
+        &["byte 0 is a number, and a number is no address"],
+    );
+    refused(
+        "item: Link",
+        "Ref(u64)",
+        "bytes.to_bytes(item)",
+        &["byte 0 is not known to be a piece of an address"],
+    );
 }
