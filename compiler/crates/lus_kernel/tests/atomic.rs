@@ -462,11 +462,10 @@ fn leave_and_finish() -> String {
 }
 
 /// An `Opened` whose kind is a parameter is one of an `.Atomic` invariant
-/// at some call, so the rule of `lang.md` 4.8 holds of it. The checker
-/// reads the rule of a kind that is a constructor only.
+/// at some call, so the rule of `lang.md` 4.8 holds of it.
 #[test]
-fn an_opened_of_a_kind_that_is_a_parameter_is_where_the_checkers_differ() {
-    only_the_kernel_refuses(
+fn an_opened_of_a_kind_that_is_a_parameter_follows_the_rule() {
+    both_refuse(
         "read",
         &format!(
             "read = function (kind: Kind, {})\n\
