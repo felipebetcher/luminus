@@ -1606,7 +1606,9 @@ fn const_type(
     form: TermId,
     at: Origin,
 ) -> Result<Value, Refusal> {
-    let ty = type_of(kernel, &cx.erased(), written)?;
+    // The checker runs the term as the program would, so a call that is no
+    // term stands in it (`lang.md` 2.15, rule 6 of 1.3).
+    let ty = type_of(kernel, &cx.with_position(Position::Runtime), written)?;
     check(kernel, cx, form, &ty)?;
     if let (Some(Term::Var(term)), Some(Term::Var(carried))) =
         (kernel.store.term(written), kernel.store.term(form))
@@ -1679,6 +1681,12 @@ pub fn is_value_form(
             // `m/n` where a `Part` is expected is one literal (`lang.md`
             // 2.11).
             Term::Form(id) if matches!(store.form(id), Some(Form::Part(..))) => {}
+            // An array literal of value forms is the value form of an array
+            // (`lang.md` 2.15).
+            Term::List(_, items) => {
+                todo.extend(store.terms(items).iter().map(|&item| (item, depth)));
+            }
+            Term::Repeat(_, item, _) => todo.push((item, depth)),
             // A local function is a code address; a loop runs.
             Term::Fix(id) => {
                 let function = store.fix_data(id).is_some_and(|data| {

@@ -138,6 +138,12 @@ fn binds_cell_in(kernel: &Kernel, body: TermId) -> Result<bool, Refusal> {
         if matches!(forms::form_of(kernel, at), Some(Form::Cell(_))) {
             return Ok(true);
         }
+        // The checker runs the term of a `const`: the body holds its value
+        // form only (`lang.md` 2.15).
+        if let Term::Const(_, form) = term {
+            todo.push(form);
+            continue;
+        }
         let Some(parts) = ending::parts(store, kernel.signature, term) else {
             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
         };
@@ -173,6 +179,12 @@ fn called_by(kernel: &Kernel, id: GlobalId) -> Result<BTreeSet<GlobalId>, Refusa
         {
             called.insert(callee);
         }
+        // The checker runs the term of a `const`: the body holds its value
+        // form only (`lang.md` 2.15).
+        if let Term::Const(_, form) = term {
+            todo.push(form);
+            continue;
+        }
         let Some(parts) = ending::parts(store, kernel.signature, term) else {
             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
         };
@@ -203,6 +215,12 @@ fn holds_action(kernel: &Kernel, term: TermId) -> bool {
             && kernel.signature.is_action(id)
         {
             return true;
+        }
+        // The checker runs the term of a `const`: the body holds its value
+        // form only (`lang.md` 2.15).
+        if let Term::Const(_, form) = node {
+            todo.push(form);
+            continue;
         }
         match ending::parts(store, kernel.signature, node) {
             Some(parts) => todo.extend(
