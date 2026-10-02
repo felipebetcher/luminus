@@ -333,20 +333,22 @@ module std.bytes
   item pub bytes_of_address extern after 16
   item pub aligned_bytes def after 17
   item pub as_bytes extern after 18
-  item pub as_value extern after 19
-  item pub as_uninit extern after 20
-  item pub copy_bytes extern after 21
-  item pub numbers def after 22
-  item pub numbers_len def after 23
-  item pub freeze_bytes extern after 24
-  item pub Unaligned extern after 25
-  item pub unaligned_size extern after 26
-  item pub unaligned_align extern after 27
-  item pub pack extern after 28
-  item pub unpack extern after 29
-  item pub unpack_pack extern after 30
-  item pub pack_unpack extern after 31
-  item pub unaligned_at def after 32
+  item pub as_full_bytes extern after 19
+  item pub as_value extern after 20
+  item pub as_uninit extern after 21
+  item pub copy_bytes extern after 22
+  item pub numbers def after 23
+  item pub numbers_len def after 24
+  item pub freeze_bytes extern after 25
+  item pub Plain def after 26
+  item pub Unaligned extern after 27
+  item pub unaligned_size extern after 28
+  item pub unaligned_align extern after 29
+  item pub pack extern after 30
+  item pub unpack extern after 31
+  item pub unpack_pack extern after 32
+  item pub pack_unpack extern after 33
+  item pub unaligned_at def after 34
 module std.chain
   path std/chain.lus
   state ok
@@ -374,14 +376,16 @@ module std.device
   reaches std.prelude silent
   reaches std.machine silent
   reaches std.memory
+  reaches std.bytes
   bound Ref = memory.Ref
   bound Part = memory.Part
   bound part_sum = memory.part_sum
-  item pub Device extern after 1
-  item pub read extern after 2
-  item pub write extern after 3
-  item pub split_device extern after 4
-  item pub join_device extern after 5
+  bound Plain = bytes.Plain
+  item pub Device extern after 2
+  item pub read extern after 3
+  item pub write extern after 4
+  item pub split_device extern after 5
+  item pub join_device extern after 6
 module std.dlist
   path std/dlist.lus
   state ok
