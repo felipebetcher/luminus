@@ -314,7 +314,7 @@ take_first = tracked function (
             // The entry is at `at`, and its tokens go into scope.
             .Refl = starts;
             .Entry = entry;
-            (item = found, rest = others, more = further)
+            (item = found, rest = others)
         }
     }
 };
@@ -364,7 +364,6 @@ take_last = tracked function (
             (
                 init = shorter,
                 item = found,
-                more = inner,
             )
         }
     }
@@ -393,7 +392,7 @@ pub empty = function (id: Region) -> DList(.Nil, id) {
 // An empty DList owns no memory. No test runs.
 pub free = function (id: Region, list: DList(.Nil, id)) {
     .DList(chained = linked) = list;
-    no_items(chained = linked);
+    no_items();
 };
 
 // ---- push_front ------------------------------------------------------------
@@ -420,7 +419,7 @@ pub push_front = function (
         .None {
             // No first node: the list held nothing, and the new node is its
             // first and its last.
-            (empty = none) = no_first(nodes = entries, chained = linked);
+            (empty = none) = no_first(nodes = entries);
             (pushed = .Ok(value = .DList(
                 head = .Some(value = p),
                 tail = .Some(value = p),
@@ -466,7 +465,7 @@ pub pop_front = function (
     // A chain that holds an item starts at a node.
     .Some(value = p) = head else {
         .None {
-            (empty = none) = no_first(chained = linked);
+            (empty = none) = no_first();
             match none { }
         }
     };
@@ -481,7 +480,7 @@ pub pop_front = function (
     match next {
         .None {
             // No node after it: the list holds nothing now.
-            (empty = none) = no_first(nodes = others, chained = beyond);
+            (empty = none) = no_first(nodes = others);
             (got, list = .DList(head = .None, tail = .None, nodes = .Nil, chained = .Done))
         }
         .Some(value = second) {
@@ -525,7 +524,7 @@ pub push_back = function (
     mut p.deref = .Node(item, prev = tail, next = .None);
     match tail {
         .None {
-            (empty = none) = no_last(nodes = entries, chained = linked);
+            (empty = none) = no_last(nodes = entries);
             .Refl = none;
             (pushed = .Ok(value = .DList(
                 head = .Some(value = p),
@@ -575,7 +574,6 @@ pub push_back = function (
             (pushed = .Ok(value = .DList(
                 head,
                 tail = .Some(value = p),
-                chained = relinked,
             )))
         }
     }
@@ -604,7 +602,7 @@ pub pop_back = function (
     // A chain that holds an item ends at a node.
     .Some(value = p) = tail else {
         .None {
-            (empty = none) = no_last(chained = linked);
+            (empty = none) = no_last();
             .Refl = none;
             match some { }
         }
@@ -620,7 +618,7 @@ pub pop_back = function (
     match before {
         .None {
             // No node before it: the list holds nothing now.
-            (empty = none) = no_last(nodes = shorter, chained = inner);
+            (empty = none) = no_last(nodes = shorter);
             .Refl = none;
             (
                 got,
@@ -655,7 +653,6 @@ pub pop_back = function (
                 list = .DList(
                     head,
                     tail = .Some(value = second),
-                    chained = relinked,
                 ),
             )
         }

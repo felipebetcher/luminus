@@ -1765,6 +1765,7 @@ fn state_arguments(
     origin: Origin,
 ) -> Elab<Matched> {
     let binders = Binders {
+        results: Vec::new(),
         env: env.clone(),
         telescope: ctx.cx_mut().store_mut().add_telescope(state),
     };

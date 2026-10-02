@@ -343,7 +343,7 @@ weigh = tracked function (
     both: ghost.Token(counts, id, .Pieces(.Held(.Total(handles, out)), .Units(0, q))),
     told: With(handles, out, q),
 ) {
-    (own = joined) = ghost.join(left = count);
+    (own = joined) = ghost.join(left = count, right = handle);
     (fact = fits) = ghost.valid(own = joined);
     (told = together(fits))
 };
@@ -378,7 +378,7 @@ count_clone = tracked function (
     first: Handle(id, part_half(q)),
     second: Handle(id, part_half(q)),
 ) {
-    ghost.join(left = count);
+    ghost.join(left = count, right = handle);
     ghost.step(
         law = counts,
         by = .Clone,
@@ -388,12 +388,12 @@ count_clone = tracked function (
         a = .Pieces(.Held(.Total(.Succ(handles), out)), .Nothing),
         b = .Pieces(.Free, .Units(1, q)),
     );
-    (left = one) = ghost.cut(
+    (left = one, right = other) = ghost.cut(
         a = .Pieces(.Free, .Units(0, part_half(q))),
         b = .Pieces(.Free, .Units(0, part_half(q))),
         own = pair,
     );
-    (first = one)
+    (first = one, second = other)
 };
 
 // A handle is given up while others are out: `rest` is the sum of their parts.
@@ -787,9 +787,9 @@ one_more = tracked function (
             (same = was, next = written, above = carried) = outcome;
             // A handle is ghost state, which is objective: it goes under any
             // stamp, and comes out of any (lang.md 3.8).
-            atomic.at_plain(P = Handle(handles, mine), v = view(written));
+            (kept = handle_at) = atomic.at_plain(P = Handle(handles, mine), v = view(written));
             (kept = held_at) = atomic.at_mono(le = carried);
-            (kept = both) = atomic.at_pair(left = held_at);
+            (kept = both) = atomic.at_pair(left = held_at, right = handle_at);
             (kept = stepped) = atomic.at_step(
                 Q = (
                     left: Guards(block, id, handles, name, value, more),
@@ -852,8 +852,8 @@ pub clone = function (
 ) -> (first: Arc(value), second: Option(Arc(value)), mask) {
     // The handle and its parts go into scope with no name.
     .Arc(block, id = cell_id, handles = count_id, name = inv, q = mine, shared = fact) = arc;
-    (saw = start) = atomic.in_none();
-    (did = quiet) = atomic.released_none(thread = thread);
+    atomic.in_none();
+    atomic.released_none(thread = thread);
     // The parts of the handle and the Mask are captured: a turn that goes on
     // leaves them as they were. The handle is a state: the exchange that
     // succeeds gives two for it, so it does not leave that exit as the loop
@@ -888,7 +888,6 @@ pub clone = function (
             found,
             ok,
             now = here,
-            saw = seen_here,
         ) = atomic.compare_exchange(
             at = block.count.ref,
             expected = guess,
@@ -896,8 +895,6 @@ pub clone = function (
             success = .Relaxed,
             failure = .Relaxed,
             open = open_above(eq(a = guess, b = 0), _),
-            saw = start,
-            did = quiet,
         );
         // The two cases, before the close.
         (held = fresh, got = taken) = one_more(
@@ -907,7 +904,7 @@ pub clone = function (
             here = here,
         );
         invariant.close(handle = fact, inside = (held = fresh));
-        atomic.at_elim(saw = seen_here);
+        atomic.at_elim();
         match ok {
             .Yes {
                 (first = one) = taken;
@@ -970,8 +967,8 @@ alive = tracked function (
     held: At(Guards(block, id, handles, name, value, count), view(last)),
     handle: Handle(handles, mine),
 ) -> (held, handle, some: Lt(0, nat(count))) {
-    atomic.at_plain(P = Handle(handles, mine));
-    atomic.at_pair(left = held);
+    (kept = handle_at) = atomic.at_plain(P = Handle(handles, mine));
+    atomic.at_pair(left = held, right = handle_at);
     (kept = told) = atomic.at_step(
         Q = (
             left: (
@@ -1041,10 +1038,10 @@ one_less = tracked function (
     .Refl = same;
     (le = reaches) = atomic.le_trans(left = grew, right = carries);
     (kept = gift_at) = atomic.at_mono(le = reaches);
-    atomic.at_mono(le = carries, kept = seen);
+    (kept = seen_at) = atomic.at_mono(kept = seen);
     (kept = held_at) = atomic.at_mono(le = above);
     (kept = two) = atomic.at_pair(left = held_at, right = gift_at);
-    (kept = three) = atomic.at_pair(left = two);
+    (kept = three) = atomic.at_pair(left = two, right = seen_at);
     (kept = stepped) = atomic.at_step(
         Q = (
             left: Guards(block, id, handles, name, value, after),
@@ -1174,7 +1171,7 @@ finish = tracked function (
     cell: Cell(block.count.ref, id, count_rule, final, end),
     guards: Guards(block, id, handles, name, value, final),
 ) -> (cell) {
-    (fact = is_last) = atomic.wrote_last(at = block.count.ref, wrote = wrote);
+    (fact = is_last) = atomic.wrote_last(at = block.count.ref);
     (_, zeroed) = is_last(final_at(eq(a = after, b = 0), at_zero));
     match guards {
         .Live { match absurd(T = Empty) { } }
@@ -1204,7 +1201,7 @@ pub drop = function (
     alive(last = last);
     // What the handle gives up goes under a view that the thread has seen,
     // which the subtract takes as the view before it.
-    (saw = seen_shown) = atomic.at_intro(
+    atomic.at_intro(
         P = Mine(block, count_id, inv, value, mine),
     );
     // The one atomic instruction.
@@ -1222,7 +1219,6 @@ pub drop = function (
         released = none,
         open = open_above(eq(a = count, b = 0), _),
         never_held = never_held,
-        saw = seen_shown,
         did = .Unit,
     );
     // What the handle held goes under the view of the write, before the close.
@@ -1235,13 +1231,13 @@ pub drop = function (
     match old == 1 {
         .Yes(proof = is_last) {
             // The subtract did not acquire: what its write holds is pending.
-            atomic.pending_at(will = acquires);
+            atomic.pending_at();
             atomic.fence(order = .Acquire);
             claim(last = is_last);
             (inside = (state = final)) = invariant.cancel(handle = fact);
             // The whole Seen has seen the last write of the count.
-            (saw = seen_end) = atomic.whole_seen(at = block.count.ref);
-            atomic.at_elim(saw = seen_end);
+            atomic.whole_seen(at = block.count.ref);
+            atomic.at_elim();
             finish(wrote = final_write);
             atomic.unshare(at = block.count.ref);
             // The block is mended from its shell and its two cells, and its

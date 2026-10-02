@@ -513,8 +513,6 @@
               (ctor Release))
             (arg released
               (name none))
-            (arg saw
-              (name start_view))
             (arg did
               (ctor Unit))))
         (expr
@@ -529,8 +527,6 @@
             (path
               (name atomic)
               at_elim)
-            (arg saw
-              (name here))
             (arg kept
               (name lent))))
         (expr
@@ -656,9 +652,7 @@
                     (arg
                       (name at))
                     (arg order
-                      (ctor Acquire))
-                    (arg saw
-                      (name start_view))))
+                      (ctor Acquire))))
                 (expr
                   (call
                     (path
@@ -670,9 +664,7 @@
                   (call
                     (path
                       (name atomic)
-                      at_elim)
-                    (arg saw
-                      (name here))))
+                      at_elim)))
                 (tail
                   (match
                     (binary ==

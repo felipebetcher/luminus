@@ -38,6 +38,10 @@ pub struct Binders {
     pub env: Env,
     /// The binders.
     pub telescope: TelescopeId,
+    /// What the binders give, under every binder: the result type of a
+    /// function, the indices of the type of a constructor, and nothing for
+    /// a tuple.
+    pub results: Vec<TermId>,
 }
 
 impl Binders {
@@ -65,6 +69,15 @@ impl Binders {
         Binders {
             env: closure.env.clone(),
             telescope: closure.telescope,
+            results: Vec::new(),
+        }
+    }
+
+    /// The binders of a function type, with its result type.
+    pub fn of_function(closure: &Closure) -> Binders {
+        Binders {
+            results: vec![closure.body],
+            ..Binders::of(closure)
         }
     }
 }
@@ -178,7 +191,7 @@ fn call(
         }
     }
     let written = ctx.args(args);
-    let mut binders = Binders::of(&closure);
+    let mut binders = Binders::of_function(&closure);
     let forced = ctx.force(&fun_ty)?;
     let mut callee_kind = Callee::of_function(ctx, &forced)?;
     // A definition that may not end runs, whatever its result, and is never
@@ -735,6 +748,13 @@ fn match_with(
     }
     let left_out: Vec<bool> = plan.given.iter().map(Option::is_none).collect();
     build_units(ctx, binders, &list, &metas, &left_out, origin)?;
+    // A `_` in the place of a binder asks the checker as a binder left out
+    // does (`lang.md` 2.3).
+    let asked_of_checker: Vec<bool> = plan
+        .given
+        .iter()
+        .map(|written| written.is_none_or(|written| matches!(ctx.expr(written.expr), Expr::Hole)))
+        .collect();
     // A token the call leaves out is asked of the tokens in scope, now that
     // the other entries fixed what they fix (`lang.md` 2.3 and 4.6). What the
     // token found fixes is known to the slots decided below.
@@ -742,7 +762,7 @@ fn match_with(
         ctx,
         binders,
         &list,
-        (&metas, &terms, &left_out),
+        (&metas, &terms, &asked_of_checker),
         origin,
         call,
     )?;
@@ -968,9 +988,12 @@ fn requests(
             continue;
         }
         let ty = binder_type(ctx, binders, metas, at, *binder)?;
-        let fact = match binder.role {
-            Role::Found if counted => false,
-            Role::Implicit if ctx.reads_fact(&ty)? => true,
+        let (fact, proposition) = match binder.role {
+            Role::Found if counted => (false, false),
+            Role::Implicit if ctx.reads_fact(&ty)? => (true, false),
+            Role::Implicit | Role::Positional if is_proposition(ctx, binders, list, at, &ty)? => {
+                (true, true)
+            }
             _ => continue,
         };
         if !fact {
@@ -989,10 +1012,38 @@ fn requests(
             within: ctx.building().map(str::to_string),
             own: own.clone(),
             fact,
+            proposition,
             after: None,
         });
     }
     Ok(())
+}
+
+/// Whether a binder that a call leaves out is a proposition of that call,
+/// which a hypothesis in scope answers (`lang.md` 2.3): it is no key, its
+/// type is of class `0` and is stated of values, and nothing else in the
+/// signature mentions it, so the call has one type whatever proof it is
+/// given.
+fn is_proposition(
+    ctx: &mut Ctx,
+    binders: &Binders,
+    list: &[Binder],
+    at: usize,
+    ty: &Value,
+) -> Elab<bool> {
+    let Some(binder) = list.get(at) else {
+        return Ok(false);
+    };
+    if binder.key || crate::roles::ends_in_sort(ctx, binder.ty) {
+        return Ok(false);
+    }
+    if crate::roles::mentioned(ctx, list, &binders.results, at) {
+        return Ok(false);
+    }
+    if !crate::roles::states_a_fact(ctx, ty, 0)? {
+        return Ok(false);
+    }
+    Ok(crate::roles::class_here(ctx, ty)? == lus_core::class::Class4::Zero)
 }
 
 /// An entry of a call that the checker writes itself: the binder it gives,
@@ -1046,7 +1097,7 @@ pub fn apply_named(
     let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
-    let binders = Binders::of(&closure);
+    let binders = Binders::of_function(&closure);
     let given = apply_binders(ctx, &binders, entries, origin, name)?;
     let fun = ctx.add(Term::Global(global), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&given.terms);

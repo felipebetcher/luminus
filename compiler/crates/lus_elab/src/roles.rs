@@ -282,6 +282,127 @@ fn telescope_occurs(ctx: &Ctx, telescope: TelescopeId, target: u32, depth: u32) 
         .any(|(at, binder)| occurs(ctx, binder.ty, target, depth.saturating_add(to_u32(at))))
 }
 
+/// Whether the signature mentions a binder beside its own declaration: its
+/// variable occurs in the type or the default of a later binder, or in the
+/// result type, which stands under every binder. A binder that nothing
+/// mentions gives the call the same type whatever its value is
+/// (`lang.md` 2.3).
+pub fn mentioned(ctx: &Ctx, binders: &[Binder], results: &[TermId], at: usize) -> bool {
+    let later = binders.iter().enumerate().skip(at.saturating_add(1));
+    for (other, binder) in later {
+        // The type of binder `other` stands under the binders before it.
+        let target = to_u32(other.saturating_sub(at).saturating_sub(1));
+        if mentions(ctx, binder.ty, target, 0)
+            || binder
+                .default
+                .is_some_and(|default| mentions(ctx, default, target, 0))
+        {
+            return true;
+        }
+    }
+    let target = to_u32(binders.len().saturating_sub(at).saturating_sub(1));
+    results
+        .iter()
+        .any(|result| mentions(ctx, *result, target, 0))
+}
+
+/// Whether a type is stated of values: a `type` or a declared former that
+/// takes a value, applied; a `type` with no constructor; or a function type
+/// to one of these (`lang.md` 2.3). A type that takes no value, `Nat` or
+/// `List(T)`, is data, and so is a type that does not compute to a former.
+pub fn states_a_fact(ctx: &Ctx, ty: &Value, rec: u32) -> Elab<bool> {
+    if rec >= MAX_WALK {
+        return Ok(false);
+    }
+    let takes_a_value = |telescope: TelescopeId| {
+        ctx.cx()
+            .store()
+            .telescope(telescope)
+            .is_some_and(|binders| binders.iter().any(|binder| !ends_in_sort(ctx, binder.ty)))
+    };
+    Ok(match ctx.force(ty)? {
+        Value::TypeCon(id, _) => ctx.cx().signature().type_con(id).is_some_and(|decl| {
+            decl.ctors.is_empty() || takes_a_value(decl.params) || takes_a_value(decl.indices)
+        }),
+        Value::Rigid(lus_core::value::Head::Global(id), _) => {
+            let Some(decl) = ctx.cx().signature().global(id) else {
+                return Ok(false);
+            };
+            decl.body.is_none()
+                && ends_in_sort(ctx, decl.ty)
+                && matches!(
+                    ctx.cx().store().term(decl.ty),
+                    Some(Term::Pi(telescope, _, _)) if takes_a_value(telescope)
+                )
+        }
+        Value::Pi(closure, _) => {
+            // The binders stand for nothing here: only the former of the
+            // result is read.
+            let count = ctx.cx().store().telescope_len(closure.telescope);
+            let base = ctx.cx().past_defs().0.max(ctx.depth().0);
+            let fresh: Vec<Value> = (0..count)
+                .map(|at| Value::var(lus_core::ids::Lvl(base.saturating_add(at))))
+                .collect();
+            let result = ctx.close(&closure, &fresh)?;
+            states_a_fact(ctx, &result, rec.saturating_add(1))?
+        }
+        _ => false,
+    })
+}
+
+/// Whether the variable of index `target`, counted outside `depth` binders
+/// the walk opened, occurs anywhere in a term. A form the walk does not
+/// open, a `match`, a binding or a loop, counts as a mention.
+fn mentions(ctx: &Ctx, term: TermId, target: u32, depth: u32) -> bool {
+    if depth >= MAX_WALK {
+        return true;
+    }
+    let store = ctx.cx().store();
+    let Some(found) = store.term(term) else {
+        return true;
+    };
+    let all = |terms: &[TermId]| terms.iter().any(|one| mentions(ctx, *one, target, depth));
+    let under = |telescope: TelescopeId, body: Option<TermId>| {
+        let Some(binders) = store.telescope(telescope) else {
+            return true;
+        };
+        let inside = binders.iter().enumerate().any(|(at, binder)| {
+            let depth = depth.saturating_add(to_u32(at));
+            mentions(ctx, binder.ty, target, depth)
+                || binder
+                    .default
+                    .is_some_and(|default| mentions(ctx, default, target, depth))
+        });
+        let depth = depth.saturating_add(to_u32(binders.len()));
+        inside || body.is_some_and(|body| mentions(ctx, body, target, depth))
+    };
+    match found {
+        Term::Var(Ix(index)) => index == target.saturating_add(depth),
+        Term::Global(_)
+        | Term::TypeCon(_)
+        | Term::Ctor(_)
+        | Term::Sort(..)
+        | Term::Nat(_)
+        | Term::U64(_)
+        | Term::Integer(..)
+        | Term::Str(_) => false,
+        Term::App(head, args) => mentions(ctx, head, target, depth) || all(store.terms(args)),
+        Term::Pi(telescope, result, _) => under(telescope, Some(result)),
+        Term::Lam(telescope, body) => under(telescope, Some(body)),
+        Term::TupleTy(telescope, _) => under(telescope, None),
+        Term::Tuple(ty, fields) => mentions(ctx, ty, target, depth) || all(store.terms(fields)),
+        Term::Proj(base, _, _) => mentions(ctx, base, target, depth),
+        Term::Array(elem, len) => all(&[elem, len]),
+        Term::List(ty, cells) => mentions(ctx, ty, target, depth) || all(store.terms(cells)),
+        Term::Repeat(ty, cell, count) => all(&[ty, cell, count]),
+        Term::Const(written, value) => all(&[written, value]),
+        // An unknown the elaborator put in is never looked into, as where
+        // a binder is read as implicit.
+        Term::Meta(_) => false,
+        Term::Let(_) | Term::Match(_) | Term::Fix(_) | Term::Decided(_) | Term::Form(_) => true,
+    }
+}
+
 /// Whether a global is a type former unification sees through: a
 /// declaration with no body whose type ends in a sort, or a definition whose
 /// body is a `type` (`lang.md` 2.3). A declared function that gives a value,

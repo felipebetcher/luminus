@@ -601,9 +601,7 @@
                       (field_pat same
                         (name was_free))
                       (field_pat above
-                        (name carried))
-                      (field_pat read
-                        (name acquired)))
+                        (name carried)))
                     (name outcome))
                   (let
                     (ctor Refl)
@@ -616,8 +614,6 @@
                       (path
                         (name atomic)
                         in_mono)
-                      (arg le
-                        (name acquired))
                       (arg saw
                         (name saw))))
                   (let
@@ -691,8 +687,6 @@
                       (path
                         (name atomic)
                         at_elim)
-                      (arg saw
-                        (name seen_written))
                       (arg kept
                         (name inner_at))))
                   (expr
@@ -816,18 +810,12 @@
         (given mask)))
     (body
       (block
-        (let
-          (tuple
-            (field_pat saw
-              (name start)))
+        (expr
           (call
             (path
               (name atomic)
               in_none)))
-        (let
-          (tuple
-            (field_pat did
-              (name quiet)))
+        (expr
           (call
             (path
               (name atomic)
@@ -870,11 +858,7 @@
                     (arg success
                       (ctor Acquire))
                     (arg failure
-                      (ctor Relaxed))
-                    (arg saw
-                      (name start))
-                    (arg did
-                      (name quiet))))
+                      (ctor Relaxed))))
                 (let
                   (tuple
                     (field_pat held
@@ -908,9 +892,7 @@
                   (call
                     (path
                       (name atomic)
-                      at_elim)
-                    (arg saw
-                      (name seen_here))))
+                      at_elim)))
                 (tail
                   (match
                     (name ok)
@@ -1195,10 +1177,7 @@
     (body
       (block
         (let
-          (ctor Guard
-            (fields
-              (field_pat saw
-                (name seen_mine))))
+          (ctor Guard)
           (name guard))
         (let
           (tuple
@@ -1238,9 +1217,7 @@
           (call
             (name own_turn)
             (arg
-              (name flag))
-            (arg saw
-              (name seen_mine))))
+              (name flag))))
         (let
           (tuple
             (field_pat seen
@@ -1307,8 +1284,6 @@
             (path
               (name atomic)
               at_elim)
-            (arg saw
-              (name seen_here))
             (arg kept
               (name lent))))
         (expr
@@ -1322,9 +1297,7 @@
           (call
             (path
               (name atomic)
-              at_elim)
-            (arg saw
-              (name seen_last))))
+              at_elim)))
         (expr
           (call
             (name was_held)
@@ -1462,9 +1435,7 @@
             (call
               (path
                 (name atomic)
-                at_elim)
-              (arg saw
-                (name seen_last))))
+                at_elim)))
           (expr
             (call
               (path
