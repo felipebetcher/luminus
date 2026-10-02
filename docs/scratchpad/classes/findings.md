@@ -208,7 +208,9 @@ Found by the sixth pass, and not fixed:
      (`limit: u64 = const { 4000 + 96 }`, the example of 2.15), LUS2002;
   6. `const` does not compute an exact operation: LUS2029, "stuck at
      `add_exact`, an extern with no equation";
-  7. the check is exponential in the number of statements `match
+  7. (the test of the kernel over the library gives a file five
+     minutes for this reason: under the load of the whole suite
+     `widths.lus` passed thirty seconds) the check is exponential in the number of statements `match
      f(closed) == literal { .Yes { } .No { puts(..); } };` in a row (six
      take 0.3 s, eight 7.9 s, ten over 200 s): `main` of `widths.lus`,
      85 s, and the `library` suite takes 140 s for it;

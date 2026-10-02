@@ -325,7 +325,7 @@ Measured on the tree of this file, in the old language.
   literal, in the checker and in the kernel, and says how each is read;
   two `decided` terms are compared by their goals; the kernel computes
   integers on literals, reads every declaration from the signature and
-  has the leave rule of `main`. Still off: the flag `resources_act`
+  has the leave rule of `main`. The gate has no known failure. Still off: the flag `resources_act`
   (rule 6 of 1.3 for a value of class `1`), which no production path
   sets. Slice 2 is open: `vec.lus` first.
 - The core and the elaborator have what the fifth pass of `lang.md` wrote:
