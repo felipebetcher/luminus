@@ -1097,3 +1097,23 @@ The library states these, and the model proves another statement or none:
   none. Next is `types.v` in bytes (`ty_align`, `ty_bytes`, the record
   with its padding, the three facts of the address in `access`).
   `to_bytes(pack(x))` has no law that ties it to `to_bytes(x)`.
+- **Facts of two tokens: the text is ahead of the code.** 4.6 states the
+  rule for a request and for `apart_ranges`; the code states `apart` and
+  `agree` at a hole only. The closure of 3.2 reads no disequality
+  (`Not(Eq(p, r))` does not follow from `Not(Eq(p, q))` and `Eq(r, q)`),
+  and 3.1 does not read a function-typed hypothesis as a guarded fact, in
+  the checker or in the kernel. On the request side `apart` turns
+  LUS4008 into a decided refusal and no program was found that it makes
+  accepted. `Eq(x, y)` at `u64` from `agree` needs `.Init` injective.
+- **Bytes, holes of soundness**: closed: `Valid` at `Ref(T)` owes the
+  bound of its cell; `device.read` asks `Plain(T)`; `as_uninit` and
+  `as_bytes` take the whole access, `as_full_bytes` takes an `.Init`
+  content at any part. Open: `as_full_bytes` takes an array of arrays
+  with an `.Uninit` element at any part; **`to_bytes(cells)` of a
+  variable of array type is read as full**, and an erased array is the
+  list of the contents of its cells, so `Valid(u32, to_bytes(cells))`
+  holds of four bytes nothing defined (reproduced, accepted by checker
+  and kernel; in work). `raw = device.read(at = RAW).got` with `RAW:
+  Ref(Array(Byte, 4))` is LUS7001. The pieces of an erased `at_cell` or
+  `at_offset` at any number pass the first two cases of the bound of
+  3.5; the text does not say why that adds nothing.
