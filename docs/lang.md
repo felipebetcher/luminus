@@ -3547,7 +3547,12 @@ function, a type (`Type`, a `type`, a function type, a tuple type), a declared
 value in the program, the name of a cell of static memory, `.ref` of a constant
 (below), or the address of a field or of an element at a closed index inside
 one of those three: `UART0`, a `Ref(u64)`, is an address constant the linker
-resolves, as in C.
+resolves, as in C. `BLOCK.status.ref`, `cell.left.ref`, `pair.right.ref` and
+`table[3].ref` are such addresses: a symbol and a constant offset. A closed
+index is a number the checker knows, inside the array or one past its end,
+as `index` owes (section 2.10). The address is then `at_cell(table.ref, 3)`
+itself: no call of `index` is made, nothing is bound and nothing runs. Two
+mentions of one such address are one address by computation.
 
 A term is **closed** when it mentions no variable of the program: a parameter,
 a loop state, or a name bound by a binding or a pattern, held at `1` or `*`. A
@@ -3601,6 +3606,13 @@ an address: nothing follows from the addresses of two constants being equal or
 apart. `.ref` of a constant is a value form, and it
 makes no cell in the frame: a constant is no local with an address (section
 2.10).
+
+The address of a field of a constant, `pair.right.ref`, and of an element of
+it at a closed index, `table[3].ref`, is made with the `Frozen` of the
+constant too, and is read through it (section 4.6). A top-level definition
+whose value is the address of a constant, or an address inside one, `entry
+= table[3].ref;`, gives that `Frozen` at each mention in a body: a mention
+is its value form, so the address is made there.
 
 `const Ref(T)` is an address the checker knows: a symbol and a constant offset,
 never a number, since the linker and the loader choose the number. Only static
@@ -4437,7 +4449,9 @@ tokens in scope give (section 4.6); or when they are two cells of one array at
 indices 3.1 decides different, or two ranges of one array that 3.1 decides do
 not overlap; or when they are the names of two cells of static memory (section
 2.2), or addresses inside two of them, which the checker states of the two
-names with no token asked. A candidate proved at the address asked answers. Where none is
+names with no token asked; or when one is inside a cell of static memory and
+the other is the address of a constant or inside one, since read-only static
+data is no cell. A candidate proved at the address asked answers. Where none is
 proved the same, a candidate whose address is not proved apart is LUS4008,
 with the counterexample of 3.1: "I do not know that `p` is `q`: `p = 16`, `q
 = 24`". Nothing is guessed either way.
@@ -5625,6 +5639,12 @@ with nothing written:
 - `.ref` of a constant has `Frozen(table.ref, table)` wherever the address
   is made (section 2.15). So with `entry = table.ref;`, `entry[i]` is a load
   from static data in any function, with no access passed.
+
+A `Frozen` of a record answers a read of a field of it, at any depth, and a
+`Frozen` of an array answers a read of a cell of it. The access `thaw` gives
+is cut as any access is. After the read the record is mended from its shell
+and its fields, the innermost record first, and the whole is frozen again;
+the pieces of an array are frozen each as it is.
 
 A request that changes what it takes, a write or a `free`, is not answered
 by a `Frozen`: it is LUS4018.
