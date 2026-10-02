@@ -166,7 +166,8 @@ binder holds the value:
 - `1`: the binder uses a copyable value once. It is written on a type of
   class `*`. On a type whose class is not known, `x: 1 T` with `T: Type`, it
   is accepted and checked at each instance: there `T` has to be of class `*`
-  or `1`.
+  or `1`. On a type known to be used once it is an error, whatever its class
+  (LUS2018): no instance of such a type is of class `*` (rule 2 of 1.3).
 
 A mark on a type whose class is not known is read at each instance. Inside
 the generic body the type counts as `1` (rule 2 of 1.3), and the binder is
@@ -208,8 +209,8 @@ selects a set of types (rule 2 of 1.3), states the class of a `type`
 | `tracked` | a type of class `*` | error: write `0` |
 | `tracked` | a type of class `tracked`, any other type of class `0` | error: it says nothing |
 | `1` | a type of class `*` | a copyable value used once |
-| `1` | a type of a class not known | accepted, and checked at each instance |
-| `1` | a type of class `1` | error: it says nothing |
+| `1` | a type of a class not known, and not known to be used once | accepted, and checked at each instance |
+| `1` | a type of class `1`, or known to be used once | error: it says nothing |
 | `1` | a type of class `tracked` or `0` | error: the type is not in the program |
 | `*` | any type | error: a type is `*` by itself or cannot be |
 | `0`, `1`, `tracked`, `*` | `Type` | a set of types (rule 2 of 1.3) |
@@ -289,18 +290,28 @@ position that runs or is tracked is reported at the mention (LUS4002).
      `tracked`, and `T: Type` is not known and counts as `1`.
    - An application whose head is a variable has the class of the sort that
      ends the variable's type: `less(a, b)` is `0` with `less: function (a:
-     T, b: T) -> 0 Type`, and counts as `1` with `-> Type`.
+     T, b: T) -> 0 Type`, and counts as `1` with `-> Type`. So has an
+     application whose head is a projection that does not reduce, by the
+     sort that ends the type of the field: `algebra.Valid(value)` is `0`
+     with `Valid: function (a: M) -> 0 Type` (section 4.9).
    - A projection that does not reduce, to a field whose type is a marked
      sort, has the class that sort says, as a type variable has: `A.State`
      with `State: tracked Type` counts as `tracked` (section 4.7).
    - A call of a definition that does not reduce has the class of the sort
-     that its definition declares, as an application of a variable has:
-     `TurnOf(at, id, rule, value, w)` with `-> tracked Type` counts as
-     `tracked` (section 4.10), and a call of a definition declared `-> Type`
-     counts as `1`.
+     that its definition declares, as an application of a variable has. A
+     sort `0 Type` or `* Type` gives that class: `Fits(op, a, b)` with `->
+     0 Type` is `0` (section 2.11). A sort `1 Type` or `tracked Type` gives
+     "counts as", as it does on a variable: `TurnOf(at, id, rule, value,
+     w)` with `-> tracked Type` counts as `tracked` (section 4.10). A call
+     of a definition declared `-> Type` counts as `1`. This rule comes
+     before the next one: a call that unfolds to a `match` that does not
+     reduce has the class of the sort its definition declares, and not the
+     class that the branches of the `match` share.
    - A `match` that does not reduce has the class that its branches share:
      `match Writes(order) { .No { Releases(released, thread) } .Yes { Unit } }`
-     is `0`. Where its branches differ it counts as `1`.
+     is `0`. Where its branches differ it counts as `1`. A branch that is
+     the same `match` again, as in a definition that calls itself, is read
+     at the class the other branches share.
    - Any other projection that does not reduce counts as `1`. What is not
      known counts as `1`.
    - The class of a type is **known** when these rules give it whatever its
@@ -315,7 +326,9 @@ position that runs or is tracked is reported at the mention (LUS4002).
      be `1` or `tracked`, or a field of it is of such a type. Its own class
      may be not known: `(a: T, access: Access(at, value))` with `T: Type`
      is `1` where `T` is in the program and `tracked` where it is not, and
-     it holds a token at every `T`.
+     it holds a token at every `T`. Such a type counts as `1`. No instance
+     of it is of class `*`, so the mark `1` on it says nothing (section
+     1.2).
    - The classes of `Ref(T)` and `Array(T, n)` are in section 2.10, and
      those of the tokens of the library in sections 4.2 and 4.6.
 
@@ -372,21 +385,27 @@ position that runs or is tracked is reported at the mention (LUS4002).
    constructor is left. This rule is about a value that is not in the
    program: a `match` on a value in the program is a jump on its tag and a
    use of it, whatever its constructors (section 2.6).
-6. **An action is not a term.** A definition is an **action** when it runs
-   or is tracked and has a binder or a result declared of a type known to be
-   used once (rule 2), or when its body calls an action or binds a local
-   with an address (section 2.10). A binder or a result of a type that is
-   not known to be used once makes no action: `absurd` and `cast` of the
-   prelude, which give a bare `T` and a `Family(to)`, stand in a type. The
-   checker works this out, as it works out what may not end (section 2.8);
-   nothing is written on the definition. A declared function is an action
-   by its type alone.
+6. **An action is not a term.** A function type **takes or gives a value
+   used once** when the function runs or is tracked and a binder or the
+   result is declared of a type known to be used once (rule 2). A
+   definition is an **action** when its type is such a type, or when its
+   body calls an action or binds a local with an address (section 2.10). A
+   binder or a result of a type that is not known to be used once makes no
+   action: `absurd` and `cast` of the prelude, which give a bare `T` and a
+   `Family(to)`, stand in a type. The checker works this out, as it works
+   out what may not end (section 2.8); nothing is written on the
+   definition. A declared function is an action by its type alone.
 
-   A call is a **term** only when its callee is no action and every argument
-   that holds a code address is closed (section 2.15) and holds no action.
-   Any other call stands in code only: in a position that runs or is
-   tracked, never in a type, in a binding written `0` or in an erased
-   function (LUS4021). The class of what it gives does not matter: `pinned =
+   A call is a **term** only when the type of its callee neither takes nor
+   gives a value used once, its callee is no action, and every argument for
+   a binder in the program that holds a code address is closed (section
+   2.15) and holds no action. The first test is by the type of the callee,
+   whatever its head: a definition, a declared function, a parameter, or a
+   field of a key, `A.alloc(T = Node)` with `A: const Allocator(id)`
+   (section 4.7). The last is about binders in the program: an argument
+   for an erased binder is only mentioned. Any other call stands in code
+   only: in a position that runs or is tracked, never in a type, in a
+   binding written `0` or in an erased function (LUS4021). The class of what it gives does not matter: `pinned =
    memory.freeze(at = table);` is a call in code, and what it gives is a
    fact (section 4.6). It never reduces, and what it gives are new values
    that only its result type speaks of. So two calls of `memory.alloc` with
@@ -397,12 +416,23 @@ position that runs or is tracked is reported at the mention (LUS4002).
    call there of a function that runs and is no action is a term, as it is
    in a type: nothing of it is in the program.
 
+   A constructor application is no call. So an instance of a trait is a
+   value form (section 2.15), and no action: `malloc` of `memory.lus` is
+   the constructor `.Allocator` applied to the names of five functions. It
+   unfolds, and a projection of it reduces: `Eq(memory.malloc.State,
+   memory.Heap)` stands in a type. A former applied to the name of an
+   action, `Kept(odd)`, stands in a type too: the binders of a former are
+   erased, so the function is only mentioned.
+
    A call through a function value that is not known is no term: it is bound
    in front of its statement (section 2.7), and its result is a new value. A
-   function value held at `0` is closed, so a call through it is a term:
-   `Eq(f(a), f(b))` in the type of `cong` of the prelude, with `f: 0 function
-   (x: A) -> B`. A function that calls through a function value that runs
-   still reduces when it is given a known function. With `twice = function
+   function value held at `0` is closed, so a call through it is a term,
+   unless its type takes or gives a value used once: `Eq(f(a), f(b))` in
+   the type of `cong` of the prelude, with `f: 0 function (x: A) -> B`, is
+   one. A call of `step: tracked function (held: P) -> (got: Q)` counts its
+   tokens, and is no term wherever `step` is held. A function that calls
+   through a function value that runs still reduces when it is given a
+   known function. With `twice = function
    (f: function (x: u64) -> u64, n: u64) -> u64 { f(f(n)) }` and `succ` a
    definition that is no action, `twice(succ, 1)` is `3` in a type, and
    `twice(g, 1)` with `g` a parameter is bound and does not reduce.
@@ -858,7 +888,9 @@ bare, or an argument of a constructor, of a `type`, of a declared former, of
 a function type, of a tuple type or of `const`, through any depth of those.
 It never counts under a defined function, under a declared function that is
 no former, as in `nat(x)` and `at_cell(at, i)`, under a projection or under
-an applied variable: nothing is found through one. Whether a name so occurs
+an applied variable: nothing is found through one. Nor does the head of an
+application count, `f` in `f(a)` and `algebra` in `algebra.Valid(value)`:
+nothing is found from what a name is applied to. Whether a name so occurs
 is read off the text of the signature, never off what the checker inferred.
 
 - A positional binder is written by its value, in the order of the
@@ -976,25 +1008,33 @@ whose content the result does not name. A result that is no tuple has no
 field to add, so it writes no `_`: `-> Frozen(at, _)` is an error, and the
 result names its content or is a tuple. In a body `_` is a hole (below).
 
-**Some value of a type.** A type former written with no positional argument,
+**Some value of a type.** A `type` written with no positional argument,
 where it has positional binders, is the type of some value of it, a
 **some-type**: `Vec(T = u64)` is a `Vec` of `u64`, whatever its `items`. A
 bare former where a type is expected is the same: `Stack` is a `Stack` of
-any `items`. Only value parameters are left out. Every value parameter of a
-type former is erased there, whatever the class of its type: a former is an
-erased callee, and a type only mentions a value (rule 1 of 1.3). So each may
-be left out: with `Arc = type (T: * Type, value: T) { ... }`, `Arc(T = T)` is
-an `Arc` of some `value`. A parameter that is a type is written, a parameter with a default takes it, and an implicit
-parameter that those fix is found as in any call, and is not left out: in
-`Vec(T = u64)`, `A` is `memory.malloc` and `id` is `heap`, found from the
-type of `A`. A `Vec` of any `items` and of another allocator is `Vec(T =
-u64, A = mine)`.
+any `items`. Only a `type` leaves parameters out: a declared former keeps
+its arguments, `Ref(Array(u64, 4))`. Only value parameters are left out.
+Every value parameter of a type former is erased there, whatever the class
+of its type: a former is an erased callee, and a type only mentions a value
+(rule 1 of 1.3). So each may be left out: with `Arc = type (T: * Type,
+value: T) { ... }`, `Arc(T = T)` is an `Arc` of some `value`. A parameter
+that is a type is written, so a former with a positional parameter that is a
+type has no some-type by its bare name: the bare name is the former. A
+parameter with a default takes it, and an implicit parameter that those fix
+is found as in any call, and is not left out: in `Vec(T = u64)`, `A` is
+`memory.malloc` and `id` is `heap`, found from the type of `A`. A `Vec` of
+any `items` and of another allocator is `Vec(T = u64, A = mine)`.
 
-A some-type is a tuple type (section 2.13): the parameters left out, in the
-order of the declaration, then the value. `Vec(T = u64)` is `Vec(items, T =
-u64)` with its `items` before it. When no parameter is left out it is the
-type itself: with `Pool = type (id: Region = heap) { ... }`, `Pool` is
-`Pool(heap)`.
+A some-type is a tuple type (section 2.13): the parameters left out, each an
+erased field, in the order of the declaration, then the value, in a field
+named `self`. `Vec(T = u64)` is `Vec(items, T = u64)` in the field `self`,
+with its `items` before it. `self` is a reserved word, so no field of the
+source has that name: a tuple type is a some-type exactly when its last
+field is named `self`. A tuple type that the source writes with erased
+fields, `(k: 0 u64, v: Point)`, is no some-type. It is a record, and an
+access to a cell of it is cut field by field (section 2.10). When no
+parameter is left out a some-type is the type itself: with `Pool = type (id:
+Region = heap) { ... }`, `Pool` is `Pool(heap)`.
 
 - A value of the full type where the some-type is expected is packed: the
   parameters left out are read off its type.
@@ -1006,8 +1046,8 @@ type itself: with `Pool = type (id: Region = heap) { ... }`, `Pool` is
   of its value: the parameters left out are erased and are no cell (section
   2.10).
 - A parameter left out is reached by its name: `held.items`. So a `type`
-  whose parameter and field share a name is an error at its declaration
-  (LUS2037, section 2.4).
+  whose parameter and field share a name is an error at its declaration,
+  and an index is a parameter there (LUS2037, section 2.4).
 
 A `Ref` is written over a some-type, `Ref(Vec(T = u64))`: the parameters
 left out are erased and are no part of what the address points to (section
@@ -1227,7 +1267,8 @@ memory.malloc)` (section 4.7).
 **Parameters left out.** A former written with no positional argument is the
 type of some value of it (section 2.3). A parameter left out is reached
 through such a value by its name, `held.items`, as a field is. So a
-parameter and a field of one `type` never share a name (LUS2037).
+parameter and a field of one `type` never share a name, and neither do an
+index and a field (LUS2037).
 
 **Positivity.** `Self` may appear in a field only in a strictly positive
 position: as the type of the field, or as the result of a function type,
@@ -1362,7 +1403,8 @@ value writes the names of the type the value has where it is called: in
 `fold = function (f: function (acc: S, item: T) -> S, ...)`, the body writes
 `f(acc, item = x)`, and the caller passes `f = function (total, value) { ...
 }`. A call through a function value that is not known is no term, unless
-the value is held at `0` (rule 6 of 1.3).
+the value is held at `0` and its type neither takes nor gives a value used
+once (rule 6 of 1.3).
 
 A lambda that runs captures erased variables only. A mention inside it of a
 variable of the enclosing scope held at `*`, `1` or `tracked` is an error
@@ -2168,8 +2210,8 @@ with an address**:
 - A read by name reads through that access, and `mut x = e;` writes through it.
   So the rules of a cell hold of it: a read of a value of class `1` moves it
   out and leaves `.Uninit`, and a write asks the whole access.
-- `x.ref` has the type `Ref` of the type of `x`, with its erased value
-  parameters left out (section 2.3).
+- `x.ref` has the type `Ref` of the type of `x`, with every positional value
+  parameter of a `type` left out (section 2.3).
 - In an erased position `x` is the content of its cell: the content of the
   access in scope there (rule 1 of 1.3). A step on it there is a projection of
   that content.
@@ -2265,7 +2307,9 @@ checker does both, where a field or the whole is asked (section 4.6):
 - A read or a write of `p.f` asks the access to the cell of `f`, and cuts the
   access to `p` to get it. A field is written while the others stand.
 - The cell of a field whose type mentions other fields has the type of the
-  field with those fields left out, a some-type (section 2.3). In a `Vec`,
+  field with those fields left out, a some-type (section 2.3): the fields
+  left out are its erased fields, and the value of the field is its `self`.
+  In a `Vec`,
   `buf: Ref(Array(T, nat(cap)))` mentions `cap`, so the cell of `buf` takes a
   `Ref(Array(T, nat(c)))` at any `c`, and `mut vector.buf = to;` is accepted
   whatever the cell of `cap` holds then. The mend checks the fields against
@@ -2273,7 +2317,10 @@ checker does both, where a field or the whole is asked (section 4.6):
   that is left out, when that one occurs in its type after evaluation with
   definitions kept folded, directly or through one that it mentions.
 - The cut of an access to a cell of a some-type goes through to the fields of
-  its value: the parameters left out are erased and are no cell.
+  its value, the field `self`: the parameters left out are erased and are no
+  cell. A tuple type with no field `self` is a record like any other: a cell
+  of `(k: 0 u64, v: Point)` is cut into the cell of `v` and a shell that
+  holds `k`.
 - `Shell(at, content, part)` is what is left of the access to the record at
   `at` when its fields are taken: its erased fields and its padding. `content`
   is the content the record had where it was cut. It is a token of
@@ -3037,9 +3084,11 @@ function gives back several things, a value, a fact about it and a token:
   `r.x`. A generator of tuple types gives `Unit` for a list of none: `()` does
   not exist.
 - **A some-type** is a tuple type: the parameters left out, in the order of the
-  declaration, then the value (section 2.3). Packing a value is building that
-  tuple, and a path, a pattern or a constructor that goes through to the value
-  is a projection of it. The core has no other form for it (section 5).
+  declaration, then the value, in a field named `self` (section 2.3). That
+  field is what tells a some-type from another tuple type. Packing a value is
+  building that tuple, and a path, a pattern or a constructor that goes through
+  to the value is a projection of it. The core has no other form for it
+  (section 5).
 
 Whether a parenthesized list is a tuple type, a tuple value or a pattern is
 read off its tokens, by the rule of `(` in section 2.1.
@@ -4748,10 +4797,11 @@ library function: it is a `match` at the use site, and both branches say
 where the resource goes.
 
 A function whose type has a binder or a result declared of a type known to
-be used once is an action, and a call through a function value that is not
-known is no term, whatever its type, unless the value is held at `0` (rule
-6 of 1.3). Such a call is bound in front of its statement, and its
-result is a new value. A function that makes one still reduces in a type
+be used once is an action, and a call through a function value of such a
+type is no term, wherever the value is held. A call through any other
+function value that is not known is no term either, unless the value is
+held at `0` (rule 6 of 1.3). Such a call is bound in front of its
+statement, and its result is a new value. A function that makes one still reduces in a type
 when it is given a known function that is no action.
 
 ### 4.6 Tokens
@@ -6288,8 +6338,9 @@ definition and every tracked function. After that:
   access: Access(at, .Uninit), alloc: Alloc(at)))` are one word, and a
   `match` on one compares with zero. A `Ref` is never zero (section 2.10);
 - a some-type is a tuple type in the core, which has no form of its own for
-  it (section 2.13). The parameters left out are erased, so a value of
-  `Vec(T = u64)` has the layout of a `Vec`;
+  it: it is told by its last field, `self` (section 2.13). The parameters
+  left out are erased, so a value of `Vec(T = u64)` has the layout of a
+  `Vec`;
 - every `Type` binder is monomorphized, and so is every key (section 2.15)
   and every binder whose type is a function type to `Type`, a family such as
   the `Family` of `cast`: they are erased at the call, and the layout of
