@@ -20,7 +20,7 @@
 
 use std::collections::VecDeque;
 
-use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
+use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at, decided_goal};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, close_body, force_at, open_telescope};
 use crate::ids::{CtorId, Ix, Lvl, Origin};
@@ -361,11 +361,17 @@ pub(crate) fn occurs(
             }
             in_spine(cx, level, depth, &spine, next)
         }
-        // The goal of a decided hole is closed, so no variable of the context
-        // stands in it and only the spine is looked at.
-        Value::Rigid(Head::Global(_) | Head::Decided(_), spine) => {
-            in_spine(cx, level, depth, &spine, next)
-        }
+        // A decided hole is what it proves (`lang.md` 3.1): two are the same
+        // when their goals are, whatever each is applied to. So it mentions
+        // the variables its goal has at its arguments. The binders the goal
+        // was closed over and does not read are no part of the term the
+        // program wrote, and a variable that stands only there is solved
+        // (`lang.md` 2.6).
+        Value::Rigid(Head::Decided(id), spine) => match decided_goal(cx, id, &spine, next)? {
+            Some(goal) => occurs(cx, level, depth, &goal, false, next),
+            None => in_spine(cx, level, depth, &spine, next),
+        },
+        Value::Rigid(Head::Global(_), spine) => in_spine(cx, level, depth, &spine, next),
         Value::Rigid(Head::Fix(_, env) | Head::Bound(_, env), spine) => {
             let captured = in_values(cx, level, depth, &values_of(&env), false, next)?;
             Ok(captured.and(in_spine(cx, level, depth, &spine, next)?))

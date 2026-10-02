@@ -7,11 +7,11 @@
 
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval, force};
-use lus_core::ids::{CtorId, Ix, Lvl, Mark, Name, Origin, TermId};
+use lus_core::ids::{CtorId, Ix, Lvl, Mark, Name, Origin, TermId, TypeConId};
 use lus_core::index_unify::{Indices, unify_indices};
 use lus_core::level::LevelGraph;
 use lus_core::nat::BigUint;
-use lus_core::term::{Binder, PiClass, Term, Written};
+use lus_core::term::{Binder, DecidedData, PiClass, Range, Term, Written};
 use lus_core::testing::Prelude;
 use lus_core::value::{Args, Env, UnfoldHead, Value};
 
@@ -51,6 +51,7 @@ fn levels_of(answer: &Indices) -> Vec<Lvl> {
 struct Fixture {
     cx: Cx,
     levels: LevelGraph,
+    nat: TypeConId,
     zero: CtorId,
     succ: CtorId,
     pair_of: CtorId,
@@ -97,6 +98,7 @@ impl Fixture {
         Fixture {
             cx,
             levels,
+            nat,
             zero,
             succ,
             pair_of,
@@ -282,6 +284,61 @@ fn a_variable_under_a_binder_is_open() {
     let n = f.var(0);
     let pi = f.under_binder.clone();
     let answer = f.run(1, &[(n, pi)]);
+    assert!(matches!(answer, Indices::Open { .. }), "found {answer:?}");
+}
+
+/// A decided hole whose goal is `goal`, applied to the one variable of the
+/// context.
+fn decided_at_the_variable(cx: &mut Cx, goal: TermId) -> Value {
+    let store = cx.store_mut();
+    let id = store.add_decided(DecidedData {
+        goal,
+        hypotheses: Range::empty(),
+        certificate: None,
+    });
+    let head = store.add(Term::Decided(id), Origin::CHECKER);
+    let variable = store.add(Term::Var(Ix(0)), Origin::CHECKER);
+    let arguments = store.add_terms(&[variable]);
+    let call = store.add(Term::App(head, arguments), Origin::CHECKER);
+    ok(eval(cx, &context(1), call))
+}
+
+#[test]
+fn a_variable_a_decided_hole_is_applied_to_and_its_goal_does_not_read_is_defined() {
+    // `n = hole(n)`, where the hole proves `function (x: Nat) -> Nat` and so
+    // `Nat` at `n`: the goal was closed over `n` and does not read it, so
+    // the term does not mention the variable (`lang.md` 2.6, 3.1).
+    let mut f = Fixture::new(true);
+    let nat = f.nat;
+    let store = f.cx.store_mut();
+    let ty = store.add(Term::TypeCon(nat), Origin::CHECKER);
+    let binder = Binder::new(Name(0), ty, Written::from_mark(Mark::Many), false);
+    let telescope = store.add_telescope(&[binder]);
+    let goal = store.add(Term::Pi(telescope, ty, PiClass::Computed), Origin::CHECKER);
+    let hole = decided_at_the_variable(&mut f.cx, goal);
+    let n = f.var(0);
+    let answer = f.run(1, &[(n, hole)]);
+    assert_eq!(levels_of(&answer), vec![Lvl(0)]);
+}
+
+#[test]
+fn a_variable_the_goal_of_a_decided_hole_reads_is_open() {
+    // `n = hole(n)`, where the hole proves `function (x: Nat) -> x`: the
+    // goal at `n` is `n`, under a term no rule of 2.6 reads through.
+    let mut f = Fixture::new(true);
+    let nat = f.nat;
+    let store = f.cx.store_mut();
+    let ty = store.add(Term::TypeCon(nat), Origin::CHECKER);
+    let binder = Binder::new(Name(0), ty, Written::from_mark(Mark::Many), false);
+    let telescope = store.add_telescope(&[binder]);
+    let result = store.add(Term::Var(Ix(0)), Origin::CHECKER);
+    let goal = store.add(
+        Term::Pi(telescope, result, PiClass::Computed),
+        Origin::CHECKER,
+    );
+    let hole = decided_at_the_variable(&mut f.cx, goal);
+    let n = f.var(0);
+    let answer = f.run(1, &[(n, hole)]);
     assert!(matches!(answer, Indices::Open { .. }), "found {answer:?}");
 }
 
