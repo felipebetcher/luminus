@@ -519,12 +519,11 @@ impl Sym {
     /// The class of a function type with a fact for a result and a binder
     /// of this class: `*` when the binder is declared used once, which makes
     /// the function run, and `0` when it is not (`lang.md` 1.2). A binder
-    /// declared `tracked` always does. One declared `1` does when whatever
-    /// the program holds once acts, `acts`. A class that is not known is not declared, and does not.
-    fn takes(self, acts: bool) -> Sym {
+    /// declared `1` or `tracked` is. A class that is not known is not
+    /// declared, and does not.
+    fn takes(self) -> Sym {
         let once = match self.base {
-            Class4::Tracked => true,
-            Class4::One => acts,
+            Class4::Tracked | Class4::One => true,
             Class4::Zero | Class4::Many | Class4::Unknown => false,
         };
         if once {
@@ -537,7 +536,7 @@ impl Sym {
         // length it is its elements. Reading it as its elements at every
         // length can only say that a function runs where it does not.
         for elem in self.arrays.into_values() {
-            found = found.join(elem.takes(acts));
+            found = found.join(elem.takes());
         }
         found
     }
@@ -894,7 +893,6 @@ impl<'a, 'f> Walk<'a, 'f> {
         if found == Sym::constant(Class4::Many) {
             return Ok(found);
         }
-        let acts = self.cx.signature().resources_act();
         let first = self.inner.len().saturating_sub(fresh.len());
         for (at, binder) in binders.iter().enumerate() {
             let declared = match binder.written {
@@ -912,7 +910,7 @@ impl<'a, 'f> Walk<'a, 'f> {
                     self.known_class(ty, rec)?
                 }
             };
-            found = found.join(declared.takes(acts));
+            found = found.join(declared.takes());
         }
         Ok(found)
     }
@@ -1178,11 +1176,10 @@ impl<'a, 'f> Walk<'a, 'f> {
             ClassFormula::Runs(inner) => Ok(self.instance(inner, args, next)?.runs()),
             ClassFormula::Tag(inner) => Ok(self.instance(inner, args, next)?.tag()),
             ClassFormula::Takes(inner) => {
-                let acts = self.cx.signature().resources_act();
                 let around = std::mem::replace(&mut self.known, true);
                 let found = self.instance(inner, args, next);
                 self.known = around;
-                Ok(found?.takes(acts))
+                Ok(found?.takes())
             }
             ClassFormula::NonEmpty(param, inner) => {
                 let Some(length) = args.get(*param as usize) else {
@@ -1767,20 +1764,16 @@ mod tests {
     #[test]
     fn a_binder_used_once_makes_a_function_run() {
         let many = Sym::constant(Class4::Many);
-        for acts in [false, true] {
-            assert_eq!(Sym::constant(Class4::Tracked).takes(acts), many);
-            assert_eq!(Sym::constant(Class4::Many).takes(acts), Sym::zero());
-            assert_eq!(Sym::constant(Class4::Zero).takes(acts), Sym::zero());
-            // A class that is not known is not declared used once.
-            assert_eq!(Sym::constant(Class4::Unknown).takes(acts), Sym::zero());
-            assert_eq!(
-                Sym::param(1).takes(acts).formula(),
-                ClassFormula::Takes(Box::new(ClassFormula::Param(1)))
-            );
-        }
-        // A binder declared `1` does where what is held once acts.
-        assert_eq!(Sym::constant(Class4::One).takes(false), Sym::zero());
-        assert_eq!(Sym::constant(Class4::One).takes(true), many);
+        assert_eq!(Sym::constant(Class4::Tracked).takes(), many);
+        assert_eq!(Sym::constant(Class4::One).takes(), many);
+        assert_eq!(Sym::constant(Class4::Many).takes(), Sym::zero());
+        assert_eq!(Sym::constant(Class4::Zero).takes(), Sym::zero());
+        // A class that is not known is not declared used once.
+        assert_eq!(Sym::constant(Class4::Unknown).takes(), Sym::zero());
+        assert_eq!(
+            Sym::param(1).takes().formula(),
+            ClassFormula::Takes(Box::new(ClassFormula::Param(1)))
+        );
     }
 
     #[test]

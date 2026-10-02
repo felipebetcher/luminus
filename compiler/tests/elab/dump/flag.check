@@ -10,18 +10,21 @@ error[LUS4028]: a lambda captures a fact that is not objective: nothing says tha
 note: the function that captures it
    --> std/ghost.lus:252:18
 
-error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
-  --> examples/flag.lus:96:1
+error[LUS4001]: usage of `name` does not match its type: `state` is used 0 times, and its binder says `1`
+  --> examples/flag.lus:90:25
    |
-96 | set = function (state: Setter, thread: ThreadId, host: Host, root: RootMask(thread))
-   | ^^^
-   = what: a core term that cannot be
+90 | Back = function (state: Setter) -> Type {
+   |                         ^^^^^^
+   = path: state
+   = mark: 1
+   = count: 0 times
 
-error[LUS4018]: there is no access here: no `invariant.Stake(start(at = done.ref).name, 1/2)` is in scope for `stake`
-   --> examples/flag.lus:157:17
-    |
-157 |         state = (at = done.ref, first = written, shared = fact),
-    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    = binder: stake
-    = request: invariant.Stake(start(at = done.ref).name, 1/2)
+error[LUS4021]: a call that takes or gives a value used once stands where nothing is counted: `Back(state)` stands in a type: a call that is no term stands in code only; bind it where the program runs, and name what it gives
+  --> examples/flag.lus:97:29
+   |
+97 |     -> (host, root, result: Back(state)) {
+   |                             ^^^^^^^^^^^
+   = call: Back(state)
+   = where: a type
+not checked: flag.main (mentions set)
 3 errors

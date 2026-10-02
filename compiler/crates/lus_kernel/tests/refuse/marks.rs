@@ -75,6 +75,7 @@ fn used_twice(broken: bool) -> Case {
     let second = fx.here(second);
     let body = fx.b.tuple(pair, &[first, second]);
     let f = function(&mut fx, "f", &[x], pair, body, false);
+    fx.action(f);
     let info = fx.info();
     fx.case(info, f)
 }
@@ -113,6 +114,7 @@ fn one_branch(broken: bool) -> Case {
     );
     let body = fx.with_eq(body, bool_ty);
     let f = function(&mut fx, "f", &[x, c], u64, body, false);
+    fx.action(f);
     let info = fx.info();
     fx.case(info, f)
 }
@@ -174,6 +176,7 @@ fn binding_twice(broken: bool) -> Case {
     let written = if broken { Written::Once } else { Written::None };
     let body = fx.binding("y", written, u64, value, rest);
     let f = function(&mut fx, "f", &[n], pair, body, false);
+    fx.action(f);
     let info = fx.info();
     fx.case(info, f)
 }
@@ -203,6 +206,7 @@ fn binding_unused(broken: bool) -> Case {
     let body = fx.binding("y", Written::None, token_ty, value, rest);
     let body = fx.here(body);
     let f = function(&mut fx, "f", &[t], result, body, false);
+    fx.action(f);
     let info = fx.info();
     fx.case(info, f)
 }
@@ -425,24 +429,24 @@ fn a_definition_that_runs_said_to_run_passes() {
     erased_runtime(false).accepted();
 }
 
-// ---- a `0 function` declaration runs only when nothing it takes has a size ----
+// ---- a `0 function` declaration is not called at runtime -----------------------
 
-/// `extern open: 0 function (h: Token, n: u64) -> Token;` and `user =
-/// function (h: Token, n: u64) -> Token { open(h, n) }`, against `open`
-/// taking no `n`: a call of a `0 function` is nothing, so none of its
-/// runtime binders and not its result may have a size (`lang.md` 2.2).
-fn declared_call(broken: bool) -> Case {
+/// `extern open: 0 function (h: 0 Token, n: u64) -> Token;` and `user =
+/// function (h: 0 Token, n: u64) -> Token { open(h, n) }`, and the same with
+/// `open` taking no `n`: an erased function is mentioned in erased
+/// positions only, whatever it takes (`lang.md` 1.2).
+fn declared_call(sized: bool) -> Case {
     let mut fx = Fx::new();
     let token = fx.b.global(fx.token);
     let u64 = fx.u64_ty();
-    let h = fx.many("h", token);
+    let h = fx.erased("h", token);
     let n = fx.many("n", u64);
-    let params: Vec<Binder> = if broken { vec![h, n] } else { vec![h] };
+    let params: Vec<Binder> = if sized { vec![h, n] } else { vec![h] };
     let open_ty = fx.b.pi_of(&params, token, PiClass::Zero);
     let open = fx.declare("open", open_ty, None, GlobalKind::Extern, false);
     let head = fx.b.global(open);
     let head = fx.here(head);
-    let args: Vec<TermId> = if broken {
+    let args: Vec<TermId> = if sized {
         let h = fx.var(1);
         let n = fx.var(0);
         vec![h, n]
@@ -451,8 +455,8 @@ fn declared_call(broken: bool) -> Case {
         vec![h]
     };
     let call = fx.b.app(head, &args);
-    let user_params: Vec<Binder> = if broken { vec![h, n] } else { vec![h] };
-    let user = function(&mut fx, "user", &user_params, token, call, false);
+    let user = function(&mut fx, "user", &params, token, call, false);
+    fx.action(user);
     let info = fx.info();
     fx.case(info, user)
 }
@@ -463,8 +467,8 @@ fn a_zero_function_whose_call_has_a_sized_binder_is_refused_at_runtime() {
 }
 
 #[test]
-fn a_zero_function_over_tokens_alone_is_called_at_runtime() {
-    declared_call(false).accepted();
+fn a_zero_function_over_tokens_alone_is_refused_at_runtime() {
+    declared_call(false).refused(Why::ErasedUse);
 }
 
 /// `extern ghost: 0 function (u: u64) -> u64;` and `alias: 0 function (u:
@@ -529,6 +533,7 @@ fn excused(broken: bool) -> Case {
     );
     let body = fx.with_eq(body, bool_ty);
     let f = function(&mut fx, "f", &[x, e, c], u64, body, false);
+    fx.action(f);
     let info = fx.info();
     fx.case(info, f)
 }
@@ -570,6 +575,7 @@ fn taken_apart(broken: bool) -> Case {
     // A binder never used is refused at the function that binds it.
     let value = fx.here(value);
     let f = fx.define("f", ty, value, false);
+    fx.action(f);
     let info = fx.info();
     fx.case(info, f)
 }
@@ -660,6 +666,7 @@ fn once_on(ty: fn(&mut Fx) -> TermId) -> Case {
     let result = ty(&mut fx);
     let body = fx.var(0);
     let f = function(&mut fx, "f", &[x], result, body, false);
+    fx.action(f);
     let info = fx.info();
     fx.case(info, f)
 }
@@ -1322,13 +1329,13 @@ fn a_tracked_function_only_mentions_what_is_copyable() {
     tk.accepted();
 }
 
-// ---- the rules that wait for whatever is held once to act -----------------------------
+// ---- a value of class `1` in an erased function ---------------------------------------
 
 /// `lemma = 0 function (t: <0> Thread) -> u64 { 0 };`: an erased function
 /// holds every binder at `0`, so a binder of a type of a class known to be
-/// `1` writes its `0`. While only tokens act, it writes nothing.
-fn zero_function_over_a_resource(acting: bool, marked: bool) -> (Tk, GlobalId) {
-    let mut tk = if acting { Tk::acting() } else { Tk::new() };
+/// `1` writes its `0` (`lang.md` 1.2).
+fn zero_function_over_a_resource(marked: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
     let (thread_ty, u64) = (tk.t.thread_ty, tk.t.u64_ty);
     let thread_ty = tk.here(thread_ty);
     let thread = if marked {
@@ -1342,103 +1349,72 @@ fn zero_function_over_a_resource(acting: bool, marked: bool) -> (Tk, GlobalId) {
 }
 
 #[test]
-fn a_resource_in_a_zero_function_writes_its_zero_once_resources_act() {
-    let (tk, lemma) = zero_function_over_a_resource(true, false);
+fn a_resource_in_a_zero_function_writes_its_zero() {
+    let (tk, lemma) = zero_function_over_a_resource(false);
     tk.refused(lemma, Why::Class);
-    zero_function_over_a_resource(true, true).0.accepted();
-}
-
-#[test]
-fn a_resource_in_a_zero_function_writes_nothing_while_only_tokens_act() {
-    zero_function_over_a_resource(false, false).0.accepted();
-    zero_function_over_a_resource(false, true).0.accepted();
+    zero_function_over_a_resource(true).0.accepted();
 }
 
 /// `extern lose: 0 function (heap: Heap) -> u64;`: a token in a `0 function`
-/// writes its `0` only once whatever is held once acts; until then a `0
-/// function` moves its tokens.
+/// writes its `0` (`lang.md` 1.2).
 #[test]
-fn a_token_in_a_zero_function_writes_its_zero_once_resources_act() {
-    for acting in [false, true] {
-        let mut tk = if acting { Tk::acting() } else { Tk::new() };
-        let (heap_ty, u64) = (tk.t.heap_ty, tk.t.u64_ty);
-        let heap_ty = tk.here(heap_ty);
-        let heap = tk.plain("heap", heap_ty);
-        let lose_ty = tk.t.b.pi_of(&[heap], u64, PiClass::Zero);
-        let lose = tk.t.b.declare("lose", lose_ty);
-        if acting {
-            tk.refused(lose, Why::Class);
-        } else {
-            tk.accepted();
-        }
-    }
+fn a_token_in_a_zero_function_writes_its_zero() {
+    let mut tk = Tk::new();
+    let (heap_ty, u64) = (tk.t.heap_ty, tk.t.u64_ty);
+    let heap_ty = tk.here(heap_ty);
+    let heap = tk.plain("heap", heap_ty);
+    let lose_ty = tk.t.b.pi_of(&[heap], u64, PiClass::Zero);
+    let lose = tk.t.b.declare("lose", lose_ty);
+    tk.refused(lose, Why::Class);
 }
 
 /// `witness = function (t: Thread, fact: Fact) -> Fact { fact };`: its
-/// result is a fact, so it is erased while only tokens act. Once whatever is
-/// held once acts, the binder declared `1` makes it run.
+/// result is a fact, but the binder declared `1` makes it run (`lang.md`
+/// 1.2).
 #[test]
-fn a_resource_makes_a_function_with_a_fact_for_a_result_run_once_resources_act() {
-    let build = |acting: bool, said: Kind| {
-        let mut tk = if acting { Tk::acting() } else { Tk::new() };
+fn a_resource_makes_a_function_with_a_fact_for_a_result_run() {
+    let build = |said: Kind| {
+        let mut tk = Tk::new();
         let (thread_ty, fact_ty) = (tk.t.thread_ty, tk.t.fact_ty);
         let thread = tk.plain("t", thread_ty);
         let fact = tk.plain("fact", fact_ty);
         let body = tk.var(0);
         let witness = tk.function("witness", &[thread, fact], fact_ty, body, said);
-        // What takes a value of class `1` is an action once such a value
-        // acts.
-        if acting {
-            tk.action(witness);
-        }
+        // What takes a value of class `1` is an action.
+        tk.action(witness);
         (tk, witness)
     };
-    build(false, Kind::Erased).0.accepted();
-    let (tk, witness) = build(false, Kind::Runs);
-    tk.refused_for(witness, Why::Erased);
-    let (tk, witness) = build(true, Kind::Erased);
+    let (tk, witness) = build(Kind::Erased);
     tk.refused_for(witness, Why::Erased);
 }
 
 /// `extern pour: 0 function (t: 0 Thread) -> Thread;` and `f = function (t:
 /// Thread) -> Thread { pour(t) }`: an erased function is mentioned in erased
-/// positions only. While only tokens act, a `0 function` declaration that
-/// handles nothing with a size is still called by code that runs.
+/// positions only (`lang.md` 1.2).
 #[test]
-fn a_zero_function_is_called_where_code_runs_only_while_only_tokens_act() {
-    let build = |acting: bool| {
-        let mut tk = if acting { Tk::acting() } else { Tk::new() };
-        let thread_ty = tk.t.thread_ty;
-        let taken = if acting {
-            tk.ghost("t", thread_ty)
-        } else {
-            tk.plain("t", thread_ty)
-        };
-        let pour_ty = tk.t.b.pi_of(&[taken], thread_ty, PiClass::Zero);
-        let pour = tk.t.b.declare("pour", pour_ty);
-        let thread = tk.plain("t", thread_ty);
-        let head = tk.t.b.global(pour);
-        let head = tk.here(head);
-        let arg = tk.var(0);
-        let body = tk.t.b.app(head, &[arg]);
-        let f = tk.function("f", &[thread], thread_ty, body, Kind::Runs);
-        if acting {
-            tk.action(f);
-        }
-        (tk, f)
-    };
-    build(false).0.accepted();
-    let (tk, f) = build(true);
+fn a_zero_function_is_not_called_where_code_runs() {
+    let mut tk = Tk::new();
+    let thread_ty = tk.t.thread_ty;
+    let taken = tk.ghost("t", thread_ty);
+    let pour_ty = tk.t.b.pi_of(&[taken], thread_ty, PiClass::Zero);
+    let pour = tk.t.b.declare("pour", pour_ty);
+    let thread = tk.plain("t", thread_ty);
+    let head = tk.t.b.global(pour);
+    let head = tk.here(head);
+    let arg = tk.var(0);
+    let body = tk.t.b.app(head, &[arg]);
+    let f = tk.function("f", &[thread], thread_ty, body, Kind::Runs);
+    tk.action(f);
     tk.refused(f, Why::ErasedUse);
 }
 
 /// `lemma = 0 function (n: u64) -> Fact { fact }`, over a declared `fact:
 /// Fact`: the result erases the function already, so `0 function` says
-/// nothing. That is asked once whatever is held once acts.
+/// nothing.
 #[test]
-fn zero_function_on_a_function_its_result_erases_is_refused_once_resources_act() {
-    let build = |acting: bool, class: PiClass| {
-        let mut tk = if acting { Tk::acting() } else { Tk::new() };
+fn zero_function_on_a_function_its_result_erases_is_refused() {
+    let build = |class: PiClass| {
+        let mut tk = Tk::new();
         let (fact_ty, u64) = (tk.t.fact_ty, tk.t.u64_ty);
         let fact = tk.t.b.declare("fact", fact_ty);
         let n = tk.plain("n", u64);
@@ -1449,10 +1425,8 @@ fn zero_function_on_a_function_its_result_erases_is_refused_once_resources_act()
         let lemma = tk.define("lemma", ty, value, Kind::Erased);
         (tk, lemma)
     };
-    build(false, PiClass::Zero).0.accepted();
-    build(false, PiClass::Computed).0.accepted();
-    build(true, PiClass::Computed).0.accepted();
-    let (tk, lemma) = build(true, PiClass::Zero);
+    build(PiClass::Computed).0.accepted();
+    let (tk, lemma) = build(PiClass::Zero);
     tk.refused(lemma, Why::Class);
 }
 

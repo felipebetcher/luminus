@@ -1,0 +1,19 @@
+keep : function (a: u64, b: u64) -> u64
+roles keep(a named, b named)
+keep = function (a: u64, b: u64) { a; }
+apply : function (f: function (y: u64) -> u64, v: u64) -> u64
+roles apply(f named, v named)
+apply = function (f: function (y: u64) -> u64, v: u64) { { f(v): u64 = f(v); f(v); }; }
+argument : function (f: function (y: u64) -> u64, v: u64) -> u64
+roles argument(f named, v named)
+argument = function (f: function (y: u64) -> u64, v: u64) { { f(v): u64 = f(v); { f(one): u64 = f(one); keep(f(v), f(one)); }; }; }
+given : function (f: function (y: u64) -> u64, v: u64) -> u64
+roles given(f named, v named)
+given = function (f: function (y: u64) -> u64, v: u64) { { apply(f, v): u64 = apply(f, v); keep(apply(f, v), v); }; }
+Side : Type
+Side = Side
+scrutinee : function (pick: function (y: u64) -> Side, v: u64) -> u64
+roles scrutinee(pick named, v named)
+scrutinee = function (pick: function (y: u64) -> Side, v: u64) { { pick(v): Side = pick(v); match pick(v) as _ return u64 { Up with (_: 0 Eq(Side, pick(v), Up)) => v, Down with (_: 0 Eq(Side, pick(v), Down)) => one, }; }; }
+roles Side.Up()
+roles Side.Down()

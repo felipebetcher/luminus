@@ -24,8 +24,8 @@ hole compiler/tests/holes/ok/a_search_step_with_an_order_given_as_a_key/main.lus
   hypothesis the `same` of `upper - lower` at line 21: Is(Sub, diff, upper, lower)
   hypothesis the `same` of `upper - lower } / 2` at line 21: Is(Div, quotient, diff, 2)
   hypothesis the `same` of `lower + { upper - lower } / 2` at line 21: Is(Add, mid, lower, quotient)
-  hypothesis the `refutation` that `.No` leaves out at line 25: Not(Eq(at(mid), key))
-  hypothesis the hypothesis of the branch `.No` at line 25: Eq(ord.eq(at(mid), key), No)
-  hypothesis the `refutation` that `.No` leaves out at line 28: Not(ord.less(key, at(mid)))
-  hypothesis the hypothesis of the branch `.No` at line 28: Eq(ord.lt(key, at(mid)), No)
+  hypothesis the `refutation` that `.No` leaves out at line 25: Not(Eq(found, key))
+  hypothesis the hypothesis of the branch `.No` at line 25: Eq(ord.eq(found, key), No)
+  hypothesis the `refutation` that `.No` leaves out at line 28: Not(ord.less(key, found))
+  hypothesis the hypothesis of the branch `.No` at line 28: Eq(ord.lt(key, found), No)
   decided

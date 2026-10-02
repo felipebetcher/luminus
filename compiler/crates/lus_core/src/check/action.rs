@@ -6,8 +6,7 @@
 //!
 //! **By its type.** A binder or a result is declared used once by a class
 //! that is known: the mark `tracked`, or a type of class `tracked` with no
-//! variable deciding it, and the same for `1` where whatever the program
-//! holds once acts (`Signature::resources_act`). A `0 function` counts
+//! variable deciding it, and the same for `1`. A `0 function` counts
 //! nothing and is no action.
 //!
 //! **By its body.** A mention of an action in a position that runs is
@@ -18,8 +17,8 @@
 //!
 //! **A call that is no term.** A call is a term only when its callee is no
 //! action and every argument that holds a code address is closed and holds
-//! no action; where whatever the program holds once acts, a call through a
-//! function value that is not known is no term either. Such a call never
+//! no action; a call through a function value that is not known is no term
+//! either. Such a call never
 //! reduces, which is evaluation's part (`eval::call_is_term`). It stands in
 //! code only, so one in an erased position is LUS4021: [`call_in_erased`]
 //! finds the first. And a binding whose value runs one has no definition:
@@ -117,22 +116,21 @@ pub fn global_is_action(info: &CheckInfo, id: GlobalId) -> bool {
 /// is no function type is the type of no call.
 pub fn action_by_type(cx: &Cx, ty: TermId) -> Result<bool, CoreError> {
     let value = eval_at(cx, &Env::empty(), ty, 0)?;
-    acts_by_type(cx, Lvl(0), &|_| None, &value, false)
+    acts_by_type(cx, Lvl(0), &|_| None, &value)
 }
 
 /// The same of a type that stands under variables: `depth` of them, each
 /// with the type `outer` gives. It is how a call through a variable is
 /// read, a parameter, a field of a key or a function value held at `0`:
 /// the call is no term when the type of its callee is such a type,
-/// whatever its head (rule 6 of `lang.md` 1.3). With `once`, a binder or a
-/// result of a class known to be `1` counts as one declared `tracked`
-/// does: a type known to be used once (rule 2).
+/// whatever its head (rule 6 of `lang.md` 1.3). A binder or a result of
+/// a class known to be `1` counts as one declared `tracked` does: a type
+/// known to be used once (rule 2).
 pub fn acts_by_type(
     cx: &Cx,
     depth: Lvl,
     outer: &dyn Fn(Lvl) -> Option<Value>,
     ty: &Value,
-    once: bool,
 ) -> Result<bool, CoreError> {
     let mut value = force_at(cx, ty.clone(), 0)?;
     if !matches!(value, Value::Pi(..)) {
@@ -154,7 +152,7 @@ pub fn acts_by_type(
                 return Ok(false);
             }
             let locals = class::Locals::Lookup(under, &lookup);
-            return Ok(used_once_under(cx, locals, Written::None, &value, once)?.is_some());
+            return Ok(used_once_under(cx, locals, Written::None, &value)?.is_some());
         };
         if class == PiClass::Zero {
             return Ok(false);
@@ -176,7 +174,7 @@ pub fn acts_by_type(
             };
             let here = Lvl(depth.0.saturating_add(count(types.len())));
             let locals = class::Locals::Lookup(here, &lookup);
-            if used_once_under(cx, locals, binder.written, &open.ty, once)?.is_some() {
+            if used_once_under(cx, locals, binder.written, &open.ty)?.is_some() {
                 return Ok(true);
             }
             types.push(open.ty);
@@ -210,7 +208,7 @@ pub fn callee_acts(cx: &Cx, env: &Env, callee: &Value, rec: u32) -> Result<bool,
         base = project_at(cx, base, *field, *name, rec)?;
         ty = field_ty;
     }
-    acts_by_type(cx, env.level(), &|at| env.type_at(at).cloned(), &ty, true)
+    acts_by_type(cx, env.level(), &|at| env.type_at(at).cloned(), &ty)
 }
 
 /// Writes the answer for one global, growing the table to it.
@@ -397,21 +395,18 @@ pub struct NoTerm {
 /// `locals`. A variable held at `0` only mentions a function, as the `f` of
 /// `cong` does; so does every binder the term brings itself, which an
 /// erased position holds at `0`. A call through such a variable, and a call
-/// that is given one, is a term here. It is read only where whatever the
-/// program holds once acts.
+/// that is given one, is a term here.
 pub fn call_in_erased(
     cx: &Cx,
     locals: &Locals,
     term: TermId,
     rec: u32,
 ) -> Result<Option<NoTerm>, CoreError> {
-    let resources_act = cx.signature().resources_act();
     let mut scan = Scan {
         cx,
         outer: locals,
         inner: 0,
         env: locals.env().clone(),
-        resources_act,
     };
     scan.term(term, rec)
 }
@@ -425,7 +420,6 @@ struct Scan<'a> {
     inner: u32,
     /// What every binder in scope stands for.
     env: Env,
-    resources_act: bool,
 }
 
 impl Scan<'_> {
@@ -674,8 +668,7 @@ impl Scan<'_> {
                 }
                 Ok(match code_given(self.cx, id, &values, rec)? {
                     Code::Closed => None,
-                    Code::Action => found,
-                    Code::Open => found.filter(|_| self.resources_act),
+                    Code::Action | Code::Open => found,
                 })
             }
             Term::Var(_) | Term::Proj(..) => {
@@ -699,8 +692,7 @@ impl Scan<'_> {
                     }
                     return Ok(match code_given(self.cx, id, &values, rec)? {
                         Code::Closed => None,
-                        Code::Action => found,
-                        Code::Open => found.filter(|_| self.resources_act),
+                        Code::Action | Code::Open => found,
                     });
                 }
                 // By the type of the callee, whatever holds it.
@@ -708,7 +700,7 @@ impl Scan<'_> {
                 if callee_acts(self.cx, &self.env, &callee, rec)? {
                     return Ok(found);
                 }
-                match self.resources_act && self.through_unknown(fun, rec)? {
+                match self.through_unknown(fun, rec)? {
                     true => Ok(found),
                     false => Ok(None),
                 }

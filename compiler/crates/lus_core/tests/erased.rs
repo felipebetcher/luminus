@@ -541,8 +541,8 @@ fn where_an_address_is_a_value_a_zero_function_that_gives_one_is_erased() {
 #[test]
 fn a_zero_function_written_to_run_whose_result_has_a_size_says_so() {
     let mut s = Setup::new();
-    // `extern give: 0 function (h: Heap) -> u64;`
-    let h = s.b.written(Written::None, "h", s.heap);
+    // `extern give: 0 function (h: 0 Heap) -> u64;`
+    let h = s.b.written(Written::Ghost, "h", s.heap);
     let ty = s.b.pi_of(&[h], s.num, PiClass::Zero);
     let give = s.b.declare("give", ty);
     let mut run = Run::of(s);
@@ -557,16 +557,17 @@ fn a_zero_function_written_to_run_whose_result_has_a_size_says_so() {
 #[test]
 fn a_caller_of_a_zero_function_that_fails_its_size_check_reports_nothing_of_it() {
     let mut s = Setup::new();
-    // `extern give: 0 function (h: Heap) -> u64;` and
-    // `runner: function (h: Heap) -> u64 = function (h) { give(h) };`
-    let h = s.b.written(Written::None, "h", s.heap);
+    // `extern give: 0 function (h: 0 Heap) -> u64;` and
+    // `runner: function (h: 0 Heap) -> u64 = function (h) { give(h) };`
+    let h = s.b.written(Written::Ghost, "h", s.heap);
     let ty = s.b.pi_of(&[h], s.num, PiClass::Zero);
     let give = s.b.declare("give", ty);
-    let ty = s.takes_a_heap(s.num);
+    let held = s.b.written(Written::Ghost, "h", s.heap);
+    let ty = s.b.pi(&[held], s.num);
     let head = global_at(&mut s.b, give, 30);
     let h = var(&mut s.b, 0);
     let call = s.b.app(head, &[h]);
-    let binder = s.b.written(Written::None, "h", s.heap);
+    let binder = s.b.written(Written::Ghost, "h", s.heap);
     let body = s.b.lam(&[binder], call);
     let runner = s.b.define("runner", ty, body);
     let mut run = Run::of(s);
@@ -583,9 +584,9 @@ fn a_caller_of_a_zero_function_that_fails_its_size_check_reports_nothing_of_it()
 #[test]
 fn a_zero_function_of_tokens_with_no_size_is_not_erased() {
     let mut s = Setup::new();
-    // `extern split: 0 function (h: Heap) -> Heap;`, which produces no code
+    // `extern split: 0 function (h: 0 Heap) -> Heap;`, which produces no code
     // and may be called at runtime.
-    let h = s.b.written(Written::None, "h", s.heap);
+    let h = s.b.written(Written::Ghost, "h", s.heap);
     let ty = s.b.pi_of(&[h], s.heap, PiClass::Zero);
     let split = s.b.declare("split", ty);
     let mut run = Run::of(s);
@@ -728,15 +729,15 @@ fn a_definition_that_gives_a_type_under_a_parameter_is_erased() {
 #[test]
 fn a_definition_whose_result_is_of_class_zero_is_erased_with_no_count() {
     let mut s = Setup::new();
-    // `proof: function (h: Heap) -> Fact = function (h) { held: Heap = h;
-    // fact }`. Counted, `held` would be an owned binding nothing uses and
-    // `fact` a mention of an erased declaration at runtime; erased, nothing
-    // is counted (`lang.md` 1.2).
-    let ty = s.takes_a_heap(s.fact_ty);
+    // `proof: function (n: u64) -> Fact = function (n) { held: u64 = n;
+    // fact }`. Counted, `fact` would be a mention of an erased declaration
+    // at runtime; erased, nothing is counted (`lang.md` 1.2).
+    let n = s.b.written(Written::None, "n", s.num);
+    let ty = s.b.pi(&[n], s.fact_ty);
     let mention = global_at(&mut s.b, s.fact, 30);
     let value = var(&mut s.b, 0);
-    let body = let_in(&mut s.b, "held", s.heap, value, mention);
-    let binder = s.b.written(Written::None, "h", s.heap);
+    let body = let_in(&mut s.b, "held", s.num, value, mention);
+    let binder = s.b.written(Written::None, "n", s.num);
     let body = s.b.lam(&[binder], body);
     let proof = s.b.define("proof", ty, body);
     let fact = s.fact;
@@ -881,12 +882,13 @@ fn the_result_of_a_curried_type_decides() {
 #[test]
 fn a_curried_type_whose_last_result_is_of_class_zero_is_erased() {
     let mut s = Setup::new();
-    // `later: function (T: Type) -> function (h: Heap) -> Fact`.
+    // `later: function (T: Type) -> function (n: u64) -> Fact`.
     let sort = s.b.sort();
     let t = s.b.erased("T", sort);
-    let inner = s.takes_a_heap(s.fact_ty);
+    let n = s.b.written(Written::None, "n", s.num);
+    let inner = s.b.pi(&[n], s.fact_ty);
     let ty = s.b.pi(&[t], inner);
-    let binder = s.b.written(Written::None, "h", s.heap);
+    let binder = s.b.written(Written::None, "n", s.num);
     let body = s.b.lam(&[binder], s.fact_ty);
     let sort = s.b.sort();
     let t = s.b.erased("T", sort);
@@ -1410,10 +1412,10 @@ fn one_binding_is_named_when_aliases_stand_on_one_another() {
 
 #[test]
 fn a_parameter_whose_type_is_written_under_another_name_is_read_through() {
+    // `Token: Type = Heap;` and `extern pass: 0 function (t: Token) ->
+    // Heap;`. `Token` is `Heap`, of class `1`, so the binder owes its `0`
+    // (`lang.md` 1.2).
     let mut s = Setup::new();
-    // `Token: Type = Heap;` and `extern pass: 0 function (t: Token) -> Heap;`.
-    // `Token` is `Heap`, which has no size, so the declaration produces no
-    // code.
     let sort = s.b.sort();
     let token = s.b.define("Token", sort, s.heap);
     let named = s.b.global(token);
@@ -1424,7 +1426,22 @@ fn a_parameter_whose_type_is_written_under_another_name_is_read_through() {
     run.check(&[token]);
     let answer = run.check(&[pass]);
     assert!(!run.erased(pass));
-    assert!(errors_of(&answer, pass).is_empty());
+    assert_eq!(only(&answer, pass).code, CheckCode::MarkMissing);
+
+    // `Count: Type = u64;` and `extern take: 0 function (n: Count) -> Heap;`.
+    // `Count` is `u64`, which has a size.
+    let mut s = Setup::new();
+    let sort = s.b.sort();
+    let count = s.b.define("Count", sort, s.num);
+    let named = s.b.global(count);
+    let n = s.b.written(Written::None, "n", named);
+    let ty = s.b.pi_of(&[n], s.heap, PiClass::Zero);
+    let take = s.b.declare("take", ty);
+    let mut run = Run::of(s);
+    run.check(&[count]);
+    let answer = run.check(&[take]);
+    assert!(!run.erased(take));
+    assert_eq!(only(&answer, take).code, CheckCode::HandlesAValueWithASize);
 }
 
 // ---- errors that are no reason to erase --------------------------------------
@@ -1881,29 +1898,25 @@ fn a_tracked_function_that_drops_a_token_is_refused() {
     assert!(error.data.contains(&("count", Datum::Text("0 times"))));
 }
 
-/// A binder declared `1` makes a function with a fact for a result run where
-/// whatever the program holds once acts (`lang.md` 1.2). Where it does not,
-/// the function is erased and counts nothing, as before.
+/// A binder declared `1` makes a function with a fact for a result run
+/// (`lang.md` 1.2).
 #[test]
-fn a_resource_for_a_fact_runs_only_where_resources_act() {
-    for (acts, kind) in [(false, Kind::Erased), (true, Kind::Runs)] {
-        // extern retire: function (thread: Thread) -> Fact;
-        // function (thread: Thread) -> Fact { retire(thread) }
-        let mut t = Tokens::new();
-        t.b.signature.set_resources_act(acts);
-        let thread = t.b.written(Written::None, "thread", t.thread_ty);
-        let retire_ty = t.b.pi(&[thread], t.fact_ty);
-        let retire = t.b.declare("retire", retire_ty);
-        let thread = t.b.written(Written::None, "thread", t.thread_ty);
-        let ty = t.b.pi(&[thread], t.fact_ty);
-        let taken = t.b.var(0);
-        let body = t.call(retire, &[taken]);
-        let body = t.b.lam(&[thread], body);
-        let done = t.b.define("done", ty, body);
-        let (answer, info) = kinds(&mut t, &[done]);
-        assert_eq!(kind_of(&info, done), kind, "acts: {acts}");
-        assert!(errors_of(&answer, done).is_empty(), "acts: {acts}");
-    }
+fn a_resource_for_a_fact_runs() {
+    // extern retire: function (thread: Thread) -> Fact;
+    // function (thread: Thread) -> Fact { retire(thread) }
+    let mut t = Tokens::new();
+    let thread = t.b.written(Written::None, "thread", t.thread_ty);
+    let retire_ty = t.b.pi(&[thread], t.fact_ty);
+    let retire = t.b.declare("retire", retire_ty);
+    let thread = t.b.written(Written::None, "thread", t.thread_ty);
+    let ty = t.b.pi(&[thread], t.fact_ty);
+    let taken = t.b.var(0);
+    let body = t.call(retire, &[taken]);
+    let body = t.b.lam(&[thread], body);
+    let done = t.b.define("done", ty, body);
+    let (answer, info) = kinds(&mut t, &[done]);
+    assert_eq!(kind_of(&info, done), Kind::Runs);
+    assert!(errors_of(&answer, done).is_empty());
 }
 
 /// `0 function (<binder>) -> u64 { size }`, with the type of the binder at
@@ -1922,7 +1935,7 @@ fn zero_function(t: &mut Tokens, written: Written, ty: TermId) -> GlobalId {
 }
 
 /// A binder of a type of class `1` or `tracked` in a `0 function` writes its
-/// `0` (`lang.md` 1.2), where whatever the program holds once acts.
+/// `0` (`lang.md` 1.2).
 #[test]
 fn a_token_in_a_binder_of_a_zero_function_with_no_mark_is_refused() {
     for (class, mark) in [
@@ -1930,7 +1943,6 @@ fn a_token_in_a_binder_of_a_zero_function_with_no_mark_is_refused() {
         (SortClass::One, Mark::One),
     ] {
         let mut t = Tokens::new();
-        t.b.signature.set_resources_act(true);
         let ty = match class {
             SortClass::Tracked => t.heap_ty,
             _ => t.thread_ty,
@@ -1951,21 +1963,8 @@ fn a_token_in_a_binder_of_a_zero_function_with_no_mark_is_refused() {
 #[test]
 fn a_token_in_a_binder_of_a_zero_function_written_zero_is_accepted() {
     let mut t = Tokens::new();
-    t.b.signature.set_resources_act(true);
     let ty = t.heap_ty;
     let shadow = zero_function(&mut t, Written::Ghost, ty);
-    let (answer, info) = kinds(&mut t, &[shadow]);
-    assert_eq!(kind_of(&info, shadow), Kind::Erased);
-    assert!(errors_of(&answer, shadow).is_empty());
-}
-
-/// Where what the program holds once does not act, a `0 function` holds
-/// every binder at `0` with nothing written.
-#[test]
-fn a_zero_function_holds_a_token_with_no_mark_where_resources_do_not_act() {
-    let mut t = Tokens::new();
-    let ty = t.heap_ty;
-    let shadow = zero_function(&mut t, Written::None, ty);
     let (answer, info) = kinds(&mut t, &[shadow]);
     assert_eq!(kind_of(&info, shadow), Kind::Erased);
     assert!(errors_of(&answer, shadow).is_empty());
@@ -1977,7 +1976,6 @@ fn a_zero_function_holds_a_token_with_no_mark_where_resources_do_not_act() {
 fn a_binder_of_a_zero_function_that_is_not_used_once_needs_no_mark() {
     for ty in [SortClass::Many, SortClass::Zero, SortClass::Any] {
         let mut t = Tokens::new();
-        t.b.signature.set_resources_act(true);
         let binder_ty = match ty {
             SortClass::Many => t.u64_ty,
             SortClass::Zero => t.fact_ty,
@@ -2088,26 +2086,23 @@ fn an_erased_definition_mentioned_in_a_tracked_position_is_refused() {
 /// function run, and every binder of it is held at `0`.
 #[test]
 fn a_lemma_generic_in_its_type_is_erased() {
-    for acts in [false, true] {
-        for sort in [SortClass::Any, SortClass::One, SortClass::Tracked] {
-            // extern given: Fact;
-            // function (T: <sort>, a: T, b: T) -> Fact { given }
-            let mut t = Tokens::new();
-            t.b.signature.set_resources_act(acts);
-            let given = t.b.declare("given", t.fact_ty);
-            let sort_ty = t.b.sort_of(sort);
-            let param = t.b.erased("T", sort_ty);
-            let t_var = t.b.var(0);
-            let a = t.b.written(Written::None, "a", t_var);
-            let t_var = t.b.var(1);
-            let b = t.b.written(Written::None, "b", t_var);
-            let ty = t.b.pi(&[param, a, b], t.fact_ty);
-            let body = t.b.global(given);
-            let body = t.b.lam(&[param, a, b], body);
-            let lemma = t.b.define("lemma", ty, body);
-            let (answer, info) = kinds(&mut t, &[lemma]);
-            assert_eq!(kind_of(&info, lemma), Kind::Erased, "{sort:?}, {acts}");
-            assert!(errors_of(&answer, lemma).is_empty());
-        }
+    for sort in [SortClass::Any, SortClass::One, SortClass::Tracked] {
+        // extern given: Fact;
+        // function (T: <sort>, a: T, b: T) -> Fact { given }
+        let mut t = Tokens::new();
+        let given = t.b.declare("given", t.fact_ty);
+        let sort_ty = t.b.sort_of(sort);
+        let param = t.b.erased("T", sort_ty);
+        let t_var = t.b.var(0);
+        let a = t.b.written(Written::None, "a", t_var);
+        let t_var = t.b.var(1);
+        let b = t.b.written(Written::None, "b", t_var);
+        let ty = t.b.pi(&[param, a, b], t.fact_ty);
+        let body = t.b.global(given);
+        let body = t.b.lam(&[param, a, b], body);
+        let lemma = t.b.define("lemma", ty, body);
+        let (answer, info) = kinds(&mut t, &[lemma]);
+        assert_eq!(kind_of(&info, lemma), Kind::Erased, "{sort:?}");
+        assert!(errors_of(&answer, lemma).is_empty());
     }
 }

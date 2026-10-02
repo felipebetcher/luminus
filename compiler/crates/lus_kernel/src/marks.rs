@@ -33,7 +33,7 @@ use lus_core::ids::{
 };
 use lus_core::term::{Binder, FixKind, Form, PiClass, Range, Term};
 
-use crate::class::{self, open_binders};
+use crate::class;
 use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf, whnf_term};
 use crate::matching::{self, Fit};
 use crate::size;
@@ -682,18 +682,8 @@ enum Holder {
     Built(Class),
 }
 
-/// How a global is mentioned: called, with its arguments, or as a value.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Mention {
-    Call,
-    Value,
-}
-
 struct Walk<'k, 'a> {
     kernel: &'k mut Kernel<'a>,
-    /// Whether runtime code may call each `0 function` declaration asked
-    /// about so far.
-    runs: BTreeMap<GlobalId, bool>,
     /// The kind of the function whose body is being counted: one that runs,
     /// or a tracked one (`lang.md` 1.2). An erased one is not counted.
     kind: Kind,
@@ -730,7 +720,6 @@ impl<'k, 'a> Walk<'k, 'a> {
     fn new(kernel: &'k mut Kernel<'a>) -> Self {
         Walk {
             kernel,
-            runs: BTreeMap::new(),
             kind: Kind::Runs,
             tracked: Vec::new(),
             root_binding: None,
@@ -891,9 +880,8 @@ impl<'k, 'a> Walk<'k, 'a> {
     /// calls erased is refused, and so is one written `0 function`, which is
     /// erased whatever the table says (`lang.md` 1.2, 2.5). A declaration
     /// whose type is erased, a `0 function` or a value of class `0`, has no
-    /// code: it is refused as a value, and called only when runtime code may
-    /// call it (`lang.md` 2.2).
-    fn mention(&mut self, id: GlobalId, how: Mention, at: Origin) -> Result<(), Refusal> {
+    /// code: it is mentioned in erased positions only (`lang.md` 1.2, 2.2).
+    fn mention(&mut self, id: GlobalId, at: Origin) -> Result<(), Refusal> {
         let info = self.kernel.info;
         let Some(decl) = self.kernel.signature.global(id).copied() else {
             return Err(self.refuse(at, Why::Malformed));
@@ -915,57 +903,8 @@ impl<'k, 'a> Walk<'k, 'a> {
             return Ok(());
         }
         // An erased function is mentioned in erased positions only
-        // (`lang.md` 1.2). While the signature says that only tokens act, a
-        // `0 function` declaration still moves what it takes, and code that
-        // runs calls one that handles nothing with a size.
-        let moves = !self.kernel.signature.resources_act();
-        if how == Mention::Value || !moves || !self.declared_runs(id, &ty, at)? {
-            return Err(self.refuse(at, Why::ErasedUse));
-        }
-        Ok(())
-    }
-
-    /// Whether runtime code may call the declaration `id` of the erased type
-    /// `ty`: every binder of the call that is not `0`, and the result, have
-    /// no size, with every binder a hypothesis for the others and for the
-    /// result (`lang.md` 2.2, 3.3). Then the call is nothing.
-    fn declared_runs(&mut self, id: GlobalId, ty: &Value, at: Origin) -> Result<bool, Refusal> {
-        if let Some(&answer) = self.runs.get(&id) {
-            return Ok(answer);
-        }
-        let normal = whnf(self.kernel, ty)?;
-        let ValueKind::Pi(telescope, closure, _) = normal.kind() else {
-            return Ok(false);
-        };
-        let list = binders(self.kernel, telescope, at)?;
-        let (inner, vars) = open_binders(self.kernel, &Context::new(), telescope)?;
-        let mut known = Vec::new();
-        let mut judged = Vec::new();
-        let mut before = Context::new();
-        for (number, binder) in list.iter().enumerate() {
-            let earlier = vars.get(..number).unwrap_or(&[]);
-            let binder_ty = binder_type(self.kernel, telescope, binder, earlier)?;
-            if size::is_hypothesis(self.kernel, &binder_ty)? {
-                known.push(binder_ty.clone());
-            }
-            if self.counting(&before, binder, &binder_ty)? != Class::Zero {
-                judged.push(binder_ty.clone());
-            }
-            before = before.push(Local {
-                ty: binder_ty,
-                definition: None,
-            });
-        }
-        judged.push(open(self.kernel, closure, &vars, at)?);
-        let mut answer = true;
-        for ty in &judged {
-            if !size::no_size(self.kernel, &inner, ty, &known)? {
-                answer = false;
-                break;
-            }
-        }
-        self.runs.insert(id, answer);
-        Ok(answer)
+        // (`lang.md` 1.2).
+        Err(self.refuse(at, Why::ErasedUse))
     }
 
     /// The size judgment in a scope, with the hypotheses about sizes among its
@@ -1073,7 +1012,7 @@ impl<'k, 'a> Walk<'k, 'a> {
                     Ok(Flow::of(counts))
                 }
                 Root::Global(id) => {
-                    self.mention(id, Mention::Value, at)?;
+                    self.mention(id, at)?;
                     Ok(Flow::empty())
                 }
                 // At runtime a projection reads a path (`lang.md` 2.10);
@@ -1081,7 +1020,7 @@ impl<'k, 'a> Walk<'k, 'a> {
                 Root::Other => Err(self.refuse(at, Why::Malformed)),
             },
             Term::Global(id) => {
-                self.mention(id, Mention::Value, at)?;
+                self.mention(id, at)?;
                 Ok(Flow::empty())
             }
             Term::Meta(_) => Err(self.refuse(at, Why::Meta)),
@@ -1280,7 +1219,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         let mut flow = match store.term(fun) {
             Some(Term::Global(id)) => {
                 let fun_at = self.origin(fun);
-                self.mention(id, Mention::Call, fun_at)?;
+                self.mention(id, fun_at)?;
                 Flow::empty()
             }
             _ => self.count(scope, fun, scale)?,
@@ -1334,9 +1273,6 @@ impl<'k, 'a> Walk<'k, 'a> {
     /// The binders a head takes its arguments with, and the kind it holds
     /// them as, read off its function type, or off the telescope of a lambda
     /// or a local function written there, which runs where it is called.
-    /// While the signature says that only tokens act, a `0 function` still
-    /// takes each argument at the class of its binder, as one that runs
-    /// does.
     fn head_function(
         &mut self,
         scope: &Scope,
@@ -1359,14 +1295,10 @@ impl<'k, 'a> Walk<'k, 'a> {
         let ty = self.type_of(scope, fun)?;
         let ty = whnf(self.kernel, &ty)?;
         // A tracked function is written so. Whether any other is erased is
-        // read off its whole type, and only once an erased function holds
-        // every binder at `0`.
+        // read off its whole type.
         let kind = match ty.kind() {
             ValueKind::Pi(_, _, PiClass::Tracked) => Kind::Tracked,
-            _ if self.kernel.signature.resources_act() => {
-                class::kind_of_function(self.kernel, &scope.typing, &ty)?.unwrap_or(Kind::Runs)
-            }
-            _ => Kind::Runs,
+            _ => class::kind_of_function(self.kernel, &scope.typing, &ty)?.unwrap_or(Kind::Runs),
         };
         match ty.kind() {
             ValueKind::Pi(telescope, _, _) => Ok((telescope.clone(), kind)),
@@ -1548,7 +1480,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         let whole = match &root {
             Root::Path(lvl, path) => self.path_class(scope, *lvl, path, scrutinee_at)?,
             Root::Global(global) => {
-                self.mention(*global, Mention::Value, scrutinee_at)?;
+                self.mention(*global, scrutinee_at)?;
                 Class::Many
             }
             // A value made on the spot is owned by the match alone.

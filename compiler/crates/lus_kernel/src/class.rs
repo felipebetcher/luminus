@@ -316,14 +316,9 @@ pub fn field_held(
 
 /// True when a binder or a result declared of class `class` makes what takes
 /// or gives it act as a token does (`lang.md` 1.2, rule 6 of 1.3): its type
-/// is known to be used once, whether its class is known or not. While the
-/// signature says that only tokens act, a class known to be `1` does not;
-/// a type of a class not known that is known to be used once holds a token.
-pub fn acts(kernel: &Kernel, class: Class4) -> bool {
-    match class {
-        Class4::One => kernel.signature.resources_act(),
-        other => other.known_once(),
-    }
+/// is known to be used once, whether its class is known or not.
+pub fn acts(class: Class4) -> bool {
+    class.known_once()
 }
 
 /// Checks what is written at the head of a binder's type against the type
@@ -377,7 +372,8 @@ enum ByType {
 
 /// Reads the kind off a definition's type (`lang.md` 1.2, 2.5). `0 function`
 /// is erased and `tracked function` is tracked. A function type with a
-/// binder declared of a type known to be used once runs. Any other is read
+/// result is a type is erased whatever its binders are. Any other with a
+/// binder declared of a type known to be used once runs. The rest is read
 /// down its chain of results: it is erased when what it finally gives is of
 /// class `0` or is a type.
 fn by_type(kernel: &mut Kernel, ty: &Value) -> Result<ByType, Refusal> {
@@ -404,17 +400,28 @@ fn by_type(kernel: &mut Kernel, ty: &Value) -> Result<ByType, Refusal> {
             PiClass::Tracked if function => return Ok(ByType::Known(Kind::Erased)),
             PiClass::Tracked => return Ok(ByType::Known(Kind::Tracked)),
             PiClass::Runs => return Ok(ByType::Known(Kind::Runs)),
-            PiClass::Computed => {
-                if walk.takes_once(&cx, telescope)? {
-                    return Ok(ByType::Known(Kind::Runs));
-                }
-            }
+            PiClass::Computed => {}
+        }
+        let once = walk.takes_once(&cx, telescope)?;
+        let (inner, vars) = open_binders(walk.kernel, &cx, telescope)?;
+        let result = open(walk.kernel, closure, &vars, Origin::CHECKER)?;
+        // A function whose result is a type is erased whatever its binders
+        // are (`lang.md` 1.2).
+        if is_sort(walk.kernel, &result)? {
+            return Ok(ByType::Known(Kind::Erased));
+        }
+        if once {
+            return Ok(ByType::Known(Kind::Runs));
         }
         function = true;
-        let (inner, vars) = open_binders(walk.kernel, &cx, telescope)?;
-        ty = open(walk.kernel, closure, &vars, Origin::CHECKER)?;
+        ty = result;
         cx = inner;
     }
+}
+
+/// True when `ty` is a sort: what is of it is a type.
+fn is_sort(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
+    Ok(matches!(whnf(kernel, ty)?.kind(), ValueKind::Sort(..)))
 }
 
 /// The kind a definition's type states (`lang.md` 1.2, 2.5): erased, tracked,
@@ -495,7 +502,7 @@ pub fn takes_or_gives_once_in(
     let (inner, vars) = open_binders(walk.kernel, cx, telescope)?;
     let result = open(walk.kernel, closure, &vars, Origin::CHECKER)?;
     let class = walk.class_of(&inner, &result)?;
-    Ok(acts(walk.kernel, class))
+    Ok(acts(class))
 }
 
 /// True when a value of the type `ty` holds a code address: `ty` is a
@@ -876,11 +883,16 @@ impl Walk<'_, '_> {
             PiClass::Tracked => Ok(Kind::Tracked),
             PiClass::Runs => Ok(Kind::Runs),
             PiClass::Computed => {
+                let (inner, vars) = open_binders(self.kernel, cx, telescope)?;
+                let result = open(self.kernel, closure, &vars, Origin::CHECKER)?;
+                // A function whose result is a type is a type former: it
+                // is erased whatever its binders are (`lang.md` 1.2, 2.5).
+                if is_sort(self.kernel, &result)? {
+                    return Ok(Kind::Erased);
+                }
                 if self.takes_once(cx, telescope)? {
                     return Ok(Kind::Runs);
                 }
-                let (inner, vars) = open_binders(self.kernel, cx, telescope)?;
-                let result = open(self.kernel, closure, &vars, Origin::CHECKER)?;
                 Ok(match self.class_of(&inner, &result)? {
                     Class4::Zero => Kind::Erased,
                     _ => Kind::Runs,
@@ -898,7 +910,7 @@ impl Walk<'_, '_> {
         for binder in &list {
             let ty = binder_type(self.kernel, telescope, binder, &vars)?;
             let class = self.field(&inner, binder, &ty)?;
-            if acts(self.kernel, class) {
+            if acts(class) {
                 return Ok(true);
             }
             vars.push(Value::var(inner.depth()));
@@ -1719,7 +1731,7 @@ impl Walk<'_, '_> {
             Formula::Takes(taken, otherwise) => {
                 for binder in taken {
                     let class = self.evaluate(cx, binder, args)?;
-                    if acts(self.kernel, class) {
+                    if acts(class) {
                         return Ok(Class4::Many);
                     }
                 }
@@ -2713,19 +2725,16 @@ mod tokens {
         // function (T: Type, x: T) -> Option(T)
         let option = t.option_of(in_result);
         let open = t.b.pi(&[variable, x], option);
-        for acting in [false, true] {
-            t.b.signature.set_resources_act(acting);
-            let info = CheckInfo::default();
-            let mut kernel = Kernel::new(&t.b.store, &t.b.signature, &info);
-            let mut once = |ty: TermId| {
-                eval(&mut kernel, &Env::new(), ty)
-                    .and_then(|ty| takes_or_gives_once(&mut kernel, &ty))
-                    .ok()
-            };
-            assert_eq!(once(gives), Some(true));
-            assert_eq!(once(takes), Some(true));
-            assert_eq!(once(open), Some(false));
-        }
+        let info = CheckInfo::default();
+        let mut kernel = Kernel::new(&t.b.store, &t.b.signature, &info);
+        let mut once = |ty: TermId| {
+            eval(&mut kernel, &Env::new(), ty)
+                .and_then(|ty| takes_or_gives_once(&mut kernel, &ty))
+                .ok()
+        };
+        assert_eq!(once(gives), Some(true));
+        assert_eq!(once(takes), Some(true));
+        assert_eq!(once(open), Some(false));
     }
 
     #[test]
@@ -2756,13 +2765,14 @@ mod tokens {
         let mentioned = t.b.written(Written::Ghost, "heap", t.heap_ty);
         let lemma = t.b.pi(&[mentioned], t.fact_ty);
         assert_eq!(class(&t, lemma), Class4::Zero);
-        // A binder declared `1` makes it run only once whatever is held
-        // once acts as a token does.
+        // A binder declared `1` makes it run too.
         let thread = t.b.written(Written::None, "t", t.thread_ty);
         let waits = t.b.pi(&[thread], t.fact_ty);
-        assert_eq!(class(&t, waits), Class4::Zero);
-        t.b.signature.set_resources_act(true);
         assert_eq!(class(&t, waits), Class4::Many);
+        // A function to a type is erased whatever it takes.
+        let sort = t.b.sort();
+        let former = t.b.pi(&[thread], sort);
+        assert_eq!(class(&t, former), Class4::Zero);
     }
 
     #[test]
@@ -2778,6 +2788,9 @@ mod tokens {
             (t.b.pi(&[heap], t.heap_ty), Some(Kind::Runs)),
             (t.b.pi(&[heap], t.fact_ty), Some(Kind::Runs)),
             (t.b.pi(&[word], t.fact_ty), Some(Kind::Erased)),
+            // A function whose result is a type is erased whatever its
+            // binders are.
+            (t.b.pi(&[heap], sort), Some(Kind::Erased)),
             (
                 t.b.pi_of(&[word], t.u64_ty, PiClass::Zero),
                 Some(Kind::Erased),

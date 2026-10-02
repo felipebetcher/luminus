@@ -89,7 +89,6 @@ const STILL_REPORTS: &[(&str, &[Owed])] = &[
         &[
             ("LUS4001", "std/dlist.lus:320"),
             ("LUS4001", "std/dlist.lus:374"),
-            ("LUS4021", "std/dlist.lus:403"),
             ("LUS4006", "std/dlist.lus:448"),
             ("LUS9003", "std/dlist.lus:465"),
             ("LUS4006", "std/dlist.lus:560"),
@@ -103,35 +102,42 @@ const STILL_REPORTS: &[(&str, &[Owed])] = &[
         &[
             ("LUS9003", "std/vec.lus:113"),
             ("LUS2001", "std/vec.lus:244"),
-            ("LUS2001", "std/vec.lus:364"),
-            ("LUS4018", "std/vec.lus:412"),
+            ("LUS4018", "std/vec.lus:413"),
         ],
     ),
-    ("arc_shared", &[("LUS9001", "examples/arc_shared.lus:68")]),
+    (
+        "arc_shared",
+        &[
+            ("LUS4001", "examples/arc_shared.lus:21"),
+            ("LUS4021", "examples/arc_shared.lus:32"),
+        ],
+    ),
     ("counter", &[("LUS9001", "examples/counter.lus:20")]),
     (
         "flag",
         &[
-            ("LUS9003", "examples/flag.lus:96"),
-            ("LUS4018", "examples/flag.lus:157"),
+            ("LUS4001", "examples/flag.lus:90"),
+            ("LUS4021", "examples/flag.lus:97"),
         ],
     ),
     (
         "halves",
         &[
-            ("LUS2002", "examples/halves.lus:67"),
-            ("LUS9001", "examples/halves.lus:77"),
+            ("LUS4001", "examples/halves.lus:59"),
+            ("LUS4021", "examples/halves.lus:64"),
         ],
     ),
-    ("heap", &[("LUS4018", "examples/heap.lus:24")]),
     (
         "mutex_counter",
-        &[("LUS4018", "examples/mutex_counter.lus:70")],
+        &[
+            ("LUS4001", "examples/mutex_counter.lus:40"),
+            ("LUS4021", "examples/mutex_counter.lus:47"),
+        ],
     ),
     (
         "table",
         &[
-            ("LUS2001", "examples/table.lus:39"),
+            ("LUS3002", "examples/table.lus:39"),
             ("LUS2028", "examples/table.lus:55"),
             ("LUS2038", "examples/table.lus:59"),
             ("LUS2038", "examples/table.lus:66"),

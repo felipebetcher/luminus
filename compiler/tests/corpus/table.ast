@@ -153,9 +153,11 @@
                 (type
                   (mark 0
                     (call
-                      (name List)
+                      (name Array)
                       (arg
-                        (name u64))))))
+                        (name u64))
+                      (arg
+                        (number 8))))))
               (binder access
                 (type
                   (call
@@ -174,9 +176,11 @@
               (type
                 (mark 0
                   (call
-                    (name List)
+                    (name Array)
                     (arg
-                      (name u64)))))
+                      (name u64))
+                    (arg
+                      (number 8)))))
               (repeat
                 (number 0)
                 (number 8)))

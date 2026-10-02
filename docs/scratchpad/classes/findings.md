@@ -172,6 +172,25 @@ Found by the sixth pass, and not fixed:
 
 ## `compiler/`, taken by the next agent of the core lane
 
+- **Rule 6 of 1.3 is on for a value of class `1`** (the flag is gone).
+  A call found to be no term is bound in front of its statement by a
+  rewind of the hoist point (`ElabError::Bind`); each point with a call
+  takes a checkpoint, cost not measured. Left: a top-level value has no
+  statement in front, and `pub top: u64 = close(h = open(x = 1));` is
+  LUS4001 "used more than once" where the same in a body passes; the core
+  takes every binder a function type brings itself as held at `0` and the
+  kernel goes by the kind, so `function (f: function (x: u64) -> u64, h:
+  Eq(f(1), 2)) -> u64` passes the core and not the kernel (the kernel is
+  right); the core still has the LUS6001 logic for a `0 function`
+  declaration with nothing of a size, and the kernel refuses any mention
+  of an erased declaration where code runs. `set` of `vec.lus` casts the
+  access to the block along an equation of lists with a family over
+  `List(Content(T))`: 2.10 asks the family over the array, through
+  `array_eq`, and the kernel refuses it. `content_length` reads `take(k,
+  c)` as `sub(k, sub(k, length(c)))` where the text writes
+  `sub(length(c), sub(length(c), k))`. `table.lus` line 39: `[0; 8]`
+  given for an erased `Array(u64, 8)` against the content of the cell,
+  LUS3002 with two sides that print the same.
 - **For slice 2, not started**: the facts the checker states of the
   tokens in scope (`fn facts` of `memory.rs` is empty): `tagged.lus` line
   37 needs `placed`, with `Aligned` read by 3.1 (`align(u64)` is an atom
@@ -183,13 +202,7 @@ Found by the sixth pass, and not fixed:
   `const` result"): `counter.lus`. A table that is a closed computation
   and its address: `table.lus` (LUS2028, LUS2038). The bytes of a cell:
   `words.lus`.
-- **The old language is deleted from the core.** Left: the flag
-  `resources_act`, which production never sets: forced on, 58 tests
-  outside `lus_cli` fail and three of its targets change. A call through
-  a function value, or with a binder of class `1`, stops being a term
-  (LUS9001, "a call that is no term inside an expression"), and a fixture
-  definition with a `1` binder becomes an action in the kernel
-  (`Why::Actions` where `Why::Marks` is expected). `Builtins::ptr` stays
+- **The old language is deleted from the core.** `Builtins::ptr` stays
   for six backend tests that set it to `Unaligned` or `Thread` so that
   `nosize::in_table` gives them a size: in production `in_table` knows
   only `u64`, `Integer` and `Ref`, so `Thread` and `Unaligned(T)` have no

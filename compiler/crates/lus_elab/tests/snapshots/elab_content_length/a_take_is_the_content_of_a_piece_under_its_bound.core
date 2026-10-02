@@ -1,0 +1,3 @@
+Left : function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), cells: 0 Array(T, n), k: Nat, fits: Le(k, n)) -> tracked Type
+roles Left(T implicit, n implicit, at positional, cells positional, k implicit, fits positional)
+Left = function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), cells: 0 Array(T, n), k: Nat, fits: Le(k, n)) { (left: Access(Array(T, k), at_offset(T, n, at, 0, k), Init(Array(T, k), take(Content(T), k, cells)), 1)); }

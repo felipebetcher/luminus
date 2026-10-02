@@ -42,32 +42,33 @@ const USES: &str = "the uses of a binder do not fit the class of its type";
 /// on that `Dec`: the kernel reads a use of `turn` that the class of its
 /// type does not allow (`lang.md` 1.3).
 ///
-/// `size` of `vec.lus` reads a field through the address of a `Vec` with
-/// its `items` left out: the access to that cell is cut and mended
-/// (`lang.md` 2.10), and the kernel refuses a term the checker made there.
-/// `set` and `clear` store through a field and give the access to the whole
-/// back, mended to the content its fields give: refused the same way.
-/// `push` stores through a field and at a cell of the block, and is mended
-/// the same way. `free` gives the access to the block of an empty `Vec` to
-/// `free_array`, cast along the equation of the two contents
-/// (`lang.md` 3.2): the kernel refuses the term the checker made there.
-///
-/// `Summed` of `halves.lus` holds the content of a half of an array, a list
-/// whose length the kernel does not read equal to the length of the array
-/// (`lang.md` 2.10). The list is no `take`: its length is a field of the
-/// record it is a field of.
+/// `set` of `vec.lus` stores to a cell of the block and gives the access
+/// to the whole back, mended to the content its fields give. The access to
+/// the block is cast along an equation between two lists, and the family of
+/// the cast is over a `List(Content(T))`: a variable of that type given for
+/// the content of an `Array(T, nat(cap))`, whose length nothing decides.
+/// The family of such a cast is over the array (`lang.md` 2.10), so the term
+/// the checker made there is the one that is wrong.
 ///
 /// `main` of `widths.lus` holds a local array of three `u8`, bound to a
 /// list of literals, among other bindings: the kernel refuses a term there
 /// that it accepts where the binding stands alone in a function.
+///
+/// `push` and `free` of `vec.lus` give the access to the block where its
+/// content is asked in another spelling, equal by the steps of the contents
+/// (`lang.md` 3.1). The access is cast along an equation between the two
+/// contents of the block, made by `cong` from the one between the two lists:
+/// the function of that `cong` takes `x: List(Content(T))` and gives `x` for
+/// the content of an `Array(T, nat(cap))`. Nothing decides the length of
+/// `x`, and that is the term the kernel refuses. The equation between the
+/// two arrays is the one `array_eq` of the prelude gives, each list owing
+/// its length there (`lang.md` 2.10), so the term the checker made is the
+/// one that is wrong, as in `set`.
 const KNOWN: &[(&str, &str, &str)] = &[
     ("std/arc.lus", "no_turn", USES),
-    ("std/vec.lus", "size", MISMATCH),
     ("std/vec.lus", "set", MISMATCH),
     ("std/vec.lus", "push", MISMATCH),
-    ("std/vec.lus", "clear", MISMATCH),
     ("std/vec.lus", "free", MISMATCH),
-    ("examples/halves.lus", "Summed", MISMATCH),
     ("examples/widths.lus", "main", MISMATCH),
 ];
 

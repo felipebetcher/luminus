@@ -48,8 +48,8 @@ struct Fx {
     option: TypeConId,
     none: CtorId,
     some: CtorId,
-    /// `extern drop: 0 function (t: Token) -> Unit;`, which is nothing at
-    /// runtime: nothing it takes or gives has a size.
+    /// `extern drop: function (t: Token) -> Unit;`, a call that takes the
+    /// token.
     drop: GlobalId,
     /// `extern eat: function (t: Token) -> u64;`, a call.
     eat: GlobalId,
@@ -102,11 +102,11 @@ impl Fx {
         let t_in_value = b.var(0);
         let value = b.written(Written::None, "value", t_in_value);
         let some = b.declare_ctor(option, "some", &[value], &[]);
-        // extern drop: 0 function (t: Token) -> Unit;
+        // extern drop: function (t: Token) -> Unit;
         let token_ty = b.global(token);
         let t = b.written(Written::None, "t", token_ty);
         let unit_ty = b.type_con(unit);
-        let drop_ty = b.pi_of(&[t], unit_ty, PiClass::Zero);
+        let drop_ty = b.pi(&[t], unit_ty);
         let drop = b.declare_global(
             "drop",
             drop_ty,
@@ -206,7 +206,7 @@ impl Fx {
         self.b.app(head, &[ty, left, right])
     }
 
-    /// `drop(t)`, which gives `unit` and is nothing at runtime.
+    /// `drop(t)`, which takes `t` and gives `unit`.
     fn drop_of(&mut self, t: TermId) -> TermId {
         let head = self.b.global(self.drop);
         self.b.app(head, &[t])
@@ -1165,8 +1165,9 @@ fn an_erased_definition_called_in_an_erased_one_passes() {
 }
 
 /// `extern ghost: 0 function (x: u64) -> u64;` and `user = function (y: u64)
-/// -> u64 { ghost(y) }`: a `0 function` whose call has a binder with a size
-/// is no call runtime code may make (`lang.md` 2.2).
+/// -> u64 { ghost(y) }`: an erased function is mentioned in erased positions
+/// only (`lang.md` 1.2), and `ghost` takes a value with a size (`lang.md`
+/// 2.2).
 #[test]
 fn a_zero_function_declaration_with_a_sized_binder_called_at_runtime_is_refused() {
     let mut fx = Fx::new();
@@ -1188,33 +1189,30 @@ fn a_zero_function_declaration_with_a_sized_binder_called_at_runtime_is_refused(
     assert_eq!(fx.check(user), refused(user, Why::ErasedUse));
 }
 
-/// `function (t: Token) -> Unit { drop(t) }`: `drop` is a `0 function` over
-/// a token and gives `Unit`, none of which has a size, so the call is nothing
-/// and still takes `t` (`lang.md` 2.2).
+/// `extern lose: 0 function (t: 0 Token) -> Unit;` and `user = function (t: 0
+/// Token) -> Unit { lose(t) }`: an erased function is mentioned in erased
+/// positions only, though nothing it takes or gives has a size (`lang.md`
+/// 1.2).
 #[test]
-fn a_zero_function_declaration_over_what_has_no_size_is_called_at_runtime() {
+fn a_zero_function_declaration_over_what_has_no_size_called_at_runtime_is_refused() {
     let mut fx = Fx::new();
     let token = fx.token_ty();
     let unit = fx.unit_ty();
-    let t = fx.plain("t", token);
-    let t_use = fx.var(0);
-    let body = fx.drop_of(t_use);
+    let t = fx.ghost("t", token);
+    let lose_ty = fx.b.pi_of(&[t], unit, PiClass::Zero);
+    let lose = fx.b.declare_global(
+        "lose",
+        lose_ty,
+        None,
+        Unfold::Transparent,
+        GlobalKind::Extern,
+    );
+    let head = fx.b.global(lose);
+    let head = fx.at(head, HERE);
+    let arg = fx.var(0);
+    let body = fx.b.app(head, &[arg]);
     let user = fx.function("user", &[t], unit, body);
-    assert_eq!(fx.check(user), Ok(()));
-    // The call counts its argument: dropping `t` twice uses it twice.
-    let mut fx = Fx::new();
-    let token = fx.token_ty();
-    let unit = fx.unit_ty();
-    let two_units = fx.two(unit);
-    let t = fx.plain("t", token);
-    let t_use = fx.var(0);
-    let first = fx.drop_of(t_use);
-    let t_use = fx.var(0);
-    let t_use = fx.at(t_use, HERE);
-    let second = fx.drop_of(t_use);
-    let body = fx.b.tuple(two_units, &[first, second]);
-    let user = fx.function("user", &[t], two_units, body);
-    assert_eq!(fx.check(user), refused(user, Why::Marks));
+    assert_eq!(fx.check(user), refused(user, Why::ErasedUse));
 }
 
 /// `f = function (x: u64) -> u64 { x };` with the table saying it is erased:
@@ -1742,11 +1740,8 @@ fn a_copyable_field_of_a_value_held_tracked_is_only_mentioned() {
         let branches = [(tk.t.entry_of, branch)];
         let body = tk.match_on(scrutinee, tk.t.entry, entry_ty, pair, &branches);
         let f = tk.function("f", &[entry], pair, body, Kind::Runs);
-        // A binder declared `tracked` makes the function an action. One of
-        // class `1` does not, while only tokens act.
-        if written == Written::Tracked {
-            tk.action(f);
-        }
+        // A binder declared `1` or `tracked` makes the function an action.
+        tk.action(f);
         (tk, f)
     };
     let (tk, _) = build(Written::None);
@@ -1869,4 +1864,114 @@ fn a_function_that_runs_takes_apart_a_token_of_one_constructor() {
     let open = tk.function("open", &[holds], heap_ty, body, Kind::Runs);
     tk.action(open);
     tk.accepted();
+}
+
+// ---- a function whose result is a type ------------------------------------------
+
+/// `Read = function (state: Token) -> Type { Eq(Token, state, state) };`,
+/// with the place of its value at `HERE`.
+fn type_former(fx: &mut Fx) -> GlobalId {
+    let token = fx.token_ty();
+    let state = fx.plain("state", token);
+    let sort = fx.b.sort();
+    let ty = fx.b.pi(&[state], sort);
+    let left = fx.var(0);
+    let right = fx.var(0);
+    let body = fx.eq_of(token, left, right);
+    let value = fx.b.lam(&[state], body);
+    let value = fx.at(value, HERE);
+    fx.b.define("Read", ty, value)
+}
+
+/// A function whose result is a type is erased whatever its binders are
+/// (`lang.md` 1.2): `state` is of a type used once, and a table that says
+/// `Read` runs is refused. Erased, it holds `state` at `0`, so the two
+/// occurrences in its body are mentions.
+#[test]
+fn a_function_to_a_type_with_a_binder_used_once_is_erased() {
+    let mut fx = Fx::new();
+    let read = type_former(&mut fx);
+    assert_eq!(fx.check(read), refused(read, Why::Erased));
+    fx.erased.push(read);
+    assert_eq!(fx.check(read), Ok(()));
+}
+
+/// `user = function (t: Token, p: 0 Read(t)) -> Token { t }`: the call of
+/// `Read` stands in a type, where `t` is mentioned and not used (`lang.md`
+/// 1.3, rule 1), and `t` is still there to give.
+#[test]
+fn a_call_of_a_function_to_a_type_stands_in_a_type() {
+    let mut fx = Fx::new();
+    let read = type_former(&mut fx);
+    fx.erased.push(read);
+    let token = fx.token_ty();
+    let t = fx.plain("t", token);
+    let head = fx.b.global(read);
+    let t_use = fx.var(0);
+    let read_of = fx.b.app(head, &[t_use]);
+    let p = fx.ghost("p", read_of);
+    let body = fx.var(1);
+    let user = fx.function("user", &[t, p], token, body);
+    assert_eq!(fx.check(user), Ok(()));
+}
+
+/// `user = function (t: Token) -> Token { y: 0 Type = Read(t); t }` passes,
+/// and `function (t: Token) -> Token { y: Type = Read(t); t }` too: a type
+/// is of class `0` and its binding is erased with nothing written.
+#[test]
+fn a_call_of_a_function_to_a_type_bound_in_a_body_uses_nothing() {
+    for written in [Written::Ghost, Written::None] {
+        let mut fx = Fx::new();
+        let read = type_former(&mut fx);
+        fx.erased.push(read);
+        let token = fx.token_ty();
+        let t = fx.plain("t", token);
+        let head = fx.b.global(read);
+        let t_use = fx.var(0);
+        let call = fx.b.app(head, &[t_use]);
+        let sort = fx.b.sort();
+        let rest = fx.var(1);
+        let body = fx.binding(written, sort, call, rest);
+        let user = fx.function("user", &[t], token, body);
+        assert_eq!(fx.check(user), Ok(()));
+    }
+}
+
+/// `fact = function (state: Token) -> Eq(Unit, unit, unit) { y: Unit =
+/// drop(state); refl };`: its result is of class `0` and is no type, and
+/// `state` is of a type used once, so it runs (`lang.md` 1.2) and a table
+/// that says it is erased is refused. It counts `state`: the body that
+/// leaves it, `{ refl }`, is refused.
+#[test]
+fn a_function_to_a_fact_with_a_binder_used_once_still_runs() {
+    let build = |takes: bool| {
+        let mut fx = Fx::new();
+        let token = fx.token_ty();
+        let unit = fx.unit_ty();
+        let state = fx.plain("state", token);
+        let left = fx.unit_value();
+        let right = fx.unit_value();
+        let fact = fx.eq_of(unit, left, right);
+        let ty = fx.b.pi(&[state], fact);
+        let refl = fx.b.ctor(fx.refl);
+        let of = fx.unit_value();
+        let proof = fx.b.app(refl, &[unit, of]);
+        let body = if takes {
+            let state_use = fx.var(0);
+            let taken = fx.drop_of(state_use);
+            fx.binding(Written::None, unit, taken, proof)
+        } else {
+            proof
+        };
+        let value = fx.b.lam(&[state], body);
+        let value = fx.at(value, HERE);
+        let id = fx.b.define("fact", ty, value);
+        (fx, id)
+    };
+    let (fx, fact) = build(true);
+    assert_eq!(fx.check(fact), Ok(()));
+    let (mut fx, fact) = build(false);
+    assert_eq!(why(fx.check(fact)), Some(Why::Marks));
+    fx.erased.push(fact);
+    assert_eq!(fx.check(fact), refused(fact, Why::Erased));
 }

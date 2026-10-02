@@ -15,28 +15,11 @@ error[LUS2001]: type mismatch: expected `memory.Access(vector, ?212(T, id, A, st
     = found: memory.Access(vector, held)
     = difference: at = argument 2, argument 1, expected = ?212(T, id, A, state, vector, held, access, vector.cut, the shell of vector, vector.len'1, vector.cap'1, vector.buf'2, vector.buf_access, vector.alloc, _'15, vector.len, vector.len.got, vector.len.same, vector.len.access, _'14, _'13, vector.cap, vector.cap.got, vector.cap.same, vector.cap.access, _'12, _'11, refutation, _'9, add_checked(a = cap, b = cap), _'8, _'7, double, _'1.same, _'6, _'5, bigger, same, _'4, vector.buf'1, vector.buf.got, vector.buf.same, vector.buf.access, _'3, _'2, A.resize(at = buf, count = bigger), old, _'1, A.alloc_array(count = bigger, T = T), _, vector.access), found = held
 
-error[LUS2001]: type mismatch: expected `Array(T, index)`, found `List(Content(T))`
-   --> std/vec.lus:364:13
+error[LUS4018]: there is no access here: no `memory.Access(held.buf, append(held.items, replicate(sub(nat(held.cap), nat(held.len)), Uninit)))` is in scope for `vector.buf_access`
+   --> std/vec.lus:413:28
     |
-364 |             take(index, append(contents(held.items), [.Uninit; sub(nat(held.cap), nat(held.len))])),
-    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    = expected: Array(T, index)
-    = found: List(Content(T))
-
-error[LUS4018]: there is no access here: no `memory.Access(vector, held)` is in scope for `get`
-   --> std/vec.lus:412:28
-    |
-412 |         step = function () { },
+413 |         step = function () { },
     |                            ^^^
-    = binder: get
-    = request: memory.Access(vector, held)
-
-error[LUS4018]: there is no access here: no `memory.Heap` is in scope for `state`: `open_heap().heap` went to `new` at line 15
-  --> examples/heap.lus:24:5
-   |
-24 |     vec.free(vector = numbers);
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = binder: state
-   = request: memory.Heap
-   = went: `open_heap().heap` went to `new` at line 15
-5 errors
+    = binder: vector.buf_access
+    = request: memory.Access(held.buf, append(held.items, replicate(sub(nat(held.cap), nat(held.len)), Uninit)))
+3 errors

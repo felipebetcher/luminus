@@ -228,11 +228,15 @@ selects a set of types (rule 2 of 1.3), states the class of a `type`
 and its mark give: `at: Ref(T)` is declared `*`, and `held: 0 Vec(T = T)` is
 declared `0`. A function is erased, is tracked, or runs:
 
-- It **is erased** when it is written `0 function`, or when its result is of
-  class `0` or is a type and no binder is declared of a type known to be
-  used once (rule 2 of 1.3): a type of class `1` or `tracked` whatever its
-  variables stand for, or a type with a field that is one, as `(a: T,
-  access: Access(at, value))` is. A binder of a class not known, `a: T`
+- It **is erased** when it is written `0 function`, when its result is a
+  type, or when its result is of class `0` and no binder is declared of a
+  type known to be used once (rule 2 of 1.3): a type of class `1` or
+  `tracked` whatever its variables stand for, or a type with a field that
+  is one, as `(a: T, access: Access(at, value))` is. A function whose result
+  is a type is a type former (section 2.5): no code makes a type, so it is
+  erased whatever its binders are, as a `type` is whatever its value
+  parameters are (section 2.3). `Read = function (state: Holder) -> Type`
+  with `Holder` used once only mentions `state`. A binder of a class not known, `a: T`
   with `T: Type`, does not make it run: `sym` of the prelude, `function (T:
   Type, a: T, b: T, eq: Eq(a, b)) -> Eq(b, a)`, is erased. An erased
   function counts nothing: every binder is held at `0`, whatever its type.

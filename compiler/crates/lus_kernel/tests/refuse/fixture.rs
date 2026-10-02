@@ -364,6 +364,14 @@ impl Fx {
         id
     }
 
+    /// Says the global is an action in the table of actions: its type takes
+    /// or gives a value used once (rule 6 of `lang.md` 1.3).
+    pub fn action(&mut self, id: GlobalId) {
+        if self.b.signature.set_action(id).is_err() {
+            panic!("the signature does not hold that global");
+        }
+    }
+
     /// Declares a global of any kind, in the order the kernel checks them.
     pub fn declare(
         &mut self,
