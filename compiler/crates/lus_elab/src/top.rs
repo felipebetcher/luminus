@@ -1092,6 +1092,10 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
     match (module.as_str(), name.as_str(), what) {
         ("std.prelude", "Objective", Builtin::Global(id)) => builtins.objective = Some(id),
         ("std.atomic", "At", Builtin::Global(id)) => builtins.at = Some(id),
+        ("std.prelude", "depth", Builtin::Global(id)) => builtins.depth = Some(id),
+        ("std.invariant", "Mask", Builtin::Global(id)) => builtins.mask = Some(id),
+        ("std.invariant", "Invariant", Builtin::Global(id)) => builtins.invariant = Some(id),
+        ("std.trade", "Trade", Builtin::Global(id)) => builtins.trade = Some(id),
         ("std.prelude", "Nat", Builtin::Type(id)) => builtins.nat = Some(id),
         ("std.prelude", "add", Builtin::Global(id)) => builtins.add = Some(id),
         ("std.prelude", "sub", Builtin::Global(id)) => builtins.sub = Some(id),

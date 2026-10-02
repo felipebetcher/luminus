@@ -291,7 +291,7 @@ fn prove_goal(
             }
         }
         // No rule here reads this evidence yet, so its goal is not proved.
-        Evidence::Objective => Err(refused),
+        Evidence::Objective | Evidence::Depth(_) => Err(refused),
     }
 }
 

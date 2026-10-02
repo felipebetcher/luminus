@@ -39,6 +39,12 @@ pub enum Evidence {
     /// which answer for the parts the rules do not decide. It is checked
     /// again by running the judgment under those facts.
     Objective,
+    /// A goal `Lt(depth(P), level)`, decided by reading `P` (`lang.md`
+    /// 3.6): the evidence of `Lt(bound, level)` for each bound that `P`
+    /// reaches, in the order the judgment gives them, and of `Lt(0, level)`
+    /// alone when it reaches none. A part of `P` that nothing computes
+    /// reaches `depth` of itself, an atom of 3.1.
+    Depth(Vec<Evidence>),
 }
 
 /// Which case of `Lex` was proved, with what each case owes.

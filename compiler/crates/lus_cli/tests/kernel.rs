@@ -293,3 +293,45 @@ fn the_kernel_checks_a_hole_of_objective() {
     let codes = lus_testkit::with_big_stack(|| codes_of("objective", &library, main));
     assert_eq!(codes, Vec::<String>::new());
 }
+
+/// A hole of type `Lt(depth(P), level)` is decided as one `Lt(bound, level)`
+/// for each bound that `P` reaches (`lang.md` 3.6), and its evidence holds
+/// one proof for each, in the order the type gives them.
+#[test]
+#[ignore = "waits for the kernel to check the evidence of a goal on `depth` (lang.md 3.6)"]
+fn the_kernel_checks_a_hole_on_depth() {
+    let library = [
+        (
+            "prelude.lus",
+            "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
+             pub Unit = 0 type { pub Unit };\n\
+             pub Le = type (m: Nat, n: Nat) {\n\
+             \x20   pub LeRefl: Self(m, m),\n\
+             \x20   pub LeStep(k: Nat, rest: Self(m, k)): Self(m, .Succ(k)),\n\
+             };\n\
+             pub Lt = function (m: Nat, n: Nat) -> Type { Le(.Succ(m), n) };\n\
+             pub extern depth: function (P: Type) -> Nat;\n",
+        ),
+        ("machine.lus", "pub extern u64: * Type;\n"),
+        (
+            "invariant.lus",
+            "pub extern ThreadId: 0 Type;\n\
+             pub extern Token: tracked Type;\n\
+             pub extern Mask: function (thread: ThreadId, bound: Nat) -> tracked Type;\n\
+             pub Both = tracked type (t: ThreadId) {\n\
+             \x20   Both(token: Token, mask: Mask(t, 2)),\n\
+             };\n\
+             pub extern keep: tracked function (P: tracked Type, level: Nat,\n\
+             \x20   deep: Lt(depth(P), level), held: P) -> (held: P);\n",
+        ),
+    ];
+    let main = "(ThreadId, Token, Mask, Both, keep) = std.invariant;\n\
+         none = tracked function (held: Token) -> (held: Token) {\n\
+         \x20   keep(level = 1, held = held)\n\
+         };\n\
+         fields = tracked function (t: ThreadId, held: Both(t)) -> (held: Both(t)) {\n\
+         \x20   keep(level = 3, held = held)\n\
+         };\n";
+    let codes = lus_testkit::with_big_stack(|| codes_of("depth", &library, main));
+    assert_eq!(codes, Vec::<String>::new());
+}

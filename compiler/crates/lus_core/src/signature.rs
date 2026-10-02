@@ -128,6 +128,16 @@ pub struct Builtins {
     /// `Objective` of the prelude, which says that a type does not depend
     /// on what a thread has seen (`lang.md` 3.8).
     pub objective: Option<GlobalId>,
+    /// `depth` of the prelude, the largest bound of a `Mask` a type reaches
+    /// (`lang.md` 3.6).
+    pub depth: Option<GlobalId>,
+    /// `Mask` of `invariant.lus`, the right of a thread to open the
+    /// invariants below a bound (`lang.md` 4.8).
+    pub mask: Option<GlobalId>,
+    /// `Invariant` of `invariant.lus`, the fact of an invariant.
+    pub invariant: Option<GlobalId>,
+    /// `Trade` of `trade.lus`, which records a bound as a `Mask` does.
+    pub trade: Option<GlobalId>,
     /// `At` of `atomic.lus`: a type as a thread that has seen a view holds
     /// it, which is objective whatever the type is.
     pub at: Option<GlobalId>,
