@@ -1,0 +1,5 @@
+extern keep_alloc : tracked function (at: Ref(u64), half: Alloc(u64, at, heap, 1/2)) -> Unit
+roles keep_alloc(at named, half found)
+look : tracked function (at: Ref(u64), id: Name, seen: Seen(at, id, 1)) -> Unit
+roles look(at named, id implicit, seen found)
+look = function (at: Ref(u64), id: Name, seen: Seen(at, id, 1)) { { at.parts: (left: Seen(at, id, 1/2), right: Seen(at, id, 1/2)) = split_seen(at, id, 1/2, 1/2, seen); match at.parts as _ return Unit { (at'1, at'2) with (_: 0 Eq((left: Seen(at, id, 1/2), right: Seen(at, id, 1/2)), at.parts, (at'1, at'2))) => { twice(at, id = id): (one: Seen(at, id, 1/2), other: Seen(at, id, 1/2)) = twice(at, id, 1/2, at'1, 1/2, at'2); { at'2.parts: (seen'1: Seen(at, id, 1)) = join_seen(at, id, 1/2, 1/2, twice(at, id = id).one, twice(at, id = id).other); match at'2.parts as _'1 return Unit { (at'2'1) with (_'1: 0 Eq((seen'1: Seen(at, id, 1)), at'2.parts, (at'2'1))) => { _'2: Unit = unshare(at, id, at'2'1); Unit; }, }; }; }, }; }; }

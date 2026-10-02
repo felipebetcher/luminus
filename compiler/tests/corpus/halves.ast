@@ -399,13 +399,13 @@
                         (name same))))))
               (block
                 (let
+                  (ctor Refl)
+                  (name same))
+                (let
                   (tuple
                     (field_pat
                       (name values)))
                   (name back))
-                (let
-                  (ctor Refl)
-                  (name same))
                 (let
                   (tuple
                     (field_pat total

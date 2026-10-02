@@ -1480,6 +1480,130 @@ pub fn rest_of(ctx: &mut Ctx, wanted: &Value, held: &Value) -> Elab<Option<Value
     Ok(None)
 }
 
+/// A token of the library that has a part and no content, with the two
+/// moves that split it and join it (`lang.md` 4.6). Its part is the last
+/// argument of its type, and every argument before it says which token it
+/// is.
+#[derive(Clone, Copy)]
+pub struct Parted {
+    /// `split_alloc`, `split_stake` or `split_seen`, when it is declared.
+    split: Option<lus_core::ids::GlobalId>,
+    /// The join that goes with it.
+    join: Option<lus_core::ids::GlobalId>,
+    /// The two, as a message names what took a token.
+    names: (&'static str, &'static str),
+    /// The binder of the split that takes the token.
+    binder: &'static str,
+    /// The argument a message names the token by.
+    label: usize,
+}
+
+/// Whether this declared former is an `Alloc`, a `Stake` or a `Seen`.
+pub fn parted(ctx: &Ctx, former: lus_core::ids::GlobalId) -> Option<Parted> {
+    let builtins = ctx.cx().signature().builtins();
+    let former = Some(former);
+    if former == builtins.alloc {
+        return Some(Parted {
+            split: builtins.split_alloc,
+            join: builtins.join_alloc,
+            names: ("split_alloc", "join_alloc"),
+            binder: "alloc",
+            label: 1,
+        });
+    }
+    if former == builtins.stake {
+        return Some(Parted {
+            split: builtins.split_stake,
+            join: builtins.join_stake,
+            names: ("split_stake", "join_stake"),
+            binder: "stake",
+            label: 0,
+        });
+    }
+    if former == builtins.seen {
+        return Some(Parted {
+            split: builtins.split_seen,
+            join: builtins.join_seen,
+            names: ("split_seen", "join_seen"),
+            binder: "seen",
+            label: 0,
+        });
+    }
+    None
+}
+
+/// The arguments of a type that is an `Alloc`, a `Stake` or a `Seen`.
+fn parted_of(ctx: &Ctx, ty: &Value) -> Elab<Option<(Parted, Vec<Value>)>> {
+    let Value::Rigid(Head::Global(id), spine) = ctx.force(ty)? else {
+        return Ok(None);
+    };
+    let [lus_core::value::Elim::App(args)] = spine.as_slice() else {
+        return Ok(None);
+    };
+    Ok(parted(ctx, id).map(|found| (found, args.to_vec())))
+}
+
+/// The split of an `Alloc`, a `Stake` or a `Seen` by part, around what
+/// `body` makes: two tokens of the same arguments whose parts sum to its
+/// part (`lang.md` 4.6). With no `parts` it is split in two halves. Such a
+/// token holds nothing, so the split asks nothing of a type.
+fn split_parted(
+    ctx: &mut Ctx,
+    made: &Move,
+    token: &Token,
+    parts: Option<(&Value, &Value)>,
+    expected: &Value,
+    body: Rest<'_>,
+) -> Elab<TermId> {
+    let builtins = *ctx.cx().signature().builtins();
+    let origin = made.at;
+    let loc = ctx.loc(origin);
+    let (path, _, ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
+    let Some((found, args)) = parted_of(ctx, &ty)? else {
+        return Err(made.error());
+    };
+    let (Some(split), Some(part), Some(part_half), Some(held), Some(label)) = (
+        found.split,
+        builtins.part,
+        builtins.part_half,
+        args.last(),
+        args.get(found.label),
+    ) else {
+        return Err(made.error());
+    };
+    let place = address_text(ctx, label);
+    let (first, second) = match parts {
+        Some((first, second)) => (first.clone(), second.clone()),
+        None => {
+            let half = applied(ctx, part_half, vec![held.clone()])?;
+            let half = ctx.force(&half)?;
+            (half.clone(), half)
+        }
+    };
+    let part_ty = ctx.add(Term::Global(part), origin);
+    let part_ty = ctx.eval(part_ty)?;
+    let entries = [
+        ("p", Entry::Term(ctx.quote(&first)?, part_ty.clone())),
+        ("q", Entry::Term(ctx.quote(&second)?, part_ty)),
+        (found.binder, Entry::Term(path, ty.clone())),
+    ];
+    let floor = ctx.request_floor();
+    let called = crate::call::apply_named(ctx, split, &entries, origin, found.names.0)?;
+    crate::tokens::settle_statement(ctx, floor)?;
+    crate::tokens::used_by(ctx, path, loc, found.names.0);
+    let labels = vec![place.clone(), place.clone()];
+    let name = ctx.made_name(&format!("{place}.parts"));
+    with_tuple(
+        ctx,
+        (called.term, called.result),
+        name,
+        origin,
+        expected,
+        Some(&labels),
+        &mut |ctx, _| body(ctx),
+    )
+}
+
 /// The split of an access by part (`split_part` of `memory.lus`), around
 /// what `body` makes: two accesses at the same address, with the same
 /// content, whose parts sum to its part (`lang.md` 4.6). `parts` are the
@@ -1506,6 +1630,9 @@ fn split(
     let origin = made.at;
     let loc = ctx.loc(origin);
     let (path, _, ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
+    if parted_of(ctx, &ty)?.is_some() {
+        return split_parted(ctx, made, token, parts, expected, body);
+    }
     let Some(args) = arguments_of(ctx, &ty, access, 4)? else {
         return Err(made.error());
     };
@@ -1583,24 +1710,33 @@ fn join(
     let loc = ctx.loc(origin);
     let (left_path, _, left_ty) = crate::tokens::at_path(ctx, left.root, &left.steps, origin)?;
     let (right_path, _, right_ty) = crate::tokens::at_path(ctx, right.root, &right.steps, origin)?;
-    let place = match arguments_of(ctx, &left_ty, access, 4)?
-        .as_deref()
-        .and_then(|args| args.get(1))
-    {
-        Some(at) => address_text(ctx, at),
-        None => return Err(made.error()),
+    // An `Alloc`, a `Stake` and a `Seen` are joined the same way, each by
+    // its own declaration.
+    let (at, join_part, by) = match parted_of(ctx, &left_ty)? {
+        Some((found, args)) => match (args.get(found.label), found.join) {
+            (Some(at), Some(join)) => (at.clone(), join, found.names.1),
+            _ => return Err(made.error()),
+        },
+        None => match arguments_of(ctx, &left_ty, access, 4)?
+            .as_deref()
+            .and_then(|args| args.get(1))
+        {
+            Some(at) => (at.clone(), join_part, JOIN),
+            None => return Err(made.error()),
+        },
     };
+    let place = address_text(ctx, &at);
     let entries = [
         ("left", Entry::Term(left_path, left_ty)),
         ("right", Entry::Term(right_path, right_ty)),
     ];
     let floor = ctx.request_floor();
-    let called = crate::call::apply_named(ctx, join_part, &entries, origin, JOIN)?;
+    let called = crate::call::apply_named(ctx, join_part, &entries, origin, by)?;
     crate::tokens::settle_statement(ctx, floor)?;
     // The sum of two literals is a literal.
     let result = ctx.force(&called.result)?;
-    crate::tokens::used_by(ctx, left_path, loc, JOIN);
-    crate::tokens::used_by(ctx, right_path, loc, JOIN);
+    crate::tokens::used_by(ctx, left_path, loc, by);
+    crate::tokens::used_by(ctx, right_path, loc, by);
     let labels = vec![place.clone()];
     let name = ctx.made_name(&format!("{place}.parts"));
     with_tuple(

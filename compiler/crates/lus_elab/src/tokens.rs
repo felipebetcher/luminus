@@ -32,7 +32,7 @@ use std::rc::Rc;
 
 use lus_core::class::Class4;
 use lus_core::error::CoreError;
-use lus_core::ids::{CtorId, Lvl, MetaId, Name, Origin, TermId, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, Lvl, MetaId, Name, Origin, TermId, TypeConId};
 use lus_core::term::{Binder, Role, Term, Written};
 use lus_core::value::{Elim, Head, Value};
 use lus_diag::codes;
@@ -298,12 +298,49 @@ pub(crate) fn open_access(ctx: &mut Ctx, request: &Request) -> Elab<Option<Value
     })
 }
 
+/// The token a request asks any part of, when it leaves the part open: the
+/// former of its type and the arguments that say which token it is, the
+/// address of an `Access` and every argument but the part of an `Alloc`, a
+/// `Stake` or a `Seen` (`lang.md` 4.6).
+fn open_part(ctx: &mut Ctx, request: &Request) -> Elab<Option<(GlobalId, Vec<Value>)>> {
+    if request.fact {
+        return Ok(None);
+    }
+    let Value::Rigid(Head::Global(id), spine) = ctx.force(&request.ty)? else {
+        return Ok(None);
+    };
+    if Some(id) == ctx.cx().signature().builtins().access {
+        return Ok(open_access(ctx, request)?.map(|at| (id, vec![at])));
+    }
+    if crate::moves::parted(ctx, id).is_none() {
+        return Ok(None);
+    }
+    let [Elim::App(args)] = spine.as_slice() else {
+        return Ok(None);
+    };
+    let Some((part, which)) = args.split_last() else {
+        return Ok(None);
+    };
+    Ok(match ctx.force(part)? {
+        Value::Flex(meta, _) if request.own.contains(&meta) => Some((id, which.to_vec())),
+        _ => None,
+    })
+}
+
+/// Whether a request is for a token that is taken by part: an `Access`,
+/// which its address chooses, an `Alloc`, a `Stake` or a `Seen`.
+fn fit_by_part(ctx: &Ctx, asked: &Value) -> bool {
+    fit_by_address(ctx, asked)
+        || matches!(asked, Value::Rigid(Head::Global(id), _)
+            if crate::moves::parted(ctx, *id).is_some())
+}
+
 /// How many other requests of the same call ask any part of the access
 /// this one asks any part of, and are not answered yet: the requests after
 /// it, and the ones since `from` that wait. Each takes a share of what is
 /// held (`lang.md` 4.6).
 fn rivals(ctx: &mut Ctx, request: &Request, later: &[Request], from: usize) -> Elab<usize> {
-    let Some(at) = open_access(ctx, request)? else {
+    let Some((former, which)) = open_part(ctx, request)? else {
         return Ok(0);
     };
     let waiting: Vec<Request> = ctx
@@ -316,9 +353,17 @@ fn rivals(ctx: &mut Ctx, request: &Request, later: &[Request], from: usize) -> E
         if other.origin != request.origin || other.callee != request.callee {
             continue;
         }
-        if let Some(theirs) = open_access(ctx, other)?
-            && crate::call::converts_as_is(ctx, &at, &theirs)?
-        {
+        let Some((theirs, others)) = open_part(ctx, other)? else {
+            continue;
+        };
+        if theirs != former || others.len() != which.len() {
+            continue;
+        }
+        let mut same = true;
+        for (one, other) in which.iter().zip(&others) {
+            same = same && crate::call::converts_as_is(ctx, one, other)?;
+        }
+        if same {
             count = count.saturating_add(1);
         }
     }
@@ -362,12 +407,14 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: usize) -> Elab<Aske
     // of its call that ask the same: a part is split in two halves, and
     // parts are joined, until each has one. A request of a fixed part
     // takes any part that is the one asked.
-    let by_address = !request.fact && fit_by_address(ctx, &asked);
+    // An `Alloc`, a `Stake` and a `Seen` are taken the same way: the
+    // candidates that answer are parts of one token.
+    let by_address = !request.fact && fit_by_part(ctx, &asked);
     if by_address
         && unknown.is_empty()
         && let (Some(first), Some(fit)) = (yes.first(), fits.first())
     {
-        let open = open_access(ctx, request)?.is_some();
+        let open = open_part(ctx, request)?.is_some();
         let wanted = match open {
             true => rivals.saturating_add(1),
             false => 1,
@@ -687,7 +734,8 @@ fn moved(request: &Request, kind: crate::moves::Kind, otherwise: ElabError) -> E
 }
 
 /// The error of a request for a fixed part of an `Access` whose address
-/// chose one candidate of another part (`lang.md` 4.6): a part that is
+/// chose one candidate of another part, or of an `Alloc`, a `Stake` or a
+/// `Seen` held at another part (`lang.md` 4.6): a part that is
 /// more than is asked is split, and the request takes exactly what it
 /// asks. A part that is less is LUS4019, with where each part went.
 fn another_part(
@@ -704,7 +752,7 @@ fn another_part(
         let [Elim::App(args)] = spine.as_slice() else {
             return Ok(None);
         };
-        Ok(args.get(3).cloned())
+        Ok(args.last().cloned())
     };
     let (Some(wanted), Some(held)) = (part_of(ctx, asked)?, part_of(ctx, &candidate.ty)?) else {
         return Err(ElabError::Core(CoreError::Malformed));
@@ -757,7 +805,7 @@ fn taken_by_its_call(
         return Ok(None);
     };
     let wanted = match spine.as_slice() {
-        [Elim::App(args)] => args.get(3).cloned(),
+        [Elim::App(args)] => args.last().cloned(),
         _ => None,
     };
     let Some(wanted) = wanted else {
@@ -806,7 +854,7 @@ fn not_whole(
             continue;
         };
         let part = match spine.as_slice() {
-            [Elim::App(args)] => args.get(3).cloned(),
+            [Elim::App(args)] => args.last().cloned(),
             _ => None,
         };
         let part = match part {
@@ -1506,6 +1554,9 @@ fn answers(
                     {
                         return access_answers(ctx, request, (asked, left), right, last, fit);
                     }
+                    if crate::moves::parted(ctx, *one).is_some() {
+                        return parted_answers(ctx, request, (asked, left), right, last, fit);
+                    }
                     arguments(ctx, request, (asked, left), right, last, fit)
                 }
                 _ => whole(ctx, asked, &held),
@@ -1660,6 +1711,54 @@ fn access_answers(
         }
     }
     Ok(Answer::Yes)
+}
+
+/// Whether a candidate answers a request for an `Alloc`, a `Stake` or a
+/// `Seen` (`lang.md` 4.6): every argument but the part says which token is
+/// asked, and the part is then compared with the one the request fixes, by
+/// conversion and by the goal `Eq` of the two. A candidate that is the
+/// token asked at another part is chosen and does not answer: it is split,
+/// or joined with another part.
+fn parted_answers(
+    ctx: &mut Ctx,
+    request: &Request,
+    (whole, asked): (&Value, &[Value]),
+    held: &[Value],
+    last: bool,
+    fit: &mut Fit,
+) -> Elab<Answer> {
+    let (Some((wanted, which)), Some((has, theirs))) = (asked.split_last(), held.split_last())
+    else {
+        return Ok(Answer::No);
+    };
+    let found = arguments(ctx, request, (whole, which), theirs, last, fit)?;
+    if found != Answer::Yes {
+        return Ok(found);
+    }
+    let wanted = ctx.force(wanted)?;
+    if let Value::Flex(meta, _) = &wanted {
+        return Ok(match last || request.own.contains(meta) {
+            true => Answer::Yes,
+            false => Answer::Unknown,
+        });
+    }
+    let Some(ty) = crate::equal_types::argument_type(ctx, whole, which.len())? else {
+        return Ok(Answer::No);
+    };
+    Ok(
+        match crate::memory::same_by_proof(ctx, &wanted, has, &ty, request.origin)? {
+            crate::memory::Rest4::Yes => Answer::Yes,
+            crate::memory::Rest4::Cast(proof) => {
+                fit.casts.push((which.len(), wanted, proof));
+                Answer::Yes
+            }
+            crate::memory::Rest4::Waits => Answer::Unknown,
+            crate::memory::Rest4::Differs => {
+                fit.trouble = Some(crate::memory::Trouble::Part);
+                Answer::Chosen
+            }
+        },
+    )
 }
 
 /// Whether an argument of a request is the candidate's own.

@@ -1,0 +1,5 @@
+extern keep_alloc : tracked function (at: Ref(u64), half: Alloc(u64, at, heap, 1/2)) -> Unit
+roles keep_alloc(at named, half found)
+end : tracked function (name: Name, left: Stake(name, 1/2), right: Stake(name, 1/2)) -> Unit
+roles end(name implicit, left found, right found)
+end = function (name: Name, left: Stake(name, 1/2), right: Stake(name, 1/2)) { { name.parts: (stake: Stake(name, 1)) = join_stake(name, 1/2, 1/2, left, right); match name.parts as _ return Unit { (name'1) with (_: 0 Eq((stake: Stake(name, 1)), name.parts, (name'1))) => { _'1: Unit = cancel(name, name'1); Unit; }, }; }; }

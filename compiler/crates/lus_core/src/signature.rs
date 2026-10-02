@@ -550,6 +550,20 @@ pub struct Builtins {
     pub split_alloc: Option<GlobalId>,
     /// `join_alloc` of `memory.lus`, the join of two parts of an `Alloc`.
     pub join_alloc: Option<GlobalId>,
+    /// `Stake` of `invariant.lus`, the right to cancel an invariant, a
+    /// token with a part (`lang.md` 4.8).
+    pub stake: Option<GlobalId>,
+    /// `split_stake` of `invariant.lus`, the split of a `Stake` by part.
+    pub split_stake: Option<GlobalId>,
+    /// `join_stake` of `invariant.lus`, the join of two parts of a `Stake`.
+    pub join_stake: Option<GlobalId>,
+    /// `Seen` of `atomic.lus`, what a thread has seen of an atomic cell, a
+    /// token with a part (`lang.md` 4.10).
+    pub seen: Option<GlobalId>,
+    /// `split_seen` of `atomic.lus`, the split of a `Seen` by part.
+    pub split_seen: Option<GlobalId>,
+    /// `join_seen` of `atomic.lus`, the join of two parts of a `Seen`.
+    pub join_seen: Option<GlobalId>,
     /// `bounded` of `memory.lus`, the fact that the part of an access held
     /// is at most 1 (`lang.md` 4.6).
     pub bounded: Option<GlobalId>,

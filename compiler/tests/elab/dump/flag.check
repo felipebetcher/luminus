@@ -1,9 +1,1 @@
-exit 1
-error[LUS4018]: there is no access here: no `invariant.Stake(start(at = done.ref).name, 1/2)` is in scope for `stake`
-   --> examples/flag.lus:157:17
-    |
-157 |         state = (at = done.ref, first = written, shared = fact),
-    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    = binder: stake
-    = request: invariant.Stake(start(at = done.ref).name, 1/2)
-1 error
+exit 0

@@ -84,10 +84,13 @@ main = function (host: Host) -> (host) {
     // says whether the mutex was free: no thread is left to hold it, which the
     // checker does not know.
     mutex.cancel(flag = flag.ref, shared = fact);
-    match flag == 0 {
-        .Yes { mutex.was_free(); }
+    // What the mutex protected holds the value of the counter, which only
+    // the branch has: it leaves the branch in its value (lang.md 2.6).
+    freed = match flag == 0 {
+        .Yes { mutex.was_free() }
         .No { match abort(status = 1) { } }
     };
+    (inner = (value = total)) = freed;
     invariant.give_mask();
     exit(status = counter);
 };

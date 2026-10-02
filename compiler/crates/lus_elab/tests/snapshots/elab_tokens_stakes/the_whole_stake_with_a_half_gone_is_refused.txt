@@ -1,0 +1,8 @@
+error[LUS4019]: an access is not whole: `stake` needs part 1: 1/2 is here, 1/2 went to `keep_half` at line 8
+ --> main.lus:9:5
+  |
+9 |     cancel(name = name);
+  |     ^^^^^^^^^^^^^^^^^^^
+  = binder: stake
+  = part: 1/2
+  = went: 1/2 went to `keep_half` at line 8
