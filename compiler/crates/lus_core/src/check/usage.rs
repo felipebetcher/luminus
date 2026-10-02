@@ -1174,11 +1174,31 @@ impl<'a> Walk<'a> {
             true => self.standing,
             false => origin,
         };
+        // An instruction over a sequential cell names its cell by its first
+        // argument, `at` (`lang.md` 4.10).
+        let builtins = *self.cx.signature().builtins();
+        let sequential = match self.cx.store().term(fun) {
+            Some(Term::Global(id)) if builtins.sequential_instructions.contains(&Some(id)) => {
+                match self.cx.store().term(term) {
+                    Some(Term::App(_, args)) => {
+                        let first = self.cx.store().terms(args).first().copied();
+                        let env = self.locals.env().clone();
+                        match first {
+                            Some(at) => Some((eval_at(self.cx, &env, at, rec)?, self.locals.depth())),
+                            None => None,
+                        }
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
         let call = Call {
             origin,
             runs,
             takes,
             gives,
+            sequential,
         };
         self.seen.calls.insert(term, call);
         Ok(())
@@ -1194,7 +1214,12 @@ impl<'a> Walk<'a> {
             match self.cx.store().term(fun).ok_or(CoreError::BadId)? {
                 Term::Fix(_) => return Ok(None),
                 Term::Ctor(_) | Term::TypeCon(_) => Runs::Nothing,
-                Term::Global(id) if builtins.instructions.contains(&Some(id)) => Runs::Instruction,
+                Term::Global(id)
+                    if builtins.instructions.contains(&Some(id))
+                        || builtins.sequential_instructions.contains(&Some(id)) =>
+                {
+                    Runs::Instruction
+                }
                 // `resolve` runs and compiles to nothing.
                 Term::Global(id) if builtins.resolve == Some(id) => Runs::Nothing,
                 // A function with no code is no instruction; one that may

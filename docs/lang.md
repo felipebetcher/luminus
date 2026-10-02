@@ -7095,7 +7095,7 @@ pub extern seq_store: function (
       after: ViewLe(before, now),
       mask);
 
-pub swapped = function (value: u64, expected: u64, desired: u64, found: u64,
+pub swapped = function (value: u64, expected: 0 u64, desired: u64, found: 0 u64,
                         ok: Dec(Eq(found, expected))) -> u64 {
     match ok { .Yes { desired } .No { value } }
 };

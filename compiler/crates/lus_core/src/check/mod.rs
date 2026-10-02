@@ -96,6 +96,9 @@ pub enum CheckCode {
     MoreThanOneInstruction,
     /// LUS4028: a lambda captures a fact that is not objective.
     CapturesAFact,
+    /// LUS4029: an instruction that the `.Sequential(cells)` invariant open
+    /// around it does not admit.
+    NotOfSequentialInvariant,
     /// LUS5001: recursion is not structural.
     NotStructural,
     /// LUS5002: the loop name is not in tail position.
@@ -128,6 +131,7 @@ impl CheckCode {
             CheckCode::ActionNotInCode => 4021,
             CheckCode::MoreThanOneInstruction => 4024,
             CheckCode::CapturesAFact => 4028,
+            CheckCode::NotOfSequentialInvariant => 4029,
             CheckCode::NotStructural => 5001,
             CheckCode::NotInTailPosition => 5002,
             CheckCode::MayNotEndInErasedPosition => 5003,
