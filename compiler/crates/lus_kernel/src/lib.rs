@@ -333,7 +333,9 @@ pub struct Kernel<'a> {
 }
 
 /// The answer of a kernel that was told no name: no field is the value of a
-/// some-type, so every tuple type in a cell is a record.
+/// some-type, so every tuple type in a cell is a record. It is what a kernel
+/// made to ask one rule of a term starts with; a program is checked by
+/// [`check_named`], which is told the name.
 fn no_name(_: Name) -> bool {
     false
 }
@@ -403,21 +405,12 @@ impl<'a> Kernel<'a> {
 /// checked once, after every global, since a cycle of levels may pass
 /// through several definitions (`lang.md` 1.4).
 ///
-/// No name is known here, so no tuple type is a some-type: a program that
-/// holds one in a cell is checked by [`check_named`].
-pub fn check(
-    store: &TermStore,
-    signature: &Signature,
-    info: &CheckInfo,
-    globals: &[GlobalId],
-) -> Result<(), Vec<Refusal>> {
-    check_named(store, signature, info, globals, &no_name)
-}
-
-/// [`check`], told which name is `self`: a tuple type whose last field has
+/// `some_value` says which name is `self`: a tuple type whose last field has
 /// that name and whose other fields are erased is a some-type, and any other
 /// tuple type is a record (`lang.md` 2.3, 2.10, 2.13). No field of the
-/// source has that name, so what made the terms says which number it is.
+/// source has that name, and the core carries a name as a number, so what
+/// made the terms says which number it is. It is the one way in: a kernel
+/// that was told no name would read a some-type as a record.
 pub fn check_named(
     store: &TermStore,
     signature: &Signature,
@@ -854,7 +847,13 @@ mod tests {
     fn an_empty_program_passes() {
         let program = Program::new();
         assert_eq!(
-            check(&program.store, &program.signature, &program.info, &[]),
+            check_named(
+                &program.store,
+                &program.signature,
+                &program.info,
+                &[],
+                &no_name
+            ),
             Ok(())
         );
     }

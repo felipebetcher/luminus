@@ -5,10 +5,10 @@
 use std::path::PathBuf;
 
 use lus_core::check::CheckInfo;
-use lus_core::ids::{GlobalId, Origin, TermId};
+use lus_core::ids::{GlobalId, Name, Origin, TermId};
 use lus_core::signature::Signature;
 use lus_core::store::TermStore;
-use lus_core::term::{LetData, Term};
+use lus_core::term::{LetData, SOME_VALUE, Term};
 use lus_elab::{DiskFiles, collect, load};
 use lus_kernel::{Refusal, Why};
 
@@ -39,6 +39,8 @@ struct Program {
     signature: Signature,
     info: CheckInfo,
     globals: Vec<GlobalId>,
+    /// The text of each name, at its number.
+    names: Vec<String>,
 }
 
 impl Program {
@@ -50,7 +52,19 @@ impl Program {
     }
 
     fn check(&self, store: &TermStore) -> Result<(), Vec<Refusal>> {
-        lus_kernel::check(store, &self.signature, &self.info, &self.globals)
+        // `self` is the name of the value of a some-type (`lang.md` 2.3).
+        let some_value = |name: Name| {
+            self.names
+                .get(name.0 as usize)
+                .is_some_and(|text| text == SOME_VALUE)
+        };
+        lus_kernel::check_named(
+            store,
+            &self.signature,
+            &self.info,
+            &self.globals,
+            &some_value,
+        )
     }
 }
 
@@ -97,6 +111,7 @@ fn elaborated_as(name: &str, text: &str, passes: bool) -> Program {
         let store = cx.store().clone();
         let signature = cx.signature().clone();
         let info = run.check_info().clone();
+        let names = run.ctx().name_texts().to_vec();
         let mut globals = Vec::new();
         for declared in run.declared() {
             globals.extend((declared.globals.0..declared.globals.1).map(GlobalId::new));
@@ -106,6 +121,7 @@ fn elaborated_as(name: &str, text: &str, passes: bool) -> Program {
             signature,
             info,
             globals,
+            names,
         }
     });
     let _ = std::fs::remove_dir_all(&dir);

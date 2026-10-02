@@ -14,12 +14,13 @@ use std::path::PathBuf;
 
 use lus_core::check::CheckInfo;
 use lus_core::ids::{
-    CertificateId, CtorId, DecidedId, FixId, GlobalId, Ix, Lvl, Mark, TelescopeId, TermId,
+    CertificateId, CtorId, DecidedId, FixId, GlobalId, Ix, Lvl, Mark, Name, TelescopeId, TermId,
     TypeConId,
 };
 use lus_core::signature::{GlobalDecl, Signature};
 use lus_core::store::TermStore;
-use lus_core::term::{Binder, FixKind, Term, Unfold, Written};
+use lus_core::term::{Binder, FixKind, SOME_VALUE, Term, Unfold, Written};
+use lus_core::testing::Builder;
 use lus_elab::{DiskFiles, collect, load};
 use lus_kernel::Kernel;
 use lus_kernel::conv::conv;
@@ -294,6 +295,9 @@ struct Program {
     formers: Vec<TypeConId>,
     /// Who mentions each global and each type former.
     readers: BTreeMap<Node, Vec<Node>>,
+    /// The text of each name, at its number: the kernel is told which one
+    /// is `self`, the value of a some-type (`lang.md` 2.3).
+    names: Vec<String>,
 }
 
 /// A global or a type former, as the check of a global reads it.
@@ -329,6 +333,24 @@ fn readers_of(store: &TermStore, signature: &Signature) -> BTreeMap<Node, Vec<No
         );
     }
     readers
+}
+
+/// True of the name of the value of a some-type, `self`, among the names of
+/// `texts`, each at its number (`lang.md` 2.3).
+fn is_self(texts: &[String]) -> impl Fn(Name) -> bool + '_ {
+    |name| {
+        texts
+            .get(name.0 as usize)
+            .is_some_and(|text| text == SOME_VALUE)
+    }
+}
+
+/// The text of each name a builder made, at its number.
+fn names_of(builder: &Builder) -> Vec<String> {
+    (0..)
+        .map(|number| builder.text(Name(number)))
+        .take_while(|text| text != "?")
+        .collect()
 }
 
 impl Program {
@@ -377,6 +399,7 @@ fn load_program(paths: &[PathBuf], seen: &mut BTreeSet<String>) -> Program {
     let store = cx.store().clone();
     let signature = cx.signature().clone();
     let info = run.check_info().clone();
+    let names = run.ctx().name_texts().to_vec();
     let mut globals: Vec<GlobalId> = Vec::new();
     let mut targets = Vec::new();
     let mut formers = Vec::new();
@@ -397,7 +420,7 @@ fn load_program(paths: &[PathBuf], seen: &mut BTreeSet<String>) -> Program {
     // elaborator it has found) are left out, so that every mutant starts
     // from a program the kernel accepts.
     loop {
-        match lus_kernel::check(&store, &signature, &info, &globals) {
+        match lus_kernel::check_named(&store, &signature, &info, &globals, &is_self(&names)) {
             Ok(()) => break,
             Err(refusals) => {
                 let before = globals.len();
@@ -416,6 +439,7 @@ fn load_program(paths: &[PathBuf], seen: &mut BTreeSet<String>) -> Program {
         targets,
         formers,
         readers,
+        names,
     }
 }
 
@@ -1536,12 +1560,13 @@ fn refused(
     mutation: Mutation,
 ) -> bool {
     let some = program.checked_with(node);
-    if lus_kernel::check(store, signature, info, &some).is_err() {
+    let some_value = is_self(&program.names);
+    if lus_kernel::check_named(store, signature, info, &some, &some_value).is_err() {
         return true;
     }
     mutation.class() == Class::MustRefuse
         && some.len() < program.globals.len()
-        && lus_kernel::check(store, signature, info, &program.globals).is_err()
+        && lus_kernel::check_named(store, signature, info, &program.globals, &some_value).is_err()
 }
 
 /// Asks the kernel about one mutant, made on `store`, a copy of the
@@ -1675,6 +1700,7 @@ fn hypothesis_mutants(fx: &fixture::Fx, global: GlobalId) -> Vec<(Mutation, Verd
         targets: vec![global],
         formers: Vec::new(),
         readers: readers_of(&fx.b.store, &fx.b.signature),
+        names: names_of(&fx.b),
     };
     SIGNATURE.with(|slot| *slot.borrow_mut() = Some(program.signature.clone()));
     let mut store = program.store.clone();
@@ -1877,6 +1903,7 @@ fn tracked_mutants(tk: &tokens::Tk, global: GlobalId) -> Vec<(Mutation, Verdict)
         targets: vec![global],
         formers: Vec::new(),
         readers: readers_of(store, signature),
+        names: names_of(&tk.t.b),
     };
     SIGNATURE.with(|slot| *slot.borrow_mut() = Some(program.signature.clone()));
     let mut store = program.store.clone();

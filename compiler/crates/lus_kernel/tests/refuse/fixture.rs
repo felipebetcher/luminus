@@ -17,15 +17,15 @@ use lus_core::ids::{
 };
 use lus_core::signature::GlobalKind;
 use lus_core::store::Evidence;
-use lus_core::term::Written;
 use lus_core::term::{
     Binder, DecidedData, FixKind, Form, LetData, MatchData, Range, SortClass, Term, Unfold,
 };
+use lus_core::term::{SOME_VALUE, Written};
 use lus_core::testing::Builder;
 use lus_kernel::class::erased_by_type;
 use lus_kernel::eval::eval;
 use lus_kernel::value::Env;
-use lus_kernel::{Kernel, Refusal, Why, check};
+use lus_kernel::{Kernel, Refusal, Why, check_named};
 
 /// The place of the one term a test breaks a rule with.
 pub const HERE: u32 = 1;
@@ -634,7 +634,15 @@ impl Fx {
                 *entry = lus_core::check::Kind::Erased;
             }
         }
-        check(&self.b.store, &self.b.signature, &settled, &self.order)
+        // `self` is the name of the value of a some-type (`lang.md` 2.3).
+        let some_value = |name| self.b.text(name) == SOME_VALUE;
+        check_named(
+            &self.b.store,
+            &self.b.signature,
+            &settled,
+            &self.order,
+            &some_value,
+        )
     }
 
     /// The program with the answers a test gives, and the global the rule is
