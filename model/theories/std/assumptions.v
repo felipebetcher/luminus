@@ -51,6 +51,8 @@ Print Assumptions released_view_thread.
 Print Assumptions fence_acquire_thread.
 Print Assumptions fence_release_thread.
 Print Assumptions fence_sequential_thread.
+Print Assumptions fence_relaxed_thread.
+Print Assumptions fence_acquire_release_thread.
 
 (** The instructions on a cell. *)
 Print Assumptions load_thread.
