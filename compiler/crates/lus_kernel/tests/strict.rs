@@ -1888,10 +1888,9 @@ fn through_the_checker(name: &str, text: &str) -> Result<(), Vec<Refusal>> {
 }
 
 #[test]
-#[ignore = "waits for `const` of a comparison of two closed integers, which the checker answers with LUS9003 (lang.md 2.15)"]
 fn a_constant_decision_holds_the_proof_of_its_equation() {
     let text = "\
-three: u64 = 3;
+pub three: u64 = 3;
 pub less = const { three < 4 };
 ";
     assert_eq!(through_the_checker("const-decision", text), Ok(()));

@@ -1,16 +1,16 @@
 error[LUS2029]: a `const` is stuck: this `const` is stuck at `value`, a name a pattern binds
  --> compiler/tests/check/fail/a_const_stuck_names_what_stopped_it/main.lus:8:24
   |
-8 |         .Some(value) { const half_u64(x = value).h }   //~ ERROR LUS2029
-  |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+8 |         .Some(value) { const div_exact(a = value, b = 2).quotient }   //~ ERROR LUS2029
+  |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = head: value
   = what: a name a pattern binds
 
 error[LUS2029]: a `const` is stuck: this `const` is stuck at `n`, a loop state
   --> compiler/tests/check/fail/a_const_stuck_names_what_stopped_it/main.lus:15:9
    |
-15 |         const half_u64(x = n).h   //~ ERROR LUS2029
-   |         ^^^^^^^^^^^^^^^^^^^^^^^
+15 |         const div_exact(a = n, b = 2).quotient   //~ ERROR LUS2029
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = head: n
    = what: a loop state
 

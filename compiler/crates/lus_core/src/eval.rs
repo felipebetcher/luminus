@@ -236,6 +236,20 @@ impl Cx {
         Some(&found.value)
     }
 
+    /// The first level past every variable a branch gave a definition:
+    /// `Lvl(0)` when none is in force. A closed type read with its binders
+    /// opened from there names no defined variable, so what a branch said of
+    /// a local is never read as said of a binder (`lang.md` 2.6).
+    pub fn past_defs(&self) -> Lvl {
+        let past = self
+            .defs
+            .iter()
+            .map(|def| def.level.0.saturating_add(1))
+            .max()
+            .unwrap_or(0);
+        Lvl(past)
+    }
+
     /// Allows that many more calls, and says how many were allowed before.
     /// A context is made with no limit; whoever evaluates what a program
     /// wrote sets one, and puts back what is left of the one it found.
@@ -1222,6 +1236,16 @@ fn machine_call(
     if let Some((operation, _)) = operation {
         return operation_call(cx, id, operation, args, depth);
     }
+    let at = |slots: &[Option<GlobalId>]| slots.iter().position(|slot| is(*slot));
+    if let Some(form) = at(&builtins.wrapping) {
+        return wrapping_call(cx, id, form, args, depth);
+    }
+    if let Some(form) = at(&builtins.checked) {
+        return checked_call(cx, id, form, args, depth);
+    }
+    if let Some(form) = at(&builtins.conversions) {
+        return conversion_call(cx, id, form, args, depth);
+    }
     if !(is(builtins.add_u64)
         || is(builtins.sub_u64)
         || is(builtins.half_u64)
@@ -1305,35 +1329,11 @@ fn operation_call(
     args: &[Value],
     depth: u32,
 ) -> Result<Option<Value>, CoreError> {
-    let (Some(a), Some(b)) = (args.get(2), args.get(3)) else {
+    let Some((ty, a_bits, b_bits)) = two_literals(cx, args, depth)? else {
         return Ok(None);
     };
-    let a = force_at(cx, a.clone(), depth)?;
-    let b = force_at(cx, b.clone(), depth)?;
-    let (Some((ty, a_bits)), Some((other, b_bits))) = (literal_of(&a), literal_of(&b)) else {
-        return Ok(None);
-    };
-    if ty != other {
-        return Ok(None);
-    }
-    let number = |bits: u64| -> i128 {
-        let (negative, magnitude) = ty.number_of(bits);
-        match negative {
-            true => -i128::from(magnitude),
-            false => i128::from(magnitude),
-        }
-    };
-    let (x, y) = (number(a_bits), number(b_bits));
+    let (x, y) = (number(ty, a_bits), number(ty, b_bits));
     let equations = cx.signature.builtins().equations;
-    // A number as a literal of the type, when the type holds it.
-    let fitted = |value: Option<i128>| -> Option<u64> {
-        let value = value?;
-        let magnitude = BigUint::from(value.unsigned_abs());
-        ty.bits_of(value < 0, &magnitude)
-    };
-    // The count of a shift, when it is not below zero and is below the
-    // width.
-    let count = u32::try_from(y).ok().filter(|by| *by < ty.width.bits());
     let bits = match operation {
         Operation::Lt => {
             let proof = match x < y {
@@ -1349,6 +1349,77 @@ fn operation_call(
             };
             return decision(cx, id, args, proof, depth);
         }
+        operation => exact(ty, operation, a_bits, b_bits),
+    };
+    let Some(bits) = bits else {
+        return Ok(None);
+    };
+    let value = literal_value(ty, bits);
+    let ty = result_type(cx, id, args, depth)?;
+    pair_with_refl(cx, &ty, value, depth)
+}
+
+/// The two operands of an operation of `machine.lus`, after its sign and its
+/// width, when both are literals of one integer type: the type and the bits
+/// of each.
+fn two_literals(
+    cx: &Cx,
+    args: &[Value],
+    depth: u32,
+) -> Result<Option<(IntegerType, u64, u64)>, CoreError> {
+    let (Some(a), Some(b)) = (args.get(2), args.get(3)) else {
+        return Ok(None);
+    };
+    let a = force_at(cx, a.clone(), depth)?;
+    let b = force_at(cx, b.clone(), depth)?;
+    let (Some((ty, a_bits)), Some((other, b_bits))) = (literal_of(&a), literal_of(&b)) else {
+        return Ok(None);
+    };
+    Ok((ty == other).then_some((ty, a_bits, b_bits)))
+}
+
+/// The number a literal of the type with these bits is.
+fn number(ty: IntegerType, bits: u64) -> i128 {
+    let (negative, magnitude) = ty.number_of(bits);
+    match negative {
+        true => -i128::from(magnitude),
+        false => i128::from(magnitude),
+    }
+}
+
+/// The bits of every width of the type, set.
+fn mask_of(ty: IntegerType) -> u64 {
+    match ty.width {
+        Width::W64 => u64::MAX,
+        width => (1u64 << width.bits()) - 1,
+    }
+}
+
+/// A literal of the type with these bits, as a value.
+fn literal_value(ty: IntegerType, bits: u64) -> Value {
+    match ty == IntegerType::U64 {
+        true => Value::U64(bits),
+        false => Value::Integer(ty, bits),
+    }
+}
+
+/// What an operation that gives an integer gives on two literals of the
+/// type, as bits, where what it owes holds (`lang.md` 2.12). `None` where it
+/// does not: a result that does not fit, a divisor that is zero, a count that
+/// is not below the width. A comparison gives no integer.
+fn exact(ty: IntegerType, operation: Operation, a_bits: u64, b_bits: u64) -> Option<u64> {
+    let (x, y) = (number(ty, a_bits), number(ty, b_bits));
+    // A number as a literal of the type, when the type holds it.
+    let fitted = |value: Option<i128>| -> Option<u64> {
+        let value = value?;
+        let magnitude = BigUint::from(value.unsigned_abs());
+        ty.bits_of(value < 0, &magnitude)
+    };
+    // The count of a shift, when it is not below zero and is below the
+    // width.
+    let count = u32::try_from(y).ok().filter(|by| *by < ty.width.bits());
+    match operation {
+        Operation::Lt | Operation::Eq => None,
         Operation::Add => fitted(x.checked_add(y)),
         Operation::Sub => fitted(x.checked_sub(y)),
         Operation::Mul => fitted(x.checked_mul(y)),
@@ -1364,26 +1435,218 @@ fn operation_call(
         Operation::Or => Some(a_bits | b_bits),
         Operation::Xor => Some(a_bits ^ b_bits),
         // The bits a shift left pushes past the width are lost.
-        Operation::Shl => count.map(|by| {
-            let mask = match ty.width {
-                Width::W64 => u64::MAX,
-                width => (1u64 << width.bits()) - 1,
-            };
-            (a_bits << by) & mask
-        }),
+        Operation::Shl => count.map(|by| (a_bits << by) & mask_of(ty)),
         // A shift right is the quotient by `pow2` of the count, rounded
         // down, which keeps the sign.
         Operation::Shr => count.and_then(|by| fitted(Some(x >> by))),
-    };
-    let Some(bits) = bits else {
+    }
+}
+
+/// True when an operation an operator stands for has no value on its two
+/// operands because what it owes does not hold of them: both are literals of
+/// one type, and the result does not fit, the divisor is zero or the count
+/// is not below the width (`lang.md` 2.12). A conversion is the same on its
+/// one operand, a literal the target does not hold.
+pub fn owes_what_fails(
+    cx: &Cx,
+    id: GlobalId,
+    args: &[Value],
+    depth: u32,
+) -> Result<bool, CoreError> {
+    let builtins = cx.signature.builtins();
+    let operation = Operation::ALL
+        .into_iter()
+        .zip(builtins.operations)
+        .find(|(_, slot)| *slot == Some(id));
+    if let Some((operation, _)) = operation {
+        if matches!(operation, Operation::Lt | Operation::Eq) {
+            return Ok(false);
+        }
+        let Some((ty, a_bits, b_bits)) = two_literals(cx, args, depth)? else {
+            return Ok(false);
+        };
+        return Ok(exact(ty, operation, a_bits, b_bits).is_none());
+    }
+    if builtins.conversions.first().copied().flatten() == Some(id) {
+        return Ok(matches!(converted(cx, args, depth)?, Some((_, None))));
+    }
+    Ok(false)
+}
+
+/// The equation of a wrapping form (`lang.md` 2.11): on two literals of one
+/// integer type it is the value modulo `pow2` of the width, with `.Refl` for
+/// its equation. `form` is its place among `add_wrap`, `sub_wrap` and
+/// `mul_wrap`.
+fn wrapping_call(
+    cx: &Cx,
+    id: GlobalId,
+    form: usize,
+    args: &[Value],
+    depth: u32,
+) -> Result<Option<Value>, CoreError> {
+    let Some((ty, a_bits, b_bits)) = two_literals(cx, args, depth)? else {
         return Ok(None);
     };
-    let value = match ty == IntegerType::U64 {
-        true => Value::U64(bits),
-        false => Value::Integer(ty, bits),
+    // The bits of a number below zero are its two's complement, so the low
+    // bits of the result on the bits are the result modulo the width, on
+    // either sign.
+    let bits = match form {
+        0 => a_bits.wrapping_add(b_bits),
+        1 => a_bits.wrapping_sub(b_bits),
+        _ => a_bits.wrapping_mul(b_bits),
+    } & mask_of(ty);
+    let result = result_type(cx, id, args, depth)?;
+    pair_with_refl(cx, &result, literal_value(ty, bits), depth)
+}
+
+/// The equation of a checked form (`lang.md` 2.11): on two literals of one
+/// integer type it is `.Ok` of what its operator gives where what the
+/// operator owes holds, and `.Error` of the refutation where it does not.
+/// `form` is its place among the seven of `Builtins::checked`.
+fn checked_call(
+    cx: &Cx,
+    id: GlobalId,
+    form: usize,
+    args: &[Value],
+    depth: u32,
+) -> Result<Option<Value>, CoreError> {
+    const OPERATIONS: [Operation; 7] = [
+        Operation::Add,
+        Operation::Sub,
+        Operation::Mul,
+        Operation::Div,
+        Operation::Rem,
+        Operation::Shl,
+        Operation::Shr,
+    ];
+    let Some(operation) = OPERATIONS.get(form).copied() else {
+        return Ok(None);
     };
-    let ty = result_type(cx, id, args, depth)?;
-    pair_with_refl(cx, &ty, value, depth)
+    let Some((ty, a_bits, b_bits)) = two_literals(cx, args, depth)? else {
+        return Ok(None);
+    };
+    let result = result_type(cx, id, args, depth)?;
+    let Some((ok, error, applied)) = two_ctors(cx, &result) else {
+        return Ok(None);
+    };
+    let [held, reason] = applied.as_ref() else {
+        return Ok(None);
+    };
+    let (ctor, field) = match exact(ty, operation, a_bits, b_bits) {
+        Some(bits) => (
+            ok,
+            pair_with_refl(cx, held, literal_value(ty, bits), depth)?,
+        ),
+        None => {
+            let misses = cx.signature.builtins().equations.misses;
+            (
+                error,
+                decided_proof(misses.get(form).copied().flatten(), args),
+            )
+        }
+    };
+    let Some(field) = field else {
+        return Ok(None);
+    };
+    Ok(Some(Value::Ctor(
+        ctor,
+        Args::from(vec![held.clone(), reason.clone(), field]),
+    )))
+}
+
+/// The operand of a conversion that is a literal, read at the target the
+/// call names: the target, and the bits of the same number there when the
+/// target holds it. `None` when the operand is no literal or the target is
+/// not closed. The arguments are the sign and the width of the source, those
+/// of the target, and the operand.
+fn converted(
+    cx: &Cx,
+    args: &[Value],
+    depth: u32,
+) -> Result<Option<(IntegerType, Option<u64>)>, CoreError> {
+    let (Some(sign), Some(width), Some(x)) = (args.get(2), args.get(3), args.get(4)) else {
+        return Ok(None);
+    };
+    let (Some(sign), Some(width)) = (
+        crate::integer::sign_at(cx, sign, depth)?,
+        crate::integer::width_at(cx, width, depth)?,
+    ) else {
+        return Ok(None);
+    };
+    let target = IntegerType { sign, width };
+    let x = force_at(cx, x.clone(), depth)?;
+    let Some((source, bits)) = literal_of(&x) else {
+        return Ok(None);
+    };
+    let (negative, magnitude) = source.number_of(bits);
+    Ok(Some((
+        target,
+        target.bits_of(negative, &BigUint::from(magnitude)),
+    )))
+}
+
+/// The equation of a conversion (`lang.md` 2.11), on a literal and a closed
+/// target. `convert` is the same number at the target where the target holds
+/// it, and stays stuck where it does not; `convert_checked` is `.Some` of it
+/// or `.None`; `convert_wrap` is the bits of the source, extended by its sign
+/// and cut to the width of the target. `form` is its place among the three.
+fn conversion_call(
+    cx: &Cx,
+    id: GlobalId,
+    form: usize,
+    args: &[Value],
+    depth: u32,
+) -> Result<Option<Value>, CoreError> {
+    let Some((target, kept)) = converted(cx, args, depth)? else {
+        return Ok(None);
+    };
+    let result = result_type(cx, id, args, depth)?;
+    match form {
+        0 => match kept {
+            Some(bits) => pair_with_refl(cx, &result, literal_value(target, bits), depth),
+            None => Ok(None),
+        },
+        1 => {
+            // `Option` declares `.None` and then `.Some`.
+            let Some((none, some, applied)) = two_ctors(cx, &result) else {
+                return Ok(None);
+            };
+            let [held] = applied.as_ref() else {
+                return Ok(None);
+            };
+            match kept {
+                Some(bits) => {
+                    let Some(pair) = pair_with_refl(cx, held, literal_value(target, bits), depth)?
+                    else {
+                        return Ok(None);
+                    };
+                    Ok(Some(Value::Ctor(
+                        some,
+                        Args::from(vec![held.clone(), pair]),
+                    )))
+                }
+                None => Ok(Some(Value::Ctor(none, Args::from(vec![held.clone()])))),
+            }
+        }
+        _ => {
+            let Some(x) = args.get(4) else {
+                return Ok(None);
+            };
+            let x = force_at(cx, x.clone(), depth)?;
+            let Some((source, bits)) = literal_of(&x) else {
+                return Ok(None);
+            };
+            // The two's complement of the number at 64 bits is its bits
+            // extended by the sign of the source.
+            let (negative, magnitude) = source.number_of(bits);
+            let extended = match negative {
+                true => magnitude.wrapping_neg(),
+                false => magnitude,
+            };
+            let bits = extended & mask_of(target);
+            pair_with_refl(cx, &result, literal_value(target, bits), depth)
+        }
+    }
 }
 
 /// What a `Dec` of an equation holds.
