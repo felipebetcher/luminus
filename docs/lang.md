@@ -3783,6 +3783,12 @@ length(items)) = _;`. So is the same over `Int`, with its orders, and over
 `Lex` over these (section 2.8) is decided as its two cases. `Full(content)` is
 decided by the steps of the contents (below).
 
+A proposition is read by its head as written, before it is computed.
+`IntLe(x, y)` and `IntLt(x, y)` have a body in the prelude, and it is not
+unfolded: each is a goal form where its call stands. Only when the head as
+written is no goal form is the proposition computed, and the result read if
+its head is one.
+
 There are two sorts of unknown. An unknown of the first, the integer sort,
 stands for a natural number and carries `x >= 0`. A term of type `Int` may be
 below zero, and no unknown is: it is read as a difference of two unknowns, or
@@ -3792,20 +3798,30 @@ sort, stands for a rational, and a `Part` is one that is above zero.
 - **Terms.** `Nat` literals, `.Zero`, `.Succ`, `add`, `sub` (truncated),
   `half`, `mul` by a literal, and `div` and `rem` by a literal are interpreted,
   and `pow2(w)` at a closed `w` is a closed number. A literal here is a term
-  that computes to a closed number: `pow2(3)` is one. `mul` by a literal is
+  that computes to a closed number: `pow2(3)` is one. A call all of whose
+  arguments compute to closed numbers is read as the number it computes to,
+  before any other rule: `div(7, 2)` is `3` and no quotient, and
+  `int_floor(5, 0)` is the number the function of the prelude gives. The
+  rules by a literal and by zero below are for a call whose other argument is
+  not closed. `nat(x)` and `int(x)` of a literal are that literal (section
+  2.11). `mul` by a literal is
   the term of its other argument times the literal. `div(a, k)` and `rem(a,
   k)` by a literal `k` above zero are read through one quotient (below). By
   zero, `div(a, 0)` is `0` and `a` is not read, and `rem(a, 0)` is the term of
-  `a`. `nat_op(op, a, b)` at a closed `op` is read as the function `op` names
+  `a`. The rule of `mul` has no case on zero: `mul(a, 0)` reads `a` and its
+  term is `0`. So `mul(a, 0)` and `div(a, 0)` are both `0`, and the unknowns
+  of `a` are numbered by the first and not by the second. `int_mul(x, 0)`
+  and `int_div(x, 0)` differ the same way. `nat_op(op, a, b)` at a closed `op` is read as the function `op` names
   (section 2.11): `nat_op(.Add, a, b)` is `add(a, b)`. Any other term of type
   `Nat` is an atom: `nat(len)`, `length(items)`, a `mul` of two terms that are
   not literals, a `div` or a `rem` by a term that is not a literal, a `nat_op`
   whose `op` is not closed, a `bitwise`. `Int` is read as `Nat` is, and its
   terms may be below zero: its literals, the negative ones included,
-  `.NonNeg(n)`, `int_diff`, `int_neg`, `int_add` and `int_sub`, which is not
-  truncated, are interpreted, and so are `int_mul`, `int_div`, `int_rem`,
+  `.NonNeg(n)`, `.Neg(p)`, `int_diff`, `int_neg`, `int_add` and `int_sub`,
+  which is not truncated, are interpreted, and so are `int_mul`, `int_div`, `int_rem`,
   `int_floor` and `int_mod` by a literal. `int_mul` by a literal is the term
-  of its other argument times the literal, of either sign. `int_div` rounds
+  of its other argument times the literal, of either sign or zero. `int_div`
+  rounds
   towards zero and `int_rem` has the sign of its first argument; `int_floor`
   and `int_mod` round down (section 2.11). Each pair is read through one
   quotient (below): `int_div(x, k)` and `int_rem(x, k)` by a literal `k` that
@@ -3817,10 +3833,13 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   an `x` of a signed type of `w` bits is one unknown less `pow2(w - 1)`
   (below). `int(x)` of an `x` of an unsigned type of `w` bits is the term of
   `nat(x)`, the same unknown with the same bound: `int_nat` in `machine.lus`
-  is the assumption behind that reading. Both ask that the sign and the width
-  are closed. Any other term of type `Int` is an atom, and an atom of type
-  `Int` is the difference of two unknowns (below): an `int(x)` whose sign or
-  width is not closed, an `int_mul` of two terms that are not literals, an
+  is the assumption behind that reading. The first asks that the sign and the
+  width are closed. The second asks that the sign is closed: where the width
+  is not, it is still the term of `nat(x)`, one unknown with no bound. Any
+  other term of type `Int` is an atom, and an atom of type
+  `Int` is the difference of two unknowns (below): an `int(x)` whose sign is
+  not closed, an `int(x)` of a signed type whose width is not closed, an
+  `int_mul` of two terms that are not literals, an
   `int_op` whose `op` is not closed. `size(T)` and `align(T)` at a closed `T` are
   closed numbers where the layouts of the target are known, and atoms otherwise
   (section 2.10). The kernel knows no layout: to it every `size(T)` and every
@@ -3834,19 +3853,47 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   unknown. Any other term of type `Part` is an atom. A fact over parts is
   multiplied by the least common multiple of its denominators before it is
   stated (below).
+
+  A term is read by its head as written, before it is computed: a call of a
+  function named here is read by the rule of that function, whatever body the
+  function has. Only when no rule fits the head is the term computed, and the
+  result is read if it is a literal, a constructor or a call of a function
+  named here. Otherwise the term is an atom. The arguments of an atom are not
+  read: no unknown is made for what stands inside a call that is not
+  interpreted.
+
+  Two atoms of one type are the same unknown when they convert, as two calls
+  of one function do when their arguments convert. Two `sub`, two `half` and
+  two products of parts are the same unknown when their arguments convert,
+  each with the one in its place. Two quotients are the same unknown when they
+  are of one kind, by the same number, and what they divide converts. What is
+  written does not count: two spellings of one value are one unknown.
 - **Hypotheses.** Every erased variable in scope whose type has one of the goal
   forms; every such field that a pattern matched with `_` or left out (section
   2.6); the erased fields of a record in scope (section 2.10); the equations
   that operators leave behind (section 2.12); the fact a statement `e;` leaves
   (section 2.7); the facts the checker states of the tokens in scope (section
   4.6); and the hypotheses of each branch: its `Eq(e, .C(fields))` and the
-  index equations that unification left open (section 2.6). An `Eq` between
-  terms that are not numbers identifies atoms: with `Eq(a, b)` between two
-  `u64` in scope, `nat(a)` and `nat(b)` are one atom. A `Not(Eq(a, b))` between
-  two values of an integer type, which is what the `.No` branch of `==` gives,
-  says that their values differ. `nat_inj` and `int_inj` in `machine.lus` are
-  the assumptions behind that reading, on an unsigned type and on a signed
-  one.
+  index equations that unification left open (section 2.6).
+
+  An `Eq` and a `Not(Eq)` between terms that are not numbers state no fact.
+  What they say of numbers is stated by hypotheses the checker makes, each
+  with its proof. They are read after the hypotheses of the scope, in two
+  groups. The first is of the values that differ: for each `Not(Eq(a, b))` in
+  scope between two values of an integer type, which is what the `.No` branch
+  of `==` gives, `Not(Eq(nat(a), nat(b)))` on an unsigned type and
+  `Not(Eq(int(a), int(b)))` on a signed one, in the order of the scope.
+  `nat_inj` and `int_inj` in `machine.lus` are the assumptions behind them.
+  The second is of the atoms that are equal. The problem is read once with
+  what comes before. Then, for each two atoms of that reading of one type, of
+  type `Nat` or of type `Int`, that the closure of 3.2 proves equal from the
+  `Eq` hypotheses in scope, `Eq(s, t)` between the two is a hypothesis, with
+  `s` the atom of the lower number: with `Eq(a, b)` between two `u64` in
+  scope, `Eq(nat(a), nat(b))` is one. An `int(x)` of a signed type counts as
+  an atom of type `Int` here. The pairs are taken in the order of the number
+  of `s`, then of `t`. The two atoms stay two unknowns, and the hypothesis is
+  the two facts of an `Eq`. The problem is then read again with them, and
+  that reading is the problem.
 - **Built in.** The bound of its type for every atom `nat(x)` and every
   `int(x)` of a signed type, where the width `w` is closed, at 8, 16, 32 and
   64 bits: `Lt(nat(x), pow2(w))` for an unsigned type of `w` bits, and the
@@ -3932,6 +3979,13 @@ means `t > 0`. A fact names unknowns of one sort only. A strict fact names no
 unknown of the integer sort: over integers `a < b` is the fact `b - a - 1 >=
 0`. A fact with no unknown may be strict.
 
+Over `Nat`, `Le(a, b)` is `b - a >= 0` and `Lt(a, b)` is `b - a - 1 >= 0`.
+`Not(Le(a, b))` is `a - b - 1 >= 0` and `Not(Lt(a, b))` is `a - b >= 0`. The
+orders of `Int` are read the same: `IntLe(x, y)` is `y - x >= 0`, `IntLt(x,
+y)` is `y - x - 1 >= 0`, `Not(IntLe(x, y))` is `x - y - 1 >= 0` and
+`Not(IntLt(x, y))` is `x - y >= 0`. `Eq(a, b)` over `Nat` and over `Int` is
+two facts, `a - b >= 0` and then `b - a >= 0`.
+
 A fact over parts is brought to whole coefficients before it is stated. It is
 multiplied by the least common multiple of the denominators of its coefficients
 and its constant, and by nothing else. `PartLe(p, 1/2)` is `1 - 2p >= 0`.
@@ -3941,7 +3995,7 @@ that are not strict, `t >= 0` and `-t >= 0`.
 
 A difference is a term `t` and means `t != 0`. It names unknowns of one sort
 only, and exists in both sorts. `Not(Eq(a, b))` is the difference `a - b`, over
-`Nat` and over `Part`. A difference over parts is brought to whole
+`Nat`, over `Int` and over `Part`. A difference over parts is brought to whole
 coefficients as a fact is.
 
 A guarded fact is a guard `g` and a list of terms, and means: when `g >= 0`,
@@ -3957,14 +4011,25 @@ v`. `v` is made with `u`, and no other term names it. The problem states no
 fact of the two, so `u - v` is any integer and no more is said. An atom that is
 met again is the same two unknowns.
 
+`.NonNeg(n)` is the term of `n`, and `.Neg(p)` is `-(p + 1)` over the term of
+`p`: `-1` less the term of `p`. Both hold whether or not `n` and `p` are
+closed, and neither makes an unknown of its own.
+
 `int(x)` of an `x` of a signed type of `w` bits is one unknown `u`, and its
 term is `u - 2^(w - 1)`: `u` is `int(x) + 2^(w - 1)`. The `u >= 0` it carries
 is the low bound of the type, and the fact `2^w - 1 - u >= 0` is the high one.
 An atom of type `Nat`, an atom of type `Int` and an `int(x)` of a signed type
 are never one unknown.
 
+`int(x)` of an `x` of an unsigned type is at least zero, so it is the one
+unknown of `nat(x)` at any width. Where the width is closed the unknown has
+the bound of `nat(x)`, and where it is not it has none.
+
 **Quotients.** A division by a literal is an unknown for the quotient, and
-facts that hold it between two multiples. What is divided is read first. The
+facts that hold it between two multiples. It is made only where what is
+divided is not closed: with a closed number on both sides the call is a
+number, and by zero no quotient is made (above). What is divided is read
+first. The
 facts are stated when the quotient is made, in the order written here, and
 once: a quotient that is met again is the same unknown and states nothing.
 
@@ -4011,10 +4076,18 @@ A refused problem has no proof and no counterexample. It is a fault of the
 compiler.
 
 **Numbering.** Unknowns are numbered from zero in the order the reading first
-meets them. The hypotheses are read in the order of the scope, and the negated
-goal after them. The two sides of a proposition are read left, then right. The
+meets them. The hypotheses are read in the order of the scope, then the ones
+the checker makes of them (above), and the negated goal last. Where the goal
+of a hole is a function type, its parameters are hypotheses too: they are read
+after all the others, in their order, and the negation of what the function
+type ends in after them. `Not(P)` is such a goal: `P` is read in that place,
+and nothing after it. The two sides of a proposition are read left, then
+right. The
 arguments of an interpreted call are read left to right, and the unknown the
-call makes comes after theirs: `sub(a, b)` gives the unknowns of `a`, those of
+call makes comes after theirs. A call that was met before makes no unknown,
+and its arguments are still read. The arguments of an atom are not read, and
+a `mul` by the literal zero reads its other argument as any `mul` by a literal
+does: `sub(a, b)` gives the unknowns of `a`, those of
 `b`, then `d`, and `div(a, k)` those of `a`, then `q`. The two unknowns of an
 integer of either sign are numbered together, `u` and then `v`. Facts are
 numbered from zero in the order they are stated, strict or not, in one list.
@@ -4131,7 +4204,11 @@ the integer `u - v` of its two unknowns, and an `int(x)` of a signed type of
 `w` bits as `u - 2^(w - 1)`.
 
 In the core the filled hole is a `decided` term: the goal, the hypotheses it
-used and the certificate. The certificate speaks of the atoms as unknown
+used and the certificate. The hypotheses it holds are those of the scope and
+the ones the checker made of them, all terms under the names in scope at the
+hole. The parameters of a goal of function type are not among them: who
+checks the term reads them off the goal, after the ones it holds. The
+certificate speaks of the atoms as unknown
 numbers, so it stays valid whatever the atoms turn out to be later. Two
 `decided` terms with the same goal are the same term, whatever they used and
 wherever each was decided: conversion compares the goals of the two, and
