@@ -266,6 +266,27 @@ Global Instance pure_mod (z1 z2 : Z) 𝓥 :
   PureExec True 1 (#z1 `mod` #z2 at 𝓥) (#(z1 `mod` z2) at 𝓥).
 Proof. solve_pure_exec. Qed.
 
+(* The operations on bits, and the two shifts. *)
+Global Instance pure_and (z1 z2 : Z) 𝓥 :
+  PureExec True 1 (BinOp AndOp #z1 #z2 at 𝓥) (#(Z.land z1 z2) at 𝓥).
+Proof. solve_pure_exec. Qed.
+
+Global Instance pure_or (z1 z2 : Z) 𝓥 :
+  PureExec True 1 (BinOp OrOp #z1 #z2 at 𝓥) (#(Z.lor z1 z2) at 𝓥).
+Proof. solve_pure_exec. Qed.
+
+Global Instance pure_xor (z1 z2 : Z) 𝓥 :
+  PureExec True 1 (BinOp XorOp #z1 #z2 at 𝓥) (#(Z.lxor z1 z2) at 𝓥).
+Proof. solve_pure_exec. Qed.
+
+Global Instance pure_shl (z k : Z) 𝓥 :
+  PureExec (0 ≤ k) 1 (BinOp ShlOp #z #k at 𝓥) (#(Z.shiftl z k) at 𝓥).
+Proof. solve_pure_exec. Qed.
+
+Global Instance pure_shr (z k : Z) 𝓥 :
+  PureExec (0 ≤ k) 1 (BinOp ShrOp #z #k at 𝓥) (#(Z.shiftr z k) at 𝓥).
+Proof. solve_pure_exec. Qed.
+
 Global Instance pure_offset (l : loc) (z : Z) 𝓥 :
   PureExec True 1 (#l +ₗ #z at 𝓥) (#(l >> Z.to_nat z) at 𝓥).
 Proof. solve_pure_exec. Qed.
