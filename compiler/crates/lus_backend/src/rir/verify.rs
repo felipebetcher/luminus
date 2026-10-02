@@ -13,6 +13,12 @@
 //! |---|---|
 //! | `const`, `null`, `string`, `data`, `sizeof` | nothing; the id it names exists |
 //! | `code` | a function the program has, and one with no `cycle`: a code address is always called with the plain convention |
+//! | `const` of an integer type | an integer type, and no bit set above its width |
+//! | `int` | an integer type, and two values of it |
+//! | `checked` | an integer type, and two values of it; a variant of exactly two constructors, the first with one field of that type and the second with none |
+//! | `compare` | an integer type, and two values of it; the same variant as `less` |
+//! | `convert` | two integer types, and a value of the first |
+//! | `convert checked` | two integer types, and a value of the first; a variant of exactly two constructors, the first with one field of the second type and the second with none |
 //! | `add`, `sub`, `mul` | two `i64` |
 //! | `shr` | one `i64`, by less than 64 |
 //! | `add checked`, `mul checked` | two `i64`; a variant of exactly two constructors, the first with one `i64` field and the second with none |
@@ -28,8 +34,7 @@
 //! | `atomicexchange` | a `ptr` and two `i64`; any order when the value is the one expected, an order of a read when it is not; the same variant as `less` |
 //! | `atomicadd`, `atomicsub` | a `ptr` and an `i64`; any order |
 //! | `fence` | any order but `relaxed` |
-//! | `narrow` | an `i64` |
-//! | `widen`, `byteof` | an `i8` |
+//! | `byteof` | an `i8` |
 //! | `numberof`, `freeze` | a `byte` |
 //! | `address`, `expose` | a `ptr` |
 //! | `offset` | a `ptr` base, an `i64` |
@@ -74,7 +79,8 @@
 //! under the wrong convention undefined, silently.
 //!
 //! A constant in static data holds one value for each leaf of its layout, of
-//! the type of that leaf: a word for an `i64`; `null`, the address of a
+//! the type of that leaf: a word for an `i64`; a number that fits its width
+//! for another integer; `null`, the address of a
 //! string or of a constant for a `ptr`; the address of a function with no
 //! cycle for a `code`; and for a variant one of its constructors with a value
 //! for each of its fields, the address of a niche never `null`.
@@ -253,6 +259,24 @@ pub enum RirErrorKind {
     NotAnOption(VariantId),
     /// A shift by 64 or more, which no machine word has.
     ShiftTooFar(u8),
+    /// An instruction on integers names a type that is no integer.
+    NotAnInteger(Ty),
+    /// A constant of an integer type has a bit set above the width of the
+    /// type.
+    ConstTooWide {
+        /// The integer type.
+        ty: Ty,
+        /// The bits written.
+        bits: u64,
+    },
+    /// A checked operation at an integer type names a variant that is no
+    /// option of that type.
+    NotAnOptionOf {
+        /// The variant.
+        variant: VariantId,
+        /// The integer type its first constructor has to hold.
+        ty: Ty,
+    },
     /// An atomic instruction at an order it does not admit (`lang.md` 4.10).
     OrderNotAdmitted(Order),
     /// A thread is made to run a function that does not take one address and
@@ -630,6 +654,16 @@ fn check_datum(
                     report(errors, at, wrong);
                 }
             }
+            Datum::Int { ty, bits } => {
+                if !ty.is_integer() {
+                    report(errors, at, RirErrorKind::NotAnInteger(*ty));
+                } else if want != *ty {
+                    report(errors, at, wrong);
+                } else if !fits_width(*ty, *bits) {
+                    let (ty, bits) = (*ty, *bits);
+                    report(errors, at, RirErrorKind::ConstTooWide { ty, bits });
+                }
+            }
             Datum::Null => {
                 if want != Ty::Ptr {
                     report(errors, at, wrong);
@@ -730,7 +764,9 @@ fn check_ctype(
     if holds(program, ctype, |ty| ty == Ty::Code) {
         report(errors, at, RirErrorKind::CodeCrossesToC { symbol, place });
     }
-    if holds(program, ctype, |ty| matches!(ty, Ty::I8 | Ty::Byte)) {
+    if holds(program, ctype, |ty| {
+        matches!(ty, Ty::I8 | Ty::I16 | Ty::I32 | Ty::Byte)
+    }) {
         report(errors, at, RirErrorKind::ByteCrossesToC { symbol, place });
     }
 }
@@ -1334,6 +1370,48 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
     let address = Some(Want::Is(Ty::Ptr));
     match op {
         Op::ConstI64(_) | Op::ConstNull => {}
+        Op::Const { ty, bits } => {
+            if check_integer(*ty, at, errors) && !fits_width(*ty, *bits) {
+                let (ty, bits) = (*ty, *bits);
+                report(errors, at, RirErrorKind::ConstTooWide { ty, bits });
+            }
+        }
+        Op::Int { ty, a, b, .. } => {
+            check_integer(*ty, at, errors);
+            body.read(*a, Some(Want::Is(*ty)), site, errors);
+            body.read(*b, Some(Want::Is(*ty)), site, errors);
+        }
+        Op::IntChecked {
+            ty, a, b, option, ..
+        } => {
+            check_integer(*ty, at, errors);
+            body.read(*a, Some(Want::Is(*ty)), site, errors);
+            body.read(*b, Some(Want::Is(*ty)), site, errors);
+            check_option_of(body, *option, *ty, site, errors);
+        }
+        Op::IntCompare { ty, a, b, dec, .. } => {
+            check_integer(*ty, at, errors);
+            body.read(*a, Some(Want::Is(*ty)), site, errors);
+            body.read(*b, Some(Want::Is(*ty)), site, errors);
+            check_decision(body, *dec, site, errors);
+        }
+        Op::Convert { from, to, a, .. } => {
+            check_integer(*from, at, errors);
+            check_integer(*to, at, errors);
+            body.read(*a, Some(Want::Is(*from)), site, errors);
+        }
+        Op::ConvertChecked {
+            from,
+            to,
+            a,
+            option,
+            ..
+        } => {
+            check_integer(*from, at, errors);
+            check_integer(*to, at, errors);
+            body.read(*a, Some(Want::Is(*from)), site, errors);
+            check_option_of(body, *option, *to, site, errors);
+        }
         Op::ConstString(id) => {
             if body.program.string(*id).is_none() {
                 report(errors, at, RirErrorKind::UnknownString(*id));
@@ -1493,10 +1571,7 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
                 report(errors, at, RirErrorKind::OrderNotAdmitted(*order));
             }
         }
-        Op::Narrow { a } => {
-            body.read(*a, int, site, errors);
-        }
-        Op::Widen { a } | Op::ByteOf { number: a } => {
+        Op::ByteOf { number: a } => {
             body.read(*a, Some(Want::Is(Ty::I8)), site, errors);
         }
         Op::NumberOf { byte } | Op::Freeze { byte } => {
@@ -1564,6 +1639,37 @@ fn check_decision(body: &Body<'_>, id: VariantId, site: Site, errors: &mut Vec<R
         && !is_decision(def)
     {
         report(errors, body.place(site), RirErrorKind::NotADecision(id));
+    }
+}
+
+/// Reports a type an instruction on integers names that is no integer, and
+/// says whether it is one.
+fn check_integer(ty: Ty, at: Place, errors: &mut Vec<RirError>) -> bool {
+    if !ty.is_integer() {
+        report(errors, at, RirErrorKind::NotAnInteger(ty));
+    }
+    ty.is_integer()
+}
+
+/// True when no bit of `bits` is set above the width of an integer type.
+fn fits_width(ty: Ty, bits: u64) -> bool {
+    match ty.bits() {
+        Some(width) if width < 64 => bits >> width == 0,
+        _ => true,
+    }
+}
+
+/// The variant of a checked operation at an integer type: constructor 0
+/// holds one value of that type, constructor 1 holds nothing.
+fn check_option_of(body: &Body<'_>, id: VariantId, ty: Ty, site: Site, errors: &mut Vec<RirError>) {
+    let Some(def) = body.variant(id, site, errors) else {
+        return;
+    };
+    let some = def.ctor(0).is_some_and(|ctor| ctor.fields == [ty]);
+    let none = def.ctor(1).is_some_and(|ctor| ctor.fields.is_empty());
+    if def.ctors.len() != 2 || !some || !none {
+        let kind = RirErrorKind::NotAnOptionOf { variant: id, ty };
+        report(errors, body.place(site), kind);
     }
 }
 
@@ -2158,6 +2264,22 @@ fn write_kind(
         RirErrorKind::ShiftTooFar(by) => {
             write!(out, "a shift by {by} leaves nothing of a 64 bit word")
         }
+        RirErrorKind::NotAnInteger(ty) => write!(
+            out,
+            "this instruction is on integers, and {} is none",
+            ty_text(names, *ty)
+        ),
+        RirErrorKind::ConstTooWide { ty, bits } => write!(
+            out,
+            "the constant {bits} does not fit {}",
+            ty_text(names, *ty)
+        ),
+        RirErrorKind::NotAnOptionOf { variant, ty } => write!(
+            out,
+            "the variant {} is no option of {}: two constructors, the first with that one field, the second with nothing",
+            variant_text(names, *variant),
+            ty_text(names, *ty)
+        ),
         RirErrorKind::NotAThreadEntry(id) => write!(
             out,
             "a thread runs the function {}, which does not take one ptr and give nothing back",
@@ -2235,6 +2357,8 @@ impl fmt::Display for Count {
 fn ty_text(names: Option<&Program>, ty: Ty) -> String {
     match ty {
         Ty::I64 => "an i64".to_string(),
+        Ty::I32 => "an i32".to_string(),
+        Ty::I16 => "an i16".to_string(),
         Ty::I8 => "an i8".to_string(),
         Ty::Byte => "a byte".to_string(),
         Ty::Ptr => "a ptr".to_string(),

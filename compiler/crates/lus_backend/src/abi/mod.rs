@@ -245,7 +245,7 @@ pub fn crossing(program: &Program, layouts: &Layouts, ctype: CType) -> Result<Cr
         // C's `int` is four bytes and crosses in one register.
         CType::Int => Ok(direct(4)),
         CType::Leaf(Ty::I64 | Ty::Ptr | Ty::Code) | CType::ConstPtr => Ok(direct(8)),
-        CType::Leaf(Ty::I8 | Ty::Byte) => Err(narrow()),
+        CType::Leaf(Ty::I8 | Ty::I16 | Ty::I32 | Ty::Byte) => Err(narrow()),
         CType::Leaf(Ty::Variant(id)) => {
             let def = program
                 .variant(id)
@@ -556,7 +556,7 @@ fn scalar_parts(
             // A code address never reaches here: `no_code_across_c` refuses a
             // symbol that holds one. It is an address all the same.
             Scalar::Leaf(Ty::Ptr | Ty::Code, offset) => found.push((offset, Word::Pointer)),
-            Scalar::Leaf(Ty::I8 | Ty::Byte, _) => return Err(narrow()),
+            Scalar::Leaf(Ty::I8 | Ty::I16 | Ty::I32 | Ty::Byte, _) => return Err(narrow()),
             Scalar::Leaf(Ty::Variant(id), offset) => {
                 let kids = variant_parts(program, layouts, id, offset)?;
                 stack.extend(kids.into_iter().rev());

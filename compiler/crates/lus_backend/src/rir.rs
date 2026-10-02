@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 pub mod build;
+pub mod int;
 pub mod interp;
 pub mod parse;
 pub mod print;
@@ -60,12 +61,18 @@ define_id! {
     DataId,
 }
 
-/// A runtime type: a machine word, an address, a code address, a number of
-/// eight bits, a byte of memory, or a variant.
+/// A runtime type: a machine integer of one of four widths, a byte of
+/// memory, an address, a code address, or a variant. An integer has a width
+/// and no sign: the sign is in the instruction that reads it (`lang.md` 2.11
+/// and 5).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Ty {
     /// A 64 bit machine integer.
     I64,
+    /// A 32 bit machine integer.
+    I32,
+    /// A 16 bit machine integer.
+    I16,
     /// An 8 bit machine integer: a number, and never a piece of an address.
     I8,
     /// One byte of memory: a number, or one byte of an address (`lang.md`
@@ -78,6 +85,236 @@ pub enum Ty {
     Code,
     /// A value of a variant type.
     Variant(VariantId),
+}
+
+impl Ty {
+    /// The four integer types, from the narrowest.
+    pub const INTEGERS: [Ty; 4] = [Ty::I8, Ty::I16, Ty::I32, Ty::I64];
+
+    /// How many bits an integer type has, or `None` for a type that is no
+    /// integer.
+    pub fn bits(self) -> Option<u32> {
+        match self {
+            Ty::I8 => Some(8),
+            Ty::I16 => Some(16),
+            Ty::I32 => Some(32),
+            Ty::I64 => Some(64),
+            Ty::Byte | Ty::Ptr | Ty::Code | Ty::Variant(_) => None,
+        }
+    }
+
+    /// True for one of the four integer types.
+    pub fn is_integer(self) -> bool {
+        self.bits().is_some()
+    }
+
+    /// The integer type of that many bits, if there is one.
+    pub fn of_bits(bits: u32) -> Option<Ty> {
+        Ty::INTEGERS.into_iter().find(|ty| ty.bits() == Some(bits))
+    }
+
+    /// How the text form writes an integer type, or `None` for a type that
+    /// is no integer.
+    pub fn integer_text(self) -> Option<&'static str> {
+        match self {
+            Ty::I8 => Some("i8"),
+            Ty::I16 => Some("i16"),
+            Ty::I32 => Some("i32"),
+            Ty::I64 => Some("i64"),
+            Ty::Byte | Ty::Ptr | Ty::Code | Ty::Variant(_) => None,
+        }
+    }
+
+    /// The integer type the text form writes so, if it is one.
+    pub fn of_integer_text(text: &str) -> Option<Ty> {
+        Ty::INTEGERS
+            .into_iter()
+            .find(|ty| ty.integer_text() == Some(text))
+    }
+}
+
+/// What a proof says of an `add`, a `sub` or a `mul` of two integers.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Wrap {
+    /// Nothing: the result is the value modulo two to the width.
+    May,
+    /// The result fits, read as unsigned numbers.
+    NotUnsigned,
+    /// The result fits, read as signed numbers.
+    NotSigned,
+}
+
+/// What an [`Op::Int`] computes of two integers of one width. The sign is
+/// here and not in the type (`lang.md` 2.12 and 5).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum IntOp {
+    /// `a + b`.
+    Add(Wrap),
+    /// `a - b`.
+    Sub(Wrap),
+    /// `a * b`.
+    Mul(Wrap),
+    /// `a / b`, of two unsigned numbers. A proof says `b` is not zero.
+    DivUnsigned,
+    /// `a / b`, of two signed numbers, rounded towards zero. A proof says
+    /// `b` is not zero and the quotient fits.
+    DivSigned,
+    /// `a % b`, of two unsigned numbers. A proof says `b` is not zero.
+    RemUnsigned,
+    /// `a % b`, of two signed numbers, with the sign of `a`. A proof says
+    /// `b` is not zero and the quotient fits.
+    RemSigned,
+    /// `a & b`.
+    And,
+    /// `a | b`.
+    Or,
+    /// `a ^ b`.
+    Xor,
+    /// `a << b`. A proof says `b`, read unsigned, is below the width.
+    ShiftLeft,
+    /// `a >> b` with zeroes from above. A proof says `b`, read unsigned, is
+    /// below the width.
+    ShiftRightLogical,
+    /// `a >> b` with the sign from above. A proof says `b`, read unsigned,
+    /// is below the width.
+    ShiftRightArithmetic,
+}
+
+impl IntOp {
+    /// Every operation, in the order above.
+    pub const ALL: [IntOp; 19] = [
+        IntOp::Add(Wrap::May),
+        IntOp::Add(Wrap::NotUnsigned),
+        IntOp::Add(Wrap::NotSigned),
+        IntOp::Sub(Wrap::May),
+        IntOp::Sub(Wrap::NotUnsigned),
+        IntOp::Sub(Wrap::NotSigned),
+        IntOp::Mul(Wrap::May),
+        IntOp::Mul(Wrap::NotUnsigned),
+        IntOp::Mul(Wrap::NotSigned),
+        IntOp::DivUnsigned,
+        IntOp::DivSigned,
+        IntOp::RemUnsigned,
+        IntOp::RemSigned,
+        IntOp::And,
+        IntOp::Or,
+        IntOp::Xor,
+        IntOp::ShiftLeft,
+        IntOp::ShiftRightLogical,
+        IntOp::ShiftRightArithmetic,
+    ];
+
+    /// How the text form writes it.
+    pub fn text(self) -> &'static str {
+        match self {
+            IntOp::Add(Wrap::May) => "add",
+            IntOp::Add(Wrap::NotUnsigned) => "addnuw",
+            IntOp::Add(Wrap::NotSigned) => "addnsw",
+            IntOp::Sub(Wrap::May) => "sub",
+            IntOp::Sub(Wrap::NotUnsigned) => "subnuw",
+            IntOp::Sub(Wrap::NotSigned) => "subnsw",
+            IntOp::Mul(Wrap::May) => "mul",
+            IntOp::Mul(Wrap::NotUnsigned) => "mulnuw",
+            IntOp::Mul(Wrap::NotSigned) => "mulnsw",
+            IntOp::DivUnsigned => "udiv",
+            IntOp::DivSigned => "sdiv",
+            IntOp::RemUnsigned => "urem",
+            IntOp::RemSigned => "srem",
+            IntOp::And => "and",
+            IntOp::Or => "or",
+            IntOp::Xor => "xor",
+            IntOp::ShiftLeft => "shl",
+            IntOp::ShiftRightLogical => "lshr",
+            IntOp::ShiftRightArithmetic => "ashr",
+        }
+    }
+
+    /// The operation the text form writes so, if it is one.
+    pub fn of_text(text: &str) -> Option<IntOp> {
+        IntOp::ALL.into_iter().find(|op| op.text() == text)
+    }
+}
+
+/// What an [`Op::IntChecked`] computes, when its operands allow it.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum CheckedOp {
+    /// `a + b`, when the sum fits.
+    Add,
+    /// `a - b`, when the difference fits.
+    Sub,
+    /// `a * b`, when the product fits.
+    Mul,
+    /// `a / b`, when `b` is not zero and the quotient fits.
+    Div,
+    /// `a % b`, when `b` is not zero and the quotient fits.
+    Rem,
+    /// `a << b`, when `b`, read unsigned, is below the width. The sign
+    /// changes nothing.
+    ShiftLeft,
+    /// `a >> b`, when `b`, read unsigned, is below the width: logical on
+    /// unsigned numbers, arithmetic on signed ones.
+    ShiftRight,
+}
+
+impl CheckedOp {
+    /// Every operation, in the order above.
+    pub const ALL: [CheckedOp; 7] = [
+        CheckedOp::Add,
+        CheckedOp::Sub,
+        CheckedOp::Mul,
+        CheckedOp::Div,
+        CheckedOp::Rem,
+        CheckedOp::ShiftLeft,
+        CheckedOp::ShiftRight,
+    ];
+
+    /// How the text form writes it.
+    pub fn text(self) -> &'static str {
+        match self {
+            CheckedOp::Add => "add",
+            CheckedOp::Sub => "sub",
+            CheckedOp::Mul => "mul",
+            CheckedOp::Div => "div",
+            CheckedOp::Rem => "rem",
+            CheckedOp::ShiftLeft => "shl",
+            CheckedOp::ShiftRight => "shr",
+        }
+    }
+
+    /// The operation the text form writes so, if it is one.
+    pub fn of_text(text: &str) -> Option<CheckedOp> {
+        CheckedOp::ALL.into_iter().find(|op| op.text() == text)
+    }
+}
+
+/// What an [`Op::IntCompare`] asks of two integers of one width.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Compare {
+    /// `a < b`, of two unsigned numbers.
+    LessUnsigned,
+    /// `a < b`, of two signed numbers.
+    LessSigned,
+    /// `a == b`.
+    Equal,
+}
+
+impl Compare {
+    /// Every comparison, in the order above.
+    pub const ALL: [Compare; 3] = [Compare::LessUnsigned, Compare::LessSigned, Compare::Equal];
+
+    /// How the text form writes it.
+    pub fn text(self) -> &'static str {
+        match self {
+            Compare::LessUnsigned => "ult",
+            Compare::LessSigned => "slt",
+            Compare::Equal => "eq",
+        }
+    }
+
+    /// The comparison the text form writes so, if it is one.
+    pub fn of_text(text: &str) -> Option<Compare> {
+        Compare::ALL.into_iter().find(|op| op.text() == text)
+    }
 }
 
 /// The memory order of an atomic instruction: the orders of C11 (`lang.md`
@@ -256,6 +493,14 @@ pub struct DataDef {
 pub enum Datum {
     /// A 64 bit word.
     I64(u64),
+    /// An integer of another width, as its bits: nothing is set above the
+    /// width.
+    Int {
+        /// The integer type.
+        ty: Ty,
+        /// The bits.
+        bits: u64,
+    },
     /// The null address.
     Null,
     /// The address of a string constant.
@@ -380,6 +625,14 @@ pub struct Inst {
 pub enum Op {
     /// A 64 bit constant.
     ConstI64(u64),
+    /// A constant of an integer type, as its bits: nothing is set above the
+    /// width.
+    Const {
+        /// The integer type.
+        ty: Ty,
+        /// The bits.
+        bits: u64,
+    },
     /// The null address.
     ConstNull,
     /// The address of a string constant.
@@ -460,6 +713,78 @@ pub enum Op {
         b: ValueId,
         /// The variant it gives back.
         dec: VariantId,
+    },
+    /// One operation on two integers of the type `ty`, which gives a third
+    /// (`lang.md` 2.12).
+    Int {
+        /// What is computed.
+        op: IntOp,
+        /// The integer type of both operands and of the result.
+        ty: Ty,
+        /// The left operand.
+        a: ValueId,
+        /// The right operand.
+        b: ValueId,
+    },
+    /// One operation on two integers of the type `ty` that decides, when
+    /// the program runs, what the operation owes: constructor 0 holds the
+    /// result, constructor 1 holds nothing (`lang.md` 2.11).
+    IntChecked {
+        /// What is computed.
+        op: CheckedOp,
+        /// The operands are signed numbers.
+        signed: bool,
+        /// The integer type of both operands and of the result.
+        ty: Ty,
+        /// The left operand.
+        a: ValueId,
+        /// The right operand.
+        b: ValueId,
+        /// The variant it gives back.
+        option: VariantId,
+    },
+    /// A comparison of two integers of the type `ty`: constructor 0 when it
+    /// holds.
+    IntCompare {
+        /// What is asked.
+        op: Compare,
+        /// The integer type of both operands.
+        ty: Ty,
+        /// The left operand.
+        a: ValueId,
+        /// The right operand.
+        b: ValueId,
+        /// The variant it gives back.
+        dec: VariantId,
+    },
+    /// The bits of an integer at another width: cut from above when `to` is
+    /// narrower, extended with zeroes or with the sign of the source when it
+    /// is wider, and the same bits when it is as wide.
+    Convert {
+        /// The integer type of `a`.
+        from: Ty,
+        /// `a` is a signed number: a wider type takes its sign.
+        signed: bool,
+        /// The integer type of the result.
+        to: Ty,
+        /// The integer.
+        a: ValueId,
+    },
+    /// The number an integer is, at another integer type, when that type
+    /// has it: constructor 0 holds it, constructor 1 holds nothing.
+    ConvertChecked {
+        /// The integer type of `a`.
+        from: Ty,
+        /// `a` is a signed number.
+        from_signed: bool,
+        /// The integer type of the result.
+        to: Ty,
+        /// The result is a signed number.
+        to_signed: bool,
+        /// The integer.
+        a: ValueId,
+        /// The variant it gives back.
+        option: VariantId,
     },
     /// Makes a variant value from the leaves of one constructor.
     Make {
@@ -568,16 +893,6 @@ pub enum Op {
     Fence {
         /// The order.
         order: Order,
-    },
-    /// The low eight bits of an `i64`, an `i8`.
-    Narrow {
-        /// The word.
-        a: ValueId,
-    },
-    /// An `i8` as an `i64`, with zeroes above it.
-    Widen {
-        /// The number.
-        a: ValueId,
     },
     /// The byte that is a number: an `i8` as a `byte`. It is nothing on the
     /// machine (`lang.md` 5).
@@ -1101,6 +1416,12 @@ impl Program {
         let one = |ty: Ty| Some(vec![ty]);
         match op {
             Op::ConstI64(_) | Op::SizeOf(_) => one(Ty::I64),
+            Op::Const { ty, .. } | Op::Int { ty, .. } => one(*ty),
+            Op::Convert { to, .. } => one(*to),
+            Op::IntChecked { option, .. } | Op::ConvertChecked { option, .. } => {
+                one(Ty::Variant(*option))
+            }
+            Op::IntCompare { dec, .. } => one(Ty::Variant(*dec)),
             Op::ConstNull | Op::ConstString(_) | Op::ConstData(_) => one(Ty::Ptr),
             Op::ConstCode(_) => one(Ty::Code),
             Op::Add { .. } | Op::Sub { .. } | Op::Mul { .. } | Op::ShiftRight { .. } => {
@@ -1117,8 +1438,8 @@ impl Program {
             Op::Load { ty, .. } => one(*ty),
             Op::Store { .. } => Some(Vec::new()),
             Op::AtomicLoad { .. } | Op::AtomicAdd { .. } | Op::AtomicSub { .. } => one(Ty::I64),
-            Op::Address { .. } | Op::Expose { .. } | Op::Widen { .. } => one(Ty::I64),
-            Op::Narrow { .. } | Op::NumberOf { .. } => one(Ty::I8),
+            Op::Address { .. } | Op::Expose { .. } => one(Ty::I64),
+            Op::NumberOf { .. } => one(Ty::I8),
             Op::ByteOf { .. } | Op::Freeze { .. } => one(Ty::Byte),
             Op::Offset { .. } | Op::FromExposed { .. } => one(Ty::Ptr),
             Op::AtomicStore { .. } | Op::Fence { .. } | Op::ThreadJoin { .. } => Some(Vec::new()),

@@ -118,6 +118,9 @@ fn datum_text(program: &Program, datum: &Datum) -> String {
             Datum::I64(value) => {
                 let _ = write!(out, "{value}");
             }
+            Datum::Int { ty, bits } => {
+                let _ = write!(out, "{} {bits}", ty_text(program, *ty));
+            }
             Datum::Null => out.push_str("null"),
             Datum::String(id) => {
                 let _ = write!(out, "string s{}", id.index());
@@ -244,6 +247,83 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
     match op {
         Op::ConstI64(value) => {
             let _ = write!(out, "const {value}");
+        }
+        Op::Const { ty, bits } => {
+            let _ = write!(out, "const {} {bits}", ty_text(program, *ty));
+        }
+        Op::Int { op, ty, a, b } => {
+            let _ = write!(
+                out,
+                "int {} {} {}, {}",
+                op.text(),
+                ty_text(program, *ty),
+                value_text(*a),
+                value_text(*b)
+            );
+        }
+        Op::IntChecked {
+            op,
+            signed,
+            ty,
+            a,
+            b,
+            option,
+        } => {
+            let _ = write!(
+                out,
+                "checked {}{} {} {}, {} : {}",
+                op.text(),
+                signed_text(*signed),
+                ty_text(program, *ty),
+                value_text(*a),
+                value_text(*b),
+                ty_text(program, Ty::Variant(*option))
+            );
+        }
+        Op::IntCompare { op, ty, a, b, dec } => {
+            let _ = write!(
+                out,
+                "compare {} {} {}, {} : {}",
+                op.text(),
+                ty_text(program, *ty),
+                value_text(*a),
+                value_text(*b),
+                ty_text(program, Ty::Variant(*dec))
+            );
+        }
+        Op::Convert {
+            from,
+            signed,
+            to,
+            a,
+        } => {
+            let _ = write!(
+                out,
+                "convert{} {} to {} {}",
+                signed_text(*signed),
+                ty_text(program, *from),
+                ty_text(program, *to),
+                value_text(*a)
+            );
+        }
+        Op::ConvertChecked {
+            from,
+            from_signed,
+            to,
+            to_signed,
+            a,
+            option,
+        } => {
+            let _ = write!(
+                out,
+                "convert checked{} {} to{} {} {} : {}",
+                signed_text(*from_signed),
+                ty_text(program, *from),
+                signed_text(*to_signed),
+                ty_text(program, *to),
+                value_text(*a),
+                ty_text(program, Ty::Variant(*option))
+            );
         }
         Op::ConstNull => out.push_str("null"),
         Op::ConstString(id) => {
@@ -390,12 +470,6 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
         }
         Op::Fence { order } => {
             let _ = write!(out, "fence {}", order.text());
-        }
-        Op::Narrow { a } => {
-            let _ = write!(out, "narrow {}", value_text(*a));
-        }
-        Op::Widen { a } => {
-            let _ = write!(out, "widen {}", value_text(*a));
         }
         Op::ByteOf { number } => {
             let _ = write!(out, "byteof {}", value_text(*number));
@@ -582,6 +656,8 @@ fn value_text(value: ValueId) -> String {
 fn ty_text(program: &Program, ty: Ty) -> String {
     match ty {
         Ty::I64 => "i64".to_string(),
+        Ty::I32 => "i32".to_string(),
+        Ty::I16 => "i16".to_string(),
         Ty::I8 => "i8".to_string(),
         Ty::Byte => "byte".to_string(),
         Ty::Ptr => "ptr".to_string(),
@@ -620,6 +696,11 @@ fn lay_text(program: &Program, lay: &Lay) -> String {
         text = format!("[{text}; {count}]");
     }
     text
+}
+
+/// The word an instruction carries when its numbers are signed.
+fn signed_text(signed: bool) -> &'static str {
+    if signed { " signed" } else { "" }
 }
 
 /// The word a `load` or a `store` carries when it is volatile.

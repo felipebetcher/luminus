@@ -117,6 +117,20 @@
 //! state comes back as the error. `join` waits, loads the result and frees
 //! the block.
 //!
+//! **Integers** (`lang.md` 2.11, 2.12 and 5). Each operation of
+//! `machine.lus` is declared once, generic in the sign and the width of its
+//! operands, and is one row here, found by its name. Its two keys are
+//! nothing at the call, and their values, closed at every instance, choose
+//! the instruction: `add_exact` at `.Signed` and `.W16` is an add of two
+//! `i16` marked as one that does not wrap as signed numbers. The operands
+//! are the arguments in the program whose type is an integer type, in the
+//! order they are written, so a row does not count the binders before them.
+//! The exact forms carry the fact their erased argument proves; the wrapping
+//! forms carry none; a checked form gives the variant of its result type,
+//! made from the tag and the value its instruction gives. A conversion
+//! reads the type it goes from off its operand and the one it goes to off
+//! its result, and of its keys the sign of the type it goes to.
+//!
 //! **Facts.** `add_u64`, `sub_u64` and `succ_u64` carry `no_wrap`: the erased
 //! argument of each is a proof that the result fits (`lang.md` 2.12). The
 //! address of `right` in `split` is in bounds, since `at` is at most the
@@ -134,12 +148,12 @@ use lus_core::value::{Head, Value};
 
 use super::body::memory::{Access, LeafPaths, leaf_paths};
 use super::erase::{Presence, open_fields};
-use super::leaves::{LeafError, Leaves};
+use super::leaves::{IntegerKey, LeafError, Leaves, integer_key};
 use super::{LowerError, NoLayout};
 use crate::rir::build::{BuildError, Builder, FunctionBuilder, is_name};
 use crate::rir::{
-    BlockId, CArg, CType, CtorDef, End, FuncId, Lay, LayoutId, Op, Order, SymbolId, Ty, ValueId,
-    VariantId,
+    BlockId, CArg, CType, CheckedOp, Compare, CtorDef, End, FuncId, IntOp, Lay, LayoutId, Op,
+    Order, SymbolId, Ty, ValueId, VariantId, Wrap,
 };
 
 /// One extern of the table: an instruction of `lang.md` 5, or one of the
@@ -256,11 +270,201 @@ pub enum Row {
     /// `join(R, thread)` of `threads.lus`: `ThreadJoin`, a load of the
     /// result, and `free` of the block.
     ThreadJoin,
+    /// An operation of `machine.lus` on integers of any sign and width.
+    Integer(IntegerRow),
+}
+
+/// The operations of `machine.lus` that are generic in the sign and the
+/// width of their operands (`lang.md` 2.12): each is one instruction, which
+/// its keys choose.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum IntegerRow {
+    /// `add_exact(a, b)`: an add marked as one that does not wrap.
+    AddExact,
+    /// `sub_exact(a, b)`: a subtract marked as one that does not wrap.
+    SubExact,
+    /// `mul_exact(a, b)`: a multiply marked as one that does not wrap.
+    MulExact,
+    /// `div_exact(a, b)`: a divide, unsigned or signed.
+    DivExact,
+    /// `rem_exact(a, b)`: a remainder, unsigned or signed.
+    RemExact,
+    /// `and(a, b)`.
+    And,
+    /// `or(a, b)`.
+    Or,
+    /// `xor(a, b)`.
+    Xor,
+    /// `shl(a, b)`: a shift left.
+    Shl,
+    /// `shr(a, b)`: a shift right, logical or arithmetic.
+    Shr,
+    /// `lt(a, b)`: a compare, unsigned or signed.
+    Lt,
+    /// `eq(a, b)`: a compare.
+    Eq,
+    /// `add_wrap(a, b)`: an add.
+    AddWrap,
+    /// `sub_wrap(a, b)`: a subtract.
+    SubWrap,
+    /// `mul_wrap(a, b)`: a multiply.
+    MulWrap,
+    /// `add_checked(a, b)`: an add with its overflow flag.
+    AddChecked,
+    /// `sub_checked(a, b)`: a subtract with its overflow flag.
+    SubChecked,
+    /// `mul_checked(a, b)`: a multiply with its overflow flag.
+    MulChecked,
+    /// `div_checked(a, b)`: the compares of the divisor, and a divide.
+    DivChecked,
+    /// `rem_checked(a, b)`: the same compares, and a remainder.
+    RemChecked,
+    /// `shl_checked(a, b)`: a compare of the count, and a shift left.
+    ShlChecked,
+    /// `shr_checked(a, b)`: a compare of the count, and a shift right.
+    ShrChecked,
+    /// `convert(x)`: the bits at the other width, of a value that fits.
+    Convert,
+    /// `convert_wrap(x)`: the bits at the other width, cut or extended by
+    /// the sign of the source.
+    ConvertWrap,
+    /// `convert_checked(x)`: the number at the other type, when it has it.
+    ConvertChecked,
+    /// `widen(x)`: an extension by the sign of the type.
+    Widen,
+    /// `narrow(x)`: a truncation of a value that fits.
+    Narrow,
+    /// `narrow_checked(x)`: a truncation, when the value fits.
+    NarrowChecked,
+}
+
+impl IntegerRow {
+    /// Every row, in order.
+    pub const ALL: [IntegerRow; 28] = [
+        IntegerRow::AddExact,
+        IntegerRow::SubExact,
+        IntegerRow::MulExact,
+        IntegerRow::DivExact,
+        IntegerRow::RemExact,
+        IntegerRow::And,
+        IntegerRow::Or,
+        IntegerRow::Xor,
+        IntegerRow::Shl,
+        IntegerRow::Shr,
+        IntegerRow::Lt,
+        IntegerRow::Eq,
+        IntegerRow::AddWrap,
+        IntegerRow::SubWrap,
+        IntegerRow::MulWrap,
+        IntegerRow::AddChecked,
+        IntegerRow::SubChecked,
+        IntegerRow::MulChecked,
+        IntegerRow::DivChecked,
+        IntegerRow::RemChecked,
+        IntegerRow::ShlChecked,
+        IntegerRow::ShrChecked,
+        IntegerRow::Convert,
+        IntegerRow::ConvertWrap,
+        IntegerRow::ConvertChecked,
+        IntegerRow::Widen,
+        IntegerRow::Narrow,
+        IntegerRow::NarrowChecked,
+    ];
+
+    /// The qualified name of the extern in the library.
+    pub fn qualified_name(self) -> &'static str {
+        match self {
+            IntegerRow::AddExact => "machine.add_exact",
+            IntegerRow::SubExact => "machine.sub_exact",
+            IntegerRow::MulExact => "machine.mul_exact",
+            IntegerRow::DivExact => "machine.div_exact",
+            IntegerRow::RemExact => "machine.rem_exact",
+            IntegerRow::And => "machine.and",
+            IntegerRow::Or => "machine.or",
+            IntegerRow::Xor => "machine.xor",
+            IntegerRow::Shl => "machine.shl",
+            IntegerRow::Shr => "machine.shr",
+            IntegerRow::Lt => "machine.lt",
+            IntegerRow::Eq => "machine.eq",
+            IntegerRow::AddWrap => "machine.add_wrap",
+            IntegerRow::SubWrap => "machine.sub_wrap",
+            IntegerRow::MulWrap => "machine.mul_wrap",
+            IntegerRow::AddChecked => "machine.add_checked",
+            IntegerRow::SubChecked => "machine.sub_checked",
+            IntegerRow::MulChecked => "machine.mul_checked",
+            IntegerRow::DivChecked => "machine.div_checked",
+            IntegerRow::RemChecked => "machine.rem_checked",
+            IntegerRow::ShlChecked => "machine.shl_checked",
+            IntegerRow::ShrChecked => "machine.shr_checked",
+            IntegerRow::Convert => "machine.convert",
+            IntegerRow::ConvertWrap => "machine.convert_wrap",
+            IntegerRow::ConvertChecked => "machine.convert_checked",
+            IntegerRow::Widen => "machine.widen",
+            IntegerRow::Narrow => "machine.narrow",
+            IntegerRow::NarrowChecked => "machine.narrow_checked",
+        }
+    }
+
+    /// What the row is at a sign.
+    fn shape(self, signed: bool) -> IntegerShape {
+        let exact = match signed {
+            true => Wrap::NotSigned,
+            false => Wrap::NotUnsigned,
+        };
+        match self {
+            IntegerRow::AddExact => IntegerShape::Op(IntOp::Add(exact)),
+            IntegerRow::SubExact => IntegerShape::Op(IntOp::Sub(exact)),
+            IntegerRow::MulExact => IntegerShape::Op(IntOp::Mul(exact)),
+            IntegerRow::DivExact if signed => IntegerShape::Op(IntOp::DivSigned),
+            IntegerRow::DivExact => IntegerShape::Op(IntOp::DivUnsigned),
+            IntegerRow::RemExact if signed => IntegerShape::Op(IntOp::RemSigned),
+            IntegerRow::RemExact => IntegerShape::Op(IntOp::RemUnsigned),
+            IntegerRow::And => IntegerShape::Op(IntOp::And),
+            IntegerRow::Or => IntegerShape::Op(IntOp::Or),
+            IntegerRow::Xor => IntegerShape::Op(IntOp::Xor),
+            IntegerRow::Shl => IntegerShape::Op(IntOp::ShiftLeft),
+            IntegerRow::Shr if signed => IntegerShape::Op(IntOp::ShiftRightArithmetic),
+            IntegerRow::Shr => IntegerShape::Op(IntOp::ShiftRightLogical),
+            IntegerRow::Lt if signed => IntegerShape::Compare(Compare::LessSigned),
+            IntegerRow::Lt => IntegerShape::Compare(Compare::LessUnsigned),
+            IntegerRow::Eq => IntegerShape::Compare(Compare::Equal),
+            IntegerRow::AddWrap => IntegerShape::Op(IntOp::Add(Wrap::May)),
+            IntegerRow::SubWrap => IntegerShape::Op(IntOp::Sub(Wrap::May)),
+            IntegerRow::MulWrap => IntegerShape::Op(IntOp::Mul(Wrap::May)),
+            IntegerRow::AddChecked => IntegerShape::Checked(CheckedOp::Add),
+            IntegerRow::SubChecked => IntegerShape::Checked(CheckedOp::Sub),
+            IntegerRow::MulChecked => IntegerShape::Checked(CheckedOp::Mul),
+            IntegerRow::DivChecked => IntegerShape::Checked(CheckedOp::Div),
+            IntegerRow::RemChecked => IntegerShape::Checked(CheckedOp::Rem),
+            IntegerRow::ShlChecked => IntegerShape::Checked(CheckedOp::ShiftLeft),
+            IntegerRow::ShrChecked => IntegerShape::Checked(CheckedOp::ShiftRight),
+            IntegerRow::Convert
+            | IntegerRow::ConvertWrap
+            | IntegerRow::Widen
+            | IntegerRow::Narrow => IntegerShape::Convert,
+            IntegerRow::ConvertChecked | IntegerRow::NarrowChecked => IntegerShape::ConvertChecked,
+        }
+    }
+}
+
+/// What a row of the integers lowers to, at a sign.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum IntegerShape {
+    /// Two operands of one type, and a result of it.
+    Op(IntOp),
+    /// Two operands of one type, and a decision.
+    Compare(Compare),
+    /// Two operands of one type, and the variant of the result type.
+    Checked(CheckedOp),
+    /// One operand, and its bits at the type of the result.
+    Convert,
+    /// One operand, and the variant of the result type.
+    ConvertChecked,
 }
 
 impl Row {
-    /// Every row, in order.
-    pub const ALL: [Row; 49] = [
+    /// Every row that is not of the integers, in order.
+    pub const FIXED: [Row; 49] = [
         Row::LtU64,
         Row::EqU64,
         Row::AddU64,
@@ -311,6 +515,13 @@ impl Row {
         Row::ThreadSpawn,
         Row::ThreadJoin,
     ];
+
+    /// Every row, in order: the fixed ones, then those of the integers.
+    pub fn all() -> impl Iterator<Item = Row> {
+        Row::FIXED
+            .into_iter()
+            .chain(IntegerRow::ALL.into_iter().map(Row::Integer))
+    }
 
     /// The qualified name of the extern in the library.
     pub fn qualified_name(self) -> &'static str {
@@ -364,14 +575,18 @@ impl Row {
             Row::FreezeBytes => "bytes.freeze_bytes",
             Row::ThreadSpawn => "threads.spawn",
             Row::ThreadJoin => "threads.join",
+            Row::Integer(row) => row.qualified_name(),
         }
     }
 
     /// How many binders the extern has, erased ones and tokens included.
     /// `refs` says the library is the one where an address is a `Ref`, whose
     /// externs of memory take their tokens one by one (`std/memory.lus`).
-    pub fn arity(self, refs: bool) -> usize {
-        match self {
+    /// `None` for a row that finds its arguments by what they are and not
+    /// by their place: the rows of the integers.
+    pub fn arity(self, refs: bool) -> Option<usize> {
+        let count = match self {
+            Row::Integer(_) => return None,
             Row::HalfU64 => 1,
             Row::LtU64
             | Row::EqU64
@@ -406,7 +621,8 @@ impl Row {
             Row::AtomicStore => 18,
             Row::AtomicFetchAdd | Row::AtomicFetchSub => 19,
             Row::AtomicCompareExchange => 20,
-        }
+        };
+        Some(count)
     }
 
     /// True for a row of the library the signature holds: the reads, the
@@ -444,7 +660,8 @@ impl Row {
             | Row::CopyBytes
             | Row::FreezeBytes
             | Row::ThreadSpawn
-            | Row::ThreadJoin => refs,
+            | Row::ThreadJoin
+            | Row::Integer(_) => refs,
             Row::Split | Row::Join | Row::Whole => !refs,
             _ => true,
         }
@@ -528,9 +745,9 @@ pub struct Externs {
     refs: bool,
     /// Every C symbol declared, by its name.
     symbols: BTreeMap<String, SymbolId>,
-    /// The result of a checked operation: constructor 0 holds the value,
-    /// constructor 1 is the overflow.
-    checked: Option<VariantId>,
+    /// The result of a checked operation at each integer type: constructor
+    /// 0 holds the value, constructor 1 is the overflow.
+    checked: BTreeMap<Ty, VariantId>,
     /// The result of the test of two words or two addresses: constructor 0
     /// when they are equal.
     test: Option<VariantId>,
@@ -597,14 +814,13 @@ impl Externs {
             if !is_extern {
                 continue;
             }
-            let found = Row::ALL
-                .iter()
-                .copied()
-                .filter(|row| row.in_library(refs))
-                .find(|row| match row.builtin(cx) {
-                    Some(named) => named == Some(id),
-                    None => global_name(id) == row.qualified_name(),
-                });
+            let found =
+                Row::all()
+                    .filter(|row| row.in_library(refs))
+                    .find(|row| match row.builtin(cx) {
+                        Some(named) => named == Some(id),
+                        None => global_name(id) == row.qualified_name(),
+                    });
             if let Some(row) = found {
                 rows.insert(id, row);
             }
@@ -668,7 +884,10 @@ impl Externs {
         };
         let kind = match self.row(call.extern_id) {
             Some(row) => {
-                if call.args.len() != row.arity(self.refs) {
+                if row
+                    .arity(self.refs)
+                    .is_some_and(|arity| call.args.len() != arity)
+                {
                     return Err(
                         ask.internal("a call of an extern with the wrong number of arguments")
                     );
@@ -845,6 +1064,7 @@ impl Externs {
                 at: 4,
                 test: self.test(ask)?,
             },
+            Row::Integer(row) => self.plan_integer(ask, row)?,
             Row::ThreadSpawn => Kind::Spawn(self.plan_spawn(ask)?),
             Row::ThreadJoin => {
                 let result = ask.element()?;
@@ -860,6 +1080,89 @@ impl Externs {
                     paths,
                     free: self.fixed(ask, Fixed::Free)?,
                 }
+            }
+        })
+    }
+
+    /// The plan of a row of the integers: the instruction its keys choose,
+    /// on the arguments in the program that are integers.
+    fn plan_integer(&mut self, ask: &mut Ask<'_, '_>, row: IntegerRow) -> Result<Kind, LowerError> {
+        let operands = ask.integer_operands()?;
+        let (signs, widths) = ask.integer_keys()?;
+        let agree = |found: bool| match found {
+            true => Ok(()),
+            false => Err(LowerError::Internal {
+                origin: ask.call.origin,
+                what: "the keys of an operation on integers are not those of its operands",
+            }),
+        };
+        let &[(first, signed, ty), ref rest @ ..] = operands.as_slice() else {
+            return Err(ask.internal("an operation on integers with no integer in the program"));
+        };
+        let shape = row.shape(signed);
+        if let IntegerShape::Convert | IntegerShape::ConvertChecked = shape {
+            agree(rest.is_empty() && signs.contains(&signed) && widths.contains(&ty))?;
+            // The sign of the type it goes to is the other one, when the
+            // call names two.
+            let to_signed = signs.iter().copied().find(|sign| *sign != signed);
+            let to_signed = to_signed.unwrap_or(signed);
+            if shape == IntegerShape::Convert {
+                let result = ask.call.result.clone();
+                let &[to] = ask.leaves_of(&result)?.as_slice() else {
+                    return Err(ask.internal("the result of a conversion is not one integer"));
+                };
+                agree(to.is_integer() && widths.contains(&to))?;
+                return Ok(Kind::Convert {
+                    x: first,
+                    from: ty,
+                    signed,
+                    to,
+                });
+            }
+            let (answer, to) = ask.answer_of_an_integer()?;
+            agree(widths.contains(&to))?;
+            return Ok(Kind::ConvertChecked {
+                x: first,
+                from: (ty, signed),
+                to: (to, to_signed),
+                checked: self.checked_of(ask, to)?,
+                answer,
+            });
+        }
+        let &[(second, _, _)] = rest else {
+            return Err(ask.internal("an operation on integers that does not take two of them"));
+        };
+        agree(
+            rest.iter()
+                .all(|(_, sign, width)| (*sign, *width) == (signed, ty))
+                && signs == [signed]
+                && widths == [ty],
+        )?;
+        Ok(match shape {
+            IntegerShape::Op(op) => Kind::Int {
+                op,
+                ty,
+                a: first,
+                b: second,
+            },
+            IntegerShape::Compare(op) => Kind::IntCompare {
+                op,
+                ty,
+                a: first,
+                b: second,
+                dec: ask.decision()?,
+            },
+            IntegerShape::Checked(op) => Kind::IntChecked {
+                op,
+                signed,
+                ty,
+                a: first,
+                b: second,
+                checked: self.checked_of(ask, ty)?,
+                answer: ask.answer(ty)?,
+            },
+            IntegerShape::Convert | IntegerShape::ConvertChecked => {
+                return Err(ask.internal("a conversion that was not planned as one"));
             }
         })
     }
@@ -1060,23 +1363,35 @@ impl Externs {
         Ok(id)
     }
 
-    /// The variant a checked operation gives back.
+    /// The variant a checked operation on two words gives back.
     fn checked(&mut self, ask: &mut Ask<'_, '_>) -> Result<VariantId, LowerError> {
-        if let Some(id) = self.checked {
-            return Ok(id);
+        self.checked_of(ask, Ty::I64)
+    }
+
+    /// The variant a checked operation at an integer type gives back. The
+    /// sign is in the instruction, so the two signs of one width share it.
+    fn checked_of(&mut self, ask: &mut Ask<'_, '_>, ty: Ty) -> Result<VariantId, LowerError> {
+        if let Some(id) = self.checked.get(&ty) {
+            return Ok(*id);
         }
+        let name = match ty {
+            Ty::I8 => "i8_checked",
+            Ty::I16 => "i16_checked",
+            Ty::I32 => "i32_checked",
+            _ => "u64_checked",
+        };
         let ctors = vec![
             CtorDef {
                 name: "value".to_string(),
-                fields: vec![Ty::I64],
+                fields: vec![ty],
             },
             CtorDef {
                 name: "overflow".to_string(),
                 fields: Vec::new(),
             },
         ];
-        let id = declare_variant(ask, "u64_checked", ctors)?;
-        self.checked = Some(id);
+        let id = declare_variant(ask, name, ctors)?;
+        self.checked.insert(ty, id);
         Ok(id)
     }
 
@@ -1489,6 +1804,60 @@ impl Ask<'_, '_> {
         Ok(order)
     }
 
+    /// The arguments of the call that are integers in the program, in
+    /// order: the number of each, whether its type is signed, and its width.
+    fn integer_operands(&mut self) -> Result<Vec<(usize, bool, Ty)>, LowerError> {
+        let mut found = Vec::new();
+        for (index, arg) in self.call.args.iter().enumerate() {
+            if arg.presence == Presence::Erased {
+                continue;
+            }
+            let integer = self
+                .leaves
+                .integer_of(self.cx, self.levels, self.names, &arg.ty);
+            match integer {
+                Ok(Some((signed, ty))) => found.push((index, signed, ty)),
+                Ok(None) => {}
+                Err(error) => return Err(self.leaf_error(error, &arg.ty)),
+            }
+        }
+        Ok(found)
+    }
+
+    /// The keys of the call that are a sign or a width of `machine.lus`,
+    /// each list in the order the call gives them. A key is closed at every
+    /// instance (`lang.md` 2.15).
+    fn integer_keys(&mut self) -> Result<(Vec<bool>, Vec<Ty>), LowerError> {
+        let (mut signs, mut widths) = (Vec::new(), Vec::new());
+        for arg in self.call.args {
+            let Some(value) = &arg.value else {
+                continue;
+            };
+            let key = integer_key(self.cx, self.names, value)
+                .map_err(|_| self.internal("a key of an operation on integers is no value"))?;
+            match key {
+                Some(IntegerKey::Sign(signed)) => signs.push(signed),
+                Some(IntegerKey::Width(ty)) => widths.push(ty),
+                None => {}
+            }
+        }
+        Ok((signs, widths))
+    }
+
+    /// The variant of the call's result that holds one integer in one
+    /// constructor and nothing in the other, and the type of that integer.
+    fn answer_of_an_integer(&mut self) -> Result<(Answer, Ty), LowerError> {
+        let (_, ctors) = self.result_ctors()?;
+        let held = ctors.iter().find_map(|fields| match fields.as_slice() {
+            [ty] if ty.is_integer() => Some(*ty),
+            _ => None,
+        });
+        match held {
+            Some(ty) => Ok((self.answer(ty)?, ty)),
+            None => Err(self.internal("the result of an extern is not the variant it declares")),
+        }
+    }
+
     /// The variant of the call's result that holds one leaf of type `held`
     /// in one constructor and nothing in the other: the `some` of an
     /// `Option`, the `Ok` of a `Result` whose error is a proof.
@@ -1547,7 +1916,7 @@ impl Ask<'_, '_> {
     /// names or in a variant.
     fn holds_a_byte(&self, ctype: CType) -> bool {
         let program = self.leaves.builder().program();
-        let narrow = |ty: &Ty| matches!(ty, Ty::I8 | Ty::Byte);
+        let narrow = |ty: &Ty| matches!(ty, Ty::I8 | Ty::I16 | Ty::I32 | Ty::Byte);
         let mut leaves = program.ctype_leaves(ctype).unwrap_or_default();
         let mut seen = Vec::new();
         while let Some(leaf) = leaves.pop() {
@@ -1719,6 +2088,48 @@ enum Kind {
     AddChecked {
         a: usize,
         b: usize,
+        checked: VariantId,
+        answer: Answer,
+    },
+    /// One operation on two integers of a type.
+    Int {
+        op: IntOp,
+        ty: Ty,
+        a: usize,
+        b: usize,
+    },
+    /// One comparison of two integers of a type.
+    IntCompare {
+        op: Compare,
+        ty: Ty,
+        a: usize,
+        b: usize,
+        dec: VariantId,
+    },
+    /// One checked operation on two integers of a type, then the variant
+    /// of the result type.
+    IntChecked {
+        op: CheckedOp,
+        signed: bool,
+        ty: Ty,
+        a: usize,
+        b: usize,
+        checked: VariantId,
+        answer: Answer,
+    },
+    /// The bits of an integer at another width.
+    Convert {
+        x: usize,
+        from: Ty,
+        signed: bool,
+        to: Ty,
+    },
+    /// The number of an integer at another type, each with its sign, then
+    /// the variant of the result type.
+    ConvertChecked {
+        x: usize,
+        from: (Ty, bool),
+        to: (Ty, bool),
         checked: VariantId,
         answer: Answer,
     },
@@ -1927,7 +2338,86 @@ impl Plan {
                 b,
                 checked,
                 answer,
-            } => out.add_checked(at, *a, *b, *checked, *answer)?,
+            } => {
+                let (a, b) = (out.one(*a)?, out.one(*b)?);
+                let sum = out.value(Op::AddChecked {
+                    a,
+                    b,
+                    option: *checked,
+                })?;
+                out.answer_of(at, sum, Ty::I64, *answer)?
+            }
+            Kind::Int { op, ty, a, b } => {
+                let (a, b) = (out.one(*a)?, out.one(*b)?);
+                value(out.op(Op::Int {
+                    op: *op,
+                    ty: *ty,
+                    a,
+                    b,
+                })?)
+            }
+            Kind::IntCompare { op, ty, a, b, dec } => {
+                let (a, b) = (out.one(*a)?, out.one(*b)?);
+                value(out.op(Op::IntCompare {
+                    op: *op,
+                    ty: *ty,
+                    a,
+                    b,
+                    dec: *dec,
+                })?)
+            }
+            Kind::IntChecked {
+                op,
+                signed,
+                ty,
+                a,
+                b,
+                checked,
+                answer,
+            } => {
+                let (a, b) = (out.one(*a)?, out.one(*b)?);
+                let found = out.value(Op::IntChecked {
+                    op: *op,
+                    signed: *signed,
+                    ty: *ty,
+                    a,
+                    b,
+                    option: *checked,
+                })?;
+                out.answer_of(at, found, *ty, *answer)?
+            }
+            Kind::Convert {
+                x,
+                from,
+                signed,
+                to,
+            } => {
+                let a = out.one(*x)?;
+                value(out.op(Op::Convert {
+                    from: *from,
+                    signed: *signed,
+                    to: *to,
+                    a,
+                })?)
+            }
+            Kind::ConvertChecked {
+                x,
+                from,
+                to,
+                checked,
+                answer,
+            } => {
+                let a = out.one(*x)?;
+                let found = out.value(Op::ConvertChecked {
+                    from: from.0,
+                    from_signed: from.1,
+                    to: to.0,
+                    to_signed: to.1,
+                    a,
+                    option: *checked,
+                })?;
+                out.answer_of(at, found, to.0, *answer)?
+            }
             Kind::Same { from } => value(vec![out.one(*from)?]),
             Kind::Load {
                 at: base,
@@ -2538,23 +3028,19 @@ impl Emit<'_, '_, '_> {
         })
     }
 
-    /// `add_u64_checked`: the checked sum, then a switch that makes the
-    /// program's `Result` of it, and a block where both meet.
-    fn add_checked(
+    /// What a checked operation gave, as the variant of the result type: a
+    /// switch on the value `found`, whose first constructor holds one leaf
+    /// of the type `held`, that makes the program's `Result` or `Option` of
+    /// it, and a block where both meet.
+    fn answer_of(
         &mut self,
         at: BlockId,
-        a: usize,
-        b: usize,
-        checked: VariantId,
+        found: ValueId,
+        held: Ty,
         answer: Answer,
     ) -> Result<Lowered, LowerError> {
-        let (a, b) = (self.one(a)?, self.one(b)?);
-        let sum = self.value(Op::AddChecked {
-            a,
-            b,
-            option: checked,
-        })?;
-        let (fits, held) = self.block(&[Ty::I64])?;
+        let sum = found;
+        let (fits, held) = self.block(&[held])?;
         let (over, _) = self.block(&[])?;
         let (join, result) = self.block(&[Ty::Variant(answer.variant)])?;
         self.at(at)?;

@@ -280,7 +280,7 @@ impl Builder {
         let mut todo: Vec<&Datum> = leaves.iter().collect();
         while let Some(datum) = todo.pop() {
             match datum {
-                Datum::I64(_) | Datum::Null => {}
+                Datum::I64(_) | Datum::Int { .. } | Datum::Null => {}
                 Datum::String(id) => {
                     if self.program.string(*id).is_none() {
                         return Err(unknown("string", id.index()));
@@ -702,6 +702,11 @@ impl FunctionBuilder<'_> {
             },
             Op::SizeOf(lay) | Op::Slot(lay) | Op::Alloca { of: lay, .. } => self.check_lay(lay),
             Op::Add { .. } | Op::Sub { .. } | Op::Mul { .. } | Op::ShiftRight { .. } => Ok(()),
+            Op::Const { .. } | Op::Int { .. } | Op::Convert { .. } => Ok(()),
+            Op::IntChecked { option, .. } | Op::ConvertChecked { option, .. } => {
+                self.check_variant(*option)
+            }
+            Op::IntCompare { dec, .. } => self.check_variant(*dec),
             Op::AddChecked { option, .. } | Op::MulChecked { option, .. } => {
                 self.check_variant(*option)
             }
@@ -738,8 +743,6 @@ impl FunctionBuilder<'_> {
             | Op::Offset { .. }
             | Op::Expose { .. }
             | Op::FromExposed { .. }
-            | Op::Narrow { .. }
-            | Op::Widen { .. }
             | Op::ByteOf { .. }
             | Op::NumberOf { .. }
             | Op::Freeze { .. }

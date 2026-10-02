@@ -4,11 +4,12 @@
 //!
 //! Memory is one flat array of bytes, laid out by [`Layouts`] for the target,
 //! so a `load`, a `store`, a `fieldaddr` and an `elemaddr` touch the bytes the
-//! emitter would. An `i8` and a `byte` are one byte. A byte is the eight
+//! emitter would. An integer is as many bytes as its width, little endian,
+//! and a `byte` is one byte. A byte is the eight
 //! bits memory holds there, a piece of an address like any other: every
 //! byte of this memory is defined, zero before anything is written, so
 //! `freeze` gives the byte it is given.
-//! An `i64`, a `ptr` and a `code` are eight bytes little endian;
+//! A `ptr` and a `code` are eight bytes little endian;
 //! a `code` is the number of its function plus one, so that 0 is never a
 //! function. A variant in memory is its tag word, then the leaves of its
 //! constructor at the offsets `Layouts` gives (`lang.md` section 5); a niche
@@ -24,6 +25,10 @@
 //! `Layouts` gives, with zero between them, in a block that may not be
 //! written either. `memcpy` is `memmove` between two ranges that do not
 //! overlap, and an error between two that do.
+//!
+//! An instruction on integers whose operation has no result, a division by
+//! zero or a shift by the width, is [`InterpError::NoResult`]: its operands
+//! are ones a proof ruled out, and the machine gives nothing for them.
 //!
 //! By default the facts a proof gave are trusted: `nowrap` and `inbounds`
 //! change nothing. Under [`Strict::Yes`] each one is checked where it is used,
@@ -64,6 +69,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use super::int;
 use super::verify::{RirError, verify};
 use super::{
     BlockId, CArg, CType, End, FuncId, Function, Inst, Op, Program, Ty, ValueId, VariantId,
@@ -227,6 +233,16 @@ pub enum InterpError {
         /// Which fact, and what the values were.
         fact: String,
     },
+    /// An instruction on integers met operands it has no result for: the
+    /// proof its operation owes did not hold.
+    NoResult {
+        /// The function.
+        function: String,
+        /// The number of the block.
+        block: u32,
+        /// The instruction, and why it has none.
+        what: String,
+    },
     /// The run took more instructions than its bound.
     OutOfSteps,
     /// Calls nested deeper than [`MOST_FRAMES`].
@@ -355,6 +371,14 @@ impl fmt::Display for InterpError {
                 out,
                 "a fact a proof gave is wrong in `{function}`, block b{block}: {fact}"
             ),
+            InterpError::NoResult {
+                function,
+                block,
+                what,
+            } => write!(
+                out,
+                "an instruction of `{function}`, block b{block}, has no result: {what}"
+            ),
             InterpError::OutOfSteps => write!(out, "the run took more steps than its bound"),
             InterpError::StackOverflow => {
                 write!(out, "calls nested deeper than {MOST_FRAMES} frames")
@@ -441,6 +465,7 @@ fn value_fits(program: &Program, value: &Value, ty: Ty) -> bool {
     match (value, ty) {
         (Value::I64(_), Ty::I64) | (Value::Ptr(_), Ty::Ptr) => true,
         (Value::I8(_), Ty::I8) | (Value::Byte(_), Ty::Byte) => true,
+        (Value::I16(_), Ty::I16) | (Value::I32(_), Ty::I32) => true,
         (Value::Code(func), Ty::Code) => program.function(*func).is_some(),
         (
             Value::Variant {
@@ -471,6 +496,10 @@ fn value_fits(program: &Program, value: &Value, ty: Ty) -> bool {
 pub enum Value {
     /// An `i64`, as its 64 bits.
     I64(u64),
+    /// An `i32`, as its 32 bits.
+    I32(u32),
+    /// An `i16`, as its 16 bits.
+    I16(u16),
     /// An `i8`, as its 8 bits.
     I8(u8),
     /// A `byte`, as the 8 bits memory holds for it.
@@ -488,6 +517,32 @@ pub enum Value {
         /// The fields of that constructor, in order.
         fields: Vec<Value>,
     },
+}
+
+impl Value {
+    /// The value of an integer type that has these bits. What is above the
+    /// width is dropped.
+    pub fn integer(ty: Ty, bits: u64) -> Option<Value> {
+        match ty {
+            Ty::I64 => Some(Value::I64(bits)),
+            Ty::I32 => Some(Value::I32(bits as u32)),
+            Ty::I16 => Some(Value::I16(bits as u16)),
+            Ty::I8 => Some(Value::I8(bits as u8)),
+            Ty::Byte | Ty::Ptr | Ty::Code | Ty::Variant(_) => None,
+        }
+    }
+
+    /// The type and the bits of an integer, or `None` for a value that is
+    /// no integer.
+    pub fn integer_bits(&self) -> Option<(Ty, u64)> {
+        match self {
+            Value::I64(bits) => Some((Ty::I64, *bits)),
+            Value::I32(bits) => Some((Ty::I32, u64::from(*bits))),
+            Value::I16(bits) => Some((Ty::I16, u64::from(*bits))),
+            Value::I8(bits) => Some((Ty::I8, u64::from(*bits))),
+            Value::Byte(_) | Value::Ptr(_) | Value::Code(_) | Value::Variant { .. } => None,
+        }
+    }
 }
 
 /// What a block of memory is now.
@@ -691,7 +746,7 @@ fn place_data(
             .ok_or_else(|| broken("a constant whose values are not its layout's"))?;
         for (offset, scalar) in scalars {
             let word = match scalar {
-                Scalar::Word(word) => word,
+                Scalar::Word(word) | Scalar::Int(_, word) => word,
                 Scalar::Null => 0,
                 Scalar::String(id) => strings
                     .get(id.index() as usize)
@@ -703,11 +758,19 @@ fn place_data(
                     .ok_or_else(|| broken("no constant has this id"))?,
                 Scalar::Code(func) => u64::from(func.index()) + 1,
             };
+            let size = layouts
+                .of_ty(scalar.ty())
+                .ok_or_else(|| broken("a constant holds a scalar with no size"))?
+                .size
+                .min(8);
             // The block is one nothing writes once the program runs, so the
             // bytes are put there and not stored.
-            let range = memory.range(address.wrapping_add(offset), 8, false)?;
-            if let Some(place) = memory.bytes.get_mut(range) {
-                place.copy_from_slice(&word.to_le_bytes());
+            let range = memory.range(address.wrapping_add(offset), size, false)?;
+            let bytes = word.to_le_bytes();
+            if let (Some(place), Some(low)) =
+                (memory.bytes.get_mut(range), bytes.get(..size as usize))
+            {
+                place.copy_from_slice(low);
             }
         }
     }
@@ -1116,6 +1179,33 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// The bits of an integer of the type an instruction names.
+    fn integer(&self, base: usize, id: ValueId, ty: Ty) -> Result<u64, InterpError> {
+        match self.get(base, id)?.integer_bits() {
+            Some((found, bits)) if found == ty => Ok(bits),
+            _ => Err(broken("an integer of another type was expected")),
+        }
+    }
+
+    /// The value of an integer type an instruction gives.
+    fn made(ty: Ty, bits: u64) -> Result<Value, InterpError> {
+        Value::integer(ty, bits)
+            .ok_or_else(|| broken("an instruction on a type that is no integer"))
+    }
+
+    /// The error of an instruction on integers that has no result where the
+    /// frame is.
+    fn no_result(&self, frame: Frame, what: String) -> InterpError {
+        match self.function(frame.func) {
+            Ok(function) => InterpError::NoResult {
+                function: function.name.clone(),
+                block: frame.block.index(),
+                what,
+            },
+            Err(error) => error,
+        }
+    }
+
     fn address(&self, base: usize, id: ValueId) -> Result<u64, InterpError> {
         match self.get(base, id)? {
             Value::Ptr(address) => Ok(*address),
@@ -1148,8 +1238,70 @@ impl<'a> Machine<'a> {
                 fields: Vec::new(),
             },
         };
+        let option = |option: VariantId, ty: Ty, found: Option<u64>| {
+            let fields = match found {
+                Some(bits) => vec![Self::made(ty, bits)?],
+                None => Vec::new(),
+            };
+            Ok::<Value, InterpError>(Value::Variant {
+                variant: option,
+                ctor: if fields.is_empty() { 1 } else { 0 },
+                fields,
+            })
+        };
         let value = match &inst.op {
             Op::ConstI64(word) => Value::I64(*word),
+            Op::Const { ty, bits } => Self::made(*ty, *bits)?,
+            Op::Int { op, ty, a, b } => {
+                let (x, y) = (self.integer(base, *a, *ty)?, self.integer(base, *b, *ty)?);
+                if self.strict == Strict::Yes && int::wraps(*op, *ty, x, y) {
+                    let fact = format!("`int {}` of {x} and {y} wraps", op.text());
+                    return Err(self.wrong(frame, fact));
+                }
+                match int::int_op(*op, *ty, x, y) {
+                    Ok(bits) => Self::made(*ty, bits)?,
+                    Err(why) => {
+                        let what = format!("`int {}` of {x} and {y} is {why}", op.text());
+                        return Err(self.no_result(frame, what));
+                    }
+                }
+            }
+            Op::IntChecked {
+                op,
+                signed,
+                ty,
+                a,
+                b,
+                option: variant,
+            } => {
+                let (x, y) = (self.integer(base, *a, *ty)?, self.integer(base, *b, *ty)?);
+                option(*variant, *ty, int::checked(*op, *signed, *ty, x, y))?
+            }
+            Op::IntCompare { op, ty, a, b, dec } => {
+                let (x, y) = (self.integer(base, *a, *ty)?, self.integer(base, *b, *ty)?);
+                decision(*dec, int::compare(*op, *ty, x, y))
+            }
+            Op::Convert {
+                from,
+                signed,
+                to,
+                a,
+            } => {
+                let x = self.integer(base, *a, *from)?;
+                Self::made(*to, int::convert(*from, *signed, *to, x))?
+            }
+            Op::ConvertChecked {
+                from,
+                from_signed,
+                to,
+                to_signed,
+                a,
+                option: variant,
+            } => {
+                let x = self.integer(base, *a, *from)?;
+                let found = int::convert_checked(*from, *from_signed, *to, *to_signed, x);
+                option(*variant, *to, found)?
+            }
             Op::ConstNull => Value::Ptr(0),
             Op::ConstString(id) => Value::Ptr(
                 self.strings
@@ -1344,11 +1496,6 @@ impl<'a> Machine<'a> {
                 Value::I64(found)
             }
             Op::Fence { .. } => return self.results(base, inst, Vec::new()),
-            Op::Narrow { a } => Value::I8(self.word(base, *a)? as u8),
-            Op::Widen { a } => match self.get(base, *a)? {
-                Value::I8(number) => Value::I64(u64::from(*number)),
-                _ => return Err(broken("an `i8` was expected")),
-            },
             Op::ByteOf { number } => match self.get(base, *number)? {
                 Value::I8(number) => Value::Byte(*number),
                 _ => return Err(broken("an `i8` was expected")),
@@ -1558,6 +1705,14 @@ impl<'a> Machine<'a> {
         match ty {
             Ty::I64 => Ok(Value::I64(self.memory.read_word(address)?)),
             Ty::I8 => Ok(Value::I8(self.memory.read_byte(address)?)),
+            Ty::I16 | Ty::I32 => {
+                let size = u64::from(int::width(ty) / 8);
+                let mut word = [0u8; 8];
+                for (into, from) in word.iter_mut().zip(self.memory.read(address, size)?) {
+                    *into = *from;
+                }
+                Self::made(ty, u64::from_le_bytes(word))
+            }
             Ty::Byte => Ok(Value::Byte(self.memory.read_byte(address)?)),
             Ty::Ptr => Ok(Value::Ptr(self.memory.read_word(address)?)),
             Ty::Code => {
@@ -1637,6 +1792,8 @@ impl<'a> Machine<'a> {
         match value {
             Value::I64(word) | Value::Ptr(word) => self.memory.write_word(address, *word),
             Value::I8(bits) | Value::Byte(bits) => self.memory.write(address, &[*bits]),
+            Value::I16(bits) => self.memory.write(address, &bits.to_le_bytes()),
+            Value::I32(bits) => self.memory.write(address, &bits.to_le_bytes()),
             Value::Code(func) => self.memory.write_word(address, u64::from(func.index()) + 1),
             Value::Variant {
                 variant,

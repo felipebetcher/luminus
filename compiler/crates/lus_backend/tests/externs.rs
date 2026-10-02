@@ -416,10 +416,7 @@ fn every_row_is_found_by_its_name_and_a_program_extern_is_none() {
     // The library of this file declares no `Ref`: its rows are the ones of
     // the library where a place is read and written by the lowering of the
     // body (`lang.md` 2.10).
-    let rows: Vec<Row> = Row::ALL
-        .into_iter()
-        .filter(|row| row.in_library(false))
-        .collect();
+    let rows: Vec<Row> = Row::all().filter(|row| row.in_library(false)).collect();
     for row in &rows {
         let id = case.core.global(row.qualified_name());
         assert_eq!(case.externs.row(id), Some(*row), "{}", row.qualified_name());
@@ -431,8 +428,7 @@ fn every_row_is_found_by_its_name_and_a_program_extern_is_none() {
     for gone in ["memory.read", "memory.write", "memory.at", "memory.null"] {
         assert!(!names.contains(&gone), "{gone}");
     }
-    let with_refs: Vec<&str> = Row::ALL
-        .into_iter()
+    let with_refs: Vec<&str> = Row::all()
         .filter(|row| row.in_library(true))
         .map(Row::qualified_name)
         .collect();

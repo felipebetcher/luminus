@@ -11,10 +11,10 @@ use crate::llvm::text::Names;
 pub enum Intrinsic {
     /// `llvm.trap`: the program stops where a proof said control never goes.
     Trap,
-    /// `llvm.uadd.with.overflow.i64`: the sum and whether it wrapped.
-    AddOverflow,
-    /// `llvm.umul.with.overflow.i64`: the product and whether it wrapped.
-    MulOverflow,
+    /// `llvm.uadd.with.overflow.i64` and its like: the result of an add, a
+    /// subtract or a multiply and whether it fits, of unsigned or of signed
+    /// numbers, at one of the four widths.
+    Overflow(Checked, Sign, Width),
     /// `llvm.stacksave.p0`: the stack pointer before a block that makes an
     /// array on the stack.
     StackSave,
@@ -27,32 +27,88 @@ pub enum Intrinsic {
     ThreadJoin,
 }
 
+/// Whether the numbers of an overflow intrinsic are unsigned or signed. The
+/// unsigned one comes first, so the declarations of a module that has both
+/// come out in that order.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Sign {
+    /// `u`.
+    Unsigned,
+    /// `s`.
+    Signed,
+}
+
+/// The width of the numbers of an overflow intrinsic.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Width {
+    /// `i8`.
+    W8,
+    /// `i16`.
+    W16,
+    /// `i32`.
+    W32,
+    /// `i64`.
+    W64,
+}
+
+impl Width {
+    /// The width of that many bits, if it is one of the four.
+    pub fn of_bits(bits: u32) -> Option<Width> {
+        match bits {
+            8 => Some(Width::W8),
+            16 => Some(Width::W16),
+            32 => Some(Width::W32),
+            64 => Some(Width::W64),
+            _ => None,
+        }
+    }
+
+    /// The LLVM type of an integer of this width.
+    pub fn text(self) -> &'static str {
+        match self {
+            Width::W8 => "i8",
+            Width::W16 => "i16",
+            Width::W32 => "i32",
+            Width::W64 => "i64",
+        }
+    }
+}
+
 impl Intrinsic {
     /// Its name in LLVM.
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> String {
         match self {
-            Intrinsic::Trap => "llvm.trap",
-            Intrinsic::AddOverflow => "llvm.uadd.with.overflow.i64",
-            Intrinsic::MulOverflow => "llvm.umul.with.overflow.i64",
-            Intrinsic::StackSave => "llvm.stacksave.p0",
-            Intrinsic::StackRestore => "llvm.stackrestore.p0",
-            Intrinsic::ThreadCreate => "pthread_create",
-            Intrinsic::ThreadJoin => "pthread_join",
+            Intrinsic::Trap => "llvm.trap".to_string(),
+            Intrinsic::Overflow(which, sign, width) => {
+                let sign = match sign {
+                    Sign::Unsigned => "u",
+                    Sign::Signed => "s",
+                };
+                format!("llvm.{sign}{}.with.overflow.{}", which.text(), width.text())
+            }
+            Intrinsic::StackSave => "llvm.stacksave.p0".to_string(),
+            Intrinsic::StackRestore => "llvm.stackrestore.p0".to_string(),
+            Intrinsic::ThreadCreate => "pthread_create".to_string(),
+            Intrinsic::ThreadJoin => "pthread_join".to_string(),
         }
     }
 
     /// The line that declares it.
-    pub fn declaration(self) -> &'static str {
+    pub fn declaration(self) -> String {
         match self {
-            Intrinsic::Trap => "declare void @llvm.trap()",
-            Intrinsic::AddOverflow => "declare { i64, i1 } @llvm.uadd.with.overflow.i64(i64, i64)",
-            Intrinsic::MulOverflow => "declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)",
-            Intrinsic::StackSave => "declare ptr @llvm.stacksave.p0()",
-            Intrinsic::StackRestore => "declare void @llvm.stackrestore.p0(ptr)",
+            Intrinsic::Trap => "declare void @llvm.trap()".to_string(),
+            Intrinsic::Overflow(_, _, width) => {
+                let kind = width.text();
+                format!("declare {{ {kind}, i1 }} @{}({kind}, {kind})", self.name())
+            }
+            Intrinsic::StackSave => "declare ptr @llvm.stacksave.p0()".to_string(),
+            Intrinsic::StackRestore => "declare void @llvm.stackrestore.p0(ptr)".to_string(),
             // `pthread_t` is one word on every target: an address on Apple's,
             // an integer on Linux. Both cross as an `i64` does.
-            Intrinsic::ThreadCreate => "declare i32 @pthread_create(ptr, ptr, ptr, ptr)",
-            Intrinsic::ThreadJoin => "declare i32 @pthread_join(i64, ptr)",
+            Intrinsic::ThreadCreate => {
+                "declare i32 @pthread_create(ptr, ptr, ptr, ptr)".to_string()
+            }
+            Intrinsic::ThreadJoin => "declare i32 @pthread_join(i64, ptr)".to_string(),
         }
     }
 }
@@ -77,7 +133,7 @@ impl Used {
 
     /// The names of the functions of C among them: a symbol of the program
     /// may not have one of these names.
-    pub fn c_names(&self) -> impl Iterator<Item = &'static str> {
+    pub fn c_names(&self) -> impl Iterator<Item = String> {
         self.used
             .iter()
             .map(|which| which.name())
@@ -96,47 +152,59 @@ impl Used {
 }
 
 /// Which checked op an overflow intrinsic is for.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Checked {
-    /// `add checked`.
+    /// A checked add.
     Add,
-    /// `mul checked`.
+    /// A checked subtract.
+    Sub,
+    /// A checked multiply.
     Mul,
 }
 
 impl Checked {
-    /// The intrinsic it calls.
-    pub fn intrinsic(self) -> Intrinsic {
+    /// How the name of its intrinsic writes it.
+    pub fn text(self) -> &'static str {
         match self {
-            Checked::Add => Intrinsic::AddOverflow,
-            Checked::Mul => Intrinsic::MulOverflow,
+            Checked::Add => "add",
+            Checked::Sub => "sub",
+            Checked::Mul => "mul",
         }
+    }
+
+    /// The intrinsic it calls on unsigned numbers of 64 bits.
+    pub fn intrinsic(self) -> Intrinsic {
+        Intrinsic::Overflow(self, Sign::Unsigned, Width::W64)
     }
 }
 
-/// Writes the overflow intrinsic of a checked add or multiply and binds its two
-/// halves. `operands` are the two `i64` the op is on, and `into` the names the
-/// sum and the bit that says it wrapped are bound to: they are the slot and the
-/// tag of the option the op gives back, so there is no branch.
+/// Writes an overflow intrinsic and binds its two halves. `operands` are
+/// the two integers the op is on, and `into` the names the result and the
+/// bit that says it does not fit are bound to: they are the slot and the tag
+/// of the option the op gives back, so there is no branch.
 pub fn checked_overflow(
     out: &mut String,
     names: &mut Names,
     used: &mut Used,
-    which: Checked,
+    which: Intrinsic,
     operands: (&str, &str),
     into: (&str, &str),
 ) {
+    let Intrinsic::Overflow(_, _, width) = which else {
+        return;
+    };
+    let kind = width.text();
     let (a, b) = operands;
     let (sum, wrapped) = into;
     let pair = names.take();
-    used.add(which.intrinsic());
+    used.add(which);
     let _ = writeln!(
         out,
-        "  {pair} = call {{ i64, i1 }} @{}(i64 {a}, i64 {b})",
-        which.intrinsic().name()
+        "  {pair} = call {{ {kind}, i1 }} @{}({kind} {a}, {kind} {b})",
+        which.name()
     );
-    let _ = writeln!(out, "  {sum} = extractvalue {{ i64, i1 }} {pair}, 0");
-    let _ = writeln!(out, "  {wrapped} = extractvalue {{ i64, i1 }} {pair}, 1");
+    let _ = writeln!(out, "  {sum} = extractvalue {{ {kind}, i1 }} {pair}, 0");
+    let _ = writeln!(out, "  {wrapped} = extractvalue {{ {kind}, i1 }} {pair}, 1");
 }
 
 #[cfg(test)]
@@ -147,9 +215,9 @@ mod tests {
     fn a_module_declares_each_intrinsic_once_and_in_one_order() {
         let mut used = Used::default();
         assert_eq!(used.declarations(), "");
-        used.add(Intrinsic::MulOverflow);
+        used.add(Checked::Mul.intrinsic());
         used.add(Intrinsic::Trap);
-        used.add(Intrinsic::MulOverflow);
+        used.add(Checked::Mul.intrinsic());
         assert_eq!(
             used.declarations(),
             "declare void @llvm.trap()\n\
@@ -166,7 +234,7 @@ mod tests {
             &mut out,
             &mut names,
             &mut used,
-            Checked::Add,
+            Checked::Add.intrinsic(),
             ("%v0", "%v1"),
             ("%v2.1", "%v2.0"),
         );
@@ -191,11 +259,29 @@ mod tests {
             &mut out,
             &mut names,
             &mut used,
-            Checked::Mul,
+            Checked::Mul.intrinsic(),
             ("7", "%v1"),
             ("%v2.1", "%v2.0"),
         );
         assert!(out.contains("@llvm.umul.with.overflow.i64(i64 7, i64 %v1)"));
-        assert_eq!(Checked::Mul.intrinsic(), Intrinsic::MulOverflow);
+    }
+
+    #[test]
+    fn an_overflow_intrinsic_has_its_sign_and_its_width_in_its_name() {
+        let signed = Intrinsic::Overflow(Checked::Sub, Sign::Signed, Width::W16);
+        assert_eq!(signed.name(), "llvm.ssub.with.overflow.i16");
+        assert_eq!(
+            signed.declaration(),
+            "declare { i16, i1 } @llvm.ssub.with.overflow.i16(i16, i16)"
+        );
+        let mut used = Used::default();
+        used.add(signed);
+        used.add(Intrinsic::Overflow(Checked::Add, Sign::Unsigned, Width::W8));
+        assert_eq!(
+            used.declarations(),
+            "declare { i8, i1 } @llvm.uadd.with.overflow.i8(i8, i8)\n\
+             declare { i16, i1 } @llvm.ssub.with.overflow.i16(i16, i16)\n"
+        );
+        assert_eq!(used.c_names().count(), 0);
     }
 }

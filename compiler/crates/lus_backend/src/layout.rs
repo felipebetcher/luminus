@@ -41,10 +41,13 @@ impl Target {
     }
 
     /// The size and alignment of one scalar, or `None` for a variant, whose
-    /// layout needs the program. A new scalar (`I8`, `I32`) is one new row.
+    /// layout needs the program. An integer has its width, and its alignment
+    /// is its size on both targets (`lang.md` 5).
     pub fn scalar(self, ty: Ty) -> Option<SizeAlign> {
         let (arm64_apple, x86_64_linux) = match ty {
             Ty::I64 => (SizeAlign::new(8, 8), SizeAlign::new(8, 8)),
+            Ty::I32 => (SizeAlign::new(4, 4), SizeAlign::new(4, 4)),
+            Ty::I16 => (SizeAlign::new(2, 2), SizeAlign::new(2, 2)),
             Ty::I8 | Ty::Byte => (SizeAlign::new(1, 1), SizeAlign::new(1, 1)),
             Ty::Ptr => (SizeAlign::new(8, 8), SizeAlign::new(8, 8)),
             Ty::Code => (SizeAlign::new(8, 8), SizeAlign::new(8, 8)),
@@ -302,6 +305,8 @@ impl Layouts {
 pub enum Scalar {
     /// A machine word: a number, or the tag of a variant.
     Word(u64),
+    /// An integer of another width, as its bits.
+    Int(Ty, u64),
     /// The null address.
     Null,
     /// The address of a string constant.
@@ -317,6 +322,7 @@ impl Scalar {
     pub fn ty(self) -> Ty {
         match self {
             Scalar::Word(_) => Ty::I64,
+            Scalar::Int(ty, _) => ty,
             Scalar::Null | Scalar::String(_) | Scalar::Data(_) => Ty::Ptr,
             Scalar::Code(_) => Ty::Code,
         }
@@ -391,6 +397,10 @@ impl Layouts {
                 let (variant, ctor, fields) = match datum {
                     Datum::I64(word) => {
                         out.push((at, Scalar::Word(*word)));
+                        continue;
+                    }
+                    Datum::Int { ty, bits } => {
+                        out.push((at, Scalar::Int(*ty, *bits)));
                         continue;
                     }
                     Datum::Null => {

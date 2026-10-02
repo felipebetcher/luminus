@@ -161,6 +161,10 @@ fn folded(blocks: &[Block], results: &[Ty], origin: Origin) -> Result<Vec<Datum>
     for inst in &block.insts {
         let datum = match &inst.op {
             Op::ConstI64(word) => Datum::I64(*word),
+            Op::Const { ty, bits } => Datum::Int {
+                ty: *ty,
+                bits: *bits,
+            },
             Op::ConstNull => Datum::Null,
             Op::ConstString(id) => Datum::String(*id),
             Op::ConstData(id) => Datum::Data(*id),

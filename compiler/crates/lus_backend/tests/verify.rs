@@ -1195,14 +1195,14 @@ fn a_number_of_eight_bits_and_a_byte_are_two_types() {
         )
     };
     clean(&around(
-        "    v2 = narrow v0\n    v3 = widen v2\n    v4 = byteof v2\n    v5 = numberof v4\n    v6 = freeze v4\n    store v1, v6\n    v7 = load v1 : byte\n    v8 = load v1 : i8\n",
+        "    v2 = convert i64 to i8 v0\n    v3 = convert i8 to i64 v2\n    v4 = byteof v2\n    v5 = numberof v4\n    v6 = freeze v4\n    store v1, v6\n    v7 = load v1 : byte\n    v8 = load v1 : i8\n",
     ));
     assert_eq!(
-        one_around("    v2 = narrow v1\n"),
+        one_around("    v2 = convert i64 to i8 v1\n"),
         wrong(0, 1, Ty::I64, Ty::Ptr)
     );
     assert_eq!(
-        one_around("    v2 = widen v0\n"),
+        one_around("    v2 = convert i8 to i64 v0\n"),
         wrong(0, 0, Ty::I8, Ty::I64)
     );
     assert_eq!(
@@ -1212,20 +1212,22 @@ fn a_number_of_eight_bits_and_a_byte_are_two_types() {
     // A number is no byte and a byte is no number: each is turned into the
     // other by its own instruction.
     assert_eq!(
-        one_around("    v2 = narrow v0\n    v3 = numberof v2\n"),
+        one_around("    v2 = convert i64 to i8 v0\n    v3 = numberof v2\n"),
         wrong(1, 2, Ty::Byte, Ty::I8)
     );
     assert_eq!(
-        one_around("    v2 = narrow v0\n    v3 = freeze v2\n"),
+        one_around("    v2 = convert i64 to i8 v0\n    v3 = freeze v2\n"),
         wrong(1, 2, Ty::Byte, Ty::I8)
     );
     assert_eq!(
-        one_around("    v2 = narrow v0\n    v3 = byteof v2\n    v4 = widen v3\n"),
+        one_around(
+            "    v2 = convert i64 to i8 v0\n    v3 = byteof v2\n    v4 = convert i8 to i64 v3\n"
+        ),
         wrong(2, 3, Ty::I8, Ty::Byte)
     );
     // Nothing computes with either.
     assert_eq!(
-        one_around("    v2 = narrow v0\n    v3 = add v0, v2\n"),
+        one_around("    v2 = convert i64 to i8 v0\n    v3 = add v0, v2\n"),
         wrong(1, 2, Ty::I64, Ty::I8)
     );
 }
