@@ -70,7 +70,7 @@ use lus_core::signature::Builtins;
 use lus_core::store::{Evidence, LexCase};
 use lus_core::strict::variables_named;
 use lus_core::term::{Binder, DecidedData, PiClass, SortClass, Term, Written};
-use lus_core::valid::{Fails, Found, Leaf, Valid, Why, valid, valid_of};
+use lus_core::valid::{Fails, Found, Leaf, Length, Valid, Why, valid, valid_of};
 use lus_core::value::{Args, Elim, Env, Head, UnfoldHead, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_decide::cells::{self, ContentNames};
@@ -1550,12 +1550,30 @@ impl Decide<'_> {
             }
         }
         let locals = lus_core::class::Locals::Types(&scope.types);
-        let (decided, fails) = match valid(cx, levels, locals, ty, bytes)? {
+        let mut held = Vec::new();
+        let mut read = valid(cx, levels, locals, ty, bytes, false)?;
+        // The length is owed first, as a goal of 3.1, and the hypotheses it
+        // reads are stored with the decision: who checks it asks the same
+        // goal under them.
+        if let Valid::Length(length) = &read {
+            let goal = match length_goal(cx, length)? {
+                Some(goal) => goal,
+                None => return Err(CoreError::Malformed),
+            };
+            match self.prove(cx, levels, scope, &goal, 0)? {
+                Ok((_, facts)) => held = terms_of(&facts),
+                Err(why) => return Ok(Err(self.length_error(cx, scope, (ty, bytes), *why)?)),
+            }
+            let locals = lus_core::class::Locals::Types(&scope.types);
+            read = valid(cx, levels, locals, ty, bytes, true)?;
+        }
+        let (decided, fails) = match read {
             Valid::Yes => {
-                return Ok(Ok(decided_meta(cx, scope, closed, &[], Evidence::Valid)?));
+                return Ok(Ok(decided_meta(cx, scope, closed, &held, Evidence::Valid)?));
             }
             Valid::No(fails) => (true, fails),
             Valid::Open(fails) => (false, fails),
+            Valid::Length(_) => return Err(CoreError::Malformed),
         };
         Ok(Err(self.valid_error(
             cx,
@@ -1564,6 +1582,32 @@ impl Decide<'_> {
             decided,
             &fails,
         )?))
+    }
+
+    /// LUS3005 for bytes whose length 3.1 does not prove to be the size of
+    /// the type (`lang.md` 3.5, "The length"): the type, the bytes, and what
+    /// LUS3001 shows of the equation.
+    fn length_error(
+        &self,
+        cx: &mut Cx,
+        scope: &Scope,
+        (ty, bytes): (&Value, &Value),
+        why: HoleError,
+    ) -> Result<Box<HoleError>, CoreError> {
+        let shown = self.show(cx, scope, ty)?;
+        let listed = self.show(cx, scope, bytes)?;
+        let message = format!(
+            "these bytes are not known to be as many as `{shown}` has: {}",
+            why.message
+        );
+        let mut data = vec![("type", Data::str(shown)), ("bytes", Data::str(listed))];
+        data.extend(why.data);
+        Ok(Box::new(HoleError {
+            code: codes::VALID_FAILS,
+            message,
+            data,
+            notes: why.notes,
+        }))
     }
 
     /// LUS3005: the type, the bytes, and the byte that no rule reads or the
@@ -3128,6 +3172,25 @@ fn read_of(scope: &Scope, held: &Facts) -> Facts {
 /// The proof terms of some facts, in order.
 fn terms_of(facts: &Facts) -> Vec<TermId> {
     facts.iter().map(|(term, _)| *term).collect()
+}
+
+/// `Eq(Nat, length, size)` for bytes with parts whose length is no number:
+/// the lengths of those parts and the count of the others, added up, against
+/// the size of the type (`lang.md` 3.5, "The length").
+fn length_goal(cx: &mut Cx, length: &Length) -> Result<Option<Value>, CoreError> {
+    let builtins = *cx.signature().builtins();
+    let (Some(eq), Some(nat), Some(add)) = (builtins.eq, builtins.nat, builtins.add) else {
+        return Ok(None);
+    };
+    let add = cx.store_mut().add(Term::Global(add), Origin::CHECKER);
+    let add = eval_at(cx, &Env::empty(), add, 0)?;
+    let mut sum = Value::Nat(BigUint::from(length.counted));
+    for count in length.counts.iter().rev() {
+        sum = applied(cx, &add, &[count.clone(), sum])?;
+    }
+    let nat = Value::TypeCon(nat, Vec::new().into());
+    let size = Value::Nat(BigUint::from(length.size));
+    Ok(Some(Value::TypeCon(eq, vec![nat, sum, size].into())))
 }
 
 /// The error of a goal of arithmetic whose failure nobody reads.

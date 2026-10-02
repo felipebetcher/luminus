@@ -24,17 +24,19 @@
 //! The bytes are read as far as they are known: a list written out, the
 //! `contents` of a list of bytes, an `append`, a `replicate`, and
 //! `to_bytes(value)` by the layout of the type of `value`. Where the length
-//! of a part is no number, the place of what follows it is not known, and
-//! the bytes are a value only of a type that asks the same of every byte.
+//! of a part is no number, `Eq(length(bytes), size(T))` is owed first, and
+//! who asks proves it by `lang.md` 3.1. The bytes before that part are read
+//! at their place. The place of what follows is not known, and those bytes
+//! are a value only where the type asks no more of them than to be full.
 
 use crate::class::{Class4, Locals, class_of};
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, Unfolding, eval_at, force_at, force_at_with};
+use crate::eval::{Cx, Unfolding, apply, eval_at, force_at, force_at_with};
 use crate::ids::{GlobalId, Lvl, Name, Origin, TypeConId};
 use crate::integer::{Integer, integer_at};
 use crate::level::LevelGraph;
-use crate::term::{Binder, Written};
+use crate::term::{Binder, Term, Written};
 use crate::value::{Elim, Env, Head, UnfoldHead, Value};
 
 /// The most runs a layout or a list of bytes is read as. A type or a list
@@ -50,6 +52,22 @@ pub enum Valid {
     No(Fails),
     /// It is not decided.
     Open(Fails),
+    /// The length of a part of the bytes is no number, and
+    /// `Eq(length(bytes), size(T))` is owed before they are read (`lang.md`
+    /// 3.5, "The length").
+    Length(Length),
+}
+
+/// How many the bytes are, where a part of them has a length that is no
+/// number, and how many the type has.
+#[derive(Clone, Debug)]
+pub struct Length {
+    /// The bytes that are counted one by one.
+    pub counted: u64,
+    /// The length of each part that is not, in order: a `Nat`.
+    pub counts: Vec<Value>,
+    /// The size of the type.
+    pub size: u64,
 }
 
 impl Valid {
@@ -145,12 +163,17 @@ pub fn valid_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>,
 
 /// Whether `bytes` is a value of the type `ty`. Both stand under `locals`.
 /// `levels` takes the edges that comparing two sorts records.
+///
+/// Bytes with a part whose length is no number are read once `long` says
+/// that `Eq(length(bytes), size(T))` is proved. Until then the answer is
+/// that length, which is owed first.
 pub fn valid(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     locals: Locals<'_>,
     ty: &Value,
     bytes: &Value,
+    long: bool,
 ) -> Result<Valid, CoreError> {
     let mut judge = Judge {
         cx,
@@ -179,7 +202,36 @@ pub fn valid(
     };
     let mut given = Vec::new();
     judge.read(bytes.clone(), &mut given, 0)?;
+    if !long && let Some(owed) = owed(&layout, &given) {
+        return Ok(owed);
+    }
     judge.fit(&layout, &given)
+}
+
+/// The length that is owed, when a part of the bytes has one that is no
+/// number.
+fn owed(layout: &Layout, given: &[Given]) -> Option<Valid> {
+    let mut counted = 0u64;
+    let mut counts = Vec::new();
+    for run in given {
+        match (run.count, &run.long) {
+            (Some(count), _) => counted = counted.saturating_add(count),
+            (None, Some(long)) => counts.push(long.clone()),
+            // Nothing says how many these are.
+            (None, None) => {
+                return Some(Valid::Open(Fails {
+                    path: Vec::new(),
+                    byte: None,
+                    why: Why::NoPlace(run.from.clone()),
+                }));
+            }
+        }
+    }
+    (!counts.is_empty()).then_some(Valid::Length(Length {
+        counted,
+        counts,
+        size: layout.size,
+    }))
 }
 
 /// What the type asks of a run of its bytes.
@@ -232,6 +284,8 @@ enum Kind {
 struct Given {
     kind: Kind,
     count: Option<u64>,
+    /// The count where it is no number: a `Nat`.
+    long: Option<Value>,
     /// The part of the list it was read from.
     from: Value,
 }
@@ -568,14 +622,70 @@ impl Judge<'_> {
 
     /// Reads a list of contents of `Byte` as runs.
     fn read(&mut self, bytes: Value, into: &mut Vec<Given>, rec: u32) -> Result<(), CoreError> {
-        self.list(bytes, true, into, rec)
+        let builtins = *self.cx.signature().builtins();
+        // The type of each entry: `Content(Byte)`.
+        let entry = match (builtins.content, builtins.byte) {
+            (Some(content), Some(byte)) => {
+                let byte = Value::Rigid(Head::Global(byte), Vec::new());
+                Some(Value::TypeCon(content, vec![byte].into()))
+            }
+            _ => None,
+        };
+        self.list(bytes, entry, true, into, rec)
+    }
+
+    /// The `n` of a list that is a variable of type `Array(T, n)`: the
+    /// content of an array, which has `n` cells.
+    fn cells_of(&mut self, list: &Value) -> Result<Option<Value>, CoreError> {
+        let Value::Rigid(Head::Var(level), spine) = list else {
+            return Ok(None);
+        };
+        if !spine.is_empty() {
+            return Ok(None);
+        }
+        let Some(ty) = self.outer.type_of(*level) else {
+            return Ok(None);
+        };
+        let array = self.cx.signature().builtins().array;
+        let length = match force_at(self.cx, ty, 0)? {
+            Value::Array(parts) => parts.1.clone(),
+            Value::Rigid(Head::Global(id), spine) if array == Some(id) => match spine.as_slice() {
+                [Elim::App(args)] => match &args[..] {
+                    [_, length] => length.clone(),
+                    _ => return Ok(None),
+                },
+                _ => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        Ok(Some(force_at(self.cx, length, 0)?))
+    }
+
+    /// `length(list)` of a list of entries of type `entry`.
+    fn length_of(
+        &mut self,
+        entry: Option<&Value>,
+        list: &Value,
+    ) -> Result<Option<Value>, CoreError> {
+        let (Some(length), Some(entry)) = (self.cx.signature().builtins().length, entry) else {
+            return Ok(None);
+        };
+        let length = self
+            .cx
+            .store_mut()
+            .add(Term::Global(length), Origin::CHECKER);
+        let length = eval_at(self.cx, &Env::empty(), length, 0)?;
+        let args = vec![entry.clone(), list.clone()];
+        Ok(Some(apply(self.cx, length, args.into())?))
     }
 
     /// Reads a list as runs: of contents of `Byte`, or of `Byte` where it
-    /// stands under `contents`, and every entry is then full.
+    /// stands under `contents`, and every entry is then full. `entry` is the
+    /// type of its entries.
     fn list(
         &mut self,
         list: Value,
+        entry: Option<Value>,
         contents: bool,
         into: &mut Vec<Given>,
         rec: u32,
@@ -591,6 +701,7 @@ impl Judge<'_> {
                 into.push(Given {
                     kind: Kind::Unknown,
                     count: None,
+                    long: None,
                     from: list,
                 });
                 return Ok(());
@@ -601,23 +712,25 @@ impl Judge<'_> {
             let folded = force_at_with(self.cx, list.clone(), 0, Unfolding::No)?;
             if let Some((id, args)) = call_of(&folded) {
                 match args {
-                    [_, values] if contents && builtins.contents == Some(id) => {
-                        return self.list(values.clone(), false, into, steps);
+                    [of, values] if contents && builtins.contents == Some(id) => {
+                        let of = Some(of.clone());
+                        return self.list(values.clone(), of, false, into, steps);
                     }
                     [_, left, right] if builtins.append == Some(id) => {
-                        self.list(left.clone(), contents, into, steps)?;
+                        self.list(left.clone(), entry.clone(), contents, into, steps)?;
                         list = right.clone();
                         written = None;
                         continue;
                     }
-                    [_, count, item] if builtins.replicate == Some(id) => {
-                        let count = match force_at(self.cx, count.clone(), 0)? {
+                    [_, times, item] if builtins.replicate == Some(id) => {
+                        let count = match force_at(self.cx, times.clone(), 0)? {
                             Value::Nat(number) => u64::try_from(&number).ok(),
                             _ => None,
                         };
                         let kind = self.entry(item, contents)?;
                         into.push(Given {
                             kind,
+                            long: count.is_none().then(|| times.clone()),
                             count,
                             from: folded.clone(),
                         });
@@ -647,6 +760,7 @@ impl Judge<'_> {
                     into.push(Given {
                         kind,
                         count: Some(1),
+                        long: None,
                         from: head.clone(),
                     });
                     list = tail.clone();
@@ -659,10 +773,27 @@ impl Judge<'_> {
                         true => Kind::Unknown,
                         false => Kind::Full,
                     };
+                    let from = written.unwrap_or(folded);
+                    // The content of an array is as many cells as the array
+                    // has (`lang.md` 2.10, "The length of a content").
+                    let cells = match contents {
+                        true => self.cells_of(&from)?,
+                        false => None,
+                    };
+                    let count = match &cells {
+                        Some(Value::Nat(number)) => u64::try_from(number).ok(),
+                        _ => None,
+                    };
+                    let long = match (count, cells) {
+                        (Some(_), _) => None,
+                        (None, Some(cells)) => Some(cells),
+                        (None, None) => self.length_of(entry.as_ref(), &from)?,
+                    };
                     into.push(Given {
                         kind,
-                        count: None,
-                        from: written.unwrap_or(folded),
+                        count,
+                        long,
+                        from,
                     });
                     return Ok(());
                 }
@@ -733,6 +864,7 @@ impl Judge<'_> {
             into.push(Given {
                 kind: Kind::Unknown,
                 count: None,
+                long: None,
                 from,
             });
             return Ok(());
@@ -748,6 +880,7 @@ impl Judge<'_> {
                         into.push(Given {
                             kind: Kind::Piece(value.clone(), piece),
                             count: Some(1),
+                            long: None,
                             from: from.clone(),
                         });
                     }
@@ -755,11 +888,13 @@ impl Judge<'_> {
                 Need::Address | Need::Full(_) => into.push(Given {
                     kind: Kind::Full,
                     count: Some(run.count),
+                    long: None,
                     from: from.clone(),
                 }),
                 Need::Free => into.push(Given {
                     kind: Kind::Uninit,
                     count: Some(run.count),
+                    long: None,
                     from: from.clone(),
                 }),
             }
@@ -769,16 +904,17 @@ impl Judge<'_> {
 
     /// Reads the bytes at the layout.
     fn fit(&mut self, layout: &Layout, given: &[Given]) -> Result<Valid, CoreError> {
-        if given.iter().any(|run| run.count.is_none()) {
-            return Ok(self.fit_anywhere(layout, given));
-        }
+        // The bytes before the first part whose length is no number have a
+        // place, and the ones from it on have none.
+        let placed = given.iter().position(|run| run.count.is_none());
+        let (given, rest) = given.split_at(placed.unwrap_or(given.len()));
         let mut bytes = Cursor {
             runs: given,
             at: 0,
             used: 0,
             offset: 0,
         };
-        for asked in &layout.runs {
+        for (at, asked) in layout.runs.iter().enumerate() {
             let mut left = asked.count;
             let mut address: Option<Value> = None;
             while left > 0 {
@@ -789,7 +925,12 @@ impl Judge<'_> {
                     why,
                 };
                 let Some((run, there)) = bytes.peek() else {
-                    return Ok(Valid::No(stops(Why::Short(byte, layout.size))));
+                    if rest.is_empty() {
+                        return Ok(Valid::No(stops(Why::Short(byte, layout.size))));
+                    }
+                    let after = layout.runs.get(at.saturating_add(1)..);
+                    let after = after.unwrap_or(&[]);
+                    return Ok(Self::fit_rest(Some(asked), after, rest, byte));
                 };
                 let taken = match asked.need {
                     Need::Address => 1,
@@ -840,63 +981,57 @@ impl Judge<'_> {
                 why: Why::Long(layout.size),
             }));
         }
-        Ok(Valid::Yes)
+        match rest.is_empty() {
+            true => Ok(Valid::Yes),
+            false => Ok(Self::fit_rest(None, &[], rest, layout.size)),
+        }
     }
 
-    /// Bytes with a part whose length is no number: no byte past it has a
-    /// place. They are a value where the type asks every byte to be full
-    /// and every byte is.
-    fn fit_anywhere(&self, layout: &Layout, given: &[Given]) -> Valid {
-        let no_place = || {
-            let from = given
-                .iter()
-                .find(|run| run.count.is_none())
-                .map(|run| run.from.clone());
-            from.map(Why::NoPlace)
-        };
-        let mut free = false;
-        for asked in &layout.runs {
-            match asked.need {
-                Need::Full(_) => {}
-                Need::Free => free = true,
-                Need::Address => {
-                    if let Some(why) = no_place() {
-                        return Valid::Open(Fails {
-                            path: asked.path.clone(),
-                            byte: None,
-                            why,
-                        });
-                    }
-                }
-            }
+    /// The bytes from the first part whose length is no number on, against
+    /// what the type asks past the bytes with a place: `first`, a run they
+    /// stop in, and the runs `after` it. No byte here has a place, so they
+    /// are a value where the type asks no more than a full byte and every
+    /// byte is full (`lang.md` 3.5, "The length").
+    fn fit_rest(first: Option<&Asked>, after: &[Asked], rest: &[Given], offset: u64) -> Valid {
+        let asked = || first.into_iter().chain(after);
+        let no_place = || rest.first().map(|run| Why::NoPlace(run.from.clone()));
+        if let Some(address) = asked().find(|asked| asked.need == Need::Address)
+            && let Some(why) = no_place()
+        {
+            return Valid::Open(Fails {
+                path: address.path.clone(),
+                byte: None,
+                why,
+            });
         }
-        let leaf = layout.runs.iter().find_map(|asked| match asked.need {
+        let free = asked().any(|asked| asked.need == Need::Free);
+        let leaf = asked().find_map(|asked| match asked.need {
             Need::Full(leaf) => Some((leaf, asked.path.clone())),
             _ => None,
         });
-        let Some((leaf, path)) = leaf else {
-            // Every byte is padding.
-            return Valid::Yes;
-        };
-        let mut offset = Some(0u64);
-        for run in given {
+        let mut offset = Some(offset);
+        for run in rest {
             let fails = |why: Why| Fails {
-                path: path.clone(),
+                path: leaf
+                    .as_ref()
+                    .map(|(_, path)| path.clone())
+                    .unwrap_or_default(),
                 byte: offset,
                 why,
             };
-            match run.kind {
-                Kind::Number | Kind::Piece(..) | Kind::Full => {}
-                Kind::Unknown => {
-                    return Valid::Open(fails(Why::NotFull(leaf, run.from.clone())));
+            let why = match (&run.kind, &leaf) {
+                (Kind::Number | Kind::Piece(..) | Kind::Full, _) => None,
+                (Kind::Unknown, Some((leaf, _))) => {
+                    return Valid::Open(fails(Why::NotFull(*leaf, run.from.clone())));
                 }
                 // With padding in the type, an empty byte may stand there.
-                Kind::Uninit if free => {
-                    if let Some(why) = no_place() {
-                        return Valid::Open(fails(why));
-                    }
+                (Kind::Uninit, Some((leaf, _))) if !free => {
+                    return Valid::No(fails(Why::Uninit(*leaf)));
                 }
-                Kind::Uninit => return Valid::No(fails(Why::Uninit(leaf))),
+                (Kind::Unknown | Kind::Uninit, _) => no_place(),
+            };
+            if let Some(why) = why {
+                return Valid::Open(fails(why));
             }
             offset = match (offset, run.count) {
                 (Some(offset), Some(count)) => offset.checked_add(count),

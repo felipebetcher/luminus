@@ -59,12 +59,14 @@ pub(crate) fn valid_of(
 /// True when `bytes` are a value of the type `ty`, under the locals of `cx`,
 /// by the rules of `lang.md` 3.5. False when a rule fails and when nothing is
 /// decided: a type whose layout is not known, a byte that no rule reads, a
-/// length that 3.1 does not decide.
+/// length that 3.1 does not decide. `facts` are the types of the hypotheses
+/// in scope, which the goal of the length is proved under with the locals.
 pub fn valid(
     kernel: &mut Kernel,
     cx: &Context,
     ty: &Value,
     bytes: &Value,
+    facts: &[Value],
 ) -> Result<bool, Refusal> {
     let mut asked = Asked::default();
     let read = leaves(kernel, cx, ty, 0, DEPTH, &mut asked);
@@ -94,7 +96,7 @@ pub fn valid(
         most: size,
     };
     read.list(kernel, cx, bytes)?;
-    if read.unread || !read.long(kernel, cx, size)? {
+    if read.unread || !read.long(kernel, cx, facts, size)? {
         return Ok(false);
     }
     for leaf in &asked.leaves {
@@ -595,7 +597,13 @@ impl Bytes {
     /// True when the bytes are as many as the type has: `Eq(length(bytes),
     /// size(T))`, by counting where every count is a number, and by the
     /// arithmetic of 3.1 where one is not.
-    fn long(&self, kernel: &mut Kernel, cx: &Context, size: usize) -> Result<bool, Refusal> {
+    fn long(
+        &self,
+        kernel: &mut Kernel,
+        cx: &Context,
+        facts: &[Value],
+        size: usize,
+    ) -> Result<bool, Refusal> {
         let Some(rest) = &self.rest else {
             return Ok(self.cells.len() == size);
         };
@@ -616,7 +624,8 @@ impl Bytes {
         // Two numbers are equal when each is at most the other.
         let at_most = Value::new(ValueKind::TypeCon(le, vec![sum.clone(), size.clone()]));
         let at_least = Value::new(ValueKind::TypeCon(le, vec![size, sum]));
-        Ok(arith::decides(kernel, cx, &at_most)? && arith::decides(kernel, cx, &at_least)?)
+        Ok(arith::decides_under(kernel, cx, facts, &at_most)?
+            && arith::decides_under(kernel, cx, facts, &at_least)?)
     }
 
     /// True when the bytes of `leaf` are what it asks.
