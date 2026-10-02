@@ -236,3 +236,29 @@ fn a_branch_that_reads_through_a_whole_access_gives_it_back() {
         &[],
     );
 }
+
+/// A request whose address is a `match` on a value that is no constructor
+/// is answered under each case by the rule (`lang.md` 4.6). That search is
+/// not built, and the error says so (LUS9001): it is no doubt about two
+/// addresses.
+#[test]
+fn a_request_whose_address_is_a_match_is_not_built_yet() {
+    let out = refused(
+        FILE,
+        "a_request_whose_address_is_a_match_is_not_built_yet",
+        "LUS9001",
+        "pub larger = function (first: Ref(u64), second: Ref(u64), x: 0 u64, y: 0 u64,\n\
+         \x20                     left: Access(first, x, part = _), right: Access(second, y, part = _),\n\
+         \x20                     is_second: Dec(Lt(nat(x), nat(y))))\n\
+         \x20   -> (value: u64, left, right) {\n\
+         \x20   at = match is_second { .Yes { second } .No { first } };\n\
+         \x20   got = at.deref;\n\
+         \x20   (value = got)\n\
+         };\n",
+    );
+    assert!(
+        out.text.contains("write a `match` on `is_second`"),
+        "{}",
+        out.text
+    );
+}

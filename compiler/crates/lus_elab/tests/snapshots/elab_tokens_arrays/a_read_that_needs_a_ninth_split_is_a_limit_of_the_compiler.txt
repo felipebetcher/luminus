@@ -1,0 +1,7 @@
+error[LUS9006]: a goal or a request taken apart or built more than eight times: the read needs more than 8 splits on two indices: I do not know whether `nat(i0) = nat(j)`; a lemma or a test that decides it removes a split
+  --> main.lus:16:12
+   |
+16 |     back = a[j];
+   |            ^^^^
+   = goal: Full(content_at(update(update(update(update(update(update(update(update(update(replicate(n, 0), nat(i0), 0), nat(i1), 0), nat(i2), 0), nat(i3), 0), nat(i4), 0), nat(i5), 0), nat(i6), 0), nat(i7), 0), nat(i8), 0), nat(j)))
+   = indices: nat(i8) = nat(j), nat(i7) = nat(j), nat(i6) = nat(j), nat(i5) = nat(j), nat(i4) = nat(j), nat(i3) = nat(j), nat(i2) = nat(j), nat(i1) = nat(j), nat(i0) = nat(j)

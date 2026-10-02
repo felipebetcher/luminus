@@ -250,6 +250,10 @@ pub struct Scope<'a> {
     /// How a condition decided under the binders the scope was made with is
     /// written, when the caller closes its decided terms itself.
     close: Option<Close<'a>>,
+    /// The pairs of indices of a read that took more than [`MAX_SPLITS`]
+    /// splits, when one did: the caller reports the limit and not a cell
+    /// that is not full.
+    limit: Option<Vec<(Value, Value)>>,
 }
 
 /// Writes the decided term of a goal in the scope of the caller: the goal,
@@ -286,7 +290,15 @@ impl<'a> Scope<'a> {
             outer,
             outer_facts,
             close: None,
+            limit: None,
         })
+    }
+
+    /// The pairs of indices whose equality was not decided, when a read
+    /// under this scope stopped at [`MAX_SPLITS`] splits. Each pair stands
+    /// in the scope the scope was made with.
+    pub fn limit(&self) -> Option<&[(Value, Value)]> {
+        self.limit.as_deref()
     }
 
     /// The same scope, whose decided terms the caller writes.
@@ -2131,14 +2143,19 @@ pub fn full_cell(
     if let Some(v) = init_value(cx, &names, &normal.term)? {
         return Ok(Some((v, steps)));
     }
-    if normal.undecided.is_some()
-        && let Reach::Holds {
-            joined: Some(joined),
-            ..
-        } = reach(cx, scope, content, names.init)?
-        && let Some(v) = init_value(cx, &names, &joined.term)?
-    {
-        return Ok(Some((v, joined.proof)));
+    if normal.undecided.is_some() {
+        match reach(cx, scope, content, names.init)? {
+            Reach::Holds {
+                joined: Some(joined),
+                ..
+            } => {
+                if let Some(v) = init_value(cx, &names, &joined.term)? {
+                    return Ok(Some((v, joined.proof)));
+                }
+            }
+            Reach::Limit { pairs } => scope.limit = Some(pairs),
+            Reach::Holds { joined: None, .. } | Reach::Fails { .. } => {}
+        }
     }
     // The closure over the `Eq` hypotheses may give the normal form a
     // constructor the steps did not (`lang.md` 3.2).

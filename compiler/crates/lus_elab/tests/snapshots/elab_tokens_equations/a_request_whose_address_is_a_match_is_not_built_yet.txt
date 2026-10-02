@@ -1,0 +1,8 @@
+error[LUS9001]: this compiler cannot check this yet: the address `match is_second { Yes(is_second.proof: is_second.proof) with (_'4: 0 Eq(is_second, Yes)) => second, No(is_second.refutation: is_second.refutation) with (_'4: 0 Eq(is_second, No)) => first, }` is a `match`, and a request is not answered under each case yet: write a `match` on `is_second` around the statement
+ --> main.lus:9:11
+  |
+9 |     got = at.deref;
+  |           ^^^^^^^^
+  = binder: access
+  = request: match is_second { Yes(is_second.proof: is_second.proof) with (_'4: 0 Eq(is_second, Yes)) => second, No(is_second.refutation: is_second.refutation) with (_'4: 0 Eq(is_second, No)) => first, }
+  = scrutinees: is_second

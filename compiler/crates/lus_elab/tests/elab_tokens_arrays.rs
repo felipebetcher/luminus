@@ -493,3 +493,51 @@ fn two_ranges_that_start_at_numbers_nothing_relates_are_not_one_address() {
     );
     assert!(out.text.contains("left = j, right = k"), "{}", out.text);
 }
+
+/// A function that writes `count` cells at indices nothing relates to `j`
+/// and then reads the cell at `j`: the read splits once on each write.
+fn writes_then_a_read(count: usize) -> String {
+    let mut binders = String::new();
+    let mut writes = String::new();
+    for at in 0..count {
+        binders.push_str(&format!("i{at}: u64, in{at}: Lt(nat(i{at}), n), "));
+        writes.push_str(&format!("    mut a[i{at}] = 0;\n"));
+    }
+    format!(
+        "pub store = function (n: Nat, a: Ref(Array(u64, n)), access: Access(a, [0; n]),\n\
+         \x20                     {binders}j: u64, inside: Lt(nat(j), n))\n\
+         \x20   -> (got: u64, access: Access(a, _)) {{\n\
+         {writes}\
+         \x20   back = a[j];\n\
+         \x20   (got = back)\n\
+         }};\n"
+    )
+}
+
+/// A read over writes at indices that 3.1 decides neither equal to its own
+/// nor apart from it is checked under each (`lang.md` 3.1): eight writes
+/// are eight splits, and every side reads one value.
+///
+/// The kernel refuses the proof of a split, an erased `match` on `eq_nat`
+/// of the two indices, as malformed.
+#[test]
+fn a_read_over_eight_writes_at_undecided_indices_is_split_eight_times() {
+    let out = memory_lib::run(&writes_then_a_read(8));
+    assert!(out.codes.is_empty(), "{}", out.text);
+    assert!(out.dump.contains("eq_nat("), "the read is not split");
+    assert_eq!(out.kernel, vec!["Malformed at ``".to_string()]);
+}
+
+/// A ninth split is a limit of the compiler and not a cell that is not
+/// full (LUS9006, `lang.md` 3.1): the error shows the goal and the indices
+/// whose equality was not decided.
+#[test]
+fn a_read_that_needs_a_ninth_split_is_a_limit_of_the_compiler() {
+    let out = fails(
+        "a_read_that_needs_a_ninth_split_is_a_limit_of_the_compiler",
+        "LUS9006",
+        &writes_then_a_read(9),
+    );
+    assert!(out.text.contains("more than 8 splits"), "{}", out.text);
+    assert!(out.text.contains("nat(i0) = nat(j)"), "{}", out.text);
+}
