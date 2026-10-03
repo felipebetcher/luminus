@@ -23,14 +23,15 @@ case that the general code already covers is an optimization, and it comes
 after every feature works. So nothing is written on code that is to be
 replaced: what replaces it comes first.
 
-1. **Simplify.** "Structure, first" below: what is deleted or made
-   general before a feature is written on it.
+1. **Simplify.** "Structure, first" below, S1 to S5: what is deleted or
+   made general before a feature is written on it. S1 first, in every
+   crate. Then S4 and S5 by crate, with S2 and S3 in the kernel and the
+   core.
 2. **Complete.** "The text", then the groups. An item that stands on code
    of step 1 waits for it and says so; the others start at once. At most
-   two agents at once, on two crates. E1, E2 and E4 stand on nothing of
-   step 1 and run one after the other in `lus_elab` while step 1 runs in
-   the kernel and the core. E3, X, K, B and L come after the part of step
-   1 each names.
+   two agents at once, on two crates. E1 and E4 stand on nothing of step
+   1. E2 is M1 to M3 of S5 and no more. E3 waits for M4 and M5, B for the
+   one pass of S4, and X, K and L for the part of S2 each names.
 3. **Optimize.** "Optimization, last" below.
 
 "Not settled" is tried by the agent of its crate, with its group.
@@ -185,7 +186,8 @@ keys (E1), rule 3 of the search (E3).
   `t: const Array(u32, 3) = [4, 5, 6];` in a body.
 - **2.15.** A `const T` binding whose value is closed and no value form is
   LUS9001 (`function.rs:959`), so LUS2029 and LUS2030 never fire:
-  `k: const u64 = ff(a = 3);`
+  `k: const u64 = ff(a = 3);`. It is a guard of twelve lines in front of
+  a path that computes any closed term.
 - **2.15.** An operator in `value` of `memory.static` is LUS2016:
   `k: u64 = 4000; pub a = memory.static(value = const { k + 96 }, T = u64);`
 - **2.12, 2.15.** An operator in a lambda given to a key at a call is
@@ -208,6 +210,9 @@ keys (E1), rule 3 of the search (E3).
   (`mut limit = a;`, `block.rs:2037`).
 
 ## E2. `lus_elab`: tokens through blocks, `match` and `loop`
+
+The items on nesting below are one defect, and M1 to M3 of S5 are its
+cure. None is built by itself.
 
 - **2.7, 4.6.** A plain block statement that uses a token loses it:
   `{ puts(text = "a"); }; puts(text = "b");` is LUS4018.
@@ -237,6 +242,12 @@ keys (E1), rule 3 of the search (E3).
   ignored).
 
 ## E3. `lus_elab`: the search and the moves
+
+"A `Device` cut by range" waits for M4 of S5.
+
+- **4.6.** A token given by name is not cast along a proved "same
+  address", where a found one is (M5 of S5): with `left` proved to be
+  `at_offset(..)`, `take4(p = left, a = a)` is LUS2001.
 
 - **4.2, 4.6.** A `Device` cut by range is not built. With
   `pub extern REGS: Ref(Array(u64, 4));`,
@@ -289,6 +300,12 @@ keys (E1), rule 3 of the search (E3).
 - **8.** No failing case expects LUS9002 (`elab_fail.rs:155`, ignored).
 
 ## C. `lus_core`
+
+- **3.8.** `Objective` of a type that holds itself at other parameters is
+  accepted where it is false (S3): with `Pick(.Yes) = Host`, `Pick(.No) =
+  Unit` and `Loop = tracked type (b) { Here(x: Pick(b)), Next(rest:
+  Self(Flip(b))) }`, `ok: Objective(Loop(.No)) = _;` passes the checker,
+  and the kernel refuses it.
 
 - **1.2.** A function whose result is a bare `T` is tried and erased in
   silence, where it runs (`check/erased.rs:250`). The error shows only at
@@ -423,42 +440,261 @@ above, a test, or nothing. Lines are of `findings.md` at `6c1d1587`.
   nesting; an array with `update`s of stuck contents; the five entries of
   "Smaller" on printing, tuples and `abort`.
 
+## For the owner
+
+The audits met these, and none is decided here: each is a rule of the
+language, or a decision the owner made before.
+
+1. **The machine integers in the kernel.** `integers.rs` and what serves
+   it compute an instruction on literals natively, about 800 lines in the
+   kernel and as much again in the core. An instruction that carried its
+   meaning as a body over `Nat` would be unfolded and checked, and that
+   code would go. `reflection.md` 9.9 said "not in this change", and its
+   test keeps native machine integers. By "special code is an
+   optimization" it is one. Which holds?
+2. **Optimizations that are in and work.** Delete them now and bring them
+   back last, or leave them and build nothing on them? What LLVM is told
+   (`check/alias.rs` 1,072 lines and about 2,000 in the backend;
+   `binary_search` prints the same with and without); the branchless move
+   of a variant (250); the cache of the scope in the search (541); the
+   memo of `whnf` in the kernel (35) and its order of work in conversion
+   (150); `erased_by_head` of the strict evaluator (140).
+3. **Comfort that `lang.md` states as a rule**, where the explicit
+   program covers every case:
+   - the search under each case of an address that is a `match` (4.6):
+     1,190 lines, no use in `std/` or `examples/`;
+   - the measure of a loop found by the checker (2.8, 2.14): 1,200 to
+     1,500 lines, about five loops use a fuel at all;
+   - the facts of a token stated where it comes into scope (4.6):
+     `placed` is written 1,312 times in the library, and is what makes a
+     statement cost more as the scope grows. Stated when a goal names the
+     address, or by a call the program writes, it is 400 to 500 lines
+     fewer;
+   - the text of an error that is special to a goal form (700 to 900
+     lines in `holes.rs`), which an LLM reads.
+4. **Lemmas the library registers, in the place of names the compiler
+   knows.** The steps of the contents are a rewriting system keyed by 18
+   names (`lus_decide/src/cells.rs`, 2,432 lines), and the moves spell a
+   content one way with 35 more (about 700 lines), since contents are
+   compared by conversion. Lemmas marked in the library and applied by
+   3.2 would replace both. It was set aside as "hints" because 3.2 would
+   search. It is the largest piece of code special to a case.
+5. **A mark on a declaration** that says "the compiler knows this", in
+   the place of M7's table. It is new syntax.
+6. **The text form of the backend's IR.** Its reader (3,676 lines) is
+   read by tests only, 14 files and 37 programs; without it they are
+   written with the builder. Its interpreter (1,919) is tests only too,
+   and is the one thing that sees a use after free or a fact a proof got
+   wrong: it stays.
+
 ## Structure, first
 
 What is deleted or made general before a feature is written on it. None
-of it changes what a program means.
+of it changes what a program means. Five audits read the compiler for it,
+one for each of the kernel, the core, the search, the front of the
+elaborator and the backend; none ran `cargo`, so a deletion below is read
+and not yet tried. Sizes are counted lines unless they say "about".
 
-- **S1. What is left of the old language goes.** `add_u64` and its kin in
-  `hoist.rs` and `top.rs`; `Term::U64` beside `Term::Integer`, and the two
-  families of operations at 64 bits in the backend; `Builtins::ptr`, set
-  by backend tests; `lus_elab/tests/memory_lib/` with its own `memory.lus`
-  and `machine.lus`; `PiClass::Runs`, `Stuck::Cell` and
-  `CheckCode::NotBuiltYet`, made by nothing; `Ref`, `Mut`, `Const` in the
-  lexer; `check_named` in the kernel; `cell_ty`, `full_cell`, `FreeArray`,
-  `ERASED_*`. The patch on `lane/memory` (the integer names out of the
-  backend's table, unfinished) is part of it.
-- **S2. The judgments of the kernel as definitions** (`reflection.md`,
-  decided there). Step 0: `Part`, `View`, `Write`, `Region` and `Heap` are
-  data; `retype`; `Lex` is a term; the length of a list given for an array
-  is a hole the checker writes (0f, free to start now that the two
-  readings of an array are in). Step 1: the primitive `layout`, one layout
-  read by the core, the kernel and the backend; the patch on
-  `lane/backend` has it unfinished. Steps 2 to 6: `Filled`, `NoSize`,
-  `to_bytes`, `Valid`, `Kept`. It deletes `valid.rs` and `filled.rs` from
-  the kernel, 41 externs, and the kernel's reading of the prelude's laws
-  by name. Every item above on bytes, on `Valid`, on `size` or on a layout
-  is written after its step, once.
-- **S3. One walk over the formation of a type**, for `class`, `Splits`,
-  `Objective`, `depth` and "mentions", with a table for each judgment.
-  `reflection.md` 4.1 names it as the work worth doing on them. `NoMask`
-  is then a table and no walk.
-- **S4. What the checker knows by name.** `Builtins` of `lus_core` has
-  219 names of the library, about forty of them lemmas of the prelude. Not
-  tried yet: which a rule of `lang.md` asks for, and which stand for a
-  shortcut that a general rule covers. The same question is open for
-  `lus_elab` (60,000 lines; `holes.rs`, `moves.rs` and `memory.rs` are
-  15,000 of them). An audit of the two is the first task of this step,
-  and its result is a list here.
+### S1. What is left of the old language, and what is dead
+
+No dependency. Each is a deletion and a change of tests.
+
+- **The operators as builtins**: `add_u64`, `sub_u64`, `half_u64`,
+  `lt_u64`, `eq_u64`, `succ_u64`, `add_u64_checked`, `u64_type`, and the
+  library with `u64` alone. No file of `std/` or `examples/` declares one.
+  The kernel: `Machine::{Add, Sub, Half, Succ, Lt, Eq, AddChecked}` and
+  what serves them in `eval.rs`, about 140 lines. The core: the tail of
+  `machine_call` and `checked_sum` in `eval.rs`, arms in `strict.rs`,
+  `closed.rs`, `integer.rs`, `typing.rs`, `nosize.rs`, about 140 lines,
+  and the fixture libraries of `testing.rs`. The elaborator: the tail of
+  `one_operator`, `literal_half`, `extern_of`, `only_two` and the rows of
+  `top.rs`, about 200 lines.
+- **The tests that pin them.** 17 test files of `lus_elab` run over
+  `tests/memory_lib/`, a second copy of the library (811 lines) that lacks
+  `placed`, `address`, `align` and more, so they do not test what `std/`
+  runs. `lus_kernel/tests/strict.rs` builds its library on the old names
+  (96 mentions). They move to `std/`.
+- **`Term::U64` and `Value::U64` beside `Term::Integer(U64, _)`**: one
+  literal, two forms. About 97 mentions in the core, 60 lines in the
+  kernel, 16 arms in the elaborator, 15 lines in the backend.
+  `lus_elab/src/literal.rs:98` is the one maker. After the builtins above.
+- **Built by nothing, or read by nothing**: `PiClass::Runs` and
+  `Stuck::Cell` ("a function type with a `mut` parameter"),
+  `CheckCode::NotBuiltYet`, `Why::NotBuilt`, `Builtins::ptr`; the fields
+  `leak`, `offset_whole`, `array_eq` and `wf_lex` of `Builtins`;
+  `opened_record_mut`, `unifier_mut`, `resolve_head` in the elaborator;
+  `level::node_count`, `lib::former_mentions` and three methods of the
+  cache in the kernel.
+- **Only tests call it**: `check_named`, with `naming`, `with_mains` and
+  `mains: Option` (25 callers, all tests); the reading mode of the kernel
+  (`Kernel.readings`, `arith::read`, about 90 lines).
+- **The backend**: `Declared::Integer` and the eight rows `machine.u8` to
+  `machine.i64`, which never match since the library defines those types
+  (the patch on `lane/memory` has it unfinished); `IntegerRow::{Widen,
+  Narrow, NarrowChecked}`, externs the library does not have; `lower` and
+  `lower_roots`, wrappers only tests call.
+- **Stale text**: `compiler.md` 3.6 ("one walk and no IR in between",
+  `widen`, `narrow`); the doc of `Stmt::Let` in `ast.rs`; "a function type
+  with a `mut` parameter" in four files of the core; the header of
+  `rir_programs.rs`; the doubled prefix of the LUS9001 message.
+- **The documents.** No `Ptr`, twin, `Place` or lend of the old language
+  is left in `lang.md`, `rationale.md`, `std/` or `examples/` but as
+  history: the retired rows of `lang.md` section 8 and two entries of
+  `rationale.md` (124, 1264).
+
+### S2. The judgments of the kernel as definitions
+
+`reflection.md`, decided there. Its table of the kernel holds on this
+tree (28,640 lines outside tests against 28,648 stated).
+
+- Step 0: `Part`, `View`, `Write`, `Region` and `Heap` are data; `retype`;
+  `Lex` is a term; the length of a list given for an array is a hole the
+  checker writes (0f, free to start now that the two readings of an array
+  are in). After 0f the kernel calls no decision procedure: `decides` is
+  its one call into `lus_decide`.
+- Step 1: the primitive `layout`, one layout read by the core, the kernel
+  and the backend; the patch on `lane/backend` has it unfinished. With it
+  go the three layouts of the core (`arith/layout.rs`, `size_align` of
+  `valid.rs`, `in_table` of `nosize.rs`) and `table.rs` of the kernel
+  against `size::lay`.
+- Steps 2 to 6: `Filled`, `NoSize`, `to_bytes`, `Valid`, `Kept`. They
+  delete `valid.rs` and `filled.rs` from the kernel and 41 externs. To
+  try in the pilot: one walker that gives the proof term or the reason it
+  fails, so that the deciders of the core (3,044 lines) go too, in the
+  place of a decider kept beside a builder.
+- Every item on bytes, on `Valid`, on `size` or on a layout is written
+  after its step, once.
+
+### S3. One walk over the formation of a type
+
+Feasible in both checkers, each written apart. In the kernel: `Splits`,
+`Objective`, `depth` and `holds_code` are one skeleton with four tables
+(877 lines today, about 350 fewer). In the core: `depth`, `Objective`,
+`Splits` and `NoSize` (about 400 to 500 fewer). What differs is a table:
+which fields count, how answers combine, the leaves by name, the fact in
+scope. `NoMask` is then one more table. `class` stays apart in both: it
+is a formula over the parameters of a former, and needs no limit.
+
+The walks disagree today on the rule for a type that holds itself, and it
+is a fault: the core's `Objective` does not compare the parameters, so it
+accepts `Objective(Loop(.No))` where `Next(rest: Self(Flip(b)))` reaches a
+`Host` (the kernel refuses it, LUS7001). The kernel's `holds_code`
+compares only the former too; no case was built. One walk has one rule.
+
+### S4. One mechanism where copies stand
+
+No change of the language. In each crate, in this order.
+
+- **The backend.**
+  1. Lower in one pass. Every body is walked twice today: a plan that
+     records a tape of facts, then an emission that replays it, because
+     the builder of a function holds the program. About 700 to 1,000
+     lines of `body.rs` and 400 of `externs.rs`. First: every construct
+     written on the body of today is written twice.
+  2. A row finds its operands as "the n-th binder in the program", as
+     the rows of the integers do; `arity` and about 100 written positions
+     go. `Free`, `FreeArray` and `FreeLibc` are then one row.
+  3. One walk over a type for its leaves and its layout
+     (`lower/leaves.rs` has two, about 150 to 200 lines), before step 1
+     of S2, so that one walk is compared.
+  4. `ERASED_MATCH` and `ERASED_READ` are a variant, not a message
+     compared by text. `run` and `build_with` of the driver share their
+     steps.
+- **The kernel.**
+  1. `root.rs`, `statics.rs` and `devices.rs` are three copies of one
+     rule, what `main` holds and may leave (about 200 lines).
+  2. `nat_op`, `int_op` and `int_sub` have arms of their own in
+     `arith.rs`; each is a `match` on a closed `op` that the general path
+     unfolds (about 45 lines; the same 30 in the core).
+  3. The search for the parameter that decreases (`ending.rs`, about 130
+     lines and a limit) goes: the checker says which, the kernel checks
+     that one.
+  4. `marks.rs` and `atomic.rs` each open a branch and read a type their
+     own way; three helpers shared (about 250 lines). `marks` is what
+     linearity rests on: its mutants stay green.
+  5. The cut and the mend of a `Device` copy those of an `Access` (about
+     95 lines). The terms of a former are walked in four places. The
+     depth guard is written three times.
+- **The core.**
+  1. The children of a term, with the binders under each: about 14 files
+     match every form of a term by hand, and `strict.rs` has the function
+     as a private one. Exported, it is read by the elaborator too (about
+     300 to 600 lines).
+  2. Then one closure over "the body mentions" for the four tables that
+     compute one (`ends`, `action`, `closed`, the kinds of `erased`), and
+     one reading of the kind of a function type for the three that walk
+     it (about 150 lines each).
+  3. "The externs that compute" is one list, not three.
+  4. A name of the library that is missing is an error when the library
+     is read, not a rule that does not fire (about 40 sites).
+- **The search of the elaborator.**
+  1. The cut, the mend and the pieces of a `Device` are those of an
+     `Access` with one parameter (about 300 to 400 lines).
+  2. `Access` enters the table that serves `Alloc`, `Stake`, `Device` and
+     `Seen` for a split and a join; `Halve` is a `Split` (about 150 to
+     200 lines).
+  3. "Forget" and "open" are kinds of a move: one channel that stops a
+     statement and writes something, not three (about 120 to 180 lines).
+  4. `facts::Declared` repeats six names of `Builtins`.
+- **The front of the elaborator.**
+  1. The names a pattern binds are computed in six places, Tarjan's
+     components in three, a walk of the syntax tree by hand in ten, `as`
+     in three branches of `matching.rs` (about 430 lines together).
+  2. A statement whose value is one `+`, `-` or `/` has a path of its
+     own, and `*`, `%` and the others do not, by a comment the old
+     language left (about 60 lines).
+  3. Three tables say "this expression is bound already"; `loop_pass`
+     builds its states in three loops that differ by a tag.
+
+### S5. The mechanisms that are missing
+
+Each replaces several cases, and closes items of the groups above.
+
+- **M1. A `match`, a `loop` or a block inside an expression is bound in
+  front of its statement**, by the signal a call that is no term already
+  raises, with the expected type carried to it. Today three mechanisms
+  stand side by side (`hoist.rs` for calls; `in_front` for a construct
+  that is the whole value of a statement; `nested_in_front`, which
+  recovers from a LUS9001 it tells by the end of its message), with a
+  side channel of six tables. About 750 lines go and 100 to 150 come. It
+  is every item of E2 on nesting: none is built before it. A plain block
+  goes through it as a `match` of one branch, which is what 2.7 says a
+  block is, and that closes "a plain block loses its token". No pass that
+  rewrites the syntax first: a literal has no default type (decision 10),
+  so the construct is bound where its type is known.
+- **M2. What a body writes is read off its syntax**, not found by
+  elaborating it and taking it back. No local is shadowed (2.7), so the
+  set is exact. Today a `match` in a `match` is elaborated twice at each
+  level: nested fourteen deep it takes 19 to 24 s, with or without a
+  write. Before M1. The tokens that leave a construct are still found by
+  elaboration, so the cost stays where they are asked.
+- **M3. One retry at the statement.** A statement is wrapped by seven
+  layers, each with a signal of its own to undo and write (`Bind`, the
+  end of a message, `Move`, `Open`, `Forget`). One kind of retry, one
+  handler. It is the shape M1 needs.
+- **M4. One path of an address**: a root and steps (a field, a cell, a
+  range, bytes), over which a request is answered by the token above it,
+  cut down, or by the tokens below, mended. Today four pieces of code
+  share nothing: `Access` by field, `Device` by field, `Access` by range
+  and cell, `Frozen` by field and cell (about 1,800 lines). "A `Device`
+  cut by range" of E3 would be a fifth, of about 700. After step 0 of S2.
+- **M5. A token given by name is cast as a found one is.** The search
+  casts a token along a proof that two addresses are the same; a token
+  the program names goes through unification only and is LUS2001. So the
+  explicit language is weaker than the search today, against "the search
+  writes what the program could write". The unifier asks the same
+  question at an address and at a part (about 40 lines, and the arm of
+  the search for it goes).
+- **M6. `[e; n]` as a loop of `n` stores, `memset` where the bytes are
+  one, and an array value above a size held in a slot and moved by
+  `memcpy`.** Only the unrolled form is built, to 4,096 leaves. It stays
+  for a small array in a state that a tail call carries. After the one
+  pass of S4.
+- **M7. One table of the names of the library.** Today `note_builtin` of
+  `top.rs` (218 arms), the constructors of `inductive.rs` (50), three
+  more lists by name in the elaborator, the rows of the backend by file
+  and name (72 strings, with no root) and the kernel's table say the same
+  names. One table in the core, which the others read by id.
 
 ## Optimization, last
 
@@ -478,6 +714,11 @@ for comfort.
   `const`: LUS9002 (`const { big * 4294967295 }`). A local
   `Array(u64, 100000)` bound to a repeat: LUS7001, a limit of the kernel.
   The 64 moves of a statement and the eight builds of a request.
+- **What is in already** and is only for time: the list of "For the
+  owner", 2. Beside it: a checkpoint of the elaborator clones the whole
+  unifier; a move elaborates its statement again, up to 64 times; the
+  closure of 3.2 is read twice where the first reading fails; `half` has
+  a rule of its own in both checkers where it is `div(n, 2)`.
 - **What 3.1 reads natively.** A function the library can state by a
   lemma is not added to 3.1 before this point.
 - **What LLVM is told** beyond what is built: `nonnull` on a returned
