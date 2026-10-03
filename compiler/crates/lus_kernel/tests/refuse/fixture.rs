@@ -72,8 +72,8 @@ pub struct Fx {
     pub lex: TypeConId,
     /// `NoSize`, an axiom.
     pub no_size: GlobalId,
-    /// `Token`, a declared `1 Type` not in the backend's table: it has no
-    /// size.
+    /// `Token`, a `1 type` with no constructor: a value of it is used once,
+    /// and it has no size.
     pub token: GlobalId,
     /// `u64`, a declared `* Type` in the backend's table: it has a size.
     pub u64: GlobalId,
@@ -258,11 +258,19 @@ impl Fx {
         order.push(no_size);
         erased.push(false);
 
-        // extern Token: 1 Type;
+        // Token = 1 type { };
+        let token_type = b.declare_type_of("Token", &[], &[], Some(Class::One));
         let sort = b.sort_of(SortClass::One);
-        let token = b.declare("Token", sort);
+        let body = b.type_con(token_type);
+        let token = b.declare_global(
+            "Token",
+            sort,
+            Some(body),
+            Unfold::Transparent,
+            GlobalKind::Def,
+        );
         order.push(token);
-        erased.push(false);
+        erased.push(true);
 
         // extern u64: * Type;
         let sort = b.sort_of(SortClass::Many);

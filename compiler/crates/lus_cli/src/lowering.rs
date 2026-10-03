@@ -634,4 +634,43 @@ pub flip = function (b: Bit) -> Bit {
         );
         assert_eq!(c_signature(&second), "(i64, code, struct ?2, variant ?1)");
     }
+
+    /// The kernel keeps its own list of the declared types of the backend's
+    /// table (`lang.md` section 5), and checks LUS6009 again from it. Over
+    /// every declaration of the library the two say the same, and every
+    /// entry of the kernel's list is a type of the library that the
+    /// backend's table holds.
+    #[test]
+    fn the_kernel_and_the_backend_hold_the_same_declared_types() {
+        let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../std");
+        let path = std.to_string_lossy().into_owned();
+        let session = crate::session_of(&[("std".to_string(), path.clone())], &[path]);
+        let run = lus_elab::elaborate(&session);
+        let cx = run.ctx().cx();
+        let signature = cx.signature();
+        let names = crate::build::qualified_names(&session, &run);
+        for entry in lus_kernel::table::table(signature) {
+            let id = entry.expect("every type of the kernel's list is in the library");
+            assert!(
+                lus_backend::lower::leaves::in_table(cx, id, &names(id)),
+                "{}",
+                names(id)
+            );
+        }
+        let mut declared = 0;
+        for index in 0..signature.global_count() {
+            let id = GlobalId::new(index);
+            if signature.global(id).map(|decl| decl.kind) != Some(GlobalKind::Extern) {
+                continue;
+            }
+            declared += 1;
+            assert_eq!(
+                lus_kernel::table::in_table(signature, id),
+                lus_backend::lower::leaves::in_table(cx, id, &names(id)),
+                "{}",
+                names(id)
+            );
+        }
+        assert!(declared > 0);
+    }
 }

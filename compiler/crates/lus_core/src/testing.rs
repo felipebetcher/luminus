@@ -1020,7 +1020,7 @@ pub struct Tokens {
     pub b: Builder,
     /// `u64`, declared `* Type`.
     pub u64_ty: TermId,
-    /// `Thread`, declared `1 Type`: a resource.
+    /// `Thread`, declared `1 Type`, the type of the table: a resource.
     pub thread_ty: TermId,
     /// `Heap`, declared `tracked Type`: a token.
     pub heap_ty: TermId,
@@ -1082,6 +1082,9 @@ impl Tokens {
         let one = b.sort_of(SortClass::One);
         let thread_id = b.declare("Thread", one);
         let thread_ty = b.global(thread_id);
+        // A declared `1 Type` is a type of the backend's table (`lang.md`
+        // 2.2): `Thread` is one.
+        b.signature.builtins_mut().thread = Some(thread_id);
         let tracked = b.sort_of(SortClass::Tracked);
         let heap_id = b.declare("Heap", tracked);
         let heap_ty = b.global(heap_id);

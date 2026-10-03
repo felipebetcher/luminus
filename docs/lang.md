@@ -7918,10 +7918,10 @@ definition and every tracked function. After that:
   holds itself at a larger type, `Nest(T)` holding `Nest(Pair(T))`: its
   layout would never end. A declared type of class `*` or `1` has the layout
   the backend's table gives it (section 2.2): `Integer`, `Byte`, `Ref`,
-  `Array` and `Thread` are in it, and `Str` is in it with no size of
-  its own. This is also what lets `cast` compile to its argument: `Family(from)`
-  and `Family(to)` have the same layout, because a layout cannot depend on
-  an erased value;
+  `Array`, `Unaligned` and `Thread` are in it, and `Str` is in it with no
+  size of its own. No other declared type is in it. This is also what lets
+  `cast` compile to its argument: `Family(from)` and `Family(to)` have the
+  same layout, because a layout cannot depend on an erased value;
 - `match` is a jump on the tag. A `match` on a key compiles to the branch
   taken, since the key is closed in the instance. A `match` that rule 5 of
   1.3 allows on a value that is not in the program compiles to its branch,

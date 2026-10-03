@@ -201,7 +201,7 @@ fn a_block_is_cleared_by_forgetting_each_full_cell() {
 fn an_empty_array_is_spread_into_its_cells_and_gathered() {
     let out = passes(
         "an_empty_array_is_spread_into_its_cells_and_gathered",
-        "pub extern Handle: 1 Type;\n\
+        "pub Handle = 1 type { Handle(fd: u64) };\n\
          pub extern look: function (at: Ref(Array(Handle, 2)), access: Access(at, [.Uninit; 2])) -> (access);\n\
          pub both = function (state: Heap) -> (state) {\n\
          \x20   .Some(value = (at = buf)) = memory.alloc(T = Array(Handle, 2)).made else {\n\
