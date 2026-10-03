@@ -1049,9 +1049,10 @@ impl Run<'_, '_> {
     // ---- asking 3.1 --------------------------------------------------------------
 
     /// A decided term of `goal` in scope, or `None` when 3.1 does not decide
-    /// it. The `length` of a content in the goal is normalized first, and the
-    /// equation each normalization proves is one more hypothesis, since 3.1
-    /// reads `length(contents(items))` and `length(items)` as two atoms.
+    /// it. The `length` of a content in the goal and in the hypotheses is
+    /// normalized first, and the equation each normalization proves is one
+    /// more hypothesis, since 3.1 reads `length(contents(items))` and
+    /// `length(items)` as two atoms.
     ///
     /// Under a split, a goal that holds without the hypotheses of the splits
     /// is decided without them: its term is then the same on every side, so
@@ -1091,6 +1092,12 @@ impl Run<'_, '_> {
         }
         let mut lengths = Vec::new();
         self.lengths_in(goal, &mut lengths, 0)?;
+        // A hypothesis reads a length too: `length(contents(items))` in a
+        // fact is `length(items)` in the goal only once both are normalized.
+        let stated: Vec<Value> = hypotheses.iter().map(|(_, ty)| ty.clone()).collect();
+        for ty in &stated {
+            self.lengths_in(ty, &mut lengths, 0)?;
+        }
         for length in lengths {
             let normal =
                 normalize_at(self.cx, self.scope, &length, self.nesting.saturating_add(1))?;
