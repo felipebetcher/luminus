@@ -902,29 +902,32 @@ fn whole() -> Value {
 }
 
 /// True when an access at `part` to `bytes` may become the access to a cell
-/// of `ty`, by the rule `Kept` of `lang.md` 3.5. At part 1 it may. Below it
-/// the bytes are the bytes of the value they make: `to_bytes(value)` with
-/// `value: ty`, or bytes read at the layout of `ty` where each byte of an
-/// integer is a number, each byte of padding is `.Uninit`, and the rest is
-/// read as `Valid` reads it, but for the bound of an address, which `Valid`
-/// asks. Past a stretch whose count is no number no byte has a place: the
-/// type has no padding there, and a byte of an integer there is a number.
+/// of `ty`, by the rule `Kept` of `lang.md` 3.5. The move writes no byte,
+/// so the bytes are those of the value they make: `to_bytes(value)` with
+/// `value: ty` filled, or bytes read at the layout of `ty` where each byte
+/// of an integer is a number, at any part, and the rest is read as `Valid`
+/// reads it, but for the bound of an address, which `Valid` asks. Below
+/// part 1 each byte of padding is `.Uninit` too: another holder keeps the
+/// bytes. Past a stretch whose count is no number no byte has a place: a
+/// byte of an integer there is a number, and below part 1 the type has no
+/// padding there.
 pub fn kept(
     kernel: &mut Kernel,
     cx: &Context,
     (ty, bytes, part): (&Value, &Value, &Value),
     facts: &[Value],
 ) -> Result<bool, Refusal> {
-    if conv(kernel, cx.depth(), part, &whole())? {
-        return Ok(true);
-    }
     let to_bytes = kernel.signature.builtins().to_bytes;
     let written = whnf_to(kernel, bytes, &[to_bytes])?;
-    if let Some((_, [of, _])) = call_of(&written, &[to_bytes])
+    // A value with an empty cell in it may have the bytes of another.
+    if let Some((_, [of, value])) = call_of(&written, &[to_bytes])
         && conv(kernel, cx.depth(), of, ty)?
+        && crate::filled::filled(kernel, cx, ty, value, facts)?
     {
         return Ok(true);
     }
+    // A part is below 1 unless it is 1 by conversion.
+    let below = !conv(kernel, cx.depth(), part, &whole())?;
     let mut asked = Asked::default();
     if !leaves(kernel, cx, ty, 0, DEPTH, &mut asked)? {
         return Ok(false);
@@ -948,9 +951,10 @@ pub fn kept(
             return Ok(false);
         }
     }
-    // A byte no leaf reads is padding: `.Uninit`, and with a place.
+    // A byte no leaf reads is padding. At part 1 it is forgotten; below it
+    // it is `.Uninit`, and with a place.
     for (at, mark) in covered.iter().enumerate() {
-        if !*mark && !matches!(read.cells.get(at), Some(Cell::Empty)) {
+        if below && !*mark && !matches!(read.cells.get(at), Some(Cell::Empty)) {
             return Ok(false);
         }
     }

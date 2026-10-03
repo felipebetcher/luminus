@@ -1177,3 +1177,64 @@ fn the_cells_after_a_replicate_in_the_first_part_of_an_array_are_read() {
         "bytes.to_bytes(append([.Init(a); 2], [.Init(a); 2]), T = Array(u8, 4))",
     );
 }
+
+/// The move writes no byte: a `u64` cell made over the pieces of an address
+/// keeps the pieces, and its bytes would be read as numbers after, by
+/// `as_full_bytes`. So it is refused at part 1 too (`lang.md` 3.5, `Kept`).
+#[test]
+fn the_pieces_of_an_address_make_no_integer_cell_at_part_one() {
+    let out = run(&format!(
+        "pub made = function (raw: Ref(Array(Byte, 8)), at: Ref(u64),\n\
+         \x20                     aligned: memory.Aligned(u64, raw),\n\
+         \x20                     access: Access(raw, {}))\n\
+         \x20   -> (item: 0 u64, cell: Access(bytes.value_at(raw, T = u64), item)) {{\n\
+         \x20   (cell) = bytes.as_value(raw, T = u64, aligned = aligned, access = access);\n\
+         \x20   (cell)\n\
+         }};\n",
+        pieces(0, 1)
+    ));
+    assert_eq!(out.codes, vec!["LUS3005".to_string()], "{}", out.text);
+    assert!(
+        out.text.contains("`Valid` or `Kept` fails")
+            && out.text.contains("byte 0 is a piece of an address"),
+        "{}",
+        out.text
+    );
+    // Over numbers the cell is made, at part 1 and below.
+    let out = run(
+        "pub made = function (raw: Ref(Array(Byte, 8)), p: memory.Part,\n\
+         \x20                     aligned: memory.Aligned(u64, raw),\n\
+         \x20                     access: Access(raw, [.Init(bytes.number(n = 0)); 8], p))\n\
+         \x20   -> (item: 0 u64, cell: Access(bytes.value_at(raw, T = u64), item, p)) {\n\
+         \x20   (cell) = bytes.as_value(raw, T = u64, part = p, aligned = aligned, access = access);\n\
+         \x20   (cell)\n\
+         };\n",
+    );
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+}
+
+/// `[.Uninit]` and `[.Init([.Uninit])]` at `Array(Array(u8, 1), 1)` are one
+/// byte `.Uninit`: the bytes of a value are that value where it is filled
+/// only, at any part. Two halves of one access would otherwise make a cell
+/// of each, and `agree` equate them.
+#[test]
+fn the_bytes_of_a_value_are_kept_as_it_where_it_is_filled() {
+    for part in ["p", "1"] {
+        let out = run(&format!(
+            "pub proof = function (p: memory.Part)\n\
+             \x20   -> bytes.Kept(Array(Array(u8, 1), 1),\n\
+             \x20                 bytes.to_bytes([.Init([.Uninit])], T = Array(Array(u8, 1), 1)), {part})\n\
+             \x20   {{ _ }};\n"
+        ));
+        assert_eq!(out.codes, vec!["LUS3005".to_string()], "{}", out.text);
+    }
+    let out = run("pub proof = function (p: memory.Part, a: u8)\n\
+         \x20   -> bytes.Kept(Array(Array(u8, 1), 1),\n\
+         \x20                 bytes.to_bytes([.Init([.Init(a)])], T = Array(Array(u8, 1), 1)), p)\n\
+         \x20   { _ };\n\
+         pub said = function (p: memory.Part, rows: Array(Array(u8, 1), 1), filled: Filled(rows))\n\
+         \x20   -> bytes.Kept(Array(Array(u8, 1), 1), bytes.to_bytes(rows), p) { _ };\n");
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+}

@@ -1,7 +1,7 @@
 error[LUS4019]: an access is not whole: `access` asks `rows` as its bytes, and its access is below part 1: the value it holds is not known to be full all the way down, and an array inside it may have an empty cell: 1/2 is here
-  --> main.lus:16:5
+  --> main.lus:17:5
    |
-16 |     (raw = bytes.bytes_of(at = rows))
+17 |     (raw = bytes.bytes_of(at = rows))
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = binder: access
    = part: 1/2

@@ -1916,10 +1916,11 @@ impl Decide<'_> {
         )?))
     }
 
-    /// A goal `Kept(T, bytes, part)` (`lang.md` 3.5): at part 1 it holds,
-    /// and below it the bytes are read as `Valid` reads them, with a number
-    /// asked of each byte of an integer and `.Uninit` of each byte of
-    /// padding. A fact in scope that is the goal is the proof.
+    /// A goal `Kept(T, bytes, part)` (`lang.md` 3.5): the bytes of a filled
+    /// value of `T` hold it, and other bytes are read as `Valid` reads them,
+    /// with a number asked of each byte of an integer, and below part 1
+    /// `.Uninit` of each byte of padding. A fact in scope that is the goal
+    /// is the proof, and the facts that say a value is filled are read.
     fn kept_hole(
         &self,
         cx: &mut Cx,
@@ -1947,9 +1948,17 @@ impl Decide<'_> {
                 )?));
             }
         }
+        let mut filled_facts = Vec::new();
+        let mut known = Vec::new();
+        for fact in &scope.facts {
+            if let Some(said) = known_of(cx, scope.depth, &fact.ty, 0)? {
+                filled_facts.push(fact.term);
+                known.push(said);
+            }
+        }
         let locals = lus_core::class::Locals::Types(&scope.types);
         let mut held = Vec::new();
-        let mut read = kept(cx, levels, locals, (ty, bytes, part), false)?;
+        let mut read = kept(cx, levels, locals, (ty, bytes, part), false, &known)?;
         if let Valid::Length(length) = &read {
             let goal = match length_goal(cx, length)? {
                 Some(goal) => goal,
@@ -1960,10 +1969,11 @@ impl Decide<'_> {
                 Err(why) => return Ok(Err(self.length_error(cx, scope, (ty, bytes), *why)?)),
             }
             let locals = lus_core::class::Locals::Types(&scope.types);
-            read = kept(cx, levels, locals, (ty, bytes, part), true)?;
+            read = kept(cx, levels, locals, (ty, bytes, part), true, &known)?;
         }
         let (decided, fails) = match read {
             Valid::Yes | Valid::Bounds(_) => {
+                held.extend(filled_facts);
                 return Ok(Ok(decided_meta(cx, scope, closed, &held, Evidence::Kept)?));
             }
             Valid::No(fails) => (true, fails),
@@ -2215,17 +2225,20 @@ impl Decide<'_> {
                     Found::NotKnown => "is not known to be `.Uninit`",
                     _ => "is full",
                 };
-                format!("{byte} {is}, and it is padding{stands}: the value has no byte there")
+                format!(
+                    "{byte} {is}, and it is padding{stands}: the value has no byte there, \
+                     and below part 1 another holder keeps the bytes"
+                )
             }
         };
         let message = match (kept, decided) {
             (true, true) => format!(
-                "below part 1 these bytes are not the bytes of the value of `{shown}` they \
-                 make, and another holder keeps them: {why}"
+                "these bytes are not the bytes of the value of `{shown}` they make, and the \
+                 cell keeps them: {why}"
             ),
             (true, false) => format!(
-                "below part 1 these bytes are not known to be the bytes of the value of \
-                 `{shown}` they make, and another holder keeps them: {why}"
+                "these bytes are not known to be the bytes of the value of `{shown}` they \
+                 make, and the cell keeps them: {why}"
             ),
             (false, true) => format!("these bytes are no value of `{shown}`: {why}"),
             (false, false) => {

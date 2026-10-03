@@ -20,8 +20,8 @@ extern from_bytes erased : 0 function (T: Type, bytes: List(Content(Byte)), vali
 roles from_bytes(T implicit, bytes implicit, valid positional)
 extern Kept : function (T: Type, bytes: List(Content(Byte)), part: Part) -> 0 Type
 roles Kept(T positional, bytes positional, part positional)
-extern from_to_bytes erased : function (T: Type, item: T, valid: Valid(T, to_bytes(T, item))) -> Eq(T, from_bytes(T, to_bytes(T, item), valid), item)
-roles from_to_bytes(T implicit, item implicit, valid positional)
+extern from_to_bytes erased : function (T: Type, item: T, filled: Filled(T, item), valid: Valid(T, to_bytes(T, item))) -> Eq(T, from_bytes(T, to_bytes(T, item), valid), item)
+roles from_to_bytes(T implicit, item implicit, filled positional, valid positional)
 extern bytes_of : function (T: Type, at: Ref(T)) -> Ref(Array(Byte, size(T)))
 roles bytes_of(T implicit, at named)
 extern value_at : function (T: Type, raw: Ref(Array(Byte, size(T)))) -> Ref(T)
