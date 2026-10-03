@@ -327,6 +327,9 @@ impl Conversion<'_> {
     /// unfolding anything: the rules below decide what to unfold and when.
     fn values(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
         let at = at.deeper()?;
+        if same_variable(left, right) {
+            return Ok(Conv::Equal);
+        }
         let left = force_at_with(self.cx, left.clone(), at.rec, Unfolding::No)?;
         let right = force_at_with(self.cx, right.clone(), at.rec, Unfolding::No)?;
 
@@ -1462,6 +1465,19 @@ pub fn decided_goal(
     }
 }
 
+/// One variable with nothing applied is the same value as itself, whatever
+/// it is defined as. Forcing it first would compare its definition with
+/// itself, and a definition holds a `match` whose environment is compared
+/// entry by entry: where that environment holds the variable itself, the
+/// comparison would never end.
+fn same_variable(left: &Value, right: &Value) -> bool {
+    matches!(
+        (left, right),
+        (Value::Rigid(Head::Var(one), one_spine), Value::Rigid(Head::Var(two), two_spine))
+            if one == two && one_spine.is_empty() && two_spine.is_empty()
+    )
+}
+
 /// True when two glued calls may be compared without unfolding. Two calls of
 /// one global are; so are two calls of local functions, whether or not they
 /// are the same one, because a local function is compared by what it holds and
@@ -1682,6 +1698,27 @@ mod tests {
             MAX_DEPTH,
         );
         assert_eq!(answer.err(), Some(CoreError::TooDeep));
+    }
+
+    /// A local defined as a `match` that is stuck, whose environment holds
+    /// the local itself, as a value evaluated under its own binding does. It
+    /// is the same as itself with no look at its definition: comparing the
+    /// definitions would compare the environments, and so the local again,
+    /// with no end.
+    #[test]
+    fn a_local_whose_definition_holds_itself_is_the_same_as_itself() {
+        let mut cx = Cx::default();
+        let mut levels = LevelGraph::new();
+        let env = Env::empty().push(Value::var(Lvl(0)));
+        let stuck = Value::Rigid(Head::Var(Lvl(1)), vec![Elim::Match(MatchId::new(0), env)]);
+        cx.push_def(Lvl(0), stuck);
+        let at = ConvAt {
+            depth: Lvl(2),
+            ..top()
+        };
+        let local = Value::var(Lvl(0));
+        let answer = convert(&mut cx, &mut levels, at, &local, &local, &mut NoSolving);
+        assert!(matches!(answer, Ok(Conv::Equal)), "{answer:?}");
     }
 
     #[test]
