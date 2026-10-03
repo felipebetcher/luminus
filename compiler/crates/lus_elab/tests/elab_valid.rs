@@ -860,6 +860,19 @@ fn the_bytes_of_an_array_whose_cells_are_full_are_full() {
     );
 }
 
+/// `contents` of a list is full, but where more of the array follows it,
+/// nothing says how many cells it gives: no cell after it has a place, and
+/// nothing is known of them. Here the last cell is `.Uninit`.
+#[test]
+fn the_cells_after_contents_in_the_first_part_of_an_array_are_not_known() {
+    refused(
+        "values: List(u8), long: Eq(length(values), 3)",
+        "u32",
+        "bytes.to_bytes(append(contents(values), [.Uninit]), T = Array(u8, 4))",
+        &["is not known to be full"],
+    );
+}
+
 /// An address that a value holds in a field has no term that names it, so
 /// it is read at a type no larger than the one it points to and at no
 /// other.
@@ -1135,5 +1148,32 @@ fn an_erased_field_of_a_value_has_no_bytes() {
         "n: u8, small: Lt(nat(n), 10)",
         "(tag: u64, n: u8)",
         "bytes.to_bytes(Checked.Sure(n, small = small))",
+    );
+}
+
+// ---- `Kept` -------------------------------------------------------------------
+
+/// Below part 1 a byte of an integer is a number, whether or not its value
+/// is known (`lang.md` 3.5, `Kept`). A byte that nothing says is a number may
+/// be a piece of an address, and is not.
+#[test]
+fn a_number_not_known_is_kept_below_part_one() {
+    let out = run("pub proof = function (p: memory.Part, n: u8)\n\
+         \x20   -> bytes.Kept(u8, [.Init(bytes.number(n))], p) { _ };\n");
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+    let out = run("pub proof = function (p: memory.Part, b: Byte)\n\
+         \x20   -> bytes.Kept(u8, [.Init(b)], p) { _ };\n");
+    assert_eq!(out.codes, vec!["LUS3005".to_string()], "{}", out.text);
+}
+
+/// A `replicate` of a count that is a number has a known length: the cells
+/// after it have their place, and are read there.
+#[test]
+fn the_cells_after_a_replicate_in_the_first_part_of_an_array_are_read() {
+    accepted(
+        "a: u8",
+        "u32",
+        "bytes.to_bytes(append([.Init(a); 2], [.Init(a); 2]), T = Array(u8, 4))",
     );
 }

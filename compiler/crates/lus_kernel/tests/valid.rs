@@ -942,3 +942,49 @@ fn a_full_byte_of_padding_is_kept_at_part_one_only() {
     let bytes = fx.list(&cells);
     assert_eq!(fx.keeps(ty, bytes, half), Ok(true));
 }
+
+/// A number whose value is not known is a number all the same: the bytes of
+/// the integer it makes are those numbers (`lang.md` 3.5, `Kept`).
+#[test]
+fn a_number_not_known_is_kept_as_a_byte_of_an_integer() {
+    let mut fx = Fx::new();
+    let half = fx.m.b.part(1, 2);
+    let x = fx.m.b.declare("x", fx.m.u64_ty);
+    let x = fx.m.b.global(x);
+    let head = fx.m.b.global(fx.number);
+    let byte = fx.m.b.app(head, &[x]);
+    let cell = fx.m.init_of(fx.byte_ty, byte);
+    let bytes = fx.run(cell, 8);
+    fx.yes(fx.m.u64_ty, bytes);
+    assert_eq!(fx.keeps(fx.m.u64_ty, bytes, half), Ok(true));
+}
+
+/// `contents(words)` is full, but where it is the first part of a list
+/// nothing says how many cells it gives: the cells after it have no place,
+/// and nothing is known of them (`lang.md` 3.5, "The bytes of an array").
+/// Here the last cell is `.Uninit`.
+#[test]
+fn the_cells_after_contents_of_no_known_length_are_not_known() {
+    let mut fx = Fx::new();
+    let two = fx.m.b.nat_lit(2);
+    let word = fx.m.u64_ty;
+    let ty = fx.m.b.array(word, two);
+    let words = fx.m.list_of(word);
+    let words = fx.m.b.declare("words", words);
+    let words = fx.m.b.global(words);
+    let cells = fx.m.cells_of(word, words);
+    let pair = fx.two_words();
+    let half = fx.m.b.part(1, 2);
+    // Alone, `contents(words)` is every cell of the array.
+    let bytes = fx.bytes_of(ty, cells);
+    fx.yes(pair, bytes);
+    assert_eq!(fx.keeps(pair, bytes, half), Ok(true));
+    let empty = fx.m.uninit_of(word);
+    let cell = fx.m.cell_of(word);
+    let last = fx.m.list_ctors(cell, &[empty]);
+    let head = fx.m.b.global(fx.append);
+    let holed = fx.m.b.app(head, &[cell, cells, last]);
+    let bytes = fx.bytes_of(ty, holed);
+    fx.no(pair, bytes);
+    assert_eq!(fx.keeps(pair, bytes, half), Ok(false));
+}

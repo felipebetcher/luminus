@@ -1436,7 +1436,7 @@ impl Judge<'_> {
                 size => laid.size.checked_div(size).unwrap_or(0),
             };
             let cell = (&elem, &each);
-            return self.cells_runs(cell, value.clone(), &mut left, from, into, next);
+            return self.cells_runs(cell, value.clone(), (&mut left, true), from, into, next);
         }
         match (&forced, &made) {
             // A value that is written out is read field by field.
@@ -1554,13 +1554,14 @@ impl Judge<'_> {
     /// the type `cell.0` whose layout is `cell.1` (`lang.md` 2.10, 3.5): a
     /// cell `.Init(x)` is the bytes of `x`, a cell `.Uninit` is as many
     /// `.Uninit` bytes as the type has, and of a cell that is not written
-    /// nothing is known. `left` is how many cells are still to read. False
-    /// when a part of them is read by no rule.
+    /// nothing is known. `left` is how many cells are still to read, and
+    /// `last` holds where nothing follows `list` in the array. False when a
+    /// part of them is read by no rule.
     fn cells_runs(
         &mut self,
         cell: (&Value, &Layout),
         list: Value,
-        left: &mut u64,
+        (left, last): (&mut u64, bool),
         from: &Value,
         into: &mut Vec<Given>,
         rec: u32,
@@ -1588,6 +1589,10 @@ impl Judge<'_> {
             if let Some((id, args)) = call_of(&folded) {
                 match args {
                     // Every cell is full, of a value that is not named.
+                    // Where more of the array follows, nothing says how
+                    // many they are, so no cell from here on has a place
+                    // (`lang.md` 3.5).
+                    [_, _] if builtins.contents == Some(id) && !last => break,
                     [_, _] if builtins.contents == Some(id) => {
                         for _ in 0..(*left).min(MAX_RUNS as u64) {
                             for asked in &each.runs {
@@ -1604,7 +1609,7 @@ impl Judge<'_> {
                         break;
                     }
                     [_, first, second] if builtins.append == Some(id) => {
-                        if !self.cells_runs(cell, first.clone(), left, from, into, next)? {
+                        if !self.cells_runs(cell, first.clone(), (left, false), from, into, next)? {
                             return Ok(false);
                         }
                         list = second.clone();
@@ -1635,6 +1640,10 @@ impl Judge<'_> {
                             }
                         }
                         *left = left.saturating_sub(count);
+                        // Its length is known: what follows has a place.
+                        if !last {
+                            return Ok(true);
+                        }
                         break;
                     }
                     _ => {}

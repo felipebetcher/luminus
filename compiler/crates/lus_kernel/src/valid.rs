@@ -1131,7 +1131,17 @@ fn bytes_of_value(
             return Ok(None);
         };
         let mut cells = Vec::with_capacity(size);
-        if each > 0 && !cells_of(kernel, cx, &elem, each, item, size, depth, &mut cells)? {
+        if each > 0
+            && !cells_of(
+                kernel,
+                cx,
+                (&elem, each),
+                item,
+                (size, true),
+                depth,
+                &mut cells,
+            )?
+        {
             return Ok(None);
         }
         // The cells that are not written: nothing says they are full.
@@ -1234,15 +1244,14 @@ fn bytes_of_value(
 /// (`lang.md` 2.10, 3.5): a cell `.Init(x)` is the bytes of `x`, a cell
 /// `.Uninit` is `each` empty bytes, and of a cell that is not written
 /// nothing is known. It stops at the first part of the list that is not
-/// written. False when a byte of a cell is read by no rule.
-#[allow(clippy::too_many_arguments)]
+/// written. `last` holds where nothing follows `list` in the array. False
+/// when a byte of a cell is read by no rule.
 fn cells_of(
     kernel: &mut Kernel,
     cx: &Context,
-    elem: &Value,
-    each: usize,
+    (elem, each): (&Value, usize),
     list: &Value,
-    most: usize,
+    (most, last): (usize, bool),
     depth: u32,
     cells: &mut Vec<Cell>,
 ) -> Result<bool, Refusal> {
@@ -1260,7 +1269,7 @@ fn cells_of(
             match args {
                 [_, left, right] if id == builtins.append => {
                     let before = cells.len();
-                    if !cells_of(kernel, cx, elem, each, left, most, depth, cells)? {
+                    if !cells_of(kernel, cx, (elem, each), left, (most, false), depth, cells)? {
                         return Ok(false);
                     }
                     // A first part of no known length gives no place to
@@ -1289,8 +1298,13 @@ fn cells_of(
                     }
                     return Ok(true);
                 }
-                // Every cell is full, of a value that is not named.
+                // Every cell is full, of a value that is not named. Where
+                // more of the list follows, nothing says how many they are,
+                // so no cell from here on has a place (`lang.md` 3.5).
                 [_, _] if id == builtins.contents => {
+                    if !last {
+                        return Ok(true);
+                    }
                     let Some(one) = as_laid(kernel, cx, elem, &normal, each)? else {
                         return Ok(false);
                     };
@@ -1523,8 +1537,8 @@ fn content(kernel: &mut Kernel, value: &Value) -> Result<Cell, Refusal> {
     }
 }
 
-/// What a `Byte` is: `piece(of, k)` at a closed `k`, `number(n)` at a
-/// closed `n`, or a byte that is full and neither known here.
+/// What a `Byte` is: `piece(of, k)` at a closed `k`, `number(n)`, or a byte
+/// that is full and neither known here.
 fn byte(kernel: &mut Kernel, value: &Value) -> Result<Cell, Refusal> {
     let piece = kernel.signature.builtins().byte_piece;
     let normal = whnf(kernel, value)?;
@@ -1535,11 +1549,13 @@ fn byte(kernel: &mut Kernel, value: &Value) -> Result<Cell, Refusal> {
         return Ok(Cell::Piece(of.clone(), points.clone(), k));
     }
     let number = kernel.signature.builtins().byte_number;
-    if let Some((_, [n])) = call_of(&normal, &[number])
-        && let Some((_, bits)) = integers::literal(kernel, n)?
-        && let Ok(bits) = u8::try_from(bits)
-    {
-        return Ok(Cell::Number(bits));
+    if let Some((_, [n])) = call_of(&normal, &[number]) {
+        // A number not known is a number still: `Kept` takes it at an
+        // integer, and a tag does not (`lang.md` 3.5).
+        return Ok(match integers::literal(kernel, n)? {
+            Some((_, bits)) => u8::try_from(bits).map_or(Cell::Full, Cell::Number),
+            None => Cell::Numeral,
+        });
     }
     Ok(Cell::Full)
 }
