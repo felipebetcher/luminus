@@ -1230,12 +1230,11 @@ The order now:
    replaces: what replaces it comes first, so the
    kernel by reflection (item 7) and what is left of the old language come
    before the features that stand on them. What of `lang.md` is not built
-   is listed in `language-left.md`, by group, with what each waits for.
-   Each group is one agent, which closes its items one by one with a green
-   commit each. At most two agents run at once, and only on different
-   crates; the groups in `lus_elab` run one after another. A decision of
-   the language is made and written before its agent starts. Speed and the
-   time of the check come last.
+   is listed in `language-left.md`, by piece of work, with what each
+   comes after. Who does a piece, and how many go at once, is not said
+   there: it is worked out from the list. A decision of the language is
+   made and written before the work that stands on it starts. Speed and
+   the time of the check come last.
 
 One lane at a time owns the elaborator. The kernel and the backend work
 beside it only on what the open slice needs.

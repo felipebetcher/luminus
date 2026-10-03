@@ -1,8 +1,8 @@
 # What of the language is left
 
-What `lang.md` states and the compiler does not do yet, by group. Each
-group is one agent, which closes its items one by one with a green commit
-each. An item goes from this file when it is closed.
+What `lang.md` states and the compiler does not do yet, by group, and
+what is deleted or made general before it is built. An item goes from
+this file when it is closed.
 
 Measured on `6c1d1587`. `compiler/check.sh` passes: 5422 tests, none
 fails, 23 are ignored. `lus check` on `std` and `examples` reports
@@ -24,40 +24,68 @@ stay as they are. Nothing new that is special to a case, for time or for
 a limit, is written before every feature works. Nothing is written on
 code that a decided design replaces: what replaces it comes first.
 
-1. **Simplify.** "Structure, first" below, S1 to S5: what is deleted or
-   made general before a feature is written on it. S1 first, in every
-   crate. Then S4 and S5 by crate, with S2 and S3 in the kernel and the
-   core.
-2. **Complete.** "The text", then the groups. An item that stands on code
-   of step 1 waits for it and says so; the others start at once. At most
-   two agents at once, on two crates. E1 and E4 stand on nothing of step
-   1. E2 is M1 and M3 of S5 and no more. E3 waits for M4 and M5, B for the
-   one pass of S4, and X, K and L for the part of S2 each names.
-3. **Optimize.** "Optimization, last" below.
+So the work is in three parts: simplify, complete, optimize. This section
+says what each piece of work is, where it is, and what it comes after. It
+does not say who does a piece, how many pieces go at once, or how a piece
+is cut: that is to be worked out from this list.
 
-"Not settled" is tried by the agent of its crate, with its group.
+A piece is done when its items are gone from this file, each repro that
+was refused or accepted wrongly is a test that passes, and
+`compiler/check.sh` passes on the tree with the piece in.
 
-### The agents
+### 1. Simplify
 
-One agent takes one row below, and closes its items one by one with a
-green commit each. At most two run at once, on two crates. The session
-runs the gate on the merged tree before a lane comes into `classes`.
-About 20 to 30 runs in all. Two may not end in one run: the reflection
-and the nesting.
+"Structure, first" below has each piece in full.
 
-| Work | Agents |
-|---|---|
-| S1 and S4 of one area: the kernel, the core, the search, the front of the elaborator, the backend | 5 |
-| What crosses crates: `Term::U64`, the `_u64` fields of `Builtins`, M7 | 2 |
-| S3, in the kernel and in the core | 2 |
-| S2: step 0; step 1; steps 2 to 6 | 4 to 5 |
-| M1 and M3, which are E2 | 1 |
-| The text | 1 |
-| E1, E3, E4, C, K, B, X, L | 8 |
+| Piece | Where | After |
+|---|---|---|
+| S1a. The old names of the operators stop being read, and the tests that pin them move to the real library | `lus_kernel`; `lus_elab`; `lus_backend`, each by itself | nothing |
+| S1b. What nothing builds or reads goes | each crate by itself | nothing |
+| S1c. The old names go from `Builtins` and from the fixture libraries | `lus_core`, and tests of every crate | S1a in the three crates |
+| S1d. `check_named` goes | `lus_kernel`, and tests of `lus_elab` | S1a in `lus_elab` |
+| S1e. `Term::U64` goes | the four crates | S1c |
+| S1f. Stale text | `compiler.md`, comments | nothing |
+| S4, the backend: one pass; then the rows; then one walk over a type | `lus_backend`, `lus_cli` | S1 there |
+| S4, the kernel | `lus_kernel` | S1 there |
+| S4, the core: the children of a term; then the closure and the kind of a function type; then the two lists | `lus_core`, read by `lus_elab` | S1 there |
+| S4, the search | `lus_elab` (`moves`, `memory`, `tokens`, `facts`) | S1 there |
+| S4, the front | `lus_elab` (the other files), `lus_core` for Tarjan | S1 there |
+| S3. One walk over the formation of a type | `lus_kernel`; `lus_core`, each written apart | S4 there |
+| S2, step 0: six changes that do not depend on each other | `std/`, `lus_core`, `lus_kernel`, `lus_backend` | S1 |
+| S2, step 1: `layout` | `std/`, `lus_core`, `lus_kernel`, `lus_backend`, `lang.md` | the one walk of S4 in the backend |
+| S2, steps 2 to 6, in their order | `std/`, `lus_core`, `lus_decide`, `lus_kernel`, `lang.md` | step 1; each after the one before |
+| M7. One table of the names of the library | `lus_core`, read by the other three | S1c |
 
-Started and stopped: S1 of the kernel. `lane/kernel` holds one file
-changed and not committed (`eval.rs`, the operators of the old library);
-nothing else is begun.
+### 2. Complete
+
+| Piece | Where | After |
+|---|---|---|
+| The text: "The text" and "Decided here" | `lang.md`, `rationale.md` | nothing; every group reads it |
+| E1 | `lus_elab` | S1 there, the text |
+| M3, then M1: with them, E2 | `lus_elab` | S4 of the search (one channel for a move), the text |
+| M5, then E3. M4 with "a `Device` cut by range" | `lus_elab` | S4 of the search; M4 after step 0 of S2 |
+| E4 | `lus_elab` | the text |
+| C | `lus_core` | S1 there; the items that name S2 or S3 after them |
+| K | `lus_kernel` | S2 and S3 |
+| B | `lus_backend` | the one pass of S4 |
+| X | `lus_elab`, `lus_kernel` | step 0f of S2 |
+| L | `std/` | `NoMask` in C; the law of a piece after its lemma in the model |
+| "Not settled" | by crate | with the group of the same crate |
+
+Pieces in `lus_elab` change the same files, so two of them are not
+written at once.
+
+### 3. Optimize
+
+"Optimization, last" below, after every piece of 1 and 2.
+
+### Where it stands
+
+On `classes` at the commit of this file: the gate passes, with 5433
+tests, none failing and 23 ignored. Nothing of the three parts is begun
+but S1a of the kernel: the worktree of `lane/kernel` holds
+`lus_kernel/src/eval.rs` changed and not committed (the path of the old
+operators deleted, not built and not tested).
 
 ## Decided here, not written yet
 
@@ -437,9 +465,9 @@ by it.
 ## Not settled
 
 Claims of `findings.md` that this pass could not try in a few minutes
-each. Most speak of the inside of a pass and have no source repro. The
-agent of the crate tries them with its group, and each becomes an item
-above, a test, or nothing. Lines are of `findings.md` at `6c1d1587`.
+each. Most speak of the inside of a pass and have no source repro. Each
+is tried with the group of its crate, and becomes an item above, a test,
+or nothing. Lines are of `findings.md` at `6c1d1587`.
 
 - `lus_elab`: 450-464 (the mend after `as_array`, `forget_at` at a length
   not closed, `split_alloc`, a content that is a variable of a some-type,
