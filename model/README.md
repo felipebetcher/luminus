@@ -63,8 +63,8 @@ extern:
 | `effects.lus` | 6 | 2 | | 4 | 2 | | 2 |
 | `bytes.lus` | 29 | 7 | | 22 | 14 | 1 | 7 |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
-| `prelude.lus` | 5 | 5 | | | | | |
-| all | 246 | 69 | 3 | 174 | 148 | 14 | 12 |
+| `prelude.lus` | 6 | 6 | | | | | |
+| all | 247 | 70 | 3 | 174 | 148 | 14 | 12 |
 
 Three laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -697,12 +697,12 @@ second, the fourth and the fifth, and the rule of `Valid` for the third.
   is neither read nor written, so no program loses a use. The library
   now asks part 1 of `as_uninit`, and of `as_bytes`, which takes any
   content; below part 1 the move is `as_full_bytes`, which takes a
-  content `.Init(item)` (`lang.md` 4.6). A cell of an array type inside
-  `item` that is `.Uninit` is an element of an array of arrays. The
-  checker writes `as_full_bytes` only where the type of the cell holds
-  no array of arrays. The extern does not state it: a call written by
-  hand takes such an `item` at any part, and the lemma of
-  `as_full_bytes` has to ask it of `T`.
+  content `.Init(item)` and `filled: Filled(item)` (`lang.md` 3.1, 4.6):
+  every cell of every array in `item` is full, so no cell of an array
+  type inside it is `.Uninit`, at any depth. The lemma of `as_full_bytes`
+  is an entailment at any part under that premise. `Full` asks the same
+  of the value a read gives: `.Full(value, filled)`. The model's reading
+  of `Filled` is not written yet.
 - **`Valid` at `Ref(T)` did not ask the type of the address** whose
   pieces the bytes are (`lang.md` 3.5), and the bound of a `Ref(T)`
   names `size(T)`. `with_address` gives a `Ref(Byte)` at `2^64 - 8`:

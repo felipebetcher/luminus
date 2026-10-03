@@ -256,8 +256,9 @@ pub length_contents = function (T: Type, items: List(T))
         .Cons(_, tail) { cong(function (n) { .Succ(n) }, self(tail)) }
     }
 };
+pub extern Filled: function (T: Type, value: T) -> 0 Type;
 pub Full = 0 type (T: Type, content: Content(T)) {
-    pub Full(value: T): Self(.Init(value)),
+    pub Full(value: T, filled: Filled(value)): Self(.Init(value)),
 };
 pub extern Array: function (T: 1 Type, n: Nat) -> 1 Type;
 ";

@@ -101,9 +101,10 @@ const POWERS: &str = "(Access) = std.memory;
 
 powers = function () -> const Array(u64, 8) {
     cells: Array(u64, 8) = [0; 8];
-    done: (items: 0 Array(u64, 8), access: Access(cells.ref, items)) = loop (
+    done: (items: 0 Array(u64, 8), filled: Filled(items), access: Access(cells.ref, items)) = loop (
         i: u64 = 0,
         items: 0 Array(u64, 8) = [0; 8],
+        filled: Filled(items) = _,
         access: Access(cells.ref, items),
     ) {
         .Yes = i < 8 else {

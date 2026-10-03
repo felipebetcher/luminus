@@ -536,6 +536,12 @@
         (binder part
           (type
             (name Part)))
+        (binder filled
+          (type
+            (call
+              (name Filled)
+              (arg
+                (name item)))))
         (binder access
           (type
             (call

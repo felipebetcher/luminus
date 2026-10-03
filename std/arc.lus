@@ -716,12 +716,15 @@ pub new = function (
 // is whole: an Arc holds a handle of the count, which has no part, so its cell
 // is not shared by part (lang.md 2.10). The tokens of the handle come out of
 // the content where the access is cut, and go back where it is given back.
+// The value is read whole, so T holds no array: `solid`, which a call at a
+// type that is known leaves to the checker (lang.md 3.1).
 
 pub get = function (
     T: * Type,
     arc: Ref(Arc(T = T)),
     held: 0 Arc(T = T),
     access: Access(arc, held),
+    solid: Solid(T),
 ) -> (got: T, same: Eq(got, held.value), access) {
     (got = arc.block.value)
 };

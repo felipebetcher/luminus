@@ -1800,6 +1800,34 @@ fn value_read(
     Ok(binding(ctx, name, ty, Written::None, term, body?, origin))
 }
 
+/// The proof of `Filled(T, value)` that a full content owes of the value it
+/// holds (`lang.md` 3.1): every cell of every array in it is full. It is
+/// decided where the read stands, and LUS4005 names what is not known to be
+/// full. A goal that waits for an unknown is a hole, decided when the
+/// unknown is.
+fn filled_proof(
+    ctx: &mut Ctx,
+    cell: &Value,
+    value: &Value,
+    text: &str,
+    origin: Origin,
+) -> Elab<TermId> {
+    let Some(filled) = ctx.cx().signature().builtins().filled else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let goal = applied(ctx, filled, vec![cell.clone(), value.clone()])?;
+    match ctx.ask(&goal, origin)? {
+        crate::holes::Asked::Proved(proof) => Ok(proof),
+        crate::holes::Asked::Waits(_) => Ok(ctx.hole(&goal, origin)?.0),
+        crate::holes::Asked::Refuted(error) => {
+            let loc = ctx.loc(origin);
+            let mut found = crate::holes::diagnostic(loc, &error);
+            found.message = format!("`{text}` is not known to be full: {}", found.message);
+            Err(ElabError::of(found.with_data("path", Data::str(text))))
+        }
+    }
+}
+
 /// The proof that the cell a read asks is full, which the steps of the
 /// contents decide where the read stands (`lang.md` 3.1). A cell that is
 /// `.Uninit`, or that nothing says holds a value, is LUS4005.
@@ -1807,32 +1835,40 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
     let Some((unknown, goal)) = made.argument(ctx, "full") else {
         return Ok(());
     };
-    // A content that is `.Init(v)` is full by its one constructor.
+    // A content that is `.Init(v)` is full by its one constructor, where
+    // every cell of every array in `v` is (`lang.md` 3.1).
     if let Value::TypeCon(_, args) = ctx.force(&goal)?
         && let [cell, content] = args.as_ref()
         && let Some(value) = held_value(ctx, content)?
         && let Some(full_of) = ctx.cx().signature().builtins().full_of
     {
-        let proof = Value::Ctor(full_of, Rc::from(vec![cell.clone(), value]));
+        let (cell, content) = (cell.clone(), content.clone());
+        let _ = content;
+        let filled = filled_proof(ctx, &cell, &value, text, origin)?;
+        let filled = ctx.eval(filled)?;
+        let proof = Value::Ctor(full_of, Rc::from(vec![cell, value, filled]));
         return ctx.unify(origin, &proof, &unknown);
     }
     let names = lus_decide::cells::ContentNames::from_builtins(ctx.cx().signature().builtins());
-    let (proof, limit, failed) = match names {
+    let (found, limit, failed) = match names {
         Some(names) => {
             let mut facts = hypotheses_in_scope(ctx)?;
             facts.extend(length_of_cells(ctx, made, origin)?);
             let mut locals = ctx.scope_locals();
             let (cx, levels) = ctx.core_mut();
             let mut scope = lus_decide::cells::Scope::new(cx, &names, levels, &mut locals, &facts)?;
-            let proof = lus_decide::full::decide(cx, &mut scope, &goal)?;
+            let found = lus_decide::full::decide(cx, &mut scope, &goal)?;
             let failed = scope.failed_side().map(<[(Value, Value, bool)]>::to_vec);
-            (proof, scope.limit().map(<[(Value, Value)]>::to_vec), failed)
+            (found, scope.limit().map(<[(Value, Value)]>::to_vec), failed)
         }
         None => (None, None, None),
     };
-    if let Some(proof) = proof {
-        let proof = ctx.eval(proof)?;
-        return ctx.unify(origin, &proof, &unknown);
+    if let Some(found) = found {
+        let filled = filled_proof(ctx, &found.ty, &found.value, text, origin)?;
+        if let Some(proof) = lus_decide::full::proof(ctx.cx_mut(), &found, Some(filled))? {
+            let proof = ctx.eval(proof)?;
+            return ctx.unify(origin, &proof, &unknown);
+        }
     }
     if let Some(pairs) = limit {
         return Err(split_too_often(ctx, &goal, &pairs, origin));

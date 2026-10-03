@@ -5044,6 +5044,38 @@
           (binder value
             (type
               (name T))))))))
+(extern (pub) Filled
+  (type
+    (function
+      (binder T
+        (type
+          (type)))
+      (binder value
+        (type
+          (name T)))
+      (result
+        (mark 0
+          (type))))))
+(def (pub) Solid
+  (function
+    (binder T
+      (type
+        (type)))
+    (result
+      (mark 0
+        (type)))
+    (body
+      (block
+        (tail
+          (function
+            (binder value
+              (type
+                (name T)))
+            (result
+              (call
+                (name Filled)
+                (arg
+                  (name value))))))))))
 (def (pub) Full
   (mark 0
     (type_def
@@ -5061,7 +5093,13 @@
         (fields
           (binder value
             (type
-              (name T))))
+              (name T)))
+          (binder filled
+            (type
+              (call
+                (name Filled)
+                (arg
+                  (name value))))))
         (type
           (call
             (self_type)

@@ -2280,7 +2280,8 @@ fn full_cell_reads_a_hypothesis_whose_left_side_takes_a_step() {
 fn decided_full(fx: &mut Fx, content: &E) -> Option<TermId> {
     let full = fx.s.full;
     let goal = fx.value(&T(full, vec![V("T"), content.clone()]));
-    let proof = fx.scoped(|cx, scope| lus_decide::full::decide(cx, scope, &goal))?;
+    let found = fx.scoped(|cx, scope| lus_decide::full::decide(cx, scope, &goal))?;
+    let proof = ok(lus_decide::full::proof(&mut fx.cx, &found, None))?;
     let proved = ok(type_of(&mut fx.cx, &mut fx.levels, &mut fx.locals, proof));
     if !fx.same(&proved, &goal) {
         let (a, b) = (fx.show(&proved), fx.show(&goal));

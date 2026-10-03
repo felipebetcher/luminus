@@ -263,6 +263,11 @@ roles Array(T positional, n positional)
 Content erased : function (T: Type) -> Type
 roles Content(T positional)
 Content = function (T: Type) { Content(T); }
+extern Filled erased : function (T: Type, value: T) -> 0 Type
+roles Filled(T implicit, value positional)
+Solid erased : function (T: Type) -> 0 Type
+roles Solid(T positional)
+Solid = function (T: Type) { function (value: T) -> Filled(T, value); }
 Full erased : function (T: Type, content: Content(T)) -> Type
 roles Full(T implicit, content positional)
 Full = function (T: Type, content: Content(T)) { Full(T, content); }
@@ -375,4 +380,4 @@ roles List.Nil()
 roles List.Cons(head positional, tail positional)
 roles Content.Uninit()
 roles Content.Init(value positional)
-roles Full.Full(value implicit)
+roles Full.Full(value implicit, filled positional)

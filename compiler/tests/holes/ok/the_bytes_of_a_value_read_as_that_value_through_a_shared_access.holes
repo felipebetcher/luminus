@@ -1,3 +1,10 @@
+hole compiler/tests/holes/ok/the_bytes_of_a_value_read_as_that_value_through_a_shared_access/main.lus:23:22
+  goal Filled(w)
+  hypothesis aligned: Aligned(u64, at)
+  hypothesis placed(access).aligned: Aligned(u64, at)
+  hypothesis placed(access).not_null: Not(Eq(nat(address(at)), 0))
+  hypothesis placed(access).inside: Lt(add(nat(address(at)), 8), 18446744073709551616)
+  decided
 hole compiler/tests/holes/ok/the_bytes_of_a_value_read_as_that_value_through_a_shared_access/main.lus:24:14
   goal Valid(u64, content_bytes(w))
   hypothesis aligned: Aligned(u64, at)

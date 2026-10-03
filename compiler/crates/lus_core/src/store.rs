@@ -56,6 +56,10 @@ pub enum Evidence {
     /// A `Kept` goal, decided by reading the type, the bytes and the part
     /// (`lang.md` 3.5). It leaves nothing, as a `Valid` goal does.
     Kept,
+    /// A `Filled` goal, decided by reading the type and the value
+    /// (`lang.md` 3.1, "`Full`"). It leaves nothing: it is checked again by
+    /// reading them, under the facts `Filled` in scope it holds.
+    Filled,
 }
 
 /// A certificate with the problem it refutes, as the one who found it read

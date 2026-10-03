@@ -51,6 +51,12 @@
                         (name u64))
                       (arg
                         (number 8))))))
+              (binder filled
+                (type
+                  (call
+                    (name Filled)
+                    (arg
+                      (name items)))))
               (binder access
                 (type
                   (call
@@ -77,6 +83,13 @@
               (repeat
                 (number 0)
                 (number 8)))
+            (loop_state filled
+              (type
+                (call
+                  (name Filled)
+                  (arg
+                    (name items))))
+              (hole))
             (loop_state access
               (type
                 (call

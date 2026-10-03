@@ -248,6 +248,25 @@ impl Fx {
         self.m.b.tuple_ty(&[low, high])
     }
 
+    /// `Filled: function (T: Type, value: T) -> 0 Type`, declared once.
+    fn filled_former(&mut self) -> GlobalId {
+        if let Some(id) = self.m.b.signature.builtins().filled {
+            return id;
+        }
+        let sort = self.m.b.sort();
+        let t = self.m.b.erased("T", sort);
+        let of = self.m.b.var(0);
+        let value = self.m.b.erased("value", of);
+        let zero = self.m.b.sort_of(SortClass::Zero);
+        let ty = self.m.b.pi(&[t, value], zero);
+        let id =
+            self.m
+                .b
+                .declare_global("Filled", ty, None, Unfold::Transparent, GlobalKind::Extern);
+        self.m.b.signature.builtins_mut().filled = Some(id);
+        id
+    }
+
     fn info(&self) -> CheckInfo {
         let store = &self.m.b.store;
         let signature = &self.m.b.signature;
@@ -398,6 +417,61 @@ fn full_bytes_are_no_address() {
     let full = fx.full();
     let bytes = fx.run(full, 8);
     fx.no(address, bytes);
+}
+
+// ---- `Filled` ------------------------------------------------------------------
+
+impl Fx {
+    /// What `Filled` says of the closed `value` of the closed type `ty`,
+    /// with the closed hypotheses `facts`.
+    fn filled(&self, ty: TermId, value: TermId, facts: &[TermId]) -> Result<bool, Why> {
+        let info = self.info();
+        let mut kernel = Kernel::new(&self.m.b.store, &self.m.b.signature, &info);
+        let answer = eval(&mut kernel, &Env::new(), ty).and_then(|ty| {
+            let value = eval(&mut kernel, &Env::new(), value)?;
+            let mut known = Vec::new();
+            for &fact in facts {
+                known.push(eval(&mut kernel, &Env::new(), fact)?);
+            }
+            lus_kernel::filled::filled(&mut kernel, &Context::new(), &ty, &value, &known)
+        });
+        answer.map_err(|refusal| refusal.why)
+    }
+}
+
+/// An array is the list of the contents of its cells (`lang.md` 2.10): it is
+/// filled when every cell is `.Init`, and an array nothing wrote, or one
+/// whose cells are not written out, is not, unless a fact says it.
+#[test]
+fn an_array_is_filled_where_every_cell_is_full() {
+    let mut fx = Fx::new();
+    let two = fx.m.b.nat_lit(2);
+    let ty = fx.m.b.array(fx.byte_ty, two);
+    let (full, empty) = (fx.full(), fx.empty());
+    let written = fx.list(&[full, full]);
+    assert_eq!(fx.filled(ty, written, &[]), Ok(true));
+    let holed = fx.list(&[full, empty]);
+    assert_eq!(fx.filled(ty, holed, &[]), Ok(false));
+    let nothing = fx.run(empty, 2);
+    assert_eq!(fx.filled(ty, nothing, &[]), Ok(false));
+    let cells = fx.m.b.declare("cells", ty);
+    let cells = fx.m.b.global(cells);
+    assert_eq!(fx.filled(ty, cells, &[]), Ok(false));
+    // `Filled(cells)` in scope says it.
+    let former = fx.filled_former();
+    let head = fx.m.b.global(former);
+    let fact = fx.m.b.app(head, &[ty, cells]);
+    assert_eq!(fx.filled(ty, cells, &[fact]), Ok(true));
+    // A type with no array: every value.
+    assert_eq!(fx.filled(fx.byte_ty, fx.a, &[]), Ok(true));
+    // A record that holds the array, not written out, is not; written out
+    // with full cells, it is.
+    let low = fx.m.b.binder(Mark::Many, "low", fx.m.u64_ty);
+    let rest = fx.m.b.binder(Mark::Many, "rest", ty);
+    let record = fx.m.b.tuple_ty(&[low, rest]);
+    let item = fx.m.b.declare("item", record);
+    let item = fx.m.b.global(item);
+    assert_eq!(fx.filled(record, item, &[]), Ok(false));
 }
 
 // ---- records and arrays -------------------------------------------------------

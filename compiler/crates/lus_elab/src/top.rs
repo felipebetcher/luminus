@@ -1291,6 +1291,7 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.prelude", "Empty", Builtin::Type(id)) => builtins.empty = Some(id),
         ("std.prelude", "Lex", Builtin::Type(id)) => builtins.lex = Some(id),
         ("std.prelude", "NoSize", Builtin::Global(id)) => builtins.no_size = Some(id),
+        ("std.prelude", "Filled", Builtin::Global(id)) => builtins.filled = Some(id),
         // What the fuel the checker makes is built from (`lang.md` 2.8 and
         // 2.14).
         ("std.prelude", "Acc", Builtin::Type(id)) => builtins.acc_type = Some(id),
@@ -1385,6 +1386,7 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.memory", "align", Builtin::Global(id)) => builtins.align = Some(id),
         ("std.bytes", "Byte", Builtin::Global(id)) => builtins.byte = Some(id),
         ("std.bytes", "Unaligned", Builtin::Global(id)) => builtins.unaligned = Some(id),
+        ("std.bytes", "pack", Builtin::Global(id)) => builtins.pack = Some(id),
         // An address is a value and the right to use it a token: the formers
         // of both, which the forms of memory are typed with (`lang.md` 2.10
         // and 4.2).

@@ -566,11 +566,12 @@ fn an_empty_cell_at_part_1_is_its_bytes_and_back() {
     );
 }
 
-/// A cell of an array type inside a value may be empty too: an element of
-/// an array of arrays. Such a cell is its bytes at part 1 only, and a type
-/// that is not known may be one.
+/// A cell of an array type inside a value may be empty too, and so may a
+/// cell of an array: below part 1 the cell is its bytes only where the
+/// value it holds is full all the way down (`lang.md` 4.6). A type that is
+/// not known may hold an array.
 #[test]
-fn an_array_of_arrays_below_part_1_is_not_its_bytes() {
+fn a_cell_not_known_full_all_the_way_down_below_part_1_is_not_its_bytes() {
     let out = fails(
         "an_array_of_arrays_below_part_1_is_not_its_bytes",
         "LUS4019",
@@ -581,7 +582,15 @@ fn an_array_of_arrays_below_part_1_is_not_its_bytes() {
          \x20   (raw = bytes.bytes_of(at = rows))\n\
          };\n",
     );
-    assert!(out.text.contains("array of arrays"), "{}", out.text);
+    assert!(out.text.contains("full all the way down"), "{}", out.text);
+    let out = run(
+        "pub half = function (words: Ref(Array(u16, 2)), held: 0 Array(u16, 2),\n\
+         \x20                     access: Access(words, held, 1/2))\n\
+         \x20   -> (raw: Ref(Array(Byte, 4)), access: Access(raw, bytes.content_bytes(held, T = Array(u16, 2)), 1/2)) {\n\
+         \x20   (raw = bytes.bytes_of(at = words))\n\
+         };\n",
+    );
+    assert_eq!(out.codes, vec!["LUS4019".to_string()], "{}", out.text);
     let out = run(
         "pub half = function (T: Type, at: Ref(T), held: 0 T, access: Access(at, held, 1/2))\n\
          \x20   -> (raw: Ref(Array(Byte, size(T))),\n\
@@ -592,15 +601,16 @@ fn an_array_of_arrays_below_part_1_is_not_its_bytes() {
     assert_eq!(out.codes, vec!["LUS4019".to_string()], "{}", out.text);
 }
 
-/// An array of cells that hold no array is its bytes at any part, whatever
-/// its cells hold, and so is an array of arrays at part 1.
+/// An array whose cells are full is its bytes at any part, and any array is
+/// at part 1.
 #[test]
 fn an_array_of_cells_is_its_bytes_at_any_part() {
     passes(
         "an_array_of_cells_is_its_bytes_at_any_part",
-        "pub half = function (words: Ref(Array(u16, 2)), held: 0 Array(u16, 2),\n\
-         \x20                     access: Access(words, held, 1/2))\n\
-         \x20   -> (raw: Ref(Array(Byte, 4)), access: Access(raw, bytes.content_bytes(held, T = Array(u16, 2)), 1/2)) {\n\
+        "pub half = function (words: Ref(Array(u16, 2)), values: List(u16),\n\
+         \x20                     long: Eq(length(values), 2), filled: Filled(contents(values), T = Array(u16, 2)),\n\
+         \x20                     access: Access(words, contents(values), 1/2))\n\
+         \x20   -> (raw: Ref(Array(Byte, 4)), access: Access(raw, bytes.content_bytes(contents(values), T = Array(u16, 2)), 1/2)) {\n\
          \x20   (raw = bytes.bytes_of(at = words))\n\
          };\n\
          pub whole = function (rows: Ref(Array(Array(Byte, 2), 2)),\n\

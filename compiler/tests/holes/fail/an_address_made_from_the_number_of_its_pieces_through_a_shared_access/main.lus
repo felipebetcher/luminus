@@ -44,7 +44,7 @@ forge = function (
         aligned = bytes.aligned_bytes(at, aligned),
         access = lb,
     );
-    (got = x, same = seen, access = lc2) = memory.read(at = bytes.value_at(raw, T = u64), full = .Full, access = lc);
+    (got = x, same = seen, access = lc2) = memory.read(at = bytes.value_at(raw, T = u64), full = .Full(_), access = lc);
     (bytes = lb2) = bytes.as_full_bytes(at = bytes.value_at(raw, T = u64), part = p, access = lc2);
     long_r = bytes.bytes_len(r);
     long_x = bytes.bytes_len(x);
@@ -93,7 +93,7 @@ forge = function (
     );
     (got = made, same = told, access = kept2) = memory.read(
         at = bytes.value_at(raw = raw_slot, T = Ref(u64)),
-        full = .Full,
+        full = .Full(_),
         access = kept,
     );
     (x, made, same = told, left = rb2, right = lb3, cell = kept2)

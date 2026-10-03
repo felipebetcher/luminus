@@ -550,11 +550,8 @@ fn prove_goal(
             }
         }
         Evidence::Depth(cases) => prove_depth(kernel, scope, goal, cases),
-        // The goal is its own evidence: the type and the bytes are read
-        // again here (`lang.md` 3.5). A fact in scope that says it is a
-        // proof of it as it stands.
-        // The same of a `Kept` goal: the part, the type and the bytes are
-        // read again (`lang.md` 3.5).
+        // A `Kept` goal is its own evidence too: the part, the type and the
+        // bytes are read again (`lang.md` 3.5).
         Evidence::Kept => {
             for fact in &scope.hypotheses {
                 if crate::conv::conv(kernel, scope.depth, fact, goal)? {
@@ -573,6 +570,21 @@ fn prove_goal(
                 Err(refusal) => Err(refusal),
             }
         }
+        // The type and the value are read again here, under the facts the
+        // hole holds (`lang.md` 3.1, "`Full`").
+        Evidence::Filled => {
+            let Some((of, value)) = crate::filled::filled_of(kernel, goal)? else {
+                return Err(refused);
+            };
+            if crate::filled::filled(kernel, &scope.cx, &of, &value, &scope.hypotheses)? {
+                Ok(())
+            } else {
+                Err(refused)
+            }
+        }
+        // The goal is its own evidence: the type and the bytes are read
+        // again here (`lang.md` 3.5). A fact in scope that says it is a
+        // proof of it as it stands.
         Evidence::Valid => {
             for fact in &scope.hypotheses {
                 if crate::conv::conv(kernel, scope.depth, fact, goal)? {

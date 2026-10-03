@@ -104,6 +104,7 @@ pub binary_search = function (
     key: T,
     ord: const Ord(T),
     sorted: Sorted(ord.less, items),
+    solid: Solid(T),
 ) -> (found: Found(items, key), read) {
     place: Found(items, key) = loop (
         lower: u64 = 0,
