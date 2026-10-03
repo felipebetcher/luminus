@@ -542,7 +542,9 @@ fn is_bare_action(kernel: &Kernel, value: &Value) -> bool {
 /// A value no other value is: a variable of the kernel's own, which no
 /// context and no closure holds. It is what a call that is no term gives.
 pub(crate) fn new_value(kernel: &mut Kernel, at: Origin) -> Result<Value, Refusal> {
-    Ok(Value::var(placeholders(kernel, 1, at)?))
+    let lvl = placeholders(kernel, 1, at)?;
+    kernel.given.insert(lvl, None);
+    Ok(Value::var(lvl))
 }
 
 /// True when the `Fix` is a loop with no binder: the term stands for the

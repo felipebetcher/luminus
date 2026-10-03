@@ -9,7 +9,7 @@
 use lus_core::error::CoreError;
 use lus_core::ids::{GlobalId, Name, Origin, TermId};
 use lus_core::term::Term;
-use lus_core::value::{Args, Value};
+use lus_core::value::{Args, Head, UnfoldHead, Value};
 
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
@@ -50,6 +50,35 @@ pub fn list_type(ctx: &Ctx, elem: Value) -> Elab<Value> {
 pub fn contents(ctx: &mut Ctx, elem: Value, items: Value) -> Elab<Value> {
     let id = builtin(ctx.cx().signature().builtins().contents)?;
     apply(ctx, id, &[elem, items])
+}
+
+/// The value given to a binder as the types after it name it (`lang.md`
+/// 2.10). An `Array(T, n)` in a type is the list of the contents of its
+/// cells. An array written out where the program runs, `[a, b]` or `[e;
+/// n]`, is a list of values: in a type it is `contents` of it, every cell
+/// full. Any other value is that list already, and stands as it is: a name
+/// of an array the program has in hand is the list of the contents of its
+/// cells, every one full. `running` says that the argument stands in a
+/// position that runs.
+pub fn as_named(ctx: &mut Ctx, ty: &Value, value: Value, running: bool) -> Elab<Value> {
+    if !running {
+        return Ok(value);
+    }
+    let Value::Array(parts) = ctx.force(ty)? else {
+        return Ok(value);
+    };
+    let builtins = *ctx.cx().signature().builtins();
+    let written = match ctx.force(&value)? {
+        Value::Ctor(id, _) => builtins.cons == Some(id) || builtins.nil == Some(id),
+        Value::Rigid(Head::Global(id), _) | Value::Unfold(UnfoldHead::Global(id), _, _) => {
+            builtins.replicate == Some(id)
+        }
+        _ => false,
+    };
+    if !written {
+        return Ok(value);
+    }
+    contents(ctx, parts.0.clone(), value)
 }
 
 /// `T` when a type is `Content(T)`.

@@ -906,3 +906,80 @@ fn decided_equal(
     }
     Ok(false)
 }
+
+// ---- a value in hand -----------------------------------------------------------------
+
+/// True when `value` is one the program has in hand (`lang.md` 2.10): a
+/// variable held in the program, the value a call that is no term gave, or
+/// a field in the program of one.
+pub(crate) fn in_hand(kernel: &mut Kernel, cx: &Context, value: &Value) -> Result<bool, Refusal> {
+    let normal = whnf(kernel, value)?;
+    let ValueKind::Var(lvl, spine) = normal.kind() else {
+        return Ok(false);
+    };
+    let ty = match cx.at_level(*lvl) {
+        Some(local) => {
+            let ty = local.ty.clone();
+            if !cx.held_in_program(kernel, *lvl)? {
+                return Ok(false);
+            }
+            Some(ty)
+        }
+        None => match kernel.given.get(lvl) {
+            Some(ty) => ty.clone(),
+            None => return Ok(false),
+        },
+    };
+    if spine.is_empty() {
+        return Ok(true);
+    }
+    // A field is read through the type of what holds it.
+    let Some(mut ty) = ty else {
+        return Ok(false);
+    };
+    let mut base = Value::var(*lvl);
+    for elim in spine {
+        let Elim::Proj(field) = elim else {
+            return Ok(false);
+        };
+        let normal = whnf(kernel, &ty)?;
+        let (list, types) = match normal.kind() {
+            ValueKind::TupleTy(telescope, _) => {
+                let list = binders(kernel, telescope, Origin::CHECKER)?;
+                let mut types = Vec::with_capacity(list.len());
+                let mut earlier = Vec::new();
+                for (at, binder) in list.iter().enumerate() {
+                    types.push(binder_type(kernel, telescope, binder, &earlier)?);
+                    let number = u32::try_from(at).unwrap_or(u32::MAX);
+                    earlier.push(crate::eval::project(
+                        kernel,
+                        &base,
+                        number,
+                        Origin::CHECKER,
+                    )?);
+                }
+                (list, types)
+            }
+            ValueKind::TypeCon(id, args) => {
+                let Some((params, ctors)) = crate::size::constructors(kernel, *id, args)? else {
+                    return Ok(false);
+                };
+                let [ctor] = ctors.as_slice() else {
+                    return Ok(false);
+                };
+                crate::size::ctor_types(kernel, cx, &params, *ctor)?
+            }
+            _ => return Ok(false),
+        };
+        let at = *field as usize;
+        let (Some(binder), Some(field_ty)) = (list.get(at), types.get(at)) else {
+            return Ok(false);
+        };
+        if crate::size::is_erased(kernel, cx, binder, field_ty)? {
+            return Ok(false);
+        }
+        base = crate::eval::project(kernel, &base, *field, Origin::CHECKER)?;
+        ty = field_ty.clone();
+    }
+    Ok(true)
+}

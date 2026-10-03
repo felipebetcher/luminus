@@ -129,10 +129,14 @@ pub fn known_of(cx: &Cx, depth: Lvl, ty: &Value, rec: u32) -> Result<Option<Know
 
 /// Whether `value`, of the type `ty`, is filled. Both stand under `locals`,
 /// and so does every fact of `known`.
+///
+/// `held` says, by level, which variables are held in the program: a value
+/// in hand is filled, whatever its type (`lang.md` 2.10).
 pub fn filled(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     locals: Locals<'_>,
+    held: &[bool],
     ty: &Value,
     value: &Value,
     known: &[Known],
@@ -141,6 +145,7 @@ pub fn filled(
         cx,
         levels,
         outer: locals,
+        held,
         known,
         path: Vec::new(),
     };
@@ -295,6 +300,89 @@ impl Types<'_> {
     }
 }
 
+/// Whether a value is one the program has in hand (`lang.md` 2.10): a
+/// variable held in the program, as `held` says by level, or a field in the
+/// program of one. An array in hand is `n` values, so every cell of it is
+/// full.
+pub fn in_hand(
+    cx: &Cx,
+    locals: Locals<'_>,
+    held: &dyn Fn(Lvl) -> bool,
+    value: &Value,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    let Value::Rigid(Head::Var(level), spine) =
+        force_at_with(cx, value.clone(), rec, Unfolding::No)?
+    else {
+        return Ok(false);
+    };
+    if !held(level) {
+        return Ok(false);
+    }
+    let Some(mut ty) = locals.type_of(level) else {
+        return Ok(false);
+    };
+    let mut base = Value::Rigid(Head::Var(level), Vec::new());
+    for elim in &spine {
+        let Elim::Proj(field, name) = elim else {
+            return Ok(false);
+        };
+        let at = *field as usize;
+        let (binders, env) = match force_at(cx, ty.clone(), rec)? {
+            Value::TupleTy(closure, _) => {
+                let binders = cx.store().telescope(closure.telescope);
+                (
+                    binders.ok_or(CoreError::BadId)?.to_vec(),
+                    closure.env.clone(),
+                )
+            }
+            Value::TypeCon(id, args) => {
+                let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+                let params = cx.store().telescope_len(decl.params) as usize;
+                let [ctor] = decl.ctors.as_slice() else {
+                    return Ok(false);
+                };
+                let fields = cx
+                    .signature()
+                    .ctor(*ctor)
+                    .and_then(|decl| cx.store().telescope(decl.fields))
+                    .ok_or(CoreError::BadId)?
+                    .to_vec();
+                let Some(given) = args.get(..params) else {
+                    return Ok(false);
+                };
+                (fields, Env::empty().extend(given.iter().cloned()))
+            }
+            _ => return Ok(false),
+        };
+        let Some(binder) = binders.get(at) else {
+            return Ok(false);
+        };
+        let mut env = env;
+        for (number, earlier) in binders.iter().take(at).enumerate() {
+            let number = u32::try_from(number).map_err(|_| CoreError::Malformed)?;
+            env = env.push(crate::eval::project(
+                cx,
+                base.clone(),
+                number,
+                earlier.name,
+            )?);
+        }
+        let field_ty = eval_at(cx, &env, binder.ty, rec)?;
+        let class = match binder.written {
+            Written::Ghost => Class4::Zero,
+            Written::Tracked => Class4::Tracked,
+            Written::Once | Written::None => class_of(cx, locals, &field_ty)?,
+        };
+        if matches!(class, Class4::Zero | Class4::Tracked) {
+            return Ok(false);
+        }
+        base = crate::eval::project(cx, base, *field, *name)?;
+        ty = field_ty;
+    }
+    Ok(true)
+}
+
 /// A global applied to its arguments, folded or not.
 fn call_of(value: &Value) -> Option<(GlobalId, &[Value])> {
     let (id, spine) = match value {
@@ -313,6 +401,7 @@ struct Read<'a> {
     cx: &'a mut Cx,
     levels: &'a mut LevelGraph,
     outer: Locals<'a>,
+    held: &'a [bool],
     known: &'a [Known],
     path: Vec<Name>,
 }
@@ -383,7 +472,15 @@ impl Read<'_> {
                 return Ok(self.stops(Why::Layout(ty.clone())));
             }
         }
-        if self.assumed(ty, value)? {
+        if self.assumed(ty, value)?
+            || in_hand(
+                self.cx,
+                self.outer,
+                &|level: Lvl| self.held.get(level.0 as usize) == Some(&true),
+                value,
+                rec,
+            )?
+        {
             return Ok(None);
         }
         let builtins = *self.cx.signature().builtins();

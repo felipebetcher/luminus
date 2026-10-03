@@ -189,6 +189,9 @@ struct Asked {
     /// True where the bytes of a value are laid, and none are made: a field
     /// that is erased or tracked has no bytes, and is passed over.
     laid: bool,
+    /// True where that value is one in hand: an array in it is `n` values,
+    /// and not a list of contents nothing is known of (`lang.md` 2.10).
+    hand: bool,
 }
 
 /// Adds to `out` what the type `ty`, whose first byte is byte `base`, asks
@@ -329,6 +332,7 @@ fn several(
         let (list, types) = ctor_types(kernel, cx, params, ctor)?;
         let mut asked = Asked {
             laid: out.laid,
+            hand: out.hand,
             ..Asked::default()
         };
         let start = base.saturating_add(fields_at);
@@ -390,7 +394,7 @@ fn elements(
     };
     // In a value an array is the list of the contents of its cells
     // (`lang.md` 2.10), and a cell may be empty.
-    if out.laid {
+    if out.laid && !out.hand {
         out.leaves.push(Leaf {
             at: base,
             size: count * each,
@@ -1126,6 +1130,12 @@ fn bytes_of_value(
         },
         _ => None,
     };
+    // An array in hand is `n` values: its bytes are laid as those of values
+    // of its type (`lang.md` 2.10, 3.5).
+    let elem = match elem {
+        Some(_) if crate::cells::in_hand(kernel, cx, item)? => None,
+        elem => elem,
+    };
     if let Some(elem) = elem {
         let Some(each) = size_of(kernel, cx, &elem)? else {
             return Ok(None);
@@ -1443,8 +1453,11 @@ fn as_laid(
     item: &Value,
     size: usize,
 ) -> Result<Option<Vec<Cell>>, Refusal> {
+    // A value in hand holds no empty cell: an array in it is laid as the
+    // values it is.
     let mut held = Asked {
         laid: true,
+        hand: crate::cells::in_hand(kernel, cx, item)?,
         ..Asked::default()
     };
     if !leaves(kernel, cx, of, 0, DEPTH, &mut held)? {

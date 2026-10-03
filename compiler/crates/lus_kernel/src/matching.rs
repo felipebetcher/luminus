@@ -20,7 +20,7 @@ use lus_core::term::{BranchData, MatchData, SortClass, Term, Written};
 use num_bigint::BigUint;
 
 use crate::eval::{self, binders, ctor_shape, enter, eval, fresh, leave, whnf};
-use crate::typing::{self, Closedness, Context, Local};
+use crate::typing::{self, Closedness, Context, Local, Position};
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
@@ -445,12 +445,19 @@ fn ctor_branch(
         let ty = eval::substitute(kernel, &ty, &map)?;
         let lvl = Lvl(depth.0.saturating_add(count(at_field)));
         let solved = map.contains_key(&lvl);
+        // A name of a field that is erased, or of a match that is, is held
+        // at `0`: it names no value in hand (`lang.md` 2.10).
+        let zero = cx.position() != Position::Runtime
+            || crate::size::is_erased(kernel, &inner, binder, &ty)?;
         let local = Local {
             ty,
             definition: map.get(&lvl).cloned(),
         };
         // A pattern on a closed value binds closed names (`lang.md` 2.15).
         inner = inner.push_as(local, Closedness::As(data.scrutinee, depth));
+        if zero {
+            inner = inner.last_held_at_zero();
+        }
         if solved {
             inner = inner.with_refined([lvl]);
         }
@@ -676,11 +683,18 @@ fn tuple_match(
         let ty = eval::binder_type(kernel, telescope, binder, before)?;
         let ty = eval::substitute(kernel, &ty, &map)?;
         let lvl = Lvl(depth.0.saturating_add(count(at_field)));
+        // A name of a field that is erased, or of a match that is, is held
+        // at `0`: it names no value in hand (`lang.md` 2.10).
+        let zero = cx.position() != Position::Runtime
+            || crate::size::is_erased(kernel, &inner, binder, &ty)?;
         let local = Local {
             ty,
             definition: map.get(&lvl).filter(|_| known).cloned(),
         };
         inner = inner.push_as(local, Closedness::As(data.scrutinee, depth));
+        if zero {
+            inner = inner.last_held_at_zero();
+        }
         if known {
             inner = inner.with_refined([lvl]);
         }
