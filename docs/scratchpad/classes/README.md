@@ -1222,11 +1222,12 @@ The order now:
    becomes a definition or a lemma from fewer externs, unless it is a
    primitive of the machine. Code of the kernel that this replaces is
    deleted, not migrated. The design is `reflection.md`.
-8. **Simple, then complete, then fast.** The checker and the kernel hold
-   the least code special to a case that still covers every case. Code
-   special to a case that the general code already covers is an
-   optimization, and comes after every feature works. Nothing is written
-   on code that is to be replaced: what replaces it comes first, so the
+8. **Simple, then complete, then fast.** What is removed is code that is
+   of no use, or that repeats what the general code already does. What
+   works is not removed to be added again later. Nothing new that is
+   special to a case, for time or for a limit, is written before every
+   feature works. Nothing is written on code that a decided design
+   replaces: what replaces it comes first, so the
    kernel by reflection (item 7) and what is left of the old language come
    before the features that stand on them. What of `lang.md` is not built
    is listed in `language-left.md`, by group, with what each waits for.

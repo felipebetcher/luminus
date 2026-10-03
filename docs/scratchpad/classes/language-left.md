@@ -17,11 +17,12 @@ A repro leaves its imports out. They are
 
 ## The order
 
-The checker and the kernel are kept as simple as they can be: the least
-code special to a case that still covers every case. Code special to a
-case that the general code already covers is an optimization, and it comes
-after every feature works. So nothing is written on code that is to be
-replaced: what replaces it comes first.
+What is removed is code that is of no use, or that repeats what the
+general code already does. What works is not removed to be added again
+later: a feature, a rule of comfort and an optimization that is in all
+stay as they are. Nothing new that is special to a case, for time or for
+a limit, is written before every feature works. Nothing is written on
+code that a decided design replaces: what replaces it comes first.
 
 1. **Simplify.** "Structure, first" below, S1 to S5: what is deleted or
    made general before a feature is written on it. S1 first, in every
@@ -30,7 +31,7 @@ replaced: what replaces it comes first.
 2. **Complete.** "The text", then the groups. An item that stands on code
    of step 1 waits for it and says so; the others start at once. At most
    two agents at once, on two crates. E1 and E4 stand on nothing of step
-   1. E2 is M1 to M3 of S5 and no more. E3 waits for M4 and M5, B for the
+   1. E2 is M1 and M3 of S5 and no more. E3 waits for M4 and M5, B for the
    one pass of S4, and X, K and L for the part of S2 each names.
 3. **Optimize.** "Optimization, last" below.
 
@@ -211,7 +212,7 @@ keys (E1), rule 3 of the search (E3).
 
 ## E2. `lus_elab`: tokens through blocks, `match` and `loop`
 
-The items on nesting below are one defect, and M1 to M3 of S5 are its
+The items on nesting below are one defect, and M1 and M3 of S5 are its
 cure. None is built by itself.
 
 - **2.7, 4.6.** A plain block statement that uses a token loses it:
@@ -373,10 +374,6 @@ cure. None is built by itself.
 - **5.** A returned `Ref` has no `nonnull`:
   `pub same = function (p: Ref(u64)) -> Ref(u64) { p };` gives
   `noundef ptr`, and the parameter has it.
-- **5.** `[e; n]` of more than 4096 leaves bound to a local is LUS9001
-  (`lower/body/memory.rs:396`), where it is a loop of `n` stores:
-  `big: Array(u64, 5000) = [3; 5000];`
-- **5.** An `Array(u64, 5000)` taken by value is LUS9002, reported twice.
 - **5, 3.3.** After S2, step 1: a type of several constructors that needs
   no tag has one: `Pick` above is passed as `(i1, i64, i64)` (decision 6).
 - **5.** Whether a re-export is an alias is not settled: every export is
@@ -440,57 +437,38 @@ above, a test, or nothing. Lines are of `findings.md` at `6c1d1587`.
   nesting; an array with `update`s of stuck contents; the five entries of
   "Smaller" on printing, tuples and `abort`.
 
-## For the owner
+## Works today, and is left as it is
 
-The audits met these, and none is decided here: each is a rule of the
-language, or a decision the owner made before.
+Nothing below is removed, and nothing is built to replace it now. Each
+works. Some of it is special to a case or is there for time; it stays as
+it is until every feature works, and is looked at again then.
 
-1. **The machine integers in the kernel.** `integers.rs` and what serves
-   it compute an instruction on literals natively, about 800 lines in the
-   kernel and as much again in the core. An instruction that carried its
-   meaning as a body over `Nat` would be unfolded and checked, and that
-   code would go. `reflection.md` 9.9 said "not in this change", and its
-   test keeps native machine integers. By "special code is an
-   optimization" it is one. Which holds?
-2. **Optimizations that are in and work.** Delete them now and bring them
-   back last, or leave them and build nothing on them? What LLVM is told
-   (`check/alias.rs` 1,072 lines and about 2,000 in the backend;
-   `binary_search` prints the same with and without); the branchless move
-   of a variant (250); the cache of the scope in the search (541); the
-   memo of `whnf` in the kernel (35) and its order of work in conversion
-   (150); `erased_by_head` of the strict evaluator (140).
-3. **Comfort that `lang.md` states as a rule**, where the explicit
-   program covers every case:
-   - the search under each case of an address that is a `match` (4.6):
-     1,190 lines, no use in `std/` or `examples/`;
-   - the measure of a loop found by the checker (2.8, 2.14): 1,200 to
-     1,500 lines, about five loops use a fuel at all;
-   - the facts of a token stated where it comes into scope (4.6):
-     `placed` is written 1,312 times in the library, and is what makes a
-     statement cost more as the scope grows. Stated when a goal names the
-     address, or by a call the program writes, it is 400 to 500 lines
-     fewer;
-   - the text of an error that is special to a goal form (700 to 900
-     lines in `holes.rs`), which an LLM reads.
-4. **Lemmas the library registers, in the place of names the compiler
-   knows.** The steps of the contents are a rewriting system keyed by 18
-   names (`lus_decide/src/cells.rs`, 2,432 lines), and the moves spell a
-   content one way with 35 more (about 700 lines), since contents are
-   compared by conversion. Lemmas marked in the library and applied by
-   3.2 would replace both. It was set aside as "hints" because 3.2 would
-   search. It is the largest piece of code special to a case.
-5. **A mark on a declaration** that says "the compiler knows this", in
-   the place of M7's table. It is new syntax.
-6. **The text form of the backend's IR.** Its reader (3,676 lines) is
-   read by tests only, 14 files and 37 programs; without it they are
-   written with the builder. Its interpreter (1,919) is tests only too,
-   and is the one thing that sees a use after free or a fact a proof got
-   wrong: it stays.
+- The machine integers computed natively in both checkers.
+- What LLVM is told: `check/alias.rs` and the facts of the backend.
+- The branchless move of a variant, the shared slots of a variant, the
+  results of a cycle given through an address.
+- The caches: the scope of the search (`tokens/scope.rs`), the memo of
+  `whnf` and the order of work of conversion in the kernel,
+  `erased_by_head` of the strict evaluator.
+- The search under each case of an address that is a `match` (4.6).
+- The measure of a loop found by the checker (2.8, 2.14).
+- The facts of a token stated where it comes into scope (4.6).
+- The text of an error special to a goal form.
+- The steps of the contents and the spelling of a content, by the names
+  of the lemmas of the prelude.
+- The search of the kernel for the parameter that decreases.
+- What a body writes found by elaborating it and taking it back, though
+  a `match` nested fourteen deep takes 19 to 24 s.
+- `half` with a rule of its own.
+- The text form of the backend's IR, with its reader and its interpreter.
+- The C calling convention written by hand.
+- Every limit.
 
 ## Structure, first
 
-What is deleted or made general before a feature is written on it. None
-of it changes what a program means. Five audits read the compiler for it,
+What is deleted because it is of no use or repeats the general code, and
+what a missing feature is built on. None of it changes what a program
+means, and none of it takes away something that works. Five audits read the compiler for it,
 one for each of the kernel, the core, the search, the front of the
 elaborator and the backend; none ran `cargo`, so a deletion below is read
 and not yet tried. Sizes are counted lines unless they say "about".
@@ -606,13 +584,10 @@ No change of the language. In each crate, in this order.
   2. `nat_op`, `int_op` and `int_sub` have arms of their own in
      `arith.rs`; each is a `match` on a closed `op` that the general path
      unfolds (about 45 lines; the same 30 in the core).
-  3. The search for the parameter that decreases (`ending.rs`, about 130
-     lines and a limit) goes: the checker says which, the kernel checks
-     that one.
-  4. `marks.rs` and `atomic.rs` each open a branch and read a type their
+  3. `marks.rs` and `atomic.rs` each open a branch and read a type their
      own way; three helpers shared (about 250 lines). `marks` is what
      linearity rests on: its mutants stay green.
-  5. The cut and the mend of a `Device` copy those of an `Access` (about
+  4. The cut and the mend of a `Device` copy those of an `Access` (about
      95 lines). The terms of a former are walked in four places. The
      depth guard is written three times.
 - **The core.**
@@ -648,7 +623,8 @@ No change of the language. In each crate, in this order.
 
 ### S5. The mechanisms that are missing
 
-Each replaces several cases, and closes items of the groups above.
+Each is how a feature that is missing gets built: once, and not as one
+more copy. M3 and M7 remove copies that stand today.
 
 - **M1. A `match`, a `loop` or a block inside an expression is bound in
   front of its statement**, by the signal a call that is no term already
@@ -662,12 +638,9 @@ Each replaces several cases, and closes items of the groups above.
   block is, and that closes "a plain block loses its token". No pass that
   rewrites the syntax first: a literal has no default type (decision 10),
   so the construct is bound where its type is known.
-- **M2. What a body writes is read off its syntax**, not found by
-  elaborating it and taking it back. No local is shadowed (2.7), so the
-  set is exact. Today a `match` in a `match` is elaborated twice at each
-  level: nested fourteen deep it takes 19 to 24 s, with or without a
-  write. Before M1. The tokens that leave a construct are still found by
-  elaboration, so the cost stays where they are asked.
+- **M2.** Not taken. What a body writes is found by elaborating it and
+  taking it back, and that works; reading it off the syntax is for time.
+  It is written with M1 only if M1 cannot be written without it.
 - **M3. One retry at the statement.** A statement is wrapped by seven
   layers, each with a signal of its own to undo and write (`Bind`, the
   end of a message, `Move`, `Open`, `Forget`). One kind of retry, one
@@ -677,7 +650,8 @@ Each replaces several cases, and closes items of the groups above.
   cut down, or by the tokens below, mended. Today four pieces of code
   share nothing: `Access` by field, `Device` by field, `Access` by range
   and cell, `Frozen` by field and cell (about 1,800 lines). "A `Device`
-  cut by range" of E3 would be a fifth, of about 700. After step 0 of S2.
+  cut by range" of E3 would be a fifth, of about 700. It is written when
+  that item is built, not before, and after step 0 of S2.
 - **M5. A token given by name is cast as a found one is.** The search
   casts a token along a proof that two addresses are the same; a token
   the program names goes through unification only and is LUS2001. So the
@@ -685,7 +659,7 @@ Each replaces several cases, and closes items of the groups above.
   writes what the program could write". The unifier asks the same
   question at an address and at a part (about 40 lines, and the arm of
   the search for it goes).
-- **M6. `[e; n]` as a loop of `n` stores, `memset` where the bytes are
+- **M6.** With the limits, last: `[e; n]` as a loop of `n` stores, `memset` where the bytes are
   one, and an array value above a size held in a slot and moved by
   `memcpy`.** Only the unrolled form is built, to 4,096 leaves. It stays
   for a small array in a state that a tail call carries. After the one
@@ -706,19 +680,17 @@ for comfort.
   statements 1.5 s, 320 statements 5.7 s). `const count_down(n = 100000)`
   takes seconds. No memo of compared pairs in the kernel's `conv.rs`. The
   patch on `lane/core` (a profile and two speedups) waits here.
-- **The limits of the checker and of the kernel.** A limit that only a
+- **The limits of the compiler.** A limit that only a
   large program meets is no missing feature. The 24 atoms compared in a
   hole, which drop hypotheses with a note (`holes.rs:2857`). N reads of a
   local array, one a statement: LUS9002 at 160, since the goal of a hole
   binds every local of its site. `mul` of large closed numbers under
   `const`: LUS9002 (`const { big * 4294967295 }`). A local
   `Array(u64, 100000)` bound to a repeat: LUS7001, a limit of the kernel.
-  The 64 moves of a statement and the eight builds of a request.
-- **What is in already** and is only for time: the list of "For the
-  owner", 2. Beside it: a checkpoint of the elaborator clones the whole
-  unifier; a move elaborates its statement again, up to 64 times; the
-  closure of 3.2 is read twice where the first reading fails; `half` has
-  a rule of its own in both checkers where it is `div(n, 2)`.
+  The 64 moves of a statement and the eight builds of a request. In the
+  backend: `[e; n]` above 4,096 leaves bound to a local is LUS9001, and
+  an `Array(u64, 5000)` by value is LUS9002 (M6).
+- **What is in already**: "Works today, and is left as it is" above.
 - **What 3.1 reads natively.** A function the library can state by a
   lemma is not added to 3.1 before this point.
 - **What LLVM is told** beyond what is built: `nonnull` on a returned
