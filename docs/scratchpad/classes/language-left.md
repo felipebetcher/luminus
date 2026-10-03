@@ -17,27 +17,37 @@ A repro leaves its imports out. They are
 
 ## The order
 
-1. "The text" is written, by one agent, since every later agent reads it.
-   It writes "Decided here" too: each entry is a rule of `lang.md` and an
-   entry of `rationale.md`, with the reason given below.
-2. The groups. At most two agents at once, on two crates. E1 to E4 are
-   all in `lus_elab` and run one after the other. C runs beside E1 and E2,
-   K and B beside E3 and E4. X is taken after E1, by the same lane. L is
-   taken last.
-3. "Not settled" is tried by the agent of its crate, with its group.
+The checker and the kernel are kept as simple as they can be: the least
+code special to a case that still covers every case. Code special to a
+case that the general code already covers is an optimization, and it comes
+after every feature works. So nothing is written on code that is to be
+replaced: what replaces it comes first.
+
+1. **Simplify.** "Structure, first" below: what is deleted or made
+   general before a feature is written on it.
+2. **Complete.** "The text", then the groups. An item that stands on code
+   of step 1 waits for it and says so; the others start at once. At most
+   two agents at once, on two crates. E1, E2 and E4 stand on nothing of
+   step 1 and run one after the other in `lus_elab` while step 1 runs in
+   the kernel and the core. E3, X, K, B and L come after the part of step
+   1 each names.
+3. **Optimize.** "Optimization, last" below.
+
+"Not settled" is tried by the agent of its crate, with its group.
 
 ## Decided here, not written yet
 
 Ten questions the findings left open, each settled from the text, the
 code and the model. The owner may change any of them; none waits.
 
-1. **3.1: `magnitude` is interpreted.** `magnitude(x)` is read with two
-   guarded facts, `x >= 0` gives `m = x` and `x <= 0` gives `m = -x`, as
-   `sub` is read. Why: it is the one `Int` function of the prelude that
-   3.1 does not read, and `shift(b)` on a signed type is
-   `magnitude(int(b))`, so `Lt(shift(b), w)` does not follow from
-   `Counts(b)` and `Shifts(b)` today. Rejected: an atom, which leaves
-   every signed shift by a variable to a `match` by hand. Code: C and K.
+1. **3.1: `magnitude` stays an atom, and the library proves its law.**
+   `magnitude_same: function (x: Int, least: IntLe(0, x)) ->
+   Eq(.NonNeg(magnitude(x)), x)`, proved by a `match` on `x`. A program
+   that reasons about the count of a signed shift calls it, and 3.1
+   decides the rest: tried on this tree, `Lt(magnitude(int(b)), 32)` from
+   `Counts` and `Shifts` passes with the lemma in scope and fails without.
+   Why: the general code covers the case, so a rule of 3.1 for it is an
+   optimization. No code in either checker. Item: L.
 2. **3.1: `Not(P)` is a goal of function type.** `P` is a hypothesis, read
    if 3.1 reads its form and left unread if not, as any hypothesis in
    scope is, and the goal is `Empty`. The opening of 3.1 is changed to say
@@ -65,8 +75,10 @@ code and the model. The owner may change any of them; none waits.
    there to refuse. Rejected: a check at each instance, which reads the
    body of a generic function again for each call and gives the kernel
    nothing to check at the definition; `Lt(depth(S), 1)`, which holds of
-   `Mask(t, 0)` and does not read `RootMask`, `Above` or `Opened`. Code:
-   C, K, `std/`, and a lemma of the model for each of the three externs.
+   `Mask(t, 0)` and does not read `RootMask`, `Above` or `Opened`. It is
+   no walk of its own: it is one more table over the one walk of S3, and
+   waits for it. Then `std/`, and a lemma of the model for each of the
+   three externs.
 5. **4.9: `AtomicUpdate` is a definition of `trade.lus`, not a rule.** It
    is a `tracked type` over what the language has: a kept part and a step
    that takes either "give up", and gives the update back, or "confirm",
@@ -85,8 +97,10 @@ code and the model. The owner may change any of them; none waits.
    `which` not known is compiled once. Rejected: a layout for each index,
    which makes `size(Pick(n))` an atom and the type unsized where `n` is
    not closed. Today the backend gives `Pick` a tag (`i1`) and both
-   fields, since its test for a tag is weaker than 3.3. Code: C (the
-   test for a tag, `size`), K, B.
+   fields, since its test for a tag is weaker than 3.3. It is written
+   once, in the primitive `layout` of S2, which the core, the kernel and
+   the backend then read; it is not patched into the three layouts of
+   today.
 7. **2.15: no rule for an address of a constant loaded from a table.**
    The `Frozen` is made where `.ref` is made and is carried as any fact:
    the program keeps, beside the table, an erased function from an index
@@ -318,16 +332,16 @@ keys (E1), rule 3 of the search (E3).
   (`strict/memory.rs:17`, read).
 - **2.15.** `mul` of large closed numbers under `const` is LUS9002:
   `big: u64 = 4294967295; p: u64 = const { big * 4294967295 };`
-- **4.8.** `NoMask` (decision 4): the goal form, its decision, and the
-  premise read at `spawn`, `invariant.create` and `trade.make`. Today
+- **4.8.** After S3, `NoMask` (decision 4): the goal form, its decision,
+  and the premise read at `spawn`, `invariant.create` and `trade.make`. Today
   `go = function (S: Type, state: S, run: ..) { spawn(state, run, ..) }`
   passes at `S = Mask(t, 3)`.
-- **3.1.** `magnitude` is read (decision 1).
 - **3.1.** `Not(P)` with a `P` that is no goal form is read as a goal of
   function type (decision 2): `Not(Not(Le(a, 3)))` is "not read as
   arithmetic" today.
-- **5, 3.3.** `size` of a type of several constructors with no tag is a
-  closed number (decision 6); `size(Pick(1))` is an atom today.
+- **5, 3.3.** After S2, step 1: `size` of a type of several constructors
+  with no tag is a closed number (decision 6); `size(Pick(1))` is an atom
+  today.
 
 ## K. `lus_kernel`
 
@@ -338,9 +352,8 @@ keys (E1), rule 3 of the search (E3).
 - **2.10.** A local `Array(u64, 100000)` bound to a repeat is LUS7001,
   "the kernel reached one of its limits", on a program the checker
   accepts.
-- **3.1, 4.8, 5.** `magnitude`, `NoMask` and the layout of a type with
-  no tag, each written from `lang.md` after the text has them (decisions
-  1, 4 and 6).
+- **4.8, 5.** After S3 and S2: `NoMask` and the layout of a type with no
+  tag, each written from `lang.md` (decisions 4 and 6).
 - **2.15.** The strict evaluator: what of `Field`, `Cut`, `Mend`, `slice`,
   the allocators, `checker_heap`, `alloca` and `static` it reads is not
   settled (see "Not settled"); `marks.rs:1035` still counts only the
@@ -359,15 +372,18 @@ keys (E1), rule 3 of the search (E3).
   (`lower/body/memory.rs:396`), where it is a loop of `n` stores:
   `big: Array(u64, 5000) = [3; 5000];`
 - **5.** An `Array(u64, 5000)` taken by value is LUS9002, reported twice.
-- **5, 3.3.** A type of several constructors that needs no tag has one:
-  `Pick` above is passed as `(i1, i64, i64)` (decision 6).
+- **5, 3.3.** After S2, step 1: a type of several constructors that needs
+  no tag has one: `Pick` above is passed as `(i1, i64, i64)` (decision 6).
 - **5.** Whether a re-export is an alias is not settled: every export is
   a wrapper that calls the function.
 
 ## X. Where the checker accepts and the kernel refuses
 
 Each is LUS7001 on a program the checker passes. The first step of each
-is to say from `lang.md` which of the two is right. Taken after E1.
+is to say from `lang.md` which of the two is right. The first four are
+about the length or the content of an array given as a list, which S2,
+step 0f, moves out of the kernel: they are taken after it, and may be gone
+by it.
 
 - **2.15.** A top-level array constant copied into a local:
   `table: Array(u64, 3) = [1, 2, 3];` then
@@ -386,6 +402,7 @@ is to say from `lang.md` which of the two is right. Taken after E1.
 
 ## L. `std/`
 
+- **3.1.** `magnitude_same` in the prelude (decision 1).
 - **4.9.** `AtomicUpdate` in `trade.lus`, as a `tracked type` over the
   rules the language has (decision 5).
 - **4.8.** `spawn`, `invariant.create` and `trade.make` take `NoMask` of
@@ -418,15 +435,65 @@ above, a test, or nothing. Lines are of `findings.md` at `6c1d1587`.
   nesting; an array with `update`s of stuck contents; the five entries of
   "Smaller" on printing, tuples and `abort`.
 
-## Not language
+## Structure, first
 
-True on this tree, and after the list above is closed, with speed and
-the kernel by reflection.
+What is deleted or made general before a feature is written on it. None
+of it changes what a program means.
 
-- **Time.** The check of the library: 11 s against 1 s, almost all in
+- **S1. What is left of the old language goes.** `add_u64` and its kin in
+  `hoist.rs` and `top.rs`; `Term::U64` beside `Term::Integer`, and the two
+  families of operations at 64 bits in the backend; `Builtins::ptr`, set
+  by backend tests; `lus_elab/tests/memory_lib/` with its own `memory.lus`
+  and `machine.lus`; `PiClass::Runs`, `Stuck::Cell` and
+  `CheckCode::NotBuiltYet`, made by nothing; `Ref`, `Mut`, `Const` in the
+  lexer; `check_named` in the kernel; `cell_ty`, `full_cell`, `FreeArray`,
+  `ERASED_*`. The patch on `lane/memory` (the integer names out of the
+  backend's table, unfinished) is part of it.
+- **S2. The judgments of the kernel as definitions** (`reflection.md`,
+  decided there). Step 0: `Part`, `View`, `Write`, `Region` and `Heap` are
+  data; `retype`; `Lex` is a term; the length of a list given for an array
+  is a hole the checker writes (0f, free to start now that the two
+  readings of an array are in). Step 1: the primitive `layout`, one layout
+  read by the core, the kernel and the backend; the patch on
+  `lane/backend` has it unfinished. Steps 2 to 6: `Filled`, `NoSize`,
+  `to_bytes`, `Valid`, `Kept`. It deletes `valid.rs` and `filled.rs` from
+  the kernel, 41 externs, and the kernel's reading of the prelude's laws
+  by name. Every item above on bytes, on `Valid`, on `size` or on a layout
+  is written after its step, once.
+- **S3. One walk over the formation of a type**, for `class`, `Splits`,
+  `Objective`, `depth` and "mentions", with a table for each judgment.
+  `reflection.md` 4.1 names it as the work worth doing on them. `NoMask`
+  is then a table and no walk.
+- **S4. The general path where only a special one is built.** `[e; n]` as
+  a loop of `n` stores at any `n`, and an array of any size by value: the
+  form unrolled below 4096 leaves is the optimization. The tables of the
+  library keyed by root, as the checker names it.
+- **S5. What the checker knows by name.** `Builtins` of `lus_core` has
+  219 names of the library, about forty of them lemmas of the prelude. Not
+  tried yet: which a rule of `lang.md` asks for, and which stand for a
+  shortcut that a general rule covers. The same question is open for
+  `lus_elab` (60,000 lines; `holes.rs`, `moves.rs` and `memory.rs` are
+  15,000 of them). An audit of the two is the first task of this step,
+  and its result is a list here.
+
+## Optimization, last
+
+After every feature works. Each adds code special to a case, for time or
+for comfort.
+
+- **Time.** The check of the library: 12 s against 1 s, almost all in
   "types and holes". The cost of a statement grows with the scope (160
-  statements 1.5 s, 320 statements 5.7 s). `const count_down(n = 100000)`
-  takes seconds. No memo of compared pairs in the kernel's `conv.rs`.
+  statements 1.5 s, 320 statements 5.7 s), and N reads of a local array,
+  one a statement, are LUS9002 at 160. `const count_down(n = 100000)`
+  takes seconds. No memo of compared pairs in the kernel's `conv.rs`. The
+  patch on `lane/core` (a profile and two speedups) waits here.
+- **What 3.1 reads natively.** A function the library can state by a
+  lemma is not added to 3.1 before this point.
+- **What LLVM is told** beyond what is built: `nonnull` on a returned
+  `Ref` (in B above, last of its group).
+
+## Not language, not structure
+
 - **Tests.** Four `#[ignore]` that pass and go:
   `agree_forms::a_tuple_of_erased_fields_and_then_a_record..`,
   `source::the_address_of_a_dependent_field..`,
@@ -435,13 +502,6 @@ the kernel by reflection.
   a `--root` with no `NAME=`. Two of `lus_kernel/tests/source.rs` need
   terms built by hand. `elab_holes.rs:1198` fails on a count only, 23
   against 8. `mutants::every_mutant..` waits for the corpus.
-- **What is left of the old language.** `add_u64` and its kin in
-  `hoist.rs` and `top.rs`; `lus_elab/tests/memory_lib/` with its own
-  `memory.lus` and `machine.lus`; `Builtins::ptr`, set by backend tests;
-  `PiClass::Runs`, `Stuck::Cell` and `CheckCode::NotBuiltYet`, made by
-  nothing; `Term::U64` beside `Term::Integer`; `Ref`, `Mut`, `Const` in
-  the lexer; `check_named` in the kernel; `cell_ty`, `full_cell`,
-  `FreeArray`, `ERASED_*`.
 - **Messages.** The LUS3001 of a division by a variable prints `Empty`
   and not `NotZero(b)`. A closed goal over `size` that fails has no
   counterexample. LUS4022 on a `Device` says "the access to". The LUS9001
@@ -457,4 +517,7 @@ the kernel by reflection.
   examples abort where `spawn` gives the state back. `ghost.lus` has only
   `Variable`.
 - **Others.** The CLI locks stderr before `run`. `objective_facts` reads
-  a field with no look at visibility. The kernel depends on `lus_decide`.
+  a field with no look at visibility.
+- **The model.** It follows the definitions: its bytes wait for S2, steps
+  4 to 6, so that it proves `Valid`, `Kept` and `Filled` as the one
+  definition the checker and the kernel read.
