@@ -1,4 +1,4 @@
-error[LUS3005]: `Valid` fails: these bytes are not known to be a value of `T`: the layout of `T` is not known
+error[LUS3005]: `Valid` or `Kept` fails: these bytes are not known to be a value of `T`: the layout of `T` is not known
  --> main.lus:8:5
   |
 8 |     device.read(at)

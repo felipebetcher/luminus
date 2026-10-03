@@ -157,8 +157,9 @@ codes! {
     EQUALITY_HOLE_FAILS = 3002, "an equality hole fails";
     /// A type that carries a size where `NoSize` is asked for.
     NO_SIZE_FAILS = 3003, "`NoSize` fails";
-    /// Bytes that section 3.5 does not read as a value of the type.
-    VALID_FAILS = 3005, "`Valid` fails";
+    /// Bytes that section 3.5 does not read as a value of the type, or not
+    /// as the bytes of the value they make below part 1.
+    VALID_FAILS = 3005, "`Valid` or `Kept` fails";
     /// A type that reaches a `Mask` whose bound is not below the level that
     /// section 3.6 asks.
     DEPTH_NOT_BELOW_A_LEVEL = 3006, "the depth of a type is not below a level";

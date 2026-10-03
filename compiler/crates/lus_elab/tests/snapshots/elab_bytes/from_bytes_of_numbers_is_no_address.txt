@@ -1,4 +1,4 @@
-error[LUS3005]: `Valid` fails: these bytes are no value of `Ref(u64)`: byte 0 is a number, and a number is no address: at a `Ref` the bytes are the eight pieces of one address, in order
+error[LUS3005]: `Valid` or `Kept` fails: these bytes are no value of `Ref(u64)`: byte 0 is a number, and a number is no address: at a `Ref` the bytes are the eight pieces of one address, in order
   --> main.lus:13:22
    |
 13 |     bytes.from_bytes(_, T = Ref(u64), bytes = [.Init(bytes.number(n = k)); 8])
