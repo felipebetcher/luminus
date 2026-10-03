@@ -4078,8 +4078,8 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   of `a` are numbered by the first and not by the second. `int_mul(x, 0)`
   and `int_div(x, 0)` differ the same way. `nat_op(op, a, b)` at a closed `op` is read as the function `op` names
   (section 2.11): `nat_op(.Add, a, b)` is `add(a, b)`. Any other term of type
-  `Nat` is an atom: `nat(len)`, `length(items)`, a `mul` of two terms that are
-  not literals, a `div` or a `rem` by a term that is not a literal, a `nat_op`
+  `Nat` is an atom: `nat(len)`, `length(items)`, a `match` that waits on a
+  scrutinee that is no constructor, a `mul` of two terms that are not literals, a `div` or a `rem` by a term that is not a literal, a `nat_op`
   whose `op` is not closed, a `bitwise`. `Int` is read as `Nat` is, and its
   terms may be below zero: its literals, the negative ones included,
   `.NonNeg(n)`, `.Neg(p)`, `int_diff`, `int_neg`, `int_add` and `int_sub`,
@@ -4123,7 +4123,8 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   stated once. Of `Part`, the
   literals, `part_sum`, `part_half`, and `part_of` with a literal on one side
   are interpreted. A `part_of` of two parts that are not literals is one
-  unknown. Any other term of type `Part` is an atom. A fact over parts is
+  unknown. Any other term of type `Part` is an atom, as the part of a token
+  that differs by case is (section 4.6). A fact over parts is
   multiplied by the least common multiple of its denominators before it is
   stated (below).
 
@@ -6002,12 +6003,31 @@ takes the value apart, and writes the constructor that builds it as the
 argument of the found binder, `nodes = .Cons` (section 2.3).
 
 **An address that is a `match`.** A request whose address is stuck on the
-scrutinee of a `match` is answered under each constructor of the scrutinee,
-as 3.1 splits a `sub`. In each case the address reduces, and the search runs
-there. What the request finds is the `match` of the scrutinee over what each
-case found, and the tokens that the call gives back come into scope as the
-`match` of the scrutinee over what each case left, as the branches of a
-`match` leave them (section 2.6). A request that is stuck on more than eight
+scrutinee of a `match` is answered under each constructor of the scrutinee.
+So is a request whose address an equation in scope ties to such an address,
+and one that a token in scope at such an address would answer. The
+scrutinee is a local that nothing defined: a parameter, a field that a
+pattern bound, a field of a result taken apart. In each case the scrutinee
+is its constructor, as in a branch (section 2.6), and the search runs there
+as above: by conversion, then by 3.2 and 3.1. A token that a case proves at
+the address asked is cast to it. A case whose address is still stuck is
+answered under each constructor of the next scrutinee.
+
+What the cases find is taken apart in front of the statement by a `match` on
+the scrutinee, written by the checker as a cut is. Each branch gives every
+token that some case found, the one its case found first, so the branches
+leave the same tokens. Each comes into scope with the type every case gives
+it: where the cases agree, that type; where they differ, the head they
+share with the `match` of the scrutinee at each argument that differs. So an
+address, a content or a part that differs by case is such a `match`, and 3.1
+reads it as an atom. A content that is `.Init` in every case is `.Init` of
+the `match` of the values, so the cell is known to be full. A later `match`
+on the same scrutinee reduces each of them. The request asked again finds
+the token there.
+
+The compiler does not take apart a `match` on anything else, a call or a
+name with a value, which a branch learns nothing of (LUS9001): the program
+writes the `match` around the statement. A request stuck on more than eight
 scrutinees is refused as a limit of the compiler, not of the language
 (LUS9006).
 

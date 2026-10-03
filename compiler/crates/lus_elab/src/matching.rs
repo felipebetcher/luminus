@@ -1770,6 +1770,106 @@ pub(crate) fn open_token(
     Ok(ctx.add(Term::Match(id), at))
 }
 
+/// What a branch of a `match` that the checker writes stands under: the
+/// names of its fields and the binders of its hypotheses, for the core term.
+pub(crate) struct CheckerBranch<T> {
+    /// One name for each field.
+    pub names: Vec<Name>,
+    /// The hypotheses of the branch (`lang.md` 2.6).
+    pub hypotheses: Vec<Binder>,
+    /// What `inside` made under them.
+    pub made: T,
+}
+
+/// Runs `inside` in the branch of `ctor` of a `match` the checker writes
+/// on the local at `level`, which nothing has defined: the fields are in
+/// scope with no name the program writes, the local is defined as the
+/// constructor applied to them where index unification holds, and the
+/// hypotheses of the branch follow (`lang.md` 2.6). It is the scope the
+/// core gives the same branch. `None` where index unification says the
+/// constructor does not fit, and the branch is not written. Every local and
+/// every definition pushed here is gone when it returns.
+pub(crate) fn checker_branch<T>(
+    ctx: &mut Ctx,
+    level: Lvl,
+    ctor: CtorId,
+    at: Origin,
+    inside: &mut dyn FnMut(&mut Ctx) -> Elab<T>,
+) -> Elab<Option<CheckerBranch<T>>> {
+    let Some(local) = ctx.local_at(level).cloned() else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let ty = local.ty.clone();
+    let Value::TypeCon(type_con, applied) = ctx.force(&ty)? else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let Some(decl) = ctx.cx().signature().type_con(type_con).cloned() else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let arity = ctx.cx().store().telescope_len(decl.params) as usize;
+    if applied.len() < arity {
+        return Err(ElabError::Core(CoreError::Malformed));
+    }
+    let params: Vec<Value> = applied.iter().take(arity).cloned().collect();
+    let indices: Vec<Value> = applied.iter().skip(arity).cloned().collect();
+    let text = ctx.text_of(local.name);
+    let here = ctx.locals_len();
+    let defs = ctx.cx().def_count();
+    let loc = ctx.loc(at);
+    let made: Elab<_> = (|ctx: &mut Ctx| {
+        let binders = field_binders(ctx, ctor)?;
+        let mut env = Env::empty().extend(params.iter().cloned());
+        let mut values = Vec::with_capacity(binders.len());
+        let mut names = Vec::with_capacity(binders.len());
+        for binder in &binders {
+            let field_ty = ctx.eval_in(&env, binder.ty)?;
+            let field = ctx.text_of(binder.name);
+            let name = ctx.made_name(&format!("{text}.{field}"));
+            let level = ctx.push_bound(None, name, field_ty, Some(binder.mark_shim()));
+            let field_value = Value::var(level);
+            env = env.push(field_value.clone());
+            values.push(field_value);
+            names.push(name);
+        }
+        let answer = index_answer(ctx, ctor, &params, &values, &indices, at)?;
+        let mut whole = Vec::with_capacity(params.len().saturating_add(values.len()));
+        whole.extend(params.iter().cloned());
+        whole.extend(values.iter().cloned());
+        let applied = Value::Ctor(ctor, whole.into());
+        let owed = match answer {
+            Answer::Yes => {
+                if ctx.cx().def(level).is_none() {
+                    ctx.cx_mut().push_def(level, applied.clone());
+                }
+                vec![Owed {
+                    ty: ty.clone(),
+                    left: Value::var(level),
+                    right: applied,
+                }]
+            }
+            Answer::No(..) => return Ok(None),
+            Answer::Open(_, _, kept) => kept
+                .into_iter()
+                .map(|equation| Owed {
+                    ty: equation.scrutinee_ty,
+                    left: equation.scrutinee,
+                    right: equation.ctor,
+                })
+                .collect(),
+        };
+        let hypotheses = hypotheses_at(ctx, &owed, loc)?;
+        let made = inside(ctx)?;
+        Ok(Some(CheckerBranch {
+            names,
+            hypotheses,
+            made,
+        }))
+    })(ctx);
+    ctx.cx_mut().truncate_defs(defs);
+    ctx.truncate_locals(here);
+    made
+}
+
 /// A branch takes the scrutinee apart, which is the one use of it, and each
 /// field it binds is held as the scrutinee holds it (the table of
 /// `lang.md` 2.4): a field of a token that may be used once is a token, and

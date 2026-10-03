@@ -1,0 +1,7 @@
+error[LUS9006]: a goal or a request taken apart or built more than eight times: `access` is at an address stuck on more than 8 scrutinees: write a `match` on one of them around the statement
+  --> main.lus:21:21
+   |
+21 |     (value = got) = peek(at);
+   |                     ^^^^^^^^
+   = binder: access
+   = scrutinees: 8
