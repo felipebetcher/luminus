@@ -1,7 +1,7 @@
 error[LUS4019]: an access is not whole: `access` asks `raw`, which is not known to hold a value, as its bytes or as the cell over them, and its access is below part 1: 1/2 is here
-  --> main.lus:15:5
+  --> main.lus:16:5
    |
-15 |     (at = bytes.value_at(raw, T = u64))
+16 |     (at = bytes.value_at(raw, T = u64))
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = binder: access
    = part: 1/2

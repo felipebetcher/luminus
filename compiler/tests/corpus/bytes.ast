@@ -244,6 +244,12 @@
       (binder item
         (type
           (name T)))
+      (binder filled
+        (type
+          (call
+            (name Filled)
+            (arg
+              (name item)))))
       (binder valid
         (type
           (call

@@ -1,7 +1,7 @@
-error[LUS3005]: `Valid` fails: these bytes are not known to be a value of `u64`: `cells` is not known to be full, and at an integer type every byte is full
-  --> main.lus:15:15
+error[LUS3005]: `Valid` or `Kept` fails: these bytes are not known to be a value of `u64`: `cells` is not known to be full, and at an integer type every byte is full
+  --> main.lus:16:15
    |
-15 |     (count) = peek(at = bytes.value_at(raw, T = u64));
+16 |     (count) = peek(at = bytes.value_at(raw, T = u64));
    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = type: u64
    = bytes: cells

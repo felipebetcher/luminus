@@ -88,16 +88,16 @@ pub extern from_bytes: 0 function (T: Type, bytes: List(Content(Byte)), valid: V
     -> T;
 
 // Kept(T, bytes, part) says that an access at `part` to `bytes` may become a
-// cell of T. At part 1 it always holds: the move changes the content, and no
-// other holder sees the old one. Below part 1 the bytes are the bytes of the
-// value they make: no piece of an address where T reads a number, no full
-// byte where T has padding. Another holder keeps `bytes`, and `agree` makes
-// the two contents one (lang.md 3.5). A hole fills it by looking at T, the
-// bytes and the part, as it fills Valid.
+// cell of T. The move writes no byte, so the bytes are the bytes of the value
+// they make: no piece of an address where T reads a number, at any part.
+// Below part 1 no full byte where T has padding either: another holder keeps
+// `bytes`, and `agree` makes the two contents one (lang.md 3.5). A hole fills
+// it by looking at T, the bytes and the part, as it fills Valid.
 pub extern Kept: function (T: Type, bytes: List(Content(Byte)), part: Part) -> 0 Type;
 
-// The bytes of a value are that value.
-pub extern from_to_bytes: function (T: Type, item: T, valid: Valid(T, to_bytes(item)))
+// The bytes of a filled value are that value. A value with an empty cell
+// inside may have the bytes of another (lang.md 3.5).
+pub extern from_to_bytes: function (T: Type, item: T, filled: Filled(item), valid: Valid(T, to_bytes(item)))
     -> Eq(from_bytes(valid), item);
 
 // ---- The address of the bytes of a cell ------------------------------------

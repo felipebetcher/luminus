@@ -1,6 +1,6 @@
 error[LUS4005]: a read of a cell that is not full: `raw[..]` is not known to be full
-  --> main.lus:16:12
+  --> main.lus:17:12
    |
-16 |     byte = raw[0];
+17 |     byte = raw[0];
    |            ^^^^^^
    = path: raw[..]

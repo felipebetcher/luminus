@@ -902,29 +902,32 @@ fn whole() -> Value {
 }
 
 /// True when an access at `part` to `bytes` may become the access to a cell
-/// of `ty`, by the rule `Kept` of `lang.md` 3.5. At part 1 it may. Below it
-/// the bytes are the bytes of the value they make: `to_bytes(value)` with
-/// `value: ty`, or bytes read at the layout of `ty` where each byte of an
-/// integer is a number, each byte of padding is `.Uninit`, and the rest is
-/// read as `Valid` reads it, but for the bound of an address, which `Valid`
-/// asks. Past a stretch whose count is no number no byte has a place: the
-/// type has no padding there, and a byte of an integer there is a number.
+/// of `ty`, by the rule `Kept` of `lang.md` 3.5. The move writes no byte,
+/// so the bytes are those of the value they make: `to_bytes(value)` with
+/// `value: ty` filled, or bytes read at the layout of `ty` where each byte
+/// of an integer is a number, at any part, and the rest is read as `Valid`
+/// reads it, but for the bound of an address, which `Valid` asks. Below
+/// part 1 each byte of padding is `.Uninit` too: another holder keeps the
+/// bytes. Past a stretch whose count is no number no byte has a place: a
+/// byte of an integer there is a number, and below part 1 the type has no
+/// padding there.
 pub fn kept(
     kernel: &mut Kernel,
     cx: &Context,
     (ty, bytes, part): (&Value, &Value, &Value),
     facts: &[Value],
 ) -> Result<bool, Refusal> {
-    if conv(kernel, cx.depth(), part, &whole())? {
-        return Ok(true);
-    }
     let to_bytes = kernel.signature.builtins().to_bytes;
     let written = whnf_to(kernel, bytes, &[to_bytes])?;
-    if let Some((_, [of, _])) = call_of(&written, &[to_bytes])
+    // A value with an empty cell in it may have the bytes of another.
+    if let Some((_, [of, value])) = call_of(&written, &[to_bytes])
         && conv(kernel, cx.depth(), of, ty)?
+        && crate::filled::filled(kernel, cx, ty, value, facts)?
     {
         return Ok(true);
     }
+    // A part is below 1 unless it is 1 by conversion.
+    let below = !conv(kernel, cx.depth(), part, &whole())?;
     let mut asked = Asked::default();
     if !leaves(kernel, cx, ty, 0, DEPTH, &mut asked)? {
         return Ok(false);
@@ -948,9 +951,10 @@ pub fn kept(
             return Ok(false);
         }
     }
-    // A byte no leaf reads is padding: `.Uninit`, and with a place.
+    // A byte no leaf reads is padding. At part 1 it is forgotten; below it
+    // it is `.Uninit`, and with a place.
     for (at, mark) in covered.iter().enumerate() {
-        if !*mark && !matches!(read.cells.get(at), Some(Cell::Empty)) {
+        if below && !*mark && !matches!(read.cells.get(at), Some(Cell::Empty)) {
             return Ok(false);
         }
     }
@@ -1131,7 +1135,17 @@ fn bytes_of_value(
             return Ok(None);
         };
         let mut cells = Vec::with_capacity(size);
-        if each > 0 && !cells_of(kernel, cx, &elem, each, item, size, depth, &mut cells)? {
+        if each > 0
+            && !cells_of(
+                kernel,
+                cx,
+                (&elem, each),
+                item,
+                (size, true),
+                depth,
+                &mut cells,
+            )?
+        {
             return Ok(None);
         }
         // The cells that are not written: nothing says they are full.
@@ -1234,15 +1248,14 @@ fn bytes_of_value(
 /// (`lang.md` 2.10, 3.5): a cell `.Init(x)` is the bytes of `x`, a cell
 /// `.Uninit` is `each` empty bytes, and of a cell that is not written
 /// nothing is known. It stops at the first part of the list that is not
-/// written. False when a byte of a cell is read by no rule.
-#[allow(clippy::too_many_arguments)]
+/// written. `last` holds where nothing follows `list` in the array. False
+/// when a byte of a cell is read by no rule.
 fn cells_of(
     kernel: &mut Kernel,
     cx: &Context,
-    elem: &Value,
-    each: usize,
+    (elem, each): (&Value, usize),
     list: &Value,
-    most: usize,
+    (most, last): (usize, bool),
     depth: u32,
     cells: &mut Vec<Cell>,
 ) -> Result<bool, Refusal> {
@@ -1260,7 +1273,7 @@ fn cells_of(
             match args {
                 [_, left, right] if id == builtins.append => {
                     let before = cells.len();
-                    if !cells_of(kernel, cx, elem, each, left, most, depth, cells)? {
+                    if !cells_of(kernel, cx, (elem, each), left, (most, false), depth, cells)? {
                         return Ok(false);
                     }
                     // A first part of no known length gives no place to
@@ -1289,8 +1302,13 @@ fn cells_of(
                     }
                     return Ok(true);
                 }
-                // Every cell is full, of a value that is not named.
+                // Every cell is full, of a value that is not named. Where
+                // more of the list follows, nothing says how many they are,
+                // so no cell from here on has a place (`lang.md` 3.5).
                 [_, _] if id == builtins.contents => {
+                    if !last {
+                        return Ok(true);
+                    }
                     let Some(one) = as_laid(kernel, cx, elem, &normal, each)? else {
                         return Ok(false);
                     };
@@ -1523,8 +1541,8 @@ fn content(kernel: &mut Kernel, value: &Value) -> Result<Cell, Refusal> {
     }
 }
 
-/// What a `Byte` is: `piece(of, k)` at a closed `k`, `number(n)` at a
-/// closed `n`, or a byte that is full and neither known here.
+/// What a `Byte` is: `piece(of, k)` at a closed `k`, `number(n)`, or a byte
+/// that is full and neither known here.
 fn byte(kernel: &mut Kernel, value: &Value) -> Result<Cell, Refusal> {
     let piece = kernel.signature.builtins().byte_piece;
     let normal = whnf(kernel, value)?;
@@ -1535,11 +1553,13 @@ fn byte(kernel: &mut Kernel, value: &Value) -> Result<Cell, Refusal> {
         return Ok(Cell::Piece(of.clone(), points.clone(), k));
     }
     let number = kernel.signature.builtins().byte_number;
-    if let Some((_, [n])) = call_of(&normal, &[number])
-        && let Some((_, bits)) = integers::literal(kernel, n)?
-        && let Ok(bits) = u8::try_from(bits)
-    {
-        return Ok(Cell::Number(bits));
+    if let Some((_, [n])) = call_of(&normal, &[number]) {
+        // A number not known is a number still: `Kept` takes it at an
+        // integer, and a tag does not (`lang.md` 3.5).
+        return Ok(match integers::literal(kernel, n)? {
+            Some((_, bits)) => u8::try_from(bits).map_or(Cell::Full, Cell::Number),
+            None => Cell::Numeral,
+        });
     }
     Ok(Cell::Full)
 }
