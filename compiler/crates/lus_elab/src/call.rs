@@ -614,6 +614,7 @@ fn match_with(
     let mut values: Vec<Value> = Vec::with_capacity(list.len());
     let mut terms: Vec<Option<TermId>> = Vec::with_capacity(list.len());
     let mut metas: Vec<Value> = Vec::with_capacity(list.len());
+    let mut running_at: Vec<bool> = Vec::with_capacity(list.len());
     for (at, binder) in list.iter().enumerate() {
         let env = binders.under(ctx, &values)?;
         let ty = ctx.eval_in(&env, binder.ty)?;
@@ -636,6 +637,7 @@ fn match_with(
             false => position_of(ctx, *binder, &ty, call)?,
         };
         let made = ctx.fresh_meta(&ty, origin);
+        let running = !asked && ctx.position() == Position::Runtime;
         ctx.set_position(was);
         let (term, value) = made?;
         if asked && let Value::Flex(meta, _) = &value {
@@ -644,7 +646,11 @@ fn match_with(
         }
         terms.push(Some(term));
         metas.push(value.clone());
-        values.push(value);
+        // An array written out where the program runs is named in the types
+        // after it as the list of the contents of its cells (`lang.md` 2.10).
+        let named = crate::content::as_named(ctx, &ty, value, running)?;
+        values.push(named);
+        running_at.push(running);
     }
 
     // The variables of the binders left out came into scope one by one, so
@@ -875,6 +881,23 @@ fn match_with(
     let terms = terms.into_iter().flatten().collect::<Vec<TermId>>();
     if terms.len() != list.len() {
         return Err(ElabError::Core(CoreError::Arity));
+    }
+    // A type that was an unknown when the binder came is known now: an
+    // array written out where the program runs is named in the result as
+    // the list of the contents of its cells (`lang.md` 2.10).
+    for (at, binder) in list.iter().enumerate() {
+        if running_at.get(at) != Some(&true) {
+            continue;
+        }
+        let env = binders.under(ctx, values.get(..at).unwrap_or(&[]))?;
+        let ty = ctx.eval_in(&env, binder.ty)?;
+        let Some(given) = metas.get(at).cloned() else {
+            continue;
+        };
+        let named = crate::content::as_named(ctx, &ty, given, true)?;
+        if let Some(slot) = values.get_mut(at) {
+            *slot = named;
+        }
     }
     Ok(Matched {
         terms,
@@ -1155,11 +1178,20 @@ pub fn apply_binders(
     let mut terms: Vec<Option<TermId>> = Vec::with_capacity(list.len());
     let mut types: Vec<Value> = Vec::with_capacity(list.len());
     let mut left_out: Vec<bool> = Vec::with_capacity(list.len());
+    let mut running_list: Vec<bool> = Vec::with_capacity(list.len());
+    let mut given_values: Vec<Value> = Vec::with_capacity(list.len());
     for binder in &list {
         let env = binders.under(ctx, &values)?;
         let ty = ctx.eval_in(&env, binder.ty)?;
         let text = ctx.text_of(binder.name);
         let given = entries.iter().find(|(entry, _)| *entry == text);
+        // Whether what is given stands where the program runs.
+        let running = {
+            let was = position_of(ctx, *binder, &ty, &call)?;
+            let running = given.is_some() && ctx.position() == Position::Runtime;
+            ctx.set_position(was);
+            running
+        };
         let (term, value) = match given {
             Some((_, Entry::Term(term, found))) => {
                 let term = crate::expr::check_against(ctx, *term, found, &ty, origin)?;
@@ -1188,8 +1220,13 @@ pub fn apply_binders(
         };
         left_out.push(given.is_none());
         terms.push(Some(term));
-        values.push(value);
+        // An array written out where the program runs is named in the types
+        // after it as the list of the contents of its cells (`lang.md` 2.10).
+        let named = crate::content::as_named(ctx, &ty, value.clone(), running)?;
+        values.push(named);
+        given_values.push(value);
         types.push(ty);
+        running_list.push(running);
     }
     // A binder that is left out whose type is `Unit` at this call is
     // `.Unit` (`lang.md` 2.3): what an operation owes on one sign may be
@@ -1225,6 +1262,20 @@ pub fn apply_binders(
     let given_at = vec![None; list.len()];
     note_class_checks(ctx, binders, &list, &values, &terms, &given_at, origin)?;
     let terms = terms.into_iter().flatten().collect::<Vec<TermId>>();
+    // A type that was an unknown when the binder came is known now.
+    for at in 0..list.len() {
+        if running_list.get(at) != Some(&true) {
+            continue;
+        }
+        let (Some(ty), Some(given)) = (types.get(at).cloned(), given_values.get(at).cloned())
+        else {
+            continue;
+        };
+        let named = crate::content::as_named(ctx, &ty, given, true)?;
+        if let Some(slot) = values.get_mut(at) {
+            *slot = named;
+        }
+    }
     Ok(Given {
         binders: list,
         terms,

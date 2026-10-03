@@ -2589,12 +2589,45 @@ spell one content two ways. A `List(T)` where a `List(Content(T))` is expected
 is the list of its full cells, `contents(items)`, and the printer shows
 `items`. Unification goes under `contents` (section 2.3).
 
-A write of an array leaves the content its value says. An array that is
-written out, `[a, b, c]` or `[e; n]`, is a list of values, and the cell holds
-`contents` of it: every cell full. An array that is not written out, a name
-or the result of a call, is no `List(T)`: the cell holds `.Init` of it, the
-list of the contents of its cells, and nothing says that a cell of it is
-full.
+**The two readings of an array.** The type `Array(T, n)` is read by the class
+the position holds the value at, and the mark of a binder says which.
+
+- Held at `0`, in an erased position, it is the list of the contents of its
+  cells, as above: each `.Init(x)` or `.Uninit`, and of a cell that is not
+  written nothing is known.
+- Held at `1` or `*`, in a position that runs, it is `n` values of `T`: a value
+  the program has in hand. It got it by a literal, `[a, b, c]` or `[e; n]`; by
+  a call that gives values; by a read of a whole cell, which owes that the
+  content is full all the way down (`Full`, section 3.1); or from a register
+  read at a `Plain` type (section 4.2). No cell of it is empty.
+
+A value in hand is a name held in the program, a field in the program of one,
+and the value a call that is no term gave. A binding is its value, so a name
+bound to a value in hand is in hand too. A name held at `0` is not, whatever
+its type: a parameter of an erased function, a binding written `0`, the name
+a pattern binds from a field that is erased or in an erased position. The
+locals of a hole are the values of the site, each in hand where it was.
+
+A type names a value in hand by its name, and the name stands for the list of
+the contents of its cells, every one full. So a value in hand is `Filled`
+(section 3.1) and its bytes are full (section 3.5), and a write of `xs` leaves
+the content `.Init(xs)`, which `Full` holds of. A literal is the one value
+that is written as values, so where a type names it, at a write as at any
+call, it is `contents` of that list: `[a, b, c]` is `contents([a, b, c])` and
+`[e; n]` is `contents([e; n])`, every cell full.
+
+A value in hand given to a binder held at `0`, `cells: 0 Array(T, n)`, is a
+list of contents there, as any erased array is. The function that takes it
+knows nothing of its cells unless its signature states them, `contents(l)`
+or `Filled(cells)`; the caller knows them full, and so decides `Filled` of
+what it gives. A cell behind an address is no value in hand: the buffer of a
+`Vec` is a cell whose content is `append(contents(items), [.Uninit; ...])`.
+
+A read of a whole array is a read as any other: its equation is taken apart
+where the value is bound (reading is knowing, above). So the value read is the
+content read, by conversion: the list of the contents of the cells, which
+`Full` says are full. A later goal that names the value names that list, and
+no rule is special to arrays.
 
 **The length of a content.** An erased value of `Array(T, n)` is a list of
 contents whose length is known to be `n`, and it stands wherever a
@@ -4989,8 +5022,11 @@ cell from the first part of the list that is not written on, nothing is
 known: the bytes are not known to be full, and they fail the hole wherever
 the type asks a full byte. The same holds of an array in a field of a
 `value` that is not written out, at any depth. So `to_bytes(cells)` with
-`cells: Array(u8, 4)` a variable is no `u32`: `[.Uninit; 4]` is such an
-array. At the type of `value` the first sentence above stands: an array is
+`cells: 0 Array(u8, 4)` is no `u32`: `[.Uninit; 4]` is such an array. A
+value in hand (section 2.10) holds no empty cell: its bytes are read by its
+layout as the bytes of a value are, an array in it as `n` full cells, so
+`to_bytes(xs)` with `xs` an `Array(u8, 4)` the program has in hand is a
+`u32`. At the type of `value` the first sentence above stands: an array is
 `Valid` at its own type whatever its cells hold, and `from_bytes` of its
 bytes is that array, with the cells it had, where it is filled.
 

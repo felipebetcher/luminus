@@ -714,7 +714,7 @@ fn cells(
             &format!("the binding of `{text}`"),
         )?;
         crate::tokens::settle_statement(ctx, floor)?;
-        let wrote_result = written_content(ctx, write, &wrote, ty)?;
+        let wrote_result = wrote.result.clone();
         let wrote_ty = ctx.quote(&wrote_result)?;
         ctx.push_bound(None, *name, wrote_result, None);
         ctx.memory().cells.push(CellLocal {
@@ -2226,7 +2226,7 @@ pub fn write_statement(
         let made = made?;
         let result = match place.index {
             Some(_) => made.result.clone(),
-            None => written_content(ctx, global, &made, &place.cell)?,
+            None => made.result.clone(),
         };
         let here = ctx.locals_len();
         let bound = ctx.made_name(&place.text);
@@ -2301,49 +2301,6 @@ fn value_written(
         }
         Err(other) => Err(other),
     }
-}
-
-/// What a write of a whole cell gives, with the content of an array read
-/// as it is in an erased position (`lang.md` 2.10): a value of `Array(T,
-/// n)` that runs is its `n` values, and the content of its cell is the
-/// list of those cells, each full. The access that the write gives says
-/// so. For a cell of any other type it is what the call gives.
-fn written_content(ctx: &mut Ctx, global: GlobalId, made: &Applied, cell: &Value) -> Elab<Value> {
-    let Value::Array(parts) = ctx.force(cell)? else {
-        return Ok(made.result.clone());
-    };
-    let Some(at) = made
-        .binders
-        .iter()
-        .position(|binder| ctx.text_of(binder.name) == "value")
-    else {
-        return Ok(made.result.clone());
-    };
-    let fun_ty = crate::expr::global_type(ctx, global)?;
-    let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
-        return Ok(made.result.clone());
-    };
-    let mut values = made.values.clone();
-    let Some(slot) = values.get_mut(at) else {
-        return Ok(made.result.clone());
-    };
-    // `contents` takes a list. An array that is not written out, a name or
-    // the result of a call, is no list of values: in the content it stands
-    // as it is, the list of the contents of its cells.
-    let builtins = *ctx.cx().signature().builtins();
-    let written = match ctx.force(slot)? {
-        Value::Ctor(id, _) => builtins.cons == Some(id) || builtins.nil == Some(id),
-        Value::Rigid(lus_core::value::Head::Global(id), _)
-        | Value::Unfold(lus_core::value::UnfoldHead::Global(id), _, _) => {
-            builtins.replicate == Some(id) || builtins.append == Some(id)
-        }
-        _ => false,
-    };
-    if !written {
-        return Ok(made.result.clone());
-    }
-    *slot = crate::content::contents(ctx, parts.0.clone(), slot.clone())?;
-    ctx.close(&closure, &values)
 }
 
 /// Whether `mut x = e;` writes the cell of a local with an address, and so

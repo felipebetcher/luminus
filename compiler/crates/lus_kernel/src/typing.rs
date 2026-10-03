@@ -91,6 +91,11 @@ pub struct Context {
     /// Whether a branch of an enclosing `match` gave each local its
     /// definition, the first bound first.
     refined: Vec<bool>,
+    /// Whether each local, the first bound first, is held at `0` though its
+    /// type may be in the program: a binding written `0`, a name a pattern
+    /// binds from a field that is erased or in an erased position
+    /// (`lang.md` 1.2, 2.10). A value it names is no value in hand.
+    zero: Vec<bool>,
     /// True inside the body of a tracked function, which emits no code and
     /// ends (`lang.md` 2.5, 2.8).
     tracked_function: bool,
@@ -120,12 +125,15 @@ impl Context {
         closedness.push(Closedness::ByType);
         let mut refined = self.refined.clone();
         refined.push(false);
+        let mut zero = self.zero.clone();
+        zero.push(false);
         Context {
             locals,
             env: self.env.push(value),
             position: self.position,
             closedness,
             refined,
+            zero,
             tracked_function: self.tracked_function,
             opens: None,
             asked: None,
@@ -147,6 +155,40 @@ impl Context {
         cx
     }
 
+    /// The same context, with its last local held at `0` (`lang.md` 1.2):
+    /// it names no value the program has in hand.
+    pub(crate) fn last_held_at_zero(mut self) -> Self {
+        if let Some(last) = self.zero.last_mut() {
+            *last = true;
+        }
+        self
+    }
+
+    /// Whether the local at `lvl` is held in the program: no binder written
+    /// `0`, no key's closed stand-in, no erased function's parameter, and a
+    /// type that is in the program (`lang.md` 1.2, 2.10). Its value is then
+    /// one the program has in hand.
+    pub(crate) fn held_in_program(&self, kernel: &mut Kernel, lvl: Lvl) -> Result<bool, Refusal> {
+        let Some(local) = self.at_level(lvl) else {
+            return Ok(false);
+        };
+        let (ty, definition) = (local.ty.clone(), local.definition.clone());
+        let held = self.zero.get(lvl.0 as usize) == Some(&false)
+            && !matches!(self.closedness(lvl), Closedness::Closed)
+            && matches!(
+                class::class_of(kernel, self, &ty)?,
+                class::Class4::Many | class::Class4::One
+            );
+        if held {
+            return Ok(true);
+        }
+        // A local that stands for a value is in hand where that value is.
+        match definition {
+            Some(definition) => crate::cells::in_hand(kernel, self, &definition),
+            None => Ok(false),
+        }
+    }
+
     /// How the local at `lvl` stands to the rule of closed terms. A level out
     /// of scope is read by its type, which then refuses it.
     pub fn closedness(&self, lvl: Lvl) -> Closedness {
@@ -164,6 +206,11 @@ impl Context {
         for (at, closedness) in cx.closedness.iter_mut().enumerate() {
             if let Some(&found) = other.closedness.get(at) {
                 *closedness = found;
+            }
+        }
+        for (at, zero) in cx.zero.iter_mut().enumerate() {
+            if let Some(&found) = other.zero.get(at) {
+                *zero = found;
             }
         }
         cx
@@ -1355,13 +1402,24 @@ fn let_body(
         forms::frame_mark_ends(kernel, data.body)?;
     }
     let value = value_at(kernel, &value_cx, data.value, &ty)?;
+    // What a call that is no term gave has the type of its binding, which
+    // says which of its fields are in the program (`lang.md` 2.10).
+    if let ValueKind::Var(lvl, spine) = value.kind()
+        && spine.is_empty()
+        && let Some(slot) = kernel.given.get_mut(lvl)
+    {
+        *slot = Some(ty.clone());
+    }
     let local = Local {
         ty,
         definition: Some(value),
     };
     // A binding is transparent, so a name bound to a closed term is closed
     // (`lang.md` 2.7, 2.15).
-    let inner = cx.push_as(local, Closedness::As(data.value, cx.depth()));
+    let mut inner = cx.push_as(local, Closedness::As(data.value, cx.depth()));
+    if class == Class::Zero {
+        inner = inner.last_held_at_zero();
+    }
     Ok((inner, data.body))
 }
 
@@ -2083,8 +2141,10 @@ fn goal_is_type(kernel: &mut Kernel, goal: TermId) -> Result<(), Refusal> {
 pub fn check_global(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
     kernel.global = id;
     kernel.cache.clear();
+    kernel.given.clear();
     let checked = check_global_parts(kernel, id);
     kernel.cache.clear();
+    kernel.given.clear();
     checked
 }
 

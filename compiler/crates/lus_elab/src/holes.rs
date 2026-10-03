@@ -650,6 +650,9 @@ struct Scope {
     names: Vec<Name>,
     /// The mark each one carries, in the same order.
     marks: Vec<Mark>,
+    /// Whether each one is a variable of the program where the hole stands:
+    /// its value is one the program has in hand (`lang.md` 2.10).
+    program: Vec<bool>,
     /// The type of each one, at its own level.
     types: Vec<Value>,
     /// What is to be proved, under all of them.
@@ -895,10 +898,22 @@ impl Decide<'_> {
         let arity = Lvl(u32::try_from(parts.names.len()).unwrap_or(u32::MAX));
         let under = fresh_env(arity);
         let written = eval_at(cx, &under, parts.result, 0)?;
+        // Which binders of the metavariable are variables of the program, by
+        // the locals they were where the hole stands.
+        let program = (0..parts.names.len())
+            .map(|at| {
+                site.and_then(|site| {
+                    let level = site.binders.get(at)?;
+                    site.locals.iter().find(|local| local.level == *level)
+                })
+                .is_some_and(|local| local.in_program)
+            })
+            .collect();
         let mut scope = Scope {
             depth: arity,
             names: parts.names.clone(),
             marks: parts.marks.clone(),
+            program,
             types: Vec::with_capacity(parts.types.len()),
             goal: written.clone(),
             written,
@@ -1176,6 +1191,7 @@ impl Decide<'_> {
             let level = Lvl(scope.depth.0.saturating_add(u32::try_from(at).unwrap_or(0)));
             scope.names.push(binder.name);
             scope.marks.push(binder.mark);
+            scope.program.push(false);
             scope.types.push(binder.ty.clone());
             if decides_a_hole(cx, &binder.ty, 0).is_none() {
                 continue;
@@ -1760,7 +1776,8 @@ impl Decide<'_> {
             }
         }
         let locals = lus_core::class::Locals::Types(&scope.types);
-        let stops = match filled(cx, levels, locals, ty, value, &known)? {
+        let held = Self::held_in_program(scope);
+        let stops = match filled(cx, levels, locals, &held, ty, value, &known)? {
             Filled::Yes => {
                 return Ok(Ok(decided_meta(
                     cx,
@@ -1854,7 +1871,8 @@ impl Decide<'_> {
         }
         let locals = lus_core::class::Locals::Types(&scope.types);
         let mut held = Vec::new();
-        let mut read = valid(cx, levels, locals, ty, bytes, false)?;
+        let program = Self::held_in_program(scope);
+        let mut read = valid(cx, levels, locals, &program, ty, bytes, false)?;
         // The length is owed first, as a goal of 3.1, and the hypotheses it
         // reads are stored with the decision: who checks it asks the same
         // goal under them.
@@ -1868,7 +1886,7 @@ impl Decide<'_> {
                 Err(why) => return Ok(Err(self.length_error(cx, scope, (ty, bytes), *why)?)),
             }
             let locals = lus_core::class::Locals::Types(&scope.types);
-            read = valid(cx, levels, locals, ty, bytes, true)?;
+            read = valid(cx, levels, locals, &program, ty, bytes, true)?;
         }
         // Then the bound of each `Ref` read from the pieces of an address,
         // a goal of 3.1 too, under the same hypotheses.
@@ -1957,8 +1975,17 @@ impl Decide<'_> {
             }
         }
         let locals = lus_core::class::Locals::Types(&scope.types);
+        let program = Self::held_in_program(scope);
         let mut held = Vec::new();
-        let mut read = kept(cx, levels, locals, (ty, bytes, part), false, &known)?;
+        let mut read = kept(
+            cx,
+            levels,
+            locals,
+            &program,
+            (ty, bytes, part),
+            false,
+            &known,
+        )?;
         if let Valid::Length(length) = &read {
             let goal = match length_goal(cx, length)? {
                 Some(goal) => goal,
@@ -1969,7 +1996,15 @@ impl Decide<'_> {
                 Err(why) => return Ok(Err(self.length_error(cx, scope, (ty, bytes), *why)?)),
             }
             let locals = lus_core::class::Locals::Types(&scope.types);
-            read = kept(cx, levels, locals, (ty, bytes, part), true, &known)?;
+            read = kept(
+                cx,
+                levels,
+                locals,
+                &program,
+                (ty, bytes, part),
+                true,
+                &known,
+            )?;
         }
         let (decided, fails) = match read {
             Valid::Yes | Valid::Bounds(_) => {
@@ -1987,6 +2022,12 @@ impl Decide<'_> {
             (decided, true),
             &fails,
         )?))
+    }
+
+    /// Which locals of the scope of a hole are held in the program, by level:
+    /// those held at `1` or `*` (`lang.md` 2.10).
+    fn held_in_program(scope: &Scope) -> Vec<bool> {
+        scope.program.clone()
     }
 
     /// LUS3005 for bytes whose length 3.1 does not prove to be the size of

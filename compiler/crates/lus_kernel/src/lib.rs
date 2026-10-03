@@ -311,6 +311,10 @@ pub struct Kernel<'a> {
     /// call that is no term: each stands in code whatever the class of what
     /// it gives (rule 6 of `lang.md` 1.3).
     pub code_bindings: BTreeSet<LetId>,
+    /// The values that calls that are no term gave, in the global being
+    /// checked, each with the type a binding gave it: each is a value the
+    /// program has in hand (`lang.md` 2.10).
+    pub given: BTreeMap<lus_core::ids::Lvl, Option<value::Value>>,
     /// The loops typing found to be actions: a loop is a function called
     /// where it is written (`lang.md` 2.14), and one that takes or gives a
     /// value used once, calls an action or binds a local with an address
@@ -372,6 +376,7 @@ impl<'a> Kernel<'a> {
             refinements: BTreeMap::new(),
             tracked_functions: Vec::new(),
             code_bindings: BTreeSet::new(),
+            given: BTreeMap::new(),
             action_loops: BTreeSet::new(),
             sorts_asked: BTreeMap::new(),
             laws: BTreeMap::new(),

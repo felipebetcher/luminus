@@ -1,0 +1,630 @@
+# Two readings of an array: a cell of an array in hand is full (draft)
+#
+# Against 927fb164 (lane/kernel). Done: a hole Full(T, content_at(cells, i))
+# with cells in hand is decided by the checker (holes.rs full_hole, memory.rs
+# cell_in_hand) and by the kernel (cells.rs cell_in_hand, under
+# Evidence::Filled), with the bound Lt(i, n) from the type Array(T, n) of the
+# cells; kernel tests by hand in tests/in_hand.rs (accepted, past the end,
+# closed array) pass; the build case tests/build/array_value (sums an
+# Array(u8, 4) passed by value, exit 46) passes lus_cli/tests/build with its
+# .rir blessed. Not done: the full gate was not run (machine overloaded);
+# lang.md 3.1 and rationale.md lack the rule ("a cell of an array in hand is
+# full, below the length its type gives it"); no elab test of xs[i] yet.
+# Next step: apply, run the full gate, write the rule in lang.md 3.1 and its
+# reason in rationale.md 3.1, add elab_in_hand tests (xs[i] accepted, the
+# erased variant refused), commit.
+#
+diff --git a/compiler/crates/lus_elab/src/holes.rs b/compiler/crates/lus_elab/src/holes.rs
+index fa3b21ea..7c6f9f15 100644
+--- a/compiler/crates/lus_elab/src/holes.rs
++++ b/compiler/crates/lus_elab/src/holes.rs
+@@ -840,6 +840,9 @@ impl Decide<'_> {
+             Some(Shape::Filled(ty, value)) => {
+                 self.filled_hole(cx, levels, &scope, (&ty, &value), closed)?
+             }
++            Some(Shape::Full(ty, content)) => {
++                self.full_hole(cx, levels, &scope, (&ty, &content), closed)?
++            }
+             // The type is no goal form after all: nothing here decides it, and
+             // the unknown is reported as the unknown it is (`lang.md` 2.2).
+             None => return Ok((None, hole)),
+@@ -1837,6 +1840,79 @@ impl Decide<'_> {
+         })))
+     }
+ 
++    /// A goal `Full(T, content)` of a cell of an array the program has in
++    /// hand (`lang.md` 3.1): the content is `content_at(cells, i)`, `cells`
++    /// is in hand, so every cell of it is full, and `i` is inside it, a goal
++    /// of 3.1 whose hypotheses are stored with the decision. A content of any
++    /// other form is read where the cell is, by the steps of the contents.
++    fn full_hole(
++        &self,
++        cx: &mut Cx,
++        levels: &mut LevelGraph,
++        scope: &Scope,
++        (_, content): (&Value, &Value),
++        closed: TermId,
++    ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
++        let shown = self.show(cx, scope, content)?;
++        let fails = |why: String| {
++            Ok(Err(Box::new(HoleError {
++                code: codes::CELL_NOT_FULL,
++                message: format!("`{shown}` is not known to be full: {why}"),
++                data: vec![("content", Data::str(shown.clone()))],
++                notes: Vec::new(),
++            })))
++        };
++        let builtins = *cx.signature().builtins();
++        let (Some(content_at), Some(lt)) = (builtins.content_at, builtins.lt) else {
++            return Err(CoreError::BadId);
++        };
++        let folded = force_at_with(cx, content.clone(), 0, Unfolding::No)?;
++        let at = match global_call(&folded) {
++            Some((id, args)) if id == content_at => match &args[..] {
++                [_, cells, index] => Some((cells.clone(), index.clone())),
++                _ => None,
++            },
++            _ => None,
++        };
++        let Some((cells, index)) = at else {
++            return fails("it is no cell of an array the program has in hand".to_string());
++        };
++        let locals = lus_core::class::Locals::Types(&scope.types);
++        let held = Self::held_in_program(scope);
++        let in_hand = lus_core::filled::in_hand(
++            cx,
++            locals,
++            &|level: Lvl| held.get(level.0 as usize) == Some(&true),
++            &cells,
++            0,
++        )?;
++        if !in_hand {
++            let cells = self.show(cx, scope, &cells)?;
++            return fails(format!("`{cells}` is no array the program has in hand"));
++        }
++        // The index is inside the array, or the cell is `.Uninit`: below the
++        // length its type gives it.
++        let Some(length) = array_length(cx, &scope.types, &cells)? else {
++            return fails("its array has no length its type gives".to_string());
++        };
++        let index = quote(cx, scope.depth, &index, QuoteMode::Folded)?;
++        let length = quote(cx, scope.depth, &length, QuoteMode::Folded)?;
++        let head = cx.store_mut().add(Term::Global(lt), Origin::CHECKER);
++        let args = cx.store_mut().add_terms(&[index, length]);
++        let inside = cx.store_mut().add(Term::App(head, args), Origin::CHECKER);
++        let goal = eval_at(cx, &fresh_env(scope.depth), inside, 0)?;
++        match self.prove(cx, levels, scope, &goal, 0)? {
++            Ok((_, facts)) => Ok(Ok(decided_meta(
++                cx,
++                scope,
++                closed,
++                &terms_of(&facts),
++                Evidence::Filled,
++            )?)),
++            Err(_) => fails("its index is not known to be inside the array".to_string()),
++        }
++    }
++
+     /// A goal `Valid(T, bytes)` (`lang.md` 3.5), decided by looking at `T`
+     /// and then at the bytes. A fact in scope that is the goal is the proof,
+     /// and is stored with the decision.
+@@ -5348,9 +5424,38 @@ fn type_con_kind(builtins: &Builtins, id: TypeConId) -> Option<GoalKind> {
+     if builtins.eq == Some(id) {
+         return Some(GoalKind::Equality);
+     }
++    // `Full` of a cell of an array the program has in hand (`lang.md` 3.1).
++    if builtins.full == Some(id) {
++        return Some(GoalKind::Cells);
++    }
+     None
+ }
+ 
++/// The length `n` of `Array(T, n)`, the type of `value`: a variable of a
++/// scope whose types are `types`, or a field of one.
++fn array_length(cx: &mut Cx, types: &[Value], value: &Value) -> Result<Option<Value>, CoreError> {
++    let Value::Rigid(Head::Var(level), spine) =
++        force_at_with(cx, value.clone(), 0, Unfolding::No)?
++    else {
++        return Ok(None);
++    };
++    let Some(mut ty) = types.get(level.0 as usize).cloned() else {
++        return Ok(None);
++    };
++    let mut base = Value::Rigid(Head::Var(level), Vec::new());
++    for elim in &spine {
++        let Elim::Proj(field, name) = elim else {
++            return Ok(None);
++        };
++        ty = lus_core::check::typing::field_type_at(cx, &base, &ty, *field, 0)?.1;
++        base = lus_core::eval::project(cx, base, *field, *name)?;
++    }
++    Ok(match force_at_with(cx, ty, 0, Unfolding::Yes)? {
++        Value::Array(parts) => Some(parts.1.clone()),
++        _ => None,
++    })
++}
++
+ /// What a goal really is, once its head is read (`lang.md` section 3).
+ enum Shape {
+     /// `Le`, `Lt`, `Eq(Nat, ..)`, or a `Not` of one: linear arithmetic.
+@@ -5379,6 +5484,8 @@ enum Shape {
+     Kept(Value, Value, Value),
+     /// `Filled(T, value)`.
+     Filled(Value, Value),
++    /// `Full(T, content)`.
++    Full(Value, Value),
+ }
+ 
+ /// Which procedure decides a goal, with what it needs out of the type.
+@@ -5439,6 +5546,11 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
+                 }
+                 return Ok(Some(Shape::Equality { ty, left, right }));
+             }
++            if builtins.full == Some(id)
++                && let [ty, content] = &args[..]
++            {
++                return Ok(Some(Shape::Full(ty.clone(), content.clone())));
++            }
+             if builtins.lex == Some(id)
+                 && let [a, b, less_a, less_b, small, big] = &args[..]
+             {
+@@ -5494,7 +5606,7 @@ fn kind_of(shape: &Shape) -> GoalKind {
+         Shape::Depth { .. } => GoalKind::Depth,
+         Shape::Splits(_) => GoalKind::Parts,
+         Shape::Valid(..) | Shape::Kept(..) => GoalKind::Bytes,
+-        Shape::Filled(..) => GoalKind::Cells,
++        Shape::Filled(..) | Shape::Full(..) => GoalKind::Cells,
+     }
+ }
+ 
+diff --git a/compiler/crates/lus_elab/src/memory.rs b/compiler/crates/lus_elab/src/memory.rs
+index 8971fdcb..19af46da 100644
+--- a/compiler/crates/lus_elab/src/memory.rs
++++ b/compiler/crates/lus_elab/src/memory.rs
+@@ -1876,6 +1876,12 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
+     if let Some(cases) = failed {
+         return Err(side_not_full(ctx, text, &cases, origin)?);
+     }
++    // A cell of an array the program has in hand is full (`lang.md` 3.1):
++    // a hole decides it, with the bound of its index.
++    if cell_in_hand(ctx, &goal)? {
++        let (_, proof) = ctx.hole(&goal, origin)?;
++        return ctx.unify(origin, &proof, &unknown);
++    }
+     let loc = ctx.loc(origin);
+     let empty = match made.argument(ctx, "content") {
+         Some((content, _)) => is_uninit(ctx, &content)?,
+@@ -1910,6 +1916,51 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
+     ))
+ }
+ 
++/// Whether a goal `Full(T, content)` is of a cell of an array the program
++/// has in hand: `content_at(cells, i)` with `cells` a variable of the program
++/// or a field in the program of one (`lang.md` 2.10, 3.1).
++fn cell_in_hand(ctx: &mut Ctx, goal: &Value) -> Elab<bool> {
++    let builtins = *ctx.cx().signature().builtins();
++    let Value::TypeCon(_, args) = ctx.force(goal)? else {
++        return Ok(false);
++    };
++    let [_, content] = args.as_ref() else {
++        return Ok(false);
++    };
++    let folded = lus_core::eval::force_at_with(
++        ctx.cx(),
++        content.clone(),
++        0,
++        lus_core::eval::Unfolding::No,
++    )?;
++    let cells = match folded {
++        Value::Rigid(Head::Global(id), spine)
++        | Value::Unfold(lus_core::value::UnfoldHead::Global(id), spine, _)
++            if builtins.content_at == Some(id) =>
++        {
++            match spine.as_slice() {
++                [lus_core::value::Elim::App(args)] if args.len() == 3 => args[1].clone(),
++                _ => return Ok(false),
++            }
++        }
++        _ => return Ok(false),
++    };
++    let types = ctx.types_in_scope();
++    let held: Vec<bool> = (0..types.len())
++        .map(|level| {
++            let level = Lvl(u32::try_from(level).unwrap_or(u32::MAX));
++            ctx.local_at(level).is_some_and(|local| local.in_program)
++        })
++        .collect();
++    Ok(lus_core::filled::in_hand(
++        ctx.cx(),
++        lus_core::class::Locals::Types(&types),
++        &|level: Lvl| held.get(level.0 as usize) == Some(&true),
++        &cells,
++        0,
++    )?)
++}
++
+ /// LUS4008: a read that split on two indices, and a side of the split
+ /// whose content gives no constructor (`lang.md` 3.1): the side, and the
+ /// numbers of 3.1 that put the read on it.
+diff --git a/compiler/crates/lus_kernel/src/arith.rs b/compiler/crates/lus_kernel/src/arith.rs
+index f2fbfcf4..3a7a436c 100644
+--- a/compiler/crates/lus_kernel/src/arith.rs
++++ b/compiler/crates/lus_kernel/src/arith.rs
+@@ -577,6 +577,9 @@ fn prove_goal(
+         // The type and the value are read again here, under the facts the
+         // hole holds (`lang.md` 3.1, "`Full`").
+         Evidence::Filled => {
++            if crate::cells::cell_in_hand(kernel, &scope.cx, goal, &scope.hypotheses)? {
++                return Ok(());
++            }
+             let Some((of, value)) = crate::filled::filled_of(kernel, goal)? else {
+                 return Err(refused);
+             };
+diff --git a/compiler/crates/lus_kernel/src/cells.rs b/compiler/crates/lus_kernel/src/cells.rs
+index 11e899d2..410eadee 100644
+--- a/compiler/crates/lus_kernel/src/cells.rs
++++ b/compiler/crates/lus_kernel/src/cells.rs
+@@ -913,34 +913,50 @@ fn decided_equal(
+ /// variable held in the program, the value a call that is no term gave, or
+ /// a field in the program of one.
+ pub(crate) fn in_hand(kernel: &mut Kernel, cx: &Context, value: &Value) -> Result<bool, Refusal> {
++    let normal = whnf(kernel, value)?;
++    if let ValueKind::Var(lvl, spine) = normal.kind()
++        && spine.is_empty()
++        && cx.at_level(*lvl).is_none()
++        && matches!(kernel.given.get(lvl), Some(None))
++    {
++        return Ok(true);
++    }
++    Ok(in_hand_type(kernel, cx, value)?.is_some())
++}
++
++/// The type of `value` when it is one the program has in hand, as
++/// [`in_hand`] reads it; `None` when it is not, or when nothing says its
++/// type.
++pub(crate) fn in_hand_type(
++    kernel: &mut Kernel,
++    cx: &Context,
++    value: &Value,
++) -> Result<Option<Value>, Refusal> {
+     let normal = whnf(kernel, value)?;
+     let ValueKind::Var(lvl, spine) = normal.kind() else {
+-        return Ok(false);
++        return Ok(None);
+     };
+     let ty = match cx.at_level(*lvl) {
+         Some(local) => {
+             let ty = local.ty.clone();
+             if !cx.held_in_program(kernel, *lvl)? {
+-                return Ok(false);
++                return Ok(None);
+             }
+             Some(ty)
+         }
+         None => match kernel.given.get(lvl) {
+             Some(ty) => ty.clone(),
+-            None => return Ok(false),
++            None => return Ok(None),
+         },
+     };
+-    if spine.is_empty() {
+-        return Ok(true);
+-    }
+     // A field is read through the type of what holds it.
+     let Some(mut ty) = ty else {
+-        return Ok(false);
++        return Ok(None);
+     };
+     let mut base = Value::var(*lvl);
+     for elim in spine {
+         let Elim::Proj(field) = elim else {
+-            return Ok(false);
++            return Ok(None);
+         };
+         let normal = whnf(kernel, &ty)?;
+         let (list, types) = match normal.kind() {
+@@ -962,24 +978,72 @@ pub(crate) fn in_hand(kernel: &mut Kernel, cx: &Context, value: &Value) -> Resul
+             }
+             ValueKind::TypeCon(id, args) => {
+                 let Some((params, ctors)) = crate::size::constructors(kernel, *id, args)? else {
+-                    return Ok(false);
++                    return Ok(None);
+                 };
+                 let [ctor] = ctors.as_slice() else {
+-                    return Ok(false);
++                    return Ok(None);
+                 };
+                 crate::size::ctor_types(kernel, cx, &params, *ctor)?
+             }
+-            _ => return Ok(false),
++            _ => return Ok(None),
+         };
+         let at = *field as usize;
+         let (Some(binder), Some(field_ty)) = (list.get(at), types.get(at)) else {
+-            return Ok(false);
++            return Ok(None);
+         };
+         if crate::size::is_erased(kernel, cx, binder, field_ty)? {
+-            return Ok(false);
++            return Ok(None);
+         }
+         base = crate::eval::project(kernel, &base, *field, Origin::CHECKER)?;
+         ty = field_ty.clone();
+     }
+-    Ok(true)
++    Ok(Some(ty))
++}
++
++/// True when `goal` is `Full(T, content_at(cells, i))` with `cells` a value
++/// the program has in hand and `i` inside it, decided by 3.1 under `facts`
++/// and the locals of `cx` (`lang.md` 2.10, 3.1): every cell of an array in
++/// hand is full, and a cell past its end is `.Uninit`.
++pub(crate) fn cell_in_hand(
++    kernel: &mut Kernel,
++    cx: &Context,
++    goal: &Value,
++    facts: &[Value],
++) -> Result<bool, Refusal> {
++    let builtins = *kernel.signature.builtins();
++    let (Some(full), Some(content_at), Some(lt)) =
++        (builtins.full, builtins.content_at, builtins.lt)
++    else {
++        return Ok(false);
++    };
++    let goal = whnf(kernel, goal)?;
++    let ValueKind::TypeCon(id, args) = goal.kind() else {
++        return Ok(false);
++    };
++    let ([_, cell], true) = (args.as_slice(), *id == full) else {
++        return Ok(false);
++    };
++    let cell = crate::eval::whnf_to(kernel, cell, &[Some(content_at)])?;
++    let ValueKind::Global(id, spine) = cell.kind() else {
++        return Ok(false);
++    };
++    let ([Elim::App(at)], true) = (spine.as_slice(), *id == content_at) else {
++        return Ok(false);
++    };
++    let [_, cells, index] = at.as_slice() else {
++        return Ok(false);
++    };
++    let Some(ty) = in_hand_type(kernel, cx, cells)? else {
++        return Ok(false);
++    };
++    // The length its type gives it: a cell past the end is `.Uninit`.
++    let normal = whnf(kernel, &ty)?;
++    let ValueKind::Array(_, length) = normal.kind() else {
++        return Ok(false);
++    };
++    let inside = Value::new(ValueKind::Global(
++        lt,
++        vec![Elim::App(vec![index.clone(), length.clone()])],
++    ));
++    arith::decides_under(kernel, cx, facts, &inside)
+ }
+diff --git a/compiler/crates/lus_kernel/tests/in_hand.rs b/compiler/crates/lus_kernel/tests/in_hand.rs
+index 1a2dcdec..e869db40 100644
+--- a/compiler/crates/lus_kernel/tests/in_hand.rs
++++ b/compiler/crates/lus_kernel/tests/in_hand.rs
+@@ -168,3 +168,103 @@ fn a_fact_says_filled_of_a_closed_local() {
+         lus_kernel::filled::filled(&mut kernel, &cx, &ty, &local, &[filled]).expect("an answer");
+     assert!(said);
+ }
++
++// ---- a cell of an array in hand -------------------------------------------------
++
++#[allow(dead_code)]
++#[path = "refuse/fixture.rs"]
++mod fixture;
++
++/// A hole `Full(Byte, content_at(xs, k))` decided by the rule of a cell of an
++/// array in hand, under one local `xs: Array(Byte, 8)` standing to the rule
++/// of closed terms as `closedness` says (`lang.md` 3.1).
++fn cell(k: u64, closedness: Closedness) -> Result<(), lus_kernel::Refusal> {
++    use lus_core::ids::{Mark, Origin};
++    use lus_core::store::Evidence;
++    use lus_core::term::{DecidedData, Range, Term};
++
++    let mut fx = fixture::Fx::new();
++    let b = &mut fx.b;
++    let many = b.sort_of(SortClass::Many);
++    let byte = b.declare_global("Byte", many, None, Unfold::Transparent, GlobalKind::Extern);
++    let byte_ty = b.global(byte);
++    // Content = type (T: Type) { }; Full = type (T: Type) (content: Content(T)) { };
++    let sort = b.sort();
++    let t = b.erased("T", sort);
++    let content = b.declare_type("Content", &[t], &[]);
++    let sort = b.sort();
++    let t = b.erased("T", sort);
++    let content_head = b.type_con(content);
++    let elem = b.var(0);
++    let content_of = b.app(content_head, &[elem]);
++    let held = b.erased("content", content_of);
++    let full = b.declare_type("Full", &[t], &[held]);
++    // content_at: function (T: Type, c: Array(T, 8), i: Nat) -> Content(T)
++    let sort = b.sort();
++    let t = b.erased("T", sort);
++    let eight = b.nat_lit(8);
++    let elem = b.var(0);
++    let cells_ty = b.array(elem, eight);
++    let cells = b.erased("c", cells_ty);
++    let nat_ty = b.type_con(fx.nat);
++    let i = b.erased("i", nat_ty);
++    let elem = b.var(2);
++    let result = b.app(content_head, &[elem]);
++    let ty = b.pi(&[t, cells, i], result);
++    let content_at = b.declare("content_at", ty);
++    let builtins = b.signature.builtins_mut();
++    builtins.byte = Some(byte);
++    builtins.content = Some(content);
++    builtins.full = Some(full);
++    builtins.content_at = Some(content_at);
++
++    // function (xs: Array(Byte, 8)) -> Full(Byte, content_at(Byte, xs, k))
++    let eight = b.nat_lit(8);
++    let word = b.array(byte_ty, eight);
++    let xs = b.binder(Mark::Many, "xs", word);
++    let at = b.global(content_at);
++    let local = b.var(0);
++    let index = b.nat_lit(k);
++    let cell = b.app(at, &[byte_ty, local, index]);
++    let full_head = b.type_con(full);
++    let owed = b.app(full_head, &[byte_ty, cell]);
++    let goal = b.pi(&[xs], owed);
++    let certificate = Some(b.store.add_evidence(Evidence::Filled));
++    let id = b.store.add_decided(DecidedData {
++        goal,
++        hypotheses: Range::empty(),
++        certificate,
++    });
++    let _ = b.add(Term::Decided(id));
++
++    let info = fx.info();
++    let mut kernel = Kernel::new(&fx.b.store, &fx.b.signature, &info);
++    let word = eval(&mut kernel, &Env::new(), word).expect("a type");
++    let cx = Context::new().push_as(
++        Local {
++            ty: word,
++            definition: None,
++        },
++        closedness,
++    );
++    let args = [Value::var(Lvl(0))];
++    lus_kernel::arith::check_evidence_at(&mut kernel, &cx, id, &args, Origin::CHECKER)
++}
++
++#[test]
++fn a_cell_inside_an_array_in_hand_is_full() {
++    assert!(cell(3, Closedness::ByType).is_ok());
++    assert!(cell(7, Closedness::ByType).is_ok());
++}
++
++/// Past the end of the array the cell is `.Uninit`.
++#[test]
++fn a_cell_past_the_end_of_an_array_in_hand_is_not_full() {
++    assert!(cell(8, Closedness::ByType).is_err());
++}
++
++/// The cells of an array held at `0` are not known.
++#[test]
++fn a_cell_of_a_closed_array_is_not_full() {
++    assert!(cell(3, Closedness::Closed).is_err());
++}
+diff --git a/compiler/tests/build/array_value.expected b/compiler/tests/build/array_value.expected
+new file mode 100644
+index 00000000..bb60af7e
+--- /dev/null
++++ b/compiler/tests/build/array_value.expected
+@@ -0,0 +1 @@
++exit 46
+diff --git a/compiler/tests/build/array_value.rir b/compiler/tests/build/array_value.rir
+new file mode 100644
+index 00000000..5accd4da
+--- /dev/null
++++ b/compiler/tests/build/array_value.rir
+@@ -0,0 +1,76 @@
++symbol exit(int)
++
++function main_dmain() -> () {
++b0():
++    v0 = const i8 1
++    v1 = const i8 2
++    v2 = const i8 3
++    v3 = const i8 40
++    v4 = slot [i8; 4]
++    v5 = const 0
++    v6 = elemaddr inbounds v4, i8, v5
++    store v6, v0
++    v7 = const 1
++    v8 = elemaddr inbounds v4, i8, v7
++    store v8, v1
++    v9 = const 2
++    v10 = elemaddr inbounds v4, i8, v9
++    store v10, v2
++    v11 = const 3
++    v12 = elemaddr inbounds v4, i8, v11
++    store v12, v3
++    v13 = const 0
++    v14 = elemaddr inbounds v4, i8, v13
++    v15 = load v14 : i8
++    v16 = const 1
++    v17 = elemaddr inbounds v4, i8, v16
++    v18 = load v17 : i8
++    v19 = const 2
++    v20 = elemaddr inbounds v4, i8, v19
++    v21 = load v20 : i8
++    v22 = const 3
++    v23 = elemaddr inbounds v4, i8, v22
++    v24 = load v23 : i8
++    v25 = call main_dsum(v15, v18, v21, v24)
++    callsymbol exit(v25)
++    unreachable
++}
++
++function main_dsum(v0: i8, v1: i8, v2: i8, v3: i8) -> (i64) total {
++b0(v0: i8, v1: i8, v2: i8, v3: i8):
++    v4 = slot [i8; 4]
++    v5 = const 0
++    v6 = elemaddr inbounds v4, i8, v5
++    store v6, v0
++    v7 = const 1
++    v8 = elemaddr inbounds v4, i8, v7
++    store v8, v1
++    v9 = const 2
++    v10 = elemaddr inbounds v4, i8, v9
++    store v10, v2
++    v11 = const 3
++    v12 = elemaddr inbounds v4, i8, v11
++    store v12, v3
++    v13 = const 0
++    v14 = elemaddr inbounds v4, i8, v13
++    v15 = load v14 : i8
++    v16 = convert i8 to i64 v15
++    v17 = const 1
++    v18 = elemaddr inbounds v4, i8, v17
++    v19 = load v18 : i8
++    v20 = convert i8 to i64 v19
++    v21 = const 2
++    v22 = elemaddr inbounds v4, i8, v21
++    v23 = load v22 : i8
++    v24 = convert i8 to i64 v23
++    v25 = const 3
++    v26 = elemaddr inbounds v4, i8, v25
++    v27 = load v26 : i8
++    v28 = convert i8 to i64 v27
++    v29 = int add i64 v16, v20
++    v30 = int add i64 v24, v28
++    v31 = int add i64 v29, v30
++    return v31
++}
++
++main = main_dmain
+diff --git a/compiler/tests/build/array_value/main.lus b/compiler/tests/build/array_value/main.lus
+new file mode 100644
+index 00000000..8ad5be7f
+--- /dev/null
++++ b/compiler/tests/build/array_value/main.lus
+@@ -0,0 +1,23 @@
++// An array passed by value is four values the callee has in hand (lang.md
++// 2.10): every cell of it is full, so `sum` reads each with no fact but the
++// bound of its index (lang.md 3.1). The caller reads its own array whole to
++// pass it, which owes that its cells are full: a literal says so.
++
++(Host, exit) = std.effects;
++
++sum = function (xs: Array(u8, 4)) -> u64 {
++    (to = a) = convert(x = xs[0], sign = .Unsigned, width = .W64);
++    (to = b) = convert(x = xs[1], sign = .Unsigned, width = .W64);
++    (to = c) = convert(x = xs[2], sign = .Unsigned, width = .W64);
++    (to = d) = convert(x = xs[3], sign = .Unsigned, width = .W64);
++    (sum = ab) = add_wrap(a, b);
++    (sum = cd) = add_wrap(a = c, b = d);
++    (sum = all) = add_wrap(a = ab, b = cd);
++    all
++};
++
++main = function (host: Host) -> (host) {
++    numbers: Array(u8, 4) = [1, 2, 3, 40];
++    status = sum(xs = numbers);
++    exit(status);
++};

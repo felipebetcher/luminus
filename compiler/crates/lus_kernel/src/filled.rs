@@ -307,7 +307,8 @@ fn value_in(
     if holds_array(kernel, cx, ty)? == Some(false) {
         return Ok(true);
     }
-    if assumed(kernel, cx, ty, value, known)? {
+    // A value in hand has no empty cell (`lang.md` 2.10).
+    if assumed(kernel, cx, ty, value, known)? || crate::cells::in_hand(kernel, cx, value)? {
         return Ok(true);
     }
     let builtins = *kernel.signature.builtins();

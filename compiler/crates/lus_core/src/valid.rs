@@ -271,10 +271,15 @@ pub fn kept_goal(
 /// Bytes with a part whose length is no number are read once `long` says
 /// that `Eq(length(bytes), size(T))` is proved. Until then the answer is
 /// that length, which is owed first.
+///
+/// `held` says, by level, which variables are held in the program: an array
+/// in hand is `n` values, so the bytes of one are full where its type asks
+/// (`lang.md` 2.10, 3.5).
 pub fn valid(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     locals: Locals<'_>,
+    held: &[bool],
     ty: &Value,
     bytes: &Value,
     long: bool,
@@ -282,6 +287,7 @@ pub fn valid(
     let mut judge = Judge {
         cx,
         levels,
+        held,
         walk: Walk::new(locals, false),
         unread: None,
         bounds: Vec::new(),
@@ -339,11 +345,13 @@ pub fn valid(
 /// and below part 1 a byte of padding is `.Uninit`. Every other byte is
 /// read as `Valid` reads it, and the bound of an address is not asked here:
 /// `Valid` asks it. `part` stands under `locals` too, and so does each fact
-/// of `known`, which may say that `value` is filled.
+/// of `known`, which may say that `value` is filled. `held` is as `valid`
+/// reads it.
 pub fn kept(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     locals: Locals<'_>,
+    held: &[bool],
     (ty, bytes, part): (&Value, &Value, &Value),
     long: bool,
     known: &[crate::filled::Known],
@@ -351,6 +359,7 @@ pub fn kept(
     let mut judge = Judge {
         cx,
         levels,
+        held,
         walk: Walk::new(locals, false),
         unread: None,
         bounds: Vec::new(),
@@ -365,7 +374,8 @@ pub fn kept(
     if let Some((of, value)) = judge.value_bytes(bytes)?
         && judge.same(&of, ty)?
     {
-        let filled = crate::filled::filled(judge.cx, judge.levels, locals, ty, &value, known)?;
+        let filled =
+            crate::filled::filled(judge.cx, judge.levels, locals, held, ty, &value, known)?;
         if matches!(filled, crate::filled::Filled::Yes) {
             return Ok(Valid::Yes);
         }
@@ -538,6 +548,8 @@ type Laid = Result<Layout, (bool, Fails)>;
 struct Judge<'a> {
     cx: &'a mut Cx,
     levels: &'a mut LevelGraph,
+    /// Which variables are held in the program, by level.
+    held: &'a [bool],
     walk: Walk<'a>,
     /// The first part of the bytes that no rule reads.
     unread: Option<Fails>,
@@ -1412,6 +1424,32 @@ impl Judge<'_> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
+        // A value in hand holds no empty cell: an array in it is laid as the
+        // values it is, and not as a list of contents nothing is known of.
+        let held = self.held;
+        let in_hand = crate::filled::in_hand(
+            self.cx,
+            self.walk.outer,
+            &|level: Lvl| held.get(level.0 as usize) == Some(&true),
+            value,
+            rec,
+        )?;
+        let laying = self.walk.values;
+        self.walk.values = laying && !in_hand;
+        let read = self.value_runs_laid(of, value, in_hand, from, into, rec);
+        self.walk.values = laying;
+        read
+    }
+
+    fn value_runs_laid(
+        &mut self,
+        of: &Value,
+        value: &Value,
+        in_hand: bool,
+        from: &Value,
+        into: &mut Vec<Given>,
+        rec: u32,
+    ) -> Result<bool, CoreError> {
         let next = rec.saturating_add(1);
         let Ok(laid) = self.walk.layout(self.cx, of.clone(), rec)? else {
             return Ok(false);
@@ -1437,7 +1475,9 @@ impl Judge<'_> {
             },
             _ => None,
         };
-        if let Some((elem, _)) = cells {
+        if let Some((elem, _)) = cells
+            && !in_hand
+        {
             let Ok(each) = self.walk.layout(self.cx, elem.clone(), rec)? else {
                 return Ok(false);
             };

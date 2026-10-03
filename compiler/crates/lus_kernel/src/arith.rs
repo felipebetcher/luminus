@@ -399,7 +399,11 @@ fn open_goal(
                 parameters.push(ty.clone());
             }
             let definition = defining.then(|| vars.get(number).cloned()).flatten();
-            inner = inner.push(Local { ty, definition });
+            // A goal is erased, so each of its binders is held at `0`,
+            // whatever mark it carries: a local of the hole stands for the
+            // value of the site, and is in hand where that value is
+            // (`lang.md` 2.10).
+            inner = inner.push(Local { ty, definition }).last_held_at_zero();
         }
         // The first list of binders is the locals of the hole; any list
         // after it is the parameters of a goal of function type.
