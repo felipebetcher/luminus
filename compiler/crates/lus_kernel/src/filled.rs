@@ -457,10 +457,13 @@ fn cells(
                 _ => return Ok(false),
             }
         }
-        // A hypothesis says it of the array that is these cells.
+        // A hypothesis says it of the array that is these cells, stated
+        // at an array of `elem`: at another type it says nothing of them.
         for fact in known {
-            if let Known::Value(_, held) = fact
+            if let Known::Value(of, held) = fact
                 && conv(kernel, cx.depth(), held, &normal)?
+                && let Some(of) = element(kernel, of)?
+                && conv(kernel, cx.depth(), &of, elem)?
             {
                 return Ok(true);
             }
@@ -482,6 +485,23 @@ fn cells(
         }
     }
     Err(kernel.refuse(Origin::CHECKER, Why::Limit))
+}
+
+/// The element type of an array type.
+fn element(kernel: &mut Kernel, ty: &Value) -> Result<Option<Value>, Refusal> {
+    let array = kernel.signature.builtins().array;
+    let normal = whnf(kernel, ty)?;
+    Ok(match normal.kind() {
+        ValueKind::Array(elem, _) => Some(elem.clone()),
+        ValueKind::Global(id, spine) if Some(*id) == array => match spine.as_slice() {
+            [Elim::App(args)] => match args.as_slice() {
+                [elem, _] => Some(elem.clone()),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    })
 }
 
 /// One cell: `.Init(x)` with `x` filled.

@@ -218,3 +218,24 @@ fn a_former_met_again_at_other_arguments_is_not_decided() {
          pub one = function (v: 0 Chain(u64)) -> Filled(v) { _ };\n",
     );
 }
+
+/// `List` is a `0 type` and holds no array, so `Filled` at
+/// `List(Content(Array(u8, 1)))` holds of every list. It says nothing of
+/// the cells of that list read as an `Array(Array(u8, 1), 1)`: `xs` may be
+/// `[.Init([.Uninit])]`.
+#[test]
+fn a_fact_at_another_type_says_nothing_of_the_cells() {
+    refused(
+        "pub bad = function (xs: List(Content(Array(u8, 1))), long: Eq(length(xs), 1))\n\
+         \x20   -> Filled(xs, T = Array(Array(u8, 1), 1)) {\n\
+         \x20   known: Filled(xs) = _;\n\
+         \x20   _\n\
+         };\n",
+        &["the cells of `xs` are not written out"],
+    );
+    accepted(
+        "pub good = function (xs: List(Content(Array(u8, 1))), long: Eq(length(xs), 1),\n\
+         \x20                     known: Filled(xs, T = Array(Array(u8, 1), 1)))\n\
+         \x20   -> Filled(append(xs, []), T = Array(Array(u8, 1), 1)) { _ };\n",
+    );
+}

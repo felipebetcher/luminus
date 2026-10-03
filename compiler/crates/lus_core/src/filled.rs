@@ -385,12 +385,28 @@ impl Read<'_> {
     }
 
     /// Whether a fact in scope says it of an array that is this list of
-    /// cells.
-    fn assumed_cells(&mut self, list: &Value) -> Result<bool, CoreError> {
+    /// cells of `elem`. It is stated at an array of `elem`: at another type
+    /// it says nothing of these cells.
+    fn assumed_cells(&mut self, elem: &Value, list: &Value) -> Result<bool, CoreError> {
+        let array = self.cx.signature().builtins().array;
         for fact in self.known {
-            if let Known::Value(_, held) = fact
-                && self.same(held, list)?
-            {
+            let Known::Value(of, held) = fact else {
+                continue;
+            };
+            let of = match force_at(self.cx, of.clone(), 0)? {
+                Value::Array(parts) => parts.0.clone(),
+                Value::Rigid(Head::Global(id), spine) if array == Some(id) => {
+                    match spine.as_slice() {
+                        [Elim::App(args)] => match &args[..] {
+                            [of, _] => of.clone(),
+                            _ => continue,
+                        },
+                        _ => continue,
+                    }
+                }
+                _ => continue,
+            };
+            if self.same(held, list)? && self.same(&of, elem)? {
                 return Ok(true);
             }
         }
@@ -579,7 +595,7 @@ impl Read<'_> {
                 }
             }
             // A fact in scope says it of these cells.
-            if self.assumed_cells(&folded)? {
+            if self.assumed_cells(elem, &folded)? {
                 return Ok(None);
             }
             if let Value::Unfold(_, _, work) = &folded {

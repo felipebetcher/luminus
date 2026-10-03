@@ -46,6 +46,26 @@ impl Fx {
         self.m.b.global(id)
     }
 
+    /// `append: function (T: Type, left: List(T), right: List(T)) -> List(T)`.
+    fn append(&mut self) -> GlobalId {
+        let b = &mut self.m.b;
+        let sort = b.sort();
+        let t = b.erased("T", sort);
+        let list = b.type_con(self.m.list);
+        let elem = b.var(0);
+        let left_ty = b.app(list, &[elem]);
+        let left = b.erased("left", left_ty);
+        let elem = b.var(1);
+        let right_ty = b.app(list, &[elem]);
+        let right = b.erased("right", right_ty);
+        let elem = b.var(2);
+        let result = b.app(list, &[elem]);
+        let ty = b.pi(&[t, left, right], result);
+        let append = b.declare("append", ty);
+        b.signature.builtins_mut().append = Some(append);
+        append
+    }
+
     /// `function (value: ty) -> Filled(ty, value)`: every value of `ty`.
     fn every(&mut self, ty: TermId) -> TermId {
         let binder = self.m.b.binder(Mark::Many, "value", ty);
@@ -167,4 +187,35 @@ fn every_value_of_contents_is_filled_by_a_fact_of_its_type() {
     let other = fx.array(fx.m.u64_ty, 2);
     let other = fx.every(other);
     assert_eq!(fx.filled(ty, value, &[other]), Ok(false));
+}
+
+/// A fact answers for an array only where it is stated at an array of the
+/// same element type. In the library `Filled` at `List(Content(U))` holds
+/// of every list, since a `0 type` holds no array: it says nothing of the
+/// cells of the same list read as an `Array(U, n)`.
+#[test]
+fn a_fact_answers_for_cells_only_at_their_type() {
+    let mut fx = Fx::new();
+    let row = fx.array(fx.m.u64_ty, 1);
+    let ty = fx.array(row, 1);
+    let cell = fx.m.cell_of(row);
+    let list = fx.m.list_of(cell);
+    let xs = fx.some("xs", list);
+    let ys = fx.some("ys", list);
+    let head = fx.m.b.global(fx.filled);
+    let at_list = fx.m.b.app(head, &[list, xs]);
+    assert_eq!(fx.filled(ty, xs, &[at_list]), Ok(false));
+    // Stated at the array, the fact answers for a part of a longer list.
+    let head = fx.m.b.global(fx.filled);
+    let at_xs = fx.m.b.app(head, &[ty, xs]);
+    let head = fx.m.b.global(fx.filled);
+    let at_ys = fx.m.b.app(head, &[ty, ys]);
+    let two = fx.array(row, 2);
+    let append = fx.append();
+    let head = fx.m.b.global(append);
+    let both = fx.m.b.app(head, &[cell, xs, ys]);
+    assert_eq!(fx.filled(two, both, &[at_xs, at_ys]), Ok(true));
+    let head = fx.m.b.global(fx.filled);
+    let ys_at_list = fx.m.b.app(head, &[list, ys]);
+    assert_eq!(fx.filled(two, both, &[at_xs, ys_at_list]), Ok(false));
 }
