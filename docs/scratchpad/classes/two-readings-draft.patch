@@ -1,0 +1,1274 @@
+diff --git a/compiler/crates/lus_core/src/filled.rs b/compiler/crates/lus_core/src/filled.rs
+index de024cd6..db89cf9e 100644
+--- a/compiler/crates/lus_core/src/filled.rs
++++ b/compiler/crates/lus_core/src/filled.rs
+@@ -129,10 +129,14 @@ pub fn known_of(cx: &Cx, depth: Lvl, ty: &Value, rec: u32) -> Result<Option<Know
+ 
+ /// Whether `value`, of the type `ty`, is filled. Both stand under `locals`,
+ /// and so does every fact of `known`.
++///
++/// `held` says, by level, which variables are held in the program: a value
++/// in hand is filled, whatever its type (`lang.md` 2.10).
+ pub fn filled(
+     cx: &mut Cx,
+     levels: &mut LevelGraph,
+     locals: Locals<'_>,
++    held: &[bool],
+     ty: &Value,
+     value: &Value,
+     known: &[Known],
+@@ -141,6 +145,7 @@ pub fn filled(
+         cx,
+         levels,
+         outer: locals,
++        held,
+         known,
+         path: Vec::new(),
+     };
+@@ -295,6 +300,89 @@ impl Types<'_> {
+     }
+ }
+ 
++/// Whether a value is one the program has in hand (`lang.md` 2.10): a
++/// variable held in the program, `held` by level, or a field in the
++/// program of one. An array in hand is `n` values, so every cell of it is
++/// full.
++pub fn in_hand(
++    cx: &Cx,
++    locals: Locals<'_>,
++    held: &[bool],
++    value: &Value,
++    rec: u32,
++) -> Result<bool, CoreError> {
++    let Value::Rigid(Head::Var(level), spine) =
++        force_at_with(cx, value.clone(), rec, Unfolding::No)?
++    else {
++        return Ok(false);
++    };
++    if held.get(level.0 as usize) != Some(&true) {
++        return Ok(false);
++    }
++    let Some(mut ty) = locals.type_of(level) else {
++        return Ok(false);
++    };
++    let mut base = Value::Rigid(Head::Var(level), Vec::new());
++    for elim in &spine {
++        let Elim::Proj(field, name) = elim else {
++            return Ok(false);
++        };
++        let at = *field as usize;
++        let (binders, env) = match force_at(cx, ty.clone(), rec)? {
++            Value::TupleTy(closure, _) => {
++                let binders = cx.store().telescope(closure.telescope);
++                (
++                    binders.ok_or(CoreError::BadId)?.to_vec(),
++                    closure.env.clone(),
++                )
++            }
++            Value::TypeCon(id, args) => {
++                let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
++                let params = cx.store().telescope_len(decl.params) as usize;
++                let [ctor] = decl.ctors.as_slice() else {
++                    return Ok(false);
++                };
++                let fields = cx
++                    .signature()
++                    .ctor(*ctor)
++                    .and_then(|decl| cx.store().telescope(decl.fields))
++                    .ok_or(CoreError::BadId)?
++                    .to_vec();
++                let Some(given) = args.get(..params) else {
++                    return Ok(false);
++                };
++                (fields, Env::empty().extend(given.iter().cloned()))
++            }
++            _ => return Ok(false),
++        };
++        let Some(binder) = binders.get(at) else {
++            return Ok(false);
++        };
++        let mut env = env;
++        for (number, earlier) in binders.iter().take(at).enumerate() {
++            let number = u32::try_from(number).map_err(|_| CoreError::Malformed)?;
++            env = env.push(crate::eval::project(
++                cx,
++                base.clone(),
++                number,
++                earlier.name,
++            )?);
++        }
++        let field_ty = eval_at(cx, &env, binder.ty, rec)?;
++        let class = match binder.written {
++            Written::Ghost => Class4::Zero,
++            Written::Tracked => Class4::Tracked,
++            Written::Once | Written::None => class_of(cx, locals, &field_ty)?,
++        };
++        if matches!(class, Class4::Zero | Class4::Tracked) {
++            return Ok(false);
++        }
++        base = crate::eval::project(cx, base, *field, *name)?;
++        ty = field_ty;
++    }
++    Ok(true)
++}
++
+ /// A global applied to its arguments, folded or not.
+ fn call_of(value: &Value) -> Option<(GlobalId, &[Value])> {
+     let (id, spine) = match value {
+@@ -313,6 +401,7 @@ struct Read<'a> {
+     cx: &'a mut Cx,
+     levels: &'a mut LevelGraph,
+     outer: Locals<'a>,
++    held: &'a [bool],
+     known: &'a [Known],
+     path: Vec<Name>,
+ }
+@@ -383,7 +472,7 @@ impl Read<'_> {
+                 return Ok(self.stops(Why::Layout(ty.clone())));
+             }
+         }
+-        if self.assumed(ty, value)? {
++        if self.assumed(ty, value)? || in_hand(self.cx, self.outer, self.held, value, rec)? {
+             return Ok(None);
+         }
+         let builtins = *self.cx.signature().builtins();
+diff --git a/compiler/crates/lus_core/src/valid.rs b/compiler/crates/lus_core/src/valid.rs
+index 1e1d04c0..85e7ce0b 100644
+--- a/compiler/crates/lus_core/src/valid.rs
++++ b/compiler/crates/lus_core/src/valid.rs
+@@ -230,10 +230,15 @@ pub fn valid_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>,
+ /// Bytes with a part whose length is no number are read once `long` says
+ /// that `Eq(length(bytes), size(T))` is proved. Until then the answer is
+ /// that length, which is owed first.
++///
++/// `held` says, by level, which variables are held in the program: an array
++/// in hand is `n` values, so the bytes of one are full where its type asks
++/// (`lang.md` 2.10, 3.5).
+ pub fn valid(
+     cx: &mut Cx,
+     levels: &mut LevelGraph,
+     locals: Locals<'_>,
++    held: &[bool],
+     ty: &Value,
+     bytes: &Value,
+     long: bool,
+@@ -241,6 +246,7 @@ pub fn valid(
+     let mut judge = Judge {
+         cx,
+         levels,
++        held,
+         walk: Walk::new(locals, false),
+         unread: None,
+         bounds: Vec::new(),
+@@ -441,6 +447,8 @@ type Laid = Result<Layout, (bool, Fails)>;
+ struct Judge<'a> {
+     cx: &'a mut Cx,
+     levels: &'a mut LevelGraph,
++    /// Which variables are held in the program, by level.
++    held: &'a [bool],
+     walk: Walk<'a>,
+     /// The first part of the bytes that no rule reads.
+     unread: Option<Fails>,
+@@ -1301,6 +1309,25 @@ impl Judge<'_> {
+         if rec >= MAX_DEPTH {
+             return Err(CoreError::TooDeep);
+         }
++        // A value in hand holds no empty cell: an array in it is laid as the
++        // values it is, and not as a list of contents nothing is known of.
++        let in_hand = crate::filled::in_hand(self.cx, self.walk.outer, self.held, value, rec)?;
++        let laying = self.walk.values;
++        self.walk.values = laying && !in_hand;
++        let read = self.value_runs_laid(of, value, in_hand, from, into, rec);
++        self.walk.values = laying;
++        read
++    }
++
++    fn value_runs_laid(
++        &mut self,
++        of: &Value,
++        value: &Value,
++        in_hand: bool,
++        from: &Value,
++        into: &mut Vec<Given>,
++        rec: u32,
++    ) -> Result<bool, CoreError> {
+         let next = rec.saturating_add(1);
+         let Ok(laid) = self.walk.layout(self.cx, of.clone(), rec)? else {
+             return Ok(false);
+@@ -1326,7 +1353,9 @@ impl Judge<'_> {
+             },
+             _ => None,
+         };
+-        if let Some((elem, _)) = cells {
++        if let Some((elem, _)) = cells
++            && !in_hand
++        {
+             let Ok(each) = self.walk.layout(self.cx, elem.clone(), rec)? else {
+                 return Ok(false);
+             };
+diff --git a/compiler/crates/lus_decide/src/cells.rs b/compiler/crates/lus_decide/src/cells.rs
+index d48dd495..38152d8a 100644
+--- a/compiler/crates/lus_decide/src/cells.rs
++++ b/compiler/crates/lus_decide/src/cells.rs
+@@ -1049,9 +1049,10 @@ impl Run<'_, '_> {
+     // ---- asking 3.1 --------------------------------------------------------------
+ 
+     /// A decided term of `goal` in scope, or `None` when 3.1 does not decide
+-    /// it. The `length` of a content in the goal is normalized first, and the
+-    /// equation each normalization proves is one more hypothesis, since 3.1
+-    /// reads `length(contents(items))` and `length(items)` as two atoms.
++    /// it. The `length` of a content in the goal and in the hypotheses is
++    /// normalized first, and the equation each normalization proves is one
++    /// more hypothesis, since 3.1 reads `length(contents(items))` and
++    /// `length(items)` as two atoms.
+     ///
+     /// Under a split, a goal that holds without the hypotheses of the splits
+     /// is decided without them: its term is then the same on every side, so
+@@ -1091,6 +1092,12 @@ impl Run<'_, '_> {
+         }
+         let mut lengths = Vec::new();
+         self.lengths_in(goal, &mut lengths, 0)?;
++        // A hypothesis reads a length too: `length(contents(items))` in a
++        // fact is `length(items)` in the goal only once both are normalized.
++        let stated: Vec<Value> = hypotheses.iter().map(|(_, ty)| ty.clone()).collect();
++        for ty in &stated {
++            self.lengths_in(ty, &mut lengths, 0)?;
++        }
+         for length in lengths {
+             let normal =
+                 normalize_at(self.cx, self.scope, &length, self.nesting.saturating_add(1))?;
+diff --git a/compiler/crates/lus_elab/src/call.rs b/compiler/crates/lus_elab/src/call.rs
+index f1cf5a92..95ac3e8f 100644
+--- a/compiler/crates/lus_elab/src/call.rs
++++ b/compiler/crates/lus_elab/src/call.rs
+@@ -614,6 +614,7 @@ fn match_with(
+     let mut values: Vec<Value> = Vec::with_capacity(list.len());
+     let mut terms: Vec<Option<TermId>> = Vec::with_capacity(list.len());
+     let mut metas: Vec<Value> = Vec::with_capacity(list.len());
++    let mut running_at: Vec<bool> = Vec::with_capacity(list.len());
+     for (at, binder) in list.iter().enumerate() {
+         let env = binders.under(ctx, &values)?;
+         let ty = ctx.eval_in(&env, binder.ty)?;
+@@ -636,6 +637,7 @@ fn match_with(
+             false => position_of(ctx, *binder, &ty, call)?,
+         };
+         let made = ctx.fresh_meta(&ty, origin);
++        let running = !asked && ctx.position() == Position::Runtime;
+         ctx.set_position(was);
+         let (term, value) = made?;
+         if asked && let Value::Flex(meta, _) = &value {
+@@ -644,7 +646,11 @@ fn match_with(
+         }
+         terms.push(Some(term));
+         metas.push(value.clone());
+-        values.push(value);
++        // An array given where the program runs is named in the types after
++        // it as the list of its values (`lang.md` 2.10).
++        let named = crate::content::as_named(ctx, &ty, value, running)?;
++        values.push(named);
++        running_at.push(running);
+     }
+ 
+     // The variables of the binders left out came into scope one by one, so
+@@ -876,6 +882,19 @@ fn match_with(
+     if terms.len() != list.len() {
+         return Err(ElabError::Core(CoreError::Arity));
+     }
++    // A type that was an unknown when the binder came is known now: an
++    // array given where the program runs is named as the list of its values
++    // in the result (`lang.md` 2.10).
++    for (at, binder) in list.iter().enumerate() {
++        if running_at.get(at) != Some(&true) {
++            continue;
++        }
++        let env = binders.under(ctx, values.get(..at).unwrap_or(&[]))?;
++        let ty = ctx.eval_in(&env, binder.ty)?;
++        if let Some(slot) = values.get_mut(at) {
++            *slot = crate::content::as_named(ctx, &ty, slot.clone(), true)?;
++        }
++    }
+     Ok(Matched {
+         terms,
+         values,
+@@ -1155,11 +1174,19 @@ pub fn apply_binders(
+     let mut terms: Vec<Option<TermId>> = Vec::with_capacity(list.len());
+     let mut types: Vec<Value> = Vec::with_capacity(list.len());
+     let mut left_out: Vec<bool> = Vec::with_capacity(list.len());
++    let mut running_list: Vec<bool> = Vec::with_capacity(list.len());
+     for binder in &list {
+         let env = binders.under(ctx, &values)?;
+         let ty = ctx.eval_in(&env, binder.ty)?;
+         let text = ctx.text_of(binder.name);
+         let given = entries.iter().find(|(entry, _)| *entry == text);
++        // Whether what is given stands where the program runs.
++        let running = {
++            let was = position_of(ctx, *binder, &ty, &call)?;
++            let running = given.is_some() && ctx.position() == Position::Runtime;
++            ctx.set_position(was);
++            running
++        };
+         let (term, value) = match given {
+             Some((_, Entry::Term(term, found))) => {
+                 let term = crate::expr::check_against(ctx, *term, found, &ty, origin)?;
+@@ -1188,8 +1215,19 @@ pub fn apply_binders(
+         };
+         left_out.push(given.is_none());
+         terms.push(Some(term));
+-        values.push(value);
++        // An array given where the program runs is named in the types after
++        // it as the list of its values (`lang.md` 2.10).
++        {
++            use std::io::Write;
++            let forced = ctx.force(&ty).map(|t| format!("{t:?}").chars().take(200).collect::<String>()).unwrap_or_default();
++            if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open("/tmp/lk/debug6.txt") {
++                let _ = f.write_all(format!("{name} {text} running={running} pos={:?} ty={forced}\n", ctx.position()).as_bytes());
++            }
++        }
++        let named = crate::content::as_named(ctx, &ty, value, running)?;
++        values.push(named);
+         types.push(ty);
++        running_list.push(running);
+     }
+     // A binder that is left out whose type is `Unit` at this call is
+     // `.Unit` (`lang.md` 2.3): what an operation owes on one sign may be
+@@ -1225,6 +1263,17 @@ pub fn apply_binders(
+     let given_at = vec![None; list.len()];
+     note_class_checks(ctx, binders, &list, &values, &terms, &given_at, origin)?;
+     let terms = terms.into_iter().flatten().collect::<Vec<TermId>>();
++    // A type that was an unknown when the binder came is known now.
++    for (at, running) in running_list.iter().enumerate() {
++        if !running {
++            continue;
++        }
++        let (Some(ty), Some(slot)) = (types.get(at).cloned(), values.get_mut(at)) else {
++            continue;
++        };
++        let value = slot.clone();
++        *slot = crate::content::as_named(ctx, &ty, value, true)?;
++    }
+     Ok(Given {
+         binders: list,
+         terms,
+diff --git a/compiler/crates/lus_elab/src/content.rs b/compiler/crates/lus_elab/src/content.rs
+index 783f9790..711d58fc 100644
+--- a/compiler/crates/lus_elab/src/content.rs
++++ b/compiler/crates/lus_elab/src/content.rs
+@@ -52,6 +52,50 @@ pub fn contents(ctx: &mut Ctx, elem: Value, items: Value) -> Elab<Value> {
+     apply(ctx, id, &[elem, items])
+ }
+ 
++/// The value of an argument as the types after it name it (`lang.md` 2.10).
++/// An array the program has in hand is `n` values: where a type names it,
++/// it is the list of the contents of its cells, every one full, `contents`
++/// of it. `running` says that the argument stands in a position that runs.
++pub fn as_named(ctx: &mut Ctx, ty: &Value, value: Value, running: bool) -> Elab<Value> {
++    if !running {
++        return Ok(value);
++    }
++    let array = ctx.cx().signature().builtins().array;
++    let elem = match ctx.force(ty)? {
++        Value::Array(parts) => parts.0.clone(),
++        Value::Rigid(lus_core::value::Head::Global(id), spine) if array == Some(id) => {
++            match spine.as_slice() {
++                [lus_core::value::Elim::App(args)] if args.len() == 2 => args[0].clone(),
++                _ => return Ok(value),
++            }
++        }
++        _ => return Ok(value),
++    };
++    // A value that is the contents of its cells already is not wrapped
++    // again: a binding of a list literal stands for them.
++    let builtins = *ctx.cx().signature().builtins();
++    let folded =
++        lus_core::eval::force_at_with(ctx.cx(), value.clone(), 0, lus_core::eval::Unfolding::No)?;
++    if let Value::Rigid(lus_core::value::Head::Global(id), spine)
++    | Value::Unfold(lus_core::value::UnfoldHead::Global(id), spine, _) = &folded
++        && builtins.contents == Some(*id)
++        && matches!(spine.as_slice(), [lus_core::value::Elim::App(args)] if args.len() == 2)
++    {
++        use std::io::Write;
++        if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open("/tmp/lk/debug7.txt") {
++            let _ = f.write_all(format!("skip {}\n", format!("{folded:?}").chars().take(300).collect::<String>()).as_bytes());
++        }
++        return Ok(value);
++    }
++    {
++        use std::io::Write;
++        if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open("/tmp/lk/debug7.txt") {
++            let _ = f.write_all(format!("wrap {}\n", format!("{folded:?}").chars().take(300).collect::<String>()).as_bytes());
++        }
++    }
++    contents(ctx, elem, value)
++}
++
+ /// `T` when a type is `Content(T)`.
+ pub fn content_elem(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Value>> {
+     let content = ctx.cx().signature().builtins().content;
+diff --git a/compiler/crates/lus_elab/src/holes.rs b/compiler/crates/lus_elab/src/holes.rs
+index 22cb2f9c..7a348827 100644
+--- a/compiler/crates/lus_elab/src/holes.rs
++++ b/compiler/crates/lus_elab/src/holes.rs
+@@ -647,6 +647,9 @@ struct Scope {
+     names: Vec<Name>,
+     /// The mark each one carries, in the same order.
+     marks: Vec<Mark>,
++    /// Whether each one is a variable of the program where the hole stands:
++    /// its value is one the program has in hand (`lang.md` 2.10).
++    program: Vec<bool>,
+     /// The type of each one, at its own level.
+     types: Vec<Value>,
+     /// What is to be proved, under all of them.
+@@ -889,10 +892,22 @@ impl Decide<'_> {
+         let arity = Lvl(u32::try_from(parts.names.len()).unwrap_or(u32::MAX));
+         let under = fresh_env(arity);
+         let written = eval_at(cx, &under, parts.result, 0)?;
++        // Which binders of the metavariable are variables of the program, by
++        // the locals they were where the hole stands.
++        let program = (0..parts.names.len())
++            .map(|at| {
++                site.and_then(|site| {
++                    let level = site.binders.get(at)?;
++                    site.locals.iter().find(|local| local.level == *level)
++                })
++                .is_some_and(|local| local.in_program)
++            })
++            .collect();
+         let mut scope = Scope {
+             depth: arity,
+             names: parts.names.clone(),
+             marks: parts.marks.clone(),
++            program,
+             types: Vec::with_capacity(parts.types.len()),
+             goal: written.clone(),
+             written,
+@@ -1170,6 +1185,7 @@ impl Decide<'_> {
+             let level = Lvl(scope.depth.0.saturating_add(u32::try_from(at).unwrap_or(0)));
+             scope.names.push(binder.name);
+             scope.marks.push(binder.mark);
++            scope.program.push(false);
+             scope.types.push(binder.ty.clone());
+             if decides_a_hole(cx, &binder.ty, 0).is_none() {
+                 continue;
+@@ -1754,7 +1770,8 @@ impl Decide<'_> {
+             }
+         }
+         let locals = lus_core::class::Locals::Types(&scope.types);
+-        let stops = match filled(cx, levels, locals, ty, value, &known)? {
++        let held = Self::held_in_program(scope);
++        let stops = match filled(cx, levels, locals, &held, ty, value, &known)? {
+             Filled::Yes => {
+                 return Ok(Ok(decided_meta(
+                     cx,
+@@ -1848,7 +1865,8 @@ impl Decide<'_> {
+         }
+         let locals = lus_core::class::Locals::Types(&scope.types);
+         let mut held = Vec::new();
+-        let mut read = valid(cx, levels, locals, ty, bytes, false)?;
++        let program = Self::held_in_program(scope);
++        let mut read = valid(cx, levels, locals, &program, ty, bytes, false)?;
+         // The length is owed first, as a goal of 3.1, and the hypotheses it
+         // reads are stored with the decision: who checks it asks the same
+         // goal under them.
+@@ -1862,7 +1880,7 @@ impl Decide<'_> {
+                 Err(why) => return Ok(Err(self.length_error(cx, scope, (ty, bytes), *why)?)),
+             }
+             let locals = lus_core::class::Locals::Types(&scope.types);
+-            read = valid(cx, levels, locals, ty, bytes, true)?;
++            read = valid(cx, levels, locals, &program, ty, bytes, true)?;
+         }
+         // Then the bound of each `Ref` read from the pieces of an address,
+         // a goal of 3.1 too, under the same hypotheses.
+@@ -1910,6 +1928,12 @@ impl Decide<'_> {
+         )?))
+     }
+ 
++    /// Which locals of the scope of a hole are held in the program, by level:
++    /// those held at `1` or `*` (`lang.md` 2.10).
++    fn held_in_program(scope: &Scope) -> Vec<bool> {
++        scope.program.clone()
++    }
++
+     /// LUS3005 for bytes whose length 3.1 does not prove to be the size of
+     /// the type (`lang.md` 3.5, "The length"): the type, the bytes, and what
+     /// LUS3001 shows of the equation.
+diff --git a/compiler/crates/lus_elab/src/memory.rs b/compiler/crates/lus_elab/src/memory.rs
+index 76a9eebb..84be0eac 100644
+--- a/compiler/crates/lus_elab/src/memory.rs
++++ b/compiler/crates/lus_elab/src/memory.rs
+@@ -714,7 +714,7 @@ fn cells(
+             &format!("the binding of `{text}`"),
+         )?;
+         crate::tokens::settle_statement(ctx, floor)?;
+-        let wrote_result = written_content(ctx, write, &wrote, ty)?;
++        let wrote_result = wrote.result.clone();
+         let wrote_ty = ctx.quote(&wrote_result)?;
+         ctx.push_bound(None, *name, wrote_result, None);
+         ctx.memory().cells.push(CellLocal {
+@@ -2120,7 +2120,7 @@ pub fn write_statement(
+         let made = made?;
+         let result = match place.index {
+             Some(_) => made.result.clone(),
+-            None => written_content(ctx, global, &made, &place.cell)?,
++            None => made.result.clone(),
+         };
+         let here = ctx.locals_len();
+         let bound = ctx.made_name(&place.text);
+@@ -2197,49 +2197,6 @@ fn value_written(
+     }
+ }
+ 
+-/// What a write of a whole cell gives, with the content of an array read
+-/// as it is in an erased position (`lang.md` 2.10): a value of `Array(T,
+-/// n)` that runs is its `n` values, and the content of its cell is the
+-/// list of those cells, each full. The access that the write gives says
+-/// so. For a cell of any other type it is what the call gives.
+-fn written_content(ctx: &mut Ctx, global: GlobalId, made: &Applied, cell: &Value) -> Elab<Value> {
+-    let Value::Array(parts) = ctx.force(cell)? else {
+-        return Ok(made.result.clone());
+-    };
+-    let Some(at) = made
+-        .binders
+-        .iter()
+-        .position(|binder| ctx.text_of(binder.name) == "value")
+-    else {
+-        return Ok(made.result.clone());
+-    };
+-    let fun_ty = crate::expr::global_type(ctx, global)?;
+-    let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
+-        return Ok(made.result.clone());
+-    };
+-    let mut values = made.values.clone();
+-    let Some(slot) = values.get_mut(at) else {
+-        return Ok(made.result.clone());
+-    };
+-    // `contents` takes a list. An array that is not written out, a name or
+-    // the result of a call, is no list of values: in the content it stands
+-    // as it is, the list of the contents of its cells.
+-    let builtins = *ctx.cx().signature().builtins();
+-    let written = match ctx.force(slot)? {
+-        Value::Ctor(id, _) => builtins.cons == Some(id) || builtins.nil == Some(id),
+-        Value::Rigid(lus_core::value::Head::Global(id), _)
+-        | Value::Unfold(lus_core::value::UnfoldHead::Global(id), _, _) => {
+-            builtins.replicate == Some(id) || builtins.append == Some(id)
+-        }
+-        _ => false,
+-    };
+-    if !written {
+-        return Ok(made.result.clone());
+-    }
+-    *slot = crate::content::contents(ctx, parts.0.clone(), slot.clone())?;
+-    ctx.close(&closure, &values)
+-}
+-
+ /// Whether `mut x = e;` writes the cell of a local with an address, and so
+ /// is no rebinding (`lang.md` 2.10).
+ pub fn writes_a_cell(ctx: &Ctx, target: ExprId) -> bool {
+diff --git a/compiler/crates/lus_kernel/src/arith.rs b/compiler/crates/lus_kernel/src/arith.rs
+index a50da086..c679f9bd 100644
+--- a/compiler/crates/lus_kernel/src/arith.rs
++++ b/compiler/crates/lus_kernel/src/arith.rs
+@@ -309,7 +309,12 @@ fn open_goal(
+                 parameters.push(ty.clone());
+             }
+             let definition = defining.then(|| vars.get(number).cloned()).flatten();
++            let zero = size::is_erased(kernel, &inner, binder, &ty)?;
+             inner = inner.push(Local { ty, definition });
++            // A binder held at `0` names no value in hand (`lang.md` 2.10).
++            if zero {
++                inner = inner.last_held_at_zero();
++            }
+         }
+         // The first list of binders is the locals of the hole; any list
+         // after it is the parameters of a goal of function type.
+diff --git a/compiler/crates/lus_kernel/src/cells.rs b/compiler/crates/lus_kernel/src/cells.rs
+index f0fdb924..0a86e999 100644
+--- a/compiler/crates/lus_kernel/src/cells.rs
++++ b/compiler/crates/lus_kernel/src/cells.rs
+@@ -8,7 +8,7 @@ use lus_core::term::{SortClass, Term};
+ 
+ use crate::class::{self, Class4};
+ use crate::conv::conv;
+-use crate::eval::whnf;
++use crate::eval::{whnf, whnf_to};
+ use crate::eval::{binder_type, binders, enter, eval, leave};
+ use crate::typing::{Context, Position, check, is_type, type_of};
+ use crate::value::{Elim, Env, Value, ValueKind};
+@@ -906,3 +906,273 @@ fn decided_equal(
+     }
+     Ok(false)
+ }
++
++// ---- an array in hand -----------------------------------------------------------------
++
++/// The element type of `ty` when it is an array type.
++fn array_elem(kernel: &mut Kernel, ty: &Value) -> Result<Option<Value>, Refusal> {
++    let array = kernel.signature.builtins().array;
++    let normal = whnf(kernel, ty)?;
++    Ok(match normal.kind() {
++        ValueKind::Array(elem, _) => Some(elem.clone()),
++        ValueKind::Global(id, spine) if Some(*id) == array => match spine.as_slice() {
++            [Elim::App(args)] if args.len() == 2 => args.first().cloned(),
++            _ => None,
++        },
++        _ => None,
++    })
++}
++
++/// The value of an argument or a field as the types after it name it
++/// (`lang.md` 2.10): in code an array is `n` values, so where a type names
++/// it, it is the list of the contents of its cells, every one full,
++/// `contents` of it.
++pub(crate) fn as_named(
++    kernel: &mut Kernel,
++    cx: &Context,
++    term: TermId,
++    value: Value,
++    expected: &Value,
++) -> Result<Value, Refusal> {
++    let _ = term;
++    if cx.position() != Position::Runtime {
++        return Ok(value);
++    }
++    let Some(elem) = array_elem(kernel, expected)? else {
++        return Ok(value);
++    };
++    let builtins = *kernel.signature.builtins();
++    let (Some(contents), Some(replicate)) = (builtins.contents, builtins.replicate) else {
++        return Ok(value);
++    };
++    // A binding of a list literal stands for the contents of its cells
++    // already (`array_literal`).
++    let normal = whnf_to(kernel, &value, &[Some(contents), Some(replicate)])?;
++    if let ValueKind::Global(id, spine) = normal.kind()
++        && (*id == contents || *id == replicate)
++        && let [Elim::App(args)] = spine.as_slice()
++        && let Some(first) = args.first()
++        && (*id == contents
++            || matches!(whnf(kernel, first)?.kind(), ValueKind::TypeCon(of, _) if Some(*of) == builtins.content))
++    {
++        return Ok(value);
++    }
++    Ok(Value::new(ValueKind::Global(
++        contents,
++        vec![Elim::App(vec![elem, value])],
++    )))
++}
++
++/// True when `term` stands for a value the program has in hand (`lang.md`
++/// 2.10): a name held in the program, a field in the program of one, a
++/// call of a function that runs whose arrays are given values in hand, and
++/// a list literal or a repeat of values. A name held at `0` is none.
++pub(crate) fn runs(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool, Refusal> {
++    enter(kernel, Origin::CHECKER)?;
++    let found = runs_in(kernel, cx, term);
++    leave(kernel);
++    found
++}
++
++fn runs_in(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool, Refusal> {
++    let store = kernel.store;
++    match store.term(term) {
++        Some(Term::Var(ix)) => {
++            let Some(lvl) = Lvl::of_index(cx.depth(), ix) else {
++                return Ok(false);
++            };
++            cx.held_in_program(kernel, lvl)
++        }
++        Some(Term::List(..) | Term::Repeat(..)) => Ok(true),
++        Some(Term::Proj(base, field, _)) => {
++            if !runs(kernel, cx, base)? {
++                return Ok(false);
++            }
++            field_in_program(kernel, cx, base, field)
++        }
++        Some(Term::App(head, args)) => {
++            let Some(Term::Global(id)) = store.term(head) else {
++                return Ok(false);
++            };
++            let Some(decl) = kernel.signature.global(id).copied() else {
++                return Ok(false);
++            };
++            let ty = eval(kernel, &Env::new(), decl.ty)?;
++            if class::erased_by_type(kernel, &ty)? != Some(false) {
++                return Ok(false);
++            }
++            // An array given to it is in hand too.
++            for &arg in store.terms(args) {
++                let Ok(arg_ty) = type_of(kernel, &cx.erased(), arg) else {
++                    return Ok(false);
++                };
++                if array_elem(kernel, &arg_ty)?.is_some() && !runs(kernel, cx, arg)? {
++                    return Ok(false);
++                }
++            }
++            Ok(true)
++        }
++        _ => Ok(false),
++    }
++}
++
++/// True when the field `field` of the value of `base` is in the program: no
++/// field written `0` or `tracked`, and a type that is in the program.
++fn field_in_program(
++    kernel: &mut Kernel,
++    cx: &Context,
++    base: TermId,
++    field: u32,
++) -> Result<bool, Refusal> {
++    let Ok(base_ty) = type_of(kernel, &cx.erased(), base) else {
++        return Ok(false);
++    };
++    let base_value = eval(kernel, cx.env(), base)?;
++    let normal = whnf(kernel, &base_ty)?;
++    let (list, types) = match normal.kind() {
++        ValueKind::TupleTy(telescope, _) => {
++            let list = binders(kernel, telescope, Origin::CHECKER)?;
++            let mut types = Vec::with_capacity(list.len());
++            let mut earlier = Vec::new();
++            for (at, binder) in list.iter().enumerate() {
++                types.push(binder_type(kernel, telescope, binder, &earlier)?);
++                let number = u32::try_from(at).unwrap_or(u32::MAX);
++                earlier.push(crate::eval::project(
++                    kernel,
++                    &base_value,
++                    number,
++                    Origin::CHECKER,
++                )?);
++            }
++            (list, types)
++        }
++        ValueKind::TypeCon(id, args) => {
++            let Some((params, ctors)) = crate::size::constructors(kernel, *id, args)? else {
++                return Ok(false);
++            };
++            let [ctor] = ctors.as_slice() else {
++                return Ok(false);
++            };
++            crate::size::ctor_types(kernel, cx, &params, *ctor)?
++        }
++        _ => return Ok(false),
++    };
++    let at = field as usize;
++    let (Some(binder), Some(ty)) = (list.get(at), types.get(at)) else {
++        return Ok(false);
++    };
++    Ok(!crate::size::is_erased(kernel, cx, binder, ty)?)
++}
++
++/// Checks a term of `Array(T, n)` against `List(T)` in an erased position,
++/// and says whether `term` was one (`lang.md` 2.10): a value in hand is `n`
++/// values, so `contents`, `nth` and `length` read it as the list of them.
++/// A term that is not in hand, an erased array among them, is the list of
++/// the contents of its cells, and stands for no list of values.
++pub(crate) fn value_list(
++    kernel: &mut Kernel,
++    cx: &Context,
++    term: TermId,
++    expected: &Value,
++) -> Result<Stands, Refusal> {
++    if cx.position() != Position::Erased {
++        return Ok(Stands::No);
++    }
++    let builtins = *kernel.signature.builtins();
++    let (Some(content), Some(list)) = (builtins.content, builtins.list) else {
++        return Ok(Stands::No);
++    };
++    let expected = whnf(kernel, expected)?;
++    let ValueKind::TypeCon(outer, args) = expected.kind() else {
++        return Ok(Stands::No);
++    };
++    let [elem] = args.as_slice() else {
++        return Ok(Stands::No);
++    };
++    if *outer != list {
++        return Ok(Stands::No);
++    }
++    // A list of contents is read by the rule of the content of an array.
++    if matches!(whnf(kernel, elem)?.kind(), ValueKind::TypeCon(inner, _) if *inner == content) {
++        return Ok(Stands::No);
++    }
++    let store = kernel.store;
++    if !matches!(
++        store.term(term),
++        Some(Term::Var(_) | Term::Proj(..) | Term::App(..))
++    ) {
++        return Ok(Stands::No);
++    }
++    let Ok(typed) = type_of(kernel, cx, term) else {
++        return Ok(Stands::No);
++    };
++    let Some(held) = array_elem(kernel, &typed)? else {
++        return Ok(Stands::Typed(typed));
++    };
++    let r = runs(kernel, cx, term)?;
++    let c = conv(kernel, cx.depth(), &held, elem)?;
++    if !c || !r {
++        return Ok(Stands::Typed(typed));
++    }
++    Ok(Stands::Checked)
++}
++
++/// True when `value` is one the program has in hand (`lang.md` 2.10): a
++/// variable held in the program, or a field in the program of one.
++pub(crate) fn in_hand(kernel: &mut Kernel, cx: &Context, value: &Value) -> Result<bool, Refusal> {
++    let normal = whnf(kernel, value)?;
++    let ValueKind::Var(lvl, spine) = normal.kind() else {
++        return Ok(false);
++    };
++    if !cx.held_in_program(kernel, *lvl)? {
++        return Ok(false);
++    }
++    let Some(mut ty) = cx.at_level(*lvl).map(|local| local.ty.clone()) else {
++        return Ok(false);
++    };
++    let mut base = Value::var(*lvl);
++    for elim in spine {
++        let Elim::Proj(field) = elim else {
++            return Ok(false);
++        };
++        let normal = whnf(kernel, &ty)?;
++        let (list, types) = match normal.kind() {
++            ValueKind::TupleTy(telescope, _) => {
++                let list = binders(kernel, telescope, Origin::CHECKER)?;
++                let mut types = Vec::with_capacity(list.len());
++                let mut earlier = Vec::new();
++                for (at, binder) in list.iter().enumerate() {
++                    types.push(binder_type(kernel, telescope, binder, &earlier)?);
++                    let number = u32::try_from(at).unwrap_or(u32::MAX);
++                    earlier.push(crate::eval::project(
++                        kernel,
++                        &base,
++                        number,
++                        Origin::CHECKER,
++                    )?);
++                }
++                (list, types)
++            }
++            ValueKind::TypeCon(id, args) => {
++                let Some((params, ctors)) = crate::size::constructors(kernel, *id, args)? else {
++                    return Ok(false);
++                };
++                let [ctor] = ctors.as_slice() else {
++                    return Ok(false);
++                };
++                crate::size::ctor_types(kernel, cx, &params, *ctor)?
++            }
++            _ => return Ok(false),
++        };
++        let at = *field as usize;
++        let (Some(binder), Some(field_ty)) = (list.get(at), types.get(at)) else {
++            return Ok(false);
++        };
++        if crate::size::is_erased(kernel, cx, binder, field_ty)? {
++            return Ok(false);
++        }
++        base = crate::eval::project(kernel, &base, *field, Origin::CHECKER)?;
++        ty = field_ty.clone();
++    }
++    Ok(true)
++}
+diff --git a/compiler/crates/lus_kernel/src/eval.rs b/compiler/crates/lus_kernel/src/eval.rs
+index ffe9a0e6..f0261ccf 100644
+--- a/compiler/crates/lus_kernel/src/eval.rs
++++ b/compiler/crates/lus_kernel/src/eval.rs
+@@ -542,7 +542,9 @@ fn is_bare_action(kernel: &Kernel, value: &Value) -> bool {
+ /// A value no other value is: a variable of the kernel's own, which no
+ /// context and no closure holds. It is what a call that is no term gives.
+ pub(crate) fn new_value(kernel: &mut Kernel, at: Origin) -> Result<Value, Refusal> {
+-    Ok(Value::var(placeholders(kernel, 1, at)?))
++    let lvl = placeholders(kernel, 1, at)?;
++    kernel.actions.insert(lvl);
++    Ok(Value::var(lvl))
+ }
+ 
+ /// True when the `Fix` is a loop with no binder: the term stands for the
+diff --git a/compiler/crates/lus_kernel/src/filled.rs b/compiler/crates/lus_kernel/src/filled.rs
+index 7f94eb15..037ef152 100644
+--- a/compiler/crates/lus_kernel/src/filled.rs
++++ b/compiler/crates/lus_kernel/src/filled.rs
+@@ -277,7 +277,8 @@ fn value_in(
+     if holds_array(kernel, cx, ty)? == Some(false) {
+         return Ok(true);
+     }
+-    if assumed(kernel, cx, ty, value, known)? {
++    // A value in hand has no empty cell (`lang.md` 2.10).
++    if assumed(kernel, cx, ty, value, known)? || crate::cells::in_hand(kernel, cx, value)? {
+         return Ok(true);
+     }
+     let builtins = *kernel.signature.builtins();
+diff --git a/compiler/crates/lus_kernel/src/lib.rs b/compiler/crates/lus_kernel/src/lib.rs
+index ea2e0b43..17ff9ed6 100644
+--- a/compiler/crates/lus_kernel/src/lib.rs
++++ b/compiler/crates/lus_kernel/src/lib.rs
+@@ -306,6 +306,9 @@ pub struct Kernel<'a> {
+     /// call that is no term: each stands in code whatever the class of what
+     /// it gives (rule 6 of `lang.md` 1.3).
+     pub code_bindings: BTreeSet<LetId>,
++    /// The values that calls that are no term gave, in the global being
++    /// checked: each is a value the program has in hand (`lang.md` 2.10).
++    pub actions: BTreeSet<lus_core::ids::Lvl>,
+     /// The loops typing found to be actions: a loop is a function called
+     /// where it is written (`lang.md` 2.14), and one that takes or gives a
+     /// value used once, calls an action or binds a local with an address
+@@ -363,6 +366,7 @@ impl<'a> Kernel<'a> {
+             refinements: BTreeMap::new(),
+             tracked_functions: Vec::new(),
+             code_bindings: BTreeSet::new(),
++            actions: BTreeSet::new(),
+             action_loops: BTreeSet::new(),
+             sorts_asked: BTreeMap::new(),
+             laws: BTreeMap::new(),
+diff --git a/compiler/crates/lus_kernel/src/matching.rs b/compiler/crates/lus_kernel/src/matching.rs
+index 37b1b0d4..a667f9d8 100644
+--- a/compiler/crates/lus_kernel/src/matching.rs
++++ b/compiler/crates/lus_kernel/src/matching.rs
+@@ -20,7 +20,7 @@ use lus_core::term::{BranchData, MatchData, SortClass, Term, Written};
+ use num_bigint::BigUint;
+ 
+ use crate::eval::{self, binders, ctor_shape, enter, eval, fresh, leave, whnf};
+-use crate::typing::{self, Closedness, Context, Local};
++use crate::typing::{self, Closedness, Context, Local, Position};
+ use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
+ use crate::{Kernel, Refusal, Why};
+ 
+@@ -445,12 +445,19 @@ fn ctor_branch(
+         let ty = eval::substitute(kernel, &ty, &map)?;
+         let lvl = Lvl(depth.0.saturating_add(count(at_field)));
+         let solved = map.contains_key(&lvl);
++        // A name of a field that is erased, or of a match that is, is held
++        // at `0`: it names no value in hand (`lang.md` 2.10).
++        let zero = cx.position() != Position::Runtime
++            || crate::size::is_erased(kernel, &inner, binder, &ty)?;
+         let local = Local {
+             ty,
+             definition: map.get(&lvl).cloned(),
+         };
+         // A pattern on a closed value binds closed names (`lang.md` 2.15).
+         inner = inner.push_as(local, Closedness::As(data.scrutinee, depth));
++        if zero {
++            inner = inner.last_held_at_zero();
++        }
+         if solved {
+             inner = inner.with_refined([lvl]);
+         }
+@@ -676,11 +683,16 @@ fn tuple_match(
+         let ty = eval::binder_type(kernel, telescope, binder, before)?;
+         let ty = eval::substitute(kernel, &ty, &map)?;
+         let lvl = Lvl(depth.0.saturating_add(count(at_field)));
++        let zero = cx.position() != Position::Runtime
++            || crate::size::is_erased(kernel, &inner, binder, &ty)?;
+         let local = Local {
+             ty,
+             definition: map.get(&lvl).filter(|_| known).cloned(),
+         };
+         inner = inner.push_as(local, Closedness::As(data.scrutinee, depth));
++        if zero {
++            inner = inner.last_held_at_zero();
++        }
+         if known {
+             inner = inner.with_refined([lvl]);
+         }
+diff --git a/compiler/crates/lus_kernel/src/typing.rs b/compiler/crates/lus_kernel/src/typing.rs
+index d9f5a565..7bc3e549 100644
+--- a/compiler/crates/lus_kernel/src/typing.rs
++++ b/compiler/crates/lus_kernel/src/typing.rs
+@@ -91,6 +91,11 @@ pub struct Context {
+     /// Whether a branch of an enclosing `match` gave each local its
+     /// definition, the first bound first.
+     refined: Vec<bool>,
++    /// Whether each local, the first bound first, is held at `0` though its
++    /// type may be in the program: a binding written `0`, a name a pattern
++    /// binds from a field that is erased or in an erased position
++    /// (`lang.md` 1.2, 2.10). A value it names is no value in hand.
++    zero: Vec<bool>,
+     /// True inside the body of a tracked function, which emits no code and
+     /// ends (`lang.md` 2.5, 2.8).
+     tracked_function: bool,
+@@ -120,12 +125,15 @@ impl Context {
+         closedness.push(Closedness::ByType);
+         let mut refined = self.refined.clone();
+         refined.push(false);
++        let mut zero = self.zero.clone();
++        zero.push(false);
+         Context {
+             locals,
+             env: self.env.push(value),
+             position: self.position,
+             closedness,
+             refined,
++            zero,
+             tracked_function: self.tracked_function,
+             opens: None,
+             asked: None,
+@@ -147,6 +155,48 @@ impl Context {
+         cx
+     }
+ 
++    /// The same context, with its last local held at `0` (`lang.md` 1.2):
++    /// it names no value the program has in hand.
++    pub(crate) fn last_held_at_zero(mut self) -> Self {
++        if let Some(last) = self.zero.last_mut() {
++            *last = true;
++        }
++        self
++    }
++
++    /// Whether the local at `lvl` is held in the program: no binder written
++    /// `0`, no key's closed stand-in, no erased function's parameter, and a
++    /// type that is in the program (`lang.md` 1.2, 2.10). Its value is then
++    /// one the program has in hand.
++    pub(crate) fn held_in_program(&self, kernel: &mut Kernel, lvl: Lvl) -> Result<bool, Refusal> {
++        let Some(local) = self.at_level(lvl) else {
++            return Ok(false);
++        };
++        let (ty, definition) = (local.ty.clone(), local.definition.clone());
++        let held = self.zero.get(lvl.0 as usize) == Some(&false)
++            && !matches!(self.closedness(lvl), Closedness::Closed)
++            && matches!(
++                class::class_of(kernel, self, &ty)?,
++                class::Class4::Many | class::Class4::One
++            );
++        if held {
++            return Ok(true);
++        }
++        // A local that stands for a value is in hand where that value is: a
++        // binding written `0` of one, a local of the site of a hole, and the
++        // value a call that is no term gave.
++        let Some(definition) = definition else {
++            return Ok(false);
++        };
++        if let ValueKind::Var(lvl, spine) = whnf(kernel, &definition)?.kind()
++            && spine.is_empty()
++            && kernel.actions.contains(lvl)
++        {
++            return Ok(true);
++        }
++        crate::cells::in_hand(kernel, self, &definition)
++    }
++
+     /// How the local at `lvl` stands to the rule of closed terms. A level out
+     /// of scope is read by its type, which then refuses it.
+     pub fn closedness(&self, lvl: Lvl) -> Closedness {
+@@ -483,7 +533,7 @@ fn check_in(
+     // Each of the two types the term only against the one type it reads,
+     // so at most one of them gives a type, which is not found again below.
+     let mut typed = None;
+-    for stands in [cells::array_content, cells::content_list] {
++    for stands in [cells::array_content, cells::content_list, cells::value_list] {
+         match stands(kernel, cx, term, expected)? {
+             cells::Stands::Checked => return Ok(()),
+             cells::Stands::Typed(found) => typed = Some(found),
+@@ -618,6 +668,23 @@ fn check_asked(
+     let found = function_class(kernel, term, found, expected)?;
+     let at = place(kernel, term);
+     if !fits(kernel, cx.depth(), &found, expected, at)? {
++        {
++            use std::io::Write;
++            let f: String = format!("{:?}", found.kind()).chars().take(1500).collect();
++            let e: String = format!("{:?}", expected.kind()).chars().take(1500).collect();
++            let printed = lus_core::print::print_term(kernel.store, kernel.signature, &|n| format!("n{}", n.0), term);
++            let head = match kernel.store.term(term) {
++                Some(Term::App(h, _)) => match kernel.store.term(h) {
++                    Some(Term::Global(id)) => kernel.signature.global(id).map(|d| lus_core::print::print_term(kernel.store, kernel.signature, &|n| format!("n{}", n.0), d.ty)).unwrap_or_default(),
++                    other => format!("{other:?}"),
++                },
++                _ => String::new(),
++            };
++            let info = format!("MISMATCH term={printed}\n head type={head}\n");
++            if let Ok(mut file) = std::fs::OpenOptions::new().append(true).create(true).open("/tmp/lk/debug5.txt") {
++                let _ = file.write_all(info.as_bytes());
++            }
++        }
+         return Err(kernel.refuse(at, Why::Mismatch));
+     }
+     class_fits(kernel, cx, term, expected)
+@@ -1317,6 +1384,25 @@ fn value_at(
+     cx: &Context,
+     term: TermId,
+     expected: &Value,
++) -> Result<Value, Refusal> {
++    match cells::array_literal(kernel, cx, term, expected)? {
++        Some(value) => Ok(value),
++        None => {
++            let value = action::value_of(kernel, cx, term)?;
++            cells::as_named(kernel, cx, term, value, expected)
++        }
++    }
++}
++
++/// The value of a binding, as the types after it name it: a list literal
++/// or a repeat of an array is the list of the contents of its cells, and
++/// any other term is its own value. The name stands for that value, and an
++/// array in hand is named as the list of its values where it is read.
++fn binding_value(
++    kernel: &mut Kernel,
++    cx: &Context,
++    term: TermId,
++    expected: &Value,
+ ) -> Result<Value, Refusal> {
+     match cells::array_literal(kernel, cx, term, expected)? {
+         Some(value) => Ok(value),
+@@ -1354,14 +1440,17 @@ fn let_body(
+     if matches!(forms::form_of(kernel, data.value), Some(Form::Cell(_))) {
+         forms::frame_mark_ends(kernel, data.body)?;
+     }
+-    let value = value_at(kernel, &value_cx, data.value, &ty)?;
++    let value = binding_value(kernel, &value_cx, data.value, &ty)?;
+     let local = Local {
+         ty,
+         definition: Some(value),
+     };
+     // A binding is transparent, so a name bound to a closed term is closed
+     // (`lang.md` 2.7, 2.15).
+-    let inner = cx.push_as(local, Closedness::As(data.value, cx.depth()));
++    let mut inner = cx.push_as(local, Closedness::As(data.value, cx.depth()));
++    if class == Class::Zero {
++        inner = inner.last_held_at_zero();
++    }
+     Ok((inner, data.body))
+ }
+ 
+@@ -2082,8 +2171,10 @@ fn goal_is_type(kernel: &mut Kernel, goal: TermId) -> Result<(), Refusal> {
+ pub fn check_global(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
+     kernel.global = id;
+     kernel.cache.clear();
++    kernel.actions.clear();
+     let checked = check_global_parts(kernel, id);
+     kernel.cache.clear();
++    kernel.actions.clear();
+     checked
+ }
+ 
+diff --git a/compiler/crates/lus_kernel/src/valid.rs b/compiler/crates/lus_kernel/src/valid.rs
+index dd3c358a..5e4d4d29 100644
+--- a/compiler/crates/lus_kernel/src/valid.rs
++++ b/compiler/crates/lus_kernel/src/valid.rs
+@@ -188,6 +188,9 @@ struct Asked {
+     /// True where the bytes of a value are laid, and none are made: a field
+     /// that is erased or tracked has no bytes, and is passed over.
+     laid: bool,
++    /// True where that value is one in hand: an array in it is `n` values,
++    /// and not a list of contents nothing is known of (`lang.md` 2.10).
++    hand: bool,
+ }
+ 
+ /// Adds to `out` what the type `ty`, whose first byte is byte `base`, asks
+@@ -327,6 +330,7 @@ fn several(
+         let (list, types) = ctor_types(kernel, cx, params, ctor)?;
+         let mut asked = Asked {
+             laid: out.laid,
++            hand: out.hand,
+             ..Asked::default()
+         };
+         let start = base.saturating_add(fields_at);
+@@ -388,7 +392,7 @@ fn elements(
+     };
+     // In a value an array is the list of the contents of its cells
+     // (`lang.md` 2.10), and a cell may be empty.
+-    if out.laid {
++    if out.laid && !out.hand {
+         out.leaves.push(Leaf {
+             at: base,
+             size: count * each,
+@@ -943,6 +947,12 @@ fn bytes_of_value(
+         },
+         _ => None,
+     };
++    // An array in hand is `n` values: its bytes are laid as those of values
++    // of its type (`lang.md` 2.10, 3.5).
++    let elem = match elem {
++        Some(_) if crate::cells::in_hand(kernel, cx, item)? => None,
++        elem => elem,
++    };
+     if let Some(elem) = elem {
+         let Some(each) = size_of(kernel, cx, &elem)? else {
+             return Ok(None);
+@@ -1260,8 +1270,11 @@ fn as_laid(
+     item: &Value,
+     size: usize,
+ ) -> Result<Option<Vec<Cell>>, Refusal> {
++    // A value in hand holds no empty cell: an array in it is laid as the
++    // values it is.
+     let mut held = Asked {
+         laid: true,
++        hand: crate::cells::in_hand(kernel, cx, item)?,
+         ..Asked::default()
+     };
+     if !leaves(kernel, cx, of, 0, DEPTH, &mut held)? {
+diff --git a/docs/lang.md b/docs/lang.md
+index 063dad9c..b154d25c 100644
+--- a/docs/lang.md
++++ b/docs/lang.md
+@@ -2577,12 +2577,37 @@ spell one content two ways. A `List(T)` where a `List(Content(T))` is expected
+ is the list of its full cells, `contents(items)`, and the printer shows
+ `items`. Unification goes under `contents` (section 2.3).
+ 
+-A write of an array leaves the content its value says. An array that is
+-written out, `[a, b, c]` or `[e; n]`, is a list of values, and the cell holds
+-`contents` of it: every cell full. An array that is not written out, a name
+-or the result of a call, is no `List(T)`: the cell holds `.Init` of it, the
+-list of the contents of its cells, and nothing says that a cell of it is
+-full.
++**The two readings of an array.** The type `Array(T, n)` is read by the class
++the position holds the value at, and the mark of a binder says which.
++
++- Held at `0`, in an erased position, it is the list of the contents of its
++  cells, as above: each `.Init(x)` or `.Uninit`, and of a cell that is not
++  written nothing is known.
++- Held at `1` or `*`, in a position that runs, it is `n` values of `T`: a value
++  the program has in hand. It got it by a literal, `[a, b, c]` or `[e; n]`; by
++  a call that gives values; by a read of a whole cell, which owes that the
++  content is full all the way down (`Full`, section 3.1); or from a register
++  read at a `Plain` type (section 4.2). No cell of it is empty.
++
++A value in hand is a name held in the program, a field in the program of one,
++the value a call that is no term gave, and a literal. It is named in a type as
++what it is, a list of values: a term of `Array(T, n)` in hand stands where a
++`List(T)` is asked, so `contents(xs)`, `nth(xs, i, p)` and `length(xs)` are
++written of it, and `length(xs)` is `n`. Where it is given to a binder held in
++the program, in code, the types after that binder name it as `contents` of
++it, the list of the contents of its cells, every one full. So a write of `xs`
++leaves the content `contents(xs)`, a read of `xs[i]` is the value at `i` of
++that list, and a value in hand is `Filled` and its bytes are full (section
++3.5).
++
++A value in hand given to a binder held at `0`, `cells: 0 Array(T, n)`, is a
++list of contents there, as any erased array is. The function that takes it
++knows nothing of its cells unless its signature states them, `contents(l)`
++or `Filled(cells)`. A name held at `0` is never in hand, whatever its value:
++a parameter of an erased function, a binding written `0`, the name of a field
++that is erased. A cell behind an address is no value in hand either: the
++buffer of a `Vec` is a cell whose content is
++`append(contents(items), [.Uninit; ...])`, and nobody reads it whole.
+ 
+ **The length of a content.** An erased value of `Array(T, n)` is a list of
+ contents whose length is known to be `n`, and it stands wherever a
+@@ -4938,8 +4963,11 @@ cell from the first part of the list that is not written on, nothing is
+ known: the bytes are not known to be full, and they fail the hole wherever
+ the type asks a full byte. The same holds of an array in a field of a
+ `value` that is not written out, at any depth. So `to_bytes(cells)` with
+-`cells: Array(u8, 4)` a variable is no `u32`: `[.Uninit; 4]` is such an
+-array. At the type of `value` the first sentence above stands: an array is
++`cells: 0 Array(u8, 4)` is no `u32`: `[.Uninit; 4]` is such an array. A
++value in hand (section 2.10) holds no empty cell: its bytes are read by its
++layout as the bytes of a value are, an array in it as `n` values, so
++`to_bytes(xs)` with `xs: Array(u8, 4)` a parameter of a function that runs is
++a `u32`. At the type of `value` the first sentence above stands: an array is
+ `Valid` at its own type whatever its cells hold, and `from_bytes` of its
+ bytes is that array, with the cells it had.
+ 
+diff --git a/docs/rationale.md b/docs/rationale.md
+index ba4649ff..e282d6fa 100644
+--- a/docs/rationale.md
++++ b/docs/rationale.md
+@@ -785,6 +785,10 @@ reason is given once, in the section of its rule, and other sections cite it.
+ 
+ **The bytes of an array are those of its cells, and a cell that is not written is not known to be full.** An `Array(U, n)` in an erased position is the list of the contents of its cells (2.10), and a function that takes `cells: 0 Array(u8, 4)` beside an access is called with `[.Uninit; 4]`. Read as four full bytes because its type is an array of integers, `to_bytes(cells)` was `Valid` at `u32`: an integer made from bytes nothing defined. The type of a value says how many bytes it has and where; whether a cell is full is in the list. An array that runs has every cell full, and the rule does not ask where the value stands: the term does not say, and one rule for both is refused only where a fact was missing. Rejected: full bytes for every array value, which is the counterexample; refusing the bytes of every array, which loses `contents(l)` and a list written out; a rule at the own type too, which refuses the way from a buffer that is partly written to its bytes and back, where `from_bytes` only gives back the list it was given.
+ 
++**An array has two readings, by the class it is held at.** A value the program has in hand is `n` values: a read that gave it owed that the cell was full, and a literal and a call give values. In an erased position the same type is the list of the contents of the cells of an array, which a cell of a buffer may leave empty. The mark of the binder is the one place that says which, so typing reads it: a term of an array in hand stands for the list of its values, and a name held at `0` for a list of contents. Rejected: one reading at every position, which either makes a value in hand possibly empty, so every index of an array passed by value owes a proof nobody can give, or makes the erased content of a cell full, which is the hole that `Full` closed; a second type for the contents of an array, which every signature that mentions the content of a cell would have to write; a law of the library, a function that runs and states that an array in hand is full, which is a second mechanism for what the type already says, and which the index and `Valid` would each have to search for.
++
++**A value in hand given to an erased binder is a list of contents there.** The function that takes `cells: 0 Array(T, n)` is called with any list of contents, and it may not assume more of a value in hand. The caller still knows what it gave. Rejected: an erased binder that keeps fullness, which makes the reading of a name depend on its callers.
++
+ **An address in a field that no term names is read at no larger type.** The goal of the bound names the address, and `to_bytes(item)` of a record that is a variable names only the record. The comparison of the two sizes needs no term and still reads it, so a record read with a `Ref(u8)` where it had a `Ref(u64)` stands, and at its own type the bytes of a value are `Valid` whole. Rejected: a projection written by the checker to name the field, which a nested record, an array and an `Unaligned` each need a form for, for a read that a field step and a fact already do.
+ 
+ **`Plain` is `Valid` at every list of numbers, and a definition.** A register read at any `T` gives a null `Ref` at `T = Ref(U)`, and a tag of no constructor at a type with a tag: the hardware gives any bits. What the read owes is that every list of `size(T)` numbers is a value of `T`, and 3.5 already reads a type against bytes whose numbers are not known. So the premise is that statement, written with `Valid` under two binders, and the hole of `Valid` decides it with no rule added: the checker and the kernel have one judgment on bytes, not two that must agree. Rejected: a new judgment `Plain` with its own walk over the type, which states the layout rules a second time in each checker; `T: * Type` restricted by a sort, which no sort says; a fact on the result, `Valid` of the bytes read, which lets the read give a `Ref` and asks the proof after the value exists.
