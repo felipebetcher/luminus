@@ -1,0 +1,59 @@
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+symbol exit(int)
+string s0 = "the larger is 7"
+string s1 = "the larger is not 7"
+
+function main_dmain() -> () {
+b0():
+    v0 = const 3
+    v1 = slot i64
+    store v1, v0
+    v2 = const 7
+    v3 = slot i64
+    store v3, v2
+    v4 = call main_dlarger(v1, v3)
+    v5 = const 7
+    v6 = compare eq i64 v4, v5 : Dec
+    switch v6 { Yes => b1, No => b2 }
+b1():
+    v7 = string s0
+    v8 = callsymbol puts(v7)
+    jump b3()
+b2():
+    v9 = string s1
+    v10 = callsymbol puts(v9)
+    jump b3()
+b3():
+    callsymbol exit(v4)
+    unreachable
+}
+
+function main_dlarger(v0: ptr nonnull, v1: ptr nonnull) -> (i64) total {
+b0(v0: ptr, v1: ptr):
+    v2, v3 = call main_dpick(v0, v1)
+    v4 = call main_dget(v3)
+    return v4
+}
+
+function main_dpick(v0: ptr nonnull, v1: ptr nonnull) -> (Dec, ptr) total {
+b0(v0: ptr, v1: ptr):
+    v2 = load v0 : i64
+    v3 = load v1 : i64
+    v4 = compare ult i64 v2, v3 : Dec
+    switch v4 { Yes => b1, No => b2 }
+b1():
+    v5 = make Dec.Yes()
+    return v5, v1
+b2():
+    v6 = make Dec.No()
+    return v6, v0
+}
+
+function main_dget(v0: ptr noalias readonly nonnull deref 8) -> (i64) total {
+b0(v0: ptr):
+    v1 = load v0 : i64
+    return v1
+}
+
+main = main_dmain

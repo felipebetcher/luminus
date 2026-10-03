@@ -14,6 +14,7 @@
 
 pub mod block;
 pub mod call;
+pub mod cases;
 pub mod changes;
 pub mod checker_call;
 pub mod closest;

@@ -110,6 +110,12 @@ pub struct Move {
 /// What a move does.
 #[derive(Clone)]
 pub enum Kind {
+    /// A request whose address is a `match`, or is one by an equation in
+    /// scope, is answered under each case of the scrutinee (`lang.md` 4.6).
+    Case {
+        /// What the search under the cases found.
+        plan: std::rc::Rc<crate::cases::Plan>,
+    },
     /// The access to a record is cut into its shell and one access for each
     /// field in the program (`lang.md` 2.10). `to` is the address that is
     /// asked, where the token is only proved to be at it.
@@ -263,6 +269,7 @@ impl Move {
                 vec![token]
             }
             Kind::MendArray { .. } | Kind::MendDevice { .. } => Vec::new(),
+            Kind::Case { plan } => plan.tokens.iter().collect(),
             Kind::Mend { shell, .. } => vec![shell],
             Kind::Thaw { frozen } => vec![frozen],
             Kind::Join { left, right } | Kind::Pair { left, right, .. } => vec![left, right],
@@ -437,6 +444,7 @@ fn make(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> Elab<Te
 
 fn write_move(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> Elab<TermId> {
     match &made.kind {
+        Kind::Case { plan } => crate::cases::split_by_case(ctx, made, plan, expected, body),
         Kind::Cut { token, to } => cut(ctx, made, token, to.as_ref(), expected, body),
         Kind::Mend {
             shell,

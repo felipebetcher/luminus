@@ -1,0 +1,47 @@
+// The access to the larger of two cells is found by case (lang.md 4.6).
+// `pick` gives back the address of the larger, and a fact that it is a
+// `match` on the comparison it gives. `get` asks the access at that address:
+// under `.Yes` it is the access to `b`, under `.No` the access to `a`, so the
+// checker takes the two apart by case in front of the call, and again at the
+// end of `larger`, where each comes back at its own address. Nothing of it
+// runs: the program reads the larger value, 7, and exits with it.
+
+(Host, puts, exit) = std.effects;
+(Ref, Access) = std.memory;
+
+pick = function (first: Ref(u64), second: Ref(u64), x: 0 u64, y: 0 u64,
+                 left: Access(first, x, part = _), right: Access(second, y, part = _))
+    -> (is_second: Dec(Lt(nat(x), nat(y))),
+        larger: Ref(u64),
+        same: Eq(larger, match is_second { .Yes { second } .No { first } }),
+        left, right) {
+    match first.deref < second.deref {
+        .Yes { (is_second = .Yes, larger = second, same = .Refl) }
+        .No { (is_second = .No, larger = first, same = .Refl) }
+    }
+};
+
+get = function (at: Ref(u64), v: 0 u64, access: Access(at, v, part = _))
+    -> (value: u64, access) {
+    value = at.deref;
+    (value)
+};
+
+larger = function (a: Ref(u64), b: Ref(u64), x: 0 u64, y: 0 u64,
+                   left: Access(a, x), right: Access(b, y))
+    -> (value: u64, left, right) {
+    (larger) = pick(first = a, second = b);
+    (value) = get(at = larger);
+    (value)
+};
+
+main = function (host: Host) -> (host) {
+    a: u64 = 3;
+    b: u64 = 7;
+    (value) = larger(a = a.ref, b = b.ref);
+    match value == 7 {
+        .Yes { puts(text = "the larger is 7"); }
+        .No { puts(text = "the larger is not 7"); }
+    };
+    exit(status = value);
+};
