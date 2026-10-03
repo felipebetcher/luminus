@@ -4,6 +4,12 @@ What an agent found wrong and did not fix, under the file it is in. The
 next agent that works on the file takes its entries. An entry says what is
 wrong, where, and who found it. It goes when it is fixed.
 
+Every entry on `docs/lang.md`, `std/`, `examples/` and `compiler/` was tried
+again on `6c1d1587`. What is still open is in `language-left.md`, by group,
+and what could not be tried is under "Not settled" there, by its lines here.
+An entry of those sections that neither carries was found fixed, and is kept
+only until it is deleted. The entries on `model/` were not tried.
+
 ## `docs/lang.md`, taken by the next agent that writes it
 
 Everything found before the sixth pass is written, but these:
