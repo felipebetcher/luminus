@@ -1158,3 +1158,16 @@ The library states these, and the model proves another statement or none:
   `U` count as kept, and no law of the library says `piece(T, ..)` is
   `piece(U, ..)`. It holds where pieces carry no type, as the model reads
   them; it rests on that reading.
+- **Two statements of bytes the model refuted, text ahead of code**: (1) a
+  `u64` cell made by `as_value` at part 1 over the pieces of an address:
+  the cell keeps the pieces, `to_bytes` says numbers, and `as_full_bytes`
+  then a `Byte` read gives a number where memory holds a piece. (2)
+  `to_bytes` is not one to one where a value has an empty cell inside:
+  `[.Uninit]` and `[.Init([.Uninit])]` at `Array(Array(u8, 1), 1)`. Written
+  in `lang.md` 3.5 and `rationale.md` 3.5 (`d8208b7f`): `Kept` asks a number
+  at an integer at every part, padding stays below part 1, and the
+  `to_bytes` case of `Kept` and `from_to_bytes` ask `Filled`. Code and
+  `std/bytes.lus` follow in the review of the kernel's `Kept`. The model
+  proves `as_value` weaker: its `Valid` asks a filled value and a type that
+  keeps no erased level; a record whose field is an array of cells of no
+  size still keeps one.
