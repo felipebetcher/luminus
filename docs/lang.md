@@ -5111,8 +5111,9 @@ Then the bytes are read as
 a written list, `contents(l)`, `append`, `replicate` and `to_bytes(v)` give
 them. The bytes before the first stretch whose count is no number have a
 place, and are read at it. From that stretch on no byte has one: they are
-read as a whole, and are `Valid` only where the type asks every byte left to
-be full and no more, when each of them is full.
+read as a whole, and are `Valid` only where the type asks no more of any byte
+left than to be full, when each of them is full. A byte of padding takes a
+full byte as it takes any, so a type with padding is read so too.
 
 ### 3.6 Depth
 
