@@ -190,3 +190,52 @@ fn a_hole_of_filled_is_decided_by_the_type_and_the_value() {
         &["the layout of `T` is not known"],
     );
 }
+
+/// `contents(items)` is full at every cell, and a fact of every value of
+/// the element type says the rest, where `items` is not written out.
+#[test]
+fn contents_is_filled_where_a_fact_says_it_of_every_value() {
+    accepted(
+        "pub six = function (T: Type, solid: Solid(T), items: 0 List(T),\n\
+         \x20   long: Eq(length(items), 2))\n\
+         \x20   -> Filled(contents(items), T = Array(T, 2)) { _ };\n",
+    );
+}
+
+/// `Nest(u64)` holds `Nest(Array(u64, 1))` in `next`, which holds an array
+/// in `x`: the former met again at other arguments is another type, and
+/// nothing is decided of it.
+#[test]
+fn a_former_met_again_at_other_arguments_is_not_decided() {
+    refused(
+        "pub Nest = type (X: Type) { pub Stop(x: X), pub More(next: Self(Array(X, 1))), };\n\
+         pub one = function (v: 0 Nest(u64)) -> Filled(v) { _ };\n",
+        &["the layout of `Nest(u64)` is not known, and it may hold an array"],
+    );
+    // At the same arguments it is a cycle, and adds no array.
+    accepted(
+        "pub Chain = type (X: Type) { pub End, pub Link(x: X, next: Self(X)), };\n\
+         pub one = function (v: 0 Chain(u64)) -> Filled(v) { _ };\n",
+    );
+}
+
+/// `List` is a `0 type` and holds no array, so `Filled` at
+/// `List(Content(Array(u8, 1)))` holds of every list. It says nothing of
+/// the cells of that list read as an `Array(Array(u8, 1), 1)`: `xs` may be
+/// `[.Init([.Uninit])]`.
+#[test]
+fn a_fact_at_another_type_says_nothing_of_the_cells() {
+    refused(
+        "pub bad = function (xs: List(Content(Array(u8, 1))), long: Eq(length(xs), 1))\n\
+         \x20   -> Filled(xs, T = Array(Array(u8, 1), 1)) {\n\
+         \x20   known: Filled(xs) = _;\n\
+         \x20   _\n\
+         };\n",
+        &["the cells of `xs` are not written out"],
+    );
+    accepted(
+        "pub good = function (xs: List(Content(Array(u8, 1))), long: Eq(length(xs), 1),\n\
+         \x20                     known: Filled(xs, T = Array(Array(u8, 1), 1)))\n\
+         \x20   -> Filled(append(xs, []), T = Array(Array(u8, 1), 1)) { _ };\n",
+    );
+}

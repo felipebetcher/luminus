@@ -885,23 +885,62 @@ fn an_erased_field_of_a_value_has_no_bytes() {
 // ---- `Kept` -----------------------------------------------------------------------
 
 /// The pieces of an address are a `u64`, but not the bytes of one: the
-/// `u64` they make has bytes that are numbers. Below part 1 another holder
-/// keeps the pieces, and the two contents would be made one. At part 1 no
-/// other holder is.
+/// `u64` they make has bytes that are numbers, and the move writes no byte,
+/// so the cell would keep the pieces. Its bytes would be read as numbers
+/// after, by `as_full_bytes`. So at no part (`lang.md` 3.5, `Kept`).
 #[test]
-fn the_pieces_of_an_address_are_kept_as_an_integer_at_part_one_only() {
+fn the_pieces_of_an_address_are_kept_as_an_integer_at_no_part() {
     let mut fx = Fx::new();
     let address = fx.address();
     let bytes = fx.bytes_of(address, fx.at);
     let (half, whole) = (fx.m.b.part(1, 2), fx.m.b.whole());
     assert_eq!(fx.keeps(fx.m.u64_ty, bytes, half), Ok(false));
-    assert_eq!(fx.keeps(fx.m.u64_ty, bytes, whole), Ok(true));
+    assert_eq!(fx.keeps(fx.m.u64_ty, bytes, whole), Ok(false));
     // At the type of the address they are its bytes.
     assert_eq!(fx.keeps(address, bytes, half), Ok(true));
     let pieces = fx.pieces(fx.at);
     let bytes = fx.list(&pieces);
     assert_eq!(fx.keeps(fx.m.u64_ty, bytes, half), Ok(false));
+    assert_eq!(fx.keeps(fx.m.u64_ty, bytes, whole), Ok(false));
     assert_eq!(fx.keeps(address, bytes, half), Ok(true));
+    assert_eq!(fx.keeps(address, bytes, whole), Ok(true));
+}
+
+/// A value with an empty cell in it may have the bytes of another: at
+/// `Array(Array(u64, 1), 1)`, `[.Uninit]` and `[.Init([.Uninit])]` are both
+/// eight bytes `.Uninit`. So the bytes of a value are kept as that value
+/// where it is filled, and are read otherwise (`lang.md` 3.5, `Kept`).
+#[test]
+fn the_bytes_of_a_value_are_kept_as_it_where_it_is_filled() {
+    let mut fx = Fx::new();
+    let one = fx.m.b.nat_lit(1);
+    let row = fx.m.b.array(fx.m.u64_ty, one);
+    let one = fx.m.b.nat_lit(1);
+    let ty = fx.m.b.array(row, one);
+    let (half, whole) = (fx.m.b.part(1, 2), fx.m.b.whole());
+    let word = fx.m.uninit_of(fx.m.u64_ty);
+    let cell = fx.m.cell_of(fx.m.u64_ty);
+    let inner = fx.m.list_ctors(cell, &[word]);
+    let held = fx.m.init_of(row, inner);
+    let outer_cell = fx.m.cell_of(row);
+    let holed = fx.m.list_ctors(outer_cell, &[held]);
+    let bytes = fx.bytes_of(ty, holed);
+    assert_eq!(fx.keeps(ty, bytes, half), Ok(false));
+    assert_eq!(fx.keeps(ty, bytes, whole), Ok(false));
+    let empty = fx.m.uninit_of(row);
+    let outer_cell = fx.m.cell_of(row);
+    let none = fx.m.list_ctors(outer_cell, &[empty]);
+    let bytes = fx.bytes_of(ty, none);
+    assert_eq!(fx.keeps(ty, bytes, whole), Ok(false));
+    let n = fx.m.b.u64_lit(7);
+    let word = fx.m.init_of(fx.m.u64_ty, n);
+    let cell = fx.m.cell_of(fx.m.u64_ty);
+    let inner = fx.m.list_ctors(cell, &[word]);
+    let held = fx.m.init_of(row, inner);
+    let outer_cell = fx.m.cell_of(row);
+    let full = fx.m.list_ctors(outer_cell, &[held]);
+    let bytes = fx.bytes_of(ty, full);
+    assert_eq!(fx.keeps(ty, bytes, half), Ok(true));
 }
 
 /// Numbers are the bytes of the integer they make, at any part. A full
@@ -941,4 +980,50 @@ fn a_full_byte_of_padding_is_kept_at_part_one_only() {
     cells.extend((0..8).map(|n| fx.number(n)));
     let bytes = fx.list(&cells);
     assert_eq!(fx.keeps(ty, bytes, half), Ok(true));
+}
+
+/// A number whose value is not known is a number all the same: the bytes of
+/// the integer it makes are those numbers (`lang.md` 3.5, `Kept`).
+#[test]
+fn a_number_not_known_is_kept_as_a_byte_of_an_integer() {
+    let mut fx = Fx::new();
+    let half = fx.m.b.part(1, 2);
+    let x = fx.m.b.declare("x", fx.m.u64_ty);
+    let x = fx.m.b.global(x);
+    let head = fx.m.b.global(fx.number);
+    let byte = fx.m.b.app(head, &[x]);
+    let cell = fx.m.init_of(fx.byte_ty, byte);
+    let bytes = fx.run(cell, 8);
+    fx.yes(fx.m.u64_ty, bytes);
+    assert_eq!(fx.keeps(fx.m.u64_ty, bytes, half), Ok(true));
+}
+
+/// `contents(words)` is full, but where it is the first part of a list
+/// nothing says how many cells it gives: the cells after it have no place,
+/// and nothing is known of them (`lang.md` 3.5, "The bytes of an array").
+/// Here the last cell is `.Uninit`.
+#[test]
+fn the_cells_after_contents_of_no_known_length_are_not_known() {
+    let mut fx = Fx::new();
+    let two = fx.m.b.nat_lit(2);
+    let word = fx.m.u64_ty;
+    let ty = fx.m.b.array(word, two);
+    let words = fx.m.list_of(word);
+    let words = fx.m.b.declare("words", words);
+    let words = fx.m.b.global(words);
+    let cells = fx.m.cells_of(word, words);
+    let pair = fx.two_words();
+    let half = fx.m.b.part(1, 2);
+    // Alone, `contents(words)` is every cell of the array.
+    let bytes = fx.bytes_of(ty, cells);
+    fx.yes(pair, bytes);
+    assert_eq!(fx.keeps(pair, bytes, half), Ok(true));
+    let empty = fx.m.uninit_of(word);
+    let cell = fx.m.cell_of(word);
+    let last = fx.m.list_ctors(cell, &[empty]);
+    let head = fx.m.b.global(fx.append);
+    let holed = fx.m.b.app(head, &[cell, cells, last]);
+    let bytes = fx.bytes_of(ty, holed);
+    fx.no(pair, bytes);
+    assert_eq!(fx.keeps(pair, bytes, half), Ok(false));
 }

@@ -452,7 +452,7 @@ Found by the sixth pass, and not fixed:
   `as_array`; the cut by range has no test; `forget_at` for a length that
   is not closed needs a lemma in `memory.lus`; the facts (`facts()` is
   empty); a read through a `Frozen` (LUS9001; `thaw` before and `freeze`
-  after); an address that is a `match`; `split_alloc` and `join_alloc`; a
+  after); `split_alloc` and `join_alloc`; a
   content that is a variable of a some-type is not taken apart; three
   requests of one access in one call are halved again and again; at most
   64 moves in a statement, and `forget_at` is one for each cell. The
@@ -1115,28 +1115,20 @@ The library states these, and the model proves another statement or none:
   `at_offset` at any number pass the first two cases of the bound of
   3.5; the text does not say why that adds nothing.
 - **`lang.md` section 8 against the code, what is left**: the search
-  under each case of an address that is a `match` (4.6) is not built, so
-  such a request is LUS9001 and no request meets the eight scrutinees of
-  LUS9006. A draft is `address-match-draft.patch` (applies on 285fccde):
-  a move `Kind::Case` in `moves.rs`, `cases.rs` that splits on the
-  innermost local scrutinee under each constructor (nested, up to eight),
-  finds the token at the reduced address by conversion, and binds
-  `(found, rest..) = match s { .C(..) { (token, others..) } }` in front of
-  the statement; every branch takes every token of the set, so none is
-  used in one branch only. A field type that differs by case is the head
-  they share with a `match` at each argument that differs, the request
-  type where it fits every case. The read of the one-scrutinee case goes
-  through, and the result asking `left` and `right` back splits again and
-  finds each. Then 3.1 fails with TooDeep (LUS9002) on any goal once a
-  fact in scope holds such a `match`: `PartLt(1, part_sum(match s {..},
-  match s {..}))` and even `Eq(second, first)`. `same_address` asking
-  `Eq` of an address that is such a `match` fails the same way, so the
-  draft skips that ask when either address is stuck. Left to decide: the
-  part and content of a token that a case joins (a `match` of two parts is
-  what 3.1 cannot read), the text's own example where the address is
-  stuck only through an equation (`same: Eq(larger, match ..)`), and a
-  scrutinee that is not a local. Over the real `std`, the one-scrutinee
-  program gives LUS9002 before the request is asked. A read whose sides give two values, or a side that fails
+  under each case of an address that is a `match` (4.6) is built
+  (`cases.rs`, `lane/holes`), with the address tied to a `match` by an
+  equation and the nested case. The LUS9002 of the draft was conversion
+  comparing a local with itself through its definition, a `match` whose
+  environment held the local, and comparing every entry of the
+  environment of one `match`, each computed. **The kernel refuses a read
+  of a cell whose content is a `match`** (`Mismatch`): `mentions` in
+  `lus_kernel/src/matching.rs` walks the whole environment of a stuck
+  `match`, which holds the value read where the type of the read is
+  written under it, so the index equation of the `Refl` branch of the read
+  stays open. Before, the core pass refused the same (LUS9003); `lus_core`
+  now reads only the entries the `match` names (`strict::match_names`).
+  A read after a split meets it; a call that takes the access does not.
+  Left: a scrutinee that is a call or a name with a value (LUS9001). A read whose sides give two values, or a side that fails
   (`Reach::Fails`), is LUS4005 and not the LUS4008 its row describes. The
   kernel refuses the proof of a split read from source ("Malformed"). At
   64 moves a request is the error it would be with no move, with no note.
@@ -1158,3 +1150,16 @@ The library states these, and the model proves another statement or none:
   `U` count as kept, and no law of the library says `piece(T, ..)` is
   `piece(U, ..)`. It holds where pieces carry no type, as the model reads
   them; it rests on that reading.
+- **Two statements of bytes the model refuted, text ahead of code**: (1) a
+  `u64` cell made by `as_value` at part 1 over the pieces of an address:
+  the cell keeps the pieces, `to_bytes` says numbers, and `as_full_bytes`
+  then a `Byte` read gives a number where memory holds a piece. (2)
+  `to_bytes` is not one to one where a value has an empty cell inside:
+  `[.Uninit]` and `[.Init([.Uninit])]` at `Array(Array(u8, 1), 1)`. Written
+  in `lang.md` 3.5 and `rationale.md` 3.5 (`d8208b7f`): `Kept` asks a number
+  at an integer at every part, padding stays below part 1, and the
+  `to_bytes` case of `Kept` and `from_to_bytes` ask `Filled`. Code and
+  `std/bytes.lus` follow in the review of the kernel's `Kept`. The model
+  proves `as_value` weaker: its `Valid` asks a filled value and a type that
+  keeps no erased level; a record whose field is an array of cells of no
+  size still keeps one.

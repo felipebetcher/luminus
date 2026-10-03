@@ -22,7 +22,7 @@ const BYTES: &str = include_str!("../../../../std/bytes.lus");
 
 /// The names of the library a test writes bare, and three functions that
 /// ask an access: `fill` writes over `n` bytes, `fill_word` leaves bytes
-/// that are a `u64`, and `peek` reads a cell of `u64`.
+/// that are a `u64` and are its bytes, and `peek` reads a cell of `u64`.
 const NAMES: &str = "\
 (Ref, Part, Access, size, align, Aligned) = std.memory;
 bytes = std.bytes;
@@ -32,7 +32,8 @@ pub extern fill: function (n: Nat, at: Ref(Array(Byte, n)), cells: 0 Array(Byte,
     -> (values: 0 Array(Byte, n), access: Access(at, values));
 pub extern fill_word: function (at: Ref(Array(Byte, size(u64))),
                                 cells: 0 Array(Byte, size(u64)), access: Access(at, cells))
-    -> (values: 0 Array(Byte, size(u64)), valid: Valid(u64, values), access: Access(at, values));
+    -> (values: 0 Array(Byte, size(u64)), valid: Valid(u64, values),
+        kept: bytes.Kept(u64, values, 1), access: Access(at, values));
 pub extern peek: function (at: Ref(u64), held: 0 u64, part: Part, access: Access(at, held, part))
     -> (count: u64, access);
 ";
@@ -120,15 +121,17 @@ fn no_access_to_the_cell_is_no_access_to_its_bytes() {
     assert!(out.text.contains("bytes_of(at = word)"), "{}", out.text);
 }
 
-/// A request at `value_at(raw)` is answered by the access at `raw`, where a
-/// fact in scope says the bytes are `Valid` at the type and another that
-/// the address is aligned for it: the checker writes `as_value`.
+/// A request at `value_at(raw)` is answered by the access at `raw`, where
+/// facts in scope say the bytes are `Valid` at the type and `Kept` there,
+/// and another that the address is aligned for it: the checker writes
+/// `as_value`.
 #[test]
 fn bytes_that_are_a_value_answer_at_the_cell() {
     let out = passes(
         "bytes_that_are_a_value_answer_at_the_cell",
         "pub read = function (raw: Ref(Array(Byte, size(u64))), cells: 0 Array(Byte, size(u64)),\n\
-         \x20                    valid: Valid(u64, cells), aligned: Aligned(u64, raw),\n\
+         \x20                    valid: Valid(u64, cells), kept: bytes.Kept(u64, cells, 1),\n\
+         \x20                    aligned: Aligned(u64, raw),\n\
          \x20                    access: Access(raw, cells))\n\
          \x20   -> (count: u64, access: Access(bytes.value_at(raw, T = u64), _)) {\n\
          \x20   (count) = peek(at = bytes.value_at(raw, T = u64));\n\
@@ -169,7 +172,8 @@ fn an_address_not_aligned_for_the_type_is_no_cell() {
         "an_address_not_aligned_for_the_type_is_no_cell",
         "LUS3001",
         "pub read = function (raw: Ref(Array(Byte, size(u64))), cells: 0 Array(Byte, size(u64)),\n\
-         \x20                    valid: Valid(u64, cells), access: Access(raw, cells))\n\
+         \x20                    valid: Valid(u64, cells), kept: bytes.Kept(u64, cells, 1),\n\
+         \x20                    access: Access(raw, cells))\n\
          \x20   -> (count: u64, access: Access(bytes.value_at(raw, T = u64), _)) {\n\
          \x20   (count) = peek(at = bytes.value_at(raw, T = u64));\n\
          \x20   (count)\n\
@@ -317,7 +321,8 @@ fn bytes_at_any_address_are_no_aligned_cell() {
          \x20                              access: Access(at, held, part))\n\
          \x20   -> (count: u32, access);\n\
          pub read = function (raw: Ref(Array(Byte, size(u32))), cells: 0 Array(Byte, size(u32)),\n\
-         \x20                    valid: Valid(u32, cells), access: Access(raw, cells))\n\
+         \x20                    valid: Valid(u32, cells), kept: bytes.Kept(u32, cells, 1),\n\
+         \x20                    access: Access(raw, cells))\n\
          \x20   -> (count: u32, access: Access(bytes.value_at(raw, T = u32), _)) {\n\
          \x20   (count) = peek_half(at = bytes.value_at(raw, T = u32));\n\
          \x20   (count)\n\

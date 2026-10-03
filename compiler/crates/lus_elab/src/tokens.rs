@@ -598,6 +598,14 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: usize) -> Elab<Aske
             // request is asked again under it (`lang.md` 4.6).
             let (question, held) = &doubt.question;
             crate::facts::pairs_read(ctx, question, request.origin, Some(held))?;
+            // An address that is a `match`, or that an equation in scope
+            // makes one, is answered under each case of its scrutinee
+            // (`lang.md` 4.6).
+            let made = (request.origin, request.name.as_str());
+            if let Some(kind) = crate::cases::by_case(ctx, &asked, question, made)? {
+                let otherwise = crate::memory::not_known(ctx, request, doubt);
+                return Err(moved(request, kind, otherwise));
+            }
             return Err(crate::memory::not_known(ctx, request, doubt));
         }
     }

@@ -110,6 +110,12 @@ pub struct Move {
 /// What a move does.
 #[derive(Clone)]
 pub enum Kind {
+    /// A request whose address is a `match`, or is one by an equation in
+    /// scope, is answered under each case of the scrutinee (`lang.md` 4.6).
+    Case {
+        /// What the search under the cases found.
+        plan: std::rc::Rc<crate::cases::Plan>,
+    },
     /// The access to a record is cut into its shell and one access for each
     /// field in the program (`lang.md` 2.10). `to` is the address that is
     /// asked, where the token is only proved to be at it.
@@ -263,6 +269,7 @@ impl Move {
                 vec![token]
             }
             Kind::MendArray { .. } | Kind::MendDevice { .. } => Vec::new(),
+            Kind::Case { plan } => plan.tokens.iter().collect(),
             Kind::Mend { shell, .. } => vec![shell],
             Kind::Thaw { frozen } => vec![frozen],
             Kind::Join { left, right } | Kind::Pair { left, right, .. } => vec![left, right],
@@ -437,6 +444,7 @@ fn make(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> Elab<Te
 
 fn write_move(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> Elab<TermId> {
     match &made.kind {
+        Kind::Case { plan } => crate::cases::split_by_case(ctx, made, plan, expected, body),
         Kind::Cut { token, to } => cut(ctx, made, token, to.as_ref(), expected, body),
         Kind::Mend {
             shell,
@@ -2873,13 +2881,23 @@ fn stated(
     args: &[Value],
     origin: Origin,
 ) -> Elab<(TermId, Value)> {
-    let global = global.ok_or(ElabError::Core(CoreError::BadId))?;
     let mut terms = Vec::with_capacity(args.len());
     for value in args {
         terms.push(ctx.quote(value)?);
     }
+    stated_terms(ctx, global, &terms, origin)
+}
+
+/// The same, on arguments that are terms already.
+fn stated_terms(
+    ctx: &mut Ctx,
+    global: Option<lus_core::ids::GlobalId>,
+    terms: &[TermId],
+    origin: Origin,
+) -> Elab<(TermId, Value)> {
+    let global = global.ok_or(ElabError::Core(CoreError::BadId))?;
     let head = ctx.add(Term::Global(global), origin);
-    let range = ctx.cx_mut().store_mut().add_terms(&terms);
+    let range = ctx.cx_mut().store_mut().add_terms(terms);
     let call = ctx.add(Term::App(head, range), origin);
     let mut locals = ctx.scope_locals();
     let (cx, levels) = ctx.core_mut();
@@ -4903,11 +4921,12 @@ fn as_value(
 /// The place of the content among the arguments of `Access`.
 const CONTENT: usize = 2;
 
-/// Where the bytes held are `to_bytes(item)` of an `item` of the type of
-/// the cell, the content `.Init(item)` and the proof that the content
+/// Where the bytes held are `to_bytes(item)` of a filled `item` of the type
+/// of the cell, the content `.Init(item)` and the proof that the content
 /// `as_value` gives, `.Init(from_bytes(valid))`, is that one: `cong` of the
 /// prelude over the law `from_to_bytes` (`lang.md` 3.5). `None` for any
-/// other bytes.
+/// other bytes, and where `item` is not known to be filled: a value with an
+/// empty cell in it may have the bytes of another.
 fn value_of_its_bytes(
     ctx: &mut Ctx,
     cell: &Value,
@@ -4916,12 +4935,13 @@ fn value_of_its_bytes(
     origin: Origin,
 ) -> Elab<Option<(Value, TermId)>> {
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(to_bytes), Some(law), Some(cong), Some(held), Some(init)) = (
+    let (Some(to_bytes), Some(law), Some(cong), Some(held), Some(init), Some(filled)) = (
         builtins.to_bytes,
         builtins.from_to_bytes,
         builtins.cong,
         builtins.content,
         builtins.init,
+        builtins.filled,
     ) else {
         return Ok(None);
     };
@@ -4937,12 +4957,17 @@ fn value_of_its_bytes(
     if id != to_bytes || !crate::call::converts_as_is(ctx, of, cell)? {
         return Ok(None);
     }
-    let law = stated(
-        ctx,
-        Some(law),
-        &[cell.clone(), item.clone(), valid.clone()],
-        origin,
-    )?;
+    let goal = applied(ctx, filled, vec![cell.clone(), item.clone()])?;
+    let crate::holes::Asked::Proved(filled) = ctx.ask(&goal, origin)? else {
+        return Ok(None);
+    };
+    let terms = [
+        ctx.quote(cell)?,
+        ctx.quote(item)?,
+        filled,
+        ctx.quote(valid)?,
+    ];
+    let law = stated_terms(ctx, Some(law), &terms, origin)?;
     // Eq(from_bytes(valid), item): its sides are what `cong` goes between.
     let Value::TypeCon(_, sides) = ctx.force(&law.1)? else {
         return Ok(None);

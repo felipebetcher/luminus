@@ -6,9 +6,9 @@
 // cell that `x` is written to would then be read back as `r`: an address made
 // from a number, with no `Exposed`.
 //
-// So below part 1 an access to bytes becomes a cell only where the bytes are
-// those of the value they make: `Kept` (lang.md 3.5). A piece read as an
-// integer is not.
+// So an access to bytes becomes a cell only where the bytes are those of the
+// value they make: `Kept` (lang.md 3.5). A piece read as an integer is not, at
+// any part.
 
 memory = std.memory;
 bytes = std.bytes;
@@ -83,7 +83,7 @@ forge = function (
         aligned = bytes.aligned_bytes(slot, slot_aligned),
         access = forged,
     );
-    back = bytes.from_to_bytes(_);
+    back = bytes.from_to_bytes(_, _);
     kept = cast(
         value = sc,
         Family = function (v: Ref(u64)) -> tracked Type {

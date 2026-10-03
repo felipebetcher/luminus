@@ -23,6 +23,7 @@ use crate::eval::{Cx, Unfolding, eval_at, force_at, force_at_with};
 use crate::ids::{GlobalId, Lvl, Name, Origin, TypeConId};
 use crate::integer::{Integer, integer_at};
 use crate::level::LevelGraph;
+use crate::signature::GlobalKind;
 use crate::term::{Binder, Written};
 use crate::value::{Elim, Env, Head, UnfoldHead, Value};
 
@@ -157,11 +158,17 @@ pub fn filled(
 
 /// Whether a type that stands under `locals` holds an array at any depth,
 /// in a field in the program. `None` where its layout is not known.
-pub fn holds_array(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Option<bool>, CoreError> {
+pub fn holds_array(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: Locals<'_>,
+    ty: &Value,
+) -> Result<Option<bool>, CoreError> {
     let mut walk = Types {
         outer: locals,
         inner: Vec::new(),
         formers: Vec::new(),
+        levels,
     };
     walk.holds(cx, ty.clone(), 0)
 }
@@ -171,8 +178,9 @@ struct Types<'a> {
     outer: Locals<'a>,
     /// The type of each field the walk opened.
     inner: Vec<Option<Value>>,
-    /// The formers whose fields the walk is reading.
-    formers: Vec<TypeConId>,
+    /// The formers whose fields the walk is reading, with their arguments.
+    formers: Vec<(TypeConId, Vec<Value>)>,
+    levels: &'a mut LevelGraph,
 }
 
 impl Types<'_> {
@@ -194,7 +202,18 @@ impl Types<'_> {
         class_of(cx, seen, ty)
     }
 
-    fn holds(&mut self, cx: &Cx, ty: Value, rec: u32) -> Result<Option<bool>, CoreError> {
+    /// Whether two arguments of a former are the same.
+    fn same(&mut self, cx: &mut Cx, one: &Value, other: &Value) -> Result<bool, CoreError> {
+        let at = ConvAt {
+            depth: self.level(),
+            mode: ConvMode::Full,
+            origin: Origin::CHECKER,
+        };
+        let same = convert_at(cx, self.levels, at, one, other, &mut NoSolving, 0)?;
+        Ok(same.is_equal())
+    }
+
+    fn holds(&mut self, cx: &mut Cx, ty: Value, rec: u32) -> Result<Option<bool>, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
@@ -216,9 +235,20 @@ impl Types<'_> {
                 self.fields(cx, &binders, closure.env.clone(), next)
             }
             Value::TypeCon(id, args) => {
-                // A type holds itself behind an address only.
-                if self.formers.contains(id) {
-                    return Ok(Some(false));
+                // The former met again at the same arguments adds nothing
+                // to what its fields hold. At other arguments it is another
+                // type, read no further here: nothing is decided of it.
+                let before = self
+                    .formers
+                    .iter()
+                    .find(|(former, _)| former == id)
+                    .map(|(_, before)| before.clone());
+                if let Some(before) = before {
+                    let mut same = before.len() == args.len();
+                    for (one, other) in before.iter().zip(args.iter()) {
+                        same = same && self.same(cx, one, other)?;
+                    }
+                    return Ok(if same { Some(false) } else { None });
                 }
                 let decl = cx.signature().type_con(*id).ok_or(CoreError::BadId)?;
                 let params = cx.store().telescope_len(decl.params) as usize;
@@ -227,7 +257,7 @@ impl Types<'_> {
                     return Ok(None);
                 };
                 let env = Env::empty().extend(given.iter().cloned());
-                self.formers.push(*id);
+                self.formers.push((*id, args.to_vec()));
                 let mut found = Some(false);
                 for ctor in &ctors {
                     let fields = cx
@@ -257,9 +287,13 @@ impl Types<'_> {
                 match args {
                     [_, _] if builtins.array == Some(*id) => Ok(Some(true)),
                     [of] if builtins.unaligned == Some(*id) => self.holds(cx, of.clone(), next),
-                    // A declared type of the backend's table: a word, a
-                    // byte, an address.
-                    _ => Ok(Some(false)),
+                    // A declared type: a word, a byte, an address, or a
+                    // type with no bytes. A definition that stays a name
+                    // has no layout that is known (`lang.md` 3.1).
+                    _ => match cx.signature().global(*id).map(|decl| decl.kind) {
+                        Some(GlobalKind::Extern) => Ok(Some(false)),
+                        _ => Ok(None),
+                    },
                 }
             }
             _ => Ok(None),
@@ -268,7 +302,7 @@ impl Types<'_> {
 
     fn fields(
         &mut self,
-        cx: &Cx,
+        cx: &mut Cx,
         binders: &[Binder],
         mut env: Env,
         rec: u32,
@@ -440,12 +474,28 @@ impl Read<'_> {
     }
 
     /// Whether a fact in scope says it of an array that is this list of
-    /// cells.
-    fn assumed_cells(&mut self, list: &Value) -> Result<bool, CoreError> {
+    /// cells of `elem`. It is stated at an array of `elem`: at another type
+    /// it says nothing of these cells.
+    fn assumed_cells(&mut self, elem: &Value, list: &Value) -> Result<bool, CoreError> {
+        let array = self.cx.signature().builtins().array;
         for fact in self.known {
-            if let Known::Value(_, held) = fact
-                && self.same(held, list)?
-            {
+            let Known::Value(of, held) = fact else {
+                continue;
+            };
+            let of = match force_at(self.cx, of.clone(), 0)? {
+                Value::Array(parts) => parts.0.clone(),
+                Value::Rigid(Head::Global(id), spine) if array == Some(id) => {
+                    match spine.as_slice() {
+                        [Elim::App(args)] => match &args[..] {
+                            [of, _] => of.clone(),
+                            _ => continue,
+                        },
+                        _ => continue,
+                    }
+                }
+                _ => continue,
+            };
+            if self.same(held, list)? && self.same(&of, elem)? {
                 return Ok(true);
             }
         }
@@ -462,7 +512,7 @@ impl Read<'_> {
             return Err(CoreError::TooDeep);
         }
         let next = rec.saturating_add(1);
-        match holds_array(self.cx, self.outer, ty)? {
+        match holds_array(self.cx, self.levels, self.outer, ty)? {
             Some(false) => return Ok(None),
             Some(true) => {}
             None => {
@@ -642,7 +692,7 @@ impl Read<'_> {
                 }
             }
             // A fact in scope says it of these cells.
-            if self.assumed_cells(&folded)? {
+            if self.assumed_cells(elem, &folded)? {
                 return Ok(None);
             }
             if let Value::Unfold(_, _, work) = &folded {
@@ -697,10 +747,19 @@ impl Read<'_> {
     }
 
     /// A list of values of `elem`: each is filled. Where `elem` holds no
-    /// array every value is.
+    /// array every value is, and so where a fact says it of every value of
+    /// `elem`.
     fn items(&mut self, elem: &Value, items: Value, rec: u32) -> Result<Option<Stops>, CoreError> {
-        if holds_array(self.cx, self.outer, elem)? == Some(false) {
+        if holds_array(self.cx, self.levels, self.outer, elem)? == Some(false) {
             return Ok(None);
+        }
+        // A fact says it of every value of the type, written out or not.
+        for fact in self.known {
+            if let Known::Every(of) = fact
+                && self.same(of, elem)?
+            {
+                return Ok(None);
+            }
         }
         let builtins = *self.cx.signature().builtins();
         let mut items = items;

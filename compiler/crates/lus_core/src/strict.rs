@@ -1921,6 +1921,42 @@ pub(crate) fn names(cx: &Cx, term: TermId) -> Result<BTreeSet<u32>, CoreError> {
     })
 }
 
+/// The variables a stuck `match` names in the environment it waits with,
+/// by their index there: the ones its motive, its branches and its
+/// catch-all name. The scrutinee is not among them: it is the value the
+/// `match` waits on. An entry of the environment that none of them names is
+/// one no branch ever reads.
+pub(crate) fn match_names(cx: &Cx, id: MatchId) -> Result<BTreeSet<u32>, CoreError> {
+    let store = cx.store();
+    let data = store.match_data(id).ok_or(CoreError::BadId)?;
+    let mut roots = vec![(data.motive, 1)];
+    for branch in store.branches(data.branches) {
+        let fields = match branch.ctor {
+            Some(ctor) => cx
+                .signature()
+                .ctor(ctor)
+                .map(|decl| store.telescope_len(decl.fields))
+                .ok_or(CoreError::BadId)?,
+            None => u32::try_from(store.names(branch.names).len()).unwrap_or(u32::MAX),
+        };
+        let known =
+            telescope_parts(cx, branch.hypotheses, fields, &mut roots).map_err(
+                |stop| match stop {
+                    Stop::Core(error) => error,
+                    Stop::CutShort | Stop::Stuck(_) => CoreError::TooDeep,
+                },
+            )?;
+        roots.push((branch.body, fields.saturating_add(known)));
+    }
+    if let Some(default) = data.default {
+        roots.push((default, 0));
+    }
+    free_variables(cx, roots).map_err(|stop| match stop {
+        Stop::Core(error) => error,
+        Stop::CutShort | Stop::Stuck(_) => CoreError::TooDeep,
+    })
+}
+
 /// Every lambda inside a term, the term itself included: its telescope, its
 /// body, how many binders of the term it stands under, and its place.
 pub(crate) fn lambdas_in(

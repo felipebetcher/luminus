@@ -1,0 +1,8 @@
+error[LUS9001]: this compiler cannot check this yet: the address `match lt_u64(a = n, b = m) { Yes(proof: proof) with (_'2: 0 Eq(lt_u64(a = n, b = m), Yes)) => second, No(refutation: refutation) with (_'2: 0 Eq(lt_u64(a = n, b = m), No)) => first, }` is a `match` on `lt_u64(a = n, b = m)`, and a request is answered under each case only of a local that nothing defined: write a `match` on `lt_u64(a = n, b = m)` around the statement
+  --> main.lus:21:21
+   |
+21 |     (value = got) = peek(at);
+   |                     ^^^^^^^^
+   = binder: access
+   = request: match lt_u64(a = n, b = m) { Yes(proof: proof) with (_'2: 0 Eq(lt_u64(a = n, b = m), Yes)) => second, No(refutation: refutation) with (_'2: 0 Eq(lt_u64(a = n, b = m), No)) => first, }
+   = scrutinees: lt_u64(a = n, b = m)

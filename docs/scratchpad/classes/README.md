@@ -1213,6 +1213,22 @@ The order now:
    widened where the library is most verbose, each feature against the
    explicit term it replaces; then the corpus, `compiler.md`, and this
    folder is deleted.
+7. **The kernel by reflection, and the fewest externs**, before the close.
+   The kernel trusts the base theory, conversion and as few primitives as
+   it can: a judgment that reads a type case by case (`Valid`, `Kept`,
+   `Filled`, the cells, sizes, and what more the design finds) becomes an
+   ordinary definition over the layout of the type, whose proofs the
+   checker builds and the kernel only checks. Every `extern` of `std/`
+   becomes a definition or a lemma from fewer externs, unless it is a
+   primitive of the machine. Code of the kernel that this replaces is
+   deleted, not migrated. The design is `reflection.md`.
+8. **The language first, then the optimizations.** What of `lang.md` is not
+   built is listed in `language-left.md`, by group. Each group is one agent,
+   which closes its items one by one with a green commit each. At most two
+   agents run at once, and only on different crates; the groups in
+   `lus_elab` run one after another. A decision of the language is made and
+   written before its agent starts. Speed, the kernel by reflection and the
+   time of the check come after the list is closed.
 
 One lane at a time owns the elaborator. The kernel and the backend work
 beside it only on what the open slice needs.

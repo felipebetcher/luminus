@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_core::check::{CheckInfo, Kind};
-use lus_core::ids::{CtorId, GlobalId, Origin, TermId, TypeConId};
+use lus_core::ids::{Class, CtorId, GlobalId, Origin, TermId, TypeConId};
 use lus_core::store::Evidence;
 use lus_core::term::{Binder, DecidedData, PiClass, SortClass, Written};
 use lus_core::testing::{Arm, Cells, Scope};
@@ -213,14 +213,14 @@ pub struct Fm {
     /// content, part_sum(p, q))) -> (left: Access(at, content, p), right:
     /// Access(at, content, q))`.
     pub split_part: GlobalId,
-    /// `extern Res: 1 Type`: a resource.
+    /// `Res = 1 type { Res }`: a resource of no size.
     pub res: GlobalId,
     /// `extern Heap: tracked Type`: a token with no part.
     pub heap_token: GlobalId,
     /// `Point = type { Point(x: u64, y: u64) }`.
     pub point: TypeConId,
     pub point_of: CtorId,
-    /// `extern Rows: function (n: u64) -> * Type`.
+    /// `Rows = * type (n: u64) { Rows }`.
     pub rows: GlobalId,
     /// `Buf = type { Buf(cap: u64, data: Rows(cap)) }`: the type of `data`
     /// mentions `cap`.
@@ -235,7 +235,7 @@ pub struct Fm {
     /// part.
     pub held: TypeConId,
     pub held_of: CtorId,
-    /// `extern Tag: function (n: u64) -> * Type`.
+    /// `Tag = * type (n: u64) { Tag }`.
     pub tag: GlobalId,
     /// `Stack = type (items: u64) { Stack(top: u64, tag: Tag(items)) }`: the
     /// type of `tag` mentions the parameter.
@@ -308,24 +308,17 @@ impl Fm {
             PiClass::Tracked,
         );
 
-        let one = fm.c.b.sort_of(SortClass::One);
-        fm.res = fm.c.b.declare("Res", one);
+        fm.res = fm.family("Res", &[], SortClass::One);
         let tracked = fm.c.b.sort_of(SortClass::Tracked);
         fm.heap_token = fm.c.b.declare("Heap", tracked);
         let u64_ty = fm.u64();
-        let many = E::Closed(fm.c.b.sort_of(SortClass::Many));
 
         (fm.point, fm.point_of) = fm.record(
             "Point",
             &[],
             &[plain("x", u64_ty.clone()), plain("y", u64_ty.clone())],
         );
-        fm.rows = fm.declare(
-            "Rows",
-            &[plain("n", u64_ty.clone())],
-            many.clone(),
-            PiClass::Computed,
-        );
+        fm.rows = fm.family("Rows", &[plain("n", u64_ty.clone())], SortClass::Many);
         (fm.buf, fm.buf_of) = fm.record(
             "Buf",
             &[],
@@ -357,12 +350,7 @@ impl Fm {
                 plain("access", inside),
             ],
         );
-        fm.tag = fm.declare(
-            "Tag",
-            &[plain("n", u64_ty.clone())],
-            many,
-            PiClass::Computed,
-        );
+        fm.tag = fm.family("Tag", &[plain("n", u64_ty.clone())], SortClass::Many);
         (fm.stack, fm.stack_of) = fm.record(
             "Stack",
             &[ghost("items", u64_ty.clone())],
@@ -752,6 +740,34 @@ impl Fm {
         let result = self.term(&mut scope, &result);
         let ty = self.c.b.pi_of(&binders, result, class);
         self.c.b.declare(name, ty)
+    }
+
+    /// `name = c type (params) { name }`: a type of the class `sort` gives
+    /// whose one constructor has no field, so it has no size. The global is
+    /// the definition the type is the value of.
+    pub fn family(&mut self, name: &str, params: &[Param], sort: SortClass) -> GlobalId {
+        let class = match sort {
+            SortClass::One => Class::One,
+            SortClass::Many => Class::Many,
+            _ => panic!("a family here is of class `1` or `*`"),
+        };
+        let mut scope = Scope::new();
+        let binders = self.binders(&mut scope, params);
+        let type_con = self.c.b.declare_type_of(name, &binders, &[], Some(class));
+        let _ = self.c.b.declare_ctor(type_con, name, &[], &[]);
+        let sort = self.c.b.sort_of(sort);
+        let id = if binders.is_empty() {
+            let body = self.c.b.type_con(type_con);
+            self.c.b.define(name, sort, body)
+        } else {
+            let args: Vec<E> = params.iter().map(|param| v(param.0)).collect();
+            let applied = self.term(&mut scope, &E::App(Box::new(E::Con(type_con)), args));
+            let ty = self.c.b.pi_of(&binders, sort, PiClass::Computed);
+            let body = self.c.b.lam(&binders, applied);
+            self.c.b.define(name, ty, body)
+        };
+        self.kinds.insert(id, Kind::Erased);
+        id
     }
 
     /// `name = type (params) { name(fields) }`: a record, with the class its

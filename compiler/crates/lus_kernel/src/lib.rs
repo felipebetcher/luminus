@@ -38,6 +38,7 @@ pub mod root;
 pub mod size;
 pub mod statics;
 pub mod strict;
+pub mod table;
 pub mod typing;
 pub mod valid;
 pub mod value;
@@ -215,6 +216,9 @@ pub enum Why {
     /// declared address; or it is mentioned other than as the value of a
     /// binding at the start of `main` (`lang.md` 2.2, 4.2).
     Device,
+    /// A declared type or former of class `*` or `1` is not one whose layout
+    /// the backend's table gives (`lang.md` 2.2, section 5; LUS6009).
+    Table,
 }
 
 impl fmt::Display for Why {
@@ -267,6 +271,7 @@ impl fmt::Display for Why {
             Why::Device => {
                 "the device of a declared value is not whole at its address, or is mentioned outside the start of main"
             }
+            Why::Table => "a declared type of class `*` or `1` is not in the backend's table",
         };
         out.write_str(text)
     }
@@ -578,6 +583,7 @@ fn check_rest(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Res
     kernel.cache.clear();
     ended?;
     ending::check_declared(kernel, id)?;
+    table::check_table(kernel, id)?;
     if let Some(type_con) = bound_type_con(kernel, id) {
         ending::check_former_ending(kernel, type_con)?;
     }
@@ -859,6 +865,7 @@ mod tests {
             Why::Root,
             Why::Static,
             Why::Device,
+            Why::Table,
         ];
         let mut counted = 0;
         for why in &all {
@@ -900,10 +907,11 @@ mod tests {
                 | Why::Sequential
                 | Why::Root
                 | Why::Static
-                | Why::Device => 1,
+                | Why::Device
+                | Why::Table => 1,
             };
         }
-        assert_eq!(counted, 38);
+        assert_eq!(counted, 39);
         all
     }
 

@@ -292,6 +292,7 @@ pub fn valid(
         unread: None,
         bounds: Vec::new(),
         exact: false,
+        padding: false,
     };
     let layout = judge.walk.layout(judge.cx, ty.clone(), 0)?;
     // A type that is never one of bytes has no value among them, whatever
@@ -338,12 +339,14 @@ pub fn valid(
 }
 
 /// Whether an access at `part` to `bytes` may become a cell of the type
-/// `ty` (`lang.md` 3.5, `Kept`). At part 1 it may. Below it the bytes are
-/// those of the value they make: `to_bytes(value)` at the type of `value`,
-/// or bytes where a byte of an integer is a number and a byte of padding is
-/// `.Uninit`. Every other byte is read as `Valid` reads it, and the bound
-/// of an address is not asked here: `Valid` asks it. `part` stands under
-/// `locals` too, and `held` is as `valid` reads it.
+/// `ty` (`lang.md` 3.5, `Kept`). The move writes no byte, so the bytes are
+/// those of the value they make: `to_bytes(value)` at the type of a filled
+/// `value`, or bytes where a byte of an integer is a number, at any part,
+/// and below part 1 a byte of padding is `.Uninit`. Every other byte is
+/// read as `Valid` reads it, and the bound of an address is not asked here:
+/// `Valid` asks it. `part` stands under `locals` too, and so does each fact
+/// of `known`, which may say that `value` is filled. `held` is as `valid`
+/// reads it.
 pub fn kept(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -351,6 +354,7 @@ pub fn kept(
     held: &[bool],
     (ty, bytes, part): (&Value, &Value, &Value),
     long: bool,
+    known: &[crate::filled::Known],
 ) -> Result<Valid, CoreError> {
     let mut judge = Judge {
         cx,
@@ -360,16 +364,21 @@ pub fn kept(
         unread: None,
         bounds: Vec::new(),
         exact: true,
+        padding: false,
     };
+    // A part is below 1 unless it is 1 by conversion.
     let whole = crate::check::tokens::whole();
-    if judge.same(part, &whole)? {
-        return Ok(Valid::Yes);
-    }
-    // The bytes of a value of the type are the bytes of that value.
-    if let Some((of, _)) = judge.value_bytes(bytes)?
+    judge.padding = !judge.same(part, &whole)?;
+    // The bytes of a filled value of the type are the bytes of that value.
+    // A value with an empty cell in it may have the bytes of another.
+    if let Some((of, value)) = judge.value_bytes(bytes)?
         && judge.same(&of, ty)?
     {
-        return Ok(Valid::Yes);
+        let filled =
+            crate::filled::filled(judge.cx, judge.levels, locals, held, ty, &value, known)?;
+        if matches!(filled, crate::filled::Filled::Yes) {
+            return Ok(Valid::Yes);
+        }
     }
     let layout = match judge.walk.layout(judge.cx, ty.clone(), 0)? {
         Ok(layout) => layout,
@@ -547,8 +556,11 @@ struct Judge<'a> {
     /// The bound each `Ref` read so far owes.
     bounds: Vec<Bound>,
     /// Whether `Kept` is read and not `Valid`: the bytes are those of the
-    /// value they make.
+    /// value they make, and a byte of an integer is a number.
     exact: bool,
+    /// Whether `Kept` is read below part 1: a byte of padding is `.Uninit`
+    /// too, since another holder keeps the bytes.
+    padding: bool,
 }
 
 /// One walk over a type, which gives its layout. It is the one computation
@@ -1474,7 +1486,7 @@ impl Judge<'_> {
                 size => laid.size.checked_div(size).unwrap_or(0),
             };
             let cell = (&elem, &each);
-            return self.cells_runs(cell, value.clone(), &mut left, from, into, next);
+            return self.cells_runs(cell, value.clone(), (&mut left, true), from, into, next);
         }
         match (&forced, &made) {
             // A value that is written out is read field by field.
@@ -1592,13 +1604,14 @@ impl Judge<'_> {
     /// the type `cell.0` whose layout is `cell.1` (`lang.md` 2.10, 3.5): a
     /// cell `.Init(x)` is the bytes of `x`, a cell `.Uninit` is as many
     /// `.Uninit` bytes as the type has, and of a cell that is not written
-    /// nothing is known. `left` is how many cells are still to read. False
-    /// when a part of them is read by no rule.
+    /// nothing is known. `left` is how many cells are still to read, and
+    /// `last` holds where nothing follows `list` in the array. False when a
+    /// part of them is read by no rule.
     fn cells_runs(
         &mut self,
         cell: (&Value, &Layout),
         list: Value,
-        left: &mut u64,
+        (left, last): (&mut u64, bool),
         from: &Value,
         into: &mut Vec<Given>,
         rec: u32,
@@ -1626,6 +1639,10 @@ impl Judge<'_> {
             if let Some((id, args)) = call_of(&folded) {
                 match args {
                     // Every cell is full, of a value that is not named.
+                    // Where more of the array follows, nothing says how
+                    // many they are, so no cell from here on has a place
+                    // (`lang.md` 3.5).
+                    [_, _] if builtins.contents == Some(id) && !last => break,
                     [_, _] if builtins.contents == Some(id) => {
                         for _ in 0..(*left).min(MAX_RUNS as u64) {
                             for asked in &each.runs {
@@ -1642,7 +1659,7 @@ impl Judge<'_> {
                         break;
                     }
                     [_, first, second] if builtins.append == Some(id) => {
-                        if !self.cells_runs(cell, first.clone(), left, from, into, next)? {
+                        if !self.cells_runs(cell, first.clone(), (left, false), from, into, next)? {
                             return Ok(false);
                         }
                         list = second.clone();
@@ -1673,6 +1690,10 @@ impl Judge<'_> {
                             }
                         }
                         *left = left.saturating_sub(count);
+                        // Its length is known: what follows has a place.
+                        if !last {
+                            return Ok(true);
+                        }
                         break;
                     }
                     _ => {}
@@ -1803,7 +1824,7 @@ impl Judge<'_> {
         };
         // What is left to read, the next run last.
         let mut todo: Vec<Asked> = layout.runs.iter().rev().cloned().collect();
-        let exact = self.exact;
+        let exact = (self.exact, self.padding);
         while let Some(asked) = todo.pop() {
             let after = |todo: &[Asked]| todo.iter().rev().cloned().collect::<Vec<_>>();
             let short = |byte: u64, todo: &[Asked]| match rest.is_empty() {
@@ -1922,7 +1943,7 @@ impl Judge<'_> {
                     // Below part 1 a byte of padding is `.Uninit`: the
                     // value has none there.
                     (Need::Free, Kind::Uninit) => {}
-                    (Need::Free, kind) if self.exact => {
+                    (Need::Free, kind) if self.padding => {
                         let found = match kind {
                             Kind::Unknown => Found::NotKnown,
                             Kind::Piece(..) | Kind::Held(..) => Found::Piece,
@@ -1935,8 +1956,8 @@ impl Judge<'_> {
                         });
                     }
                     (Need::Free, _) => {}
-                    // Below part 1 a byte of an integer is a number: the
-                    // integer it makes has no other bytes.
+                    // A byte of an integer is a number: the integer it
+                    // makes has no other bytes, and the cell keeps these.
                     (Need::Full(Leaf::Integer), Kind::Piece(..) | Kind::Held(..)) if self.exact => {
                         return Ok(Valid::No(stops(Why::NotNumber(Found::Piece))));
                     }
@@ -2034,7 +2055,13 @@ impl Judge<'_> {
         }
         match rest.is_empty() {
             true => Ok(Valid::Yes),
-            false => Ok(Self::fit_rest(self.exact, None, &[], rest, layout.size)),
+            false => Ok(Self::fit_rest(
+                (self.exact, self.padding),
+                None,
+                &[],
+                rest,
+                layout.size,
+            )),
         }
     }
 
@@ -2103,11 +2130,11 @@ impl Judge<'_> {
     /// are a value where the type asks no more than a full byte and every
     /// byte is full (`lang.md` 3.5, "The length").
     ///
-    /// Read for `Kept`, a byte with no place is no byte of padding, so the
-    /// type has none past the bytes with a place, and where it asks an
-    /// integer every such byte is a number.
+    /// Read for `Kept`, where the type asks an integer every such byte is a
+    /// number. Below part 1 a byte with no place is no byte of padding
+    /// either, so the type has none past the bytes with a place.
     fn fit_rest(
-        exact: bool,
+        (exact, padded): (bool, bool),
         first: Option<&Asked>,
         after: &[Asked],
         rest: &[Given],
@@ -2137,7 +2164,7 @@ impl Judge<'_> {
             Need::Full(leaf) => Some((leaf, asked.path.clone())),
             _ => None,
         });
-        if exact
+        if padded
             && let Some(padding) = asked().find(|asked| asked.need == Need::Free)
             && let Some(run) = rest.first()
         {

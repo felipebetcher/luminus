@@ -1,7 +1,7 @@
 error[LUS3001]: an arithmetic hole fails: this hole has to prove `Aligned(u32, raw)`, and these numbers break it
-  --> main.lus:18:15
+  --> main.lus:20:15
    |
-18 |     (count) = peek_half(at = bytes.value_at(raw, T = u32));
+20 |     (count) = peek_half(at = bytes.value_at(raw, T = u32));
    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = goal: Aligned(u32, raw)
    = hypotheses: placed(access).aligned, placed(access).inside

@@ -542,9 +542,15 @@ fn in_spine(cx: &Cx, level: Lvl, depth: Lvl, spine: &Spine, rec: u32) -> Result<
             Elim::App(args) => answer.and(in_values(cx, level, depth, args, false, rec)?),
             Elim::Proj(_, _) => answer,
             // The branches of a stuck `match` are terms, not values, and the
-            // environment it waits with is what could hold the variable.
-            Elim::Match(_, env) => {
-                answer.and(in_values(cx, level, depth, &values_of(env), false, rec)?)
+            // environment it waits with is what could hold the variable: the
+            // entries its terms name, and no other.
+            Elim::Match(id, env) => {
+                let named = crate::strict::match_names(cx, *id)?;
+                let read: Vec<Value> = named
+                    .iter()
+                    .filter_map(|ix| env.lookup(Ix(*ix)).cloned())
+                    .collect();
+                answer.and(in_values(cx, level, depth, &read, false, rec)?)
             }
         };
     }

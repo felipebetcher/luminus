@@ -10,6 +10,7 @@
 //! layout is not known may hold an array.
 
 use lus_core::ids::{GlobalId, Origin, TypeConId};
+use lus_core::signature::GlobalKind;
 use lus_core::term::Binder;
 
 use crate::conv::conv;
@@ -132,11 +133,14 @@ pub(crate) fn holds_array(
     holds(kernel, cx, ty, &mut formers, DEPTH)
 }
 
+/// A former whose fields are being read, with its arguments.
+type Former = (TypeConId, Vec<Value>);
+
 fn holds(
     kernel: &mut Kernel,
     cx: &Context,
     ty: &Value,
-    formers: &mut Vec<TypeConId>,
+    formers: &mut Vec<Former>,
     depth: u32,
 ) -> Result<Option<bool>, Refusal> {
     if depth == 0 {
@@ -153,7 +157,7 @@ fn holds_in(
     kernel: &mut Kernel,
     cx: &Context,
     ty: &Value,
-    formers: &mut Vec<TypeConId>,
+    formers: &mut Vec<Former>,
     depth: u32,
 ) -> Result<Option<bool>, Refusal> {
     let builtins = *kernel.signature.builtins();
@@ -162,8 +166,8 @@ fn holds_in(
         ValueKind::Array(..) => Ok(Some(true)),
         // A code address.
         ValueKind::Pi(..) => Ok(Some(false)),
-        ValueKind::Global(id, spine) => {
-            let id = Some(*id);
+        ValueKind::Global(global, spine) => {
+            let id = Some(*global);
             let args: &[Value] = match spine.as_slice() {
                 [] => &[],
                 [Elim::App(args)] => args,
@@ -178,8 +182,13 @@ fn holds_in(
                         && integers::width_of(kernel, width)?.is_some();
                     Ok(closed.then_some(false))
                 }
-                // A declared type: a word, a byte, an address.
-                _ => Ok(Some(false)),
+                // A declared type: a word, a byte, an address, or a type
+                // with no bytes. A definition that stays a name has no
+                // layout that is known (`lang.md` 3.1).
+                _ => match kernel.signature.global(*global).map(|decl| decl.kind) {
+                    Some(GlobalKind::Extern) => Ok(Some(false)),
+                    _ => Ok(None),
+                },
             }
         }
         ValueKind::TupleTy(telescope, _) => {
@@ -193,14 +202,35 @@ fn holds_in(
             record_holds(kernel, cx, &list, &types, formers, depth)
         }
         ValueKind::TypeCon(id, args) => {
-            // A type holds itself behind an address only.
-            if formers.contains(id) {
-                return Ok(Some(false));
+            // The former met again at the same arguments adds nothing to
+            // what its fields hold. At other arguments it is another type,
+            // read no further here: nothing is decided of it.
+            let mut again = None;
+            for (former, before) in formers.iter() {
+                if former != id {
+                    continue;
+                }
+                let same = before.len() == args.len()
+                    && before
+                        .iter()
+                        .zip(args)
+                        .try_fold(true, |same, (one, other)| {
+                            Ok::<_, Refusal>(same && conv(kernel, cx.depth(), one, other)?)
+                        })?;
+                again = Some(same);
+                if same {
+                    break;
+                }
+            }
+            match again {
+                Some(true) => return Ok(Some(false)),
+                Some(false) => return Ok(None),
+                None => {}
             }
             let Some((params, ctors)) = constructors(kernel, *id, args)? else {
                 return Ok(None);
             };
-            formers.push(*id);
+            formers.push((*id, args.clone()));
             let mut found = Some(false);
             for ctor in ctors {
                 let (list, types) = ctor_types(kernel, cx, &params, ctor)?;
@@ -225,7 +255,7 @@ fn record_holds(
     cx: &Context,
     list: &[Binder],
     types: &[Value],
-    formers: &mut Vec<TypeConId>,
+    formers: &mut Vec<Former>,
     depth: u32,
 ) -> Result<Option<bool>, Refusal> {
     let mut inner = cx.clone();
@@ -428,10 +458,13 @@ fn cells(
                 _ => return Ok(false),
             }
         }
-        // A hypothesis says it of the array that is these cells.
+        // A hypothesis says it of the array that is these cells, stated
+        // at an array of `elem`: at another type it says nothing of them.
         for fact in known {
-            if let Known::Value(_, held) = fact
+            if let Known::Value(of, held) = fact
                 && conv(kernel, cx.depth(), held, &normal)?
+                && let Some(of) = element(kernel, of)?
+                && conv(kernel, cx.depth(), &of, elem)?
             {
                 return Ok(true);
             }
@@ -455,6 +488,23 @@ fn cells(
     Err(kernel.refuse(Origin::CHECKER, Why::Limit))
 }
 
+/// The element type of an array type.
+fn element(kernel: &mut Kernel, ty: &Value) -> Result<Option<Value>, Refusal> {
+    let array = kernel.signature.builtins().array;
+    let normal = whnf(kernel, ty)?;
+    Ok(match normal.kind() {
+        ValueKind::Array(elem, _) => Some(elem.clone()),
+        ValueKind::Global(id, spine) if Some(*id) == array => match spine.as_slice() {
+            [Elim::App(args)] => match args.as_slice() {
+                [elem, _] => Some(elem.clone()),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
 /// One cell: `.Init(x)` with `x` filled.
 fn content(
     kernel: &mut Kernel,
@@ -476,7 +526,7 @@ fn content(
 }
 
 /// A list of values of `elem`: each is filled. Every value is where `elem`
-/// holds no array.
+/// holds no array, or where a fact says it of every value of `elem`.
 fn values(
     kernel: &mut Kernel,
     cx: &Context,
@@ -487,6 +537,14 @@ fn values(
 ) -> Result<bool, Refusal> {
     if holds_array(kernel, cx, elem)? == Some(false) {
         return Ok(true);
+    }
+    // A fact says it of every value of the type, written out or not.
+    for fact in known {
+        if let Known::Every(of) = fact
+            && conv(kernel, cx.depth(), of, elem)?
+        {
+            return Ok(true);
+        }
     }
     let builtins = *kernel.signature.builtins();
     let mut items = items.clone();
