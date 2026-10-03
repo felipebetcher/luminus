@@ -265,10 +265,6 @@ keys (E1), rule 3 of the search (E3).
 - **3.1.** The limit of 24 atoms compared drops hypotheses with a note,
   so a goal that holds can be refused with a counterexample. It is
   LUS9006, or no limit (`holes.rs:2857`, read).
-- **3.1.** The goal of a hole binds every local of its site: N reads of a
-  local array, one a statement, take 0.3 s at 20, 1.3 s at 40, 11.6 s at
-  80, and are LUS9002 at 160. It is here and not under speed because it
-  ends in a refusal.
 
 ## E4. `lus_elab`: declarations and patterns
 
@@ -349,9 +345,6 @@ keys (E1), rule 3 of the search (E3).
   `match`. The example of 4.6 itself is LUS7001:
   `(larger) = pick(first = a, second = b, is_second); value = larger.deref;`
   `lus_elab/tests/elab_tokens_cases.rs:98` and `:142` expect the refusal.
-- **2.10.** A local `Array(u64, 100000)` bound to a repeat is LUS7001,
-  "the kernel reached one of its limits", on a program the checker
-  accepts.
 - **4.8, 5.** After S3 and S2: `NoMask` and the layout of a type with no
   tag, each written from `lang.md` (decisions 4 and 6).
 - **2.15.** The strict evaluator: what of `Field`, `Cut`, `Mend`, `slice`,
@@ -368,10 +361,6 @@ keys (E1), rule 3 of the search (E3).
 - **5.** A returned `Ref` has no `nonnull`:
   `pub same = function (p: Ref(u64)) -> Ref(u64) { p };` gives
   `noundef ptr`, and the parameter has it.
-- **5.** `[e; n]` of more than 4096 leaves bound to a local is LUS9001
-  (`lower/body/memory.rs:396`), where it is a loop of `n` stores:
-  `big: Array(u64, 5000) = [3; 5000];`
-- **5.** An `Array(u64, 5000)` taken by value is LUS9002, reported twice.
 - **5, 3.3.** After S2, step 1: a type of several constructors that needs
   no tag has one: `Pick` above is passed as `(i1, i64, i64)` (decision 6).
 - **5.** Whether a re-export is an alias is not settled: every export is
@@ -464,10 +453,9 @@ of it changes what a program means.
   `Objective`, `depth` and "mentions", with a table for each judgment.
   `reflection.md` 4.1 names it as the work worth doing on them. `NoMask`
   is then a table and no walk.
-- **S4. The general path where only a special one is built.** `[e; n]` as
-  a loop of `n` stores at any `n`, and an array of any size by value: the
-  form unrolled below 4096 leaves is the optimization. The tables of the
-  library keyed by root, as the checker names it.
+- **S4. The tables of the library in the backend** are keyed by file and
+  name under any root; they are keyed by root, as the checker names the
+  library (the first item of B).
 - **S5. What the checker knows by name.** `Builtins` of `lus_core` has
   219 names of the library, about forty of them lemmas of the prelude. Not
   tried yet: which a rule of `lang.md` asks for, and which stand for a
@@ -487,6 +475,12 @@ for comfort.
   one a statement, are LUS9002 at 160. `const count_down(n = 100000)`
   takes seconds. No memo of compared pairs in the kernel's `conv.rs`. The
   patch on `lane/core` (a profile and two speedups) waits here.
+- **The far limits of the checker and the kernel.** They are limits of
+  the compiler and not of the language, so lifting them is speed. `[e; n]`
+  of more than 4096 leaves bound to a local is LUS9001 in the backend
+  (`lower/body/memory.rs:396`), and an `Array(u64, 5000)` taken by value
+  is LUS9002; a local `Array(u64, 100000)` bound to a repeat is LUS7001,
+  "the kernel reached one of its limits"; the 160 statements above.
 - **What 3.1 reads natively.** A function the library can state by a
   lemma is not added to 3.1 before this point.
 - **What LLVM is told** beyond what is built: `nonnull` on a returned
