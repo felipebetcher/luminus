@@ -262,9 +262,6 @@ keys (E1), rule 3 of the search (E3).
   `Access(at, [0; nat(n)])`.
 - **2.10, 4.2.** A cell freed while it holds a value used once is LUS3002,
   not LUS4006: `mut cell.deref = .Rec(item = 1, t = t); memory.free(at = cell);`
-- **3.1.** The limit of 24 atoms compared drops hypotheses with a note,
-  so a goal that holds can be refused with a counterexample. It is
-  LUS9006, or no limit (`holes.rs:2857`, read).
 
 ## E4. `lus_elab`: declarations and patterns
 
@@ -326,8 +323,6 @@ keys (E1), rule 3 of the search (E3).
   "an extern with no equation"), so nothing tests that a `const` that
   leaks is refused. The checker's memory reads no address inside a cell
   (`strict/memory.rs:17`, read).
-- **2.15.** `mul` of large closed numbers under `const` is LUS9002:
-  `big: u64 = 4294967295; p: u64 = const { big * 4294967295 };`
 - **4.8.** After S3, `NoMask` (decision 4): the goal form, its decision,
   and the premise read at `spawn`, `invariant.create` and `trade.make`. Today
   `go = function (S: Type, state: S, run: ..) { spawn(state, run, ..) }`
@@ -361,6 +356,10 @@ keys (E1), rule 3 of the search (E3).
 - **5.** A returned `Ref` has no `nonnull`:
   `pub same = function (p: Ref(u64)) -> Ref(u64) { p };` gives
   `noundef ptr`, and the parameter has it.
+- **5.** `[e; n]` of more than 4096 leaves bound to a local is LUS9001
+  (`lower/body/memory.rs:396`), where it is a loop of `n` stores:
+  `big: Array(u64, 5000) = [3; 5000];`
+- **5.** An `Array(u64, 5000)` taken by value is LUS9002, reported twice.
 - **5, 3.3.** After S2, step 1: a type of several constructors that needs
   no tag has one: `Pick` above is passed as `(i1, i64, i64)` (decision 6).
 - **5.** Whether a re-export is an alias is not settled: every export is
@@ -453,10 +452,7 @@ of it changes what a program means.
   `Objective`, `depth` and "mentions", with a table for each judgment.
   `reflection.md` 4.1 names it as the work worth doing on them. `NoMask`
   is then a table and no walk.
-- **S4. The tables of the library in the backend** are keyed by file and
-  name under any root; they are keyed by root, as the checker names the
-  library (the first item of B).
-- **S5. What the checker knows by name.** `Builtins` of `lus_core` has
+- **S4. What the checker knows by name.** `Builtins` of `lus_core` has
   219 names of the library, about forty of them lemmas of the prelude. Not
   tried yet: which a rule of `lang.md` asks for, and which stand for a
   shortcut that a general rule covers. The same question is open for
@@ -471,16 +467,17 @@ for comfort.
 
 - **Time.** The check of the library: 12 s against 1 s, almost all in
   "types and holes". The cost of a statement grows with the scope (160
-  statements 1.5 s, 320 statements 5.7 s), and N reads of a local array,
-  one a statement, are LUS9002 at 160. `const count_down(n = 100000)`
+  statements 1.5 s, 320 statements 5.7 s). `const count_down(n = 100000)`
   takes seconds. No memo of compared pairs in the kernel's `conv.rs`. The
   patch on `lane/core` (a profile and two speedups) waits here.
-- **The far limits of the checker and the kernel.** They are limits of
-  the compiler and not of the language, so lifting them is speed. `[e; n]`
-  of more than 4096 leaves bound to a local is LUS9001 in the backend
-  (`lower/body/memory.rs:396`), and an `Array(u64, 5000)` taken by value
-  is LUS9002; a local `Array(u64, 100000)` bound to a repeat is LUS7001,
-  "the kernel reached one of its limits"; the 160 statements above.
+- **The limits of the checker and of the kernel.** A limit that only a
+  large program meets is no missing feature. The 24 atoms compared in a
+  hole, which drop hypotheses with a note (`holes.rs:2857`). N reads of a
+  local array, one a statement: LUS9002 at 160, since the goal of a hole
+  binds every local of its site. `mul` of large closed numbers under
+  `const`: LUS9002 (`const { big * 4294967295 }`). A local
+  `Array(u64, 100000)` bound to a repeat: LUS7001, a limit of the kernel.
+  The 64 moves of a statement and the eight builds of a request.
 - **What 3.1 reads natively.** A function the library can state by a
   lemma is not added to 3.1 before this point.
 - **What LLVM is told** beyond what is built: `nonnull` on a returned
