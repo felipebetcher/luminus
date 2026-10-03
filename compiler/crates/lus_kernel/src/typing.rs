@@ -1248,9 +1248,6 @@ fn app_type(
             }
         }
         let value = value_at(kernel, &arg_cx, arg, &expected)?;
-        // An array given where the program runs is named in the types
-        // after it as the list of the contents of its cells (`lang.md`
-        // 2.10).
         if let Some((site, _, _)) = &mut site {
             // The goal states a fact, so each binder of its scope is only
             // mentioned there, as `goal_is_type` reads it (`lang.md` 1.2,
