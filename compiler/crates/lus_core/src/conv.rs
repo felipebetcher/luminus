@@ -1149,8 +1149,12 @@ impl Conversion<'_> {
 
     /// Two stuck `match` eliminations. The same `match` is compared by its
     /// environments and by nothing else: what the environments answer is the
-    /// answer. Two `match`es of different ids, which is one term written twice
-    /// or a quoted copy, are compared by their motive and their branches.
+    /// answer. Only the entries its motive and its branches name are read:
+    /// an environment holds every local in scope where the `match` was
+    /// evaluated, and comparing the others, each computed, costs as much as
+    /// the whole scope at each `match` met. Two `match`es of different ids,
+    /// which is one term written twice or a quoted copy, are compared by
+    /// their motive and their branches.
     ///
     /// The branches are not a second try for one `match`, because that never
     /// ends (found on `vec.lus`): the branch of `cons` holds the
@@ -1168,9 +1172,39 @@ impl Conversion<'_> {
         right: (MatchId, &Env),
     ) -> Result<Conv, CoreError> {
         if left.0 == right.0 {
-            return self.envs(at, here, left.1, right.1);
+            return self.named_envs(at, here, left.0, (left.1, right.1));
         }
         self.match_bodies(at, here, left, right)
+    }
+
+    /// The entries of two environments of one `match` that its terms name,
+    /// pairwise.
+    fn named_envs(
+        &mut self,
+        at: At,
+        here: (&Value, &Value),
+        id: MatchId,
+        (left, right): (&Env, &Env),
+    ) -> Result<Conv, CoreError> {
+        if left.len() != right.len() {
+            return Ok(self.different(here.0, here.1));
+        }
+        let named = crate::strict::match_names(self.cx, id)?;
+        let mut places = Places::default();
+        for place in named {
+            let (Some(left), Some(right)) = (left.lookup(Ix(place)), right.lookup(Ix(place)))
+            else {
+                // A term the `match` holds names a place its environment
+                // does not have.
+                return Err(CoreError::Malformed);
+            };
+            let (left, right) = (left.clone(), right.clone());
+            let answer = self.step(Step::Captured(place), |run| run.values(at, &left, &right))?;
+            if let Some(settled) = places.add(answer) {
+                return Ok(settled);
+            }
+        }
+        Ok(places.done())
     }
 
     /// The motive, the branches and the catch-all of two `match`es, each under
