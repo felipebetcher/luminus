@@ -1213,6 +1213,15 @@ The order now:
    widened where the library is most verbose, each feature against the
    explicit term it replaces; then the corpus, `compiler.md`, and this
    folder is deleted.
+7. **The kernel by reflection, and the fewest externs**, before the close.
+   The kernel trusts the base theory, conversion and as few primitives as
+   it can: a judgment that reads a type case by case (`Valid`, `Kept`,
+   `Filled`, the cells, sizes, and what more the design finds) becomes an
+   ordinary definition over the layout of the type, whose proofs the
+   checker builds and the kernel only checks. Every `extern` of `std/`
+   becomes a definition or a lemma from fewer externs, unless it is a
+   primitive of the machine. Code of the kernel that this replaces is
+   deleted, not migrated. The design is `reflection.md`.
 
 One lane at a time owns the elaborator. The kernel and the backend work
 beside it only on what the open slice needs.
