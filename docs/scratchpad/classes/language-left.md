@@ -37,6 +37,28 @@ code that a decided design replaces: what replaces it comes first.
 
 "Not settled" is tried by the agent of its crate, with its group.
 
+### The agents
+
+One agent takes one row below, and closes its items one by one with a
+green commit each. At most two run at once, on two crates. The session
+runs the gate on the merged tree before a lane comes into `classes`.
+About 20 to 30 runs in all. Two may not end in one run: the reflection
+and the nesting.
+
+| Work | Agents |
+|---|---|
+| S1 and S4 of one area: the kernel, the core, the search, the front of the elaborator, the backend | 5 |
+| What crosses crates: `Term::U64`, the `_u64` fields of `Builtins`, M7 | 2 |
+| S3, in the kernel and in the core | 2 |
+| S2: step 0; step 1; steps 2 to 6 | 4 to 5 |
+| M1 and M3, which are E2 | 1 |
+| The text | 1 |
+| E1, E3, E4, C, K, B, X, L | 8 |
+
+Started and stopped: S1 of the kernel. `lane/kernel` holds one file
+changed and not committed (`eval.rs`, the operators of the old library);
+nothing else is begun.
+
 ## Decided here, not written yet
 
 Ten questions the findings left open, each settled from the text, the
