@@ -120,3 +120,5 @@ Print Assumptions luminus.std.bytes.pack_spec.
 Print Assumptions luminus.std.bytes.unpack_spec.
 Print Assumptions luminus.std.bytes.unpack_pack.
 Print Assumptions luminus.std.bytes.pack_unpack.
+Print Assumptions luminus.std.bytes.as_full_bytes.
+Print Assumptions luminus.std.bytes.as_value.

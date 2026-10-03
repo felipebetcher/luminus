@@ -61,10 +61,10 @@ extern:
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
 | `device.lus` | 5 | 1 | | 4 | | 2 | 2 |
 | `effects.lus` | 6 | 2 | | 4 | 2 | | 2 |
-| `bytes.lus` | 29 | 7 | | 22 | 14 | 1 | 7 |
+| `bytes.lus` | 29 | 7 | | 22 | 15 | 2 | 5 |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
 | `prelude.lus` | 6 | 6 | | | | | |
-| all | 247 | 70 | 3 | 174 | 148 | 14 | 12 |
+| all | 247 | 70 | 3 | 174 | 149 | 15 | 10 |
 
 Three laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -98,6 +98,41 @@ Each of these is an extern whose lemma asks more, or gives less.
   reading: its machine has no register.
 - **`threads.spawn`** never refuses, has no `Host`, and its result is one
   word. **`threads.join`** gives one word.
+- **`as_value` of `bytes.lus`** is proved over the reading of `Valid`,
+  which holds of fewer bytes than `lang.md` 3.5 decides. Two of the cases
+  it leaves out are false in the model, whatever the reading:
+  - *A piece at an integer type.* 3.5 reads `piece(of, k)` at `u64` as
+    byte `k` of the number of `of`, so the eight pieces of an address are
+    `Valid` at `u64`, and at part 1 `Kept` holds. Take the whole access to
+    a `Ref(Array(Byte, 8))` whose cells hold the pieces of `l`, then
+    `as_value` at `u64`, then `as_full_bytes`, then `read_at` of cell 0 at
+    `Byte`. The bytes of a `u64` are numbers, so the read gives
+    `number(byte_of(addr l, 0))`. The cell still holds the piece: no move
+    runs code. The model's `read` gives the word of the cell, `LitPiece l
+    0`, and a `Byte` that is a number is a `LitInt` word: `False`. A load
+    of a `u64` reads a piece as its number, but a load of a `Byte` does
+    not, and a move cannot change the cell.
+  - *The bytes of a value with an empty cell, at its own type.* 3.5 says
+    `to_bytes(value)` is `Valid` at the type of `value`, and
+    `from_to_bytes` that `from_bytes` of it is `value`. At `T =
+    Array(Array(u8, 1), 1)` the values `[.Uninit]` and
+    `[.Init([.Uninit])]` have one byte each, nothing defined: the same
+    bytes, `[.Uninit]`. Split a whole access to those bytes in two halves.
+    Each half goes by `as_value` to a cell of `T`, the first with the
+    `Valid` of `to_bytes([.Uninit])`, the second with that of
+    `to_bytes([.Init([.Uninit])])`; `Kept` holds of both by its second
+    rule. `agree` then gives `[.Uninit] = [.Init([.Uninit])]`. In the
+    library the two `to_bytes` are two terms with no equation, so this is
+    no derivation there; in any model where `to_bytes` is the bytes of the
+    machine it is `False`. The model's `Valid` asks a filled value, so
+    `from_to_bytes` holds there only of a filled `item`.
+
+  The two others are not refuted, and the model does not reach them: a
+  record with a field of no cell that is an array of cells of no size
+  keeps an erased level, which bytes do not hold (`Array(Array(u8, 0),
+  2)`: `[.Uninit; 2]` and `[.Init([]); 2]` differ only there); and the
+  pieces of an erased address with no bound at `Ref(T)` by the first case
+  of the bound, which `lang.md` 3.5 already says no program reaches.
 
 ### `memory.lus`
 
@@ -111,12 +146,12 @@ Names: `Ref` (a location), `Part` (`Qp`), `part_sum` (`+`), `part_half`
 
 | Extern | Kind | Lemma | File | Statement | Not used |
 |---|---|---|---|---|---|
-| `read` | instruction | `read` | `instructions.v` | same | |
-| `move_out` | instruction | `move_out` | `instructions.v` | same | |
+| `read` | instruction | `read` | `instructions.v` | same | `filled` |
+| `move_out` | instruction | `move_out` | `instructions.v` | same | `filled` |
 | `write` | instruction | `write` | `instructions.v` | same | |
 | `set` | instruction | `set` | `instructions.v` | same | `T: * Type` |
-| `read_at` | instruction | `read_at` | `instructions.v` | same | `inside` |
-| `move_out_at` | instruction | `move_out_at` | `instructions.v` | same | `inside` |
+| `read_at` | instruction | `read_at` | `instructions.v` | same | `inside`, `filled` |
+| `move_out_at` | instruction | `move_out_at` | `instructions.v` | same | `inside`, `filled` |
 | `write_at` | instruction | `write_at` | `instructions.v` | same | `empty` |
 | `set_at` | instruction | `set_at` | `instructions.v` | same | `T: * Type` |
 | `array_len` | fact | `array_len` | `access.v` | less | |
@@ -293,9 +328,11 @@ reading, so the two hold whatever `Host` is. `split_device` and
 `std/device.v`, for every reading of `Device` that is fractional in its
 part. No other extern of `device.lus` and `effects.lus` has a lemma.
 
-Names of `bytes.lus`: `Byte` (`byte_ty`), `piece` (`Piece`), `to_bytes`
-(`ty_bytes`), `Unaligned` (`unaligned`). `Valid`, `Kept` and `from_bytes`
-have no reading yet. A function that gives the bits it is given is no step: its
+Names of `bytes.lus`: `Byte` (`byte_ty`), `piece` (`Piece`, which names
+an address and no type), `to_bytes` (`ty_bytes`, as contents by
+`byte_contents`), `Unaligned` (`unaligned`), `Valid` (`valid_bytes`),
+`from_bytes` (`from_bytes`), `Kept` (`kept_bytes`). `Aligned` of
+`memory.lus` is `aligned`. A function that gives the bits it is given is no step: its
 lemma says that the words of what it takes are the words of what it
 gives, and `bytes_of`, `value_at`, `pack` and `unpack` are the identity.
 
@@ -310,12 +347,34 @@ gives, and `bytes_of`, `value_at`, `pack` and `unpack` are the identity.
 | `unaligned_size`, `unaligned_align` | fact | the same names | `std/bytes.v` | same |
 | `pack`, `unpack` | instruction | `pack_spec`, `unpack_spec` | `std/bytes.v` | same |
 | `unpack_pack`, `pack_unpack` | fact | the same names | `std/bytes.v` | same |
-| `from_to_bytes`, `as_bytes`, `as_full_bytes`, `as_value`, `as_uninit` | fact, move | | | none |
+| `as_full_bytes` | move | `as_full_bytes` | `std/bytes.v` | same |
+| `as_value` | move | `as_value` | `std/bytes.v` | less |
+| `from_to_bytes`, `as_bytes`, `as_uninit` | fact, move | | | none |
 | `copy_bytes`, `freeze_bytes` | call to C, instruction | | | none |
 
 `bytes_len` is stated of a value the program holds, with its words
 (`ty_rep`): the length of the bytes of a value is a law of a type under
 its relation. The library states it of any `item`, an erased one too.
+
+`Valid(T, bytes)` is `valid_bytes T bs`: a value `v` with the proof that
+it is filled, that each byte it defines is in `bs` (a byte it leaves free
+is any content), that any words holding `bs` are its words at any part,
+and that `T` keeps no erased level. `from_bytes` is that `v`. `Kept(T,
+bytes, part)` is `kept_bytes T bs q`: `q` is 1, or for every `valid` the
+bytes of `from_bytes(valid)`, with `.Uninit` where it leaves a byte free,
+are `bs`. Its three rules of `lang.md` 3.5 hold of it. At `Ref(T)` it
+compares pieces, and a piece carries no type, so the pieces of a `Ref(U)`
+are the pieces of the same address at `Ref(T)`: what `Valid` asks there is
+the bound, `fits_at (ty_size T)`.
+
+`as_full_bytes` is an entailment at any part. A filled value marks the
+bytes it defines full and the bytes it leaves free empty, padding among
+them, and its words hold its bytes: `ty_filled_fill` and
+`ty_filled_rep`. Its erased levels are dropped. `as_value` is an update at
+part 1, which sets the marks, and below it an entailment where `Kept`
+says the marks are already the value's. `aligned` is not used: an access
+carries no alignment yet. The row is "less" for the reading of `Valid`: see
+"Where a statement of the library is not proved as written".
 
 | File | Names | Instructions | Calls to C | Facts | Moves |
 |---|---|---|---|---|---|
@@ -332,7 +391,13 @@ prelude that a statement names are read.
 
 The externs of `prelude.lus` are names: `NoSize` (`ty_size T = 0`),
 `Splits` (`Splits T`), `Objective` (`Objective P`, and `objective c` on a
-code), `depth` (`below c l`), `Array` (`array T n`).
+code), `depth` (`below c l`), `Array` (`array T n`), `Filled`
+(`ty_filled T v`). `Filled` is read as `lang.md` 3.1 decides it: every
+value of a type that holds no array, an array whose cells are each `.Init`
+of a filled value, a record whose fields are each filled, and `Unaligned`
+of a type as that type. `Full(content)` is `Init v` with `ty_filled T v`.
+`Solid` is a definition of the library. One type of the model has no
+filled value: `int`, the word of an atomic cell, which is no run of bytes.
 
 ## The machine
 
@@ -701,8 +766,10 @@ second, the fourth and the fifth, and the rule of `Valid` for the third.
   every cell of every array in `item` is full, so no cell of an array
   type inside it is `.Uninit`, at any depth. The lemma of `as_full_bytes`
   is an entailment at any part under that premise. `Full` asks the same
-  of the value a read gives: `.Full(value, filled)`. The model's reading
-  of `Filled` is not written yet.
+  of the value a read gives: `.Full(value, filled)`. The model reads
+  `Filled` as `ty_filled`, and proves `as_full_bytes` as an entailment at
+  any part. For it, a cell of padding is empty in a value as in an empty
+  record: a value defines no byte there.
 - **`Valid` at `Ref(T)` did not ask the type of the address** whose
   pieces the bytes are (`lang.md` 3.5), and the bound of a `Ref(T)`
   names `size(T)`. `with_address` gives a `Ref(Byte)` at `2^64 - 8`:
@@ -753,7 +820,11 @@ second, the fourth and the fifth, and the rule of `Valid` for the third.
   byte of an integer is a number and a byte of padding is `.Uninit`. So
   the lemma the model owes for `as_value` below part 1 is an entailment
   where `ty_bytes T (from_bytes bs) = bs`, which is what the reading of
-  `Kept` says, and at part 1 an update of the whole cell. `copy_bytes`
+  `Kept` says, and at part 1 an update of the whole cell. That is the
+  lemma `as_value`, over the reading of `Valid`, which asks a filled value
+  and a type that keeps no erased level: the marks of the bytes are then
+  the marks of the value, and the bytes hold no level a cell of `T`
+  needs. `copy_bytes`
   and `freeze_bytes` owe nothing more: `copy_bytes` leaves in its target
   the content of its source, and `freeze_bytes` takes the whole access.
 
@@ -798,7 +869,9 @@ fields with padding, and its shell owns the padding. `access` does not
 carry the three facts of its address yet, so `placed` is still stated
 with `sized` and in no alignment, and `new` is still `new_at 1`. `int`
 stays one cell of one word for the atomic cells, which step 6 moves to
-bytes. Steps 6 to 8 are not done.
+bytes. Steps 6 and 7 are not done. Of step 8, `as_full_bytes` and
+`as_value` are proved, over the cells as they are: a run of bytes of a
+filled value is in its cells already.
 
 What is there: the values and the operators, and no cell holds them yet.
 A literal `LitPiece l k` is byte `k` of the address `l`, and `is_byte`
@@ -946,6 +1019,8 @@ ty_ghost   : ty_car → list (list erasure)   the erased part, by cell and level
 ty_code    : ty_car → erasure               the erased part, as one value
 ty_align   : nat                            the alignment, a power of two below 2^64
 ty_bytes   : ty_car → list (option byte)    the bytes of a value, none for padding
+ty_filled  : ty_car → Prop                  Filled(value): no empty cell at any depth
+ty_fixed   : bool                           a value of no cell is known from its type
 ```
 
 `ty_align` divides `ty_size`. `ty_bytes v` has `ty_size` entries: it is
@@ -959,15 +1034,21 @@ or `Piece l k`. The layout of section 5 of `lang.md` is computed in
 holds the part `q` of every token `v` holds. An erased field is in the value
 and has no word. A token in the value has no word and is in `ty_rep`.
 `ty_fill v` is one mark for each cell: a value fills its cells, but for an
-array, whose value has an empty cell where its element is empty.
+array, whose value has an empty cell where its element is empty, and for
+the padding of a record, which is empty in a value too.
 
-A type has three laws, and every lemma below holds of every `type`:
+A type has these laws, and every lemma below holds of every `type`:
 
 - `ty_fill_mark`: no value marks its cells as the empty content does, nor
   as an empty array around it does.
 - `ty_agree`: a value is known from its words, its tokens, its marks and
   its erased part. `ty_code` is read only for a type of no cell.
 - `ty_join`: two parts of the tokens of a value join.
+- `ty_filled_fill` and `ty_filled_rep`: a filled value marks full the
+  bytes it defines and empty the bytes it leaves free, and its words hold
+  its bytes. So its access is the access to its bytes (`as_full_bytes`).
+- `ty_fixed_code`: where the type is fixed and takes no cell, two values
+  have one `ty_code`.
 
 | The language | The model |
 |---|---|
@@ -982,7 +1063,7 @@ A type has three laws, and every lemma below holds of every `type`:
 | `size(T)` | `ty_size T`, counted in cells and not in bytes. The library reads one thing of it, whether it is zero, and a type takes no cell when it takes no byte. |
 | `at_cell(at, i)`, `at_offset(at, from, count)` | `at_cell T l i` and `at_offset T l from`: `l >> (i * ty_size T)`. The count of a range is in its type only. |
 | `Access(at, content, part)` | `access T l c q`: the part `q` of the cells at `l` with the words the content says, of the tokens the content holds, of the marks `content_fill T c`, and of the towers `content_ghost T c` |
-| `Shell(at, content, part)` | `shell Ts l c q`: on each cell of the record, the part `q` of the level above the levels of its field, which holds the fields of `c` as erased values, and the part `q` of the cells of padding |
+| `Shell(at, content, part)` | `shell Ts l c q`: where the record keeps a level, on each cell of the record the part `q` of the level above the levels of its field, which holds the fields of `c` as erased values; and the part `q` of the cells of padding |
 | `Alloc(at, by = heap, part)` | `alloc T l q`: `block l (ty_size T) q` |
 | `Frozen(at, content)` | `frozen T l c`: `∃ V, ⊒V ∗ inv memN (∃ q, @{V} access T l c q)`, an invariant that keeps some part of the access for ever |
 | `Heap` | `True`. The allocator of the machine keeps nothing. |
@@ -1004,9 +1085,13 @@ it is kept in ghost state with the part of the access: any part reads it,
 the whole changes it.
 
 - A record keeps its fields as erased values at one level above the levels
-  of its fields, on each of its cells. Cells nest, the first cell of a
-  record is the first cell of its first field, so a cell has a level for
-  each record around it.
+  of its fields, on each of its cells, where one of its fields of no cell
+  is not fixed: an erased field, or an array of cells of no size. Cells
+  nest, the first cell of a record is the first cell of its first field,
+  so a cell has a level for each such record around it. A record whose
+  fields are all fixed keeps no level (`record_fixed`): its fields say
+  all of it, and its access is the access to its bytes, which hold no
+  level.
 - An array keeps nothing of its own. Its erased part is that of its
   elements, so an array of one cell is that cell, and an array is its
   ranges. What tells `.Uninit` from `[.Uninit; n]` is the mark of each
@@ -1035,8 +1120,8 @@ The types the lemmas are stated over:
 padding up to the alignment of the record, the largest of its fields'.
 `record_offsets Ts` is the list of the offsets, and a lemma on a record
 takes the offsets `os` with `os = record_offsets Ts`. The cells of padding
-are cells of the record: an access to it holds them with any words, full
-in a value and empty in an empty record, and with no erased part. Its cut
+are cells of the record: an access to it holds them with any words,
+empty in a value as in an empty record, and with no erased part. Its cut
 gives them to the shell (`pads`). The bytes of the padding are `None`. For
 an array the model fixes what the language states: element `i` is at
 `i * ty_size T`, and the array takes `n * ty_size T` cells, at the
@@ -1153,8 +1238,8 @@ Beside these: `at_cell_inj` says that two cells of an array of cells are
 one address only at one index. `read_one` and `store_one` are the read and
 the write of one cell as a triple. `access_update` is the whole access
 going to another content of the same words. `shell_split` and `shell_agree`
-say that a shell is cut by part and that two parts of it name the same
-erased fields. `whole_token_not_below` says that no access below part 1
+say that a shell is cut by part and that two parts of a shell that keeps a
+level name the same erased fields. `whole_token_not_below` says that no access below part 1
 holds a token with no part. `alloc_whole_alone` says that the whole `Alloc`
 is never held beside a part of it.
 
