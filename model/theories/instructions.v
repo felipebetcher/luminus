@@ -24,14 +24,16 @@ Section instructions.
 
   (** * A cell *)
 
-  (** [read]: any part, a full content of class [*]. The access stays. *)
+  (** [read]: any part, a full content of class [*]. [Full(content)] is
+      [Init v] with [v] filled. That the value is filled is not used: the
+      words of an empty cell inside it are words too. The access stays. *)
   Lemma read T tid E l v q (Φ : list val → vProp) :
-    ↑histN ⊆ E → Copy T →
+    ↑histN ⊆ E → Copy T → ty_filled T v →
     access T l (Init v) q -∗
     (∀ ws, ty_rep T v 1 ws -∗ access T l (Init v) q -∗ Φ ws) -∗
     loads tid E l (ty_size T) Φ.
   Proof.
-    iIntros (??) "[(%ws & Hl & #Hv) Hf] Post".
+    iIntros (?? _) "[(%ws & Hl & #Hv) Hf] Post".
     iDestruct (ty_rep_size with "Hv") as %<-.
     iApply (loads_spec with "Hl"); [done|]. iIntros "Hl !>".
     iApply ("Post" with "[] [Hl Hf]"); [by iApply copy_part|].
@@ -79,14 +81,15 @@ Section instructions.
   Qed.
 
   (** [move_out]: the whole access and a full content. The value moves out
-      with its tokens, and the cell is left empty. *)
+      with its tokens, and the cell is left empty. That it is filled is not
+      used. *)
   Lemma move_out T tid E l v (Φ : list val → vProp) :
-    ↑histN ⊆ E →
+    ↑histN ⊆ E → ty_filled T v →
     access T l (Init v) 1 -∗
     (∀ ws, ty_rep T v 1 ws -∗ access T l Uninit 1 -∗ Φ ws) -∗
     loads tid E l (ty_size T) Φ.
   Proof.
-    iIntros (?) "H Post".
+    iIntros (? _) "H Post".
     iDestruct (access_take with "H") as (ws) "(Hl & Hv & Hclose)".
     iDestruct (ty_rep_size with "Hv") as %<-.
     iApply (loads_spec with "Hl"); [done|]. iIntros "Hl".
@@ -164,13 +167,14 @@ Section instructions.
   Lemma read_at T tid E n l (cs : list (content T)) q i v
       (Φ : list val → vProp) :
     ↑histN ⊆ E → Copy T → (i < n)%nat → cs !! i = Some (Init v) →
+    ty_filled T v →
     access (array T n) l (Init cs) q -∗
     (∀ ws, ty_rep T v 1 ws -∗ access (array T n) l (Init cs) q -∗ Φ ws) -∗
     loads tid E (at_cell T l i) (ty_size T) Φ.
   Proof.
-    iIntros (?? _ Hi) "H Post".
+    iIntros (?? _ Hi Hv) "H Post".
     iDestruct (array_acc with "H") as "[Hi Hclose]"; [done|].
-    iApply (read with "Hi"); [done|]. iIntros (ws) "Hv Hi".
+    iApply (read with "Hi"); [done..|]. iIntros (ws) "Hv Hi".
     iApply ("Post" with "Hv"). iSpecialize ("Hclose" with "Hi").
     by rewrite list_insert_id.
   Qed.
@@ -178,15 +182,15 @@ Section instructions.
   (** [move_out_at]: the cell [i] is left empty. *)
   Lemma move_out_at T tid E n l (cs : list (content T)) i v
       (Φ : list val → vProp) :
-    ↑histN ⊆ E → (i < n)%nat → cs !! i = Some (Init v) →
+    ↑histN ⊆ E → (i < n)%nat → cs !! i = Some (Init v) → ty_filled T v →
     access (array T n) l (Init cs) 1 -∗
     (∀ ws, ty_rep T v 1 ws -∗
       access (array T n) l (Init (<[i := Uninit]> cs)) 1 -∗ Φ ws) -∗
     loads tid E (at_cell T l i) (ty_size T) Φ.
   Proof.
-    iIntros (? _ Hi) "H Post".
+    iIntros (? _ Hi Hv) "H Post".
     iDestruct (array_acc with "H") as "[Hi Hclose]"; [done|].
-    iApply (move_out with "Hi"); [done|]. iIntros (ws) "Hv Hi".
+    iApply (move_out with "Hi"); [done..|]. iIntros (ws) "Hv Hi".
     iApply ("Post" with "Hv"). by iApply "Hclose".
   Qed.
 
