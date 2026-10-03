@@ -60,11 +60,20 @@ struct Fx {
 impl Fx {
     fn new() -> Fx {
         let mut b = Builder::new();
-        // extern u64: * Type; extern Token: 1 Type;
+        // extern u64: * Type; Token = 1 type { };
         let sort = b.sort_of(SortClass::Many);
         let u64 = b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
+        b.signature.builtins_mut().u64_type = Some(u64);
+        let token_type = b.declare_type_of("Token", &[], &[], Some(Class::One));
         let sort = b.sort_of(SortClass::One);
-        let token = b.declare("Token", sort);
+        let body = b.type_con(token_type);
+        let token = b.declare_global(
+            "Token",
+            sort,
+            Some(body),
+            Unfold::Transparent,
+            GlobalKind::Def,
+        );
         // Unit = * type { unit; }; Bool = * type { yes; no; }; Empty = type { };
         let unit = b.declare_type_of("Unit", &[], &[], Some(Class::Many));
         let unit_value = b.declare_ctor(unit, "unit", &[], &[]);

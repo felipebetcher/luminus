@@ -1079,7 +1079,6 @@ enum Mentions {
 fn dependent_cell(how: Mentions) -> (Fm, GlobalId) {
     let mut fm = Fm::new();
     let u = fm.u64();
-    let many = E::Closed(fm.c.b.sort_of(SortClass::Many));
     let rows_of = fm.rows;
     let rows = move |of: E| call(E::Global(rows_of), &[of]);
     let entry = |name: &str, written: Written, ty: E| (name.to_string(), written, ty);
@@ -1098,11 +1097,10 @@ fn dependent_cell(how: Mentions) -> (Fm, GlobalId) {
             } else {
                 "self"
             };
-            let link = fm.declare(
+            let link = fm.family(
                 "Link",
                 &[plain("n", u.clone()), plain("r", rows(v("n")))],
-                many,
-                PiClass::Computed,
+                SortClass::Many,
             );
             let link = move |n: E, r: E| call(E::Global(link), &[n, r]);
             let (chain, _) = fm.record(
@@ -1145,11 +1143,10 @@ fn dependent_cell(how: Mentions) -> (Fm, GlobalId) {
             (E::Con(chain), cells, last, value)
         }
         Mentions::Both | Mentions::BothAsNamed => {
-            let grid = fm.declare(
+            let grid = fm.family(
                 "Grid",
                 &[plain("w", u.clone()), plain("h", u.clone())],
-                many,
-                PiClass::Computed,
+                SortClass::Many,
             );
             let grid = move |w: E, h: E| call(E::Global(grid), &[w, h]);
             let (two, _) = fm.record(
