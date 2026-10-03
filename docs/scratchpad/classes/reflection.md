@@ -834,3 +834,16 @@ step 7 with steps 4 to 6.
    carry its definition, which the kernel unfolds and the backend replaces,
    so `integers.rs` would go. It is the same trust in another place, and
    the test says native numbers stay. Recommendation: not in this change.
+
+## 10. Decided
+
+The owner's test stands (top of this file). The nine questions are settled
+as recommended: `Splits`, `Objective` and `depth` stay in the kernel;
+`Heap` becomes data; `rep` and `unrep` are the value half of `layout`, with
+the one law `unrep_rep`; a `Ref` whose target mentions another field fails
+the first two cases of the bound, said in 3.5; `layout` describes types of
+the lowest level; `NoSize` is `Eq(size(T), 0)`; the thresholds of the
+pilot are those of step 2, measured with no other check running;
+`Exposed` stays primitive; no instruction gets a body in this change.
+Step 1, then the pilot, first. Step 0 runs as lanes are free; 0f waits for
+the two readings of an array, which touch `cells.rs`.
