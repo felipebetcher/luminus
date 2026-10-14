@@ -702,8 +702,7 @@ pub flip = function (b: Bit) -> Bit {
     #[test]
     fn every_row_of_the_table_of_externs_names_an_extern_std_declares() {
         with_the_library(|signature| {
-            for row in lus_backend::lower::externs::Row::all() {
-                let known = row.known();
+            for (known, row) in lus_backend::lower::externs::Row::table() {
                 let kind = signature
                     .known_global(known)
                     .and_then(|id| signature.global(id))

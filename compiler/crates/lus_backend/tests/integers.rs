@@ -32,7 +32,7 @@ use lus_backend::layout::Target;
 use lus_backend::llvm::{EmitOptions, emit};
 use lus_backend::lower::LowerError;
 use lus_backend::lower::erase::Presence;
-use lus_backend::lower::externs::{ExternArg, ExternCall, Externs, IntegerRow, Plan, Row};
+use lus_backend::lower::externs::{ExternArg, ExternCall, Externs, IntegerRow, Plan};
 use lus_backend::lower::leaves::Leaves;
 use lus_backend::rir::build::{Builder, FunctionBuilder};
 use lus_backend::rir::interp::{InterpError, Steps, Strict, Value, run_function, run_with};
@@ -52,7 +52,7 @@ use lus_core::value::{Env, Value as CoreValue};
 
 /// The name of the extern a row stands for, `file.name`.
 fn qualified_name(row: IntegerRow) -> String {
-    let known = Row::Integer(row).known();
+    let known = row.known();
     format!("{}.{}", known.module(), known.name())
 }
 
@@ -1872,7 +1872,7 @@ fn binary_row_functions(rows: &mut Rows) -> Vec<RowFunction> {
     let builder = rows.table.builder_mut();
     let mut found = Vec::new();
     for (row, kind, op, plan, leaves) in planned {
-        let short = Row::Integer(row).known().name();
+        let short = row.known().name();
         let name = format!("{short}_{}", kind_text(kind));
         let [result] = leaves.as_slice() else {
             panic!("{name} gives {leaves:?}");
@@ -2109,7 +2109,7 @@ fn conversion_functions(rows: &mut Rows) -> Vec<ConversionFunction> {
     let builder = rows.table.builder_mut();
     let mut found = Vec::new();
     for (row, from, to, plan, leaves) in planned {
-        let short = Row::Integer(row).known().name();
+        let short = row.known().name();
         let name = format!("{short}_{}_{}", kind_text(from), kind_text(to));
         let [result] = leaves.as_slice() else {
             panic!("{name} gives {leaves:?}");

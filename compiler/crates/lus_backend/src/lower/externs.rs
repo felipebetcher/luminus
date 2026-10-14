@@ -36,7 +36,16 @@
 //! extern, erased ones included, and at `emit` one list of leaves for each,
 //! empty for an argument that is `Erased` or `Empty`. A `Type` argument is
 //! given as a value, since `T` in `alloc(T, ..)` decides how many bytes are
-//! asked for.
+//! asked for, and so is a key, which chooses the instruction.
+//!
+//! **Operands.** A row reads its runtime arguments as the binders of the
+//! extern that are in the program, those not `Erased`, in the order they are
+//! written: `free(T, state, at, access, alloc)` has one, `at`, and so have
+//! `free_array` and `free_libc`, which are the same row. A proof or a token
+//! added to an extern moves no operand. A row checks that the call has as
+//! many operands as it takes. The state of `spawn` is an operand only when
+//! its type is in the program, so the function the thread runs is the last
+//! one.
 //!
 //! **Memory** (`lang.md` 2.10 and 5). An address is a `Ref`, and the right
 //! to use it is a token, which is no argument at all. `alloc` and
@@ -74,7 +83,8 @@
 //! `fetch_add`, `fetch_sub` and `fence` of `atomic.lus` are one instruction
 //! each on the cell of a `u64` at `at`. The order is a key: nothing is
 //! passed, and its value at the call, closed at every instance, is the order
-//! of the instruction. The cell, the part of the `Seen`, the turn and the
+//! of the instruction; `compare_exchange` has two, in the order they are
+//! written. The cell, the part of the `Seen`, the turn and the
 //! mask are tokens, and the views and the facts are erased, so `load` gives
 //! one word and `compare_exchange` the word that was there and the tag of
 //! its `Dec`. `seq_load`, `seq_store`, `seq_compare_exchange`,
@@ -125,10 +135,8 @@
 //! operands, and is one row here, found by its name. Its two keys are
 //! nothing at the call, and their values, closed at every instance, choose
 //! the instruction: `add_exact` at `.Signed` and `.W16` is an add of two
-//! `i16` marked as one that does not wrap as signed numbers. The operands
-//! are the arguments in the program whose type is an integer type, in the
-//! order they are written, so a row does not count the binders before them.
-//! The exact forms carry the fact their erased argument proves; the wrapping
+//! `i16` marked as one that does not wrap as signed numbers. Each operand is
+//! an integer. The exact forms carry the fact their erased argument proves; the wrapping
 //! forms carry none; a checked form gives the variant of its result type,
 //! made from the tag and the value its instruction gives. A conversion
 //! reads the type it goes from off its operand and the one it goes to off
@@ -157,8 +165,11 @@ use crate::rir::{
     Order, Program, SymbolId, Ty, ValueId, VariantId, Wrap,
 };
 
-/// One extern of the table: an instruction of `lang.md` 5, or one of the
-/// symbols of the library that the backend declares itself.
+/// What an extern of the table lowers to: an instruction of `lang.md` 5, or
+/// one of the symbols of the library that the backend declares itself.
+/// Externs that lower alike share a row. The operands of a row are the
+/// binders of the extern that are in the program, in order: what the row
+/// says of each below names those alone.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Row {
     /// `alloc(T, state)`: `malloc` of the size of `T`, and the test of the
@@ -169,34 +180,23 @@ pub enum Row {
     /// `resize_array(T, n, state, at, _, count, ..)`: `realloc` of the
     /// checked product, or `malloc(0)` and `free(at)` for zero bytes.
     Resize,
-    /// `free(T, state, at, ..)`: `free`.
+    /// `free`, `free_array` and `free_libc`, of `at`: `free`.
     Free,
-    /// `free_array(T, n, state, at, ..)`: `free`.
-    FreeArray,
-    /// `free_libc(T, at, ..)`: `free`.
-    FreeLibc,
-    /// `move_array(T, n, count, ..)`: `memmove` of the product.
+    /// `move_array(T, n, count, .., source, target, ..)`: `memmove` of the
+    /// product.
     MoveArray,
     /// `alloca(T, count)`: an array on the stack.
     Alloca,
-    /// `read(T, at, ..)`: a load of each leaf of `T`.
+    /// `read` and `move_out`, of `at`: a load of each leaf of `T`.
     Read,
-    /// `move_out(T, at, ..)`: a load of each leaf of `T`.
-    MoveOut,
-    /// `write(T, at, _, value)`: a store of each leaf of `T`.
+    /// `write` and `set`, of `at` and `value`: a store of each leaf of `T`.
     Write,
-    /// `set(T, at, _, _, value)`: a store of each leaf of `T`.
-    Set,
-    /// `read_at(T, n, at, _, _, i, ..)`: a load at the address of cell `i`.
+    /// `read_at` and `move_out_at`, of `at` and `i`: a load at the address
+    /// of cell `i`.
     ReadAt,
-    /// `move_out_at(T, n, at, _, i, ..)`: a load at the address of cell `i`.
-    MoveOutAt,
-    /// `write_at(T, n, at, _, i, .., value)`: a store at the address of cell
-    /// `i`.
+    /// `write_at` and `set_at`, of `at`, `i` and `value`: a store at the
+    /// address of cell `i`.
     WriteAt,
-    /// `set_at(T, n, at, _, i, .., value)`: a store at the address of cell
-    /// `i`.
-    SetAt,
     /// `index(T, n, at, i, _)`: the address of cell `i`.
     Index,
     /// `slice(T, n, at, from, count, _)`: the address of cell `from`.
@@ -256,14 +256,12 @@ pub enum Row {
     ByteNumber,
     /// `value(b)` of `bytes.lus`: `NumberOf`.
     ByteValue,
-    /// `bytes_of(T, at)` of `bytes.lus`: `at`.
-    BytesOf,
-    /// `value_at(T, raw)` of `bytes.lus`: `raw`.
-    ValueAt,
-    /// `pack(T, item)` of `bytes.lus`: `item`, leaf by leaf.
-    Pack,
-    /// `unpack(T, item)` of `bytes.lus`: `item`, leaf by leaf.
-    Unpack,
+    /// `bytes_of(T, at)` and `value_at(T, raw)` of `bytes.lus`: the address
+    /// given.
+    Same,
+    /// `pack(T, item)` and `unpack(T, item)` of `bytes.lus`: `item`, leaf by
+    /// leaf.
+    Whole,
     /// `copy_bytes(n, count, .., source, target, ..)` of `bytes.lus`:
     /// `memcpy`.
     CopyBytes,
@@ -453,164 +451,68 @@ enum IntegerShape {
     ConvertChecked,
 }
 
+/// Each extern of the library that is not of the integers, and its row.
+const FIXED: [(Known, Row); 49] = [
+    (Known::MemoryAllocFunction, Row::Alloc),
+    (Known::MemoryAllocArray, Row::AllocArray),
+    (Known::MemoryResizeArray, Row::Resize),
+    (Known::MemoryFree, Row::Free),
+    (Known::MemoryFreeArray, Row::Free),
+    (Known::MemoryFreeLibc, Row::Free),
+    (Known::MemoryMoveArray, Row::MoveArray),
+    (Known::MemoryAlloca, Row::Alloca),
+    (Known::MemoryRead, Row::Read),
+    (Known::MemoryMoveOut, Row::Read),
+    (Known::MemoryWrite, Row::Write),
+    (Known::MemorySet, Row::Write),
+    (Known::MemoryReadAt, Row::ReadAt),
+    (Known::MemoryMoveOutAt, Row::ReadAt),
+    (Known::MemoryWriteAt, Row::WriteAt),
+    (Known::MemorySetAt, Row::WriteAt),
+    (Known::MemoryIndex, Row::Index),
+    (Known::MemorySlice, Row::Slice),
+    (Known::EffectsPuts, Row::Puts),
+    (Known::EffectsExit, Row::Exit),
+    (Known::AtomicLoad, Row::AtomicLoad),
+    (Known::AtomicStore, Row::AtomicStore),
+    (Known::AtomicCompareExchange, Row::AtomicCompareExchange),
+    (Known::AtomicFetchAdd, Row::AtomicFetchAdd),
+    (Known::AtomicFetchSub, Row::AtomicFetchSub),
+    (Known::AtomicFence, Row::AtomicFence),
+    (Known::AtomicSeqLoad, Row::SeqLoad),
+    (Known::AtomicSeqStore, Row::SeqStore),
+    (Known::AtomicSeqCompareExchange, Row::SeqCompareExchange),
+    (Known::AtomicSeqFetchAdd, Row::SeqFetchAdd),
+    (Known::AtomicSeqFetchSub, Row::SeqFetchSub),
+    (Known::DeviceRead, Row::DeviceRead),
+    (Known::DeviceWrite, Row::DeviceWrite),
+    (Known::ProphecyResolve, Row::ProphecyResolve),
+    (Known::MemoryAddress, Row::Address),
+    (Known::MemoryWithAddress, Row::WithAddress),
+    (Known::MemoryExpose, Row::Expose),
+    (Known::MemoryFromExposed, Row::FromExposed),
+    (Known::MemoryEqRef, Row::EqRef),
+    (Known::BytesNumber, Row::ByteNumber),
+    (Known::BytesValue, Row::ByteValue),
+    (Known::BytesBytesOf, Row::Same),
+    (Known::BytesValueAt, Row::Same),
+    (Known::BytesPack, Row::Whole),
+    (Known::BytesUnpack, Row::Whole),
+    (Known::BytesCopyBytes, Row::CopyBytes),
+    (Known::BytesFreezeBytes, Row::FreezeBytes),
+    (Known::ThreadsSpawn, Row::ThreadSpawn),
+    (Known::ThreadsJoin, Row::ThreadJoin),
+];
+
 impl Row {
-    /// Every row that is not of the integers, in order.
-    pub const FIXED: [Row; 49] = [
-        Row::Alloc,
-        Row::AllocArray,
-        Row::Resize,
-        Row::Free,
-        Row::FreeArray,
-        Row::FreeLibc,
-        Row::MoveArray,
-        Row::Alloca,
-        Row::Read,
-        Row::MoveOut,
-        Row::Write,
-        Row::Set,
-        Row::ReadAt,
-        Row::MoveOutAt,
-        Row::WriteAt,
-        Row::SetAt,
-        Row::Index,
-        Row::Slice,
-        Row::Puts,
-        Row::Exit,
-        Row::AtomicLoad,
-        Row::AtomicStore,
-        Row::AtomicCompareExchange,
-        Row::AtomicFetchAdd,
-        Row::AtomicFetchSub,
-        Row::AtomicFence,
-        Row::SeqLoad,
-        Row::SeqStore,
-        Row::SeqCompareExchange,
-        Row::SeqFetchAdd,
-        Row::SeqFetchSub,
-        Row::DeviceRead,
-        Row::DeviceWrite,
-        Row::ProphecyResolve,
-        Row::Address,
-        Row::WithAddress,
-        Row::Expose,
-        Row::FromExposed,
-        Row::EqRef,
-        Row::ByteNumber,
-        Row::ByteValue,
-        Row::BytesOf,
-        Row::ValueAt,
-        Row::Pack,
-        Row::Unpack,
-        Row::CopyBytes,
-        Row::FreezeBytes,
-        Row::ThreadSpawn,
-        Row::ThreadJoin,
-    ];
-
-    /// Every row, in order: the fixed ones, then those of the integers.
-    pub fn all() -> impl Iterator<Item = Row> {
-        Row::FIXED
-            .into_iter()
-            .chain(IntegerRow::ALL.into_iter().map(Row::Integer))
-    }
-
-    /// The extern of the library it is.
-    pub fn known(self) -> Known {
-        match self {
-            Row::Alloc => Known::MemoryAllocFunction,
-            Row::AllocArray => Known::MemoryAllocArray,
-            Row::Resize => Known::MemoryResizeArray,
-            Row::Free => Known::MemoryFree,
-            Row::FreeArray => Known::MemoryFreeArray,
-            Row::FreeLibc => Known::MemoryFreeLibc,
-            Row::MoveArray => Known::MemoryMoveArray,
-            Row::Alloca => Known::MemoryAlloca,
-            Row::Read => Known::MemoryRead,
-            Row::MoveOut => Known::MemoryMoveOut,
-            Row::Write => Known::MemoryWrite,
-            Row::Set => Known::MemorySet,
-            Row::ReadAt => Known::MemoryReadAt,
-            Row::MoveOutAt => Known::MemoryMoveOutAt,
-            Row::WriteAt => Known::MemoryWriteAt,
-            Row::SetAt => Known::MemorySetAt,
-            Row::Index => Known::MemoryIndex,
-            Row::Slice => Known::MemorySlice,
-            Row::Puts => Known::EffectsPuts,
-            Row::Exit => Known::EffectsExit,
-            Row::AtomicLoad => Known::AtomicLoad,
-            Row::AtomicStore => Known::AtomicStore,
-            Row::AtomicCompareExchange => Known::AtomicCompareExchange,
-            Row::AtomicFetchAdd => Known::AtomicFetchAdd,
-            Row::AtomicFetchSub => Known::AtomicFetchSub,
-            Row::AtomicFence => Known::AtomicFence,
-            Row::SeqLoad => Known::AtomicSeqLoad,
-            Row::SeqStore => Known::AtomicSeqStore,
-            Row::SeqCompareExchange => Known::AtomicSeqCompareExchange,
-            Row::SeqFetchAdd => Known::AtomicSeqFetchAdd,
-            Row::SeqFetchSub => Known::AtomicSeqFetchSub,
-            Row::DeviceRead => Known::DeviceRead,
-            Row::DeviceWrite => Known::DeviceWrite,
-            Row::ProphecyResolve => Known::ProphecyResolve,
-            Row::Address => Known::MemoryAddress,
-            Row::WithAddress => Known::MemoryWithAddress,
-            Row::Expose => Known::MemoryExpose,
-            Row::FromExposed => Known::MemoryFromExposed,
-            Row::EqRef => Known::MemoryEqRef,
-            Row::ByteNumber => Known::BytesNumber,
-            Row::ByteValue => Known::BytesValue,
-            Row::BytesOf => Known::BytesBytesOf,
-            Row::ValueAt => Known::BytesValueAt,
-            Row::Pack => Known::BytesPack,
-            Row::Unpack => Known::BytesUnpack,
-            Row::CopyBytes => Known::BytesCopyBytes,
-            Row::FreezeBytes => Known::BytesFreezeBytes,
-            Row::ThreadSpawn => Known::ThreadsSpawn,
-            Row::ThreadJoin => Known::ThreadsJoin,
-            Row::Integer(row) => row.known(),
-        }
-    }
-
-    /// How many binders the extern has, erased ones and tokens included.
-    /// `None` for a row that finds its arguments by what they are and not
-    /// by their place: the rows of the integers.
-    pub fn arity(self) -> Option<usize> {
-        let count = match self {
-            Row::Integer(_) => return None,
-            Row::ByteNumber | Row::ByteValue => 1,
-            Row::Alloc
-            | Row::Alloca
-            | Row::Exit
-            | Row::ThreadJoin
-            | Row::Address
-            | Row::BytesOf
-            | Row::ValueAt
-            | Row::Pack
-            | Row::Unpack => 2,
-            Row::AllocArray | Row::EqRef => 3,
-            Row::FreeLibc | Row::Write | Row::ThreadSpawn => 4,
-            Row::Puts
-            | Row::DeviceRead
-            | Row::WithAddress
-            | Row::Free
-            | Row::MoveOut
-            | Row::Set
-            | Row::Index
-            | Row::Expose
-            | Row::FromExposed
-            | Row::DeviceWrite
-            | Row::ProphecyResolve => 5,
-            Row::FreeArray | Row::Read | Row::Slice | Row::FreezeBytes => 6,
-            Row::MoveOutAt | Row::SetAt | Row::AtomicFence => 8,
-            Row::Resize | Row::MoveArray | Row::ReadAt | Row::WriteAt => 9,
-            Row::CopyBytes => 10,
-            Row::SeqLoad => 11,
-            Row::SeqStore => 12,
-            Row::SeqCompareExchange | Row::SeqFetchAdd | Row::SeqFetchSub => 13,
-            Row::AtomicLoad => 14,
-            Row::AtomicStore => 18,
-            Row::AtomicFetchAdd | Row::AtomicFetchSub | Row::AtomicCompareExchange => 20,
-        };
-        Some(count)
+    /// Every extern of the table and its row, in order: the fixed ones, then
+    /// those of the integers.
+    pub fn table() -> impl Iterator<Item = (Known, Row)> {
+        FIXED.into_iter().chain(
+            IntegerRow::ALL
+                .into_iter()
+                .map(|row| (row.known(), Row::Integer(row))),
+        )
     }
 }
 
@@ -727,8 +629,8 @@ impl Externs {
     pub fn new(cx: &Cx) -> Externs {
         let signature = cx.signature();
         let mut rows = BTreeMap::new();
-        for row in Row::all() {
-            let Some(id) = signature.known_global(row.known()) else {
+        for (known, row) in Row::table() {
+            let Some(id) = signature.known_global(known) else {
                 continue;
             };
             let is_extern = signature
@@ -772,54 +674,42 @@ impl Externs {
             call,
         };
         let kind = match self.row(call.extern_id) {
-            Some(row) => {
-                if row.arity().is_some_and(|arity| call.args.len() != arity) {
-                    return Err(
-                        ask.internal("a call of an extern with the wrong number of arguments")
-                    );
-                }
-                self.plan_row(&mut ask, row)?
-            }
+            Some(row) => self.plan_row(&mut ask, row)?,
             None => self.plan_symbol(&mut ask)?,
         };
         Ok(Plan {
             kind,
             origin: call.origin,
             args: call.args.len(),
+            operands: in_program(call.args).map(|(index, _)| index).collect(),
         })
     }
 
     /// The plan of a row of the table.
     fn plan_row(&mut self, ask: &mut Ask<'_, '_>, row: Row) -> Result<Kind, LowerError> {
         Ok(match row {
-            Row::Read | Row::MoveOut => ask.load(1, None, false)?,
-            Row::ReadAt => ask.load(2, Some(5), false)?,
-            Row::MoveOutAt => ask.load(2, Some(4), false)?,
-            Row::Write => ask.store(1, None, 3, false)?,
-            Row::Set => ask.store(1, None, 4, false)?,
-            Row::WriteAt => ask.store(2, Some(4), 8, false)?,
-            Row::SetAt => ask.store(2, Some(4), 7, false)?,
-            Row::DeviceRead => ask.load(1, None, true)?,
-            Row::DeviceWrite => ask.store(1, None, 4, true)?,
+            Row::Read => ask.load(false, false)?,
+            Row::ReadAt => ask.load(true, false)?,
+            Row::Write => ask.store(false, false)?,
+            Row::WriteAt => ask.store(true, false)?,
+            Row::DeviceRead => ask.load(false, true)?,
+            Row::DeviceWrite => ask.store(false, true)?,
             Row::ProphecyResolve => Kind::Nothing,
             Row::Index | Row::Slice => Kind::Cell {
-                at: 2,
-                index: 3,
                 of: ask.cell_lay()?,
+                range: row == Row::Slice,
             },
             Row::Alloc | Row::AllocArray => {
-                let count = (row == Row::AllocArray).then_some(2);
                 let answer = ask.answer(Ty::Ptr)?;
                 let lay = ask.element_lay()?;
                 let malloc = self.fixed(ask, Fixed::Malloc)?;
                 let test = self.test(ask)?;
-                let checked = match count {
-                    Some(_) => Some(self.checked_of(ask, Ty::I64)?),
-                    None => None,
+                let checked = match row {
+                    Row::AllocArray => Some(self.checked_of(ask, Ty::I64)?),
+                    _ => None,
                 };
                 Kind::Alloc(Alloc {
                     lay,
-                    count,
                     malloc,
                     test,
                     checked,
@@ -827,8 +717,6 @@ impl Externs {
                 })
             }
             Row::Resize => Kind::Resize(Resize {
-                buf: 3,
-                count: 5,
                 lay: ask.element_lay()?,
                 malloc: self.fixed(ask, Fixed::Malloc)?,
                 realloc: self.fixed(ask, Fixed::Realloc)?,
@@ -839,106 +727,81 @@ impl Externs {
                 // address.
                 answer: ask.answer(Ty::Ptr)?,
             }),
-            Row::Free | Row::FreeArray | Row::FreeLibc => Kind::Free {
-                ptr: match row {
-                    Row::Free => 2,
-                    Row::FreeArray => 3,
-                    _ => 1,
-                },
+            Row::Free => Kind::Free {
                 free: self.fixed(ask, Fixed::Free)?,
             },
             Row::MoveArray => Kind::MoveArray {
-                src: 5,
-                dst: 6,
-                count: 2,
                 lay: ask.element_lay()?,
                 memmove: self.fixed(ask, Fixed::Memmove)?,
             },
             Row::Alloca => Kind::Alloca {
-                count: 1,
                 of: ask.element_lay()?,
             },
             Row::Puts => Kind::Puts {
-                text: 1,
                 puts: self.fixed(ask, Fixed::Puts)?,
             },
             Row::Exit => Kind::Exit {
-                status: 1,
                 exit: self.fixed(ask, Fixed::Exit)?,
             },
-            Row::AtomicLoad => Kind::AtomicLoad {
-                at: 0,
-                order: ask.order(1, Order::of_a_read)?,
+            Row::AtomicLoad => match ask.orders()?[..] {
+                [order] if order.of_a_read() => Kind::AtomicLoad { order },
+                _ => return Err(ask.not_admitted()),
             },
-            Row::AtomicStore => Kind::AtomicStore {
-                at: 0,
-                value: 1,
-                order: ask.order(2, Order::of_a_write)?,
+            Row::AtomicStore => match ask.orders()?[..] {
+                [order] if order.of_a_write() => Kind::AtomicStore { order },
+                _ => return Err(ask.not_admitted()),
             },
-            Row::AtomicCompareExchange => Kind::AtomicExchange {
-                at: 0,
-                expected: 1,
-                desired: 2,
-                success: ask.order(3, |_| true)?,
-                failure: ask.order(4, Order::of_a_read)?,
-                dec: ask.found_and_decision()?,
+            Row::AtomicCompareExchange => match ask.orders()?[..] {
+                [success, failure] if failure.of_a_read() => Kind::AtomicExchange {
+                    success,
+                    failure,
+                    dec: ask.found_and_decision()?,
+                },
+                _ => return Err(ask.not_admitted()),
             },
-            Row::AtomicFetchAdd | Row::AtomicFetchSub => Kind::AtomicArith {
-                sub: row == Row::AtomicFetchSub,
-                at: 0,
-                by: 1,
-                order: ask.order(2, |_| true)?,
+            Row::AtomicFetchAdd | Row::AtomicFetchSub => match ask.orders()?[..] {
+                [order] => Kind::AtomicArith {
+                    sub: row == Row::AtomicFetchSub,
+                    order,
+                },
+                _ => return Err(ask.not_admitted()),
             },
-            Row::AtomicFence => Kind::Fence {
-                order: ask.order(0, Order::of_a_fence)?,
+            Row::AtomicFence => match ask.orders()?[..] {
+                [order] if order.of_a_fence() => Kind::Fence { order },
+                _ => return Err(ask.not_admitted()),
             },
             // An instruction over a sequential cell takes no order: it is
             // the instruction at `.Sequential` (`lang.md` 4.10 and 5).
             Row::SeqLoad => Kind::AtomicLoad {
-                at: 0,
                 order: Order::Sequential,
             },
             Row::SeqStore => Kind::AtomicStore {
-                at: 0,
-                value: 1,
                 order: Order::Sequential,
             },
             Row::SeqCompareExchange => Kind::AtomicExchange {
-                at: 0,
-                expected: 1,
-                desired: 2,
                 success: Order::Sequential,
                 failure: Order::Sequential,
                 dec: ask.found_and_decision()?,
             },
             Row::SeqFetchAdd | Row::SeqFetchSub => Kind::AtomicArith {
                 sub: row == Row::SeqFetchSub,
-                at: 0,
-                by: 1,
                 order: Order::Sequential,
             },
-            Row::Address => Kind::Address { at: 1 },
-            Row::WithAddress => Kind::WithAddress { at: 1, number: 2 },
-            Row::Expose => Kind::Expose { at: 1 },
-            Row::FromExposed => Kind::FromExposed { number: 1 },
+            Row::Address => Kind::Address,
+            Row::WithAddress => Kind::WithAddress,
+            Row::Expose => Kind::Expose,
+            Row::FromExposed => Kind::FromExposed,
             Row::EqRef => Kind::Equal {
-                a: 1,
-                b: 2,
                 dec: ask.decision()?,
             },
-            Row::ByteNumber => Kind::ByteOf { number: 0 },
-            Row::ByteValue => Kind::NumberOf { byte: 0 },
-            Row::BytesOf | Row::ValueAt => Kind::Same { from: 1 },
-            Row::Pack | Row::Unpack => Kind::Whole { from: 1 },
+            Row::ByteNumber => Kind::ByteOf,
+            Row::ByteValue => Kind::NumberOf,
+            Row::Same => Kind::Same,
+            Row::Whole => Kind::Whole,
             Row::CopyBytes => Kind::CopyBytes {
-                src: 6,
-                dst: 7,
-                count: 1,
                 memcpy: self.fixed(ask, Fixed::Memcpy)?,
             },
             Row::FreezeBytes => Kind::FreezeBytes {
-                count: 1,
-                at: 4,
                 test: self.test(ask)?,
             },
             Row::Integer(row) => self.plan_integer(ask, row)?,
@@ -952,7 +815,6 @@ impl Externs {
                     None => None,
                 };
                 Kind::Join {
-                    thread: 1,
                     head,
                     paths,
                     free: self.fixed(ask, Fixed::Free)?,
@@ -973,7 +835,7 @@ impl Externs {
                 what: "the keys of an operation on integers are not those of its operands",
             }),
         };
-        let &[(first, signed, ty), ref rest @ ..] = operands.as_slice() else {
+        let &[(signed, ty), ref rest @ ..] = operands.as_slice() else {
             return Err(ask.internal("an operation on integers with no integer in the program"));
         };
         let shape = row.shape(signed);
@@ -990,7 +852,6 @@ impl Externs {
                 };
                 agree(to.is_integer() && widths.contains(&to))?;
                 return Ok(Kind::Convert {
-                    x: first,
                     from: ty,
                     signed,
                     to,
@@ -999,42 +860,27 @@ impl Externs {
             let (answer, to) = ask.answer_of_an_integer()?;
             agree(widths.contains(&to))?;
             return Ok(Kind::ConvertChecked {
-                x: first,
                 from: (ty, signed),
                 to: (to, to_signed),
                 checked: self.checked_of(ask, to)?,
                 answer,
             });
         }
-        let &[(second, _, _)] = rest else {
+        let &[second] = rest else {
             return Err(ask.internal("an operation on integers that does not take two of them"));
         };
-        agree(
-            rest.iter()
-                .all(|(_, sign, width)| (*sign, *width) == (signed, ty))
-                && signs == [signed]
-                && widths == [ty],
-        )?;
+        agree(second == (signed, ty) && signs == [signed] && widths == [ty])?;
         Ok(match shape {
-            IntegerShape::Op(op) => Kind::Int {
-                op,
-                ty,
-                a: first,
-                b: second,
-            },
+            IntegerShape::Op(op) => Kind::Int { op, ty },
             IntegerShape::Compare(op) => Kind::IntCompare {
                 op,
                 ty,
-                a: first,
-                b: second,
                 dec: ask.decision()?,
             },
             IntegerShape::Checked(op) => Kind::IntChecked {
                 op,
                 signed,
                 ty,
-                a: first,
-                b: second,
                 checked: self.checked_of(ask, ty)?,
                 answer: ask.answer(ty)?,
             },
@@ -1051,7 +897,7 @@ impl Externs {
         let state = ask.leaves_of(&state_ty)?;
         let state_lay = ask.sized_lay(ask.call.depth, &state_ty)?;
         let state_paths = ask.cell_paths(state_lay.as_ref())?;
-        let code = ask.code_of(3)?;
+        let code = ask.code_of_run()?;
         // What `run` takes in the program is the state: its thread is
         // erased, and its `Host` and its `RootMask` are tokens.
         if code.params != state {
@@ -1118,8 +964,6 @@ impl Externs {
             }
         };
         Ok(Spawn {
-            state: 2,
-            run: 3,
             block,
             run_field,
             state_field,
@@ -1163,7 +1007,7 @@ impl Externs {
         let name = (ask.names)(name);
         let mut params = Vec::new();
         let mut ctypes = Vec::new();
-        for (index, arg) in ask.call.args.iter().enumerate() {
+        for (operand, (_, arg)) in in_program(ask.call.args).enumerate() {
             if !arg.presence.exists() {
                 continue;
             }
@@ -1171,7 +1015,7 @@ impl Externs {
                 continue;
             };
             ctypes.push(ctype);
-            params.push((index, ctype));
+            params.push((operand, ctype));
         }
         let result = ask.ctype(ask.call.result)?;
         let symbol = self.declare(ask, &name, ctypes, result)?;
@@ -1405,7 +1249,7 @@ fn build_entry(ask: &mut Ask<'_, '_>, entry: &Entry) -> Result<FuncId, LowerErro
     let mut out = Emit {
         program: builder.program(),
         body: &mut body,
-        args: &[],
+        operands: Vec::new(),
         origin,
     };
     let run_at = out.value(Op::FieldAddr {
@@ -1453,6 +1297,14 @@ fn type_name_taken(builder: &Builder, name: &str) -> bool {
     let program = builder.program();
     program.variants.iter().any(|variant| variant.name == name)
         || program.layouts.iter().any(|layout| layout.name == name)
+}
+
+/// The binders of a call that are in the program, with the number of each
+/// among all its binders: the operands of a row, in order.
+fn in_program(args: &[ExternArg]) -> impl Iterator<Item = (usize, &ExternArg)> {
+    args.iter()
+        .enumerate()
+        .filter(|(_, arg)| arg.presence != Presence::Erased)
 }
 
 /// What planning one call reads.
@@ -1539,15 +1391,13 @@ impl Ask<'_, '_> {
         }
     }
 
-    /// What the function value in argument `index` takes and gives back in
-    /// the program, as a call through it is lowered, and what a cell of its
-    /// result holds.
-    fn code_of(&mut self, index: usize) -> Result<Code, LowerError> {
-        let ty = self
-            .call
-            .args
-            .get(index)
-            .map(|arg| arg.ty.clone())
+    /// What the function a thread runs, the last operand of `spawn`, takes
+    /// and gives back in the program, as a call through it is lowered, and
+    /// what a cell of its result holds.
+    fn code_of_run(&mut self) -> Result<Code, LowerError> {
+        let ty = in_program(self.call.args)
+            .last()
+            .map(|(_, arg)| arg.ty.clone())
             .ok_or_else(|| self.internal("an argument of an extern is missing"))?;
         let forced = force(self.cx, ty)
             .map_err(|_| self.internal("an argument of an extern whose type is no type"))?;
@@ -1621,42 +1471,28 @@ impl Ask<'_, '_> {
         }
     }
 
-    /// A read of a cell of `T` at the address in argument `at`, or at cell
-    /// `index` of the array there. `volatile` says the cell is a register of
-    /// the hardware.
-    fn load(
-        &mut self,
-        at: usize,
-        index: Option<usize>,
-        volatile: bool,
-    ) -> Result<Kind, LowerError> {
+    /// A read of a cell of `T` at the address of the first operand, or,
+    /// when `indexed`, at the cell of the array there that the second
+    /// operand names. `volatile` says the cell is a register of the
+    /// hardware.
+    fn load(&mut self, indexed: bool, volatile: bool) -> Result<Kind, LowerError> {
         let of = self.cell_lay()?;
         let paths = self.cell_paths(of.as_ref())?;
         Ok(Kind::Load {
-            at,
-            index,
+            indexed,
             of,
             paths,
             volatile,
         })
     }
 
-    /// A write of argument `value` into a cell of `T` at the address in
-    /// argument `at`, or at cell `index` of the array there. `volatile` says
-    /// the cell is a register of the hardware.
-    fn store(
-        &mut self,
-        at: usize,
-        index: Option<usize>,
-        value: usize,
-        volatile: bool,
-    ) -> Result<Kind, LowerError> {
+    /// A write of the last operand into a cell of `T`, found as a read
+    /// finds it.
+    fn store(&mut self, indexed: bool, volatile: bool) -> Result<Kind, LowerError> {
         let of = self.cell_lay()?;
         let paths = self.cell_paths(of.as_ref())?;
         Ok(Kind::Store {
-            at,
-            index,
-            value,
+            indexed,
             of,
             paths,
             volatile,
@@ -1685,58 +1521,62 @@ impl Ask<'_, '_> {
         }
     }
 
-    /// The order a key of the call names: a constructor of `Order` of
-    /// `atomic.lus`, closed at every instance (`lang.md` 2.15 and 4.10). The
-    /// checker refuses an order its instruction does not admit, so one that
-    /// reaches here is a defect.
-    fn order(&mut self, index: usize, admits: fn(Order) -> bool) -> Result<Order, LowerError> {
-        let value = self
-            .call
-            .args
-            .get(index)
-            .and_then(|arg| arg.value.clone())
-            .ok_or_else(|| self.internal("the order of an atomic instruction is not given"))?;
-        let forced = force(self.cx, value)
-            .map_err(|_| self.internal("the order of an atomic instruction is no value"))?;
-        let Value::Ctor(ctor, fields) = forced else {
-            return Err(
-                self.internal("the order of an atomic instruction is not closed at its instance")
-            );
-        };
-        let name = self
-            .cx
-            .signature()
-            .ctor(ctor)
-            .map(|decl| (self.names)(decl.name))
-            .ok_or_else(|| self.internal("an order names a constructor the signature lacks"))?;
-        let order = match name.as_str() {
-            "Relaxed" => Order::Relaxed,
-            "Acquire" => Order::Acquire,
-            "Release" => Order::Release,
-            "AcquireRelease" => Order::AcquireRelease,
-            "Sequential" => Order::Sequential,
-            _ => return Err(self.internal("the order of an atomic instruction is no `Order`")),
-        };
-        if !fields.is_empty() || !admits(order) {
-            return Err(self.internal("an atomic instruction at an order it does not admit"));
+    /// The orders the keys of the call name, in order: each a constructor
+    /// of `Order` of `atomic.lus`, closed at every instance (`lang.md` 2.15
+    /// and 4.10). A key is erased, so no other binder is read.
+    fn orders(&mut self) -> Result<Vec<Order>, LowerError> {
+        let mut orders = Vec::new();
+        for arg in self.call.args {
+            let (Presence::Erased, Some(value)) = (arg.presence, &arg.value) else {
+                continue;
+            };
+            let forced = force(self.cx, value.clone())
+                .map_err(|_| self.internal("a key of an atomic instruction is no value"))?;
+            let Value::Ctor(ctor, fields) = forced else {
+                continue;
+            };
+            let name = self
+                .cx
+                .signature()
+                .ctor(ctor)
+                .map(|decl| (self.names)(decl.name))
+                .ok_or_else(|| self.internal("a key names a constructor the signature lacks"))?;
+            let order = match name.as_str() {
+                "Relaxed" => Order::Relaxed,
+                "Acquire" => Order::Acquire,
+                "Release" => Order::Release,
+                "AcquireRelease" => Order::AcquireRelease,
+                "Sequential" => Order::Sequential,
+                _ => continue,
+            };
+            if !fields.is_empty() {
+                return Err(self.internal("an order with fields"));
+            }
+            orders.push(order);
         }
-        Ok(order)
+        Ok(orders)
     }
 
-    /// The arguments of the call that are integers in the program, in
-    /// order: the number of each, whether its type is signed, and its width.
-    fn integer_operands(&mut self) -> Result<Vec<(usize, bool, Ty)>, LowerError> {
+    /// The error of an atomic instruction whose orders are not those it
+    /// admits. The checker refuses an order its instruction does not
+    /// admit, so one that reaches here is a defect.
+    fn not_admitted(&self) -> LowerError {
+        self.internal("an atomic instruction at an order it does not admit")
+    }
+
+    /// The operands of the call, each an integer: whether its type is
+    /// signed, and its width.
+    fn integer_operands(&mut self) -> Result<Vec<(bool, Ty)>, LowerError> {
         let mut found = Vec::new();
-        for (index, arg) in self.call.args.iter().enumerate() {
-            if arg.presence == Presence::Erased {
-                continue;
-            }
+        for (_, arg) in in_program(self.call.args) {
             let integer = self
                 .leaves
                 .integer_of(self.cx, self.levels, self.names, &arg.ty);
             match integer {
-                Ok(Some((signed, ty))) => found.push((index, signed, ty)),
-                Ok(None) => {}
+                Ok(Some(integer)) => found.push(integer),
+                Ok(None) => {
+                    return Err(self.internal("an operation on integers takes other than integers"));
+                }
                 Err(error) => return Err(self.leaf_error(error, &arg.ty)),
             }
         }
@@ -1874,13 +1714,10 @@ struct Code {
     result_lay: Option<Lay>,
 }
 
-/// The plan of `spawn`.
+/// The plan of `spawn`. Its operands are the state, when it is in the
+/// program, and the function the thread runs.
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct Spawn {
-    /// The argument that is the state.
-    state: usize,
-    /// The argument that is the function the thread runs.
-    run: usize,
     /// The struct of the block of the thread.
     block: LayoutId,
     /// The field of the block that holds the code address.
@@ -1915,23 +1752,19 @@ struct Answer {
 struct Alloc {
     /// What one cell holds, or `None` when it has no size.
     lay: Option<Lay>,
-    /// The argument that counts the cells of an array.
-    count: Option<usize>,
     malloc: SymbolId,
     /// The variant of the test of the address against null.
     test: VariantId,
-    /// The variant of the checked product, for an array.
+    /// The variant of the checked product, for an array, whose one operand
+    /// counts its cells.
     checked: Option<VariantId>,
     answer: Answer,
 }
 
-/// The plan of `resize_array`.
+/// The plan of `resize_array`, whose operands are the block to resize and
+/// the count of the cells it is to hold.
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct Resize {
-    /// The argument that is the block to resize.
-    buf: usize,
-    /// The argument that counts the cells it is to hold.
-    count: usize,
     /// What one cell holds, or `None` when it has no size.
     lay: Option<Lay>,
     /// `malloc`, for a new size of zero bytes.
@@ -1952,31 +1785,28 @@ pub struct Plan {
     origin: Origin,
     /// How many arguments the call has, binders of every mark counted.
     args: usize,
+    /// The binders of the call that are in the program, in order: its
+    /// operands.
+    operands: Vec<usize>,
 }
 
-/// The shapes of the plans. A field that names an argument holds its number
-/// among the binders of the extern.
+/// The shapes of the plans. Each takes the binders in the program as its
+/// operands, in order, as its row says.
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Kind {
     /// Whether two addresses are one.
     Equal {
-        a: usize,
-        b: usize,
         dec: VariantId,
     },
     /// One operation on two integers of a type.
     Int {
         op: IntOp,
         ty: Ty,
-        a: usize,
-        b: usize,
     },
     /// One comparison of two integers of a type.
     IntCompare {
         op: Compare,
         ty: Ty,
-        a: usize,
-        b: usize,
         dec: VariantId,
     },
     /// One checked operation on two integers of a type, then the variant
@@ -1985,14 +1815,11 @@ enum Kind {
         op: CheckedOp,
         signed: bool,
         ty: Ty,
-        a: usize,
-        b: usize,
         checked: VariantId,
         answer: Answer,
     },
     /// The bits of an integer at another width.
     Convert {
-        x: usize,
         from: Ty,
         signed: bool,
         to: Ty,
@@ -2000,61 +1827,47 @@ enum Kind {
     /// The number of an integer at another type, each with its sign, then
     /// the variant of the result type.
     ConvertChecked {
-        x: usize,
         from: (Ty, bool),
         to: (Ty, bool),
         checked: VariantId,
         answer: Answer,
     },
     /// The address given, moved.
-    Same {
-        from: usize,
-    },
+    Same,
     /// The value given, every leaf of it: the same bits at another type.
-    Whole {
-        from: usize,
-    },
+    Whole,
     Alloc(Alloc),
     Resize(Resize),
     Free {
-        ptr: usize,
         free: SymbolId,
     },
+    /// `memmove` of the count, the source and the target.
     MoveArray {
-        src: usize,
-        dst: usize,
-        count: usize,
         lay: Option<Lay>,
         memmove: SymbolId,
     },
     Alloca {
-        count: usize,
         of: Option<Lay>,
     },
     Puts {
-        text: usize,
         puts: SymbolId,
     },
     Exit {
-        status: usize,
         exit: SymbolId,
     },
-    /// A load of each leaf of a cell, at an address or at a cell of the
-    /// array there.
+    /// A load of each leaf of a cell, at an address or, when `indexed`, at
+    /// a cell of the array there.
     Load {
-        at: usize,
-        index: Option<usize>,
+        indexed: bool,
         /// What the cell holds, or `None` when it has no size.
         of: Option<Lay>,
         paths: LeafPaths,
         /// Every load is kept as it is written: the cell is a register.
         volatile: bool,
     },
-    /// A store of each leaf of a value into a cell.
+    /// A store of each leaf of the last operand into a cell.
     Store {
-        at: usize,
-        index: Option<usize>,
-        value: usize,
+        indexed: bool,
         of: Option<Lay>,
         paths: LeafPaths,
         /// Every store is kept as it is written: the cell is a register.
@@ -2062,30 +1875,24 @@ enum Kind {
     },
     /// No instruction: the arguments were computed, and none is used.
     Nothing,
-    /// The address of a cell of an array.
+    /// The address of a cell of an array. When `range` says so, a third
+    /// operand counts the cells of the range that starts there.
     Cell {
-        at: usize,
-        index: usize,
         of: Option<Lay>,
+        range: bool,
     },
     Symbol {
         symbol: SymbolId,
-        /// Each argument that crosses, with its C type.
+        /// Each operand that crosses, with its C type.
         params: Vec<(usize, CType)>,
     },
     AtomicLoad {
-        at: usize,
         order: Order,
     },
     AtomicStore {
-        at: usize,
-        value: usize,
         order: Order,
     },
     AtomicExchange {
-        at: usize,
-        expected: usize,
-        desired: usize,
         success: Order,
         failure: Order,
         dec: VariantId,
@@ -2093,51 +1900,31 @@ enum Kind {
     /// `fetch_add`, or `fetch_sub` when `sub` says so.
     AtomicArith {
         sub: bool,
-        at: usize,
-        by: usize,
         order: Order,
     },
     Fence {
         order: Order,
     },
-    Address {
-        at: usize,
-    },
-    /// The address in `at`, at the number in `number`.
-    WithAddress {
-        at: usize,
-        number: usize,
-    },
-    Expose {
-        at: usize,
-    },
-    FromExposed {
-        number: usize,
-    },
-    ByteOf {
-        number: usize,
-    },
-    NumberOf {
-        byte: usize,
-    },
+    Address,
+    /// The address of the first operand, at the number of the second.
+    WithAddress,
+    Expose,
+    FromExposed,
+    ByteOf,
+    NumberOf,
+    /// `memcpy` of the count, the source and the target.
     CopyBytes {
-        src: usize,
-        dst: usize,
-        count: usize,
         memcpy: SymbolId,
     },
-    /// `freeze_bytes`: the count, the address of the bytes, and the variant
-    /// of the test that ends the loop.
+    /// `freeze_bytes`: the variant of the test that ends the loop over the
+    /// count of bytes at the address.
     FreezeBytes {
-        count: usize,
-        at: usize,
         test: VariantId,
     },
     Spawn(Spawn),
-    /// `join`: the argument that is the handle, the head of the block when
-    /// the result has a size, and where each leaf of the result sits.
+    /// `join`: the head of the block when the result has a size, and where
+    /// each leaf of the result sits.
     Join {
-        thread: usize,
         head: Option<LayoutId>,
         paths: LeafPaths,
         free: SymbolId,
@@ -2159,10 +1946,17 @@ impl Plan {
         if args.len() != self.args {
             return Err(self.internal("a call of an extern with the wrong number of arguments"));
         }
+        let mut operands = Vec::with_capacity(self.operands.len());
+        for index in &self.operands {
+            let leaves = args
+                .get(*index)
+                .ok_or_else(|| self.internal("an argument of an extern is missing"))?;
+            operands.push(leaves.as_slice());
+        }
         let mut out = Emit {
             program,
             body,
-            args,
+            operands,
             origin: self.origin,
         };
         let value = |leaves: Vec<ValueId>| Lowered {
@@ -2171,12 +1965,12 @@ impl Plan {
             ended: false,
         };
         Ok(match &self.kind {
-            Kind::Equal { a, b, dec } => {
-                let (a, b) = (out.one(*a)?, out.one(*b)?);
+            Kind::Equal { dec } => {
+                let [a, b] = out.ones()?;
                 value(out.op(Op::Equal { a, b, dec: *dec })?)
             }
-            Kind::Int { op, ty, a, b } => {
-                let (a, b) = (out.one(*a)?, out.one(*b)?);
+            Kind::Int { op, ty } => {
+                let [a, b] = out.ones()?;
                 value(out.op(Op::Int {
                     op: *op,
                     ty: *ty,
@@ -2184,8 +1978,8 @@ impl Plan {
                     b,
                 })?)
             }
-            Kind::IntCompare { op, ty, a, b, dec } => {
-                let (a, b) = (out.one(*a)?, out.one(*b)?);
+            Kind::IntCompare { op, ty, dec } => {
+                let [a, b] = out.ones()?;
                 value(out.op(Op::IntCompare {
                     op: *op,
                     ty: *ty,
@@ -2198,12 +1992,10 @@ impl Plan {
                 op,
                 signed,
                 ty,
-                a,
-                b,
                 checked,
                 answer,
             } => {
-                let (a, b) = (out.one(*a)?, out.one(*b)?);
+                let [a, b] = out.ones()?;
                 let found = out.value(Op::IntChecked {
                     op: *op,
                     signed: *signed,
@@ -2214,13 +2006,8 @@ impl Plan {
                 })?;
                 out.answer_of(at, found, *ty, *answer)?
             }
-            Kind::Convert {
-                x,
-                from,
-                signed,
-                to,
-            } => {
-                let a = out.one(*x)?;
+            Kind::Convert { from, signed, to } => {
+                let [a] = out.ones()?;
                 value(out.op(Op::Convert {
                     from: *from,
                     signed: *signed,
@@ -2229,13 +2016,12 @@ impl Plan {
                 })?)
             }
             Kind::ConvertChecked {
-                x,
                 from,
                 to,
                 checked,
                 answer,
             } => {
-                let a = out.one(*x)?;
+                let [a] = out.ones()?;
                 let found = out.value(Op::ConvertChecked {
                     from: from.0,
                     from_signed: from.1,
@@ -2246,16 +2032,30 @@ impl Plan {
                 })?;
                 out.answer_of(at, found, to.0, *answer)?
             }
-            Kind::Same { from } => value(vec![out.one(*from)?]),
-            Kind::Whole { from } => value(out.arg(*from)?.to_vec()),
+            Kind::Same => {
+                let [from] = out.ones()?;
+                value(vec![from])
+            }
+            Kind::Whole => {
+                let [from] = out.operands()?;
+                value(from.to_vec())
+            }
             Kind::Load {
-                at: base,
-                index,
+                indexed,
                 of,
                 paths,
                 volatile,
             } => {
-                let cell = out.cell(*base, *index, of.as_ref())?;
+                let cell = match indexed {
+                    true => {
+                        let [base, index] = out.ones()?;
+                        out.cell(base, index, of.as_ref())?
+                    }
+                    false => {
+                        let [base] = out.ones()?;
+                        base
+                    }
+                };
                 let mut leaves = Vec::with_capacity(paths.len());
                 for (path, ty) in paths {
                     let from = out.leaf_address(cell, path)?;
@@ -2269,15 +2069,22 @@ impl Plan {
                 value(leaves)
             }
             Kind::Store {
-                at: base,
-                index,
-                value: written,
+                indexed,
                 of,
                 paths,
                 volatile,
             } => {
-                let cell = out.cell(*base, *index, of.as_ref())?;
-                let leaves = out.arg(*written)?.to_vec();
+                let (cell, leaves) = match indexed {
+                    true => {
+                        let [base, index, written] = out.operands()?;
+                        let (base, index) = (out.only(base)?, out.only(index)?);
+                        (out.cell(base, index, of.as_ref())?, written)
+                    }
+                    false => {
+                        let [base, written] = out.operands()?;
+                        (out.only(base)?, written)
+                    }
+                };
                 if leaves.len() != paths.len() {
                     return Err(
                         out.internal("a value stored with other leaves than its cell holds")
@@ -2287,7 +2094,7 @@ impl Plan {
                     let to = out.leaf_address(cell, path)?;
                     out.op(Op::Store {
                         to,
-                        value: leaf,
+                        value: *leaf,
                         volatile: *volatile,
                         unaligned: is_unaligned(path),
                     })?;
@@ -2295,29 +2102,28 @@ impl Plan {
                 value(Vec::new())
             }
             Kind::Nothing => value(Vec::new()),
-            Kind::Cell {
-                at: base,
-                index,
-                of,
-            } => value(vec![out.cell(*base, Some(*index), of.as_ref())?]),
+            Kind::Cell { of, range } => {
+                let [base, index] = match range {
+                    true => {
+                        let [base, index, _] = out.ones()?;
+                        [base, index]
+                    }
+                    false => out.ones()?,
+                };
+                value(vec![out.cell(base, index, of.as_ref())?])
+            }
             Kind::Alloc(alloc) => out.alloc(at, alloc)?,
             Kind::Resize(resize) => out.resize(at, resize)?,
-            Kind::Free { ptr, free } => {
-                let ptr = out.one(*ptr)?;
+            Kind::Free { free } => {
+                let [ptr] = out.ones()?;
                 out.op(Op::CallSymbol {
                     symbol: *free,
                     args: vec![CArg::Leaf(ptr)],
                 })?;
                 value(Vec::new())
             }
-            Kind::MoveArray {
-                src,
-                dst,
-                count,
-                lay,
-                memmove,
-            } => {
-                let (src, dst, count) = (out.one(*src)?, out.one(*dst)?, out.one(*count)?);
+            Kind::MoveArray { lay, memmove } => {
+                let [count, src, dst] = out.ones()?;
                 // Cells of no size take no byte, and there is nothing to move.
                 if let Some(lay) = lay {
                     let size = out.value(Op::SizeOf(lay.clone()))?;
@@ -2334,8 +2140,8 @@ impl Plan {
                 }
                 value(Vec::new())
             }
-            Kind::Alloca { count, of } => {
-                let count = out.one(*count)?;
+            Kind::Alloca { of } => {
+                let [count] = out.ones()?;
                 // Cells of no size take no byte: an array of none is an
                 // address all the same.
                 let (of, count) = match of {
@@ -2344,16 +2150,16 @@ impl Plan {
                 };
                 value(out.op(Op::Alloca { of, count })?)
             }
-            Kind::Puts { text, puts } => {
-                let text = out.one(*text)?;
+            Kind::Puts { puts } => {
+                let [text] = out.ones()?;
                 out.op(Op::CallSymbol {
                     symbol: *puts,
                     args: vec![CArg::Leaf(text)],
                 })?;
                 value(Vec::new())
             }
-            Kind::Exit { status, exit } => {
-                let status = out.one(*status)?;
+            Kind::Exit { exit } => {
+                let [status] = out.ones()?;
                 out.op(Op::CallSymbol {
                     symbol: *exit,
                     args: vec![CArg::Leaf(status)],
@@ -2367,19 +2173,12 @@ impl Plan {
             }
             Kind::Symbol { symbol, params } => {
                 let mut crossing = Vec::with_capacity(params.len());
-                for (index, ctype) in params {
-                    let leaves = out.arg(*index)?;
+                for (operand, ctype) in params {
+                    let leaves = out.operand(*operand)?;
                     crossing.push(match ctype {
                         CType::Struct(id) => CArg::Struct(*id, leaves.to_vec()),
                         CType::Leaf(_) | CType::Signed(_) | CType::ConstPtr | CType::Int => {
-                            match leaves {
-                                [one] => CArg::Leaf(*one),
-                                _ => {
-                                    return Err(out.internal(
-                                        "an argument of a C symbol has other leaves than its C type",
-                                    ));
-                                }
-                            }
+                            CArg::Leaf(out.only(leaves)?)
                         }
                     });
                 }
@@ -2388,19 +2187,15 @@ impl Plan {
                     args: crossing,
                 })?)
             }
-            Kind::AtomicLoad { at: cell, order } => {
-                let from = out.one(*cell)?;
+            Kind::AtomicLoad { order } => {
+                let [from] = out.ones()?;
                 value(out.op(Op::AtomicLoad {
                     from,
                     order: *order,
                 })?)
             }
-            Kind::AtomicStore {
-                at: cell,
-                value: written,
-                order,
-            } => {
-                let (to, written) = (out.one(*cell)?, out.one(*written)?);
+            Kind::AtomicStore { order } => {
+                let [to, written] = out.ones()?;
                 value(out.op(Op::AtomicStore {
                     to,
                     value: written,
@@ -2408,15 +2203,11 @@ impl Plan {
                 })?)
             }
             Kind::AtomicExchange {
-                at: cell,
-                expected,
-                desired,
                 success,
                 failure,
                 dec,
             } => {
-                let (cell, expected, desired) =
-                    (out.one(*cell)?, out.one(*expected)?, out.one(*desired)?);
+                let [cell, expected, desired] = out.ones()?;
                 value(out.op(Op::AtomicExchange {
                     at: cell,
                     expected,
@@ -2426,13 +2217,8 @@ impl Plan {
                     dec: *dec,
                 })?)
             }
-            Kind::AtomicArith {
-                sub,
-                at: cell,
-                by,
-                order,
-            } => {
-                let (cell, by) = (out.one(*cell)?, out.one(*by)?);
+            Kind::AtomicArith { sub, order } => {
+                let [cell, by] = out.ones()?;
                 let order = *order;
                 value(out.op(match sub {
                     true => Op::AtomicSub {
@@ -2447,13 +2233,16 @@ impl Plan {
                     },
                 })?)
             }
-            Kind::Fence { order } => value(out.op(Op::Fence { order: *order })?),
-            Kind::Address { at: from } => {
-                let of = out.one(*from)?;
+            Kind::Fence { order } => {
+                let [] = out.ones()?;
+                value(out.op(Op::Fence { order: *order })?)
+            }
+            Kind::Address => {
+                let [of] = out.ones()?;
                 value(out.op(Op::Address { of })?)
             }
-            Kind::WithAddress { at: from, number } => {
-                let (base, number) = (out.one(*from)?, out.one(*number)?);
+            Kind::WithAddress => {
+                let [base, number] = out.ones()?;
                 // The difference wraps where the new number is below the old
                 // one, and so does the sum that undoes it.
                 let old = out.value(Op::Address { of: base })?;
@@ -2465,48 +2254,37 @@ impl Plan {
                 })?;
                 value(out.op(Op::Offset { base, by })?)
             }
-            Kind::Expose { at: from } => {
-                let of = out.one(*from)?;
+            Kind::Expose => {
+                let [of] = out.ones()?;
                 value(out.op(Op::Expose { of })?)
             }
-            Kind::FromExposed { number } => {
-                let number = out.one(*number)?;
+            Kind::FromExposed => {
+                let [number] = out.ones()?;
                 value(out.op(Op::FromExposed { number })?)
             }
-            Kind::ByteOf { number } => {
-                let number = out.one(*number)?;
+            Kind::ByteOf => {
+                let [number] = out.ones()?;
                 value(out.op(Op::ByteOf { number })?)
             }
-            Kind::NumberOf { byte } => {
-                let byte = out.one(*byte)?;
+            Kind::NumberOf => {
+                let [byte] = out.ones()?;
                 value(out.op(Op::NumberOf { byte })?)
             }
-            Kind::CopyBytes {
-                src,
-                dst,
-                count,
-                memcpy,
-            } => {
-                let (src, dst, count) = (out.one(*src)?, out.one(*dst)?, out.one(*count)?);
+            Kind::CopyBytes { memcpy } => {
+                let [count, src, dst] = out.ones()?;
                 out.op(Op::CallSymbol {
                     symbol: *memcpy,
                     args: vec![CArg::Leaf(dst), CArg::Leaf(src), CArg::Leaf(count)],
                 })?;
                 value(Vec::new())
             }
-            Kind::FreezeBytes {
-                count,
-                at: bytes,
-                test,
-            } => out.freeze_bytes(at, *count, *bytes, *test)?,
+            Kind::FreezeBytes { test } => {
+                let [count, bytes] = out.ones()?;
+                out.freeze_bytes(at, count, bytes, *test)?
+            }
             Kind::Spawn(spawn) => out.spawn(at, spawn)?,
-            Kind::Join {
-                thread,
-                head,
-                paths,
-                free,
-            } => {
-                let block = out.one(*thread)?;
+            Kind::Join { head, paths, free } => {
+                let [block] = out.ones()?;
                 // The handle is the first word of the block.
                 let handle = out.value(Op::Load {
                     from: block,
@@ -2548,11 +2326,12 @@ impl Plan {
 struct Emit<'f, 'a> {
     program: &'a Program,
     body: &'f mut Body,
-    args: &'a [Vec<ValueId>],
+    /// The leaves of each binder of the call that is in the program.
+    operands: Vec<&'a [ValueId]>,
     origin: Origin,
 }
 
-impl Emit<'_, '_> {
+impl<'a> Emit<'_, 'a> {
     fn internal(&self, what: &'static str) -> LowerError {
         LowerError::Internal {
             origin: self.origin,
@@ -2564,16 +2343,35 @@ impl Emit<'_, '_> {
         self.internal("the runtime IR refused an instruction of an extern")
     }
 
-    fn arg(&self, index: usize) -> Result<&[ValueId], LowerError> {
-        self.args
+    /// The leaves of the operand `index`.
+    fn operand(&self, index: usize) -> Result<&'a [ValueId], LowerError> {
+        self.operands
             .get(index)
-            .map(Vec::as_slice)
+            .copied()
             .ok_or_else(|| self.internal("an argument of an extern is missing"))
     }
 
-    /// The one leaf of an argument.
-    fn one(&self, index: usize) -> Result<ValueId, LowerError> {
-        match self.arg(index)? {
+    /// The leaves of each operand, when the call has `N` of them: the
+    /// binders in the program are those its row takes.
+    fn operands<const N: usize>(&self) -> Result<[&'a [ValueId]; N], LowerError> {
+        <[&[ValueId]; N]>::try_from(self.operands.as_slice()).map_err(|_| {
+            self.internal("a call of an extern with other arguments in the program than its row")
+        })
+    }
+
+    /// The one leaf of each operand, when the call has `N` of them.
+    fn ones<const N: usize>(&self) -> Result<[ValueId; N], LowerError> {
+        let mut ones = Vec::with_capacity(N);
+        for leaves in self.operands::<N>()? {
+            ones.push(self.only(leaves)?);
+        }
+        <[ValueId; N]>::try_from(ones)
+            .map_err(|_| self.internal("an extern has other operands than it was given"))
+    }
+
+    /// The one leaf of an operand.
+    fn only(&self, leaves: &[ValueId]) -> Result<ValueId, LowerError> {
+        match leaves {
             [leaf] => Ok(*leaf),
             _ => Err(self.internal("an argument of an extern is not one leaf")),
         }
@@ -2618,30 +2416,25 @@ impl Emit<'_, '_> {
             .map_err(|error| self.built(error))
     }
 
-    /// The address of the cell an instruction works on: the address in
-    /// argument `at`, or of cell `index` of the array there. The index is in
+    /// The address of cell `index` of the array at `base`. The index is in
     /// bounds, which the call owes; only `slice` may start one past the end
     /// (`lang.md` 2.10).
     fn cell(
         &mut self,
-        at: usize,
-        index: Option<usize>,
+        base: ValueId,
+        index: ValueId,
         of: Option<&Lay>,
     ) -> Result<ValueId, LowerError> {
-        let base = self.one(at)?;
-        match (index, of) {
-            (Some(index), Some(of)) => {
-                let index = self.one(index)?;
-                self.value(Op::ElemAddr {
-                    base,
-                    of: of.clone(),
-                    index,
-                    in_bounds: true,
-                })
-            }
+        match of {
+            Some(of) => self.value(Op::ElemAddr {
+                base,
+                of: of.clone(),
+                index,
+                in_bounds: true,
+            }),
             // A cell of no size takes no byte, so every cell of the array
             // is at its base.
-            _ => Ok(base),
+            None => Ok(base),
         }
     }
 
@@ -2717,11 +2510,10 @@ impl Emit<'_, '_> {
     fn freeze_bytes(
         &mut self,
         at: BlockId,
-        count: usize,
-        bytes: usize,
+        count: ValueId,
+        base: ValueId,
         test: VariantId,
     ) -> Result<Lowered, LowerError> {
-        let (count, base) = (self.one(count)?, self.one(bytes)?);
         let (header, index) = self.block_of_one(Ty::I64)?;
         let (turn, _) = self.block(&[])?;
         let (done, _) = self.block(&[])?;
@@ -2787,8 +2579,13 @@ impl Emit<'_, '_> {
     /// null, or no thread is made and the block is freed, the state comes
     /// back as the error (`lang.md` 4.2).
     fn spawn(&mut self, at: BlockId, plan: &Spawn) -> Result<Lowered, LowerError> {
-        let state = self.arg(plan.state)?.to_vec();
-        let run = self.one(plan.run)?;
+        // A state of a type that is not in the program is no operand.
+        let (state, run) = match self.operands.as_slice() {
+            [state, run] => (state.to_vec(), *run),
+            [run] => (Vec::new(), *run),
+            _ => return Err(self.internal("a thread spawned with other operands than its row")),
+        };
+        let run = self.only(run)?;
         let (got, _) = self.block(&[])?;
         let (undo, _) = self.block(&[])?;
         let (made, _) = self.block(&[])?;
@@ -2937,7 +2734,6 @@ impl Emit<'_, '_> {
     fn alloc(&mut self, at: BlockId, plan: &Alloc) -> Result<Lowered, LowerError> {
         let Alloc {
             lay,
-            count,
             malloc,
             test,
             checked,
@@ -2948,24 +2744,22 @@ impl Emit<'_, '_> {
         let (join, result) = self.block(&[Ty::Variant(answer.variant)])?;
         // The block that calls `malloc`: the block of the call for a cell,
         // and the arm where the product fits for an array.
-        let (call, bytes) = match (count, checked) {
-            (Some(count), Some(checked)) => {
-                let count = self.one(count)?;
+        let (call, bytes) = match checked {
+            Some(checked) => {
+                let [count] = self.ones()?;
                 let (call, bytes) = self.block_of_one(Ty::I64)?;
                 self.at(at)?;
                 self.checked_bytes(lay, count, checked, call, none)?;
                 (call, bytes)
             }
-            (None, _) => {
+            None => {
+                let [] = self.ones()?;
                 self.at(at)?;
                 let size = match lay {
                     Some(lay) => self.value(Op::SizeOf(lay))?,
                     None => self.value(Op::ConstI64(0))?,
                 };
                 (at, size)
-            }
-            (Some(_), None) => {
-                return Err(self.internal("an array allocation with no checked product"));
             }
         };
         self.at(call)?;
@@ -3007,8 +2801,6 @@ impl Emit<'_, '_> {
     /// only once that gave an address.
     fn resize(&mut self, at: BlockId, plan: &Resize) -> Result<Lowered, LowerError> {
         let Resize {
-            buf,
-            count,
             lay,
             malloc,
             realloc,
@@ -3017,7 +2809,7 @@ impl Emit<'_, '_> {
             checked,
             answer,
         } = plan.clone();
-        let (buf, count) = (self.one(buf)?, self.one(count)?);
+        let [buf, count] = self.ones()?;
         let (fits, bytes) = self.block_of_one(Ty::I64)?;
         let (call, _) = self.block(&[])?;
         let (empty, _) = self.block(&[])?;
