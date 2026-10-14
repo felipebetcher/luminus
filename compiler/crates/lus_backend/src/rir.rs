@@ -630,8 +630,11 @@ pub enum CType {
     /// ABI extends an integer narrower than a register by its sign, so the
     /// sign crosses with the type.
     Signed(Ty),
-    /// A pointer C reads through and never writes, `const T *`: the C
-    /// prototype of a `Ref T` (`lang.md` 5). It crosses as a `ptr` leaf.
+    /// A pointer C reads through and never writes, `const void *` or
+    /// `const char *`: a parameter of a fixed C function the backend calls,
+    /// the source of `memmove` and `memcpy` and the text of `puts`. A
+    /// `Ref(T)` in the prototype of an extern is `T *`, a `ptr` leaf
+    /// (`lang.md` 5). It crosses as a `ptr` leaf.
     ConstPtr,
     /// A struct by value, built from its leaves in order.
     Struct(LayoutId),

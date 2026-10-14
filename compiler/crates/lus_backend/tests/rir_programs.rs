@@ -1,16 +1,13 @@
-//! The test programs of `compiler/tests/rir/`.
+//! The test programs of `compiler/tests/rir/`, as files: the folder holds
+//! the programs it should, each reads, prints back to a text that reads as
+//! the same program, starts at a `main` that takes and gives nothing, says
+//! in its first comment what it shows, and has an `NAME.expected` file of
+//! the right shape: the standard output of the program, then a last line
+//! `exit N` with its status. A `NAME.c` beside a program belongs to one.
 //!
-//! Each program is written by hand in the RIR text form that `rir::parse` and
-//! `rir::print` implement, and each has an `NAME.expected` file next to it:
-//! the standard output of the program, then a last line `exit N` with its
-//! status. The emitter that runs them does not exist yet, so what is checked
-//! here is what can be checked without it: every program reads, prints back
-//! to a text that reads as the same program, and has an expected file of the
-//! right shape.
-//!
-//! Each program is also given to the verifier in `rir::verify`, together with
-//! the snapshots of the text form, and every one of them has to come out
-//! clean.
+//! Each program, and each snapshot of the text form, is also given to the
+//! verifier in `rir::verify`, and every one of them has to come out clean.
+//! `interp.rs` runs them by the interpreter, and `run.rs` built by `clang`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
