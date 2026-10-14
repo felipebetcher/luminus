@@ -39,7 +39,6 @@ was refused or accepted wrongly is a test that passes, and
 
 | Piece | Where | After |
 |---|---|---|
-| S4, the search | `lus_elab` (`moves`, `memory`, `tokens`, `facts`) | S1 there |
 | S4, the front | `lus_elab` (the other files), `lus_core` for Tarjan | S1 there |
 | S3. One walk over the formation of a type | `lus_kernel`; `lus_core`, each written apart | S4 there |
 | S2, step 0: six changes that do not depend on each other | `std/`, `lus_core`, `lus_kernel`, `lus_backend` | S1 |
@@ -510,15 +509,13 @@ No change of the language. In each crate, in this order.
   their bodies. A name of the library that is missing is found by a test
   that reads `std/` (d8b6ce71); a run with a part of the library, as the
   fixtures have, stays legal.
-- **The search of the elaborator.**
-  1. The cut, the mend and the pieces of a `Device` are those of an
-     `Access` with one parameter (about 300 to 400 lines).
-  2. `Access` enters the table that serves `Alloc`, `Stake`, `Device` and
-     `Seen` for a split and a join; `Halve` is a `Split` (about 150 to
-     200 lines).
-  3. "Forget" and "open" are kinds of a move: one channel that stops a
-     statement and writes something, not three (about 120 to 180 lines).
-  4. `facts::Declared` repeats six names of `Builtins`.
+- **The search of the elaborator** is done (99d32048 to f636d278): the
+  cut, the mend and the pieces of a `Device` are those of an `Access`;
+  one table splits and joins every token by part, `Halve` a `Split`;
+  "open" and "forget" are kinds of a move. Left: the names of the facts
+  for messages (`Fact::name`, `PairFact::name`) and `memory::gives_back`
+  are written as strings the table of the library has; the access mend
+  has now the limit of 64 nested mends the `Device` mend had.
 - **The front of the elaborator.**
   1. The names a pattern binds are computed in six places, Tarjan's
      components in three, a walk of the syntax tree by hand in ten, `as`
