@@ -3357,20 +3357,6 @@ pub(crate) fn empty_cells(ctx: &mut Ctx, elem: &Value, count: &Value) -> Elab<Va
     applied(ctx, replicate, vec![cell, count.clone(), empty])
 }
 
-/// A content of class `*` that is forgotten in front of the statement that
-/// asks its cell `.Uninit` (`lang.md` 2.10): the token that holds it.
-#[derive(Clone)]
-pub struct Forgetting {
-    /// The local the path of the token starts at.
-    pub root: Lvl,
-    /// The fields of the path, from the local inwards.
-    pub steps: Vec<(u32, Name)>,
-    /// The request that asks.
-    pub at: Origin,
-    /// The error of the request where no statement stands around it.
-    pub otherwise: Diagnostic,
-}
-
 /// The error of a request whose address chose a candidate that something
 /// else keeps from answering.
 pub fn in_the_way(
@@ -3383,10 +3369,15 @@ pub fn in_the_way(
     let loc = ctx.loc(request.origin);
     let name = &request.name;
     match trouble {
-        Trouble::Forget => ElabError::Forget(Box::new(Forgetting {
-            root,
-            steps: steps.to_vec(),
+        Trouble::Forget => ElabError::Move(Box::new(crate::moves::Move {
+            kind: crate::moves::Kind::Forget {
+                token: crate::moves::Token {
+                    root,
+                    steps: steps.to_vec(),
+                },
+            },
             at: request.origin,
+            binder: name.clone(),
             otherwise: Diagnostic::new(
                 codes::NO_ACCESS_HERE,
                 loc,
@@ -3442,20 +3433,25 @@ pub fn in_the_way(
 
 /// Forgets the content of a token in front of what `body` makes: a call of
 /// `forget` of `memory.lus`, which takes the access and gives it back empty
-/// (`lang.md` 2.10 and 4.6).
-pub fn forget(ctx: &mut Ctx, forgetting: &Forgetting, body: Rest<'_>) -> Elab<TermId> {
+/// (`lang.md` 2.10 and 4.6). `made` is the move that asks it.
+pub fn forget(
+    ctx: &mut Ctx,
+    made: &crate::moves::Move,
+    token: &crate::moves::Token,
+    body: Rest<'_>,
+) -> Elab<TermId> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(forget), Some(access)) = (builtins.forget, builtins.access) else {
-        return Err(ElabError::of(forgetting.otherwise.clone()));
+        return Err(ElabError::of(made.otherwise.clone()));
     };
-    let origin = forgetting.at;
-    let Some(local) = ctx.local_at(forgetting.root).cloned() else {
+    let origin = made.at;
+    let Some(local) = ctx.local_at(token.root).cloned() else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let mut term = var(ctx, forgetting.root, origin)?;
-    let mut value = Value::var(forgetting.root);
+    let mut term = var(ctx, token.root, origin)?;
+    let mut value = Value::var(token.root);
     let mut ty = local.ty.clone();
-    for (number, name) in &forgetting.steps {
+    for (number, name) in &token.steps {
         let forced = ctx.force(&ty)?;
         let found = crate::path::fields_of(ctx, &forced, &value)?
             .and_then(|fields| fields.into_iter().find(|field| field.number == *number))

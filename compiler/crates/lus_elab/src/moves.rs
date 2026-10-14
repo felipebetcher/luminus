@@ -110,6 +110,21 @@ pub struct Move {
 /// What a move does.
 #[derive(Clone)]
 pub enum Kind {
+    /// A token in scope is taken apart with the one constructor its type
+    /// leaves, as a pattern binding would: a field of it is what a request
+    /// asks (`lang.md` 4.6).
+    Open {
+        /// The token.
+        token: Token,
+        /// The one constructor that fits.
+        ctor: CtorId,
+    },
+    /// The content of class `*` of a cell that a request asks `.Uninit` is
+    /// forgotten (`lang.md` 2.10): a call of `forget` of `memory.lus`.
+    Forget {
+        /// The access to the cell.
+        token: Token,
+    },
     /// A request whose address is a `match`, or is one by an equation in
     /// scope, is answered under each case of the scrutinee (`lang.md` 4.6).
     Case {
@@ -334,6 +349,8 @@ impl Move {
     fn tokens(&self) -> Vec<&Token> {
         match &self.kind {
             Kind::Cut { token, .. }
+            | Kind::Open { token, .. }
+            | Kind::Forget { token }
             | Kind::Split { token, .. }
             | Kind::Spread { token }
             | Kind::Gather { token }
@@ -391,44 +408,19 @@ fn retried_at(ctx: &mut Ctx, expected: &Value, body: Rest<'_>, moves: u32) -> El
             )
         })
         .collect();
-    let failed = match body(ctx) {
-        Err(failed @ (ElabError::Open(_) | ElabError::Forget(_) | ElabError::Move(_))) => failed,
+    let mut made = match body(ctx) {
+        Err(ElabError::Move(made)) => made,
         other => return other,
     };
     if moves >= MAX_MOVES {
-        let error = match failed {
-            ElabError::Open(opening) => ElabError::of(opening.otherwise),
-            ElabError::Forget(forgetting) => ElabError::of(forgetting.otherwise),
-            ElabError::Move(made) => made.error(),
-            other => other,
-        };
-        return Err(at_the_most_moves(error));
+        return Err(at_the_most_moves(made.error()));
     }
     // The request stands in what is undone, and its place with it: the
     // move is written at the same place of the source.
-    let at = match &failed {
-        ElabError::Open(opening) => Some(ctx.loc(opening.at)),
-        ElabError::Forget(forgetting) => Some(ctx.loc(forgetting.at)),
-        ElabError::Move(made) => Some(ctx.loc(made.at)),
-        _ => None,
-    };
+    let at = ctx.loc(made.at);
     ctx.rewind(checkpoint);
     ctx.changes_back(changes);
-    let failed = match (failed, at) {
-        (ElabError::Open(mut opening), Some(at)) => {
-            opening.at = ctx.origin_of_span(at.span);
-            ElabError::Open(opening)
-        }
-        (ElabError::Forget(mut forgetting), Some(at)) => {
-            forgetting.at = ctx.origin_of_span(at.span);
-            ElabError::Forget(forgetting)
-        }
-        (ElabError::Move(mut made), Some(at)) => {
-            made.at = ctx.origin_of_span(at.span);
-            ElabError::Move(made)
-        }
-        (other, _) => other,
-    };
+    made.at = ctx.origin_of_span(at.span);
     for (node, term, origin) in waiting {
         if let Some(term) = term {
             ctx.cx_mut().store_mut().overwrite(node, term, origin);
@@ -437,14 +429,7 @@ fn retried_at(ctx: &mut Ctx, expected: &Value, body: Rest<'_>, moves: u32) -> El
     // What the move brings into scope is a candidate for a request that
     // waits, too.
     ctx.requests_see_from(ctx.locals_len());
-    let next = moves.saturating_add(1);
-    let mut again = |ctx: &mut Ctx| retried_at(ctx, expected, &mut *body, next);
-    match failed {
-        ElabError::Open(opening) => crate::tokens::open(ctx, &opening, expected, &mut again),
-        ElabError::Forget(forgetting) => crate::memory::forget(ctx, &forgetting, &mut again),
-        ElabError::Move(made) => moved(ctx, *made, expected, body, next),
-        other => Err(other),
-    }
+    moved(ctx, *made, expected, body, moves.saturating_add(1))
 }
 
 /// Writes a move around `body`, which is elaborated again under it.
@@ -456,6 +441,13 @@ fn retried_at(ctx: &mut Ctx, expected: &Value, body: Rest<'_>, moves: u32) -> El
 /// to this scope and not to a statement around it: the mend is undone, the
 /// move is written first, and `body` asks the mend again under it.
 fn moved(ctx: &mut Ctx, made: Move, expected: &Value, body: Rest<'_>, moves: u32) -> Elab<TermId> {
+    // A token taken apart or a content forgotten is written as a pattern
+    // binding or a call is, and the statement is elaborated again under
+    // it as it stands.
+    if let Kind::Open { .. } | Kind::Forget { .. } = made.kind {
+        let mut again = |ctx: &mut Ctx| retried_at(ctx, expected, &mut *body, moves);
+        return write_move(ctx, &made, expected, &mut again);
+    }
     // A token that came into scope inside what was undone is gone: the
     // move stands further in, or nowhere.
     let depth = ctx.depth();
@@ -520,6 +512,8 @@ fn make(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> Elab<Te
 
 fn write_move(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> Elab<TermId> {
     match &made.kind {
+        Kind::Open { token, ctor } => crate::tokens::open(ctx, made, token, *ctor, expected, body),
+        Kind::Forget { token } => crate::memory::forget(ctx, made, token, body),
         Kind::Case { plan } => crate::cases::split_by_case(ctx, made, plan, expected, body),
         Kind::Cut { token, to } => cut(ctx, made, token, to.as_ref(), expected, body),
         Kind::Mend(mended) => mend(ctx, made, mended, 0, expected, body),
@@ -1454,15 +1448,7 @@ fn before(
     let mut again = |ctx: &mut Ctx| mend(ctx, made, mended, next, expected, &mut *body);
     match first {
         First::Mend(inner) => mend(ctx, made, &inner, next, expected, &mut again),
-        First::Forget(token) => {
-            let forgetting = crate::memory::Forgetting {
-                root: token.root,
-                steps: token.steps,
-                at: made.at,
-                otherwise: made.otherwise.clone(),
-            };
-            crate::memory::forget(ctx, &forgetting, &mut again)
-        }
+        First::Forget(token) => crate::memory::forget(ctx, made, &Token::of(&token), &mut again),
     }
 }
 
@@ -2324,15 +2310,7 @@ fn forget_cells(
     // cells are not known one by one, its content is forgotten whole, and
     // the request then finds the array `.Uninit`, which is that many cells
     // that are.
-    let whole = |ctx: &mut Ctx, body: Rest<'_>| {
-        let forgetting = crate::memory::Forgetting {
-            root: token.root,
-            steps: token.steps.clone(),
-            at: made.at,
-            otherwise: made.otherwise.clone(),
-        };
-        crate::memory::forget(ctx, &forgetting, body)
-    };
+    let whole = |ctx: &mut Ctx, body: Rest<'_>| crate::memory::forget(ctx, made, token, body);
     let count = match ctx.force(&parts.1)? {
         Value::Nat(count) => u32::try_from(count).ok(),
         _ => None,

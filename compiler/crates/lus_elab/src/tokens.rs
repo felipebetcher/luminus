@@ -17,8 +17,9 @@
 //! constructor, visible here, or is a tuple type: each `tracked` field is a
 //! request in its turn. Where a token in scope holds what is asked and its
 //! type leaves one constructor, that token is taken apart in front of the
-//! statement, as a pattern binding would ([`Opening`]). Anything else is
-//! LUS4018, or LUS4022 where the constructor is not visible.
+//! statement, as a pattern binding would ([`crate::moves::Kind::Open`]).
+//! Anything else is LUS4018, or LUS4022 where the constructor is not
+//! visible.
 //!
 //! A request is asked where its call ends. One that the tokens in scope do
 //! not settle while its type still mentions an unknown waits for the end of
@@ -102,24 +103,6 @@ pub struct Request {
     /// the request was made start: each is a candidate too. What the call
     /// itself gave, between `limit` and this, is none.
     pub after: Option<usize>,
-}
-
-/// A token in scope that a request needs taken apart: its type leaves
-/// exactly one constructor, by its indices, as rule 5 of `lang.md` 1.3
-/// counts them, and a field of that constructor is what the request asks
-/// (`lang.md` 4.6).
-#[derive(Clone)]
-pub struct Opening {
-    /// The local the path of the token starts at.
-    pub root: Lvl,
-    /// The fields of the path, from the local inwards.
-    pub steps: Vec<(u32, Name)>,
-    /// The one constructor that fits.
-    pub ctor: CtorId,
-    /// The request that asks for it.
-    pub at: Origin,
-    /// The error of the request where nothing opens the token.
-    pub otherwise: Diagnostic,
 }
 
 /// How a value in scope holds what the search looks at.
@@ -2587,11 +2570,16 @@ fn inside_a_token(
             let ElabError::Plain(otherwise) = none else {
                 return Ok(none);
             };
-            return Ok(ElabError::Open(Box::new(Opening {
-                root: whole.at.root,
-                steps: whole.at.steps.clone(),
-                ctor: *only,
+            return Ok(ElabError::Move(Box::new(crate::moves::Move {
+                kind: crate::moves::Kind::Open {
+                    token: crate::moves::Token {
+                        root: whole.at.root,
+                        steps: whole.at.steps.clone(),
+                    },
+                    ctor: *only,
+                },
                 at: request.origin,
+                binder: request.name.clone(),
                 otherwise: *otherwise,
             })));
         }
@@ -2651,25 +2639,21 @@ fn holds_the_former(ctx: &Ctx, ctor: CtorId, asked: &Value, rec: u32) -> bool {
     })
 }
 
-/// Takes a token in scope apart with the one constructor its type leaves,
-/// around what `body` makes: its fields come into scope with no name, and
-/// that is the one use of it, as a pattern binding is (`lang.md` 4.6).
+/// Takes a token in scope apart with the constructor `ctor`, the one its
+/// type leaves, around what `body` makes: its fields come into scope with
+/// no name, and that is the one use of it, as a pattern binding is
+/// (`lang.md` 4.6). `made` is the move that asks it.
 pub fn open(
     ctx: &mut Ctx,
-    opening: &Opening,
+    made: &crate::moves::Move,
+    token: &crate::moves::Token,
+    ctor: CtorId,
     expected: &Value,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
 ) -> Elab<TermId> {
-    let (term, _, ty) = at_path(ctx, opening.root, &opening.steps, opening.at)?;
-    let text = path_text(ctx, opening.root, &opening.steps);
-    crate::matching::open_token(
-        ctx,
-        (term, &ty, &text),
-        opening.ctor,
-        opening.at,
-        expected,
-        body,
-    )
+    let (term, _, ty) = at_path(ctx, token.root, &token.steps, made.at)?;
+    let text = path_text(ctx, token.root, &token.steps);
+    crate::matching::open_token(ctx, (term, &ty, &text), ctor, made.at, expected, body)
 }
 
 /// LUS9006: a request nested in more builds than the checker makes

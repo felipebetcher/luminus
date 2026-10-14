@@ -46,21 +46,11 @@ pub enum ElabError {
     /// The definition mentions something that was not checked, so this one is
     /// not checked either and gives no error (`lang.md` section 8).
     NotChecked(NotCheckedBecause),
-    /// A request for a token that a field of a token in scope answers once
-    /// that token is taken apart (`lang.md` 4.6). The statement it stands in
-    /// is elaborated again under the pattern that opens the token; where no
+    /// A request for a token that a move of the checker answers: a token in
+    /// scope taken apart, a content forgotten, or a cut, a mend, a split or
+    /// a join of the tokens in scope (`lang.md` 4.6). The statement it
+    /// stands in is elaborated again with the move in front of it; where no
     /// statement stands around it, it is the error it carries.
-    Open(Box<crate::tokens::Opening>),
-    /// A request for an access whose cell is asked `.Uninit` and holds a
-    /// content of class `*` (`lang.md` 2.10). The statement it stands in is
-    /// elaborated again with the content forgotten in front of it; where no
-    /// statement stands around it, it is the error it carries.
-    Forget(Box<crate::memory::Forgetting>),
-    /// A request for a token that a move of the checker answers: a cut, a
-    /// mend, a split or a join of the tokens in scope (`lang.md` 4.6). The
-    /// statement it stands in is elaborated again with the move in front
-    /// of it; where no statement stands around it, it is the error it
-    /// carries.
     Move(Box<crate::moves::Move>),
     /// A call that is no term found inside an expression (`lang.md` 2.7).
     /// The statement it stands in is elaborated again with the call bound
@@ -181,8 +171,6 @@ impl Ctx<'_> {
             ElabError::CastFailed(failure) => Some(self.cast_failed(failure)),
             ElabError::Core(error) => Some(core_error(error, at)),
             ElabError::NotChecked(_) => None,
-            ElabError::Open(opening) => Some(opening.otherwise.clone()),
-            ElabError::Forget(forgetting) => Some(forgetting.otherwise.clone()),
             ElabError::Move(made) => Some(made.otherwise.clone()),
             ElabError::Bind(unbound) => Some(unbound.otherwise.clone()),
         }
