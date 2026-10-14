@@ -185,8 +185,7 @@ pub struct Builtins {
     pub int_lt: Option<GlobalId>,
     /// The externs of `machine.lus` the operators stand for, each declared
     /// once for the eight types, in the order of `Operation::ALL`
-    /// (`lang.md` 2.12). A library that declares one of them is read by
-    /// these, and one that declares none by the `u64` externs below.
+    /// (`lang.md` 2.12).
     pub operations: [Option<GlobalId>; 12],
     /// The wrapping forms of `machine.lus`, which give the value modulo
     /// `pow2` of the width: `add_wrap`, `sub_wrap` and `mul_wrap`, in that
@@ -203,22 +202,6 @@ pub struct Builtins {
     /// `eq_ref` of `memory.lus`, what `a == b` stands for on two addresses
     /// (`lang.md` 2.12).
     pub eq_ref: Option<GlobalId>,
-    /// `add_u64` of `machine.lus`, what `a + b` stands for (`lang.md` 2.12).
-    pub add_u64: Option<GlobalId>,
-    /// `sub_u64` of `machine.lus`, what `a - b` stands for.
-    pub sub_u64: Option<GlobalId>,
-    /// `half_u64` of `machine.lus`, what `a / 2` stands for.
-    pub half_u64: Option<GlobalId>,
-    /// `lt_u64` of `machine.lus`, what `a < b` stands for.
-    pub lt_u64: Option<GlobalId>,
-    /// `eq_u64` of `machine.lus`, what `a == b` stands for.
-    pub eq_u64: Option<GlobalId>,
-    /// `succ_u64` of `machine.lus`, which reduces on a literal (`lang.md`
-    /// 2.15).
-    pub succ_u64: Option<GlobalId>,
-    /// `add_u64_checked` of `machine.lus`, which reduces on literals to one
-    /// side of its `Result` (`lang.md` 2.15).
-    pub add_u64_checked: Option<GlobalId>,
     /// The proofs the equations of the machine externs give on literals,
     /// which no term of the program holds (`lang.md` 2.15).
     pub equations: Equations,
@@ -643,14 +626,12 @@ pub struct Builtins {
 /// asserts, as its type is.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub struct Equations {
-    /// `lt_u64(a, b)` is `.Yes` of this when `a < b`.
+    /// `lt` of `a` and `b` is `.Yes` of this when `a < b`.
     pub lt_yes: Option<DecidedId>,
-    /// `lt_u64(a, b)` is `.No` of this when `a >= b`.
+    /// `lt` of `a` and `b` is `.No` of this when `a >= b`.
     pub lt_no: Option<DecidedId>,
-    /// `eq_u64(a, b)` is `.No` of this when `a != b`.
+    /// `eq` of `a` and `b` is `.No` of this when `a != b`.
     pub eq_no: Option<DecidedId>,
-    /// `add_u64_checked(a, b)` is `.Error` of this when the sum does not fit.
-    pub no_room: Option<DecidedId>,
     /// A checked form is `.Error` of its own when what its operator owes does
     /// not hold of the two literals, in the order of `Builtins::checked`
     /// (`lang.md` 2.11).
