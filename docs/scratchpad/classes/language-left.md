@@ -39,7 +39,6 @@ was refused or accepted wrongly is a test that passes, and
 
 | Piece | Where | After |
 |---|---|---|
-| S4, the core: the children of a term; then the closure and the kind of a function type; then the two lists | `lus_core`, read by `lus_elab` | S1 there |
 | S4, the search | `lus_elab` (`moves`, `memory`, `tokens`, `facts`) | S1 there |
 | S4, the front | `lus_elab` (the other files), `lus_core` for Tarjan | S1 there |
 | S3. One walk over the formation of a type | `lus_kernel`; `lus_core`, each written apart | S4 there |
@@ -204,6 +203,9 @@ cure. None is built by itself.
 
 ## E4. `lus_elab`: declarations and patterns
 
+- **2.9.** `passes::in_scope` walks core terms by hand and does not enter
+  an array, a list, a `const` or a form, so a name inside one is not
+  found there. Read.
 - **2.3.** `Guarded(P = Q)`, a type parameter written by name and the
   rest left out, is LUS2020 where it is a some-type:
   `some = function (Q: tracked Type, g: Guarded(P = Q)) -> (g) { };`
@@ -231,6 +233,10 @@ cure. None is built by itself.
 
 ## C. `lus_core`
 
+- **1.2, 2.8.** "May not end" reads the default of a binder in
+  `closed.rs` and not in `ends.rs`, so the two answer differently on a
+  default that mentions a function that may not end. One rule, from the
+  text. Read.
 - **3.3.** The types whose layout is known by name differ: the kernel's
   `table::table` has `array`, `str_type` and `unaligned`, the core's
   `nosize::in_table` has none of them (it reads `Unaligned(T)` by a rule
@@ -496,20 +502,14 @@ No change of the language. In each crate, in this order.
   guard. Nothing it accepts or refuses changed on the tests. Left: the
   type of the name a `Fix` calls itself by is still built by hand in
   `typing.rs` and `class.rs`.
-- **The core.**
-  1. The children of a term, with the binders under each: about 14 files
-     match every form of a term by hand, and `strict.rs` has the function
-     as a private one. Exported, it is read by the elaborator too (about
-     300 to 600 lines).
-  2. Then one closure over "the body mentions" for the four tables that
-     compute one (`ends`, `action`, `closed`, the kinds of `erased`), and
-     one reading of the kind of a function type for the three that walk
-     it (about 150 lines each).
-  3. "The externs that compute" is one list, not three.
-  4. A name of the library that is missing is an error when the library
-     is read, not a rule that does not fire (about 40 sites). A test reads
-     `std/` and finds every name of the table (d8b6ce71); a run with a part
-     of the library, as the fixtures have, stays legal.
+- **The core** is done (9cb80c4c to 4970c5a3): `children.rs` gives the
+  children of a term with their binders, and 14 walks read it; one
+  closure over a group for the four tables a body grows; one reading of a
+  function type (`check/function_type.rs`); the externs that compute are
+  `Builtins::computed`; `nat_op`, `int_op` and `int_sub` are read through
+  their bodies. A name of the library that is missing is found by a test
+  that reads `std/` (d8b6ce71); a run with a part of the library, as the
+  fixtures have, stays legal.
 - **The search of the elaborator.**
   1. The cut, the mend and the pieces of a `Device` are those of an
      `Access` with one parameter (about 300 to 400 lines).
