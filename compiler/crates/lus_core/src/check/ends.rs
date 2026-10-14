@@ -11,11 +11,12 @@
 //! what the rule says, and it is why a mention under a binder, inside a type
 //! or in an argument no caller ever passes counts like any other.
 
+use crate::children::children;
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::ids::{GlobalId, Origin, TelescopeId, TermId};
+use crate::ids::{GlobalId, Origin, TermId};
 use crate::signature::Signature;
 use crate::store::TermStore;
-use crate::term::{Range, Term, Unfold};
+use crate::term::{Term, Unfold};
 
 use super::CheckInfo;
 
@@ -52,7 +53,7 @@ pub fn fill_may_not_end(
             let Some(body) = bodies.get(position).copied().flatten() else {
                 continue;
             };
-            if term_may_not_end(store, info, body)?.is_some() {
+            if term_may_not_end(store, signature, info, body)?.is_some() {
                 set(info, id, true);
                 raised = true;
             }
@@ -77,25 +78,23 @@ pub fn global_may_not_end(info: &CheckInfo, id: GlobalId) -> bool {
 /// LUS5003 points back at.
 pub fn term_may_not_end(
     store: &TermStore,
+    signature: &Signature,
     info: &CheckInfo,
     term: TermId,
 ) -> Result<Option<Origin>, CoreError> {
-    term_may_not_end_at(store, info, term, 0)
+    term_may_not_end_at(store, signature, info, term, 0)
 }
 
 /// The same, counting from a depth a caller already reached. A walk that goes
 /// past `MAX_DEPTH` gives `CoreError::TooDeep` and never a deep stack.
 ///
 /// The order is the order of the source: a node before what is under it, and
-/// the parts of a node as they are written. `Pi` and `Lam` take their binders
-/// and then what is under them; `App` the callee and then its arguments;
-/// `Let` its type, its value and then its body; `Tuple` its type term and then
-/// its fields; `Match` its scrutinee, its motive, its branches in order and
-/// then its catch-all; `Fix` its binders, its result type and then its body;
-/// an array type its element and then its length; a list its element type
-/// and then its items; `Const` the term written and then its value form.
+/// the parts of a node as they are written (`children`). The default of a
+/// binder is not read: it stands at a call that leaves the binder out, and
+/// is read there.
 pub fn term_may_not_end_at(
     store: &TermStore,
+    signature: &Signature,
     info: &CheckInfo,
     term: TermId,
     rec: u32,
@@ -106,117 +105,29 @@ pub fn term_may_not_end_at(
     let next = rec.saturating_add(1);
     let node = store.term(term).ok_or(CoreError::BadId)?;
     match node {
-        Term::Array(elem, len) => in_parts(store, info, &[elem, len], next),
-        Term::List(elem, items) => {
-            if let Some(origin) = term_may_not_end_at(store, info, elem, next)? {
-                return Ok(Some(origin));
-            }
-            in_terms(store, info, items, next)
+        Term::Global(id) if global_may_not_end(info, id) => {
+            return Ok(Some(origin_of(store, term)?));
         }
-        Term::Repeat(elem, item, count) => in_parts(store, info, &[elem, item, count], next),
-        Term::Const(written, value) => in_parts(store, info, &[written, value], next),
-        Term::Form(id) => {
-            let form = store.form(id).ok_or(CoreError::BadId)?;
-            in_parts(store, info, &store.form_parts(form), next)
+        // An `unbounded` loop is the only thing that drops the guarantee
+        // (`lang.md` 2.14), and it stands where it is written, so it comes
+        // before anything inside it.
+        Term::Fix(id) if store.fix_data(id).ok_or(CoreError::BadId)?.unfold == Unfold::Opaque => {
+            return Ok(Some(origin_of(store, term)?));
         }
-        Term::Global(id) => {
-            if global_may_not_end(info, id) {
-                Ok(Some(origin_of(store, term)?))
-            } else {
-                Ok(None)
-            }
+        _ => {}
+    }
+    // A mention in the type of a hypothesis counts as one in any other type
+    // (`lang.md` 2.6, 2.8). A decided hole holds its goal, which is a type
+    // and never runs.
+    for child in children(store, signature, node)? {
+        if child.default {
+            continue;
         }
-        // None of these holds a term that runs. A decided hole holds its
-        // goal, which is a type and never runs.
-        Term::Var(_)
-        | Term::TypeCon(_)
-        | Term::Ctor(_)
-        | Term::Meta(_)
-        | Term::Sort(..)
-        | Term::Nat(_)
-        | Term::Integer(..)
-        | Term::Str(_)
-        | Term::Decided(_) => Ok(None),
-        Term::Pi(telescope, result, _) => {
-            if let Some(origin) = in_telescope(store, info, telescope, next)? {
-                return Ok(Some(origin));
-            }
-            term_may_not_end_at(store, info, result, next)
-        }
-        Term::Lam(telescope, body) => {
-            if let Some(origin) = in_telescope(store, info, telescope, next)? {
-                return Ok(Some(origin));
-            }
-            term_may_not_end_at(store, info, body, next)
-        }
-        Term::App(fun, args) => {
-            if let Some(origin) = term_may_not_end_at(store, info, fun, next)? {
-                return Ok(Some(origin));
-            }
-            in_terms(store, info, args, next)
-        }
-        Term::Let(id) => {
-            let data = store.let_data(id).ok_or(CoreError::BadId)?;
-            for part in [data.ty, data.value, data.body] {
-                if let Some(origin) = term_may_not_end_at(store, info, part, next)? {
-                    return Ok(Some(origin));
-                }
-            }
-            Ok(None)
-        }
-        Term::TupleTy(telescope, _) => in_telescope(store, info, telescope, next),
-        Term::Tuple(ty, fields) => {
-            if let Some(origin) = term_may_not_end_at(store, info, ty, next)? {
-                return Ok(Some(origin));
-            }
-            in_terms(store, info, fields, next)
-        }
-        Term::Proj(base, _, _) => term_may_not_end_at(store, info, base, next),
-        Term::Match(id) => {
-            let data = store.match_data(id).ok_or(CoreError::BadId)?;
-            for part in [data.scrutinee, data.motive] {
-                if let Some(origin) = term_may_not_end_at(store, info, part, next)? {
-                    return Ok(Some(origin));
-                }
-            }
-            let branches = store.branches(data.branches);
-            if count(branches.len()) != data.branches.len() {
-                return Err(CoreError::BadId);
-            }
-            for branch in branches {
-                // A mention in the type of a hypothesis counts as one in any
-                // other type (`lang.md` 2.6, 2.8).
-                if let Some(origin) = in_telescope(store, info, branch.hypotheses, next)? {
-                    return Ok(Some(origin));
-                }
-                if let Some(origin) = term_may_not_end_at(store, info, branch.body, next)? {
-                    return Ok(Some(origin));
-                }
-            }
-            match data.default {
-                Some(body) => term_may_not_end_at(store, info, body, next),
-                None => Ok(None),
-            }
-        }
-        Term::Fix(id) => {
-            let data = store.fix_data(id).ok_or(CoreError::BadId)?;
-            // An `unbounded` loop is the only thing that drops the guarantee
-            // (`lang.md` 2.14), and it stands where it is written, so it comes
-            // before anything inside it.
-            if data.unfold == Unfold::Opaque {
-                return Ok(Some(origin_of(store, term)?));
-            }
-            if let Some(origin) = in_telescope(store, info, data.telescope, next)? {
-                return Ok(Some(origin));
-            }
-            for part in [data.result, data.body] {
-                if let Some(origin) = term_may_not_end_at(store, info, part, next)? {
-                    return Ok(Some(origin));
-                }
-            }
-            Ok(None)
+        if let Some(origin) = term_may_not_end_at(store, signature, info, child.term, next)? {
+            return Ok(Some(origin));
         }
     }
+    Ok(None)
 }
 
 /// The first thing that may not end in a runtime position of a value: what
@@ -350,58 +261,6 @@ pub fn runtime_may_not_end_at(
             runtime_may_not_end_at(store, signature, info, data.body, next)
         }
     }
-}
-
-/// The first one in the types of the binders of a telescope, in order.
-fn in_telescope(
-    store: &TermStore,
-    info: &CheckInfo,
-    telescope: TelescopeId,
-    rec: u32,
-) -> Result<Option<Origin>, CoreError> {
-    let binders = store.telescope(telescope).ok_or(CoreError::BadId)?;
-    for binder in binders {
-        if let Some(origin) = term_may_not_end_at(store, info, binder.ty, rec)? {
-            return Ok(Some(origin));
-        }
-    }
-    Ok(None)
-}
-
-/// The first one in a run of terms, in order.
-fn in_terms(
-    store: &TermStore,
-    info: &CheckInfo,
-    terms: Range<TermId>,
-    rec: u32,
-) -> Result<Option<Origin>, CoreError> {
-    let written = store.terms(terms);
-    // A range the store does not hold gives an empty slice, which would walk
-    // past every term of it in silence.
-    if count(written.len()) != terms.len() {
-        return Err(CoreError::BadId);
-    }
-    for &term in written {
-        if let Some(origin) = term_may_not_end_at(store, info, term, rec)? {
-            return Ok(Some(origin));
-        }
-    }
-    Ok(None)
-}
-
-/// The first one in a list of terms, in order.
-fn in_parts(
-    store: &TermStore,
-    info: &CheckInfo,
-    parts: &[TermId],
-    rec: u32,
-) -> Result<Option<Origin>, CoreError> {
-    for &part in parts {
-        if let Some(origin) = term_may_not_end_at(store, info, part, rec)? {
-            return Ok(Some(origin));
-        }
-    }
-    Ok(None)
 }
 
 /// Where a node stands. A node the store does not hold is a fault of the

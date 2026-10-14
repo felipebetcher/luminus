@@ -30,6 +30,7 @@ use std::collections::BTreeSet;
 
 use super::typing::{Entered, Locals, enter_branch_at, type_of_at};
 use super::{CheckCode, CheckError, Datum};
+use crate::children::{branch_fields, children};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, SavedDefs, eval_at};
 use crate::ids::{FixId, GlobalId, Ix, Lvl, Name, Origin, TelescopeId, TermId};
@@ -958,34 +959,6 @@ impl<'a> Walk<'a> {
         // running once what stands there is done.
         let after = Tail::No(origin);
         match term {
-            // None of the parts of a memory term, and neither part of a
-            // `const`, is in tail position: the term itself runs once they
-            // are done.
-            Term::Array(elem, len) => {
-                self.term(elem, after, next)?;
-                self.term(len, after, next)?;
-            }
-            Term::List(elem, items) => {
-                self.term(elem, after, next)?;
-                for item in self.cx.store().terms(items).to_vec() {
-                    self.term(item, after, next)?;
-                }
-            }
-            Term::Repeat(elem, item, count) => {
-                for part in [elem, item, count] {
-                    self.term(part, after, next)?;
-                }
-            }
-            Term::Const(written, value) => {
-                self.term(written, after, next)?;
-                self.term(value, after, next)?;
-            }
-            Term::Form(form) => {
-                let form = self.cx.store().form(form).ok_or(CoreError::BadId)?;
-                for part in self.cx.store().form_parts(form) {
-                    self.term(part, after, next)?;
-                }
-            }
             Term::Var(ix) => {
                 if let Some(member) = self.var_self(ix) {
                     self.self_name(id, origin, member, tail);
@@ -1061,23 +1034,18 @@ impl<'a> Walk<'a> {
                 self.term(data.body, body_tail, next)?;
                 self.truncate(mark);
             }
-            Term::Tuple(ty, fields) => {
-                self.term(ty, after, next)?;
-                for field in self.cx.store().terms(fields).to_vec() {
-                    self.term(field, after, next)?;
+            // Every other node binds nothing, and none of its parts is in
+            // tail position: the node itself runs once they are done. A
+            // decided hole holds a goal and no call, so there is no
+            // recursion to find in it.
+            // A field is read on its own, as the last thing the walk does,
+            // so that a long chain of fields costs no stack.
+            Term::Proj(base, _, _) => self.term(base, after, next)?,
+            other => {
+                for child in children(self.cx.store(), self.cx.signature(), other)? {
+                    self.term(child.term, after, next)?;
                 }
             }
-            Term::Proj(base, _, _) => self.term(base, after, next)?,
-            // A decided hole holds a goal and no call, so there is no
-            // recursion to find in it.
-            Term::TypeCon(_)
-            | Term::Ctor(_)
-            | Term::Meta(_)
-            | Term::Sort(..)
-            | Term::Nat(_)
-            | Term::Integer(..)
-            | Term::Str(_)
-            | Term::Decided(_) => {}
         }
         Ok(())
     }
@@ -1225,7 +1193,7 @@ impl<'a> Walk<'a> {
         let replayed = self.replay(data, branch, depth);
         let fields = match &replayed {
             Some(entered) => count(entered.fields.len()),
-            None => self.branch_fields(branch)?,
+            None => branch_fields(self.cx.store(), self.cx.signature(), branch)?,
         };
         for _ in 0..fields {
             self.push(field);
@@ -1354,20 +1322,6 @@ impl<'a> Walk<'a> {
         self.cx.truncate_defs(outside.defs);
         if let (Some(locals), Some(len)) = (self.locals.as_mut(), outside.locals) {
             locals.truncate(len);
-        }
-    }
-
-    /// How many binders a branch brings in: the fields of its constructor, or
-    /// for a tuple the names it carries, one for each field (`lang.md` 2.13).
-    fn branch_fields(&self, branch: &BranchData) -> Result<u32, CoreError> {
-        match branch.ctor {
-            Some(ctor) => {
-                let decl = self.cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
-                Ok(self.cx.store().telescope_len(decl.fields))
-            }
-            None => {
-                Ok(u32::try_from(self.cx.store().names(branch.names).len()).unwrap_or(u32::MAX))
-            }
         }
     }
 }

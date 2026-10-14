@@ -44,6 +44,7 @@
 use std::rc::Rc;
 
 use lus_core::check::typing::{Locals, field_type_at, type_of_at};
+use lus_core::children::children;
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, Unfolding, call_is_term, force_at_with};
@@ -52,7 +53,7 @@ use lus_core::ids::{
 };
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote_at};
-use lus_core::term::{Binder, BranchData, Term, Written};
+use lus_core::term::{Binder, Term, Written};
 use lus_core::value::{Elim, Head, UnfoldHead, Value};
 
 use crate::closure::{Closure, Node, Reason, Shape, Step};
@@ -713,162 +714,27 @@ fn index_of(under: usize, at: usize) -> u32 {
 }
 
 /// Whether a term mentions the variable at a de Bruijn index. A binder the term
-/// carries moves the index along with it.
+/// carries moves the index along with it. The array type and the two list
+/// values of `lang.md` 2.10 and 2.11 bind nothing, so the result
+/// `Ref(Array(T, count))` of `at_offset` mentions `T` and `count` and not
+/// `from`, where congruence is then taken (`lang.md` 3.2). The goal of a
+/// decided hole is closed (`lang.md` 3.1), so it mentions nothing of the
+/// scope it stands in. A default is not read: conversion does not read it.
 fn mentions(cx: &Cx, term: TermId, ix: u32, rec: u32) -> Result<bool, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
     let next = rec.saturating_add(1);
     let node = cx.store().term(term).ok_or(CoreError::BadId)?;
-    match node {
-        Term::Var(found) => Ok(found.0 == ix),
-        // The array type and the two list values of `lang.md` 2.10 and 2.11
-        // bind nothing: each mentions what its parts do. So the result
-        // `Ref(Array(T, count))` of `at_offset` mentions `T` and `count`
-        // and not `from`, where congruence is then taken (`lang.md` 3.2).
-        Term::Array(elem, len) => mentions_any(cx, &[elem, len], ix, next),
-        Term::List(elem, items) => {
-            if mentions(cx, elem, ix, next)? {
-                return Ok(true);
-            }
-            mentions_any(cx, cx.store().terms(items), ix, next)
-        }
-        Term::Repeat(elem, item, count) => mentions_any(cx, &[elem, item, count], ix, next),
-        // A `const` mentions what its term or its value form does (`lang.md`
-        // 2.15).
-        Term::Const(written, value) => mentions_any(cx, &[written, value], ix, next),
-        // A built-in form of memory binds nothing: it mentions what its
-        // parts do (`lang.md` 2.10).
-        Term::Form(id) => {
-            let form = cx.store().form(id).ok_or(CoreError::BadId)?;
-            mentions_any(cx, &cx.store().form_parts(form), ix, next)
-        }
-        // The goal of a decided hole is closed (`lang.md` 3.1), so it mentions
-        // nothing of the scope it stands in.
-        Term::Global(_)
-        | Term::TypeCon(_)
-        | Term::Ctor(_)
-        | Term::Meta(_)
-        | Term::Sort(..)
-        | Term::Nat(_)
-        | Term::Integer(..)
-        | Term::Str(_)
-        | Term::Decided(_) => Ok(false),
-        Term::Pi(telescope, body, _) | Term::Lam(telescope, body) => {
-            if mentions_telescope(cx, telescope, ix, next)? {
-                return Ok(true);
-            }
-            let len = cx.store().telescope_len(telescope);
-            mentions(cx, body, ix.saturating_add(len), next)
-        }
-        Term::TupleTy(telescope, _) => mentions_telescope(cx, telescope, ix, next),
-        Term::App(fun, args) => {
-            if mentions(cx, fun, ix, next)? {
-                return Ok(true);
-            }
-            mentions_any(cx, cx.store().terms(args), ix, next)
-        }
-        Term::Tuple(ty, fields) => {
-            if mentions(cx, ty, ix, next)? {
-                return Ok(true);
-            }
-            mentions_any(cx, cx.store().terms(fields), ix, next)
-        }
-        Term::Proj(base, _, _) => mentions(cx, base, ix, next),
-        Term::Let(id) => {
-            let data = cx.store().let_data(id).ok_or(CoreError::BadId)?;
-            if mentions(cx, data.ty, ix, next)? || mentions(cx, data.value, ix, next)? {
-                return Ok(true);
-            }
-            mentions(cx, data.body, ix.saturating_add(1), next)
-        }
-        Term::Match(id) => {
-            let data = cx.store().match_data(id).ok_or(CoreError::BadId)?;
-            if mentions(cx, data.scrutinee, ix, next)? {
-                return Ok(true);
-            }
-            if mentions(cx, data.motive, ix.saturating_add(1), next)? {
-                return Ok(true);
-            }
-            for branch in cx.store().branches(data.branches).to_vec() {
-                // The hypotheses stand under the fields, and the body under
-                // both (`lang.md` 2.6).
-                let fields = branch_binders(cx, &branch)?;
-                let under_fields = ix.saturating_add(fields);
-                if mentions_telescope(cx, branch.hypotheses, under_fields, next)? {
-                    return Ok(true);
-                }
-                let hypotheses = cx.store().telescope_len(branch.hypotheses);
-                let bound = under_fields.saturating_add(hypotheses);
-                if mentions(cx, branch.body, bound, next)? {
-                    return Ok(true);
-                }
-            }
-            match data.default {
-                Some(body) => mentions(cx, body, ix, next),
-                None => Ok(false),
-            }
-        }
-        Term::Fix(id) => {
-            let data = cx.store().fix_data(id).ok_or(CoreError::BadId)?;
-            if mentions_telescope(cx, data.telescope, ix, next)? {
-                return Ok(true);
-            }
-            let len = cx.store().telescope_len(data.telescope);
-            if mentions(cx, data.result, ix.saturating_add(len), next)? {
-                return Ok(true);
-            }
-            // The body stands under the binders and then the function itself.
-            mentions(
-                cx,
-                data.body,
-                ix.saturating_add(len).saturating_add(1),
-                next,
-            )
-        }
+    if let Term::Var(found) = node {
+        return Ok(found.0 == ix);
     }
-}
-
-/// Whether any of a list of terms mentions the variable.
-fn mentions_any(cx: &Cx, terms: &[TermId], ix: u32, rec: u32) -> Result<bool, CoreError> {
-    for term in terms {
-        if mentions(cx, *term, ix, rec)? {
+    for child in children(cx.store(), cx.signature(), node)? {
+        if !child.default && mentions(cx, child.term, ix.saturating_add(child.binders), next)? {
             return Ok(true);
         }
     }
     Ok(false)
-}
-
-/// Whether any binder's type of a telescope mentions the variable. The type of
-/// binder `k` is under the `k` binders before it.
-fn mentions_telescope(
-    cx: &Cx,
-    telescope: TelescopeId,
-    ix: u32,
-    rec: u32,
-) -> Result<bool, CoreError> {
-    let types = telescope_types(cx, telescope)?;
-    for (step, ty) in types.iter().enumerate() {
-        let moved = ix.saturating_add(u32::try_from(step).unwrap_or(u32::MAX));
-        if mentions(cx, *ty, moved, rec)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// How many fields a branch binds: the fields its constructor declares, or,
-/// for the branch of a tuple, the names the pattern wrote. Its hypotheses
-/// come after these.
-fn branch_binders(cx: &Cx, branch: &BranchData) -> Result<u32, CoreError> {
-    match branch.ctor {
-        Some(ctor) => cx
-            .signature()
-            .ctor(ctor)
-            .map(|decl| cx.store().telescope_len(decl.fields))
-            .ok_or(CoreError::BadId),
-        None => Ok(u32::try_from(cx.store().names(branch.names).len()).unwrap_or(u32::MAX)),
-    }
 }
 
 // ---- the reasons the caller gave ---------------------------------------------

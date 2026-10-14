@@ -19,6 +19,7 @@
 //! normal form and an open recursive function has none: it answers
 //! `CoreError::TooDeep`. Error messages use `Folded` for that reason.
 
+use crate::children::branch_fields;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::open_telescope;
 use crate::eval::{Cx, apply_spine, close_body, eval_at, force_at};
@@ -387,7 +388,7 @@ fn quote_match(
     let branches: Vec<BranchData> = cx.store().branches(data.branches).to_vec();
     let mut out = Vec::with_capacity(branches.len());
     for branch in branches {
-        let fields = branch_fields(cx, &branch)?;
+        let fields = branch_fields(cx.store(), cx.signature(), &branch)?;
         let mut own = Vec::new();
         let mut level = depth;
         for _ in 0..fields {
@@ -431,26 +432,6 @@ fn quote_match(
         default,
     });
     Ok(add(cx, Term::Match(made)))
-}
-
-/// How many variables a branch binds: the fields its constructor declares, or,
-/// for the branch of a tuple, the names the pattern wrote.
-fn branch_fields(cx: &Cx, branch: &BranchData) -> Result<u32, CoreError> {
-    match branch.ctor {
-        Some(ctor) => cx
-            .signature()
-            .ctor(ctor)
-            .map(|decl| cx.store().telescope_len(decl.fields))
-            // A branch of a constructor nobody declared would be read under the
-            // wrong number of binders.
-            .ok_or(CoreError::BadId),
-        None => Ok(names_len(cx.store().names(branch.names).len())),
-    }
-}
-
-/// A length as a `u32`. A pattern never names more fields than that.
-fn names_len(length: usize) -> u32 {
-    u32::try_from(length).unwrap_or(u32::MAX)
 }
 
 #[cfg(test)]

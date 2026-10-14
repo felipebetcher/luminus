@@ -400,7 +400,15 @@ fn a_decided_hole_always_ends() {
     let mut g = Goals::new();
     let hole = g.hole(1, 2);
     let info = CheckInfo::default();
-    assert_eq!(ok(term_may_not_end(&g.p.b.store, &info, hole)), None);
+    assert_eq!(
+        ok(term_may_not_end(
+            &g.p.b.store,
+            &g.p.b.signature,
+            &info,
+            hole
+        )),
+        None
+    );
 }
 
 #[test]
@@ -420,7 +428,10 @@ fn a_decided_hole_that_holds_a_spinner_in_its_goal_still_ends() {
         may_not_end,
         ..CheckInfo::default()
     };
-    assert_eq!(ok(term_may_not_end(&b.store, &info, hole)), None);
+    assert_eq!(
+        ok(term_may_not_end(&b.store, &b.signature, &info, hole)),
+        None
+    );
 }
 
 #[test]

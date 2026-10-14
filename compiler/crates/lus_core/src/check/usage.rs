@@ -803,7 +803,8 @@ impl<'a> Walk<'a> {
         reads: Reads,
         rec: u32,
     ) -> Result<(), CoreError> {
-        let found = term_may_not_end_at(self.cx.store(), self.info, term, rec)?;
+        let found =
+            term_may_not_end_at(self.cx.store(), self.cx.signature(), self.info, term, rec)?;
         if let Some(origin) = found {
             let at = match origin.is_checker() {
                 true => fallback,

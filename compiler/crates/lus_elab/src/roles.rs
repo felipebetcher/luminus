@@ -9,6 +9,7 @@
 //! result, which it leaves out. A binder with a default is left out or
 //! written by name.
 
+use lus_core::children::children;
 use lus_core::class::{Class4, Locals, class_held_tracked, class_of};
 use lus_core::ids::{Class, Ix, TelescopeId, TermId, TypeConId};
 use lus_core::nat::BigUint;
@@ -361,44 +362,18 @@ fn mentions(ctx: &Ctx, term: TermId, target: u32, depth: u32) -> bool {
     let Some(found) = store.term(term) else {
         return true;
     };
-    let all = |terms: &[TermId]| terms.iter().any(|one| mentions(ctx, *one, target, depth));
-    let under = |telescope: TelescopeId, body: Option<TermId>| {
-        let Some(binders) = store.telescope(telescope) else {
-            return true;
-        };
-        let inside = binders.iter().enumerate().any(|(at, binder)| {
-            let depth = depth.saturating_add(to_u32(at));
-            mentions(ctx, binder.ty, target, depth)
-                || binder
-                    .default
-                    .is_some_and(|default| mentions(ctx, default, target, depth))
-        });
-        let depth = depth.saturating_add(to_u32(binders.len()));
-        inside || body.is_some_and(|body| mentions(ctx, body, target, depth))
-    };
     match found {
         Term::Var(Ix(index)) => index == target.saturating_add(depth),
-        Term::Global(_)
-        | Term::TypeCon(_)
-        | Term::Ctor(_)
-        | Term::Sort(..)
-        | Term::Nat(_)
-        | Term::Integer(..)
-        | Term::Str(_) => false,
-        Term::App(head, args) => mentions(ctx, head, target, depth) || all(store.terms(args)),
-        Term::Pi(telescope, result, _) => under(telescope, Some(result)),
-        Term::Lam(telescope, body) => under(telescope, Some(body)),
-        Term::TupleTy(telescope, _) => under(telescope, None),
-        Term::Tuple(ty, fields) => mentions(ctx, ty, target, depth) || all(store.terms(fields)),
-        Term::Proj(base, _, _) => mentions(ctx, base, target, depth),
-        Term::Array(elem, len) => all(&[elem, len]),
-        Term::List(ty, cells) => mentions(ctx, ty, target, depth) || all(store.terms(cells)),
-        Term::Repeat(ty, cell, count) => all(&[ty, cell, count]),
-        Term::Const(written, value) => all(&[written, value]),
         // An unknown the elaborator put in is never looked into, as where
         // a binder is read as implicit.
         Term::Meta(_) => false,
         Term::Let(_) | Term::Match(_) | Term::Fix(_) | Term::Decided(_) | Term::Form(_) => true,
+        _ => match children(store, ctx.cx().signature(), found) {
+            Ok(parts) => parts.iter().any(|child| {
+                mentions(ctx, child.term, target, depth.saturating_add(child.binders))
+            }),
+            Err(_) => true,
+        },
     }
 }
 

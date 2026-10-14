@@ -36,14 +36,15 @@
 use super::CheckInfo;
 use super::erased::{erased_by_type, used_once_under};
 use super::typing::{Locals, field_type_at};
+use crate::children::children;
 use crate::class::{self, Class4, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Code, Cx, close_body, code_given, eval_at, force_at, gives_a_new_value};
 use crate::eval::{open_telescope, project_at};
-use crate::ids::{GlobalId, Lvl, Name, Origin, TelescopeId, TermId};
+use crate::ids::{GlobalId, Lvl, Name, Origin, TermId};
 use crate::signature::{GlobalKind, Signature};
 use crate::store::TermStore;
-use crate::term::{Binder, Form, PiClass, Range, Term, Written};
+use crate::term::{Form, PiClass, Range, Term, Written};
 use crate::value::{Env, Value};
 
 // ---- the table ---------------------------------------------------------------
@@ -461,34 +462,19 @@ impl Scan<'_> {
             return Err(CoreError::TooDeep);
         }
         let next = rec.saturating_add(1);
-        match self.cx.store().term(term).ok_or(CoreError::BadId)? {
-            Term::Var(_)
-            | Term::Global(_)
-            | Term::TypeCon(_)
-            | Term::Ctor(_)
-            | Term::Meta(_)
-            | Term::Sort(..)
-            | Term::Nat(_)
-            | Term::Integer(..)
-            | Term::Str(_)
-            | Term::Decided(_) => Ok(None),
-            Term::Pi(telescope, body, _) | Term::Lam(telescope, body) => {
-                self.under(telescope, &[body], next)
-            }
-            Term::TupleTy(telescope, _) => self.under(telescope, &[], next),
+        let node = self.cx.store().term(term).ok_or(CoreError::BadId)?;
+        match node {
             Term::App(fun, args) => {
                 if let Some(found) = self.call(term, fun, args, next)? {
                     return Ok(Some(found));
                 }
-                if let Some(found) = self.term(fun, next)? {
-                    return Ok(Some(found));
-                }
-                self.terms(args, next)
             }
             Term::Let(id) => {
                 let data = self.cx.store().let_data(id).ok_or(CoreError::BadId)?;
-                if let Some(found) = self.parts(&[data.ty, data.value], next)? {
-                    return Ok(Some(found));
+                for part in [data.ty, data.value] {
+                    if let Some(found) = self.term(part, next)? {
+                        return Ok(Some(found));
+                    }
                 }
                 let (inner, env) = (self.inner, self.env.clone());
                 // The binding is transparent here: its value is what the
@@ -498,32 +484,8 @@ impl Scan<'_> {
                 self.inner = self.inner.saturating_add(1);
                 let found = self.term(data.body, next);
                 self.leave(inner, env);
-                found
+                return found;
             }
-            Term::Tuple(ty, fields) => {
-                if let Some(found) = self.term(ty, next)? {
-                    return Ok(Some(found));
-                }
-                self.terms(fields, next)
-            }
-            Term::Proj(base, _, _) => self.term(base, next),
-            Term::Match(id) => self.matching(id, next),
-            Term::Fix(id) => {
-                let data = self.cx.store().fix_data(id).ok_or(CoreError::BadId)?;
-                let (inner, env) = (self.inner, self.env.clone());
-                let found = self.fix(data.telescope, data.result, data.body, next);
-                self.leave(inner, env);
-                found
-            }
-            Term::Array(elem, len) => self.parts(&[elem, len], next),
-            Term::List(elem, items) => {
-                if let Some(found) = self.term(elem, next)? {
-                    return Ok(Some(found));
-                }
-                self.terms(items, next)
-            }
-            Term::Repeat(elem, item, count) => self.parts(&[elem, item, count], next),
-            Term::Const(written, value) => self.parts(&[written, value], next),
             Term::Form(id) => {
                 let form = self.cx.store().form(id).ok_or(CoreError::BadId)?;
                 if form.acts() {
@@ -533,122 +495,27 @@ impl Scan<'_> {
                         callee: None,
                     }));
                 }
-                let parts = self.cx.store().form_parts(form);
-                self.parts(&parts, next)
             }
+            _ => {}
         }
-    }
-
-    /// A list of terms, in order.
-    fn parts(&mut self, parts: &[TermId], rec: u32) -> Result<Option<NoTerm>, CoreError> {
-        for part in parts {
-            if let Some(found) = self.term(*part, rec)? {
-                return Ok(Some(found));
-            }
-        }
-        Ok(None)
-    }
-
-    /// A run of terms, in order.
-    fn terms(&mut self, terms: Range<TermId>, rec: u32) -> Result<Option<NoTerm>, CoreError> {
-        let parts = self.cx.store().terms(terms).to_vec();
-        self.parts(&parts, rec)
-    }
-
-    /// The types of the binders of a telescope, each under the ones before
-    /// it, and then what stands under all of them.
-    fn under(
-        &mut self,
-        telescope: TelescopeId,
-        bodies: &[TermId],
-        rec: u32,
-    ) -> Result<Option<NoTerm>, CoreError> {
+        // Every binder a node brings stands for itself. The default of a
+        // binder is not read: it stands at a call that leaves the binder
+        // out, and is read there.
         let (inner, env) = (self.inner, self.env.clone());
-        let found = self.binders(telescope, rec).and_then(|found| match found {
-            Some(found) => Ok(Some(found)),
-            None => self.parts(bodies, rec),
-        });
-        self.leave(inner, env);
-        found
-    }
-
-    /// Goes under the binders of a telescope, reading the type of each on
-    /// the way. The caller leaves them.
-    fn binders(&mut self, telescope: TelescopeId, rec: u32) -> Result<Option<NoTerm>, CoreError> {
-        let binders: Vec<Binder> = self
-            .cx
-            .store()
-            .telescope(telescope)
-            .ok_or(CoreError::BadId)?
-            .to_vec();
-        for binder in binders {
-            if let Some(found) = self.term(binder.ty, rec)? {
-                return Ok(Some(found));
+        for child in children(self.cx.store(), self.cx.signature(), node)? {
+            if child.default {
+                continue;
             }
-            self.push();
-        }
-        Ok(None)
-    }
-
-    /// A local function: its binders, its result under them, then its body
-    /// under them and its own name.
-    fn fix(
-        &mut self,
-        telescope: TelescopeId,
-        result: TermId,
-        body: TermId,
-        rec: u32,
-    ) -> Result<Option<NoTerm>, CoreError> {
-        if let Some(found) = self.binders(telescope, rec)? {
-            return Ok(Some(found));
-        }
-        if let Some(found) = self.term(result, rec)? {
-            return Ok(Some(found));
-        }
-        self.push();
-        self.term(body, rec)
-    }
-
-    /// A `match`: its scrutinee, its motive under the scrutinee, each branch
-    /// under its fields and its hypotheses, then its catch-all.
-    fn matching(&mut self, id: crate::ids::MatchId, rec: u32) -> Result<Option<NoTerm>, CoreError> {
-        let data = self.cx.store().match_data(id).ok_or(CoreError::BadId)?;
-        if let Some(found) = self.term(data.scrutinee, rec)? {
-            return Ok(Some(found));
-        }
-        let (inner, env) = (self.inner, self.env.clone());
-        self.push();
-        let found = self.term(data.motive, rec);
-        self.leave(inner, env.clone());
-        if let Some(found) = found? {
-            return Ok(Some(found));
-        }
-        for branch in self.cx.store().branches(data.branches).to_vec() {
-            let fields = match branch.ctor {
-                Some(ctor) => {
-                    let decl = self.cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
-                    self.cx.store().telescope_len(decl.fields)
-                }
-                None => branch.names.len(),
-            };
-            for _ in 0..fields {
+            for _ in 0..child.binders {
                 self.push();
             }
-            let found = self
-                .binders(branch.hypotheses, rec)
-                .and_then(|found| match found {
-                    Some(found) => Ok(Some(found)),
-                    None => self.term(branch.body, rec),
-                });
+            let found = self.term(child.term, next);
             self.leave(inner, env.clone());
             if let Some(found) = found? {
                 return Ok(Some(found));
             }
         }
-        match data.default {
-            Some(body) => self.term(body, rec),
-            None => Ok(None),
-        }
+        Ok(None)
     }
 
     /// Whether one call is no term.

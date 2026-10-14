@@ -36,6 +36,7 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+use crate::children::{Child, children, push_children};
 use crate::class::{ClassFormula, Locals, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{self, Cx, force, open_telescope, reduce_builtin};
@@ -669,7 +670,7 @@ impl<'c, 's> Run<'c, 's> {
             parts.clear();
             parts.of_term(self.cx, at)?;
             // The first part written is taken up first.
-            todo.extend(parts.terms.iter().rev().map(|&(part, _)| part));
+            todo.extend(parts.terms.iter().rev().map(|child| child.term));
         }
         self.ends.insert(term, found);
         Ok(found)
@@ -1662,10 +1663,8 @@ impl<'c, 's> Run<'c, 's> {
     /// Adds what a lambda captures to `todo`: the value of every variable of
     /// its environment that its binders or its body name.
     fn captures_of_lambda(&mut self, closure: &Closure, todo: &mut Vec<Look>) -> Result<(), Stop> {
-        let mut roots = Vec::new();
-        let count = telescope_parts(self.cx, closure.telescope, 0, &mut roots)?;
-        roots.push((closure.body, count));
-        let free = free_variables(self.cx, roots)?;
+        let lambda = Term::Lam(closure.telescope, closure.body);
+        let free = free_variables(self.cx, roots(self.cx, lambda)?)?;
         for ix in free {
             let value = closure
                 .env
@@ -1684,12 +1683,7 @@ impl<'c, 's> Run<'c, 's> {
         made_in: &Env,
         todo: &mut Vec<Look>,
     ) -> Result<(), Stop> {
-        let data = self.cx.store().fix_data(id).ok_or(CoreError::BadId)?;
-        let mut roots = Vec::new();
-        let count = telescope_parts(self.cx, data.telescope, 0, &mut roots)?;
-        roots.push((data.result, count));
-        roots.push((data.body, count.saturating_add(1)));
-        let free = free_variables(self.cx, roots)?;
+        let free = free_variables(self.cx, roots(self.cx, Term::Fix(id))?)?;
         for ix in free {
             let value = made_in.lookup(crate::ids::Ix(ix)).ok_or(CoreError::BadId)?;
             todo.push(Look::Captured(value.clone()));
@@ -1762,7 +1756,7 @@ enum Look {
 /// index and the binders past the node.
 #[derive(Default)]
 struct Parts {
-    terms: Vec<(TermId, u32)>,
+    terms: Vec<Child>,
     vars: Vec<(u32, u32)>,
 }
 
@@ -1772,120 +1766,16 @@ impl Parts {
         self.vars.clear();
     }
 
-    /// The parts of the node `term`, as the binders of the core stand
-    /// (`term.rs`): a telescope's binder `i` under `i` binders, a body under
-    /// all of them, a `Let` body under one, a branch under its fields and
-    /// hypotheses, a `Fix` body under its binders and the function itself.
+    /// The parts of the node `term`. The goal of a decided hole is closed,
+    /// so it names nothing of the scope.
     fn of_term(&mut self, cx: &Cx, term: TermId) -> Result<(), Stop> {
-        let store = cx.store();
-        let terms = |range| store.terms(range).iter().map(|&part| (part, 0));
-        match store.term(term).ok_or(CoreError::BadId)? {
-            Term::Var(ix) => self.vars.push((ix.0, 0)),
-            Term::Global(_)
-            | Term::TypeCon(_)
-            | Term::Ctor(_)
-            | Term::Meta(_)
-            | Term::Sort(..)
-            | Term::Nat(_)
-            | Term::Integer(..)
-            | Term::Str(_)
-            // The goal of a decided hole is closed.
-            | Term::Decided(_) => {}
-            Term::Pi(telescope, result, _) | Term::Lam(telescope, result) => {
-                let count = telescope_parts(cx, telescope, 0, &mut self.terms)?;
-                self.terms.push((result, count));
-            }
-            Term::App(fun, args) => {
-                self.terms.push((fun, 0));
-                self.terms.extend(terms(args));
-            }
-            Term::Let(id) => {
-                let data = store.let_data(id).ok_or(CoreError::BadId)?;
-                self.terms.push((data.ty, 0));
-                self.terms.push((data.value, 0));
-                self.terms.push((data.body, 1));
-            }
-            Term::TupleTy(telescope, _) => {
-                telescope_parts(cx, telescope, 0, &mut self.terms)?;
-            }
-            Term::Tuple(ty, fields) => {
-                self.terms.push((ty, 0));
-                self.terms.extend(terms(fields));
-            }
-            Term::Proj(base, _, _) => self.terms.push((base, 0)),
-            Term::Match(id) => {
-                let data = store.match_data(id).ok_or(CoreError::BadId)?;
-                self.terms.push((data.scrutinee, 0));
-                self.terms.push((data.motive, 1));
-                for branch in store.branches(data.branches) {
-                    let fields = match branch.ctor {
-                        Some(ctor) => cx
-                            .signature()
-                            .ctor(ctor)
-                            .map(|decl| store.telescope_len(decl.fields))
-                            .ok_or(CoreError::BadId)?,
-                        None => u32::try_from(store.names(branch.names).len()).unwrap_or(u32::MAX),
-                    };
-                    let known = telescope_parts(
-                        cx,
-                        branch.hypotheses,
-                        fields,
-                        &mut self.terms,
-                    )?;
-                    self.terms.push((branch.body, fields.saturating_add(known)));
-                }
-                if let Some(default) = data.default {
-                    self.terms.push((default, 0));
-                }
-            }
-            Term::Fix(id) => {
-                let data = store.fix_data(id).ok_or(CoreError::BadId)?;
-                let count = telescope_parts(cx, data.telescope, 0, &mut self.terms)?;
-                self.terms.push((data.result, count));
-                self.terms.push((data.body, count.saturating_add(1)));
-            }
-            Term::Array(first, second) | Term::Const(first, second) => {
-                self.terms.push((first, 0));
-                self.terms.push((second, 0));
-            }
-            Term::List(elem, items) => {
-                self.terms.push((elem, 0));
-                self.terms.extend(terms(items));
-            }
-            Term::Repeat(elem, item, count) => {
-                self.terms.push((elem, 0));
-                self.terms.push((item, 0));
-                self.terms.push((count, 0));
-            }
-            Term::Form(id) => {
-                let form = store.form(id).ok_or(CoreError::BadId)?;
-                self.terms
-                    .extend(store.form_parts(form).into_iter().map(|part| (part, 0)));
-            }
+        let node = cx.store().term(term).ok_or(CoreError::BadId)?;
+        if let Term::Var(ix) = node {
+            self.vars.push((ix.0, 0));
         }
+        push_children(cx.store(), cx.signature(), node, &mut self.terms)?;
         Ok(())
     }
-}
-
-/// Adds the parts of a telescope that stands under `under` binders past a
-/// node: binder `i`'s type and default under `under + i`. Gives how
-/// many binders it has.
-fn telescope_parts(
-    cx: &Cx,
-    telescope: TelescopeId,
-    under: u32,
-    terms: &mut Vec<(TermId, u32)>,
-) -> Result<u32, Stop> {
-    let binders = cx.store().telescope(telescope).ok_or(CoreError::BadId)?;
-    let mut at = under;
-    for binder in binders {
-        terms.push((binder.ty, at));
-        if let Some(default) = binder.default {
-            terms.push((default, at));
-        }
-        at = at.saturating_add(1);
-    }
-    Ok(at.saturating_sub(under))
 }
 
 /// The variables a term names, by their index where the term stands: the
@@ -1903,34 +1793,20 @@ pub(crate) fn names(cx: &Cx, term: TermId) -> Result<BTreeSet<u32>, CoreError> {
 /// `match` waits on. An entry of the environment that none of them names is
 /// one no branch ever reads.
 pub(crate) fn match_names(cx: &Cx, id: MatchId) -> Result<BTreeSet<u32>, CoreError> {
-    let store = cx.store();
-    let data = store.match_data(id).ok_or(CoreError::BadId)?;
-    let mut roots = vec![(data.motive, 1)];
-    for branch in store.branches(data.branches) {
-        let fields = match branch.ctor {
-            Some(ctor) => cx
-                .signature()
-                .ctor(ctor)
-                .map(|decl| store.telescope_len(decl.fields))
-                .ok_or(CoreError::BadId)?,
-            None => u32::try_from(store.names(branch.names).len()).unwrap_or(u32::MAX),
-        };
-        let known =
-            telescope_parts(cx, branch.hypotheses, fields, &mut roots).map_err(
-                |stop| match stop {
-                    Stop::Core(error) => error,
-                    Stop::CutShort | Stop::Stuck(_) => CoreError::TooDeep,
-                },
-            )?;
-        roots.push((branch.body, fields.saturating_add(known)));
-    }
-    if let Some(default) = data.default {
-        roots.push((default, 0));
-    }
-    free_variables(cx, roots).map_err(|stop| match stop {
+    let parts = roots(cx, Term::Match(id))?;
+    free_variables(cx, parts.into_iter().skip(1).collect()).map_err(|stop| match stop {
         Stop::Core(error) => error,
         Stop::CutShort | Stop::Stuck(_) => CoreError::TooDeep,
     })
+}
+
+/// The terms a node holds, as roots of [`free_variables`].
+fn roots(cx: &Cx, node: Term) -> Result<Vec<(TermId, u32)>, CoreError> {
+    let parts = children(cx.store(), cx.signature(), node)?;
+    Ok(parts
+        .into_iter()
+        .map(|child| (child.term, child.binders))
+        .collect())
 }
 
 /// Every lambda inside a term, the term itself included: its telescope, its
@@ -1959,8 +1835,8 @@ pub(crate) fn lambdas_in(
             Stop::Core(error) => error,
             Stop::CutShort | Stop::Stuck(_) => CoreError::TooDeep,
         })?;
-        for &(part, past) in &parts.terms {
-            todo.push((part, under.saturating_add(past)));
+        for child in &parts.terms {
+            todo.push((child.term, under.saturating_add(child.binders)));
         }
     }
     Ok(found)
@@ -2011,8 +1887,8 @@ pub(crate) fn mentions_outside(
                 }
             }
         }
-        for &(part, past) in &parts.terms {
-            todo.push((part, under.saturating_add(past)));
+        for child in &parts.terms {
+            todo.push((child.term, under.saturating_add(child.binders)));
         }
     }
     Ok(found)
@@ -2093,8 +1969,8 @@ fn free_variables(cx: &Cx, roots: Vec<(TermId, u32)>) -> Result<BTreeSet<u32>, S
         for &(ix, past) in &parts.vars {
             note(ix, under.saturating_add(past), &mut found);
         }
-        for &(part, past) in &parts.terms {
-            todo.push((part, under.saturating_add(past)));
+        for child in &parts.terms {
+            todo.push((child.term, under.saturating_add(child.binders)));
         }
     }
     Ok(found)

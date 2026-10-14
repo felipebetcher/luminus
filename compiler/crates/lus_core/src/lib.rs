@@ -5,6 +5,7 @@
 
 pub mod arith;
 pub mod check;
+pub mod children;
 pub mod class;
 pub mod conv;
 pub mod depth;

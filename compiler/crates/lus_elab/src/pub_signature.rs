@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use lus_core::children::children;
 use lus_core::error::MAX_DEPTH;
 use lus_core::ids::{GlobalId, TelescopeId, TermId, TypeConId};
 use lus_core::term::Term;
@@ -164,8 +165,9 @@ struct Mentioned {
 }
 
 impl Mentioned {
-    /// Everything a term mentions. The walk holds its work in a `Vec`, and
-    /// stops at the depth the checker stops at.
+    /// Everything a term mentions, in the order it is written. The walk
+    /// holds its work in a `Vec`, and stops at the depth the checker stops
+    /// at.
     fn term(&mut self, ctx: &Ctx, term: TermId) {
         let store = ctx.cx().store();
         let mut stack = vec![(term, 0u32)];
@@ -177,20 +179,7 @@ impl Mentioned {
             let Some(node) = store.term(term) else {
                 continue;
             };
-            let mut push = |term: TermId| stack.push((term, next));
             match node {
-                Term::Form(id) => {
-                    if let Some(form) = store.form(id) {
-                        store.form_parts(form).into_iter().for_each(&mut push);
-                    }
-                }
-                // A memory term or a `const` binds nothing, so its parts
-                // are walked as they are.
-                Term::Array(..) | Term::List(..) | Term::Repeat(..) | Term::Const(..) => {
-                    for term in store.flat_parts(node).unwrap_or_default() {
-                        push(term);
-                    }
-                }
                 Term::Global(global) => {
                     if self.seen_globals.insert(global) {
                         self.globals.push(global);
@@ -201,74 +190,16 @@ impl Mentioned {
                         self.types.push(type_con);
                     }
                 }
-                Term::Var(_)
-                | Term::Ctor(_)
-                | Term::Meta(_)
-                | Term::Sort(..)
-                | Term::Nat(_)
-                | Term::Integer(..)
-                | Term::Str(_) => {}
-                Term::App(fun, args) => {
-                    push(fun);
-                    for arg in store.terms(args) {
-                        push(*arg);
-                    }
-                }
-                Term::Pi(telescope, result, _) | Term::Lam(telescope, result) => {
-                    push(result);
-                    for term in telescope_terms(ctx, telescope) {
-                        push(term);
-                    }
-                }
-                Term::TupleTy(telescope, _) => {
-                    for term in telescope_terms(ctx, telescope) {
-                        push(term);
-                    }
-                }
-                Term::Tuple(ty, fields) => {
-                    push(ty);
-                    for field in store.terms(fields) {
-                        push(*field);
-                    }
-                }
-                Term::Proj(base, ..) => push(base),
-                Term::Let(id) => {
-                    if let Some(data) = store.let_data(id) {
-                        push(data.ty);
-                        push(data.value);
-                        push(data.body);
-                    }
-                }
-                Term::Match(id) => {
-                    if let Some(data) = store.match_data(id) {
-                        push(data.scrutinee);
-                        push(data.motive);
-                        if let Some(default) = data.default {
-                            push(default);
-                        }
-                        for branch in store.branches(data.branches) {
-                            push(branch.body);
-                            for term in telescope_terms(ctx, branch.hypotheses) {
-                                push(term);
-                            }
-                        }
-                    }
-                }
-                Term::Fix(id) => {
-                    if let Some(data) = store.fix_data(id) {
-                        push(data.result);
-                        push(data.body);
-                        for term in telescope_terms(ctx, data.telescope) {
-                            push(term);
-                        }
-                    }
-                }
                 Term::Decided(id) => {
                     if let Some(data) = store.decided(id) {
-                        push(data.goal);
+                        stack.push((data.goal, next));
                     }
                 }
+                _ => {}
             }
+            let parts = children(store, ctx.cx().signature(), node).unwrap_or_default();
+            // The first part written is taken up first.
+            stack.extend(parts.iter().rev().map(|child| (child.term, next)));
         }
     }
 

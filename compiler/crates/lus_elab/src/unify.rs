@@ -22,10 +22,11 @@ mod rename;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use lus_core::children::children;
 use lus_core::conv::{Conv, ConvAt, ConvMode, FlexHandler, Step, convert};
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, SavedDefs, Unfolding, close_body, force, force_at_with};
-use lus_core::ids::{FixId, GlobalId, Lvl, MatchId, MetaId, Name, Origin, TelescopeId, TermId};
+use lus_core::ids::{GlobalId, Lvl, MetaId, Name, Origin, TelescopeId, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::meta::MetaMode;
 use lus_core::quote::{QuoteMode, quote};
@@ -790,52 +791,11 @@ fn collect_metas(cx: &Cx, term: TermId, rec: u32, found: &mut Vec<MetaId>) {
         return;
     };
     match node {
-        Term::Form(id) => {
-            let parts = cx.store().form(id).map(|form| cx.store().form_parts(form));
-            for part in parts.unwrap_or_default() {
-                collect_metas(cx, part, next, found);
-            }
-        }
-        // A memory term or a `const` binds nothing, so its parts are read as
-        // they are.
-        Term::Array(..) | Term::List(..) | Term::Repeat(..) | Term::Const(..) => {
-            let parts = cx.store().flat_parts(node).unwrap_or_default();
-            collect_in_terms(cx, &parts, next, found);
-        }
-        Term::Var(_)
-        | Term::Global(_)
-        | Term::TypeCon(_)
-        | Term::Ctor(_)
-        | Term::Sort(..)
-        | Term::Nat(_)
-        | Term::Integer(..)
-        | Term::Str(_) => {}
         Term::Meta(meta) => {
             if !cx.metas().is_solved(meta) {
                 found.push(meta);
             }
         }
-        Term::App(fun, args) => {
-            collect_metas(cx, fun, next, found);
-            collect_in_terms(cx, cx.store().terms(args), next, found);
-        }
-        Term::Pi(telescope, body, _) | Term::Lam(telescope, body) => {
-            collect_in_telescope(cx, telescope, next, found);
-            collect_metas(cx, body, next, found);
-        }
-        Term::Let(id) => {
-            if let Some(data) = cx.store().let_data(id) {
-                collect_metas(cx, data.ty, next, found);
-                collect_metas(cx, data.value, next, found);
-                collect_metas(cx, data.body, next, found);
-            }
-        }
-        Term::TupleTy(telescope, _) => collect_in_telescope(cx, telescope, next, found),
-        Term::Tuple(ty, fields) => {
-            collect_metas(cx, ty, next, found);
-            collect_in_terms(cx, cx.store().terms(fields), next, found);
-        }
-        Term::Proj(base, _, _) => collect_metas(cx, base, next, found),
         // The goal of a decided hole is part of the term it stands for, so an
         // unknown left in the goal is one the equation still waits on.
         Term::Decided(id) => {
@@ -843,54 +803,16 @@ fn collect_metas(cx: &Cx, term: TermId, rec: u32, found: &mut Vec<MetaId>) {
                 collect_metas(cx, data.goal, next, found);
             }
         }
-        Term::Match(id) => collect_in_match(cx, id, next, found),
-        Term::Fix(id) => collect_in_fix(cx, id, next, found),
-    }
-}
-
-/// The same for a list of terms.
-fn collect_in_terms(cx: &Cx, terms: &[TermId], rec: u32, found: &mut Vec<MetaId>) {
-    for &term in terms {
-        collect_metas(cx, term, rec, found);
-    }
-}
-
-/// The same in the types of a telescope's binders.
-fn collect_in_telescope(cx: &Cx, id: TelescopeId, rec: u32, found: &mut Vec<MetaId>) {
-    let Some(binders) = cx.store().telescope(id) else {
-        return;
-    };
-    for ty in binders.iter().map(|binder| binder.ty).collect::<Vec<_>>() {
-        collect_metas(cx, ty, rec, found);
-    }
-}
-
-/// The same in the parts of a `match`.
-fn collect_in_match(cx: &Cx, id: MatchId, rec: u32, found: &mut Vec<MetaId>) {
-    let Some(data) = cx.store().match_data(id) else {
-        return;
-    };
-    collect_metas(cx, data.scrutinee, rec, found);
-    collect_metas(cx, data.motive, rec, found);
-    for branch in cx.store().branches(data.branches).to_vec() {
         // An unknown in the type of a hypothesis is one the equation waits
-        // on too (`lang.md` 2.6).
-        collect_in_telescope(cx, branch.hypotheses, rec, found);
-        collect_metas(cx, branch.body, rec, found);
+        // on too (`lang.md` 2.6). A default is not: conversion does not read
+        // it.
+        _ => {
+            let parts = children(cx.store(), cx.signature(), node).unwrap_or_default();
+            for child in parts.into_iter().filter(|child| !child.default) {
+                collect_metas(cx, child.term, next, found);
+            }
+        }
     }
-    if let Some(body) = data.default {
-        collect_metas(cx, body, rec, found);
-    }
-}
-
-/// The same in the parts of a local function.
-fn collect_in_fix(cx: &Cx, id: FixId, rec: u32, found: &mut Vec<MetaId>) {
-    let Some(data) = cx.store().fix_data(id) else {
-        return;
-    };
-    collect_in_telescope(cx, data.telescope, rec, found);
-    collect_metas(cx, data.result, rec, found);
-    collect_metas(cx, data.body, rec, found);
 }
 
 // ---- the handler -------------------------------------------------------------

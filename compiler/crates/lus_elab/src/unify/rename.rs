@@ -18,6 +18,7 @@
 
 use std::collections::BTreeMap;
 
+use lus_core::children::branch_fields;
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, apply_spine, close_body, eval_at, force_at, open_telescope};
 use lus_core::ids::{FixId, Ix, LetId, Lvl, MatchId, MetaId, Origin, TelescopeId, TermId};
@@ -516,7 +517,7 @@ impl Rename {
         let branches: Vec<BranchData> = cx.store().branches(data.branches).to_vec();
         let mut out = Vec::with_capacity(branches.len());
         for branch in branches {
-            let fields = branch_fields(cx, &branch);
+            let fields = branch_fields(cx.store(), cx.signature(), &branch)?;
             let mut env = made_in.clone();
             let mut level = depth;
             for _ in 0..fields {
@@ -567,19 +568,6 @@ impl Rename {
 /// solution there.
 fn add(cx: &mut Cx, term: Term) -> TermId {
     cx.store_mut().add(term, Origin::CHECKER)
-}
-
-/// How many variables a branch binds: the fields its constructor declares, or,
-/// for the branch of a tuple, the names the pattern wrote. It is the rule
-/// quoting follows, so the two agree on every term.
-fn branch_fields(cx: &Cx, branch: &BranchData) -> u32 {
-    match branch.ctor {
-        Some(ctor) => cx
-            .signature()
-            .ctor(ctor)
-            .map_or(0, |decl| cx.store().telescope_len(decl.fields)),
-        None => count(cx.store().names(branch.names).len()),
-    }
 }
 
 /// A length as a `u32`. A context never holds more variables than that.

@@ -46,6 +46,7 @@
 
 use std::fmt;
 
+use crate::children::branch_fields;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, apply_at, close_body, eval_at, force_at, force_at_with};
 use crate::eval::{OpenBinder, open_telescope};
@@ -1252,9 +1253,9 @@ impl Conversion<'_> {
         for (place, (left_branch, right_branch)) in
             left_branches.iter().zip(right_branches.iter()).enumerate()
         {
-            let fields = self.branch_fields(left_branch)?;
+            let fields = branch_fields(self.cx.store(), self.cx.signature(), left_branch)?;
             if left_branch.ctor != right_branch.ctor
-                || fields != self.branch_fields(right_branch)?
+                || fields != branch_fields(self.cx.store(), self.cx.signature(), right_branch)?
             {
                 return Ok(self.different(here.0, here.1));
             }
@@ -1308,23 +1309,6 @@ impl Conversion<'_> {
             _ => self.different(here.0, here.1),
         };
         Ok(places.add(default).unwrap_or_else(|| places.done()))
-    }
-
-    /// How many variables a branch binds: the fields its constructor declares,
-    /// or, for the branch of a tuple, the names the pattern wrote.
-    ///
-    /// A constructor the signature does not hold is `BadId` and not a branch
-    /// of no fields: with the wrong count both bodies would be read under an
-    /// environment that is short, and two bodies that differ could come out
-    /// equal.
-    fn branch_fields(&self, branch: &BranchData) -> Result<u32, CoreError> {
-        match branch.ctor {
-            Some(ctor) => {
-                let decl = self.cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
-                Ok(self.cx.store().telescope_len(decl.fields))
-            }
-            None => Ok(index(self.cx.store().names(branch.names).len())),
-        }
     }
 
     /// The name a branch gives each of the `fields` it binds: the pattern's

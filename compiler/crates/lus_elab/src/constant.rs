@@ -11,6 +11,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 use lus_core::check::closed::{self, Table};
+use lus_core::children::children;
 use lus_core::class::Class4;
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::ids::{GlobalId, Lvl, Mark, Origin, TermId};
@@ -771,102 +772,25 @@ pub(crate) fn runtime_variable(ctx: &mut Ctx, term: TermId) -> Elab<Option<Lvl>>
 /// it.
 fn parts(ctx: &Ctx, node: Term) -> Vec<(TermId, u32)> {
     let store = ctx.cx().store();
-    let mut out = Vec::new();
-    let telescope = |id, base: u32, out: &mut Vec<(TermId, u32)>| {
-        for (at, binder) in store.telescope(id).unwrap_or(&[]).iter().enumerate() {
-            let under = base.saturating_add(u32::try_from(at).unwrap_or(u32::MAX));
-            out.push((binder.ty, under));
-            if let Some(default) = binder.default {
-                out.push((default, under));
-            }
-        }
-    };
-    match node {
-        // The parts of a built-in form of memory stand where the form does.
-        Term::Form(id) => {
-            let parts = store.form(id).map(|form| store.form_parts(form));
-            out.extend(parts.unwrap_or_default().into_iter().map(|part| (part, 0)));
-        }
-        Term::Var(_)
-        | Term::Global(_)
-        | Term::TypeCon(_)
-        | Term::Ctor(_)
-        | Term::Meta(_)
-        | Term::Sort(..)
-        | Term::Nat(_)
-        | Term::Integer(..)
-        | Term::Str(_)
-        | Term::Decided(_) => {}
-        Term::Pi(tele, body, _) | Term::Lam(tele, body) => {
-            telescope(tele, 0, &mut out);
-            out.push((body, store.telescope_len(tele)));
-        }
-        Term::TupleTy(tele, _) => telescope(tele, 0, &mut out),
-        Term::App(fun, args) => {
-            // A decided hole is applied to every binder of its scope by
-            // construction; what it proves is closed on its own (`lang.md`
-            // 3.1). So is what stands for a `const` or for a call the
-            // checker runs: the value the checker computes (`lang.md` 2.15).
-            let computed = match store.term(fun) {
-                Some(Term::Decided(_)) => true,
-                Some(Term::Meta(_)) => ctx.stands_for_a_constant(fun),
-                _ => false,
-            };
-            if !computed {
-                out.push((fun, 0));
-                out.extend(store.terms(args).iter().map(|arg| (*arg, 0)));
-            }
-        }
-        Term::Tuple(ty, fields) => {
-            out.push((ty, 0));
-            out.extend(store.terms(fields).iter().map(|field| (*field, 0)));
-        }
-        Term::Proj(base, _, _) => out.push((base, 0)),
-        Term::Let(id) => {
-            if let Some(data) = store.let_data(id) {
-                out.extend([(data.ty, 0), (data.value, 0), (data.body, 1)]);
-            }
-        }
-        Term::Match(id) => {
-            let Some(data) = store.match_data(id) else {
-                return out;
-            };
-            out.extend([(data.scrutinee, 0), (data.motive, 1)]);
-            for branch in store.branches(data.branches) {
-                let bound = match branch.ctor {
-                    Some(ctor) => ctx
-                        .cx()
-                        .signature()
-                        .ctor(ctor)
-                        .map(|decl| store.telescope_len(decl.fields))
-                        .unwrap_or(0),
-                    None => u32::try_from(store.names(branch.names).len()).unwrap_or(u32::MAX),
-                };
-                telescope(branch.hypotheses, bound, &mut out);
-                let hypotheses = store.telescope_len(branch.hypotheses);
-                out.push((branch.body, bound.saturating_add(hypotheses)));
-            }
-            out.extend(data.default.map(|default| (default, 0)));
-        }
-        Term::Fix(id) => {
-            if let Some(data) = store.fix_data(id) {
-                let len = store.telescope_len(data.telescope);
-                telescope(data.telescope, 0, &mut out);
-                out.push((data.result, len));
-                out.push((data.body, len.saturating_add(1)));
-            }
-        }
-        Term::Array(..) | Term::List(..) | Term::Repeat(..) | Term::Const(..) => {
-            out.extend(
-                store
-                    .flat_parts(node)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|part| (part, 0)),
-            );
+    if let Term::App(fun, _) = node {
+        // A decided hole is applied to every binder of its scope by
+        // construction; what it proves is closed on its own (`lang.md`
+        // 3.1). So is what stands for a `const` or for a call the
+        // checker runs: the value the checker computes (`lang.md` 2.15).
+        let computed = match store.term(fun) {
+            Some(Term::Decided(_)) => true,
+            Some(Term::Meta(_)) => ctx.stands_for_a_constant(fun),
+            _ => false,
+        };
+        if computed {
+            return Vec::new();
         }
     }
-    out
+    children(store, ctx.cx().signature(), node)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|child| (child.term, child.binders))
+        .collect()
 }
 
 /// The top-level definitions in scope whose type is the key's type, by the

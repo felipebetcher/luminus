@@ -26,13 +26,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use lus_core::check::action::fill_actions;
 use lus_core::check::ends::fill_may_not_end;
 use lus_core::check::{CheckCode, CheckError, Datum, erased, nosize, positivity, recursion};
+use lus_core::children::children;
 use lus_core::error::CoreError;
 use lus_core::eval::Cx;
 use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::print::PrintOptions;
-use lus_core::store::TermStore;
-use lus_core::term::{BranchData, Range, Term};
+use lus_core::term::{BranchData, Term};
 use lus_core::value::Value;
 use lus_diag::codes::{self, Code};
 use lus_diag::diagnostic::{Data, Diagnostic, sort};
@@ -287,13 +287,12 @@ fn global_edges(ctx: &Ctx, ids: &[GlobalId]) -> Vec<Vec<usize>> {
         .enumerate()
         .map(|(at, id)| (id.index(), at))
         .collect();
-    let store = ctx.cx().store();
     ids.iter()
         .map(|id| {
             let body = ctx.cx().signature().global(*id).and_then(|decl| decl.body);
             let mut out = BTreeSet::new();
             if let Some(body) = body {
-                for term in nodes(store, body) {
+                for term in nodes(ctx.cx(), body) {
                     if let Term::Global(other) = term
                         && let Some(at) = places.get(&other.index())
                     {
@@ -355,12 +354,11 @@ fn field_types(ctx: &Ctx, id: TypeConId) -> Vec<TermId> {
 
 /// Every type former a term mentions, through the body of any name it meets.
 fn type_cons_in(ctx: &Ctx, term: TermId) -> BTreeSet<TypeConId> {
-    let store = ctx.cx().store();
     let mut out = BTreeSet::new();
     let mut seen: BTreeSet<u32> = BTreeSet::new();
     let mut todo = vec![term];
     while let Some(root) = todo.pop() {
-        for node in nodes(store, root) {
+        for node in nodes(ctx.cx(), root) {
             match node {
                 Term::TypeCon(id) => {
                     out.insert(id);
@@ -381,8 +379,10 @@ fn type_cons_in(ctx: &Ctx, term: TermId) -> BTreeSet<TypeConId> {
 }
 
 /// Every node of a term, each one once. A term is a graph: one subterm stands
-/// under many parents, so the walk remembers what it has read.
-fn nodes(store: &TermStore, root: TermId) -> Vec<Term> {
+/// under many parents, so the walk remembers what it has read. The goal of a
+/// decided hole is read too; the default of a binder is not.
+fn nodes(cx: &Cx, root: TermId) -> Vec<Term> {
+    let store = cx.store();
     let mut seen: BTreeSet<u32> = BTreeSet::new();
     let mut todo = vec![root];
     let mut out = Vec::new();
@@ -393,84 +393,21 @@ fn nodes(store: &TermStore, root: TermId) -> Vec<Term> {
         let Some(term) = store.term(id) else {
             continue;
         };
-        children(store, &term, &mut todo);
+        if let Term::Decided(decided) = term
+            && let Some(data) = store.decided(decided)
+        {
+            todo.push(data.goal);
+        }
+        let parts = children(store, cx.signature(), term).unwrap_or_default();
+        todo.extend(
+            parts
+                .iter()
+                .filter(|child| !child.default)
+                .map(|child| child.term),
+        );
         out.push(term);
     }
     out
-}
-
-/// The terms one node holds, in no particular order: the walk above only
-/// gathers, and nothing here depends on the order.
-fn children(store: &TermStore, term: &Term, todo: &mut Vec<TermId>) {
-    let telescope = |id, todo: &mut Vec<TermId>| {
-        if let Some(binders) = store.telescope(id) {
-            todo.extend(binders.iter().map(|binder| binder.ty));
-        }
-    };
-    let terms = |range: Range<TermId>, todo: &mut Vec<TermId>| {
-        todo.extend_from_slice(store.terms(range));
-    };
-    match *term {
-        Term::Form(id) => {
-            if let Some(form) = store.form(id) {
-                todo.extend(store.form_parts(form));
-            }
-        }
-        // A memory term or a `const` binds nothing, so its parts are gathered
-        // as they are.
-        Term::Array(..) | Term::List(..) | Term::Repeat(..) | Term::Const(..) => {
-            todo.extend(store.flat_parts(*term).unwrap_or_default());
-        }
-        Term::Var(_)
-        | Term::Global(_)
-        | Term::TypeCon(_)
-        | Term::Ctor(_)
-        | Term::Meta(_)
-        | Term::Sort(..)
-        | Term::Nat(_)
-        | Term::Integer(..)
-        | Term::Str(_) => {}
-        Term::Pi(id, body, _) | Term::Lam(id, body) => {
-            telescope(id, todo);
-            todo.push(body);
-        }
-        Term::App(fun, args) => {
-            todo.push(fun);
-            terms(args, todo);
-        }
-        Term::Let(id) => {
-            if let Some(data) = store.let_data(id) {
-                todo.extend([data.ty, data.value, data.body]);
-            }
-        }
-        Term::TupleTy(id, _) => telescope(id, todo),
-        Term::Tuple(ty, fields) => {
-            todo.push(ty);
-            terms(fields, todo);
-        }
-        Term::Proj(base, _, _) => todo.push(base),
-        Term::Match(id) => {
-            if let Some(data) = store.match_data(id) {
-                todo.extend([data.scrutinee, data.motive]);
-                for branch in store.branches(data.branches) {
-                    telescope(branch.hypotheses, todo);
-                    todo.push(branch.body);
-                }
-                todo.extend(data.default);
-            }
-        }
-        Term::Fix(id) => {
-            if let Some(data) = store.fix_data(id) {
-                telescope(data.telescope, todo);
-                todo.extend([data.result, data.body]);
-            }
-        }
-        Term::Decided(id) => {
-            if let Some(data) = store.decided(id) {
-                todo.push(data.goal);
-            }
-        }
-    }
 }
 
 // ---- the cycles --------------------------------------------------------------

@@ -24,6 +24,7 @@
 //! later in the same definition, and the checks that follow read the stored
 //! terms.
 
+use crate::children::{self, children};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at};
 use crate::ids::{CtorId, FixId, Lvl, MatchId, MetaId, TelescopeId, TermId, TypeConId};
@@ -392,7 +393,7 @@ fn zonk_match(
     let mut branches = Vec::with_capacity(written.len());
     let mut branches_changed = false;
     for branch in &written {
-        let fields = branch_fields(cx, branch)?;
+        let fields = children::branch_fields(cx.store(), cx.signature(), branch)?;
         // The hypotheses stand under the fields, and the body under both.
         let under_fields = Lvl(depth.0.saturating_add(fields));
         let hypotheses = zonk_telescope_at(cx, under_fields, branch.hypotheses, rec)?;
@@ -500,24 +501,6 @@ fn add_like(cx: &mut Cx, old: TermId, node: Term) -> Result<TermId, CoreError> {
     Ok(cx.store_mut().add(node, origin))
 }
 
-/// How many variables a branch binds: the fields its constructor declares, or,
-/// for the branch of a tuple, the names the pattern wrote. It is the rule
-/// quoting follows, so the two agree on every term.
-fn branch_fields(cx: &Cx, branch: &BranchData) -> Result<u32, CoreError> {
-    match branch.ctor {
-        Some(ctor) => cx
-            .signature()
-            .ctor(ctor)
-            .map(|decl| cx.store().telescope_len(decl.fields))
-            // A branch of a constructor nobody declared would be read under the
-            // wrong number of binders.
-            .ok_or(CoreError::BadId),
-        // A tuple branch names no constructor, and the term says nothing else
-        // about how many fields its scrutinee has.
-        None => Ok(count(cx.store().names(branch.names).len())),
-    }
-}
-
 /// One binder more.
 fn one_more(depth: Lvl) -> Lvl {
     Lvl(depth.0.saturating_add(1))
@@ -537,36 +520,14 @@ fn unsolved_in_term(cx: &Cx, term: TermId, rec: u32) -> Option<MetaId> {
         return None;
     }
     let next = rec.saturating_add(1);
-    match cx.store().term(term)? {
-        Term::Var(_)
-        | Term::Global(_)
-        | Term::TypeCon(_)
-        | Term::Ctor(_)
-        | Term::Sort(..)
-        | Term::Nat(_)
-        | Term::Integer(..)
-        | Term::Str(_) => None,
+    let node = cx.store().term(term)?;
+    match node {
         // A solved meta stands for its solution, so what counts is what the
         // solution still leaves open.
         Term::Meta(meta) => match cx.metas().lookup(meta) {
             Some(solution) => unsolved_in_value(cx, solution, next),
             None => Some(meta),
         },
-        Term::App(fun, args) => unsolved_in_term(cx, fun, next)
-            .or_else(|| unsolved_in_terms(cx, cx.store().terms(args), next)),
-        Term::Pi(telescope, body, _) | Term::Lam(telescope, body) => {
-            unsolved_in_telescope(cx, telescope, next).or_else(|| unsolved_in_term(cx, body, next))
-        }
-        Term::Let(id) => {
-            let data = cx.store().let_data(id)?;
-            unsolved_in_term(cx, data.ty, next)
-                .or_else(|| unsolved_in_term(cx, data.value, next))
-                .or_else(|| unsolved_in_term(cx, data.body, next))
-        }
-        Term::TupleTy(telescope, _) => unsolved_in_telescope(cx, telescope, next),
-        Term::Tuple(ty, fields) => unsolved_in_term(cx, ty, next)
-            .or_else(|| unsolved_in_terms(cx, cx.store().terms(fields), next)),
-        Term::Proj(base, _, _) => unsolved_in_term(cx, base, next),
         // The goal of a decided hole is part of the term: a goal with an
         // unknown left in it is a hole nothing settled.
         Term::Decided(id) => {
@@ -574,38 +535,10 @@ fn unsolved_in_term(cx: &Cx, term: TermId, rec: u32) -> Option<MetaId> {
             unsolved_in_term(cx, data.goal, next)
                 .or_else(|| unsolved_in_terms(cx, cx.store().terms(data.hypotheses), next))
         }
-        Term::Match(id) => {
-            let data = cx.store().match_data(id)?;
-            let branches = cx.store().branches(data.branches);
-            unsolved_in_term(cx, data.scrutinee, next)
-                .or_else(|| unsolved_in_term(cx, data.motive, next))
-                .or_else(|| {
-                    branches.iter().find_map(|branch| {
-                        unsolved_in_telescope(cx, branch.hypotheses, next)
-                            .or_else(|| unsolved_in_term(cx, branch.body, next))
-                    })
-                })
-                .or_else(|| {
-                    data.default
-                        .and_then(|body| unsolved_in_term(cx, body, next))
-                })
-        }
-        Term::Fix(id) => unsolved_in_fix(cx, id, next),
-        Term::Array(elem, len) => {
-            unsolved_in_term(cx, elem, next).or_else(|| unsolved_in_term(cx, len, next))
-        }
-        Term::List(elem, items) => unsolved_in_term(cx, elem, next)
-            .or_else(|| unsolved_in_terms(cx, cx.store().terms(items), next)),
-        Term::Repeat(elem, item, count) => unsolved_in_term(cx, elem, next)
-            .or_else(|| unsolved_in_term(cx, item, next))
-            .or_else(|| unsolved_in_term(cx, count, next)),
-        Term::Const(written, value) => {
-            unsolved_in_term(cx, written, next).or_else(|| unsolved_in_term(cx, value, next))
-        }
-        Term::Form(id) => {
-            let parts = cx.store().form_parts(cx.store().form(id)?);
-            unsolved_in_terms(cx, &parts, next)
-        }
+        _ => children(cx.store(), cx.signature(), node)
+            .ok()?
+            .iter()
+            .find_map(|child| unsolved_in_term(cx, child.term, next)),
     }
 }
 

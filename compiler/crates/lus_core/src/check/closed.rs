@@ -25,6 +25,7 @@ use crate::check::action::binds_a_new_value;
 use crate::check::typing::{
     Locals, callee_binders_at, class_at, enter_branch_at, leave_branch, type_of_at,
 };
+use crate::children::push_children;
 use crate::class::{Locals as ClassLocals, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at, force_at, open_telescope};
@@ -241,75 +242,24 @@ fn mentions(cx: &Cx, term: TermId) -> Result<(Vec<GlobalId>, bool), CoreError> {
     let mut found = Vec::new();
     let mut opaque = false;
     let mut todo = vec![term];
-    let telescope = |id, todo: &mut Vec<TermId>| -> Result<(), CoreError> {
-        for binder in store.telescope(id).ok_or(CoreError::BadId)? {
-            todo.push(binder.ty);
-            todo.extend(binder.default);
-        }
-        Ok(())
-    };
+    let mut parts = Vec::new();
     while let Some(term) = todo.pop() {
         let node = store.term(term).ok_or(CoreError::BadId)?;
         match node {
-            // A memory term or a `const` binds nothing: what it mentions is
-            // what its parts mention.
-            Term::Array(..)
-            | Term::List(..)
-            | Term::Repeat(..)
-            | Term::Form(_)
-            | Term::Const(..) => todo.extend(store.flat_parts(node).unwrap_or_default()),
             Term::Global(id) => {
                 if !found.contains(&id) {
                     found.push(id);
                 }
             }
-            Term::Var(_)
-            | Term::TypeCon(_)
-            | Term::Ctor(_)
-            | Term::Meta(_)
-            | Term::Sort(..)
-            | Term::Nat(_)
-            | Term::Integer(..)
-            | Term::Str(_)
-            | Term::Decided(_) => {}
-            Term::Pi(tele, result, _) => {
-                telescope(tele, &mut todo)?;
-                todo.push(result);
-            }
-            Term::Lam(tele, body) => {
-                telescope(tele, &mut todo)?;
-                todo.push(body);
-            }
-            Term::App(fun, args) => {
-                todo.push(fun);
-                todo.extend(store.terms(args));
-            }
-            Term::Let(id) => {
-                let data = store.let_data(id).ok_or(CoreError::BadId)?;
-                todo.extend([data.ty, data.value, data.body]);
-            }
-            Term::TupleTy(tele, _) => telescope(tele, &mut todo)?,
-            Term::Tuple(ty, fields) => {
-                todo.push(ty);
-                todo.extend(store.terms(fields));
-            }
-            Term::Proj(base, _, _) => todo.push(base),
-            Term::Match(id) => {
-                let data = store.match_data(id).ok_or(CoreError::BadId)?;
-                todo.extend([data.scrutinee, data.motive]);
-                for branch in store.branches(data.branches) {
-                    telescope(branch.hypotheses, &mut todo)?;
-                    todo.push(branch.body);
-                }
-                todo.extend(data.default);
-            }
             Term::Fix(id) => {
                 let data = store.fix_data(id).ok_or(CoreError::BadId)?;
                 opaque = opaque || data.unfold == Unfold::Opaque;
-                telescope(data.telescope, &mut todo)?;
-                todo.extend([data.result, data.body]);
             }
+            _ => {}
         }
+        parts.clear();
+        push_children(store, cx.signature(), node, &mut parts)?;
+        todo.extend(parts.iter().map(|child| child.term));
     }
     Ok((found, opaque))
 }
