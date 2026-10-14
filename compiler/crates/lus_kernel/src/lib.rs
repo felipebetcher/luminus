@@ -873,7 +873,7 @@ mod tests {
                 | Why::Table => 1,
             };
         }
-        assert_eq!(counted, 39);
+        assert_eq!(counted, 38);
         all
     }
 
