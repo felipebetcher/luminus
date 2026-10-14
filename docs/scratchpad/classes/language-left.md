@@ -422,8 +422,7 @@ No dependency. Each is a deletion and a change of tests.
 - **The operators as builtins**: `add_u64`, `sub_u64`, `half_u64`,
   `lt_u64`, `eq_u64`, `succ_u64`, `add_u64_checked`, `u64_type`, and the
   library with `u64` alone. No file of `std/` or `examples/` declares one.
-  The kernel: `Machine::{Add, Sub, Half, Succ, Lt, Eq, AddChecked}` and
-  what serves them in `eval.rs`, about 140 lines. The core: the tail of
+  The kernel is done (13e8d5dd); its fixtures declare no old name. The core: the tail of
   `machine_call` and `checked_sum` in `eval.rs`, arms in `strict.rs`,
   `closed.rs`, `integer.rs`, `typing.rs`, `nosize.rs`, about 140 lines,
   and the fixture libraries of `testing.rs`. The elaborator: the tail of
@@ -432,8 +431,7 @@ No dependency. Each is a deletion and a change of tests.
 - **The tests that pin them.** 17 test files of `lus_elab` run over
   `tests/memory_lib/`, a second copy of the library (811 lines) that lacks
   `placed`, `address`, `align` and more, so they do not test what `std/`
-  runs. `lus_kernel/tests/strict.rs` builds its library on the old names
-  (96 mentions). They move to `std/`.
+  runs. They move to `std/`.
 - **`Term::U64` and `Value::U64` beside `Term::Integer(U64, _)`**: one
   literal, two forms. About 97 mentions in the core, 60 lines in the
   kernel, 16 arms in the elaborator, 15 lines in the backend.
@@ -443,11 +441,16 @@ No dependency. Each is a deletion and a change of tests.
   `CheckCode::NotBuiltYet`, `Why::NotBuilt`, `Builtins::ptr`; the fields
   `leak`, `offset_whole`, `array_eq` and `wf_lex` of `Builtins`;
   `opened_record_mut`, `unifier_mut`, `resolve_head` in the elaborator;
-  `level::node_count`, `lib::former_mentions` and three methods of the
-  cache in the kernel.
+  in the kernel, nothing: what was dead went with 13e8d5dd, and
+  `lib::former_mentions` and two methods of the cache are read by tests
+  that measure.
 - **Only tests call it**: `check_named`, with `naming`, `with_mains` and
-  `mains: Option` (25 callers, all tests); the reading mode of the kernel
-  (`Kernel.readings`, `arith::read`, about 90 lines).
+  `mains: Option` (25 callers, all tests). The reading mode of the kernel
+  (`Kernel.readings`, `arith::read`) stays: about 57 sites of its tests
+  read their evidence through it, and only the kernel sets it now. It is
+  looked at again with S2, when the kernel calls no decision procedure.
+- **`u64_type`** stays while `Term::U64` does: the kernel types the
+  literal, its size and `Valid` by it.
 - **The backend**: `Declared::Integer` and the eight rows `machine.u8` to
   `machine.i64`, which never match since the library defines those types
   (the patch on `lane/memory` has it unfinished); `IntegerRow::{Widen,
