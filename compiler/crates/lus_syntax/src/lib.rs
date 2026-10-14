@@ -7,4 +7,5 @@ pub mod intern;
 pub mod lexer;
 pub mod parser;
 pub mod print;
+pub mod scope;
 pub mod token;

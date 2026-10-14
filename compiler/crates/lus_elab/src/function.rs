@@ -15,9 +15,9 @@ use lus_core::value::{Env, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
-use lus_syntax::ast::{Ast, Binder as AstBinder, Branch, CtorDecl, Expr, ExprId, FieldPat};
+use lus_syntax::ast::{Ast, Binder as AstBinder, Branch, CtorDecl, Expr, ExprId};
 use lus_syntax::ast::{FunctionData, FunctionId};
-use lus_syntax::ast::{Mark as AstMark, NodeId, Pat, PatId, Range, Stmt, StmtId};
+use lus_syntax::ast::{Mark as AstMark, NodeId, Stmt, StmtId};
 use lus_syntax::intern::Symbol;
 
 use crate::ctx::{Ctx, Position, SelfFunction};
@@ -1312,7 +1312,10 @@ fn mentions(ast: &Ast, expr: ExprId, looking: Looking, depth: u32) -> bool {
             Scan::Nothing => tail.is_some_and(|tail| mentions(ast, tail, looking, next)),
         },
         Expr::Lambda { params, body } => {
-            !binds_field_pats(ast, params, sym) && mentions(ast, body, looking, next)
+            !ast.field_pats(params)
+                .iter()
+                .any(|param| ast.pattern_binds(param.pat, sym))
+                && mentions(ast, body, looking, next)
         }
         Expr::Match {
             scrutinee,
@@ -1450,7 +1453,7 @@ fn statements(ast: &Ast, stmts: &[StmtId], looking: Looking, depth: u32) -> Scan
                 {
                     return Scan::Found;
                 }
-                if binds(ast, pat, sym) {
+                if ast.pattern_binds(pat, sym) {
                     return Scan::Hidden;
                 }
             }
@@ -1469,7 +1472,8 @@ fn statements(ast: &Ast, stmts: &[StmtId], looking: Looking, depth: u32) -> Scan
 
 /// One branch: its pattern hides the names it binds from its body.
 fn branch_mentions(ast: &Ast, branch: &Branch, looking: Looking, depth: u32) -> bool {
-    !binds(ast, branch.pat, looking.hidden_by()) && mentions(ast, branch.body, looking, depth)
+    !ast.pattern_binds(branch.pat, looking.hidden_by())
+        && mentions(ast, branch.body, looking, depth)
 }
 
 /// One constructor of a `type`: its fields and its result.
@@ -1479,23 +1483,4 @@ fn ctor_mentions(ast: &Ast, ctor: &CtorDecl, looking: Looking, depth: u32) -> bo
         Scan::Hidden => false,
         Scan::Nothing => ctor.ty.is_some_and(|ty| mentions(ast, ty, looking, depth)),
     }
-}
-
-/// Whether a pattern binds the name.
-fn binds(ast: &Ast, pat: PatId, sym: Symbol) -> bool {
-    match *ast.pat(pat) {
-        Pat::Name(name) => name.sym == sym,
-        Pat::Ctor { fields, .. } => binds_field_pats(ast, fields, sym),
-        Pat::Tuple(fields) => binds_field_pats(ast, fields, sym),
-        Pat::As { pat, name } => name.sym == sym || binds(ast, pat, sym),
-        Pat::Wildcard | Pat::Error => false,
-    }
-}
-
-/// Whether any field of a pattern, or any parameter of a lambda, binds the
-/// name.
-fn binds_field_pats(ast: &Ast, fields: Range<FieldPat>, sym: Symbol) -> bool {
-    ast.field_pats(fields)
-        .iter()
-        .any(|field| binds(ast, field.pat, sym))
 }

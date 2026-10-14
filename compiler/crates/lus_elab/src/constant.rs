@@ -25,7 +25,7 @@ use lus_core::zonk::zonk;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
-use lus_syntax::ast::{Ast, Expr, NodeId, Pat, PatId, Stmt};
+use lus_syntax::ast::{Expr, NodeId, Pat, Stmt};
 use lus_syntax::intern::Symbol;
 
 use crate::ctx::{ConstSite, Ctx, KeySite, LocalKind, SelfFunction};
@@ -516,7 +516,7 @@ fn is_parameter(ctx: &Ctx, sym: Symbol, loc: Loc) -> bool {
                     if let Stmt::Let { pat, .. } = *ast.stmt(stmt)
                         && span.end <= at
                         && !matches!(ast.pat(pat), Pat::Name(_))
-                        && binds(ast, pat, sym)
+                        && ast.pattern_binds(pat, sym)
                     {
                         found = false;
                     }
@@ -536,7 +536,7 @@ fn is_parameter(ctx: &Ctx, sym: Symbol, loc: Loc) -> bool {
                     Expr::Lambda { params, .. } => ast
                         .field_pats(params)
                         .iter()
-                        .any(|param| binds(ast, param.pat, sym)),
+                        .any(|param| ast.pattern_binds(param.pat, sym)),
                     _ => false,
                 };
                 if parameter {
@@ -550,7 +550,7 @@ fn is_parameter(ctx: &Ctx, sym: Symbol, loc: Loc) -> bool {
                 if !contains(ast.expr_span(branch.body)) {
                     continue;
                 }
-                if binds(ast, branch.pat, sym) {
+                if ast.pattern_binds(branch.pat, sym) {
                     found = false;
                 }
             }
@@ -561,31 +561,6 @@ fn is_parameter(ctx: &Ctx, sym: Symbol, loc: Loc) -> bool {
         todo.extend(children.into_iter().rev());
     }
     found
-}
-
-/// True when a pattern binds the name.
-fn binds(ast: &Ast, pat: PatId, sym: Symbol) -> bool {
-    let mut todo = vec![pat];
-    while let Some(pat) = todo.pop() {
-        match *ast.pat(pat) {
-            Pat::Name(name) => {
-                if name.sym == sym {
-                    return true;
-                }
-            }
-            Pat::Ctor { fields, .. } | Pat::Tuple(fields) => {
-                todo.extend(ast.field_pats(fields).iter().map(|field| field.pat));
-            }
-            Pat::As { pat, name } => {
-                if name.sym == sym {
-                    return true;
-                }
-                todo.push(pat);
-            }
-            Pat::Error | Pat::Wildcard => {}
-        }
-    }
-    false
 }
 
 // ---- keys ---------------------------------------------------------------------

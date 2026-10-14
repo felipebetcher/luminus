@@ -120,8 +120,8 @@ impl Walk<'_> {
                 }
                 Task::Bind(name) => self.scope.push(name),
                 Task::BindPattern(pat) => {
-                    let names = pattern_names(self.ast, pat);
-                    self.scope.extend(names);
+                    let names = self.ast.pattern_names(pat);
+                    self.scope.extend(names.iter().map(|name| name.sym));
                 }
                 Task::PatternExprs(pat) => {
                     let mut next = Vec::new();
@@ -352,30 +352,6 @@ pub(crate) fn names_of_path(ast: &Ast, expr: ExprId) -> Option<(Vec<Symbol>, Vec
             _ => return None,
         }
     }
-}
-
-/// Every name a pattern binds, in the order they are written. The name before
-/// the `=` of a field is the field's and binds nothing; the head of a path
-/// that is written through is a name that is there already.
-pub(crate) fn pattern_names(ast: &Ast, pat: PatId) -> Vec<Symbol> {
-    let mut names = Vec::new();
-    let mut stack = vec![pat];
-    while let Some(pat) = stack.pop() {
-        match *ast.pat(pat) {
-            Pat::Name(name) => names.push(name.sym),
-            Pat::As { pat, name } => {
-                names.push(name.sym);
-                stack.push(pat);
-            }
-            Pat::Ctor { fields, .. } | Pat::Tuple(fields) => {
-                for field in ast.field_pats(fields).iter().rev() {
-                    stack.push(field.pat);
-                }
-            }
-            Pat::Error | Pat::Wildcard => {}
-        }
-    }
-    names
 }
 
 /// The names a pattern binding at the top level binds. The top level takes a

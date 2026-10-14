@@ -2050,23 +2050,8 @@ fn created_local(ctx: &mut Ctx, stmt: StmtId) -> Elab<()> {
     let Some(ast) = ctx.ast() else {
         return Ok(());
     };
-    let mut todo = vec![pat];
-    let mut bound = Vec::new();
-    // A pattern is as deep as the parser allows, so the walk ends.
-    while let Some(at) = todo.pop() {
-        match *ast.pat(at) {
-            Pat::Name(name) => bound.push(name),
-            Pat::As { pat, name } => {
-                bound.push(name);
-                todo.push(pat);
-            }
-            Pat::Ctor { fields, .. } | Pat::Tuple(fields) => {
-                todo.extend(ast.field_pats(fields).iter().map(|field| field.pat));
-            }
-            Pat::Wildcard | Pat::Error => {}
-        }
-    }
-    let Some(name) = bound
+    let Some(name) = ast
+        .pattern_names(pat)
         .into_iter()
         .find(|name| ctx.lookup_local(name.sym).is_some())
     else {

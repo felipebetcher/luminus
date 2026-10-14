@@ -434,8 +434,7 @@ fn walk(
 /// included: the second would hide the first, and a pattern binds each of its
 /// variables once.
 fn names_once(ctx: &mut Ctx, pat: PatId) -> Elab<()> {
-    let mut bound: Vec<Ident> = Vec::new();
-    names_of(ctx, pat, &mut bound, 0);
+    let bound = ctx.ast().map_or(Vec::new(), |ast| ast.pattern_names(pat));
     for (at, name) in bound.iter().enumerate() {
         let first = bound
             .get(..at)
@@ -460,30 +459,6 @@ fn names_once(ctx: &mut Ctx, pat: PatId) -> Elab<()> {
         }
     }
     Ok(())
-}
-
-/// The names a pattern binds, in the order of the source.
-fn names_of(ctx: &Ctx, pat: PatId, out: &mut Vec<Ident>, rec: u32) {
-    if rec >= MAX_PATH {
-        return;
-    }
-    let next = rec.saturating_add(1);
-    match ctx.pat(pat) {
-        Pat::Name(name) => out.push(name),
-        Pat::As { pat: inner, name } => {
-            names_of(ctx, inner, out, next);
-            out.push(name);
-        }
-        Pat::Ctor { fields, .. } | Pat::Tuple(fields) => {
-            let written = ctx
-                .ast()
-                .map_or(Vec::new(), |ast| ast.field_pats(fields).to_vec());
-            for field in written {
-                names_of(ctx, field.pat, out, next);
-            }
-        }
-        Pat::Wildcard | Pat::Error => {}
-    }
 }
 
 /// The motive under its binder, which is the last local: the result type

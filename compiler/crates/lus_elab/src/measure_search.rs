@@ -36,7 +36,7 @@ use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, GlobalId, MetaId, Origin, TermId};
 use lus_core::term::Term;
 use lus_core::value::Value;
-use lus_syntax::ast::{BinOp, Branch, Expr, ExprId, Pat, PatId, Stmt, StmtId};
+use lus_syntax::ast::{BinOp, Branch, Expr, ExprId, PatId, Stmt, StmtId};
 use lus_syntax::intern::Symbol;
 
 use crate::ctx::{Ctx, Position};
@@ -536,7 +536,7 @@ impl Walk<'_, '_> {
                     }
                     self.walk_branches(&branches, next);
                 }
-                self.bind(pat, 0);
+                self.bind(pat);
             }
             Stmt::Def { name, value, .. } => {
                 if let Some(value) = value {
@@ -560,7 +560,7 @@ impl Walk<'_, '_> {
     fn walk_branches(&mut self, branches: &[Branch], depth: u32) {
         for branch in branches {
             let mark = self.bound.len();
-            self.bind(branch.pat, 0);
+            self.bind(branch.pat);
             self.expr(branch.body, depth);
             self.bound.truncate(mark);
         }
@@ -568,27 +568,10 @@ impl Walk<'_, '_> {
 
     /// Puts in scope every name a pattern binds. A bare name may be a
     /// constructor, and counting it bound only keeps a test out.
-    fn bind(&mut self, pat: PatId, depth: u32) {
-        if depth >= MAX_WALK {
-            return;
-        }
-        let next = depth.saturating_add(1);
-        match self.ctx.pat(pat) {
-            Pat::Name(name) => self.bound.push(name.sym),
-            Pat::As { pat, name } => {
-                self.bound.push(name.sym);
-                self.bind(pat, next);
-            }
-            Pat::Ctor { fields, .. } | Pat::Tuple(fields) => {
-                let fields = self
-                    .ctx
-                    .ast()
-                    .map_or(Vec::new(), |ast| ast.field_pats(fields).to_vec());
-                for field in fields {
-                    self.bind(field.pat, next);
-                }
-            }
-            Pat::Error | Pat::Wildcard => {}
+    fn bind(&mut self, pat: PatId) {
+        if let Some(ast) = self.ctx.ast() {
+            self.bound
+                .extend(ast.pattern_names(pat).iter().map(|name| name.sym));
         }
     }
 
