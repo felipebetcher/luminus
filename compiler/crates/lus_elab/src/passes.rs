@@ -712,7 +712,6 @@ fn code_of(code: CheckCode) -> Code {
         CheckCode::MayNotEndInErasedPosition => codes::MAY_NOT_END_IN_ERASED_POSITION,
         CheckCode::NotStrictlyPositive => codes::TYPE_NOT_STRICTLY_POSITIVE,
         CheckCode::HandlesAValueWithASize => codes::ZERO_FUNCTION_HANDLES_A_VALUE_WITH_A_SIZE,
-        CheckCode::NotBuiltYet => codes::NOT_BUILT_YET,
     }
 }
 
@@ -1076,10 +1075,6 @@ fn shown_plainly(ctx: &Ctx, datum: &Datum) -> String {
         }
         Datum::Global(id) => global_text(ctx, *id),
         Datum::TypeCon(id) => match ctx.cx().signature().type_con(*id) {
-            Some(decl) => ctx.text_of(decl.name),
-            None => String::new(),
-        },
-        Datum::Ctor(id) => match ctx.cx().signature().ctor(*id) {
             Some(decl) => ctx.text_of(decl.name),
             None => String::new(),
         },
