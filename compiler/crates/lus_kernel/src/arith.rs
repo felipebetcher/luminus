@@ -568,9 +568,6 @@ fn prove_goal(
             match valid::kept(kernel, &scope.cx, (&of, &bytes, &part), &scope.hypotheses) {
                 Ok(true) => Ok(()),
                 Ok(false) => Err(refused),
-                Err(refusal) if refusal.why == Why::NotBuilt => {
-                    Err(kernel.refuse(scope.at, Why::NotBuilt))
-                }
                 Err(refusal) => Err(refusal),
             }
         }
@@ -601,10 +598,6 @@ fn prove_goal(
             match valid::valid(kernel, &scope.cx, &of, &bytes, &scope.hypotheses) {
                 Ok(true) => Ok(()),
                 Ok(false) => Err(refused),
-                // What is not read yet stands at the hole.
-                Err(refusal) if refusal.why == Why::NotBuilt => {
-                    Err(kernel.refuse(scope.at, Why::NotBuilt))
-                }
                 Err(refusal) => Err(refusal),
             }
         }

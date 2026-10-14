@@ -70,8 +70,6 @@ pub struct Refusal {
 /// so a refusal says which rule a definition broke.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Why {
-    /// The rule this refusal comes from is not checked by the kernel yet.
-    NotBuilt,
     /// A limit of depth, of steps or of size was reached. A program the kernel
     /// cannot finish is not one it said yes to.
     Limit,
@@ -224,7 +222,6 @@ pub enum Why {
 impl fmt::Display for Why {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         let text = match self {
-            Why::NotBuilt => "the kernel does not check this rule yet",
             Why::Limit => "the kernel reached one of its limits of depth, steps or size",
             Why::Malformed => "this term is malformed",
             Why::Meta => "an unknown of the elaborator reached the kernel",
@@ -785,7 +782,6 @@ mod tests {
     /// cannot be left out of this list without the test failing to build.
     fn every_why() -> Vec<Why> {
         let all = vec![
-            Why::NotBuilt,
             Why::Limit,
             Why::Malformed,
             Why::Meta,
@@ -837,8 +833,7 @@ mod tests {
         let mut counted = 0;
         for why in &all {
             counted += match why {
-                Why::NotBuilt
-                | Why::Limit
+                Why::Limit
                 | Why::Malformed
                 | Why::Meta
                 | Why::NoBody
