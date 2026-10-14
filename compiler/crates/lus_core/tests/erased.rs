@@ -25,6 +25,7 @@ use lus_core::check::{CheckCode, CheckError, CheckInfo, Datum, Kind};
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, eval_at};
 use lus_core::ids::{Class, CtorId, GlobalId, Ix, Lvl, Mark, Name, Origin, TermId, TypeConId};
+use lus_core::integer::IntegerType;
 use lus_core::level::LevelGraph;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{
@@ -210,7 +211,6 @@ impl Setup {
         let sort = b.sort_of(SortClass::Many);
         let num_id = b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
         let num = b.global(num_id);
-        b.signature.builtins_mut().u64_type = Some(num_id);
         let sort = b.sort_of(SortClass::Zero);
         let fact_id = b.declare("Fact", sort);
         let fact_ty = b.global(fact_id);
@@ -1519,7 +1519,7 @@ fn the_binders_of_a_callee_are_read_at_the_depth_it_was_found() {
     let run = Run::of(s);
     let value = ok(eval_at(&run.cx, &Env::empty(), ty, 0));
     // `h: Heap` is `1` whatever the argument is.
-    let args = [Value::U64(0)];
+    let args = [Value::Integer(IntegerType::U64, 0)];
     let locals = Locals::new();
     assert_eq!(
         ok(callee_binders_at(&run.cx, &locals, &value, &args, 1)),

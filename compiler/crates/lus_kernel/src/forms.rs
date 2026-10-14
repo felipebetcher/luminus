@@ -418,7 +418,6 @@ fn occurring_in(
         ValueKind::Global(_, spine) | ValueKind::Decided(_, spine) => spine_of = spine,
         ValueKind::Sort(..)
         | ValueKind::Nat(_)
-        | ValueKind::U64(_)
         | ValueKind::Integer(..)
         | ValueKind::Str(_)
         | ValueKind::Part(..)

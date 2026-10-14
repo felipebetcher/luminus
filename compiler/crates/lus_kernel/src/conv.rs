@@ -303,7 +303,6 @@ fn structural(
             peel(kernel, depth, number, *id, args, mode)
         }
         (V::Ctor(..), V::Ctor(..)) => Ok(Answer::Different),
-        (V::U64(one), V::U64(other)) => Ok(Answer::of(one == other)),
         // Two literals of an integer type are one when their types and
         // their bits are (`lang.md` 2.11).
         (V::Integer(ty, one), V::Integer(also, other)) => {
@@ -746,15 +745,16 @@ mod tests {
     use super::*;
 
     use crate::testing::Program;
+    use lus_core::integer::IntegerType;
     use lus_core::term::SortClass;
 
     #[test]
     fn literals_convert_by_value() {
         let program = Program::new();
         let mut kernel = program.kernel();
-        let one = Value::new(ValueKind::U64(1));
-        let also = Value::new(ValueKind::U64(1));
-        let two = Value::new(ValueKind::U64(2));
+        let one = Value::new(ValueKind::Integer(IntegerType::U64, 1));
+        let also = Value::new(ValueKind::Integer(IntegerType::U64, 1));
+        let two = Value::new(ValueKind::Integer(IntegerType::U64, 2));
         assert_eq!(conv(&mut kernel, Lvl(0), &one, &also), Ok(true));
         assert_eq!(conv(&mut kernel, Lvl(0), &one, &two), Ok(false));
     }
@@ -775,10 +775,6 @@ mod tests {
         assert_eq!(conv(&mut kernel, Lvl(0), &one, &other_sign), Ok(false));
         let other_width = of(Sign::Signed, Width::W16, 1);
         assert_eq!(conv(&mut kernel, Lvl(0), &one, &other_width), Ok(false));
-        // A literal of `u64` written apart is no literal of an integer type.
-        let word = Value::new(ValueKind::U64(1));
-        let wide = of(Sign::Unsigned, Width::W64, 1);
-        assert_eq!(conv(&mut kernel, Lvl(0), &word, &wide), Ok(false));
     }
 
     #[test]
@@ -801,11 +797,11 @@ mod tests {
         let (a, b) = (kernel.levels.fresh(), kernel.levels.fresh());
         let left = Value::new(ValueKind::Tuple(vec![
             Value::new(ValueKind::Sort(a, SortClass::Any)),
-            Value::new(ValueKind::U64(1)),
+            Value::new(ValueKind::Integer(IntegerType::U64, 1)),
         ]));
         let right = Value::new(ValueKind::Tuple(vec![
             Value::new(ValueKind::Sort(b, SortClass::Any)),
-            Value::new(ValueKind::U64(2)),
+            Value::new(ValueKind::Integer(IntegerType::U64, 2)),
         ]));
         assert_eq!(conv(&mut kernel, Lvl(0), &left, &right), Ok(false));
         assert!(kernel.levels.constraints().is_empty());

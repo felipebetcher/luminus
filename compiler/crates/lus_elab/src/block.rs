@@ -759,7 +759,7 @@ pub(crate) fn settled(ctx: &mut Ctx, ty: &Value, depth: Lvl, rec: u32) -> Elab<O
         Value::Ctor(id, list) => {
             settled_all(ctx, list, depth, rec)?.map(|made| Value::Ctor(*id, made.into()))
         }
-        Value::Nat(_) | Value::U64(_) | Value::Integer(..) | Value::Str(_) => Some(forced.clone()),
+        Value::Nat(_) | Value::Integer(..) | Value::Str(_) => Some(forced.clone()),
         // A part is a number, and the bytes of a literal are a constant: a
         // built-in form that holds no value names nothing (`lang.md` 2.10).
         Value::Rigid(Head::Form(form), spine) if spine.is_empty() && form.values().is_empty() => {
@@ -1255,7 +1255,7 @@ fn copies(value: &Value, depth: Lvl) -> bool {
         // A top-level definition read whole is a constant.
         Value::Rigid(lus_core::value::Head::Global(_), spine)
         | Value::Unfold(lus_core::value::UnfoldHead::Global(_), spine, _) => spine.is_empty(),
-        Value::U64(_) | Value::Integer(..) | Value::Nat(_) | Value::Str(_) => true,
+        Value::Integer(..) | Value::Nat(_) | Value::Str(_) => true,
         Value::Sort(..) | Value::TypeCon(..) | Value::Pi(..) | Value::TupleTy(..) => true,
         Value::Ctor(_, items) | Value::Tuple(_, items) => {
             items.iter().all(|item| copies(item, depth))

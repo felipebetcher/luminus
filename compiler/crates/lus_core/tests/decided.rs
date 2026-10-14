@@ -14,6 +14,7 @@ use lus_core::conv::{Conv, ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval, force};
 use lus_core::ids::{DecidedId, Lvl, Mark, MetaId, Origin, TermId, TypeConId};
+use lus_core::integer::IntegerType;
 use lus_core::level::LevelGraph;
 use lus_core::meta::{MetaMode, MetaStore};
 use lus_core::quote::{QuoteMode, quote};
@@ -311,7 +312,7 @@ fn with_a_solved_meta() -> (Cx, TermId, MetaId) {
     let goal = b.app(head, &[hole]);
     let term = b.decided(goal);
     let mut cx = b.take_cx();
-    let three = Value::U64(3);
+    let three = Value::Integer(IntegerType::U64, 3);
     let (store, signature, _) = cx.into_parts();
     cx = Cx::new(store, signature, metas);
     ok(cx.metas_mut().solve(meta, three));

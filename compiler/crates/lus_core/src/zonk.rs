@@ -54,7 +54,6 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
         | Term::Ctor(_)
         | Term::Sort(..)
         | Term::Nat(_)
-        | Term::U64(_)
         | Term::Integer(..)
         | Term::Str(_) => Ok(term),
         Term::Meta(meta) => {
@@ -545,7 +544,6 @@ fn unsolved_in_term(cx: &Cx, term: TermId, rec: u32) -> Option<MetaId> {
         | Term::Ctor(_)
         | Term::Sort(..)
         | Term::Nat(_)
-        | Term::U64(_)
         | Term::Integer(..)
         | Term::Str(_) => None,
         // A solved meta stands for its solution, so what counts is what the
@@ -679,9 +677,7 @@ fn unsolved_in_value(cx: &Cx, value: &Value, rec: u32) -> Option<MetaId> {
             };
             inside.or_else(|| unsolved_in_spine(cx, spine, next))
         }
-        Value::Sort(..) | Value::Nat(_) | Value::U64(_) | Value::Integer(..) | Value::Str(_) => {
-            None
-        }
+        Value::Sort(..) | Value::Nat(_) | Value::Integer(..) | Value::Str(_) => None,
         Value::Pi(closure, _) | Value::Lam(closure) | Value::TupleTy(closure, _) => {
             unsolved_in_closure(cx, closure, next)
         }
@@ -747,6 +743,7 @@ fn unsolved_in_spine(cx: &Cx, spine: &Spine, rec: u32) -> Option<MetaId> {
 mod tests {
     use super::*;
     use crate::ids::Origin;
+    use crate::integer::IntegerType;
 
     #[test]
     fn a_term_the_store_does_not_hold_is_an_error_and_not_a_panic() {
@@ -761,7 +758,9 @@ mod tests {
     #[test]
     fn zonking_stops_at_the_depth_limit() {
         let mut cx = Cx::default();
-        let term = cx.store_mut().add(Term::U64(1), Origin::CHECKER);
+        let term = cx
+            .store_mut()
+            .add(Term::Integer(IntegerType::U64, 1), Origin::CHECKER);
         assert_eq!(
             zonk_at(&mut cx, Lvl(0), term, MAX_DEPTH).err(),
             Some(CoreError::TooDeep)
@@ -794,7 +793,9 @@ mod tests {
     #[test]
     fn a_literal_is_the_node_it_was() {
         let mut cx = Cx::default();
-        let term = cx.store_mut().add(Term::U64(7), Origin(4));
+        let term = cx
+            .store_mut()
+            .add(Term::Integer(IntegerType::U64, 7), Origin(4));
         assert_eq!(zonk(&mut cx, Lvl(0), term), Ok(term));
         // Nothing was copied, so the store holds what it held.
         assert_eq!(cx.store().term_count(), 1);

@@ -21,6 +21,7 @@ use lus_core::check::CheckInfo;
 use lus_core::eval::{Cx, eval, force};
 use lus_core::ids::{Class, CtorId, GlobalId, LetId, Lvl, Mark, Name, Origin, TermId};
 use lus_core::ids::{FixId, TypeConId};
+use lus_core::integer::IntegerType;
 use lus_core::level::LevelGraph;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
@@ -476,13 +477,11 @@ fn a_binder_of_a_family_type_does_not_exist() {
 // ---- presence by class, on core terms from nothing ------------------------------
 
 /// The fixture of the core's tests, with a `u64` of class `*` that has a
-/// size and a token `World` of class `1` that has none.
+/// size, `Integer(.Unsigned, .W64)` as `machine.lus` defines it, and a token
+/// `World` of class `1` that has none.
 fn by_class() -> (Prelude, TermId, TermId) {
     let mut p = Prelude::new(true);
-    let many = p.b.sort_of(SortClass::Many);
-    let word =
-        p.b.declare_global("u64", many, None, Unfold::Opaque, GlobalKind::Extern);
-    p.b.signature.builtins_mut().u64_type = Some(word);
+    let word = p.b.integers();
     let one = p.b.sort_of(SortClass::One);
     let world = p.b.declare("World", one);
     let word = p.b.global(word);
@@ -596,7 +595,7 @@ fn a_declaration_exists_when_it_makes_code_or_data() {
     let one = p.b.define("one", word, body);
     let body = p.b.u64_lit(2);
     let two = p.b.define("two", word, body);
-    let u64_type = p.b.signature.builtins().u64_type.expect("u64");
+    let integer = p.b.signature.builtins().integer.expect("`Integer`");
     let mut levels = p.b.level_graph();
     let mut cx = p.b.take_cx();
     let mut erased = vec![lus_core::check::Kind::Runs; two.index() as usize + 1];
@@ -615,7 +614,7 @@ fn a_declaration_exists_when_it_makes_code_or_data() {
     assert!(!exists(ghost_fn));
     assert!(!exists(token));
     assert!(!exists(ghost));
-    assert!(!exists(u64_type));
+    assert!(!exists(integer));
     assert!(!exists(two));
     assert!(!exists(GlobalId::new(9999)));
 }
@@ -736,7 +735,7 @@ fn a_type_argument_that_is_a_variable_of_class_zero_keeps_its_class() {
             None => value(cx, nat),
         };
         let proof = Value::var(scope.bind(arg.clone(), Mark::Erased, Presence::Erased));
-        let args = [arg, proof, Value::U64(5)];
+        let args = [arg, proof, Value::Integer(IntegerType::U64, 5)];
         let instance = match instances.instance_of(cx, levels, &scope, use_it, &args) {
             Ok(instance) => instance,
             Err(error) => panic!("{error:?}"),

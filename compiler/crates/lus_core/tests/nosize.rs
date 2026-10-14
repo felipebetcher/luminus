@@ -102,9 +102,9 @@ fn two_ctors(reason: &SizeReason) -> &UnifyingCtors {
 fn extern_type(b: &mut Builder, name: &str) -> (GlobalId, TermId) {
     let sort = b.sort();
     let id = b.declare_global(name, sort, None, Unfold::Transparent, GlobalKind::Extern);
-    // It stands where `u64` does in the backend's table, so it has a size
+    // It stands where `Byte` does in the backend's table, so it has a size
     // (`lang.md` 3.3).
-    b.signature.builtins_mut().u64_type = Some(id);
+    b.signature.builtins_mut().byte = Some(id);
     let ty = b.global(id);
     (id, ty)
 }
@@ -197,9 +197,9 @@ fn a_declared_type_in_no_table_has_no_size() {
     let mut b = Builder::new();
     let (_, heap) = token_type(&mut b, "Heap");
     let thread = one_parameter(&mut b, "Thread", false);
-    let (_, u64_ty) = extern_type(&mut b, "u64");
+    let (_, byte_ty) = extern_type(&mut b, "Byte");
     let head = b.global(thread);
-    let applied = b.app(head, &[u64_ty]);
+    let applied = b.app(head, &[byte_ty]);
     let (mut cx, mut levels, values) = settle(b, &[heap, applied], 0);
     // Applied or not, a declared type the backend does not lay out has no
     // size (`lang.md` 2.2 and 3.3).
@@ -210,13 +210,13 @@ fn a_declared_type_in_no_table_has_no_size() {
 #[test]
 fn a_declared_type_in_the_table_has_a_size() {
     let mut b = Builder::new();
-    let (u64_id, u64_ty) = extern_type(&mut b, "u64");
+    let (byte_id, byte_ty) = extern_type(&mut b, "Byte");
     let ptr = one_parameter(&mut b, "Ptr", true);
     let head = b.global(ptr);
-    let applied = b.app(head, &[u64_ty]);
-    let (mut cx, mut levels, values) = settle(b, &[u64_ty, applied], 0);
+    let applied = b.app(head, &[byte_ty]);
+    let (mut cx, mut levels, values) = settle(b, &[byte_ty, applied], 0);
     let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
-    assert!(matches!(why(&answer), SizeReason::Extern(id) if *id == u64_id));
+    assert!(matches!(why(&answer), SizeReason::Extern(id) if *id == byte_id));
     let answer = judge(&mut cx, &mut levels, 0, &at(&values, 1));
     assert!(matches!(why(&answer), SizeReason::Extern(id) if *id == ptr));
 }
@@ -240,9 +240,9 @@ fn a_definition_that_never_unfolds_says_nothing() {
 fn a_tuple_with_a_runtime_field_that_has_a_size_has_one() {
     let mut b = Builder::new();
     let (_, heap) = token_type(&mut b, "Heap");
-    let (u64_id, u64_ty) = extern_type(&mut b, "u64");
+    let (byte_id, byte_ty) = extern_type(&mut b, "Byte");
     let token = b.written(Written::Once, "token", heap);
-    let value = b.written(Written::Once, "value", u64_ty);
+    let value = b.written(Written::Once, "value", byte_ty);
     let ty = b.tuple_ty(&[token, value]);
     let (mut cx, mut levels, values) = settle(b, &[ty], 0);
     let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
@@ -250,17 +250,17 @@ fn a_tuple_with_a_runtime_field_that_has_a_size_has_one() {
     // The first field has no size, so the second is the one that is blamed.
     assert_eq!(found.ctor, None);
     assert_eq!(found.field, 1);
-    assert!(matches!(found.why, SizeReason::Extern(id) if id == u64_id));
+    assert!(matches!(found.why, SizeReason::Extern(id) if id == byte_id));
 }
 
 #[test]
 fn a_tuple_whose_sized_fields_are_erased_has_no_size() {
     let mut b = Builder::new();
     let (_, heap) = token_type(&mut b, "Heap");
-    let (_, u64_ty) = extern_type(&mut b, "u64");
+    let (_, byte_ty) = extern_type(&mut b, "Byte");
     // Only a runtime field counts (`lang.md` 3.3), and an unmarked binder is
     // erased.
-    let value = b.written(Written::Ghost, "value", u64_ty);
+    let value = b.written(Written::Ghost, "value", byte_ty);
     let token = b.written(Written::Once, "token", heap);
     let ty = b.tuple_ty(&[value, token]);
     let (mut cx, mut levels, values) = settle(b, &[ty], 0);
@@ -301,7 +301,7 @@ fn a_type_of_one_constructor_with_erased_fields_has_no_size() {
     // `Eq(T, left, right)` with `refl: Eq(T, left, left)`: one constructor,
     // no field, nothing to tell apart.
     let mut b = Builder::new();
-    let (_, u64_ty) = extern_type(&mut b, "u64");
+    let (_, byte_ty) = extern_type(&mut b, "Byte");
     let sort = b.sort();
     let t = b.erased("T", sort);
     let carrier = b.var(0);
@@ -313,7 +313,7 @@ fn a_type_of_one_constructor_with_erased_fields_has_no_size() {
     b.declare_ctor(id, "refl", &[], &[same]);
     let former = b.type_con(id);
     let (one, other) = (b.var(1), b.var(0));
-    let applied = b.app(former, &[u64_ty, one, other]);
+    let applied = b.app(former, &[byte_ty, one, other]);
     let (mut cx, mut levels, values) = settle(b, &[applied], 2);
     assert!(judge(&mut cx, &mut levels, 2, &at(&values, 0)).is_yes());
 }
@@ -342,7 +342,7 @@ fn two_constructors_with_the_same_result_take_a_tag() {
     // `Dec(P)`: both fields are erased, and `yes` and `no` have one result
     // type, so it takes a tag to tell them apart (`lang.md` 3.3).
     let mut b = Builder::new();
-    let (_, u64_ty) = extern_type(&mut b, "u64");
+    let (_, byte_ty) = extern_type(&mut b, "Byte");
     let sort = b.sort();
     let p = b.erased("P", sort);
     let id = b.declare_type("Dec", &[p], &[]);
@@ -353,7 +353,7 @@ fn two_constructors_with_the_same_result_take_a_tag() {
     let refutation = b.written(Written::Ghost, "refutation", claim);
     let no = b.declare_ctor(id, "no", &[refutation], &[]);
     let former = b.type_con(id);
-    let applied = b.app(former, &[u64_ty]);
+    let applied = b.app(former, &[byte_ty]);
     let (mut cx, mut levels, values) = settle(b, &[applied], 0);
     let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
     let found = two_ctors(why(&answer));
@@ -446,18 +446,18 @@ fn the_parameters_of_the_application_are_what_the_fields_are_read_under() {
 
 #[test]
 fn a_runtime_field_with_a_size_is_what_is_blamed_first() {
-    // `List(u64)`: `cons` holds a `u64`, which is `extern`.
+    // `List(Byte)`: `cons` holds a `Byte`, which is `extern`.
     let mut b = Builder::new();
-    let (u64_id, u64_ty) = extern_type(&mut b, "u64");
+    let (byte_id, byte_ty) = extern_type(&mut b, "Byte");
     let (id, _, cons) = list(&mut b);
     let former = b.type_con(id);
-    let applied = b.app(former, &[u64_ty]);
+    let applied = b.app(former, &[byte_ty]);
     let (mut cx, mut levels, values) = settle(b, &[applied], 0);
     let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
     let found = field(why(&answer));
     assert_eq!(found.ctor, Some(cons));
     assert_eq!(found.field, 0);
-    assert!(matches!(found.why, SizeReason::Extern(id) if id == u64_id));
+    assert!(matches!(found.why, SizeReason::Extern(id) if id == byte_id));
 }
 
 #[test]
@@ -525,12 +525,12 @@ fn a_former_that_does_not_hold_every_argument_says_nothing() {
 
 // ---- a runtime field is one whose class is not `0` ----------------------------
 
-/// `u64 : * Type` and `Heap : 1 Type`, both declared: the classes the
+/// `Byte : * Type` and `Heap : 1 Type`, both declared: the classes the
 /// library declares them with.
 fn declared_with_classes(b: &mut Builder) -> (TermId, TermId) {
     let many = b.sort_of(SortClass::Many);
-    let num = b.declare_global("u64", many, None, Unfold::Transparent, GlobalKind::Extern);
-    b.signature.builtins_mut().u64_type = Some(num);
+    let num = b.declare_global("Byte", many, None, Unfold::Transparent, GlobalKind::Extern);
+    b.signature.builtins_mut().byte = Some(num);
     let one = b.sort_of(SortClass::One);
     let heap = b.declare("Heap", one);
     (b.global(num), b.global(heap))
@@ -558,7 +558,7 @@ fn a_field_is_read_at_its_class_at_the_instance() {
     // `Nat` is of class `0`: the field is not there, and its two
     // constructors ask for no tag.
     assert!(judge(&mut cx, &mut levels, 0, &at(&values, 0)).is_yes());
-    // A `u64` is there, and has a size.
+    // A `Byte` is there, and has a size.
     let answer = judge(&mut cx, &mut levels, 0, &at(&values, 1));
     assert!(matches!(field(why(&answer)).why, SizeReason::Extern(_)));
     // A `Heap` is there, and has none.
@@ -579,7 +579,7 @@ fn a_tuple_field_is_read_at_its_class() {
     // `n` is a `Nat`, of class `0`: the first field that has a size is `x`.
     let answer = judge(&mut cx, &mut levels, 0, &at(&values, 0));
     assert_eq!(field(why(&answer)).field, 1);
-    // Written `0`, a `u64` is not there either.
+    // Written `0`, a `Byte` is not there either.
     assert!(judge(&mut cx, &mut levels, 0, &at(&values, 1)).is_yes());
 }
 

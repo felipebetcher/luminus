@@ -10,6 +10,7 @@
 mod elab_lib;
 
 use lus_core::ids::{Lvl, Mark, Origin, TermId};
+use lus_core::integer::IntegerType;
 use lus_core::print::PrintOptions;
 use lus_core::term::Term;
 use lus_core::value::Value;
@@ -370,7 +371,10 @@ fn a_rewind_takes_back_a_global_and_the_type_given_to_an_older_one() {
     let other = ctx.declare_item(two.item, decl.name, decl.ty, decl.kind);
     assert_eq!(ctx.global_of_item(two.item), Some(other));
     let ty = ctx.cx().store().term_count();
-    let ty = ctx.add(Term::U64(u64::from(ty)), Origin::CHECKER);
+    let ty = ctx.add(
+        Term::Integer(IntegerType::U64, u64::from(ty)),
+        Origin::CHECKER,
+    );
     ctx.cx_mut()
         .signature_mut()
         .set_global_ty(global, ty)

@@ -65,10 +65,7 @@ pub enum Value {
     Ctor(CtorId, Rc<[Value]>),
     /// A closed natural number, in binary (`lang.md` 2.11).
     Nat(BigUint),
-    /// A machine integer of type `u64`.
-    U64(u64),
-    /// A literal of an integer type that is not `u64`: the type and the
-    /// bits (`lang.md` 2.11).
+    /// A literal of an integer type: the type and the bits (`lang.md` 2.11).
     Integer(IntegerType, u64),
     /// A string literal, by the id the store interned it under.
     Str(StrId),
@@ -448,12 +445,12 @@ mod tests {
     use super::*;
 
     fn nat(value: u64) -> Value {
-        Value::U64(value)
+        Value::Integer(IntegerType::U64, value)
     }
 
     fn as_u64(value: Option<&Value>) -> Option<u64> {
         match value {
-            Some(Value::U64(value)) => Some(*value),
+            Some(Value::Integer(IntegerType::U64, value)) => Some(*value),
             _ => None,
         }
     }

@@ -808,7 +808,6 @@ fn collect_metas(cx: &Cx, term: TermId, rec: u32, found: &mut Vec<MetaId>) {
         | Term::Ctor(_)
         | Term::Sort(..)
         | Term::Nat(_)
-        | Term::U64(_)
         | Term::Integer(..)
         | Term::Str(_) => {}
         Term::Meta(meta) => {
@@ -1181,6 +1180,7 @@ mod tests {
     use super::*;
     use lus_core::eval::eval;
     use lus_core::ids::Mark;
+    use lus_core::integer::IntegerType;
     use lus_core::meta::MetaMode;
     use lus_core::testing::Prelude;
     use lus_core::value::{Args, Env};
@@ -1214,7 +1214,7 @@ mod tests {
         let mut p = Prelude::new(true);
         let zero = p.b.ctor(p.zero);
         let mut cx = p.b.take_cx();
-        let value = eval(&cx, &Env::empty(), zero).unwrap_or(Value::U64(0));
+        let value = eval(&cx, &Env::empty(), zero).unwrap_or(Value::Integer(IntegerType::U64, 0));
         let ty = Value::TypeCon(p.nat, Args::from(Vec::new()));
         let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
         let body = cx.store_mut().add(Term::Ctor(p.zero), Origin::CHECKER);
@@ -1232,7 +1232,7 @@ mod tests {
         let u64_ty = b.sort();
         let fun_ty = b.pi(&[], u64_ty);
         let mut cx = b.take_cx();
-        let ty = eval(&cx, &Env::empty(), fun_ty).unwrap_or(Value::U64(0));
+        let ty = eval(&cx, &Env::empty(), fun_ty).unwrap_or(Value::Integer(IntegerType::U64, 0));
         let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
         let nowhere = BTreeMap::new();
         let mut solver = Solver::new(&nowhere);
@@ -1242,7 +1242,12 @@ mod tests {
             origin: Origin::CHECKER,
         };
         let spine = vec![Elim::App(Args::from(Vec::new()))];
-        let answer = solver.flex(&mut cx, at, (meta, &spine), &Value::U64(5));
+        let answer = solver.flex(
+            &mut cx,
+            at,
+            (meta, &spine),
+            &Value::Integer(IntegerType::U64, 5),
+        );
         assert!(matches!(answer, Ok(Some(Conv::Equal))), "{answer:?}");
         let solution = cx.metas().lookup(meta).cloned();
         let Some(Value::Lam(closure)) = solution else {
@@ -1250,7 +1255,10 @@ mod tests {
         };
         assert_eq!(cx.store().telescope_len(closure.telescope), 0);
         let called = lus_core::eval::apply(&cx, Value::Lam(closure), Args::from(Vec::new()));
-        assert!(matches!(called, Ok(Value::U64(5))), "{called:?}");
+        assert!(
+            matches!(called, Ok(Value::Integer(IntegerType::U64, 5))),
+            "{called:?}"
+        );
     }
 
     /// A spine with a binder but a type that is no `Pi` is a fault of the
@@ -1261,7 +1269,9 @@ mod tests {
         let mut cx = p.b.take_cx();
         let ty = Value::TypeCon(p.nat, Args::from(Vec::new()));
         let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
-        let body = cx.store_mut().add(Term::U64(1), Origin::CHECKER);
+        let body = cx
+            .store_mut()
+            .add(Term::Integer(IntegerType::U64, 1), Origin::CHECKER);
         assert_eq!(
             solution_value(&mut cx, meta, 1, body).err(),
             Some(CoreError::Malformed)
@@ -1334,7 +1344,10 @@ mod tests {
         let projected = vec![Elim::Proj(0, Name(0))];
         assert_eq!(pattern_of(&cx, &projected), Ok(None));
         // An argument that is not a variable is no pattern.
-        let literal = vec![Elim::App(Args::from(vec![Value::U64(1)]))];
+        let literal = vec![Elim::App(Args::from(vec![Value::Integer(
+            IntegerType::U64,
+            1,
+        )]))];
         assert_eq!(pattern_of(&cx, &literal), Ok(None));
     }
 }

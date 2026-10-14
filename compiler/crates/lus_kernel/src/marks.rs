@@ -1059,7 +1059,6 @@ impl<'k, 'a> Walk<'k, 'a> {
             | Term::Decided(_)
             | Term::Ctor(_)
             | Term::Nat(_)
-            | Term::U64(_)
             | Term::Integer(..)
             | Term::Str(_) => Ok(Flow::empty()),
             Term::Lam(telescope, body) => {

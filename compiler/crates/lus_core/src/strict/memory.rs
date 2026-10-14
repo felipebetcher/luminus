@@ -25,6 +25,7 @@ use super::{Next, Run, Slot, Stop, Stuck};
 use crate::error::CoreError;
 use crate::eval;
 use crate::ids::{GlobalId, Lvl, TermId};
+use crate::integer::IntegerType;
 use crate::value::{Args, Env, Head, Lazy, Value};
 
 /// The level of the first symbol. No scope is that deep.
@@ -190,7 +191,9 @@ impl Run<'_, '_> {
         let index = match index {
             None => None,
             Some(place) => match self.whnf(ready(place)?)? {
-                Value::U64(index) => Some(usize::try_from(index).map_err(|_| Stop::CutShort)?),
+                Value::Integer(IntegerType::U64, index) => {
+                    Some(usize::try_from(index).map_err(|_| Stop::CutShort)?)
+                }
                 Value::Rigid(Head::Var(level), _) if !is_symbol(level) => {
                     return Err(Stop::Stuck(Stuck::Var(level)));
                 }

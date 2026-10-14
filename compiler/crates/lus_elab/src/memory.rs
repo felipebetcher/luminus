@@ -17,6 +17,7 @@ use lus_core::check::typing;
 use lus_core::class::Class4;
 use lus_core::error::CoreError;
 use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TermId};
+use lus_core::integer::{IntegerType, integer_type_value};
 use lus_core::nat::BigUint;
 use lus_core::term::{
     Binder, BranchData, CELL_AT, CELL_FRAME, Form, LetData, MatchData, Term, Written,
@@ -472,16 +473,9 @@ pub(crate) fn form_type_owing(
     )?)
 }
 
-/// `u64` of `machine.lus`, the type of an index.
-fn u64_type(ctx: &mut Ctx) -> Elab<Value> {
-    let global = ctx
-        .cx()
-        .signature()
-        .builtins()
-        .u64_type
-        .ok_or(ElabError::Core(CoreError::BadId))?;
-    let term = ctx.add(Term::Global(global), Origin::CHECKER);
-    ctx.eval(term)
+/// `u64` of `machine.lus`, the type of an index: `Integer(.Unsigned, .W64)`.
+fn index_type(ctx: &mut Ctx) -> Elab<Value> {
+    Ok(integer_type_value(ctx.cx(), IntegerType::U64, 0)?)
 }
 
 /// The expressions that give the value of a block (`lang.md` 2.10): its
@@ -1208,7 +1202,7 @@ fn with_place(
                         .with_data("type", Data::str(shown)),
                     ));
                 };
-                let word = u64_type(ctx)?;
+                let word = index_type(ctx)?;
                 let number = check(ctx, index, &word)?;
                 then(
                     ctx,
@@ -1366,7 +1360,7 @@ fn materialized(
         .builtins()
         .index
         .ok_or(ElabError::Core(CoreError::BadId))?;
-    let word = u64_type(ctx)?;
+    let word = index_type(ctx)?;
     let floor = ctx.request_floor();
     let made = apply_named(
         ctx,
@@ -1419,7 +1413,7 @@ fn static_element(ctx: &mut Ctx, place: &Place, number: TermId) -> Elab<Option<P
     if !lus_core::check::closed::is_static_address(ctx.cx(), place.at) {
         return Ok(None);
     }
-    let word = u64_type(ctx)?;
+    let word = index_type(ctx)?;
     let index = ctx.eval(number)?;
     let Some(index) = lus_core::integer::nat_of(ctx.cx(), &word, &index, 0)? else {
         return Ok(None);
@@ -1609,7 +1603,7 @@ fn with_read(
     let global = global.ok_or(ElabError::Core(CoreError::BadId))?;
     let mut entries = vec![("at", Entry::Term(place.at, place.at_ty.clone()))];
     if let Some(number) = place.index {
-        entries.push(("i", Entry::Term(number, u64_type(ctx)?)));
+        entries.push(("i", Entry::Term(number, index_type(ctx)?)));
     }
     let floor = ctx.request_floor();
     ctx.memory().asking = Some(place.text.clone());
@@ -2212,7 +2206,7 @@ pub fn write_statement(
         let global = global.ok_or(ElabError::Core(CoreError::BadId))?;
         let mut entries = vec![("at", Entry::Term(place.at, place.at_ty.clone()))];
         if let Some(number) = place.index {
-            entries.push(("i", Entry::Term(number, u64_type(ctx)?)));
+            entries.push(("i", Entry::Term(number, index_type(ctx)?)));
         }
         entries.push(match value_written(ctx, &place.cell, value, origin)? {
             Some(term) => ("value", Entry::Term(term, place.cell.clone())),

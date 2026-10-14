@@ -22,9 +22,13 @@ pub Flag = * type { pub Yes, pub No };
 pub List = 0 type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };
 ";
 
-/// The machine: `u64`, and a function that runs.
+/// The machine: the integer types as `machine.lus` declares them, and a
+/// function that runs.
 const MACHINE: &str = "\
-pub extern u64: * Type;
+pub Sign = 0 type { pub Unsigned, pub Signed };
+pub Width = 0 type { pub W8, pub W16, pub W32, pub W64 };
+pub extern Integer: function (sign: Sign, width: Width) -> * Type;
+pub u64 = Integer(.Unsigned, .W64);
 pub extern work: function (a: u64) -> u64;
 ";
 

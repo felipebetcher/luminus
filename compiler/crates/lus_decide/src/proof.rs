@@ -533,7 +533,6 @@ fn computed_within(cx: &Cx, value: Value, rec: u32) -> Result<Value, CoreError> 
             Value::Ctor(..)
             | Value::TypeCon(..)
             | Value::Nat(_)
-            | Value::U64(_)
             | Value::Integer(..)
             | Value::Str(_) => return Ok(next),
             // A call as the source writes it has one list of arguments and
@@ -752,7 +751,6 @@ fn mentions(cx: &Cx, term: TermId, ix: u32, rec: u32) -> Result<bool, CoreError>
         | Term::Meta(_)
         | Term::Sort(..)
         | Term::Nat(_)
-        | Term::U64(_)
         | Term::Integer(..)
         | Term::Str(_)
         | Term::Decided(_) => Ok(false),

@@ -3,6 +3,7 @@
 
 use lus_core::check::CheckInfo;
 use lus_core::ids::{Class, GlobalId, Lvl, Mark, Origin, TermId};
+use lus_core::integer::IntegerType;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{FixKind, PiClass, SortClass, Term, Unfold, Written};
 use lus_core::testing::{Arm, Builder, Prelude};
@@ -37,13 +38,11 @@ impl Fixture {
         let n = p.b.binder(Mark::Many, "n", nat);
         let one = p.b.pi(&[n], nat);
         let half = p.b.declare("half", one);
-        let sort = p.b.sort_of(SortClass::Many);
-        let machine =
-            p.b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
+        // u64 = Integer(.Unsigned, .W64), as `machine.lus` has it.
+        let machine = p.b.integers();
         let builtins = p.b.signature.builtins_mut();
         builtins.sub = Some(sub);
         builtins.half = Some(half);
-        builtins.u64_type = Some(machine);
         Fixture {
             p,
             sub,
@@ -718,7 +717,7 @@ fn a_variable_has_its_type_and_one_out_of_scope_is_malformed() {
     let outside = f.b().var(1);
     let info = CheckInfo::default();
     let mut k = kernel(&f.p.b, &info);
-    let ty = Value::new(ValueKind::U64(7));
+    let ty = Value::new(ValueKind::Integer(IntegerType::U64, 7));
     let cx = Context::new().push(Local {
         ty,
         definition: None,
@@ -726,7 +725,7 @@ fn a_variable_has_its_type_and_one_out_of_scope_is_malformed() {
     let found = type_of(&mut k, &cx, var);
     assert!(matches!(
         found.as_ref().map(Value::kind),
-        Ok(ValueKind::U64(7))
+        Ok(ValueKind::Integer(IntegerType::U64, 7))
     ));
     assert_eq!(why(type_of(&mut k, &cx, outside)), Some(Why::Malformed));
 }
@@ -1168,7 +1167,8 @@ fn literals_have_their_builtin_types() {
     let nat = f.nat();
     let number = f.b().nat_lit(5);
     let machine = f.b().u64_lit(5);
-    let machine_ty = f.b().global(GlobalId::new(3));
+    let word = f.machine;
+    let machine_ty = f.b().global(word);
     let text = f.b().str_lit("hello");
     let info = CheckInfo::default();
     let mut k = kernel(&f.p.b, &info);
@@ -1198,7 +1198,7 @@ fn a_decided_hole_has_its_goal_and_the_goal_is_closed() {
     );
     // A goal is closed even under locals.
     let cx = Context::new().push(Local {
-        ty: Value::new(ValueKind::U64(0)),
+        ty: Value::new(ValueKind::Integer(IntegerType::U64, 0)),
         definition: None,
     });
     assert_eq!(why(type_of(&mut k, &cx, bad)), Some(Why::Malformed));
@@ -1636,10 +1636,7 @@ fn a_comparison_that_unfolds_forever_is_refused() {
 fn nat_of_a_call_whose_value_is_a_machine_literal_is_that_literal() {
     let mut f = Fixture::new();
     let nat = f.nat();
-    let machine = f.b().signature.builtins().u64_type;
-    let Some(machine) = machine else {
-        panic!("the fixture knows `u64`");
-    };
+    let machine = f.machine;
     let machine_ty = f.b().global(machine);
     let x = f.b().binder(Mark::Many, "x", machine_ty);
     let ty = f.b().pi(&[x], nat);

@@ -138,11 +138,8 @@ pub enum Term {
     Fix(FixId),
     /// A closed natural number, kept in binary.
     Nat(NatId),
-    /// A machine integer literal of type `u64`.
-    U64(u64),
-    /// A literal of an integer type that is not `u64`: the type, then its
-    /// bits in the low bits of the word, with zeros above the width
-    /// (`lang.md` 2.11). A literal of `u64` is a `U64`.
+    /// A literal of an integer type: the type, then its bits in the low
+    /// bits of the word, with zeros above the width (`lang.md` 2.11).
     Integer(IntegerType, u64),
     /// A string literal, by the bytes the store holds.
     Str(StrId),

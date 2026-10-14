@@ -1296,7 +1296,6 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         // 2.14).
         ("std.prelude", "Acc", Builtin::Type(id)) => builtins.acc_type = Some(id),
         ("std.prelude", "wf_nat", Builtin::Global(id)) => builtins.wf_nat = Some(id),
-        ("std.machine", "u64", Builtin::Global(id)) => builtins.u64_type = Some(id),
         // The one former of the integer types and the types of its two
         // keys (`lang.md` 2.11), and `Int`, which a literal may be.
         ("std.machine", "Integer", Builtin::Global(id)) => builtins.integer = Some(id),

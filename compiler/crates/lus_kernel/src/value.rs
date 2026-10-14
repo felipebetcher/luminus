@@ -155,7 +155,6 @@ fn kind_parts<'v>(kind: &'v ValueKind, visit: &mut dyn FnMut(Part<'v>)) -> Optio
         ValueKind::Global(_, spine) | ValueKind::Decided(_, spine) => spine_parts(spine, visit),
         ValueKind::Sort(..)
         | ValueKind::Nat(_)
-        | ValueKind::U64(_)
         | ValueKind::Integer(..)
         | ValueKind::Str(_)
         | ValueKind::Part(..)
@@ -304,8 +303,6 @@ pub enum ValueKind {
     Ctor(CtorId, Vec<Value>),
     /// A closed natural number, in binary (`lang.md` 2.12).
     Nat(BigUint),
-    /// A machine integer.
-    U64(u64),
     /// A literal of an integer type: the type, then its bits, zero above
     /// the width (`lang.md` 2.11).
     Integer(IntegerType, u64),
@@ -595,12 +592,12 @@ mod tests {
     use super::*;
 
     fn number(n: u64) -> Value {
-        Value::new(ValueKind::U64(n))
+        Value::new(ValueKind::Integer(IntegerType::U64, n))
     }
 
     fn read(value: Option<&Value>) -> Option<u64> {
         match value?.kind() {
-            ValueKind::U64(n) => Some(*n),
+            ValueKind::Integer(IntegerType::U64, n) => Some(*n),
             _ => None,
         }
     }

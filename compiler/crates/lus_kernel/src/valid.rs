@@ -234,8 +234,7 @@ fn leaves_of(
                 [Elim::App(args)] => args,
                 _ => return Ok(false),
             };
-            let integer = (args.is_empty() && id == builtins.u64_type)
-                || (args.len() == 2 && id == builtins.integer);
+            let integer = args.len() == 2 && id == builtins.integer;
             let full = integer || (args.is_empty() && id == builtins.byte);
             match args {
                 _ if full => {

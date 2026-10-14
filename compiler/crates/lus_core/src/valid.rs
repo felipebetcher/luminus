@@ -1350,7 +1350,7 @@ impl Judge<'_> {
         Ok(match call_of(&forced) {
             Some((id, [number])) if builtins.byte_number == Some(id) => {
                 Kind::Number(match force_at(self.cx, number.clone(), 0)? {
-                    Value::U64(bits) | Value::Integer(_, bits) => u8::try_from(bits).ok(),
+                    Value::Integer(_, bits) => u8::try_from(bits).ok(),
                     _ => None,
                 })
             }

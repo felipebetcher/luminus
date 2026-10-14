@@ -263,9 +263,13 @@ pub Full = 0 type (T: Type, content: Content(T)) {
 pub extern Array: function (T: 1 Type, n: Nat) -> 1 Type;
 ";
 
-/// The machine, as far as the programs go: `u64` and its number.
+/// The machine, as far as the programs go: the integer types as
+/// `machine.lus` declares them, and the number of a `u64`.
 const MACHINE: &str = "\
-pub extern u64: * Type;
+pub Sign = 0 type { pub Unsigned, pub Signed };
+pub Width = 0 type { pub W8, pub W16, pub W32, pub W64 };
+pub extern Integer: function (sign: Sign, width: Width) -> * Type;
+pub u64 = Integer(.Unsigned, .W64);
 pub extern nat: function (x: u64) -> Nat;
 ";
 

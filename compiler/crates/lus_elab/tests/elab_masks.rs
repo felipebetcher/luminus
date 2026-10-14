@@ -15,7 +15,7 @@ const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
      pub Unit = 0 type { pub Unit };\n";
 
 /// The machine: `u64`.
-const MACHINE: &str = "pub extern u64: * Type;\n";
+const MACHINE: &str = crate::machine!();
 
 /// The `Host`, which `main` takes and gives back.
 const EFFECTS: &str = "pub extern Host: tracked Type;\n";

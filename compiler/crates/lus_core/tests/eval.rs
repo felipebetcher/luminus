@@ -10,6 +10,7 @@ use lus_core::class::{Class4, ClassFormula, Locals, class_of, formula};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, apply, eval, force};
 use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
+use lus_core::integer::IntegerType;
 use lus_core::meta::MetaMode;
 use lus_core::nat::BigUint;
 use lus_core::quote::{QuoteMode, quote};
@@ -104,7 +105,6 @@ impl Prelude {
             builtins.add = Some(add);
             builtins.sub = Some(sub);
             builtins.half = Some(half);
-            builtins.u64_type = Some(u64_global);
             builtins.nat_of_u64 = Some(nat_of_u64);
         }
 
@@ -738,7 +738,7 @@ fn a_term_that_loops_stops_at_the_depth_limit() {
         let term = p.b.app(spin, &[zero]);
         let cx = p.b.take_cx();
         let value = eval(&cx, &Env::empty(), term);
-        force(&cx, value.unwrap_or(Value::U64(0))).err()
+        force(&cx, value.unwrap_or(Value::Integer(IntegerType::U64, 0))).err()
     });
     assert_eq!(error, Some(CoreError::TooDeep));
 }
@@ -1571,7 +1571,12 @@ fn succ_of_a_sum_with_an_unknown_is_one_step_and_not_a_million() {
     };
     assert_eq!(id, binary.succ);
     // Forcing the call is one unfolding too.
-    let inner = ok(force(&cx, args.first().cloned().unwrap_or(Value::U64(0))));
+    let inner = ok(force(
+        &cx,
+        args.first()
+            .cloned()
+            .unwrap_or(Value::Integer(IntegerType::U64, 0)),
+    ));
     assert!(
         matches!(&inner, Value::Ctor(id, _) if *id == binary.succ),
         "{inner:?}"
@@ -1624,12 +1629,18 @@ fn a_list_literal_is_the_list_of_the_prelude() {
         panic!("a list literal is no constructor");
     };
     assert_eq!(*first, m.cons);
-    assert!(matches!(outer.get(1), Some(Value::U64(1))));
+    assert!(matches!(
+        outer.get(1),
+        Some(Value::Integer(IntegerType::U64, 1))
+    ));
     let Some(Value::Ctor(second, inner)) = outer.get(2) else {
         panic!("the tail is no constructor");
     };
     assert_eq!(*second, m.cons);
-    assert!(matches!(inner.get(1), Some(Value::U64(2))));
+    assert!(matches!(
+        inner.get(1),
+        Some(Value::Integer(IntegerType::U64, 2))
+    ));
     assert!(matches!(inner.get(2), Some(Value::Ctor(id, _)) if *id == m.nil));
 }
 
@@ -1649,7 +1660,10 @@ fn a_repeat_literal_is_replicate() {
         panic!("one call of `replicate`");
     };
     assert!(matches!(args.get(1), Some(Value::Nat(count)) if *count == big(3)));
-    assert!(matches!(args.get(2), Some(Value::U64(9))));
+    assert!(matches!(
+        args.get(2),
+        Some(Value::Integer(IntegerType::U64, 9))
+    ));
 }
 
 #[test]
@@ -1659,7 +1673,10 @@ fn a_const_is_its_value_form() {
     let value_form = m.b.u64_lit(5);
     let term = m.b.const_of(written, value_form);
     let cx = memory_cx(&mut m);
-    assert!(matches!(forced(&cx, 0, term), Value::U64(5)));
+    assert!(matches!(
+        forced(&cx, 0, term),
+        Value::Integer(IntegerType::U64, 5)
+    ));
 }
 
 /// `Buf = type (T: 1 Type, n: Nat) { Buf(items: [T; n]) }`.
@@ -1715,7 +1732,7 @@ fn all_forced(fx: &mut machine::Fx, terms: &[TermId]) -> Vec<Value> {
 /// The machine integer a value is, if it is one.
 fn word_of(value: &Value) -> Option<u64> {
     match value {
-        Value::U64(number) => Some(*number),
+        Value::Integer(IntegerType::U64, number) => Some(*number),
         _ => None,
     }
 }
@@ -2073,7 +2090,6 @@ mod machine {
             builtins.sub = Some(sub);
             fx.declare_externs(result);
             let builtins = fx.p.b.signature.builtins_mut();
-            builtins.u64_type = Some(u64);
             builtins.nat_of_u64 = Some(nat_of);
             builtins.eq = Some(eq);
             builtins.operations[Operation::Add.slot()] = Some(fx.add_exact);

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, CtorId, DecidedId, GlobalId, Lvl, Mark, TermId, TypeConId};
-use lus_core::integer::Operation;
+use lus_core::integer::{IntegerType, Operation};
 use lus_core::print::PrintOptions;
 use lus_core::signature::GlobalKind;
 use lus_core::strict::{self, NESTING_LIMIT, STEP_LIMIT, Scope, Stop, Stuck};
@@ -172,7 +172,6 @@ impl Fx {
         builtins.sub = Some(sub);
         fx.declare_externs(result);
         let builtins = fx.b.signature.builtins_mut();
-        builtins.u64_type = Some(u64);
         builtins.nat_of_u64 = Some(nat_of);
         builtins.eq = Some(eq);
         builtins.operations[Operation::Add.slot()] = Some(fx.add_exact);
@@ -580,7 +579,7 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
 /// The machine integer a run gave, and its steps.
 fn number(result: Result<(Value, u64), Stop>) -> (u64, u64) {
     match result {
-        Ok((Value::U64(number), steps)) => (number, steps),
+        Ok((Value::Integer(IntegerType::U64, number), steps)) => (number, steps),
         Ok((other, _)) => panic!("no machine integer: {other:?}"),
         Err(stop) => panic!("the run stopped: {stop:?}"),
     }

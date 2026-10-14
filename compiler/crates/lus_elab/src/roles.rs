@@ -383,7 +383,6 @@ fn mentions(ctx: &Ctx, term: TermId, target: u32, depth: u32) -> bool {
         | Term::Ctor(_)
         | Term::Sort(..)
         | Term::Nat(_)
-        | Term::U64(_)
         | Term::Integer(..)
         | Term::Str(_) => false,
         Term::App(head, args) => mentions(ctx, head, target, depth) || all(store.terms(args)),

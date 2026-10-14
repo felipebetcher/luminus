@@ -18,12 +18,10 @@
 //! which LLVM gives no value for. The checked forms run on every pair.
 //!
 //! The rows of `machine.lus` in the backend's table are run the same way.
-//! The checker gives a declared type a size when it knows it by name
-//! (`lang.md` 3.3), and of the integer types it knows one: so the core of
-//! these tests declares `Integer(sign, width)` as that one type, each row is
-//! planned with the keys and the types a call gives it, and written into a
-//! function of two integers by hand. The program that calls those functions
-//! is held to the same oracle.
+//! The core of these tests declares `Sign`, `Width` and `Integer(sign,
+//! width)` as `machine.lus` does; each row is planned with the keys and the
+//! types a call gives it, and written into a function of two integers by
+//! hand. The program that calls those functions is held to the same oracle.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -1525,11 +1523,16 @@ impl Rows {
         let reference_ty = b.pi(&[param], many);
         let reference = b.declare("Ref", reference_ty);
         qualified.insert(reference, "memory.Ref".to_string());
-        // The checker gives a size to the declared types it knows by name,
-        // and `Integer` stands here as the one integer type it knows.
-        // `Unaligned(T)` has a size when `T` has one (`lang.md` 3.3).
+        // The checker gives a size to the declared types of the backend's
+        // table: `Integer` at a closed width, and `Ref`. `Unaligned(T)` has a
+        // size when `T` has one (`lang.md` 3.3).
         let builtins = b.signature.builtins_mut();
-        builtins.u64_type = Some(former);
+        builtins.integer = Some(former);
+        builtins.sign = Some(sign);
+        builtins.unsigned = Some(ctor_of("Unsigned"));
+        builtins.signed = Some(ctor_of("Signed"));
+        builtins.width = Some(width);
+        builtins.widths = ["W8", "W16", "W32", "W64"].map(|name| Some(ctor_of(name)));
         builtins.ref_type = Some(reference);
         builtins.unaligned = Some(unaligned);
         let levels = b.level_graph();

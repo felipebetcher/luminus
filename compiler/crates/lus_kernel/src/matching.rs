@@ -1312,7 +1312,6 @@ pub(crate) fn mentions(value: &Value, lvl: Lvl) -> bool {
                     }
                     ValueKind::Sort(..)
                     | ValueKind::Nat(_)
-                    | ValueKind::U64(_)
                     | ValueKind::Integer(..)
                     | ValueKind::Str(_)
                     | ValueKind::Part(..)
@@ -1412,6 +1411,7 @@ fn count(length: usize) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lus_core::integer::IntegerType;
 
     #[test]
     fn a_variable_is_found_in_a_spine_and_in_an_environment() {
@@ -1423,6 +1423,9 @@ mod tests {
         assert!(mentions(&applied, Lvl(3)));
         let tuple = Value::new(ValueKind::Tuple(vec![other.clone(), var]));
         assert!(mentions(&tuple, Lvl(3)));
-        assert!(!mentions(&Value::new(ValueKind::U64(3)), Lvl(3)));
+        assert!(!mentions(
+            &Value::new(ValueKind::Integer(IntegerType::U64, 3)),
+            Lvl(3)
+        ));
     }
 }

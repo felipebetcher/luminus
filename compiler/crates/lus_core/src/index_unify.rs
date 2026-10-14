@@ -275,7 +275,7 @@ fn written_without(cx: &Cx, level: Lvl, value: &Value, rec: u32) -> Result<bool,
             spine_without(&spine)
         }
         Value::Ctor(_, held) | Value::TypeCon(_, held) => all(&held),
-        Value::Nat(_) | Value::U64(_) | Value::Integer(..) | Value::Str(_) => Ok(true),
+        Value::Nat(_) | Value::Integer(..) | Value::Str(_) => Ok(true),
         _ => Ok(false),
     }
 }
@@ -467,9 +467,7 @@ pub(crate) fn occurs(
             let fresh = fresh_variables(cx, &closure, depth)?;
             in_closure(cx, level, depth, &closure, &fresh, next)
         }
-        Value::Sort(..) | Value::Nat(_) | Value::U64(_) | Value::Integer(..) | Value::Str(_) => {
-            Ok(Occurs::Absent)
-        }
+        Value::Sort(..) | Value::Nat(_) | Value::Integer(..) | Value::Str(_) => Ok(Occurs::Absent),
         // A built-in form of memory holds its parts, and nothing reads them
         // back out of it.
         Value::Rigid(Head::Form(form), spine) => {

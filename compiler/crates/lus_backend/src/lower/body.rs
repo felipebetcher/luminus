@@ -89,7 +89,7 @@ use lus_core::error::MAX_DEPTH;
 use lus_core::eval::{Cx, Unfolding, close_body, eval, force, force_at_with, open_telescope};
 use lus_core::ids::TermId;
 use lus_core::ids::{Class, FixId, GlobalId, Ix, LetId, Lvl, Mark, MatchId, Name, Origin};
-use lus_core::integer::Width;
+use lus_core::integer::{IntegerType, Width};
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
@@ -1989,10 +1989,6 @@ impl<'a> Lowering<'a> {
                 let leaves = self.var(w, ix, origin)?;
                 self.finish_value(w, tail, leaves, origin)
             }
-            Term::U64(number) => {
-                let leaves = w.one(Op::ConstI64(number), origin)?;
-                self.finish_value(w, tail, leaves, origin)
-            }
             // A literal of an integer type is the constant of its width
             // (`lang.md` 2.11): its bits, with zeros above the width.
             Term::Integer(ty, bits) => {
@@ -2107,7 +2103,7 @@ impl<'a> Lowering<'a> {
                     .locals()
                     .ty(Lvl(level))
                     .cloned()
-                    .unwrap_or(Value::U64(0))
+                    .unwrap_or(Value::Integer(IntegerType::U64, 0))
             })
             .collect();
         let env = self.scope.env().clone();

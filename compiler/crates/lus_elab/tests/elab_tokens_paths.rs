@@ -29,9 +29,11 @@ const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
 
 /// The machine: `u64` and one value of it, a number that runs, which a
 /// loop counts down, and a type with three constructors.
-const MACHINE: &str = "pub extern u64: * Type;\npub one: u64 = 1;\n\
+const MACHINE: &str = crate::machine!(
+    "pub one: u64 = 1;\n\
      pub Count = * type { pub Done, pub More(rest: Self) };\n\
-     pub Three = * type { pub A, pub B, pub C };\n";
+     pub Three = * type { pub A, pub B, pub C };\n"
+);
 
 /// The library of tokens.
 ///

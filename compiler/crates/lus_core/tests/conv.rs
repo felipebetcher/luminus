@@ -10,6 +10,7 @@ use lus_core::conv::{Conv, ConvAt, ConvMode, FlexHandler, NoSolving, Step, conve
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, apply, eval, force};
 use lus_core::ids::{CtorId, FixId, GlobalId, Lvl, Mark, MetaId, Name, Origin, TermId};
+use lus_core::integer::IntegerType;
 use lus_core::level::LevelGraph;
 use lus_core::meta::MetaMode;
 use lus_core::nat::BigUint;
@@ -1622,7 +1623,11 @@ fn a_difference_says_where_it_is() {
     cases.add("three levels down", &text);
 
     // A difference at the top of the two values, with no step at all.
-    let answer = run.convert(2, &Value::U64(1), &Value::U64(2));
+    let answer = run.convert(
+        2,
+        &Value::Integer(IntegerType::U64, 1),
+        &Value::Integer(IntegerType::U64, 2),
+    );
     let text = run.difference(&answer, 2);
     cases.add("no step", &text);
 
@@ -2173,7 +2178,6 @@ mod machine {
             builtins.sub = Some(sub);
             fx.declare_externs(result);
             let builtins = fx.p.b.signature.builtins_mut();
-            builtins.u64_type = Some(u64);
             builtins.nat_of_u64 = Some(nat_of);
             builtins.eq = Some(eq);
             builtins.operations[Operation::Add.slot()] = Some(fx.add_exact);

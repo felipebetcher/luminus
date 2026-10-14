@@ -206,7 +206,6 @@ impl Mentioned {
                 | Term::Meta(_)
                 | Term::Sort(..)
                 | Term::Nat(_)
-                | Term::U64(_)
                 | Term::Integer(..)
                 | Term::Str(_) => {}
                 Term::App(fun, args) => {

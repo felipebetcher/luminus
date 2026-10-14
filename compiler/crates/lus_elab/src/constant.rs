@@ -14,6 +14,7 @@ use lus_core::check::closed::{self, Table};
 use lus_core::class::Class4;
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::ids::{GlobalId, Lvl, Mark, Origin, TermId};
+use lus_core::integer::IntegerType;
 use lus_core::signature::GlobalKind;
 use lus_core::strict::{self, STEP_LIMIT, Scope, Stop, Stuck};
 use lus_core::term::Term;
@@ -167,7 +168,7 @@ fn put_as(ctx: &mut Ctx, node: TermId, term: TermId) -> Elab<()> {
 /// Runs a term of the scope strictly to its value form (`lang.md` 2.15).
 fn run(ctx: &mut Ctx, table: &mut Table, term: TermId) -> Result<Value, Stop> {
     let depth = ctx.depth();
-    let mut types = vec![Value::U64(0); depth.0 as usize];
+    let mut types = vec![Value::Integer(IntegerType::U64, 0); depth.0 as usize];
     for local in ctx.locals() {
         if local.kind.binds()
             && let Some(slot) = types.get_mut(local.level.0 as usize)
@@ -262,8 +263,7 @@ fn is_value_form(ctx: &Ctx, term: TermId) -> bool {
     matches!(
         ctx.cx().store().term(term),
         Some(
-            Term::U64(_)
-                | Term::Integer(..)
+            Term::Integer(..)
                 | Term::Nat(_)
                 | Term::Str(_)
                 | Term::Lam(..)
@@ -665,8 +665,7 @@ fn is_key_form(ctx: &mut Ctx, term: TermId) -> Elab<bool> {
             return Ok(false);
         };
         match node {
-            Term::U64(_)
-            | Term::Integer(..)
+            Term::Integer(..)
             | Term::Nat(_)
             | Term::Str(_)
             | Term::Lam(..)
@@ -795,7 +794,6 @@ fn parts(ctx: &Ctx, node: Term) -> Vec<(TermId, u32)> {
         | Term::Meta(_)
         | Term::Sort(..)
         | Term::Nat(_)
-        | Term::U64(_)
         | Term::Integer(..)
         | Term::Str(_)
         | Term::Decided(_) => {}

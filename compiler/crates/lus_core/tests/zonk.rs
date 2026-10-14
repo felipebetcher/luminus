@@ -947,7 +947,6 @@ fn metas_of_term(cx: &Cx, term: TermId, found: &mut Vec<MetaId>) {
         | Term::Ctor(_)
         | Term::Sort(..)
         | Term::Nat(_)
-        | Term::U64(_)
         | Term::Integer(..)
         | Term::Str(_) => {}
         Term::Meta(meta) => found.push(meta),

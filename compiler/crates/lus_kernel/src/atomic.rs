@@ -415,7 +415,6 @@ impl<'k, 'a> Walk<'k, 'a> {
             | Term::Pi(..)
             | Term::TupleTy(..)
             | Term::Nat(_)
-            | Term::U64(_)
             | Term::Integer(..)
             | Term::Str(_)
             | Term::Decided(_)

@@ -2312,7 +2312,6 @@ impl Inline<'_> {
             | Term::Meta(_)
             | Term::Sort(..)
             | Term::Nat(_)
-            | Term::U64(_)
             | Term::Integer(..)
             | Term::Str(_)
             // The goal of a decided hole and what it read are closed.
@@ -3471,9 +3470,7 @@ fn what_it_is(ty: &Value) -> &'static str {
         Value::Sort(..) => "`Type`",
         Value::Lam(_) => "a function",
         Value::Flex(_, _) => "a type the checker has not worked out yet",
-        Value::Ctor(_, _) | Value::Nat(_) | Value::U64(_) | Value::Integer(..) | Value::Str(_) => {
-            "no type at all"
-        }
+        Value::Ctor(_, _) | Value::Nat(_) | Value::Integer(..) | Value::Str(_) => "no type at all",
         _ => "not a type with constructors",
     }
 }

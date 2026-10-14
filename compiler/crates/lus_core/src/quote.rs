@@ -138,7 +138,6 @@ pub fn quote_at(
             let id = cx.store_mut().add_nat(number.clone());
             Ok(add(cx, Term::Nat(id)))
         }
-        Value::U64(number) => Ok(add(cx, Term::U64(*number))),
         Value::Integer(ty, bits) => Ok(add(cx, Term::Integer(*ty, *bits))),
         Value::Str(id) => Ok(add(cx, Term::Str(*id))),
         Value::Array(parts) => {
@@ -458,6 +457,7 @@ fn names_len(length: usize) -> u32 {
 mod tests {
     use super::*;
     use crate::ids::Lvl;
+    use crate::integer::IntegerType;
 
     #[test]
     fn a_variable_that_is_not_in_the_context_is_an_error() {
@@ -472,7 +472,7 @@ mod tests {
     #[test]
     fn quoting_stops_at_the_depth_limit() {
         let mut cx = Cx::default();
-        let value = Value::U64(1);
+        let value = Value::Integer(IntegerType::U64, 1);
         assert_eq!(
             quote_at(&mut cx, Lvl(0), &value, QuoteMode::Folded, MAX_DEPTH).err(),
             Some(CoreError::TooDeep)
@@ -482,8 +482,13 @@ mod tests {
     #[test]
     fn a_literal_comes_back_as_the_same_node() {
         let mut cx = Cx::default();
-        let term = quote(&mut cx, Lvl(0), &Value::U64(7), QuoteMode::Folded);
+        let term = quote(
+            &mut cx,
+            Lvl(0),
+            &Value::Integer(IntegerType::U64, 7),
+            QuoteMode::Folded,
+        );
         let term = term.ok().and_then(|id| cx.store().term(id));
-        assert_eq!(term, Some(Term::U64(7)));
+        assert_eq!(term, Some(Term::Integer(IntegerType::U64, 7)));
     }
 }

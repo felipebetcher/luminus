@@ -18,8 +18,10 @@ const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
      pub extern Objective: function (P: tracked Type) -> 0 Type;\n";
 
 /// The machine: `u64` and a sum.
-const MACHINE: &str = "pub extern u64: * Type;\n\
-     pub extern add: function (a: u64, b: u64) -> u64;\n";
+const MACHINE: &str = crate::machine!(
+    "\
+     pub extern add: function (a: u64, b: u64) -> u64;\n"
+);
 
 /// The views of the library: `In(v)` says what its thread has seen, so it
 /// is not objective; `ViewLe` is a fact of no thread; `At(Q, v)` is `Q` as

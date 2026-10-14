@@ -418,7 +418,6 @@ fn normal(kernel: &mut Kernel, term: TermId) -> Result<Value, Refusal> {
 /// The number a value of `u64` is, when it is a literal.
 fn word_of(value: &Value) -> Option<u64> {
     match value.kind() {
-        ValueKind::U64(n) => Some(*n),
         ValueKind::Integer(IntegerType::U64, n) => Some(*n),
         _ => None,
     }

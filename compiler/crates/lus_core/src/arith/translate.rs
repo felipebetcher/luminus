@@ -2075,7 +2075,7 @@ mod tests {
         // states nothing either (`lang.md` 3.1).
         let mut cx = Cx::default();
         let mut levels = LevelGraph::new();
-        let hypotheses = [(TermId::new(0), Value::U64(1))];
+        let hypotheses = [(TermId::new(0), Value::Integer(IntegerType::U64, 1))];
         let translated = translate_empty(&mut cx, &mut levels, Lvl(0), &hypotheses);
         let Ok(translated) = translated else {
             panic!("the reading failed: {translated:?}");

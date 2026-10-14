@@ -17,13 +17,10 @@ use crate::{Kernel, Refusal, Why};
 
 /// The declared types of the table, as `lang.md` section 5 lists them:
 /// `Integer`, `Byte`, `Ref`, `Array`, `Thread`, `Str`, and `Unaligned`,
-/// which is `T` at alignment 1. The table also holds `u64` under its own
-/// name, the one word: the library defines it as an `Integer`, and where
-/// it is declared instead it is that word.
-pub fn table(signature: &Signature) -> [Option<GlobalId>; 8] {
+/// which is `T` at alignment 1.
+pub fn table(signature: &Signature) -> [Option<GlobalId>; 7] {
     let builtins = signature.builtins();
     [
-        builtins.u64_type,
         builtins.integer,
         builtins.byte,
         builtins.ref_type,

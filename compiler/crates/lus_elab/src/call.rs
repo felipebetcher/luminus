@@ -1316,7 +1316,7 @@ fn is_written_value_form(ctx: &Ctx, term: TermId) -> bool {
     matches!(
         ctx.cx().store().term(term),
         Some(
-            Term::U64(_)
+            Term::Integer(..)
                 | Term::Nat(_)
                 | Term::Str(_)
                 | Term::Lam(..)

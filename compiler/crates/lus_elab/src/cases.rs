@@ -256,9 +256,7 @@ fn stable(value: &Value, rec: u32) -> bool {
         Value::Rigid(Head::Form(form), spine) => all(&form.values()) && spine_stable(spine),
         Value::Unfold(lus_core::value::UnfoldHead::Global(_), spine, _) => spine_stable(spine),
         Value::Ctor(_, args) | Value::TypeCon(_, args) => all(args),
-        Value::Nat(_) | Value::U64(_) | Value::Integer(..) | Value::Str(_) | Value::Sort(..) => {
-            true
-        }
+        Value::Nat(_) | Value::Integer(..) | Value::Str(_) | Value::Sort(..) => true,
         _ => false,
     }
 }

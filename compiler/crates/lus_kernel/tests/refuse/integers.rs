@@ -1,10 +1,10 @@
 //! A literal of an integer type (`lang.md` 2.11): its type is `Integer` at
 //! its sign and its width, and its bits are zero above the width.
 
-use lus_core::ids::{Class, CtorId, GlobalId, TermId, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, TermId, TypeConId};
 use lus_core::integer::{IntegerType, Sign, Width};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{SortClass, Term};
+use lus_core::term::Term;
 use lus_kernel::Why;
 
 use crate::fixture::{Case, Fx};
@@ -22,29 +22,15 @@ pub struct Machine {
 
 impl Machine {
     pub fn new() -> Machine {
-        let mut fx = Fx::new();
-        // Sign = 0 type { Unsigned, Signed };
-        // Width = 0 type { W8, W16, W32, W64 };
-        let sign = fx.b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
-        let signs = ["Unsigned", "Signed"].map(|name| fx.b.declare_ctor(sign, name, &[], &[]));
-        let width = fx.b.declare_type_of("Width", &[], &[], Some(Class::Zero));
-        let widths =
-            ["W8", "W16", "W32", "W64"].map(|name| fx.b.declare_ctor(width, name, &[], &[]));
-        // extern Integer: function (sign: Sign, width: Width) -> * Type;
-        let sign_ty = fx.b.type_con(sign);
-        let sign_key = fx.erased("sign", sign_ty);
-        let width_ty = fx.b.type_con(width);
-        let width_key = fx.erased("width", width_ty);
-        let many = fx.b.sort_of(SortClass::Many);
-        let integer_ty = fx.b.pi(&[sign_key, width_key], many);
-        let integer = fx.declare("Integer", integer_ty, None, GlobalKind::Extern, true);
-        let builtins = fx.b.signature.builtins_mut();
-        builtins.integer = Some(integer);
-        builtins.sign = Some(sign);
-        builtins.unsigned = Some(signs[0]);
-        builtins.signed = Some(signs[1]);
-        builtins.width = Some(width);
-        builtins.widths = widths.map(Some);
+        let fx = Fx::new();
+        // The fixture declares them as `machine.lus` does.
+        let known = *fx.b.signature.builtins();
+        let missing = "the fixture declares the integer types";
+        let sign = known.sign.expect(missing);
+        let width = known.width.expect(missing);
+        let integer = known.integer.expect(missing);
+        let signs = [known.unsigned, known.signed].map(|ctor| ctor.expect(missing));
+        let widths = known.widths.map(|ctor| ctor.expect(missing));
         Machine {
             fx,
             sign,

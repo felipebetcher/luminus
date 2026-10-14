@@ -574,11 +574,8 @@ impl<'a> Printer<'a> {
                     let _ = write!(self.out, "<nat #{}>", id.index());
                 }
             },
-            Term::U64(value) => {
-                let _ = write!(self.out, "{value}");
-            }
-            // A literal of another integer type is written as the source
-            // writes it: the number, which its place gives the type of.
+            // A literal of an integer type is written as the source writes
+            // it: the number, which its place gives the type of.
             Term::Integer(ty, bits) => {
                 let _ = write!(self.out, "{}", ty.number_text(bits));
             }

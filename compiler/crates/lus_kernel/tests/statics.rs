@@ -216,7 +216,6 @@ fn a_cell_that_starts_with_what_its_access_does_not_say_is_refused() {
         let mut cell = cell_of(signature, counter);
         let one = match store.term(cell.value) {
             Some(Term::Integer(ty, _)) => Term::Integer(ty, 1),
-            Some(Term::U64(_)) => Term::U64(1),
             other => panic!("the cell starts with {other:?}, which is no literal"),
         };
         cell.value = store.add(one, Origin::CHECKER);

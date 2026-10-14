@@ -12,7 +12,7 @@ const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
      pub Empty = type { };\n";
 
 /// The machine: `u64`.
-const MACHINE: &str = "pub extern u64: * Type;\n";
+const MACHINE: &str = crate::machine!();
 
 /// The names of the library a test writes bare.
 const NAMES: &str = "(Nat, Unit, Empty) = std.prelude;\n(u64) = std.machine;\n";

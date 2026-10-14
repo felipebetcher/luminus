@@ -21,7 +21,7 @@ use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, call_is_term, eval, force};
 use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, Mark, Origin, TermId};
-use lus_core::integer::Operation;
+use lus_core::integer::{IntegerType, Operation};
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::{PiClass, SortClass, Term, Written};
@@ -615,10 +615,10 @@ fn twice_of_a_known_function_reduces_in_a_type() {
     let twice = checked.w.twice;
     let wrap = checked.w.wrap;
     let handed = checked.add(Term::Global(succ));
-    let one = checked.add(Term::U64(1));
+    let one = checked.add(Term::Integer(IntegerType::U64, 1));
     let call = checked.call(twice, &[handed, one]);
     let written = checked.call(wrap, &[call]);
-    let three = checked.add(Term::U64(3));
+    let three = checked.add(Term::Integer(IntegerType::U64, 3));
     let expected = checked.call(wrap, &[three]);
     assert!(checked.same(written, expected));
     // And the call stands in a type: nothing is refused.
@@ -637,7 +637,7 @@ fn twice_of_a_lambda_that_runs_no_action_reduces() {
     let sign = checked.add(Term::Ctor(unsigned));
     let width = checked.add(Term::Ctor(w64));
     let arg = checked.add(Term::Var(Ix(0)));
-    let one = checked.add(Term::U64(1));
+    let one = checked.add(Term::Integer(IntegerType::U64, 1));
     let pair = checked.call(add_exact, &[sign, width, arg, one]);
     let sum = checked.w.t.b.name("sum");
     let body = checked.add(Term::Proj(pair, 0, sum));
@@ -645,9 +645,9 @@ fn twice_of_a_lambda_that_runs_no_action_reduces() {
     let binder = lus_core::term::Binder::new(name, num, Written::None, false);
     let telescope = checked.cx.store_mut().add_telescope(&[binder]);
     let lambda = checked.add(Term::Lam(telescope, body));
-    let one = checked.add(Term::U64(1));
+    let one = checked.add(Term::Integer(IntegerType::U64, 1));
     let call = checked.call(twice, &[lambda, one]);
-    let three = checked.add(Term::U64(3));
+    let three = checked.add(Term::Integer(IntegerType::U64, 3));
     assert!(checked.same(call, three));
 }
 
@@ -656,12 +656,12 @@ fn twice_of_a_lambda_that_runs_no_action_reduces() {
 fn twice_of_a_variable(checked: &mut Checked) -> (Value, bool) {
     let twice = checked.w.twice;
     let g = checked.add(Term::Var(Ix(0)));
-    let one = checked.add(Term::U64(1));
+    let one = checked.add(Term::Integer(IntegerType::U64, 1));
     let call = checked.call(twice, &[g, one]);
     let env = Env::empty().push(Value::var(Lvl(0)));
     let value = ok(eval(&checked.cx, &env, call));
     let value = ok(force(&checked.cx, value));
-    let args = [Value::var(Lvl(0)), Value::U64(1)];
+    let args = [Value::var(Lvl(0)), Value::Integer(IntegerType::U64, 1)];
     let term = ok(call_is_term(&checked.cx, twice, &args, 0));
     (value, term)
 }
@@ -708,7 +708,7 @@ fn a_call_that_is_given_an_action_never_reduces() {
     let mut checked = w.check();
     let twice = checked.w.twice;
     let handed = checked.add(Term::Global(burn));
-    let one = checked.add(Term::U64(1));
+    let one = checked.add(Term::Integer(IntegerType::U64, 1));
     let call = checked.call(twice, &[handed, one]);
     let value = ok(eval(&checked.cx, &Env::empty(), call));
     let value = ok(force(&checked.cx, value));
@@ -722,12 +722,12 @@ fn a_call_that_is_given_an_action_never_reduces() {
     let binder = lus_core::term::Binder::new(name, num, Written::None, false);
     let telescope = checked.cx.store_mut().add_telescope(&[binder]);
     let lambda = checked.add(Term::Lam(telescope, body));
-    let one = checked.add(Term::U64(1));
+    let one = checked.add(Term::Integer(IntegerType::U64, 1));
     let call = checked.call(twice, &[lambda, one]);
     let value = ok(eval(&checked.cx, &Env::empty(), call));
     assert!(matches!(&value, Value::Rigid(Head::Global(id), _) if *id == twice));
     // And the action itself never unfolds, though it has a body.
-    let one = checked.add(Term::U64(1));
+    let one = checked.add(Term::Integer(IntegerType::U64, 1));
     let call = checked.call(burn, &[one]);
     let value = ok(eval(&checked.cx, &Env::empty(), call));
     assert!(matches!(&value, Value::Rigid(Head::Global(id), _) if *id == burn));
@@ -762,10 +762,10 @@ fn a_cast_and_an_absurd_reduce_in_a_type() {
     assert!(!checked.is_action(absurd));
     let (wrap, num) = (checked.w.wrap, checked.w.t.u64_ty);
     // Wrap(cast(u64, 3)) is Wrap(3).
-    let three = checked.add(Term::U64(3));
+    let three = checked.add(Term::Integer(IntegerType::U64, 3));
     let call = checked.call(cast, &[num, three]);
     let written = checked.call(wrap, &[call]);
-    let three = checked.add(Term::U64(3));
+    let three = checked.add(Term::Integer(IntegerType::U64, 3));
     let expected = checked.call(wrap, &[three]);
     assert!(checked.same(written, expected));
     assert_eq!(
@@ -917,11 +917,11 @@ fn a_call_through_a_parameter_is_bound() {
         let mut checked = w.check();
         let twice = checked.w.twice;
         let g = checked.add(Term::Var(Ix(0)));
-        let one = checked.add(Term::U64(1));
+        let one = checked.add(Term::Integer(IntegerType::U64, 1));
         let range = checked.cx.store_mut().add_terms(&[one]);
         let through = checked.add(Term::App(g, range));
         let g = checked.add(Term::Var(Ix(0)));
-        let one = checked.add(Term::U64(1));
+        let one = checked.add(Term::Integer(IntegerType::U64, 1));
         let given = checked.call(twice, &[g, one]);
         let mut locals = Locals::new();
         let function = {
@@ -1249,7 +1249,7 @@ fn typing_does_not_unfold_a_binding_of_an_action() {
     let mut checked = w.check();
     let (mint, heap) = (checked.w.mint, checked.w.t.heap_ty);
     // { a = mint(1); a }: a `Heap`.
-    let one = checked.add(Term::U64(1));
+    let one = checked.add(Term::Integer(IntegerType::U64, 1));
     let value = checked.call(mint, &[one]);
     let body = checked.add(Term::Var(Ix(0)));
     let name = checked.w.t.b.name("a");

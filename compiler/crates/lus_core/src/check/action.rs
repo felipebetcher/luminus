@@ -284,7 +284,6 @@ pub fn runs_an_action(
         | Term::Meta(_)
         | Term::Sort(..)
         | Term::Nat(_)
-        | Term::U64(_)
         | Term::Integer(..)
         | Term::Str(_)
         | Term::Decided(_)
@@ -470,7 +469,6 @@ impl Scan<'_> {
             | Term::Meta(_)
             | Term::Sort(..)
             | Term::Nat(_)
-            | Term::U64(_)
             | Term::Integer(..)
             | Term::Str(_)
             | Term::Decided(_) => Ok(None),

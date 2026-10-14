@@ -83,10 +83,11 @@ pub Full = 0 type (T: Type, content: Content(T)) {
 ";
 
 /// The machine: `u64`, and a resource of one word.
-const MACHINE: &str = "\
-pub extern u64: * Type;
+const MACHINE: &str = crate::machine!(
+    "\
 pub extern nat: function (x: u64) -> Nat;
-";
+"
+);
 
 /// `memory.lus`, as far as the programs go.
 const MEMORY: &str = "\

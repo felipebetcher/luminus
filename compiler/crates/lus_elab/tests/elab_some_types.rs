@@ -66,11 +66,12 @@ pub Full = 0 type (T: Type, content: Content(T)) {
 ";
 
 /// The machine: `u64`, its number, and the comparison a `match` runs.
-const MACHINE: &str = "\
-pub extern u64: * Type;
+const MACHINE: &str = crate::machine!(
+    "\
 pub extern nat: function (x: u64) -> Nat;
 pub extern equal: function (a: u64, b: u64) -> Dec(Eq(a, b));
-";
+"
+);
 
 /// `memory.lus`, as far as the programs go. `at_cell` is an erased function
 /// that takes an address and gives one: it names an address in a type.

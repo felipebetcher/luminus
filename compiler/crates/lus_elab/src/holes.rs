@@ -2823,7 +2823,7 @@ impl Decide<'_> {
         let literal = |cx: &mut Cx, value: &Value| -> Result<bool, CoreError> {
             Ok(matches!(
                 force_at_with(cx, value.clone(), 0, Unfolding::Yes)?,
-                Value::U64(_) | Value::Integer(..)
+                Value::Integer(..)
             ))
         };
         let mut found = Vec::new();

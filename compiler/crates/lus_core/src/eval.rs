@@ -424,7 +424,6 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
             .cloned()
             .map(Value::Nat)
             .ok_or(CoreError::BadId),
-        Term::U64(value) => Ok(Value::U64(value)),
         Term::Integer(ty, bits) => Ok(Value::Integer(ty, bits)),
         Term::Str(id) => Ok(Value::Str(id)),
         // A decided hole has nothing to compute: it is a rigid head with no
@@ -1370,10 +1369,7 @@ fn mask_of(ty: IntegerType) -> u64 {
 
 /// A literal of the type with these bits, as a value.
 fn literal_value(ty: IntegerType, bits: u64) -> Value {
-    match ty == IntegerType::U64 {
-        true => Value::U64(bits),
-        false => Value::Integer(ty, bits),
-    }
+    Value::Integer(ty, bits)
 }
 
 /// What an operation that gives an integer gives on two literals of the
@@ -1723,7 +1719,12 @@ fn pair_with_refl(
         }
     }
     // The second value is never read: no binder stands under the last one.
-    let opened = open_telescope(cx, &closure, &[value.clone(), Value::U64(0)], depth)?;
+    let opened = open_telescope(
+        cx,
+        &closure,
+        &[value.clone(), Value::Integer(IntegerType::U64, 0)],
+        depth,
+    )?;
     let Some(second) = opened.get(1) else {
         return Ok(None);
     };
@@ -2207,9 +2208,12 @@ mod tests {
     fn a_local_definition_lasts_until_it_is_popped() {
         let mut cx = Cx::default();
         assert!(cx.def(Lvl(0)).is_none());
-        cx.push_def(Lvl(0), Value::U64(1));
+        cx.push_def(Lvl(0), Value::Integer(IntegerType::U64, 1));
         assert_eq!(cx.def_count(), 1);
-        assert!(matches!(cx.def(Lvl(0)), Some(Value::U64(1))));
+        assert!(matches!(
+            cx.def(Lvl(0)),
+            Some(Value::Integer(IntegerType::U64, 1))
+        ));
         assert!(cx.pop_def());
         assert!(cx.def(Lvl(0)).is_none());
         assert!(!cx.pop_def());
@@ -2218,11 +2222,17 @@ mod tests {
     #[test]
     fn the_innermost_definition_of_a_variable_wins() {
         let mut cx = Cx::default();
-        cx.push_def(Lvl(2), Value::U64(1));
-        cx.push_def(Lvl(2), Value::U64(2));
-        assert!(matches!(cx.def(Lvl(2)), Some(Value::U64(2))));
+        cx.push_def(Lvl(2), Value::Integer(IntegerType::U64, 1));
+        cx.push_def(Lvl(2), Value::Integer(IntegerType::U64, 2));
+        assert!(matches!(
+            cx.def(Lvl(2)),
+            Some(Value::Integer(IntegerType::U64, 2))
+        ));
         cx.truncate_defs(1);
-        assert!(matches!(cx.def(Lvl(2)), Some(Value::U64(1))));
+        assert!(matches!(
+            cx.def(Lvl(2)),
+            Some(Value::Integer(IntegerType::U64, 1))
+        ));
         cx.truncate_defs(0);
         assert!(cx.def(Lvl(2)).is_none());
     }
@@ -2253,15 +2263,28 @@ mod tests {
             Some(CoreError::TooDeep)
         );
         assert_eq!(
-            apply_at(&cx, Value::U64(1), no_values(), MAX_DEPTH).err(),
+            apply_at(
+                &cx,
+                Value::Integer(IntegerType::U64, 1),
+                no_values(),
+                MAX_DEPTH
+            )
+            .err(),
             Some(CoreError::TooDeep)
         );
         assert_eq!(
-            project_at(&cx, Value::U64(1), 0, Name(0), MAX_DEPTH).err(),
+            project_at(
+                &cx,
+                Value::Integer(IntegerType::U64, 1),
+                0,
+                Name(0),
+                MAX_DEPTH
+            )
+            .err(),
             Some(CoreError::TooDeep)
         );
         assert_eq!(
-            force_at(&cx, Value::U64(1), MAX_DEPTH).err(),
+            force_at(&cx, Value::Integer(IntegerType::U64, 1), MAX_DEPTH).err(),
             Some(CoreError::TooDeep)
         );
     }
@@ -2271,7 +2294,10 @@ mod tests {
         use crate::signature::{GlobalDecl, GlobalKind};
 
         let mut store = TermStore::new();
-        let body = store.add(Term::U64(7), crate::ids::Origin::CHECKER);
+        let body = store.add(
+            Term::Integer(IntegerType::U64, 7),
+            crate::ids::Origin::CHECKER,
+        );
         let mut signature = Signature::new();
         let id = signature.add_global(GlobalDecl {
             name: Name(0),
@@ -2284,13 +2310,19 @@ mod tests {
         let cx = Cx::new(store, signature, MetaStore::new());
 
         assert_eq!(cx.forces(), 0);
-        let value = eval(&cx, &Env::empty(), term).unwrap_or(Value::U64(0));
+        let value = eval(&cx, &Env::empty(), term).unwrap_or(Value::Integer(IntegerType::U64, 0));
         // Evaluating a global glues it; nothing is unfolded yet.
         assert_eq!(cx.forces(), 0);
-        assert!(matches!(force(&cx, value.clone()), Ok(Value::U64(7))));
+        assert!(matches!(
+            force(&cx, value.clone()),
+            Ok(Value::Integer(IntegerType::U64, 7))
+        ));
         assert_eq!(cx.forces(), 1);
         // The same value keeps its answer, so forcing it again is no work.
-        assert!(matches!(force(&cx, value), Ok(Value::U64(7))));
+        assert!(matches!(
+            force(&cx, value),
+            Ok(Value::Integer(IntegerType::U64, 7))
+        ));
         assert_eq!(cx.forces(), 1);
     }
 
@@ -2298,13 +2330,18 @@ mod tests {
     fn a_value_that_is_not_a_function_takes_no_argument() {
         let cx = Cx::default();
         assert_eq!(
-            apply(&cx, Value::U64(1), Args::from(vec![Value::U64(2)])).err(),
+            apply(
+                &cx,
+                Value::Integer(IntegerType::U64, 1),
+                Args::from(vec![Value::Integer(IntegerType::U64, 2)])
+            )
+            .err(),
             Some(CoreError::Arity)
         );
         // With no argument it stays what it was.
         assert!(matches!(
-            apply(&cx, Value::U64(1), no_values()),
-            Ok(Value::U64(1))
+            apply(&cx, Value::Integer(IntegerType::U64, 1), no_values()),
+            Ok(Value::Integer(IntegerType::U64, 1))
         ));
     }
 
@@ -2327,7 +2364,7 @@ mod tests {
 
         // `answer()` is 7, and `answer` alone is the function.
         let called = eval(&cx, &env, call).and_then(|value| force(&cx, value));
-        assert!(matches!(called, Ok(Value::U64(7))));
+        assert!(matches!(called, Ok(Value::Integer(IntegerType::U64, 7))));
         let alone = eval(&cx, &env, head).and_then(|value| force(&cx, value));
         assert!(matches!(alone, Ok(Value::Lam(_))));
         // A call of a function with no body is stuck with its `()` kept, so

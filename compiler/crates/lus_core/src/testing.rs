@@ -12,6 +12,7 @@ use num_bigint::BigUint;
 use crate::eval::Cx;
 use crate::ids::{Class, CtorId, FixId, GlobalId, Ix, LetId, LevelId, Mark};
 use crate::ids::{MatchId, MetaId, Name, Origin, TelescopeId, TermId, TypeConId};
+use crate::integer::IntegerType;
 use crate::level::LevelGraph;
 use crate::meta::MetaStore;
 use crate::print::{PrintOptions, print_term_with};
@@ -523,9 +524,9 @@ impl Builder {
         self.add(Term::Nat(id))
     }
 
-    /// A machine integer literal.
+    /// A literal of `u64`.
     pub fn u64_lit(&mut self, value: u64) -> TermId {
-        self.add(Term::U64(value))
+        self.add(Term::Integer(IntegerType::U64, value))
     }
 
     /// A string literal.
@@ -546,6 +547,42 @@ impl Builder {
     }
 
     // ---- declarations ------------------------------------------------------
+
+    /// The integer types as `machine.lus` declares them, with the builtins
+    /// that name them set: `Sign`, `Width`, the former `Integer`, and `u64`
+    /// its definition (`lang.md` 2.11). Gives `u64`.
+    pub fn integers(&mut self) -> GlobalId {
+        // Sign = 0 type { Unsigned, Signed };
+        // Width = 0 type { W8, W16, W32, W64 };
+        let sign = self.declare_type_of("Sign", &[], &[], Some(Class::Zero));
+        let [unsigned, signed] =
+            ["Unsigned", "Signed"].map(|name| self.declare_ctor(sign, name, &[], &[]));
+        let width = self.declare_type_of("Width", &[], &[], Some(Class::Zero));
+        let widths =
+            ["W8", "W16", "W32", "W64"].map(|name| self.declare_ctor(width, name, &[], &[]));
+        // extern Integer: function (sign: Sign, width: Width) -> * Type;
+        let sign_ty = self.type_con(sign);
+        let sign_of = self.written(Written::None, "sign", sign_ty);
+        let width_ty = self.type_con(width);
+        let width_of = self.written(Written::None, "width", width_ty);
+        let many = self.sort_of(SortClass::Many);
+        let ty = self.pi(&[sign_of, width_of], many);
+        let integer = self.declare("Integer", ty);
+        // u64 = Integer(.Unsigned, .W64);
+        let head = self.global(integer);
+        let (key_sign, key_width) = (self.ctor(unsigned), self.ctor(widths[3]));
+        let body = self.app(head, &[key_sign, key_width]);
+        let many = self.sort_of(SortClass::Many);
+        let u64_id = self.define("u64", many, body);
+        let builtins = self.signature.builtins_mut();
+        builtins.integer = Some(integer);
+        builtins.sign = Some(sign);
+        builtins.unsigned = Some(unsigned);
+        builtins.signed = Some(signed);
+        builtins.width = Some(width);
+        builtins.widths = widths.map(Some);
+        u64_id
+    }
 
     /// Declares a definition with a body.
     pub fn define(&mut self, name: &str, ty: TermId, body: TermId) -> GlobalId {
@@ -874,8 +911,7 @@ impl Memory {
         let pred = b.binder(Mark::Many, "pred", nat_ty);
         let succ = b.declare_ctor(nat, "Succ", &[pred], &[]);
 
-        let many = b.sort_of(SortClass::Many);
-        let u64_id = b.declare_global("u64", many, None, Unfold::Transparent, GlobalKind::Extern);
+        let u64_id = b.integers();
         let u64_ty = b.global(u64_id);
         let one = b.sort_of(SortClass::One);
         let heap_id = b.declare("Heap", one);
@@ -936,7 +972,6 @@ impl Memory {
         builtins.nat = Some(nat);
         builtins.zero = Some(zero);
         builtins.succ = Some(succ);
-        builtins.u64_type = Some(u64_id);
         builtins.str_type = Some(str_type);
         builtins.list = Some(list);
         builtins.nil = Some(nil);
@@ -1018,7 +1053,10 @@ impl Memory {
 pub struct Tokens {
     /// The builder the declarations live in.
     pub b: Builder,
-    /// `u64`, declared `* Type`.
+    /// `u64 = Integer(.Unsigned, .W64)`, of class `*`, as `machine.lus`
+    /// defines it.
+    pub u64: GlobalId,
+    /// `u64`, as a term.
     pub u64_ty: TermId,
     /// `Thread`, declared `1 Type`, the type of the table: a resource.
     pub thread_ty: TermId,
@@ -1075,10 +1113,8 @@ impl Tokens {
     /// The fixture.
     pub fn new() -> Tokens {
         let mut b = Builder::new();
-        let many = b.sort_of(SortClass::Many);
-        let u64_id = b.declare("u64", many);
+        let u64_id = b.integers();
         let u64_ty = b.global(u64_id);
-        b.signature.builtins_mut().u64_type = Some(u64_id);
         let one = b.sort_of(SortClass::One);
         let thread_id = b.declare("Thread", one);
         let thread_ty = b.global(thread_id);
@@ -1149,6 +1185,7 @@ impl Tokens {
 
         Tokens {
             b,
+            u64: u64_id,
             u64_ty,
             thread_ty,
             heap_ty,
@@ -1279,6 +1316,8 @@ pub struct Cells {
     pub b: Builder,
     /// `u64 = Integer(.Unsigned, .W64)`, of class `*`, as `machine.lus`
     /// defines it over its one declared former.
+    pub u64: GlobalId,
+    /// `u64`, as a term.
     pub u64_ty: TermId,
     /// `extern Integer: function (sign: Sign, width: Width) -> * Type`.
     pub integer: GlobalId,
@@ -1372,27 +1411,7 @@ impl Cells {
     /// The fixture, with every name the checker knows set.
     pub fn new() -> Cells {
         let mut b = Builder::new();
-        // Sign = 0 type { Unsigned, Signed };
-        // Width = 0 type { W8, W16, W32, W64 };
-        let sign = b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
-        let [unsigned, signed] =
-            ["Unsigned", "Signed"].map(|name| b.declare_ctor(sign, name, &[], &[]));
-        let width = b.declare_type_of("Width", &[], &[], Some(Class::Zero));
-        let widths = ["W8", "W16", "W32", "W64"].map(|name| b.declare_ctor(width, name, &[], &[]));
-        // extern Integer: function (sign: Sign, width: Width) -> * Type;
-        let sign_ty = b.type_con(sign);
-        let sign_of = b.written(Written::None, "sign", sign_ty);
-        let width_ty = b.type_con(width);
-        let width_of = b.written(Written::None, "width", width_ty);
-        let many = b.sort_of(SortClass::Many);
-        let ty = b.pi(&[sign_of, width_of], many);
-        let integer = b.declare("Integer", ty);
-        // u64 = Integer(.Unsigned, .W64);
-        let head = b.global(integer);
-        let (key_sign, key_width) = (b.ctor(unsigned), b.ctor(widths[3]));
-        let body = b.app(head, &[key_sign, key_width]);
-        let many = b.sort_of(SortClass::Many);
-        let u64_id = b.define("u64", many, body);
+        let u64_id = b.integers();
         let u64_ty = b.global(u64_id);
         let many = b.sort_of(SortClass::Many);
         let str_id = b.declare("Str", many);
@@ -1687,13 +1706,6 @@ impl Cells {
         let thaw = b.declare("thaw", ty);
 
         let builtins = b.signature.builtins_mut();
-        builtins.u64_type = Some(u64_id);
-        builtins.integer = Some(integer);
-        builtins.sign = Some(sign);
-        builtins.unsigned = Some(unsigned);
-        builtins.signed = Some(signed);
-        builtins.width = Some(width);
-        builtins.widths = widths.map(Some);
         builtins.str_type = Some(str_id);
         builtins.unit = Some(unit);
         builtins.eq = Some(eq);
@@ -1717,14 +1729,17 @@ impl Cells {
         builtins.forget = Some(forget);
         builtins.thaw = Some(thaw);
 
+        let known = *b.signature.builtins();
+        let missing = "`integers` sets every name of the integer types";
         Cells {
             b,
+            u64: u64_id,
             u64_ty,
-            integer,
-            sign,
-            signs: [unsigned, signed],
-            width,
-            widths,
+            integer: known.integer.expect(missing),
+            sign: known.sign.expect(missing),
+            signs: [known.unsigned, known.signed].map(|ctor| ctor.expect(missing)),
+            width: known.width.expect(missing),
+            widths: known.widths.map(|ctor| ctor.expect(missing)),
             str_ty,
             part_ty,
             unit,

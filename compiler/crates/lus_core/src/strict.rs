@@ -814,7 +814,6 @@ impl<'c, 's> Run<'c, 's> {
                 | Term::Lam(..)
                 | Term::TupleTy(..)
                 | Term::Nat(_)
-                | Term::U64(_)
                 | Term::Integer(..)
                 | Term::Str(_)
                 | Term::Decided(_)
@@ -1571,8 +1570,7 @@ impl<'c, 's> Run<'c, 's> {
     /// One part that runs of a value form.
     fn form(&mut self, value: Value, todo: &mut Vec<Look>) -> Result<(), Stop> {
         match value {
-            Value::U64(_)
-            | Value::Integer(..)
+            Value::Integer(..)
             | Value::Nat(_)
             | Value::Str(_)
             | Value::Sort(..)
@@ -1789,7 +1787,6 @@ impl Parts {
             | Term::Meta(_)
             | Term::Sort(..)
             | Term::Nat(_)
-            | Term::U64(_)
             | Term::Integer(..)
             | Term::Str(_)
             // The goal of a decided hole is closed.

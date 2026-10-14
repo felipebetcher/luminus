@@ -27,12 +27,10 @@ use crate::eval::{self, whnf};
 use crate::value::{Elim, Env, Value, ValueKind};
 use crate::{Kernel, Refusal};
 
-/// The literal `value` computes to: its type and its bits. A literal of
-/// `u64` is written as a number alone.
+/// The literal `value` computes to: its type and its bits.
 pub fn literal(kernel: &mut Kernel, value: &Value) -> Result<Option<(IntegerType, u64)>, Refusal> {
     let value = whnf(kernel, value)?;
     Ok(match value.kind() {
-        ValueKind::U64(bits) => Some((IntegerType::U64, *bits)),
         ValueKind::Integer(ty, bits) => Some((*ty, *bits)),
         _ => None,
     })
@@ -40,11 +38,7 @@ pub fn literal(kernel: &mut Kernel, value: &Value) -> Result<Option<(IntegerType
 
 /// The literal of `ty` with those bits, as a value.
 pub fn literal_value(ty: IntegerType, bits: u64) -> Value {
-    Value::new(if ty == IntegerType::U64 {
-        ValueKind::U64(bits)
-    } else {
-        ValueKind::Integer(ty, bits)
-    })
+    Value::new(ValueKind::Integer(ty, bits))
 }
 
 /// How many bits a width has: `bits(width)` of `machine.lus`.

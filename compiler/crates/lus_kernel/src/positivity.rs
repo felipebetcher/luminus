@@ -341,7 +341,6 @@ impl Walker<'_, '_> {
             ValueKind::Global(id, spine) => Ok(self.reaches(*id)? || self.occurs_spine(spine)?),
             ValueKind::Sort(..)
             | ValueKind::Nat(_)
-            | ValueKind::U64(_)
             | ValueKind::Integer(..)
             | ValueKind::Str(_)
             | ValueKind::Part(..)

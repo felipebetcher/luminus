@@ -75,7 +75,8 @@ pub struct Fx {
     /// `Token`, a `1 type` with no constructor: a value of it is used once,
     /// and it has no size.
     pub token: GlobalId,
-    /// `u64`, a declared `* Type` in the backend's table: it has a size.
+    /// `u64`, `Integer(.Unsigned, .W64)`: a type of the backend's table,
+    /// so it has a size.
     pub u64: GlobalId,
     /// `Acc(T, less, x)`, the fuel of a `decreases` (`lang.md` 2.8).
     pub acc_type: TypeConId,
@@ -272,11 +273,20 @@ impl Fx {
         order.push(token);
         erased.push(true);
 
-        // extern u64: * Type;
-        let sort = b.sort_of(SortClass::Many);
-        let u64 = b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
+        // extern Integer: function (sign: Sign, width: Width) -> * Type;
+        // u64 = Integer(.Unsigned, .W64);
+        let u64 = b.integers();
+        let integer = b
+            .signature
+            .builtins()
+            .integer
+            .expect("`integers` sets `Integer`");
+        order.push(integer);
+        // A function to `Type` is erased (`lang.md` 1.3, rule 3).
+        erased.push(true);
+        // A definition of a type is erased by its type (`lang.md` 1.2).
         order.push(u64);
-        erased.push(false);
+        erased.push(true);
 
         // Cell = type (T: Type) { Uninit; Init(value: T); };
         let sort = b.sort();
@@ -333,7 +343,6 @@ impl Fx {
         builtins.eq = Some(eq);
         builtins.lex = Some(lex);
         builtins.no_size = Some(no_size);
-        builtins.u64_type = Some(u64);
         builtins.uninit = Some(uninit);
         builtins.init = Some(init);
         builtins.acc_type = Some(acc_type);
@@ -895,7 +904,6 @@ fn shift_from(b: &mut Builder, term: TermId, by: u32, cutoff: u32) -> TermId {
         | Term::Meta(_)
         | Term::Sort(..)
         | Term::Nat(_)
-        | Term::U64(_)
         | Term::Integer(..)
         | Term::Str(_)
         // A decided hole is closed.

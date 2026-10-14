@@ -17,6 +17,7 @@ use lus_core::ids::{
     CertificateId, CtorId, DecidedId, FixId, GlobalId, Ix, Lvl, Mark, Name, TelescopeId, TermId,
     TypeConId,
 };
+use lus_core::integer::IntegerType;
 use lus_core::signature::{GlobalDecl, Signature};
 use lus_core::store::TermStore;
 use lus_core::term::{Binder, FixKind, SOME_VALUE, Term, Unfold, Written};
@@ -609,7 +610,7 @@ fn same_tree(store: &TermStore, left: TermId, right: TermId) -> bool {
         (Term::Global(x), Term::Global(y)) => x == y,
         (Term::TypeCon(x), Term::TypeCon(y)) => x == y,
         (Term::Ctor(x), Term::Ctor(y)) => x == y,
-        (Term::U64(x), Term::U64(y)) => x == y,
+        (Term::Integer(IntegerType::U64, x), Term::Integer(IntegerType::U64, y)) => x == y,
         (Term::Nat(x), Term::Nat(y)) => store.nat(x) == store.nat(y),
         (Term::App(..), Term::App(..)) => true,
         (Term::Sort(..), Term::Sort(..)) => true,
@@ -1106,7 +1107,9 @@ fn index_parts(store: &TermStore, branch: &lus_core::term::BranchData) -> Option
 fn movable(store: &TermStore, term: TermId) -> bool {
     match store.term(term) {
         Some(Term::Var(_) | Term::Global(_) | Term::TypeCon(_) | Term::Ctor(_))
-        | Some(Term::Nat(_) | Term::U64(_) | Term::Str(_) | Term::Sort(..)) => true,
+        | Some(Term::Nat(_) | Term::Integer(IntegerType::U64, _) | Term::Str(_) | Term::Sort(..)) => {
+            true
+        }
         Some(Term::App(head, args)) => {
             movable(store, head) && store.terms(args).iter().all(|arg| movable(store, *arg))
         }

@@ -1370,7 +1370,7 @@ mod tests {
     #[test]
     fn the_depth_above_the_fields_is_past_the_last() {
         let field = |level| Field {
-            ty: Value::U64(0),
+            ty: Value::Integer(lus_core::integer::IntegerType::U64, 0),
             mark: lus_core::ids::Mark::Many,
             level: Lvl(level),
             presence: Presence::Leaves,

@@ -24,7 +24,7 @@ const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
      pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };\n";
 
 /// The machine: `u64` and one value of it.
-const MACHINE: &str = "pub extern u64: * Type;\npub one: u64 = 1;\n";
+const MACHINE: &str = crate::machine!("pub one: u64 = 1;\n");
 
 /// The library of tokens.
 ///

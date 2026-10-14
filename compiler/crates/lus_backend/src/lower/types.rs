@@ -409,7 +409,6 @@ fn free_in(
         | Term::Meta(_)
         | Term::Sort(..)
         | Term::Nat(_)
-        | Term::U64(_)
         | Term::Integer(..)
         | Term::Str(_)
         // A decided hole's goal is closed (`lus_core::term::DecidedData`).
@@ -531,7 +530,6 @@ pub(crate) fn children(
         | Term::Meta(_)
         | Term::Sort(..)
         | Term::Nat(_)
-        | Term::U64(_)
         | Term::Integer(..)
         | Term::Str(_) => {}
         Term::Pi(id, body, _) | Term::Lam(id, body) => {
@@ -592,7 +590,6 @@ fn same_term(store: &TermStore, one: TermId, other: TermId, rec: u32) -> Result<
         (Term::TypeCon(a), Term::TypeCon(b)) => a == b,
         (Term::Ctor(a), Term::Ctor(b)) => a == b,
         (Term::Sort(a, _), Term::Sort(b, _)) => a == b,
-        (Term::U64(a), Term::U64(b)) => a == b,
         (Term::Integer(t, a), Term::Integer(u, b)) => t == u && a == b,
         (Term::Nat(a), Term::Nat(b)) => store.nat(a) == store.nat(b),
         (Term::Str(a), Term::Str(b)) => store.str_bytes(a) == store.str_bytes(b),

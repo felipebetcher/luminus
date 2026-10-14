@@ -20,7 +20,7 @@ const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
      pub extern depth: function (P: Type) -> Nat;\n";
 
 /// The machine: `u64`.
-const MACHINE: &str = "pub extern u64: * Type;\n";
+const MACHINE: &str = crate::machine!();
 
 /// A trade, which records a bound as a `Mask` does and is what a field
 /// holds of the two: a `Mask` is never stored (`lang.md` 4.8).

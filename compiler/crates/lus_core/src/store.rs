@@ -524,6 +524,7 @@ fn slice<T>(side: &[T], range: Range<T>) -> &[T] {
 mod tests {
     use super::*;
     use crate::ids::{CtorId, Ix, Name, TypeConId};
+    use crate::integer::IntegerType;
     use crate::term::{FixKind, SortClass, Unfold, Written};
 
     fn binder(name: u32, ty: TermId) -> Binder {
@@ -534,10 +535,10 @@ mod tests {
     fn a_term_comes_back_with_its_origin() {
         let mut store = TermStore::new();
         let first = store.add(Term::Var(Ix(0)), Origin(7));
-        let second = store.add(Term::U64(9), Origin::CHECKER);
+        let second = store.add(Term::Integer(IntegerType::U64, 9), Origin::CHECKER);
         assert_eq!(store.term(first), Some(Term::Var(Ix(0))));
         assert_eq!(store.origin(first), Some(Origin(7)));
-        assert_eq!(store.term(second), Some(Term::U64(9)));
+        assert_eq!(store.term(second), Some(Term::Integer(IntegerType::U64, 9)));
         assert_eq!(store.origin(second), Some(Origin::CHECKER));
         assert_eq!(store.term_count(), 2);
     }
@@ -559,7 +560,7 @@ mod tests {
     #[test]
     fn a_decided_hole_keeps_its_goal_and_its_certificate() {
         let mut store = TermStore::new();
-        let goal = store.add(Term::U64(1), Origin::CHECKER);
+        let goal = store.add(Term::Integer(IntegerType::U64, 1), Origin::CHECKER);
         let data = DecidedData {
             goal,
             hypotheses: Range::empty(),
@@ -578,7 +579,7 @@ mod tests {
         assert!(store.branches(Range::new(0, 1)).is_empty());
         // A range whose count would run past the end gives nothing either.
         let mut store = TermStore::new();
-        let one = store.add(Term::U64(1), Origin::CHECKER);
+        let one = store.add(Term::Integer(IntegerType::U64, 1), Origin::CHECKER);
         let _ = store.add_terms(&[one]);
         assert!(store.terms(Range::new(0, 5)).is_empty());
     }
@@ -586,9 +587,9 @@ mod tests {
     #[test]
     fn two_lists_are_two_runs_of_neighbours() {
         let mut store = TermStore::new();
-        let a = store.add(Term::U64(1), Origin::CHECKER);
-        let b = store.add(Term::U64(2), Origin::CHECKER);
-        let c = store.add(Term::U64(3), Origin::CHECKER);
+        let a = store.add(Term::Integer(IntegerType::U64, 1), Origin::CHECKER);
+        let b = store.add(Term::Integer(IntegerType::U64, 2), Origin::CHECKER);
+        let c = store.add(Term::Integer(IntegerType::U64, 3), Origin::CHECKER);
         let first = store.add_terms(&[a, b]);
         let second = store.add_terms(&[c]);
         assert_eq!(store.terms(first), &[a, b]);
@@ -600,10 +601,10 @@ mod tests {
     #[test]
     fn a_rewind_takes_back_what_was_added_since_the_mark() {
         let mut store = TermStore::new();
-        let kept = store.add(Term::U64(1), Origin(1));
+        let kept = store.add(Term::Integer(IntegerType::U64, 1), Origin(1));
         let old_string = store.add_str(b"old");
         let mark = store.mark();
-        let dropped = store.add(Term::U64(2), Origin(2));
+        let dropped = store.add(Term::Integer(IntegerType::U64, 2), Origin(2));
         let _ = store.add_terms(&[kept, dropped]);
         let _ = store.add_telescope(&[binder(0, kept)]);
         let data = DecidedData {
@@ -618,12 +619,15 @@ mod tests {
         assert_eq!(store.term(dropped), None);
         assert_eq!(store.decided(decided), None);
         assert_eq!(store.str_bytes(new_string), None);
-        assert_eq!(store.term(kept), Some(Term::U64(1)));
+        assert_eq!(store.term(kept), Some(Term::Integer(IntegerType::U64, 1)));
         // What was there before the mark is shared as it was, and what was
         // added after it is made again under the same id.
         assert_eq!(store.add_str(b"old"), old_string);
         assert_eq!(store.add_str(b"new"), new_string);
-        assert_eq!(store.add(Term::U64(3), Origin(3)), dropped);
+        assert_eq!(
+            store.add(Term::Integer(IntegerType::U64, 3), Origin(3)),
+            dropped
+        );
     }
 
     #[test]
@@ -659,7 +663,7 @@ mod tests {
             Term::Sort(crate::ids::LevelId::new(0), SortClass::Any),
             Origin::CHECKER,
         );
-        let value = store.add(Term::U64(4), Origin::CHECKER);
+        let value = store.add(Term::Integer(IntegerType::U64, 4), Origin::CHECKER);
         let body = store.add(Term::Var(Ix(0)), Origin::CHECKER);
         let data = LetData {
             name: Name(5),

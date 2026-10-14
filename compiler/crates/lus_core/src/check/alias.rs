@@ -558,7 +558,6 @@ impl Walk<'_> {
             | Term::TupleTy(..)
             | Term::Array(..)
             | Term::Nat(_)
-            | Term::U64(_)
             | Term::Integer(..)
             | Term::Str(_)
             | Term::Decided(_) => Abs::Clean,

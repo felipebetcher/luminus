@@ -171,7 +171,7 @@ fn closed(cx: &Cx, value: &Value, rec: u32) -> Result<Closed, CoreError> {
         Ok(found)
     };
     Ok(match force_at(cx, value.clone(), 0)? {
-        Value::Nat(_) | Value::U64(_) | Value::Integer(..) | Value::Str(_) => Closed::Yes,
+        Value::Nat(_) | Value::Integer(..) | Value::Str(_) => Closed::Yes,
         Value::TypeCon(_, list) | Value::Ctor(_, list) => all(&list)?,
         // A tuple type is closed when the type of each field is, the fields
         // before it standing as variables that are no local.

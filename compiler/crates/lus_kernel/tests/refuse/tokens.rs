@@ -95,6 +95,9 @@ impl Tk {
         for id in [tk.t.spend, tk.t.renew, tk.t.join, freeze, fresh, merge] {
             tk.action(id);
         }
+        // `u64` is the definition of a type, erased by its type (`lang.md`
+        // 1.2): the table of kinds says so, as the checker's does.
+        tk.kind(tk.t.u64, Kind::Erased);
         tk
     }
 

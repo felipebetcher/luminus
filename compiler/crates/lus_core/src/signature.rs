@@ -126,8 +126,6 @@ pub struct Builtins {
     /// (`lang.md` 2.3 and 2.13): a tuple type is one when its last field has
     /// this name.
     pub some_value: Option<Name>,
-    /// `u64` of `machine.lus`.
-    pub u64_type: Option<GlobalId>,
     /// `Integer` of `machine.lus`, the one declared former of the integer
     /// types: injective, as every declared former is (`lang.md` 2.11 and
     /// 3.4).

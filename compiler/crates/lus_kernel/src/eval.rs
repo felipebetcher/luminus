@@ -321,10 +321,8 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
             Some(number) => Value::new(ValueKind::Nat(number.clone())),
             None => return Err(kernel.refuse(at, Why::Malformed)),
         },
-        Term::U64(number) => Value::new(ValueKind::U64(number)),
         // A literal of an integer type is a value as it stands
-        // (`lang.md` 2.11). One of `u64` is the same value however it is
-        // written.
+        // (`lang.md` 2.11).
         Term::Integer(ty, bits) => integers::literal_value(ty, bits),
         Term::Str(id) => Value::new(ValueKind::Str(id)),
         Term::Decided(id) => Value::new(ValueKind::Decided(id, Vec::new())),
@@ -909,7 +907,6 @@ fn subst_kind(
         }
         ValueKind::Sort(..)
         | ValueKind::Nat(_)
-        | ValueKind::U64(_)
         | ValueKind::Integer(..)
         | ValueKind::Str(_)
         | ValueKind::Part(..)
@@ -2107,19 +2104,22 @@ pub(crate) fn is_literal_builtin(kernel: &Kernel, id: GlobalId) -> bool {
 mod tests {
     use super::*;
     use lus_core::ids::Ix;
+    use lus_core::integer::IntegerType;
 
     use crate::testing::Program;
 
     #[test]
     fn a_literal_evaluates_to_itself_and_a_lost_term_is_malformed() {
         let mut program = Program::new();
-        let term = program.store.add(Term::U64(3), Origin(2));
+        let term = program
+            .store
+            .add(Term::Integer(IntegerType::U64, 3), Origin(2));
         let lost = program.store.add(Term::Var(Ix(0)), Origin(4));
         let mut kernel = program.kernel();
         let value = eval(&mut kernel, &Env::new(), term).ok();
         assert!(matches!(
             value.as_ref().map(Value::kind),
-            Some(ValueKind::U64(3))
+            Some(ValueKind::Integer(IntegerType::U64, 3))
         ));
         let refused = eval(&mut kernel, &Env::new(), lost).err();
         assert_eq!(refused.map(|refusal| refusal.why), Some(Why::Malformed));
@@ -2135,7 +2135,7 @@ mod tests {
         // `shared` mentions the variable 0 only, and stands twice.
         let shared = tuple(vec![Value::var(Lvl(0))]);
         let whole = tuple(vec![shared.clone(), Value::var(Lvl(1)), shared.clone()]);
-        let map = BTreeMap::from([(Lvl(1), Value::new(ValueKind::U64(7)))]);
+        let map = BTreeMap::from([(Lvl(1), Value::new(ValueKind::Integer(IntegerType::U64, 7)))]);
         let Ok(made) = substitute(&mut kernel, &whole, &map) else {
             panic!("the substitution refused");
         };
@@ -2150,11 +2150,11 @@ mod tests {
             [first, middle, last]
                 if first.same(&shared)
                     && last.same(&shared)
-                    && matches!(middle.kind(), ValueKind::U64(7))
+                    && matches!(middle.kind(), ValueKind::Integer(IntegerType::U64, 7))
         ));
         // A map that binds a variable the value does not mention changes
         // nothing.
-        let other = BTreeMap::from([(Lvl(2), Value::new(ValueKind::U64(7)))]);
+        let other = BTreeMap::from([(Lvl(2), Value::new(ValueKind::Integer(IntegerType::U64, 7)))]);
         assert!(substitute(&mut kernel, &whole, &other).is_ok_and(|same| same.same(&whole)));
     }
 
@@ -2171,7 +2171,7 @@ mod tests {
             ))
         };
         let (one, other) = (waiting(&env), waiting(&env));
-        let map = BTreeMap::from([(Lvl(0), Value::new(ValueKind::U64(7)))]);
+        let map = BTreeMap::from([(Lvl(0), Value::new(ValueKind::Integer(IntegerType::U64, 7)))]);
         let mut under = Substituting::new(&map);
         let (Ok(one), Ok(other)) = (
             under.value(&mut kernel, &one),
@@ -2189,7 +2189,7 @@ mod tests {
         assert!(!first.same(&env));
         assert!(matches!(
             first.get(Ix(1)).map(Value::kind),
-            Some(ValueKind::U64(7))
+            Some(ValueKind::Integer(IntegerType::U64, 7))
         ));
     }
 
@@ -2215,7 +2215,11 @@ mod tests {
         let refused = placeholders(&mut kernel, 1, Origin(1)).err();
         assert_eq!(refused.map(|refusal| refusal.why), Some(Why::Limit));
         // From there on every step refuses, whoever asked for the variables.
-        let refused = whnf(&mut kernel, &Value::new(ValueKind::U64(1))).err();
+        let refused = whnf(
+            &mut kernel,
+            &Value::new(ValueKind::Integer(IntegerType::U64, 1)),
+        )
+        .err();
         assert_eq!(refused.map(|refusal| refusal.why), Some(Why::Limit));
     }
 
@@ -2242,7 +2246,10 @@ mod tests {
         let mut kernel = Kernel::new(&b.store, &b.signature, &info);
         let called = Value::new(ValueKind::Global(
             g,
-            vec![Elim::App(vec![Value::new(ValueKind::U64(1))])],
+            vec![Elim::App(vec![Value::new(ValueKind::Integer(
+                IntegerType::U64,
+                1,
+            ))])],
         ));
         let refused = whnf(&mut kernel, &called).err();
         assert_eq!(refused.map(|refusal| refusal.why), Some(Why::Limit));
@@ -2253,7 +2260,11 @@ mod tests {
         let program = Program::new();
         let mut kernel = program.kernel();
         kernel.cache.depth = MAX_DEPTH;
-        let refused = whnf(&mut kernel, &Value::new(ValueKind::U64(1))).err();
+        let refused = whnf(
+            &mut kernel,
+            &Value::new(ValueKind::Integer(IntegerType::U64, 1)),
+        )
+        .err();
         assert_eq!(refused.map(|refusal| refusal.why), Some(Why::Limit));
     }
 }

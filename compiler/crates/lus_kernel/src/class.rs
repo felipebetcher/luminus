@@ -792,7 +792,6 @@ impl Walk<'_, '_> {
             | ValueKind::Tuple(_)
             | ValueKind::Ctor(..)
             | ValueKind::Nat(_)
-            | ValueKind::U64(_)
             | ValueKind::Integer(..)
             | ValueKind::Str(_)
             | ValueKind::Part(..)
@@ -2021,9 +2020,9 @@ mod rules {
     impl Fx {
         fn new() -> Fx {
             let mut b = Builder::new();
-            // extern u64: * Type; extern Token: 1 Type;
-            let sort = b.sort_of(SortClass::Many);
-            let u64 = declare(&mut b, "u64", sort);
+            // u64 = Integer(.Unsigned, .W64), as `machine.lus` has it;
+            // extern Token: 1 Type;
+            let u64 = b.integers();
             let sort = b.sort_of(SortClass::One);
             let token = declare(&mut b, "Token", sort);
             // Nat = type Nat { zero; succ(pred: Nat); };
@@ -2040,8 +2039,6 @@ mod rules {
             let t_in_value = b.var(0);
             let value = b.written(Written::None, "value", t_in_value);
             let _ = b.declare_ctor(option, "some", &[value], &[]);
-            let builtins = b.signature.builtins_mut();
-            builtins.u64_type = Some(u64);
             Fx {
                 b,
                 u64,

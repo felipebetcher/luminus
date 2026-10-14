@@ -200,7 +200,6 @@ impl Fixture {
         builtins.sub = Some(sub);
         builtins.half = Some(half);
         builtins.nat_of_u64 = Some(nat_of);
-        builtins.u64_type = Some(u64_global);
         builtins.le = Some(le_con);
         builtins.lt = Some(lt);
         builtins.eq = Some(eq_con);

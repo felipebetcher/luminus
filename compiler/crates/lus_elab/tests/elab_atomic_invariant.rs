@@ -19,8 +19,10 @@ const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
      pub List = 0 type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };\n";
 
 /// The machine: `u64`, and a function that runs.
-const MACHINE: &str = "pub extern u64: * Type;\n\
-     pub extern work: function (a: u64) -> u64;\n";
+const MACHINE: &str = crate::machine!(
+    "\
+     pub extern work: function (a: u64) -> u64;\n"
+);
 
 /// An invariant over one token: its kinds, its fact, its masks, and `open`
 /// and `close` as the library declares them.

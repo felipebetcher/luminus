@@ -30,9 +30,24 @@ pub const SOLVES: bool = true;
 /// The `prelude` a test gets when it asks for none.
 pub const PRELUDE: &str = "pub extern Nat: 0 Type;\npub extern Unit: * Type;\n";
 
-/// The `machine` a test gets when it asks for none. `u64` is an `extern`, so
-/// the builtin is set by the run itself.
-pub const MACHINE: &str = "pub extern u64: * Type;\n";
+/// A `machine` of a test: the integer types as `std/machine.lus` declares
+/// them, `Integer` over its two keys and `u64` its definition (`lang.md`
+/// 2.11), then the text given.
+#[macro_export]
+macro_rules! machine {
+    ($($rest:literal),* $(,)?) => {
+        concat!(
+            "pub Sign = 0 type { pub Unsigned, pub Signed };\n",
+            "pub Width = 0 type { pub W8, pub W16, pub W32, pub W64 };\n",
+            "pub extern Integer: function (sign: Sign, width: Width) -> * Type;\n",
+            "pub u64 = Integer(.Unsigned, .W64);\n",
+            $($rest),*
+        )
+    };
+}
+
+/// The `machine` a test gets when it asks for none.
+pub const MACHINE: &str = crate::machine!();
 
 /// What one run left: the errors, what was not checked, and the dump of the
 /// file that was given.

@@ -330,11 +330,10 @@ fn vector_tuple(p: &mut Prelude, vect: &Vect) -> TermId {
     p.b.tuple_ty(&[len, data])
 }
 
-/// `u64`, `Str` and `Ref`, known by name.
+/// `Integer` and its keys, by which a literal of `u64` is typed, and `Str`
+/// and `Ref`, known by name.
 fn literals(p: &mut Prelude) {
-    let sort = p.b.sort();
-    let u64_type =
-        p.b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
+    p.b.integers();
     let sort = p.b.sort();
     let str_type = p.b.declare("Str", sort);
     // extern Ref: function (T: Type) -> * Type;
@@ -343,7 +342,6 @@ fn literals(p: &mut Prelude) {
     let many = p.b.sort_of(SortClass::Many);
     let ref_ty = p.b.pi(&[t], many);
     let ref_type = p.b.declare("Ref", ref_ty);
-    p.b.signature.builtins_mut().u64_type = Some(u64_type);
     p.b.signature.builtins_mut().str_type = Some(str_type);
     p.b.signature.builtins_mut().ref_type = Some(ref_type);
 }
@@ -947,7 +945,8 @@ fn refused_by_both(
     }
 }
 
-/// The runtime data of the programs below: `u64`, a declared `* Type`, and
+/// The runtime data of the programs below: `u64`, `Integer(.Unsigned, .W64)`
+/// as `machine.lus` defines it, and
 /// `plus: function (a: u64, b: u64) -> u64`, which uses each argument once.
 /// A `Nat` is of class `0` (`lang.md` 4.3) and is no runtime data.
 struct Words {
@@ -956,10 +955,7 @@ struct Words {
 }
 
 fn words(p: &mut Prelude) -> Words {
-    let sort = p.b.sort_of(SortClass::Many);
-    let word =
-        p.b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
-    p.b.signature.builtins_mut().u64_type = Some(word);
+    let word = p.b.integers();
     let word_ty = p.b.global(word);
     let a = p.b.binder(Mark::Many, "a", word_ty);
     let b = p.b.binder(Mark::Many, "b", word_ty);

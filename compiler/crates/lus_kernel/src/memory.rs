@@ -189,15 +189,16 @@ impl Memory {
 mod tests {
     use super::*;
     use crate::value::ValueKind;
+    use lus_core::integer::IntegerType;
 
     fn word(n: u64) -> Content {
-        Content::Value(Value::new(ValueKind::U64(n)))
+        Content::Value(Value::new(ValueKind::Integer(IntegerType::U64, n)))
     }
 
     fn read(content: Result<&Content, &Fault>) -> Option<u64> {
         match content {
             Ok(Content::Value(value)) => match value.kind() {
-                ValueKind::U64(n) => Some(*n),
+                ValueKind::Integer(IntegerType::U64, n) => Some(*n),
                 _ => None,
             },
             _ => None,

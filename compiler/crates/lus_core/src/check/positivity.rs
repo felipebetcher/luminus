@@ -495,11 +495,7 @@ impl Run<'_> {
                 }
                 Ok(None)
             }
-            Value::Sort(..)
-            | Value::Nat(_)
-            | Value::U64(_)
-            | Value::Integer(..)
-            | Value::Str(_) => Ok(None),
+            Value::Sort(..) | Value::Nat(_) | Value::Integer(..) | Value::Str(_) => Ok(None),
             Value::Array(parts) => self.occurs_in_all(&[parts.0.clone(), parts.1.clone()], at),
         }
     }

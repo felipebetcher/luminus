@@ -425,21 +425,13 @@ struct Machine {
 impl Machine {
     fn new() -> Machine {
         let mut fx = Fx::new();
-        // Sign = 0 type { Unsigned, Signed };
-        // Width = 0 type { W8, W16, W32, W64 };
-        let sign = fx.b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
-        let signs = ["Unsigned", "Signed"].map(|name| fx.b.declare_ctor(sign, name, &[], &[]));
-        let width = fx.b.declare_type_of("Width", &[], &[], Some(Class::Zero));
-        let widths =
-            ["W8", "W16", "W32", "W64"].map(|name| fx.b.declare_ctor(width, name, &[], &[]));
-        // extern Integer: function (sign: Sign, width: Width) -> * Type;
-        let sign_ty = fx.b.type_con(sign);
-        let sign = fx.erased("sign", sign_ty);
-        let width_ty = fx.b.type_con(width);
-        let width = fx.erased("width", width_ty);
-        let many = fx.b.sort_of(SortClass::Many);
-        let integer_ty = fx.b.pi(&[sign, width], many);
-        let integer = fx.declare("Integer", integer_ty, None, GlobalKind::Extern, true);
+        // `Sign`, `Width` and `Integer` are the fixture's, as `machine.lus`
+        // declares them.
+        let known = *fx.b.signature.builtins();
+        let missing = "the fixture declares the integer types";
+        let integer = known.integer.expect(missing);
+        let signs = [known.unsigned, known.signed].map(|ctor| ctor.expect(missing));
+        let widths = known.widths.map(|ctor| ctor.expect(missing));
         // extern Byte: * Type;
         let many = fx.b.sort_of(SortClass::Many);
         let byte = fx.declare("Byte", many, None, GlobalKind::Extern, true);
@@ -467,8 +459,6 @@ impl Machine {
         builtins.ref_type = Some(reference);
         builtins.size = Some(size);
         builtins.align = Some(align);
-        builtins.integer = Some(integer);
-        builtins.widths = widths.map(Some);
         builtins.byte = Some(byte);
         builtins.unaligned = Some(unaligned);
         Machine {
@@ -586,7 +576,7 @@ fn an_integer_has_the_bytes_of_its_width_whatever_its_sign() {
             assert_eq!(m.laid(ty), Some((bytes, bytes)), "{sign} {width}");
         }
     }
-    // `u64` where the library declares it with no former.
+    // `u64`, which `machine.lus` defines as `Integer(.Unsigned, .W64)`.
     let word = m.fx.u64_ty();
     assert_eq!(m.laid(word), Some((8, 8)));
 }

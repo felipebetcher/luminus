@@ -297,18 +297,14 @@ pub fn type_of_at(
             );
             eval_at(cx, &env, pi, next)
         }
-        // A literal has the type the checker knows by name (`lang.md` 2.11).
-        // A builtin the signature never got is a declaration the core does not
-        // hold, which is `BadId`.
+        // A `Nat` literal has the type the checker knows by name (`lang.md`
+        // 2.11). A builtin the signature never got is a declaration the core
+        // does not hold, which is `BadId`.
         Term::Nat(_) => {
             let id = cx.signature().builtins().nat.ok_or(CoreError::BadId)?;
             Ok(Value::TypeCon(id, Args::from(Vec::new())))
         }
-        Term::U64(_) => {
-            let id = cx.signature().builtins().u64_type.ok_or(CoreError::BadId)?;
-            global_type(cx, id, next)
-        }
-        // A literal of another integer type carries it: `Integer` of
+        // A literal of an integer type carries it: `Integer` of
         // `machine.lus` at the two constructors of its keys.
         Term::Integer(ty, _) => integer_type_value(cx, ty, next),
         // A string literal is the address of its bytes, a `Ref(Str)`
@@ -2148,6 +2144,7 @@ fn count(length: usize) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::integer::IntegerType;
 
     #[test]
     fn a_scope_that_holds_nothing_is_where_a_closed_term_stands() {
@@ -2162,11 +2159,17 @@ mod tests {
     #[test]
     fn a_binder_takes_the_next_level_and_its_type_comes_back() {
         let mut locals = Locals::new();
-        let first = locals.push_bound(Value::U64(1));
-        let second = locals.push_bound(Value::U64(2));
+        let first = locals.push_bound(Value::Integer(IntegerType::U64, 1));
+        let second = locals.push_bound(Value::Integer(IntegerType::U64, 2));
         assert_eq!((first, second), (Lvl(0), Lvl(1)));
-        assert!(matches!(locals.ty(Lvl(0)), Some(Value::U64(1))));
-        assert!(matches!(locals.ty(Lvl(1)), Some(Value::U64(2))));
+        assert!(matches!(
+            locals.ty(Lvl(0)),
+            Some(Value::Integer(IntegerType::U64, 1))
+        ));
+        assert!(matches!(
+            locals.ty(Lvl(1)),
+            Some(Value::Integer(IntegerType::U64, 2))
+        ));
         assert_eq!(locals.depth(), Lvl(2));
         assert_eq!(locals.env().len(), 2);
         // A variable has no definition.
@@ -2177,20 +2180,32 @@ mod tests {
     #[test]
     fn a_transparent_binding_keeps_its_value() {
         let mut locals = Locals::new();
-        let level = locals.push_defined(Value::U64(1), Value::U64(7));
+        let level = locals.push_defined(
+            Value::Integer(IntegerType::U64, 1),
+            Value::Integer(IntegerType::U64, 7),
+        );
         assert_eq!(level, Lvl(0));
-        assert!(matches!(locals.definition(Lvl(0)), Some(Value::U64(7))));
+        assert!(matches!(
+            locals.definition(Lvl(0)),
+            Some(Value::Integer(IntegerType::U64, 7))
+        ));
         // The environment holds the value and not a variable.
-        assert!(matches!(locals.env().lookup(Ix(0)), Some(Value::U64(7))));
+        assert!(matches!(
+            locals.env().lookup(Ix(0)),
+            Some(Value::Integer(IntegerType::U64, 7))
+        ));
     }
 
     #[test]
     fn leaving_a_scope_puts_the_environment_back() {
         let mut locals = Locals::new();
-        locals.push_bound(Value::U64(1));
+        locals.push_bound(Value::Integer(IntegerType::U64, 1));
         let here = locals.len();
-        locals.push_bound(Value::U64(2));
-        locals.push_defined(Value::U64(3), Value::U64(9));
+        locals.push_bound(Value::Integer(IntegerType::U64, 2));
+        locals.push_defined(
+            Value::Integer(IntegerType::U64, 3),
+            Value::Integer(IntegerType::U64, 9),
+        );
         assert_eq!(locals.depth(), Lvl(3));
         locals.truncate(here);
         assert_eq!(locals.depth(), Lvl(1));
@@ -2212,7 +2227,14 @@ mod tests {
             Some(CoreError::TooDeep)
         );
         assert_eq!(
-            field_type_at(&cx, &Value::U64(1), &Value::U64(1), 0, MAX_DEPTH).err(),
+            field_type_at(
+                &cx,
+                &Value::Integer(IntegerType::U64, 1),
+                &Value::Integer(IntegerType::U64, 1),
+                0,
+                MAX_DEPTH
+            )
+            .err(),
             Some(CoreError::TooDeep)
         );
     }

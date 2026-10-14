@@ -279,9 +279,7 @@ impl Fm {
         };
         // `u64` is the definition of a type, erased by its type (`lang.md`
         // 1.2): the table of kinds says so, as the checker's does.
-        if let Some(word) = fm.c.b.signature.builtins().u64_type {
-            fm.kinds.insert(word, Kind::Erased);
-        }
+        fm.kinds.insert(fm.c.u64, Kind::Erased);
         let part = E::Closed(fm.c.part_ty);
         fm.part_sum = fm.declare(
             "part_sum",

@@ -454,10 +454,6 @@ fn type_of_term(
             None => Err(kernel.refuse(at, Why::Malformed)),
         },
         Term::Integer(ty, bits) => integer_type(kernel, ty, bits, at),
-        Term::U64(_) => match kernel.signature.builtins().u64_type {
-            Some(machine) => Ok(Value::new(ValueKind::Global(machine, Vec::new()))),
-            None => Err(kernel.refuse(at, Why::Malformed)),
-        },
         // A string literal is the address of its bytes, a `Ref(Str)`
         // (`lang.md` 2.11).
         Term::Str(_) => {
@@ -1721,8 +1717,7 @@ pub fn is_value_form(
             return Ok(false);
         };
         match node {
-            Term::U64(_)
-            | Term::Integer(..)
+            Term::Integer(..)
             | Term::Nat(_)
             | Term::Str(_)
             | Term::Lam(..)
@@ -2251,14 +2246,14 @@ mod tests {
 
     fn local(n: u64) -> Local {
         Local {
-            ty: Value::new(ValueKind::U64(n)),
+            ty: Value::new(ValueKind::Integer(IntegerType::U64, n)),
             definition: None,
         }
     }
 
     fn number(local: Option<&Local>) -> Option<u64> {
         match local?.ty.kind() {
-            ValueKind::U64(n) => Some(*n),
+            ValueKind::Integer(IntegerType::U64, n) => Some(*n),
             _ => None,
         }
     }
@@ -2285,7 +2280,7 @@ mod tests {
     #[test]
     fn a_bound_local_is_its_variable_and_a_defined_one_its_value() {
         let defined = Local {
-            definition: Some(Value::new(ValueKind::U64(9))),
+            definition: Some(Value::new(ValueKind::Integer(IntegerType::U64, 9))),
             ..local(0)
         };
         let cx = Context::new().push(local(0)).push(defined);
@@ -2294,7 +2289,7 @@ mod tests {
             .values()
             .iter()
             .map(|value| match value.kind() {
-                ValueKind::U64(n) => Some(*n),
+                ValueKind::Integer(IntegerType::U64, n) => Some(*n),
                 ValueKind::Var(Lvl(level), _) => Some(100 + u64::from(*level)),
                 _ => None,
             })
@@ -2316,7 +2311,9 @@ mod tests {
     #[test]
     fn a_literal_has_its_builtin_type_and_none_without_it() {
         let mut program = Program::new();
-        let term = program.store.add(Term::U64(1), Origin(3));
+        let term = program
+            .store
+            .add(Term::Integer(IntegerType::U64, 1), Origin(3));
         let kernel_refuses = {
             let mut kernel = program.kernel();
             type_of(&mut kernel, &Context::new(), term)

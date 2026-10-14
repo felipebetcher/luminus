@@ -3,9 +3,7 @@
 //! `machine.lus` at closed keys.
 //!
 //! A type is read here from its forced value: `Integer(sign, width)` whose
-//! two arguments are constructors of `Sign` and of `Width`. A library that
-//! declares `u64` as a type of its own has that one type, read as the
-//! unsigned type of 64 bits.
+//! two arguments are constructors of `Sign` and of `Width`.
 
 use crate::error::CoreError;
 use crate::eval::{Cx, apply_at, force_at, global_value};
@@ -317,9 +315,6 @@ pub fn integer_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Integer, CoreError> {
     let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
         return Ok(Integer::Other);
     };
-    if spine.is_empty() && builtins.u64_type == Some(id) {
-        return Ok(Integer::Closed(IntegerType::U64));
-    }
     if builtins.integer != Some(id) {
         return Ok(Integer::Other);
     }
@@ -339,8 +334,7 @@ pub fn integer_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Integer, CoreError> {
 
 /// The two keys of `Integer(sign, width)`, closed or not: what an operation
 /// on a value of the type takes as its sign and its width (`lang.md` 2.12).
-/// `None` for any other type, and for the `u64` a library declares as a type
-/// of its own, which has no keys.
+/// `None` for any other type.
 pub fn keys_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>, CoreError> {
     let builtins = *cx.signature().builtins();
     let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
@@ -359,10 +353,9 @@ pub fn keys_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>, 
 }
 
 /// A literal of an integer type as its type and its bits, when a forced
-/// value is one: a `U64` is a literal of `u64`.
+/// value is one.
 pub fn literal_of(value: &Value) -> Option<(IntegerType, u64)> {
     match value {
-        Value::U64(bits) => Some((IntegerType::U64, *bits)),
         Value::Integer(ty, bits) => Some((*ty, *bits)),
         _ => None,
     }
@@ -516,15 +509,12 @@ mod tests {
         assert_eq!(u8_type.bits_of(true, &number("1")), None);
         assert_eq!(u8_type.lowest_text(), "0");
         assert_eq!(u8_type.highest(), number("255"));
-        let u64_type = IntegerType::U64;
+        let word = IntegerType::U64;
         assert_eq!(
-            u64_type.bits_of(false, &number("18446744073709551615")),
+            word.bits_of(false, &number("18446744073709551615")),
             Some(u64::MAX)
         );
-        assert_eq!(
-            u64_type.bits_of(false, &number("18446744073709551616")),
-            None
-        );
+        assert_eq!(word.bits_of(false, &number("18446744073709551616")), None);
     }
 
     #[test]

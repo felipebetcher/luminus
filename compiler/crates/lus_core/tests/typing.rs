@@ -17,6 +17,7 @@ use lus_core::check::{CheckCode, CheckInfo};
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Mark, Name, Origin, TermId, TypeConId};
+use lus_core::integer::IntegerType;
 use lus_core::level::LevelGraph;
 use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::quote::{QuoteMode, quote};
@@ -617,14 +618,12 @@ fn a_sort_and_a_function_type_are_types() {
 }
 
 #[test]
-fn a_literal_has_the_type_the_checker_knows_by_name() {
-    // `extern u64: Type;` of `machine.lus` and `extern Str: Type;` of
-    // `effects.lus`: both are globals with no body, and the type of a literal
-    // is the value of that global, behind `Ref` of `memory.lus` for a string.
+fn a_literal_has_the_type_it_carries_or_the_checker_knows() {
+    // `Integer` of `machine.lus` and `extern Str: Type;` of `effects.lus`:
+    // a literal of an integer type is of `Integer` at its keys, and a string
+    // is of `Str` behind `Ref` of `memory.lus`.
     let mut p = Prelude::new(true);
-    let sort = p.b.sort();
-    let u64_type =
-        p.b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
+    p.b.integers();
     let sort = p.b.sort();
     let str_type = p.b.declare("Str", sort);
     let sort = p.b.sort();
@@ -633,7 +632,6 @@ fn a_literal_has_the_type_the_checker_knows_by_name() {
     let ref_ty = p.b.pi(&[pointee], sort);
     let ref_type =
         p.b.declare_global("Ref", ref_ty, None, Unfold::Transparent, GlobalKind::Extern);
-    p.b.signature.builtins_mut().u64_type = Some(u64_type);
     p.b.signature.builtins_mut().str_type = Some(str_type);
     p.b.signature.builtins_mut().ref_type = Some(ref_type);
     let three = p.b.nat_lit(3);
@@ -641,7 +639,7 @@ fn a_literal_has_the_type_the_checker_knows_by_name() {
     let text = p.b.str_lit("hello");
     let mut run = Run::of(p);
     assert_eq!(run.type_text(three), "Nat");
-    assert_eq!(run.type_text(word), "u64");
+    assert_eq!(run.type_text(word), "Integer(Unsigned, W64)");
     // A string literal is the address of its bytes (`lang.md` 2.11).
     assert_eq!(run.type_text(text), "Ref(Str)");
 }
@@ -1827,7 +1825,7 @@ fn the_binders_of_a_callee_have_the_class_of_their_instance() {
     let num = run.value(m.num);
     let heap = run.value(m.heap);
     let nat = run.value(nat_ty);
-    let any = Value::U64(0);
+    let any = Value::Integer(IntegerType::U64, 0);
 
     // `x: T` is the class of what `T` is at the call; `y` is written `0` and
     // `z` is written `1`, whatever the call gives.
@@ -1988,7 +1986,7 @@ fn the_type_of_a_field_comes_with_what_is_written_on_it() {
     );
     // A field of something that is neither a tuple nor a record.
     assert_eq!(
-        field_type(&run.cx, &base, &Value::U64(1), 0).err(),
+        field_type(&run.cx, &base, &Value::Integer(IntegerType::U64, 1), 0).err(),
         Some(CoreError::Malformed)
     );
 }

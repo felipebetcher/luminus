@@ -19,11 +19,8 @@
 //! by `clang` at `-O0` and at `-O2`, with the facts of the proofs and without
 //! them. The two have to agree.
 //!
-//! The checker gives a declared type a size when it knows it by name
-//! (`lang.md` 3.3), and it has no name for `u8` and `Byte`: a binder of one
-//! would be lowered as one that holds nothing. So the rows of `bytes.lus`
-//! are planned with the types a call gives them and written into a `main` by
-//! hand, and that program is run both ways.
+//! The rows of `bytes.lus` are planned with the types a call gives them and
+//! written into a `main` by hand, and that program is run both ways.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -169,10 +166,16 @@ impl Hand {
         let under = b.var(0);
         let reason = b.written(Written::None, "reason", under);
         b.declare_ctor(result, "Error", &[reason], &[]);
-        // The checker gives a declared type a size when it knows it by name
-        // (`lang.md` 3.3).
+        // The checker gives a declared type a size when it is in the
+        // backend's table (`lang.md` 3.3): `Integer` at a closed width, and
+        // `Ref`.
         let builtins = b.signature.builtins_mut();
         builtins.integer = Some(integer);
+        builtins.sign = Some(sign);
+        builtins.unsigned = Some(keys["Unsigned"]);
+        builtins.signed = Some(keys["Signed"]);
+        builtins.width = Some(width);
+        builtins.widths = ["W8", "W16", "W32", "W64"].map(|name| Some(keys[name]));
         builtins.ref_type = Some(reference);
         Hand {
             b,
@@ -3017,7 +3020,7 @@ impl Rows {
             qualified.insert(id, format!("{module}.{short}"));
             (id, b.global(id))
         };
-        let (_, byte) = scalar(&mut b, "Byte", "bytes");
+        let (byte_id, byte) = scalar(&mut b, "Byte", "bytes");
         // extern Integer: function (sign: Sign, width: Width) -> * Type; and
         // `u64` and `u8` as `machine.lus` defines them.
         let sign = b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
@@ -3070,8 +3073,14 @@ impl Rows {
             qualified.insert(id, name.to_string());
             ids.insert(name, id);
         }
+        // The keys it declares, and the types of the backend's table.
         let builtins = b.signature.builtins_mut();
         builtins.integer = Some(integer);
+        builtins.sign = Some(sign);
+        builtins.unsigned = Some(unsigned);
+        builtins.width = Some(width);
+        builtins.widths = [Some(w8), None, None, Some(w64)];
+        builtins.byte = Some(byte_id);
         builtins.ref_type = Some(reference);
         let levels = b.level_graph();
         let cx = b.take_cx();

@@ -432,9 +432,7 @@ fn speaks_of(
             speaks_of(cx, &parts.0, names, left, next)?
                 || speaks_of(cx, &parts.1, names, left, next)?
         }
-        Value::Nat(_) | Value::U64(_) | Value::Integer(..) | Value::Str(_) | Value::Sort(..) => {
-            false
-        }
+        Value::Nat(_) | Value::Integer(..) | Value::Str(_) | Value::Sort(..) => false,
         // A function type or a function is read where it is applied.
         Value::Pi(..) | Value::Lam(..) | Value::TupleTy(..) => false,
     })

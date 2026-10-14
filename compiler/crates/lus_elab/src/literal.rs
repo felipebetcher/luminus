@@ -90,13 +90,8 @@ fn applied(ctx: &mut Ctx, ctor: CtorId, number: BigUint, origin: Origin) -> Term
     ctx.add(Term::App(head, args), origin)
 }
 
-/// A literal of an integer type, from its bits.
-/// A literal of `u64` is the `U64` of the core, and one of another type
-/// carries its type.
+/// A literal of an integer type, from its bits: it carries its type.
 fn machine(ctx: &mut Ctx, ty: IntegerType, bits: u64, origin: Origin) -> TermId {
-    if ty == IntegerType::U64 {
-        return ctx.add(Term::U64(bits), origin);
-    }
     ctx.add(Term::Integer(ty, bits), origin)
 }
 

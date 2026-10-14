@@ -870,9 +870,6 @@ impl Conversion<'_> {
             (Value::Ctor(id, args), Value::Nat(number)) => {
                 self.number(at, (left, right), number, (*id, args), true)
             }
-            (Value::U64(left_number), Value::U64(right_number)) => {
-                Ok(self.answer(left_number == right_number, left, right))
-            }
             // Two literals of one integer type are the same when their
             // bits are (`lang.md` 2.11).
             (Value::Integer(left_ty, left_bits), Value::Integer(right_ty, right_bits)) => {
@@ -1627,6 +1624,7 @@ pub fn full_cells(cx: &Cx, list: &Value, rec: u32) -> Result<Option<Value>, Core
 mod tests {
     use super::*;
     use crate::ids::StrId;
+    use crate::integer::IntegerType;
     use crate::term::SortClass;
 
     /// A comparison at the top of an empty context, made by the checker.
@@ -1647,13 +1645,16 @@ mod tests {
 
     #[test]
     fn a_value_is_the_same_as_itself() {
-        let value = Value::U64(7);
+        let value = Value::Integer(IntegerType::U64, 7);
         assert!(matches!(compare(&value, &value), Ok(Conv::Equal)));
     }
 
     #[test]
     fn two_literals_that_differ_are_different() {
-        let answer = compare(&Value::U64(7), &Value::U64(8));
+        let answer = compare(
+            &Value::Integer(IntegerType::U64, 7),
+            &Value::Integer(IntegerType::U64, 8),
+        );
         assert!(matches!(answer, Ok(Conv::Different { .. })));
     }
 
@@ -1668,7 +1669,7 @@ mod tests {
     #[test]
     fn a_meta_with_no_handler_is_stuck() {
         let meta = Value::Flex(MetaId::new(3), Spine::new());
-        let answer = compare(&meta, &Value::U64(1));
+        let answer = compare(&meta, &Value::Integer(IntegerType::U64, 1));
         assert!(matches!(answer, Ok(Conv::Stuck(_))));
     }
 
@@ -1726,8 +1727,8 @@ mod tests {
             &mut cx,
             &mut levels,
             top(),
-            &Value::U64(1),
-            &Value::U64(1),
+            &Value::Integer(IntegerType::U64, 1),
+            &Value::Integer(IntegerType::U64, 1),
             &mut NoSolving,
             MAX_DEPTH,
         );
@@ -1760,8 +1761,8 @@ mod tests {
         let mut places = Places::default();
         assert!(places.add(Conv::Stuck(MetaId::new(0))).is_none());
         let settled = places.add(Conv::Different {
-            left: Value::U64(1),
-            right: Value::U64(2),
+            left: Value::Integer(IntegerType::U64, 1),
+            right: Value::Integer(IntegerType::U64, 2),
             path: Vec::new(),
             under: Vec::new(),
         });

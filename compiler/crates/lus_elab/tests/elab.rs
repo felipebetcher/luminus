@@ -11,6 +11,7 @@ use std::path::PathBuf;
 
 use elab_lib::{Out, SOLVES, files, main};
 use lus_core::ids::{Ix, Lvl, Mark as CoreMark, Origin, TermId};
+use lus_core::integer::IntegerType;
 use lus_core::print::PrintOptions;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::{Binder as CoreBinder, Term, Written};
@@ -340,13 +341,13 @@ fn a_binder_that_occurs_in_an_array_type_is_implicit() {
         let t = add(ctx, Term::Var(Ix(1)));
         let n = add(ctx, Term::Var(Ix(0)));
         let array = add(ctx, Term::Array(t, n));
-        let sort = add(ctx, Term::U64(0));
+        let sort = add(ctx, Term::Integer(IntegerType::U64, 0));
         (vec![sort, sort, array], Vec::new())
     });
     assert_eq!(found, vec![true, true, false]);
     let found = findable_in(3, |ctx| {
-        let sort = add(ctx, Term::U64(0));
-        let elem = add(ctx, Term::U64(1));
+        let sort = add(ctx, Term::Integer(IntegerType::U64, 0));
+        let elem = add(ctx, Term::Integer(IntegerType::U64, 1));
         let three = ctx.cx_mut().store_mut().add_nat(3u64.into());
         let len = add(ctx, Term::Nat(three));
         let array = add(ctx, Term::Array(elem, len));
@@ -359,8 +360,8 @@ fn a_binder_that_occurs_in_an_array_type_is_implicit() {
 fn a_binder_that_occurs_in_the_result_array_is_implicit() {
     // `(n) -> [u64; n]`: the results stand under every binder.
     let found = findable_in(1, |ctx| {
-        let sort = add(ctx, Term::U64(0));
-        let elem = add(ctx, Term::U64(1));
+        let sort = add(ctx, Term::Integer(IntegerType::U64, 0));
+        let elem = add(ctx, Term::Integer(IntegerType::U64, 1));
         let n = add(ctx, Term::Var(Ix(0)));
         let array = add(ctx, Term::Array(elem, n));
         (vec![sort], vec![array])
@@ -1265,10 +1266,11 @@ pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };
 ";
 
 /// The machine module of those runs.
-const MACHINE_NAT: &str = "\
-pub extern u64: * Type;
+const MACHINE_NAT: &str = crate::machine!(
+    "\
 pub extern nat: function (x: u64) -> Nat;
-";
+"
+);
 
 /// A value whose count is an implicit `u64`: the equation about the count
 /// stands before the argument that says what the count is, which is the shape

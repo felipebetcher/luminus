@@ -13,7 +13,7 @@ const PRELUDE: &str = "pub Unit = 0 type { pub Unit };\n\
      pub extern Objective: function (P: tracked Type) -> 0 Type;\n";
 
 /// The machine: `u64`.
-const MACHINE: &str = "pub extern u64: * Type;\n";
+const MACHINE: &str = crate::machine!();
 
 /// A token that is not objective, a fact of one thread, a fact of none, the
 /// stamp, and `share`, which owes that what it takes is objective.

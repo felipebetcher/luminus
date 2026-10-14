@@ -1447,8 +1447,7 @@ fn the_kernel_takes_the_fixture_where_u64_is_an_integer_as_machine_lus_defines_i
     // former of the integer types, which the table holds (`lang.md` 2.11,
     // section 5). A definition of a type is erased by its type (1.2).
     let fm = Fm::new();
-    let word = fm.c.b.signature.builtins().u64_type;
-    let decl = word.and_then(|id| fm.c.b.signature.global(id));
+    let decl = fm.c.b.signature.global(fm.c.u64);
     assert!(
         decl.is_some_and(|decl| decl.body.is_some()),
         "`u64` is a definition"
@@ -1462,12 +1461,7 @@ fn a_refusal_of_the_fixture_carries_its_reason() {
     // erased and it ends, is refused (`lang.md` 1.2). The kernel says so
     // of `u64`, with that reason.
     let mut fm = Fm::new();
-    let word =
-        fm.c.b
-            .signature
-            .builtins()
-            .u64_type
-            .expect("`u64` is known");
+    let word = fm.c.u64;
     fm.set_kind(word, lus_core::check::Kind::Runs);
     let refusals = fm.run().expect_err("the kernel refuses the table");
     let said: Vec<(GlobalId, Why)> = refusals.iter().map(|r| (r.global, r.why)).collect();
@@ -1480,12 +1474,7 @@ fn a_refusal_of_the_fixture_is_not_read_as_a_refusal_with_no_reason() {
     // What the kernel says of one definition is never an empty list of
     // reasons: a refusal of a declaration it stands on is said as that.
     let (mut fm, id) = forms::local(Local::Kept);
-    let word =
-        fm.c.b
-            .signature
-            .builtins()
-            .u64_type
-            .expect("`u64` is known");
+    let word = fm.c.u64;
     fm.set_kind(word, lus_core::check::Kind::Runs);
     let _ = kernel_says(&fm, id);
 }

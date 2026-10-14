@@ -230,7 +230,6 @@ impl Setup {
         let sort = b.sort_of(SortClass::Many);
         let num_id = b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
         let num = b.global(num_id);
-        b.signature.builtins_mut().u64_type = Some(num_id);
 
         let boxed = b.declare_type("Box", &[], &[]);
         let box_ty = b.type_con(boxed);

@@ -40,7 +40,7 @@ const WRITTEN: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
      pub extern Heap: 1 Type;\n";
 
 /// The machine of those tests: `u64` and one value of it.
-const WRITTEN_MACHINE: &str = "pub extern u64: * Type;\npub one: u64 = 1;\n";
+const WRITTEN_MACHINE: &str = crate::machine!("pub one: u64 = 1;\n");
 
 /// A run over [`WRITTEN`] and one file of the caller's own, with nothing
 /// built by hand.

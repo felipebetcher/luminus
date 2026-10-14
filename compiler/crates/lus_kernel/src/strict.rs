@@ -236,7 +236,6 @@ fn children_of(value: &Value, envs: &mut BTreeSet<usize>, out: &mut Vec<Value>) 
         }
         ValueKind::Sort(..)
         | ValueKind::Nat(_)
-        | ValueKind::U64(_)
         | ValueKind::Integer(..)
         | ValueKind::Str(_)
         | ValueKind::Part(..)
@@ -267,8 +266,7 @@ fn env_values(env: &Env, envs: &mut BTreeSet<usize>, out: &mut Vec<Value>) {
 fn is_data(value: &Value) -> bool {
     matches!(
         value.kind(),
-        ValueKind::U64(_)
-            | ValueKind::Integer(..)
+        ValueKind::Integer(..)
             | ValueKind::Nat(_)
             | ValueKind::Str(_)
             | ValueKind::Ctor(..)
@@ -314,7 +312,6 @@ fn same_form(
             continue;
         }
         let equal = match (one.kind(), other.kind()) {
-            (ValueKind::U64(a), ValueKind::U64(b)) => a == b,
             (ValueKind::Integer(s, a), ValueKind::Integer(t, b)) => s == t && a == b,
             (ValueKind::Nat(a), ValueKind::Nat(b)) => a == b,
             (ValueKind::Str(a), ValueKind::Str(b)) => a == b,
@@ -1508,8 +1505,7 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
                 continue;
             }
             match value.kind() {
-                ValueKind::U64(_)
-                | ValueKind::Integer(..)
+                ValueKind::Integer(..)
                 | ValueKind::Nat(_)
                 | ValueKind::Str(_)
                 | ValueKind::Sort(..)

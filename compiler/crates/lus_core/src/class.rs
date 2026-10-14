@@ -749,7 +749,6 @@ impl<'a, 'f> Walk<'a, 'f> {
             | Value::Tuple(..)
             | Value::Ctor(..)
             | Value::Nat(_)
-            | Value::U64(_)
             | Value::Integer(..)
             | Value::Str(_) => Ok(self.taken(Class4::One)),
             // `[T; n]` is the class of `T`, and `*` when it holds nothing.
@@ -1138,7 +1137,6 @@ impl<'a, 'f> Walk<'a, 'f> {
                 self.apart(held, given, next)
             }
             (Value::Nat(one), Value::Nat(other)) => Ok(one != other),
-            (Value::U64(one), Value::U64(other)) => Ok(one != other),
             (Value::Integer(ty, one), Value::Integer(same, other)) => {
                 Ok(ty == same && one != other)
             }

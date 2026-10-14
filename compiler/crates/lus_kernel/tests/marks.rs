@@ -60,10 +60,9 @@ struct Fx {
 impl Fx {
     fn new() -> Fx {
         let mut b = Builder::new();
-        // extern u64: * Type; Token = 1 type { };
-        let sort = b.sort_of(SortClass::Many);
-        let u64 = b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
-        b.signature.builtins_mut().u64_type = Some(u64);
+        // u64 = Integer(.Unsigned, .W64), as `machine.lus` has it;
+        // Token = 1 type { };
+        let u64 = b.integers();
         let token_type = b.declare_type_of("Token", &[], &[], Some(Class::One));
         let sort = b.sort_of(SortClass::One);
         let body = b.type_con(token_type);
@@ -128,7 +127,6 @@ impl Fx {
         let eat_ty = b.pi(&[t], u64_ty);
         let eat = b.declare_global("eat", eat_ty, None, Unfold::Transparent, GlobalKind::Extern);
         let builtins = b.signature.builtins_mut();
-        builtins.u64_type = Some(u64);
         builtins.unit = Some(unit);
         builtins.nat = Some(nat);
         builtins.zero = Some(zero);
@@ -156,7 +154,9 @@ impl Fx {
             some,
             drop,
             eat,
-            erased: Vec::new(),
+            // `u64` is the definition of a type, erased by its type
+            // (`lang.md` 1.2).
+            erased: vec![u64],
             may_not_end: Vec::new(),
         }
     }

@@ -319,7 +319,7 @@ impl Machine<'_, '_, '_> {
                     return stuck(self);
                 };
                 let index = match index.kind() {
-                    ValueKind::U64(index) | ValueKind::Integer(_, index) => *index,
+                    ValueKind::Integer(_, index) => *index,
                     _ => return stuck(self),
                 };
                 // An array no word counts is past the bound on the memory.
