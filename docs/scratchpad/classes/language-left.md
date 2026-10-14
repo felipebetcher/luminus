@@ -39,12 +39,7 @@ was refused or accepted wrongly is a test that passes, and
 
 | Piece | Where | After |
 |---|---|---|
-| S1a. The old names of the operators stop being read, and the tests that pin them move to the real library | `lus_kernel`; `lus_elab`; `lus_backend`, each by itself | nothing |
-| S1b. What nothing builds or reads goes | each crate by itself | nothing |
-| S1c. The old names go from `Builtins` and from the fixture libraries | `lus_core`, and tests of every crate | S1a in the three crates |
-| S1d. `check_named` goes | `lus_kernel`, and tests of `lus_elab` | S1a in `lus_elab` |
-| S1e. `Term::U64` goes | the four crates | S1c |
-| S1f. Stale text | comments, with S1a and S1b of each crate (`compiler.md` 3.6 is done) | nothing |
+| S1, what is left: `nat` with one binder; the test of the backend's rows | `lus_core`, `lus_kernel`, `lus_backend` | nothing |
 | S4, the backend: one pass; then the rows; then one walk over a type | `lus_backend`, `lus_cli` | S1 there |
 | S4, the kernel | `lus_kernel` | S1 there |
 | S4, the core: the children of a term; then the closure and the kind of a function type; then the two lists | `lus_core`, read by `lus_elab` | S1 there |
@@ -54,7 +49,7 @@ was refused or accepted wrongly is a test that passes, and
 | S2, step 0: six changes that do not depend on each other | `std/`, `lus_core`, `lus_kernel`, `lus_backend` | S1 |
 | S2, step 1: `layout` | `std/`, `lus_core`, `lus_kernel`, `lus_backend`, `lang.md` | the one walk of S4 in the backend |
 | S2, steps 2 to 6, in their order | `std/`, `lus_core`, `lus_decide`, `lus_kernel`, `lang.md` | step 1; each after the one before |
-| M7. One table of the names of the library | `lus_core`, read by the other three | S1c |
+| M7. One table of the names of the library | `lus_core`, read by the other three | nothing |
 
 ### 2. Complete
 
@@ -80,10 +75,10 @@ written at once.
 
 ### Where it stands
 
-On `classes` after 2a793ce5, with clang 21: the gate passes, with 5433
-tests, none failing and 23 ignored. The text is written. S1 is in work,
-one crate at a time; the change of `lus_kernel/src/eval.rs` that a
-worktree held before is not on any branch, and is done again.
+On `classes` at 93ced393, with clang 21: S1 is done but for what its
+section lists, and the text is written. One agent at a time works in the
+main worktree: the machine runs one build, and a worktree of its own costs
+a cold build and its disk.
 
 ## Decided here, and written
 
@@ -422,59 +417,27 @@ and not yet tried. Sizes are counted lines unless they say "about".
 
 ### S1. What is left of the old language, and what is dead
 
-No dependency. Each is a deletion and a change of tests.
+Done but for what is listed here: the old operators, `Term::U64` and
+`u64_type`, the dead code of every crate and `check_named` are gone
+(8ab4188a to 93ced393). Kept on purpose: the reading mode of the kernel
+(`Kernel.readings`, `arith::read`), through which about 57 sites of its
+tests read their evidence, looked at again with S2; `lib::former_mentions`
+and two methods of the kernel's cache, read by tests that measure;
+`array_eq`, which `cast_cells` reads; `offset_whole` comes back with its
+mechanism (E3).
 
-- **The operators as builtins** are gone from every crate and every
-  fixture (215ade7d). `a_const_in_runtime_code.holes` still names
-  `lt_u64`: its case is refused at `const { 4000 + 96 }` until E1 gives
-  the operands of `+` the expected type.
-- **The library with `u64` alone**: the default `MACHINE` of `elab_lib`,
-  `pub extern u64: * Type;`, goes with `Term::U64`.
-- **`Term::U64` and `Value::U64` beside `Term::Integer(U64, _)`**: one
-  literal, two forms. About 97 mentions in the core, 60 lines in the
-  kernel, 16 arms in the elaborator, 15 lines in the backend.
-  `lus_elab/src/literal.rs:98` is the one maker. After the builtins above.
-- **Built by nothing, or read by nothing**: gone (d693f376, d519407f),
-  but `array_eq`, which `cast_cells` of `moves.rs` reads, and
-  `offset_whole`, which goes with the field of `Builtins` and comes back
-  with the mechanism (E3);
-  in the kernel, nothing: what was dead went with 13e8d5dd, and
-  `lib::former_mentions` and two methods of the cache are read by tests
-  that measure.
-- **Only tests call it**: `check_named` is gone (328b8bc7); every test
-  checks through `check_program` with the mains `lus_cli` gives. The reading mode of the kernel
-  (`Kernel.readings`, `arith::read`) stays: about 57 sites of its tests
-  read their evidence through it, and only the kernel sets it now. It is
-  looked at again with S2, when the kernel calls no decision procedure.
-- **`u64_type`** stays while `Term::U64` does: the kernel types the
-  literal, its size and `Valid` by it.
-- **Found with the backend, for S1c, and closed.** The kernel's refusal
-  with no reason came from `kernel_says` of `agree_forms.rs`, which kept
-  only the refusals of the definition under test; the kernel was right to
-  refuse a fixture whose table of kinds said `u64` runs. `Cells` defines
-  `u64` as `std/` does (86ad0020). Still open: the kernel's
-  `table::table` lists `builtins.u64_type`; the fixtures of `integers.rs`
-  and `instructions.rs` of the backend set `u64_type` with comments of the
-  old integers; no test checks that each row of the backend's table names
-  an extern `std/` declares.
-- **Only tests call it**: `check_named` is gone (328b8bc7); every test
-  checks through `check_program` with the mains `lus_cli` gives. The reading mode of the kernel
-  (`Kernel.readings`, `arith::read`) stays: about 57 sites of its tests
-  read their evidence through it, and only the kernel sets it now. It is
-  looked at again with S2, when the kernel calls no decision procedure.
-- **`u64_type`** stays while `Term::U64` does: the kernel types the
-  literal, its size and `Valid` by it.
-- **Found with the backend, for S1c.** `lus_core::testing::Cells` with
-  `u64` the definition `Integer(.Unsigned, .W64)`, as `std/` has it, makes
-  27 tests of `lus_kernel/tests/agree_forms.rs` fail: the kernel refuses
-  with `Err([])`, no reason. With `u64` an extern beside `Integer` they
-  pass. A refusal with no reason is a fault of the kernel whatever the
-  cause; it is found before the fixtures move. The kernel's
-  `table::table` lists `builtins.u64_type` and says it holds `u64` under
-  its own name; the fixtures of `integers.rs` and `instructions.rs` of the
-  backend set `u64_type` with comments of the old integers. No test checks
-  that each row of the backend's table names an extern `std/` declares;
-  that is how `Widen` and `Narrow` outlived the library.
+- **`nat` with one binder**, `(x: u64)`, the old library's shape, is still
+  read: `integer::nat_keys`, `nat_width` of `arith/translate.rs` (`[_] =>
+  W64`), the kernel's `valid.rs` near 1065, and several test machines.
+  `std/` has `nat` with its keys.
+- `a_const_in_runtime_code.holes` still names `lt_u64`: its case is
+  refused at `const { 4000 + 96 }` until E1 gives the operands of `+` the
+  expected type.
+- No test checks that each row of the backend's table names an extern
+  `std/` declares; that is how `Widen` and `Narrow` outlived the library.
+- A `u64` literal's type prints as `Integer(Unsigned, W64)` in the dumps,
+  as other widths do; a name for a type where one is in scope is for the
+  printer.
 - **The documents.** No `Ptr`, twin, `Place` or lend of the old language
   is left in `lang.md`, `rationale.md`, `std/` or `examples/` but as
   history: the retired rows of `lang.md` section 8 and two entries of
