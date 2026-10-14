@@ -16,6 +16,7 @@ use lus_core::class::Class4;
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::ids::{GlobalId, Lvl, Mark, Origin, TermId};
 use lus_core::integer::IntegerType;
+use lus_core::signature::Computed;
 use lus_core::signature::GlobalKind;
 use lus_core::strict::{self, STEP_LIMIT, Scope, Stop, Stuck};
 use lus_core::term::Term;
@@ -403,12 +404,10 @@ fn describe(ctx: &Ctx, loc: Loc, stuck: Stuck) -> (String, String) {
 /// it was given, in words (`lang.md` 2.12).
 fn owes(ctx: &Ctx, id: GlobalId) -> &'static str {
     use lus_core::integer::Operation;
-    let builtins = ctx.cx().signature().builtins();
-    let operation = Operation::ALL
-        .into_iter()
-        .zip(builtins.operations)
-        .find(|(_, slot)| *slot == Some(id))
-        .map(|(operation, _)| operation);
+    let operation = match ctx.cx().signature().builtins().computed(id) {
+        Some(Computed::Operation(operation)) => Some(operation),
+        _ => None,
+    };
     match operation {
         Some(Operation::Add | Operation::Sub | Operation::Mul) => {
             "whose result does not fit the type of its operands"

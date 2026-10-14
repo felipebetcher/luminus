@@ -45,7 +45,7 @@ use crate::ids::{
 };
 use crate::nat;
 use crate::quote::{QuoteMode, quote};
-use crate::signature::GlobalKind;
+use crate::signature::{Computed, GlobalKind};
 use crate::term::{Binder, FixKind, PiClass, Term, Unfold, Written};
 use crate::value::{Args, Closure, Elim, Env, Head, Lazy, UnfoldHead, Value};
 
@@ -1097,10 +1097,7 @@ impl<'c, 's> Run<'c, 's> {
     /// literals.
     fn has_rule(&self, id: GlobalId) -> bool {
         let b = self.cx.signature().builtins();
-        if self.keys_of_rule(id) > 0 {
-            return true;
-        }
-        [b.add, b.sub, b.half, b.nat_of_u64, b.int_of].contains(&Some(id))
+        b.computed(id).is_some() || [b.add, b.sub, b.half].contains(&Some(id))
     }
 
     /// How many keys an extern of `machine.lus` that computes takes before
@@ -1109,14 +1106,7 @@ impl<'c, 's> Run<'c, 's> {
     /// of the target of a conversion. Zero for any other global.
     fn keys_of_rule(&self, id: GlobalId) -> usize {
         let b = self.cx.signature().builtins();
-        let held = |slots: &[Option<GlobalId>]| slots.contains(&Some(id));
-        if held(&b.operations) || held(&b.wrapping) || held(&b.checked) {
-            2
-        } else if held(&b.conversions) {
-            4
-        } else {
-            0
-        }
+        b.computed(id).map_or(0, Computed::keys)
     }
 
     /// A call of a top-level function: a rule of `lang.md` 2.11 or 2.15 when

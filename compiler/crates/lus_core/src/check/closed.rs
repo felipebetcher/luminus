@@ -214,15 +214,7 @@ struct Pending {
 /// (`lang.md` 2.11 and 2.15), or a declared value of a class that runs,
 /// whose value only the linker knows.
 pub fn no_equation(cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
-    let builtins = cx.signature().builtins();
-    let computed = [builtins.nat_of_u64, builtins.int_of];
-    let held = |slots: &[Option<GlobalId>]| slots.contains(&Some(id));
-    if computed.contains(&Some(id))
-        || held(&builtins.operations)
-        || held(&builtins.wrapping)
-        || held(&builtins.checked)
-        || held(&builtins.conversions)
-    {
+    if cx.signature().builtins().computed(id).is_some() {
         return Ok(false);
     }
     let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;

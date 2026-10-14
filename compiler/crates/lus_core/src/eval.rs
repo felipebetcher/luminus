@@ -22,7 +22,7 @@ use crate::ids::{TelescopeId, TermId};
 use crate::integer::{IntegerType, Operation, Width, literal_of};
 use crate::meta::MetaStore;
 use crate::nat::{self, BigUint};
-use crate::signature::Signature;
+use crate::signature::{Computed, Signature};
 use crate::store::TermStore;
 use crate::term::{BranchData, FixKind, Form, MatchData, Range, Role, Term};
 use crate::term::{Unfold, Written};
@@ -1263,26 +1263,14 @@ fn machine_call(
     args: &[Value],
     depth: u32,
 ) -> Result<Option<Value>, CoreError> {
-    let builtins = cx.signature.builtins();
-    let is = |slot: Option<GlobalId>| slot == Some(id);
-    let operation = Operation::ALL
-        .into_iter()
-        .zip(builtins.operations)
-        .find(|(_, slot)| is(*slot));
-    if let Some((operation, _)) = operation {
-        return operation_call(cx, id, operation, args, depth);
+    match cx.signature.builtins().computed(id) {
+        Some(Computed::Operation(operation)) => operation_call(cx, id, operation, args, depth),
+        Some(Computed::Wrapping(form)) => wrapping_call(cx, id, form, args, depth),
+        Some(Computed::Checked(form)) => checked_call(cx, id, form, args, depth),
+        Some(Computed::Conversion(form)) => conversion_call(cx, id, form, args, depth),
+        // `nat` and `int` are read above, with the functions of `Nat`.
+        Some(Computed::Nat | Computed::Int) | None => Ok(None),
     }
-    let at = |slots: &[Option<GlobalId>]| slots.iter().position(|slot| is(*slot));
-    if let Some(form) = at(&builtins.wrapping) {
-        return wrapping_call(cx, id, form, args, depth);
-    }
-    if let Some(form) = at(&builtins.checked) {
-        return checked_call(cx, id, form, args, depth);
-    }
-    if let Some(form) = at(&builtins.conversions) {
-        return conversion_call(cx, id, form, args, depth);
-    }
-    Ok(None)
 }
 
 /// The equation of an operation an operator stands for, at the type of its
@@ -1422,24 +1410,19 @@ pub fn owes_what_fails(
     args: &[Value],
     depth: u32,
 ) -> Result<bool, CoreError> {
-    let builtins = cx.signature.builtins();
-    let operation = Operation::ALL
-        .into_iter()
-        .zip(builtins.operations)
-        .find(|(_, slot)| *slot == Some(id));
-    if let Some((operation, _)) = operation {
-        if matches!(operation, Operation::Lt | Operation::Eq) {
-            return Ok(false);
+    match cx.signature.builtins().computed(id) {
+        Some(Computed::Operation(Operation::Lt | Operation::Eq)) => Ok(false),
+        Some(Computed::Operation(operation)) => {
+            let Some((ty, a_bits, b_bits)) = two_literals(cx, args, depth)? else {
+                return Ok(false);
+            };
+            Ok(exact(ty, operation, a_bits, b_bits).is_none())
         }
-        let Some((ty, a_bits, b_bits)) = two_literals(cx, args, depth)? else {
-            return Ok(false);
-        };
-        return Ok(exact(ty, operation, a_bits, b_bits).is_none());
+        // `convert`, the first conversion: the others give a value on any
+        // literal.
+        Some(Computed::Conversion(0)) => Ok(matches!(converted(cx, args, depth)?, Some((_, None)))),
+        _ => Ok(false),
     }
-    if builtins.conversions.first().copied().flatten() == Some(id) {
-        return Ok(matches!(converted(cx, args, depth)?, Some((_, None))));
-    }
-    Ok(false)
 }
 
 /// The equation of a wrapping form (`lang.md` 2.11): on two literals of one

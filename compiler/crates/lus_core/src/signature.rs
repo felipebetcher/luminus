@@ -8,6 +8,7 @@ use crate::class::ClassFormula;
 use crate::error::CoreError;
 use crate::ids::TypeConId;
 use crate::ids::{Class, CtorId, DecidedId, GlobalId, LevelId, Name, TelescopeId, TermId};
+use crate::integer::Operation;
 use crate::library::{Found, Known, fill};
 use crate::term::{Range, Unfold};
 
@@ -618,6 +619,62 @@ pub struct Builtins {
     /// `as_uninit` of `bytes.lus`, the same move over bytes that nothing
     /// defined.
     pub as_uninit: Option<GlobalId>,
+}
+
+impl Builtins {
+    /// The extern of `machine.lus` that the checker computes on literals,
+    /// when `id` is one (`lang.md` 2.11 and 2.15). It is the one list of
+    /// them that evaluation, strict evaluation and the table of what never
+    /// reduces read.
+    pub fn computed(&self, id: GlobalId) -> Option<Computed> {
+        let is = |slot: &Option<GlobalId>| *slot == Some(id);
+        let at = |slots: &[Option<GlobalId>]| slots.iter().position(is);
+        if is(&self.nat_of_u64) {
+            return Some(Computed::Nat);
+        }
+        if is(&self.int_of) {
+            return Some(Computed::Int);
+        }
+        if let Some(found) = at(&self.operations) {
+            return Operation::ALL.get(found).copied().map(Computed::Operation);
+        }
+        at(&self.wrapping)
+            .map(Computed::Wrapping)
+            .or_else(|| at(&self.checked).map(Computed::Checked))
+            .or_else(|| at(&self.conversions).map(Computed::Conversion))
+    }
+}
+
+/// An extern of `machine.lus` that the checker computes on literals
+/// (`lang.md` 2.11 and 2.15).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Computed {
+    /// `nat`, an integer of an unsigned type as a `Nat`.
+    Nat,
+    /// `int`, an integer of either sign as an `Int`.
+    Int,
+    /// An operation an operator stands for.
+    Operation(Operation),
+    /// A wrapping form, by its place in `Builtins::wrapping`.
+    Wrapping(usize),
+    /// A checked form, by its place in `Builtins::checked`.
+    Checked(usize),
+    /// A conversion, by its place in `Builtins::conversions`.
+    Conversion(usize),
+}
+
+impl Computed {
+    /// How many keys it takes before its operands: the sign and the width
+    /// of an operation, of a wrapping form and of a checked form, and those
+    /// of the source and of the target of a conversion. `nat` and `int`
+    /// read the keys off their literal, which comes last.
+    pub fn keys(self) -> usize {
+        match self {
+            Computed::Nat | Computed::Int => 0,
+            Computed::Operation(_) | Computed::Wrapping(_) | Computed::Checked(_) => 2,
+            Computed::Conversion(_) => 4,
+        }
+    }
 }
 
 /// The proofs the equations of `lang.md` 2.15 put in a `Dec` or a `Result`
