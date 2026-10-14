@@ -1865,23 +1865,6 @@ impl Translation {
                             }
                             return self.atom(kernel, value);
                         }
-                        // The `op` of a `nat_op` is written at each use, so
-                        // the call is the function it names (`lang.md`
-                        // 2.11), and is read as that function is. With an
-                        // `op` that is not closed it is an atom.
-                        [op, a, b] if id == builtins.nat_op => {
-                            let named = match integers::arith_op(kernel, op)? {
-                                Some(integers::Arith::Add) => builtins.add,
-                                Some(integers::Arith::Sub) => builtins.sub,
-                                Some(integers::Arith::Mul) => builtins.mul,
-                                Some(integers::Arith::Div) => builtins.div,
-                                Some(integers::Arith::Rem) => builtins.rem,
-                                None => None,
-                            };
-                            if let Some(named) = named {
-                                return self.term(kernel, &call(named, a, b));
-                            }
-                        }
                         _ => {}
                     }
                 }
@@ -1900,7 +1883,6 @@ impl Translation {
             builtins.div,
             builtins.rem,
             builtins.int_mod,
-            builtins.nat_op,
             builtins.size,
             builtins.align,
             builtins.nat_of_u64,
@@ -2189,11 +2171,6 @@ impl Translation {
                     let y = self.int(kernel, y)?;
                     return Ok(x.plus(&y));
                 }
-                [x, y] if id == builtins.int_sub => {
-                    let x = self.int(kernel, x)?;
-                    let y = self.int(kernel, y)?;
-                    return Ok(x.minus(&y));
-                }
                 [x, y] if id == builtins.int_mul => return self.int_times(kernel, value, x, y),
                 [x, k] if id == builtins.int_div => {
                     return self.towards_zero(kernel, value, x, k, Share::Quotient);
@@ -2207,21 +2184,6 @@ impl Translation {
                 [sign, width, x] if id == builtins.int_of => {
                     return self.machine_int(kernel, value, sign, width, x);
                 }
-                // The `op` of an `int_op` is written at each use, as the
-                // one of a `nat_op` is (`lang.md` 2.11).
-                [op, x, y] if id == builtins.int_op => {
-                    let named = match integers::arith_op(kernel, op)? {
-                        Some(integers::Arith::Add) => builtins.int_add,
-                        Some(integers::Arith::Sub) => builtins.int_sub,
-                        Some(integers::Arith::Mul) => builtins.int_mul,
-                        Some(integers::Arith::Div) => builtins.int_div,
-                        Some(integers::Arith::Rem) => builtins.int_rem,
-                        None => None,
-                    };
-                    if let Some(named) = named {
-                        return self.int(kernel, &call(named, x, y));
-                    }
-                }
                 _ => {}
             }
         }
@@ -2233,13 +2195,11 @@ impl Translation {
             builtins.int_diff,
             builtins.int_neg,
             builtins.int_add,
-            builtins.int_sub,
             builtins.int_mul,
             builtins.int_div,
             builtins.int_rem,
             builtins.int_floor,
             builtins.int_of,
-            builtins.int_op,
         ];
         // A call of one of those that no rule read is as it stands.
         if is_call_of(value, &heads) {

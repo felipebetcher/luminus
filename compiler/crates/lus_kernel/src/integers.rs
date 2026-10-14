@@ -125,35 +125,6 @@ pub fn bitwise_op(kernel: &mut Kernel, value: &Value) -> Result<Option<Bits>, Re
     })
 }
 
-/// One operation of `Arith`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Arith {
-    /// `.Add`.
-    Add,
-    /// `.Sub`.
-    Sub,
-    /// `.Mul`.
-    Mul,
-    /// `.Div`.
-    Div,
-    /// `.Rem`.
-    Rem,
-}
-
-/// The operation `value` computes to, when it is a constructor of a type
-/// of five with no field: `.Add`, `.Sub`, `.Mul`, `.Div` and `.Rem`, in
-/// that order (`lang.md` 2.11).
-pub fn arith_op(kernel: &mut Kernel, value: &Value) -> Result<Option<Arith>, Refusal> {
-    Ok(match plain_ctor(kernel, value, 5)? {
-        Some(0) => Some(Arith::Add),
-        Some(1) => Some(Arith::Sub),
-        Some(2) => Some(Arith::Mul),
-        Some(3) => Some(Arith::Div),
-        Some(4) => Some(Arith::Rem),
-        _ => None,
-    })
-}
-
 /// The number of the constructor `value` computes to, when it has no
 /// field and its type has `count` constructors.
 fn plain_ctor(kernel: &mut Kernel, value: &Value, count: usize) -> Result<Option<u32>, Refusal> {

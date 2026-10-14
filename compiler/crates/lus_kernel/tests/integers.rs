@@ -28,7 +28,7 @@ mod fixture;
 use fixture::{Fx, HERE};
 use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_core::arith::linear::Unknown;
-use lus_core::ids::{Class, CtorId, GlobalId, Mark, Origin, TermId};
+use lus_core::ids::{Class, CtorId, GlobalId, Mark, Origin, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
 use lus_core::term::SortClass;
 use lus_kernel::typing::check_global;
@@ -37,7 +37,9 @@ use num_bigint::BigUint;
 
 /// The fixture with the functions of `Nat` and of `Int` of the prelude, its
 /// two orders of `Int`, `Not`, and `Sign`, `Width`, `Integer`, `nat`, `int`,
-/// `Arith`, `nat_op` and `int_op` of `machine.lus`, known by name.
+/// `Arith`, `nat_op` and `int_op` of `machine.lus`, known by name. `int_sub`,
+/// `nat_op` and `int_op` have the bodies the library gives them, and are read
+/// through them.
 struct Ints {
     fx: Fx,
     add: GlobalId,
@@ -76,6 +78,35 @@ fn function(fx: &mut Fx, params: &[TermId], result: TermId) -> TermId {
     fx.b.pi(&binders, result)
 }
 
+/// `function (op: Arith, a: T, b: T) -> T { match op { .Add { add(a, b) } ...
+/// } }`, the body `nat_op` and `int_op` have in `machine.lus`, with the five
+/// functions `named` in the order of the operations.
+fn by_op(
+    fx: &mut Fx,
+    arith: TypeConId,
+    ops: [CtorId; 5],
+    ty: TermId,
+    named: [GlobalId; 5],
+) -> TermId {
+    let arith_ty = fx.b.type_con(arith);
+    let binders = [
+        fx.erased("op", arith_ty),
+        fx.erased("a", ty),
+        fx.erased("b", ty),
+    ];
+    let branches: Vec<(CtorId, TermId)> = ops
+        .into_iter()
+        .zip(named)
+        .map(|(op, function)| {
+            let (a, b) = (fx.var(1), fx.var(0));
+            (op, fx.call(function, &[a, b]))
+        })
+        .collect();
+    let op = fx.var(2);
+    let by = fx.b.match_on(op, arith, ty, &branches);
+    fx.b.lam(&binders, by)
+}
+
 fn ints() -> Ints {
     let mut fx = Fx::new();
     let nat = fx.nat_ty();
@@ -101,7 +132,15 @@ fn ints() -> Ints {
     let int_neg = fx.b.declare("int_neg", of_int);
     let int_int = function(&mut fx, &[int, int], int);
     let int_add = fx.b.declare("int_add", int_int);
-    let int_sub = fx.b.declare("int_sub", int_int);
+    // int_sub = function (x: Int, y: Int) -> Int { int_add(x, int_neg(y)) };
+    let int_sub = {
+        let binders = [fx.erased("x", int), fx.erased("y", int)];
+        let (x, y) = (fx.var(1), fx.var(0));
+        let negated = fx.call(int_neg, &[y]);
+        let sum = fx.call(int_add, &[x, negated]);
+        let body = fx.b.lam(&binders, sum);
+        fx.b.define("int_sub", int_int, body)
+    };
     let int_mul = fx.b.declare("int_mul", int_int);
     let int_div = fx.b.declare("int_div", int_int);
     let int_rem = fx.b.declare("int_rem", int_int);
@@ -158,9 +197,12 @@ fn ints() -> Ints {
         ["Add", "Sub", "Mul", "Div", "Rem"].map(|name| fx.b.declare_ctor(arith, name, &[], &[]));
     let arith_ty = fx.b.type_con(arith);
     let nat_op_ty = function(&mut fx, &[arith_ty, nat, nat], nat);
-    let nat_op = fx.b.declare("nat_op", nat_op_ty);
+    let nat_body = by_op(&mut fx, arith, ops, nat, [add, sub, mul, div, rem]);
+    let nat_op = fx.b.define("nat_op", nat_op_ty, nat_body);
     let int_op_ty = function(&mut fx, &[arith_ty, int, int], int);
-    let int_op = fx.b.declare("int_op", int_op_ty);
+    let int_named = [int_add, int_sub, int_mul, int_div, int_rem];
+    let int_body = by_op(&mut fx, arith, ops, int, int_named);
+    let int_op = fx.b.define("int_op", int_op_ty, int_body);
 
     let fx_empty = fx.empty;
     let builtins = fx.b.signature.builtins_mut();

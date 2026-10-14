@@ -20,7 +20,7 @@ use fixture::{Fx, HERE, shift, unread};
 use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_core::arith::linear::{BigInt, Linear, Unknown};
 use lus_core::arith::problem::Problem;
-use lus_core::ids::{GlobalId, Mark, Origin, TermId};
+use lus_core::ids::{CtorId, GlobalId, Mark, Origin, TermId};
 use lus_core::signature::GlobalKind;
 use lus_core::store::{Evidence, LexCase, Refutation};
 use lus_core::term::{SOME_VALUE, SortClass};
@@ -561,21 +561,36 @@ fn the_bound_of_a_machine_number_is_that_of_its_width() {
     }
 }
 
-/// `Arith` and `nat_op` of `machine.lus`, declared with no body: the
-/// translation reads the call by the operation it names. It gives
-/// `nat_op(op, a, b)` at the operation of that number among the five.
+/// `Arith` and `nat_op` of `machine.lus`, with the body the library gives
+/// it: a `match` on `op`, whose branch the translation reads. `mul`, `div`
+/// and `rem` are declared with no rule, so a call of them is an atom. It
+/// gives `nat_op(op, a, b)` at the operation of that number among the five.
 fn nat_op(ar: &mut Arith, number: usize, a: TermId, b: TermId) -> TermId {
+    let (add, sub) = (ar.add, ar.sub);
     let fx = &mut ar.fx;
     let ops = fx.b.declare_type("Arith", &[], &[]);
     let all =
         ["Add", "Sub", "Mul", "Div", "Rem"].map(|name| fx.b.declare_ctor(ops, name, &[], &[]));
     let ops_ty = fx.b.type_con(ops);
     let nat = fx.nat_ty();
-    let op = fx.many("op", ops_ty);
     let x = fx.many("a", nat);
     let y = fx.many("b", nat);
+    let two = fx.b.pi(&[x, y], nat);
+    let [mul, div, rem] = ["mul", "div", "rem"].map(|name| fx.b.declare(name, two));
+    let op = fx.many("op", ops_ty);
     let ty = fx.b.pi(&[op, x, y], nat);
-    let function = fx.b.declare("nat_op", ty);
+    let branches: Vec<(CtorId, TermId)> = all
+        .into_iter()
+        .zip([add, sub, mul, div, rem])
+        .map(|(ctor, function)| {
+            let (a, b) = (fx.var(1), fx.var(0));
+            (ctor, fx.call(function, &[a, b]))
+        })
+        .collect();
+    let on = fx.var(2);
+    let by = fx.b.match_on(on, ops, nat, &branches);
+    let body = fx.b.lam(&[op, x, y], by);
+    let function = fx.b.define("nat_op", ty, body);
     fx.b.signature.builtins_mut().nat_op = Some(function);
     let op = fx.ctor(all[number]);
     fx.call(function, &[op, a, b])
