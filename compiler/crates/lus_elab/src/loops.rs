@@ -196,6 +196,30 @@ struct Pass {
     took: Vec<Option<Loc>>,
 }
 
+/// One state of a loop, as [`loop_pass`] declares it.
+enum StateOf<'s> {
+    /// A state the source wrote.
+    Written(&'s LoopState),
+    /// A local from outside that the body changes.
+    Carried(&'s Carried),
+    /// A token from outside that the body uses.
+    Token(&'s Leaving),
+}
+
+/// The type of a hidden state, written under the states before it.
+fn hidden_type(
+    ctx: &mut Ctx,
+    (base, declared): (&Env, &[Declared]),
+    ty: &Value,
+    outer: usize,
+) -> Elab<TermId> {
+    ctx.truncate_locals(outer);
+    open_binders(ctx, base, declared)?;
+    let made = ctx.quote(ty);
+    ctx.truncate_locals(outer);
+    made
+}
+
 fn loop_pass(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -216,197 +240,190 @@ fn loop_pass(
 
     // 1. The state, left to right: each type with the state before it in
     // scope as binders, each start value with the states before it in scope
-    // as the variables their start values make (`lang.md` 2.14).
+    // as the variables their start values make (`lang.md` 2.14). The
+    // states the source wrote come first, then the hidden ones.
     let mut declared: Vec<Declared> = Vec::with_capacity(states.len());
     let mut firsts: Vec<TermId> = Vec::with_capacity(states.len());
     let mut first_values: Vec<Value> = Vec::with_capacity(states.len());
     let mut starts: Vec<Start> = Vec::with_capacity(states.len());
-    for state in &states {
+    let hidden = carried.iter().map(StateOf::Carried);
+    let hidden = hidden.chain(tokens.all.iter().map(StateOf::Token));
+    let all: Vec<StateOf<'_>> = states.iter().map(StateOf::Written).chain(hidden).collect();
+    for state in all {
         ctx.truncate_locals(outer);
-        let name = ctx.name(state.name.sym);
-        let (ty, first, written, class, at_firsts) = match state.ty {
-            Some(written) => {
-                // The prefix at the head of a state's type is what it
-                // writes, as on any binder (`lang.md` 1.2 and 2.14).
-                let whole = written;
-                let (mark, written) = state_prefix(ctx, written)?;
-                open_binders(ctx, &base, &declared)?;
-                let made = a_type(ctx, written, level, origin).and_then(|ty| {
-                    let value = ctx.eval(ty)?;
-                    let class = crate::roles::class_here(ctx, &value)?;
-                    // `tracked` fits the types the table of `lang.md` 1.2
-                    // gives it, on a state as on any binder.
-                    if mark == Written::Tracked
-                        && let Some(ast) = ctx.ast()
-                    {
-                        let prefix = function::read_prefix(ast, whole);
-                        function::mark_on(ctx, &prefix, &value, class)?;
+        let (start, first, binder, sym) = match state {
+            StateOf::Written(state) => {
+                let name = ctx.name(state.name.sym);
+                let (ty, first, written, class, at_firsts) = match state.ty {
+                    Some(written) => {
+                        // The prefix at the head of a state's type is what it
+                        // writes, as on any binder (`lang.md` 1.2 and 2.14).
+                        let whole = written;
+                        let (mark, written) = state_prefix(ctx, written)?;
+                        open_binders(ctx, &base, &declared)?;
+                        let made = a_type(ctx, written, level, origin).and_then(|ty| {
+                            let value = ctx.eval(ty)?;
+                            let class = crate::roles::class_here(ctx, &value)?;
+                            // `tracked` fits the types the table of `lang.md` 1.2
+                            // gives it, on a state as on any binder.
+                            if mark == Written::Tracked
+                                && let Some(ast) = ctx.ast()
+                            {
+                                let prefix = function::read_prefix(ast, whole);
+                                function::mark_on(ctx, &prefix, &value, class)?;
+                            }
+                            Ok((ty, class))
+                        });
+                        ctx.truncate_locals(outer);
+                        let (ty, class) = made?;
+                        let class = crate::roles::effective(mark, class);
+                        // The first value sees the states before it at their first
+                        // values, so the type it is checked against is the declared
+                        // one there (`lang.md` 2.14).
+                        let env = base.extend(first_values.iter().cloned());
+                        let at_firsts = ctx.eval_in(&env, ty)?;
+                        push_starts(ctx, &starts);
+                        let first = match (state.start, class) {
+                            // A state of class `0` with no start value is found by
+                            // the checker at the entry (`lang.md` 2.14).
+                            (None, Class4::Zero) => found_at_entry(ctx, state, &at_firsts, origin)?,
+                            // A token with no start value is found by the search
+                            // at the entry (`lang.md` 2.14). A variable of its
+                            // name is the one it starts from.
+                            (None, Class4::Tracked)
+                                if ctx.lookup_local(state.name.sym).is_none() =>
+                            {
+                                let name = ctx.text(state.name.sym).to_string();
+                                crate::tokens::found(ctx, &name, &at_firsts, origin)?
+                            }
+                            // The start value of a state of class `0` stands in an
+                            // erased position, as an argument for an erased binder
+                            // does (`lang.md` 1.3): an array there is the list of
+                            // the contents of its cells (`lang.md` 2.10).
+                            (_, Class4::Zero) => {
+                                let was = ctx.set_position(Position::Erased);
+                                let first = first_value(ctx, state, Some(&at_firsts));
+                                ctx.set_position(was);
+                                first?
+                            }
+                            _ => first_value(ctx, state, Some(&at_firsts))?,
+                        };
+                        (ty, first, mark, class, at_firsts)
                     }
-                    Ok((ty, class))
-                });
-                ctx.truncate_locals(outer);
-                let (ty, class) = made?;
-                let class = crate::roles::effective(mark, class);
-                // The first value sees the states before it at their first
-                // values, so the type it is checked against is the declared
-                // one there (`lang.md` 2.14).
-                let env = base.extend(first_values.iter().cloned());
-                let at_firsts = ctx.eval_in(&env, ty)?;
-                push_starts(ctx, &starts);
-                let first = match (state.start, class) {
-                    // A state of class `0` with no start value is found by
-                    // the checker at the entry (`lang.md` 2.14).
-                    (None, Class4::Zero) => found_at_entry(ctx, state, &at_firsts, origin)?,
-                    // A token with no start value is found by the search
-                    // at the entry (`lang.md` 2.14). A variable of its
-                    // name is the one it starts from.
-                    (None, Class4::Tracked) if ctx.lookup_local(state.name.sym).is_none() => {
-                        let name = ctx.text(state.name.sym).to_string();
-                        crate::tokens::found(ctx, &name, &at_firsts, origin)?
+                    None => {
+                        // With no type, the type is the type of the first value under
+                        // the states before it as variables, so that a start value
+                        // that mentions one gives a type that follows it from turn to
+                        // turn (`lang.md` 2.14): `fuel = wf_nat(n = m)` with `i` in
+                        // `m`.
+                        push_starts(ctx, &starts);
+                        let (first, found) = first_value_of(ctx, state, None)?;
+                        let class = crate::roles::class_here(ctx, &found)?;
+                        ctx.truncate_locals(outer);
+                        open_binders(ctx, &base, &declared)?;
+                        let ty = match type_under_states(ctx, first) {
+                            Some(ty) => ty,
+                            None => ctx.quote(&found)?,
+                        };
+                        ctx.truncate_locals(outer);
+                        push_starts(ctx, &starts);
+                        (ty, first, Written::None, class, found)
                     }
-                    // The start value of a state of class `0` stands in an
-                    // erased position, as an argument for an erased binder
-                    // does (`lang.md` 1.3): an array there is the list of
-                    // the contents of its cells (`lang.md` 2.10).
-                    (_, Class4::Zero) => {
-                        let was = ctx.set_position(Position::Erased);
-                        let first = first_value(ctx, state, Some(&at_firsts));
-                        ctx.set_position(was);
-                        first?
-                    }
-                    _ => first_value(ctx, state, Some(&at_firsts))?,
                 };
-                (ty, first, mark, class, at_firsts)
-            }
-            None => {
-                // With no type, the type is the type of the first value under
-                // the states before it as variables, so that a start value
-                // that mentions one gives a type that follows it from turn to
-                // turn (`lang.md` 2.14): `fuel = wf_nat(n = m)` with `i` in
-                // `m`.
-                push_starts(ctx, &starts);
-                let (first, found) = first_value_of(ctx, state, None)?;
-                let class = crate::roles::class_here(ctx, &found)?;
-                ctx.truncate_locals(outer);
-                open_binders(ctx, &base, &declared)?;
-                let ty = match type_under_states(ctx, first) {
-                    Some(ty) => ty,
-                    None => ctx.quote(&found)?,
+                let value = ctx.eval(first)?;
+                // The variable the start value makes, whose type stands under the
+                // ones before it.
+                let let_ty = ctx.quote(&at_firsts)?;
+                let start = Start {
+                    sym: Some(state.name.sym),
+                    name,
+                    ty: at_firsts,
+                    ty_term: let_ty,
+                    value,
+                    // A first value held `tracked` holds its tokens as the state
+                    // does (`lang.md` 2.4), and one of a state declared `0` is
+                    // erased as the state is (`lang.md` 1.2).
+                    written: match written {
+                        Written::Tracked => Written::Tracked,
+                        Written::Ghost => Written::Ghost,
+                        _ => Written::None,
+                    },
                 };
-                ctx.truncate_locals(outer);
+                // A loop is a runtime callee wherever it stands: a state that runs
+                // is named at every `self`, and a state of class `0` is found or
+                // given by name (`lang.md` 2.3 and 2.14).
+                let mut binder = Binder::new(name, ty, written, class == Class4::Zero);
+                binder.role = match class {
+                    Class4::Zero => Role::Implicit,
+                    // A token is found, or given by name (`lang.md` 2.3).
+                    Class4::Tracked => Role::Found,
+                    _ => Role::Named,
+                };
+                (start, first, binder, Some(state.name.sym))
+            }
+            // A local from outside that the body changes is a hidden state:
+            // each turn sees its own, with no fact from the turns before
+            // (`lang.md` 2.14 "Writes").
+            StateOf::Carried(one) => {
+                let ty = hidden_type(ctx, (&base, &declared), &one.ty, outer)?;
                 push_starts(ctx, &starts);
-                (ty, first, Written::None, class, found)
+                let first = carried_now(ctx, one, origin)?;
+                let ty_term = ctx.quote(&one.ty)?;
+                let value = ctx.eval(first)?;
+                let start = Start {
+                    sym: None,
+                    name: one.name,
+                    ty: one.ty.clone(),
+                    ty_term,
+                    value,
+                    written: Written::None,
+                };
+                let zero = crate::roles::class_here(ctx, &one.ty)? == Class4::Zero;
+                let mut binder = Binder::new(one.name, ty, Written::None, zero);
+                binder.role = match zero {
+                    true => Role::Implicit,
+                    false => Role::Named,
+                };
+                (start, first, binder, Some(one.sym))
+            }
+            // A token from outside that the body uses is a state too: it is
+            // given at the entry as it is found there, and found again at
+            // every `self` (`lang.md` 2.14).
+            StateOf::Token(one) => {
+                let Some((root, steps)) = &one.path else {
+                    return Err(ElabError::Core(CoreError::BadId));
+                };
+                let ty = hidden_type(ctx, (&base, &declared), &one.ty, outer)?;
+                push_starts(ctx, &starts);
+                let Some(ix) = root.to_index(ctx.depth()) else {
+                    return Err(ElabError::Core(CoreError::BadId));
+                };
+                let mut first = ctx.add(Term::Var(ix), origin);
+                for (number, name) in steps {
+                    first = ctx.add(Term::Proj(first, *number, *name), origin);
+                }
+                let fields = steps.iter().map(|(number, _)| *number).collect();
+                crate::tokens::went(ctx, *root, fields, loc, "loop");
+                let ty_term = ctx.quote(&one.ty)?;
+                let value = ctx.eval(first)?;
+                let written = one.written(ctx)?;
+                let start = Start {
+                    sym: None,
+                    name: one.name,
+                    ty: one.ty.clone(),
+                    ty_term,
+                    value,
+                    written,
+                };
+                let mut binder = Binder::new(one.name, ty, written, false);
+                binder.role = Role::Found;
+                (start, first, binder, None)
             }
         };
-        let value = ctx.eval(first)?;
-        // The variable the start value makes, whose type stands under the
-        // ones before it.
-        let let_ty = ctx.quote(&at_firsts)?;
-        starts.push(Start {
-            sym: Some(state.name.sym),
-            name,
-            ty: at_firsts,
-            ty_term: let_ty,
-            value: value.clone(),
-            // A first value held `tracked` holds its tokens as the state
-            // does (`lang.md` 2.4), and one of a state declared `0` is
-            // erased as the state is (`lang.md` 1.2).
-            written: match written {
-                Written::Tracked => Written::Tracked,
-                Written::Ghost => Written::Ghost,
-                _ => Written::None,
-            },
-        });
         firsts.push(first);
-        first_values.push(value);
-        // A loop is a runtime callee wherever it stands: a state that runs
-        // is named at every `self`, and a state of class `0` is found or
-        // given by name (`lang.md` 2.3 and 2.14).
-        let mut binder = Binder::new(name, ty, written, class == Class4::Zero);
-        binder.role = match class {
-            Class4::Zero => Role::Implicit,
-            // A token is found, or given by name (`lang.md` 2.3).
-            Class4::Tracked => Role::Found,
-            _ => Role::Named,
-        };
-        declared.push(Declared {
-            sym: Some(state.name.sym),
-            binder,
-        });
-    }
-
-    // The locals from outside that the body changes are hidden states after the written ones: each turn sees its own, with no fact
-    // from the turns before (`lang.md` 2.14 "Writes").
-    for one in carried {
-        ctx.truncate_locals(outer);
-        open_binders(ctx, &base, &declared)?;
-        let ty = ctx.quote(&one.ty);
-        ctx.truncate_locals(outer);
-        let ty = ty?;
-        push_starts(ctx, &starts);
-        let first = carried_now(ctx, one, origin)?;
-        let ty_term = ctx.quote(&one.ty)?;
-        let value = ctx.eval(first)?;
-        starts.push(Start {
-            sym: None,
-            name: one.name,
-            ty: one.ty.clone(),
-            ty_term,
-            value: value.clone(),
-            written: Written::None,
-        });
-        firsts.push(first);
-        first_values.push(value);
-        let zero = crate::roles::class_here(ctx, &one.ty)? == Class4::Zero;
-        let mut binder = Binder::new(one.name, ty, Written::None, zero);
-        binder.role = match zero {
-            true => Role::Implicit,
-            false => Role::Named,
-        };
-        declared.push(Declared {
-            sym: Some(one.sym),
-            binder,
-        });
-    }
-
-    // A token from outside that the body uses is a state too: it is given
-    // at the entry as it is found there, and found again at every `self`
-    // (`lang.md` 2.14).
-    for one in &tokens.all {
-        let Some((root, steps)) = &one.path else {
-            return Err(ElabError::Core(CoreError::BadId));
-        };
-        ctx.truncate_locals(outer);
-        open_binders(ctx, &base, &declared)?;
-        let ty = ctx.quote(&one.ty);
-        ctx.truncate_locals(outer);
-        let ty = ty?;
-        push_starts(ctx, &starts);
-        let Some(ix) = root.to_index(ctx.depth()) else {
-            return Err(ElabError::Core(CoreError::BadId));
-        };
-        let mut first = ctx.add(Term::Var(ix), origin);
-        for (number, name) in steps {
-            first = ctx.add(Term::Proj(first, *number, *name), origin);
-        }
-        let fields = steps.iter().map(|(number, _)| *number).collect();
-        crate::tokens::went(ctx, *root, fields, loc, "loop");
-        let ty_term = ctx.quote(&one.ty)?;
-        let value = ctx.eval(first)?;
-        let written = one.written(ctx)?;
-        starts.push(Start {
-            sym: None,
-            name: one.name,
-            ty: one.ty.clone(),
-            ty_term,
-            value: value.clone(),
-            written,
-        });
-        firsts.push(first);
-        first_values.push(value);
-        let mut binder = Binder::new(one.name, ty, written, false);
-        binder.role = Role::Found;
-        declared.push(Declared { sym: None, binder });
+        first_values.push(start.value.clone());
+        starts.push(start);
+        declared.push(Declared { sym, binder });
     }
 
     // 2. The result type, with the state in scope.
