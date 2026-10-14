@@ -420,6 +420,28 @@ impl Builder {
 
     /// Opens the body of a function that was declared.
     pub fn function(&mut self, func: FuncId) -> Result<FunctionBuilder<'_>, BuildError> {
+        let body = self.open(func)?;
+        Ok(FunctionBuilder {
+            builder: self,
+            body,
+        })
+    }
+
+    /// Opens the body of no function: blocks that are built and checked as
+    /// those of a function are, and that [`FunctionBuilder::into_blocks`]
+    /// hands back instead of keeping. A constant is folded from the
+    /// instructions its value form lowers to.
+    pub fn scratch(&mut self) -> FunctionBuilder<'_> {
+        FunctionBuilder {
+            builder: self,
+            body: Body::scratch(),
+        }
+    }
+
+    /// The body of a function that was declared, apart from the program:
+    /// the program may grow while it is built, and [`Builder::define`]
+    /// writes it into its function.
+    pub fn open(&self, func: FuncId) -> Result<Body, BuildError> {
         let index = func.index() as usize;
         let Some(function) = self.program.function(func) else {
             return Err(BuildError::Unknown {
@@ -432,35 +454,51 @@ impl Builder {
                 name: function.name.clone(),
             });
         }
-        Ok(FunctionBuilder {
-            program: &mut self.program,
-            built: &mut self.built,
-            func: Some(func),
-            blocks: Vec::new(),
-            ends: Vec::new(),
-            open: None,
-            next_value: 0,
-            facts: None,
-            cycle: None,
-        })
+        let mut body = Body::scratch();
+        body.func = Some(func);
+        Ok(body)
     }
 
-    /// Opens the body of no function: blocks that are built and checked as
-    /// those of a function are, and that [`FunctionBuilder::into_blocks`]
-    /// hands back instead of keeping. A constant is folded from the
-    /// instructions its value form lowers to.
-    pub fn scratch(&mut self) -> FunctionBuilder<'_> {
-        FunctionBuilder {
-            program: &mut self.program,
-            built: &mut self.built,
-            func: None,
-            blocks: Vec::new(),
-            ends: Vec::new(),
-            open: None,
-            next_value: 0,
-            facts: None,
-            cycle: None,
+    /// Writes the blocks of a body into its function. Nothing of the
+    /// function changes until everything is in order.
+    pub fn define(&mut self, mut body: Body) -> Result<(), BuildError> {
+        body.close()?;
+        // Blocks opened by `Body::scratch` belong to no function.
+        let Some(func) = body.func else {
+            return Err(BuildError::NoBlockOpen);
+        };
+        let index = func.index() as usize;
+        if self.built.get(index).copied().unwrap_or(false) {
+            return Err(BuildError::Twice {
+                name: self
+                    .program
+                    .function(func)
+                    .map(|function| function.name.clone())
+                    .unwrap_or_default(),
+            });
         }
+        let Some(function) = self.program.functions.get_mut(index) else {
+            return Err(BuildError::Unknown {
+                what: "function",
+                number: func.index(),
+            });
+        };
+        if body.blocks.is_empty() {
+            return Err(BuildError::NoBlocks {
+                name: function.name.clone(),
+            });
+        }
+        function.blocks = std::mem::take(&mut body.blocks);
+        if let Some(facts) = body.facts.take() {
+            function.facts = facts;
+        }
+        if let Some(cycle) = body.cycle {
+            function.cycle = Some(cycle);
+        }
+        if let Some(slot) = self.built.get_mut(index) {
+            *slot = true;
+        }
+        Ok(())
     }
 
     /// Makes a function one that C calls under `name`, with these C types.
@@ -541,34 +579,17 @@ impl Builder {
 
     /// Says that a type names only what the program has.
     fn check_ty(&self, ty: Ty) -> Result<(), BuildError> {
-        match ty {
-            Ty::Variant(id) if self.program.variant(id).is_none() => Err(BuildError::Unknown {
-                what: "variant",
-                number: id.index(),
-            }),
-            _ => Ok(()),
-        }
+        check_ty(&self.program, ty)
     }
 
     /// Says that a place in memory names only what the program has.
     fn check_lay(&self, lay: &Lay) -> Result<(), BuildError> {
-        check_depth(lay)?;
-        match lay.innermost().0 {
-            Lay::Leaf(ty) => self.check_ty(*ty),
-            Lay::Struct(id) => self.check_layout(*id),
-            Lay::Array { .. } | Lay::Unaligned(_) => Ok(()),
-        }
+        check_lay(&self.program, lay)
     }
 
     /// Says that a struct layout is one the program has.
     fn check_layout(&self, id: LayoutId) -> Result<(), BuildError> {
-        match self.program.layout(id) {
-            Some(_) => Ok(()),
-            None => Err(BuildError::Unknown {
-                what: "layout",
-                number: id.index(),
-            }),
-        }
+        check_layout(&self.program, id)
     }
 
     /// Says that a C type names only what the program has.
@@ -582,20 +603,81 @@ impl Builder {
 
     /// Says that a function is one the program has.
     fn check_func(&self, func: FuncId) -> Result<(), BuildError> {
-        match self.program.function(func) {
-            Some(_) => Ok(()),
-            None => Err(BuildError::Unknown {
-                what: "function",
-                number: func.index(),
-            }),
-        }
+        check_func(&self.program, func)
     }
 }
 
-/// Builds the blocks of one function. Values are numbered as they are made.
+/// Builds the blocks of one function in the program it belongs to. Values
+/// are numbered as they are made.
 pub struct FunctionBuilder<'a> {
-    program: &'a mut Program,
-    built: &'a mut Vec<bool>,
+    builder: &'a mut Builder,
+    body: Body,
+}
+
+impl FunctionBuilder<'_> {
+    /// Makes a block with one value for each parameter type, opens it, and
+    /// gives back its id and its parameters. The first block is the entry, and
+    /// its parameters are the function's.
+    pub fn block(&mut self, params: &[Ty]) -> Result<(BlockId, Vec<ValueId>), BuildError> {
+        self.body.block(&self.builder.program, params)
+    }
+
+    /// Opens a block that was made before, to add to it.
+    pub fn at(&mut self, block: BlockId) -> Result<(), BuildError> {
+        self.body.at(block)
+    }
+
+    /// Adds an instruction to the open block and gives back the values it
+    /// defines.
+    pub fn op(&mut self, op: Op) -> Result<Vec<ValueId>, BuildError> {
+        self.body.op(&self.builder.program, op)
+    }
+
+    /// The instructions of the open block so far, in order, or `None` when
+    /// no block is open.
+    pub fn open_insts(&self) -> Option<&[Inst]> {
+        self.body.open_insts()
+    }
+
+    /// Ends the open block and closes it.
+    pub fn end(&mut self, end: End) -> Result<(), BuildError> {
+        self.body.end(&self.builder.program, end)
+    }
+
+    /// Gives the function its facts. They are one entry for each parameter, or
+    /// none at all when no parameter has one.
+    pub fn set_facts(&mut self, facts: FunctionFacts) -> Result<(), BuildError> {
+        self.body.set_facts(facts)
+    }
+
+    /// Puts the function in a recursion cycle.
+    pub fn set_cycle(&mut self, cycle: u32) {
+        self.body.set_cycle(cycle);
+    }
+
+    /// Writes the blocks into the function. Nothing of the function changes
+    /// until everything is in order.
+    pub fn finish(self) -> Result<(), BuildError> {
+        self.builder.define(self.body)
+    }
+
+    /// The blocks as they were built, each with its end, and nothing of the
+    /// program changed.
+    pub fn into_blocks(self) -> Result<Vec<Block>, BuildError> {
+        self.body.into_blocks()
+    }
+    /// The program so far and the body being built, apart: code that writes
+    /// into a [`Body`] writes into this function.
+    pub fn parts(&mut self) -> (&Program, &mut Body) {
+        (&self.builder.program, &mut self.body)
+    }
+}
+
+/// The blocks of one function, built apart from the program. Each call that
+/// names something of the program is checked against the program it is
+/// given, which only grows, so what was checked stays true.
+#[derive(Debug)]
+pub struct Body {
     /// The function the blocks are written into, or `None` for blocks that
     /// are handed back.
     func: Option<FuncId>,
@@ -607,13 +689,31 @@ pub struct FunctionBuilder<'a> {
     cycle: Option<u32>,
 }
 
-impl FunctionBuilder<'_> {
+impl Body {
+    /// The body of no function: blocks that are built and checked as those
+    /// of a function are, and that [`Body::into_blocks`] hands back.
+    pub fn scratch() -> Body {
+        Body {
+            func: None,
+            blocks: Vec::new(),
+            ends: Vec::new(),
+            open: None,
+            next_value: 0,
+            facts: None,
+            cycle: None,
+        }
+    }
+
     /// Makes a block with one value for each parameter type, opens it, and
     /// gives back its id and its parameters. The first block is the entry, and
     /// its parameters are the function's.
-    pub fn block(&mut self, params: &[Ty]) -> Result<(BlockId, Vec<ValueId>), BuildError> {
+    pub fn block(
+        &mut self,
+        program: &Program,
+        params: &[Ty],
+    ) -> Result<(BlockId, Vec<ValueId>), BuildError> {
         for ty in params {
-            self.check_ty(*ty)?;
+            check_ty(program, *ty)?;
         }
         let id = BlockId::new(as_index(self.blocks.len()));
         let mut values = Vec::with_capacity(params.len());
@@ -648,8 +748,8 @@ impl FunctionBuilder<'_> {
 
     /// Adds an instruction to the open block and gives back the values it
     /// defines.
-    pub fn op(&mut self, op: Op) -> Result<Vec<ValueId>, BuildError> {
-        self.check_op(&op)?;
+    pub fn op(&mut self, program: &Program, op: Op) -> Result<Vec<ValueId>, BuildError> {
+        check_op(program, &op)?;
         let Some(open) = self.open else {
             return Err(BuildError::NoBlockOpen);
         };
@@ -658,7 +758,7 @@ impl FunctionBuilder<'_> {
                 block: as_index(open),
             });
         }
-        let Some(count) = self.program.op_result_count(&op) else {
+        let Some(count) = program.op_result_count(&op) else {
             // Every id of the op is there, so only a struct that holds itself
             // gets here, and this builder cannot make one.
             return Err(BuildError::NoResults);
@@ -686,8 +786,8 @@ impl FunctionBuilder<'_> {
     }
 
     /// Ends the open block and closes it.
-    pub fn end(&mut self, end: End) -> Result<(), BuildError> {
-        self.check_end(&end)?;
+    pub fn end(&mut self, program: &Program, end: End) -> Result<(), BuildError> {
+        self.check_end(program, &end)?;
         let Some(open) = self.open else {
             return Err(BuildError::NoBlockOpen);
         };
@@ -735,39 +835,6 @@ impl FunctionBuilder<'_> {
         self.cycle = Some(cycle);
     }
 
-    /// Writes the blocks into the function. Nothing of the function changes
-    /// until everything is in order.
-    pub fn finish(mut self) -> Result<(), BuildError> {
-        self.close()?;
-        // Blocks opened by `Builder::scratch` belong to no function.
-        let Some(func) = self.func else {
-            return Err(BuildError::NoBlockOpen);
-        };
-        let index = func.index() as usize;
-        let Some(function) = self.program.functions.get_mut(index) else {
-            return Err(BuildError::Unknown {
-                what: "function",
-                number: func.index(),
-            });
-        };
-        if self.blocks.is_empty() {
-            return Err(BuildError::NoBlocks {
-                name: function.name.clone(),
-            });
-        }
-        function.blocks = std::mem::take(&mut self.blocks);
-        if let Some(facts) = self.facts.take() {
-            function.facts = facts;
-        }
-        if let Some(cycle) = self.cycle {
-            function.cycle = Some(cycle);
-        }
-        if let Some(slot) = self.built.get_mut(index) {
-            *slot = true;
-        }
-        Ok(())
-    }
-
     /// The blocks as they were built, each with its end, and nothing of the
     /// program changed.
     pub fn into_blocks(mut self) -> Result<Vec<Block>, BuildError> {
@@ -800,93 +867,8 @@ impl FunctionBuilder<'_> {
         value
     }
 
-    /// Says that every id of an instruction is one the program has.
-    fn check_op(&self, op: &Op) -> Result<(), BuildError> {
-        match op {
-            Op::ConstI64(_) | Op::ConstNull => Ok(()),
-            Op::ConstString(id) => match self.program.string(*id) {
-                Some(_) => Ok(()),
-                None => Err(unknown("string", id.index())),
-            },
-            Op::ConstCode(id) => self.check_func(*id),
-            Op::ConstDeclared(id) => match self.program.declared(*id) {
-                Some(_) => Ok(()),
-                None => Err(unknown("declared value", id.index())),
-            },
-            Op::ConstData(id) => match self.program.data(*id) {
-                Some(_) => Ok(()),
-                None => Err(unknown("constant", id.index())),
-            },
-            Op::SizeOf(lay) | Op::Slot(lay) | Op::Alloca { of: lay, .. } => self.check_lay(lay),
-            Op::Const { .. } | Op::Int { .. } | Op::Convert { .. } => Ok(()),
-            Op::IntChecked { option, .. } | Op::ConvertChecked { option, .. } => {
-                self.check_variant(*option)
-            }
-            Op::IntCompare { dec, .. } => self.check_variant(*dec),
-            Op::Equal { dec, .. } => self.check_variant(*dec),
-            Op::Make { variant, ctor, .. } => {
-                self.check_variant(*variant)?;
-                match self
-                    .program
-                    .variant(*variant)
-                    .and_then(|def| def.ctor(*ctor))
-                {
-                    Some(_) => Ok(()),
-                    None => Err(unknown("constructor", *ctor)),
-                }
-            }
-            Op::FieldAddr { of, field, .. } => {
-                let Some(def) = self.program.layout(*of) else {
-                    return Err(unknown("layout", of.index()));
-                };
-                match def.fields.get(*field as usize) {
-                    Some(_) => Ok(()),
-                    None => Err(unknown("field", *field)),
-                }
-            }
-            Op::ElemAddr { of, .. } => self.check_lay(of),
-            Op::Load { ty, .. } => self.check_ty(*ty),
-            Op::Store { .. }
-            | Op::AtomicLoad { .. }
-            | Op::AtomicStore { .. }
-            | Op::AtomicAdd { .. }
-            | Op::AtomicSub { .. }
-            | Op::Fence { .. }
-            | Op::Address { .. }
-            | Op::Offset { .. }
-            | Op::Expose { .. }
-            | Op::FromExposed { .. }
-            | Op::ByteOf { .. }
-            | Op::NumberOf { .. }
-            | Op::Freeze { .. }
-            | Op::ThreadJoin { .. } => Ok(()),
-            Op::ThreadCreate { entry, .. } => self.check_func(*entry),
-            Op::AtomicExchange { dec, .. } => self.check_variant(*dec),
-            Op::Call { func, .. } => self.check_func(*func),
-            Op::CallCode {
-                params, results, ..
-            } => {
-                for ty in params.iter().chain(results) {
-                    self.check_ty(*ty)?;
-                }
-                Ok(())
-            }
-            Op::CallSymbol { symbol, args } => {
-                if self.program.symbol(*symbol).is_none() {
-                    return Err(unknown("symbol", symbol.index()));
-                }
-                for arg in args {
-                    if let CArg::Struct(id, _) = arg {
-                        self.check_layout(*id)?;
-                    }
-                }
-                Ok(())
-            }
-        }
-    }
-
     /// Says that every id of an end is one the function or the program has.
-    fn check_end(&self, end: &End) -> Result<(), BuildError> {
+    fn check_end(&self, program: &Program, end: &End) -> Result<(), BuildError> {
         match end {
             End::Unreachable | End::Return(_) => Ok(()),
             End::Jump { to, .. } => self.check_block(*to),
@@ -896,7 +878,7 @@ impl FunctionBuilder<'_> {
                 }
                 Ok(())
             }
-            End::TailCall { func, .. } => self.check_func(*func),
+            End::TailCall { func, .. } => check_func(program, *func),
         }
     }
 
@@ -907,42 +889,128 @@ impl FunctionBuilder<'_> {
         }
         Err(unknown("block", block.index()))
     }
+}
 
-    fn check_ty(&self, ty: Ty) -> Result<(), BuildError> {
-        match ty {
-            Ty::Variant(id) => self.check_variant(id),
-            _ => Ok(()),
-        }
-    }
-
-    fn check_variant(&self, id: VariantId) -> Result<(), BuildError> {
-        match self.program.variant(id) {
+/// Says that every id of an instruction is one the program has.
+fn check_op(program: &Program, op: &Op) -> Result<(), BuildError> {
+    match op {
+        Op::ConstI64(_) | Op::ConstNull => Ok(()),
+        Op::ConstString(id) => match program.string(*id) {
             Some(_) => Ok(()),
-            None => Err(unknown("variant", id.index())),
-        }
-    }
-
-    fn check_lay(&self, lay: &Lay) -> Result<(), BuildError> {
-        check_depth(lay)?;
-        match lay.innermost().0 {
-            Lay::Leaf(ty) => self.check_ty(*ty),
-            Lay::Struct(id) => self.check_layout(*id),
-            Lay::Array { .. } | Lay::Unaligned(_) => Ok(()),
-        }
-    }
-
-    fn check_layout(&self, id: LayoutId) -> Result<(), BuildError> {
-        match self.program.layout(id) {
+            None => Err(unknown("string", id.index())),
+        },
+        Op::ConstCode(id) => check_func(program, *id),
+        Op::ConstDeclared(id) => match program.declared(*id) {
             Some(_) => Ok(()),
-            None => Err(unknown("layout", id.index())),
+            None => Err(unknown("declared value", id.index())),
+        },
+        Op::ConstData(id) => match program.data(*id) {
+            Some(_) => Ok(()),
+            None => Err(unknown("constant", id.index())),
+        },
+        Op::SizeOf(lay) | Op::Slot(lay) | Op::Alloca { of: lay, .. } => check_lay(program, lay),
+        Op::Const { .. } | Op::Int { .. } | Op::Convert { .. } => Ok(()),
+        Op::IntChecked { option, .. } | Op::ConvertChecked { option, .. } => {
+            check_variant(program, *option)
+        }
+        Op::IntCompare { dec, .. } => check_variant(program, *dec),
+        Op::Equal { dec, .. } => check_variant(program, *dec),
+        Op::Make { variant, ctor, .. } => {
+            check_variant(program, *variant)?;
+            match program.variant(*variant).and_then(|def| def.ctor(*ctor)) {
+                Some(_) => Ok(()),
+                None => Err(unknown("constructor", *ctor)),
+            }
+        }
+        Op::FieldAddr { of, field, .. } => {
+            let Some(def) = program.layout(*of) else {
+                return Err(unknown("layout", of.index()));
+            };
+            match def.fields.get(*field as usize) {
+                Some(_) => Ok(()),
+                None => Err(unknown("field", *field)),
+            }
+        }
+        Op::ElemAddr { of, .. } => check_lay(program, of),
+        Op::Load { ty, .. } => check_ty(program, *ty),
+        Op::Store { .. }
+        | Op::AtomicLoad { .. }
+        | Op::AtomicStore { .. }
+        | Op::AtomicAdd { .. }
+        | Op::AtomicSub { .. }
+        | Op::Fence { .. }
+        | Op::Address { .. }
+        | Op::Offset { .. }
+        | Op::Expose { .. }
+        | Op::FromExposed { .. }
+        | Op::ByteOf { .. }
+        | Op::NumberOf { .. }
+        | Op::Freeze { .. }
+        | Op::ThreadJoin { .. } => Ok(()),
+        Op::ThreadCreate { entry, .. } => check_func(program, *entry),
+        Op::AtomicExchange { dec, .. } => check_variant(program, *dec),
+        Op::Call { func, .. } => check_func(program, *func),
+        Op::CallCode {
+            params, results, ..
+        } => {
+            for ty in params.iter().chain(results) {
+                check_ty(program, *ty)?;
+            }
+            Ok(())
+        }
+        Op::CallSymbol { symbol, args } => {
+            if program.symbol(*symbol).is_none() {
+                return Err(unknown("symbol", symbol.index()));
+            }
+            for arg in args {
+                if let CArg::Struct(id, _) = arg {
+                    check_layout(program, *id)?;
+                }
+            }
+            Ok(())
         }
     }
+}
 
-    fn check_func(&self, func: FuncId) -> Result<(), BuildError> {
-        match self.program.function(func) {
-            Some(_) => Ok(()),
-            None => Err(unknown("function", func.index())),
-        }
+/// Says that a type names only what the program has.
+fn check_ty(program: &Program, ty: Ty) -> Result<(), BuildError> {
+    match ty {
+        Ty::Variant(id) => check_variant(program, id),
+        _ => Ok(()),
+    }
+}
+
+/// Says that a variant is one the program has.
+fn check_variant(program: &Program, id: VariantId) -> Result<(), BuildError> {
+    match program.variant(id) {
+        Some(_) => Ok(()),
+        None => Err(unknown("variant", id.index())),
+    }
+}
+
+/// Says that a place in memory names only what the program has.
+fn check_lay(program: &Program, lay: &Lay) -> Result<(), BuildError> {
+    check_depth(lay)?;
+    match lay.innermost().0 {
+        Lay::Leaf(ty) => check_ty(program, *ty),
+        Lay::Struct(id) => check_layout(program, *id),
+        Lay::Array { .. } | Lay::Unaligned(_) => Ok(()),
+    }
+}
+
+/// Says that a struct layout is one the program has.
+fn check_layout(program: &Program, id: LayoutId) -> Result<(), BuildError> {
+    match program.layout(id) {
+        Some(_) => Ok(()),
+        None => Err(unknown("layout", id.index())),
+    }
+}
+
+/// Says that a function is one the program has.
+fn check_func(program: &Program, func: FuncId) -> Result<(), BuildError> {
+    match program.function(func) {
+        Some(_) => Ok(()),
+        None => Err(unknown("function", func.index())),
     }
 }
 
