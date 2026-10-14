@@ -305,9 +305,6 @@ cure. None is built by itself.
 
 ## B. `lus_backend`
 
-- **5.** The doc of `CType::ConstPtr` in `rir.rs` says it is the C
-  prototype of a `Ref T`; `lang.md` 5 says `T *`, and it is used only for
-  the fixed C functions. Read.
 - **5.** The tables of the library are keyed by file and name under any
   root (`lower/names.rs:56`): a program's own `memory.lus` with
   `pub extern free: function (x: u64) -> u64;` is taken for the
@@ -422,7 +419,8 @@ No dependency. Each is a deletion and a change of tests.
 - **The operators as builtins**: `add_u64`, `sub_u64`, `half_u64`,
   `lt_u64`, `eq_u64`, `succ_u64`, `add_u64_checked`, `u64_type`, and the
   library with `u64` alone. No file of `std/` or `examples/` declares one.
-  The kernel is done (13e8d5dd), and so is the elaborator (d28f8d3d). The core: the tail of
+  The kernel, the elaborator and the backend are done (13e8d5dd,
+  d28f8d3d, 6d11c880). The core: the tail of
   `machine_call` and `checked_sum` in `eval.rs`, arms in `strict.rs`,
   `closed.rs`, `integer.rs`, `typing.rs`, `nosize.rs`, about 140 lines,
   and the fixture libraries of `testing.rs`. The elaborator: the tail of
@@ -451,13 +449,19 @@ No dependency. Each is a deletion and a change of tests.
   looked at again with S2, when the kernel calls no decision procedure.
 - **`u64_type`** stays while `Term::U64` does: the kernel types the
   literal, its size and `Valid` by it.
-- **The backend**: `Declared::Integer` and the eight rows `machine.u8` to
-  `machine.i64`, which never match since the library defines those types
-  (the patch on `lane/memory` has it unfinished); `IntegerRow::{Widen,
-  Narrow, NarrowChecked}`, externs the library does not have; `lower` and
-  `lower_roots`, wrappers only tests call.
+- **Found with the backend, for S1c.** `lus_core::testing::Cells` with
+  `u64` the definition `Integer(.Unsigned, .W64)`, as `std/` has it, makes
+  27 tests of `lus_kernel/tests/agree_forms.rs` fail: the kernel refuses
+  with `Err([])`, no reason. With `u64` an extern beside `Integer` they
+  pass. A refusal with no reason is a fault of the kernel whatever the
+  cause; it is found before the fixtures move. The kernel's
+  `table::table` lists `builtins.u64_type` and says it holds `u64` under
+  its own name; the fixtures of `integers.rs` and `instructions.rs` of the
+  backend set `u64_type` with comments of the old integers. No test checks
+  that each row of the backend's table names an extern `std/` declares;
+  that is how `Widen` and `Narrow` outlived the library.
 - **Stale text**: "a function type with a `mut` parameter" in four files
-  of the core; the header of `rir_programs.rs`.
+  of the core.
 - **The documents.** No `Ptr`, twin, `Place` or lend of the old language
   is left in `lang.md`, `rationale.md`, `std/` or `examples/` but as
   history: the retired rows of `lang.md` section 8 and two entries of
