@@ -39,7 +39,6 @@ was refused or accepted wrongly is a test that passes, and
 
 | Piece | Where | After |
 |---|---|---|
-| S4, the kernel | `lus_kernel` | S1 there |
 | S4, the core: the children of a term; then the closure and the kind of a function type; then the two lists | `lus_core`, read by `lus_elab` | S1 there |
 | S4, the search | `lus_elab` (`moves`, `memory`, `tokens`, `facts`) | S1 there |
 | S4, the front | `lus_elab` (the other files), `lus_core` for Tarjan | S1 there |
@@ -291,6 +290,11 @@ cure. None is built by itself.
 
 ## K. `lus_kernel`
 
+- **4.2.** `check_former_root` refuses only a `RootMask` in the types of
+  a former; a static access or a `Device` mentioned there is not refused,
+  where 4.2 refuses any mention outside the start of `main`. Read.
+- **4.2.** The `RootMask` has to be the first binding of `main`; 4.2
+  gives the three kinds of token no order. The text or the kernel.
 - **2.10, 3.7.** A cut below part 1 lets out only an `Access` and an
   `Alloc` (`forms.rs`, `cutting`), where the text names an `Access`, an
   `Alloc`, a `Device`, a `Stake` and a `Seen`. Read, not tried.
@@ -484,18 +488,14 @@ No change of the language. In each crate, in this order.
   emission of a call of an extern stay two: the plan declares what the
   call needs before its arguments are lowered. No source program reaches
   LUS6008, so it has no test end to end.
-- **The kernel.**
-  1. `root.rs`, `statics.rs` and `devices.rs` are three copies of one
-     rule, what `main` holds and may leave (about 200 lines).
-  2. `nat_op`, `int_op` and `int_sub` have arms of their own in
-     `arith.rs`; each is a `match` on a closed `op` that the general path
-     unfolds (about 45 lines; the same 30 in the core).
-  3. `marks.rs` and `atomic.rs` each open a branch and read a type their
-     own way; three helpers shared (about 250 lines). `marks` is what
-     linearity rests on: its mutants stay green.
-  4. The cut and the mend of a `Device` copy those of an `Access` (about
-     95 lines). The terms of a former are walked in four places. The
-     depth guard is written three times.
+- **The kernel** is done (8202514f to 5246de31): what `main` holds is one
+  rule over three kinds of token (`held.rs`); `nat_op`, `int_op` and
+  `int_sub` are read through their bodies; `marks` and `atomic` share how
+  they open a branch and read a type; the cut and the mend of a `Device`
+  are those of an `Access`; one walk over the terms of a former, one depth
+  guard. Nothing it accepts or refuses changed on the tests. Left: the
+  type of the name a `Fix` calls itself by is still built by hand in
+  `typing.rs` and `class.rs`.
 - **The core.**
   1. The children of a term, with the binders under each: about 14 files
      match every form of a term by hand, and `strict.rs` has the function
