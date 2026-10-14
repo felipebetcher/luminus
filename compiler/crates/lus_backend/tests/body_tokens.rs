@@ -370,10 +370,8 @@ impl World {
         let failed = c.b.written(Written::None, "error", under);
         let error = c.b.declare_ctor(result, "Error", &[failed], &[]);
 
-        // nat: function (x: u64) -> Nat
-        let x = c.b.written(Written::None, "x", u64_ty);
-        let ty = c.b.pi(&[x], nat_ty);
-        let nat_of = c.b.declare("nat", ty);
+        // nat: function (width: Width, x: Integer(.Unsigned, width)) -> Nat
+        let nat_of = c.b.nat_of_integers(nat_ty);
 
         // `(name: Ref(Array(T, nat(count))), access: Access(name, .Uninit),
         // alloc: Alloc(name))`, or without the last, under `T` and `count`.
@@ -382,7 +380,7 @@ impl World {
             let first = sig.binders.len();
             let array = |c: &mut Cells, sig: &Sig| {
                 let (cell, count) = (sig.var(c, "T"), sig.var(c, "count"));
-                let len = c.call(nat_of, &[count]);
+                let len = c.b.nat_of_u64(nat_of, count);
                 c.b.array(cell, len)
             };
             let of = array(c, &sig);
@@ -578,7 +576,7 @@ impl World {
         sig.bind(&mut c, Written::None, "count", u64_ty);
         sig.bind(&mut c, Written::Ghost, "fits", unit_ty);
         let (cell, count) = (sig.var(&mut c, "T"), sig.var(&mut c, "count"));
-        let len = c.call(nat_of, &[count]);
+        let len = c.b.nat_of_u64(nat_of, count);
         let array = c.b.array(cell, len);
         let piece = c.ref_of(array);
         sig.bind(&mut c, Written::None, "piece", piece);
@@ -2209,7 +2207,7 @@ fn a_string_literal_is_the_address_of_its_bytes_in_static_data() {
 /// `Array(u64, nat(count))` and `nat(count)`, for a closed count.
 fn counted_words(w: &mut World, count: u64) -> (TermId, TermId) {
     let count = w.c.b.u64_lit(count);
-    let len = w.c.call(w.nat, &[count]);
+    let len = w.c.b.nat_of_u64(w.nat, count);
     (w.c.b.array(w.c.u64_ty, len), len)
 }
 
@@ -3481,7 +3479,7 @@ impl World {
     /// for a count that runs.
     fn words_of(&mut self, names: &Names, count: &str) -> (TermId, TermId) {
         let count = names.var(&mut self.c, count);
-        let len = self.c.call(self.nat, &[count]);
+        let len = self.c.b.nat_of_u64(self.nat, count);
         (self.c.b.array(self.c.u64_ty, len), len)
     }
 

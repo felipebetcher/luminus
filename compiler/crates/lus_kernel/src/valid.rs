@@ -29,7 +29,6 @@ use num_bigint::BigUint;
 
 use lus_core::ids::{GlobalId, Lvl, Origin};
 use lus_core::term::Binder;
-use lus_core::term::Term;
 
 use crate::conv::conv;
 use crate::eval::{self, binders, closed_number, enter, eval, fresh, leave, whnf, whnf_to};
@@ -1061,23 +1060,13 @@ fn bounded(
         _ => return Ok(false),
     };
     let number = global(address, vec![from, of.clone()]);
-    // `nat` takes the width where the library declares it of every
-    // unsigned type, and a `u64` alone where it does not.
-    let takes = kernel
-        .signature
-        .global(nat)
-        .and_then(|decl| match kernel.store.term(decl.ty) {
-            Some(Term::Pi(telescope, _, _)) => Some(kernel.store.telescope_len(telescope)),
-            _ => None,
-        });
-    let number = match (takes, builtins.widths.last().copied().flatten()) {
-        (Some(1), _) => global(nat, vec![number]),
-        (Some(2), Some(width)) => {
-            let width = Value::new(ValueKind::Ctor(width, Vec::new()));
-            global(nat, vec![width, number])
-        }
-        _ => return Ok(false),
+    // `address` is a `u64`, and `nat` takes the width before it (`lang.md`
+    // 2.11).
+    let Some(width) = builtins.widths.last().copied().flatten() else {
+        return Ok(false);
     };
+    let width = Value::new(ValueKind::Ctor(width, Vec::new()));
+    let number = global(nat, vec![width, number]);
     let end = global(add, vec![number, size]);
     // Below `2^64`: one more is at most it.
     let one = Value::new(ValueKind::Nat(BigUint::from(1u8)));

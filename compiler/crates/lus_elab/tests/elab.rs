@@ -1268,7 +1268,7 @@ pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };
 /// The machine module of those runs.
 const MACHINE_NAT: &str = crate::machine!(
     "\
-pub extern nat: function (x: u64) -> Nat;
+pub extern nat: function (width: Width, x: Integer(.Unsigned, width)) -> Nat;
 "
 );
 

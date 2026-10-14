@@ -53,10 +53,7 @@ fn arith() -> Arith {
     let n = fx.many("n", nat);
     let one = fx.b.pi(&[n], nat);
     let half = fx.b.declare("half", one);
-    let u64 = fx.u64_ty();
-    let x = fx.many("x", u64);
-    let of_u64 = fx.b.pi(&[x], nat);
-    let nat_of_u64 = fx.b.declare("nat", of_u64);
+    let nat_of_u64 = fx.b.nat_of_integers(nat);
     // Not = function (P: Type) -> Type { function (proof: P) -> Empty; };
     let sort = fx.sort();
     let p = fx.erased("P", sort);
@@ -134,6 +131,11 @@ impl Arith {
 
     fn call(&mut self, global: GlobalId, args: &[TermId]) -> TermId {
         self.fx.call(global, args)
+    }
+
+    /// `nat(.W64, x)` of a `u64`.
+    fn nat_of(&mut self, x: TermId) -> TermId {
+        self.fx.b.nat_of_u64(self.nat_of_u64, x)
     }
 }
 
@@ -453,8 +455,8 @@ fn an_equality_of_two_u64_states_no_fact() {
     let h = ar.fx.erased("h", equal);
     let x_in_goal = ar.fx.var(2);
     let y_in_goal = ar.fx.var(1);
-    let nat_x = ar.call(ar.nat_of_u64, &[x_in_goal]);
-    let nat_y = ar.call(ar.nat_of_u64, &[y_in_goal]);
+    let nat_x = ar.nat_of(x_in_goal);
+    let nat_y = ar.nat_of(y_in_goal);
     let nat = ar.fx.nat_ty();
     let conclusion = ar.fx.type_app(eq, &[nat, nat_x, nat_y]);
     let goal = ar.fx.b.pi(&[x, y, h], conclusion);
@@ -474,14 +476,14 @@ fn an_equality_of_two_u64_states_no_fact() {
     let y = ar.fx.erased("y", u64);
     let x_in_h = ar.fx.var(1);
     let y_in_h = ar.fx.var(0);
-    let nat_x = ar.call(ar.nat_of_u64, &[x_in_h]);
-    let nat_y = ar.call(ar.nat_of_u64, &[y_in_h]);
+    let nat_x = ar.nat_of(x_in_h);
+    let nat_y = ar.nat_of(y_in_h);
     let equal = ar.fx.type_app(eq, &[nat, nat_x, nat_y]);
     let h = ar.fx.erased("h", equal);
     let x_in_goal = ar.fx.var(2);
     let y_in_goal = ar.fx.var(1);
-    let nat_x = ar.call(ar.nat_of_u64, &[x_in_goal]);
-    let nat_y = ar.call(ar.nat_of_u64, &[y_in_goal]);
+    let nat_x = ar.nat_of(x_in_goal);
+    let nat_y = ar.nat_of(y_in_goal);
     let conclusion = ar.fx.type_app(eq, &[nat, nat_x, nat_y]);
     let goal = ar.fx.b.pi(&[x, y, h], conclusion);
     let h_in_goal = ar.fx.var(0);
@@ -503,7 +505,7 @@ fn the_bound_of_a_machine_number_comes_after_every_other_fact() {
     let u64 = ar.fx.u64_ty();
     let x = ar.fx.erased("x", u64);
     let x_in_goal = ar.fx.var(0);
-    let nat_x = ar.call(ar.nat_of_u64, &[x_in_goal]);
+    let nat_x = ar.nat_of(x_in_goal);
     let top = ar.fx.b.big_nat_lit(BigUint::from(1u32) << 64u32);
     let conclusion = ar.fx.lt_of(nat_x, top);
     let goal = ar.fx.b.pi(&[x], conclusion);
@@ -515,42 +517,17 @@ fn the_bound_of_a_machine_number_comes_after_every_other_fact() {
     ar.accepted(lemma);
 }
 
-/// `Sign`, `Width` and `Integer` of `machine.lus`, with `nat` declared for
-/// every width: `function (width: Width, x: Integer(.Unsigned, width)) ->
-/// Nat`. It gives the type `Integer(.Unsigned, width)` at the width of that
-/// number among the four, and that width.
+/// The type `Integer(.Unsigned, width)` at the width of that number among
+/// the four, and that width.
 fn widths(ar: &mut Arith, number: usize) -> (TermId, TermId) {
-    use lus_core::ids::Class;
-    let fx = &mut ar.fx;
-    let sign = fx.b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
-    let signs = ["Unsigned", "Signed"].map(|name| fx.b.declare_ctor(sign, name, &[], &[]));
-    let width = fx.b.declare_type_of("Width", &[], &[], Some(Class::Zero));
-    let all = ["W8", "W16", "W32", "W64"].map(|name| fx.b.declare_ctor(width, name, &[], &[]));
-    let sign_ty = fx.b.type_con(sign);
-    let sign_key = fx.erased("sign", sign_ty);
-    let width_ty = fx.b.type_con(width);
-    let width_key = fx.erased("width", width_ty);
-    let many = fx.b.sort_of(SortClass::Many);
-    let former = fx.b.pi(&[sign_key, width_key], many);
-    let integer = fx.declare("Integer", former, None, GlobalKind::Extern, true);
-    let unsigned = fx.ctor(signs[0]);
-    let width_var = fx.var(0);
-    let word = fx.call(integer, &[unsigned, width_var]);
-    let x = fx.many("x", word);
-    let nat = fx.nat_ty();
-    let of_width = fx.b.pi(&[width_key, x], nat);
-    let nat_of = fx.b.declare("nat", of_width);
-    let builtins = fx.b.signature.builtins_mut();
-    builtins.integer = Some(integer);
-    builtins.sign = Some(sign);
-    builtins.unsigned = Some(signs[0]);
-    builtins.signed = Some(signs[1]);
-    builtins.width = Some(width);
-    builtins.widths = all.map(Some);
-    builtins.nat_of_u64 = Some(nat_of);
-    ar.nat_of_u64 = nat_of;
-    let unsigned = ar.fx.ctor(signs[0]);
-    let chosen = ar.fx.ctor(all[number]);
+    let builtins = *ar.fx.b.signature.builtins();
+    let (Some(integer), Some(unsigned), Some(width)) =
+        (builtins.integer, builtins.unsigned, builtins.widths[number])
+    else {
+        panic!("the fixture has the integers");
+    };
+    let unsigned = ar.fx.ctor(unsigned);
+    let chosen = ar.fx.ctor(width);
     (ar.fx.call(integer, &[unsigned, chosen]), chosen)
 }
 

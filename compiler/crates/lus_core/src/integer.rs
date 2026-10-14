@@ -10,7 +10,6 @@ use crate::eval::{Cx, apply_at, force_at, global_value};
 use crate::ids::CtorId;
 use crate::nat::BigUint;
 use crate::signature::Builtins;
-use crate::term::Term;
 use crate::value::{Args, Elim, Head, Value};
 
 /// The sign of an integer type.
@@ -361,33 +360,21 @@ pub fn literal_of(value: &Value) -> Option<(IntegerType, u64)> {
     }
 }
 
-/// What `nat` of `machine.lus` takes before a value of this type: the width,
-/// where the library declares `nat` for every unsigned type, and nothing
-/// where it declares `nat` of a `u64` alone (`lang.md` 2.11). `None` for a
-/// signed type, whose value is no `Nat`, and where the library has no `nat`
-/// that takes a value of the type.
+/// What `nat` of `machine.lus` takes before a value of this type: its width
+/// (`lang.md` 2.11). `None` for a signed type, whose value is no `Nat`, and
+/// where the library has no `nat`.
 pub fn nat_keys(cx: &Cx, ty: IntegerType) -> Option<Vec<CtorId>> {
     if ty.sign != Sign::Unsigned {
         return None;
     }
     let builtins = cx.signature().builtins();
-    let nat = builtins.nat_of_u64?;
-    let decl = cx.signature().global(nat)?;
-    let Some(Term::Pi(telescope, _, _)) = cx.store().term(decl.ty) else {
-        return None;
-    };
-    match cx.store().telescope_len(telescope) {
-        1 if ty == IntegerType::U64 => Some(Vec::new()),
-        2 => {
-            let width = Width::ALL
-                .into_iter()
-                .zip(builtins.widths)
-                .find(|(width, _)| *width == ty.width)
-                .and_then(|(_, ctor)| ctor)?;
-            Some(vec![width])
-        }
-        _ => None,
-    }
+    builtins.nat_of_u64?;
+    let width = Width::ALL
+        .into_iter()
+        .zip(builtins.widths)
+        .find(|(width, _)| *width == ty.width)
+        .and_then(|(_, ctor)| ctor)?;
+    Some(vec![width])
 }
 
 /// `nat(x)` of a value of a type: the number of an integer of a closed

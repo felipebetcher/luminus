@@ -68,7 +68,7 @@ pub Full = 0 type (T: Type, content: Content(T)) {
 /// The machine: `u64`, its number, and the comparison a `match` runs.
 const MACHINE: &str = crate::machine!(
     "\
-pub extern nat: function (x: u64) -> Nat;
+pub extern nat: function (width: Width, x: Integer(.Unsigned, width)) -> Nat;
 pub extern equal: function (a: u64, b: u64) -> Dec(Eq(a, b));
 "
 );

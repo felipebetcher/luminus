@@ -72,14 +72,9 @@ impl Prelude {
         let sub = define_sub(&mut b, nat, zero, succ, nat_ty);
         let half = define_half(&mut b, nat, zero, succ, nat_ty);
 
-        // machine.lus: `extern u64: Type;` and `axiom nat: function (x: u64) -> Nat;`
-        let sort = b.sort();
-        let u64_global =
-            b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
-        let u64_ty = b.global(u64_global);
-        let x = b.binder(Mark::Many, "x", u64_ty);
-        let nat_of_u64_ty = b.pi(&[x], nat_ty);
-        let nat_of_u64 = b.declare("nat", nat_of_u64_ty);
+        // The integers of `machine.lus` and its `nat`.
+        b.integers();
+        let nat_of_u64 = b.nat_of_integers(nat_ty);
 
         // Pair = type Pair(A: Type, B: Type) { pair(first: A, second: B); };
         // One constructor whose result is the type applied to its parameters,
@@ -589,7 +584,7 @@ fn an_opaque_global_stays_rigid() {
 fn a_global_with_no_body_stays_rigid() {
     let mut p = Prelude::new(true);
     let seven = p.b.u64_lit(7);
-    let term = p.call(p.nat_of_u64, &[seven]);
+    let term = p.b.nat_of_u64(p.nat_of_u64, seven);
     let mut cx = p.b.take_cx();
     let value = ok(eval(&cx, &Env::empty(), term));
     // The builtin rule fires here, because `nat` of `machine.lus` is one.
@@ -992,10 +987,10 @@ fn the_nat_of_u64_rule_reads_a_machine_integer_as_a_number() {
     let mut terms = Vec::new();
     for number in 0..=UP_TO {
         let literal = binary.b.u64_lit(number);
-        terms.push(binary.call(binary.nat_of_u64, &[literal]));
+        terms.push(binary.b.nat_of_u64(binary.nat_of_u64, literal));
     }
     let biggest = binary.b.u64_lit(u64::MAX);
-    let last = binary.call(binary.nat_of_u64, &[biggest]);
+    let last = binary.b.nat_of_u64(binary.nat_of_u64, biggest);
     let cx = binary.b.take_cx();
     for (number, term) in terms.into_iter().enumerate() {
         let value = ok(eval(&cx, &Env::empty(), term));
@@ -1008,14 +1003,17 @@ fn the_nat_of_u64_rule_reads_a_machine_integer_as_a_number() {
     // is stuck.
     let mut unary = Prelude::new(false);
     let seven = unary.b.u64_lit(7);
-    let term = unary.call(unary.nat_of_u64, &[seven]);
+    let term = unary.b.nat_of_u64(unary.nat_of_u64, seven);
     let mut cx = unary.b.take_cx();
     let value = ok(eval(&cx, &Env::empty(), term));
     assert!(
         matches!(value, Value::Rigid(Head::Global(_), _)),
         "{value:?}"
     );
-    assert_eq!(unary.show(&mut cx, &value, QuoteMode::Folded), "nat(7)");
+    assert_eq!(
+        unary.show(&mut cx, &value, QuoteMode::Folded),
+        "nat(W64, 7)"
+    );
 }
 
 #[test]
@@ -1945,16 +1943,14 @@ fn nat_of_the_value_of_an_equation_is_a_closed_number() {
 mod machine {
     use lus_core::ids::{Class, CtorId, DecidedId, GlobalId, Mark, TermId, TypeConId};
     use lus_core::integer::Operation;
-    use lus_core::signature::GlobalKind;
-    use lus_core::term::{Binder, SortClass, Term, Unfold};
+    use lus_core::term::{Binder, SortClass, Term};
     use lus_core::testing::Prelude;
 
     /// `Nat` in binary with `add` and `sub`, and the pieces of `machine.lus`
     /// the equations read: `u64`, `nat`, `Lt`, `Eq`, `Dec`, `Result`, `Sign`,
     /// `Width`, the five externs that compute, and the decided holes of the
-    /// proofs their equations give on literals. The operands are of `u64`,
-    /// which stands for `Integer(.Unsigned, .W64)`: the rules read the
-    /// literals and never the type of an operand.
+    /// proofs their equations give on literals. The operands are of `u64`:
+    /// the rules read the literals and never the type of an operand.
     pub struct Fx {
         pub p: Prelude,
         pub nat: TermId,
@@ -1992,13 +1988,18 @@ mod machine {
             let two = b.pi(&[a, n], nat);
             let sub = b.declare("sub", two);
 
-            // extern u64: * Type; extern nat: function (x: u64) -> Nat;
-            let sort = b.sort_of(SortClass::Many);
-            let u64 = b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
-            let word = b.global(u64);
-            let x = b.binder(Mark::Many, "x", word);
-            let ty = b.pi(&[x], nat);
-            let nat_of = b.declare("nat", ty);
+            // `Sign`, `Width`, `Integer`, `u64` and `nat` of `machine.lus`.
+            let u64 = b.integers();
+            let nat_of = b.nat_of_integers(nat);
+            let builtins = *b.signature.builtins();
+            let (Some(sign), Some(unsigned), Some(width), Some(w64)) = (
+                builtins.sign,
+                builtins.unsigned,
+                builtins.width,
+                builtins.widths[3],
+            ) else {
+                unreachable!("the integers set their builtins");
+            };
 
             // extern Lt: function (m: Nat, n: Nat) -> 0 Type;
             // extern Not: function (P: Type) -> 0 Type; both are proofs, of
@@ -2050,17 +2051,6 @@ mod machine {
             let e_var = b.var(0);
             let reason = b.binder(Mark::Many, "reason", e_var);
             let error = b.declare_ctor(result, "error", &[reason], &[]);
-
-            // Sign = type { Unsigned, Signed };
-            // Width = type { W8, W16, W32, W64 };
-            let sign = b.declare_type("Sign", &[], &[]);
-            let unsigned = b.declare_ctor(sign, "Unsigned", &[], &[]);
-            b.declare_ctor(sign, "Signed", &[], &[]);
-            let width = b.declare_type("Width", &[], &[]);
-            for name in ["W8", "W16", "W32"] {
-                b.declare_ctor(width, name, &[], &[]);
-            }
-            let w64 = b.declare_ctor(width, "W64", &[], &[]);
 
             let mut fx = Fx {
                 p,
@@ -2150,8 +2140,8 @@ mod machine {
         }
 
         pub fn nat_of(&mut self, term: TermId) -> TermId {
-            let head = self.p.b.global(self.nat_of);
-            self.p.b.app(head, &[term])
+            let nat_of = self.nat_of;
+            self.p.b.nat_of_u64(nat_of, term)
         }
 
         fn eq_nat(&mut self, left: TermId, right: TermId) -> TermId {

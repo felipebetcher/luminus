@@ -345,7 +345,7 @@ fn no_layout_message(
     }
 }
 
-/// What runs in the length of an array: the `u64` inside `nat(count)`, or the
+/// What runs in the length of an array: the integer inside `nat(count)`, or the
 /// length itself when it is written another way (`lang.md` 2.10).
 fn what_runs(run: &Elaboration, length: TermId) -> TermId {
     let cx = run.ctx().cx();
@@ -354,7 +354,7 @@ fn what_runs(run: &Elaboration, length: TermId) -> TermId {
     match store.term(length) {
         Some(lus_core::term::Term::App(head, args)) => {
             match (store.term(head), store.terms(args)) {
-                (Some(lus_core::term::Term::Global(id)), [count]) if Some(id) == nat => *count,
+                (Some(lus_core::term::Term::Global(id)), [_, count]) if Some(id) == nat => *count,
                 _ => length,
             }
         }

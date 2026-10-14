@@ -584,6 +584,38 @@ impl Builder {
         u64_id
     }
 
+    /// `nat` as `machine.lus` declares it, after [`Builder::integers`]:
+    /// `extern nat: function (width: Width, x: Integer(.Unsigned, width))
+    /// -> Nat;`, with `nat` the type of its result. The builtin that names
+    /// it is left to the caller.
+    pub fn nat_of_integers(&mut self, nat: TermId) -> GlobalId {
+        let builtins = *self.signature.builtins();
+        let (Some(integer), Some(unsigned), Some(width)) =
+            (builtins.integer, builtins.unsigned, builtins.width)
+        else {
+            panic!("`nat` is declared after the integers");
+        };
+        let width_ty = self.type_con(width);
+        let width_of = self.written(Written::None, "width", width_ty);
+        let head = self.global(integer);
+        let unsigned = self.ctor(unsigned);
+        let width_var = self.var(0);
+        let integer_ty = self.app(head, &[unsigned, width_var]);
+        let x = self.binder(Mark::Many, "x", integer_ty);
+        let ty = self.pi(&[width_of, x], nat);
+        self.declare("nat", ty)
+    }
+
+    /// `nat(.W64, x)`: the call of `nat` of `machine.lus` on a `u64`.
+    pub fn nat_of_u64(&mut self, nat: GlobalId, x: TermId) -> TermId {
+        let Some(w64) = self.signature.builtins().widths[3] else {
+            panic!("`.W64` is declared with the integers");
+        };
+        let head = self.global(nat);
+        let w64 = self.ctor(w64);
+        self.app(head, &[w64, x])
+    }
+
     /// Declares a definition with a body.
     pub fn define(&mut self, name: &str, ty: TermId, body: TermId) -> GlobalId {
         self.declare_global(name, ty, Some(body), Unfold::Transparent, GlobalKind::Def)

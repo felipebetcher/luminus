@@ -4262,8 +4262,8 @@ fn key_terms(cx: &mut Cx, keys: &[CtorId]) -> Vec<TermId> {
 }
 
 /// What `nat` takes before a value of this type, when the type is an
-/// unsigned integer type whose width is closed: `u64` is one, under either
-/// way a library declares it (`lang.md` 2.11). `None` for any other type.
+/// unsigned integer type whose width is closed: the width (`lang.md` 2.11).
+/// `None` for any other type.
 pub(crate) fn unsigned(cx: &Cx, ty: &Value) -> Result<Option<Vec<CtorId>>, CoreError> {
     Ok(match integer_at(cx, ty, 0)? {
         Integer::Closed(found) => nat_keys(cx, found),

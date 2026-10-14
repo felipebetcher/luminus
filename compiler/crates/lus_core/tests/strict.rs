@@ -12,7 +12,6 @@ use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, CtorId, DecidedId, GlobalId, Lvl, Mark, TermId, TypeConId};
 use lus_core::integer::{IntegerType, Operation};
 use lus_core::print::PrintOptions;
-use lus_core::signature::GlobalKind;
 use lus_core::strict::{self, NESTING_LIMIT, STEP_LIMIT, Scope, Stop, Stuck};
 use lus_core::term::{Binder, FixKind, SortClass, Term, Unfold};
 use lus_core::testing::{Builder, Prelude};
@@ -26,9 +25,9 @@ use lus_testkit::with_big_stack;
 /// `Sign` and `Width`, the operations `add_exact`, `sub_exact`, `lt` and
 /// `eq` and the checked form `add_checked` (`lang.md` 2.11 and 2.12), and the
 /// decided holes of the proofs their equations give on literals. The
-/// operands are of `u64`, which stands for `Integer(.Unsigned, .W64)`: the
-/// rules read the literals and never the type of an operand. `puts` has no
-/// equation, and `Fuel` is a type of class `0`, the type of an erased fuel.
+/// operands are of `u64`: the rules read the literals and never the type of
+/// an operand. `puts` has no equation, and `Fuel` is a type of class `0`, the
+/// type of an erased fuel.
 struct Fx {
     b: Builder,
     nat: TermId,
@@ -67,13 +66,18 @@ impl Fx {
         let two = b.pi(&[a, n], nat);
         let sub = b.declare("sub", two);
 
-        // extern u64: * Type; extern nat: function (x: u64) -> Nat;
-        let sort = b.sort_of(SortClass::Many);
-        let u64 = b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
-        let word = b.global(u64);
-        let x = b.binder(Mark::Many, "x", word);
-        let ty = b.pi(&[x], nat);
-        let nat_of = b.declare("nat", ty);
+        // `Sign`, `Width`, `Integer`, `u64` and `nat` of `machine.lus`.
+        let u64 = b.integers();
+        let nat_of = b.nat_of_integers(nat);
+        let builtins = *b.signature.builtins();
+        let (Some(sign), Some(unsigned), Some(width), Some(w64)) = (
+            builtins.sign,
+            builtins.unsigned,
+            builtins.width,
+            builtins.widths[3],
+        ) else {
+            unreachable!("the integers set their builtins");
+        };
 
         // extern Lt: function (m: Nat, n: Nat) -> 0 Type;
         // extern Not: function (P: Type) -> 0 Type; both are proofs, of
@@ -132,16 +136,6 @@ impl Fx {
         let fuel_ty = b.type_con(fuel);
         let below = b.erased("below", fuel_ty);
         let more = b.declare_ctor(fuel, "More", &[below], &[]);
-
-        // Sign = type { Unsigned, Signed }; Width = type { W8, W16, W32, W64 };
-        let sign = b.declare_type("Sign", &[], &[]);
-        let unsigned = b.declare_ctor(sign, "Unsigned", &[], &[]);
-        b.declare_ctor(sign, "Signed", &[], &[]);
-        let width = b.declare_type("Width", &[], &[]);
-        for name in ["W8", "W16", "W32"] {
-            b.declare_ctor(width, name, &[], &[]);
-        }
-        let w64 = b.declare_ctor(width, "W64", &[], &[]);
 
         let mut fx = Fx {
             b,
@@ -232,8 +226,8 @@ impl Fx {
     }
 
     fn nat_of(&mut self, term: TermId) -> TermId {
-        let head = self.b.global(self.nat_of);
-        self.b.app(head, &[term])
+        let nat_of = self.nat_of;
+        self.b.nat_of_u64(nat_of, term)
     }
 
     fn eq_nat(&mut self, left: TermId, right: TermId) -> TermId {
@@ -1167,7 +1161,7 @@ fn a_rule_that_gives_a_decision_writes_back_its_proof() {
         [
             "yes(Lt(3, 4), _)",
             "yes(Eq(u64, 5, 5), refl(u64, 5))",
-            "error((sum: u64, eq: 0 Eq(Nat, nat(sum), 18446744073709551616)), \
+            "error((sum: u64, eq: 0 Eq(Nat, nat(W64, sum), 18446744073709551616)), \
              Lt(18446744073709551615, 1), _)",
         ]
     );

@@ -85,7 +85,7 @@ pub Full = 0 type (T: Type, content: Content(T)) {
 /// The machine: `u64`, and a resource of one word.
 const MACHINE: &str = crate::machine!(
     "\
-pub extern nat: function (x: u64) -> Nat;
+pub extern nat: function (width: Width, x: Integer(.Unsigned, width)) -> Nat;
 "
 );
 

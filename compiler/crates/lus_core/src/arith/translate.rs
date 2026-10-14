@@ -64,7 +64,6 @@ use crate::nat::BigUint;
 use crate::quote::{QuoteMode, quote};
 use crate::signature::Builtins;
 use crate::strict::variables_named;
-use crate::term::Term;
 use crate::value::{Args, Elim, Head, UnfoldHead, Value};
 
 /// A goal and its hypotheses read as a problem, with what the reading stands
@@ -1154,9 +1153,8 @@ impl<'a> Translation<'a> {
 
     /// The width of the type of `x` when the value is `nat(x)` of
     /// `machine.lus`, which is what carries the built-in bound of `lang.md`
-    /// 3.1. A `nat` that takes the width before `x` says it, and a `nat` of
-    /// a `u64` alone is of 64 bits. `None` for any other value, and for a
-    /// `nat` at a width that is not closed.
+    /// 3.1, read off the width `nat` takes before `x`. `None` for any other
+    /// value, and for a `nat` at a width that is not closed.
     ///
     /// The head is read in normal form, the very form that says two atoms are
     /// one unknown: a definition whose body is `nat(x)` is `nat(x)` and is
@@ -1170,7 +1168,6 @@ impl<'a> Translation<'a> {
             return Ok(None);
         }
         match args.as_ref() {
-            [_] => Ok(Some(Width::W64)),
             [width, _] => width_at(cx, width, 0),
             _ => Ok(None),
         }
@@ -1747,19 +1744,6 @@ fn nat_of_unsigned(
     let Some(nat) = builtins.nat_of_u64 else {
         return Ok(None);
     };
-    // Only a `nat` that takes the width before the value is one of every
-    // unsigned type.
-    let takes_the_width =
-        cx.signature()
-            .global(nat)
-            .and_then(|decl| match cx.store().term(decl.ty) {
-                Some(Term::Pi(telescope, _, _)) => Some(cx.store().telescope_len(telescope)),
-                _ => None,
-            })
-            == Some(2);
-    if !takes_the_width {
-        return Ok(None);
-    }
     let args = Args::from(vec![width.clone(), of.clone()]);
     Ok(Some(apply_at(cx, global_value(cx, nat)?, args, 0)?))
 }

@@ -1637,10 +1637,7 @@ fn nat_of_a_call_whose_value_is_a_machine_literal_is_that_literal() {
     let mut f = Fixture::new();
     let nat = f.nat();
     let machine = f.machine;
-    let machine_ty = f.b().global(machine);
-    let x = f.b().binder(Mark::Many, "x", machine_ty);
-    let ty = f.b().pi(&[x], nat);
-    let nat_of = f.b().declare("nat", ty);
+    let nat_of = f.b().nat_of_integers(nat);
     f.b().signature.builtins_mut().nat_of_u64 = Some(nat_of);
     // same(x) = x, a function with a parameter: not a constant.
     let machine_ty = f.b().global(machine);
@@ -1654,7 +1651,7 @@ fn nat_of_a_call_whose_value_is_a_machine_literal_is_that_literal() {
     let same = f.b().define("same", ty, body);
     let five = f.b().u64_lit(5);
     let called = f.p.call(same, &[five]);
-    let term = f.p.call(nat_of, &[called]);
+    let term = f.b().nat_of_u64(nat_of, called);
     let expected = f.b().nat_lit(5);
     let info = CheckInfo::default();
     let mut k = kernel(&f.p.b, &info);

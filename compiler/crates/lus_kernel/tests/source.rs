@@ -270,7 +270,7 @@ pub Sign = 0 type { pub Unsigned, pub Signed };
 pub Width = 0 type { pub W8, pub W16, pub W32, pub W64 };
 pub extern Integer: function (sign: Sign, width: Width) -> * Type;
 pub u64 = Integer(.Unsigned, .W64);
-pub extern nat: function (x: u64) -> Nat;
+pub extern nat: function (width: Width, x: Integer(.Unsigned, width)) -> Nat;
 ";
 
 /// `memory.lus`, as far as the programs go.

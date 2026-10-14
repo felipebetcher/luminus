@@ -19,7 +19,7 @@ use lus_core::arith::linear::{Linear, Unknown};
 use lus_core::arith::problem;
 use lus_core::arith::rational::Rational;
 use lus_core::ids::{DecidedId, GlobalId, Lvl, Origin, TermId};
-use lus_core::integer::{Sign, Width};
+use lus_core::integer::Sign;
 use lus_core::store::{Evidence, LexCase};
 
 use crate::reading::{Differs, From, Statement};
@@ -2434,8 +2434,7 @@ impl Translation {
 
     /// The highest value of the type of `x` when `value` computes to
     /// `nat(x)` of `machine.lus`: `pow2` of the bits of its width, less
-    /// one. A `nat` that takes no width is of a `u64`. A width that is not
-    /// closed gives no number, and no bound.
+    /// one. A width that is not closed gives no number, and no bound.
     fn machine_bound(&self, kernel: &mut Kernel, value: &Value) -> Result<Option<BigInt>, Refusal> {
         let builtins = *kernel.signature.builtins();
         let Some(nat_of_u64) = builtins.nat_of_u64 else {
@@ -2452,7 +2451,6 @@ impl Translation {
             return Ok(None);
         }
         let width = match args.as_slice() {
-            [_] => Some(Width::W64),
             [width, _] => integers::width_of(kernel, width)?,
             _ => None,
         };

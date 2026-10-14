@@ -19,7 +19,6 @@ use lus_core::eval::{Cx, eval};
 use lus_core::ids::{GlobalId, Lvl, Mark, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::nat::BigUint;
-use lus_core::signature::GlobalKind;
 use lus_core::term::Unfold;
 use lus_core::testing::Prelude;
 use lus_core::value::{Args, Env, Value};
@@ -35,7 +34,7 @@ struct Fixture {
     sub: GlobalId,
     /// `half` of the prelude.
     half: GlobalId,
-    /// `nat` of `machine.lus`, an axiom from `u64` to `Nat`.
+    /// `nat` of `machine.lus`, an axiom from an unsigned integer to `Nat`.
     nat_of: GlobalId,
     /// `pow2_64`, a definition whose body is the literal `2^64`.
     pow2_64: GlobalId,
@@ -76,19 +75,15 @@ impl Fixture {
         let mut p = Prelude::new(true);
         let nat_ty = p.nat_ty;
 
-        // extern u64: Type;
-        let sort = p.b.sort();
-        let u64_global =
-            p.b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
+        // The integers of `machine.lus`.
+        let u64_global = p.b.integers();
         let u64_ty = p.b.global(u64_global);
 
         let sub = define_sub(&mut p);
         let half = define_half(&mut p);
 
-        // axiom nat: function (x: u64) -> Nat;
-        let x = p.b.binder(Mark::Many, "x", u64_ty);
-        let ty = p.b.pi(&[x], nat_ty);
-        let nat_of = p.b.declare("nat", ty);
+        // extern nat: function (width: Width, x: Integer(.Unsigned, width)) -> Nat;
+        let nat_of = p.b.nat_of_integers(nat_ty);
 
         // pow2_64: Nat = 18446744073709551616;
         let literal = p.b.big_nat_lit(BigUint::from(1u128 << 64));
@@ -98,9 +93,8 @@ impl Fixture {
         let x = p.b.binder(Mark::Many, "x", u64_ty);
         let ty = p.b.pi(&[x], nat_ty);
         let x = p.b.binder(Mark::Many, "x", u64_ty);
-        let head = p.b.global(nat_of);
         let inner = p.b.var(0);
-        let body = p.b.app(head, &[inner]);
+        let body = p.b.nat_of_u64(nat_of, inner);
         let body = p.b.lam(&[x], body);
         let alias = p.b.define("as_nat", ty, body);
 
@@ -239,7 +233,7 @@ impl Fixture {
 
     /// `nat(x)`.
     fn nat_of(&mut self, x: TermId) -> TermId {
-        self.p.call(self.nat_of, &[x])
+        self.p.b.nat_of_u64(self.nat_of, x)
     }
 
     /// `as_nat(x)`, which unfolds to `nat(x)`.
