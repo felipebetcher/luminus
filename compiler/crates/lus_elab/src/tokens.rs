@@ -546,17 +546,7 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: usize) -> Elab<Aske
         }
         if fit_by_address(ctx, &asked) {
             let all = everything(ctx, request)?;
-            let held: Vec<Unused> = all
-                .candidates
-                .iter()
-                .filter(|one| one.used.is_none())
-                .map(|one| Unused {
-                    root: one.root,
-                    steps: one.steps.clone(),
-                    text: path_text(ctx, one.root, &one.steps),
-                    ty: one.ty.clone(),
-                })
-                .collect();
+            let held = unused_of(ctx, &all);
             // Pieces proved at the address answer, whatever is known of the
             // other candidates. Only where none does, a candidate that is
             // neither proved at the address nor apart from it stops the
@@ -573,20 +563,10 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: usize) -> Elab<Aske
         // `Device` at the address asked is in scope (`lang.md` 4.6).
         if chosen.is_empty() && is_device(ctx, &asked) {
             let all = everything(ctx, request)?;
-            let held: Vec<Unused> = all
-                .candidates
-                .iter()
-                .filter(|one| one.used.is_none())
-                .map(|one| Unused {
-                    root: one.root,
-                    steps: one.steps.clone(),
-                    text: path_text(ctx, one.root, &one.steps),
-                    ty: one.ty.clone(),
-                })
-                .collect();
+            let held = unused_of(ctx, &all);
             let none = no_token(ctx, request, &asked, &all, pass == Pass::Last);
             if let ElabError::Plain(otherwise) = none {
-                crate::memory::device_pieces(ctx, request, &asked, &held, &otherwise)?;
+                crate::memory::pieces(ctx, request, &asked, &held, &otherwise)?;
             }
         }
         if let Some((_, fit)) = doubted.first()
@@ -769,6 +749,20 @@ fn several_propositions(ctx: &mut Ctx, request: &Request, found: &[&Candidate]) 
             Data::List(texts.into_iter().map(Data::Str).collect()),
         ),
     )
+}
+
+/// The candidates of a scan that were not used.
+fn unused_of(ctx: &Ctx, scan: &Scan) -> Vec<Unused> {
+    scan.candidates
+        .iter()
+        .filter(|one| one.used.is_none())
+        .map(|one| Unused {
+            root: one.root,
+            steps: one.steps.clone(),
+            text: path_text(ctx, one.root, &one.steps),
+            ty: one.ty.clone(),
+        })
+        .collect()
 }
 
 /// Whether a request is for a `Device`.

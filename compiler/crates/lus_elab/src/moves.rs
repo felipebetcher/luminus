@@ -116,40 +116,19 @@ pub enum Kind {
         /// What the search under the cases found.
         plan: std::rc::Rc<crate::cases::Plan>,
     },
-    /// The access to a record is cut into its shell and one access for each
-    /// field in the program (`lang.md` 2.10). `to` is the address that is
-    /// asked, where the token is only proved to be at it.
+    /// A token at a record is cut by field: an access into its shell and
+    /// one access for each field in the program (`lang.md` 2.10), a
+    /// `Device` into the `Device` of each field in the program (4.6). `to`
+    /// is the address that is asked, where the token is only proved to be
+    /// at it.
     Cut {
-        /// The access to the record.
+        /// The token at the record.
         token: Token,
         /// The address of the record as the request writes it.
         to: Option<Value>,
     },
-    /// The access to a record is mended from its shell and its fields.
-    Mend {
-        /// The shell.
-        shell: Token,
-        /// The content that is asked, where the request fixes it.
-        asked: Option<Value>,
-        /// Where it does not, the parameters the type of the cell leaves
-        /// out that the request fixes, in order.
-        params: Vec<Option<Value>>,
-    },
-    /// The `Device` of a record is cut into the `Device` of each field in
-    /// the program (`lang.md` 4.6). `to` is the address that is asked,
-    /// where the token is only proved to be at it.
-    CutDevice {
-        /// The `Device` of the record.
-        token: Token,
-        /// The address of the record as the request writes it.
-        to: Option<Value>,
-    },
-    /// The `Device` of the record at an address is mended from the
-    /// `Device`s of its fields.
-    MendDevice {
-        /// The address of the record.
-        at: Value,
-    },
+    /// A token at a record is mended from the tokens of its fields.
+    Mend(Mended),
     /// An access is split into two halves of what it is (`lang.md` 4.6):
     /// two requests of any part of it, in one call, take a half each.
     Halve {
@@ -251,12 +230,115 @@ pub enum Kind {
     },
 }
 
+/// What a mend by field makes, and where it starts from.
+#[derive(Clone)]
+pub enum Mended {
+    /// The access to a record, from its shell.
+    Access {
+        /// The shell.
+        shell: Token,
+        /// The content that is asked, where the request fixes it.
+        asked: Option<Value>,
+        /// Where it does not, the parameters the type of the cell leaves
+        /// out that the request fixes, in order.
+        params: Vec<Option<Value>>,
+    },
+    /// The `Device` of the record at an address. A `Device` has no content,
+    /// so it has no shell.
+    Device {
+        /// The address of the record.
+        at: Value,
+    },
+}
+
+/// The former of a token a cut by field takes apart and a mend by field
+/// makes (`lang.md` 2.10 and 4.6).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Taken {
+    /// `Access(T, at, content, part)`.
+    Access,
+    /// `Device(T, at, part)`: it has no content.
+    Device,
+}
+
+impl Taken {
+    /// The declared former, when it is declared.
+    fn former(self, ctx: &Ctx) -> Option<lus_core::ids::GlobalId> {
+        let builtins = ctx.cx().signature().builtins();
+        match self {
+            Taken::Access => builtins.access,
+            Taken::Device => builtins.device,
+        }
+    }
+
+    /// How many arguments its type has.
+    fn arity(self) -> usize {
+        match self {
+            Taken::Access => 4,
+            Taken::Device => 3,
+        }
+    }
+
+    /// How a message names it at an address, and the name of the token a
+    /// mend makes.
+    fn what(self) -> &'static str {
+        match self {
+            Taken::Access => "access",
+            Taken::Device => "device",
+        }
+    }
+}
+
+/// A token at a record, read off its type: its former, the type of the
+/// record, its address, its content (none for a `Device`) and its part.
+pub struct AtRecord {
+    /// The former.
+    pub taken: Taken,
+    /// The type of the record.
+    pub cell: Value,
+    /// The address of the record.
+    pub at: Value,
+    /// The content, for an access.
+    pub content: Option<Value>,
+    /// The part.
+    pub part: Value,
+}
+
+/// The token at a record a type is, when it is an `Access` or a `Device`.
+pub fn at_record(ctx: &mut Ctx, ty: &Value) -> Elab<Option<AtRecord>> {
+    for taken in [Taken::Access, Taken::Device] {
+        let Some(former) = taken.former(ctx) else {
+            continue;
+        };
+        let Some(args) = arguments_of(ctx, ty, former, taken.arity())? else {
+            continue;
+        };
+        return Ok(match args.as_slice() {
+            [cell, at, content, part] => Some(AtRecord {
+                taken,
+                cell: cell.clone(),
+                at: at.clone(),
+                content: Some(content.clone()),
+                part: part.clone(),
+            }),
+            [cell, at, part] => Some(AtRecord {
+                taken,
+                cell: cell.clone(),
+                at: at.clone(),
+                content: None,
+                part: part.clone(),
+            }),
+            _ => None,
+        });
+    }
+    Ok(None)
+}
+
 impl Move {
     /// The tokens the move names.
     fn tokens(&self) -> Vec<&Token> {
         match &self.kind {
             Kind::Cut { token, .. }
-            | Kind::CutDevice { token, .. }
             | Kind::Halve { token }
             | Kind::Split { token, .. }
             | Kind::Spread { token }
@@ -268,9 +350,9 @@ impl Move {
             | Kind::AsValue { token, .. } => {
                 vec![token]
             }
-            Kind::MendArray { .. } | Kind::MendDevice { .. } => Vec::new(),
+            Kind::MendArray { .. } | Kind::Mend(Mended::Device { .. }) => Vec::new(),
             Kind::Case { plan } => plan.tokens.iter().collect(),
-            Kind::Mend { shell, .. } => vec![shell],
+            Kind::Mend(Mended::Access { shell, .. }) => vec![shell],
             Kind::Thaw { frozen } => vec![frozen],
             Kind::Join { left, right } | Kind::Pair { left, right, .. } => vec![left, right],
         }
@@ -405,7 +487,7 @@ fn moved(ctx: &mut Ctx, made: Move, expected: &Value, body: Rest<'_>, moves: u32
     }
     crate::memory::pieces_changed(ctx, &cut);
     let mut again = |ctx: &mut Ctx| retried_at(ctx, expected, &mut *body, moves);
-    if !matches!(made.kind, Kind::Mend { .. }) || moves >= MAX_MOVES {
+    if !matches!(made.kind, Kind::Mend(_)) || moves >= MAX_MOVES {
         return make(ctx, &made, expected, &mut again);
     }
     let checkpoint = ctx.checkpoint();
@@ -446,13 +528,7 @@ fn write_move(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> E
     match &made.kind {
         Kind::Case { plan } => crate::cases::split_by_case(ctx, made, plan, expected, body),
         Kind::Cut { token, to } => cut(ctx, made, token, to.as_ref(), expected, body),
-        Kind::Mend {
-            shell,
-            asked,
-            params,
-        } => mend(ctx, made, shell, (asked.as_ref(), params), expected, body),
-        Kind::CutDevice { token, to } => cut_device(ctx, made, token, to.as_ref(), expected, body),
-        Kind::MendDevice { at } => mend_device(ctx, made, at, 0, body),
+        Kind::Mend(mended) => mend(ctx, made, mended, 0, expected, body),
         Kind::Halve { token } => split(ctx, made, token, None, expected, body),
         Kind::Split { token, part, rest } => {
             split(ctx, made, token, Some((part, rest)), expected, body)
@@ -649,12 +725,14 @@ fn content_variable(ctx: &mut Ctx, content: &Value) -> Elab<Option<(Lvl, Value, 
     Ok((!refines).then_some((level, ty, ctor)))
 }
 
-/// The cut of the access to a record by field (`Form::Cut`), around what
-/// `body` makes: the shell, one access for each field in the program and
-/// each `tracked` field of the content come into scope with no name
-/// (`lang.md` 2.10). A content that is a variable is taken apart first, in a
-/// pattern binding the checker writes: from there on its fields are what
-/// the cells hold.
+/// The cut by field of a token at a record (`Form::Cut`), around what
+/// `body` makes. Of an access, the shell, one access for each field in the
+/// program and each `tracked` field of the content come into scope with no
+/// name (`lang.md` 2.10); a content that is a variable is taken apart
+/// first, in a pattern binding the checker writes: from there on its fields
+/// are what the cells hold. Of a `Device`, the `Device` of each field in
+/// the program, at the part of the one that is cut (4.6): it has no
+/// content, so there is no shell.
 fn cut(
     ctx: &mut Ctx,
     made: &Move,
@@ -663,28 +741,23 @@ fn cut(
     expected: &Value,
     body: Rest<'_>,
 ) -> Elab<TermId> {
-    let builtins = *ctx.cx().signature().builtins();
-    let Some(access) = builtins.access else {
-        return Err(made.error());
-    };
     let origin = made.at;
     let loc = ctx.loc(origin);
     let (path, _, mut ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
-    let Some(args) = arguments_of(ctx, &ty, access, 4)? else {
+    let Some(record) = at_record(ctx, &ty)? else {
         return Err(made.error());
     };
-    let [cell, at, content, _] = args.as_slice() else {
-        return Err(made.error());
-    };
-    match record_ctor(ctx, cell)? {
+    match record_ctor(ctx, &record.cell)? {
         None => return Err(made.error()),
         Some(Some((_, false))) => {
-            let asked = to.unwrap_or(at);
-            return Err(not_visible(ctx, made, cell, asked, "by field"));
+            let asked = to.unwrap_or(&record.at);
+            return Err(not_visible(ctx, made, &record.cell, asked, "by field"));
         }
         Some(_) => {}
     }
-    if let Some((level, var_ty, ctor)) = content_variable(ctx, content)? {
+    if let Some(content) = &record.content
+        && let Some((level, var_ty, ctor)) = content_variable(ctx, content)?
+    {
         let term = crate::memory::var(ctx, level, origin)?;
         let text = ctx
             .local_at(level)
@@ -701,9 +774,9 @@ fn cut(
     }
     let mut term = path;
     if let Some(to) = to {
-        let at_ty = crate::memory::ref_of(ctx, cell.clone())?;
+        let at_ty = crate::memory::ref_of(ctx, record.cell.clone())?;
         let crate::memory::Same::Proved(proof) =
-            crate::memory::same_address(ctx, to, at, &at_ty, origin)?
+            crate::memory::same_address(ctx, to, &record.at, &at_ty, origin)?
         else {
             return Err(made.error());
         };
@@ -715,102 +788,39 @@ fn cut(
         term = cast;
         ty = cast_ty;
     }
-    let place = match arguments_of(ctx, &ty, access, 4)?
-        .as_deref()
-        .and_then(|args| args.get(1))
-    {
-        Some(at) => address_text(ctx, at),
-        None => String::new(),
+    let Some(record) = at_record(ctx, &ty)? else {
+        return Err(made.error());
     };
+    let place = address_text(ctx, &record.at);
+    let parts = (&record.cell, &record.at, &record.part);
+    let mut labels = Vec::new();
+    if record.content.is_some() {
+        labels.push(format!("the shell of {place}"));
+    }
+    match (
+        pieces_of(ctx, made, parts, record.content.as_ref())?,
+        &record.content,
+    ) {
+        (Ok(pieces), _) => labels.extend(
+            pieces
+                .iter()
+                .map(|one| format!("{place}.{}", ctx.text_of(one.name))),
+        ),
+        (Err(Refused::HoldsNoPart(field)), Some(content)) => {
+            return Err(holds_no_part(
+                ctx,
+                made,
+                &record.cell,
+                content,
+                field,
+                &place,
+            ));
+        }
+        (Err(_), _) => return Err(made.error()),
+    }
     let form = Form::Cut(term);
-    let cut_ty = match form_type_owing(ctx, form)? {
-        Ok(found) => found,
-        Err((Refused::HoldsNoPart(field), _)) => {
-            return Err(holds_no_part(ctx, made, cell, content, field, &place));
-        }
-        Err(_) => return Err(made.error()),
-    };
-    crate::tokens::used_by(ctx, path, loc, CUT);
-    let form = ctx.cx_mut().store_mut().add_form(form);
-    let value = ctx.add(Term::Form(form), origin);
-    let labels = piece_labels(ctx, &cut_ty, &place)?;
-    let name = ctx.made_name(&format!("{place}.cut"));
-    with_tuple(
-        ctx,
-        (value, cut_ty),
-        name,
-        origin,
-        expected,
-        Some(&labels),
-        &mut |ctx, _| body(ctx),
-    )
-}
-
-/// The cut of the `Device` of a record by field (`Form::Cut`), around what
-/// `body` makes: the `Device` of each field in the program comes into scope
-/// with no name, at the part of the one that is cut (`lang.md` 4.6). A
-/// `Device` has no content, so there is no shell.
-fn cut_device(
-    ctx: &mut Ctx,
-    made: &Move,
-    token: &Token,
-    to: Option<&Value>,
-    expected: &Value,
-    body: Rest<'_>,
-) -> Elab<TermId> {
-    let Some(device) = ctx.cx().signature().builtins().device else {
+    let Ok(cut_ty) = form_type_owing(ctx, form)? else {
         return Err(made.error());
-    };
-    let origin = made.at;
-    let loc = ctx.loc(origin);
-    let (path, _, mut ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
-    let Some(args) = arguments_of(ctx, &ty, device, 3)? else {
-        return Err(made.error());
-    };
-    let [cell, at, _] = args.as_slice() else {
-        return Err(made.error());
-    };
-    match record_ctor(ctx, cell)? {
-        None => return Err(made.error()),
-        Some(Some((_, false))) => {
-            let asked = to.unwrap_or(at);
-            return Err(not_visible(ctx, made, cell, asked, "by field"));
-        }
-        Some(_) => {}
-    }
-    let mut term = path;
-    let mut place = address_text(ctx, at);
-    if let Some(to) = to {
-        let at_ty = crate::memory::ref_of(ctx, cell.clone())?;
-        let crate::memory::Same::Proved(proof) =
-            crate::memory::same_address(ctx, to, at, &at_ty, origin)?
-        else {
-            return Err(made.error());
-        };
-        let Some((cast, cast_ty)) =
-            crate::equal_types::cast_along(ctx, origin, term, &ty, (1, to), proof)?
-        else {
-            return Err(made.error());
-        };
-        term = cast;
-        ty = cast_ty;
-        place = address_text(ctx, to);
-    }
-    let labels: Vec<String> = {
-        let mut locals = ctx.scope_locals();
-        let (cx, levels) = ctx.core_mut();
-        match lus_core::check::tokens::device_pieces(cx, levels, &mut locals, &ty, 0) {
-            Ok(pieces) => pieces,
-            Err(_) => return Err(made.error()),
-        }
-    }
-    .into_iter()
-    .map(|(_, name, _)| format!("{place}.{}", ctx.text_of(name)))
-    .collect();
-    let form = Form::Cut(term);
-    let cut_ty = match form_type_owing(ctx, form)? {
-        Ok(found) => found,
-        Err(_) => return Err(made.error()),
     };
     crate::tokens::used_by(ctx, path, loc, CUT);
     let form = ctx.cx_mut().store_mut().add_form(form);
@@ -825,173 +835,23 @@ fn cut_device(
         Some(&labels),
         &mut |ctx, _| body(ctx),
     )
-}
-
-/// The unused `Device` in scope whose address is `at`, by conversion, with
-/// its part.
-fn device_at(ctx: &mut Ctx, at: &Value) -> Elab<Option<(Unused, Value)>> {
-    let Some(device) = ctx.cx().signature().builtins().device else {
-        return Ok(None);
-    };
-    for token in crate::tokens::unused(ctx)? {
-        let Some(args) = arguments_of(ctx, &token.ty, device, 3)? else {
-            continue;
-        };
-        let [_, address, part] = args.as_slice() else {
-            continue;
-        };
-        if crate::call::converts_as_is(ctx, address, at)? {
-            return Ok(Some((token, part.clone())));
-        }
-    }
-    Ok(None)
 }
 
 /// Whether an unused `Device` in scope is at the address of a field of the
 /// record at `at`, at any depth: the record was cut.
 fn device_inside(ctx: &mut Ctx, at: &Value) -> Elab<bool> {
-    let Some(device) = ctx.cx().signature().builtins().device else {
+    let Some(device) = Taken::Device.former(ctx) else {
         return Ok(false);
     };
+    let mut addresses = Vec::new();
     for token in crate::tokens::unused(ctx)? {
-        let Some(args) = arguments_of(ctx, &token.ty, device, 3)? else {
-            continue;
-        };
-        let Some(address) = args.get(1) else {
-            continue;
-        };
-        let mut base = crate::memory::field_base(&ctx.force(address)?);
-        while let Some(record) = base {
-            let record = ctx.force(&record)?;
-            if crate::call::converts_as_is(ctx, &record, at)? {
-                return Ok(true);
-            }
-            base = crate::memory::field_base(&record);
+        if let Some(args) = arguments_of(ctx, &token.ty, device, 3)?
+            && let Some(address) = args.get(1)
+        {
+            addresses.push(address.clone());
         }
     }
-    Ok(false)
-}
-
-/// The mend of the `Device` of the record at `at` from the `Device`s of its
-/// fields (`Form::Mend`), around what `body` makes (`lang.md` 4.6). A field
-/// that is a record that was cut is mended first. Every field is given at
-/// one part, which is the part of what is mended.
-fn mend_device(
-    ctx: &mut Ctx,
-    made: &Move,
-    at: &Value,
-    nested: u32,
-    body: Rest<'_>,
-) -> Elab<TermId> {
-    let Some(device) = ctx.cx().signature().builtins().device else {
-        return Err(made.error());
-    };
-    if nested >= MAX_MENDS {
-        return Err(made.error());
-    }
-    let origin = made.at;
-    let loc = ctx.loc(origin);
-    let at_ty = type_of(ctx, at)?;
-    let Some(cell) = crate::memory::pointee(ctx, &at_ty)? else {
-        return Err(made.error());
-    };
-    let place = address_text(ctx, at);
-    match record_ctor(ctx, &cell)? {
-        None => return Err(made.error()),
-        Some(Some((_, false))) => return Err(not_visible(ctx, made, &cell, at, "whole")),
-        Some(_) => {}
-    }
-    // The addresses of the fields do not depend on the part.
-    let whole = applied(
-        ctx,
-        device,
-        vec![cell, at.clone(), lus_core::check::tokens::whole()],
-    )?;
-    let pieces = {
-        let mut locals = ctx.scope_locals();
-        let (cx, levels) = ctx.core_mut();
-        match lus_core::check::tokens::device_pieces(cx, levels, &mut locals, &whole, 0) {
-            Ok(pieces) => pieces,
-            Err(_) => return Err(made.error()),
-        }
-    };
-    let mut parts = Vec::with_capacity(pieces.len());
-    for (_, name, ty) in &pieces {
-        let Some(args) = arguments_of(ctx, ty, device, 3)? else {
-            return Err(ElabError::Core(CoreError::Malformed));
-        };
-        let Some(address) = args.get(1) else {
-            return Err(ElabError::Core(CoreError::Malformed));
-        };
-        if let Some((token, _)) = device_at(ctx, address)? {
-            let (path, _, _) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
-            parts.push(path);
-            continue;
-        }
-        if device_inside(ctx, address)? {
-            let inner = address.clone();
-            let next = nested.saturating_add(1);
-            return mend_device(ctx, made, &inner, next, &mut |ctx| {
-                mend_device(ctx, made, at, next, &mut *body)
-            });
-        }
-        let binder = &made.binder;
-        let field = ctx.text_of(*name);
-        let went = crate::tokens::went_at(ctx, device, address)?;
-        let why = match went.is_empty() {
-            true => format!("no `Device` of `{place}.{field}` is in scope"),
-            false => went.join(", "),
-        };
-        return Err(ElabError::of(
-            Diagnostic::new(
-                codes::NO_ACCESS_HERE,
-                loc,
-                format!("`{binder}` asks `{place}` whole, and a field of it is not here: {why}"),
-            )
-            .with_data("binder", Data::str(binder)),
-        ));
-    }
-    let at_term = ctx.quote(at)?;
-    let range = ctx.cx_mut().store_mut().add_terms(&parts);
-    let form = Form::Mend(at_term, range);
-    let mended = match form_type_owing(ctx, form)? {
-        Ok(found) => found,
-        Err(_) => return Err(made.error()),
-    };
-    for path in parts {
-        crate::tokens::used_by(ctx, path, loc, MEND);
-    }
-    let form = ctx.cx_mut().store_mut().add_form(form);
-    let value = ctx.add(Term::Form(form), origin);
-    let here = ctx.locals_len();
-    let name = ctx.made_name(&format!("{place}.device"));
-    let ty = ctx.quote(&mended)?;
-    ctx.push_bound(None, name, mended, None);
-    let rest = body(ctx);
-    ctx.truncate_locals(here);
-    Ok(binding(ctx, name, ty, Written::None, value, rest?, origin))
-}
-
-/// How a message names each thing a cut gives: the shell of the record,
-/// and each field as the path to it.
-fn piece_labels(ctx: &mut Ctx, cut_ty: &Value, place: &str) -> Elab<Vec<String>> {
-    let Value::TupleTy(closure, _) = ctx.force(cut_ty)? else {
-        return Err(ElabError::Core(CoreError::Malformed));
-    };
-    let binders = ctx
-        .cx()
-        .store()
-        .telescope(closure.telescope)
-        .ok_or(CoreError::BadId)?
-        .to_vec();
-    Ok(binders
-        .iter()
-        .enumerate()
-        .map(|(at, binder)| match at {
-            0 => format!("the shell of {place}"),
-            _ => format!("{place}.{}", ctx.text_of(binder.name)),
-        })
-        .collect())
+    crate::memory::field_of_any(ctx, &addresses, at)
 }
 
 /// LUS4019: a content that holds a token with no part is not cut below
@@ -1028,33 +888,51 @@ fn holds_no_part(
     )
 }
 
-/// What the cut of an access to the record at `at`, holding `content`,
-/// gives for each field, or why it is not cut.
+/// What the cut of a token at the record at `at` gives for each field, or
+/// why it is not cut: of an access holding `content`, or of a `Device`
+/// where `content` is `None`. A `Device` gives the `Device` of the cell of
+/// each field in the program and nothing else, and a record with none is
+/// not cut: `made` fails.
 fn pieces_of(
     ctx: &mut Ctx,
+    made: &Move,
     (cell, at, part): (&Value, &Value, &Value),
-    content: &Value,
+    content: Option<&Value>,
 ) -> Elab<Result<Vec<CutPiece>, Refused>> {
-    let access = ctx
-        .cx()
-        .signature()
-        .builtins()
-        .access
-        .ok_or(ElabError::Core(CoreError::BadId))?;
-    let whole = applied(
-        ctx,
-        access,
-        vec![cell.clone(), at.clone(), content.clone(), part.clone()],
-    )?;
+    let taken = match content {
+        Some(_) => Taken::Access,
+        None => Taken::Device,
+    };
+    let former = taken.former(ctx).ok_or(ElabError::Core(CoreError::BadId))?;
+    let args = match content {
+        Some(content) => vec![cell.clone(), at.clone(), content.clone(), part.clone()],
+        None => vec![cell.clone(), at.clone(), part.clone()],
+    };
+    let whole = applied(ctx, former, args)?;
     let mut locals = ctx.scope_locals();
     let (cx, levels) = ctx.core_mut();
-    Ok(lus_core::check::tokens::cut_pieces(
-        cx,
-        levels,
-        &mut locals,
-        &whole,
-        0,
-    )?)
+    if content.is_some() {
+        return Ok(lus_core::check::tokens::cut_pieces(
+            cx,
+            levels,
+            &mut locals,
+            &whole,
+            0,
+        )?);
+    }
+    match lus_core::check::tokens::device_pieces(cx, levels, &mut locals, &whole, 0) {
+        Ok(pieces) => Ok(Ok(pieces
+            .into_iter()
+            .map(|(field, name, ty)| CutPiece {
+                field,
+                name,
+                ty,
+                cell: true,
+                left_out: 0,
+            })
+            .collect())),
+        Err(_) => Err(made.error()),
+    }
 }
 
 /// What stands for one piece of a mend, or why nothing does.
@@ -1063,7 +941,7 @@ enum Part {
     Found(TermId, TermId),
     /// The cell of that field is itself a record that was cut: it is mended
     /// first.
-    Inner(Token),
+    Inner(Mended),
     /// The cell of that field holds a content of class `*` where it is
     /// asked empty: it is forgotten first.
     Forget(Unused),
@@ -1074,15 +952,15 @@ enum Part {
     Differs(String, String, String),
 }
 
-/// The unused token of a declared former whose address is `at`, by
-/// conversion.
+/// The unused token of a declared former of `arity` arguments whose
+/// address is `at`, by conversion.
 fn token_at(
     ctx: &mut Ctx,
-    former: lus_core::ids::GlobalId,
+    (former, arity): (lus_core::ids::GlobalId, usize),
     at: &Value,
 ) -> Elab<Option<(Unused, Vec<Value>)>> {
     for token in crate::tokens::unused(ctx)? {
-        let Some(args) = arguments_of(ctx, &token.ty, former, 4)? else {
+        let Some(args) = arguments_of(ctx, &token.ty, former, arity)? else {
             continue;
         };
         let Some(address) = args.get(1) else {
@@ -1095,14 +973,19 @@ fn token_at(
     Ok(None)
 }
 
-/// The token in scope that is one piece of a mend to some content: the
-/// access to the cell of a field, whose content is the one the record has
-/// there, by conversion and then by a proof the token is cast along; or the
-/// token a `tracked` field is, found as a request is (`lang.md` 2.10).
-/// `empty` is true where the record is asked `.Uninit`.
-fn piece(ctx: &mut Ctx, made: &Move, piece: &CutPiece, place: &str, empty: bool) -> Elab<Part> {
-    let builtins = *ctx.cx().signature().builtins();
-    let (Some(access), Some(shell)) = (builtins.access, builtins.shell) else {
+/// The token in scope that is one piece of a mend of a token of `taken`:
+/// the token at the cell of a field, of an access whose content is the one
+/// the record has there, by conversion and then by a proof the token is
+/// cast along; or the token a `tracked` field is, found as a request is
+/// (`lang.md` 2.10). `empty` is true where the record is asked `.Uninit`.
+fn piece(
+    ctx: &mut Ctx,
+    made: &Move,
+    (taken, piece): (Taken, &CutPiece),
+    place: &str,
+    empty: bool,
+) -> Elab<Part> {
+    let Some(former) = taken.former(ctx) else {
         return Err(made.error());
     };
     let origin = made.at;
@@ -1121,26 +1004,43 @@ fn piece(ctx: &mut Ctx, made: &Move, piece: &CutPiece, place: &str, empty: bool)
             },
         );
     }
-    let Some(wanted) = arguments_of(ctx, &piece.ty, access, 4)? else {
+    let Some(wanted) = arguments_of(ctx, &piece.ty, former, taken.arity())? else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
-    let [cell, at, content, _] = wanted.as_slice() else {
+    let Some(at) = wanted.get(1) else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
-    let Some((token, args)) = token_at(ctx, access, at)? else {
-        if let Some((inner, _)) = token_at(ctx, shell, at)? {
-            return Ok(Part::Inner(Token::of(&inner)));
+    let Some((token, args)) = token_at(ctx, (former, taken.arity()), at)? else {
+        // A record that was cut is mended first: the shell of its access is
+        // at its address, or the `Device` of a field of it is in scope.
+        let inner = match taken {
+            Taken::Access => {
+                let Some(shell) = ctx.cx().signature().builtins().shell else {
+                    return Err(made.error());
+                };
+                token_at(ctx, (shell, 4), at)?.map(|(inner, _)| Mended::Access {
+                    shell: Token::of(&inner),
+                    asked: None,
+                    params: Vec::new(),
+                })
+            }
+            Taken::Device => device_inside(ctx, at)?.then(|| Mended::Device { at: at.clone() }),
+        };
+        if let Some(inner) = inner {
+            return Ok(Part::Inner(inner));
         }
-        let went = crate::tokens::went_at(ctx, access, at)?;
-        return Ok(Part::Gone(match went.is_empty() {
-            true => format!("no access to `{text}` is in scope"),
-            false => went.join(", "),
+        let went = crate::tokens::went_at(ctx, former, at)?;
+        return Ok(Part::Gone(match (went.is_empty(), taken) {
+            (true, Taken::Access) => format!("no access to `{text}` is in scope"),
+            (true, Taken::Device) => format!("no `Device` of `{text}` is in scope"),
+            (false, _) => went.join(", "),
         }));
     };
-    let Some(has) = args.get(2) else {
-        return Err(ElabError::Core(CoreError::Malformed));
-    };
     let (path, _, ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
+    // A `Device` has no content to hold.
+    let ([cell, _, content, _], Some(has)) = (wanted.as_slice(), args.get(2)) else {
+        return Ok(Part::Found(path, path));
+    };
     let held = crate::ctx::Ctx::force(ctx, has)?;
     if empty
         && held_value(ctx, &held)?.is_some()
@@ -1165,16 +1065,19 @@ fn piece(ctx: &mut Ctx, made: &Move, piece: &CutPiece, place: &str, empty: bool)
     )
 }
 
-/// Whether every piece of a mend to this content is in scope as it stands:
-/// each field holds what the content has there (`lang.md` 2.10). Nothing is
-/// taken.
+/// Whether every piece of a mend of an access to this content is in scope
+/// as it stands: each field holds what the content has there (`lang.md`
+/// 2.10). Nothing is taken.
 fn holds_every_piece(ctx: &mut Ctx, made: &Move, pieces: &[CutPiece], place: &str) -> Elab<bool> {
     let checkpoint = ctx.checkpoint();
     let uses = ctx.token_uses().len();
     let mut all = true;
     for one in pieces {
         let found = match one.cell {
-            true => matches!(piece(ctx, made, one, place, false), Ok(Part::Found(..))),
+            true => matches!(
+                piece(ctx, made, (Taken::Access, one), place, false),
+                Ok(Part::Found(..))
+            ),
             false => crate::tokens::holds(ctx, &one.ty)?,
         };
         if !found {
@@ -1188,125 +1091,106 @@ fn holds_every_piece(ctx: &mut Ctx, made: &Move, pieces: &[CutPiece], place: &st
     Ok(all)
 }
 
-/// The mend of the access to a record from its shell and its fields
-/// (`Form::Mend`), around what `body` makes (`lang.md` 2.10).
-///
-/// Which content the record is mended to: the one that is asked, where the
-/// request fixes it; otherwise the content of the shell, where each field
-/// holds what that content has; otherwise the constructor applied to the
-/// fields as they are, with its erased fields found or decided. A mend to
-/// another content than the shell has asks part 1. `params` are the
-/// parameters the type of the cell leaves out, where the request fixes them
-/// and not the content: the constructor is applied at those.
+/// The mend by field of a token at a record (`Form::Mend`), around what
+/// `body` makes: an access from its shell and its fields (`lang.md` 2.10),
+/// a `Device` from the `Device`s of its fields, each at one part, which is
+/// the part of what is mended (4.6). A field that is a record that was cut
+/// is mended first; `nested` counts how deep.
 fn mend(
     ctx: &mut Ctx,
     made: &Move,
-    shell: &Token,
-    (asked, params): (Option<&Value>, &[Option<Value>]),
+    mended: &Mended,
+    nested: u32,
     expected: &Value,
     body: Rest<'_>,
 ) -> Elab<TermId> {
-    let builtins = *ctx.cx().signature().builtins();
-    let Some(shell_former) = builtins.shell else {
+    if nested >= MAX_MENDS {
         return Err(made.error());
-    };
+    }
     let origin = made.at;
     let loc = ctx.loc(origin);
-    let (shell_term, _, shell_ty) = crate::tokens::at_path(ctx, shell.root, &shell.steps, origin)?;
-    let Some(args) = arguments_of(ctx, &shell_ty, shell_former, 4)? else {
-        return Err(made.error());
-    };
-    let [cell, at, held, part] = args.as_slice() else {
-        return Err(made.error());
-    };
-    let place = address_text(ctx, at);
-    let ctor = match record_ctor(ctx, cell)? {
-        None => return Err(made.error()),
-        Some(Some((_, false))) => return Err(not_visible(ctx, made, cell, at, "whole")),
-        Some(found) => found.map(|(ctor, _)| ctor),
-    };
-    let record = (cell, at, part);
-    // The content the record is mended to, and the tokens that building it
-    // took, by the number of their field.
-    let mut built: Vec<(u32, TermId)> = Vec::new();
-    let target = match asked {
-        Some(asked) => at_cell_type(ctx, cell, asked)?,
-        None => {
-            // A request that fixes a parameter the type of the cell leaves
-            // out to another value than the shell has asks another content.
-            let others = asks_other_params(ctx, cell, held, params)?;
-            if others && !is_whole(ctx, part)? {
-                return Err(another_content(ctx, made, &place, part));
-            }
-            let as_cut = !others
-                && match pieces_of(ctx, record, held)? {
-                    Ok(pieces) => holds_every_piece(ctx, made, &pieces, &place)?,
-                    Err(_) => false,
-                };
-            match as_cut {
-                true => match packed_as_asked(ctx, record, held, params)? {
-                    Some(packed) => packed,
-                    None => held.clone(),
-                },
-                false => {
-                    let empty = builtins
-                        .uninit
-                        .map(|uninit| Value::Ctor(uninit, std::rc::Rc::from(vec![cell.clone()])))
-                        .ok_or(ElabError::Core(CoreError::BadId))?;
-                    let cells = match pieces_of(ctx, record, &empty)? {
-                        Ok(cells) => cells,
-                        Err(_) => return Err(made.error()),
-                    };
-                    match as_they_are(ctx, made, (cell, ctor), &cells, (&place, params))? {
-                        Built::Empty => empty,
-                        Built::Full(content, tokens) => {
-                            built = tokens;
-                            content
-                        }
-                        Built::Before(first) => {
-                            return before(
-                                ctx,
-                                made,
-                                first,
-                                shell,
-                                (asked, params),
-                                expected,
-                                body,
-                            );
-                        }
-                    }
-                }
-            }
+    let (taken, shell, cell, at, part) = match mended {
+        Mended::Access { shell, .. } => {
+            let Some(shell_former) = ctx.cx().signature().builtins().shell else {
+                return Err(made.error());
+            };
+            let (shell_term, _, shell_ty) =
+                crate::tokens::at_path(ctx, shell.root, &shell.steps, origin)?;
+            let Some(args) = arguments_of(ctx, &shell_ty, shell_former, 4)? else {
+                return Err(made.error());
+            };
+            let [cell, at, held, part] = args.as_slice() else {
+                return Err(made.error());
+            };
+            let shell = Some((shell_term, held.clone()));
+            (Taken::Access, shell, cell.clone(), at.clone(), part.clone())
+        }
+        Mended::Device { at } => {
+            let at_ty = type_of(ctx, at)?;
+            let Some(cell) = crate::memory::pointee(ctx, &at_ty)? else {
+                return Err(made.error());
+            };
+            // The addresses of the fields do not depend on the part.
+            let part = lus_core::check::tokens::whole();
+            (Taken::Device, None, cell, at.clone(), part)
         }
     };
-    let same = crate::call::converts_as_is(ctx, &target, held)?;
-    if !same && !is_whole(ctx, part)? {
-        return Err(another_content(ctx, made, &place, part));
+    let place = address_text(ctx, &at);
+    let ctor = match record_ctor(ctx, &cell)? {
+        None => return Err(made.error()),
+        Some(Some((_, false))) => return Err(not_visible(ctx, made, &cell, &at, "whole")),
+        Some(found) => found.map(|(ctor, _)| ctor),
+    };
+    let record = (&cell, &at, &part);
+    // The content an access is mended to, and the tokens that building it
+    // took, by the number of their field.
+    let mut built: Vec<(u32, TermId)> = Vec::new();
+    let mut target = None;
+    if let (Some((_, held)), Mended::Access { asked, params, .. }) = (&shell, mended) {
+        let found = match asked {
+            Some(asked) => Ok((at_cell_type(ctx, &cell, asked)?, Vec::new())),
+            None => mended_content(ctx, made, (record, ctor), held, (&place, params))?,
+        };
+        let content = match found {
+            Ok((content, tokens)) => {
+                built = tokens;
+                content
+            }
+            Err(first) => return before(ctx, made, first, mended, nested, expected, body),
+        };
+        let same = crate::call::converts_as_is(ctx, &content, held)?;
+        if !same && !is_whole(ctx, &part)? {
+            return Err(another_content(ctx, made, &place, &part));
+        }
+        target = Some(content);
     }
-    let pieces = match pieces_of(ctx, record, &target)? {
+    let pieces = match pieces_of(ctx, made, record, target.as_ref())? {
         Ok(pieces) => pieces,
         Err(_) => return Err(made.error()),
     };
-    let empty = is_uninit(ctx, &target)?;
-    let mut parts = vec![shell_term];
-    let mut taken = vec![shell_term];
+    let empty = match &target {
+        Some(target) => is_uninit(ctx, target)?,
+        None => false,
+    };
+    let mut parts: Vec<TermId> = shell.iter().map(|(term, _)| *term).collect();
+    let mut taken_paths = parts.clone();
     for one in &pieces {
         if let Some((_, term)) = built.iter().find(|(field, _)| *field == one.field) {
             parts.push(*term);
             continue;
         }
-        match piece(ctx, made, one, &place, empty)? {
+        match piece(ctx, made, (taken, one), &place, empty)? {
             Part::Found(term, path) => {
                 parts.push(term);
-                taken.push(path);
+                taken_paths.push(path);
             }
             Part::Inner(inner) => {
                 let first = First::Mend(inner);
-                return before(ctx, made, first, shell, (asked, params), expected, body);
+                return before(ctx, made, first, mended, nested, expected, body);
             }
             Part::Forget(token) => {
                 let first = First::Forget(token);
-                return before(ctx, made, first, shell, (asked, params), expected, body);
+                return before(ctx, made, first, mended, nested, expected, body);
             }
             Part::Gone(why) => {
                 let binder = &made.binder;
@@ -1338,25 +1222,84 @@ fn mend(
             }
         }
     }
-    let content = ctx.quote(&target)?;
-    let range = ctx.cx_mut().store_mut().add_terms(&parts);
-    let form = Form::Mend(content, range);
-    let mended = match form_type_owing(ctx, form)? {
-        Ok(found) => found,
-        Err(_) => return Err(made.error()),
+    // The mend of an access is given its content, and the mend of a
+    // `Device` the address of the record.
+    let head = match &target {
+        Some(target) => ctx.quote(target)?,
+        None => ctx.quote(&at)?,
     };
-    for path in taken {
+    let range = ctx.cx_mut().store_mut().add_terms(&parts);
+    let form = Form::Mend(head, range);
+    let Ok(made_ty) = form_type_owing(ctx, form)? else {
+        return Err(made.error());
+    };
+    for path in taken_paths {
         crate::tokens::used_by(ctx, path, loc, MEND);
     }
     let form = ctx.cx_mut().store_mut().add_form(form);
     let value = ctx.add(Term::Form(form), origin);
     let here = ctx.locals_len();
-    let name = ctx.made_name(&format!("{place}.access"));
-    let ty = ctx.quote(&mended)?;
-    ctx.push_bound(None, name, mended, None);
+    let name = ctx.made_name(&format!("{place}.{}", taken.what()));
+    let ty = ctx.quote(&made_ty)?;
+    ctx.push_bound(None, name, made_ty, None);
     let rest = body(ctx);
     ctx.truncate_locals(here);
     Ok(binding(ctx, name, ty, Written::None, value, rest?, origin))
+}
+
+/// A content a record is mended to, with the tokens that building it took,
+/// or a move that comes first.
+type Content = Result<(Value, Vec<(u32, TermId)>), First>;
+
+/// The content the access to a record is mended to where the request does
+/// not fix it (`lang.md` 2.10): the content of the shell, `held`, where each
+/// field holds what that content has; otherwise the constructor applied to
+/// the fields as they are, with its erased fields found or decided, and the
+/// tokens that building it took, by the number of their field. `params`
+/// are the parameters the type of the cell leaves out, where the request
+/// fixes them and not the content: the constructor is applied at those. A
+/// mend to another content than the shell has asks part 1.
+fn mended_content(
+    ctx: &mut Ctx,
+    made: &Move,
+    (record, ctor): ((&Value, &Value, &Value), Option<CtorId>),
+    held: &Value,
+    (place, params): (&str, &[Option<Value>]),
+) -> Elab<Content> {
+    let (cell, _, part) = record;
+    // A request that fixes a parameter the type of the cell leaves out to
+    // another value than the shell has asks another content.
+    let others = asks_other_params(ctx, cell, held, params)?;
+    if others && !is_whole(ctx, part)? {
+        return Err(another_content(ctx, made, place, part));
+    }
+    let as_cut = !others
+        && match pieces_of(ctx, made, record, Some(held))? {
+            Ok(pieces) => holds_every_piece(ctx, made, &pieces, place)?,
+            Err(_) => false,
+        };
+    if as_cut {
+        let content = packed_as_asked(ctx, record, held, params)?;
+        return Ok(Ok((content.unwrap_or_else(|| held.clone()), Vec::new())));
+    }
+    let empty = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .uninit
+        .map(|uninit| Value::Ctor(uninit, std::rc::Rc::from(vec![cell.clone()])))
+        .ok_or(ElabError::Core(CoreError::BadId))?;
+    let cells = match pieces_of(ctx, made, record, Some(&empty))? {
+        Ok(cells) => cells,
+        Err(_) => return Err(made.error()),
+    };
+    Ok(
+        match as_they_are(ctx, made, (cell, ctor), &cells, (place, params))? {
+            Built::Empty => Ok((empty, Vec::new())),
+            Built::Full(content, tokens) => Ok((content, tokens)),
+            Built::Before(first) => Err(first),
+        },
+    )
 }
 
 /// The content of a shell, spelled as a request spells the content it asks:
@@ -1500,7 +1443,7 @@ fn asks_other_params(
 /// What comes before a mend.
 enum First {
     /// The record in the cell of a field is mended.
-    Mend(Token),
+    Mend(Mended),
     /// The content of the cell of a field is forgotten.
     Forget(Unused),
 }
@@ -1511,14 +1454,15 @@ fn before(
     ctx: &mut Ctx,
     made: &Move,
     first: First,
-    shell: &Token,
-    asked: (Option<&Value>, &[Option<Value>]),
+    mended: &Mended,
+    nested: u32,
     expected: &Value,
     body: Rest<'_>,
 ) -> Elab<TermId> {
-    let mut again = |ctx: &mut Ctx| mend(ctx, made, shell, asked, expected, &mut *body);
+    let next = nested.saturating_add(1);
+    let mut again = |ctx: &mut Ctx| mend(ctx, made, mended, next, expected, &mut *body);
     match first {
-        First::Mend(inner) => mend(ctx, made, &inner, (None, &[]), expected, &mut again),
+        First::Mend(inner) => mend(ctx, made, &inner, next, expected, &mut again),
         First::Forget(token) => {
             let forgetting = crate::memory::Forgetting {
                 root: token.root,
@@ -1569,9 +1513,13 @@ fn as_they_are(
         let Some(at) = wanted.get(1) else {
             return Err(ElabError::Core(CoreError::Malformed));
         };
-        let Some((_, args)) = token_at(ctx, access, at)? else {
-            if let Some((inner, _)) = token_at(ctx, shell, at)? {
-                return Ok(Built::Before(First::Mend(Token::of(&inner))));
+        let Some((_, args)) = token_at(ctx, (access, 4), at)? else {
+            if let Some((inner, _)) = token_at(ctx, (shell, 4), at)? {
+                return Ok(Built::Before(First::Mend(Mended::Access {
+                    shell: Token::of(&inner),
+                    asked: None,
+                    params: Vec::new(),
+                })));
             }
             let field = ctx.text_of(one.name);
             let went = crate::tokens::went_at(ctx, access, at)?;
@@ -2258,11 +2206,11 @@ fn frozen_again(ctx: &mut Ctx, expected: &Value, body: Rest<'_>) -> Elab<TermId>
     }
     if let Some((_, shell, origin)) = mending {
         let made = Move {
-            kind: Kind::Mend {
+            kind: Kind::Mend(Mended::Access {
                 shell: shell.clone(),
                 asked: None,
                 params: Vec::new(),
-            },
+            }),
             at: origin,
             binder: FREEZE.to_string(),
             otherwise: Diagnostic::new(
@@ -3574,7 +3522,7 @@ fn found_at(ctx: &mut Ctx, at: &Value, origin: Origin) -> Elab<Option<(Unused, O
         .builtins()
         .access
         .ok_or(ElabError::Core(CoreError::BadId))?;
-    if let Some((token, _)) = token_at(ctx, access, at)? {
+    if let Some((token, _)) = token_at(ctx, (access, 4), at)? {
         return Ok(Some((token, None)));
     }
     let Some(at_ty) = crate::memory::type_of_value(ctx, at) else {
@@ -4499,11 +4447,11 @@ fn cell_over_bytes(
                 true => Kind::AsBytes {
                     token: Token::of(token),
                 },
-                false => Kind::Mend {
+                false => Kind::Mend(Mended::Access {
                     shell: Token::of(token),
                     asked: None,
                     params: Vec::new(),
-                },
+                }),
             }));
         }
     }

@@ -3515,83 +3515,11 @@ pub fn forget(ctx: &mut Ctx, forgetting: &Forgetting, body: Rest<'_>) -> Elab<Te
 // Each of the following is one thing the checker does to the tokens in scope
 // to answer a request (`lang.md` 4.6), with the one place it is done from.
 
-/// Looks at a request for a `Device` that no candidate answers, and says
-/// which move of the checker answers it: a cut or a mend by field
-/// (`lang.md` 4.6). `held` are the tokens in scope that were not used, and
-/// `otherwise` the error of the request where no move answers it.
-pub fn device_pieces(
-    ctx: &mut Ctx,
-    request: &Request,
-    asked: &Value,
-    held: &[crate::tokens::Unused],
-    otherwise: &Diagnostic,
-) -> Elab<()> {
-    let Some(device) = ctx.cx().signature().builtins().device else {
-        return Ok(());
-    };
-    let Some(args) = arguments_of(ctx, asked, device, 3)? else {
-        return Ok(());
-    };
-    let Some(at) = args.get(1) else {
-        return Ok(());
-    };
-    let at = ctx.force(at)?;
-    if !crate::equal_types::is_known(ctx, &at)? {
-        return Ok(());
-    }
-    let stop = |kind: crate::moves::Kind| -> Elab<()> {
-        Err(ElabError::Move(Box::new(crate::moves::Move {
-            kind,
-            at: request.origin,
-            binder: request.name.clone(),
-            otherwise: otherwise.clone(),
-        })))
-    };
-    let mut tokens = Vec::new();
-    for token in held {
-        if let Some(found) = arguments_of(ctx, &token.ty, device, 3)?
-            && let [pointed, address, _] = found.as_slice()
-        {
-            tokens.push((pointed.clone(), ctx.force(address)?, token));
-        }
-    }
-    // A request at the address of a record that was cut mends the record
-    // from the `Device`s of its fields.
-    for (_, address, _) in &tokens {
-        let mut base = field_base(address);
-        while let Some(record) = base {
-            let record = ctx.force(&record)?;
-            if crate::call::converts_as_is(ctx, &record, &at)? {
-                return stop(crate::moves::Kind::MendDevice { at: at.clone() });
-            }
-            base = field_base(&record);
-        }
-    }
-    // A request at the address of a field cuts the `Device` of the record,
-    // and so on outwards: a field of a field cuts the outer record first.
-    let mut base = field_base(&at);
-    while let Some(record) = base {
-        let record = ctx.force(&record)?;
-        for (pointed, address, token) in &tokens {
-            let record_ty = ref_of(ctx, pointed.clone())?;
-            if let Some(cast) = at_this_address(ctx, &record, address, &record_ty, request.origin)?
-            {
-                return stop(crate::moves::Kind::CutDevice {
-                    token: crate::moves::Token::of(token),
-                    to: cast.then(|| record.clone()),
-                });
-            }
-        }
-        base = field_base(&record);
-    }
-    Ok(())
-}
-
-/// Looks at a request for an `Access` that no candidate answers, and says
-/// which move of the checker answers it: a cut or a mend by field, by
-/// range or by cell, or a read through a `Frozen` (`lang.md` 4.6). `held`
-/// are the tokens in scope that were not used, and `otherwise` the error of
-/// the request where no move answers it.
+/// Looks at a request for an `Access` or a `Device` that no candidate
+/// answers, and says which move of the checker answers it: a cut or a mend
+/// by field; for an `Access` also by range or by cell, or a read through a
+/// `Frozen` (`lang.md` 4.6). `held` are the tokens in scope that were not
+/// used, and `otherwise` the error of the request where no move answers it.
 pub fn pieces(
     ctx: &mut Ctx,
     request: &Request,
@@ -3600,16 +3528,11 @@ pub fn pieces(
     otherwise: &Diagnostic,
 ) -> Elab<()> {
     let builtins = *ctx.cx().signature().builtins();
-    let Some(access) = builtins.access else {
+    let Some(record) = crate::moves::at_record(ctx, asked)? else {
         return Ok(());
     };
-    let Some(args) = arguments_of(ctx, asked, access, 4)? else {
-        return Ok(());
-    };
-    let [cell, at, content, _] = args.as_slice() else {
-        return Ok(());
-    };
-    let at = ctx.force(at)?;
+    let taken = record.taken;
+    let at = ctx.force(&record.at)?;
     // A move is written from what the request fixes: an address that still
     // mentions an unknown says nothing yet.
     if !crate::equal_types::is_known(ctx, &at)? {
@@ -3623,65 +3546,81 @@ pub fn pieces(
             otherwise: otherwise.clone(),
         })))
     };
+    // The tokens of the former asked, each with the type of its cell and
+    // its address, and the shells.
     let mut tokens = Vec::new();
+    let mut shells = Vec::new();
     for token in held {
-        for former in [Some(access), builtins.shell].into_iter().flatten() {
-            if let Some(found) = arguments_of(ctx, &token.ty, former, 4)?
+        let Some(found) = crate::moves::at_record(ctx, &token.ty)? else {
+            if let Some(shell) = builtins.shell
+                && let Some(found) = arguments_of(ctx, &token.ty, shell, 4)?
                 && let Some(address) = found.get(1)
             {
-                tokens.push((former, ctx.force(address)?, token));
+                shells.push((ctx.force(address)?, token));
+            }
+            continue;
+        };
+        if found.taken == taken {
+            tokens.push((found.cell, ctx.force(&found.at)?, token));
+        }
+    }
+    match &record.content {
+        // A request at the address of a record whose shell is in scope
+        // mends the record from its shell and its fields.
+        Some(content) => {
+            let at_ty = ref_of(ctx, record.cell.clone())?;
+            for (address, token) in &shells {
+                if at_this_address(ctx, &at, address, &at_ty, request.origin)?.is_some() {
+                    let content = ctx.force(content)?;
+                    let (asked, params) = match crate::equal_types::is_known(ctx, &content)? {
+                        true => (Some(content), Vec::new()),
+                        false => (None, params_asked(ctx, &record.cell, &content)?),
+                    };
+                    return stop(crate::moves::Kind::Mend(crate::moves::Mended::Access {
+                        shell: crate::moves::Token::of(token),
+                        asked,
+                        params,
+                    }));
+                }
+            }
+        }
+        // A request at the address of a record that was cut mends the
+        // record from the `Device`s of its fields.
+        None => {
+            let addresses: Vec<Value> = tokens.iter().map(|(_, at, _)| at.clone()).collect();
+            if field_of_any(ctx, &addresses, &at)? {
+                return stop(crate::moves::Kind::Mend(crate::moves::Mended::Device {
+                    at: at.clone(),
+                }));
             }
         }
     }
-    // A request at the address of a record whose shell is in scope mends
-    // the record from its shell and its fields.
-    let at_ty = ref_of(ctx, cell.clone())?;
-    for (former, address, token) in &tokens {
-        if Some(*former) != builtins.shell {
-            continue;
-        }
-        if at_this_address(ctx, &at, address, &at_ty, request.origin)?.is_some() {
-            let content = ctx.force(content)?;
-            let (asked, params) = match crate::equal_types::is_known(ctx, &content)? {
-                true => (Some(content), Vec::new()),
-                false => (None, params_asked(ctx, cell, &content)?),
-            };
-            return stop(crate::moves::Kind::Mend {
-                shell: crate::moves::Token::of(token),
-                asked,
-                params,
-            });
-        }
-    }
-    // A request at the address of a field cuts the access to the record,
+    // A request at the address of a field cuts the token at the record,
     // and so on outwards: a field of a field cuts the outer record first.
     let mut base = field_base(&at);
-    while let Some(record) = base {
-        let record = ctx.force(&record)?;
-        for (former, address, token) in &tokens {
-            if *former != access {
-                continue;
-            }
-            let Some(pointed) =
-                arguments_of(ctx, &token.ty, access, 4)?.and_then(|found| found.first().cloned())
-            else {
-                continue;
-            };
-            let record_ty = ref_of(ctx, pointed)?;
-            if let Some(cast) = at_this_address(ctx, &record, address, &record_ty, request.origin)?
-            {
+    while let Some(outer) = base {
+        let outer = ctx.force(&outer)?;
+        for (pointed, address, token) in &tokens {
+            let record_ty = ref_of(ctx, pointed.clone())?;
+            if let Some(cast) = at_this_address(ctx, &outer, address, &record_ty, request.origin)? {
                 return stop(crate::moves::Kind::Cut {
                     token: crate::moves::Token::of(token),
-                    to: cast.then(|| record.clone()),
+                    to: cast.then(|| outer.clone()),
                 });
             }
         }
         // The bytes of the record are held: they are the record first.
-        if let Some(kind) = crate::moves::bytes_move(ctx, &record, held, false, request.origin)? {
+        if taken == crate::moves::Taken::Access
+            && let Some(kind) = crate::moves::bytes_move(ctx, &outer, held, false, request.origin)?
+        {
             return stop(kind);
         }
-        base = field_base(&record);
+        base = field_base(&outer);
     }
+    // A `Device` is cut and mended by field only.
+    let Some(content) = &record.content else {
+        return Ok(());
+    };
     let ends = request
         .callee
         .as_deref()
@@ -3856,6 +3795,22 @@ fn field_of(ctx: &Ctx, at: &Value) -> Elab<Option<(Value, u32)>> {
         (FormValue::Field(base, field, _), true) => Some((base.clone(), *field)),
         _ => None,
     })
+}
+
+/// Whether one of `addresses` is the address of a field of the record at
+/// `at`, at any depth.
+pub(crate) fn field_of_any(ctx: &mut Ctx, addresses: &[Value], at: &Value) -> Elab<bool> {
+    for address in addresses {
+        let mut base = field_base(&ctx.force(address)?);
+        while let Some(record) = base {
+            let record = ctx.force(&record)?;
+            if crate::call::converts_as_is(ctx, &record, at)? {
+                return Ok(true);
+            }
+            base = field_base(&record);
+        }
+    }
+    Ok(false)
 }
 
 /// The address of the record, when an address is that of a field of it.
