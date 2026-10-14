@@ -11,6 +11,7 @@
 
 use std::collections::VecDeque;
 
+use crate::components::components;
 use crate::error::CoreError;
 use crate::ids::{LevelId, Origin};
 
@@ -234,76 +235,23 @@ impl LevelGraph {
     }
 
     /// The strongly connected component of each level, as a number.
-    ///
-    /// This is Tarjan's pass with the search stack held in a vector, since a
-    /// program can chain more levels than the Rust stack has frames.
     fn components(&self) -> Vec<u32> {
-        let size = self.out.len();
-        let mut place = vec![NONE; size];
-        let mut low = vec![NONE; size];
-        let mut on_stack = vec![false; size];
-        let mut component = vec![NONE; size];
-        // The levels of the component being built.
-        let mut pending: Vec<usize> = Vec::new();
-        // The search stack: a level and how many of its edges it has followed.
-        let mut work: Vec<(usize, usize)> = Vec::new();
-        let mut next_place = 0u32;
-        let mut next_component = 0u32;
-
-        for root in 0..size {
-            if read(&place, root) != NONE {
-                continue;
-            }
-            write(&mut place, root, next_place);
-            write(&mut low, root, next_place);
-            next_place += 1;
-            pending.push(root);
-            raise(&mut on_stack, root);
-            work.push((root, 0));
-
-            while let Some(&(node, step)) = work.last() {
-                let edge = self.out.get(node).and_then(|list| list.get(step)).copied();
-                let Some(edge) = edge else {
-                    work.pop();
-                    if read(&low, node) == read(&place, node) {
-                        // `node` is the root of a component: everything pushed
-                        // after it belongs to the same one.
-                        while let Some(member) = pending.pop() {
-                            lower(&mut on_stack, member);
-                            write(&mut component, member, next_component);
-                            if member == node {
-                                break;
-                            }
-                        }
-                        next_component += 1;
-                    }
-                    if let Some(&(parent, _)) = work.last() {
-                        let seen = read(&low, parent).min(read(&low, node));
-                        write(&mut low, parent, seen);
-                    }
-                    continue;
-                };
-                if let Some(top) = work.last_mut() {
-                    top.1 += 1;
-                }
-                let Some(edge) = self.edges.get(edge as usize) else {
-                    continue;
-                };
-                let next = edge.to.index() as usize;
-                if read(&place, next) == NONE {
-                    write(&mut place, next, next_place);
-                    write(&mut low, next, next_place);
-                    next_place += 1;
-                    pending.push(next);
-                    raise(&mut on_stack, next);
-                    work.push((next, 0));
-                } else if flag(&on_stack, next) {
-                    let seen = read(&low, node).min(read(&place, next));
-                    write(&mut low, node, seen);
-                }
+        let targets: Vec<Vec<usize>> = self
+            .out
+            .iter()
+            .map(|list| {
+                list.iter()
+                    .filter_map(|&place| self.edges.get(place as usize))
+                    .map(|edge| edge.to.index() as usize)
+                    .collect()
+            })
+            .collect();
+        let mut component = vec![NONE; self.out.len()];
+        for (number, members) in components(self.out.len(), &targets).into_iter().enumerate() {
+            for member in members {
+                write(&mut component, member, count(number));
             }
         }
-
         component
     }
 
@@ -411,13 +359,6 @@ fn flag(slot: &[bool], at: usize) -> bool {
 fn raise(slot: &mut [bool], at: usize) {
     if let Some(cell) = slot.get_mut(at) {
         *cell = true;
-    }
-}
-
-/// Unmarks a slot.
-fn lower(slot: &mut [bool], at: usize) {
-    if let Some(cell) = slot.get_mut(at) {
-        *cell = false;
     }
 }
 

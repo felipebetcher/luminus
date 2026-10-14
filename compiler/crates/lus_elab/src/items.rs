@@ -10,6 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use lus_core::components::components;
 use lus_diag::codes::{
     self, ENTRY_NOT_WRITTEN_AS_ASKED, FORWARD_DECLARATION_HAS_NO_DEFINITION, NAME_DEFINED_TWICE,
     NAME_NOT_PUB, PUB_DISAGREES, STATEMENT_NOT_ALLOWED, UNKNOWN_NAME,
@@ -109,81 +110,25 @@ fn cycles(ast: &Ast, items: &mut [Item]) {
             found.into_iter().collect()
         })
         .collect();
-    let count = items.len();
-    // Tarjan's walk, without recursion: a file may hold many items.
-    let mut index = vec![usize::MAX; count];
-    let mut low = vec![0usize; count];
-    let mut on_stack = vec![false; count];
-    let mut stack: Vec<usize> = Vec::new();
-    let mut next = 0usize;
-    let mut cycle_of: Vec<Option<u32>> = vec![None; count];
-    for root in 0..count {
-        if index.get(root).copied() != Some(usize::MAX) {
+    let mut cycle_of: Vec<Option<u32>> = vec![None; items.len()];
+    for members in components(items.len(), &edges) {
+        let recursive = match members.as_slice() {
+            [one] => edges.get(*one).is_some_and(|targets| targets.contains(one)),
+            _ => true,
+        };
+        if !recursive {
             continue;
         }
-        let mut work: Vec<(usize, usize)> = vec![(root, 0)];
-        while let Some((node, edge)) = work.pop() {
-            if edge == 0 {
-                set(&mut index, node, next);
-                set(&mut low, node, next);
-                next = next.saturating_add(1);
-                stack.push(node);
-                set(&mut on_stack, node, true);
-            }
-            let targets = edges.get(node).map_or(&[][..], Vec::as_slice);
-            if let Some(&target) = targets.get(edge) {
-                work.push((node, edge.saturating_add(1)));
-                if index.get(target).copied() == Some(usize::MAX) {
-                    work.push((target, 0));
-                } else if on_stack.get(target).copied().unwrap_or(false) {
-                    let lowest = get(&low, node).min(get(&index, target));
-                    set(&mut low, node, lowest);
-                }
-                continue;
-            }
-            // Every edge of `node` is walked: its parent learns its low link.
-            if let Some(&(parent, _)) = work.last() {
-                let lowest = get(&low, parent).min(get(&low, node));
-                set(&mut low, parent, lowest);
-            }
-            if get(&low, node) != get(&index, node) {
-                continue;
-            }
-            let mut members = Vec::new();
-            while let Some(member) = stack.pop() {
-                set(&mut on_stack, member, false);
-                members.push(member);
-                if member == node {
-                    break;
-                }
-            }
-            let recursive = members.len() > 1
-                || edges
-                    .get(node)
-                    .is_some_and(|targets| targets.contains(&node));
-            if !recursive {
-                continue;
-            }
-            let first = members.iter().copied().min().unwrap_or(node);
-            for member in members {
-                if let Some(slot) = cycle_of.get_mut(member) {
-                    *slot = u32::try_from(first).ok();
-                }
+        // The members come in the order of their numbers.
+        let first = members.first().and_then(|first| u32::try_from(*first).ok());
+        for member in members {
+            if let Some(slot) = cycle_of.get_mut(member) {
+                *slot = first;
             }
         }
     }
     for (item, cycle) in items.iter_mut().zip(cycle_of) {
         item.cycle = cycle;
-    }
-}
-
-fn get(list: &[usize], at: usize) -> usize {
-    list.get(at).copied().unwrap_or(usize::MAX)
-}
-
-fn set<T>(list: &mut [T], at: usize, value: T) {
-    if let Some(slot) = list.get_mut(at) {
-        *slot = value;
     }
 }
 
