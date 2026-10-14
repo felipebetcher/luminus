@@ -40,7 +40,7 @@ fn the_empty_program_passes() {
     let store = TermStore::new();
     let signature = Signature::new();
     let info = CheckInfo::default();
-    let answer = lus_kernel::check_named(&store, &signature, &info, &[], &|_| false);
+    let answer = lus_kernel::check_program(&store, &signature, &info, &[], &|_| false, &[]);
     assert_eq!(answer, Ok(()));
 }
 

@@ -915,7 +915,23 @@ fn refused_by_both(
 ) {
     // `self` is the name of the value of a some-type (`lang.md` 2.3).
     let some_value = |name| names.text(name) == SOME_VALUE;
-    let kernel = lus_kernel::check_named(cx.store(), cx.signature(), info, globals, &some_value);
+    // The definition named `main` is `main` (`lang.md` 4.2).
+    let mains: Vec<GlobalId> = globals
+        .iter()
+        .copied()
+        .filter(|id| {
+            let decl = cx.signature().global(*id);
+            decl.is_some_and(|decl| names.text(decl.name) == "main")
+        })
+        .collect();
+    let kernel = lus_kernel::check_program(
+        cx.store(),
+        cx.signature(),
+        info,
+        globals,
+        &some_value,
+        &mains,
+    );
     match (core_refuses, kernel) {
         (true, Err(_)) | (false, Ok(())) => {}
         (true, Ok(())) => {

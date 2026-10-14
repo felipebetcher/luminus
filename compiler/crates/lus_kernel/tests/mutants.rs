@@ -267,6 +267,9 @@ struct Program {
     /// The text of each name, at its number: the kernel is told which one
     /// is `self`, the value of a some-type (`lang.md` 2.3).
     names: Vec<String>,
+    /// The definitions named `main`, each the `main` of its program
+    /// (`lang.md` 4.2).
+    mains: Vec<GlobalId>,
 }
 
 /// A global or a type former, as the check of a global reads it.
@@ -312,6 +315,20 @@ fn is_self(texts: &[String]) -> impl Fn(Name) -> bool + '_ {
             .get(name.0 as usize)
             .is_some_and(|text| text == SOME_VALUE)
     }
+}
+
+/// The globals of `signature` named `main`, by the text of each name at its
+/// number: each is the `main` of its program (`lang.md` 4.2).
+fn mains_of(signature: &Signature, texts: &[String]) -> Vec<GlobalId> {
+    (0..signature.global_count())
+        .map(GlobalId::new)
+        .filter(|id| {
+            signature
+                .global(*id)
+                .and_then(|decl| texts.get(decl.name.0 as usize))
+                .is_some_and(|text| text == "main")
+        })
+        .collect()
 }
 
 /// The text of each name a builder made, at its number.
@@ -369,6 +386,7 @@ fn load_program(paths: &[PathBuf], seen: &mut BTreeSet<String>) -> Program {
     let signature = cx.signature().clone();
     let info = run.check_info().clone();
     let names = run.ctx().name_texts().to_vec();
+    let mains = mains_of(&signature, &names);
     let mut globals: Vec<GlobalId> = Vec::new();
     let mut targets = Vec::new();
     let mut formers = Vec::new();
@@ -389,7 +407,14 @@ fn load_program(paths: &[PathBuf], seen: &mut BTreeSet<String>) -> Program {
     // elaborator it has found) are left out, so that every mutant starts
     // from a program the kernel accepts.
     loop {
-        match lus_kernel::check_named(&store, &signature, &info, &globals, &is_self(&names)) {
+        match lus_kernel::check_program(
+            &store,
+            &signature,
+            &info,
+            &globals,
+            &is_self(&names),
+            &mains,
+        ) {
             Ok(()) => break,
             Err(refusals) => {
                 let before = globals.len();
@@ -409,6 +434,7 @@ fn load_program(paths: &[PathBuf], seen: &mut BTreeSet<String>) -> Program {
         formers,
         readers,
         names,
+        mains,
     }
 }
 
@@ -1495,12 +1521,14 @@ fn refused(
 ) -> bool {
     let some = program.checked_with(node);
     let some_value = is_self(&program.names);
-    if lus_kernel::check_named(store, signature, info, &some, &some_value).is_err() {
+    let mains = &program.mains;
+    if lus_kernel::check_program(store, signature, info, &some, &some_value, mains).is_err() {
         return true;
     }
     mutation.class() == Class::MustRefuse
         && some.len() < program.globals.len()
-        && lus_kernel::check_named(store, signature, info, &program.globals, &some_value).is_err()
+        && lus_kernel::check_program(store, signature, info, &program.globals, &some_value, mains)
+            .is_err()
 }
 
 /// Asks the kernel about one mutant, made on `store`, a copy of the
@@ -1635,6 +1663,7 @@ fn hypothesis_mutants(fx: &fixture::Fx, global: GlobalId) -> Vec<(Mutation, Verd
         formers: Vec::new(),
         readers: readers_of(&fx.b.store, &fx.b.signature),
         names: names_of(&fx.b),
+        mains: mains_of(&fx.b.signature, &names_of(&fx.b)),
     };
     SIGNATURE.with(|slot| *slot.borrow_mut() = Some(program.signature.clone()));
     let mut store = program.store.clone();
@@ -1769,6 +1798,7 @@ fn tracked_mutants(tk: &tokens::Tk, global: GlobalId) -> Vec<(Mutation, Verdict)
         formers: Vec::new(),
         readers: readers_of(store, signature),
         names: names_of(&tk.t.b),
+        mains: mains_of(signature, &names_of(&tk.t.b)),
     };
     SIGNATURE.with(|slot| *slot.borrow_mut() = Some(program.signature.clone()));
     let mut store = program.store.clone();

@@ -26,7 +26,7 @@ use lus_core::testing::Builder;
 use lus_kernel::class::erased_by_type;
 use lus_kernel::eval::eval;
 use lus_kernel::value::Env;
-use lus_kernel::{Kernel, Refusal, Why, check_named};
+use lus_kernel::{Kernel, Refusal, Why, check_program};
 
 /// A certificate with no problem beside it yet: [`Fx::read`] writes the
 /// one the kernel reads.
@@ -674,12 +674,23 @@ impl Fx {
         }
         // `self` is the name of the value of a some-type (`lang.md` 2.3).
         let some_value = |name| self.b.text(name) == SOME_VALUE;
-        check_named(
+        // The definition named `main` is `main` (`lang.md` 4.2).
+        let mains: Vec<GlobalId> = self
+            .order
+            .iter()
+            .copied()
+            .filter(|id| {
+                let decl = self.b.signature.global(*id);
+                decl.is_some_and(|decl| self.b.text(decl.name) == "main")
+            })
+            .collect();
+        check_program(
             &self.b.store,
             &self.b.signature,
             &settled,
             &self.order,
             &some_value,
+            &mains,
         )
     }
 

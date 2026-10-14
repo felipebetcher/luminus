@@ -170,12 +170,21 @@ fn judged(text: &str) -> (Vec<String>, Vec<(String, Why)>) {
         let cx = ctx.cx();
         // `self` is the name of the value of a some-type (`lang.md` 2.3).
         let some_value = |name| ctx.text_of(name) == "self";
-        let answer = lus_kernel::check_named(
+        // Each definition named `main` is the `main` of its program
+        // (`lang.md` 4.2).
+        let mains: Vec<GlobalId> = run
+            .definitions()
+            .iter()
+            .filter(|defined| ctx.text_of(defined.name) == "main")
+            .map(|defined| defined.global)
+            .collect();
+        let answer = lus_kernel::check_program(
             cx.store(),
             cx.signature(),
             run.check_info(),
             &globals,
             &some_value,
+            &mains,
         );
         let refused = answer
             .err()

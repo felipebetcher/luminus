@@ -104,12 +104,21 @@ fn run(text: &str) -> Left {
             let ctx = run.ctx();
             let cx = ctx.cx();
             let is_some_value = |name| ctx.text_of(name) == lus_core::term::SOME_VALUE;
-            if let Err(refusals) = lus_kernel::check_named(
+            // Each definition named `main` is the `main` of its program
+            // (`lang.md` 4.2).
+            let mains: Vec<GlobalId> = run
+                .definitions()
+                .iter()
+                .filter(|defined| ctx.text_of(defined.name) == "main")
+                .map(|defined| defined.global)
+                .collect();
+            if let Err(refusals) = lus_kernel::check_program(
                 cx.store(),
                 cx.signature(),
                 run.check_info(),
                 &own,
                 &is_some_value,
+                &mains,
             ) {
                 errors.extend(
                     refusals

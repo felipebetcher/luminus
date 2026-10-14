@@ -333,12 +333,12 @@ pub struct Kernel<'a> {
     /// (`lang.md` 2.3, 2.13). The core carries a name as a number, and what
     /// made the terms knows its text.
     pub some_value: &'a dyn Fn(Name) -> bool,
-    /// The globals that are `main`, when the kernel was told them: one for
-    /// each program among the globals, and none for a library. `main` alone
-    /// starts with the `RootMask` of the first thread and the access to each
-    /// cell of static memory (`lang.md` 4.2). The core carries a name as a
-    /// number, and what made the terms knows which definition has that name.
-    pub mains: Option<&'a [GlobalId]>,
+    /// The globals that are `main`: one for each program among the globals,
+    /// and none for a library. `main` alone starts with the `RootMask` of the
+    /// first thread and the access to each cell of static memory (`lang.md`
+    /// 4.2). The core carries a name as a number, and what made the terms
+    /// knows which definition has that name.
+    pub mains: &'a [GlobalId],
     /// The declared types whose `size` or `align` is being computed. One
     /// that is asked again inside its own layout holds itself, and has no
     /// layout (`lang.md` section 5).
@@ -352,7 +352,7 @@ pub struct Kernel<'a> {
 /// The answer of a kernel that was told no name: no field is the value of a
 /// some-type, so every tuple type in a cell is a record. It is what a kernel
 /// made to ask one rule of a term starts with; a program is checked by
-/// [`check_named`], which is told the name.
+/// [`check_program`], which is told the name.
 fn no_name(_: Name) -> bool {
     false
 }
@@ -381,32 +381,16 @@ impl<'a> Kernel<'a> {
             sorts_asked: BTreeMap::new(),
             laws: BTreeMap::new(),
             some_value: &no_name,
-            mains: None,
+            mains: &[],
             sizing: Vec::new(),
             readings: None,
         }
     }
 
-    /// The same kernel, told which globals are `main` (`lang.md` 4.2).
-    #[must_use]
-    pub fn with_mains(mut self, mains: &'a [GlobalId]) -> Self {
-        self.mains = Some(mains);
-        self
-    }
-
-    /// True when the global `id` may be `main`: it is one of the globals the
-    /// kernel was told. A kernel that was told none reads `main` by its type
-    /// and by the bindings its body starts with.
+    /// True when the global `id` is `main`: it is one of the globals the
+    /// kernel was told. A kernel made by [`Kernel::new`] was told none.
     pub fn is_main(&self, id: GlobalId) -> bool {
-        self.mains.is_none_or(|mains| mains.contains(&id))
-    }
-
-    /// The same kernel, told which name is `self`, the value among the
-    /// fields of a some-type (`lang.md` 2.3).
-    #[must_use]
-    pub fn naming(mut self, some_value: &'a dyn Fn(Name) -> bool) -> Self {
-        self.some_value = some_value;
-        self
+        self.mains.contains(&id)
     }
 
     /// A refusal of the global being checked, at `origin`.
@@ -446,26 +430,14 @@ impl<'a> Kernel<'a> {
 /// that name and whose other fields are erased is a some-type, and any other
 /// tuple type is a record (`lang.md` 2.3, 2.10, 2.13). No field of the
 /// source has that name, and the core carries a name as a number, so what
-/// made the terms says which number it is. It is the one way in: a kernel
-/// that was told no name would read a some-type as a record.
-pub fn check_named(
-    store: &TermStore,
-    signature: &Signature,
-    info: &CheckInfo,
-    globals: &[GlobalId],
-    some_value: &dyn Fn(Name) -> bool,
-) -> Result<(), Vec<Refusal>> {
-    let kernel = Kernel::new(store, signature, info).naming(some_value);
-    check_with(kernel, globals)
-}
-
-/// The same, told also which globals are `main` (`lang.md` 4.2): the
-/// definition of that name in each program among `globals`, and none for a
-/// library. The `RootMask` of the first thread and the access to each cell of
-/// static memory are bound at the head of those globals and of no other, so a
-/// second function of the type of `main` that began with the same bindings is
-/// refused. This is how a program is checked: [`check_named`] is told no
-/// `main`, and reads as one any function of its type that starts so.
+/// made the terms says which number it is.
+///
+/// `mains` are the globals that are `main` (`lang.md` 4.2): the definition
+/// of that name in each program among `globals`, and none for a library.
+/// The `RootMask` of the first thread and the access to each cell of static
+/// memory are bound at the head of those globals and of no other, so a
+/// second function of the type of `main` that began with the same bindings
+/// is refused.
 pub fn check_program(
     store: &TermStore,
     signature: &Signature,
@@ -474,14 +446,9 @@ pub fn check_program(
     some_value: &dyn Fn(Name) -> bool,
     mains: &[GlobalId],
 ) -> Result<(), Vec<Refusal>> {
-    let kernel = Kernel::new(store, signature, info)
-        .naming(some_value)
-        .with_mains(mains);
-    check_with(kernel, globals)
-}
-
-/// Checks `globals` with a kernel that was told what it is told.
-fn check_with(mut kernel: Kernel, globals: &[GlobalId]) -> Result<(), Vec<Refusal>> {
+    let mut kernel = Kernel::new(store, signature, info);
+    kernel.some_value = some_value;
+    kernel.mains = mains;
     let mut refusals: Vec<Refusal> = Vec::new();
     let refused = |refusals: &[Refusal], id: GlobalId| refusals.iter().any(|r| r.global == id);
     // Typing comes first for every global: the rules of recursion of a cycle
@@ -919,12 +886,13 @@ mod tests {
     fn an_empty_program_passes() {
         let program = Program::new();
         assert_eq!(
-            check_named(
+            check_program(
                 &program.store,
                 &program.signature,
                 &program.info,
                 &[],
-                &no_name
+                &no_name,
+                &[]
             ),
             Ok(())
         );

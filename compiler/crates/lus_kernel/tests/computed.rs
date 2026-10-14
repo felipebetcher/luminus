@@ -65,9 +65,9 @@ fn checked<T: Send>(
 /// What the kernel says of the program.
 fn through_the_kernel(name: &str, text: &str) -> Result<(), Vec<Refusal>> {
     checked(name, text, |store, signature, info, globals| {
-        // No some-type is written in these programs.
+        // No some-type and no `main` is written in these programs.
         let some_value = |_| false;
-        lus_kernel::check_named(store, signature, info, globals, &some_value)
+        lus_kernel::check_program(store, signature, info, globals, &some_value, &[])
     })
 }
 

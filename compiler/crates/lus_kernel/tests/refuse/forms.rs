@@ -16,7 +16,7 @@ use lus_core::ids::{Class, CtorId, GlobalId, Origin, TermId, TypeConId};
 use lus_core::store::Evidence;
 use lus_core::term::{Binder, DecidedData, PiClass, SortClass, Written};
 use lus_core::testing::{Arm, Cells, Scope};
-use lus_kernel::{Refusal, Why, check_named};
+use lus_kernel::{Refusal, Why, check_program};
 
 /// The place of the one term a test breaks a rule with.
 pub const HERE: Origin = Origin(7);
@@ -946,12 +946,22 @@ impl Fm {
             .collect();
         // `self` is the name of the value of a some-type (`lang.md` 2.3).
         let some_value = |name| self.c.b.text(name) == "self";
-        check_named(
+        // The definition named `main` is `main` (`lang.md` 4.2).
+        let mains: Vec<GlobalId> = globals
+            .iter()
+            .copied()
+            .filter(|id| {
+                let decl = self.c.b.signature.global(*id);
+                decl.is_some_and(|decl| self.c.b.text(decl.name) == "main")
+            })
+            .collect();
+        check_program(
             &self.c.b.store,
             &self.c.b.signature,
             &self.info(),
             &globals,
             &some_value,
+            &mains,
         )
     }
 

@@ -178,12 +178,21 @@ fn kernel(session: &lus_elab::session::Session, run: &top::Elaboration) -> Vec<S
     let ctx = run.ctx();
     let cx = ctx.cx();
     let is_some_value = |name| ctx.text_of(name) == lus_core::term::SOME_VALUE;
-    match lus_kernel::check_named(
+    // Each definition named `main` is the `main` of its program
+    // (`lang.md` 4.2).
+    let mains: Vec<GlobalId> = run
+        .definitions()
+        .iter()
+        .filter(|defined| ctx.text_of(defined.name) == "main")
+        .map(|defined| defined.global)
+        .collect();
+    match lus_kernel::check_program(
         cx.store(),
         cx.signature(),
         run.check_info(),
         &own,
         &is_some_value,
+        &mains,
     ) {
         Ok(()) => Vec::new(),
         Err(refusals) => refusals
