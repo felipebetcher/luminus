@@ -49,7 +49,6 @@ was refused or accepted wrongly is a test that passes, and
 | S2, step 0: six changes that do not depend on each other | `std/`, `lus_core`, `lus_kernel`, `lus_backend` | S1 |
 | S2, step 1: `layout` | `std/`, `lus_core`, `lus_kernel`, `lus_backend`, `lang.md` | the one walk of S4 in the backend |
 | S2, steps 2 to 6, in their order | `std/`, `lus_core`, `lus_decide`, `lus_kernel`, `lang.md` | step 1; each after the one before |
-| M7. One table of the names of the library | `lus_core`, read by the other three | nothing |
 
 ### 2. Complete
 
@@ -308,10 +307,6 @@ cure. None is built by itself.
 
 ## B. `lus_backend`
 
-- **5.** The tables of the library are keyed by file and name under any
-  root (`lower/names.rs:56`): a program's own `memory.lus` with
-  `pub extern free: function (x: u64) -> u64;` is taken for the
-  library's, and `lus build` is LUS9003.
 - **5.** A returned `Ref` has no `nonnull`:
   `pub same = function (p: Ref(u64)) -> Ref(u64) { p };` gives
   `noundef ptr`, and the parameter has it.
@@ -433,8 +428,6 @@ mechanism (E3).
 - `a_const_in_runtime_code.holes` still names `lt_u64`: its case is
   refused at `const { 4000 + 96 }` until E1 gives the operands of `+` the
   expected type.
-- No test checks that each row of the backend's table names an extern
-  `std/` declares; that is how `Widen` and `Narrow` outlived the library.
 - A `u64` literal's type prints as `Integer(Unsigned, W64)` in the dumps,
   as other widths do; a name for a type where one is in scope is for the
   printer.
@@ -524,7 +517,9 @@ No change of the language. In each crate, in this order.
      it (about 150 lines each).
   3. "The externs that compute" is one list, not three.
   4. A name of the library that is missing is an error when the library
-     is read, not a rule that does not fire (about 40 sites).
+     is read, not a rule that does not fire (about 40 sites). A test reads
+     `std/` and finds every name of the table (d8b6ce71); a run with a part
+     of the library, as the fixtures have, stays legal.
 - **The search of the elaborator.**
   1. The cut, the mend and the pieces of a `Device` are those of an
      `Access` with one parameter (about 300 to 400 lines).
@@ -587,11 +582,11 @@ more copy. M3 and M7 remove copies that stand today.
   `memcpy`.** Only the unrolled form is built, to 4,096 leaves. It stays
   for a small array in a state that a tail call carries. After the one
   pass of S4.
-- **M7. One table of the names of the library.** Today `note_builtin` of
-  `top.rs` (218 arms), the constructors of `inductive.rs` (50), three
-  more lists by name in the elaborator, the rows of the backend by file
-  and name (72 strings, with no root) and the kernel's table say the same
-  names. One table in the core, which the others read by id.
+- **M7. One table of the names of the library** is in (d8b6ce71):
+  `lus_core/src/library.rs`, 270 names under the root `std`, which the
+  elaborator fills `Builtins` from and the backend reads by id. Left: the
+  200 fields of `Builtins` could be a lookup by `Known`; whether
+  `Operation::name` and `of_name` of `integer.rs` are read by anything.
 
 ## Optimization, last
 
