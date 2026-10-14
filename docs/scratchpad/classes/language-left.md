@@ -39,7 +39,7 @@ was refused or accepted wrongly is a test that passes, and
 
 | Piece | Where | After |
 |---|---|---|
-| S4, the backend: one pass; then the rows; then one walk over a type | `lus_backend`, `lus_cli` | S1 there |
+| S4, the backend: the rows; then one walk over a type | `lus_backend`, `lus_cli` | S1 there |
 | S4, the kernel | `lus_kernel` | S1 there |
 | S4, the core: the children of a term; then the closure and the kind of a function type; then the two lists | `lus_core`, read by `lus_elab` | S1 there |
 | S4, the search | `lus_elab` (`moves`, `memory`, `tokens`, `facts`) | S1 there |
@@ -479,11 +479,9 @@ compares only the former too; no case was built. One walk has one rule.
 No change of the language. In each crate, in this order.
 
 - **The backend.**
-  1. Lower in one pass. Every body is walked twice today: a plan that
-     records a tape of facts, then an emission that replays it, because
-     the builder of a function holds the program. About 700 to 1,000
-     lines of `body.rs` and 400 of `externs.rs`. First: every construct
-     written on the body of today is written twice.
+  1. Lower in one pass: done (b45aa4fc), the IR unchanged. The plan and
+     the emission of a call of an extern stay two, since the plan
+     declares what the call needs before its arguments are lowered.
   2. A row finds its operands as "the n-th binder in the program", as
      the rows of the integers do; `arity` and about 100 written positions
      go. `Free`, `FreeArray` and `FreeLibc` are then one row.
