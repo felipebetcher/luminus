@@ -363,6 +363,103 @@ fn place(kernel: &Kernel, term: TermId) -> Origin {
     kernel.store.origin(term).unwrap_or(Origin::CHECKER)
 }
 
+/// The type of the name a `Fix` written in `cx` calls itself by: the
+/// function type of its binders to its result.
+pub(crate) fn self_type(
+    kernel: &Kernel,
+    cx: &Context,
+    id: FixId,
+    at: Origin,
+) -> Result<Value, Refusal> {
+    let Some(data) = kernel.store.fix_data(id) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let env = cx.env().clone();
+    Ok(Value::new(ValueKind::Pi(
+        Telescope::of_term(env.clone(), data.telescope),
+        Closure::Term {
+            env,
+            term: data.result,
+        },
+        PiClass::Computed,
+    )))
+}
+
+/// The type of a term in `cx` that typing checked already, for a walk over
+/// a checked body. The common heads are read directly, so that nothing is
+/// checked twice; the rest asks `type_of`.
+pub(crate) fn checked_type(
+    kernel: &mut Kernel,
+    cx: &Context,
+    term: TermId,
+) -> Result<Value, Refusal> {
+    let store = kernel.store;
+    let at = place(kernel, term);
+    let Some(node) = store.term(term) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let env = cx.env().clone();
+    match node {
+        Term::Var(ix) => match cx.at_index(ix) {
+            Some(local) => Ok(local.ty.clone()),
+            None => Err(kernel.refuse(at, Why::Malformed)),
+        },
+        Term::Global(id) => match kernel.signature.global(id) {
+            Some(decl) => eval(kernel, &Env::new(), decl.ty),
+            None => Err(kernel.refuse(at, Why::Malformed)),
+        },
+        Term::App(fun, args) => {
+            let fun_ty = match store.term(fun) {
+                // A bare constructor or type former is typed without a
+                // check of anything.
+                Some(Term::Ctor(_) | Term::TypeCon(_)) => type_of(kernel, cx, fun)?,
+                _ => checked_type(kernel, cx, fun)?,
+            };
+            let fun_ty = whnf(kernel, &fun_ty)?;
+            let ValueKind::Pi(_, closure, _) = fun_ty.kind() else {
+                return Err(kernel.refuse(at, Why::Malformed));
+            };
+            let mut values = Vec::with_capacity(args.len() as usize);
+            for &arg in store.terms(args) {
+                values.push(eval(kernel, &env, arg)?);
+            }
+            open(kernel, closure, &values, at)
+        }
+        // Typing checked that the value form has the type of the term, and
+        // reading it runs nothing again.
+        Term::Const(_, form) => checked_type(kernel, cx, form),
+        Term::Fix(id) => {
+            let Some(data) = store.fix_data(id) else {
+                return Err(kernel.refuse(at, Why::Malformed));
+            };
+            if data.kind == FixKind::Loop && store.telescope_len(data.telescope) == 0 {
+                return eval(kernel, &env, data.result);
+            }
+            self_type(kernel, cx, id, at)
+        }
+        Term::Let(id) => {
+            let Some(data) = store.let_data(id) else {
+                return Err(kernel.refuse(at, Why::Malformed));
+            };
+            let ty = eval(kernel, &env, data.ty)?;
+            let value = eval(kernel, &env, data.value)?;
+            let inner = cx.push(Local {
+                ty,
+                definition: Some(value),
+            });
+            checked_type(kernel, &inner, data.body)
+        }
+        Term::Match(id) => {
+            let Some(data) = store.match_data(id) else {
+                return Err(kernel.refuse(at, Why::Malformed));
+            };
+            let scrutinee = eval(kernel, &env, data.scrutinee)?;
+            eval(kernel, &env.push(scrutinee), data.motive)
+        }
+        _ => type_of(kernel, cx, term),
+    }
+}
+
 /// The type of `term` in `cx`, after its subterms are checked.
 pub fn type_of(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<Value, Refusal> {
     let at = place(kernel, term);

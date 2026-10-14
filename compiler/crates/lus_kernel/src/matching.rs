@@ -920,6 +920,87 @@ pub(crate) fn branch_scope(
     Ok(BranchScope { outer, fields: out })
 }
 
+/// What a walk reads of one field a branch binds, in the context before it:
+/// how the field is closed there, and what the walk keeps of it.
+pub(crate) type FieldReader<'f, T> =
+    dyn FnMut(&mut Kernel, &Context, &BranchField) -> Result<(Closedness, T), Refusal> + 'f;
+
+/// The context of a branch that takes the scrutinee apart, for a walk over
+/// a checked body: the one `branch_scope` gives, then each field, refined
+/// where the branch knows its value. `each` reads a field in the context
+/// before it, and says how the field is closed there and what the walk
+/// keeps of it.
+pub(crate) fn open_branch<T>(
+    kernel: &mut Kernel,
+    cx: &Context,
+    data: &MatchData,
+    ty: &Value,
+    taking: Option<(CtorId, &[Value])>,
+    at: Origin,
+    each: &mut FieldReader<'_, T>,
+) -> Result<(Context, Vec<T>), Refusal> {
+    let branch = branch_scope(kernel, cx, data, ty, taking, at)?;
+    let mut inner = branch.outer;
+    let mut kept = Vec::with_capacity(branch.fields.len());
+    for field in branch.fields {
+        let (closedness, keep) = each(kernel, &inner, &field)?;
+        kept.push(keep);
+        let lvl = inner.depth();
+        let defined = field.definition.is_some();
+        let local = Local {
+            ty: field.ty,
+            definition: field.definition,
+        };
+        inner = inner.push_as(local, closedness);
+        if defined {
+            inner = inner.with_refined([lvl]);
+        }
+    }
+    Ok((inner, kept))
+}
+
+/// What `reached` gives.
+pub(crate) struct Reached {
+    /// Each constructor reached, with whether it has a branch of its own.
+    pub(crate) ctors: Vec<(CtorId, bool)>,
+    /// The parameters of the type.
+    pub(crate) params: Vec<Value>,
+}
+
+/// The constructors a `match` on a value of type `ty` reaches, in the order
+/// of the type, each with whether it has a branch of its own: one that
+/// does, and one the catch-all stands for that fits the type. With them,
+/// the parameters of the type. `ty` is in weak head normal form, a type
+/// former applied.
+pub(crate) fn reached(
+    kernel: &mut Kernel,
+    cx: &Context,
+    data: &MatchData,
+    ty: &Value,
+    at: Origin,
+) -> Result<Reached, Refusal> {
+    let store = kernel.store;
+    let ValueKind::TypeCon(type_con, args) = ty.kind() else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let Some(decl) = kernel.signature.type_con(*type_con) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let count = store.telescope_len(decl.params) as usize;
+    let params: Vec<Value> = args.iter().take(count).cloned().collect();
+    let branches = store.branches(data.branches);
+    let mut out = Vec::new();
+    for &ctor in &decl.ctors {
+        let has_branch = branches.iter().any(|branch| branch.ctor == Some(ctor));
+        let fitting = has_branch
+            || (data.default.is_some() && matches!(fits(kernel, cx, ty, ctor)?, Fit::Fits(_)));
+        if fitting {
+            out.push((ctor, has_branch));
+        }
+    }
+    Ok(Reached { ctors: out, params })
+}
+
 // ---- the unification ------------------------------------------------------------
 
 /// What a unification of indices ends with.

@@ -39,12 +39,12 @@ use lus_core::ids::{
 use lus_core::term::{Binder, FixKind, Form, MatchData, PiClass, Range, Term};
 
 use crate::class;
-use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf, whnf_term};
+use crate::eval::{self, binder_type, binders, enter, eval, leave, whnf, whnf_term};
 use crate::held::{self, Held};
-use crate::matching::{self, Fit};
+use crate::matching::{self, BranchField};
 use crate::size;
 use crate::typing::{self, Closedness, Context, Local};
-use crate::value::{Closure, Env, Telescope, Value, ValueKind};
+use crate::value::{Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, statics};
 
 /// Checks the uses of every binder of the global `id` against the classes of
@@ -623,6 +623,15 @@ impl Bound {
             Bound::Loop | Bound::Function => Class::Many,
         }
     }
+
+    /// How the local is closed: what is held at `0`, and the name of a
+    /// local function, are no runtime variables (`lang.md` 2.15).
+    fn closedness(self) -> Closedness {
+        match self {
+            Bound::Value(Class::Zero) | Bound::Function => Closedness::Closed,
+            Bound::Value(_) | Bound::Loop => Closedness::ByType,
+        }
+    }
 }
 
 /// The locals in scope for the walk: the context typing reads, and for each
@@ -637,14 +646,10 @@ impl Scope {
     fn push(&self, ty: Value, definition: Option<Value>, bound: Bound) -> Scope {
         let mut list = self.bound.clone();
         list.push(bound);
-        // What is held at `0`, and the name of a local function, are no
-        // runtime variables (`lang.md` 2.15).
-        let closedness = match bound {
-            Bound::Value(Class::Zero) | Bound::Function => Closedness::Closed,
-            Bound::Value(_) | Bound::Loop => Closedness::ByType,
-        };
         Scope {
-            typing: self.typing.push_as(Local { ty, definition }, closedness),
+            typing: self
+                .typing
+                .push_as(Local { ty, definition }, bound.closedness()),
             bound: list,
         }
     }
@@ -1313,7 +1318,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             }
             _ => {}
         }
-        let ty = self.type_of(scope, fun)?;
+        let ty = typing::checked_type(self.kernel, &scope.typing, fun)?;
         let ty = whnf(self.kernel, &ty)?;
         // A tracked function is written so. Whether any other is erased is
         // read off its whole type.
@@ -1377,7 +1382,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         let (mut inner, classes) = self.open_state(scope, telescope, at)?;
         let itself = match fix {
             Some(id) => {
-                let ty = self.fix_type(scope, id, at)?;
+                let ty = typing::self_type(self.kernel, &scope.typing, id, at)?;
                 let lvl = inner.depth();
                 inner = inner.push(ty, None, Bound::Function);
                 Some(lvl)
@@ -1442,7 +1447,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         if classes.len() != firsts.len() {
             return Err(self.refuse(at, Why::Arity));
         }
-        let ty = self.fix_type(scope, id, at)?;
+        let ty = typing::self_type(self.kernel, &scope.typing, id, at)?;
         let itself = inner.depth();
         inner = inner.push(ty, None, Bound::Loop);
         let mut flow = self.count(&inner, data.body, self.body_scale())?;
@@ -1456,23 +1461,6 @@ impl<'k, 'a> Walk<'k, 'a> {
             out = out.then(self.count(scope, first, times(scale, class))?);
         }
         Ok(out)
-    }
-
-    /// The type of the name a `Fix` calls itself by: the function type of its
-    /// binders to its result.
-    fn fix_type(&self, scope: &Scope, id: FixId, at: Origin) -> Result<Value, Refusal> {
-        let Some(data) = self.kernel.store.fix_data(id) else {
-            return Err(self.refuse(at, Why::Malformed));
-        };
-        let env = scope.typing.env().clone();
-        Ok(Value::new(ValueKind::Pi(
-            Telescope::of_term(env.clone(), data.telescope),
-            Closure::Term {
-                env,
-                term: data.result,
-            },
-            PiClass::Computed,
-        )))
     }
 
     /// A `match`. Taking the scrutinee apart is one use of it, in each
@@ -1510,7 +1498,7 @@ impl<'k, 'a> Walk<'k, 'a> {
                 Class::One
             }
         };
-        let ty = self.type_of(scope, data.scrutinee)?;
+        let ty = typing::checked_type(self.kernel, &scope.typing, data.scrutinee)?;
         let ty = whnf(self.kernel, &ty)?;
         // A token made on the spot is held `tracked`, and so is what is made
         // where nothing is in the program.
@@ -1532,29 +1520,21 @@ impl<'k, 'a> Walk<'k, 'a> {
         // catch-all.
         let mut fitting: Vec<(Option<CtorId>, Scope, Vec<Class>)> = Vec::new();
         match ty.kind() {
-            ValueKind::TypeCon(type_con, args) => {
-                let Some(decl) = signature.type_con(*type_con) else {
-                    return Err(self.refuse(at, Why::Malformed));
-                };
-                let count = store.telescope_len(decl.params) as usize;
-                let params: Vec<Value> = args.iter().take(count).cloned().collect();
-                for &ctor in &decl.ctors {
-                    let has_branch = branches.iter().any(|branch| branch.ctor == Some(ctor));
-                    let fits =
-                        has_branch || (data.default.is_some() && self.fits(scope, &ty, ctor)?);
-                    if has_branch {
+            ValueKind::TypeCon(..) => {
+                let matching::Reached { ctors, params } =
+                    matching::reached(self.kernel, &scope.typing, &data, &ty, at)?;
+                for (ctor, has_branch) in ctors {
+                    let (inner, classes) = if has_branch {
                         let taking = Some((ctor, params.as_slice()));
-                        let (inner, classes) =
-                            self.open_branch(scope, &data, &ty, taking, whole, at)?;
-                        fitting.push((Some(ctor), inner, classes));
-                    } else if fits {
+                        self.open_branch(scope, &data, &ty, taking, whole, at)?
+                    } else {
                         let Some(fields) = signature.ctor(ctor).map(|decl| decl.fields) else {
                             return Err(self.refuse(at, Why::Malformed));
                         };
                         let telescope = Telescope::of_term(Env::new().extend(&params), fields);
-                        let (inner, classes) = self.open_fields(scope, &telescope, whole)?;
-                        fitting.push((Some(ctor), inner, classes));
-                    }
+                        self.open_fields(scope, &telescope, whole)?
+                    };
+                    fitting.push((Some(ctor), inner, classes));
                 }
             }
             // A catch-all takes the tuple as it is and refines nothing.
@@ -1632,24 +1612,15 @@ impl<'k, 'a> Walk<'k, 'a> {
         whole: Class,
         at: Origin,
     ) -> Result<(Scope, Vec<Class>), Refusal> {
-        let branch = matching::branch_scope(self.kernel, &scope.typing, data, ty, taking, at)?;
-        let mut inner = Scope {
-            typing: branch.outer,
-            bound: scope.bound.clone(),
+        let mut each = |kernel: &mut Kernel, cx: &Context, field: &BranchField| {
+            let class = class::field_held(kernel, cx, whole, field.written, &field.ty)?;
+            Ok((Bound::Value(class).closedness(), class))
         };
-        let mut classes = Vec::with_capacity(branch.fields.len());
-        for field in branch.fields {
-            let class =
-                class::field_held(self.kernel, &inner.typing, whole, field.written, &field.ty)?;
-            classes.push(class);
-            let lvl = inner.depth();
-            let defined = field.definition.is_some();
-            inner = inner.push(field.ty, field.definition, Bound::Value(class));
-            if defined {
-                inner.typing = inner.typing.with_refined([lvl]);
-            }
-        }
-        Ok((inner, classes))
+        let (typing, classes) =
+            matching::open_branch(self.kernel, &scope.typing, data, ty, taking, at, &mut each)?;
+        let mut bound = scope.bound.clone();
+        bound.extend(classes.iter().map(|&class| Bound::Value(class)));
+        Ok((Scope { typing, bound }, classes))
     }
 
     /// What a branch leaves of the locals around it (`lang.md` 2.10). A
@@ -1791,17 +1762,6 @@ impl<'k, 'a> Walk<'k, 'a> {
             inner = inner.push(ty, None, Bound::Value(Class::Zero));
         }
         Ok(inner)
-    }
-
-    /// Whether a constructor with no branch of its own fits the scrutinee's
-    /// type, and so is one the catch-all stands for.
-    fn fits(&mut self, scope: &Scope, ty: &Value, ctor: CtorId) -> Result<bool, Refusal> {
-        Ok(
-            match matching::fits(self.kernel, &scope.typing, ty, ctor)? {
-                Fit::Fits(_) => true,
-                Fit::NoFit => false,
-            },
-        )
     }
 
     /// Checks the binders bound from the level `base` on, each of the class
@@ -2132,77 +2092,6 @@ impl<'k, 'a> Walk<'k, 'a> {
         let field_ty = eval(self.kernel, &env.extend(&earlier), binder.ty)?;
         let field_value = eval::project(self.kernel, &node.value, field, at)?;
         self.node(&field_ty, field_value)
-    }
-
-    // ---- types ------------------------------------------------------------
-
-    /// The type of a term that typing checked already. The common heads are
-    /// read directly, so that nothing is checked twice; the rest asks typing.
-    fn type_of(&mut self, scope: &Scope, term: TermId) -> Result<Value, Refusal> {
-        let store = self.kernel.store;
-        let at = self.origin(term);
-        let Some(node) = store.term(term) else {
-            return Err(self.refuse(at, Why::Malformed));
-        };
-        let env = scope.typing.env().clone();
-        match node {
-            Term::Var(ix) => match scope.typing.at_index(ix) {
-                Some(local) => Ok(local.ty.clone()),
-                None => Err(self.refuse(at, Why::Malformed)),
-            },
-            Term::Global(id) => match self.kernel.signature.global(id) {
-                Some(decl) => eval(self.kernel, &Env::new(), decl.ty),
-                None => Err(self.refuse(at, Why::Malformed)),
-            },
-            Term::App(fun, args) => {
-                let fun_ty = match store.term(fun) {
-                    // A bare constructor or type former is typed without a
-                    // check of anything.
-                    Some(Term::Ctor(_) | Term::TypeCon(_)) => {
-                        typing::type_of(self.kernel, &scope.typing, fun)?
-                    }
-                    _ => self.type_of(scope, fun)?,
-                };
-                let fun_ty = whnf(self.kernel, &fun_ty)?;
-                let ValueKind::Pi(_, closure, _) = fun_ty.kind() else {
-                    return Err(self.refuse(at, Why::Malformed));
-                };
-                let mut values = Vec::with_capacity(args.len() as usize);
-                for &arg in store.terms(args) {
-                    values.push(eval(self.kernel, &env, arg)?);
-                }
-                open(self.kernel, closure, &values, at)
-            }
-            // Typing checked that the value form has the type of the term,
-            // and reading it runs nothing again.
-            Term::Const(_, form) => self.type_of(scope, form),
-            Term::Fix(id) => {
-                let Some(data) = store.fix_data(id) else {
-                    return Err(self.refuse(at, Why::Malformed));
-                };
-                if data.kind == FixKind::Loop && store.telescope_len(data.telescope) == 0 {
-                    return eval(self.kernel, &env, data.result);
-                }
-                self.fix_type(scope, id, at)
-            }
-            Term::Let(id) => {
-                let Some(data) = store.let_data(id) else {
-                    return Err(self.refuse(at, Why::Malformed));
-                };
-                let ty = eval(self.kernel, &env, data.ty)?;
-                let value = eval(self.kernel, &env, data.value)?;
-                let inner = scope.push(ty, Some(value), Bound::Value(Class::Many));
-                self.type_of(&inner, data.body)
-            }
-            Term::Match(id) => {
-                let Some(data) = store.match_data(id) else {
-                    return Err(self.refuse(at, Why::Malformed));
-                };
-                let scrutinee = eval(self.kernel, &env, data.scrutinee)?;
-                eval(self.kernel, &env.push(scrutinee), data.motive)
-            }
-            _ => typing::type_of(self.kernel, &scope.typing, term),
-        }
     }
 }
 

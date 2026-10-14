@@ -40,14 +40,14 @@
 
 use lus_core::check::Kind;
 use lus_core::ids::{Class, CtorId, FixId, GlobalId, MatchId, Origin, TelescopeId, TermId};
-use lus_core::term::{FixKind, Form, MatchData, PiClass, Range, Term};
+use lus_core::term::{FixKind, Form, MatchData, Range, Term};
 
 use crate::class::{self, open_binders};
 use crate::conv::conv;
 use crate::eval::{binder_type, binders, enter, eval, leave, open, whnf};
 use crate::marks::times;
-use crate::matching::{self, Fit};
-use crate::typing::{self, Context, Local};
+use crate::matching::{self, BranchField};
+use crate::typing::{self, Closedness, Context, Local};
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, action};
 
@@ -504,7 +504,7 @@ impl<'k, 'a> Walk<'k, 'a> {
     ) -> Result<(), Refusal> {
         let (mut inner, held, cells) = self.open_state(cx, telescope, at)?;
         if let Some(id) = fix {
-            let ty = self.fix_type(cx, id, at)?;
+            let ty = typing::self_type(self.kernel, cx, id, at)?;
             inner = inner.push(Local {
                 ty,
                 definition: None,
@@ -544,22 +544,6 @@ impl<'k, 'a> Walk<'k, 'a> {
         Ok((inner, held, cells))
     }
 
-    /// The type of the name a `Fix` calls itself by.
-    fn fix_type(&self, cx: &Context, id: FixId, at: Origin) -> Result<Value, Refusal> {
-        let Some(data) = self.kernel.store.fix_data(id) else {
-            return Err(self.refuse(at, Why::Malformed));
-        };
-        let env = cx.env().clone();
-        Ok(Value::new(ValueKind::Pi(
-            Telescope::of_term(env.clone(), data.telescope),
-            Closure::Term {
-                env,
-                term: data.result,
-            },
-            PiClass::Computed,
-        )))
-    }
-
     /// A loop, run where it is written (`lang.md` 2.14). Its first values
     /// run before it, and it is refused while an invariant is open, one its
     /// first values open or its result leaves open included. Its body is
@@ -594,7 +578,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         state.held = state.held.saturating_add(given);
         self.runs(*state, at)?;
         let (mut inner, held, cells) = self.open_state(cx, data.telescope, at)?;
-        let ty = self.fix_type(cx, id, at)?;
+        let ty = typing::self_type(self.kernel, cx, id, at)?;
         inner = inner.push(Local {
             ty,
             definition: None,
@@ -750,7 +734,7 @@ impl<'k, 'a> Walk<'k, 'a> {
                 Some(decl) => eval(self.kernel, &Env::new(), decl.ty)?,
                 None => return Err(self.refuse(at, Why::Malformed)),
             },
-            Some(Term::Fix(id)) => self.fix_type(cx, id, at)?,
+            Some(Term::Fix(id)) => typing::self_type(self.kernel, cx, id, at)?,
             _ => typing::type_of(self.kernel, cx, fun)?,
         };
         let kind = match store.term(fun) {
@@ -826,35 +810,23 @@ impl<'k, 'a> Walk<'k, 'a> {
         at: Origin,
     ) -> Result<(), Refusal> {
         let store = self.kernel.store;
-        let signature = self.kernel.signature;
         let Some(data) = store.match_data(id) else {
             return Err(self.refuse(at, Why::Malformed));
         };
         self.walk(cx, data.scrutinee, scale, state)?;
-        let ty = self.type_of(cx, data.scrutinee)?;
+        let ty = typing::checked_type(self.kernel, cx, data.scrutinee)?;
         let ty = whnf(self.kernel, &ty)?;
         let branches = store.branches(data.branches).to_vec();
 
         // The constructors that fit, and the fields of each one that has a
         // branch of its own.
-        let mut fitting = 0usize;
+        let fitting;
         let mut opened: Vec<Context> = Vec::with_capacity(branches.len());
         match ty.kind() {
-            ValueKind::TypeCon(type_con, args) => {
-                let Some(decl) = signature.type_con(*type_con) else {
-                    return Err(self.refuse(at, Why::Malformed));
-                };
-                let count = store.telescope_len(decl.params) as usize;
-                let params: Vec<Value> = args.iter().take(count).cloned().collect();
-                for &ctor in &decl.ctors {
-                    let has_branch = branches.iter().any(|branch| branch.ctor == Some(ctor));
-                    let fits = has_branch
-                        || (data.default.is_some()
-                            && matches!(matching::fits(self.kernel, cx, &ty, ctor)?, Fit::Fits(_)));
-                    if fits {
-                        fitting += 1;
-                    }
-                }
+            ValueKind::TypeCon(..) => {
+                let matching::Reached { ctors, params } =
+                    matching::reached(self.kernel, cx, &data, &ty, at)?;
+                fitting = ctors.len();
                 for branch in &branches {
                     let Some(ctor) = branch.ctor else {
                         return Err(self.refuse(at, Why::Malformed));
@@ -928,72 +900,9 @@ impl<'k, 'a> Walk<'k, 'a> {
         taking: Option<(CtorId, &[Value])>,
         at: Origin,
     ) -> Result<Context, Refusal> {
-        let branch = matching::branch_scope(self.kernel, cx, data, ty, taking, at)?;
-        let mut inner = branch.outer;
-        for field in branch.fields {
-            let lvl = inner.depth();
-            let defined = field.definition.is_some();
-            inner = inner.push(Local {
-                ty: field.ty,
-                definition: field.definition,
-            });
-            if defined {
-                inner = inner.with_refined([lvl]);
-            }
-        }
+        let mut each = |_: &mut Kernel, _: &Context, _: &BranchField| Ok((Closedness::ByType, ()));
+        let (inner, _) = matching::open_branch(self.kernel, cx, data, ty, taking, at, &mut each)?;
         Ok(inner)
-    }
-
-    // ---- types --------------------------------------------------------------
-
-    /// The type of a term that typing checked already. The common shapes
-    /// are read directly, so that nothing is checked twice; the rest asks
-    /// typing.
-    fn type_of(&mut self, cx: &Context, term: TermId) -> Result<Value, Refusal> {
-        let store = self.kernel.store;
-        let at = self.origin(term);
-        let Some(node) = store.term(term) else {
-            return Err(self.refuse(at, Why::Malformed));
-        };
-        match node {
-            Term::Var(ix) => match cx.at_index(ix) {
-                Some(local) => Ok(local.ty.clone()),
-                None => Err(self.refuse(at, Why::Malformed)),
-            },
-            Term::App(fun, args)
-                if !matches!(
-                    store.term(fun),
-                    Some(Term::Ctor(_) | Term::TypeCon(_) | Term::Decided(_))
-                ) =>
-            {
-                let (_, closure, _) = self.head(cx, fun, at)?;
-                let mut values = Vec::with_capacity(args.len() as usize);
-                for &arg in store.terms(args) {
-                    values.push(eval(self.kernel, cx.env(), arg)?);
-                }
-                open(self.kernel, &closure, &values, at)
-            }
-            Term::Let(id) => {
-                let Some(data) = store.let_data(id) else {
-                    return Err(self.refuse(at, Why::Malformed));
-                };
-                let ty = eval(self.kernel, cx.env(), data.ty)?;
-                let value = eval(self.kernel, cx.env(), data.value)?;
-                let inner = cx.push(Local {
-                    ty,
-                    definition: Some(value),
-                });
-                self.type_of(&inner, data.body)
-            }
-            Term::Match(id) => {
-                let Some(data) = store.match_data(id) else {
-                    return Err(self.refuse(at, Why::Malformed));
-                };
-                let scrutinee = eval(self.kernel, cx.env(), data.scrutinee)?;
-                eval(self.kernel, &cx.env().push(scrutinee), data.motive)
-            }
-            _ => typing::type_of(self.kernel, cx, term),
-        }
     }
 }
 
