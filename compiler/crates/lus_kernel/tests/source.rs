@@ -263,18 +263,10 @@ pub Full = 0 type (T: Type, content: Content(T)) {
 pub extern Array: function (T: 1 Type, n: Nat) -> 1 Type;
 ";
 
-/// The machine: `u64`, its number, the comparison a `match` runs, and the
-/// half an operator stands for.
+/// The machine, as far as the programs go: `u64` and its number.
 const MACHINE: &str = "\
 pub extern u64: * Type;
 pub extern nat: function (x: u64) -> Nat;
-pub extern eq_u64: function (a: u64, b: u64) -> Dec(Eq(a, b));
-pub extern half_u64: function (x: u64) -> (h: u64, eq: Eq(nat(h), half(nat(x))));
-pub pow2_64: Nat = 18446744073709551616;
-pub extern u64_bound: function (x: u64) -> Lt(nat(x), pow2_64);
-pub extern nat_inj: function (a: u64, b: u64, same: Eq(nat(a), nat(b))) -> Eq(a, b);
-pub extern sub_u64: function (a: u64, b: u64, no_underflow: Le(nat(b), nat(a)))
-    -> (diff: u64, eq: Eq(nat(diff), sub(nat(a), nat(b))));
 ";
 
 /// `memory.lus`, as far as the programs go.
@@ -425,6 +417,35 @@ fn judged_over(prelude: &str, text: &str) -> Result<Vec<(String, Why)>, Vec<Stri
         ("lib/shelf.lus", SHELF),
         ("main.lus", &main),
     ]);
+    judged(map)
+}
+
+/// What the kernel says of `main.lus` holding `text` over the library of
+/// the repository, as [`kernel_says`] does over the small one.
+fn kernel_says_over_the_library(text: &str) -> Vec<(String, Why)> {
+    let std = lus_testkit::repo_root().join("std");
+    let mut map = MemoryFiles::new();
+    let listed = std::fs::read_dir(&std).unwrap_or_else(|error| panic!("{error}"));
+    for entry in listed {
+        let path = entry.unwrap_or_else(|error| panic!("{error}")).path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if name.ends_with(".lus") {
+            let read = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{error}"));
+            map.insert(&format!("lib/{name}"), &read);
+        }
+    }
+    map.insert("main.lus", text);
+    match judged(map) {
+        Ok(refused) => refused,
+        Err(shown) => panic!("{}", shown.join("\n")),
+    }
+}
+
+/// What the kernel refuses of `main.lus` over the library under `lib`, or
+/// what the elaborator and the passes over the core report.
+fn judged(map: MemoryFiles) -> Result<Vec<(String, Why)>, Vec<String>> {
     let roots = vec![("std".to_string(), "lib".to_string())];
     let inputs = vec!["main.lus".to_string()];
     lus_testkit::with_big_stack(|| {
@@ -555,18 +576,20 @@ fn a_local_with_an_address_is_read_beside_an_operator_in_a_branch() {
     // (`lang.md` 2.7, 2.10). The operator is bound after it, and the proof
     // it owes stands in the branch of that equation: there the value read
     // is the content, by conversion (2.6).
-    accepted(
-        "pub extern pass: function (v: u64, w: u64) -> u64;\n\
+    let refused = kernel_says_over_the_library(
+        "(Ref, Access) = std.memory;\n\
+         pub extern pass: function (v: u64, w: u64) -> u64;\n\
          pub extern touch: function (at: Ref(u64), old: 0 u64, access: Access(at, old))\n\
          \x20   -> (access: Access(at, old));\n\
          pub demo = function (n: u64, x: u64) -> u64 {\n\
          \x20   touch(at = x.ref);\n\
-         \x20   match eq_u64(a = n, b = 0) {\n\
+         \x20   match eq(a = n, b = 0) {\n\
          \x20       .Yes { 0 }\n\
          \x20       .No { pass(v = x, w = n - 1) }\n\
          \x20   }\n\
          };\n",
     );
+    assert_eq!(refused, Vec::new());
 }
 
 #[test]

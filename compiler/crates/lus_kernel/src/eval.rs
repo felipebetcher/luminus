@@ -1585,21 +1585,6 @@ fn read_closed(kernel: &mut Kernel, value: &Value) -> Result<Option<BigUint>, Re
     }
 }
 
-/// The machine number `value` stands for when its weak head normal form is a
-/// `u64` literal (`lang.md` 2.11: `nat` of a literal is that literal).
-///
-/// Unlike the arguments of `add`, `sub` and `half`, this one is unfolded as
-/// far as it goes: `nat` is an axiom, so a call of it that no rule computes
-/// has no body to fall back on, and `nat(pick(5, 5, refl))` has to be `5`.
-/// No `Nat` is counted in unary here, since a `u64` is a machine number.
-fn closed_u64(kernel: &mut Kernel, value: &Value) -> Result<Option<u64>, Refusal> {
-    let value = whnf(kernel, value)?;
-    Ok(match value.kind() {
-        ValueKind::U64(machine) => Some(*machine),
-        _ => None,
-    })
-}
-
 // ---- closed parts ---------------------------------------------------------------
 
 /// The functions of `memory.lus` over parts that compute on literals
@@ -1670,20 +1655,6 @@ fn part_rule(kernel: &mut Kernel, id: GlobalId, spine: &[Elim]) -> Result<Option
 /// and never reduces.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Machine {
-    /// `add_u64(a, b, no_overflow)`: the sum and `.Refl`.
-    Add,
-    /// `sub_u64(a, b, no_underflow)`: the difference and `.Refl`.
-    Sub,
-    /// `half_u64(x)`: the half and `.Refl`.
-    Half,
-    /// `succ_u64(x, no_overflow)`: the next number and `.Refl`.
-    Succ,
-    /// `lt_u64(a, b)`: `.Yes` or `.No`.
-    Lt,
-    /// `eq_u64(a, b)`: `.Yes` or `.No`.
-    Eq,
-    /// `add_u64_checked(a, b)`: `.Ok` of the sum and `.Refl`, or `.Error`.
-    AddChecked,
     /// An operation an operator stands for, declared once for the eight
     /// integer types (`lang.md` 2.12).
     Operation(Operation),
@@ -1709,25 +1680,6 @@ pub enum Conversion {
     Wrap,
 }
 
-impl Machine {
-    /// How many arguments a call of an extern over `u64` gives, and how
-    /// many of the first ones are machine integers. The rest are proofs,
-    /// which the equation never reads. An operation of the eight types has
-    /// the binders its declaration gives it.
-    fn arity(self) -> Option<(usize, usize)> {
-        match self {
-            Machine::Add | Machine::Sub => Some((3, 2)),
-            Machine::Half => Some((1, 1)),
-            Machine::Succ => Some((2, 1)),
-            Machine::Lt | Machine::Eq | Machine::AddChecked => Some((2, 2)),
-            Machine::Operation(_)
-            | Machine::Wrapping(_)
-            | Machine::Checked(_)
-            | Machine::Conversion(_) => None,
-        }
-    }
-}
-
 /// The operations that have a checked form, in the order the library names
 /// the forms and the proofs of their `.Error` (`lang.md` 2.11).
 const CHECKED: [Operation; 7] = [
@@ -1743,15 +1695,6 @@ const CHECKED: [Operation; 7] = [
 /// Which machine extern this global is, when the library named it.
 pub fn machine(kernel: &Kernel, id: GlobalId) -> Option<Machine> {
     let builtins = kernel.signature.builtins();
-    let known = [
-        (builtins.add_u64, Machine::Add),
-        (builtins.sub_u64, Machine::Sub),
-        (builtins.half_u64, Machine::Half),
-        (builtins.succ_u64, Machine::Succ),
-        (builtins.lt_u64, Machine::Lt),
-        (builtins.eq_u64, Machine::Eq),
-        (builtins.add_u64_checked, Machine::AddChecked),
-    ];
     let named = |global: &Option<GlobalId>| *global == Some(id);
     let arithmetic = [Operation::Add, Operation::Sub, Operation::Mul];
     let conversions = [Conversion::Exact, Conversion::Checked, Conversion::Wrap];
@@ -1772,16 +1715,10 @@ pub fn machine(kernel: &Kernel, id: GlobalId) -> Option<Machine> {
         let at = builtins.conversions.iter().position(named)?;
         conversions.get(at).copied().map(Machine::Conversion)
     };
-    let of_the_eight = operation
+    operation
         .or_else(wrapping)
         .or_else(checked)
-        .or_else(conversion);
-    of_the_eight.or_else(|| {
-        known
-            .iter()
-            .find(|(global, _)| *global == Some(id))
-            .map(|&(_, which)| which)
-    })
+        .or_else(conversion)
 }
 
 /// A call of a machine extern whose integers read as literals, reduced to the
@@ -1808,19 +1745,9 @@ fn machine_rule(
 }
 
 /// The value the equation of the machine extern `id`, which is `which`,
-/// names on `args` (`lang.md` 2.15), or `None` when an integer does not read
-/// as a literal or the literals break the precondition, which only an
-/// impossible branch can give.
-///
-/// The value is built from the extern's own result type at the arguments,
-/// so it is of that type by construction: `.Refl` has the parameters its
-/// type asks for, and it is built only when its sides convert. `.Yes` is the
-/// constructor of the decision whose field is the proposition itself, and
-/// `.Ok` the one of the result whose field is a pair; the other constructor
-/// of each is the other answer. A proof that no term holds is the decided
-/// hole of `Builtins.equations` for that answer applied to the literals,
-/// which typing accepts on literals that satisfy it only. Whether a call
-/// reduces is read off signatures, never off a body.
+/// names on `args` (`lang.md` 2.11, 2.15), or `None` when the call has no
+/// equation that applies. Whether a call reduces is read off signatures,
+/// never off a body.
 pub fn equation(
     kernel: &mut Kernel,
     which: Machine,
@@ -1828,83 +1755,23 @@ pub fn equation(
     args: &[Value],
 ) -> Result<Option<Value>, Refusal> {
     match which {
-        Machine::Operation(operation) => {
-            return integers::operation(kernel, operation, id, args);
-        }
-        Machine::Wrapping(operation) => {
-            return integers::wrapping(kernel, operation, id, args);
-        }
-        Machine::Checked(operation) => return integers::checked(kernel, operation, id, args),
-        Machine::Conversion(conversion) => {
-            return integers::conversion(kernel, conversion, id, args);
-        }
-        _ => {}
+        Machine::Operation(operation) => integers::operation(kernel, operation, id, args),
+        Machine::Wrapping(operation) => integers::wrapping(kernel, operation, id, args),
+        Machine::Checked(operation) => integers::checked(kernel, operation, id, args),
+        Machine::Conversion(conversion) => integers::conversion(kernel, conversion, id, args),
     }
-    let Some((arity, numbers)) = which.arity() else {
-        return Ok(None);
-    };
-    if args.len() != arity {
-        return Ok(None);
-    }
-    let mut literals = Vec::with_capacity(numbers);
-    for arg in args.iter().take(numbers) {
-        match closed_u64(kernel, arg)? {
-            Some(number) => literals.push(number),
-            None => return Ok(None),
-        }
-    }
-    let Some(result) = result_type(kernel, id, args)? else {
-        return Ok(None);
-    };
-    let equations = kernel.signature.builtins().equations;
-    let held = |hole: Option<DecidedId>| hole.map(|hole| applied_hole(hole, &literals));
-    match (which, literals.as_slice()) {
-        (Machine::Add, [a, b]) => match a.checked_add(*b) {
-            Some(sum) => refl_pair(kernel, &result, word(sum)),
-            None => Ok(None),
-        },
-        (Machine::Sub, [a, b]) => match a.checked_sub(*b) {
-            Some(diff) => refl_pair(kernel, &result, word(diff)),
-            None => Ok(None),
-        },
-        (Machine::Half, [x]) => refl_pair(kernel, &result, word(x >> 1)),
-        (Machine::Succ, [x]) => match x.checked_add(1) {
-            Some(next) => refl_pair(kernel, &result, word(next)),
-            None => Ok(None),
-        },
-        (Machine::Lt, [a, b]) if a < b => decide(kernel, &result, true, held(equations.lt_yes)),
-        (Machine::Lt, [_, _]) => decide(kernel, &result, false, held(equations.lt_no)),
-        (Machine::Eq, [a, b]) if a == b => decide_same(kernel, &result),
-        (Machine::Eq, [_, _]) => decide(kernel, &result, false, held(equations.eq_no)),
-        (Machine::AddChecked, [a, b]) => {
-            checked(kernel, &result, a.checked_add(*b), held(equations.no_room))
-        }
-        _ => Ok(None),
-    }
-}
-
-/// The decided hole `hole` applied to machine integer literals: the proof an
-/// equation gives at them.
-fn applied_hole(hole: DecidedId, literals: &[u64]) -> Value {
-    let args = literals
-        .iter()
-        .map(|number| Value::new(ValueKind::U64(*number)))
-        .collect();
-    Value::new(ValueKind::Decided(hole, vec![Elim::App(args)]))
 }
 
 /// The proofs the equations of the machine externs give on literals, one
 /// decided hole of `Builtins.equations` each (`lang.md` 2.15).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Hole {
-    /// `lt_u64(a, b)` is `.Yes` of it when `a < b`.
+    /// `lt(a, b)` is `.Yes` of it when `a < b`.
     LtYes,
-    /// `lt_u64(a, b)` is `.No` of it when `a >= b`.
+    /// `lt(a, b)` is `.No` of it when `a >= b`.
     LtNo,
-    /// `eq_u64(a, b)` is `.No` of it when `a != b`.
+    /// `eq(a, b)` is `.No` of it when `a != b`.
     EqNo,
-    /// `add_u64_checked(a, b)` is `.Error` of it when the sum does not fit.
-    NoRoom,
     /// The checked form of that operation is `.Error` of it when the two
     /// literals break what the operator owes (`lang.md` 2.11).
     Misses(Operation),
@@ -1917,7 +1784,6 @@ pub fn equation_hole(kernel: &Kernel, id: DecidedId) -> Option<Hole> {
         (equations.lt_yes, Hole::LtYes),
         (equations.lt_no, Hole::LtNo),
         (equations.eq_no, Hole::EqNo),
-        (equations.no_room, Hole::NoRoom),
     ];
     let misses = || {
         let at = equations.misses.iter().position(|hole| *hole == Some(id))?;
@@ -1938,10 +1804,9 @@ pub(crate) fn misses_hole(kernel: &Kernel, operation: Operation) -> Option<Decid
     misses.get(at).copied().flatten()
 }
 
-/// The extern whose equation gives the proof `hole`, by how many arguments
-/// the proof is applied to: two for an extern over `u64`, and four, the two
-/// keys first, for an operation or a checked form of the eight types
-/// (`lang.md` 2.11).
+/// The extern whose equation gives the proof `hole`, when the proof is
+/// applied to `count` arguments: four, the two keys first, as an operation
+/// or a checked form of the eight types takes them (`lang.md` 2.11).
 pub fn hole_extern(kernel: &Kernel, hole: Hole, count: usize) -> Option<GlobalId> {
     let builtins = kernel.signature.builtins();
     let of = |operation: Operation| {
@@ -1951,17 +1816,16 @@ pub fn hole_extern(kernel: &Kernel, hole: Hole, count: usize) -> Option<GlobalId
             .find(|(one, _)| *one == operation)
             .and_then(|(_, global)| global)
     };
-    match (hole, count) {
-        (Hole::LtYes | Hole::LtNo, 2) => builtins.lt_u64,
-        (Hole::EqNo, 2) => builtins.eq_u64,
-        (Hole::NoRoom, 2) => builtins.add_u64_checked,
-        (Hole::LtYes | Hole::LtNo, 4) => of(Operation::Lt),
-        (Hole::EqNo, 4) => of(Operation::Eq),
-        (Hole::Misses(operation), 4) => {
+    if count != 4 {
+        return None;
+    }
+    match hole {
+        Hole::LtYes | Hole::LtNo => of(Operation::Lt),
+        Hole::EqNo => of(Operation::Eq),
+        Hole::Misses(operation) => {
             let at = CHECKED.iter().position(|each| *each == operation)?;
             builtins.checked.get(at).copied().flatten()
         }
-        _ => None,
     }
 }
 
@@ -1980,31 +1844,14 @@ pub fn hole_type(
     let Some(id) = hole_extern(kernel, hole, args.len()) else {
         return Ok(None);
     };
-    let holds = match args {
-        [a, b] => {
-            let (Some(a), Some(b)) = (closed_u64(kernel, a)?, closed_u64(kernel, b)?) else {
-                return Ok(None);
-            };
-            match hole {
-                Hole::LtYes => a < b,
-                Hole::LtNo => a >= b,
-                Hole::EqNo => a != b,
-                Hole::NoRoom => a.checked_add(b).is_none(),
-                Hole::Misses(_) => false,
-            }
-        }
-        _ => {
-            let Some((ty, a, b)) = integers::operands(kernel, args)? else {
-                return Ok(None);
-            };
-            match hole {
-                Hole::LtYes => a < b,
-                Hole::LtNo => a >= b,
-                Hole::EqNo => a != b,
-                Hole::NoRoom => false,
-                Hole::Misses(operation) => integers::misses(operation, ty, a, b),
-            }
-        }
+    let Some((ty, a, b)) = integers::operands(kernel, args)? else {
+        return Ok(None);
+    };
+    let holds = match hole {
+        Hole::LtYes => a < b,
+        Hole::LtNo => a >= b,
+        Hole::EqNo => a != b,
+        Hole::Misses(operation) => integers::misses(operation, ty, a, b),
     };
     if !holds {
         return Ok(None);
@@ -2015,9 +1862,7 @@ pub fn hole_type(
     Ok(match hole {
         Hole::LtYes => decision(kernel, &result)?.map(|(_, (_, yes), _)| yes),
         Hole::LtNo | Hole::EqNo => decision(kernel, &result)?.map(|(_, _, (_, no))| no),
-        Hole::NoRoom | Hole::Misses(_) => {
-            sum_or_not(kernel, &result)?.map(|(_, _, (_, error))| error)
-        }
+        Hole::Misses(_) => sum_or_not(kernel, &result)?.map(|(_, _, (_, error))| error),
     })
 }
 
@@ -2041,11 +1886,6 @@ pub(crate) fn result_type(
     }
     let result = open(kernel, closure, args, Origin::CHECKER)?;
     whnf(kernel, &result).map(Some)
-}
-
-/// The literal of `u64` of that number.
-fn word(number: u64) -> Value {
-    Value::new(ValueKind::U64(number))
 }
 
 /// The pair of `first` and `.Refl`, when `ty` is a tuple type of two fields
@@ -2227,30 +2067,6 @@ pub(crate) fn sum_or_not(
         (false, true) => Some((params, second, first)),
         _ => None,
     })
-}
-
-/// `.Ok((sum, .Refl))` when the sum fits, `.Error(proof)` otherwise, of the
-/// result `ty`, or `None` when there is no proof to put in the `.Error`.
-fn checked(
-    kernel: &mut Kernel,
-    ty: &Value,
-    sum: Option<u64>,
-    proof: Option<Value>,
-) -> Result<Option<Value>, Refusal> {
-    let Some((params, ok, error)) = sum_or_not(kernel, ty)? else {
-        return Ok(None);
-    };
-    let (ctor, field) = match (sum, proof) {
-        (Some(sum), _) => match refl_pair(kernel, &ok.1, word(sum))? {
-            Some(value) => (ok.0, value),
-            None => return Ok(None),
-        },
-        (None, Some(proof)) => (error.0, proof),
-        (None, None) => return Ok(None),
-    };
-    let mut all = params;
-    all.push(field);
-    Ok(Some(Value::new(ValueKind::Ctor(ctor, all))))
 }
 
 // ---- for the strict evaluator -----------------------------------------------------
