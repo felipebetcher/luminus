@@ -445,8 +445,9 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: usize) -> Elab<Aske
             let otherwise = no_token(ctx, request, &asked, &all, pass == Pass::Last);
             return Err(moved(
                 request,
-                crate::moves::Kind::Halve {
+                crate::moves::Kind::Split {
                     token: token_of(first),
+                    parts: None,
                 },
                 otherwise,
             ));
@@ -941,8 +942,7 @@ fn another_part(
             request,
             crate::moves::Kind::Split {
                 token: token_of(candidate),
-                part: wanted,
-                rest,
+                parts: Some((wanted, rest)),
             },
             otherwise,
         ),

@@ -129,20 +129,15 @@ pub enum Kind {
     },
     /// A token at a record is mended from the tokens of its fields.
     Mend(Mended),
-    /// An access is split into two halves of what it is (`lang.md` 4.6):
-    /// two requests of any part of it, in one call, take a half each.
-    Halve {
-        /// The access.
-        token: Token,
-    },
-    /// An access is split into the part that is asked and the rest.
+    /// A token is split by part (`lang.md` 4.6): into the part that is
+    /// asked and the rest, or, with no `parts`, into two halves of what it
+    /// is, where two requests of any part of it, in one call, take a half
+    /// each.
     Split {
-        /// The access.
+        /// The token.
         token: Token,
-        /// The part that is asked.
-        part: Value,
-        /// What is left.
-        rest: Value,
+        /// The part that is asked, and what is left.
+        parts: Option<(Value, Value)>,
     },
     /// Two parts of one address are joined into one.
     Join {
@@ -339,7 +334,6 @@ impl Move {
     fn tokens(&self) -> Vec<&Token> {
         match &self.kind {
             Kind::Cut { token, .. }
-            | Kind::Halve { token }
             | Kind::Split { token, .. }
             | Kind::Spread { token }
             | Kind::Gather { token }
@@ -529,10 +523,7 @@ fn write_move(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> E
         Kind::Case { plan } => crate::cases::split_by_case(ctx, made, plan, expected, body),
         Kind::Cut { token, to } => cut(ctx, made, token, to.as_ref(), expected, body),
         Kind::Mend(mended) => mend(ctx, made, mended, 0, expected, body),
-        Kind::Halve { token } => split(ctx, made, token, None, expected, body),
-        Kind::Split { token, part, rest } => {
-            split(ctx, made, token, Some((part, rest)), expected, body)
-        }
+        Kind::Split { token, parts } => split(ctx, made, token, parts.as_ref(), expected, body),
         Kind::Join { left, right } => join(ctx, made, left, right, expected, body),
         Kind::Pair {
             fact,
@@ -1778,14 +1769,13 @@ pub fn rest_of(ctx: &mut Ctx, wanted: &Value, held: &Value) -> Elab<Option<Value
     Ok(None)
 }
 
-/// A token of the library that has a part and no content, with the two
-/// moves that split it and join it (`lang.md` 4.6). Its part is the last
-/// argument of its type, and every argument before it says which token it
-/// is.
+/// A token of the library that is split and joined by part (`lang.md`
+/// 4.6), with the two moves that do it. Its part is the last argument of
+/// its type, and every argument before it says which token it is.
 #[derive(Clone, Copy)]
 pub struct Parted {
-    /// `split_alloc`, `split_stake`, `split_device` or `split_seen`, when
-    /// it is declared.
+    /// `split_part`, `split_alloc`, `split_stake`, `split_device` or
+    /// `split_seen`, when it is declared.
     split: Option<lus_core::ids::GlobalId>,
     /// The join that goes with it.
     join: Option<lus_core::ids::GlobalId>,
@@ -1795,53 +1785,87 @@ pub struct Parted {
     binder: &'static str,
     /// The argument a message names the token by.
     label: usize,
+    /// For an access, the argument that is the type of its cell: both
+    /// halves hold its content, which the split asks `Splits(T)` of
+    /// (`lang.md` 3.7). The other tokens hold nothing.
+    shared: Option<usize>,
 }
 
-/// Whether this declared former is an `Alloc`, a `Stake`, a `Device` or a
-/// `Seen`.
-pub fn parted(ctx: &Ctx, former: lus_core::ids::GlobalId) -> Option<Parted> {
+/// Whether this declared former is split and joined by part: an `Access`,
+/// an `Alloc`, a `Stake`, a `Device` or a `Seen`.
+fn by_part(ctx: &Ctx, former: lus_core::ids::GlobalId) -> Option<Parted> {
     let builtins = ctx.cx().signature().builtins();
     let former = Some(former);
-    if former == builtins.alloc {
+    let found = |split, join, names: (&'static str, &'static str), binder, label| Parted {
+        split,
+        join,
+        names,
+        binder,
+        label,
+        shared: None,
+    };
+    if former == builtins.access {
         return Some(Parted {
-            split: builtins.split_alloc,
-            join: builtins.join_alloc,
-            names: ("split_alloc", "join_alloc"),
-            binder: "alloc",
-            label: 1,
+            shared: Some(0),
+            ..found(
+                builtins.split_part,
+                builtins.join_part,
+                (SPLIT, JOIN),
+                "access",
+                1,
+            )
         });
+    }
+    if former == builtins.alloc {
+        let names = ("split_alloc", "join_alloc");
+        return Some(found(
+            builtins.split_alloc,
+            builtins.join_alloc,
+            names,
+            "alloc",
+            1,
+        ));
     }
     if former == builtins.stake {
-        return Some(Parted {
-            split: builtins.split_stake,
-            join: builtins.join_stake,
-            names: ("split_stake", "join_stake"),
-            binder: "stake",
-            label: 0,
-        });
+        let names = ("split_stake", "join_stake");
+        return Some(found(
+            builtins.split_stake,
+            builtins.join_stake,
+            names,
+            "stake",
+            0,
+        ));
     }
     if former == builtins.device {
-        return Some(Parted {
-            split: builtins.split_device,
-            join: builtins.join_device,
-            names: ("split_device", "join_device"),
-            binder: "device",
-            label: 1,
-        });
+        let names = ("split_device", "join_device");
+        return Some(found(
+            builtins.split_device,
+            builtins.join_device,
+            names,
+            "device",
+            1,
+        ));
     }
     if former == builtins.seen {
-        return Some(Parted {
-            split: builtins.split_seen,
-            join: builtins.join_seen,
-            names: ("split_seen", "join_seen"),
-            binder: "seen",
-            label: 0,
-        });
+        let names = ("split_seen", "join_seen");
+        return Some(found(
+            builtins.split_seen,
+            builtins.join_seen,
+            names,
+            "seen",
+            0,
+        ));
     }
     None
 }
 
-/// The arguments of a type that is an `Alloc`, a `Stake` or a `Seen`.
+/// Whether this declared former is a token with a part and no content: an
+/// `Alloc`, a `Stake`, a `Device` or a `Seen`.
+pub fn parted(ctx: &Ctx, former: lus_core::ids::GlobalId) -> Option<Parted> {
+    by_part(ctx, former).filter(|found| found.shared.is_none())
+}
+
+/// The arguments of a type whose former is split and joined by part.
 fn parted_of(ctx: &Ctx, ty: &Value) -> Elab<Option<(Parted, Vec<Value>)>> {
     let Value::Rigid(Head::Global(id), spine) = ctx.force(ty)? else {
         return Ok(None);
@@ -1849,18 +1873,19 @@ fn parted_of(ctx: &Ctx, ty: &Value) -> Elab<Option<(Parted, Vec<Value>)>> {
     let [lus_core::value::Elim::App(args)] = spine.as_slice() else {
         return Ok(None);
     };
-    Ok(parted(ctx, id).map(|found| (found, args.to_vec())))
+    Ok(by_part(ctx, id).map(|found| (found, args.to_vec())))
 }
 
-/// The split of an `Alloc`, a `Stake` or a `Seen` by part, around what
-/// `body` makes: two tokens of the same arguments whose parts sum to its
-/// part (`lang.md` 4.6). With no `parts` it is split in two halves. Such a
-/// token holds nothing, so the split asks nothing of a type.
-fn split_parted(
+/// The split of a token by part, around what `body` makes: two tokens of
+/// the same arguments whose parts sum to its part (`lang.md` 4.6). `parts`
+/// are the two parts, and with none the token is split in two halves. The
+/// split of an access asks `Splits(T)` (`lang.md` 3.7), decided here: a
+/// content that holds a token with no part is not shared (LUS4019).
+fn split(
     ctx: &mut Ctx,
     made: &Move,
     token: &Token,
-    parts: Option<(&Value, &Value)>,
+    parts: Option<&(Value, Value)>,
     expected: &Value,
     body: Rest<'_>,
 ) -> Elab<TermId> {
@@ -1891,80 +1916,13 @@ fn split_parted(
     };
     let part_ty = ctx.add(Term::Global(part), origin);
     let part_ty = ctx.eval(part_ty)?;
-    let entries = [
+    let mut entries = vec![
         ("p", Entry::Term(ctx.quote(&first)?, part_ty.clone())),
         ("q", Entry::Term(ctx.quote(&second)?, part_ty)),
         (found.binder, Entry::Term(path, ty.clone())),
     ];
-    let floor = ctx.request_floor();
-    let called = crate::call::apply_named(ctx, split, &entries, origin, found.names.0)?;
-    crate::tokens::settle_statement(ctx, floor)?;
-    crate::tokens::used_by(ctx, path, loc, found.names.0);
-    let labels = vec![place.clone(), place.clone()];
-    let name = ctx.made_name(&format!("{place}.parts"));
-    with_tuple(
-        ctx,
-        (called.term, called.result),
-        name,
-        origin,
-        expected,
-        Some(&labels),
-        &mut |ctx, _| body(ctx),
-    )
-}
-
-/// The split of an access by part (`split_part` of `memory.lus`), around
-/// what `body` makes: two accesses at the same address, with the same
-/// content, whose parts sum to its part (`lang.md` 4.6). `parts` are the
-/// two parts, and with none the access is split in two halves. The split
-/// asks `Splits(T)` (`lang.md` 3.7), decided here: a content that holds a
-/// token with no part is not shared (LUS4019).
-fn split(
-    ctx: &mut Ctx,
-    made: &Move,
-    token: &Token,
-    parts: Option<(&Value, &Value)>,
-    expected: &Value,
-    body: Rest<'_>,
-) -> Elab<TermId> {
-    let builtins = *ctx.cx().signature().builtins();
-    let (Some(access), Some(split_part), Some(part), Some(part_half)) = (
-        builtins.access,
-        builtins.split_part,
-        builtins.part,
-        builtins.part_half,
-    ) else {
-        return Err(made.error());
-    };
-    let origin = made.at;
-    let loc = ctx.loc(origin);
-    let (path, _, ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
-    if parted_of(ctx, &ty)?.is_some() {
-        return split_parted(ctx, made, token, parts, expected, body);
-    }
-    let Some(args) = arguments_of(ctx, &ty, access, 4)? else {
-        return Err(made.error());
-    };
-    let [cell, at, _, held] = args.as_slice() else {
-        return Err(made.error());
-    };
-    let place = address_text(ctx, at);
-    let (first, second) = match parts {
-        Some((first, second)) => (first.clone(), second.clone()),
-        None => {
-            let half = applied(ctx, part_half, vec![held.clone()])?;
-            let half = ctx.force(&half)?;
-            (half.clone(), half)
-        }
-    };
-    let part_ty = ctx.add(Term::Global(part), origin);
-    let part_ty = ctx.eval(part_ty)?;
-    let mut entries = vec![
-        ("p", Entry::Term(ctx.quote(&first)?, part_ty.clone())),
-        ("q", Entry::Term(ctx.quote(&second)?, part_ty)),
-        ("access", Entry::Term(path, ty.clone())),
-    ];
-    if let Some(splits) = builtins.splits {
+    if let (Some(splits), Some(cell)) = (builtins.splits, found.shared.and_then(|at| args.get(at)))
+    {
         let goal = applied(ctx, splits, vec![cell.clone()])?;
         match ctx.ask(&goal, origin)? {
             crate::holes::Asked::Proved(proof) => {
@@ -1984,9 +1942,9 @@ fn split(
         }
     }
     let floor = ctx.request_floor();
-    let called = crate::call::apply_named(ctx, split_part, &entries, origin, SPLIT)?;
+    let called = crate::call::apply_named(ctx, split, &entries, origin, found.names.0)?;
     crate::tokens::settle_statement(ctx, floor)?;
-    crate::tokens::used_by(ctx, path, loc, SPLIT);
+    crate::tokens::used_by(ctx, path, loc, found.names.0);
     let labels = vec![place.clone(), place.clone()];
     let name = ctx.made_name(&format!("{place}.parts"));
     with_tuple(
@@ -2000,9 +1958,8 @@ fn split(
     )
 }
 
-/// The join of two parts of one address (`join_part` of `memory.lus`),
-/// around what `body` makes: one access whose part is their sum
-/// (`lang.md` 4.6).
+/// The join of two parts of one token, around what `body` makes: one token
+/// whose part is their sum (`lang.md` 4.6).
 fn join(
     ctx: &mut Ctx,
     made: &Move,
@@ -2011,36 +1968,24 @@ fn join(
     expected: &Value,
     body: Rest<'_>,
 ) -> Elab<TermId> {
-    let builtins = *ctx.cx().signature().builtins();
-    let (Some(access), Some(join_part)) = (builtins.access, builtins.join_part) else {
-        return Err(made.error());
-    };
     let origin = made.at;
     let loc = ctx.loc(origin);
     let (left_path, _, left_ty) = crate::tokens::at_path(ctx, left.root, &left.steps, origin)?;
     let (right_path, _, right_ty) = crate::tokens::at_path(ctx, right.root, &right.steps, origin)?;
-    // An `Alloc`, a `Stake` and a `Seen` are joined the same way, each by
-    // its own declaration.
-    let (at, join_part, by) = match parted_of(ctx, &left_ty)? {
-        Some((found, args)) => match (args.get(found.label), found.join) {
-            (Some(at), Some(join)) => (at.clone(), join, found.names.1),
-            _ => return Err(made.error()),
-        },
-        None => match arguments_of(ctx, &left_ty, access, 4)?
-            .as_deref()
-            .and_then(|args| args.get(1))
-        {
-            Some(at) => (at.clone(), join_part, JOIN),
-            None => return Err(made.error()),
-        },
+    let Some((found, args)) = parted_of(ctx, &left_ty)? else {
+        return Err(made.error());
     };
-    let place = address_text(ctx, &at);
+    let (Some(at), Some(join)) = (args.get(found.label), found.join) else {
+        return Err(made.error());
+    };
+    let by = found.names.1;
+    let place = address_text(ctx, at);
     let entries = [
         ("left", Entry::Term(left_path, left_ty)),
         ("right", Entry::Term(right_path, right_ty)),
     ];
     let floor = ctx.request_floor();
-    let called = crate::call::apply_named(ctx, join_part, &entries, origin, by)?;
+    let called = crate::call::apply_named(ctx, join, &entries, origin, by)?;
     crate::tokens::settle_statement(ctx, floor)?;
     // The sum of two literals is a literal.
     let result = ctx.force(&called.result)?;
