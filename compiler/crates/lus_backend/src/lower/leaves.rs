@@ -52,6 +52,12 @@
 //! instruction. The table answers before the rules of size are asked, since
 //! it is what gives a declared type its size.
 //!
+//! **One walk.** The leaves of a type, its layout and what each leaf is as
+//! an address are three answers of one walk over the type ([`Leaves::walk`]),
+//! which decides once which shapes have no layout. Each answer says only
+//! what a shape gives. Each is asked apart, since a struct is made only for
+//! a type whose layout is asked.
+//!
 //! **Keys.** Every type is asked with the depth of its scope, and its key
 //! folds the variables of that scope (`types.rs`): the leaves of a type do
 //! not depend on an erased value, so the type of a field that mentions an
@@ -203,6 +209,8 @@ pub struct Leaves {
     declared: BTreeMap<GlobalId, Declared>,
     /// The leaves of each type, once computed.
     leaves: BTreeMap<TypeKey, Vec<Ty>>,
+    /// What each leaf of each type is as an address, once computed.
+    facts: BTreeMap<TypeKey, Vec<LeafFact>>,
     /// Why a type has no layout, once found.
     refused: BTreeMap<TypeKey, NoLayout>,
     /// What a place in memory of each type holds.
@@ -240,8 +248,8 @@ struct Ask<'a> {
 
 /// What a type is made of, read from its head.
 enum Shape {
-    /// One scalar.
-    Scalar(Ty),
+    /// One scalar, and what it is as an address.
+    Scalar(Ty, LeafFact),
     /// `[T; n]`: the element type and the length, a `Nat` that has to be
     /// closed for the array to have a layout (`lang.md` 2.10).
     Array { of: Value, length: Value },
@@ -368,7 +376,7 @@ impl Leaves {
     ) -> Result<Vec<Ty>, LeafError> {
         let mut ask = Ask { cx, levels, names };
         self.stack.clear();
-        self.leaves_at(&mut ask, depth, ty)
+        self.walk::<AskLeaves>(&mut ask, depth, ty)
     }
 
     /// What a place in memory of a type under `depth` variables holds: its
@@ -385,7 +393,7 @@ impl Leaves {
     ) -> Result<Lay, LeafError> {
         let mut ask = Ask { cx, levels, names };
         self.stack.clear();
-        self.lay_at(&mut ask, depth, ty)
+        self.walk::<AskLay>(&mut ask, depth, ty)
     }
 
     /// The number of field `field` of a record under `depth` variables among
@@ -406,7 +414,7 @@ impl Leaves {
         self.stack.clear();
         // A record with no layout has no struct to address into, and one with
         // no size has no field in memory.
-        match self.lay_at(&mut ask, depth, record) {
+        match self.walk::<AskLay>(&mut ask, depth, record) {
             Ok(_) => {}
             Err(LeafError::NoLayout(NoLayout::NoSize)) => return Ok(None),
             Err(error) => return Err(error),
@@ -425,7 +433,7 @@ impl Leaves {
                     return Ok(None);
                 };
                 self.enter(&ask, former, key, args)?;
-                let members = self.members(&mut ask, depth, &fields);
+                let members = self.members::<AskLay>(&mut ask, depth, &fields);
                 self.stack.pop();
                 let table = numbered(&members?);
                 self.indices.insert(key, table.clone());
@@ -436,9 +444,10 @@ impl Leaves {
     }
 
     /// What each leaf of a type under `depth` variables is as an address
-    /// (`lang.md` 2.10): a `Ref` is one, and every other leaf is nothing. There is one entry for each of [`Leaves::leaves_of`]. A leaf
-    /// inside a variant is nothing: which constructor holds it is known only
-    /// at runtime.
+    /// (`lang.md` 2.10): a `Ref` is one, and every other leaf is nothing.
+    /// There is one entry for each of [`Leaves::leaves_of`]. A leaf inside a
+    /// variant is nothing: which constructor holds it is known only at
+    /// runtime.
     pub fn leaf_facts(
         &mut self,
         cx: &mut Cx,
@@ -449,14 +458,10 @@ impl Leaves {
     ) -> Result<Vec<LeafFact>, LeafError> {
         let mut ask = Ask { cx, levels, names };
         self.stack.clear();
-        let leaves = self.leaves_at(&mut ask, depth, ty)?;
-        let found = self.facts_at(&mut ask, depth, ty, 0)?;
-        // Anything else is a shape the two walks read differently, and no
-        // fact is always sound.
-        if found.len() != leaves.len() {
-            return Ok(vec![LeafFact::None; leaves.len()]);
-        }
-        Ok(found)
+        // The leaves first: they make the variants the type holds, which the
+        // facts do not look into.
+        self.walk::<AskLeaves>(&mut ask, depth, ty)?;
+        self.walk::<AskFacts>(&mut ask, depth, ty)
     }
 
     /// The layout of the cell behind a `Ref(T)` under `depth` variables:
@@ -484,70 +489,19 @@ impl Leaves {
         self.lay_of(cx, levels, names, depth, &of).ok()
     }
 
-    fn facts_at(
+    // ---- the walk ------------------------------------------------------------
+
+    /// What `A` asks of a type under `depth` variables. The walk is the same
+    /// for every answer: the type is forced; `Str` bare, a type stuck on an
+    /// erased value and a type that holds itself have no layout; a type with
+    /// no size answers as such; and each answer is kept by the key of the
+    /// type. Only what each shape gives is the answer's own.
+    fn walk<A: Answer>(
         &mut self,
         ask: &mut Ask<'_>,
         depth: Lvl,
         ty: &Value,
-        rec: usize,
-    ) -> Result<Vec<LeafFact>, LeafError> {
-        if rec >= MAX_NESTING {
-            return Err(LeafError::TooDeep);
-        }
-        let next = rec.saturating_add(1);
-        let forced = force(ask.cx, ty.clone())?;
-        let leaves = self.leaves_at(ask, depth, &forced)?;
-        if leaves.is_empty() {
-            return Ok(Vec::new());
-        }
-        let builtins = *ask.cx.signature().builtins();
-        // The handle of a thread says nothing of a cell, and a number and
-        // a byte are no address.
-        if self.declared_of(&forced).is_some() {
-            return Ok(vec![LeafFact::None; leaves.len()]);
-        }
-        match &forced {
-            // A `Ref` is never null, and says nothing of its cell: the right
-            // to use it is a token, which no signature shows (`lang.md` 5).
-            Value::Rigid(Head::Global(id), _) if builtins.ref_type == Some(*id) => {
-                Ok(vec![LeafFact::Address])
-            }
-            Value::Array(parts) => {
-                let one = self.facts_at(ask, depth, &parts.0, next)?;
-                if one.is_empty() {
-                    return Ok(vec![LeafFact::None; leaves.len()]);
-                }
-                let times = leaves.len() / one.len();
-                let mut out = Vec::with_capacity(leaves.len());
-                for _ in 0..times {
-                    out.extend(one.iter().cloned());
-                }
-                Ok(out)
-            }
-            Value::TupleTy(..) | Value::TypeCon(..) => match self.shape(ask, depth, &forced)? {
-                Shape::Record { fields, .. } => {
-                    let under = above(&fields, depth);
-                    let mut out = Vec::with_capacity(leaves.len());
-                    for field in fields.iter().filter(|field| field.presence.exists()) {
-                        out.extend(self.facts_at(ask, under, &field.ty, next)?);
-                    }
-                    Ok(out)
-                }
-                _ => Ok(vec![LeafFact::None; leaves.len()]),
-            },
-            _ => Ok(vec![LeafFact::None; leaves.len()]),
-        }
-    }
-
-    // ---- leaves ------------------------------------------------------------
-
-    /// The leaves of a type under `depth` variables.
-    fn leaves_at(
-        &mut self,
-        ask: &mut Ask<'_>,
-        depth: Lvl,
-        ty: &Value,
-    ) -> Result<Vec<Ty>, LeafError> {
+    ) -> Result<A::Out, LeafError> {
         if self.stack.len() >= MAX_NESTING {
             return Err(LeafError::TooDeep);
         }
@@ -560,23 +514,23 @@ impl Leaves {
         if self.declared_of(&forced).is_none()
             && no_size(ask.cx, ask.levels, depth, &forced, &[], &[])?.is_yes()
         {
-            return Ok(Vec::new());
+            return A::no_size();
         }
         if let Some(why) = stuck(ask, depth, &forced)? {
             return Err(why.into());
         }
         let key = self.key_of(ask, depth, &forced)?;
-        if let Some(found) = self.leaves.get(&key) {
+        if let Some(found) = A::kept(self).get(&key) {
             return Ok(found.clone());
         }
         if let Some(why) = self.refused.get(&key) {
             return Err(why.clone().into());
         }
         let outermost = self.stack.is_empty();
-        let result = self.compute_leaves(ask, depth, &forced, key);
+        let result = self.compute::<A>(ask, depth, &forced, key);
         match &result {
             Ok(found) => {
-                self.leaves.insert(key, found.clone());
+                A::kept(self).insert(key, found.clone());
             }
             // A refusal found inside another type may name that type, so
             // only the answer asked from outside is kept.
@@ -588,36 +542,34 @@ impl Leaves {
         result
     }
 
-    /// The leaves of a forced type with a size that no table holds yet.
-    fn compute_leaves(
+    /// What `A` asks of a forced type with a size that no table holds yet,
+    /// with the type on the stack of types being walked while its parts are.
+    fn compute<A: Answer>(
         &mut self,
         ask: &mut Ask<'_>,
         depth: Lvl,
         forced: &Value,
         key: TypeKey,
-    ) -> Result<Vec<Ty>, LeafError> {
+    ) -> Result<A::Out, LeafError> {
+        let plain = Stacked {
+            former: None,
+            key,
+            args: Vec::new(),
+        };
         match self.shape(ask, depth, forced)? {
-            Shape::Scalar(ty) => Ok(vec![ty]),
+            Shape::Scalar(ty, fact) => Ok(A::scalar(ty, fact)),
             Shape::Array { of, length } => {
-                self.stack.push(Stacked {
-                    former: None,
-                    key,
-                    args: Vec::new(),
-                });
-                let found = self.array_leaves(ask, depth, &of, &length);
+                self.stack.push(plain);
+                let found = self.walk::<A>(ask, depth, &of);
                 self.stack.pop();
-                found
+                A::times(ask, depth, found?, &length)
             }
-            // The same value, so the same leaves.
+            // The same value at alignment 1.
             Shape::Unaligned { of } => {
-                self.stack.push(Stacked {
-                    former: None,
-                    key,
-                    args: Vec::new(),
-                });
-                let found = self.leaves_at(ask, depth, &of);
+                self.stack.push(plain);
+                let found = self.walk::<A>(ask, depth, &of);
                 self.stack.pop();
-                found
+                found.map(A::unaligned)
             }
             Shape::Record {
                 former,
@@ -625,9 +577,9 @@ impl Leaves {
                 fields,
             } => {
                 self.enter(ask, former, key, args)?;
-                let found = self.fields_leaves(ask, depth, &fields);
+                let members = self.members::<A>(ask, depth, &fields);
                 self.stack.pop();
-                found
+                A::record(self, ask, former, members?)
             }
             Shape::Variant {
                 former,
@@ -635,74 +587,14 @@ impl Leaves {
                 ctors,
             } => {
                 self.enter(ask, Some(former), key, args)?;
-                let found = self.ctors_leaves(ask, depth, ctors);
+                let found = A::variant(self, ask, depth, former, ctors);
                 self.stack.pop();
-                let id = self.make_variant(ask, former, found?)?;
-                Ok(vec![Ty::Variant(id)])
+                found
             }
         }
     }
 
-    /// The leaves of `[T; n]`: those of `T` once for each element, as a
-    /// struct that holds the array lists them in the runtime IR. An element
-    /// with no leaf gives none whatever the length, since the array then has
-    /// no size (`lang.md` 3.3); otherwise the length has to be closed, and a
-    /// list longer than [`MOST_LEAVES`] is past what the compiler holds as
-    /// values.
-    fn array_leaves(
-        &mut self,
-        ask: &mut Ask<'_>,
-        depth: Lvl,
-        of: &Value,
-        length: &Value,
-    ) -> Result<Vec<Ty>, LeafError> {
-        let one = self.leaves_at(ask, depth, of)?;
-        if one.is_empty() {
-            return Ok(Vec::new());
-        }
-        let count = count_of(ask, depth, length)?;
-        let total = u64::try_from(one.len())
-            .ok()
-            .and_then(|width| width.checked_mul(count))
-            .filter(|total| *total <= MOST_LEAVES)
-            .ok_or(LeafError::TooDeep)?;
-        let mut leaves = Vec::with_capacity(usize::try_from(total).unwrap_or(0));
-        for _ in 0..count {
-            leaves.extend_from_slice(&one);
-        }
-        Ok(leaves)
-    }
-
-    /// The leaves of every field that exists, in order.
-    fn fields_leaves(
-        &mut self,
-        ask: &mut Ask<'_>,
-        depth: Lvl,
-        fields: &[Field],
-    ) -> Result<Vec<Ty>, LeafError> {
-        let under = above(fields, depth);
-        let mut leaves = Vec::new();
-        for field in fields.iter().filter(|field| field.presence.exists()) {
-            leaves.extend(self.leaves_at(ask, under, &field.ty)?);
-        }
-        Ok(leaves)
-    }
-
-    /// The leaves of each constructor's fields that exist.
-    fn ctors_leaves(
-        &mut self,
-        ask: &mut Ask<'_>,
-        depth: Lvl,
-        ctors: Vec<(CtorId, Vec<Field>)>,
-    ) -> Result<Vec<(CtorId, Vec<Ty>)>, LeafError> {
-        let mut found = Vec::with_capacity(ctors.len());
-        for (ctor, fields) in ctors {
-            found.push((ctor, self.fields_leaves(ask, depth, &fields)?));
-        }
-        Ok(found)
-    }
-
-    /// Puts a record or a variant on the stack of types being laid out, or
+    /// Puts a record or a variant on the stack of types being walked, or
     /// says that it holds itself (`lang.md` 5): the same type met again, or
     /// its former met again at `Type` arguments that are larger than the
     /// earlier ones.
@@ -724,129 +616,15 @@ impl Leaves {
         Ok(())
     }
 
-    // ---- layout ------------------------------------------------------------
-
-    /// What a place in memory of a type under `depth` variables holds. It is
-    /// read from the shape of the type and not from its leaves, so that an
-    /// array of any length has a layout, even one too long to be a value.
-    fn lay_at(&mut self, ask: &mut Ask<'_>, depth: Lvl, ty: &Value) -> Result<Lay, LeafError> {
-        if self.stack.len() >= MAX_NESTING {
-            return Err(LeafError::TooDeep);
-        }
-        let forced = force(ask.cx, ty.clone())?;
-        if is_bare_str(ask, &forced) {
-            return Err(NoLayout::BareStr.into());
-        }
-        if self.declared_of(&forced).is_none()
-            && no_size(ask.cx, ask.levels, depth, &forced, &[], &[])?.is_yes()
-        {
-            return Err(NoLayout::NoSize.into());
-        }
-        if let Some(why) = stuck(ask, depth, &forced)? {
-            return Err(why.into());
-        }
-        let key = self.key_of(ask, depth, &forced)?;
-        if let Some(lay) = self.lays.get(&key) {
-            return Ok(lay.clone());
-        }
-        if let Some(why) = self.refused.get(&key) {
-            return Err(why.clone().into());
-        }
-        let outermost = self.stack.is_empty();
-        let result = self.compute_lay(ask, depth, &forced, key);
-        match &result {
-            Ok(lay) => {
-                self.lays.insert(key, lay.clone());
-            }
-            // As for the leaves, only the answer asked from outside is kept.
-            Err(LeafError::NoLayout(why)) if outermost => {
-                self.refused.insert(key, why.clone());
-            }
-            Err(_) => {}
-        }
-        result
-    }
-
-    /// What a place in memory of a forced type with a size holds, when no
-    /// table holds it yet.
-    fn compute_lay(
-        &mut self,
-        ask: &mut Ask<'_>,
-        depth: Lvl,
-        forced: &Value,
-        key: TypeKey,
-    ) -> Result<Lay, LeafError> {
-        match self.shape(ask, depth, forced)? {
-            Shape::Scalar(ty) => Ok(Lay::Leaf(ty)),
-            Shape::Array { of, length } => {
-                self.stack.push(Stacked {
-                    former: None,
-                    key,
-                    args: Vec::new(),
-                });
-                let found = self.array_lay(ask, depth, &of, &length);
-                self.stack.pop();
-                found
-            }
-            Shape::Unaligned { of } => {
-                self.stack.push(Stacked {
-                    former: None,
-                    key,
-                    args: Vec::new(),
-                });
-                let found = self.lay_at(ask, depth, &of);
-                self.stack.pop();
-                found.map(Lay::unaligned)
-            }
-            // A variant is one leaf, which its leaves make.
-            Shape::Variant { .. } => match self.leaves_at(ask, depth, forced)?.as_slice() {
-                [one] => Ok(Lay::Leaf(*one)),
-                _ => Err(LeafError::Internal("a variant is not one leaf")),
-            },
-            Shape::Record {
-                former,
-                args,
-                fields,
-            } => {
-                self.enter(ask, former, key, args)?;
-                let members = self.members(ask, depth, &fields);
-                self.stack.pop();
-                let lays: Vec<Lay> = members?.into_iter().flatten().collect();
-                match lays.as_slice() {
-                    [] => Err(NoLayout::NoSize.into()),
-                    // A record of one leaf is that leaf: it needs no struct,
-                    // and its one field is at the address of the record.
-                    [Lay::Leaf(one)] => Ok(Lay::Leaf(*one)),
-                    _ => self.make_struct(ask, former, lays),
-                }
-            }
-        }
-    }
-
-    /// `[T; n]` in memory: `n` times what `T` holds (`lang.md` 5). An
-    /// element with no size makes an array with none, whatever the length;
-    /// otherwise the length has to be closed (`lang.md` 2.10).
-    fn array_lay(
-        &mut self,
-        ask: &mut Ask<'_>,
-        depth: Lvl,
-        of: &Value,
-        length: &Value,
-    ) -> Result<Lay, LeafError> {
-        let element = self.lay_at(ask, depth, of)?;
-        let count = count_of(ask, depth, length)?;
-        Ok(Lay::array(element, count))
-    }
-
-    /// What each field of a record holds in memory, `None` for a field that
-    /// takes no part in its struct: one that does not exist, or one that
-    /// exists and still has no size.
-    fn members(
+    /// The answer of each field of a record, `None` for a field that takes
+    /// no part in it: one that does not exist, or one that exists and still
+    /// has no size.
+    fn members<A: Answer>(
         &mut self,
         ask: &mut Ask<'_>,
         depth: Lvl,
         fields: &[Field],
-    ) -> Result<Vec<Option<Lay>>, LeafError> {
+    ) -> Result<Vec<Option<A::Out>>, LeafError> {
         let under = above(fields, depth);
         let mut members = Vec::with_capacity(fields.len());
         for field in fields {
@@ -854,14 +632,16 @@ impl Leaves {
                 members.push(None);
                 continue;
             }
-            members.push(match self.lay_at(ask, under, &field.ty) {
-                Ok(lay) => Some(lay),
+            members.push(match self.walk::<A>(ask, under, &field.ty) {
+                Ok(found) => Some(found),
                 Err(LeafError::NoLayout(NoLayout::NoSize)) => None,
                 Err(error) => return Err(error),
             });
         }
         Ok(members)
     }
+
+    // ---- structs, variants and names -------------------------------------------
 
     /// The struct of a record from what its fields hold, made the first time
     /// a record of this former with these fields is laid out.
@@ -895,12 +675,15 @@ impl Leaves {
                 match self.declared_of(forced) {
                     // `Thread(R)` is one word whatever `R` is: the address
                     // of the block of the thread (`lang.md` 5).
-                    Some(Declared::Thread) => return Ok(Shape::Scalar(Ty::Ptr)),
+                    // The handle of a thread says nothing of a cell.
+                    Some(Declared::Thread) => {
+                        return Ok(Shape::Scalar(Ty::Ptr, LeafFact::None));
+                    }
                     Some(Declared::Integer) => {
                         let (_, ty) = integer_of_keys(ask, spine)?;
-                        return Ok(Shape::Scalar(ty));
+                        return Ok(Shape::Scalar(ty, LeafFact::None));
                     }
-                    Some(Declared::Byte) => return Ok(Shape::Scalar(Ty::Byte)),
+                    Some(Declared::Byte) => return Ok(Shape::Scalar(Ty::Byte, LeafFact::None)),
                     Some(Declared::Unaligned) => {
                         let of = match spine.as_slice() {
                             [Elim::App(args)] => args.first().cloned(),
@@ -918,11 +701,13 @@ impl Leaves {
                 let builtins = *ask.cx.signature().builtins();
                 // `Ref(T)` is one word whatever `T` is, the address of a cell
                 // (`lang.md` 5): `T` is not looked into, so a record may hold
-                // the address of its own type, and `Ref(Str)` has a layout.
+                // the address of its own type, and `Ref(Str)` has a layout. It
+                // is never null, and says nothing of its cell: the right to use
+                // it is a token, which no signature shows.
                 if builtins.ref_type == Some(*id)
                     && spine.iter().all(|elim| matches!(elim, Elim::App(_)))
                 {
-                    return Ok(Shape::Scalar(Ty::Ptr));
+                    return Ok(Shape::Scalar(Ty::Ptr, LeafFact::Address));
                 }
                 let decl = ask.cx.signature().global(*id).ok_or(CoreError::BadId)?;
                 if decl.kind == GlobalKind::Extern {
@@ -930,7 +715,7 @@ impl Leaves {
                 }
                 Err(LeafError::Internal("a global with a size stands as a type"))
             }
-            Value::Pi(_, _) => Ok(Shape::Scalar(Ty::Code)),
+            Value::Pi(_, _) => Ok(Shape::Scalar(Ty::Code, LeafFact::None)),
             Value::Array(parts) => Ok(Shape::Array {
                 of: parts.0.clone(),
                 length: parts.1.clone(),
@@ -1038,8 +823,6 @@ impl Leaves {
         Ok(out)
     }
 
-    // ---- variants and names --------------------------------------------------
-
     /// The variant of a type of two constructors or more, made the first time
     /// a type of this former with these leaves is asked for.
     fn make_variant(
@@ -1128,6 +911,257 @@ impl Leaves {
             Err(error) => Err(error.into()),
         }
     }
+}
+
+/// What a walk over a type asks of it ([`Leaves::walk`]): what each shape
+/// gives, and where the answers are kept.
+trait Answer {
+    type Out: Clone;
+
+    /// The answers kept, by the key of the type.
+    fn kept(table: &mut Leaves) -> &mut BTreeMap<TypeKey, Self::Out>;
+
+    /// The answer of a type with no size.
+    fn no_size() -> Result<Self::Out, LeafError>;
+
+    /// One scalar, with what it is as an address.
+    fn scalar(ty: Ty, fact: LeafFact) -> Self::Out;
+
+    /// `[T; n]`, from the answer of `T` and the length, a `Nat` that has to
+    /// be closed for the array to have a layout (`lang.md` 2.10).
+    fn times(
+        ask: &mut Ask<'_>,
+        depth: Lvl,
+        one: Self::Out,
+        length: &Value,
+    ) -> Result<Self::Out, LeafError>;
+
+    /// `Unaligned(T)`, from the answer of `T`.
+    fn unaligned(of: Self::Out) -> Self::Out;
+
+    /// A tuple type or a type of one constructor, from the answer of each
+    /// field that takes part in it.
+    fn record(
+        table: &mut Leaves,
+        ask: &mut Ask<'_>,
+        former: Option<TypeConId>,
+        members: Vec<Option<Self::Out>>,
+    ) -> Result<Self::Out, LeafError>;
+
+    /// A type of two constructors or more, from the fields of each.
+    fn variant(
+        table: &mut Leaves,
+        ask: &mut Ask<'_>,
+        depth: Lvl,
+        former: TypeConId,
+        ctors: Vec<(CtorId, Vec<Field>)>,
+    ) -> Result<Self::Out, LeafError>;
+}
+
+/// The leaves of a type: `[]` for a type with no size, one leaf for a
+/// scalar, an address, a function type or a variant, the leaves of each
+/// field that exists for a record, and those of the element once per
+/// element for an array.
+struct AskLeaves;
+
+impl Answer for AskLeaves {
+    type Out = Vec<Ty>;
+
+    fn kept(table: &mut Leaves) -> &mut BTreeMap<TypeKey, Vec<Ty>> {
+        &mut table.leaves
+    }
+
+    fn no_size() -> Result<Vec<Ty>, LeafError> {
+        Ok(Vec::new())
+    }
+
+    fn scalar(ty: Ty, _: LeafFact) -> Vec<Ty> {
+        vec![ty]
+    }
+
+    fn times(
+        ask: &mut Ask<'_>,
+        depth: Lvl,
+        one: Vec<Ty>,
+        length: &Value,
+    ) -> Result<Vec<Ty>, LeafError> {
+        repeated(ask, depth, one, length)
+    }
+
+    fn unaligned(of: Vec<Ty>) -> Vec<Ty> {
+        of
+    }
+
+    fn record(
+        _: &mut Leaves,
+        _: &mut Ask<'_>,
+        _: Option<TypeConId>,
+        members: Vec<Option<Vec<Ty>>>,
+    ) -> Result<Vec<Ty>, LeafError> {
+        Ok(members.into_iter().flatten().flatten().collect())
+    }
+
+    /// One leaf, the variant of the former with the leaves of each
+    /// constructor.
+    fn variant(
+        table: &mut Leaves,
+        ask: &mut Ask<'_>,
+        depth: Lvl,
+        former: TypeConId,
+        ctors: Vec<(CtorId, Vec<Field>)>,
+    ) -> Result<Vec<Ty>, LeafError> {
+        let mut found = Vec::with_capacity(ctors.len());
+        for (ctor, fields) in ctors {
+            let members = table.members::<AskLeaves>(ask, depth, &fields)?;
+            found.push((ctor, members.into_iter().flatten().flatten().collect()));
+        }
+        let id = table.make_variant(ask, former, found)?;
+        Ok(vec![Ty::Variant(id)])
+    }
+}
+
+/// What a place in memory of a type holds: its one leaf, an array, or the
+/// struct of a record of more leaves, with nested records nested. It is read
+/// from the shape of the type and not from its leaves, so that an array of
+/// any length has a layout, even one too long to be a value.
+struct AskLay;
+
+impl Answer for AskLay {
+    type Out = Lay;
+
+    fn kept(table: &mut Leaves) -> &mut BTreeMap<TypeKey, Lay> {
+        &mut table.lays
+    }
+
+    fn no_size() -> Result<Lay, LeafError> {
+        Err(NoLayout::NoSize.into())
+    }
+
+    fn scalar(ty: Ty, _: LeafFact) -> Lay {
+        Lay::Leaf(ty)
+    }
+
+    /// `n` times what `T` holds (`lang.md` 5). An element with no size has
+    /// no answer, and the array has none either, whatever the length.
+    fn times(ask: &mut Ask<'_>, depth: Lvl, one: Lay, length: &Value) -> Result<Lay, LeafError> {
+        Ok(Lay::array(one, count_of(ask, depth, length)?))
+    }
+
+    fn unaligned(of: Lay) -> Lay {
+        Lay::unaligned(of)
+    }
+
+    fn record(
+        table: &mut Leaves,
+        ask: &mut Ask<'_>,
+        former: Option<TypeConId>,
+        members: Vec<Option<Lay>>,
+    ) -> Result<Lay, LeafError> {
+        let lays: Vec<Lay> = members.into_iter().flatten().collect();
+        match lays.as_slice() {
+            [] => Err(NoLayout::NoSize.into()),
+            // A record of one leaf is that leaf: it needs no struct, and its
+            // one field is at the address of the record.
+            [Lay::Leaf(one)] => Ok(Lay::Leaf(*one)),
+            _ => table.make_struct(ask, former, lays),
+        }
+    }
+
+    /// A variant is one leaf, which its leaves make.
+    fn variant(
+        table: &mut Leaves,
+        ask: &mut Ask<'_>,
+        depth: Lvl,
+        former: TypeConId,
+        ctors: Vec<(CtorId, Vec<Field>)>,
+    ) -> Result<Lay, LeafError> {
+        match AskLeaves::variant(table, ask, depth, former, ctors)?.as_slice() {
+            [one] => Ok(Lay::Leaf(*one)),
+            _ => Err(LeafError::Internal("a variant is not one leaf")),
+        }
+    }
+}
+
+/// What each leaf of a type is as an address, one entry for each of its
+/// leaves: a `Ref` is one, and every other leaf is nothing.
+struct AskFacts;
+
+impl Answer for AskFacts {
+    type Out = Vec<LeafFact>;
+
+    fn kept(table: &mut Leaves) -> &mut BTreeMap<TypeKey, Vec<LeafFact>> {
+        &mut table.facts
+    }
+
+    fn no_size() -> Result<Vec<LeafFact>, LeafError> {
+        Ok(Vec::new())
+    }
+
+    fn scalar(_: Ty, fact: LeafFact) -> Vec<LeafFact> {
+        vec![fact]
+    }
+
+    fn times(
+        ask: &mut Ask<'_>,
+        depth: Lvl,
+        one: Vec<LeafFact>,
+        length: &Value,
+    ) -> Result<Vec<LeafFact>, LeafError> {
+        repeated(ask, depth, one, length)
+    }
+
+    /// A leaf at alignment 1 is a number or a piece of an address, at any
+    /// address: nothing.
+    fn unaligned(of: Vec<LeafFact>) -> Vec<LeafFact> {
+        vec![LeafFact::None; of.len()]
+    }
+
+    fn record(
+        _: &mut Leaves,
+        _: &mut Ask<'_>,
+        _: Option<TypeConId>,
+        members: Vec<Option<Vec<LeafFact>>>,
+    ) -> Result<Vec<LeafFact>, LeafError> {
+        Ok(members.into_iter().flatten().flatten().collect())
+    }
+
+    /// Which constructor holds a leaf is known only at runtime.
+    fn variant(
+        _: &mut Leaves,
+        _: &mut Ask<'_>,
+        _: Lvl,
+        _: TypeConId,
+        _: Vec<(CtorId, Vec<Field>)>,
+    ) -> Result<Vec<LeafFact>, LeafError> {
+        Ok(vec![LeafFact::None])
+    }
+}
+
+/// The answer of an element once for each element of `[T; n]`, as a struct
+/// that holds the array lists its leaves in the runtime IR. An element with
+/// no leaf gives none whatever the length, since the array then has no size
+/// (`lang.md` 3.3); otherwise the length has to be closed, and a list
+/// longer than [`MOST_LEAVES`] is past what the compiler holds as values.
+fn repeated<T: Clone>(
+    ask: &mut Ask<'_>,
+    depth: Lvl,
+    one: Vec<T>,
+    length: &Value,
+) -> Result<Vec<T>, LeafError> {
+    if one.is_empty() {
+        return Ok(Vec::new());
+    }
+    let count = count_of(ask, depth, length)?;
+    let total = u64::try_from(one.len())
+        .ok()
+        .and_then(|width| width.checked_mul(count))
+        .filter(|total| *total <= MOST_LEAVES)
+        .ok_or(LeafError::TooDeep)?;
+    let mut found = Vec::with_capacity(usize::try_from(total).unwrap_or(0));
+    for _ in 0..count {
+        found.extend_from_slice(&one);
+    }
+    Ok(found)
 }
 
 /// What a closed value of `Sign` or of `Width` of `machine.lus` says: its
