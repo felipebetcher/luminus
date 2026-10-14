@@ -8,6 +8,7 @@
 use crate::error::CoreError;
 use crate::eval::{Cx, apply_at, force_at, global_value};
 use crate::ids::CtorId;
+use crate::library::Known;
 use crate::nat::BigUint;
 use crate::signature::Builtins;
 use crate::value::{Args, Elim, Head, Value};
@@ -222,27 +223,22 @@ impl Operation {
         Operation::Eq,
     ];
 
-    /// The name of its extern in `machine.lus`.
-    pub fn name(self) -> &'static str {
+    /// Its extern in `machine.lus`, in the table of the library.
+    pub fn known(self) -> Known {
         match self {
-            Operation::Add => "add_exact",
-            Operation::Sub => "sub_exact",
-            Operation::Mul => "mul_exact",
-            Operation::Div => "div_exact",
-            Operation::Rem => "rem_exact",
-            Operation::And => "and",
-            Operation::Or => "or",
-            Operation::Xor => "xor",
-            Operation::Shl => "shl",
-            Operation::Shr => "shr",
-            Operation::Lt => "lt",
-            Operation::Eq => "eq",
+            Operation::Add => Known::MachineAddExact,
+            Operation::Sub => Known::MachineSubExact,
+            Operation::Mul => Known::MachineMulExact,
+            Operation::Div => Known::MachineDivExact,
+            Operation::Rem => Known::MachineRemExact,
+            Operation::And => Known::MachineAnd,
+            Operation::Or => Known::MachineOr,
+            Operation::Xor => Known::MachineXor,
+            Operation::Shl => Known::MachineShl,
+            Operation::Shr => Known::MachineShr,
+            Operation::Lt => Known::MachineLt,
+            Operation::Eq => Known::MachineEq,
         }
-    }
-
-    /// The operation of that name.
-    pub fn of_name(name: &str) -> Option<Operation> {
-        Operation::ALL.into_iter().find(|op| op.name() == name)
     }
 
     /// Where `Builtins` holds its extern.

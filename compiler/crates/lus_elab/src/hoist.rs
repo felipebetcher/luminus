@@ -877,8 +877,8 @@ fn operation_call(
         true => (builtins.eq_ref, "eq_ref", "memory"),
         false => (
             builtins.operations.get(operation.slot()).copied().flatten(),
-            operation.name(),
-            "machine",
+            operation.known().name(),
+            operation.known().module(),
         ),
     };
     let Some(global) = found else {

@@ -285,10 +285,13 @@ impl World {
         let operands = self.operands();
         let result = self.pair(4, 0);
         let ty = self.m.fx.b.pi(&operands, result);
-        let id = self
-            .m
-            .fx
-            .declare(operation.name(), ty, None, GlobalKind::Extern, false);
+        let id = self.m.fx.declare(
+            operation.known().name(),
+            ty,
+            None,
+            GlobalKind::Extern,
+            false,
+        );
         self.m.fx.b.signature.builtins_mut().operations[operation.slot()] = Some(id);
         id
     }
