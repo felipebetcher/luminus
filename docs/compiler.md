@@ -350,17 +350,21 @@ directly: there is no form between the core and it. The `pub` definitions of
 the file that holds `main` are exports, entered too. Erasure, instances and
 layout are judgments the walk asks, not passes that rewrite the core.
 
-Each function is walked twice by the same code (`lower/body`). The function
-being built borrows the program, and the table of leaves owns the program and
-adds a variant or a struct whenever a type is asked about. So the first pass
-plans: it asks every type its leaves, plans every extern, enters every
-instance it calls and builds every lambda it meets, and keeps what it learns
-on a tape. The second pass has the function open and reads the tape in the
-same order while it writes the blocks. Once every function is built, the
-facts that depend on the whole program are settled (`lower/facts`): whether a
-function returns and whether it may free, which rest on every function it
-calls, and the size of a cell, which is the target's. The program
-is then held against the verifier and the layouts of the target.
+Each function is walked once (`lower/body`). Its blocks are built apart
+from the program, in a `Body`, and each instruction is checked against the
+program as it is written. The walk holds that body beside the table of
+leaves, which owns the program and adds a variant, a struct, a symbol or a
+function whenever a type or a call asks for one. So each construct asks the
+program what it needs where it writes its instructions: it asks a type its
+leaves, plans an extern, enters an instance it calls, and builds a lambda it
+meets as a function of its own while the one around it is open. An extern
+is planned before its arguments are lowered and written after them.
+
+Once every function is built, the facts that depend on the whole program are
+settled (`lower/facts`): whether a function returns and whether it may free,
+which rest on every function it calls, and the size of a cell, which is the
+target's. The program is then held against the verifier and the layouts of
+the target.
 
 | Module | What it does |
 |---|---|
@@ -368,9 +372,9 @@ is then held against the verifier and the layouts of the target.
 | `lower/types` | A type as a key, with every variable of the caller folded into one placeholder |
 | `lower/erase` | Whether a binder, a field, a state or a definition exists at runtime: by its class and its size. A token is erased |
 | `lower/leaves` | The leaves of a type and its layout as a C struct. A type with no layout is LUS6002. `in_table` says whether a declared type has a layout, which `lus_cli` asks of every declaration (LUS6009) |
-| `lower/body` | The body of one instance, in two passes over a tape: a `match` is a switch, a `loop` a block and a jump, a lambda a function of its own, a tail call inside a recursion cycle a jump where both give back in place the same fields |
+| `lower/body` | The body of one instance, in one walk: a `match` is a switch, a `loop` a block and a jump, a lambda a function of its own, a tail call inside a recursion cycle a jump where both give back in place the same fields |
 | `lower/body/memory` | The cells of locals, the addresses of fields, the array literals, and a binder given back in place, which lives in the cell its caller hands over |
-| `lower/body/constant` | The value of a constant in read-only static data, lowered by the same two passes into blocks of no function and read back from them |
+| `lower/body/constant` | The value of a constant in read-only static data, lowered by the same walk into blocks of no function and read back from them |
 | `lower/externs` | The table of externs that are instructions |
 | `lower/facts` | The facts of a function, and the ones settled once the program is whole: whether it returns, and what each address it takes is |
 | `lower/names` | An injective rewriting of a name into one the text form accepts |
