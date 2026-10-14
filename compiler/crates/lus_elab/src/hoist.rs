@@ -322,7 +322,8 @@ fn acts_by_type(ctx: &Ctx, ty: &Value) -> bool {
 
 /// Whether a hoist point over this expression has anything to bind. A caller
 /// with no type for the point needs one when it has, because the binding of
-/// `+`, `-` or `/` is a `match`, whose type is written out.
+/// an operator that gives an equation is a `match`, whose type is written
+/// out.
 pub fn has_operator(ctx: &mut Ctx, root: ExprId) -> bool {
     let Some(ast) = ctx.ast() else {
         return false;

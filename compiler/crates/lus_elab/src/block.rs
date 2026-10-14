@@ -1620,8 +1620,8 @@ fn binding_of_no_value(ctx: &mut Ctx, value: ExprId, ty: &Value) -> Elab<()> {
 }
 
 /// The value of a binding and the name it binds, when the whole value is one
-/// arithmetic operator: `mid = lower + (upper - lower) / 2;` is bindings whose
-/// last one is `(mid, e3) = add_exact(lower, t2);` (`lang.md` 2.12), so the
+/// operator: `mid = lower + (upper - lower) / 2;` is bindings whose last one
+/// is `(mid, e3) = add_exact(lower, t2);` (`lang.md` 2.12), so the
 /// operator's own binding is the binding of the source and the statement adds
 /// nothing.
 ///
@@ -1659,16 +1659,8 @@ fn operator_binding(ctx: &Ctx, stmt: StmtId) -> Option<(ExprId, Ident)> {
         return None;
     };
     match op {
-        BinOp::Add | BinOp::Sub | BinOp::Div => Some((value, name)),
         BinOp::Lt | BinOp::EqEq => None,
-        // Not read yet: `hoist::extern_of` refuses them where they stand.
-        BinOp::Mul
-        | BinOp::Rem
-        | BinOp::Shl
-        | BinOp::Shr
-        | BinOp::BitAnd
-        | BinOp::BitXor
-        | BinOp::BitOr => None,
+        _ => Some((value, name)),
     }
 }
 

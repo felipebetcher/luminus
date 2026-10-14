@@ -191,6 +191,20 @@ pub grow = function (a: u64, b: u64) -> u64 {
 }
 
 #[test]
+fn every_operator_that_is_the_whole_value_of_a_binding_takes_its_name() {
+    let out = run("\
+pub scale = function (a: u64) -> u64 {
+    bigger = a * 2;
+    bigger
+};
+");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    let body = body(&out, "scale");
+    assert!(body.contains("(bigger, same) with"), "{body}");
+    assert!(!body.contains("bigger: u64 ="), "{body}");
+}
+
+#[test]
 fn an_operator_inside_a_larger_value_keeps_the_name_of_its_extern() {
     let out = run("\
 pub twice = function (a: u64) -> u64 { a };
