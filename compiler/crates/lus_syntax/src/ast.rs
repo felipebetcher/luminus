@@ -470,8 +470,9 @@ pub enum Stmt {
         /// Its type.
         ty: ExprId,
     },
-    /// `pat [: ty] = value [else { branches }] ;`: a binding, a write through
-    /// a path, or the names taken from a module.
+    /// `pat [: ty] = value [else { branches }] ;`: a binding in a block, which
+    /// only creates (`lang.md` 2.7), or the names taken from a module
+    /// (`lang.md` 2.9). A write is [`Stmt::Write`].
     Let {
         /// What the value is matched against.
         pat: PatId,
