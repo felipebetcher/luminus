@@ -87,7 +87,8 @@ source files
   -> passes over the core  lus_elab::passes drives lus_core::check
   -> kernel                lus_kernel, on a run with no error
   ------------------------------------------------ `lus check` stops here
-  -> lower                 lus_backend::lower. One walk from `main`
+  -> lower                 lus_backend::lower. From `main` outwards, two
+                           passes over each function
   -> runtime IR            lus_backend::rir, verified
   -> LLVM IR text          lus_backend::llvm
   -> clang                 lus_backend::driver. Optimize, assemble, link
@@ -344,9 +345,22 @@ parsing, names, and what the elaborator makes of a form. The backend. And an
 `lus_backend` reads the core through the checker's own evaluation and
 conversion.
 
-**Lowering** (`lower`) is one walk from `main` outwards. The `pub`
-definitions of the file that holds `main` are exports, entered too. Erasure,
-instances and layout are judgments the walk asks, not passes.
+**Lowering** (`lower`) goes from `main` outwards and writes the runtime IR
+directly: there is no form between the core and it. The `pub` definitions of
+the file that holds `main` are exports, entered too. Erasure, instances and
+layout are judgments the walk asks, not passes that rewrite the core.
+
+Each function is walked twice by the same code (`lower/body`). The function
+being built borrows the program, and the table of leaves owns the program and
+adds a variant or a struct whenever a type is asked about. So the first pass
+plans: it asks every type its leaves, plans every extern, enters every
+instance it calls and builds every lambda it meets, and keeps what it learns
+on a tape. The second pass has the function open and reads the tape in the
+same order while it writes the blocks. Once every function is built, the
+facts that depend on the whole program are settled (`lower/facts`): whether a
+function returns and whether it may free, which rest on every function it
+calls, and the size of a cell, which is the target's. The program
+is then held against the verifier and the layouts of the target.
 
 | Module | What it does |
 |---|---|
@@ -354,9 +368,11 @@ instances and layout are judgments the walk asks, not passes.
 | `lower/types` | A type as a key, with every variable of the caller folded into one placeholder |
 | `lower/erase` | Whether a binder, a field, a state or a definition exists at runtime: by its class and its size. A token is erased |
 | `lower/leaves` | The leaves of a type and its layout as a C struct. A type with no layout is LUS6002. `in_table` says whether a declared type has a layout, which `lus_cli` asks of every declaration (LUS6009) |
-| `lower/body` | The body of one instance: a `match` is a switch, a `loop` a block and a jump, a lambda a function of its own, a tail call inside a recursion cycle a jump |
+| `lower/body` | The body of one instance, in two passes over a tape: a `match` is a switch, a `loop` a block and a jump, a lambda a function of its own, a tail call inside a recursion cycle a jump where both give back in place the same fields |
+| `lower/body/memory` | The cells of locals, the addresses of fields, the array literals, and a binder given back in place, which lives in the cell its caller hands over |
+| `lower/body/constant` | The value of a constant in read-only static data, lowered by the same two passes into blocks of no function and read back from them |
 | `lower/externs` | The table of externs that are instructions |
-| `lower/facts` | The facts of a function |
+| `lower/facts` | The facts of a function, and the ones settled once the program is whole: whether it returns, and what each address it takes is |
 | `lower/names` | An injective rewriting of a name into one the text form accepts |
 
 **The runtime IR** (`rir`) is what is left when everything erased is gone:
@@ -385,7 +401,7 @@ is a C symbol that receives the leaves of its runtime arguments.
 
 | Library | Externs | What they become |
 |---|---|---|
-| `machine` | `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`; `add_wrap`, `sub_wrap`, `mul_wrap`; the `_checked` forms of `add`, `sub`, `mul`, `div`, `rem`, `shl`, `shr`; `and`, `or`, `xor`, `shl`, `shr`, `lt`, `eq`; `convert`, `convert_wrap`, `convert_checked`, `widen`, `narrow`, `narrow_checked` | One instruction on integers. The sign and the width are keys, closed at every instance |
+| `machine` | `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`; `add_wrap`, `sub_wrap`, `mul_wrap`; the `_checked` forms of `add`, `sub`, `mul`, `div`, `rem`, `shl`, `shr`; `and`, `or`, `xor`, `shl`, `shr`, `lt`, `eq`; `convert`, `convert_wrap`, `convert_checked` | One instruction on integers. The sign and the width are keys, closed at every instance |
 | `memory` | `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`, `free_libc` | `malloc`, `realloc`, `free` |
 | `memory` | `read`, `move_out`, `write`, `set`, and their `_at` forms | A load or a store of each leaf |
 | `memory` | `index`, `slice`, `move_array`, `alloca` | An address, `memmove`, an array on the stack |
@@ -438,7 +454,9 @@ and the calling conventions.
   instance. `.Relaxed` is LLVM's `monotonic`, then `acquire`, `release`,
   `acq_rel`, `seq_cst`. On arm64, a read that does not acquire is followed
   by a branch on the value read, written in assembly so the optimizer keeps
-  it, and a store at `.Sequential` is followed by a `seq_cst` fence. On
+  it, and an instruction that stores at `.Sequential`, a store, a
+  `fetch_add`, a `fetch_sub` or a `compare_exchange` whose success order is
+  `.Sequential`, is followed by a `seq_cst` fence. On
   x86-64 neither is written.
 - **An address is a byte `getelementptr`** over offsets the compiler
   computes. The layout is checked against `clang` in the tests.
