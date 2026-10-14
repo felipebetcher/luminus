@@ -23,7 +23,7 @@ use lus_core::term::Term;
 use num_bigint::BigUint;
 
 use crate::conv::conv;
-use crate::ending::parts_and_defaults;
+use crate::ending::{FormerTerm, former_terms, parts_and_defaults};
 use crate::eval::{eval, whnf};
 use crate::statics::{check_cell, points_to};
 use crate::value::{Elim, Env, Value, ValueKind};
@@ -449,29 +449,18 @@ fn check_device(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
 /// first thread: in the types of its parameters and indices, and in the
 /// fields and the indices of its constructors.
 pub fn check_former_root(kernel: &Kernel, id: TypeConId) -> Result<(), Refusal> {
-    let store = kernel.store;
-    let signature = kernel.signature;
-    let Some(decl) = signature.type_con(id) else {
+    let Some(found) = former_terms(kernel.store, kernel.signature, id) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
-    if signature.builtins().first_root.is_none() {
+    if kernel.signature.builtins().first_root.is_none() {
         return Ok(());
     }
-    let mut terms = Vec::new();
-    let mut telescopes = vec![decl.params, decl.indices];
-    for ctor in &decl.ctors {
-        if let Some(ctor) = signature.ctor(*ctor) {
-            telescopes.push(ctor.fields);
-            terms.extend(store.terms(ctor.result_indices).iter().copied());
-        }
-    }
-    for telescope in telescopes {
-        if let Some(binders) = store.telescope(telescope) {
-            for binder in binders {
-                terms.push(binder.ty);
-                terms.extend(binder.default);
-            }
-        }
-    }
+    let terms = found
+        .into_iter()
+        .filter_map(|found| match found {
+            FormerTerm::Term { term, .. } => Some(term),
+            FormerTerm::NoTelescope(_) | FormerTerm::NoCtor => None,
+        })
+        .collect();
     only_bound(kernel, terms, &[], Held::Root)
 }

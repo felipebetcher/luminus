@@ -17,14 +17,11 @@ use lus_core::signature::Signature;
 use lus_core::store::TermStore;
 use lus_core::term::{Binder, Term};
 
-use crate::ending::{Edge, branch_fields, parts};
-use crate::eval::{binders, eval, open, whnf};
+use crate::ending::{Edge, FormerTerm, Place, branch_fields, former_terms, parts};
+use crate::eval::{Depth, binders, eval, open, whnf};
 use crate::level::strong_components;
 use crate::value::{Closure, Elim, Env, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
-
-/// How deep the walk of one field goes before it refuses with `Why::Limit`.
-const DEPTH: u32 = 10_000;
 
 /// Checks the type former `id` and its entry in the table of positive
 /// parameters, refusing with `Why::Positivity` at the field that breaks the
@@ -56,7 +53,7 @@ pub fn check_positivity(kernel: &mut Kernel, id: TypeConId) -> Result<(), Refusa
                     target,
                     reach: BTreeMap::new(),
                     next: bound,
-                    depth: 0,
+                    depth: Depth::default(),
                 };
                 let env = walker.fresh_env(bound);
                 if !walker.positive(Item::Term(env, binder.ty))? {
@@ -119,10 +116,16 @@ fn successors(store: &TermStore, signature: &Signature, node: Node) -> Option<Ve
     let mut out = Vec::new();
     match node {
         Node::Type(id) => {
-            for ctor in &signature.type_con(id)?.ctors {
-                let fields = signature.ctor(*ctor)?.fields;
-                for binder in store.telescope(fields)? {
-                    mentions(store, signature, binder.ty, &mut out)?;
+            for found in former_terms(store, signature, id)? {
+                match found {
+                    FormerTerm::Term {
+                        place: Place::Fields,
+                        term,
+                        default: false,
+                        ..
+                    } => mentions(store, signature, term, &mut out)?,
+                    FormerTerm::NoTelescope(Place::Fields) | FormerTerm::NoCtor => return None,
+                    _ => {}
                 }
             }
         }
@@ -204,7 +207,7 @@ struct Walker<'k, 'a> {
     reach: BTreeMap<GlobalId, bool>,
     /// The level the next fresh variable gets.
     next: u32,
-    depth: u32,
+    depth: Depth,
 }
 
 impl Walker<'_, '_> {
@@ -231,8 +234,7 @@ impl Walker<'_, '_> {
     }
 
     fn enter(&mut self, term: Option<TermId>) -> Result<(), Refusal> {
-        self.depth = self.depth.saturating_add(1);
-        if self.depth > DEPTH {
+        if !self.depth.enter() {
             let origin = term
                 .and_then(|term| self.store().origin(term))
                 .unwrap_or(Origin::CHECKER);
@@ -242,7 +244,7 @@ impl Walker<'_, '_> {
     }
 
     fn leave(&mut self) {
-        self.depth = self.depth.saturating_sub(1);
+        self.depth.leave();
     }
 
     // ---- occurrences ----------------------------------------------------

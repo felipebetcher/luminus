@@ -14,19 +14,16 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use lus_core::ids::{GlobalId, Ix, Lvl, Origin, TermId, TypeConId};
+use lus_core::ids::{GlobalId, Ix, Lvl, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::signature::Signature;
 use lus_core::store::TermStore;
 use lus_core::term::{FixKind, Term, Unfold};
 
+use crate::eval::Depth;
 use crate::level::strong_components;
 use crate::typing::{Context, Position};
 use crate::value::{Elim, Value, ValueKind};
 use crate::{Kernel, Refinements, Refusal, Why};
-
-/// How deep a walk of one term goes before it refuses with `Why::Limit`. It
-/// is the depth the core itself allows.
-const DEPTH: u32 = 10_000;
 
 /// How many choices of parameters a cycle of globals is tried with before the
 /// kernel refuses it with `Why::Limit`.
@@ -60,6 +57,96 @@ pub(crate) struct Part {
     pub(crate) under: u32,
     /// How it stands to the holder.
     pub(crate) edge: Edge,
+}
+
+/// Where a term of a type former stands.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Place {
+    /// In the telescope of the parameters.
+    Params,
+    /// In the telescope of the indices, after the parameters.
+    Indices,
+    /// In the fields of a constructor, after the parameters.
+    Fields,
+    /// An index of the result of a constructor, after the parameters and
+    /// the fields.
+    Result,
+}
+
+/// One term of a type former, as [`former_terms`] gives it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum FormerTerm {
+    /// The type or the default of a binder, or an index of the result of a
+    /// constructor, under `under` binders of the former.
+    Term {
+        place: Place,
+        term: TermId,
+        under: u32,
+        default: bool,
+    },
+    /// A telescope the store does not hold.
+    NoTelescope(Place),
+    /// A constructor the signature does not hold.
+    NoCtor,
+}
+
+/// The terms of the type former `id`, in the order they are written: the
+/// types and defaults of its parameters and indices, then for each
+/// constructor the types and defaults of its fields and the indices of its
+/// result. What the store or the signature does not hold stands where it
+/// would be. `None` when the signature has no such former.
+pub(crate) fn former_terms(
+    store: &TermStore,
+    signature: &Signature,
+    id: TypeConId,
+) -> Option<Vec<FormerTerm>> {
+    let decl = signature.type_con(id)?;
+    // The binders of a telescope under `under` binders: how many stand
+    // after it.
+    let telescope = |out: &mut Vec<FormerTerm>, place: Place, telescope: TelescopeId, under| {
+        let Some(binders) = store.telescope(telescope) else {
+            out.push(FormerTerm::NoTelescope(place));
+            return 0;
+        };
+        let mut at = under;
+        for binder in binders {
+            out.push(FormerTerm::Term {
+                place,
+                term: binder.ty,
+                under: at,
+                default: false,
+            });
+            if let Some(default) = binder.default {
+                out.push(FormerTerm::Term {
+                    place,
+                    term: default,
+                    under: at,
+                    default: true,
+                });
+            }
+            at = at.saturating_add(1);
+        }
+        at
+    };
+    let mut out = Vec::new();
+    let params = telescope(&mut out, Place::Params, decl.params, 0u32);
+    telescope(&mut out, Place::Indices, decl.indices, params);
+    for ctor in &decl.ctors {
+        let Some(ctor) = signature.ctor(*ctor) else {
+            out.push(FormerTerm::NoCtor);
+            continue;
+        };
+        let fields = telescope(&mut out, Place::Fields, ctor.fields, params);
+        for index in store.terms(ctor.result_indices) {
+            out.push(FormerTerm::Term {
+                place: Place::Result,
+                term: *index,
+                under: fields,
+                default: false,
+            });
+        }
+    }
+    Some(out)
 }
 
 /// The parts of a term in the order they are written, each with the number of
@@ -459,15 +546,13 @@ pub fn check_declared(kernel: &Kernel, id: GlobalId) -> Result<(), Refusal> {
 /// `kernel.global`.
 pub fn check_former_ending(kernel: &Kernel, type_con: TypeConId) -> Result<(), Refusal> {
     let malformed = || kernel.refuse(Origin::CHECKER, Why::Malformed);
-    let decl = kernel.signature.type_con(type_con).ok_or_else(malformed)?;
+    let terms = former_terms(kernel.store, kernel.signature, type_con).ok_or_else(malformed)?;
     let mut rules = declaration_rules(kernel, TermId::new(0));
-    let params = rules.walk_telescope(decl.params, 0)?;
-    rules.walk_telescope(decl.indices, params)?;
-    for ctor in &decl.ctors {
-        let ctor = kernel.signature.ctor(*ctor).ok_or_else(malformed)?;
-        let fields = rules.walk_telescope(ctor.fields, params)?;
-        for index in kernel.store.terms(ctor.result_indices) {
-            rules.walk_under(*index, fields)?;
+    for found in terms {
+        match found {
+            FormerTerm::Term { term, under, .. } => rules.walk_under(term, under)?,
+            FormerTerm::NoTelescope(_) => return Err(rules.refuse(rules.top, Why::Malformed)),
+            FormerTerm::NoCtor => return Err(malformed()),
         }
     }
     Ok(())
@@ -484,7 +569,7 @@ fn declaration_rules<'a>(kernel: &'a Kernel<'a>, top: TermId) -> Rules<'a> {
         cycle: &[],
         scope: Vec::new(),
         fixes: Vec::new(),
-        depth: 0,
+        depth: Depth::default(),
         top,
     }
 }
@@ -628,7 +713,7 @@ fn check_recursion(
         cycle: &cycle,
         scope: Vec::new(),
         fixes: Vec::new(),
-        depth: 0,
+        depth: Depth::default(),
         top: body,
     };
     rules.walk(body, None)?;
@@ -689,7 +774,7 @@ struct Rules<'w> {
     /// The local functions and loops met so far.
     fixes: Vec<FixFrame>,
     /// How deep the walk is.
-    depth: u32,
+    depth: Depth,
     /// The body of the global: the binders of the function it is are the
     /// global's parameters.
     top: TermId,
@@ -885,35 +970,12 @@ impl Rules<'_> {
         walked
     }
 
-    /// The types and defaults of a telescope that stands under `under`
-    /// binders. It gives how many binders stand after it.
-    fn walk_telescope(
-        &mut self,
-        telescope: lus_core::ids::TelescopeId,
-        under: u32,
-    ) -> Result<u32, Refusal> {
-        let binders = self
-            .store
-            .telescope(telescope)
-            .ok_or_else(|| self.refuse(self.top, Why::Malformed))?;
-        let mut at = under;
-        for binder in binders {
-            self.walk_under(binder.ty, at)?;
-            if let Some(default) = binder.default {
-                self.walk_under(default, at)?;
-            }
-            at = at.saturating_add(1);
-        }
-        Ok(at)
-    }
-
     fn walk(&mut self, term: TermId, tail: Option<usize>) -> Result<(), Refusal> {
-        self.depth = self.depth.saturating_add(1);
-        if self.depth > DEPTH {
+        if !self.depth.enter() {
             return Err(self.refuse(term, Why::Limit));
         }
         let walked = self.walk_term(term, tail);
-        self.depth = self.depth.saturating_sub(1);
+        self.depth.leave();
         walked
     }
 
@@ -1145,7 +1207,7 @@ struct Pieces<'w> {
     kinds: Vec<Kind>,
     /// The recursive calls found, in the order they are met.
     sites: Vec<Site>,
-    depth: u32,
+    depth: Depth,
 }
 
 impl<'w> Pieces<'w> {
@@ -1167,7 +1229,7 @@ impl<'w> Pieces<'w> {
             target,
             kinds,
             sites: Vec::new(),
-            depth: 0,
+            depth: Depth::default(),
         };
         pieces.walk(body)?;
         Ok(pieces.sites)
@@ -1300,12 +1362,11 @@ impl<'w> Pieces<'w> {
     }
 
     fn walk(&mut self, term: TermId) -> Result<(), Refusal> {
-        self.depth = self.depth.saturating_add(1);
-        if self.depth > DEPTH {
+        if !self.depth.enter() {
             return Err(self.refuse(term, Why::Limit));
         }
         let walked = self.walk_term(term);
-        self.depth = self.depth.saturating_sub(1);
+        self.depth.leave();
         walked
     }
 

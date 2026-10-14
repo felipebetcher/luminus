@@ -34,6 +34,26 @@ pub const MAX_STEPS: u64 = 1_000_000;
 /// is the core's own limit on the depth of a term.
 pub const MAX_DEPTH: u32 = 10_000;
 
+/// The depth of a walk over the terms of the store that runs no evaluation
+/// and keeps its own count, against `MAX_DEPTH` as evaluation is.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Depth(u32);
+
+impl Depth {
+    /// One step deeper. False past `MAX_DEPTH`, where the walk refuses
+    /// with `Why::Limit`.
+    #[must_use]
+    pub(crate) fn enter(&mut self) -> bool {
+        self.0 = self.0.saturating_add(1);
+        self.0 <= MAX_DEPTH
+    }
+
+    /// One step back up.
+    pub(crate) fn leave(&mut self) {
+        self.0 = self.0.saturating_sub(1);
+    }
+}
+
 /// What `whnf` has computed, by term and environment identity, and the
 /// counters of the limits. It lives for the check of one global and is the
 /// only cache of the kernel: a cache of conversion could close a relation
