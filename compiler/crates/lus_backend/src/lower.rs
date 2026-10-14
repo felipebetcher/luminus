@@ -24,66 +24,19 @@ pub mod leaves;
 pub mod names;
 pub mod types;
 
-/// Lowers the program that `main` stands at the root of, for `target`.
-///
-/// It checks that `main` has its type (`lang.md` 4.2), lowers every closed
-/// instance that a runtime position reaches from it once, and gives every
-/// error it finds rather than stop at the first: one for each
-/// instance that cannot be lowered. `names` gives the text of a name and
-/// `global_name` the qualified name of a global, `module.name`; conversion
-/// writes level equalities into `levels`. The program it gives passes the
-/// verifier and has a layout on `target`.
-pub fn lower(
-    cx: &mut Cx,
-    levels: &mut LevelGraph,
-    info: &CheckInfo,
-    names: &dyn Fn(Name) -> String,
-    global_name: &dyn Fn(GlobalId) -> String,
-    main: GlobalId,
-    target: Target,
-) -> Result<Program, Vec<LowerError>> {
-    let entries = Entries {
-        main: Some(main),
-        ..Entries::default()
-    };
-    let lowered = body::lower_program(cx, levels, info, names, global_name, entries, target)?;
-    settled(lowered.program, &lowered.sized, target)
-}
-
-/// Lowers what `roots` reach, for `target`, as `lower` does from `main`, into
-/// a program with no `main`: a library of the functions its caller names.
-///
-/// Nothing is checked of the roots' types. A root is lowered at the one
-/// instance that fixes nothing, so it has no `Type` binder and no key; each
-/// is a function of the program, named as `lower` names an instance, and
-/// called as an instance is: a binder it gives back in place is the address
-/// of its cell (`lang.md` 5). The program it gives passes the verifier and
-/// has a layout on `target`.
-pub fn lower_roots(
-    cx: &mut Cx,
-    levels: &mut LevelGraph,
-    info: &CheckInfo,
-    names: &dyn Fn(Name) -> String,
-    global_name: &dyn Fn(GlobalId) -> String,
-    roots: &[GlobalId],
-    target: Target,
-) -> Result<Program, Vec<LowerError>> {
-    let entries = Entries {
-        roots,
-        ..Entries::default()
-    };
-    let lowered = body::lower_program(cx, levels, info, names, global_name, entries, target)?;
-    settled(lowered.program, &lowered.sized, target)
-}
-
 /// What a program is lowered from: where it starts, what else its caller
 /// names, the constants whose address is taken, and what C may call.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Entries<'a> {
-    /// `main`, checked for its type and made the entry of the program, when
-    /// there is one.
+    /// `main`, checked for its type (`lang.md` 4.2) and made the entry of
+    /// the program, when there is one.
     pub main: Option<GlobalId>,
-    /// Definitions lowered as [`lower_roots`] lowers them.
+    /// Definitions lowered with no `main`, as functions of the program its
+    /// caller names. Nothing is checked of their types. A root is lowered
+    /// at the one instance that fixes nothing, so it has no `Type` binder
+    /// and no key; it is named as an instance is, and called as one is: a
+    /// binder it gives back in place is the address of its cell (`lang.md`
+    /// 5).
     pub roots: &'a [GlobalId],
     /// Top-level definitions that are values in the program, each put in
     /// read-only static data, where `.ref` of it points (`lang.md` 2.15).
@@ -110,11 +63,17 @@ pub struct Exported<'a> {
     pub name: &'a str,
 }
 
-/// Lowers what `entries` names, for `target`, as [`lower`] and
-/// [`lower_roots`] do, and puts the value of each constant it names in
-/// read-only static data: every value form is emitted there, once
-/// (`lang.md` 2.15 and 5). Beside the program comes the constant of each
-/// definition, in the order of `entries.constants`.
+/// Lowers what `entries` names, for `target`, and puts the value of each
+/// constant it names in read-only static data: every value form is emitted
+/// there, once (`lang.md` 2.15 and 5). Beside the program comes the
+/// constant of each definition, in the order of `entries.constants`.
+///
+/// Every closed instance that a runtime position reaches from an entry is
+/// lowered once, and every error found is given rather than the first: one
+/// for each instance that cannot be lowered. `names` gives the text of a
+/// name and `global_name` the qualified name of a global, `module.name`;
+/// conversion writes level equalities into `levels`. The program passes the
+/// verifier and has a layout on `target`.
 pub fn lower_entries(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -354,13 +313,17 @@ mod tests {
         let mut cx = Cx::default();
         let mut levels = LevelGraph::new();
         let info = CheckInfo::default();
-        let result = lower(
+        let entries = Entries {
+            main: Some(GlobalId::new(0)),
+            ..Entries::default()
+        };
+        let result = lower_entries(
             &mut cx,
             &mut levels,
             &info,
             &|_| String::new(),
             &|_| String::new(),
-            GlobalId::new(0),
+            entries,
             Target::Arm64Apple,
         );
         let Err(errors) = result else {

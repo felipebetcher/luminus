@@ -10,33 +10,47 @@ use lus_backend::lower::leaves::{LeafError, Leaves};
 use lus_backend::rir::verify::verify;
 use lus_backend::rir::{Lay, Ty};
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{GlobalId, Lvl, Mark, Name, TermId};
+use lus_core::ids::{Class, GlobalId, Lvl, Mark, Name, TermId};
 use lus_core::level::LevelGraph;
-use lus_core::term::SortClass;
+use lus_core::term::{SortClass, Written};
 use lus_core::testing::Prelude;
 use lus_core::value::{Env, Value};
 
 /// How many variables the scope has.
 const SCOPE: u32 = 1;
 
-/// The prelude with `u64`, which the backend's table knows by its qualified
-/// name.
+/// The prelude with `u64` as `machine.lus` defines it, `Integer(.Unsigned,
+/// .W64)`. The backend's table knows `Integer` by its qualified name.
 struct Hand {
     p: Prelude,
-    word: GlobalId,
+    integer: GlobalId,
     u64_ty: TermId,
 }
 
 impl Hand {
     fn new() -> Hand {
         let mut p = Prelude::new(true);
-        let many = p.b.sort_of(SortClass::Many);
-        let word = p.b.declare("u64", many);
-        let u64_ty = p.b.global(word);
+        let b = &mut p.b;
+        let sign = b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
+        let unsigned = b.declare_ctor(sign, "Unsigned", &[], &[]);
+        let width = b.declare_type_of("Width", &[], &[], Some(Class::Zero));
+        let w64 = b.declare_ctor(width, "W64", &[], &[]);
+        // extern Integer: function (sign: Sign, width: Width) -> * Type;
+        let (sign_ty, width_ty) = (b.type_con(sign), b.type_con(width));
+        let params = [
+            b.written(Written::None, "sign", sign_ty),
+            b.written(Written::None, "width", width_ty),
+        ];
+        let many = b.sort_of(SortClass::Many);
+        let former_ty = b.pi(&params, many);
+        let integer = b.declare("Integer", former_ty);
+        let head = b.global(integer);
+        let keys = [b.ctor(unsigned), b.ctor(w64)];
+        let u64_ty = b.app(head, &keys);
         // The checker gives a declared type a size when it knows it by name
         // (`lang.md` 3.3).
-        p.b.signature.builtins_mut().u64_type = Some(word);
-        Hand { p, word, u64_ty }
+        b.signature.builtins_mut().integer = Some(integer);
+        Hand { p, integer, u64_ty }
     }
 
     /// `Array(elem, count)` of a closed count.
@@ -62,10 +76,10 @@ impl Hand {
             .iter()
             .map(|term| eval(&cx, &scope, *term).expect("the term evaluates"))
             .collect();
-        let word = self.word;
+        let integer = self.integer;
         let mut table = Leaves::new();
-        table.declare_types(&cx, &|id| match id == word {
-            true => "machine.u64".to_string(),
+        table.declare_types(&cx, &|id| match id == integer {
+            true => "machine.Integer".to_string(),
             false => String::new(),
         });
         let asked = Asked {

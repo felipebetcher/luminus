@@ -42,12 +42,12 @@
 //! **Declared types** (`lang.md` 2.2 and 5). A declared type of class `*` or
 //! `1` has the layout the backend's table gives it. `Ref`, `Array` and
 //! `Str` are the ones the checker knows by name. The table here has the
-//! others, each found by its qualified name: the integer types of
-//! `machine.lus` have their width, `u8` to `i64` each under its own name and
-//! all eight as `Integer(sign, width)`, whose two arguments are closed at an
-//! instance (`lang.md` 2.11 and 2.15); `Byte` of `bytes.lus` is one byte of
-//! memory, `Unaligned(T)` of the same file the layout of `T` at alignment 1,
-//! with the leaves of `T`, and `Thread(R)` of `threads.lus` one word. A runtime type has a
+//! others, each found by its qualified name: `Integer(sign, width)` of
+//! `machine.lus` has its width, and its two arguments are closed at an
+//! instance (`lang.md` 2.11 and 2.15); `u8` to `i64` are definitions that
+//! unfold to it. `Byte` of `bytes.lus` is one byte of memory, `Unaligned(T)`
+//! of the same file the layout of `T` at alignment 1, with the leaves of
+//! `T`, and `Thread(R)` of `threads.lus` one word. A runtime type has a
 //! width and no sign, so `u8` and `i8` are one leaf: the sign is in the
 //! instruction. The table answers before the rules of size are asked, since
 //! it is what gives a declared type its size.
@@ -148,12 +148,9 @@ pub enum Declared {
     /// `Thread(R)` of `threads.lus`: one word, the address of the block that
     /// holds the state and the result of the thread.
     Thread,
-    /// One of the eight integer types of `machine.lus` under its own name,
-    /// `u8` to `i64`: whether it is signed, and its width.
-    Integer(bool, Ty),
-    /// `Integer(sign, width)` of `machine.lus`, the former of the eight: its
-    /// arguments say which.
-    IntegerOf,
+    /// `Integer(sign, width)` of `machine.lus`, the former of the eight
+    /// integer types: its arguments say which.
+    Integer,
     /// `Byte` of `bytes.lus`: one byte of memory, a number or a piece of an
     /// address.
     Byte,
@@ -168,15 +165,7 @@ impl Declared {
     pub fn of_name(qualified: &str) -> Option<Declared> {
         match qualified {
             "threads.Thread" => Some(Declared::Thread),
-            "machine.u8" => Some(Declared::Integer(false, Ty::I8)),
-            "machine.u16" => Some(Declared::Integer(false, Ty::I16)),
-            "machine.u32" => Some(Declared::Integer(false, Ty::I32)),
-            "machine.u64" => Some(Declared::Integer(false, Ty::I64)),
-            "machine.i8" => Some(Declared::Integer(true, Ty::I8)),
-            "machine.i16" => Some(Declared::Integer(true, Ty::I16)),
-            "machine.i32" => Some(Declared::Integer(true, Ty::I32)),
-            "machine.i64" => Some(Declared::Integer(true, Ty::I64)),
-            "machine.Integer" => Some(Declared::IntegerOf),
+            "machine.Integer" => Some(Declared::Integer),
             "bytes.Byte" => Some(Declared::Byte),
             "bytes.Unaligned" => Some(Declared::Unaligned),
             _ => None,
@@ -333,8 +322,7 @@ impl Leaves {
             return Ok(None);
         };
         match self.declared_of(&forced) {
-            Some(Declared::Integer(signed, ty)) if spine.is_empty() => Ok(Some((signed, ty))),
-            Some(Declared::IntegerOf) => integer_of_keys(&mut ask, spine).map(Some),
+            Some(Declared::Integer) => integer_of_keys(&mut ask, spine).map(Some),
             _ => Ok(None),
         }
     }
@@ -907,8 +895,7 @@ impl Leaves {
                     // `Thread(R)` is one word whatever `R` is: the address
                     // of the block of the thread (`lang.md` 5).
                     Some(Declared::Thread) => return Ok(Shape::Scalar(Ty::Ptr)),
-                    Some(Declared::Integer(_, ty)) => return Ok(Shape::Scalar(ty)),
-                    Some(Declared::IntegerOf) => {
+                    Some(Declared::Integer) => {
                         let (_, ty) = integer_of_keys(ask, spine)?;
                         return Ok(Shape::Scalar(ty));
                     }

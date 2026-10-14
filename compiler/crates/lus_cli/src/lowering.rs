@@ -637,8 +637,10 @@ pub flip = function (b: Bit) -> Bit {
     /// The kernel keeps its own list of the declared types of the backend's
     /// table (`lang.md` section 5), and checks LUS6009 again from it. Over
     /// every declaration of the library the two say the same, and every
-    /// entry of the kernel's list is a type of the library that the
-    /// backend's table holds.
+    /// entry of the kernel's list that the library declares is a type the
+    /// backend's table holds. An entry the library defines, as it defines
+    /// `u64`, is no declared type: it unfolds to its value, whose layout is
+    /// asked instead (`lang.md` 2.2).
     #[test]
     fn the_kernel_and_the_backend_hold_the_same_declared_types() {
         let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../std");
@@ -650,6 +652,9 @@ pub flip = function (b: Bit) -> Bit {
         let names = crate::build::qualified_names(&session, &run);
         for entry in lus_kernel::table::table(signature) {
             let id = entry.expect("every type of the kernel's list is in the library");
+            if signature.global(id).map(|decl| decl.kind) != Some(GlobalKind::Extern) {
+                continue;
+            }
             assert!(
                 lus_backend::lower::leaves::in_table(cx, id, &names(id)),
                 "{}",

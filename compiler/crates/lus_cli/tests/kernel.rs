@@ -168,6 +168,18 @@ fn the_kernel_has_a_lap_of_its_own_and_the_library_checks_within_its_budget() {
     }
 }
 
+/// The integer types of a library of a test, as `machine.lus` declares
+/// them (`lang.md` 2.11): `u64` is a definition of `Integer`, the declared
+/// type the backend's table holds.
+macro_rules! machine {
+    () => {
+        "pub Sign = 0 type { pub Unsigned, pub Signed };\n\
+         pub Width = 0 type { pub W8, pub W16, pub W32, pub W64 };\n\
+         pub extern Integer: function (sign: Sign, width: Width) -> * Type;\n\
+         pub u64 = Integer(.Unsigned, .W64);\n"
+    };
+}
+
 /// The codes `lus check` reports on one file over a library of its own,
 /// written under a fresh directory.
 fn codes_of(name: &str, library: &[(&str, &str)], main: &str) -> Vec<String> {
@@ -208,7 +220,7 @@ fn codes_of(name: &str, library: &[(&str, &str)], main: &str) -> Vec<String> {
 fn the_kernel_reads_a_mark_at_each_instance() {
     let library = [
         ("prelude.lus", "pub Unit = 0 type { pub Unit };\n"),
-        ("machine.lus", "pub extern u64: * Type;\n"),
+        ("machine.lus", machine!()),
         (
             "tokens.lus",
             "pub extern Token: tracked Type;\n\
@@ -238,7 +250,7 @@ fn the_kernel_reads_a_mark_at_each_instance() {
 fn the_kernel_checks_a_match_on_a_call_branch_by_branch() {
     let library = [
         ("prelude.lus", "pub Unit = 0 type { pub Unit };\n"),
-        ("machine.lus", "pub extern u64: * Type;\n"),
+        ("machine.lus", machine!()),
         (
             "tokens.lus",
             "pub extern Token: tracked Type;\n\
@@ -270,7 +282,7 @@ fn the_kernel_checks_a_hole_of_objective() {
             "pub Unit = 0 type { pub Unit };\n\
              pub extern Objective: function (P: tracked Type) -> 0 Type;\n",
         ),
-        ("machine.lus", "pub extern u64: * Type;\n"),
+        ("machine.lus", machine!()),
         (
             "atomic.lus",
             "pub extern View: 0 Type;\n\
@@ -313,7 +325,7 @@ fn the_kernel_checks_a_hole_on_depth() {
              pub Lt = function (m: Nat, n: Nat) -> Type { Le(.Succ(m), n) };\n\
              pub extern depth: function (P: Type) -> Nat;\n",
         ),
-        ("machine.lus", "pub extern u64: * Type;\n"),
+        ("machine.lus", machine!()),
         ("trade.lus", TRADE),
         (
             "invariant.lus",
@@ -357,7 +369,7 @@ fn the_kernel_checks_the_depth_of_a_type_that_holds_itself() {
              pub Lt = function (m: Nat, n: Nat) -> Type { Le(.Succ(m), n) };\n\
              pub extern depth: function (P: Type) -> Nat;\n",
         ),
-        ("machine.lus", "pub extern u64: * Type;\n"),
+        ("machine.lus", machine!()),
         ("trade.lus", TRADE),
         (
             "invariant.lus",
@@ -400,8 +412,7 @@ fn the_kernel_admits_what_stands_while_an_atomic_invariant_is_open() {
         ),
         (
             "machine.lus",
-            "pub extern u64: * Type;\n\
-             pub extern work: function (a: u64) -> u64;\n",
+            concat!(machine!(), "pub extern work: function (a: u64) -> u64;\n"),
         ),
         (
             "invariant.lus",
@@ -485,7 +496,7 @@ fn the_kernel_admits_what_stands_while_an_atomic_invariant_is_open() {
 
 /// The library of a `main` that handles its mask (`lang.md` 4.8).
 const MASKS: [(&str, &str); 4] = [
-    ("machine.lus", "pub extern u64: * Type;\n"),
+    ("machine.lus", machine!()),
     (
         "prelude.lus",
         "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\

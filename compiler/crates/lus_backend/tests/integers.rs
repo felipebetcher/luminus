@@ -34,7 +34,7 @@ use lus_backend::layout::Target;
 use lus_backend::llvm::{EmitOptions, emit};
 use lus_backend::lower::LowerError;
 use lus_backend::lower::erase::Presence;
-use lus_backend::lower::externs::{ExternArg, ExternCall, Externs, IntegerRow, Plan, Row};
+use lus_backend::lower::externs::{ExternArg, ExternCall, Externs, IntegerRow, Plan};
 use lus_backend::lower::leaves::Leaves;
 use lus_backend::rir::build::{Builder, FunctionBuilder};
 use lus_backend::rir::interp::{InterpError, Steps, Strict, Value, run_function, run_with};
@@ -1376,9 +1376,9 @@ fn kind_text((signed, ty): Kind) -> String {
 
 /// The table of externs and the table of leaves over a core that declares
 /// the integers as `machine.lus` does: `Sign` and `Width`, `Integer(sign,
-/// width)`, the eight types under their own names, and each extern of the
-/// file under its qualified name. The table reads the name of an extern and
-/// the types of a call, so each extern is declared at a type of no interest.
+/// width)`, and each extern of the file under its qualified name. The table
+/// reads the name of an extern and the types of a call, so each extern is
+/// declared at a type of no interest.
 struct Rows {
     b: Core,
     cx: Cx,
@@ -1453,11 +1453,8 @@ impl Rows {
         };
         for kind in kinds() {
             let name = kind_text(kind);
-            // The type under its own name, and as `Integer` of its keys.
-            let many = b.sort_of(SortClass::Many);
-            let own = b.declare(&name, many);
-            qualified.insert(own, format!("machine.{name}"));
-            terms.push((name.clone(), b.global(own)));
+            // `Integer` of its keys: `machine.lus` defines `u8` to `i64` as
+            // these, and a definition unfolds.
             let sign = b.ctor(ctor_of(if kind.0 { "Signed" } else { "Unsigned" }));
             let width = b.ctor(ctor_of(&format!("W{}", kind.1.bits().unwrap_or(64))));
             let head = b.global(former);
@@ -1899,9 +1896,6 @@ fn finished(rows: Rows, main: Option<FuncId>) -> Program {
 fn the_eight_integer_types_are_one_leaf_each_of_their_width() {
     let mut rows = Rows::new();
     for kind in kinds() {
-        // Under its own name, and as `Integer` of its sign and its width.
-        let own = rows.value(&kind_text(kind));
-        assert_eq!(rows.leaves(&own), vec![kind.1], "{}", kind_text(kind));
         let integer = rows.integer(kind);
         assert_eq!(rows.leaves(&integer), vec![kind.1], "{}", kind_text(kind));
     }
@@ -2237,60 +2231,6 @@ fn every_conversion_of_the_table_agrees_with_rust_interpreted_and_built() {
 }
 
 #[test]
-fn widen_and_narrow_are_the_conversions_of_one_sign() {
-    let mut rows = Rows::new();
-    let (small, wide) = ((true, Ty::I8), (true, Ty::I32));
-    let plan = |rows: &mut Rows, row: IntegerRow, from: Kind, to: Kind, result: &str| {
-        // widen(sign, from, to, x, wider), and `narrow` the same.
-        let args = [
-            rows.sign(from),
-            rows.width(from),
-            rows.width(to),
-            rows.runtime(rows.integer(from)),
-            rows.erased(),
-        ];
-        let result = rows.value(result);
-        let leaves = rows.leaves(&result);
-        (rows.plan(row.qualified_name(), &args, &result), leaves)
-    };
-    let widen = plan(&mut rows, IntegerRow::Widen, small, wide, "Integer(i32)");
-    let narrow = plan(&mut rows, IntegerRow::Narrow, wide, small, "Integer(i8)");
-    let checked = plan(
-        &mut rows,
-        IntegerRow::NarrowChecked,
-        wide,
-        small,
-        "Result(i8)",
-    );
-    let builder = rows.table.builder_mut();
-    let widen = row_function(builder, "widen", &widen.0, &[Ty::I8], 3, 1, widen.1);
-    let narrow = row_function(builder, "narrow", &narrow.0, &[Ty::I32], 3, 1, narrow.1);
-    let checked = row_function(builder, "checked", &checked.0, &[Ty::I32], 3, 1, checked.1);
-    let program = finished(rows, None);
-    checked_text(&program);
-    let run = |func: FuncId, value: Value| {
-        run_function(
-            &program,
-            target(),
-            func,
-            &[value],
-            Steps::DEFAULT,
-            Strict::Yes,
-        )
-        .map(|(values, _)| values[0].clone())
-    };
-    // A signed byte keeps its sign, and a truncation keeps the low bits.
-    assert_eq!(run(widen, Value::I8(0x80)), Ok(Value::I32(0xffff_ff80)));
-    assert_eq!(run(narrow, Value::I32(0xffff_ff80)), Ok(Value::I8(0x80)));
-    let ctor_of = |value: Value| match run(checked, value) {
-        Ok(Value::Variant { ctor, fields, .. }) => (ctor, fields),
-        other => panic!("{other:?}"),
-    };
-    assert_eq!(ctor_of(Value::I32(0xffff_ff80)), (0, vec![Value::I8(0x80)]));
-    assert_eq!(ctor_of(Value::I32(0x80)), (1, Vec::new()));
-}
-
-#[test]
 fn a_row_whose_keys_are_not_those_of_its_operands_is_refused() {
     let mut rows = Rows::new();
     let (signed, unsigned) = ((true, Ty::I16), (false, Ty::I16));
@@ -2326,25 +2266,6 @@ fn a_row_whose_keys_are_not_those_of_its_operands_is_refused() {
         operand,
     ];
     assert!(rows.try_plan("machine.add_exact", &args, &result).is_ok());
-    // The types under their own names are read the same way.
-    let own = rows.runtime(rows.value("i16"));
-    let args = [rows.sign(signed), rows.width(signed), own.clone(), own];
-    let plan = rows.plan("machine.lt", &args, &rows.value("Dec"));
-    let builder = rows.table.builder_mut();
-    let func = row_function(builder, "less", &plan, &[Ty::I16, Ty::I16], 2, 0, {
-        let dec = builder.program().variants.len() as u32 - 1;
-        vec![Ty::Variant(VariantId::new(dec))]
-    });
-    let program = finished(rows, None);
-    assert!(matches!(
-        ops_of(&program, func).as_slice(),
-        [Op::IntCompare {
-            op: Compare::LessSigned,
-            ty: Ty::I16,
-            ..
-        }]
-    ));
-    let _ = Row::Integer(IntegerRow::Lt);
 }
 
 // ---- every width across C ---------------------------------------------------------------

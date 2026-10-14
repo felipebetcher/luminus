@@ -6,22 +6,21 @@
 //! call that is no term is one call.
 //!
 //! The programs are written in the core with no library under them: `u64`,
-//! a token and `Option` are declared here, so each test reads the lowering
-//! alone. Each root is lowered at its one instance and run by the
+//! as `machine.lus` defines it, a token and `Option` are declared here, so
+//! each test reads the lowering alone. Each root is lowered at its one instance and run by the
 //! interpreter of the runtime IR.
 
 use std::collections::BTreeMap;
 
 use lus_backend::layout::{Layouts, Target};
 use lus_backend::lower::leaves::{LeafError, Leaves};
-use lus_backend::lower::{LowerError, NoLayout, lower_roots};
+use lus_backend::lower::{Entries, LowerError, NoLayout, lower_entries};
 use lus_backend::rir::interp::{Steps, Strict, Value as RunValue, run_function};
 use lus_backend::rir::{End, FuncId, Function, Op, Program, Ty};
 use lus_core::check::{CheckInfo, Kind};
 use lus_core::eval::{eval, force};
-use lus_core::ids::{CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
-use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, SortClass, Unfold, Written};
+use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
+use lus_core::term::{Binder, SortClass, Written};
 use lus_core::testing::{Arm, Builder};
 use lus_core::value::Env;
 use lus_testkit::with_big_stack;
@@ -32,7 +31,11 @@ struct Hand {
     b: Builder,
     names: BTreeMap<GlobalId, String>,
     info: CheckInfo,
-    word: GlobalId,
+    /// `Integer` of `machine.lus`, and the keys of `u64`: `.Unsigned` and
+    /// `.W64`.
+    integer: GlobalId,
+    unsigned: CtorId,
+    w64: CtorId,
     token: GlobalId,
     option: TypeConId,
     none: CtorId,
@@ -40,12 +43,23 @@ struct Hand {
 }
 
 impl Hand {
-    /// `u64: * Type`, `Token: tracked Type` and
+    /// `Integer: function (sign: Sign, width: Width) -> * Type`, whose
+    /// `Integer(.Unsigned, .W64)` is `u64`, `Token: tracked Type` and
     /// `Option = type (T: Type) { None, Some(value: T) }`.
     fn new() -> Hand {
         let mut b = Builder::new();
+        let sign = b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
+        let unsigned = b.declare_ctor(sign, "Unsigned", &[], &[]);
+        let width = b.declare_type_of("Width", &[], &[], Some(Class::Zero));
+        let w64 = b.declare_ctor(width, "W64", &[], &[]);
+        let (sign_ty, width_ty) = (b.type_con(sign), b.type_con(width));
+        let params = [
+            b.written(Written::None, "sign", sign_ty),
+            b.written(Written::None, "width", width_ty),
+        ];
         let many = b.sort_of(SortClass::Many);
-        let word = b.declare_global("u64", many, None, Unfold::Opaque, GlobalKind::Extern);
+        let former_ty = b.pi(&params, many);
+        let integer = b.declare("Integer", former_ty);
         let tracked = b.sort_of(SortClass::Tracked);
         let token = b.declare("Token", tracked);
         let sort = b.sort();
@@ -55,15 +69,18 @@ impl Hand {
         let t_var = b.var(0);
         let value = b.written(Written::None, "value", t_var);
         let some = b.declare_ctor(option, "Some", &[value], &[]);
-        b.signature.builtins_mut().u64_type = Some(word);
-        // The backend's table knows the integer types of `machine.lus` by
-        // their qualified names (`lang.md` 5).
-        let names = BTreeMap::from([(word, "machine.u64".to_string())]);
+        // The checker gives a declared type a size when it knows it by name
+        // (`lang.md` 3.3), and the backend's table knows `Integer` by its
+        // qualified name (`lang.md` 5).
+        b.signature.builtins_mut().integer = Some(integer);
+        let names = BTreeMap::from([(integer, "machine.Integer".to_string())]);
         Hand {
             b,
             names,
             info: CheckInfo::default(),
-            word,
+            integer,
+            unsigned,
+            w64,
             token,
             option,
             none,
@@ -71,8 +88,11 @@ impl Hand {
         }
     }
 
+    /// `u64`, which is `Integer(.Unsigned, .W64)`.
     fn word(&mut self) -> TermId {
-        self.b.global(self.word)
+        let head = self.b.global(self.integer);
+        let keys = [self.b.ctor(self.unsigned), self.b.ctor(self.w64)];
+        self.b.app(head, &keys)
     }
 
     fn token(&mut self) -> TermId {
@@ -161,17 +181,21 @@ impl Hand {
         let names = |name: Name| b.text(name);
         let qualified = self.names.clone();
         let global_name = move |id: GlobalId| qualified.get(&id).cloned().unwrap_or_default();
-        let lowered: Result<Program, Vec<LowerError>> = lower_roots(
+        let entries = Entries {
+            roots,
+            ..Entries::default()
+        };
+        let lowered: Result<(Program, _), Vec<LowerError>> = lower_entries(
             &mut cx,
             &mut levels,
             &self.info,
             &names,
             &global_name,
-            roots,
+            entries,
             Target::Arm64Apple,
         );
         match lowered {
-            Ok(program) => program,
+            Ok((program, _)) => program,
             Err(errors) => panic!("the lowering refused: {errors:?}"),
         }
     }

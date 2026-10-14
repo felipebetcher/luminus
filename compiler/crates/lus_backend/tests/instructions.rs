@@ -79,7 +79,14 @@ enum Is {
 struct Hand {
     b: Builder,
     names: BTreeMap<GlobalId, String>,
-    /// `u64`.
+    /// `Integer` of `machine.lus`, the former of the integer types, and
+    /// the types of its keys, `Sign` and `Width`, with their constructors
+    /// by name.
+    integer: GlobalId,
+    sign: TypeConId,
+    width: TypeConId,
+    keys: BTreeMap<&'static str, CtorId>,
+    /// `u64`, which is `Integer(.Unsigned, .W64)`.
     word: TermId,
     /// `Ref`, the former.
     reference: GlobalId,
@@ -103,10 +110,28 @@ impl Hand {
     fn new() -> Hand {
         let mut b = Builder::new();
         let mut names = BTreeMap::new();
+        let sign = b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
+        let width = b.declare_type_of("Width", &[], &[], Some(Class::Zero));
+        let mut keys = BTreeMap::new();
+        for name in ["Unsigned", "Signed"] {
+            keys.insert(name, b.declare_ctor(sign, name, &[], &[]));
+        }
+        for name in ["W8", "W16", "W32", "W64"] {
+            keys.insert(name, b.declare_ctor(width, name, &[], &[]));
+        }
+        // extern Integer: function (sign: Sign, width: Width) -> * Type;
+        let (sign_ty, width_ty) = (b.type_con(sign), b.type_con(width));
+        let params = [
+            b.written(Written::None, "sign", sign_ty),
+            b.written(Written::None, "width", width_ty),
+        ];
         let many = b.sort_of(SortClass::Many);
-        let word_id = b.declare("u64", many);
-        names.insert(word_id, "machine.u64".to_string());
-        let word = b.global(word_id);
+        let former_ty = b.pi(&params, many);
+        let integer = b.declare("Integer", former_ty);
+        names.insert(integer, "machine.Integer".to_string());
+        let head = b.global(integer);
+        let word_keys = [b.ctor(keys["Unsigned"]), b.ctor(keys["W64"])];
+        let word = b.app(head, &word_keys);
         // extern Ref: function (T: Type) -> * Type;
         let sort = b.sort();
         let param = b.written(Written::None, "T", sort);
@@ -144,12 +169,18 @@ impl Hand {
         let under = b.var(0);
         let reason = b.written(Written::None, "reason", under);
         b.declare_ctor(result, "Error", &[reason], &[]);
+        // The checker gives a declared type a size when it knows it by name
+        // (`lang.md` 3.3).
         let builtins = b.signature.builtins_mut();
-        builtins.u64_type = Some(word_id);
+        builtins.integer = Some(integer);
         builtins.ref_type = Some(reference);
         Hand {
             b,
             names,
+            integer,
+            sign,
+            width,
+            keys,
             word,
             reference,
             token,
@@ -2962,10 +2993,10 @@ fn a_byte_is_a_b8_where_llvm_has_the_byte_type() {
 // ---- the rows of bytes.lus --------------------------------------------------------------------
 
 /// The table of externs and the table of leaves over a core that declares
-/// `u64`, `u8`, `Byte` and `Ref`, and the externs of `bytes.lus` and of
-/// `memory.lus` the tests call, each under its qualified name. The table
-/// reads the name of an extern and the types of a call, so each extern is
-/// declared at a type of no interest.
+/// `Integer`, whose `u64` and `u8` the tests ask, `Byte` and `Ref`, and the
+/// externs of `bytes.lus` and of `memory.lus` the tests call, each under its
+/// qualified name. The table reads the name of an extern and the types of a
+/// call, so each extern is declared at a type of no interest.
 struct Rows {
     b: Builder,
     cx: Cx,
@@ -2988,9 +3019,30 @@ impl Rows {
             qualified.insert(id, format!("{module}.{short}"));
             (id, b.global(id))
         };
-        let (word_id, word) = scalar(&mut b, "u64", "machine");
-        let (_, number) = scalar(&mut b, "u8", "machine");
         let (_, byte) = scalar(&mut b, "Byte", "bytes");
+        // extern Integer: function (sign: Sign, width: Width) -> * Type; and
+        // `u64` and `u8` as `machine.lus` defines them.
+        let sign = b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
+        let unsigned = b.declare_ctor(sign, "Unsigned", &[], &[]);
+        let width = b.declare_type_of("Width", &[], &[], Some(Class::Zero));
+        let w8 = b.declare_ctor(width, "W8", &[], &[]);
+        let w64 = b.declare_ctor(width, "W64", &[], &[]);
+        let (sign_ty, width_ty) = (b.type_con(sign), b.type_con(width));
+        let params = [
+            b.written(Written::None, "sign", sign_ty),
+            b.written(Written::None, "width", width_ty),
+        ];
+        let many = b.sort_of(SortClass::Many);
+        let former_ty = b.pi(&params, many);
+        let integer = b.declare("Integer", former_ty);
+        qualified.insert(integer, "machine.Integer".to_string());
+        let integer_of = |b: &mut Builder, width: CtorId| {
+            let head = b.global(integer);
+            let keys = [b.ctor(unsigned), b.ctor(width)];
+            b.app(head, &keys)
+        };
+        let word = integer_of(&mut b, w64);
+        let number = integer_of(&mut b, w8);
         let sort = b.sort();
         let param = b.written(Written::None, "T", sort);
         let many = b.sort_of(SortClass::Many);
@@ -3021,7 +3073,7 @@ impl Rows {
             ids.insert(name, id);
         }
         let builtins = b.signature.builtins_mut();
-        builtins.u64_type = Some(word_id);
+        builtins.integer = Some(integer);
         builtins.ref_type = Some(reference);
         let levels = b.level_graph();
         let cx = b.take_cx();
@@ -3599,12 +3651,8 @@ fn a_c_symbol_takes_a_u8_as_a_number_of_eight_bits_and_a_byte_as_a_byte() {
 // ---- the integers of machine.lus, generic in their sign and width -----------------------------
 
 /// The integers as `machine.lus` declares them (`lang.md` 2.11): `Sign` and
-/// `Width`, `Integer(sign, width)`, and four of its externs with the binders
-/// the file gives each, generic in their keys.
-///
-/// The checker gives a declared type a size when it knows it by name
-/// (`lang.md` 3.3), and of the integer types it knows one, so `Integer`
-/// stands here as that one.
+/// `Width`, `Integer(sign, width)`, which the hand declares, and four of its
+/// externs with the binders the file gives each, generic in their keys.
 struct Machine {
     /// `Integer`, the former.
     integer: GlobalId,
@@ -3619,31 +3667,12 @@ struct Machine {
 
 impl Machine {
     fn new(hand: &mut Hand) -> Machine {
-        let b = &mut hand.b;
-        let sign = b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
-        let width = b.declare_type_of("Width", &[], &[], Some(Class::Zero));
-        let mut keys = BTreeMap::new();
-        for name in ["Unsigned", "Signed"] {
-            keys.insert(name, b.declare_ctor(sign, name, &[], &[]));
-        }
-        for name in ["W8", "W16", "W32", "W64"] {
-            keys.insert(name, b.declare_ctor(width, name, &[], &[]));
-        }
-        let (sign_ty, width_ty) = (b.type_con(sign), b.type_con(width));
-        let params = [
-            b.written(Written::None, "sign", sign_ty),
-            b.written(Written::None, "width", width_ty),
-        ];
-        let many = b.sort_of(SortClass::Many);
-        let former_ty = b.pi(&params, many);
-        let integer = b.declare("Integer", former_ty);
-        hand.names.insert(integer, "machine.Integer".to_string());
-        hand.b.signature.builtins_mut().u64_type = Some(integer);
+        let integer = hand.integer;
         let mut machine = Machine {
             integer,
-            sign,
-            width,
-            keys,
+            sign: hand.sign,
+            width: hand.width,
+            keys: hand.keys.clone(),
             add_exact: integer,
             lt: integer,
             div_checked: integer,

@@ -335,17 +335,11 @@ pub enum IntegerRow {
     ConvertWrap,
     /// `convert_checked(x)`: the number at the other type, when it has it.
     ConvertChecked,
-    /// `widen(x)`: an extension by the sign of the type.
-    Widen,
-    /// `narrow(x)`: a truncation of a value that fits.
-    Narrow,
-    /// `narrow_checked(x)`: a truncation, when the value fits.
-    NarrowChecked,
 }
 
 impl IntegerRow {
     /// Every row, in order.
-    pub const ALL: [IntegerRow; 28] = [
+    pub const ALL: [IntegerRow; 25] = [
         IntegerRow::AddExact,
         IntegerRow::SubExact,
         IntegerRow::MulExact,
@@ -371,9 +365,6 @@ impl IntegerRow {
         IntegerRow::Convert,
         IntegerRow::ConvertWrap,
         IntegerRow::ConvertChecked,
-        IntegerRow::Widen,
-        IntegerRow::Narrow,
-        IntegerRow::NarrowChecked,
     ];
 
     /// The qualified name of the extern in the library.
@@ -404,9 +395,6 @@ impl IntegerRow {
             IntegerRow::Convert => "machine.convert",
             IntegerRow::ConvertWrap => "machine.convert_wrap",
             IntegerRow::ConvertChecked => "machine.convert_checked",
-            IntegerRow::Widen => "machine.widen",
-            IntegerRow::Narrow => "machine.narrow",
-            IntegerRow::NarrowChecked => "machine.narrow_checked",
         }
     }
 
@@ -443,11 +431,8 @@ impl IntegerRow {
             IntegerRow::RemChecked => IntegerShape::Checked(CheckedOp::Rem),
             IntegerRow::ShlChecked => IntegerShape::Checked(CheckedOp::ShiftLeft),
             IntegerRow::ShrChecked => IntegerShape::Checked(CheckedOp::ShiftRight),
-            IntegerRow::Convert
-            | IntegerRow::ConvertWrap
-            | IntegerRow::Widen
-            | IntegerRow::Narrow => IntegerShape::Convert,
-            IntegerRow::ConvertChecked | IntegerRow::NarrowChecked => IntegerShape::ConvertChecked,
+            IntegerRow::Convert | IntegerRow::ConvertWrap => IntegerShape::Convert,
+            IntegerRow::ConvertChecked => IntegerShape::ConvertChecked,
         }
     }
 }
