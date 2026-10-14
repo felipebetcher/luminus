@@ -190,29 +190,11 @@ struct World {
 impl World {
     fn new() -> World {
         let mut c = Cells::new();
-        // Sign = 0 type { Unsigned, Signed } and Width = 0 type { W8, W16,
-        // W32, W64 }: the keys of an operation on integers, and `Integer`
-        // of them (`lang.md` 2.11). `u64` is `Integer(.Unsigned, .W64)`, as
-        // `machine.lus` defines it.
-        let sign = c.b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
-        let unsigned = c.b.declare_ctor(sign, "Unsigned", &[], &[]);
-        c.b.declare_ctor(sign, "Signed", &[], &[]);
-        let width = c.b.declare_type_of("Width", &[], &[], Some(Class::Zero));
-        for name in ["W8", "W16", "W32"] {
-            c.b.declare_ctor(width, name, &[], &[]);
-        }
-        let w64 = c.b.declare_ctor(width, "W64", &[], &[]);
-        let (sign_ty, width_ty) = (c.b.type_con(sign), c.b.type_con(width));
-        let params = [
-            c.b.written(Written::None, "sign", sign_ty),
-            c.b.written(Written::None, "width", width_ty),
-        ];
-        let many = c.b.sort_of(SortClass::Many);
-        let former_ty = c.b.pi(&params, many);
-        let integer = c.b.declare("Integer", former_ty);
-        let head = c.b.global(integer);
-        let keys = [c.b.ctor(unsigned), c.b.ctor(w64)];
-        c.u64_ty = c.b.app(head, &keys);
+        // `Sign`, `Width` and `Integer` of them are the keys of an operation
+        // on integers (`lang.md` 2.11), and `u64` is `Integer(.Unsigned,
+        // .W64)`, as `machine.lus` defines it.
+        let (sign, width) = (c.sign, c.width);
+        let (unsigned, w64) = (c.signs[0], c.widths[3]);
         let (u64_ty, str_ty, part_ty, unit_ty) = (c.u64_ty, c.str_ty, c.part_ty, c.unit_ty);
 
         let point = c.b.declare_type("Point", &[], &[]);
@@ -710,9 +692,6 @@ impl World {
         // With no `Eq` known to the checker a branch of a `match` states no
         // hypothesis (`lang.md` 2.6), so a test writes its branches bare.
         builtins.eq = None;
-        // The checker gives a declared type a size when it knows it by name
-        // (`lang.md` 3.3).
-        builtins.integer = Some(integer);
         builtins.host = Some(host);
         builtins.nat_of_u64 = Some(nat_of);
         builtins.write_at = Some(write_at);

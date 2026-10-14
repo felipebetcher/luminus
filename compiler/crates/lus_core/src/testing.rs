@@ -1269,16 +1269,27 @@ impl Binders {
     }
 }
 
-/// The declarations of `prelude.lus` and `memory.lus` that the built-in
-/// forms of memory are read against (`lang.md` 2.10), each known to the
-/// checker by its name: an address is a `Ref(T)`, and the right to use it an
-/// `Access(T, at, content, part)`. Every argument is written, the ones a
-/// call of the source leaves out too.
+/// The declarations of `prelude.lus`, `machine.lus` and `memory.lus` that
+/// the built-in forms of memory are read against (`lang.md` 2.10), each
+/// known to the checker by its name: an address is a `Ref(T)`, and the right
+/// to use it an `Access(T, at, content, part)`. Every argument is written,
+/// the ones a call of the source leaves out too.
 pub struct Cells {
     /// The builder the declarations live in.
     pub b: Builder,
-    /// `u64`, of class `*`.
+    /// `u64 = Integer(.Unsigned, .W64)`, of class `*`, as `machine.lus`
+    /// defines it over its one declared former.
     pub u64_ty: TermId,
+    /// `extern Integer: function (sign: Sign, width: Width) -> * Type`.
+    pub integer: GlobalId,
+    /// `Sign = 0 type { Unsigned, Signed }`.
+    pub sign: TypeConId,
+    /// `.Unsigned` and `.Signed`.
+    pub signs: [CtorId; 2],
+    /// `Width = 0 type { W8, W16, W32, W64 }`.
+    pub width: TypeConId,
+    /// `.W8`, `.W16`, `.W32` and `.W64`.
+    pub widths: [CtorId; 4],
     /// `Str`, of class `*`.
     pub str_ty: TermId,
     /// `Part`, of class `0`.
@@ -1361,8 +1372,27 @@ impl Cells {
     /// The fixture, with every name the checker knows set.
     pub fn new() -> Cells {
         let mut b = Builder::new();
+        // Sign = 0 type { Unsigned, Signed };
+        // Width = 0 type { W8, W16, W32, W64 };
+        let sign = b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
+        let [unsigned, signed] =
+            ["Unsigned", "Signed"].map(|name| b.declare_ctor(sign, name, &[], &[]));
+        let width = b.declare_type_of("Width", &[], &[], Some(Class::Zero));
+        let widths = ["W8", "W16", "W32", "W64"].map(|name| b.declare_ctor(width, name, &[], &[]));
+        // extern Integer: function (sign: Sign, width: Width) -> * Type;
+        let sign_ty = b.type_con(sign);
+        let sign_of = b.written(Written::None, "sign", sign_ty);
+        let width_ty = b.type_con(width);
+        let width_of = b.written(Written::None, "width", width_ty);
         let many = b.sort_of(SortClass::Many);
-        let u64_id = b.declare("u64", many);
+        let ty = b.pi(&[sign_of, width_of], many);
+        let integer = b.declare("Integer", ty);
+        // u64 = Integer(.Unsigned, .W64);
+        let head = b.global(integer);
+        let (key_sign, key_width) = (b.ctor(unsigned), b.ctor(widths[3]));
+        let body = b.app(head, &[key_sign, key_width]);
+        let many = b.sort_of(SortClass::Many);
+        let u64_id = b.define("u64", many, body);
         let u64_ty = b.global(u64_id);
         let many = b.sort_of(SortClass::Many);
         let str_id = b.declare("Str", many);
@@ -1658,6 +1688,12 @@ impl Cells {
 
         let builtins = b.signature.builtins_mut();
         builtins.u64_type = Some(u64_id);
+        builtins.integer = Some(integer);
+        builtins.sign = Some(sign);
+        builtins.unsigned = Some(unsigned);
+        builtins.signed = Some(signed);
+        builtins.width = Some(width);
+        builtins.widths = widths.map(Some);
         builtins.str_type = Some(str_id);
         builtins.unit = Some(unit);
         builtins.eq = Some(eq);
@@ -1684,6 +1720,11 @@ impl Cells {
         Cells {
             b,
             u64_ty,
+            integer,
+            sign,
+            signs: [unsigned, signed],
+            width,
+            widths,
             str_ty,
             part_ty,
             unit,
