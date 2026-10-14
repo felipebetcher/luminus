@@ -39,7 +39,6 @@ was refused or accepted wrongly is a test that passes, and
 
 | Piece | Where | After |
 |---|---|---|
-| S1, what is left: `nat` with one binder; the test of the backend's rows | `lus_core`, `lus_kernel`, `lus_backend` | nothing |
 | S4, the backend: one pass; then the rows; then one walk over a type | `lus_backend`, `lus_cli` | S1 there |
 | S4, the kernel | `lus_kernel` | S1 there |
 | S4, the core: the children of a term; then the closure and the kind of a function type; then the two lists | `lus_core`, read by `lus_elab` | S1 there |
@@ -74,10 +73,12 @@ written at once.
 
 ### Where it stands
 
-On `classes` at 93ced393, with clang 21: S1 is done but for what its
-section lists, and the text is written. One agent at a time works in the
+On `classes` at 42242dcd, with clang 21: S1 is done but for what its
+section lists, and the text is written. The full gate passed at d8b6ce71
+(5425 tests, 23 ignored, 24 minutes). One agent at a time works in the
 main worktree: the machine runs one build, and a worktree of its own costs
-a cold build and its disk.
+a cold build and its disk. Each piece runs the tests of what it changed;
+the full gate runs when a part of the order closes. A new test is short.
 
 ## Decided here, and written
 
@@ -414,17 +415,15 @@ and not yet tried. Sizes are counted lines unless they say "about".
 
 Done but for what is listed here: the old operators, `Term::U64` and
 `u64_type`, the dead code of every crate and `check_named` are gone
-(8ab4188a to 93ced393). Kept on purpose: the reading mode of the kernel
+(8ab4188a to 42242dcd), and `nat` is read only as `std/` declares it. Kept on purpose: the reading mode of the kernel
 (`Kernel.readings`, `arith::read`), through which about 57 sites of its
 tests read their evidence, looked at again with S2; `lib::former_mentions`
 and two methods of the kernel's cache, read by tests that measure;
 `array_eq`, which `cast_cells` reads; `offset_whole` comes back with its
 mechanism (E3).
 
-- **`nat` with one binder**, `(x: u64)`, the old library's shape, is still
-  read: `integer::nat_keys`, `nat_width` of `arith/translate.rs` (`[_] =>
-  W64`), the kernel's `valid.rs` near 1065, and several test machines.
-  `std/` has `nat` with its keys.
+- The field `nat_of_u64` of `Builtins` is the `nat` of every unsigned
+  width now; its name is the old one.
 - `a_const_in_runtime_code.holes` still names `lt_u64`: its case is
   refused at `const { 4000 + 96 }` until E1 gives the operands of `+` the
   expected type.
@@ -585,8 +584,7 @@ more copy. M3 and M7 remove copies that stand today.
 - **M7. One table of the names of the library** is in (d8b6ce71):
   `lus_core/src/library.rs`, 270 names under the root `std`, which the
   elaborator fills `Builtins` from and the backend reads by id. Left: the
-  200 fields of `Builtins` could be a lookup by `Known`; whether
-  `Operation::name` and `of_name` of `integer.rs` are read by anything.
+  200 fields of `Builtins` could be a lookup by `Known`.
 
 ## Optimization, last
 
