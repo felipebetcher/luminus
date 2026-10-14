@@ -1265,6 +1265,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`vec.free` takes an empty `Vec`, and `clear` writes only `len`.** Freeing a `Vec` of items used once would drop them; a `*` item may be forgotten.
 
+**The names the compiler knows are found under the root `std`.** A name of `std/` that a rule needs is one entry of one table, its file, its name and what it fills, and every pass reads it by id. A file of a program called `memory.lus` is the program's: its `free` is a C function of the type it declares. Rejected: keying the backend's table by file and name under any root, which took a program's own `memory.free` for the library's, and a name the library stopped declaring for a rule that silently never fires; a test reads `std/` and finds every entry of the table.
+
 **Library names say what the thing is, in the words of C, Rust, Lean or Verus where they have one.** `Ref`, `Content`, `.Uninit`, `Region`, `Host` (2.10, 4.2). The names of Lean, Coq, Agda and Rust stay as they are: `Eq`, `Refl`, `Acc`, `Dec`, `Option`, `Vec`.
 
 ## 8. Errors
