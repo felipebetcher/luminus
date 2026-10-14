@@ -33,14 +33,15 @@
 //! Evaluation reads the signature and no table of a pass, so
 //! [`fill_actions`] writes its answers there too.
 
-use super::erased::{erased_by_type, used_once_under};
+use super::erased::erased_by_type;
+use super::function_type::{Reading, Step};
 use super::typing::{Locals, field_type_at};
 use super::{CheckInfo, close_over_group};
 use crate::children::{children, running_parts};
 use crate::class::{self, Class4, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Code, Cx, close_body, code_given, eval_at, force_at, gives_a_new_value};
-use crate::eval::{open_telescope, project_at};
+use crate::eval::project_at;
+use crate::eval::{Code, Cx, code_given, eval_at, force_at, gives_a_new_value};
 use crate::ids::{GlobalId, Lvl, Name, Origin, TermId};
 use crate::signature::{GlobalKind, Signature};
 use crate::store::TermStore;
@@ -134,63 +135,44 @@ pub fn acts_by_type(
     outer: &dyn Fn(Lvl) -> Option<Value>,
     ty: &Value,
 ) -> Result<bool, CoreError> {
-    let mut value = force_at(cx, ty.clone(), 0)?;
-    if !matches!(value, Value::Pi(..)) {
-        return Ok(false);
-    }
-    // The types of the binders opened so far, which stand after `depth`.
-    let mut types: Vec<Value> = Vec::new();
-    for step in 0..MAX_DEPTH {
-        let under = Lvl(depth.0.saturating_add(count(types.len())));
-        let known = types.clone();
-        let lookup = move |level: Lvl| match level.0.checked_sub(depth.0) {
-            Some(inner) => known.get(inner as usize).cloned(),
-            None => outer(level),
-        };
-        let Value::Pi(closure, class) = value else {
-            // The result: a type gives no value to hold, and anything else
-            // is held at the class it is known to have.
-            if matches!(value, Value::Sort(..)) {
-                return Ok(false);
+    let mut reading = Reading::new(depth, outer, ty.clone());
+    let mut first = true;
+    loop {
+        match reading.next(cx)? {
+            // A type that is no function type is the type of no call. The
+            // result: a type gives no value to hold, and anything else is
+            // held at the class it is known to have.
+            Step::Done(value) => {
+                if first || matches!(value, Value::Sort(..)) {
+                    return Ok(false);
+                }
+                return Ok(reading.used_once(cx, Written::None, &value)?.is_some());
             }
-            let locals = class::Locals::Lookup(under, &lookup);
-            return Ok(used_once_under(cx, locals, Written::None, &value)?.is_some());
-        };
-        if class == PiClass::Zero {
-            return Ok(false);
-        }
-        let binders = cx
-            .store()
-            .telescope(closure.telescope)
-            .ok_or(CoreError::BadId)?
-            .to_vec();
-        let vars: Vec<Value> = (0..binders.len())
-            .map(|at| Value::var(Lvl(under.0.saturating_add(count(at)))))
-            .collect();
-        let result = force_at(cx, close_body(cx, &closure, &vars, step)?, step)?;
-        // A function whose result is a type is erased whatever its binders
-        // are (`lang.md` 1.2): it only mentions them, and counts nothing.
-        if class == PiClass::Computed && matches!(result, Value::Sort(..)) {
-            return Ok(false);
-        }
-        let opened = open_telescope(cx, &closure, &vars, step)?;
-        for (binder, open) in binders.iter().zip(opened) {
-            let known = types.clone();
-            let lookup = move |level: Lvl| match level.0.checked_sub(depth.0) {
-                Some(inner) => known.get(inner as usize).cloned(),
-                None => outer(level),
-            };
-            let here = Lvl(depth.0.saturating_add(count(types.len())));
-            let locals = class::Locals::Lookup(here, &lookup);
-            if used_once_under(cx, locals, binder.written, &open.ty)?.is_some() {
-                return Ok(true);
+            Step::Function {
+                binders,
+                open,
+                class,
+                ..
+            } => {
+                if class == PiClass::Zero {
+                    return Ok(false);
+                }
+                // A function whose result is a type is erased whatever its
+                // binders are (`lang.md` 1.2): it only mentions them, and
+                // counts nothing.
+                if class == PiClass::Computed && matches!(reading.result(cx)?, Value::Sort(..)) {
+                    return Ok(false);
+                }
+                for (binder, open) in binders.iter().zip(open) {
+                    if reading.used_once(cx, binder.written, &open.ty)?.is_some() {
+                        return Ok(true);
+                    }
+                    reading.enter(open.ty);
+                }
             }
-            types.push(open.ty);
         }
-        value = result;
+        first = false;
     }
-    // A type nested that deep is one no source wrote.
-    Err(CoreError::TooDeep)
 }
 
 /// Whether a call through this callee is no term by the type of the callee
@@ -540,11 +522,6 @@ impl Scan<'_> {
         let seen = class::Locals::Lookup(self.outer.depth(), &lookup);
         runs(self.cx, seen, ty, rec)
     }
-}
-
-/// A length as a `u32`. No term holds more binders than that.
-fn count(length: usize) -> u32 {
-    u32::try_from(length).unwrap_or(u32::MAX)
 }
 
 #[cfg(test)]

@@ -1,0 +1,154 @@
+//! A function type read one `Pi` at a time, through every `Pi` of a curried
+//! type. The kind of a definition, whether a function is an action by its
+//! type, and the sizes a `0 function` hands over are each a question asked
+//! of this one reading (`lang.md` 1.2, 2.2 and rule 6 of 1.3).
+
+use crate::class::{self, Class4, class_of};
+use crate::error::{CoreError, MAX_DEPTH};
+use crate::eval::{Cx, OpenBinder, close_body, force_at, open_telescope};
+use crate::ids::{Lvl, Mark, TermId};
+use crate::term::{Binder, PiClass, Written};
+use crate::value::Value;
+
+use super::erased::used_once_under;
+
+/// One step of a reading.
+pub(crate) enum Step {
+    /// A `Pi`: its binders as they are written, their types opened under
+    /// fresh variables, the term of its result, and its class.
+    Function {
+        binders: Vec<Binder>,
+        open: Vec<OpenBinder>,
+        result: TermId,
+        class: PiClass,
+    },
+    /// What the last `Pi` gives, or the whole type when it is no function
+    /// type, forced.
+    Done(Value),
+}
+
+/// A reading of a function type. Its binders are opened past `base`
+/// variables, whose types `outer` gives, and each binder the reader enters
+/// counts as a variable after those, of the type the reader gives it.
+pub(crate) struct Reading<'a> {
+    base: Lvl,
+    outer: &'a dyn Fn(Lvl) -> Option<Value>,
+    /// The types of the binders entered so far.
+    types: Vec<Value>,
+    /// What is left to read: the result of the last `Pi` opened.
+    rest: Value,
+    /// How many `Pi`s were opened.
+    steps: u32,
+}
+
+impl<'a> Reading<'a> {
+    /// A reading of the type `ty`, which stands under `base` variables.
+    pub(crate) fn new(base: Lvl, outer: &'a dyn Fn(Lvl) -> Option<Value>, ty: Value) -> Self {
+        Reading {
+            base,
+            outer,
+            types: Vec::new(),
+            rest: ty,
+            steps: 0,
+        }
+    }
+
+    /// A reading of the closed type `ty`, whose binders are opened past
+    /// `base` variables that have no type.
+    pub(crate) fn closed(base: Lvl, ty: Value) -> Self {
+        Reading::new(base, &no_local, ty)
+    }
+
+    /// The next `Pi`, opened under fresh variables after the binders
+    /// entered so far, or what is left when it is no `Pi`. A type nested
+    /// past `MAX_DEPTH` is one no source wrote, and `TooDeep`.
+    pub(crate) fn next(&mut self, cx: &Cx) -> Result<Step, CoreError> {
+        if self.steps >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let depth = self.steps;
+        self.steps = self.steps.saturating_add(1);
+        let forced = force_at(cx, self.rest.clone(), depth)?;
+        let Value::Pi(closure, class) = forced else {
+            self.rest = forced.clone();
+            return Ok(Step::Done(forced));
+        };
+        let binders = cx
+            .store()
+            .telescope(closure.telescope)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let from = self.level().0;
+        let vars: Vec<Value> = (0..binders.len())
+            .map(|at| Value::var(Lvl(from.saturating_add(count(at)))))
+            .collect();
+        let open = open_telescope(cx, &closure, &vars, depth)?;
+        self.rest = close_body(cx, &closure, &vars, depth)?;
+        Ok(Step::Function {
+            binders,
+            open,
+            result: closure.body,
+            class,
+        })
+    }
+
+    /// The result of the last `Pi` opened, forced.
+    pub(crate) fn result(&mut self, cx: &Cx) -> Result<Value, CoreError> {
+        self.rest = force_at(cx, self.rest.clone(), self.steps)?;
+        Ok(self.rest.clone())
+    }
+
+    /// Enters one binder of the last `Pi` opened, of that type. The binders
+    /// of a `Pi` are entered in order, and all of them before the next one
+    /// is opened.
+    pub(crate) fn enter(&mut self, ty: Value) {
+        self.types.push(ty);
+    }
+
+    /// The level the next binder entered takes.
+    pub(crate) fn level(&self) -> Lvl {
+        Lvl(self.base.0.saturating_add(count(self.types.len())))
+    }
+
+    /// The class a binder of this type, with this mark written, is declared
+    /// used once at, under the binders entered so far (`lang.md` 1.2).
+    pub(crate) fn used_once(
+        &self,
+        cx: &Cx,
+        written: Written,
+        ty: &Value,
+    ) -> Result<Option<Mark>, CoreError> {
+        let lookup = |level: Lvl| self.type_at(level);
+        used_once_under(
+            cx,
+            class::Locals::Lookup(self.level(), &lookup),
+            written,
+            ty,
+        )
+    }
+
+    /// The class of a type under the binders entered so far.
+    pub(crate) fn class_of(&self, cx: &Cx, ty: &Value) -> Result<Class4, CoreError> {
+        let lookup = |level: Lvl| self.type_at(level);
+        class_of(cx, class::Locals::Lookup(self.level(), &lookup), ty)
+    }
+
+    /// The type of the variable at a level: a binder entered, or one of the
+    /// variables the type stands under.
+    fn type_at(&self, level: Lvl) -> Option<Value> {
+        match level.0.checked_sub(self.base.0) {
+            Some(inner) => self.types.get(inner as usize).cloned(),
+            None => (self.outer)(level),
+        }
+    }
+}
+
+/// The type of no variable: a closed type stands under none.
+fn no_local(_: Lvl) -> Option<Value> {
+    None
+}
+
+/// A length as a `u32`. No type holds more binders than that.
+fn count(length: usize) -> u32 {
+    u32::try_from(length).unwrap_or(u32::MAX)
+}

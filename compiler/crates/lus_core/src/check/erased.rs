@@ -37,17 +37,18 @@
 
 use super::action::call_in_erased;
 use super::ends::global_may_not_end;
+use super::function_type::{Reading, Step};
 use super::nosize::{SizeReason, is_hypothesis};
 use super::typing::Locals;
 use super::usage::{UsageError, check_body, check_global};
 use super::{CheckCode, CheckError, CheckInfo, Datum, Kind, close_over_group};
 use crate::class::{self, Class4, class_of, known_class_of};
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, OpenBinder, close_body, eval_at, force_at, open_telescope};
+use crate::eval::{Cx, eval_at, force_at};
 use crate::ids::{Class, GlobalId, Lvl, Mark, Name, Origin, TermId};
 use crate::level::LevelGraph;
 use crate::signature::GlobalKind;
-use crate::term::{Binder, PiClass, Written};
+use crate::term::{PiClass, Written};
 use crate::value::{Env, Value};
 
 /// Whether a type has no size (`lang.md` 3.3), asked of a value that stands
@@ -436,44 +437,6 @@ fn first_cause(errors: &[UsageError]) -> Option<Cause> {
 
 // ---- what a type says --------------------------------------------------------
 
-/// One `Pi` of a type, opened under fresh variables.
-enum Opened {
-    /// A function type: its binders as they are written, their types, the term
-    /// of its result, that result, and its class.
-    Function {
-        binders: Vec<Binder>,
-        open: Vec<OpenBinder>,
-        result: TermId,
-        value: Value,
-        class: PiClass,
-    },
-    /// Anything else, forced.
-    Done(Value),
-}
-
-/// Opens one `Pi` of a type. A curried type is a `Pi` whose result is another
-/// one, so a walk of what a type takes and what it gives goes through this
-/// until it is done.
-fn open_pi(cx: &Cx, value: Value, level: u32, depth: u32) -> Result<Opened, CoreError> {
-    let forced = force_at(cx, value, depth)?;
-    let Value::Pi(closure, class) = forced else {
-        return Ok(Opened::Done(forced));
-    };
-    let binders = cx
-        .store()
-        .telescope(closure.telescope)
-        .ok_or(CoreError::BadId)?
-        .to_vec();
-    let vars = fresh(level, binders.len());
-    Ok(Opened::Function {
-        open: open_telescope(cx, &closure, &vars, depth)?,
-        value: close_body(cx, &closure, &vars, depth)?,
-        result: closure.body,
-        binders,
-        class,
-    })
-}
-
 /// Why a declaration is a ghost constant: a declared value, neither a type
 /// nor a function, whose type is of class `0` (`lang.md` 2.2). Nothing when it
 /// is not one.
@@ -507,38 +470,31 @@ fn by_type(cx: &Cx, ty: TermId) -> Result<ByType, CoreError> {
 /// left out when it is not: the kind the type gives with no such mark on the
 /// function itself.
 fn by_type_written(cx: &Cx, ty: TermId, zero: bool) -> Result<ByType, CoreError> {
-    let mut value = eval_at(cx, &Env::empty(), ty, 0)?;
+    let value = eval_at(cx, &Env::empty(), ty, 0)?;
+    let mut reading = Reading::closed(cx.past_defs(), value);
     let mut term = ty;
-    let base = cx.past_defs();
-    let mut types: Vec<Value> = Vec::new();
     // Whether a binder met so far is declared used once, and whether one of
     // a list before the last one opened is.
     let mut takes = false;
     let mut took = false;
-    for depth in 0..MAX_DEPTH {
-        let under = Lvl(base.0.saturating_add(count(types.len())));
-        let known = types.clone();
-        let lookup = move |level: Lvl| {
-            let inner = level.0.checked_sub(base.0)?;
-            known.get(inner as usize).cloned()
-        };
-        match open_pi(cx, value, under.0, depth)? {
-            Opened::Function {
+    let mut first = true;
+    loop {
+        match reading.next(cx)? {
+            Step::Function {
                 binders,
                 open,
                 result,
-                value: next,
                 class,
             } => {
                 match class {
-                    PiClass::Zero if depth == 0 && !zero => {}
+                    PiClass::Zero if first && !zero => {}
                     PiClass::Zero => {
                         return Ok(ByType::Erased(cause_at(cx, term, ty, A_ZERO_FUNCTION)));
                     }
                     // The definition is tracked when its own type says so. A
                     // function that gives a tracked function gives a value
                     // of class `0`.
-                    PiClass::Tracked if depth == 0 => return Ok(ByType::Tracked),
+                    PiClass::Tracked if first => return Ok(ByType::Tracked),
                     PiClass::Tracked if takes => return Ok(ByType::Runs),
                     PiClass::Tracked => {
                         return Ok(ByType::Erased(cause_at(cx, term, ty, A_ZERO_RESULT)));
@@ -547,60 +503,32 @@ fn by_type_written(cx: &Cx, ty: TermId, zero: bool) -> Result<ByType, CoreError>
                 }
                 took = takes;
                 for (binder, open) in binders.iter().zip(open) {
-                    let known = types.clone();
-                    let lookup = move |level: Lvl| {
-                        let inner = level.0.checked_sub(base.0)?;
-                        known.get(inner as usize).cloned()
-                    };
-                    let here = Lvl(base.0.saturating_add(count(types.len())));
-                    let locals = class::Locals::Lookup(here, &lookup);
-                    takes =
-                        takes || used_once_under(cx, locals, binder.written, &open.ty)?.is_some();
-                    types.push(open.ty);
+                    takes = takes || reading.used_once(cx, binder.written, &open.ty)?.is_some();
+                    reading.enter(open.ty);
                 }
                 term = result;
-                value = next;
+                first = false;
             }
             // A function whose result is a type is a type former: it only
             // mentions its binders, so one used once does not make it run.
             // A function that takes a value used once and gives such a
             // function has a result of class `0`, and runs.
-            Opened::Done(Value::Sort(..)) if !took => {
-                return Ok(ByType::Erased(a_type(cx, ty)));
-            }
+            Step::Done(Value::Sort(..)) if !took => return Ok(ByType::Erased(a_type(cx, ty))),
             _ if takes => return Ok(ByType::Runs),
-            Opened::Done(result) => {
-                return Ok(
-                    match class_of(cx, class::Locals::Lookup(under, &lookup), &result)? {
-                        Class4::Zero => ByType::Erased(cause_at(cx, term, ty, A_ZERO_RESULT)),
-                        Class4::One | Class4::Many | Class4::Tracked => ByType::Runs,
-                        Class4::Unknown => ByType::Tried,
-                    },
-                );
+            Step::Done(result) => {
+                return Ok(match reading.class_of(cx, &result)? {
+                    Class4::Zero => ByType::Erased(cause_at(cx, term, ty, A_ZERO_RESULT)),
+                    Class4::One | Class4::Many | Class4::Tracked => ByType::Runs,
+                    Class4::Unknown => ByType::Tried,
+                });
             }
         }
     }
-    // A type nested that deep is one no source wrote.
-    Err(CoreError::TooDeep)
 }
 
 /// Whether the type of a definition makes it erased (`lang.md` 1.2).
 pub(super) fn erased_by_type(cx: &Cx, ty: TermId) -> Result<bool, CoreError> {
     Ok(matches!(by_type(cx, ty)?, ByType::Erased(_)))
-}
-
-/// The class a binder is declared of, when that class is used once and the
-/// declaration counts: `1` or `tracked` (`lang.md` 1.2). Only a class that is known is declared:
-/// the mark of the binder, or the class of its type with no variable
-/// deciding it. `types` are the types of the variables the binder stands
-/// under.
-pub(super) fn used_once(
-    cx: &Cx,
-    types: &[Value],
-    written: Written,
-    ty: &Value,
-) -> Result<Option<Mark>, CoreError> {
-    used_once_under(cx, class::Locals::Types(types), written, ty)
 }
 
 /// [`used_once`], with the types of the variables as a caller has them.
@@ -646,19 +574,19 @@ fn says_nothing(cx: &Cx, ty: TermId) -> Result<Option<CheckError>, CoreError> {
 fn unmarked(cx: &Cx, ty: TermId) -> Result<Vec<CheckError>, CoreError> {
     let mut found = Vec::new();
     let value = eval_at(cx, &Env::empty(), ty, 0)?;
-    let Opened::Function {
+    let mut reading = Reading::closed(Lvl(0), value);
+    let Step::Function {
         binders,
         open,
         class: PiClass::Zero,
         ..
-    } = open_pi(cx, value, 0, 0)?
+    } = reading.next(cx)?
     else {
         return Ok(found);
     };
-    let mut types: Vec<Value> = Vec::new();
     for (binder, open) in binders.iter().zip(open) {
         if binder.written == Written::None
-            && let Some(class) = used_once(cx, &types, binder.written, &open.ty)?
+            && let Some(class) = reading.used_once(cx, binder.written, &open.ty)?
         {
             let at = cx.store().origin(binder.ty).unwrap_or_default();
             found.push(
@@ -668,7 +596,7 @@ fn unmarked(cx: &Cx, ty: TermId) -> Result<Vec<CheckError>, CoreError> {
                     .note(WRITE_ZERO),
             );
         }
-        types.push(open.ty);
+        reading.enter(open.ty);
     }
     Ok(found)
 }
@@ -692,26 +620,23 @@ fn cause_at(cx: &Cx, part: TermId, whole: TermId, what: &'static str) -> Cause {
 /// or `*`: a `0 function` with such a result was written to run
 /// (`lang.md` 2.2).
 fn result_runs(cx: &Cx, ty: TermId) -> Result<bool, CoreError> {
-    let mut value = eval_at(cx, &Env::empty(), ty, 0)?;
-    let mut types: Vec<Value> = Vec::new();
-    for depth in 0..MAX_DEPTH {
-        match open_pi(cx, value, count(types.len()), depth)? {
-            Opened::Function {
-                open, value: next, ..
-            } => {
-                types.extend(open.into_iter().map(|binder| binder.ty));
-                value = next;
+    let value = eval_at(cx, &Env::empty(), ty, 0)?;
+    let mut reading = Reading::closed(Lvl(0), value);
+    loop {
+        match reading.next(cx)? {
+            Step::Function { open, .. } => {
+                for binder in open {
+                    reading.enter(binder.ty);
+                }
             }
-            Opened::Done(result) => {
-                let found = class_of(cx, class::Locals::Types(&types), &result)?;
+            Step::Done(result) => {
                 return Ok(matches!(
-                    found,
+                    reading.class_of(cx, &result)?,
                     Class4::One | Class4::Many | Class4::Tracked
                 ));
             }
         }
     }
-    Err(CoreError::TooDeep)
 }
 
 /// The runtime binder of a `0 function` declaration, or its result, whose
@@ -761,30 +686,28 @@ fn declared_size(
     no_size: &NoSize<'_>,
 ) -> Result<Option<Sized>, CoreError> {
     let mut result = ty;
-    let mut value = eval_at(cx, &Env::empty(), ty, 0)?;
+    let value = eval_at(cx, &Env::empty(), ty, 0)?;
     let forced = force_at(cx, value.clone(), 0)?;
     if !matches!(forced, Value::Pi(..))
         || class_of(cx, class::Locals::closed_in(cx), &forced)? != Class4::Zero
     {
         return Ok(None);
     }
-    let mut types: Vec<Value> = Vec::new();
+    let mut reading = Reading::closed(Lvl(0), value);
     let mut known: Vec<Value> = Vec::new();
     for depth in 0..MAX_DEPTH {
-        let level = count(types.len());
-        let (binders, open, next) = match open_pi(cx, value, level, depth)? {
-            Opened::Function {
+        let (binders, open) = match reading.next(cx)? {
+            Step::Function {
                 binders,
                 open,
                 result: term,
-                value,
                 ..
             } => {
                 result = term;
-                (binders, open, value)
+                (binders, open)
             }
-            Opened::Done(value) => {
-                let Some(reason) = no_size(cx, levels, Lvl(level), &value, &known)? else {
+            Step::Done(value) => {
+                let Some(reason) = no_size(cx, levels, reading.level(), &value, &known)? else {
                     return Ok(None);
                 };
                 return Ok(Some(Sized {
@@ -801,22 +724,21 @@ fn declared_size(
         };
         // Forced, so that a type written under another name is the type it
         // stands for and not a name the answer does not know.
+        let mut list = Vec::with_capacity(open.len());
         for binder in &open {
             let ty = force_at(cx, binder.ty.clone(), depth)?;
             if is_hypothesis(cx, &ty, depth)? {
                 known.push(ty.clone());
             }
-            types.push(ty);
+            reading.enter(ty.clone());
+            list.push(ty);
         }
-        let under = Lvl(count(types.len()));
-        let list = types.get(level as usize..).unwrap_or_default().to_vec();
+        let under = reading.level();
         // Every binder is asked under the whole list. The type of one never
         // mentions a later one, so it reads the same there, and a hypothesis
         // after it may speak of it.
         for (binder, ty) in binders.iter().zip(list.iter()) {
-            if binder.written == Written::Ghost
-                || class_of(cx, class::Locals::Types(&types), ty)? == Class4::Zero
-            {
+            if binder.written == Written::Ghost || reading.class_of(cx, ty)? == Class4::Zero {
                 continue;
             }
             // A token has no size whatever its type.
@@ -836,25 +758,9 @@ fn declared_size(
                 }));
             }
         }
-        value = next;
     }
     // A type nested that deep is one no source wrote.
     Err(CoreError::TooDeep)
-}
-
-/// Fresh variables for the binders of a telescope, to go under it.
-fn fresh(from: u32, count: usize) -> Vec<Value> {
-    (0..count)
-        .map(|at| {
-            let level = from.saturating_add(u32::try_from(at).unwrap_or(u32::MAX));
-            Value::var(Lvl(level))
-        })
-        .collect()
-}
-
-/// A length as a `u32`. No type holds more binders than that.
-fn count(length: usize) -> u32 {
-    u32::try_from(length).unwrap_or(u32::MAX)
 }
 
 // ---- the table ---------------------------------------------------------------

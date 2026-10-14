@@ -13,6 +13,7 @@ pub mod closed;
 pub mod count;
 pub mod ends;
 pub mod erased;
+mod function_type;
 pub mod nosize;
 pub mod positivity;
 pub mod recursion;
