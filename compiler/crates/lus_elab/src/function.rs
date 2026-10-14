@@ -20,7 +20,7 @@ use lus_syntax::ast::{FunctionData, FunctionId};
 use lus_syntax::ast::{Mark as AstMark, NodeId, Stmt};
 use lus_syntax::intern::Symbol;
 
-use crate::ctx::{Ctx, Position, SelfFunction};
+use crate::ctx::{Ctx, InFront, Position, SelfFunction};
 use crate::error::{Elab, ElabError};
 use crate::expr::check;
 use crate::fix;
@@ -769,7 +769,7 @@ pub fn elab_binder_naming(
         let term = ctx.quote(&ty)?;
         let name = ctx.no_name();
         let level = ctx.push_bound(None, name, ty.clone(), Some(Mark::Erased));
-        ctx.set_bound_part(*hole, Some((level, ty.clone())));
+        ctx.set_in_front(*hole, Some(InFront::Part(level, ty.clone())));
         bound.push(*hole);
         nameless(
             ctx,
@@ -790,7 +790,7 @@ pub fn elab_binder_naming(
         None => elab_binder_waiting(ctx, written, within),
     };
     for hole in bound {
-        ctx.set_bound_part(hole, None);
+        ctx.set_in_front(hole, None);
     }
     made
 }

@@ -232,6 +232,21 @@ pub enum StaleKind {
     Block(ExprId),
 }
 
+/// An expression bound in front of its statement, and how a use of it
+/// reads the local that holds it (`lang.md` 2.7 and 2.12).
+#[derive(Clone, Debug)]
+pub enum InFront {
+    /// A hoisted operator: its value is the local.
+    Operator(Lvl),
+    /// A block, a `match` or a `loop` elaborated in front of its statement:
+    /// its value is the first field of the local, of this type.
+    Block(Lvl, Value),
+    /// Any other part of a statement: a call that is no term, a read
+    /// through an address, a part read before a block that changes it, an
+    /// `_` of a written type. Its value is the local, of this type.
+    Part(Lvl, Value),
+}
+
 /// One name in scope.
 #[derive(Clone, Debug)]
 pub struct Local {
@@ -594,7 +609,7 @@ pub struct Checkpoint {
     /// A slot a call left out is named by its metavariable, so the table is
     /// kept whole.
     left_out: BTreeMap<MetaId, LeftOut>,
-    operators: BTreeMap<ExprId, Lvl>,
+    in_front: BTreeMap<ExprId, InFront>,
     absent: BTreeMap<ItemRef, ()>,
     replaced: usize,
     /// The requests that wait are taken out when they are answered, so they
@@ -762,13 +777,9 @@ pub struct Ctx<'s> {
     parameters: Option<(usize, usize)>,
     /// The binders calls left out, by the metavariable that stands for each.
     left_out: BTreeMap<MetaId, LeftOut>,
-    operators: BTreeMap<ExprId, Lvl>,
-    /// Blocks elaborated in front of the statement that holds them, with the
-    /// term and the type their use stands for.
-    block_values: BTreeMap<ExprId, (Lvl, Value)>,
-    /// The parts of a statement bound in front of it, before a block deeper
-    /// in it that changes what they read: each is the local that holds it.
-    bound_parts: BTreeMap<ExprId, (Lvl, Value)>,
+    /// The expressions bound in front of the statement being elaborated,
+    /// each with the local that holds it.
+    in_front: BTreeMap<ExprId, InFront>,
     /// Blocks deeper in a statement whose type a caller waits to hear: the
     /// type each was last checked against.
     wanted: BTreeMap<ExprId, Option<Value>>,
@@ -885,9 +896,7 @@ impl<'s> Ctx<'s> {
             token_facts: crate::facts::Declared::default(),
             parameters: None,
             left_out: BTreeMap::new(),
-            operators: BTreeMap::new(),
-            block_values: BTreeMap::new(),
-            bound_parts: BTreeMap::new(),
+            in_front: BTreeMap::new(),
             wanted: BTreeMap::new(),
             in_code: BTreeSet::new(),
             bind_first: BTreeSet::new(),
@@ -1982,50 +1991,27 @@ impl<'s> Ctx<'s> {
             .map(|(_, opened)| opened)
     }
 
-    // ---- the operators of a hoist point ------------------------------------
+    // ---- what is bound in front of a statement ------------------------------
 
-    /// Says which local holds the value of a hoisted operator. Hoisting fills
-    /// this in before a hoist point is elaborated.
-    pub fn set_operator(&mut self, expr: ExprId, local: Lvl) {
-        self.operators.insert(expr, local);
-    }
-
-    /// The local that holds the value of an operator, when one was hoisted
-    /// in front of the statement being elaborated.
-    pub fn operator(&self, expr: ExprId) -> Option<Lvl> {
-        self.operators.get(&expr).copied()
-    }
-
-    /// Takes the table of hoisted operators away and gives it back, so that a
-    /// nested hoist point has its own and puts the outer one back after it.
-    pub fn swap_operators(&mut self, table: BTreeMap<ExprId, Lvl>) -> BTreeMap<ExprId, Lvl> {
-        std::mem::replace(&mut self.operators, table)
-    }
-
-    /// Says what a block elaborated in front of its statement stands for.
-    pub fn set_block_value(&mut self, expr: ExprId, made: Option<(Lvl, Value)>) {
-        match made {
-            Some(made) => self.block_values.insert(expr, made),
-            None => self.block_values.remove(&expr),
+    /// Says what local an expression bound in front of its statement is, or
+    /// that it is bound no more.
+    pub fn set_in_front(&mut self, expr: ExprId, bound: Option<InFront>) {
+        match bound {
+            Some(bound) => self.in_front.insert(expr, bound),
+            None => self.in_front.remove(&expr),
         };
     }
 
-    /// What a block elaborated in front of its statement stands for.
-    pub fn block_value(&self, expr: ExprId) -> Option<(Lvl, Value)> {
-        self.block_values.get(&expr).cloned()
+    /// The local an expression bound in front of its statement is.
+    pub fn in_front(&self, expr: ExprId) -> Option<InFront> {
+        self.in_front.get(&expr).cloned()
     }
 
-    /// Says what local a part of a statement bound in front of it is.
-    pub fn set_bound_part(&mut self, expr: ExprId, made: Option<(Lvl, Value)>) {
-        match made {
-            Some(made) => self.bound_parts.insert(expr, made),
-            None => self.bound_parts.remove(&expr),
-        };
-    }
-
-    /// The local a part of a statement bound in front of it is.
-    pub fn bound_part(&self, expr: ExprId) -> Option<(Lvl, Value)> {
-        self.bound_parts.get(&expr).cloned()
+    /// Takes the table of what is bound in front away and gives it back, so
+    /// that a nested hoist point has its own and puts the outer one back
+    /// after it.
+    pub fn swap_in_front(&mut self, table: BTreeMap<ExprId, InFront>) -> BTreeMap<ExprId, InFront> {
+        std::mem::replace(&mut self.in_front, table)
     }
 
     /// Says that a call stands in code: a binding holds what it gives.
@@ -3342,7 +3328,7 @@ impl<'s> Ctx<'s> {
             const_sites: self.const_sites.len(),
             key_sites: self.key_sites.len(),
             left_out: self.left_out.clone(),
-            operators: self.operators.clone(),
+            in_front: self.in_front.clone(),
             absent: self.absent.clone(),
             replaced: self.replaced.len(),
             requests: self.requests.clone(),
@@ -3385,7 +3371,7 @@ impl<'s> Ctx<'s> {
             const_sites,
             key_sites,
             left_out,
-            operators,
+            in_front,
             absent,
             replaced,
             requests,
@@ -3452,7 +3438,7 @@ impl<'s> Ctx<'s> {
         self.const_sites.truncate(const_sites);
         self.key_sites.truncate(key_sites);
         self.left_out = left_out;
-        self.operators = operators;
+        self.in_front = in_front;
         self.absent = absent;
         self.forget_side_tables(replaced);
     }

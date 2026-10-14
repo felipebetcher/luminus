@@ -22,7 +22,7 @@ use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::{Loc, Span};
 use lus_syntax::ast::{Expr, ExprId};
 
-use crate::ctx::{Ctx, Position};
+use crate::ctx::{Ctx, InFront, Position};
 use crate::error::{Elab, ElabError};
 
 /// Why an operator cannot be used: there is no statement to hoist it in front
@@ -39,7 +39,7 @@ pub fn binary(ctx: &mut Ctx, expr: ExprId, expected: Option<&Value>) -> Elab<(Te
     if ctx.position() == Position::Erased {
         return Err(no_statement(ctx.expr_loc(expr)));
     }
-    let Some(level) = ctx.operator(expr) else {
+    let Some(InFront::Operator(level)) = ctx.in_front(expr) else {
         // `m/n` of two literals is bound by no hoist point: it may be a
         // literal of `Part` (`lang.md` 2.11). Here it is an integer of the
         // type the place asks for.

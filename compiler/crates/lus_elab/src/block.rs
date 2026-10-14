@@ -26,7 +26,7 @@ use lus_syntax::ast::{Ast, BinOp, Expr, ExprId, Ident, NodeId, Pat, Range, Stmt,
 use lus_syntax::intern::Symbol;
 
 use crate::changes::Branched;
-use crate::ctx::{Ctx, ErasedAs, Position, Stale, StaleKind};
+use crate::ctx::{Ctx, ErasedAs, InFront, Position, Stale, StaleKind};
 use crate::error::{Elab, ElabError};
 use crate::expr::{check, check_against, infer};
 use crate::hoist;
@@ -387,7 +387,7 @@ fn in_front(
         Expr::Loop(_) => ctx.push_bound(None, crate::content::HIDDEN, ty, None),
         _ => bring(ctx, None, crate::content::HIDDEN, ty, term, value)?,
     };
-    ctx.set_block_value(block, Some((tuple, expected)));
+    ctx.set_in_front(block, Some(InFront::Block(tuple, expected)));
     let mut rebinds = Vec::with_capacity(fields.len());
     for (at, mut rebind) in fields.into_iter().enumerate() {
         // Every branch of a `match` left the same value: it is that value
@@ -406,7 +406,7 @@ fn in_front(
         rebinds.push(rebind);
     }
     let made = crate::changes::bind_rebinds(ctx, rebinds, origin, body);
-    ctx.set_block_value(block, None);
+    ctx.set_in_front(block, None);
     ctx.truncate_locals(locals);
     let rest = made?;
     let id = ctx.cx_mut().store_mut().add_let(LetData {
@@ -589,7 +589,7 @@ pub fn leave_branch(ctx: &mut Ctx) {
 /// The use of a block or a loop that was elaborated in front of its
 /// statement: the first field of its hidden tuple, and its type.
 pub fn in_front_value(ctx: &mut Ctx, block: ExprId) -> Elab<Option<(TermId, Value)>> {
-    let Some((level, ty)) = ctx.block_value(block) else {
+    let Some(InFront::Block(level, ty)) = ctx.in_front(block) else {
         return Ok(None);
     };
     let origin = ctx.origin_of_expr(block);
@@ -604,7 +604,7 @@ pub fn in_front_value(ctx: &mut Ctx, block: ExprId) -> Elab<Option<(TermId, Valu
 /// The use of a part of a statement bound in front of it: its local, and
 /// its type.
 pub fn bound_part_use(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<(TermId, Value)>> {
-    let Some((level, ty)) = ctx.bound_part(expr) else {
+    let Some(InFront::Part(level, ty)) = ctx.in_front(expr) else {
         return Ok(None);
     };
     // A call that is no term stands in code only: one written in an erased
@@ -651,7 +651,10 @@ fn nested_in_front(
     let nested: Vec<ExprId> = parts
         .iter()
         .filter_map(|part| match part {
-            Part::Nested(expr) if !done.contains(expr) && ctx.block_value(*expr).is_none() => {
+            Part::Nested(expr)
+                if !done.contains(expr)
+                    && !matches!(ctx.in_front(*expr), Some(InFront::Block(..))) =>
+            {
                 Some(*expr)
             }
             _ => None,
@@ -830,7 +833,7 @@ fn bind_in_order(
         let mut after = |ctx: &mut Ctx| nested_in_front(ctx, roots, done, body);
         return block_in_front(ctx, (nested, ty), Front::Expected(ty.clone()), &mut after);
     };
-    if ctx.bound_part(first).is_some() {
+    if matches!(ctx.in_front(first), Some(InFront::Part(..))) {
         return bind_in_order(ctx, rest, (nested, ty), (roots, done), body);
     }
     let origin = ctx.origin_of_expr(first);
@@ -846,9 +849,9 @@ fn bind_in_order(
         term,
         value,
     )?;
-    ctx.set_bound_part(first, Some((level, found)));
+    ctx.set_in_front(first, Some(InFront::Part(level, found)));
     let made = bind_in_order(ctx, rest, (nested, ty), (roots, done), body);
-    ctx.set_bound_part(first, None);
+    ctx.set_in_front(first, None);
     ctx.truncate_locals(locals);
     let inner = made?;
     let id = ctx.cx_mut().store_mut().add_let(LetData {
@@ -915,7 +918,7 @@ fn parts_of(ctx: &Ctx, ast: &Ast, expr: ExprId, found: &mut Vec<Part>) {
         found.push(Part::Nested(expr));
         return;
     }
-    if ctx.operator(expr).is_some() {
+    if matches!(ctx.in_front(expr), Some(InFront::Operator(_))) {
         return;
     }
     match *ast.expr(expr) {

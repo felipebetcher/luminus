@@ -30,7 +30,7 @@ use lus_syntax::ast::{BinOp, Expr, ExprId, NodeId, Stmt};
 use lus_syntax::intern::Symbol;
 
 use crate::call::{Applied, Entry, apply_named};
-use crate::ctx::{Ctx, ErasedAs, LocalKind, Position};
+use crate::ctx::{Ctx, ErasedAs, InFront, LocalKind, Position};
 use crate::error::{Elab, ElabError};
 use crate::expr::{check, infer};
 use crate::holes::Asked;
@@ -948,7 +948,7 @@ fn probe(ctx: &mut Ctx, expr: ExprId, rec: u32) -> Elab<Probe> {
     if rec >= crate::path::MAX_PATH {
         return Ok(Probe::Value(None));
     }
-    if let Some((level, ty)) = ctx.bound_part(expr) {
+    if let Some(InFront::Part(level, ty)) = ctx.in_front(expr) {
         return Ok(Probe::Value(Some((Value::var(level), ty))));
     }
     let next = rec.saturating_add(1);
@@ -2389,7 +2389,7 @@ pub fn bind(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) -> El
                         None => None,
                     };
                     let Some(inner) = unpacked else {
-                        ctx.set_bound_part(expr, Some((level, ty)));
+                        ctx.set_in_front(expr, Some(InFront::Part(level, ty)));
                         return rest(ctx);
                     };
                     let got = var(ctx, level, origin)?;
@@ -2399,7 +2399,7 @@ pub fn bind(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) -> El
                     let name = ctx.made_name(&text);
                     let held = ctx.eval(value)?;
                     let bound = ctx.push_defined(None, name, inner.ty.clone(), held);
-                    ctx.set_bound_part(expr, Some((bound, inner.ty.clone())));
+                    ctx.set_in_front(expr, Some(InFront::Part(bound, inner.ty.clone())));
                     let body = rest(ctx);
                     ctx.truncate_locals(here);
                     Ok(binding(
@@ -2480,7 +2480,7 @@ fn bind_address(
             let value = ctx.eval(place.at)?;
             let ty = ctx.quote(&place.at_ty)?;
             let level = ctx.push_defined(None, name, place.at_ty.clone(), value);
-            ctx.set_bound_part(expr, Some((level, place.at_ty.clone())));
+            ctx.set_in_front(expr, Some(InFront::Part(level, place.at_ty.clone())));
             let body = rest(ctx);
             ctx.truncate_locals(here);
             Ok(binding(

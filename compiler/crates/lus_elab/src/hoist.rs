@@ -49,7 +49,7 @@ use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::{Ast, BinOp, Expr, ExprId, Ident};
 
 use crate::call::{Applied, Entry};
-use crate::ctx::{Ctx, LocalKind, Position, SelfFunction};
+use crate::ctx::{Ctx, InFront, LocalKind, Position, SelfFunction};
 use crate::error::{Elab, ElabError};
 use crate::hypotheses::Anonymous;
 use crate::names::Resolved;
@@ -184,7 +184,12 @@ fn once(
     }
     // A point around this one already bound the operators of a block with no
     // statement that this point is the last expression of.
-    found.retain(|expr| ctx.operator(*expr).is_none() && ctx.bound_part(*expr).is_none());
+    found.retain(|expr| {
+        !matches!(
+            ctx.in_front(*expr),
+            Some(InFront::Operator(_) | InFront::Part(..))
+        )
+    });
     // The call the statement binds itself is in code where it stands.
     let own = own.filter(|own| is_a_call(ast, *own));
     found.retain(|expr| Some(*expr) != own);
@@ -200,18 +205,18 @@ fn once(
     }
     // A point inside this one sees the bindings of the points around it, which
     // are in scope there; the table as it was is back when this one ends.
-    let outer = ctx.swap_operators(BTreeMap::new());
-    ctx.swap_operators(outer.clone());
+    let outer = ctx.swap_in_front(BTreeMap::new());
+    ctx.swap_in_front(outer.clone());
     let here = ctx.locals_len();
     // What a binding of the point defines its fields to be leaves with them.
     let defs = ctx.cx().def_count();
     let made = bindings(ctx, (ast, roots), &found, names, expected, body);
     ctx.truncate_locals(here);
     ctx.cx_mut().truncate_defs(defs);
-    ctx.swap_operators(outer);
+    ctx.swap_in_front(outer);
     for expr in found.iter().chain(own.iter()) {
         if !matches!(ast.expr(*expr), Expr::Binary { .. }) {
-            ctx.set_bound_part(*expr, None);
+            ctx.set_in_front(*expr, None);
             ctx.leave_code(*expr);
         }
     }
@@ -499,7 +504,7 @@ fn reads_a_copied_field(
     else {
         return Ok(false);
     };
-    let Some((level, result)) = ctx.bound_part(call) else {
+    let Some(InFront::Part(level, result)) = ctx.in_front(call) else {
         return Ok(false);
     };
     let checkpoint = ctx.checkpoint();
@@ -630,7 +635,7 @@ fn one_call(ctx: &mut Ctx, expr: ExprId) -> Elab<Binding> {
     let ty = ctx.quote(&result)?;
     let name = crate::tokens::name_of_call(ctx, expr, value, asked);
     let level = ctx.push_bound(None, name, result.clone(), None);
-    ctx.set_bound_part(expr, Some((level, result)));
+    ctx.set_in_front(expr, Some(InFront::Part(level, result)));
     Ok(Binding {
         origin,
         name,
@@ -677,7 +682,7 @@ fn one_value(ctx: &mut Ctx, expr: ExprId, result: &Value, value: TermId) -> Elab
     let made = ctx.eval(value)?;
     let name = ctx.no_name();
     let level = ctx.push_defined(None, name, result.clone(), made);
-    ctx.set_operator(expr, level);
+    ctx.set_in_front(expr, Some(InFront::Operator(level)));
     Ok(How::One)
 }
 
@@ -769,7 +774,7 @@ fn tuple_of_value_and_equation(
     let Some(level) = value else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
-    ctx.set_operator(expr, level);
+    ctx.set_in_front(expr, Some(InFront::Operator(level)));
     // The branch that takes the tuple apart has the hypothesis
     // `Eq(v, (value, equation))` after its fields, as every branch has
     // (`lang.md` 2.6). What it says is in scope by the fields already, so it
