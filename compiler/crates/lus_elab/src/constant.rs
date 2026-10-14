@@ -763,7 +763,12 @@ pub(crate) fn runtime_variable(ctx: &mut Ctx, term: TermId) -> Elab<Option<Lvl>>
             }
             continue;
         }
-        todo.extend(parts(ctx, node));
+        let inner = parts(ctx, node);
+        todo.extend(
+            inner
+                .into_iter()
+                .map(|(part, past)| (part, under.saturating_add(past))),
+        );
     }
     Ok(None)
 }
