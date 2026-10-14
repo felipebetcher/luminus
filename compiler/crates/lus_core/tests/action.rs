@@ -2,8 +2,8 @@
 //! with `lus_core::testing`.
 //!
 //! The fixture is the one of the four classes: `Heap` is a token, `Thread` a
-//! resource, `u64` bytes and `Fact` a fact. On top of it stand `succ_u64`,
-//! which computes on a literal, `succ` and `twice` of `lang.md` 1.3, and a
+//! resource, `u64` bytes and `Fact` a fact. On top of it stand `add_exact`,
+//! which computes on literals, `succ` and `twice` of `lang.md` 1.3, and a
 //! few functions that take or give a token.
 //!
 //! Each test declares its globals, works out the table of actions and the
@@ -20,7 +20,8 @@ use lus_core::check::{CheckCode, CheckError, CheckInfo, Datum, Kind};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, call_is_term, eval, force};
-use lus_core::ids::{GlobalId, Ix, Lvl, Mark, Origin, TermId};
+use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, Mark, Origin, TermId};
+use lus_core::integer::Operation;
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::{PiClass, SortClass, Term, Written};
@@ -40,11 +41,14 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
 /// The fixture of tokens with what the rule is about.
 struct World {
     t: Tokens,
-    /// `extern succ_u64: function (x: u64) -> (sum: u64, same: Eq(u64, sum,
-    /// sum))`, which computes on a literal (`lang.md` 2.15).
-    succ_u64: GlobalId,
-    /// `succ = function (x: u64) -> u64 { pair = succ_u64(x); pair.sum }`,
-    /// no action.
+    /// `extern add_exact: function (0 sign: Sign, 0 width: Width, a: u64, b:
+    /// u64) -> (sum: u64, same: Eq(u64, sum, sum))`, the operation of `+`,
+    /// which computes on literals (`lang.md` 2.12 and 2.15).
+    add_exact: GlobalId,
+    /// `.Unsigned` and `.W64`, the keys of `u64`.
+    keys: [CtorId; 2],
+    /// `succ = function (x: u64) -> u64 { pair = add_exact(.Unsigned, .W64,
+    /// x, 1); pair.sum }`, no action.
     succ: GlobalId,
     /// `twice = function (f: function (x: u64) -> u64, n: u64) -> u64 {
     /// f(f(n)) }`.
@@ -76,24 +80,38 @@ impl World {
         t.b.declare_ctor(eq, "Refl", &[], &[same]);
         t.b.signature.builtins_mut().eq = Some(eq);
 
+        // Sign = type { Unsigned }; Width = type { W64 }: the keys of `u64`.
+        let sign = t.b.declare_type("Sign", &[], &[]);
+        let unsigned = t.b.declare_ctor(sign, "Unsigned", &[], &[]);
+        let width = t.b.declare_type("Width", &[], &[]);
+        let w64 = t.b.declare_ctor(width, "W64", &[], &[]);
+
         // The equation of the extern is what makes it compute; what it
-        // says of the sum is not read here.
-        let x = t.b.written(Written::None, "x", t.u64_ty);
+        // says of the sum, and what the operation owes, are not read here.
+        let sign_ty = t.b.type_con(sign);
+        let sign_binder = t.b.erased("sign", sign_ty);
+        let width_ty = t.b.type_con(width);
+        let width_binder = t.b.erased("width", width_ty);
+        let a = t.b.written(Written::None, "a", t.u64_ty);
+        let b = t.b.written(Written::None, "b", t.u64_ty);
         let sum = t.b.written(Written::None, "sum", t.u64_ty);
         let head = t.b.type_con(eq);
         let (one, other) = (t.b.var(0), t.b.var(0));
         let equation = t.b.app(head, &[t.u64_ty, one, other]);
         let same = t.b.written(Written::None, "same", equation);
         let result = t.b.tuple_ty(&[sum, same]);
-        let ty = t.b.pi(&[x], result);
-        let succ_u64 = t.b.declare("succ_u64", ty);
-        t.b.signature.builtins_mut().succ_u64 = Some(succ_u64);
+        let ty = t.b.pi(&[sign_binder, width_binder, a, b], result);
+        let add_exact = t.b.declare("add_exact", ty);
+        t.b.signature.builtins_mut().operations[Operation::Add.slot()] = Some(add_exact);
 
         let x = t.b.written(Written::None, "x", t.u64_ty);
         let ty = t.b.pi(&[x], t.u64_ty);
-        // A field is read off a name: pair = succ_u64(x); pair.sum.
+        // A field is read off a name: pair = add_exact(.Unsigned, .W64, x,
+        // 1); pair.sum.
+        let (sign_key, width_key) = (t.b.ctor(unsigned), t.b.ctor(w64));
         let arg = t.b.var(0);
-        let pair = t.call(succ_u64, &[arg]);
+        let one = t.b.u64_lit(1);
+        let pair = t.call(add_exact, &[sign_key, width_key, arg, one]);
         let bound = t.b.var(0);
         let sum = t.b.proj(bound, 0, "sum");
         let body = t.b.let_in("pair", result, pair, sum);
@@ -130,7 +148,8 @@ impl World {
 
         World {
             t,
-            succ_u64,
+            add_exact,
+            keys: [unsigned, w64],
             succ,
             twice,
             wrap,
@@ -333,7 +352,7 @@ fn a_declared_function_is_an_action_by_its_type() {
         (stamp, true),
         (later, true),
         (w.t.plus, false),
-        (w.succ_u64, false),
+        (w.add_exact, false),
         (w.prove, false),
         (w.wrap, false),
         (shadow, false),
@@ -608,14 +627,18 @@ fn twice_of_a_known_function_reduces_in_a_type() {
 }
 
 /// A lambda is a code address that is closed: `twice(function (x) {
-/// succ_u64(x).sum }, 1)` is `3` too.
+/// add_exact(.Unsigned, .W64, x, 1).sum }, 1)` is `3` too.
 #[test]
 fn twice_of_a_lambda_that_runs_no_action_reduces() {
     let w = World::new();
     let mut checked = w.check();
-    let (twice, succ_u64, num) = (checked.w.twice, checked.w.succ_u64, checked.w.t.u64_ty);
+    let (twice, add_exact, num) = (checked.w.twice, checked.w.add_exact, checked.w.t.u64_ty);
+    let [unsigned, w64] = checked.w.keys;
+    let sign = checked.add(Term::Ctor(unsigned));
+    let width = checked.add(Term::Ctor(w64));
     let arg = checked.add(Term::Var(Ix(0)));
-    let pair = checked.call(succ_u64, &[arg]);
+    let one = checked.add(Term::U64(1));
+    let pair = checked.call(add_exact, &[sign, width, arg, one]);
     let sum = checked.w.t.b.name("sum");
     let body = checked.add(Term::Proj(pair, 0, sum));
     let name = checked.w.t.b.name("x");

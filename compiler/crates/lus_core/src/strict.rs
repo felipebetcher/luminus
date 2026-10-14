@@ -1100,21 +1100,7 @@ impl<'c, 's> Run<'c, 's> {
         if self.keys_of_rule(id) > 0 {
             return true;
         }
-        [
-            b.add,
-            b.sub,
-            b.half,
-            b.nat_of_u64,
-            b.int_of,
-            b.add_u64,
-            b.sub_u64,
-            b.half_u64,
-            b.succ_u64,
-            b.lt_u64,
-            b.eq_u64,
-            b.add_u64_checked,
-        ]
-        .contains(&Some(id))
+        [b.add, b.sub, b.half, b.nat_of_u64, b.int_of].contains(&Some(id))
     }
 
     /// How many keys an extern of `machine.lus` that computes takes before

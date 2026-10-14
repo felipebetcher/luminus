@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, CtorId, DecidedId, GlobalId, Lvl, Mark, TermId, TypeConId};
+use lus_core::integer::Operation;
 use lus_core::print::PrintOptions;
 use lus_core::signature::GlobalKind;
 use lus_core::strict::{self, NESTING_LIMIT, STEP_LIMIT, Scope, Stop, Stuck};
@@ -20,11 +21,14 @@ use lus_testkit::with_big_stack;
 
 // ---- the fixture -----------------------------------------------------------
 
-/// `Nat` in binary with `add`, `sub` and `half`, and the pieces of
-/// `machine.lus` the equations read: `u64`, `nat`, `Lt`, `Eq`, `Dec`,
-/// `Result`, the seven externs that compute, and the decided holes of the
-/// proofs their equations give on literals. `puts` has no equation, and
-/// `Fuel` is a type of class `0`, the type of an erased fuel.
+/// `Nat` in binary with `add` and `sub`, and the pieces of `machine.lus`
+/// the equations read: `u64`, `nat`, `Lt`, `Eq`, `Dec`, `Result`, the keys
+/// `Sign` and `Width`, the operations `add_exact`, `sub_exact`, `lt` and
+/// `eq` and the checked form `add_checked` (`lang.md` 2.11 and 2.12), and the
+/// decided holes of the proofs their equations give on literals. The
+/// operands are of `u64`, which stands for `Integer(.Unsigned, .W64)`: the
+/// rules read the literals and never the type of an operand. `puts` has no
+/// equation, and `Fuel` is a type of class `0`, the type of an erased fuel.
 struct Fx {
     b: Builder,
     nat: TermId,
@@ -37,13 +41,15 @@ struct Fx {
     dec: TypeConId,
     yes: CtorId,
     no: CtorId,
-    add_u64: GlobalId,
-    sub_u64: GlobalId,
-    half_u64: GlobalId,
-    succ_u64: GlobalId,
-    lt_u64: GlobalId,
-    eq_u64: GlobalId,
-    checked: GlobalId,
+    sign: TypeConId,
+    unsigned: CtorId,
+    width: TypeConId,
+    w64: CtorId,
+    add_exact: GlobalId,
+    sub_exact: GlobalId,
+    lt_op: GlobalId,
+    eq_op: GlobalId,
+    add_checked: GlobalId,
     puts: GlobalId,
     fuel: TypeConId,
     more: CtorId,
@@ -55,14 +61,11 @@ impl Fx {
         let nat = p.nat_ty;
         let mut b = p.b;
 
-        // sub and half, known by name, computed on literals.
+        // sub, known by name, computed on literals.
         let a = b.binder(Mark::Many, "a", nat);
         let n = b.binder(Mark::Many, "b", nat);
         let two = b.pi(&[a, n], nat);
         let sub = b.declare("sub", two);
-        let n = b.binder(Mark::Many, "n", nat);
-        let one = b.pi(&[n], nat);
-        let half = b.declare("half", one);
 
         // extern u64: * Type; extern nat: function (x: u64) -> Nat;
         let sort = b.sort_of(SortClass::Many);
@@ -130,6 +133,16 @@ impl Fx {
         let below = b.erased("below", fuel_ty);
         let more = b.declare_ctor(fuel, "More", &[below], &[]);
 
+        // Sign = type { Unsigned, Signed }; Width = type { W8, W16, W32, W64 };
+        let sign = b.declare_type("Sign", &[], &[]);
+        let unsigned = b.declare_ctor(sign, "Unsigned", &[], &[]);
+        b.declare_ctor(sign, "Signed", &[], &[]);
+        let width = b.declare_type("Width", &[], &[]);
+        for name in ["W8", "W16", "W32"] {
+            b.declare_ctor(width, name, &[], &[]);
+        }
+        let w64 = b.declare_ctor(width, "W64", &[], &[]);
+
         let mut fx = Fx {
             b,
             nat,
@@ -142,38 +155,38 @@ impl Fx {
             dec,
             yes,
             no,
-            add_u64: GlobalId::new(0),
-            sub_u64: GlobalId::new(0),
-            half_u64: GlobalId::new(0),
-            succ_u64: GlobalId::new(0),
-            lt_u64: GlobalId::new(0),
-            eq_u64: GlobalId::new(0),
-            checked: GlobalId::new(0),
+            sign,
+            unsigned,
+            width,
+            w64,
+            add_exact: GlobalId::new(0),
+            sub_exact: GlobalId::new(0),
+            lt_op: GlobalId::new(0),
+            eq_op: GlobalId::new(0),
+            add_checked: GlobalId::new(0),
             puts: GlobalId::new(0),
             fuel,
             more,
         };
         let builtins = fx.b.signature.builtins_mut();
         builtins.sub = Some(sub);
-        builtins.half = Some(half);
         fx.declare_externs(result);
         let builtins = fx.b.signature.builtins_mut();
         builtins.u64_type = Some(u64);
         builtins.nat_of_u64 = Some(nat_of);
         builtins.eq = Some(eq);
-        builtins.add_u64 = Some(fx.add_u64);
-        builtins.sub_u64 = Some(fx.sub_u64);
-        builtins.half_u64 = Some(fx.half_u64);
-        builtins.lt_u64 = Some(fx.lt_u64);
-        builtins.eq_u64 = Some(fx.eq_u64);
-        builtins.succ_u64 = Some(fx.succ_u64);
-        builtins.add_u64_checked = Some(fx.checked);
+        builtins.operations[Operation::Add.slot()] = Some(fx.add_exact);
+        builtins.operations[Operation::Sub.slot()] = Some(fx.sub_exact);
+        builtins.operations[Operation::Lt.slot()] = Some(fx.lt_op);
+        builtins.operations[Operation::Eq.slot()] = Some(fx.eq_op);
+        builtins.checked[0] = Some(fx.add_checked);
         fx.declare_holes();
         fx
     }
 
     /// The decided holes of the equations, each of the goal
-    /// `function (a: u64, b: u64) -> G`, as the elaborator makes them.
+    /// `function (sign: Sign, width: Width, a: u64, b: u64) -> G`, as the
+    /// elaborator makes them.
     fn declare_holes(&mut self) {
         let lt = self.lt;
         let lt_yes = self.hole(|fx| fx.on_two(lt, 1, 0));
@@ -188,15 +201,16 @@ impl Fx {
             let fact = fx.b.app(head, &[word, a, b]);
             fx.not_of(fact)
         });
-        let no_room = self.hole(|fx| fx.on_two(lt, 0, 1));
+        let add_misses = self.hole(|fx| fx.on_two(lt, 0, 1));
         let equations = &mut self.b.signature.builtins_mut().equations;
         equations.lt_yes = Some(lt_yes);
         equations.lt_no = Some(lt_no);
         equations.eq_no = Some(eq_no);
-        equations.no_room = Some(no_room);
+        equations.misses[0] = Some(add_misses);
     }
 
-    /// A decided hole of the goal `function (a: u64, b: u64) -> goal`.
+    /// A decided hole of the goal `function (sign: Sign, width: Width, a:
+    /// u64, b: u64) -> goal`.
     fn hole(&mut self, goal: impl FnOnce(&mut Fx) -> TermId) -> DecidedId {
         let binders = self.integers();
         let goal = goal(self);
@@ -253,9 +267,7 @@ impl Fx {
 
     fn declare_externs(&mut self, result: TypeConId) {
         let builtins = *self.b.signature.builtins();
-        let (Some(add), Some(sub), Some(half), Some(succ)) =
-            (builtins.add, builtins.sub, builtins.half, builtins.succ)
-        else {
+        let (Some(add), Some(sub)) = (builtins.add, builtins.sub) else {
             return;
         };
         let lt = self.lt;
@@ -263,43 +275,19 @@ impl Fx {
         let binders = self.integers_and_proof(lt);
         let ty = self.pair_type("sum", |fx| fx.on_two(add, 3, 2));
         let ty = self.b.pi(&binders, ty);
-        self.add_u64 = self.b.declare("add_u64", ty);
+        self.add_exact = self.b.declare("add_exact", ty);
 
         let binders = self.integers_and_proof(lt);
         let ty = self.pair_type("diff", |fx| fx.on_two(sub, 3, 2));
         let ty = self.b.pi(&binders, ty);
-        self.sub_u64 = self.b.declare("sub_u64", ty);
-
-        let word = self.word();
-        let x = self.b.binder(Mark::Many, "x", word);
-        let ty = self.pair_type("h", |fx| {
-            let x = fx.b.var(1);
-            let x = fx.nat_of(x);
-            let head = fx.b.global(half);
-            fx.b.app(head, &[x])
-        });
-        let ty = self.b.pi(&[x], ty);
-        self.half_u64 = self.b.declare("half_u64", ty);
-
-        let word = self.word();
-        let x = self.b.binder(Mark::Many, "x", word);
-        let fact = self.on_two(lt, 0, 0);
-        let no_overflow = self.b.erased("no_overflow", fact);
-        let ty = self.pair_type("y", |fx| {
-            let x = fx.b.var(2);
-            let x = fx.nat_of(x);
-            let head = fx.b.ctor(succ);
-            fx.b.app(head, &[x])
-        });
-        let ty = self.b.pi(&[x, no_overflow], ty);
-        self.succ_u64 = self.b.declare("succ_u64", ty);
+        self.sub_exact = self.b.declare("sub_exact", ty);
 
         let binders = self.integers();
         let fact = self.on_two(lt, 1, 0);
         let head = self.b.type_con(self.dec);
         let ty = self.b.app(head, &[fact]);
         let ty = self.b.pi(&binders, ty);
-        self.lt_u64 = self.b.declare("lt_u64", ty);
+        self.lt_op = self.b.declare("lt", ty);
 
         let binders = self.integers();
         let word = self.word();
@@ -310,7 +298,7 @@ impl Fx {
         let head = self.b.type_con(self.dec);
         let ty = self.b.app(head, &[fact]);
         let ty = self.b.pi(&binders, ty);
-        self.eq_u64 = self.b.declare("eq_u64", ty);
+        self.eq_op = self.b.declare("eq", ty);
 
         let binders = self.integers();
         let pair = self.pair_type("sum", |fx| fx.on_two(add, 2, 1));
@@ -318,7 +306,7 @@ impl Fx {
         let head = self.b.type_con(result);
         let ty = self.b.app(head, &[pair, fact]);
         let ty = self.b.pi(&binders, ty);
-        self.checked = self.b.declare("add_u64_checked", ty);
+        self.add_checked = self.b.declare("add_checked", ty);
 
         let word = self.word();
         let x = self.b.binder(Mark::Many, "x", word);
@@ -327,21 +315,36 @@ impl Fx {
         self.puts = self.b.declare("puts", ty);
     }
 
-    /// `(a: u64, b: u64)`.
+    /// `(0 sign: Sign, 0 width: Width, a: u64, b: u64)`: the keys are
+    /// erased, and read all the same (`lang.md` 2.11).
     fn integers(&mut self) -> Vec<Binder> {
+        let sign_ty = self.b.type_con(self.sign);
+        let sign = self.b.erased("sign", sign_ty);
+        let width_ty = self.b.type_con(self.width);
+        let width = self.b.erased("width", width_ty);
         let word = self.word();
         let a = self.b.binder(Mark::Many, "a", word);
         let word = self.word();
         let b = self.b.binder(Mark::Many, "b", word);
-        vec![a, b]
+        vec![sign, width, a, b]
     }
 
-    /// `(a: u64, b: u64, 0 fact: Lt(nat(a), nat(b)))`.
+    /// `(0 sign: Sign, 0 width: Width, a: u64, b: u64, 0 fact: Lt(nat(a),
+    /// nat(b)))`.
     fn integers_and_proof(&mut self, lt: GlobalId) -> Vec<Binder> {
         let mut binders = self.integers();
         let fact = self.on_two(lt, 1, 0);
         binders.push(self.b.erased("fact", fact));
         binders
+    }
+
+    /// `global(.Unsigned, .W64, a, b)`, and the proofs after them.
+    fn operation(&mut self, global: GlobalId, a: TermId, b: TermId, proofs: &[TermId]) -> TermId {
+        let sign = self.b.ctor(self.unsigned);
+        let width = self.b.ctor(self.w64);
+        let mut args = vec![sign, width, a, b];
+        args.extend_from_slice(proofs);
+        self.call(global, &args)
     }
 
     /// A proof the equations never read: a decided hole of a closed goal.
@@ -362,25 +365,25 @@ impl Fx {
         self.b.app(head, args)
     }
 
-    /// `left - right`: `sub_u64(left, right, proof).diff`.
+    /// `left - right`: `sub_exact(.Unsigned, .W64, left, right, proof).diff`.
     fn minus(&mut self, left: TermId, right: TermId) -> TermId {
         let proof = self.proof();
-        let call = self.call(self.sub_u64, &[left, right, proof]);
+        let call = self.operation(self.sub_exact, left, right, &[proof]);
         self.b.proj(call, 0, "diff")
     }
 
-    /// `left + right`: `add_u64(left, right, proof).sum`.
+    /// `left + right`: `add_exact(.Unsigned, .W64, left, right, proof).sum`.
     fn plus(&mut self, left: TermId, right: TermId) -> TermId {
         let proof = self.proof();
-        let call = self.call(self.add_u64, &[left, right, proof]);
+        let call = self.operation(self.add_exact, left, right, &[proof]);
         self.b.proj(call, 0, "sum")
     }
 
-    /// `match lt_u64(0, n) { .Yes(_) { more } .No(_) { done } }`, where `more`
-    /// and `done` stand under the one field of their branch.
+    /// `match 0 < n { .Yes(_) { more } .No(_) { done } }`, where `more` and
+    /// `done` stand under the one field of their branch.
     fn while_positive(&mut self, n: TermId, more: TermId, done: TermId) -> TermId {
         let zero = self.lit(0);
-        let test = self.call(self.lt_u64, &[zero, n]);
+        let test = self.operation(self.lt_op, zero, n, &[]);
         let motive = self.word();
         self.b
             .match_on(test, self.dec, motive, &[(self.yes, more), (self.no, done)])
@@ -783,18 +786,18 @@ fn a_rule_on_literals_is_one_step_and_its_field_another() {
     assert_eq!(steps_of(fx, sum), 2);
     let mut fx = Fx::new();
     let (a, b) = (fx.lit(3), fx.lit(4));
-    let less = fx.call(fx.lt_u64, &[a, b]);
+    let less = fx.operation(fx.lt_op, a, b, &[]);
     assert_eq!(steps_of(fx, less), 1);
 }
 
 #[test]
 fn a_match_that_takes_a_branch_is_one_step() {
-    // match lt_u64(3, 4) { .Yes(_) { 1 } .No(_) { 2 } }: the rule and the match.
+    // match 3 < 4 { .Yes(_) { 1 } .No(_) { 2 } }: the rule and the match.
     let mut fx = Fx::new();
     let three = fx.lit(3);
     let (one, two) = (fx.lit(1), fx.lit(2));
     let four = fx.lit(4);
-    let test = fx.call(fx.lt_u64, &[three, four]);
+    let test = fx.operation(fx.lt_op, three, four, &[]);
     let motive = fx.word();
     let term =
         fx.b.match_on(test, fx.dec, motive, &[(fx.yes, one), (fx.no, two)]);
@@ -1143,11 +1146,11 @@ fn the_limit_is_ten_million_steps() {
 fn a_rule_that_gives_a_decision_writes_back_its_proof() {
     let mut fx = Fx::new();
     let (three, four) = (fx.lit(3), fx.lit(4));
-    let less = fx.call(fx.lt_u64, &[three, four]);
+    let less = fx.operation(fx.lt_op, three, four, &[]);
     let (five, five_again) = (fx.lit(5), fx.lit(5));
-    let same = fx.call(fx.eq_u64, &[five, five_again]);
+    let same = fx.operation(fx.eq_op, five, five_again, &[]);
     let (max, one) = (fx.lit(u64::MAX), fx.lit(1));
-    let over = fx.call(fx.checked, &[max, one]);
+    let over = fx.operation(fx.add_checked, max, one, &[]);
     let mut fx = fx;
     let mut cx = fx.b.take_cx();
     let mut show = |term| match At::closed().written(&mut cx, term) {

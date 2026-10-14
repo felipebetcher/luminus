@@ -212,17 +212,7 @@ struct Pending {
 /// whose value only the linker knows.
 pub fn no_equation(cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
     let builtins = cx.signature().builtins();
-    let computed = [
-        builtins.add_u64,
-        builtins.sub_u64,
-        builtins.half_u64,
-        builtins.succ_u64,
-        builtins.lt_u64,
-        builtins.eq_u64,
-        builtins.add_u64_checked,
-        builtins.nat_of_u64,
-        builtins.int_of,
-    ];
+    let computed = [builtins.nat_of_u64, builtins.int_of];
     let held = |slots: &[Option<GlobalId>]| slots.contains(&Some(id));
     if computed.contains(&Some(id))
         || held(&builtins.operations)
