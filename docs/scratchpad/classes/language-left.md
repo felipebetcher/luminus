@@ -429,8 +429,7 @@ No dependency. Each is a deletion and a change of tests.
   `lt_u64`: its case is refused at `const { 4000 + 96 }` until E1 gives
   the operands of `+` the expected type.
 - **The library with `u64` alone**: the default `MACHINE` of `elab_lib`,
-  `pub extern u64: * Type;`, and `Cells` of `testing.rs` go with
-  `Term::U64`.
+  `pub extern u64: * Type;`, goes with `Term::U64`.
 - **`Term::U64` and `Value::U64` beside `Term::Integer(U64, _)`**: one
   literal, two forms. About 97 mentions in the core, 60 lines in the
   kernel, 16 arms in the elaborator, 15 lines in the backend.
@@ -442,6 +441,22 @@ No dependency. Each is a deletion and a change of tests.
   in the kernel, nothing: what was dead went with 13e8d5dd, and
   `lib::former_mentions` and two methods of the cache are read by tests
   that measure.
+- **Only tests call it**: `check_named` is gone (328b8bc7); every test
+  checks through `check_program` with the mains `lus_cli` gives. The reading mode of the kernel
+  (`Kernel.readings`, `arith::read`) stays: about 57 sites of its tests
+  read their evidence through it, and only the kernel sets it now. It is
+  looked at again with S2, when the kernel calls no decision procedure.
+- **`u64_type`** stays while `Term::U64` does: the kernel types the
+  literal, its size and `Valid` by it.
+- **Found with the backend, for S1c, and closed.** The kernel's refusal
+  with no reason came from `kernel_says` of `agree_forms.rs`, which kept
+  only the refusals of the definition under test; the kernel was right to
+  refuse a fixture whose table of kinds said `u64` runs. `Cells` defines
+  `u64` as `std/` does (86ad0020). Still open: the kernel's
+  `table::table` lists `builtins.u64_type`; the fixtures of `integers.rs`
+  and `instructions.rs` of the backend set `u64_type` with comments of the
+  old integers; no test checks that each row of the backend's table names
+  an extern `std/` declares.
 - **Only tests call it**: `check_named` is gone (328b8bc7); every test
   checks through `check_program` with the mains `lus_cli` gives. The reading mode of the kernel
   (`Kernel.readings`, `arith::read`) stays: about 57 sites of its tests
