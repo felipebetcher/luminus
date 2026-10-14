@@ -40,11 +40,12 @@ use lus_core::term::{Binder, FixKind, Form, MatchData, PiClass, Range, Term};
 
 use crate::class;
 use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf, whnf_term};
+use crate::held::{self, Held};
 use crate::matching::{self, Fit};
 use crate::size;
 use crate::typing::{self, Closedness, Context, Local};
 use crate::value::{Closure, Env, Telescope, Value, ValueKind};
-use crate::{Kernel, Refusal, Why, devices, root, statics};
+use crate::{Kernel, Refusal, Why, statics};
 
 /// Checks the uses of every binder of the global `id` against the classes of
 /// their types (`Why::Marks`, `Why::Capture`), and its entry in the table of
@@ -703,19 +704,11 @@ struct Walk<'k, 'a> {
     /// The tracked functions typing met in the global being checked. Each is
     /// counted apart, so the walk passes over it where it stands.
     tracked: Vec<(TermId, Context)>,
-    /// The binding around the body of `main` that puts the `RootMask` of
-    /// the first thread in scope, when the global being checked has one
-    /// (`lang.md` 4.8).
-    root_binding: Option<LetId>,
-    /// The bindings at the start of `main` that put the access to a cell of
-    /// static memory in scope, when the global being checked has some
-    /// (`lang.md` 4.2).
-    static_bindings: Vec<LetId>,
-    /// The bindings at the start of `main` that put the `Device` of a
-    /// declared value in scope, when the global being checked has some
-    /// (`lang.md` 4.2).
-    device_bindings: Vec<LetId>,
-    /// True inside the body of that binding and outside any function
+    /// The bindings at the start of `main` that put a token `main` holds in
+    /// scope, each with the kind of the token, when the global being
+    /// checked has some (`lang.md` 4.2).
+    held: Vec<(LetId, Held)>,
+    /// True inside the body of such a binding and outside any function
     /// written there: what `main` holds at its `}`, where the `RootMask` of
     /// the first thread may be left (`lang.md` 4.2).
     leaves_root: bool,
@@ -743,9 +736,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             kernel,
             kind: Kind::Runs,
             tracked: Vec::new(),
-            root_binding: None,
-            static_bindings: Vec::new(),
-            device_bindings: Vec::new(),
+            held: Vec::new(),
             leaves_root: false,
         }
     }
@@ -863,13 +854,9 @@ impl<'k, 'a> Walk<'k, 'a> {
                 if erased || by_type == Some(Kind::Tracked) {
                     return Err(self.refuse(place, Why::Erased));
                 }
-                self.root_binding = root::binding_of_main(self.kernel, id)?;
-                self.static_bindings = statics::bindings_of_main(self.kernel, id)?;
-                self.device_bindings = devices::bindings_of_main(self.kernel, id)?;
+                self.held = held::bindings_of_main(self.kernel, id)?;
                 self.count(&Scope::default(), body, Class::Many)?;
-                self.root_binding = None;
-                self.static_bindings = Vec::new();
-                self.device_bindings = Vec::new();
+                self.held = Vec::new();
             }
         }
         for (term, cx) in self.tracked.clone() {
@@ -1113,29 +1100,17 @@ impl<'k, 'a> Walk<'k, 'a> {
                 let value = eval(self.kernel, scope.typing.env(), data.value)?;
                 let lvl = scope.depth();
                 let inner = scope.push(ty.clone(), Some(value), Bound::Value(class));
-                // The binding around the body of `main` binds the `RootMask`
-                // of the first thread, and from there on `main` may leave
-                // one (`lang.md` 4.2, 4.8).
+                // A binding at the start of `main` binds a token `main`
+                // holds, and from there on `main` may leave one: the mask
+                // ends with the thread, and a cell or a register does not
+                // end (`lang.md` 4.2, 4.8).
                 let outer = self.leaves_root;
-                if self.root_binding == Some(id) {
-                    if !root::is_first_root(self.kernel, scope.depth(), &ty)? {
-                        return Err(self.refuse(at, Why::Root));
+                for kind in Held::ALL {
+                    if !self.held.contains(&(id, kind)) {
+                        continue;
                     }
-                    self.leaves_root = true;
-                }
-                // So does each binding of the access to a cell of static
-                // memory: the cell does not end (`lang.md` 4.2).
-                if self.static_bindings.contains(&id) {
-                    if !statics::is_access(self.kernel, &ty)? {
-                        return Err(self.refuse(at, Why::Static));
-                    }
-                    self.leaves_root = true;
-                }
-                // And each binding of the `Device` of a declared value: a
-                // register does not end (`lang.md` 4.2).
-                if self.device_bindings.contains(&id) {
-                    if !devices::is_device(self.kernel, &ty)? {
-                        return Err(self.refuse(at, Why::Device));
+                    if !kind.is_bound_type(self.kernel, scope.depth(), &ty)? {
+                        return Err(self.refuse(at, kind.why()));
                     }
                     self.leaves_root = true;
                 }
@@ -1953,10 +1928,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         if limit != Limit::One {
             return Ok(Left::Nothing);
         }
-        if root::is_first_root(self.kernel, scope.depth(), &node.ty)?
-            || statics::is_inside(self.kernel, &node.ty)?
-            || devices::is_device(self.kernel, &node.ty)?
-        {
+        if held::may_leave(self.kernel, scope.depth(), &node.ty)? {
             return Ok(Left::Root);
         }
         if depth == 0 {

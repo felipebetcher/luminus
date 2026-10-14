@@ -21,11 +21,11 @@ pub mod cells;
 pub mod class;
 pub mod conv;
 pub mod depth;
-pub mod devices;
 pub mod ending;
 pub mod eval;
 pub mod filled;
 pub mod forms;
+pub mod held;
 pub mod integers;
 pub mod level;
 pub mod marks;
@@ -34,7 +34,6 @@ pub mod memory;
 pub mod objective;
 pub mod positivity;
 pub mod reading;
-pub mod root;
 pub mod size;
 pub mod statics;
 pub mod strict;
@@ -554,18 +553,8 @@ fn check_rest(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Res
     let acted = action::check_action(kernel, cycles, id);
     kernel.cache.clear();
     acted?;
-    let rooted = root::check_root(kernel, id);
-    kernel.cache.clear();
-    rooted?;
-    if let Some(type_con) = bound_type_con(kernel, id) {
-        root::check_former_root(kernel, type_con)?;
-    }
-    let made = statics::check_static(kernel, id);
-    kernel.cache.clear();
-    made?;
-    let held = devices::check_device(kernel, id);
-    kernel.cache.clear();
-    held?;
+    let former = bound_type_con(kernel, id);
+    held::check_held(kernel, id, former)?;
     marks::check_marks(kernel, id)?;
     atomic::check_atomic(kernel, id)
 }
@@ -644,7 +633,7 @@ fn check_former(kernel: &mut Kernel, global: GlobalId, type_con: TypeConId) -> R
     kernel.cache.clear();
     checked?;
     ending::check_former_ending(kernel, type_con)?;
-    root::check_former_root(kernel, type_con)
+    held::check_former_root(kernel, type_con)
 }
 
 /// What the type and the body of a global mention: the globals, and the type
