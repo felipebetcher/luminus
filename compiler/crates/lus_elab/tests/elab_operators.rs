@@ -2,55 +2,32 @@
 //! bindings of an operator go, what they leave in scope, and where an
 //! operator has no place to be bound in front of.
 //!
-//! The prelude of these tests writes the goal forms the way `prelude.lus`
-//! does, because the obligation of `+` and of `-` is a hole the checker
-//! leaves open (`lang.md` 3.1), and the machine module writes the five
-//! externs of `lang.md` 2.12 with the types `machine.lus` gives them.
+//! The library of these tests is the one of `machine_lib`, with what `+`
+//! owes weakened (see [`machine`]).
 
 mod elab_lib;
+mod machine_lib;
 
 use elab_lib::{Out, as_written};
+use machine_lib::{MACHINE, PRELUDE};
 
-/// The names of the prelude an operator needs: the goal forms of `lang.md`
-/// section 3, the three `Nat` functions the equations speak of, and `Unit`,
-/// the type of what gives no value.
-const PRELUDE: &str = "\
-pub Nat = type { pub Zero, pub Succ(pred: Self) };
-pub Unit = * type { pub Unit };
-pub Empty = type { };
-pub Not = function (P: Type) -> Type {
-    function (proof: P) -> Empty
-};
-pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };
-pub Le = type (m: Nat, n: Nat) { pub Same: Self(m, m) };
-pub Lt = function (m: Nat, n: Nat) -> Type { Le(m, n) };
-pub Dec = * type (P: 0 Type) { pub Yes(proof: P), pub No(refutation: Not(P)) };
-pub extern add: function (a: Nat, b: Nat) -> Nat;
-pub extern sub: function (a: Nat, b: Nat) -> Nat;
-pub extern half: function (n: Nat) -> Nat;
-";
-
-/// The five externs of `lang.md` 2.12, with the shapes `machine.lus` gives
-/// them.
+/// The machine module of `machine_lib`, where what a sum of an unsigned type
+/// owes is weakened to a bound that holds for every pair of numbers.
 ///
-/// What `add_u64` owes is weakened to a bound that holds for every pair of
-/// numbers. This file is about where the bindings of an operator go, and the
-/// programs below are written with no bound on their sums, so the real
-/// `Lt(add(nat(a), nat(b)), pow2_64)` would be a counterexample in every one
+/// This file is about where the bindings of an operator go, and the programs
+/// below are written with no bound on their sums, so the real
+/// `Lt(add(nat(a), nat(b)), pow2(64))` would be a counterexample in every one
 /// of them and no core term would come out (`lang.md` 3.1). The obligation is
 /// still an argument the operator leaves as a hole, which is what the
 /// bindings are read for.
-const MACHINE: &str = "\
-pub extern u64: * Type;
-pub extern nat: function (x: u64) -> Nat;
-pub extern lt_u64: function (a: u64, b: u64) -> Dec(Lt(nat(a), nat(b)));
-pub extern eq_u64: function (a: u64, b: u64) -> Dec(Eq(a, b));
-pub extern add_u64: function (a: u64, b: u64, no_overflow: Le(nat(a), add(nat(a), nat(b))))
-    -> (sum: u64, eq: Eq(nat(sum), add(nat(a), nat(b))));
-pub extern sub_u64: function (a: u64, b: u64, no_underflow: Le(nat(b), nat(a)))
-    -> (diff: u64, eq: Eq(nat(diff), sub(nat(a), nat(b))));
-pub extern half_u64: function (x: u64) -> (h: u64, eq: Eq(nat(h), half(nat(x))));
-";
+fn machine() -> String {
+    let real = "_ { Lt(nat_op(op, nat(a), nat(b)), pow2(bits(width))) }";
+    assert!(
+        MACHINE.contains(real),
+        "the machine module of `machine_lib` changed"
+    );
+    MACHINE.replace(real, "_ { Le(nat(a), nat_op(op, nat(a), nat(b))) }")
+}
 
 /// The module a string literal takes its type from.
 const EFFECTS: &str = "pub extern Str: * Type;\n";
@@ -60,9 +37,10 @@ const MEMORY: &str = "pub extern Ref: function (T: Type) -> * Type;\n";
 
 /// One file of the caller's own over that prelude and that machine.
 fn run(text: &str) -> Out {
+    let machine = machine();
     as_written(&[
         ("lib/prelude.lus", PRELUDE),
-        ("lib/machine.lus", MACHINE),
+        ("lib/machine.lus", &machine),
         ("lib/effects.lus", EFFECTS),
         ("lib/memory.lus", MEMORY),
         ("main.lus", text),
@@ -71,9 +49,10 @@ fn run(text: &str) -> Out {
 
 /// The same with no `effects` module in the run at all.
 fn without_effects(text: &str) -> Out {
+    let machine = machine();
     as_written(&[
         ("lib/prelude.lus", PRELUDE),
-        ("lib/machine.lus", MACHINE),
+        ("lib/machine.lus", &machine),
         ("main.lus", text),
     ])
 }
@@ -106,18 +85,21 @@ fn at(text: &str, needle: &str) -> usize {
 /// `{ upper - lower }` has no statement, so its operator is bound in front of
 /// the statement it stands in, first of the three.
 const MID: &str = "\
-    function (lower: u64, upper: u64, ok: Le(nat(lower), nat(upper))) { \
-    { _: (diff: u64, eq: Eq(Nat, nat(diff), sub(nat(upper), nat(lower)))) = \
-    sub_u64(upper, lower, _); match _ as _'1 return u64 { (diff, eq) with \
-    (_'1: 0 Eq((diff'1: u64, eq'1: Eq(Nat, nat(diff'1), sub(nat(upper), nat(lower)))), \
-    _, (diff, eq))) => \
-    { _'2: (h: u64, eq'1: Eq(Nat, nat(h), half(nat(diff)))) = half_u64(diff); \
-    match _'2 as _'3 return u64 { (h, eq'1) with \
-    (_'3: 0 Eq((h'1: u64, eq'2: Eq(Nat, nat(h'1), half(nat(diff)))), _'2, (h, eq'1))) => \
-    { _'4: (sum: u64, \
-    eq'2: Eq(Nat, nat(sum), add(nat(lower), nat(h)))) = add_u64(lower, h, _); \
-    match _'4 as _'5 return u64 { (mid, eq'2) with \
-    (_'5: 0 Eq((sum: u64, eq'3: Eq(Nat, nat(sum), add(nat(lower), nat(h)))), _'4, (mid, eq'2))) => \
+    function (lower: u64, upper: u64, ok: Le(nat(W64, lower), nat(W64, upper))) { \
+    { _: (diff: Integer(Unsigned, W64), same: Is(Unsigned, W64, Sub, diff, upper, lower)) = \
+    sub_exact(Unsigned, W64, upper, lower, _, Unit); match _ as _'1 return u64 { (diff, same) with \
+    (_'1: 0 Eq((diff'1: Integer(Unsigned, W64), same'1: Is(Unsigned, W64, Sub, diff'1, upper, lower)), \
+    _, (diff, same))) => \
+    { _'2: (quotient: Integer(Unsigned, W64), same'1: Is(Unsigned, W64, Div, quotient, diff, 2)) = \
+    div_exact(Unsigned, W64, diff, 2, _, Unit); \
+    match _'2 as _'3 return u64 { (quotient, same'1) with \
+    (_'3: 0 Eq((quotient'1: Integer(Unsigned, W64), same'2: Is(Unsigned, W64, Div, quotient'1, diff, 2)), \
+    _'2, (quotient, same'1))) => \
+    { _'4: (sum: Integer(Unsigned, W64), same'2: Is(Unsigned, W64, Add, sum, lower, quotient)) = \
+    add_exact(Unsigned, W64, lower, quotient, _, Unit); \
+    match _'4 as _'5 return u64 { (mid, same'2) with \
+    (_'5: 0 Eq((sum: Integer(Unsigned, W64), same'3: Is(Unsigned, W64, Add, sum, lower, quotient)), \
+    _'4, (mid, same'2))) => \
     mid, }; }, }; }, }; }; }";
 
 #[test]
@@ -130,12 +112,14 @@ pub mid = function (lower: u64, upper: u64, ok: Le(nat(lower), nat(upper))) -> u
 ");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(body(&out, "mid"), MID);
-    // Each `+` and each `-` owes its obligation, and `/` owes none.
+    // Each `+` and each `-` owes its obligation, and `/` that its divisor
+    // is not zero.
     assert_eq!(
         out.goals(),
         vec![
-            "Le(nat(lower), nat(upper))".to_string(),
-            "Le(nat(lower), add(nat(lower), nat(h)))".to_string(),
+            "Fits(Sub, upper, lower)".to_string(),
+            "NotZero(2)".to_string(),
+            "Fits(Add, lower, quotient)".to_string(),
         ]
     );
 }
@@ -151,7 +135,7 @@ pub compare = function (a: u64, b: u64) -> Dec(Lt(nat(a), nat(b))) {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "compare");
     // `<` gives one value, so nothing takes it apart.
-    assert!(body.contains("lt_u64(a, b)"), "{body}");
+    assert!(body.contains("lt(Unsigned, W64, a, b)"), "{body}");
     assert!(!body.contains("match"), "{body}");
 }
 
@@ -167,11 +151,14 @@ pub grow = function (a: u64, b: u64) -> u64 {
     let body = body(&out, "grow");
     // The tuple is taken apart by a `match` with one branch, so the value and
     // the equation are both binders of the term (`lang.md` 2.12).
-    assert!(body.contains("add_u64(a, b, _)"), "{body}");
+    assert!(
+        body.contains("add_exact(Unsigned, W64, a, b, _, Unit)"),
+        "{body}"
+    );
     assert!(
         body.contains(concat!(
-            "(sum, eq) with (_'1: 0 Eq((sum'1: u64, eq'1: Eq(Nat, nat(sum'1), ",
-            "add(nat(a), nat(b)))), _, (sum, eq))) =>"
+            "(sum, same) with (_'1: 0 Eq((sum'1: Integer(Unsigned, W64), ",
+            "same'1: Is(Unsigned, W64, Add, sum'1, a, b)), _, (sum, same))) =>"
         )),
         "{body}"
     );
@@ -182,7 +169,7 @@ pub grow = function (a: u64, b: u64) -> u64 {
 #[test]
 fn an_operator_that_is_the_whole_value_of_a_binding_takes_its_name() {
     // `lang.md` 2.12 writes `mid = lower + ...;` as bindings whose last one
-    // is `(sum = mid, eq = e3) = add_u64(...);`, so the binding of the source
+    // is `(sum = mid, same = e3) = add_exact(...);`, so the binding of the source
     // is the binding of the operator and the statement leaves none of its
     // own.
     let out = run("\
@@ -195,8 +182,8 @@ pub grow = function (a: u64, b: u64) -> u64 {
     let body = body(&out, "grow");
     assert!(
         body.contains(concat!(
-            "(total, eq) with (_'1: 0 Eq((sum: u64, eq'1: Eq(Nat, nat(sum), ",
-            "add(nat(a), nat(b)))), _, (total, eq))) => total"
+            "(total, same) with (_'1: 0 Eq((sum: Integer(Unsigned, W64), ",
+            "same'1: Is(Unsigned, W64, Add, sum, a, b)), _, (total, same))) => total"
         )),
         "{body}"
     );
@@ -216,8 +203,8 @@ pub use_it = function (a: u64, b: u64) -> u64 {
     let body = body(&out, "use_it");
     assert!(
         body.contains(concat!(
-            "(sum, eq) with (_'1: 0 Eq((sum'1: u64, eq'1: Eq(Nat, nat(sum'1), ",
-            "add(nat(a), nat(b)))), _, (sum, eq))) =>"
+            "(sum, same) with (_'1: 0 Eq((sum'1: Integer(Unsigned, W64), ",
+            "same'1: Is(Unsigned, W64, Add, sum'1, a, b)), _, (sum, same))) =>"
         )),
         "{body}"
     );
@@ -236,7 +223,10 @@ pub compare = function (a: u64, b: u64) -> Dec(Lt(nat(a), nat(b))) {
 ");
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "compare");
-    assert!(body.contains("answer: Dec(Lt(nat(a), nat(b))) ="), "{body}");
+    assert!(
+        body.contains("answer: Dec(Less(Unsigned, W64, a, b)) ="),
+        "{body}"
+    );
 }
 
 // ---- where a hoist point is -------------------------------------------------
@@ -253,7 +243,10 @@ pub pick = function (a: u64, b: u64) -> u64 {
 ");
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "pick");
-    assert!(at(&body, "lt_u64(a, b)") < at(&body, "match"), "{body}");
+    assert!(
+        at(&body, "lt(Unsigned, W64, a, b)") < at(&body, "match"),
+        "{body}"
+    );
 }
 
 #[test]
@@ -266,7 +259,10 @@ pub use_it = function (a: u64, b: u64) -> u64 {
 ");
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "use_it");
-    assert!(body.contains("add_u64(a, b, _)"), "{body}");
+    assert!(
+        body.contains("add_exact(Unsigned, W64, a, b, _, Unit)"),
+        "{body}"
+    );
     assert!(body.contains("twice(sum)"), "{body}");
 }
 
@@ -289,7 +285,11 @@ pub one: u64 = 1;
 pub two = const { one + one };
 ");
     assert_eq!(out.codes(), Vec::<String>::new());
-    assert!(out.dump.contains("two : u64"), "{}", out.dump);
+    assert!(
+        out.dump.contains("two : Integer(Unsigned, W64)"),
+        "{}",
+        out.dump
+    );
 }
 
 #[test]
@@ -305,7 +305,7 @@ pub pick = function (a: u64, b: u64, c: u64) -> u64 {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "pick");
     // The binding stands inside the branch and not in front of the `match`.
-    assert!(at(&body, "Yes(") < at(&body, "add_u64"), "{body}");
+    assert!(at(&body, "Yes(") < at(&body, "add_exact"), "{body}");
 }
 
 #[test]
@@ -320,7 +320,10 @@ pub pick = function (a: u64, b: u64, c: u64) -> u64 {
 ");
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "pick");
-    assert!(body.contains("add_u64(b, c, _)"), "{body}");
+    assert!(
+        body.contains("add_exact(Unsigned, W64, b, c, _, Unit)"),
+        "{body}"
+    );
 }
 
 #[test]
@@ -337,8 +340,11 @@ pub walk = function (a: u64, b: u64) -> u64 {
 ");
     assert_eq!(out.codes(), Vec::<String>::new());
     let made = body(&out, "walk");
-    assert!(made.contains("add_u64(a, b, _)"), "{made}");
-    assert!(at(&made, "add_u64") < at(&made, "loop _"), "{made}");
+    assert!(
+        made.contains("add_exact(Unsigned, W64, a, b, _, Unit)"),
+        "{made}"
+    );
+    assert!(at(&made, "add_exact") < at(&made, "loop _"), "{made}");
     assert!(made.contains("upper: u64 = sum;"), "{made}");
     assert!(made.contains(")(upper)"), "{made}");
 }
@@ -358,7 +364,7 @@ pub grow = function (a: u64, b: u64) -> u64 {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "grow");
     assert!(
-        at(&body, "c: u64 = b") < at(&body, "add_u64(a, c, _)"),
+        at(&body, "c: u64 = b") < at(&body, "add_exact(Unsigned, W64, a, c, _, Unit)"),
         "{body}"
     );
 }
@@ -378,12 +384,12 @@ pub use_it = function (a: u64, b: u64) -> u64 {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "use_it");
     assert!(
-        at(&body, "add_u64(a, b, _)") < at(&body, "total: u64 ="),
+        at(&body, "add_exact(Unsigned, W64, a, b, _, Unit)") < at(&body, "total: u64 ="),
         "{body}"
     );
     assert!(body.contains("twice(sum)"), "{body}");
     // The sum is bound once.
-    assert_eq!(body.matches("add_u64").count(), 1, "{body}");
+    assert_eq!(body.matches("add_exact").count(), 1, "{body}");
 }
 
 #[test]
@@ -400,7 +406,7 @@ pub use_it = function (a: u64, b: u64) -> u64 {
     assert_eq!(out.codes(), Vec::<String>::new());
     let body = body(&out, "use_it");
     assert!(
-        at(&body, "c: u64 = b") < at(&body, "add_u64(a, c, _)"),
+        at(&body, "c: u64 = b") < at(&body, "add_exact(Unsigned, W64, a, c, _, Unit)"),
         "{body}"
     );
 }
@@ -449,48 +455,6 @@ pub bad = function (a: u64, ok: Le(nat(a), nat(a))) -> u64 {
 }
 
 #[test]
-fn a_half_of_anything_but_the_literal_two_cannot_be_used() {
-    for right in ["3", "b"] {
-        let out = run(&format!(
-            "\
-pub bad = function (a: u64, b: u64) -> u64 {{
-    half = a / {right};
-    half
-}};
-"
-        ));
-        assert_eq!(out.codes(), vec!["LUS2016"], "with `/ {right}`");
-        assert_eq!(
-            out.field("reason"),
-            vec!["`/` takes only the literal `2`".to_string()],
-            "with `/ {right}`"
-        );
-    }
-}
-
-#[test]
-fn an_operator_with_no_extern_of_that_name_in_the_run_has_no_name() {
-    // The `machine` of this run declares `u64` and nothing else, so `+` has
-    // nothing to be sugar for (`lang.md` 2.12).
-    let out = as_written(&[
-        ("lib/prelude.lus", PRELUDE),
-        ("lib/machine.lus", "pub extern u64: * Type;\n"),
-        (
-            "main.lus",
-            "pub bad = function (a: u64, b: u64) -> u64 {\n\
-             \x20   sum = a + b;\n\
-             \x20   sum\n\
-             };\n",
-        ),
-    ]);
-    assert_eq!(out.codes(), vec!["LUS1004"]);
-    assert_eq!(out.field("name"), vec!["add_u64".to_string()]);
-    assert_eq!(out.field("where"), vec!["machine".to_string()]);
-}
-
-// ---- the types of the operands and of the value -----------------------------
-
-#[test]
 fn an_operand_that_is_not_a_machine_integer_is_a_type_mismatch() {
     let out = run("\
 pub bad = function (a: u64, n: Nat) -> u64 {
@@ -522,10 +486,10 @@ pub bad = function (a: u64, b: u64) -> u64 {
 #[test]
 fn the_equation_of_a_sum_is_a_hypothesis_of_every_later_hole() {
     let out = run("\
-pub lemma = function (x: u64, proof: Lt(nat(x), nat(x))) -> u64 { x };
+pub lemma = function (x: u64, y: u64, proof: Le(nat(y), nat(x))) -> u64 { x };
 pub use_it = function (a: u64, b: u64) -> u64 {
     sum = a + b;
-    lemma(x = sum)
+    lemma(x = sum, y = a)
 };
 ");
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -533,15 +497,15 @@ pub use_it = function (a: u64, b: u64) -> u64 {
     assert_eq!(
         out.goals(),
         vec![
-            "Le(nat(a), add(nat(a), nat(b)))".to_string(),
-            "Lt(nat(sum), nat(sum))".to_string(),
+            "Fits(Add, a, b)".to_string(),
+            "Le(nat(a), nat(sum))".to_string(),
         ]
     );
     let later = out.open_holes.last().map(|hole| hole.hypotheses.clone());
     assert_eq!(
         later,
         Some(vec![
-            "the `eq` of `a + b` at line 3: Eq(nat(sum), add(nat(a), nat(b)))".to_string()
+            "the `same` of `a + b` at line 3: Is(Add, sum, a, b)".to_string()
         ])
     );
 }

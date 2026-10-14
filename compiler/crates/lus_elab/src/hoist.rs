@@ -40,19 +40,17 @@ use std::collections::BTreeMap;
 
 use lus_core::class::Class4;
 use lus_core::error::CoreError;
-use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TermId};
+use lus_core::ids::{Lvl, Mark, Name, Origin, TermId};
 use lus_core::integer::{Operation, keys_at};
 use lus_core::term::{Binder, BranchData, LetData, MatchData, Term, Written};
 use lus_core::value::{Closure, Lazy, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
-use lus_diag::span::Loc;
 use lus_syntax::ast::{Ast, BinOp, Expr, ExprId, Ident};
 
 use crate::call::{Applied, Entry};
-use crate::ctx::{Ctx, ErasedAs, LocalKind, Position, SelfFunction};
+use crate::ctx::{Ctx, LocalKind, Position, SelfFunction};
 use crate::error::{Elab, ElabError};
-use crate::expr::{check, global_type};
 use crate::hypotheses::Anonymous;
 use crate::names::Resolved;
 use crate::operator;
@@ -68,7 +66,7 @@ use crate::operator;
 /// `names` is the expression the point stands for and the name the source
 /// bound it to, when the whole value of a binding is one operator: `lang.md`
 /// 2.12 writes `mid = lower + (upper - lower) / 2;` as bindings whose last one
-/// is `(mid, e3) = add_u64(lower, t2, _);`, so the value of that operator is
+/// is `(mid, e3) = add_exact(lower, t2);`, so the value of that operator is
 /// the binding of the source and there is no second one. Every other operator
 /// keeps the name its extern gives the field.
 pub fn point(
@@ -558,9 +556,9 @@ struct Binding {
 
 /// The two shapes of a binding of `lang.md` 2.12.
 enum How {
-    /// `t = lt_u64(a, b);`: one value, bound by the `Let` every binding has.
+    /// `t = lt(a, b);`: one value, bound by the `Let` every binding has.
     One,
-    /// `(t, e) = add_u64(a, b, _);`: a tuple of the value and its equation,
+    /// `(t, e) = add_exact(a, b);`: a tuple of the value and its equation,
     /// taken apart by a `match` with one branch.
     Tuple {
         /// The scrutinee, which is the variable the `Let` bound.
@@ -654,98 +652,25 @@ fn one_operator(
         return Err(ElabError::Core(CoreError::BadId));
     };
     let origin = ctx.origin_of_expr(expr);
-    let at = ctx.expr_loc(expr);
-    // A library that declares each operation once for the eight types is
-    // read by those, and one that has `u64` alone by its five externs.
-    if let Some(operation) = declared_operation(ctx, op) {
-        let applied = operation_call(ctx, expr, operation, (lhs, rhs), None)?;
-        let ty = ctx.quote(&applied.result)?;
-        let how = match op {
-            BinOp::Lt | BinOp::EqEq => one_value(ctx, expr, &applied.result, applied.term)?,
-            _ => {
-                let (result, call) = (&applied.result, applied.term);
-                tuple_of_value_and_equation(ctx, (expr, call), bound, result, origin, expected)?
-            }
-        };
-        return Ok(Binding {
-            origin,
-            name: ctx.no_name(),
-            value: applied.term,
-            ty,
-            how,
-        });
-    }
-    // `/` is the one operator whose right side is not an operand: it is the
-    // literal `2` and nothing else.
-    if op == BinOp::Div && !is_two(ctx, rhs) {
-        return Err(operator::only_two(at));
-    }
-    let global = extern_of(ctx, op, at)?;
-    let u64_ty = u64_type(ctx, origin, at)?;
-    let fun_ty = global_type(ctx, global)?;
-    let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
-        // The five externs of `machine` are function types.
-        return Err(ElabError::Core(CoreError::Malformed));
-    };
-    let list = binders_of(ctx, &closure)?;
-    let operands: &[ExprId] = match op {
-        BinOp::Div => &[lhs],
-        _ => &[lhs, rhs],
-    };
-    let wanted = match op {
-        BinOp::Add | BinOp::Sub => operands.len().saturating_add(1),
-        _ => operands.len(),
-    };
-    if list.len() != wanted {
-        // The binders of the five externs are the ones `machine` gives.
-        return Err(ElabError::Core(CoreError::Arity));
-    }
-    let mut args: Vec<TermId> = Vec::with_capacity(wanted);
-    let mut values: Vec<Value> = Vec::with_capacity(wanted);
-    for (place, operand) in operands.iter().enumerate() {
-        let mark = list
-            .get(place)
-            .map_or(Mark::Many, |binder| binder.mark_shim());
-        let was = position_of(ctx, mark);
-        let term = check(ctx, *operand, &u64_ty);
-        ctx.set_position(was);
-        let term = term?;
-        let value = ctx.eval(term)?;
-        args.push(term);
-        values.push(value);
-    }
-    // The obligation of `+` and `-` is a hole: the checker decides it
-    // (`lang.md` 2.12 and 3.1), and the equations bound before it are among
-    // its hypotheses.
-    if let Some(binder) = list.get(operands.len()) {
-        let env = closure.env.extend(values.iter().cloned());
-        let ty = ctx.eval_in(&env, binder.ty)?;
-        let was = position_of(ctx, binder.mark_shim());
-        let made = ctx.hole(&ty, origin);
-        ctx.set_position(was);
-        let (term, value) = made?;
-        args.push(term);
-        values.push(value);
-    }
-    let result = ctx.close(&closure, &values)?;
-    let fun = ctx.add(Term::Global(global), origin);
-    let range = ctx.cx_mut().store_mut().add_terms(&args);
-    let value = ctx.add(Term::App(fun, range), origin);
-    let ty = ctx.quote(&result)?;
+    let applied = operation_call(ctx, expr, operation_of(op), (lhs, rhs), None)?;
+    let ty = ctx.quote(&applied.result)?;
     let how = match op {
-        BinOp::Lt | BinOp::EqEq => one_value(ctx, expr, &result, value)?,
-        _ => tuple_of_value_and_equation(ctx, (expr, value), bound, &result, origin, expected)?,
+        BinOp::Lt | BinOp::EqEq => one_value(ctx, expr, &applied.result, applied.term)?,
+        _ => {
+            let (result, call) = (&applied.result, applied.term);
+            tuple_of_value_and_equation(ctx, (expr, call), bound, result, origin, expected)?
+        }
     };
     Ok(Binding {
         origin,
         name: ctx.no_name(),
-        value,
+        value: applied.term,
         ty,
         how,
     })
 }
 
-/// `t = lt_u64(a, b);`: the value is a transparent binding, as `x = e;` in a
+/// `t = lt(a, b);`: the value is a transparent binding, as `x = e;` in a
 /// block is.
 fn one_value(ctx: &mut Ctx, expr: ExprId, result: &Value, value: TermId) -> Elab<How> {
     let made = ctx.eval(value)?;
@@ -755,7 +680,7 @@ fn one_value(ctx: &mut Ctx, expr: ExprId, result: &Value, value: TermId) -> Elab
     Ok(How::One)
 }
 
-/// `(t, e) = add_u64(a, b, _);`: the tuple is taken apart, so that the value
+/// `(t, e) = add_exact(a, b);`: the tuple is taken apart, so that the value
 /// and the equation are both binders of the term.
 ///
 /// A binding is its value (`lang.md` 2.7). Where the call computes to a
@@ -869,61 +794,6 @@ fn tuple_of_value_and_equation(
     })
 }
 
-/// `m / n` of two literals, read where it stands (`lang.md` 2.11 and 2.12):
-/// the value field of the call of the extern `/` stands for. Both operands
-/// are literals, so its equation is no hypothesis that a hole would miss.
-/// `expected` is the type the place asks for, which is what gives the sign
-/// and the width of two literals.
-pub fn literal_half(
-    ctx: &mut Ctx,
-    expr: ExprId,
-    expected: Option<&Value>,
-) -> Elab<(TermId, Value)> {
-    let Expr::Binary { lhs, rhs, .. } = ctx.expr(expr) else {
-        return Err(ElabError::Core(CoreError::BadId));
-    };
-    let origin = ctx.origin_of_expr(expr);
-    let at = ctx.expr_loc(expr);
-    if let Some(operation) = declared_operation(ctx, BinOp::Div) {
-        return literal_quotient(ctx, expr, operation, (lhs, rhs), expected);
-    }
-    if !is_two(ctx, rhs) {
-        return Err(operator::only_two(at));
-    }
-    let global = extern_of(ctx, BinOp::Div, at)?;
-    let u64_ty = u64_type(ctx, origin, at)?;
-    let fun_ty = global_type(ctx, global)?;
-    let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
-        return Err(ElabError::Core(CoreError::Malformed));
-    };
-    let operand = check(ctx, lhs, &u64_ty)?;
-    let value = ctx.eval(operand)?;
-    let result = ctx.close(&closure, &[value])?;
-    let Value::TupleTy(fields, _) = ctx.force(&result)? else {
-        return Err(ElabError::Core(CoreError::Malformed));
-    };
-    let name = binders_of(ctx, &fields)?
-        .first()
-        .map(|binder| binder.name)
-        .ok_or(ElabError::Core(CoreError::Malformed))?;
-    let fun = ctx.add(Term::Global(global), origin);
-    let range = ctx.cx_mut().store_mut().add_terms(&[operand]);
-    let call = ctx.add(Term::App(fun, range), origin);
-    // The base of a projection is a path, so the call is bound first.
-    let ty = ctx.quote(&result)?;
-    let bound = ctx.add(Term::Var(lus_core::ids::Ix(0)), origin);
-    let body = ctx.add(Term::Proj(bound, 0, name), origin);
-    let hidden = ctx.no_name();
-    let id = ctx.cx_mut().store_mut().add_let(LetData {
-        name: hidden,
-        ty,
-        written: Written::None,
-        value: call,
-        body,
-    });
-    Ok((ctx.add(Term::Let(id), origin), u64_ty))
-}
-
 /// The binders of a function type or of a tuple type.
 fn binders_of(ctx: &Ctx, closure: &Closure) -> Elab<Vec<Binder>> {
     let list = ctx
@@ -950,35 +820,6 @@ fn operation_of(op: BinOp) -> Operation {
         BinOp::Lt => Operation::Lt,
         BinOp::EqEq => Operation::Eq,
     }
-}
-
-/// The operation of an operator, where the library declares it once for the
-/// eight types. A library that has `u64` alone declares the extern of its
-/// own that the operator stands for there, and is read by that: `None`.
-/// Where neither is declared, a library that has `Integer` or any of the
-/// operations is one of the first kind, and the error names what it lacks.
-fn declared_operation(ctx: &Ctx, op: BinOp) -> Option<Operation> {
-    let builtins = ctx.cx().signature().builtins();
-    let operation = operation_of(op);
-    if builtins
-        .operations
-        .get(operation.slot())
-        .copied()
-        .flatten()
-        .is_some()
-    {
-        return Some(operation);
-    }
-    let of_u64 = match op {
-        BinOp::Add => builtins.add_u64,
-        BinOp::Sub => builtins.sub_u64,
-        BinOp::Div => builtins.half_u64,
-        BinOp::Lt => builtins.lt_u64,
-        BinOp::EqEq => builtins.eq_u64,
-        _ => None,
-    };
-    let by_keys = builtins.integer.is_some() || builtins.operations.iter().any(Option::is_some);
-    (of_u64.is_none() && by_keys).then_some(operation)
 }
 
 /// The call an operator is sugar for: the extern of its operation, with the
@@ -1110,18 +951,20 @@ fn is_literal(ctx: &Ctx, expr: ExprId) -> bool {
     matches!(ctx.expr(expr), Expr::Number(_) | Expr::Negative(_))
 }
 
-/// `m / n` of two literals where the library declares `/` for the eight
-/// types: the first field of the call of `div_exact`, at the sign and the
-/// width of the type the place asks for.
-fn literal_quotient(
+/// `m / n` of two literals, read where it stands (`lang.md` 2.11 and 2.12):
+/// the first field of the call of `div_exact`, at the sign and the width of
+/// the type the place asks for. Both operands are literals, so its equation
+/// is no hypothesis that a hole would miss.
+pub fn literal_quotient(
     ctx: &mut Ctx,
     expr: ExprId,
-    operation: Operation,
-    operands: (ExprId, ExprId),
     expected: Option<&Value>,
 ) -> Elab<(TermId, Value)> {
+    let Expr::Binary { lhs, rhs, .. } = ctx.expr(expr) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
     let origin = ctx.origin_of_expr(expr);
-    let applied = operation_call(ctx, expr, operation, operands, expected)?;
+    let applied = operation_call(ctx, expr, Operation::Div, (lhs, rhs), expected)?;
     let Value::TupleTy(fields, _) = ctx.force(&applied.result)? else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
@@ -1143,65 +986,4 @@ fn literal_quotient(
         body,
     });
     Ok((ctx.add(Term::Let(id), origin), value_ty))
-}
-
-/// The extern one operator is sugar for in a library that has `u64` alone,
-/// which declares five. Without the module `machine` the run has no name for
-/// it.
-fn extern_of(ctx: &Ctx, op: BinOp, at: Loc) -> Elab<GlobalId> {
-    let builtins = *ctx.cx().signature().builtins();
-    let (found, name, written) = match op {
-        BinOp::Add => (builtins.add_u64, "add_u64", "`+`"),
-        BinOp::Sub => (builtins.sub_u64, "sub_u64", "`-`"),
-        BinOp::Div => (builtins.half_u64, "half_u64", "`/ 2`"),
-        BinOp::Lt => (builtins.lt_u64, "lt_u64", "`<`"),
-        BinOp::EqEq => (builtins.eq_u64, "eq_u64", "`==`"),
-        BinOp::Mul
-        | BinOp::Rem
-        | BinOp::Shl
-        | BinOp::Shr
-        | BinOp::BitAnd
-        | BinOp::BitXor
-        | BinOp::BitOr => {
-            let what = "the operators `*`, `%`, `<<`, `>>`, `&`, `^` and `|`";
-            return Err(ElabError::not_built_yet(at, what));
-        }
-    };
-    found.ok_or_else(|| {
-        let note = format!("{written} is `{name}` of the module `machine`");
-        operator::unknown_builtin(at, name, "machine", &note)
-    })
-}
-
-/// The type both operands are checked against (`lang.md` 2.12).
-fn u64_type(ctx: &mut Ctx, origin: Origin, at: Loc) -> Elab<Value> {
-    let Some(global) = ctx.cx().signature().builtins().u64_type else {
-        return Err(operator::unknown_builtin(
-            at,
-            "u64",
-            "machine",
-            "the operands of an operator have the type `u64` of the module `machine`",
-        ));
-    };
-    let term = ctx.add(Term::Global(global), origin);
-    ctx.eval(term)
-}
-
-/// Whether the right side of `/` is the literal `2`.
-fn is_two(ctx: &Ctx, expr: ExprId) -> bool {
-    let Expr::Number(digits) = ctx.expr(expr) else {
-        return false;
-    };
-    ctx.text(digits)
-        .parse::<u64>()
-        .is_ok_and(|number| number == 2)
-}
-
-/// An erased binder takes its argument in an erased position (`lang.md` 2.3).
-/// The caller puts back what this gives.
-fn position_of(ctx: &mut Ctx, mark: Mark) -> Position {
-    match mark {
-        Mark::Erased => ctx.set_erased(ErasedAs::Argument),
-        _ => ctx.position(),
-    }
 }

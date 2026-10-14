@@ -1324,8 +1324,7 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.prelude", "IntLt", Builtin::Global(id)) => builtins.int_lt = Some(id),
         ("std.memory", "eq_ref", Builtin::Global(id)) => builtins.eq_ref = Some(id),
         // What the operators are sugar for (`lang.md` 2.12): each operation
-        // once for the eight types, or the five of a library that has `u64`
-        // alone.
+        // once for the eight types.
         ("std.machine", name, Builtin::Global(id))
             if lus_core::integer::Operation::of_name(name).is_some() =>
         {
@@ -1353,17 +1352,6 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         }
         ("std.machine", "convert_wrap", Builtin::Global(id)) => {
             builtins.conversions[2] = Some(id);
-        }
-        ("std.machine", "add_u64", Builtin::Global(id)) => builtins.add_u64 = Some(id),
-        ("std.machine", "sub_u64", Builtin::Global(id)) => builtins.sub_u64 = Some(id),
-        ("std.machine", "half_u64", Builtin::Global(id)) => builtins.half_u64 = Some(id),
-        ("std.machine", "lt_u64", Builtin::Global(id)) => builtins.lt_u64 = Some(id),
-        ("std.machine", "eq_u64", Builtin::Global(id)) => builtins.eq_u64 = Some(id),
-        // The two externs that reduce on literals and no operator stands for
-        // (`lang.md` 2.15).
-        ("std.machine", "succ_u64", Builtin::Global(id)) => builtins.succ_u64 = Some(id),
-        ("std.machine", "add_u64_checked", Builtin::Global(id)) => {
-            builtins.add_u64_checked = Some(id);
         }
         // The type of a string literal (`lang.md` 2.11).
         ("std.effects", "Str", Builtin::Global(id)) => builtins.str_type = Some(id),
@@ -1564,9 +1552,8 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
 }
 
 /// The decided holes the equations of `lang.md` 2.15 give their proofs by:
-/// for `lt` and `lt_u64` the proposition of the `Dec` and its negation, for
-/// `eq` and `eq_u64` the negation, for `add_u64_checked` and each checked
-/// form the refutation its `.Error` carries.
+/// for `lt` the proposition of the `Dec` and its negation, for `eq` the
+/// negation, and for each checked form the refutation its `.Error` carries.
 /// Each goal is the extern's own parameters over that part of its result
 /// type, so it is read off the declaration and never written twice.
 fn note_equations(ctx: &mut Ctx, name: &str, id: GlobalId) -> Elab<()> {
@@ -1603,7 +1590,7 @@ fn note_equations(ctx: &mut Ctx, name: &str, id: GlobalId) -> Elab<()> {
             .add(Term::Pi(telescope, body, PiClass::Computed), origin)
     };
     match (name, parts.as_slice()) {
-        ("lt_u64" | "lt", [proposition]) => {
+        ("lt", [proposition]) => {
             let held = pi(ctx, *proposition);
             let yes = decided(ctx, held);
             let no = match negated(ctx, *proposition) {
@@ -1617,21 +1604,12 @@ fn note_equations(ctx: &mut Ctx, name: &str, id: GlobalId) -> Elab<()> {
             equations.lt_yes = Some(yes);
             equations.lt_no = no;
         }
-        ("eq_u64" | "eq", [proposition]) => {
+        ("eq", [proposition]) => {
             if let Some(body) = negated(ctx, *proposition) {
                 let refuted = pi(ctx, body);
                 let no = decided(ctx, refuted);
                 ctx.cx_mut().signature_mut().builtins_mut().equations.eq_no = Some(no);
             }
-        }
-        ("add_u64_checked", [_, reason]) => {
-            let refuted = pi(ctx, *reason);
-            let no_room = decided(ctx, refuted);
-            ctx.cx_mut()
-                .signature_mut()
-                .builtins_mut()
-                .equations
-                .no_room = Some(no_room);
         }
         (_, [_, reason]) => {
             // The refutation a checked form carries in its `.Error`.

@@ -30,10 +30,6 @@ use crate::error::{Elab, ElabError};
 const NO_STATEMENT: &str =
     "in a type or an erased argument, where there is no statement to put it in front of";
 
-/// The other reason, in a library that has `u64` alone: `/` is `half_u64`
-/// there, whose right side is fixed.
-const ONLY_TWO: &str = "`/` takes only the literal `2`";
-
 /// `a + b` and the other operators of `lang.md` 2.12. Its value is the
 /// local that `hoist::point` bound in front of the statement.
 pub fn binary(ctx: &mut Ctx, expr: ExprId, expected: Option<&Value>) -> Elab<(TermId, Value)> {
@@ -48,7 +44,7 @@ pub fn binary(ctx: &mut Ctx, expr: ExprId, expected: Option<&Value>) -> Elab<(Te
         // literal of `Part` (`lang.md` 2.11). Here it is an integer of the
         // type the place asks for.
         if crate::memory::is_fraction(ctx, expr) {
-            return crate::hoist::literal_half(ctx, expr, expected);
+            return crate::hoist::literal_quotient(ctx, expr, expected);
         }
         // Every form of the grammar that holds an operator stands under a
         // hoist point, so nothing of a source that parsed gets here.
@@ -124,11 +120,6 @@ pub(crate) fn literal(ctx: &mut Ctx, expr: ExprId) -> Option<lus_core::ids::StrI
 /// LUS2016: an operator in a place that no binding stands in front of.
 pub(crate) fn no_statement(at: Loc) -> ElabError {
     cannot_be_used(at, NO_STATEMENT.to_string(), NO_STATEMENT)
-}
-
-/// LUS2016: `a / b` where `b` is not the literal `2`.
-pub(crate) fn only_two(at: Loc) -> ElabError {
-    cannot_be_used(at, ONLY_TWO.to_string(), ONLY_TWO)
 }
 
 /// LUS2016 with its reason, which is what a reader repairs the program by.

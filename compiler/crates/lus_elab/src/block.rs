@@ -1621,7 +1621,7 @@ fn binding_of_no_value(ctx: &mut Ctx, value: ExprId, ty: &Value) -> Elab<()> {
 
 /// The value of a binding and the name it binds, when the whole value is one
 /// arithmetic operator: `mid = lower + (upper - lower) / 2;` is bindings whose
-/// last one is `(mid, e3) = add_u64(lower, t2, _);` (`lang.md` 2.12), so the
+/// last one is `(mid, e3) = add_exact(lower, t2);` (`lang.md` 2.12), so the
 /// operator's own binding is the binding of the source and the statement adds
 /// nothing.
 ///
