@@ -55,18 +55,7 @@ use lus_core::term::{Binder, BranchData, MatchData, PiClass, SortClass, Term, Wr
 use lus_core::value::{Closure, Elim, Env, Head, Value};
 
 use super::types::{PLACEHOLDER, TypeKeys};
-use super::{Instance, InstanceArg, LowerError};
-
-/// What a generic body that matches on a binder its instance erases is told
-/// (`lang.md` 5).
-pub const ERASED_MATCH: &str = "a generic body matches on a binder that this instance erases, \
-     since its type argument is of class `0`: give the type parameter the class `*` or `1`, \
-     or match on a type with a tag";
-
-/// What a generic body that reads or stores a binder its instance erases is
-/// told (`lang.md` 5).
-pub const ERASED_READ: &str = "a generic body reads a binder that this instance erases, \
-     since its type argument is of class `0`: give the type parameter the class `*` or `1`";
+use super::{ErasedUse, Instance, InstanceArg, LowerError};
 
 /// What a binder is at runtime.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -998,7 +987,12 @@ pub fn match_kind(
                 "no constructor fits a match that has branches",
             ));
         }
-        _ if erased && sized => return Err(internal(origin, ERASED_MATCH)),
+        _ if erased && sized => {
+            return Err(LowerError::ErasedBinder {
+                origin,
+                used: ErasedUse::Match,
+            });
+        }
         _ => {
             return Err(internal(
                 origin,
@@ -1036,7 +1030,10 @@ pub fn runtime_position_check(cx: &Cx, scope: &Scope, term: TermId) -> Result<()
                 // The checker refuses an erased variable in a runtime
                 // position, so this is a binder a generic body reads that its
                 // instance erases (`lang.md` 5).
-                Some(Presence::Erased) => Err(internal(origin, ERASED_READ)),
+                Some(Presence::Erased) => Err(LowerError::ErasedBinder {
+                    origin,
+                    used: ErasedUse::Read,
+                }),
                 None => Err(internal(origin, "a variable past its scope")),
             }
         }

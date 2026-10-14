@@ -10,13 +10,12 @@
 use std::collections::BTreeMap;
 
 use lus_backend::lower::erase::{
-    Callee, ERASED_MATCH, ERASED_READ, MatchKind, Presence, Scope, binder_presence, call_presences,
-    erased_scrutinee, global_exists, let_presence, mark_of, match_kind, presence,
-    runtime_position_check,
+    Callee, MatchKind, Presence, Scope, binder_presence, call_presences, erased_scrutinee,
+    global_exists, let_presence, mark_of, match_kind, presence, runtime_position_check,
 };
 use lus_backend::lower::instance::Instances;
 use lus_backend::lower::types::TypeKeys;
-use lus_backend::lower::{Instance, InstanceArg, LowerError};
+use lus_backend::lower::{ErasedUse, Instance, InstanceArg, LowerError};
 use lus_core::check::CheckInfo;
 use lus_core::eval::{Cx, eval, force};
 use lus_core::ids::{Class, CtorId, GlobalId, LetId, Lvl, Mark, Name, Origin, TermId};
@@ -643,9 +642,9 @@ fn an_unknown_or_an_erased_variable_is_refused_in_a_runtime_position() {
     // (`lang.md` 5).
     assert_eq!(
         runtime_position_check(&cx, &scope, erased),
-        Err(LowerError::Internal {
+        Err(LowerError::ErasedBinder {
             origin: Origin::CHECKER,
-            what: ERASED_READ,
+            used: ErasedUse::Read,
         })
     );
     assert!(internal(runtime_position_check(&cx, &scope, past)));
@@ -862,7 +861,7 @@ fn a_generic_match_on_a_binder_its_instance_erases_is_refused_there() {
         match_kind(cx, levels, &mut scope, &data)
     };
     match kind_at(&mut cx, &mut levels, nat) {
-        Err(LowerError::Internal { what, .. }) => assert_eq!(what, ERASED_MATCH),
+        Err(LowerError::ErasedBinder { used, .. }) => assert_eq!(used, ErasedUse::Match),
         other => panic!("{other:?}"),
     }
     assert_eq!(kind_at(&mut cx, &mut levels, word), Ok(MatchKind::Switch));

@@ -190,6 +190,14 @@ pub(crate) fn diagnostic(
 ) -> Diagnostic {
     let code = Code(error.code());
     let at = |origin: Origin| place(run, origin, main);
+    let internal = |at: Loc, what: &'static str| {
+        Diagnostic::new(
+            code,
+            at,
+            format!("the compiler found its own data wrong: {what}"),
+        )
+        .with_data("what", Data::str(what))
+    };
     match error {
         LowerError::NoLayout { origin, ty, why } => {
             let ty = term(run, *ty);
@@ -279,12 +287,8 @@ pub(crate) fn diagnostic(
             at(*origin),
             "this definition is deeper than the compiler goes to lower it",
         ),
-        LowerError::Internal { origin, what } => Diagnostic::new(
-            code,
-            at(*origin),
-            format!("the compiler found its own data wrong: {what}"),
-        )
-        .with_data("what", Data::str(*what)),
+        LowerError::Internal { origin, what } => internal(at(*origin), what),
+        LowerError::ErasedBinder { origin, used } => internal(at(*origin), used.what()),
     }
 }
 

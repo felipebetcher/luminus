@@ -96,9 +96,9 @@ use lus_core::term::{FixKind, PiClass, Range, Term};
 use lus_core::value::{Closure, Env, Head, UnfoldHead, Value};
 
 use super::erase::{
-    Callee, ERASED_MATCH, ERASED_READ, Held, MatchKind, Presence, Scope, call_presences,
-    core_error, definition_runs, erased_scrutinee, held, let_presence, mark_of, match_kind,
-    open_fields_in, presence, runtime_position_check,
+    Callee, Held, MatchKind, Presence, Scope, call_presences, core_error, definition_runs,
+    erased_scrutinee, held, let_presence, mark_of, match_kind, open_fields_in, presence,
+    runtime_position_check,
 };
 use super::externs::{ExternArg, ExternCall, Externs};
 use super::facts::{FactsOf, LeafFact, Sized, facts_of, total};
@@ -1922,10 +1922,12 @@ impl<'a> Lowering<'a> {
         origin: Origin,
         matched: bool,
     ) -> LowerError {
-        let LowerError::Internal { what, .. } = &error else {
-            return error;
+        let erased = match &error {
+            LowerError::ErasedBinder { .. } => true,
+            LowerError::Internal { .. } => matched,
+            _ => false,
         };
-        if !matched && *what != ERASED_READ && *what != ERASED_MATCH {
+        if !erased {
             return error;
         }
         for (place, arg) in self.current_args.iter().enumerate() {

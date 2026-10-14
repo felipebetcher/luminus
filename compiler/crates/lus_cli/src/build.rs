@@ -55,19 +55,17 @@ pub(crate) fn build(build: &Build, settings: &Settings, err: &mut dyn Write) -> 
 /// The work of `build`, with the clock it laps.
 fn build_with(build: &Build, settings: &Settings, clock: &mut Clock, err: &mut dyn Write) -> u8 {
     let target = build.target.unwrap_or_else(default_target);
-    let program = match lowered(&build.program, target, clock, err) {
-        Ok(program) => program,
+    let (clang, ir) = match compiled(
+        &build.program,
+        target,
+        build.attributes,
+        settings,
+        clock,
+        err,
+    ) {
+        Ok(compiled) => compiled,
         Err(status) => return status,
     };
-    // The C compiler is found first: the IR is written for the LLVM it has.
-    let Some(clang) = found_clang(settings, err) else {
-        return 2;
-    };
-    let ir = match emitted(&program, target, build.attributes, &clang, err) {
-        Ok(ir) => ir,
-        Err(status) => return status,
-    };
-    clock.lap("emit");
     let object_only = Target::host() != Some(target);
     if object_only {
         output::io_error(
@@ -112,33 +110,20 @@ pub(crate) fn run(
         return 2;
     };
     let mut clock = Clock::new();
-    let program = match lowered(entry, target, &mut clock, err) {
-        Ok(program) => program,
+    let (clang, ir) = match compiled(entry, target, true, settings, &mut clock, err) {
+        Ok(compiled) => compiled,
         Err(status) => return status,
     };
-    let Some(clang) = found_clang(settings, err) else {
-        return 2;
-    };
-    let ir = match emitted(&program, target, true, &clang, err) {
-        Ok(ir) => ir,
-        Err(status) => return status,
-    };
-    let dir = match Scratch::new() {
-        Ok(dir) => dir,
+    let name = program_name(&entry.file);
+    // The directory is taken away once the program has run.
+    let ran = Scratch::new().and_then(|dir| {
+        let path = build_in(&dir, &clang, &ir, OsStr::new(&name), target, false)?;
+        driver::run(&path, RUN_LIMIT).map_err(|error| error.to_string())
+    });
+    let ran = match ran {
+        Ok(ran) => ran,
         Err(message) => {
             let _ = writeln!(err, "lus: {message}");
-            return 2;
-        }
-    };
-    let path = dir.path().join(program_name(&entry.file));
-    if let Err(error) = clang.build(&job(&ir, path.clone(), target, false)) {
-        let _ = writeln!(err, "lus: {error}");
-        return 2;
-    }
-    let ran = match driver::run(&path, RUN_LIMIT) {
-        Ok(ran) => ran,
-        Err(error) => {
-            let _ = writeln!(err, "lus: {error}");
             return 2;
         }
     };
@@ -153,6 +138,26 @@ pub(crate) fn run(
             1
         }
     }
+}
+
+/// What `build` and `run` share: the program checked and lowered for
+/// `target`, the C compiler, and the LLVM IR written for the LLVM it has.
+/// Every error is written to `err` and gives the status the command ends
+/// with.
+fn compiled(
+    entry: &Entry,
+    target: Target,
+    attributes: bool,
+    settings: &Settings,
+    clock: &mut Clock,
+    err: &mut dyn Write,
+) -> Result<(Clang, String), u8> {
+    let program = lowered(entry, target, clock, err)?;
+    // The C compiler is found first: the IR is written for the LLVM it has.
+    let clang = found_clang(settings, err).ok_or(2u8)?;
+    let ir = emitted(&program, target, attributes, &clang, err)?;
+    clock.lap("emit");
+    Ok((clang, ir))
 }
 
 /// `lus dump rir`: the runtime IR of the program, for this machine's target,
@@ -389,12 +394,8 @@ fn build_elsewhere(
     object_only: bool,
 ) -> Result<(), String> {
     let dir = Scratch::new()?;
-    let made = dir
-        .path()
-        .join(out.file_name().unwrap_or(OsStr::new("program")));
-    clang
-        .build(&job(ir, made.clone(), target, object_only))
-        .map_err(|error| error.to_string())?;
+    let name = out.file_name().unwrap_or(OsStr::new("program"));
+    let made = build_in(&dir, clang, ir, name, target, object_only)?;
     if let Some(parent) = out.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         fs::create_dir_all(parent)
             .map_err(|error| format!("{}: cannot make the directory: {error}", parent.display()))?;
@@ -403,6 +404,22 @@ fn build_elsewhere(
     // file system. The copy keeps the permission to execute.
     fs::copy(&made, out).map_err(|error| format!("{}: cannot write: {error}", out.display()))?;
     Ok(())
+}
+
+/// Builds into `dir` under `name`, and gives the path of what was built.
+fn build_in(
+    dir: &Scratch,
+    clang: &Clang,
+    ir: &str,
+    name: &OsStr,
+    target: Target,
+    object_only: bool,
+) -> Result<PathBuf, String> {
+    let made = dir.path().join(name);
+    clang
+        .build(&job(ir, made.clone(), target, object_only))
+        .map_err(|error| error.to_string())?;
+    Ok(made)
 }
 
 /// The name of the executable `run` builds: the name of the file without its

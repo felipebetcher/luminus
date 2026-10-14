@@ -196,6 +196,16 @@ pub enum LowerError {
         /// The type parameter that argument is given to.
         binder: String,
     },
+    /// A generic body reads or matches on a binder that its instance erases
+    /// (`lang.md` 5). Where an argument of the instance is of class `0`, the
+    /// lowering tells it as `ErasedAtInstance`; where none is, the checker
+    /// let through what it should not have, and it is a defect (LUS9003).
+    ErasedBinder {
+        /// The read or the `match`.
+        origin: Origin,
+        /// Which of the two it is.
+        used: ErasedUse,
+    },
     /// LUS9001: the program needs something this compiler does not build
     /// yet.
     NotBuilt {
@@ -231,7 +241,33 @@ impl LowerError {
             LowerError::ErasedAtInstance { .. } => 6008,
             LowerError::NotBuilt { .. } => 9001,
             LowerError::TooDeep { .. } => 9002,
-            LowerError::Internal { .. } => 9003,
+            LowerError::ErasedBinder { .. } | LowerError::Internal { .. } => 9003,
+        }
+    }
+}
+
+/// How a generic body uses a binder its instance erases.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ErasedUse {
+    /// It reads or stores the binder.
+    Read,
+    /// It matches on the binder, whose type has no tag at the instance.
+    Match,
+}
+
+impl ErasedUse {
+    /// What the body is told.
+    pub fn what(self) -> &'static str {
+        match self {
+            ErasedUse::Read => {
+                "a generic body reads a binder that this instance erases, since its type \
+                 argument is of class `0`: give the type parameter the class `*` or `1`"
+            }
+            ErasedUse::Match => {
+                "a generic body matches on a binder that this instance erases, since its type \
+                 argument is of class `0`: give the type parameter the class `*` or `1`, or \
+                 match on a type with a tag"
+            }
         }
     }
 }
@@ -397,6 +433,11 @@ mod tests {
         };
         assert_eq!(not_built.code(), 9001);
         assert_eq!(internal.code(), 9003);
+        let read = LowerError::ErasedBinder {
+            origin: Origin(1),
+            used: ErasedUse::Read,
+        };
+        assert_eq!(read.code(), 9003);
     }
 
     #[test]
