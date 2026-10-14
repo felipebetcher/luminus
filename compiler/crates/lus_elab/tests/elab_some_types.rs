@@ -69,7 +69,7 @@ pub Full = 0 type (T: Type, content: Content(T)) {
 const MACHINE: &str = "\
 pub extern u64: * Type;
 pub extern nat: function (x: u64) -> Nat;
-pub extern eq_u64: function (a: u64, b: u64) -> Dec(Eq(a, b));
+pub extern equal: function (a: u64, b: u64) -> Dec(Eq(a, b));
 ";
 
 /// `memory.lus`, as far as the programs go. `at_cell` is an erased function
@@ -536,7 +536,7 @@ fn a_state_of_a_loop_is_a_local_with_an_address() {
          pub demo = function (start: u64) -> u64 {\n\
          \x20   loop (count: u64 = start, acc: u64 = 0) {\n\
          \x20       seven(at = acc.ref);\n\
-         \x20       match eq_u64(a = count, b = 0) {\n\
+         \x20       match equal(a = count, b = 0) {\n\
          \x20           .Yes { acc }\n\
          \x20           .No { acc }\n\
          \x20       }\n\
