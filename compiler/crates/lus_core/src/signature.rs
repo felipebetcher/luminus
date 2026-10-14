@@ -8,6 +8,7 @@ use crate::class::ClassFormula;
 use crate::error::CoreError;
 use crate::ids::TypeConId;
 use crate::ids::{Class, CtorId, DecidedId, GlobalId, LevelId, Name, TelescopeId, TermId};
+use crate::library::{Found, Known, fill};
 use crate::term::{Range, Unfold};
 
 /// What kind of top-level thing a global is.
@@ -89,8 +90,8 @@ pub struct CtorDecl {
 }
 
 /// The names the checker treats specially (`lang.md` 2.11). Each one is set
-/// when `prelude.lus`, `machine.lus`, `memory.lus` or `effects.lus` defines
-/// it. When one is not set, none of the rules that need it fire.
+/// when the file of `std/` that the table of `library.rs` names declares it.
+/// When one is not set, none of the rules that need it fire.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub struct Builtins {
     /// `Nat` of the prelude.
@@ -569,6 +570,8 @@ pub struct Builtins {
     /// `below_frozen` of `memory.lus`, the fact that every part held of a
     /// frozen cell is below 1.
     pub below_frozen: Option<GlobalId>,
+    /// `Aligned` of `memory.lus`, which a fact of `placed` speaks of.
+    pub aligned: Option<GlobalId>,
     /// `placed` of `memory.lus`, the fact that the address of an access is
     /// aligned for its type, is not null and is inside its allocation.
     pub placed: Option<GlobalId>,
@@ -708,6 +711,11 @@ pub struct Signature {
     /// each with its answer (`lang.md` 3.8). Any other declared type is
     /// answered by its class.
     objective: BTreeMap<GlobalId, bool>,
+    /// The names of the table of the library that the library declared,
+    /// each with what it declared.
+    known: BTreeMap<Known, Found>,
+    /// The same of a global, by the global.
+    known_globals: BTreeMap<GlobalId, Known>,
     /// For each global whose type is a function type, which of its binders
     /// may hold a code address: the arguments a call is read at to know
     /// whether it is a term. Computed the first time a call asks, and
@@ -897,6 +905,38 @@ impl Signature {
         }
         self.actions.insert(id);
         Ok(())
+    }
+
+    /// Says that the library declared a name of its table as `found`, and
+    /// fills the field of the builtins the table gives it. A rewind to
+    /// before the declaration takes it back with it.
+    pub fn set_known(&mut self, known: Known, found: Found) {
+        if let Some(Found::Global(id)) = self.known.insert(known, found) {
+            self.known_globals.remove(&id);
+        }
+        if let Found::Global(id) = found {
+            self.known_globals.insert(id, known);
+        }
+        fill(self.builtins_mut(), known, found);
+    }
+
+    /// What the library declared for a name of its table, when it did.
+    pub fn known(&self, known: Known) -> Option<Found> {
+        self.known.get(&known).copied()
+    }
+
+    /// The global the library declared for a name of its table, when it
+    /// declared one.
+    pub fn known_global(&self, known: Known) -> Option<GlobalId> {
+        match self.known(known)? {
+            Found::Global(id) => Some(id),
+            Found::Type(_) | Found::Ctor(_) => None,
+        }
+    }
+
+    /// The name of the table a global is, when it is one.
+    pub fn known_of(&self, id: GlobalId) -> Option<Known> {
+        self.known_globals.get(&id).copied()
     }
 
     /// Says whether a declared type of the library is objective, where its
@@ -1165,6 +1205,13 @@ impl Signature {
         self.actions
             .retain(|id| (id.index() as usize) < mark.globals);
         self.objective
+            .retain(|id, _| (id.index() as usize) < mark.globals);
+        self.known.retain(|_, found| match found {
+            Found::Global(id) => (id.index() as usize) < mark.globals,
+            Found::Type(id) => (id.index() as usize) < mark.type_cons,
+            Found::Ctor(id) => (id.index() as usize) < mark.ctors,
+        });
+        self.known_globals
             .retain(|id, _| (id.index() as usize) < mark.globals);
         self.statics
             .retain(|id, cell| id.index().max(cell.access.index()) < count(mark.globals));

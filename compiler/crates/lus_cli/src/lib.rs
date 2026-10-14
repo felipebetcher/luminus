@@ -415,8 +415,7 @@ fn kernel(session: &Session, run: &Elaboration, passes: &[Diagnostic]) -> Vec<Di
 /// (LUS6009, `lang.md` 2.2). It is asked of every run, so that `check` says
 /// what `build` would.
 fn declared_layouts(session: &Session, run: &Elaboration) -> Vec<Diagnostic> {
-    let global_name = build::qualified_names(session, run);
-    lowering::declared_types_with_no_layout(session, run, &global_name)
+    lowering::declared_types_with_no_layout(session, run)
 }
 
 /// Every global the run declared, in the order the elaborator checked them,

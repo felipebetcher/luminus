@@ -16,6 +16,7 @@ use lus_core::arith::rational::Rational;
 use lus_core::class::Class4;
 use lus_core::ids::Mark;
 use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId};
+use lus_core::signature::Builtins;
 use lus_core::strict::variables_named;
 use lus_core::value::{FormValue, Head, Value};
 use lus_diag::codes;
@@ -61,20 +62,10 @@ impl Fact {
     }
 }
 
-/// The functions of `memory.lus` that state the facts, each once the
-/// library has declared it, and the facts in scope.
+/// The facts in scope. The functions of `memory.lus` that state them are
+/// read from the builtins.
 #[derive(Clone, Default)]
 pub struct Declared {
-    placed: Option<GlobalId>,
-    bounded: Option<GlobalId>,
-    below_frozen: Option<GlobalId>,
-    apart: Option<GlobalId>,
-    agree: Option<GlobalId>,
-    apart_ranges: Option<GlobalId>,
-    /// `address` and `Aligned` of `memory.lus`, which the facts of `placed`
-    /// speak of.
-    address: Option<GlobalId>,
-    aligned: Option<GlobalId>,
     /// The facts stated so far. One whose local is gone is dropped where
     /// the list is read.
     stated: Vec<Stated>,
@@ -106,29 +97,19 @@ struct Stated {
 }
 
 impl Declared {
-    /// Says that `memory.lus` declares `name`.
-    pub fn note(&mut self, name: &str, id: GlobalId) {
-        match name {
-            "placed" => self.placed = Some(id),
-            "bounded" => self.bounded = Some(id),
-            "below_frozen" => self.below_frozen = Some(id),
-            "apart" => self.apart = Some(id),
-            "agree" => self.agree = Some(id),
-            "apart_ranges" => self.apart_ranges = Some(id),
-            "address" => self.address = Some(id),
-            "Aligned" => self.aligned = Some(id),
-            _ => {}
-        }
-    }
-
     /// The names that a stated fact speaks of (`lang.md` 4.6): the number of
     /// an address and the size and the alignment of a type, or a part. A
     /// goal and a scope that mention none of them share no unknown with
     /// such a fact, so it decides nothing there (`lang.md` 3.1).
-    pub fn spoken_of(&self, cx: &lus_core::eval::Cx, spoken: Spoken) -> Vec<GlobalId> {
+    pub fn spoken_of(cx: &lus_core::eval::Cx, spoken: Spoken) -> Vec<GlobalId> {
         let builtins = cx.signature().builtins();
         let names = match spoken {
-            Spoken::Layout => vec![self.address, self.aligned, builtins.size, builtins.align],
+            Spoken::Layout => vec![
+                builtins.address,
+                builtins.aligned,
+                builtins.size,
+                builtins.align,
+            ],
             Spoken::Part => vec![
                 builtins.part,
                 builtins.part_le,
@@ -142,28 +123,10 @@ impl Declared {
         names.into_iter().flatten().collect()
     }
 
-    /// Drops every function whose number is `globals` or more: the
-    /// signature no longer holds it.
-    pub fn forget(&mut self, globals: u32) {
-        for slot in [
-            &mut self.placed,
-            &mut self.bounded,
-            &mut self.below_frozen,
-            &mut self.apart,
-            &mut self.agree,
-            &mut self.apart_ranges,
-            &mut self.address,
-            &mut self.aligned,
-        ] {
-            if slot.is_some_and(|id| id.index() >= globals) {
-                *slot = None;
-            }
-        }
-    }
-
     /// Whether the library declares none of the functions.
-    fn none(&self) -> bool {
-        self.placed.is_none() && self.bounded.is_none() && self.below_frozen.is_none()
+    fn none(cx: &lus_core::eval::Cx) -> bool {
+        let builtins = cx.signature().builtins();
+        builtins.placed.is_none() && builtins.bounded.is_none() && builtins.below_frozen.is_none()
     }
 }
 
@@ -231,7 +194,7 @@ fn stated_but(
     body: &mut dyn FnMut(&mut Ctx, &[Lvl]) -> Elab<TermId>,
     left: &mut Vec<(Lvl, Vec<u32>)>,
 ) -> Elab<TermId> {
-    if ctx.token_facts().none() {
+    if Declared::none(ctx.cx()) {
         return body(ctx, follow);
     }
     // A request of the statement before that still waits is answered by a
@@ -386,11 +349,8 @@ fn pending(ctx: &mut Ctx, origin: Origin, left: &[(Lvl, Vec<u32>)]) -> Elab<Opti
             continue;
         }
         let pushed = local.pushed();
-        let declared = (
-            ctx.token_facts().placed,
-            ctx.token_facts().bounded,
-            ctx.token_facts().below_frozen,
-        );
+        let builtins = ctx.cx().signature().builtins();
+        let declared = (builtins.placed, builtins.bounded, builtins.below_frozen);
         for fact in [Fact::Placed, Fact::Bounded, Fact::BelowFrozen] {
             let Some(function) = (match fact {
                 Fact::Placed => declared.0,
@@ -599,7 +559,7 @@ fn in_scope_at(ctx: &mut Ctx, function: GlobalId, of: &[Value]) -> Elab<Option<L
 /// The `Aligned` that `placed` gave of the cell of this type at this
 /// address, when the fact is in scope: the local that holds it.
 pub fn aligned_in_scope(ctx: &mut Ctx, cell: &Value, at: &Value) -> Elab<Option<Lvl>> {
-    let Some(placed) = ctx.token_facts().placed else {
+    let Some(placed) = ctx.cx().signature().builtins().placed else {
         return Ok(None);
     };
     let of = [cell.clone(), at.clone()];
@@ -615,7 +575,7 @@ pub fn aligned_in_scope(ctx: &mut Ctx, cell: &Value, at: &Value) -> Elab<Option<
 /// `token`: the fact is in scope, and is not stated again.
 pub fn placed_here(ctx: &mut Ctx, token: Lvl, cell: &Value, at: &Value) {
     let (Some(function), Some(pushed)) = (
-        ctx.token_facts().placed,
+        ctx.cx().signature().builtins().placed,
         ctx.local_at(token).map(|local| local.pushed()),
     ) else {
         return;
@@ -651,11 +611,11 @@ impl PairFact {
         }
     }
 
-    fn function(self, declared: &Declared) -> Option<GlobalId> {
+    fn function(self, builtins: &Builtins) -> Option<GlobalId> {
         match self {
-            PairFact::Apart => declared.apart,
-            PairFact::Agree => declared.agree,
-            PairFact::ApartRanges => declared.apart_ranges,
+            PairFact::Apart => builtins.apart,
+            PairFact::Agree => builtins.agree,
+            PairFact::ApartRanges => builtins.apart_ranges,
         }
     }
 }
@@ -850,8 +810,8 @@ pub fn pairs_read(
     candidate: Option<&Value>,
 ) -> Elab<()> {
     let of_a_request = candidate.is_some();
-    let declared = ctx.token_facts();
-    if declared.apart.is_none() && declared.agree.is_none() && declared.apart_ranges.is_none() {
+    let builtins = ctx.cx().signature().builtins();
+    if builtins.apart.is_none() && builtins.agree.is_none() && builtins.apart_ranges.is_none() {
         return Ok(());
     }
     if crate::memory::is_moving(ctx)
@@ -876,7 +836,7 @@ pub fn pairs_read(
             let Some((fact, of, first, second)) = reading(ctx, left, right)? else {
                 continue;
             };
-            let Some(function) = fact.function(ctx.token_facts()) else {
+            let Some(function) = fact.function(ctx.cx().signature().builtins()) else {
                 continue;
             };
             if declined(ctx, function, &of)? || in_scope(ctx, function, &of)? {
@@ -928,7 +888,7 @@ fn body_here(ctx: &Ctx) -> Option<u64> {
 /// Says that a fact of two tokens is not stated of these values in the
 /// body the checker stands in.
 pub fn decline(ctx: &mut Ctx, fact: PairFact, of: &[Value]) {
-    let Some(function) = fact.function(ctx.token_facts()) else {
+    let Some(function) = fact.function(ctx.cx().signature().builtins()) else {
         return;
     };
     let body_of = body_here(ctx);
@@ -988,7 +948,7 @@ pub fn state_pair(
     expected: &Value,
     body: Rest<'_>,
 ) -> Elab<TermId> {
-    let Some(function) = fact.function(ctx.token_facts()) else {
+    let Some(function) = fact.function(ctx.cx().signature().builtins()) else {
         return body(ctx);
     };
     let builtins = *ctx.cx().signature().builtins();

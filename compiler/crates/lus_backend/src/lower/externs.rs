@@ -16,7 +16,7 @@
 //! The signatures the lowering of a body calls:
 //!
 //! ```text
-//! Externs::new(cx: &Cx, global_name: &dyn Fn(GlobalId) -> String) -> Externs
+//! Externs::new(cx: &Cx) -> Externs
 //! Externs::row(&self, id: GlobalId) -> Option<Row>
 //! Externs::plan(&mut self, cx: &mut Cx, levels: &mut LevelGraph,
 //!               names: &dyn Fn(Name) -> String, leaves: &mut Leaves,
@@ -26,10 +26,11 @@
 //! ```
 //!
 //! **Recognition.** An extern is in the table when it is the one of the
-//! library, found by its qualified name (`memory.read`) and resolved once
-//! for the whole program to its `GlobalId`. An extern that a program
-//! declares in a module of its own is a symbol, whatever its name: `read` of
-//! another module is a C function called `read`.
+//! library: the name of the table of the library a row stands for, which
+//! the signature holds by its `GlobalId`. An extern that a program declares
+//! in a module of its own is a symbol, whatever its name: `read` of another
+//! module, even one of a file named `memory.lus`, is a C function called
+//! `read`.
 //!
 //! **Arguments.** A call gives one [`ExternArg`] for each binder of the
 //! extern, erased ones included, and at `emit` one list of leaves for each,
@@ -140,6 +141,7 @@ use std::collections::BTreeMap;
 use lus_core::eval::{Cx, close_body, force};
 use lus_core::ids::{GlobalId, Lvl, Name, Origin};
 use lus_core::level::LevelGraph;
+use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
 use lus_core::value::Value;
@@ -147,7 +149,6 @@ use lus_core::value::Value;
 use super::body::memory::{Access, LeafPaths, is_unaligned, leaf_paths};
 use super::erase::{Presence, open_fields};
 use super::leaves::{IntegerKey, LeafError, Leaves, integer_key};
-use super::names::file_and_name;
 use super::{LowerError, NoLayout};
 use crate::rir::build::{BuildError, Builder, FunctionBuilder, is_name};
 use crate::rir::verify::crosses;
@@ -367,34 +368,34 @@ impl IntegerRow {
         IntegerRow::ConvertChecked,
     ];
 
-    /// The qualified name of the extern in the library.
-    pub fn qualified_name(self) -> &'static str {
+    /// The extern of the library it is.
+    pub fn known(self) -> Known {
         match self {
-            IntegerRow::AddExact => "machine.add_exact",
-            IntegerRow::SubExact => "machine.sub_exact",
-            IntegerRow::MulExact => "machine.mul_exact",
-            IntegerRow::DivExact => "machine.div_exact",
-            IntegerRow::RemExact => "machine.rem_exact",
-            IntegerRow::And => "machine.and",
-            IntegerRow::Or => "machine.or",
-            IntegerRow::Xor => "machine.xor",
-            IntegerRow::Shl => "machine.shl",
-            IntegerRow::Shr => "machine.shr",
-            IntegerRow::Lt => "machine.lt",
-            IntegerRow::Eq => "machine.eq",
-            IntegerRow::AddWrap => "machine.add_wrap",
-            IntegerRow::SubWrap => "machine.sub_wrap",
-            IntegerRow::MulWrap => "machine.mul_wrap",
-            IntegerRow::AddChecked => "machine.add_checked",
-            IntegerRow::SubChecked => "machine.sub_checked",
-            IntegerRow::MulChecked => "machine.mul_checked",
-            IntegerRow::DivChecked => "machine.div_checked",
-            IntegerRow::RemChecked => "machine.rem_checked",
-            IntegerRow::ShlChecked => "machine.shl_checked",
-            IntegerRow::ShrChecked => "machine.shr_checked",
-            IntegerRow::Convert => "machine.convert",
-            IntegerRow::ConvertWrap => "machine.convert_wrap",
-            IntegerRow::ConvertChecked => "machine.convert_checked",
+            IntegerRow::AddExact => Known::MachineAddExact,
+            IntegerRow::SubExact => Known::MachineSubExact,
+            IntegerRow::MulExact => Known::MachineMulExact,
+            IntegerRow::DivExact => Known::MachineDivExact,
+            IntegerRow::RemExact => Known::MachineRemExact,
+            IntegerRow::And => Known::MachineAnd,
+            IntegerRow::Or => Known::MachineOr,
+            IntegerRow::Xor => Known::MachineXor,
+            IntegerRow::Shl => Known::MachineShl,
+            IntegerRow::Shr => Known::MachineShr,
+            IntegerRow::Lt => Known::MachineLt,
+            IntegerRow::Eq => Known::MachineEq,
+            IntegerRow::AddWrap => Known::MachineAddWrap,
+            IntegerRow::SubWrap => Known::MachineSubWrap,
+            IntegerRow::MulWrap => Known::MachineMulWrap,
+            IntegerRow::AddChecked => Known::MachineAddChecked,
+            IntegerRow::SubChecked => Known::MachineSubChecked,
+            IntegerRow::MulChecked => Known::MachineMulChecked,
+            IntegerRow::DivChecked => Known::MachineDivChecked,
+            IntegerRow::RemChecked => Known::MachineRemChecked,
+            IntegerRow::ShlChecked => Known::MachineShlChecked,
+            IntegerRow::ShrChecked => Known::MachineShrChecked,
+            IntegerRow::Convert => Known::MachineConvert,
+            IntegerRow::ConvertWrap => Known::MachineConvertWrap,
+            IntegerRow::ConvertChecked => Known::MachineConvertChecked,
         }
     }
 
@@ -513,59 +514,59 @@ impl Row {
             .chain(IntegerRow::ALL.into_iter().map(Row::Integer))
     }
 
-    /// The qualified name of the extern in the library.
-    pub fn qualified_name(self) -> &'static str {
+    /// The extern of the library it is.
+    pub fn known(self) -> Known {
         match self {
-            Row::Alloc => "memory.alloc",
-            Row::AllocArray => "memory.alloc_array",
-            Row::Resize => "memory.resize_array",
-            Row::Free => "memory.free",
-            Row::FreeArray => "memory.free_array",
-            Row::FreeLibc => "memory.free_libc",
-            Row::MoveArray => "memory.move_array",
-            Row::Alloca => "memory.alloca",
-            Row::Read => "memory.read",
-            Row::MoveOut => "memory.move_out",
-            Row::Write => "memory.write",
-            Row::Set => "memory.set",
-            Row::ReadAt => "memory.read_at",
-            Row::MoveOutAt => "memory.move_out_at",
-            Row::WriteAt => "memory.write_at",
-            Row::SetAt => "memory.set_at",
-            Row::Index => "memory.index",
-            Row::Slice => "memory.slice",
-            Row::Puts => "effects.puts",
-            Row::Exit => "effects.exit",
-            Row::AtomicLoad => "atomic.load",
-            Row::AtomicStore => "atomic.store",
-            Row::AtomicCompareExchange => "atomic.compare_exchange",
-            Row::AtomicFetchAdd => "atomic.fetch_add",
-            Row::AtomicFetchSub => "atomic.fetch_sub",
-            Row::AtomicFence => "atomic.fence",
-            Row::SeqLoad => "atomic.seq_load",
-            Row::SeqStore => "atomic.seq_store",
-            Row::SeqCompareExchange => "atomic.seq_compare_exchange",
-            Row::SeqFetchAdd => "atomic.seq_fetch_add",
-            Row::SeqFetchSub => "atomic.seq_fetch_sub",
-            Row::DeviceRead => "device.read",
-            Row::DeviceWrite => "device.write",
-            Row::ProphecyResolve => "prophecy.resolve",
-            Row::Address => "memory.address",
-            Row::WithAddress => "memory.with_address",
-            Row::Expose => "memory.expose",
-            Row::FromExposed => "memory.from_exposed",
-            Row::EqRef => "memory.eq_ref",
-            Row::ByteNumber => "bytes.number",
-            Row::ByteValue => "bytes.value",
-            Row::BytesOf => "bytes.bytes_of",
-            Row::ValueAt => "bytes.value_at",
-            Row::Pack => "bytes.pack",
-            Row::Unpack => "bytes.unpack",
-            Row::CopyBytes => "bytes.copy_bytes",
-            Row::FreezeBytes => "bytes.freeze_bytes",
-            Row::ThreadSpawn => "threads.spawn",
-            Row::ThreadJoin => "threads.join",
-            Row::Integer(row) => row.qualified_name(),
+            Row::Alloc => Known::MemoryAllocFunction,
+            Row::AllocArray => Known::MemoryAllocArray,
+            Row::Resize => Known::MemoryResizeArray,
+            Row::Free => Known::MemoryFree,
+            Row::FreeArray => Known::MemoryFreeArray,
+            Row::FreeLibc => Known::MemoryFreeLibc,
+            Row::MoveArray => Known::MemoryMoveArray,
+            Row::Alloca => Known::MemoryAlloca,
+            Row::Read => Known::MemoryRead,
+            Row::MoveOut => Known::MemoryMoveOut,
+            Row::Write => Known::MemoryWrite,
+            Row::Set => Known::MemorySet,
+            Row::ReadAt => Known::MemoryReadAt,
+            Row::MoveOutAt => Known::MemoryMoveOutAt,
+            Row::WriteAt => Known::MemoryWriteAt,
+            Row::SetAt => Known::MemorySetAt,
+            Row::Index => Known::MemoryIndex,
+            Row::Slice => Known::MemorySlice,
+            Row::Puts => Known::EffectsPuts,
+            Row::Exit => Known::EffectsExit,
+            Row::AtomicLoad => Known::AtomicLoad,
+            Row::AtomicStore => Known::AtomicStore,
+            Row::AtomicCompareExchange => Known::AtomicCompareExchange,
+            Row::AtomicFetchAdd => Known::AtomicFetchAdd,
+            Row::AtomicFetchSub => Known::AtomicFetchSub,
+            Row::AtomicFence => Known::AtomicFence,
+            Row::SeqLoad => Known::AtomicSeqLoad,
+            Row::SeqStore => Known::AtomicSeqStore,
+            Row::SeqCompareExchange => Known::AtomicSeqCompareExchange,
+            Row::SeqFetchAdd => Known::AtomicSeqFetchAdd,
+            Row::SeqFetchSub => Known::AtomicSeqFetchSub,
+            Row::DeviceRead => Known::DeviceRead,
+            Row::DeviceWrite => Known::DeviceWrite,
+            Row::ProphecyResolve => Known::ProphecyResolve,
+            Row::Address => Known::MemoryAddress,
+            Row::WithAddress => Known::MemoryWithAddress,
+            Row::Expose => Known::MemoryExpose,
+            Row::FromExposed => Known::MemoryFromExposed,
+            Row::EqRef => Known::MemoryEqRef,
+            Row::ByteNumber => Known::BytesNumber,
+            Row::ByteValue => Known::BytesValue,
+            Row::BytesOf => Known::BytesBytesOf,
+            Row::ValueAt => Known::BytesValueAt,
+            Row::Pack => Known::BytesPack,
+            Row::Unpack => Known::BytesUnpack,
+            Row::CopyBytes => Known::BytesCopyBytes,
+            Row::FreezeBytes => Known::BytesFreezeBytes,
+            Row::ThreadSpawn => Known::ThreadsSpawn,
+            Row::ThreadJoin => Known::ThreadsJoin,
+            Row::Integer(row) => row.known(),
         }
     }
 
@@ -720,22 +721,20 @@ impl Fixed {
 }
 
 impl Externs {
-    /// Finds the externs of the library among the globals of the signature.
-    /// `global_name` gives the qualified name of a global, `module.name`.
-    pub fn new(cx: &Cx, global_name: &dyn Fn(GlobalId) -> String) -> Externs {
+    /// Finds the externs of the library among the globals of the signature,
+    /// by the names of the table of the library the signature holds: an
+    /// extern of a module of the program is never a row, whatever its name.
+    pub fn new(cx: &Cx) -> Externs {
         let signature = cx.signature();
         let mut rows = BTreeMap::new();
-        for index in 0..signature.global_count() {
-            let id = GlobalId::new(index);
+        for row in Row::all() {
+            let Some(id) = signature.known_global(row.known()) else {
+                continue;
+            };
             let is_extern = signature
                 .global(id)
                 .is_some_and(|decl| decl.kind == GlobalKind::Extern);
-            if !is_extern {
-                continue;
-            }
-            let qualified = global_name(id);
-            let name = file_and_name(&qualified);
-            if let Some(row) = Row::all().find(|row| row.qualified_name() == name) {
+            if is_extern {
                 rows.insert(id, row);
             }
         }

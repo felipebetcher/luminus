@@ -33,7 +33,7 @@
 
 use lus_core::check::typing::type_of;
 use lus_core::error::CoreError;
-use lus_core::ids::{CtorId, GlobalId, MetaId, Origin, TermId, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, MetaId, Origin, TermId};
 use lus_core::term::Term;
 use lus_core::value::Value;
 use lus_syntax::ast::{BinOp, Branch, Expr, ExprId, Pat, PatId, Stmt, StmtId};
@@ -43,7 +43,6 @@ use crate::ctx::{Ctx, Position};
 use crate::error::{Elab, ElabError, RuledOut};
 use crate::expr::check;
 use crate::holes::{FoundHole, is_nat, unsigned};
-use crate::items::ItemRef;
 use crate::measure::{self, Built};
 
 /// How deep the walk over the body goes. The parser stops far below this, so
@@ -312,8 +311,7 @@ enum Kind {
 /// its kind and its candidate.
 fn states(ctx: &mut Ctx, head: &Head) -> Elab<Vec<(Kind, TermId)>> {
     let builtins = *ctx.cx().signature().builtins();
-    let list = prelude_type(ctx, "List");
-    let length = prelude_global(ctx, "length");
+    let (list, length) = (builtins.list, builtins.length);
     let mut found = Vec::new();
     for sym in &head.states {
         let Some(at) = ctx.lookup_local(*sym) else {
@@ -407,33 +405,6 @@ fn is_a_nat(ctx: &mut Ctx, term: TermId) -> Elab<bool> {
         return Ok(false);
     };
     Ok(is_nat(ctx.cx_mut(), &builtins, &ty)?)
-}
-
-/// An item of the prelude by its name. `List` and `length` are the prelude's
-/// whatever the program calls its own names (`lang.md` 2.14).
-fn prelude_item(ctx: &Ctx, name: &str) -> Option<ItemRef> {
-    let session = ctx.session();
-    let module = session
-        .module_by_name("std.prelude")
-        .or_else(|| session.module_by_name("prelude"))?;
-    let index = session
-        .items(module)
-        .iter()
-        .position(|item| ctx.text(item.name.sym) == name)?;
-    Some(ItemRef {
-        module,
-        index: u32::try_from(index).ok()?,
-    })
-}
-
-/// The type the prelude names so.
-fn prelude_type(ctx: &Ctx, name: &str) -> Option<TypeConId> {
-    ctx.type_of_item(prelude_item(ctx, name)?)
-}
-
-/// The global the prelude names so.
-fn prelude_global(ctx: &Ctx, name: &str) -> Option<GlobalId> {
-    ctx.global_of_item(prelude_item(ctx, name)?)
 }
 
 // ---- the tests of the body ---------------------------------------------------

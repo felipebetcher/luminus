@@ -589,6 +589,19 @@ impl Builder {
         self.declare_global(name, ty, Some(body), Unfold::Transparent, GlobalKind::Def)
     }
 
+    /// Says that the global `id` is the name of the table of the library
+    /// that `qualified`, `file.name` with the file under the root `std`,
+    /// writes. A text that names none says nothing.
+    pub fn note_known(&mut self, id: GlobalId, qualified: &str) {
+        let known = qualified
+            .split_once('.')
+            .and_then(|(module, name)| crate::library::Known::of(module, name));
+        if let Some(known) = known {
+            self.signature
+                .set_known(known, crate::library::Found::Global(id));
+        }
+    }
+
     /// Declares an `extern`: a type with no body, stuck when it is applied.
     pub fn declare(&mut self, name: &str, ty: TermId) -> GlobalId {
         self.declare_global(name, ty, None, Unfold::Transparent, GlobalKind::Extern)

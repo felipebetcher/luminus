@@ -8,8 +8,8 @@
 //!
 //! The programs are written in the core with no library under them. `u64`,
 //! `Ref`, a token, a fact and `Dec` are declared here, and each extern of the
-//! library is declared under its qualified name with the binders its file
-//! gives it, in order, since the table reads an argument by its place. The
+//! library is declared under its qualified name, and is that name of the
+//! table of the library, with the binders its file gives it, in order, since the table reads an argument by its place. The
 //! type of a binder that is not in the program is the simplest there is: a
 //! token is a `Token`, and what is erased is a `Fact`.
 //!
@@ -282,6 +282,7 @@ impl Hand {
         let ty = self.b.pi(binders, result);
         let name = qualified.rsplit('.').next().unwrap_or(qualified);
         let id = self.b.declare(name, ty);
+        self.b.note_known(id, qualified);
         self.names.insert(id, qualified.to_string());
         id
     }
@@ -2996,8 +2997,9 @@ fn a_byte_is_a_b8_where_llvm_has_the_byte_type() {
 /// The table of externs and the table of leaves over a core that declares
 /// `Integer`, whose `u64` and `u8` the tests ask, `Byte` and `Ref`, and the
 /// externs of `bytes.lus` and of `memory.lus` the tests call, each under its
-/// qualified name. The table reads the name of an extern and the types of a
-/// call, so each extern is declared at a type of no interest.
+/// qualified name, which says which name of the table of the library it is.
+/// The table reads that name and the types of a call, so each extern is
+/// declared at a type of no interest.
 struct Rows {
     b: Builder,
     cx: Cx,
@@ -3082,6 +3084,9 @@ impl Rows {
         builtins.widths = [Some(w8), None, None, Some(w64)];
         builtins.byte = Some(byte_id);
         builtins.ref_type = Some(reference);
+        for (id, name) in &qualified {
+            b.note_known(*id, name);
+        }
         let levels = b.level_graph();
         let cx = b.take_cx();
         let types = terms
@@ -3091,10 +3096,9 @@ impl Rows {
                 (name, value)
             })
             .collect();
-        let global_name = move |id: GlobalId| qualified.get(&id).cloned().unwrap_or_default();
-        let externs = Externs::new(&cx, &global_name);
+        let externs = Externs::new(&cx);
         let mut table = Leaves::new();
-        table.declare_types(&cx, &global_name);
+        table.declare_types(&cx);
         Rows {
             b,
             cx,

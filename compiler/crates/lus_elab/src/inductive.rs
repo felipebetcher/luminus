@@ -23,6 +23,7 @@ use lus_core::class::Class4;
 use lus_core::error::CoreError;
 use lus_core::ids::{Class, CtorId, GlobalId, LevelId, Lvl, Mark, Name, Origin};
 use lus_core::ids::{TelescopeId, TermId, TypeConId};
+use lus_core::library::Found;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::{CtorDecl, GlobalDecl, GlobalKind, TypeConDecl};
 use lus_core::term::{Binder, PiClass, Role, SortClass, Term, Unfold, Written};
@@ -697,56 +698,20 @@ fn item_is_pub(ctx: &Ctx, item: ItemRef) -> bool {
         .is_some_and(|found| found.is_pub)
 }
 
-/// Fills `Builtins` for `Nat`, `Int`, `Acc`, `Content`, `Full` and `List` and
-/// their constructors (`lang.md` 2.11, 2.8 and 2.10), by the names the prelude
-/// writes them with, for `Sign` and `Width` of `machine.lus`, the types of
-/// the keys of an integer type (`lang.md` 2.11), and for `Kind` of
-/// `invariant.lus` and the two kinds that are opened around one instruction
-/// (`lang.md` 4.8).
+/// Says to the signature which type of the table of the library the type is,
+/// when it is one, and which of its constructors are (`lang.md` 2.11).
 ///
 /// `top::note_builtin` reads the name of the definition, which is the name of
 /// the type; a constructor has no definition of its own, so the constructors
-/// are set here, behind the same test: the type former this run made is the
-/// builtin type.
+/// of the type are found here by their names.
 fn builtins(ctx: &mut Ctx, type_con: TypeConId, ctors: &[CtorInfo]) {
-    top::note_builtin(ctx, Builtin::Type(type_con));
-    let known = *ctx.cx().signature().builtins();
-    let of_nat = known.nat == Some(type_con);
-    let of_acc = known.acc_type == Some(type_con);
-    let of_cell = known.content == Some(type_con);
-    let of_list = known.list == Some(type_con);
-    let of_full = known.full == Some(type_con);
-    let of_kind = known.kind == Some(type_con);
-    let of_sign = known.sign == Some(type_con);
-    let of_width = known.width == Some(type_con);
-    let of_int = known.int == Some(type_con);
-    let of_number = of_sign || of_width || of_int;
-    if !of_nat && !of_acc && !of_cell && !of_list && !of_full && !of_kind && !of_number {
+    let Some(known) = top::note_builtin(ctx, Builtin::Type(type_con)) else {
         return;
-    }
+    };
     for ctor in ctors {
-        let text = ctx.text(ctor.sym).to_string();
-        let builtins = ctx.cx_mut().signature_mut().builtins_mut();
-        match (text.as_str(), of_nat, of_acc, of_cell) {
-            ("Atomic", _, _, _) if of_kind => builtins.kind_atomic = Some(ctor.ctor),
-            ("Sequential", _, _, _) if of_kind => builtins.kind_sequential = Some(ctor.ctor),
-            ("Full", _, _, _) if of_full => builtins.full_of = Some(ctor.ctor),
-            ("Zero", true, _, _) => builtins.zero = Some(ctor.ctor),
-            ("Succ", true, _, _) => builtins.succ = Some(ctor.ctor),
-            ("Acc", _, true, _) => builtins.acc = Some(ctor.ctor),
-            ("Uninit", _, _, true) => builtins.uninit = Some(ctor.ctor),
-            ("Init", _, _, true) => builtins.init = Some(ctor.ctor),
-            ("Nil", _, _, _) if of_list => builtins.nil = Some(ctor.ctor),
-            ("Cons", _, _, _) if of_list => builtins.cons = Some(ctor.ctor),
-            ("Unsigned", _, _, _) if of_sign => builtins.unsigned = Some(ctor.ctor),
-            ("Signed", _, _, _) if of_sign => builtins.signed = Some(ctor.ctor),
-            ("W8", _, _, _) if of_width => builtins.widths[0] = Some(ctor.ctor),
-            ("W16", _, _, _) if of_width => builtins.widths[1] = Some(ctor.ctor),
-            ("W32", _, _, _) if of_width => builtins.widths[2] = Some(ctor.ctor),
-            ("W64", _, _, _) if of_width => builtins.widths[3] = Some(ctor.ctor),
-            ("NonNeg", _, _, _) if of_int => builtins.non_neg = Some(ctor.ctor),
-            ("Neg", _, _, _) if of_int => builtins.neg = Some(ctor.ctor),
-            _ => {}
+        let text = ctx.text(ctor.sym);
+        if let Some(of) = known.ctors_of().find(|of| of.name() == text) {
+            top::note_known(ctx, of, Found::Ctor(ctor.ctor));
         }
     }
 }

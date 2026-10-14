@@ -3466,7 +3466,6 @@ impl<'s> Ctx<'s> {
         self.globals.retain(|_, global| global.index() < globals);
         self.items.retain(|global, _| global.index() < globals);
         self.read_facts.retain(|global| global.index() < globals);
-        self.token_facts.forget(globals);
         self.types
             .retain(|type_con, _| type_con.index() < type_cons);
         self.type_items

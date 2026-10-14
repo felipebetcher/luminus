@@ -32,7 +32,7 @@ use lus_backend::layout::Target;
 use lus_backend::llvm::{EmitOptions, emit};
 use lus_backend::lower::LowerError;
 use lus_backend::lower::erase::Presence;
-use lus_backend::lower::externs::{ExternArg, ExternCall, Externs, IntegerRow, Plan};
+use lus_backend::lower::externs::{ExternArg, ExternCall, Externs, IntegerRow, Plan, Row};
 use lus_backend::lower::leaves::Leaves;
 use lus_backend::rir::build::{Builder, FunctionBuilder};
 use lus_backend::rir::interp::{InterpError, Steps, Strict, Value, run_function, run_with};
@@ -49,6 +49,12 @@ use lus_core::level::LevelGraph;
 use lus_core::term::{SortClass, Written};
 use lus_core::testing::Builder as Core;
 use lus_core::value::{Env, Value as CoreValue};
+
+/// The name of the extern a row stands for, `file.name`.
+fn qualified_name(row: IntegerRow) -> String {
+    let known = Row::Integer(row).known();
+    format!("{}.{}", known.module(), known.name())
+}
 
 // ---- running a program both ways ------------------------------------------------------
 
@@ -1374,9 +1380,10 @@ fn kind_text((signed, ty): Kind) -> String {
 
 /// The table of externs and the table of leaves over a core that declares
 /// the integers as `machine.lus` does: `Sign` and `Width`, `Integer(sign,
-/// width)`, and each extern of the file under its qualified name. The table
-/// reads the name of an extern and the types of a call, so each extern is
-/// declared at a type of no interest.
+/// width)`, and each extern of the file under its qualified name, which says
+/// which name of the table of the library it is. The table reads that name
+/// and the types of a call, so each extern is declared at a type of no
+/// interest.
 struct Rows {
     b: Core,
     cx: Cx,
@@ -1496,24 +1503,27 @@ impl Rows {
         terms.push(("Unaligned(Packet)".to_string(), loose_packet));
         terms.push(("Unaligned(u32)".to_string(), loose_half));
         let mut ids = BTreeMap::new();
-        let mut names: Vec<&str> = IntegerRow::ALL
+        let mut names: Vec<String> = IntegerRow::ALL
             .iter()
-            .map(|row| row.qualified_name())
+            .map(|row| qualified_name(*row))
             .collect();
         // The reads and the writes of memory.lus, and an extern of a
         // program, which is a C symbol.
-        names.extend([
-            "memory.read",
-            "memory.set",
-            "memory.read_at",
-            "memory.set_at",
-        ]);
-        names.push("hand.take");
+        names.extend(
+            [
+                "memory.read",
+                "memory.set",
+                "memory.read_at",
+                "memory.set_at",
+                "hand.take",
+            ]
+            .map(String::from),
+        );
         for name in names {
-            let short = name.rsplit('.').next().unwrap_or(name);
+            let short = name.rsplit('.').next().unwrap_or(&name);
             let id = b.declare(short, fact);
-            qualified.insert(id, name.to_string());
-            ids.insert(name.to_string(), id);
+            qualified.insert(id, name.clone());
+            ids.insert(name, id);
         }
         // extern Ref: function (T: Type) -> * Type; the library that has it
         // is the one whose integers are generic in their keys.
@@ -1535,6 +1545,9 @@ impl Rows {
         builtins.widths = ["W8", "W16", "W32", "W64"].map(|name| Some(ctor_of(name)));
         builtins.ref_type = Some(reference);
         builtins.unaligned = Some(unaligned);
+        for (id, name) in &qualified {
+            b.note_known(*id, name);
+        }
         let levels = b.level_graph();
         let cx = b.take_cx();
         let values = terms
@@ -1544,10 +1557,9 @@ impl Rows {
                 (name, value)
             })
             .collect();
-        let global_name = move |id: GlobalId| qualified.get(&id).cloned().unwrap_or_default();
-        let externs = Externs::new(&cx, &global_name);
+        let externs = Externs::new(&cx);
         let mut table = Leaves::new();
-        table.declare_types(&cx, &global_name);
+        table.declare_types(&cx);
         Rows {
             b,
             cx,
@@ -1692,7 +1704,7 @@ impl Rows {
             self.erased(),
             self.erased(),
         ];
-        self.plan(row.qualified_name(), &args, result)
+        self.plan(&qualified_name(row), &args, result)
     }
 }
 
@@ -1859,7 +1871,7 @@ fn binary_row_functions(rows: &mut Rows) -> Vec<RowFunction> {
     let builder = rows.table.builder_mut();
     let mut found = Vec::new();
     for (row, kind, op, plan, leaves) in planned {
-        let short = row.qualified_name().rsplit('.').next().unwrap_or("row");
+        let short = Row::Integer(row).known().name();
         let name = format!("{short}_{}", kind_text(kind));
         let [result] = leaves.as_slice() else {
             panic!("{name} gives {leaves:?}");
@@ -2088,7 +2100,7 @@ fn conversion_functions(rows: &mut Rows) -> Vec<ConversionFunction> {
                 let mut args = conversion_keys(rows, from, to, number % 2 == 0);
                 args.push(rows.runtime(rows.integer(from)));
                 args.push(rows.erased());
-                let plan = rows.plan(row.qualified_name(), &args, &result);
+                let plan = rows.plan(&qualified_name(row), &args, &result);
                 planned.push((row, from, to, plan, leaves));
             }
         }
@@ -2096,7 +2108,7 @@ fn conversion_functions(rows: &mut Rows) -> Vec<ConversionFunction> {
     let builder = rows.table.builder_mut();
     let mut found = Vec::new();
     for (row, from, to, plan, leaves) in planned {
-        let short = row.qualified_name().rsplit('.').next().unwrap_or("row");
+        let short = Row::Integer(row).known().name();
         let name = format!("{short}_{}_{}", kind_text(from), kind_text(to));
         let [result] = leaves.as_slice() else {
             panic!("{name} gives {leaves:?}");

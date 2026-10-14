@@ -15,6 +15,7 @@ use lus_core::check::recursion::{self, Unproved};
 use lus_core::class::{Class4, Locals};
 use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, GlobalId, Lvl, Name, Origin, TermId, TypeConId};
+use lus_core::library::{Found, Kind, Known};
 use lus_core::signature::{GlobalDecl, GlobalKind};
 use lus_core::term::{PiClass, SortClass, Term, Unfold, Written};
 use lus_core::value::{Env, Head, Value};
@@ -1161,390 +1162,59 @@ pub enum Builtin {
     Ctor(CtorId),
 }
 
-/// Fills `Builtins` when the definition being elaborated is one of the names
-/// the checker knows, in the module of the library that declares it and in
-/// no other.
-pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
-    let Some(definition) = ctx.definition().copied() else {
-        return;
+/// Says to the signature which name of the table of the library the
+/// definition being elaborated is, when it is one: a name of the file of
+/// `std/` the table gives, and of no other file (`lang.md` 2.9 and 2.11).
+/// Gives the name of the table when it was one.
+pub fn note_builtin(ctx: &mut Ctx, what: Builtin) -> Option<Known> {
+    let definition = ctx.definition().copied()?;
+    let known = {
+        let module = ctx.session().name_of(ctx.module());
+        let path = module.strip_prefix("std.")?;
+        Known::of(path, ctx.text(definition.sym))?
     };
-    let module = ctx.session().name_of(ctx.module()).to_string();
-    let name = ctx.text(definition.sym).to_string();
-    let global = match what {
-        Builtin::Global(id) => Some(id),
-        _ => None,
+    let found = match what {
+        Builtin::Global(id) => Found::Global(id),
+        Builtin::Type(id) => Found::Type(id),
+        Builtin::Ctor(id) => Found::Ctor(id),
+    };
+    note_known(ctx, known, found).then_some(known)
+}
+
+/// Says to the signature that the library declared `known` as `found`, and
+/// notes what the elaborator reads of it beside the builtins. False, and
+/// nothing is noted, when `found` is not of the kind the table gives.
+pub fn note_known(ctx: &mut Ctx, known: Known, found: Found) -> bool {
+    let of_its_kind = matches!(
+        (known.kind(), found),
+        (Kind::Global, Found::Global(_))
+            | (Kind::Type, Found::Type(_))
+            | (Kind::Ctor(_), Found::Ctor(_))
+    );
+    if !of_its_kind {
+        return false;
+    }
+    ctx.cx_mut().signature_mut().set_known(known, found);
+    let Found::Global(id) = found else {
+        return true;
     };
     // The facts of the library that speak of a token that is gone or
     // shared, which the search reads (`lang.md` 4.6).
-    if let Some(id) = global
-        && module.starts_with("std.")
-        && matches!(
-            name.as_str(),
-            "Frozen" | "Invariant" | "Permanent" | "Exposed"
-        )
-    {
+    if known.is_read_fact() {
         ctx.note_read_fact(id);
     }
-    // The functions that state what holds of the tokens in scope
-    // (`lang.md` 4.6).
-    if let Some(id) = global
-        && module == "std.memory"
-    {
-        ctx.token_facts_mut().note(&name, id);
+    // The declared types that `Objective` answers by name and not by their
+    // class (`lang.md` 3.8).
+    if let Some(answer) = known.objective() {
+        ctx.cx_mut().signature_mut().set_objective(id, answer);
     }
-    // The declared types of the library that `Objective` answers by name
-    // and not by their class (`lang.md` 3.8): a token that every thread
-    // holds as it is, and a fact that says what its thread has seen.
-    if let Some(id) = global {
-        let answer = match (module.as_str(), name.as_str()) {
-            ("std.invariant", "Invariant" | "Permanent" | "Stake")
-            | ("std.ghost", "Own")
-            | ("std.memory", "Alloc")
-            | ("std.atomic", "Cell" | "SeqCell" | "Wrote")
-            | ("std.prophecy", "Prophecy")
-            | ("std.threads", "Thread") => Some(true),
-            ("std.memory", "Access" | "Frozen")
-            | ("std.invariant", "Mask" | "Above")
-            | (
-                "std.atomic",
-                "In" | "Seen" | "Turn" | "Pending" | "Released" | "Acquires" | "Releases",
-            ) => Some(false),
-            _ => None,
-        };
-        if let Some(answer) = answer {
-            ctx.cx_mut().signature_mut().set_objective(id, answer);
-        }
+    if known == Known::InvariantRootMask {
+        declare_first_root(ctx, id);
     }
-    if let (("std.invariant", "RootMask"), Builtin::Global(id)) =
-        ((module.as_str(), name.as_str()), &what)
-    {
-        declare_first_root(ctx, *id);
-    }
-    let builtins = ctx.cx_mut().signature_mut().builtins_mut();
-    match (module.as_str(), name.as_str(), what) {
-        ("std.prelude", "Objective", Builtin::Global(id)) => builtins.objective = Some(id),
-        ("std.atomic", "At", Builtin::Global(id)) => builtins.at = Some(id),
-        ("std.prelude", "depth", Builtin::Global(id)) => builtins.depth = Some(id),
-        ("std.invariant", "Mask", Builtin::Global(id)) => builtins.mask = Some(id),
-        ("std.invariant", "RootMask", Builtin::Global(id)) => builtins.root_mask = Some(id),
-        ("std.invariant", "Above", Builtin::Global(id)) => builtins.above = Some(id),
-        ("std.invariant", "first", Builtin::Global(id)) => builtins.first = Some(id),
-        ("std.memory", "static", Builtin::Global(id)) => builtins.static_cell = Some(id),
-        // What is given to each of these to keep mentions no mask
-        // (`lang.md` 4.8).
-        ("std.threads", "spawn", Builtin::Global(id)) => builtins.spawn = Some(id),
-        ("std.threads", "Thread", Builtin::Global(id)) => builtins.thread = Some(id),
-        ("std.invariant", "create", Builtin::Global(id)) => builtins.create = Some(id),
-        ("std.trade", "make", Builtin::Global(id)) => builtins.trade_make = Some(id),
-        ("std.invariant", "Invariant", Builtin::Global(id)) => builtins.invariant = Some(id),
-        // What the rule of an atomic invariant reads (`lang.md` 4.8): the
-        // `Opened`, the kind, the instructions of `lang.md` 4.10 and
-        // `resolve`, which stands beside one.
-        ("std.invariant", "Opened", Builtin::Global(id)) => builtins.opened = Some(id),
-        ("std.invariant", "Kind", Builtin::Type(id)) => builtins.kind = Some(id),
-        ("std.atomic", "load", Builtin::Global(id)) => builtins.instructions[0] = Some(id),
-        ("std.atomic", "store", Builtin::Global(id)) => builtins.instructions[1] = Some(id),
-        ("std.atomic", "compare_exchange", Builtin::Global(id)) => {
-            builtins.instructions[2] = Some(id);
-        }
-        ("std.atomic", "fetch_add", Builtin::Global(id)) => builtins.instructions[3] = Some(id),
-        ("std.atomic", "fetch_sub", Builtin::Global(id)) => builtins.instructions[4] = Some(id),
-        ("std.atomic", "fence", Builtin::Global(id)) => builtins.instructions[5] = Some(id),
-        ("std.atomic", "seq_load", Builtin::Global(id)) => {
-            builtins.sequential_instructions[0] = Some(id);
-        }
-        ("std.atomic", "seq_store", Builtin::Global(id)) => {
-            builtins.sequential_instructions[1] = Some(id);
-        }
-        ("std.atomic", "seq_compare_exchange", Builtin::Global(id)) => {
-            builtins.sequential_instructions[2] = Some(id);
-        }
-        ("std.atomic", "seq_fetch_add", Builtin::Global(id)) => {
-            builtins.sequential_instructions[3] = Some(id);
-        }
-        ("std.atomic", "seq_fetch_sub", Builtin::Global(id)) => {
-            builtins.sequential_instructions[4] = Some(id);
-        }
-        ("std.prophecy", "resolve", Builtin::Global(id)) => builtins.resolve = Some(id),
-        ("std.trade", "Trade", Builtin::Global(id)) => builtins.trade = Some(id),
-        ("std.prelude", "Nat", Builtin::Type(id)) => builtins.nat = Some(id),
-        ("std.prelude", "add", Builtin::Global(id)) => builtins.add = Some(id),
-        ("std.prelude", "sub", Builtin::Global(id)) => builtins.sub = Some(id),
-        ("std.prelude", "half", Builtin::Global(id)) => builtins.half = Some(id),
-        ("std.prelude", "pow2", Builtin::Global(id)) => builtins.pow2 = Some(id),
-        ("std.prelude", "mul", Builtin::Global(id)) => builtins.mul = Some(id),
-        ("std.prelude", "div", Builtin::Global(id)) => builtins.div = Some(id),
-        ("std.prelude", "rem", Builtin::Global(id)) => builtins.rem = Some(id),
-        ("std.prelude", "bitwise", Builtin::Global(id)) => builtins.bitwise = Some(id),
-        ("std.prelude", "int_diff", Builtin::Global(id)) => builtins.int_diff = Some(id),
-        // The goal forms a hole may be decided against.
-        ("std.prelude", "Le", Builtin::Type(id)) => builtins.le = Some(id),
-        ("std.prelude", "Lt", Builtin::Global(id)) => builtins.lt = Some(id),
-        ("std.prelude", "Eq", Builtin::Type(id)) => builtins.eq = Some(id),
-        // The lemmas a decided equality is written with (`lang.md` 3.2), and
-        // the transport a decided cast is written with (`lang.md` 3.4).
-        ("std.prelude", "sym", Builtin::Global(id)) => builtins.sym = Some(id),
-        ("std.prelude", "trans", Builtin::Global(id)) => builtins.trans = Some(id),
-        ("std.prelude", "cong", Builtin::Global(id)) => builtins.cong = Some(id),
-        ("std.prelude", "cast", Builtin::Global(id)) => builtins.cast = Some(id),
-        ("std.prelude", "Not", Builtin::Global(id)) => builtins.not = Some(id),
-        ("std.prelude", "Empty", Builtin::Type(id)) => builtins.empty = Some(id),
-        ("std.prelude", "Lex", Builtin::Type(id)) => builtins.lex = Some(id),
-        ("std.prelude", "NoSize", Builtin::Global(id)) => builtins.no_size = Some(id),
-        ("std.prelude", "Filled", Builtin::Global(id)) => builtins.filled = Some(id),
-        // What the fuel the checker makes is built from (`lang.md` 2.8 and
-        // 2.14).
-        ("std.prelude", "Acc", Builtin::Type(id)) => builtins.acc_type = Some(id),
-        ("std.prelude", "wf_nat", Builtin::Global(id)) => builtins.wf_nat = Some(id),
-        // The one former of the integer types and the types of its two
-        // keys (`lang.md` 2.11), and `Int`, which a literal may be.
-        ("std.machine", "Integer", Builtin::Global(id)) => builtins.integer = Some(id),
-        ("std.machine", "Sign", Builtin::Type(id)) => builtins.sign = Some(id),
-        ("std.machine", "Width", Builtin::Type(id)) => builtins.width = Some(id),
-        ("std.prelude", "Int", Builtin::Type(id)) => builtins.int = Some(id),
-        ("std.machine", "nat", Builtin::Global(id)) => builtins.nat_of_u64 = Some(id),
-        ("std.machine", "nat_inj", Builtin::Global(id)) => builtins.nat_inj = Some(id),
-        ("std.machine", "int_inj", Builtin::Global(id)) => builtins.int_inj = Some(id),
-        ("std.machine", "int", Builtin::Global(id)) => builtins.int_of = Some(id),
-        ("std.machine", "nat_op", Builtin::Global(id)) => builtins.nat_op = Some(id),
-        ("std.machine", "int_op", Builtin::Global(id)) => builtins.int_op = Some(id),
-        // The functions and the orders decided arithmetic interprets beside
-        // `add`, `sub` and `half` (`lang.md` 3.1).
-        ("std.prelude", "int_neg", Builtin::Global(id)) => builtins.int_neg = Some(id),
-        ("std.prelude", "int_add", Builtin::Global(id)) => builtins.int_add = Some(id),
-        ("std.prelude", "int_sub", Builtin::Global(id)) => builtins.int_sub = Some(id),
-        ("std.prelude", "int_mul", Builtin::Global(id)) => builtins.int_mul = Some(id),
-        ("std.prelude", "int_div", Builtin::Global(id)) => builtins.int_div = Some(id),
-        ("std.prelude", "int_rem", Builtin::Global(id)) => builtins.int_rem = Some(id),
-        ("std.prelude", "int_floor", Builtin::Global(id)) => builtins.int_floor = Some(id),
-        ("std.prelude", "int_mod", Builtin::Global(id)) => builtins.int_mod = Some(id),
-        ("std.prelude", "IntLe", Builtin::Global(id)) => builtins.int_le = Some(id),
-        ("std.prelude", "IntLt", Builtin::Global(id)) => builtins.int_lt = Some(id),
-        ("std.memory", "eq_ref", Builtin::Global(id)) => builtins.eq_ref = Some(id),
-        // What the operators are sugar for (`lang.md` 2.12): each operation
-        // once for the eight types.
-        ("std.machine", name, Builtin::Global(id))
-            if lus_core::integer::Operation::of_name(name).is_some() =>
-        {
-            if let Some(op) = lus_core::integer::Operation::of_name(name)
-                && let Some(slot) = builtins.operations.get_mut(op.slot())
-            {
-                *slot = Some(id);
-            }
-        }
-        // The other forms that reduce on literals (`lang.md` 2.15): the
-        // wrapping ones, the checked ones and the conversions.
-        ("std.machine", "add_wrap", Builtin::Global(id)) => builtins.wrapping[0] = Some(id),
-        ("std.machine", "sub_wrap", Builtin::Global(id)) => builtins.wrapping[1] = Some(id),
-        ("std.machine", "mul_wrap", Builtin::Global(id)) => builtins.wrapping[2] = Some(id),
-        ("std.machine", "add_checked", Builtin::Global(id)) => builtins.checked[0] = Some(id),
-        ("std.machine", "sub_checked", Builtin::Global(id)) => builtins.checked[1] = Some(id),
-        ("std.machine", "mul_checked", Builtin::Global(id)) => builtins.checked[2] = Some(id),
-        ("std.machine", "div_checked", Builtin::Global(id)) => builtins.checked[3] = Some(id),
-        ("std.machine", "rem_checked", Builtin::Global(id)) => builtins.checked[4] = Some(id),
-        ("std.machine", "shl_checked", Builtin::Global(id)) => builtins.checked[5] = Some(id),
-        ("std.machine", "shr_checked", Builtin::Global(id)) => builtins.checked[6] = Some(id),
-        ("std.machine", "convert", Builtin::Global(id)) => builtins.conversions[0] = Some(id),
-        ("std.machine", "convert_checked", Builtin::Global(id)) => {
-            builtins.conversions[1] = Some(id);
-        }
-        ("std.machine", "convert_wrap", Builtin::Global(id)) => {
-            builtins.conversions[2] = Some(id);
-        }
-        // The type of a string literal (`lang.md` 2.11).
-        ("std.effects", "Str", Builtin::Global(id)) => builtins.str_type = Some(id),
-        // The token `main` takes and gives back (`lang.md` 5).
-        ("std.effects", "Host", Builtin::Global(id)) => builtins.host = Some(id),
-        // The type of what gives no value.
-        ("std.prelude", "Unit", Builtin::Type(id)) => builtins.unit = Some(id),
-        ("std.memory", "array_len", Builtin::Global(id)) => builtins.array_len = Some(id),
-        // The parts of a token, with their functions and their orders, and
-        // the size of a type: what decided arithmetic reads of them
-        // (`lang.md` 3.1).
-        ("std.memory", "Part", Builtin::Global(id)) => builtins.part = Some(id),
-        ("std.memory", "part_sum", Builtin::Global(id)) => builtins.part_sum = Some(id),
-        ("std.memory", "part_half", Builtin::Global(id)) => builtins.part_half = Some(id),
-        ("std.memory", "part_of", Builtin::Global(id)) => builtins.part_of = Some(id),
-        ("std.memory", "PartLe", Builtin::Global(id)) => builtins.part_le = Some(id),
-        ("std.memory", "PartLt", Builtin::Global(id)) => builtins.part_lt = Some(id),
-        ("std.memory", "size", Builtin::Global(id)) => builtins.size = Some(id),
-        ("std.memory", "address", Builtin::Global(id)) => builtins.address = Some(id),
-        ("std.memory", "align", Builtin::Global(id)) => builtins.align = Some(id),
-        ("std.bytes", "Byte", Builtin::Global(id)) => builtins.byte = Some(id),
-        ("std.bytes", "Unaligned", Builtin::Global(id)) => builtins.unaligned = Some(id),
-        ("std.bytes", "pack", Builtin::Global(id)) => builtins.pack = Some(id),
-        // An address is a value and the right to use it a token: the formers
-        // of both, which the forms of memory are typed with (`lang.md` 2.10
-        // and 4.2).
-        ("std.memory", "Ref", Builtin::Global(id)) => builtins.ref_type = Some(id),
-        ("std.memory", "Access", Builtin::Global(id)) => builtins.access = Some(id),
-        ("std.memory", "Alloc", Builtin::Global(id)) => builtins.alloc = Some(id),
-        ("std.memory", "Frozen", Builtin::Global(id)) => builtins.frozen = Some(id),
-        ("std.memory", "Shell", Builtin::Global(id)) => builtins.shell = Some(id),
-        ("std.prelude", "Full", Builtin::Type(id)) => builtins.full = Some(id),
-        ("std.prelude", "Splits", Builtin::Global(id)) => builtins.splits = Some(id),
-        // What a read and a write through an address stand for, and the
-        // addresses inside an array (`lang.md` 2.10).
-        ("std.memory", "read", Builtin::Global(id)) => builtins.read = Some(id),
-        ("std.memory", "move_out", Builtin::Global(id)) => builtins.move_out = Some(id),
-        ("std.memory", "write", Builtin::Global(id)) => builtins.write = Some(id),
-        ("std.memory", "set", Builtin::Global(id)) => builtins.set = Some(id),
-        ("std.memory", "read_at", Builtin::Global(id)) => builtins.read_at = Some(id),
-        ("std.memory", "move_out_at", Builtin::Global(id)) => builtins.move_out_at = Some(id),
-        ("std.memory", "write_at", Builtin::Global(id)) => builtins.write_at = Some(id),
-        ("std.memory", "set_at", Builtin::Global(id)) => builtins.set_at = Some(id),
-        ("std.memory", "at_cell", Builtin::Global(id)) => builtins.at_cell = Some(id),
-        ("std.memory", "at_offset", Builtin::Global(id)) => builtins.at_offset = Some(id),
-        ("std.memory", "index", Builtin::Global(id)) => builtins.index = Some(id),
-        ("std.memory", "slice", Builtin::Global(id)) => builtins.slice = Some(id),
-        ("std.memory", "alloca", Builtin::Global(id)) => builtins.alloca = Some(id),
-        ("std.memory", "offset_of_offset", Builtin::Global(id)) => {
-            builtins.offset_of_offset = Some(id);
-        }
-        ("std.memory", "cell_of_offset", Builtin::Global(id)) => {
-            builtins.cell_of_offset = Some(id);
-        }
-        // The moves of the checker, and the facts it states of the tokens it
-        // holds (`lang.md` 4.6).
-        ("std.memory", "forget", Builtin::Global(id)) => builtins.forget = Some(id),
-        ("std.memory", "forget_at", Builtin::Global(id)) => builtins.forget_at = Some(id),
-        ("std.memory", "spread", Builtin::Global(id)) => builtins.spread = Some(id),
-        ("std.memory", "gather", Builtin::Global(id)) => builtins.gather = Some(id),
-        ("std.memory", "split_part", Builtin::Global(id)) => builtins.split_part = Some(id),
-        ("std.memory", "join_part", Builtin::Global(id)) => builtins.join_part = Some(id),
-        ("std.memory", "cut", Builtin::Global(id)) => builtins.cut_range = Some(id),
-        ("std.memory", "mend", Builtin::Global(id)) => builtins.mend_range = Some(id),
-        ("std.memory", "as_cell", Builtin::Global(id)) => builtins.as_cell = Some(id),
-        ("std.memory", "as_array", Builtin::Global(id)) => builtins.as_array = Some(id),
-        ("std.memory", "freeze", Builtin::Global(id)) => builtins.freeze = Some(id),
-        ("std.memory", "thaw", Builtin::Global(id)) => builtins.thaw = Some(id),
-        ("std.memory", "split_alloc", Builtin::Global(id)) => builtins.split_alloc = Some(id),
-        ("std.memory", "join_alloc", Builtin::Global(id)) => builtins.join_alloc = Some(id),
-        ("std.device", "Device", Builtin::Global(id)) => builtins.device = Some(id),
-        ("std.device", "split_device", Builtin::Global(id)) => builtins.split_device = Some(id),
-        ("std.device", "join_device", Builtin::Global(id)) => builtins.join_device = Some(id),
-        // The other tokens that are split and joined by part (`lang.md` 4.6).
-        ("std.invariant", "Stake", Builtin::Global(id)) => builtins.stake = Some(id),
-        ("std.invariant", "split_stake", Builtin::Global(id)) => builtins.split_stake = Some(id),
-        ("std.invariant", "join_stake", Builtin::Global(id)) => builtins.join_stake = Some(id),
-        ("std.atomic", "Seen", Builtin::Global(id)) => builtins.seen = Some(id),
-        ("std.atomic", "split_seen", Builtin::Global(id)) => builtins.split_seen = Some(id),
-        ("std.atomic", "join_seen", Builtin::Global(id)) => builtins.join_seen = Some(id),
-        ("std.memory", "bounded", Builtin::Global(id)) => builtins.bounded = Some(id),
-        ("std.memory", "apart", Builtin::Global(id)) => builtins.apart = Some(id),
-        ("std.memory", "apart_ranges", Builtin::Global(id)) => builtins.apart_ranges = Some(id),
-        ("std.memory", "agree", Builtin::Global(id)) => builtins.agree = Some(id),
-        ("std.memory", "below_frozen", Builtin::Global(id)) => builtins.below_frozen = Some(id),
-        ("std.memory", "placed", Builtin::Global(id)) => builtins.placed = Some(id),
-        // The address of the bytes of a cell and the moves between the
-        // access to a cell and the access to its bytes (`lang.md` 2.10 and
-        // 4.6).
-        ("std.bytes", "bytes_of", Builtin::Global(id)) => builtins.bytes_of = Some(id),
-        ("std.bytes", "value_at", Builtin::Global(id)) => builtins.value_at = Some(id),
-        ("std.bytes", "value_at_bytes_of", Builtin::Global(id)) => {
-            builtins.value_at_bytes_of = Some(id);
-        }
-        ("std.bytes", "bytes_of_value_at", Builtin::Global(id)) => {
-            builtins.bytes_of_value_at = Some(id);
-        }
-        ("std.bytes", "from_to_bytes", Builtin::Global(id)) => builtins.from_to_bytes = Some(id),
-        ("std.bytes", "aligned_bytes", Builtin::Global(id)) => builtins.aligned_bytes = Some(id),
-        ("std.bytes", "Valid", Builtin::Global(id)) => builtins.valid = Some(id),
-        ("std.bytes", "Kept", Builtin::Global(id)) => builtins.kept = Some(id),
-        ("std.bytes", "numbers", Builtin::Global(id)) => builtins.numbers = Some(id),
-        ("std.bytes", "to_bytes", Builtin::Global(id)) => builtins.to_bytes = Some(id),
-        ("std.bytes", "number", Builtin::Global(id)) => builtins.byte_number = Some(id),
-        ("std.bytes", "piece", Builtin::Global(id)) => builtins.byte_piece = Some(id),
-        ("std.bytes", "as_bytes", Builtin::Global(id)) => builtins.as_bytes = Some(id),
-        ("std.bytes", "as_full_bytes", Builtin::Global(id)) => {
-            builtins.as_full_bytes = Some(id);
-        }
-        ("std.bytes", "as_value", Builtin::Global(id)) => builtins.as_value = Some(id),
-        ("std.bytes", "as_uninit", Builtin::Global(id)) => builtins.as_uninit = Some(id),
-        // The type of an array, which the checker knows as it knows `Ref`
-        // (`lang.md` 2.10).
-        ("std.prelude", "Array", Builtin::Global(id)) => builtins.array = Some(id),
-        // The content of a cell and of an array (`lang.md` 2.10).
-        ("std.prelude", "Content", Builtin::Type(id)) => builtins.content = Some(id),
-        ("std.prelude", "contents", Builtin::Global(id)) => builtins.contents = Some(id),
-        // What `[a, b]` and `[e; n]` are in an erased position, and the
-        // functions over the content of an array (`lang.md` 2.10).
-        ("std.prelude", "List", Builtin::Type(id)) => builtins.list = Some(id),
-        ("std.prelude", "content_at", Builtin::Global(id)) => builtins.content_at = Some(id),
-        ("std.prelude", "update", Builtin::Global(id)) => builtins.update = Some(id),
-        ("std.prelude", "take", Builtin::Global(id)) => builtins.take = Some(id),
-        ("std.prelude", "drop", Builtin::Global(id)) => builtins.drop = Some(id),
-        ("std.prelude", "append", Builtin::Global(id)) => builtins.append = Some(id),
-        ("std.prelude", "replicate", Builtin::Global(id)) => builtins.replicate = Some(id),
-        ("std.prelude", "set_nth", Builtin::Global(id)) => builtins.set_nth = Some(id),
-        ("std.prelude", "length", Builtin::Global(id)) => builtins.length = Some(id),
-        // The decision a split on an index is a `match` on, and the lemmas
-        // the steps of the contents are (`lang.md` 3.1).
-        ("std.prelude", "eq_nat", Builtin::Global(id)) => builtins.eq_nat = Some(id),
-        ("std.prelude", "content_at_update_same", Builtin::Global(id)) => {
-            builtins.content_at_update_same = Some(id);
-        }
-        ("std.prelude", "content_at_update_other", Builtin::Global(id)) => {
-            builtins.content_at_update_other = Some(id);
-        }
-        ("std.prelude", "content_at_append_left", Builtin::Global(id)) => {
-            builtins.content_at_append_left = Some(id);
-        }
-        ("std.prelude", "content_at_append_right", Builtin::Global(id)) => {
-            builtins.content_at_append_right = Some(id);
-        }
-        ("std.prelude", "content_at_replicate", Builtin::Global(id)) => {
-            builtins.content_at_replicate = Some(id);
-        }
-        ("std.prelude", "content_at_contents", Builtin::Global(id)) => {
-            builtins.content_at_contents = Some(id)
-        }
-        ("std.prelude", "content_at_take", Builtin::Global(id)) => {
-            builtins.content_at_take = Some(id)
-        }
-        ("std.prelude", "take_one", Builtin::Global(id)) => builtins.take_one = Some(id),
-        ("std.prelude", "drop_one", Builtin::Global(id)) => builtins.drop_one = Some(id),
-        ("std.prelude", "append_take_drop", Builtin::Global(id)) => {
-            builtins.append_take_drop = Some(id);
-        }
-        ("std.prelude", "mend_cell", Builtin::Global(id)) => builtins.mend_cell = Some(id),
-        ("std.prelude", "mend_update", Builtin::Global(id)) => builtins.mend_update = Some(id),
-        ("std.prelude", "array_eq", Builtin::Global(id)) => builtins.array_eq = Some(id),
-        ("std.prelude", "drop_drop", Builtin::Global(id)) => builtins.drop_drop = Some(id),
-        ("std.prelude", "mend_range", Builtin::Global(id)) => {
-            builtins.pieces_of_range = Some(id);
-        }
-        ("std.prelude", "content_at_drop", Builtin::Global(id)) => {
-            builtins.content_at_drop = Some(id)
-        }
-        ("std.prelude", "length_update", Builtin::Global(id)) => builtins.length_update = Some(id),
-        ("std.prelude", "length_append", Builtin::Global(id)) => builtins.length_append = Some(id),
-        ("std.prelude", "length_take", Builtin::Global(id)) => builtins.length_take = Some(id),
-        ("std.prelude", "length_take_any", Builtin::Global(id)) => {
-            builtins.length_take_any = Some(id);
-        }
-        ("std.prelude", "length_drop", Builtin::Global(id)) => builtins.length_drop = Some(id),
-        ("std.prelude", "length_contents", Builtin::Global(id)) => {
-            builtins.length_contents = Some(id)
-        }
-        ("std.prelude", "length_replicate", Builtin::Global(id)) => {
-            builtins.length_replicate = Some(id);
-        }
-        ("std.prelude", "length_set_nth", Builtin::Global(id)) => {
-            builtins.length_set_nth = Some(id);
-        }
-        ("std.prelude", "set_nth_append", Builtin::Global(id)) => {
-            builtins.set_nth_append = Some(id);
-        }
-        _ => {}
-    }
-    if module == "std.machine"
-        && let Some(id) = global
-    {
-        // A failure here leaves the proofs unset, and then the rules that
-        // need them do not fire: the call stays stuck, as with no equation.
-        let _ = note_equations(ctx, &name, id);
-    }
+    // A failure here leaves the proofs unset, and then the rules that need
+    // them do not fire: the call stays stuck, as with no equation.
+    let _ = note_equations(ctx, known, id);
+    true
 }
 
 /// The decided holes the equations of `lang.md` 2.15 give their proofs by:
@@ -1552,7 +1222,10 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
 /// negation, and for each checked form the refutation its `.Error` carries.
 /// Each goal is the extern's own parameters over that part of its result
 /// type, so it is read off the declaration and never written twice.
-fn note_equations(ctx: &mut Ctx, name: &str, id: GlobalId) -> Elab<()> {
+fn note_equations(ctx: &mut Ctx, known: Known, id: GlobalId) -> Elab<()> {
+    if known.module() != "machine" {
+        return Ok(());
+    }
     use lus_core::term::{DecidedData, Range, Term};
     let not = ctx.cx().signature().builtins().not;
     let Some(ty) = ctx.cx().signature().global(id).map(|decl| decl.ty) else {
@@ -1585,8 +1258,8 @@ fn note_equations(ctx: &mut Ctx, name: &str, id: GlobalId) -> Elab<()> {
             .store_mut()
             .add(Term::Pi(telescope, body, PiClass::Computed), origin)
     };
-    match (name, parts.as_slice()) {
-        ("lt", [proposition]) => {
+    match (known, parts.as_slice()) {
+        (Known::MachineLt, [proposition]) => {
             let held = pi(ctx, *proposition);
             let yes = decided(ctx, held);
             let no = match negated(ctx, *proposition) {
@@ -1600,7 +1273,7 @@ fn note_equations(ctx: &mut Ctx, name: &str, id: GlobalId) -> Elab<()> {
             equations.lt_yes = Some(yes);
             equations.lt_no = no;
         }
-        ("eq", [proposition]) => {
+        (Known::MachineEq, [proposition]) => {
             if let Some(body) = negated(ctx, *proposition) {
                 let refuted = pi(ctx, body);
                 let no = decided(ctx, refuted);

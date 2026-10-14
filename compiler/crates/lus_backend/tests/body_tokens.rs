@@ -1012,6 +1012,17 @@ impl World {
     /// Counts every global as the checker does, which has to accept each,
     /// then lowers what the entries name, for the target of this machine.
     fn lowered(mut self, entries: Entries<'_>) -> Result<(Program, Vec<DataId>), Vec<LowerError>> {
+        // A declaration is one of the library, in the module that declares
+        // it there, and is that name of the table of the library.
+        let b = &mut self.c.b;
+        let library: Vec<(GlobalId, String)> = (0..b.signature.global_count())
+            .map(GlobalId::new)
+            .filter(|id| !self.defined.contains_key(id))
+            .filter_map(|id| Some((id, library_name(&b.text(b.signature.global(id)?.name)))))
+            .collect();
+        for (id, name) in &library {
+            b.note_known(*id, name);
+        }
         let mut levels = self.c.b.level_graph();
         let mut cx = self.c.b.take_cx();
         let mut info = CheckInfo::default();
@@ -1038,22 +1049,13 @@ impl World {
             .map(GlobalId::new)
             .filter_map(|id| Some((id, b.text(cx.signature().global(id)?.name))))
             .collect();
-        // A declaration is one of the library, in the module that declares
-        // it there.
-        let global_name = move |id: GlobalId| {
-            if let Some(name) = defined.get(&id) {
-                return name.clone();
-            }
-            let text = texts
+        let global_name = move |id: GlobalId| match defined.get(&id) {
+            Some(name) => name.clone(),
+            None => texts
                 .iter()
                 .find(|(found, _)| *found == id)
-                .map(|(_, text)| text.clone())
-                .unwrap_or_default();
-            match text.as_str() {
-                "puts" | "exit" | "Host" | "Str" => format!("effects.{text}"),
-                "nat" | "Integer" | "lt" | "add_exact" => format!("machine.{text}"),
-                _ => format!("memory.{text}"),
-            }
+                .map(|(_, text)| library_name(text))
+                .unwrap_or_default(),
         };
         lower_entries(
             &mut cx,
@@ -1064,6 +1066,16 @@ impl World {
             entries,
             target(),
         )
+    }
+}
+
+/// The qualified name of a declaration of the library a test makes, by the
+/// text of its name: the module that declares it there, then the text.
+fn library_name(text: &str) -> String {
+    match text {
+        "puts" | "exit" | "Host" | "Str" => format!("effects.{text}"),
+        "nat" | "Integer" | "lt" | "add_exact" => format!("machine.{text}"),
+        _ => format!("memory.{text}"),
     }
 }
 

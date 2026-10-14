@@ -157,9 +157,9 @@ pub fn lower_program(
     }
     let main = main.map(|main| alias_target(cx, main));
     let instances = Instances::new(cx).map_err(|error| vec![error])?;
-    let externs = Externs::new(cx, global_name);
+    let externs = Externs::new(cx);
     let mut leaves = Leaves::new();
-    leaves.declare_types(cx, global_name);
+    leaves.declare_types(cx);
     let first = main.or_else(|| roots.first().copied());
     let mut lowering = Lowering {
         cx,

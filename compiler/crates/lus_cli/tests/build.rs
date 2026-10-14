@@ -572,3 +572,37 @@ fn the_two_roots_name_no_module_twice_and_no_module_main() {
     assert!(both.is_empty(), "{both:?}");
     assert!(!std.contains("main") && !examples.contains("main"));
 }
+
+#[test]
+fn an_extern_of_a_file_of_the_program_named_like_one_of_the_library_is_its_own() {
+    // The names the compiler knows are those of the files under the root
+    // `std` (`lang.md` 2.9): `free` of the program's own `memory.lus` is a
+    // C symbol of its type, and no row of the backend's table.
+    require_clang();
+    let dir = scratch("own_memory");
+    let app = dir.join("app");
+    fs::create_dir_all(&app).unwrap_or_else(|error| panic!("cannot make the root: {error}"));
+    let files = [
+        ("memory.lus", "pub extern free: function (x: u64) -> u64;\n"),
+        (
+            "main.lus",
+            "(Host, exit) = std.effects;\n\
+             (free) = app.memory;\n\
+             \n\
+             main = function (host: Host) -> (host) {\n    \
+                 exit(status = free(x = 3));\n\
+             };\n",
+        ),
+    ];
+    for (name, text) in files {
+        fs::write(app.join(name), text)
+            .unwrap_or_else(|error| panic!("cannot write {name}: {error}"));
+    }
+    let std = std_arg();
+    let root = format!("app={}", app.to_string_lossy());
+    let out = dir.join("own_memory").to_string_lossy().into_owned();
+    let main = app.join("main.lus").to_string_lossy().into_owned();
+    let (status, _, err) = call(&["build", "--root", &std, "--root", &root, "-o", &out, &main]);
+    assert_eq!(status, 0, "{err}");
+    assert_ne!(first_code(&err), "LUS9003", "{err}");
+}

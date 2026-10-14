@@ -358,7 +358,7 @@ fn speaks(
     read: usize,
     spoken: Spoken,
 ) -> bool {
-    let names = ctx.token_facts().spoken_of(ctx.cx(), spoken);
+    let names = crate::facts::Declared::spoken_of(ctx.cx(), spoken);
     let Some(goal) = goal else {
         return true;
     };

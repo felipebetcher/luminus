@@ -94,7 +94,8 @@ struct Lib {
     /// thread, and the declared value that is that token.
     root_ty: TermId,
     first_root: GlobalId,
-    /// The qualified name of each global the lowering reads by name.
+    /// The qualified name of each global the lowering reads by its name of
+    /// the table of the library.
     named: BTreeMap<GlobalId, String>,
 }
 
@@ -369,6 +370,9 @@ impl Lib {
     /// Counts every global as the checker does, which has to accept each,
     /// then lowers what the entries name, for the target of this machine.
     fn lowered(mut self, entries: Entries<'_>) -> Result<(Program, Vec<DataId>), Vec<LowerError>> {
+        for (id, name) in &self.named {
+            self.b.note_known(*id, name);
+        }
         let mut levels = self.b.level_graph();
         let mut cx = self.b.take_cx();
         let mut info = CheckInfo::default();

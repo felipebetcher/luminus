@@ -42,7 +42,7 @@
 //! **Declared types** (`lang.md` 2.2 and 5). A declared type of class `*` or
 //! `1` has the layout the backend's table gives it. `Ref`, `Array` and
 //! `Str` are the ones the checker knows by name. The table here has the
-//! others, each found by its qualified name: `Integer(sign, width)` of
+//! others, each found by the builtins: `Integer(sign, width)` of
 //! `machine.lus` has its width, and its two arguments are closed at an
 //! instance (`lang.md` 2.11 and 2.15); `u8` to `i64` are definitions that
 //! unfold to it. `Byte` of `bytes.lus` is one byte of memory, `Unaligned(T)`
@@ -80,7 +80,7 @@ use lus_core::value::{Elim, Env, Head, Value};
 
 use super::erase::{Field, Presence, is_type_or_family, open_fields};
 use super::facts::LeafFact;
-use super::names::{file_and_name, rewrite};
+use super::names::rewrite;
 use super::types::{TypeKeys, free_levels};
 use super::{NoLayout, TypeKey};
 use crate::rir::build::{BuildError, Builder};
@@ -141,8 +141,8 @@ impl From<NoLayout> for LeafError {
 }
 
 /// A type the library declares with no definition, whose layout the
-/// backend's table gives (`lang.md` 5), beside the ones the checker knows by
-/// name. It is found by its qualified name.
+/// backend's table gives (`lang.md` 5), beside the ones the checker knows
+/// for other rules. It is found by the builtins the signature holds.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Declared {
     /// `Thread(R)` of `threads.lus`: one word, the address of the block that
@@ -160,26 +160,28 @@ pub enum Declared {
 }
 
 impl Declared {
-    /// The declared type of this qualified name, `module.name`, if the table
-    /// has it.
-    pub fn of_name(qualified: &str) -> Option<Declared> {
-        match qualified {
-            "threads.Thread" => Some(Declared::Thread),
-            "machine.Integer" => Some(Declared::Integer),
-            "bytes.Byte" => Some(Declared::Byte),
-            "bytes.Unaligned" => Some(Declared::Unaligned),
-            _ => None,
-        }
+    /// Every declared type of the table, each with the global the library
+    /// declared it as, when it did.
+    pub fn all(cx: &Cx) -> [(Declared, Option<GlobalId>); 4] {
+        let builtins = cx.signature().builtins();
+        [
+            (Declared::Thread, builtins.thread),
+            (Declared::Integer, builtins.integer),
+            (Declared::Byte, builtins.byte),
+            (Declared::Unaligned, builtins.unaligned),
+        ]
     }
 }
 
 /// Whether the backend has a layout for a declared type (`lang.md` 2.2):
 /// one the checker knows by name, `Ref`, `Array` or `Str`, or one of the
-/// table, by its qualified name.
-pub fn in_table(cx: &Cx, id: GlobalId, qualified: &str) -> bool {
+/// table.
+pub fn in_table(cx: &Cx, id: GlobalId) -> bool {
     let builtins = cx.signature().builtins();
     [builtins.ref_type, builtins.array, builtins.str_type].contains(&Some(id))
-        || Declared::of_name(file_and_name(qualified)).is_some()
+        || Declared::all(cx)
+            .iter()
+            .any(|(_, global)| *global == Some(id))
 }
 
 /// A variant as it is kept: its former, then each constructor with its
@@ -275,18 +277,17 @@ impl Leaves {
     }
 
     /// Finds the declared types of the table among the externs of the
-    /// signature. `global_name` gives the qualified name of a global.
-    pub fn declare_types(&mut self, cx: &Cx, global_name: &dyn Fn(GlobalId) -> String) {
+    /// signature.
+    pub fn declare_types(&mut self, cx: &Cx) {
         let signature = cx.signature();
-        for index in 0..signature.global_count() {
-            let id = GlobalId::new(index);
+        for (declared, id) in Declared::all(cx) {
+            let Some(id) = id else {
+                continue;
+            };
             let is_extern = signature
                 .global(id)
                 .is_some_and(|decl| decl.kind == GlobalKind::Extern);
-            if !is_extern {
-                continue;
-            }
-            if let Some(declared) = Declared::of_name(file_and_name(&global_name(id))) {
+            if is_extern {
                 self.declared.insert(id, declared);
             }
         }

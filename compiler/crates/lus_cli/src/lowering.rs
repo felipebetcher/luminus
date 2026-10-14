@@ -93,7 +93,6 @@ fn item_name_loc(session: &Session, item: ItemRef) -> Option<Loc> {
 pub(crate) fn declared_types_with_no_layout(
     session: &Session,
     run: &Elaboration,
-    global_name: &dyn Fn(GlobalId) -> String,
 ) -> Vec<Diagnostic> {
     let cx = run.ctx().cx();
     let mut found = Vec::new();
@@ -109,7 +108,7 @@ pub(crate) fn declared_types_with_no_layout(
             let Some(class) = declared_class(run, decl.ty) else {
                 continue;
             };
-            if lus_backend::lower::leaves::in_table(cx, id, &global_name(id)) {
+            if lus_backend::lower::leaves::in_table(cx, id) {
                 continue;
             }
             let Some(item) = run.ctx().item_of_global(id) else {
@@ -656,7 +655,7 @@ pub flip = function (b: Bit) -> Bit {
                 continue;
             }
             assert!(
-                lus_backend::lower::leaves::in_table(cx, id, &names(id)),
+                lus_backend::lower::leaves::in_table(cx, id),
                 "{}",
                 names(id)
             );
@@ -670,11 +669,53 @@ pub flip = function (b: Bit) -> Bit {
             declared += 1;
             assert_eq!(
                 lus_kernel::table::in_table(signature, id),
-                lus_backend::lower::leaves::in_table(cx, id, &names(id)),
+                lus_backend::lower::leaves::in_table(cx, id),
                 "{}",
                 names(id)
             );
         }
         assert!(declared > 0);
+    }
+
+    /// Runs `check` on the signature of the real `std/`, elaborated as its
+    /// own root and input.
+    fn with_the_library(check: impl FnOnce(&lus_core::signature::Signature)) {
+        let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../std");
+        let path = std.to_string_lossy().into_owned();
+        let session = crate::session_of(&[("std".to_string(), path.clone())], &[path]);
+        let run = lus_elab::elaborate(&session);
+        check(run.ctx().cx().signature());
+    }
+
+    #[test]
+    fn every_name_of_the_table_of_the_library_is_declared_by_std() {
+        with_the_library(|signature| {
+            let missing: Vec<_> = lus_core::library::Known::ALL
+                .iter()
+                .filter(|known| signature.known(**known).is_none())
+                .map(|known| format!("{}.{}", known.module(), known.name()))
+                .collect();
+            assert!(missing.is_empty(), "std/ declares none of {missing:?}");
+        });
+    }
+
+    #[test]
+    fn every_row_of_the_table_of_externs_names_an_extern_std_declares() {
+        with_the_library(|signature| {
+            for row in lus_backend::lower::externs::Row::all() {
+                let known = row.known();
+                let kind = signature
+                    .known_global(known)
+                    .and_then(|id| signature.global(id))
+                    .map(|decl| decl.kind);
+                assert_eq!(
+                    kind,
+                    Some(GlobalKind::Extern),
+                    "{row:?}: {}.{} is no extern of std/",
+                    known.module(),
+                    known.name()
+                );
+            }
+        });
     }
 }

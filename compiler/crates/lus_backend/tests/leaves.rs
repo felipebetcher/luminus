@@ -10,7 +10,7 @@ use lus_backend::lower::leaves::{LeafError, Leaves};
 use lus_backend::rir::verify::verify;
 use lus_backend::rir::{Lay, Ty};
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{Class, GlobalId, Lvl, Mark, Name, TermId};
+use lus_core::ids::{Class, Lvl, Mark, Name, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::term::{SortClass, Written};
 use lus_core::testing::Prelude;
@@ -20,10 +20,9 @@ use lus_core::value::{Env, Value};
 const SCOPE: u32 = 1;
 
 /// The prelude with `u64` as `machine.lus` defines it, `Integer(.Unsigned,
-/// .W64)`. The backend's table knows `Integer` by its qualified name.
+/// .W64)`. The backend's table knows `Integer` by the builtins.
 struct Hand {
     p: Prelude,
-    integer: GlobalId,
     u64_ty: TermId,
 }
 
@@ -48,9 +47,9 @@ impl Hand {
         let keys = [b.ctor(unsigned), b.ctor(w64)];
         let u64_ty = b.app(head, &keys);
         // The checker gives a declared type a size when it knows it by name
-        // (`lang.md` 3.3).
+        // (`lang.md` 3.3), and the backend's table its layout.
         b.signature.builtins_mut().integer = Some(integer);
-        Hand { p, integer, u64_ty }
+        Hand { p, u64_ty }
     }
 
     /// `Array(elem, count)` of a closed count.
@@ -76,12 +75,8 @@ impl Hand {
             .iter()
             .map(|term| eval(&cx, &scope, *term).expect("the term evaluates"))
             .collect();
-        let integer = self.integer;
         let mut table = Leaves::new();
-        table.declare_types(&cx, &|id| match id == integer {
-            true => "machine.Integer".to_string(),
-            false => String::new(),
-        });
+        table.declare_types(&cx);
         let asked = Asked {
             hand: self,
             cx,
