@@ -22,6 +22,7 @@
 use std::collections::BTreeMap;
 
 use crate::check::action::binds_a_new_value;
+use crate::check::close_over_group;
 use crate::check::typing::{
     Locals, callee_binders_at, class_at, enter_branch_at, leave_branch, type_of_at,
 };
@@ -99,12 +100,17 @@ impl Table {
             nodes.push(node);
         }
         // Every answer starts from what the global is on its own and only
-        // grows, so the loop ends.
+        // grows.
         let mut current: Vec<(Facts, bool)> =
             nodes.iter().map(|node| (node.own, node.open)).collect();
-        loop {
-            let mut changed = false;
-            for (at, node) in nodes.iter().enumerate() {
+        close_over_group(
+            &mut current,
+            nodes.len(),
+            |_, _| false,
+            |current, at| -> Result<bool, CoreError> {
+                let Some(node) = nodes.get(at) else {
+                    return Ok(false);
+                };
                 let mut facts = node.own;
                 let mut open = node.open;
                 for other in &node.mentions {
@@ -118,18 +124,14 @@ impl Table {
                     open = open || *other_open;
                 }
                 facts.blocked = facts.blocked || facts.may_not_end;
-                if let Some(slot) = current.get_mut(at) {
-                    changed = changed
-                        || slot.0.may_not_end != facts.may_not_end
-                        || slot.0.blocked != facts.blocked
-                        || slot.1 != open;
-                    *slot = (facts, open);
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
+                let Some(slot) = current.get_mut(at) else {
+                    return Ok(false);
+                };
+                let grew = *slot != (facts, open);
+                *slot = (facts, open);
+                Ok(grew)
+            },
+        )?;
         for (global, (facts, open)) in order.iter().zip(&current) {
             if !open {
                 self.facts.insert(*global, *facts);

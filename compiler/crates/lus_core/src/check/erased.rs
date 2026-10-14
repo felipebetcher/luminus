@@ -40,7 +40,7 @@ use super::ends::global_may_not_end;
 use super::nosize::{SizeReason, is_hypothesis};
 use super::typing::Locals;
 use super::usage::{UsageError, check_body, check_global};
-use super::{CheckCode, CheckError, CheckInfo, Datum, Kind};
+use super::{CheckCode, CheckError, CheckInfo, Datum, Kind, close_over_group};
 use crate::class::{self, Class4, class_of, known_class_of};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, OpenBinder, close_body, eval_at, force_at, open_telescope};
@@ -242,15 +242,19 @@ pub fn check_group(
     // What the last count of each member refused.
     let mut refused: Vec<Vec<UsageError>> = vec![Vec::new(); members.len()];
     // A member that turns erased makes a mention of it in another member an
-    // error, so the others are counted again. Every round but the last turns
-    // at least one member erased, and a member never goes back, so the group
-    // is counted at most once for each member, and once more.
-    for _ in 0..=members.len() {
-        let mut changed = false;
-        for (at, member) in members.iter().enumerate() {
-            if member.body.is_none() || erased_global(info, member.id) {
-                continue;
-            }
+    // error, so the others are counted again.
+    close_over_group(
+        info,
+        members.len(),
+        |info, at| {
+            members
+                .get(at)
+                .is_none_or(|member| member.body.is_none() || erased_global(info, member.id))
+        },
+        |info, at| {
+            let Some(member) = members.get(at) else {
+                return Ok(false);
+            };
             let errors = check_global(cx, levels, info, member.id)?;
             // No error: it runs. Only errors of an erased kind, in a
             // definition whose result is of a class not known: it is erased
@@ -263,17 +267,14 @@ pub fn check_group(
                 if let Some(cause) = first_cause(&errors) {
                     causes.push((member.id, cause));
                 }
-                changed = true;
             }
             match refused.get_mut(at) {
                 Some(slot) => *slot = errors,
                 None => return Err(CoreError::BadId),
             }
-        }
-        if !changed {
-            break;
-        }
-    }
+            Ok(erased)
+        },
+    )?;
     let mut reported = Vec::with_capacity(members.len());
     for (at, member) in members.iter().enumerate() {
         // The errors of a definition that turned out erased are dropped

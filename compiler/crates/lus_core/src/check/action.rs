@@ -33,10 +33,10 @@
 //! Evaluation reads the signature and no table of a pass, so
 //! [`fill_actions`] writes its answers there too.
 
-use super::CheckInfo;
 use super::erased::{erased_by_type, used_once_under};
 use super::typing::{Locals, field_type_at};
-use crate::children::children;
+use super::{CheckInfo, close_over_group};
+use crate::children::{children, running_parts};
 use crate::class::{self, Class4, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Code, Cx, close_body, code_given, eval_at, force_at, gives_a_new_value};
@@ -44,7 +44,7 @@ use crate::eval::{open_telescope, project_at};
 use crate::ids::{GlobalId, Lvl, Name, Origin, TermId};
 use crate::signature::{GlobalKind, Signature};
 use crate::store::TermStore;
-use crate::term::{Form, PiClass, Range, Term, Written};
+use crate::term::{PiClass, Range, Term, Written};
 use crate::value::{Env, Value};
 
 // ---- the table ---------------------------------------------------------------
@@ -68,31 +68,29 @@ pub fn fill_actions(
             && decl.kind == GlobalKind::Def
             && !cx.signature().is_ghost(id)
             && !erased_by_type(cx, decl.ty)?;
-        bodies.push(decl.body.filter(|_| open));
+        bodies.extend(decl.body.filter(|_| open).map(|body| (id, body)));
     }
-    // The answer for one member depends on the others, so the group is
-    // walked again until nothing is raised. Each iteration raises at least
-    // one member, so there are at most as many iterations as members.
-    loop {
-        let mut raised = false;
-        for (position, &id) in group.iter().enumerate() {
-            if global_is_action(info, id) {
-                continue;
-            }
-            let Some(body) = bodies.get(position).copied().flatten() else {
-                continue;
+    close_over_group(
+        info,
+        bodies.len(),
+        |info, at| {
+            bodies
+                .get(at)
+                .is_none_or(|&(id, _)| global_is_action(info, id))
+        },
+        |info, at| {
+            let Some(&(id, body)) = bodies.get(at) else {
+                return Ok(false);
             };
             let table: &CheckInfo = info;
             let acts = |id: GlobalId| global_is_action(table, id);
-            if runs_an_action(cx.store(), cx.signature(), &acts, body, 0)?.is_some() {
+            let raised = runs_an_action(cx.store(), cx.signature(), &acts, body, 0)?.is_some();
+            if raised {
                 set(info, id, true);
-                raised = true;
             }
-        }
-        if !raised {
-            break;
-        }
-    }
+            Ok(raised)
+        },
+    )?;
     for &id in group {
         if global_is_action(info, id) {
             cx.signature_mut().set_action(id)?;
@@ -235,13 +233,9 @@ fn set(info: &mut CheckInfo, id: GlobalId, answer: bool) {
 // ---- what a term runs --------------------------------------------------------
 
 /// Where the first mention of an action stands in a position of the term
-/// that runs: what the term computes when it runs, and not the types it is
-/// written with, the motive of a `match`, or the parameters of a
-/// constructor, which are erased. `acts` says which globals are actions.
-///
-/// The order is the order of the source, as `ends::runtime_may_not_end_at`
-/// reads it, and the arguments of a call are all read, since which of them
-/// are erased is not written on the term.
+/// that runs (`children::running_parts`), in the order of the source, as
+/// `ends::runtime_may_not_end_at` reads it. `acts` says which globals are
+/// actions.
 pub fn runs_an_action(
     store: &TermStore,
     signature: &Signature,
@@ -253,107 +247,30 @@ pub fn runs_an_action(
         return Err(CoreError::TooDeep);
     }
     let next = rec.saturating_add(1);
-    let all = |parts: &[TermId]| -> Result<Option<Origin>, CoreError> {
-        for part in parts {
-            if let Some(origin) = runs_an_action(store, signature, acts, *part, next)? {
-                return Ok(Some(origin));
-            }
-        }
-        Ok(None)
-    };
-    // The fields of a value that is built: one that is the bare name of a
-    // definition is held, not run.
-    let held = |parts: &[TermId]| -> Result<Option<Origin>, CoreError> {
-        for part in parts {
-            if matches!(store.term(*part), Some(Term::Global(_))) {
-                continue;
-            }
-            if let Some(origin) = runs_an_action(store, signature, acts, *part, next)? {
-                return Ok(Some(origin));
-            }
-        }
-        Ok(None)
-    };
-    match store.term(term).ok_or(CoreError::BadId)? {
-        Term::Global(id) => match acts(id) {
-            true => Ok(Some(store.origin(term).ok_or(CoreError::BadId)?)),
-            false => Ok(None),
-        },
-        Term::Var(_)
-        | Term::TypeCon(_)
-        | Term::Ctor(_)
-        | Term::Meta(_)
-        | Term::Sort(..)
-        | Term::Nat(_)
-        | Term::Integer(..)
-        | Term::Str(_)
-        | Term::Decided(_)
-        | Term::Pi(..)
-        | Term::TupleTy(..)
-        | Term::Array(..) => Ok(None),
-        Term::List(_, items) => all(store.terms(items)),
-        Term::Repeat(_, item, _) => all(&[item]),
-        // What runs is the value form (`lang.md` 2.15).
-        Term::Const(_, value) => all(&[value]),
-        Term::Lam(_, body) => all(&[body]),
-        Term::App(fun, args) => {
-            if let Some(origin) = all(&[fun])? {
-                return Ok(Some(origin));
-            }
-            let fields = match store.term(fun).ok_or(CoreError::BadId)? {
-                Term::Ctor(id) => {
-                    let ctor = signature.ctor(id).ok_or(CoreError::BadId)?;
-                    let decl = signature.type_con(ctor.type_con).ok_or(CoreError::BadId)?;
-                    Some(store.telescope(decl.params).ok_or(CoreError::BadId)?.len())
-                }
-                _ => None,
-            };
-            let Some(skip) = fields else {
-                return all(store.terms(args));
-            };
-            // A constructor applied to the name of an action holds it and
-            // calls nothing: an instance of a trait is a value form, and no
-            // action (`lang.md` 2.15 and 4.7).
-            held(store.terms(args).get(skip..).unwrap_or_default())
-        }
-        Term::Let(id) => {
-            let data = store.let_data(id).ok_or(CoreError::BadId)?;
-            all(&[data.value, data.body])
-        }
-        Term::Tuple(_, fields) => held(store.terms(fields)),
-        Term::Proj(base, _, _) => all(&[base]),
-        Term::Match(id) => {
-            let data = store.match_data(id).ok_or(CoreError::BadId)?;
-            if let Some(origin) = all(&[data.scrutinee])? {
-                return Ok(Some(origin));
-            }
-            // The hypotheses of a branch are erased (`lang.md` 2.6): only
-            // the body runs.
-            for branch in store.branches(data.branches) {
-                if let Some(origin) = all(&[branch.body])? {
-                    return Ok(Some(origin));
-                }
-            }
-            match data.default {
-                Some(body) => all(&[body]),
-                None => Ok(None),
-            }
-        }
-        Term::Fix(id) => all(&[store.fix_data(id).ok_or(CoreError::BadId)?.body]),
+    let node = store.term(term).ok_or(CoreError::BadId)?;
+    let here = match node {
+        Term::Global(id) => acts(id),
         // A form that makes or takes a token is an action where it stands:
         // the cell of a local, its end, a cut and a mend (`lang.md` 2.10).
         // The address of a field is an addition, and a term.
-        Term::Form(id) => {
-            let form = store.form(id).ok_or(CoreError::BadId)?;
-            match form.acts() {
-                true => Ok(Some(store.origin(term).ok_or(CoreError::BadId)?)),
-                false => match form {
-                    Form::Field(at, ..) => all(&[at]),
-                    _ => Ok(None),
-                },
-            }
+        Term::Form(id) => store.form(id).ok_or(CoreError::BadId)?.acts(),
+        _ => false,
+    };
+    if here {
+        return Ok(Some(store.origin(term).ok_or(CoreError::BadId)?));
+    }
+    for (part, held) in running_parts(store, signature, node)? {
+        // A field that is the bare name of a definition is held, not run:
+        // an instance of a trait is a value form, and no action (`lang.md`
+        // 2.15 and 4.7).
+        if held && matches!(store.term(part), Some(Term::Global(_))) {
+            continue;
+        }
+        if let Some(origin) = runs_an_action(store, signature, acts, part, next)? {
+            return Ok(Some(origin));
         }
     }
+    Ok(None)
 }
 
 // ---- a binding with no definition ----------------------------------------------

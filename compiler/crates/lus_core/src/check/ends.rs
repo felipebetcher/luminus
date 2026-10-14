@@ -11,14 +11,14 @@
 //! what the rule says, and it is why a mention under a binder, inside a type
 //! or in an argument no caller ever passes counts like any other.
 
-use crate::children::children;
+use crate::children::{children, running_parts};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::ids::{GlobalId, Origin, TermId};
 use crate::signature::Signature;
 use crate::store::TermStore;
 use crate::term::{Term, Unfold};
 
-use super::CheckInfo;
+use super::{CheckInfo, close_over_group};
 
 /// Fills `may_not_end` for one group of globals: a strongly connected
 /// component of "the body of `a` mentions `b`", in definition order. The
@@ -30,38 +30,37 @@ pub fn fill_may_not_end(
     group: &[GlobalId],
     info: &mut CheckInfo,
 ) -> Result<(), CoreError> {
+    // The members with a body. An `extern` and an `axiom` have none, and
+    // neither has a forward declaration whose definition has not come yet:
+    // nothing is there to hold a loop or a mention, so the least table says
+    // no.
     let mut bodies = Vec::with_capacity(group.len());
     for &id in group {
-        // An `extern` and an `axiom` have no body, and neither has
-        // a forward declaration whose definition has not come yet. Nothing is
-        // there to hold a loop or a mention, so the least table says no.
         let decl = signature.global(id).ok_or(CoreError::BadId)?;
-        bodies.push(decl.body);
+        bodies.extend(decl.body.map(|body| (id, body)));
         // The table is the least one, so a member of the group starts at no
         // and only the walk below can raise it.
         set(info, id, false);
     }
-    // The answer for one member depends on the others, so the group is walked
-    // again until nothing is raised. Each iteration raises at least one
-    // member, so there are at most as many iterations as there are members.
-    loop {
-        let mut raised = false;
-        for (position, &id) in group.iter().enumerate() {
-            if global_may_not_end(info, id) {
-                continue;
-            }
-            let Some(body) = bodies.get(position).copied().flatten() else {
-                continue;
+    close_over_group(
+        info,
+        bodies.len(),
+        |info, at| {
+            bodies
+                .get(at)
+                .is_none_or(|&(id, _)| global_may_not_end(info, id))
+        },
+        |info, at| {
+            let Some(&(id, body)) = bodies.get(at) else {
+                return Ok(false);
             };
-            if term_may_not_end(store, signature, info, body)?.is_some() {
+            let raised = term_may_not_end(store, signature, info, body)?.is_some();
+            if raised {
                 set(info, id, true);
-                raised = true;
             }
-        }
-        if !raised {
-            return Ok(());
-        }
-    }
+            Ok(raised)
+        },
+    )
 }
 
 /// Whether the global may not end, as the table has it. A global the table
@@ -104,17 +103,8 @@ pub fn term_may_not_end_at(
     }
     let next = rec.saturating_add(1);
     let node = store.term(term).ok_or(CoreError::BadId)?;
-    match node {
-        Term::Global(id) if global_may_not_end(info, id) => {
-            return Ok(Some(origin_of(store, term)?));
-        }
-        // An `unbounded` loop is the only thing that drops the guarantee
-        // (`lang.md` 2.14), and it stands where it is written, so it comes
-        // before anything inside it.
-        Term::Fix(id) if store.fix_data(id).ok_or(CoreError::BadId)?.unfold == Unfold::Opaque => {
-            return Ok(Some(origin_of(store, term)?));
-        }
-        _ => {}
+    if may_not_end_here(store, info, node)? {
+        return Ok(Some(origin_of(store, term)?));
     }
     // A mention in the type of a hypothesis counts as one in any other type
     // (`lang.md` 2.6, 2.8). A decided hole holds its goal, which is a type
@@ -130,13 +120,10 @@ pub fn term_may_not_end_at(
     Ok(None)
 }
 
-/// The first thing that may not end in a runtime position of a value: what
-/// the value computes when it runs, and not the types it is written with,
-/// the motive of a `match`, or the parameters of a constructor, which are
-/// erased. A binding whose value may not end this way is never erased away
-/// (`lang.md` 2.8); a loop in an erased position is LUS5003 and nothing else.
-/// The arguments of a call are all read, since which of them are erased is
-/// not written on the term.
+/// The first thing that may not end in a runtime position of a value
+/// (`children::running_parts`): what the value computes when it runs. A
+/// binding whose value may not end this way is never erased away (`lang.md`
+/// 2.8); a loop in an erased position is LUS5003 and nothing else.
 pub fn runtime_may_not_end_at(
     store: &TermStore,
     signature: &Signature,
@@ -149,118 +136,27 @@ pub fn runtime_may_not_end_at(
     }
     let next = rec.saturating_add(1);
     let node = store.term(term).ok_or(CoreError::BadId)?;
-    match node {
-        Term::List(_, items) => {
-            for part in store.terms(items) {
-                if let Some(origin) = runtime_may_not_end_at(store, signature, info, *part, next)? {
-                    return Ok(Some(origin));
-                }
-            }
-            Ok(None)
-        }
-        Term::Repeat(_, item, _) => runtime_may_not_end_at(store, signature, info, item, next),
-        // What runs is the value form; the term written is computed by the
-        // checker (`lang.md` 2.15).
-        Term::Const(_, value) => runtime_may_not_end_at(store, signature, info, value, next),
-        Term::Form(id) => {
-            let form = store.form(id).ok_or(CoreError::BadId)?;
-            for part in store.form_code_parts(form) {
-                if let Some(origin) = runtime_may_not_end_at(store, signature, info, part, next)? {
-                    return Ok(Some(origin));
-                }
-            }
-            Ok(None)
-        }
-        Term::Global(id) => {
-            if global_may_not_end(info, id) {
-                Ok(Some(origin_of(store, term)?))
-            } else {
-                Ok(None)
-            }
-        }
-        Term::Var(_)
-        | Term::TypeCon(_)
-        | Term::Ctor(_)
-        | Term::Meta(_)
-        | Term::Sort(..)
-        | Term::Nat(_)
-        | Term::Integer(..)
-        | Term::Str(_)
-        | Term::Decided(_)
-        | Term::Pi(..)
-        | Term::TupleTy(..)
-        | Term::Array(..) => Ok(None),
-        Term::Lam(_, body) => runtime_may_not_end_at(store, signature, info, body, next),
-        Term::App(fun, args) => {
-            if let Some(origin) = runtime_may_not_end_at(store, signature, info, fun, next)? {
-                return Ok(Some(origin));
-            }
-            let skip = match store.term(fun).ok_or(CoreError::BadId)? {
-                Term::Ctor(id) => {
-                    let ctor = signature.ctor(id).ok_or(CoreError::BadId)?;
-                    let decl = signature.type_con(ctor.type_con).ok_or(CoreError::BadId)?;
-                    store.telescope(decl.params).ok_or(CoreError::BadId)?.len()
-                }
-                _ => 0,
-            };
-            for part in store.terms(args).iter().skip(skip) {
-                if let Some(origin) = runtime_may_not_end_at(store, signature, info, *part, next)? {
-                    return Ok(Some(origin));
-                }
-            }
-            Ok(None)
-        }
-        Term::Let(id) => {
-            let data = store.let_data(id).ok_or(CoreError::BadId)?;
-            for part in [data.value, data.body] {
-                if let Some(origin) = runtime_may_not_end_at(store, signature, info, part, next)? {
-                    return Ok(Some(origin));
-                }
-            }
-            Ok(None)
-        }
-        Term::Tuple(_, fields) => {
-            for part in store.terms(fields) {
-                if let Some(origin) = runtime_may_not_end_at(store, signature, info, *part, next)? {
-                    return Ok(Some(origin));
-                }
-            }
-            Ok(None)
-        }
-        Term::Proj(base, _, _) => runtime_may_not_end_at(store, signature, info, base, next),
-        Term::Match(id) => {
-            let data = store.match_data(id).ok_or(CoreError::BadId)?;
-            if let Some(origin) =
-                runtime_may_not_end_at(store, signature, info, data.scrutinee, next)?
-            {
-                return Ok(Some(origin));
-            }
-            let branches = store.branches(data.branches);
-            if count(branches.len()) != data.branches.len() {
-                return Err(CoreError::BadId);
-            }
-            // The hypotheses of a branch are erased (`lang.md` 2.6): only the
-            // body runs.
-            for branch in branches {
-                if let Some(origin) =
-                    runtime_may_not_end_at(store, signature, info, branch.body, next)?
-                {
-                    return Ok(Some(origin));
-                }
-            }
-            match data.default {
-                Some(body) => runtime_may_not_end_at(store, signature, info, body, next),
-                None => Ok(None),
-            }
-        }
-        Term::Fix(id) => {
-            let data = store.fix_data(id).ok_or(CoreError::BadId)?;
-            if data.unfold == Unfold::Opaque {
-                return Ok(Some(origin_of(store, term)?));
-            }
-            runtime_may_not_end_at(store, signature, info, data.body, next)
+    if may_not_end_here(store, info, node)? {
+        return Ok(Some(origin_of(store, term)?));
+    }
+    for (part, _) in running_parts(store, signature, node)? {
+        if let Some(origin) = runtime_may_not_end_at(store, signature, info, part, next)? {
+            return Ok(Some(origin));
         }
     }
+    Ok(None)
+}
+
+/// Whether the node itself may not end: a mention of a global that may not
+/// end, or an `unbounded` loop, the only thing that drops the guarantee
+/// (`lang.md` 2.14). Either stands where it is written, so it comes before
+/// anything inside it.
+fn may_not_end_here(store: &TermStore, info: &CheckInfo, node: Term) -> Result<bool, CoreError> {
+    Ok(match node {
+        Term::Global(id) => global_may_not_end(info, id),
+        Term::Fix(id) => store.fix_data(id).ok_or(CoreError::BadId)?.unfold == Unfold::Opaque,
+        _ => false,
+    })
 }
 
 /// Where a node stands. A node the store does not hold is a fault of the
@@ -278,11 +174,6 @@ fn set(info: &mut CheckInfo, id: GlobalId, answer: bool) {
     if let Some(slot) = info.may_not_end.get_mut(position) {
         *slot = answer;
     }
-}
-
-/// A length as a `u32`. A run never makes more nodes than that.
-fn count(length: usize) -> u32 {
-    u32::try_from(length).unwrap_or(u32::MAX)
 }
 
 #[cfg(test)]

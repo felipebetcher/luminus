@@ -128,6 +128,85 @@ pub fn push_children(
     Ok(())
 }
 
+/// The parts of the node `node` that run where it runs, in the order they
+/// are written, each with whether it is held: a field of a value that is
+/// built, a constructor's or a tuple's, which a bare name of a definition
+/// stands in as a value and does not call (`lang.md` 2.15 and 4.7).
+///
+/// What a node computes when it runs is read, and not the types it is
+/// written with, the motive of a `match`, the hypotheses of a branch or the
+/// parameters of a constructor, which are erased. The arguments of any
+/// other call are all read, since which of them are erased is not written
+/// on the term. A function value runs its body where it is called, and the
+/// value form of a `const` is what runs (`lang.md` 2.15). A form of memory
+/// gives its parts that stand in code.
+pub fn running_parts(
+    store: &TermStore,
+    signature: &Signature,
+    node: Term,
+) -> Result<Vec<(TermId, bool)>, CoreError> {
+    let terms = |range, held: bool| store.terms(range).iter().map(move |&part| (part, held));
+    Ok(match node {
+        Term::Var(_)
+        | Term::Global(_)
+        | Term::TypeCon(_)
+        | Term::Ctor(_)
+        | Term::Meta(_)
+        | Term::Sort(..)
+        | Term::Nat(_)
+        | Term::Integer(..)
+        | Term::Str(_)
+        | Term::Decided(_)
+        | Term::Pi(..)
+        | Term::TupleTy(..)
+        | Term::Array(..) => Vec::new(),
+        Term::List(_, items) => terms(items, false).collect(),
+        Term::Repeat(_, item, _) => vec![(item, false)],
+        Term::Const(_, value) => vec![(value, false)],
+        Term::Lam(_, body) => vec![(body, false)],
+        Term::App(fun, args) => {
+            let mut parts = vec![(fun, false)];
+            match store.term(fun).ok_or(CoreError::BadId)? {
+                Term::Ctor(id) => {
+                    let ctor = signature.ctor(id).ok_or(CoreError::BadId)?;
+                    let decl = signature.type_con(ctor.type_con).ok_or(CoreError::BadId)?;
+                    let params = store.telescope(decl.params).ok_or(CoreError::BadId)?.len();
+                    parts.extend(terms(args, true).skip(params));
+                }
+                _ => parts.extend(terms(args, false)),
+            }
+            parts
+        }
+        Term::Let(id) => {
+            let data = store.let_data(id).ok_or(CoreError::BadId)?;
+            vec![(data.value, false), (data.body, false)]
+        }
+        Term::Tuple(_, fields) => terms(fields, true).collect(),
+        Term::Proj(base, _, _) => vec![(base, false)],
+        Term::Match(id) => {
+            let data = store.match_data(id).ok_or(CoreError::BadId)?;
+            let mut parts = vec![(data.scrutinee, false)];
+            parts.extend(
+                store
+                    .branches(data.branches)
+                    .iter()
+                    .map(|branch| (branch.body, false)),
+            );
+            parts.extend(data.default.map(|body| (body, false)));
+            parts
+        }
+        Term::Fix(id) => vec![(store.fix_data(id).ok_or(CoreError::BadId)?.body, false)],
+        Term::Form(id) => {
+            let form = store.form(id).ok_or(CoreError::BadId)?;
+            store
+                .form_code_parts(form)
+                .into_iter()
+                .map(|part| (part, false))
+                .collect()
+        }
+    })
+}
+
 /// How many variables a branch binds: the fields its constructor declares,
 /// or, for the branch of a tuple, the names the pattern wrote. A constructor
 /// the signature does not hold is `BadId`: read under the wrong number of

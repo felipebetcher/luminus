@@ -47,6 +47,38 @@ pub struct CheckInfo {
     pub positive_params: Vec<Vec<bool>>,
 }
 
+/// The least table over one group of globals, a cycle of forward
+/// declarations or one definition, for a fact that a member has when what
+/// its body mentions has it: what may not end (`lang.md` 2.8), an action
+/// (rule 6 of `lang.md` 1.3), an erased definition (`lang.md` 1.2), what
+/// never reduces (`lang.md` 2.15). A mention of a member that gains the fact
+/// may make another gain it, so each member that has not got it is read
+/// again, with the table as it stands, until a round changes nothing.
+///
+/// `settled` says of a member, by its place in the group, that it has the
+/// fact or never gets it, so it is not read again; `grows` reads one and
+/// says whether its answer grew. An answer only grows, so a round that
+/// changes something grows one answer at least, and the rounds end.
+pub(crate) fn close_over_group<T, E>(
+    table: &mut T,
+    members: usize,
+    settled: impl Fn(&T, usize) -> bool,
+    mut grows: impl FnMut(&mut T, usize) -> Result<bool, E>,
+) -> Result<(), E> {
+    loop {
+        let mut changed = false;
+        for at in 0..members {
+            if settled(table, at) {
+                continue;
+            }
+            changed = grows(table, at)? || changed;
+        }
+        if !changed {
+            return Ok(());
+        }
+    }
+}
+
 /// The three kinds of a definition (`lang.md` 1.2).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
 pub enum Kind {
