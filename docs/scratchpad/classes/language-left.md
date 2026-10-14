@@ -39,8 +39,7 @@ was refused or accepted wrongly is a test that passes, and
 
 | Piece | Where | After |
 |---|---|---|
-| S4, the front | `lus_elab` (the other files), `lus_core` for Tarjan | S1 there |
-| S3. One walk over the formation of a type | `lus_kernel`; `lus_core`, each written apart | S4 there |
+| S3. One walk over the formation of a type | `lus_kernel`; `lus_core`, each written apart | nothing |
 | S2, step 0: six changes that do not depend on each other | `std/`, `lus_core`, `lus_kernel`, `lus_backend` | S1 |
 | S2, step 1: `layout` | `std/`, `lus_core`, `lus_kernel`, `lus_backend`, `lang.md` | nothing |
 | S2, steps 2 to 6, in their order | `std/`, `lus_core`, `lus_decide`, `lus_kernel`, `lang.md` | step 1; each after the one before |
@@ -516,15 +515,15 @@ No change of the language. In each crate, in this order.
   for messages (`Fact::name`, `PairFact::name`) and `memory::gives_back`
   are written as strings the table of the library has; the access mend
   has now the limit of 64 nested mends the `Device` mend had.
-- **The front of the elaborator.**
-  1. The names a pattern binds are computed in six places, Tarjan's
-     components in three, a walk of the syntax tree by hand in ten, `as`
-     in three branches of `matching.rs` (about 430 lines together).
-  2. A statement whose value is one `+`, `-` or `/` has a path of its
-     own, and `*`, `%` and the others do not, by a comment the old
-     language left (about 60 lines).
-  3. Three tables say "this expression is bound already"; `loop_pass`
-     builds its states in three loops that differ by a tag.
+- **The front of the elaborator** is done (43c882ce to 3baacae0): the
+  names a pattern binds and one walk over the syntax with its scopes
+  (`lus_syntax/src/scope.rs`), one Tarjan (`lus_core/src/components.rs`),
+  `as` bound in one place, one table of what is bound in front of a
+  statement, the states of a loop in one loop. Every operator but `<` and
+  `==` that is the whole value of a binding takes its name (2.12). Left:
+  the backend's own Tarjan (`lower/instance.rs:644`); whether
+  `matching.rs` `as_on_as` is reachable; a label now hides only the body
+  in `function.rs` `mentions`, as 2.2 says.
 
 ### S5. The mechanisms that are missing
 
