@@ -46,7 +46,7 @@ use lus_core::term::{Binder, PiClass, SortClass, Term, Written};
 use lus_core::testing::Scope;
 use lus_core::value::{Env, Value};
 use lus_decide::omega::{Decision, decide};
-use lus_kernel::Why;
+use lus_kernel::{Refusal, Why};
 
 // ---- the two checkers side by side ----------------------------------------------
 
@@ -199,15 +199,37 @@ fn with_no_tracked(cx: &mut Cx, ty: TermId) -> TermId {
 }
 
 /// What the kernel says of the whole program: the reasons it refuses `id`
-/// for, or nothing.
+/// for, or nothing. The rest of the program is the fixture, which the
+/// kernel takes: a refusal of another global fails the test with that
+/// refusal, since the list kept for `id` would otherwise be empty and an
+/// empty list says no reason at all.
+#[track_caller]
 fn kernel_says(fm: &Fm, id: GlobalId) -> Result<(), Vec<Why>> {
     fm.run().map_err(|refusals| {
-        refusals
-            .iter()
-            .filter(|refusal| refusal.global == id)
-            .map(|refusal| refusal.why)
-            .collect()
+        let (of_id, others): (Vec<_>, Vec<_>) =
+            refusals.iter().partition(|refusal| refusal.global == id);
+        assert!(
+            others.is_empty(),
+            "the kernel refuses the fixture: {}",
+            named(fm, &others)
+        );
+        of_id.iter().map(|refusal| refusal.why).collect()
     })
+}
+
+/// Each refusal, with the name of the global it stops.
+fn named(fm: &Fm, refusals: &[&Refusal]) -> String {
+    let signature = &fm.c.b.signature;
+    let said: Vec<String> = refusals
+        .iter()
+        .map(|refusal| {
+            let name = signature
+                .global(refusal.global)
+                .map_or_else(|| "?".to_string(), |decl| fm.c.b.text(decl.name));
+            format!("`{name}`: {:?} at {:?}", refusal.why, refusal.origin)
+        })
+        .collect();
+    said.join(", ")
 }
 
 /// Both take the program, as `lang.md` asks.
@@ -1415,4 +1437,40 @@ fn a_token_held_at_a_part_comes_out_at_the_product_of_the_two_parts() {
     both_accept(lent(held(), v("q"), product(v("q"), held())));
     both_refuse(lent(held(), v("q"), product(held(), v("q"))), Why::Mismatch);
     both_refuse(lent(held(), v("q"), v("q")), Why::Mismatch);
+}
+
+// ---- the fixture -------------------------------------------------------------
+
+#[test]
+fn a_refusal_of_the_fixture_carries_its_reason() {
+    // A table of kinds that says `u64` runs, where its type says it is
+    // erased and it ends, is refused (`lang.md` 1.2). The kernel says so
+    // of `u64`, with that reason.
+    let mut fm = Fm::new();
+    let word =
+        fm.c.b
+            .signature
+            .builtins()
+            .u64_type
+            .expect("`u64` is known");
+    fm.set_kind(word, lus_core::check::Kind::Runs);
+    let refusals = fm.run().expect_err("the kernel refuses the table");
+    let said: Vec<(GlobalId, Why)> = refusals.iter().map(|r| (r.global, r.why)).collect();
+    assert_eq!(said, vec![(word, Why::Erased)]);
+}
+
+#[test]
+#[should_panic(expected = "the kernel refuses the fixture: `u64`: Erased")]
+fn a_refusal_of_the_fixture_is_not_read_as_a_refusal_with_no_reason() {
+    // What the kernel says of one definition is never an empty list of
+    // reasons: a refusal of a declaration it stands on is said as that.
+    let (mut fm, id) = forms::local(Local::Kept);
+    let word =
+        fm.c.b
+            .signature
+            .builtins()
+            .u64_type
+            .expect("`u64` is known");
+    fm.set_kind(word, lus_core::check::Kind::Runs);
+    let _ = kernel_says(&fm, id);
 }
