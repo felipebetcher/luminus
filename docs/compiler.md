@@ -358,7 +358,12 @@ function whenever a type or a call asks for one. So each construct asks the
 program what it needs where it writes its instructions: it asks a type its
 leaves, plans an extern, enters an instance it calls, and builds a lambda it
 meets as a function of its own while the one around it is open. An extern
-is planned before its arguments are lowered and written after them.
+is planned before its arguments are lowered and written after them: the
+plan declares the variants, symbols and entries of threads the call needs,
+so they come before what its arguments declare, and holds only their ids.
+A generic body that reads or matches on a binder its instance erases is an
+error of its own kind, LUS6008 where an argument of the instance is of
+class `0` and a defect where none is.
 
 Once every function is built, the facts that depend on the whole program are
 settled (`lower/facts`): whether a function returns and whether it may free,
@@ -371,7 +376,7 @@ the target.
 | `lower/instance` | The table of instances. An instance is keyed by its `Type` arguments, its families and its keys, and is lowered once. A definition that calls itself at a larger type is LUS6004 |
 | `lower/types` | A type as a key, with every variable of the caller folded into one placeholder |
 | `lower/erase` | Whether a binder, a field, a state or a definition exists at runtime: by its class and its size. A token is erased |
-| `lower/leaves` | The leaves of a type and its layout as a C struct. A type with no layout is LUS6002. `in_table` says whether a declared type has a layout, which `lus_cli` asks of every declaration (LUS6009) |
+| `lower/leaves` | The leaves of a type, its layout as a C struct, and what each leaf is as an address: three answers of one walk, which decides once which shapes have no layout. A type with no layout is LUS6002. `in_table` says whether a declared type has a layout, which `lus_cli` asks of every declaration (LUS6009) |
 | `lower/body` | The body of one instance, in one walk: a `match` is a switch, a `loop` a block and a jump, a lambda a function of its own, a tail call inside a recursion cycle a jump where both give back in place the same fields |
 | `lower/body/memory` | The cells of locals, the addresses of fields, the array literals, and a binder given back in place, which lives in the cell its caller hands over |
 | `lower/body/constant` | The value of a constant in read-only static data, lowered by the same walk into blocks of no function and read back from them |
@@ -400,8 +405,11 @@ as the C compiler of the target does. `abi` says how a struct crosses to C
 on each target.
 
 **Externs that are instructions.** An extern of the library is found by its
-qualified name and written in place. Every other extern reached at runtime
-is a C symbol that receives the leaves of its runtime arguments.
+qualified name and written in place. Its row takes as operands the binders
+that are in the program, in the order they are written, so a proof or a
+token added to an extern moves none; externs that lower alike, as `free`,
+`free_array` and `free_libc`, share a row. Every other extern reached at
+runtime is a C symbol that receives the leaves of its runtime arguments.
 
 | Library | Externs | What they become |
 |---|---|---|
