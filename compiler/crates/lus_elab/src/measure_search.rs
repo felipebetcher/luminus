@@ -36,7 +36,7 @@ use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, GlobalId, MetaId, Origin, TermId};
 use lus_core::term::Term;
 use lus_core::value::Value;
-use lus_syntax::ast::{BinOp, Branch, Expr, ExprId, PatId, Stmt, StmtId};
+use lus_syntax::ast::{BinOp, Branch, Expr, ExprId, NodeId, PatId, Stmt, StmtId};
 use lus_syntax::intern::Symbol;
 
 use crate::ctx::{Ctx, Position};
@@ -462,7 +462,7 @@ impl Walk<'_, '_> {
                 if let Some((lower, upper)) = self.less(scrutinee) {
                     let leaves = branches
                         .iter()
-                        .any(|branch| !self.calls_in_expr(branch.body, 0));
+                        .any(|branch| !self.calls_in(NodeId::Expr(branch.body)));
                     self.note(lower, upper, leaves);
                 }
                 self.walk_branches(&branches, next);
@@ -529,9 +529,10 @@ impl Walk<'_, '_> {
                         // branches after `else`, and the rest of the block.
                         let after_else = branches
                             .iter()
-                            .all(|branch| !self.calls_in_expr(branch.body, 0));
-                        let after_binding = rest.iter().all(|stmt| !self.calls_in_stmt(*stmt, 0))
-                            && !tail.is_some_and(|tail| self.calls_in_expr(tail, 0));
+                            .all(|branch| !self.calls_in(NodeId::Expr(branch.body)));
+                        let after_binding =
+                            rest.iter().all(|stmt| !self.calls_in(NodeId::Stmt(*stmt)))
+                                && !tail.is_some_and(|tail| self.calls_in(NodeId::Expr(tail)));
                         self.note(lower, upper, after_else || after_binding);
                     }
                     self.walk_branches(&branches, next);
@@ -609,119 +610,26 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// Whether an expression holds a call of the loop's name anywhere. A body
-    /// deeper than the walk goes counts as one, which only keeps a test out.
-    fn calls_in_expr(&self, expr: ExprId, depth: u32) -> bool {
-        if depth >= MAX_WALK {
-            return true;
-        }
-        let next = depth.saturating_add(1);
-        let ctx = self.ctx;
-        match ctx.expr(expr) {
-            Expr::Call { head, args } => {
-                // A `self` of a function or a loop inside counts too, which
-                // only keeps a test out.
-                if matches!(ctx.expr(head), Expr::Name(name) if Some(name.sym) == self.self_name)
-                    || matches!(ctx.expr(head), Expr::SelfFn)
-                {
-                    return true;
+    /// Whether a node holds a call of the loop's name anywhere. A `self` of
+    /// a function or a loop inside counts too, which only keeps a test out.
+    fn calls_in(&self, node: NodeId) -> bool {
+        let Some(ast) = self.ctx.ast() else {
+            return false;
+        };
+        let mut todo = vec![node];
+        while let Some(node) = todo.pop() {
+            if let NodeId::Expr(expr) = node
+                && let Expr::Call { head, .. } = *ast.expr(expr)
+                && match *ast.expr(head) {
+                    Expr::Name(name) => Some(name.sym) == self.self_name,
+                    Expr::SelfFn => true,
+                    _ => false,
                 }
-                self.calls_in_expr(head, next)
-                    || ctx
-                        .args(args)
-                        .iter()
-                        .any(|arg| self.calls_in_expr(arg.value, next))
+            {
+                return true;
             }
-            Expr::Tuple(elems) => ctx
-                .args(elems)
-                .iter()
-                .any(|arg| self.calls_in_expr(arg.value, next)),
-            Expr::Binary { lhs, rhs, .. } => {
-                self.calls_in_expr(lhs, next) || self.calls_in_expr(rhs, next)
-            }
-            Expr::Path { base, .. } => self.calls_in_expr(base, next),
-            Expr::Block { stmts, tail } => {
-                ctx.stmt_list(stmts)
-                    .iter()
-                    .any(|stmt| self.calls_in_stmt(*stmt, next))
-                    || tail.is_some_and(|tail| self.calls_in_expr(tail, next))
-            }
-            Expr::Lambda { body, .. } => self.calls_in_expr(body, next),
-            Expr::Match {
-                scrutinee,
-                branches,
-            } => {
-                self.calls_in_expr(scrutinee, next)
-                    || self
-                        .branches(branches)
-                        .iter()
-                        .any(|branch| self.calls_in_expr(branch.body, next))
-            }
-            Expr::Loop(id) => {
-                let Some(data) = ctx.ast().and_then(|ast| ast.loop_data(id)).copied() else {
-                    return false;
-                };
-                let states = ctx
-                    .ast()
-                    .map_or(Vec::new(), |ast| ast.loop_states(data.states).to_vec());
-                states
-                    .iter()
-                    .filter_map(|state| state.start)
-                    .any(|start| self.calls_in_expr(start, next))
-                    || self.calls_in_expr(data.body, next)
-            }
-            Expr::Function(id) => ctx
-                .function(id)
-                .and_then(|data| data.body)
-                .is_some_and(|body| self.calls_in_expr(body, next)),
-            Expr::Marked { inner, .. }
-            | Expr::Const(inner)
-            | Expr::Deref(inner)
-            | Expr::AddressOf(inner) => self.calls_in_expr(inner, next),
-            Expr::Index { base, index } => {
-                self.calls_in_expr(base, next) || self.calls_in_expr(index, next)
-            }
-            Expr::List(elems) => ctx
-                .ast()
-                .map_or(Vec::new(), |ast| ast.expr_list(elems).to_vec())
-                .iter()
-                .any(|elem| self.calls_in_expr(*elem, next)),
-            Expr::Repeat { value, count } => {
-                self.calls_in_expr(value, next) || self.calls_in_expr(count, next)
-            }
-            Expr::TypeDef(_)
-            | Expr::TupleType(_)
-            | Expr::Error
-            | Expr::Type
-            | Expr::SelfFn
-            | Expr::SelfType
-            | Expr::Hole
-            | Expr::Name(_)
-            | Expr::Ctor(_)
-            | Expr::Number(_)
-            | Expr::Negative(_)
-            | Expr::Given
-            | Expr::Str(_) => false,
+            todo.extend(ast.children(node));
         }
-    }
-
-    fn calls_in_stmt(&self, stmt: StmtId, depth: u32) -> bool {
-        let next = depth.saturating_add(1);
-        match self.ctx.stmt(stmt) {
-            Stmt::Let { value, exits, .. } => {
-                self.calls_in_expr(value, next)
-                    || exits.is_some_and(|range| {
-                        self.branches(range)
-                            .iter()
-                            .any(|branch| self.calls_in_expr(branch.body, next))
-                    })
-            }
-            Stmt::Def { value, .. } => value.is_some_and(|value| self.calls_in_expr(value, next)),
-            Stmt::Expr(expr) => self.calls_in_expr(expr, next),
-            Stmt::Write { target, value } => {
-                self.calls_in_expr(target, next) || self.calls_in_expr(value, next)
-            }
-            Stmt::Error | Stmt::Extern { .. } => false,
-        }
+        false
     }
 }

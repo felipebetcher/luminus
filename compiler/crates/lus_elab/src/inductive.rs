@@ -618,34 +618,27 @@ fn type_name(ctx: &mut Ctx, data: &TypeDefData, item: Option<ItemRef>) -> Name {
     }
 }
 
-/// Whether the constructors of a `type` write `Self` for it: a `type` nested
-/// in them has a `Self` of its own (`lang.md` 2.1).
+/// Whether the constructors of a `type` write `Self` for it, in the type of
+/// a field or in the result: a `type` nested in them has a `Self` of its own
+/// (`lang.md` 2.1).
 fn mentions_self_type(ast: &Ast, data: &TypeDefData) -> bool {
-    ast.ctors(data.ctors).iter().any(|ctor| {
-        ast.binders(ctor.fields)
-            .iter()
-            .any(|field| node_mentions_self_type(ast, NodeId::Expr(field.ty), 0))
-            || ctor
-                .ty
-                .is_some_and(|ty| node_mentions_self_type(ast, NodeId::Expr(ty), 0))
-    })
-}
-
-/// The walk of [`mentions_self_type`] on one node. The parser nests at most
-/// 256 levels, so the bound is never reached by a real file.
-fn node_mentions_self_type(ast: &Ast, node: NodeId, depth: u32) -> bool {
-    if depth >= 512 {
-        return false;
+    let mut todo = Vec::new();
+    for ctor in ast.ctors(data.ctors) {
+        let fields = ast.binders(ctor.fields).iter();
+        todo.extend(fields.map(|field| NodeId::Expr(field.ty)));
+        todo.extend(ctor.ty.map(NodeId::Expr));
     }
-    if let NodeId::Expr(expr) = node {
-        match ast.expr(expr) {
-            Expr::SelfType => return true,
-            Expr::TypeDef(_) => return false,
-            _ => {}
+    while let Some(node) = todo.pop() {
+        if let NodeId::Expr(expr) = node {
+            match ast.expr(expr) {
+                Expr::SelfType => return true,
+                Expr::TypeDef(_) => continue,
+                _ => {}
+            }
         }
+        todo.extend(ast.children(node));
     }
-    ast.children(node)
-        .any(|child| node_mentions_self_type(ast, child, depth.saturating_add(1)))
+    false
 }
 
 /// The global the self name stands for. A `type` that is the value of a

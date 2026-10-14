@@ -105,8 +105,10 @@ fn cycles(ast: &Ast, items: &mut [Item]) {
     let edges: Vec<Vec<usize>> = items
         .iter()
         .map(|item| {
-            let mut found = BTreeSet::new();
-            mentions(ast, NodeId::Stmt(item.definition), &by_name, &mut found);
+            let names = ast.bare_names(vec![NodeId::Stmt(item.definition)]);
+            let found: BTreeSet<usize> = names
+                .filter_map(|name| by_name.get(&name.sym).copied())
+                .collect();
             found.into_iter().collect()
         })
         .collect();
@@ -129,25 +131,6 @@ fn cycles(ast: &Ast, items: &mut [Item]) {
     }
     for (item, cycle) in items.iter_mut().zip(cycle_of) {
         item.cycle = cycle;
-    }
-}
-
-/// The items a node of the tree names, bare, anywhere under it.
-fn mentions(
-    ast: &Ast,
-    node: NodeId,
-    by_name: &BTreeMap<Symbol, usize>,
-    found: &mut BTreeSet<usize>,
-) {
-    let mut work = vec![node];
-    while let Some(node) = work.pop() {
-        if let NodeId::Expr(expr) = node
-            && let Expr::Name(name) = ast.expr(expr)
-            && let Some(at) = by_name.get(&name.sym)
-        {
-            found.insert(*at);
-        }
-        work.extend(ast.children(node));
     }
 }
 
@@ -203,7 +186,7 @@ fn labels_never_mentioned(
             }
             _ => continue,
         };
-        if names_anywhere(ast, scope, label.sym) {
+        if ast.bare_names(scope).any(|name| name.sym == label.sym) {
             continue;
         }
         let text = session.interner.get(label.sym).to_string();
@@ -220,20 +203,6 @@ fn labels_never_mentioned(
         );
     }
     found
-}
-
-/// Whether a bare name `sym` stands anywhere under the nodes.
-fn names_anywhere(ast: &Ast, mut work: Vec<NodeId>, sym: Symbol) -> bool {
-    while let Some(node) = work.pop() {
-        if let NodeId::Expr(expr) = node
-            && let Expr::Name(name) = ast.expr(expr)
-            && name.sym == sym
-        {
-            return true;
-        }
-        work.extend(ast.children(node));
-    }
-    false
 }
 
 /// Where an error of this phase sits: one top-level statement, and, for an

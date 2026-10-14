@@ -1071,42 +1071,34 @@ pub(crate) fn carried_tuple(
 /// `match`, the `else` of a binding with exits, and a loop in tail
 /// position. A block with no value is one itself.
 pub(crate) fn exit_leaves(ctx: &Ctx, body: ExprId) -> Vec<ExprId> {
+    tail_of(ctx, body).0
+}
+
+/// The same leaves, and the labels of the loops in tail position that the
+/// walk went into.
+fn tail_of(ctx: &Ctx, body: ExprId) -> (Vec<ExprId>, Vec<Symbol>) {
     let mut leaves = Vec::new();
+    let mut labels = Vec::new();
     let mut todo = vec![body];
     while let Some(expr) = todo.pop() {
         match ctx.expr(expr) {
-            Expr::Block { stmts, tail } => {
-                for stmt in ctx.stmt_list(stmts) {
-                    if let Stmt::Let {
-                        exits: Some(exits), ..
-                    } = ctx.stmt(stmt)
-                    {
-                        let bodies = ctx.ast().map_or(Vec::new(), |ast| {
-                            ast.branches(exits).iter().map(|one| one.body).collect()
-                        });
-                        todo.extend(bodies);
-                    }
-                }
-                match tail {
-                    Some(tail) => todo.push(tail),
-                    None => leaves.push(expr),
-                }
-            }
-            Expr::Match { branches, .. } => {
-                let bodies = ctx.ast().map_or(Vec::new(), |ast| {
-                    ast.branches(branches).iter().map(|one| one.body).collect()
-                });
-                todo.extend(bodies);
-            }
             Expr::Loop(id) => {
-                if let Some(data) = ctx.ast().and_then(|ast| ast.loop_data(id)) {
-                    todo.push(data.body);
+                if let Some(inner) = ctx.ast().and_then(|ast| ast.loop_data(id)) {
+                    labels.extend(inner.label.iter().map(|label| label.sym));
+                    todo.push(inner.body);
                 }
             }
+            Expr::Block { tail, .. } => {
+                if tail.is_none() {
+                    leaves.push(expr);
+                }
+                todo.extend(exit_leaves_step(ctx, expr));
+            }
+            Expr::Match { .. } => todo.extend(exit_leaves_step(ctx, expr)),
             _ => leaves.push(expr),
         }
     }
-    leaves
+    (leaves, labels)
 }
 
 /// A value in tail position of a loop with hidden states leaves the loop
@@ -1408,29 +1400,10 @@ fn hidden_of(ctx: &mut Ctx, level: Lvl) -> Option<(Vec<Carried>, Vec<Leaving>)> 
 /// expression in tail position that is no call of a loop's name. A loop
 /// with none never lets control past it (`lang.md` 2.14).
 fn has_exit(ctx: &Ctx, data: &LoopData) -> bool {
-    let mut labels: Vec<Symbol> = data.label.iter().map(|label| label.sym).collect();
-    let mut todo = vec![data.body];
-    let mut leaves = Vec::new();
-    while let Some(expr) = todo.pop() {
-        match ctx.expr(expr) {
-            // A loop in tail position leaves this one where it leaves, and
-            // its own name is called inside it.
-            Expr::Loop(id) => {
-                if let Some(inner) = ctx.ast().and_then(|ast| ast.loop_data(id)) {
-                    labels.extend(inner.label.iter().map(|label| label.sym));
-                    todo.push(inner.body);
-                }
-            }
-            Expr::Block { tail, .. } => {
-                if tail.is_none() {
-                    leaves.push(expr);
-                }
-                todo.extend(exit_leaves_step(ctx, expr));
-            }
-            Expr::Match { .. } => todo.extend(exit_leaves_step(ctx, expr)),
-            _ => leaves.push(expr),
-        }
-    }
+    // A loop in tail position leaves this one where it leaves, and its own
+    // name is called inside it.
+    let (leaves, mut labels) = tail_of(ctx, data.body);
+    labels.extend(data.label.iter().map(|label| label.sym));
     leaves.into_iter().any(|leaf| {
         let Expr::Call { head, .. } = ctx.expr(leaf) else {
             return true;

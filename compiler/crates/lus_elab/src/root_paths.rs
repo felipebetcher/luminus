@@ -11,7 +11,7 @@
 //! The walk holds its work in a `Vec` and not in the call stack, so a file
 //! nested as deep as the parser allows is read.
 
-use lus_syntax::ast::{Ast, Expr, ExprId, NodeId, Pat, PatId, Stmt, StmtId};
+use lus_syntax::ast::{Ast, Expr, ExprId, NodeId, Pat, Stmt, StmtId};
 use lus_syntax::intern::Symbol;
 
 /// One path whose head is a root name that nothing hides where it stands.
@@ -85,10 +85,6 @@ enum Task {
     Node(NodeId),
     /// Put a name in scope.
     Bind(Symbol),
-    /// Put every name a pattern binds in scope.
-    BindPattern(PatId),
-    /// Read the expressions a pattern holds, the indices of a path it writes.
-    PatternExprs(PatId),
     /// Leave a scope: keep the first names only.
     Reset(usize),
 }
@@ -108,183 +104,40 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
-    /// Walks one top-level statement in the scope set for it.
+    /// Walks one top-level statement in the scope set for it: each child of
+    /// a node with the names of the node it stands under in scope.
     fn statement(&mut self, stmt: StmtId) {
         let mut stack = vec![Task::Node(NodeId::Stmt(stmt))];
         while let Some(task) = stack.pop() {
-            match task {
-                Task::Node(node) => {
-                    let mut next = Vec::new();
-                    self.node(stmt, node, &mut next);
-                    stack.extend(next.into_iter().rev());
+            let node = match task {
+                Task::Node(node) => node,
+                Task::Bind(name) => {
+                    self.scope.push(name);
+                    continue;
                 }
-                Task::Bind(name) => self.scope.push(name),
-                Task::BindPattern(pat) => {
-                    let names = self.ast.pattern_names(pat);
-                    self.scope.extend(names.iter().map(|name| name.sym));
+                Task::Reset(len) => {
+                    self.scope.truncate(len);
+                    continue;
                 }
-                Task::PatternExprs(pat) => {
-                    let mut next = Vec::new();
-                    for index in pattern_exprs(self.ast, pat) {
-                        next.push(Task::Node(NodeId::Expr(index)));
-                    }
-                    stack.extend(next.into_iter().rev());
-                }
-                Task::Reset(len) => self.scope.truncate(len),
+            };
+            if let NodeId::Expr(expr) = node
+                && self.root_path(stmt, expr)
+            {
+                continue;
             }
-        }
-    }
-
-    /// What one node asks for, in the order it runs. A node that binds
-    /// nothing hands out its children.
-    fn node(&mut self, stmt: StmtId, node: NodeId, next: &mut Vec<Task>) {
-        let ast = self.ast;
-        let len = self.scope.len();
-        match node {
-            NodeId::Expr(expr) => {
-                if self.root_path(stmt, expr) {
-                    return;
-                }
-                self.expr(expr, next);
+            let scope = self.ast.scope(node);
+            let mut next = Vec::new();
+            let mut bound = 0;
+            for child in &scope.children {
+                let names = scope.names.get(bound..child.under).unwrap_or_default();
+                next.extend(names.iter().map(|name| Task::Bind(name.sym)));
+                bound = child.under;
+                next.push(Task::Node(child.node));
             }
-            NodeId::Stmt(inner) => match *ast.stmt(inner) {
-                // The names a binding takes are in scope after it, not in its
-                // own value (`lang.md` 2.7).
-                Stmt::Let {
-                    pat,
-                    ty,
-                    value,
-                    exits,
-                } => {
-                    push_opt(next, ty);
-                    next.push(Task::Node(NodeId::Expr(value)));
-                    if let Some(exits) = exits {
-                        for branch in ast.branches(exits) {
-                            next.push(Task::PatternExprs(branch.pat));
-                            next.push(Task::BindPattern(branch.pat));
-                            next.push(Task::Node(NodeId::Expr(branch.body)));
-                            next.push(Task::Reset(len));
-                        }
-                    }
-                    next.push(Task::PatternExprs(pat));
-                    next.push(Task::BindPattern(pat));
-                }
-                _ => children(ast, node, next),
-            },
-            _ => children(ast, node, next),
-        }
-    }
-
-    /// The forms that bind a name around what they hold, and every other
-    /// expression by its children.
-    fn expr(&mut self, expr: ExprId, next: &mut Vec<Task>) {
-        let ast = self.ast;
-        let len = self.scope.len();
-        match *ast.expr(expr) {
-            Expr::Block { stmts, tail } => {
-                for &stmt in ast.stmt_list(stmts) {
-                    next.push(Task::Node(NodeId::Stmt(stmt)));
-                }
-                push_opt(next, tail);
-                next.push(Task::Reset(len));
+            if bound > 0 {
+                next.push(Task::Reset(self.scope.len()));
             }
-            Expr::Function(id) => {
-                let Some(data) = ast.function(id) else {
-                    return;
-                };
-                for binder in ast.binders(data.params) {
-                    next.push(Task::Node(NodeId::Expr(binder.ty)));
-                    push_opt(next, binder.default);
-                    next.push(Task::Bind(binder.name.sym));
-                }
-                push_opt(next, data.result);
-                // A label is in scope in the body only, not in the parameters
-                // or the result (`lang.md` 2.9).
-                if let Some(label) = data.label {
-                    next.push(Task::Bind(label.sym));
-                }
-                push_opt(next, data.body);
-                next.push(Task::Reset(len));
-            }
-            Expr::TypeDef(id) => {
-                let Some(data) = ast.type_def(id) else {
-                    return;
-                };
-                for binder in ast.binders(data.params) {
-                    next.push(Task::Node(NodeId::Expr(binder.ty)));
-                    push_opt(next, binder.default);
-                    next.push(Task::Bind(binder.name.sym));
-                }
-                // A label is in scope in the constructors only, not in the
-                // parameters (`lang.md` 2.9).
-                if let Some(label) = data.label {
-                    next.push(Task::Bind(label.sym));
-                }
-                // The fields of one constructor are in scope in the later
-                // fields and in its type, and in no other constructor. The
-                // parameters are in scope in all of them.
-                let params = len
-                    .saturating_add(usize::from(data.label.is_some()))
-                    .saturating_add(ast.binders(data.params).len());
-                for ctor in ast.ctors(data.ctors) {
-                    for binder in ast.binders(ctor.fields) {
-                        next.push(Task::Node(NodeId::Expr(binder.ty)));
-                        push_opt(next, binder.default);
-                        next.push(Task::Bind(binder.name.sym));
-                    }
-                    push_opt(next, ctor.ty);
-                    next.push(Task::Reset(params));
-                }
-                next.push(Task::Reset(len));
-            }
-            Expr::TupleType(binders) => {
-                for binder in ast.binders(binders) {
-                    next.push(Task::Node(NodeId::Expr(binder.ty)));
-                    push_opt(next, binder.default);
-                    next.push(Task::Bind(binder.name.sym));
-                }
-                next.push(Task::Reset(len));
-            }
-            Expr::Lambda { params, body } => {
-                for param in ast.field_pats(params) {
-                    next.push(Task::PatternExprs(param.pat));
-                    next.push(Task::BindPattern(param.pat));
-                }
-                next.push(Task::Node(NodeId::Expr(body)));
-                next.push(Task::Reset(len));
-            }
-            Expr::Match {
-                scrutinee,
-                branches,
-            } => {
-                next.push(Task::Node(NodeId::Expr(scrutinee)));
-                for branch in ast.branches(branches) {
-                    next.push(Task::PatternExprs(branch.pat));
-                    next.push(Task::BindPattern(branch.pat));
-                    next.push(Task::Node(NodeId::Expr(branch.body)));
-                    next.push(Task::Reset(len));
-                }
-            }
-            Expr::Loop(id) => {
-                let Some(data) = ast.loop_data(id) else {
-                    return;
-                };
-                // The start of a state sees the states before it (`lang.md`
-                // 2.14).
-                for state in ast.loop_states(data.states) {
-                    push_opt(next, state.ty);
-                    push_opt(next, state.start);
-                    next.push(Task::Bind(state.name.sym));
-                }
-                // A label is in scope in the body only, not in the start
-                // values of the states (`lang.md` 2.9).
-                if let Some(label) = data.label {
-                    next.push(Task::Bind(label.sym));
-                }
-                next.push(Task::Node(NodeId::Expr(data.body)));
-                next.push(Task::Reset(len));
-            }
-            _ => children(ast, NodeId::Expr(expr), next),
+            stack.extend(next.into_iter().rev());
         }
     }
 
@@ -314,18 +167,6 @@ impl Walk<'_> {
         self.found.push(RootPath { stmt, parts, chain });
         true
     }
-}
-
-/// Adds a node for an expression that may be missing.
-fn push_opt(next: &mut Vec<Task>, expr: Option<ExprId>) {
-    if let Some(expr) = expr {
-        next.push(Task::Node(NodeId::Expr(expr)));
-    }
-}
-
-/// Every child of a node, in the order it was written.
-fn children(ast: &Ast, node: NodeId, next: &mut Vec<Task>) {
-    next.extend(ast.children(node).map(Task::Node));
 }
 
 /// The names of a path of names only, `a.b.c`, the head first, with the
@@ -382,21 +223,6 @@ fn top_pattern_names(ast: &Ast, stmt: StmtId) -> Vec<Symbol> {
             _ => None,
         })
         .collect()
-}
-
-/// The expressions a pattern holds: the indices of a path it writes through.
-fn pattern_exprs(ast: &Ast, pat: PatId) -> Vec<ExprId> {
-    let mut found = Vec::new();
-    let mut stack = vec![NodeId::Pat(pat)];
-    while let Some(node) = stack.pop() {
-        if let NodeId::Expr(expr) = node {
-            found.push(expr);
-            continue;
-        }
-        let below: Vec<NodeId> = ast.children(node).collect();
-        stack.extend(below.into_iter().rev());
-    }
-    found
 }
 
 #[cfg(test)]

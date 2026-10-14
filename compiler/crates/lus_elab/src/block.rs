@@ -2071,18 +2071,9 @@ fn created_local(ctx: &mut Ctx, stmt: StmtId) -> Elab<()> {
 
 /// Whether the rest of a block names the local.
 fn mentioned_after(ast: &Ast, name: Symbol, rest: &[StmtId], tail: Option<ExprId>) -> bool {
-    let mut todo: Vec<NodeId> = rest.iter().map(|&stmt| NodeId::Stmt(stmt)).collect();
-    todo.extend(tail.map(NodeId::Expr));
-    while let Some(node) = todo.pop() {
-        if let NodeId::Expr(expr) = node
-            && let Expr::Name(found) = *ast.expr(expr)
-            && found.sym == name
-        {
-            return true;
-        }
-        todo.extend(ast.children(node));
-    }
-    false
+    let mut nodes: Vec<NodeId> = rest.iter().map(|&stmt| NodeId::Stmt(stmt)).collect();
+    nodes.extend(tail.map(NodeId::Expr));
+    ast.bare_names(nodes).any(|found| found.sym == name)
 }
 
 /// A statement `e;`: its value is bound with no name around the rest of the

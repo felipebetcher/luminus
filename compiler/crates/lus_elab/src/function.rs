@@ -15,9 +15,9 @@ use lus_core::value::{Env, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
-use lus_syntax::ast::{Ast, Binder as AstBinder, Branch, CtorDecl, Expr, ExprId};
+use lus_syntax::ast::{Ast, Binder as AstBinder, Expr, ExprId};
 use lus_syntax::ast::{FunctionData, FunctionId};
-use lus_syntax::ast::{Mark as AstMark, NodeId, Stmt, StmtId};
+use lus_syntax::ast::{Mark as AstMark, NodeId, Stmt};
 use lus_syntax::intern::Symbol;
 
 use crate::ctx::{Ctx, Position, SelfFunction};
@@ -78,19 +78,6 @@ pub struct FunctionSignature {
     pub tracked: bool,
 }
 
-/// What a walk over the text of a signature looks for: a binder of a
-/// function, of a constructor or of a tuple type, by its bare name
-/// (`lang.md` 2.3 and 2.13).
-#[derive(Clone, Copy)]
-struct Looking(Symbol);
-
-impl Looking {
-    /// The name a binder hides when it takes it.
-    fn hidden_by(self) -> Symbol {
-        self.0
-    }
-}
-
 /// Which binders of a signature are implicit: the erased ones that a later
 /// binder's type or the result mentions, not hidden by another binder of that
 /// name (`lang.md` 2.3 and 2.13).
@@ -103,13 +90,13 @@ pub fn implicit_binders(ast: &Ast, binders: &[AstBinder], result: Option<ExprId>
         if !erased_head(ast, binder.ty) {
             continue;
         }
-        let looking = Looking(binder.name.sym);
+        let sym = binder.name.sym;
         let mut hidden = false;
         let mut used = false;
         for later in binders.iter().skip(at.saturating_add(1)) {
             // The type of a binder stands before that binder's own name, so a
             // binder of the same name hides the one above it only afterwards.
-            if mentions(ast, later.ty, looking, 0) {
+            if mentions(ast, later.ty, sym) {
                 used = true;
                 break;
             }
@@ -122,7 +109,7 @@ pub fn implicit_binders(ast: &Ast, binders: &[AstBinder], result: Option<ExprId>
             && !hidden
             && let Some(result) = result
         {
-            used = mentions(ast, result, looking, 0);
+            used = mentions(ast, result, sym);
         }
         if let Some(flag) = flags.get_mut(at) {
             *flag = used;
@@ -1198,45 +1185,35 @@ pub fn unit_type(ctx: &mut Ctx, expr: ExprId) -> Elab<TermId> {
 /// Whether a function calls itself: it has a label, or its body writes
 /// `self` outside any function or `loop` of its own (`lang.md` 2.1).
 pub fn calls_itself(ctx: &Ctx, data: &FunctionData, body: ExprId) -> bool {
-    data.label.is_some() || ctx.ast().is_some_and(|ast| mentions_self(ast, body, 0))
+    data.label.is_some() || ctx.ast().is_some_and(|ast| mentions_self(ast, body))
 }
 
 /// Whether `self` stands in an expression and means the function around it:
 /// a nested function with a body, and the body of a `loop`, bind a `self` of
 /// their own. The first values of a loop's state stand outside the loop.
-pub fn mentions_self(ast: &Ast, expr: ExprId, depth: u32) -> bool {
-    if depth >= MAX_WALK {
-        return false;
+fn mentions_self(ast: &Ast, expr: ExprId) -> bool {
+    let mut todo = vec![NodeId::Expr(expr)];
+    while let Some(node) = todo.pop() {
+        if let NodeId::Expr(at) = node {
+            match *ast.expr(at) {
+                Expr::SelfFn => return true,
+                Expr::Function(id) if ast.function(id).is_some_and(|data| data.body.is_some()) => {
+                    continue;
+                }
+                Expr::Loop(id) => {
+                    let Some(data) = ast.loop_data(id) else {
+                        continue;
+                    };
+                    let starts = ast.loop_states(data.states).iter();
+                    todo.extend(starts.filter_map(|state| state.start).map(NodeId::Expr));
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        todo.extend(ast.children(node));
     }
-    let next = depth.saturating_add(1);
-    match *ast.expr(expr) {
-        Expr::SelfFn => true,
-        Expr::Function(id) if ast.function(id).is_some_and(|data| data.body.is_some()) => false,
-        Expr::Loop(id) => ast.loop_data(id).is_some_and(|data| {
-            ast.loop_states(data.states).iter().any(|state| {
-                state
-                    .start
-                    .is_some_and(|start| mentions_self(ast, start, next))
-            })
-        }),
-        _ => ast
-            .children(NodeId::Expr(expr))
-            .any(|child| node_mentions_self(ast, child, next)),
-    }
-}
-
-/// The same walk on a node that may be no expression: a statement, a
-/// pattern, an argument, a branch.
-fn node_mentions_self(ast: &Ast, node: NodeId, depth: u32) -> bool {
-    if depth >= MAX_WALK {
-        return false;
-    }
-    match node {
-        NodeId::Expr(expr) => mentions_self(ast, expr, depth),
-        _ => ast
-            .children(node)
-            .any(|child| node_mentions_self(ast, child, depth.saturating_add(1))),
-    }
+    false
 }
 
 /// The global the self name of a top-level definition stands for. A definition
@@ -1267,220 +1244,24 @@ fn self_global(ctx: &mut Ctx, pi: TermId) -> Elab<GlobalId> {
 
 // ---- the text of a signature ------------------------------------------------
 
-/// Whether what is looked for occurs in the text of an expression, with
-/// every binding form of the language hiding it inside its own scope.
-fn mentions(ast: &Ast, expr: ExprId, looking: Looking, depth: u32) -> bool {
-    if depth >= MAX_WALK {
-        return false;
-    }
-    let next = depth.saturating_add(1);
-    let sym = looking.hidden_by();
-    match *ast.expr(expr) {
-        Expr::Name(name) => name.sym == sym,
-        Expr::Path { base, .. } => mentions(ast, base, looking, next),
-        Expr::Marked { inner, .. }
-        | Expr::Const(inner)
-        | Expr::Deref(inner)
-        | Expr::AddressOf(inner) => mentions(ast, inner, looking, next),
-        Expr::Index { base, index } => {
-            mentions(ast, base, looking, next) || mentions(ast, index, looking, next)
-        }
-        Expr::Call { head, args } => {
-            mentions(ast, head, looking, next)
-                || ast
-                    .args(args)
-                    .iter()
-                    .any(|arg| mentions(ast, arg.value, looking, next))
-        }
-        Expr::Tuple(elems) => ast
-            .args(elems)
-            .iter()
-            .any(|arg| mentions(ast, arg.value, looking, next)),
-        Expr::List(elems) => ast
-            .expr_list(elems)
-            .iter()
-            .any(|elem| mentions(ast, *elem, looking, next)),
-        Expr::Repeat { value, count } => {
-            mentions(ast, value, looking, next) || mentions(ast, count, looking, next)
-        }
-        Expr::Binary { lhs, rhs, .. } => {
-            mentions(ast, lhs, looking, next) || mentions(ast, rhs, looking, next)
-        }
-        Expr::Block { stmts, tail } => match statements(ast, ast.stmt_list(stmts), looking, next) {
-            Scan::Found => true,
-            Scan::Hidden => false,
-            Scan::Nothing => tail.is_some_and(|tail| mentions(ast, tail, looking, next)),
-        },
-        Expr::Lambda { params, body } => {
-            !ast.field_pats(params)
-                .iter()
-                .any(|param| ast.pattern_binds(param.pat, sym))
-                && mentions(ast, body, looking, next)
-        }
-        Expr::Match {
-            scrutinee,
-            branches,
-        } => {
-            mentions(ast, scrutinee, looking, next)
-                || ast
-                    .branches(branches)
-                    .iter()
-                    .any(|branch| branch_mentions(ast, branch, looking, next))
-        }
-        Expr::Function(id) => {
-            let Some(data) = ast.function(id) else {
-                return false;
-            };
-            if data.label.map(|name| name.sym) == Some(sym) {
-                return false;
-            }
-            match binders_mention(ast, ast.binders(data.params), looking, next) {
-                Scan::Found => return true,
-                Scan::Hidden => return false,
-                Scan::Nothing => {}
-            }
-            data.result
-                .is_some_and(|result| mentions(ast, result, looking, next))
-                || data
-                    .body
-                    .is_some_and(|body| mentions(ast, body, looking, next))
-        }
-        Expr::TupleType(binders) => {
-            binders_mention(ast, ast.binders(binders), looking, next) == Scan::Found
-        }
-        Expr::TypeDef(id) => {
-            let Some(data) = ast.type_def(id) else {
-                return false;
-            };
-            if data.label.map(|name| name.sym) == Some(sym) {
-                return false;
-            }
-            match binders_mention(ast, ast.binders(data.params), looking, next) {
-                Scan::Found => return true,
-                Scan::Hidden => return false,
-                Scan::Nothing => {}
-            }
-            ast.ctors(data.ctors)
-                .iter()
-                .any(|ctor| ctor_mentions(ast, ctor, looking, next))
-        }
-        Expr::Loop(id) => {
-            let Some(data) = ast.loop_data(id) else {
-                return false;
-            };
-            let mut hidden = data.label.map(|name| name.sym) == Some(sym);
-            for state in ast.loop_states(data.states) {
-                if !hidden
-                    && (state.ty.is_some_and(|ty| mentions(ast, ty, looking, next))
-                        || state
-                            .start
-                            .is_some_and(|start| mentions(ast, start, looking, next)))
-                {
-                    return true;
-                }
-                if state.name.sym == sym {
-                    hidden = true;
-                }
-            }
-            !hidden && mentions(ast, data.body, looking, next)
-        }
-        Expr::Error
-        | Expr::Type
-        | Expr::SelfFn
-        | Expr::SelfType
-        | Expr::Hole
-        | Expr::Ctor(_)
-        | Expr::Number(_)
-        | Expr::Negative(_)
-        | Expr::Given
-        | Expr::Str(_) => false,
-    }
-}
-
-/// What a walk over a list of binders or statements found: the name, a
-/// binder that hides it from there on, or neither.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Scan {
-    /// The name occurs.
-    Found,
-    /// A binder of the same name hides it from what follows.
-    Hidden,
-    /// Neither.
-    Nothing,
-}
-
-/// The binders of a signature, left to right: the type and the default of a
-/// binder stand before its own name, which hides the one looked for from
-/// there on.
-fn binders_mention(ast: &Ast, binders: &[AstBinder], looking: Looking, depth: u32) -> Scan {
-    let sym = looking.hidden_by();
-    for binder in binders {
-        if mentions(ast, binder.ty, looking, depth)
-            || binder
-                .default
-                .is_some_and(|default| mentions(ast, default, looking, depth))
+/// Whether the bare name occurs in the text of an expression, with every
+/// binding form of the language hiding it inside its own scope (`lang.md`
+/// 2.3 and 2.13).
+fn mentions(ast: &Ast, expr: ExprId, sym: Symbol) -> bool {
+    let mut todo = vec![NodeId::Expr(expr)];
+    while let Some(node) = todo.pop() {
+        if let NodeId::Expr(at) = node
+            && let Expr::Name(name) = *ast.expr(at)
+            && name.sym == sym
         {
-            return Scan::Found;
+            return true;
         }
-        if binder.name.sym == sym {
-            return Scan::Hidden;
-        }
+        let scope = ast.scope(node);
+        let seen = scope.children.iter().filter(|child| {
+            let names = scope.names_over(child);
+            !names.iter().any(|name| name.sym == sym)
+        });
+        todo.extend(seen.map(|child| child.node));
     }
-    Scan::Nothing
-}
-
-/// The statements of a block, where a binding hides the name from there on.
-fn statements(ast: &Ast, stmts: &[StmtId], looking: Looking, depth: u32) -> Scan {
-    let sym = looking.hidden_by();
-    for stmt in stmts {
-        match *ast.stmt(*stmt) {
-            Stmt::Let {
-                pat,
-                ty,
-                value,
-                exits,
-            } => {
-                if ty.is_some_and(|ty| mentions(ast, ty, looking, depth))
-                    || mentions(ast, value, looking, depth)
-                {
-                    return Scan::Found;
-                }
-                if let Some(branches) = exits
-                    && ast
-                        .branches(branches)
-                        .iter()
-                        .any(|branch| branch_mentions(ast, branch, looking, depth))
-                {
-                    return Scan::Found;
-                }
-                if ast.pattern_binds(pat, sym) {
-                    return Scan::Hidden;
-                }
-            }
-            Stmt::Write { target, value }
-                if mentions(ast, target, looking, depth)
-                    || mentions(ast, value, looking, depth) =>
-            {
-                return Scan::Found;
-            }
-            Stmt::Expr(value) if mentions(ast, value, looking, depth) => return Scan::Found,
-            _ => {}
-        }
-    }
-    Scan::Nothing
-}
-
-/// One branch: its pattern hides the names it binds from its body.
-fn branch_mentions(ast: &Ast, branch: &Branch, looking: Looking, depth: u32) -> bool {
-    !ast.pattern_binds(branch.pat, looking.hidden_by())
-        && mentions(ast, branch.body, looking, depth)
-}
-
-/// One constructor of a `type`: its fields and its result.
-fn ctor_mentions(ast: &Ast, ctor: &CtorDecl, looking: Looking, depth: u32) -> bool {
-    match binders_mention(ast, ast.binders(ctor.fields), looking, depth) {
-        Scan::Found => true,
-        Scan::Hidden => false,
-        Scan::Nothing => ctor.ty.is_some_and(|ty| mentions(ast, ty, looking, depth)),
-    }
+    false
 }
