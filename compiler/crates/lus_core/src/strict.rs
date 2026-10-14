@@ -70,9 +70,6 @@ pub enum Stuck {
     MayNotEnd(GlobalId),
     /// An `unbounded` loop.
     Unbounded(FixId),
-    /// A function whose type says it writes: it needs a cell, which no
-    /// closed term has.
-    Cell(GlobalId),
     /// An unknown the elaborator did not solve.
     Meta(MetaId),
     /// An operation of `machine.lus` on literals that what it owes does not
@@ -547,7 +544,7 @@ impl<'c, 's> Run<'c, 's> {
 
     /// Whether a binder of the type `ty` is erased, when the type as it is
     /// written says so: a sort, a former whose class is written, a function
-    /// type written `0` or with a `mut` parameter, a tuple type with a class
+    /// type written `0` or `tracked`, a tuple type with a class
     /// written or with a field that runs, or a global alone. Anything else
     /// is `None` and is evaluated. The answer is the one `class_of` gives:
     /// a class read off the head does not look at the arguments.
@@ -605,7 +602,6 @@ impl<'c, 's> Run<'c, 's> {
                 _ => Ok(None),
             },
             Term::Pi(_, _, PiClass::Zero | PiClass::Tracked) => Ok(Some(true)),
-            Term::Pi(_, _, PiClass::Runs) => Ok(Some(false)),
             Term::TupleTy(_, Some(class)) => Ok(Some(!class.in_program())),
             Term::TupleTy(telescope, None) => {
                 let binders = store.telescope(telescope).ok_or(CoreError::BadId)?.to_vec();
@@ -1172,7 +1168,7 @@ impl<'c, 's> Run<'c, 's> {
         }
         let decl = *self.cx.signature().global(id).ok_or(CoreError::BadId)?;
         let ty = self.global_type(id)?;
-        let Value::Pi(_, class) = &ty else {
+        let Value::Pi(..) = &ty else {
             return Err(Stop::Core(CoreError::Malformed));
         };
         if self.erased_global(id, &ty)? {
@@ -1189,9 +1185,6 @@ impl<'c, 's> Run<'c, 's> {
                 Value::Rigid(Head::Global(id), Vec::new()),
                 values,
             )?));
-        }
-        if *class == PiClass::Runs {
-            return Err(Stop::Stuck(Stuck::Cell(id)));
         }
         if self.may_not_end(id)? {
             return Err(Stop::Stuck(Stuck::MayNotEnd(id)));

@@ -542,7 +542,6 @@ fn by_type_written(cx: &Cx, ty: TermId, zero: bool) -> Result<ByType, CoreError>
                     PiClass::Tracked => {
                         return Ok(ByType::Erased(cause_at(cx, term, ty, A_ZERO_RESULT)));
                     }
-                    PiClass::Runs => return Ok(ByType::Runs),
                     PiClass::Computed => {}
                 }
                 took = takes;

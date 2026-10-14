@@ -531,13 +531,10 @@ impl<'a> Printer<'a> {
                 self.out.push_str("Type");
             }
             Term::Pi(telescope, result, class) => {
-                // A function type with a `mut` parameter runs because of that
-                // parameter, which is written, so only `0` and `tracked` are
-                // written here.
                 let prefix = match class {
                     PiClass::Zero => "0 function ",
                     PiClass::Tracked => "tracked function ",
-                    PiClass::Computed | PiClass::Runs => "function ",
+                    PiClass::Computed => "function ",
                 };
                 let bound = self.telescope(telescope, prefix, next);
                 self.out.push_str(" -> ");

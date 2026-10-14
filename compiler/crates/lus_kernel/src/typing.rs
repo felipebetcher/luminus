@@ -412,11 +412,6 @@ fn type_of_term(
             Ok(Value::new(ValueKind::Sort(upper, SortClass::Any)))
         }
         Term::Pi(telescope, body, class) => {
-            // A function type has one of three kinds, and none is stated
-            // by a parameter (`lang.md` 2.5).
-            if class == PiClass::Runs {
-                return Err(kernel.refuse(at, Why::Malformed));
-            }
             // The type of a binder may speak of the binders before it, and
             // an erased function holds each of them at `0`: a call through
             // one is a term there (`lang.md` 1.2, rule 6 of 1.3). So the
@@ -1175,7 +1170,7 @@ fn app_type(
     // given for its value, as the evidence is read.
     let at_site = hole.and_then(|id| match store.decided(id).map(|data| data.goal) {
         Some(goal) => match store.term(goal) {
-            Some(Term::Pi(_, body, class)) if class != PiClass::Runs => Some((goal, body)),
+            Some(Term::Pi(_, body, _)) => Some((goal, body)),
             _ => None,
         },
         None => None,

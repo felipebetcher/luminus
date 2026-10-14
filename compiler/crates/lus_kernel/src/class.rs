@@ -399,7 +399,6 @@ fn by_type(kernel: &mut Kernel, ty: &Value) -> Result<ByType, Refusal> {
             // class `0`.
             PiClass::Tracked if function => return Ok(ByType::Known(Kind::Erased)),
             PiClass::Tracked => return Ok(ByType::Known(Kind::Tracked)),
-            PiClass::Runs => return Ok(ByType::Known(Kind::Runs)),
             PiClass::Computed => {}
         }
         let once = walk.takes_once(&cx, telescope)?;
@@ -883,7 +882,6 @@ impl Walk<'_, '_> {
         match class {
             PiClass::Zero => Ok(Kind::Erased),
             PiClass::Tracked => Ok(Kind::Tracked),
-            PiClass::Runs => Ok(Kind::Runs),
             PiClass::Computed => {
                 let (inner, vars) = open_binders(self.kernel, cx, telescope)?;
                 let result = open(self.kernel, closure, &vars, Origin::CHECKER)?;

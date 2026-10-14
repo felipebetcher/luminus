@@ -7,8 +7,7 @@
 //!
 //! - A sort is `0`: a type never exists at runtime.
 //! - A function type is `0` when it is written `0 function` or `tracked
-//!   function`, `*` when it has a `mut` parameter, and otherwise `0` when its
-//!   result is of class `0` or a sort and no binder is declared used once,
+//!   function`, and otherwise `0` when its result is of class `0` or a sort and no binder is declared used once,
 //!   and `*` when it is not: a function value that runs is a code address
 //!   (`lang.md` 1.2).
 //! - A tuple type is the class written in front of it, or the class its
@@ -878,7 +877,6 @@ impl<'a, 'f> Walk<'a, 'f> {
             // A tracked function emits no code, so nothing of it is in the
             // program, as nothing of an erased one is (`lang.md` 2.5).
             PiClass::Zero | PiClass::Tracked => return Ok(Sym::zero()),
-            PiClass::Runs => return Ok(Sym::constant(Class4::Many)),
             PiClass::Computed => {}
         }
         let binders = self

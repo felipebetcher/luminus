@@ -656,7 +656,7 @@ fn function_type_again(
     }
     let callee = match class {
         PiClass::Zero => Callee::Erased,
-        PiClass::Runs | PiClass::Tracked => Callee::Runtime,
+        PiClass::Tracked => Callee::Runtime,
         PiClass::Computed => {
             let result_ty = ctx.eval_in(&env, result)?;
             match class_of(ctx.cx(), Locals::Types(&types), &result_ty)? {
