@@ -270,12 +270,11 @@ pub(crate) fn diagnostic(
         .with_data("definition", Data::str(global_name(*definition)))
         .with_data("argument", Data::str(argument.clone()))
         .with_data("binder", Data::str(binder.clone())),
-        LowerError::NotBuilt { origin, what } => Diagnostic::new(
-            code,
-            at(*origin),
-            format!("this compiler cannot check this yet: {what}"),
-        )
-        .with_data("what", Data::str(*what)),
+        // The title of the code says that this compiler cannot check it
+        // yet; the message names what, so it is not said twice.
+        LowerError::NotBuilt { origin, what } => {
+            Diagnostic::new(code, at(*origin), *what).with_data("what", Data::str(*what))
+        }
         LowerError::TooDeep { origin } => Diagnostic::new(
             code,
             at(*origin),
