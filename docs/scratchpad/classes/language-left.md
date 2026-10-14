@@ -205,6 +205,10 @@ cure. None is built by itself.
 - **2.10, 4.2.** A cell freed while it holds a value used once is LUS3002,
   not LUS4006: `mut cell.deref = .Rec(item = 1, t = t); memory.free(at = cell);`
 
+- **4.6, the table of facts.** The checker states `offset_of_offset` and
+  `cell_of_offset` where it cuts, and never `offset_whole`, which the
+  table of `lang.md` names (`moves.rs`). Read.
+
 ## E4. `lus_elab`: declarations and patterns
 
 - **2.3.** `Guarded(P = Q)`, a type parameter written by name and the
@@ -234,6 +238,10 @@ cure. None is built by itself.
 
 ## C. `lus_core`
 
+- **3.3.** The types whose layout is known by name differ: the kernel's
+  `table::table` has `array`, `str_type` and `unaligned`, the core's
+  `nosize::in_table` has none of them (it reads `Unaligned(T)` by a rule
+  of its own). Read. With S3 or S2, step 1.
 - **5, 3.1.** The layout of the core reads neither `Thread` nor a function
   type, which are atoms of 3.1, where `lang.md` 5 and the backend give each
   one word. Read. With S2, step 1.
@@ -435,10 +443,10 @@ No dependency. Each is a deletion and a change of tests.
   literal, two forms. About 97 mentions in the core, 60 lines in the
   kernel, 16 arms in the elaborator, 15 lines in the backend.
   `lus_elab/src/literal.rs:98` is the one maker. After the builtins above.
-- **Built by nothing, or read by nothing**: `PiClass::Runs` and
-  `Stuck::Cell` ("a function type with a `mut` parameter"),
-  `CheckCode::NotBuiltYet`, `Why::NotBuilt`, `Builtins::ptr`; the fields
-  `leak`, `offset_whole`, `array_eq` and `wf_lex` of `Builtins`;
+- **Built by nothing, or read by nothing**: gone (d693f376, d519407f),
+  but `array_eq`, which `cast_cells` of `moves.rs` reads, and
+  `offset_whole`, which goes with the field of `Builtins` and comes back
+  with the mechanism (E3);
   in the kernel, nothing: what was dead went with 13e8d5dd, and
   `lib::former_mentions` and two methods of the cache are read by tests
   that measure.
@@ -460,8 +468,6 @@ No dependency. Each is a deletion and a change of tests.
   backend set `u64_type` with comments of the old integers. No test checks
   that each row of the backend's table names an extern `std/` declares;
   that is how `Widen` and `Narrow` outlived the library.
-- **Stale text**: "a function type with a `mut` parameter" in four files
-  of the core.
 - **The documents.** No `Ptr`, twin, `Place` or lend of the old language
   is left in `lang.md`, `rationale.md`, `std/` or `examples/` but as
   history: the retired rows of `lang.md` section 8 and two entries of
