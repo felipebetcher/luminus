@@ -1526,13 +1526,12 @@ impl Rows {
         let reference = b.declare("Ref", reference_ty);
         qualified.insert(reference, "memory.Ref".to_string());
         // The checker gives a size to the declared types it knows by name,
-        // and `Integer` stands here as the one integer type it knows. It
-        // knows one more type that is applied to another, and `Unaligned`
-        // stands here as that one.
+        // and `Integer` stands here as the one integer type it knows.
+        // `Unaligned(T)` has a size when `T` has one (`lang.md` 3.3).
         let builtins = b.signature.builtins_mut();
         builtins.u64_type = Some(former);
         builtins.ref_type = Some(reference);
-        builtins.ptr = Some(unaligned);
+        builtins.unaligned = Some(unaligned);
         let levels = b.level_graph();
         let cx = b.take_cx();
         let values = terms

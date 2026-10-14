@@ -126,7 +126,6 @@ fn the_names_the_checker_knows_are_found_in_the_library() {
             ("Acc", builtins.acc_type.is_some()),
             ("acc", builtins.acc.is_some()),
             ("wf_nat", builtins.wf_nat.is_some()),
-            ("wf_lex", builtins.wf_lex.is_some()),
             ("Lex", builtins.lex.is_some()),
             ("Lt", builtins.lt.is_some()),
             ("Str", builtins.str_type.is_some()),

@@ -1296,7 +1296,6 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         // 2.14).
         ("std.prelude", "Acc", Builtin::Type(id)) => builtins.acc_type = Some(id),
         ("std.prelude", "wf_nat", Builtin::Global(id)) => builtins.wf_nat = Some(id),
-        ("std.prelude", "wf_lex", Builtin::Global(id)) => builtins.wf_lex = Some(id),
         ("std.machine", "u64", Builtin::Global(id)) => builtins.u64_type = Some(id),
         // The one former of the integer types and the types of its two
         // keys (`lang.md` 2.11), and `Int`, which a literal may be.
@@ -1406,7 +1405,6 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.memory", "cell_of_offset", Builtin::Global(id)) => {
             builtins.cell_of_offset = Some(id);
         }
-        ("std.memory", "offset_whole", Builtin::Global(id)) => builtins.offset_whole = Some(id),
         // The moves of the checker, and the facts it states of the tokens it
         // holds (`lang.md` 4.6).
         ("std.memory", "forget", Builtin::Global(id)) => builtins.forget = Some(id),
@@ -1421,7 +1419,6 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.memory", "as_array", Builtin::Global(id)) => builtins.as_array = Some(id),
         ("std.memory", "freeze", Builtin::Global(id)) => builtins.freeze = Some(id),
         ("std.memory", "thaw", Builtin::Global(id)) => builtins.thaw = Some(id),
-        ("std.memory", "leak", Builtin::Global(id)) => builtins.leak = Some(id),
         ("std.memory", "split_alloc", Builtin::Global(id)) => builtins.split_alloc = Some(id),
         ("std.memory", "join_alloc", Builtin::Global(id)) => builtins.join_alloc = Some(id),
         ("std.device", "Device", Builtin::Global(id)) => builtins.device = Some(id),

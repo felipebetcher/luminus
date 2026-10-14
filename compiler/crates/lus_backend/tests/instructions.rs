@@ -1553,11 +1553,9 @@ impl Threads {
         let thread = hand.b.declare("Thread", ty);
         hand.names.insert(thread, "threads.Thread".to_string());
         // The checker reads the size of a declared type off the names it
-        // knows (`lang.md` 3.3), and it has no name for `Thread`. It has one
-        // for a declared type of one word that is an address, and the
-        // fixture says `Thread` there, so that a field of that type is in
-        // the program.
-        hand.b.signature.builtins_mut().ptr = Some(thread);
+        // knows (`lang.md` 3.3): `Thread` is one word, so a field of that
+        // type is in the program.
+        hand.b.signature.builtins_mut().thread = Some(thread);
 
         // spawn: function (
         //     S: Type,
