@@ -6,15 +6,9 @@
 //!
 //! The library is the one of `std/` at the root of the repository.
 
-mod memory_lib;
+mod std_lib;
 
-use memory_lib::{Out, run_over};
-
-const PRELUDE: &str = include_str!("../../../../std/prelude.lus");
-const MACHINE: &str = include_str!("../../../../std/machine.lus");
-const MEMORY: &str = include_str!("../../../../std/memory.lus");
-const EFFECTS: &str = include_str!("../../../../std/effects.lus");
-const BYTES: &str = include_str!("../../../../std/bytes.lus");
+use std_lib::{Out, run_main};
 
 /// The names of the library a test writes bare, and the types of the tests:
 /// one with padding, one with a proof, one with a token, one with a tag,
@@ -33,16 +27,7 @@ pub Checked = type { pub Sure(n: u8, small: Lt(nat(n), 10)), pub Not, };
 ";
 
 fn run(text: &str) -> Out {
-    run_over(
-        &[
-            ("lib/prelude.lus", PRELUDE),
-            ("lib/machine.lus", MACHINE),
-            ("lib/memory.lus", MEMORY),
-            ("lib/effects.lus", EFFECTS),
-            ("lib/bytes.lus", BYTES),
-        ],
-        &format!("{NAMES}{text}"),
-    )
+    run_main(&format!("{NAMES}{text}"))
 }
 
 /// A definition whose result is `Valid(ty, list)`, proved by a hole.

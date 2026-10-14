@@ -12,9 +12,9 @@
 //! Where the kernel refuses a program here that the elaborator and the
 //! passes over the core accept, what it says is written beside it.
 
-mod memory_lib;
+mod std_lib;
 
-use memory_lib::{Out, accepted_but, refused};
+use std_lib::{Out, accepted_but, refused};
 
 const FILE: &str = "elab_tokens_cases";
 
@@ -98,7 +98,8 @@ fn a_read_whose_address_is_a_match_reads_the_content_each_case_has() {
         &["Mismatch at ``"],
     );
     assert!(
-        out.dump.contains("Init(u64, match is_second"),
+        out.dump
+            .contains("Init(Integer(Unsigned, W64), match is_second"),
         "{}",
         out.dump
     );

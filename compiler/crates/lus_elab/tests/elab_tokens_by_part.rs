@@ -4,9 +4,9 @@
 //! one call take a half each, and parts of one address are joined when
 //! more is asked.
 
-mod memory_lib;
+mod std_lib;
 
-use memory_lib::{Out, accepted, accepted_but, refused};
+use std_lib::{Out, accepted, accepted_but, refused};
 
 const FILE: &str = "elab_tokens_by_part";
 
@@ -111,7 +111,7 @@ fn a_request_of_any_part_takes_all_the_parts_that_are_held() {
     );
     assert!(
         out.dump
-            .contains("join_part(u64, p, Init(u64, x), 1/4, 1/2,"),
+            .contains("join_part(u64, p, Init(u64, x), 1/2, 1/4,"),
         "{}",
         out.dump
     );

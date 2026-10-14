@@ -3,9 +3,9 @@
 //! the length is read off the list and decided with the facts in scope, and
 //! a length that is not decided is the error of 3.1 with its counterexample.
 
-mod memory_lib;
+mod std_lib;
 
-use memory_lib::{Out, accepted_but, refused};
+use std_lib::{Out, accepted_but, refused};
 
 const FILE: &str = "elab_content_length";
 

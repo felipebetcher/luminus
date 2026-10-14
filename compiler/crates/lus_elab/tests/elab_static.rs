@@ -4,9 +4,9 @@
 //! `main` from its first statement, whole, with the content the cell starts
 //! with. `main` may leave that access, and nothing else may.
 
-mod memory_lib;
+mod std_lib;
 
-use memory_lib::{Out, accepted_but, refused};
+use std_lib::{Out, accepted_but, refused};
 
 const FILE: &str = "elab_static";
 
@@ -124,8 +124,9 @@ fn two_cells_are_two_addresses() {
         out.dump
     );
     assert!(
-        out.dump
-            .contains("read(u64, right, Init(u64, 0), 1, Full(u64, 0, _), the access to `right`)"),
+        out.dump.contains(
+            "read(u64, right, Init(u64, 0), 1, Full(u64, 0, _), the access to `right`'1)"
+        ),
         "{}",
         out.dump
     );

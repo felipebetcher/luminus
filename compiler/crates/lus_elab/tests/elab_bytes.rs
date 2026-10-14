@@ -7,18 +7,12 @@
 //! `std.prelude`, `std.machine`, `std.memory`, `std.effects` and
 //! `std.bytes`.
 
-mod memory_lib;
+mod std_lib;
 
 use lus_testkit::snapshot;
-use memory_lib::{Out, run_over, snapshot_path};
+use std_lib::{Out, run_main, snapshot_path};
 
 const FILE: &str = "elab_bytes";
-
-const PRELUDE: &str = include_str!("../../../../std/prelude.lus");
-const MACHINE: &str = include_str!("../../../../std/machine.lus");
-const MEMORY: &str = include_str!("../../../../std/memory.lus");
-const EFFECTS: &str = include_str!("../../../../std/effects.lus");
-const BYTES: &str = include_str!("../../../../std/bytes.lus");
 
 /// The names of the library a test writes bare, and three functions that
 /// ask an access: `fill` writes over `n` bytes, `fill_word` leaves bytes
@@ -39,16 +33,7 @@ pub extern peek: function (at: Ref(u64), held: 0 u64, part: Part, access: Access
 ";
 
 fn run(text: &str) -> Out {
-    run_over(
-        &[
-            ("lib/prelude.lus", PRELUDE),
-            ("lib/machine.lus", MACHINE),
-            ("lib/memory.lus", MEMORY),
-            ("lib/effects.lus", EFFECTS),
-            ("lib/bytes.lus", BYTES),
-        ],
-        &format!("{NAMES}{text}"),
-    )
+    run_main(&format!("{NAMES}{text}"))
 }
 
 /// A program that every pass accepts, where the kernel refuses exactly

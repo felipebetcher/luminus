@@ -4,10 +4,10 @@
 //! proves the second by a lemma. The flag of a mutex, `.Open` at 0 and
 //! `.Held` elsewhere, has no such lemma, so an add on it is refused.
 
-mod memory_lib;
+mod std_lib;
 
 use lus_testkit::snapshot;
-use memory_lib::{Out, run_beside, snapshot_path};
+use std_lib::{Out, run_beside, snapshot_path};
 
 const FILE: &str = "elab_atomic_add";
 
@@ -59,7 +59,7 @@ pub flag_of = function (value: u64, zero: Dec(Eq(value, 0))) -> Phase {
 };
 
 pub flag = function (value: u64) -> Phase {
-    flag_of(eq_u64(a = value, b = 0))
+    flag_of(eq(a = value, b = 0))
 };
 
 flag_open = function (value: u64, zero: Dec(Eq(value, 0)), free: Eq(value, 0))
@@ -140,7 +140,7 @@ fn an_add_on_the_flag_of_a_mutex_is_refused() {
          \x20   (old, new = after) = atomic.fetch_add(\n\
          \x20       at,\n\
          \x20       by = 1,\n\
-         \x20       open = flag_open(eq_u64(a = 0, b = 0), .Refl),\n\
+         \x20       open = flag_open(eq(a = 0, b = 0, sign = .Unsigned, width = .W64), .Refl),\n\
          \x20   );\n\
          \x20   (old, new = after)\n\
          };\n",

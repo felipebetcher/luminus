@@ -16,9 +16,9 @@
 //! Where the kernel refuses a program here that the elaborator and the
 //! passes over the core accept, what it says is written beside it.
 
-mod memory_lib;
+mod std_lib;
 
-use memory_lib::{Out, accepted_but, refused};
+use std_lib::{Out, accepted_but, refused};
 
 const FILE: &str = "elab_tokens_equations";
 
@@ -227,7 +227,7 @@ fn a_branch_that_reads_through_a_whole_access_gives_it_back() {
         "a_branch_that_reads_through_a_whole_access_gives_it_back",
         "pub peek = function (at: Ref(u64), x: 0 u64, n: u64, access: Access(at, x))\n\
          \x20   -> (value: u64, access) {\n\
-         \x20   value: u64 = match std.machine.eq_u64(a = n, b = n) {\n\
+         \x20   value: u64 = match std.machine.eq(a = n, b = n) {\n\
          \x20       .Yes { at.deref }\n\
          \x20       .No { n }\n\
          \x20   };\n\

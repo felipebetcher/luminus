@@ -4,10 +4,10 @@
 //! leaves the rest, two requests of any part in one call take a half each,
 //! and parts are joined when more is asked than one of them has.
 
-mod memory_lib;
+mod std_lib;
 
 use lus_testkit::snapshot;
-use memory_lib::{Out, run_beside, snapshot_path};
+use std_lib::{Out, run_beside, snapshot_path};
 
 const FILE: &str = "elab_tokens_stakes";
 
@@ -267,7 +267,7 @@ fn the_value_of_a_loop_takes_a_captured_stake_in_two_halves() {
         "pub halves = function (name: Name, n: u64, stake: Stake(name, 1))\n\
          \x20   -> (count: u64, one: Stake(name, 1/2), other: Stake(name, 1/2)) {\n\
          \x20   loop (i: u64 = n) unbounded {\n\
-         \x20       match std.machine.eq_u64(a = i, b = 0) {\n\
+         \x20       match std.machine.eq(a = i, b = 0) {\n\
          \x20           .Yes { (count = i) }\n\
          \x20           .No { self(i = 0) }\n\
          \x20       }\n\

@@ -2,9 +2,9 @@
 //! a record is cut into its shell and one access for each field where a
 //! field is asked, and mended from them where the whole is asked.
 
-mod memory_lib;
+mod std_lib;
 
-use memory_lib::{Out, accepted, accepted_but, refused, refused_beside};
+use std_lib::{Out, accepted, accepted_but, refused, refused_beside};
 
 const FILE: &str = "elab_tokens_records";
 

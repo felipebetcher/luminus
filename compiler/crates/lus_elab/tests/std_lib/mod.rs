@@ -2,11 +2,10 @@
 //! 4.6): the library they run over, and a run from source through the
 //! elaborator, the passes over the core and the kernel.
 //!
-//! The library is four files, under the paths the checker knows its names
-//! by: `std.prelude` and `std.effects` are the ones of `std/` at the root of
-//! the repository, and `std.machine` and `std.memory` are the two files
-//! beside this one, where `u64` is a declared type and `nat` takes one
-//! argument.
+//! The library is `std/` at the root of the repository, every file of it,
+//! under the paths the checker knows its names by. A test may put more
+//! modules beside it, and a module beside replaces the file of `std/` at
+//! its path.
 //!
 //! A program that passes leaves the dump of its core in a snapshot, and a
 //! program that is refused leaves the text of its error: the code, the
@@ -14,6 +13,7 @@
 
 #![allow(dead_code)]
 
+use std::fs;
 use std::path::PathBuf;
 
 use lus_core::ids::GlobalId;
@@ -23,11 +23,6 @@ use lus_testkit::{repo_root, snapshot};
 
 #[path = "../elab_lib/mod.rs"]
 mod elab_lib;
-
-const PRELUDE: &str = include_str!("../../../../../std/prelude.lus");
-const MACHINE: &str = include_str!("machine.lus");
-const MEMORY: &str = include_str!("memory.lus");
-const EFFECTS: &str = include_str!("../../../../../std/effects.lus");
 
 /// The names of the library a test writes bare.
 const NAMES: &str = "\
@@ -49,34 +44,52 @@ pub struct Out {
     pub kernel: Vec<String>,
 }
 
-/// Elaborates one file over the library, runs the passes over its core, and
-/// then the kernel when nothing was reported.
+/// Elaborates one file after the names of the library, runs the passes over
+/// its core, and then the kernel when nothing was reported.
 pub fn run(text: &str) -> Out {
     run_beside(&[], text)
 }
 
-/// The same with more modules of the library beside the four: each is a
-/// path under `lib/` and its text.
+/// The same with more modules beside the library: each is a path under
+/// `lib/` and its text.
 pub fn run_beside(beside: &[(&str, &str)], text: &str) -> Out {
-    let mut library = vec![
-        ("lib/prelude.lus", PRELUDE),
-        ("lib/machine.lus", MACHINE),
-        ("lib/memory.lus", MEMORY),
-        ("lib/effects.lus", EFFECTS),
-    ];
-    library.extend(beside.iter().copied());
-    run_over(&library, &format!("{NAMES}{text}"))
+    run_over(beside, &format!("{NAMES}{text}"))
 }
 
-/// Elaborates `main.lus` over these files of a library, each a path under
-/// `lib/` and its text, runs the passes over its core, and then the kernel
-/// when nothing was reported.
-pub fn run_over(library: &[(&str, &str)], main: &str) -> Out {
+/// Elaborates `main.lus` as it is written, with no names of the library put
+/// in front of it.
+pub fn run_main(main: &str) -> Out {
+    run_over(&[], main)
+}
+
+/// Every file of `std/`, each as a path under `lib/` and its text.
+fn library() -> Vec<(String, String)> {
+    let dir = repo_root().join("std");
+    let entries = fs::read_dir(&dir).unwrap_or_else(|error| panic!("{}: {error}", dir.display()));
+    let mut files = Vec::new();
+    for entry in entries {
+        let path = entry.map(|entry| entry.path()).unwrap_or_default();
+        if path.extension().is_some_and(|ext| ext == "lus") {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let text = fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            files.push((format!("lib/{name}"), text));
+        }
+    }
+    files
+}
+
+/// Elaborates `main.lus` over the library and the modules beside it, runs
+/// the passes over its core, and then the kernel over the definitions of
+/// `main.lus` when nothing was reported.
+fn run_over(beside: &[(&str, &str)], main: &str) -> Out {
     let main = main.to_string();
-    let library: Vec<(String, String)> = library
-        .iter()
-        .map(|(path, text)| (path.to_string(), text.to_string()))
-        .collect();
+    let mut library = library();
+    library.extend(
+        beside
+            .iter()
+            .map(|(path, text)| (path.to_string(), text.to_string())),
+    );
     lus_testkit::with_big_stack(move || {
         let mut files: Vec<(&str, &str)> = library
             .iter()
@@ -97,27 +110,11 @@ pub fn run_over(library: &[(&str, &str)], main: &str) -> Out {
         };
         let mut diagnostics = run.diagnostics().to_vec();
         diagnostics.extend(passes::run(&mut run));
-        // `at_cell` and `at_offset` are erased functions that give an
-        // address (`lang.md` 2.10). The pass that looks for a value with a
-        // size in an erased function reports both, and nothing else of the
-        // library is reported.
-        diagnostics.retain(|diag| {
-            let text = render_text(diag, &session.sources);
-            !(diag.code.to_string() == "LUS6001" && text.contains("lib/memory.lus"))
-        });
-        // The kernel checks every global of the run, and what it says of
-        // the ones of `main.lus` is what a test reads: the library is
+        // The kernel checks the definitions of `main.lus`: the library is
         // checked by the tests of the kernel.
         let main = session.module_by_name("main");
         let kernel = match diagnostics.is_empty() {
             true => {
-                let globals: Vec<GlobalId> = run
-                    .declared()
-                    .iter()
-                    .flat_map(|declared| {
-                        (declared.globals.0..declared.globals.1).map(GlobalId::new)
-                    })
-                    .collect();
                 let own: Vec<GlobalId> = run
                     .declared()
                     .iter()
@@ -126,20 +123,19 @@ pub fn run_over(library: &[(&str, &str)], main: &str) -> Out {
                         (declared.globals.0..declared.globals.1).map(GlobalId::new)
                     })
                     .collect();
-                let cx = run.ctx().cx();
                 let ctx = run.ctx();
+                let cx = ctx.cx();
                 let is_some_value = |name| ctx.text_of(name) == lus_core::term::SOME_VALUE;
                 match lus_kernel::check_named(
                     cx.store(),
                     cx.signature(),
                     run.check_info(),
-                    &globals,
+                    &own,
                     &is_some_value,
                 ) {
                     Ok(()) => Vec::new(),
                     Err(refusals) => refusals
                         .iter()
-                        .filter(|refusal| own.contains(&refusal.global))
                         .map(|refusal| {
                             let at = run.ctx().loc(refusal.origin);
                             let source = session.sources.text(at.file);
@@ -201,7 +197,7 @@ pub fn refused(file: &str, name: &str, code: &str, text: &str) -> Out {
     refused_beside(file, name, code, &[], text)
 }
 
-/// The same with more modules of the library beside the four.
+/// The same with more modules beside the library.
 pub fn refused_beside(
     file: &str,
     name: &str,

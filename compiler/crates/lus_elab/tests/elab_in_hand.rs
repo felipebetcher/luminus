@@ -6,15 +6,9 @@
 //!
 //! The library is the one of `std/` at the root of the repository.
 
-mod memory_lib;
+mod std_lib;
 
-use memory_lib::{Out, run_over};
-
-const PRELUDE: &str = include_str!("../../../../std/prelude.lus");
-const MACHINE: &str = include_str!("../../../../std/machine.lus");
-const MEMORY: &str = include_str!("../../../../std/memory.lus");
-const EFFECTS: &str = include_str!("../../../../std/effects.lus");
-const BYTES: &str = include_str!("../../../../std/bytes.lus");
+use std_lib::{Out, run_main};
 
 const NAMES: &str = "\
 (Ref, Access) = std.memory;
@@ -23,16 +17,7 @@ bytes = std.bytes;
 ";
 
 fn run(text: &str) -> Out {
-    run_over(
-        &[
-            ("lib/prelude.lus", PRELUDE),
-            ("lib/machine.lus", MACHINE),
-            ("lib/memory.lus", MEMORY),
-            ("lib/effects.lus", EFFECTS),
-            ("lib/bytes.lus", BYTES),
-        ],
-        &format!("{NAMES}{text}"),
-    )
+    run_main(&format!("{NAMES}{text}"))
 }
 
 /// Every pass and the kernel accept the program.

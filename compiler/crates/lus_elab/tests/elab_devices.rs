@@ -5,21 +5,12 @@
 //! value read has no fact, no access is at a declared value, and a `Device`
 //! is split and joined by part.
 
-mod memory_lib;
+mod std_lib;
 
 use lus_testkit::snapshot;
-use memory_lib::{Out, run_over, snapshot_path};
+use std_lib::{Out, run_main, snapshot_path};
 
 const FILE: &str = "elab_devices";
-
-// The library is the one of `std/` at the root of the repository: `read`
-// names `Plain` of `bytes.lus`, which reads the layouts of `memory.lus`.
-const PRELUDE: &str = include_str!("../../../../std/prelude.lus");
-const MACHINE: &str = include_str!("../../../../std/machine.lus");
-const MEMORY: &str = include_str!("../../../../std/memory.lus");
-const EFFECTS: &str = include_str!("../../../../std/effects.lus");
-const BYTES: &str = include_str!("../../../../std/bytes.lus");
-const DEVICE: &str = include_str!("../../../../std/device.lus");
 
 /// The names a test writes bare, and the register every program here has.
 const NAMES: &str = "\
@@ -32,17 +23,7 @@ pub extern UART0: Ref(u64);
 ";
 
 fn run(text: &str) -> Out {
-    run_over(
-        &[
-            ("lib/prelude.lus", PRELUDE),
-            ("lib/machine.lus", MACHINE),
-            ("lib/memory.lus", MEMORY),
-            ("lib/effects.lus", EFFECTS),
-            ("lib/bytes.lus", BYTES),
-            ("lib/device.lus", DEVICE),
-        ],
-        &format!("{NAMES}{text}"),
-    )
+    run_main(&format!("{NAMES}{text}"))
 }
 
 fn passes(name: &str, text: &str) -> Out {

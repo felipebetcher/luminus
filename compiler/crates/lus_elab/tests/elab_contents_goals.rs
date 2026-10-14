@@ -6,9 +6,9 @@
 //! Where the kernel refuses a program here that the elaborator and the
 //! passes over the core accept, what it says is written beside it.
 
-mod memory_lib;
+mod std_lib;
 
-use memory_lib::{Out, accepted_but, refused};
+use std_lib::{Out, accepted_but, refused};
 
 const FILE: &str = "elab_contents_goals";
 
@@ -161,7 +161,7 @@ fn an_access_written_as_an_argument_is_cast_over_the_array() {
     );
     assert!(out.dump.contains("array_eq("), "{}", out.dump);
     assert!(
-        out.dump.contains("function (_: Array(T, nat(cap)))"),
+        out.dump.contains("function (_'1: Array(T, nat(W64, cap)))"),
         "{}",
         out.dump
     );

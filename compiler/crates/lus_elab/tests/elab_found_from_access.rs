@@ -6,9 +6,9 @@
 //! Each program is elaborated, checked by the passes over its core and
 //! then by the kernel.
 
-mod memory_lib;
+mod std_lib;
 
-use memory_lib::{Out, run};
+use std_lib::{Out, run};
 
 /// A program that every checker accepts.
 fn passes(text: &str) -> Out {

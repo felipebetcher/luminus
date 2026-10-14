@@ -6,9 +6,9 @@
 //! Where the kernel refuses a program here that the elaborator and the
 //! passes over the core accept, what it says is written beside it.
 
-mod memory_lib;
+mod std_lib;
 
-use memory_lib::{Out, accepted_but, refused};
+use std_lib::{Out, accepted_but, refused};
 
 const FILE: &str = "elab_tokens_arrays";
 
@@ -521,7 +521,7 @@ fn writes_then_a_read(count: usize) -> String {
 /// checks it.
 #[test]
 fn a_read_over_eight_writes_at_undecided_indices_is_split_eight_times() {
-    let out = memory_lib::run(&writes_then_a_read(8));
+    let out = std_lib::run(&writes_then_a_read(8));
     assert!(out.codes.is_empty(), "{}", out.text);
     assert!(out.dump.contains("eq_nat("), "the read is not split");
     assert!(out.kernel.is_empty(), "{:?}", out.kernel);

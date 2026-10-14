@@ -2937,18 +2937,17 @@ pub fn same_address(
     let (inner_held, inner_asked) = innermost(ctx, &held_inside, &asked_inside, 0)?;
     let counterexample = match type_of_value(ctx, &inner_held) {
         Some(inner) => {
-            // Two words are the same when their numbers are.
-            let word = matches!(
-                ctx.force(&inner)?,
-                Value::Rigid(Head::Global(id), ref spine)
-                    if Some(id) == builtins.u64_type && spine.is_empty()
+            // Two unsigned integers are the same when their numbers are
+            // (`lang.md` 2.11).
+            let numbers = (
+                lus_core::integer::nat_of(ctx.cx(), &inner, &inner_held, 0)?,
+                lus_core::integer::nat_of(ctx.cx(), &inner, &inner_asked, 0)?,
+                builtins.nat,
             );
-            let (inner, inner_held, inner_asked) = match (word, builtins.nat_of_u64, builtins.nat) {
-                (true, Some(number), Some(nat)) => (
-                    Value::TypeCon(nat, Rc::from(Vec::new())),
-                    applied(ctx, number, vec![inner_held])?,
-                    applied(ctx, number, vec![inner_asked])?,
-                ),
+            let (inner, inner_held, inner_asked) = match numbers {
+                (Some(held), Some(asked), Some(nat)) => {
+                    (Value::TypeCon(nat, Rc::from(Vec::new())), held, asked)
+                }
                 _ => (inner, inner_held, inner_asked),
             };
             let goal = Value::TypeCon(
