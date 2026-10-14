@@ -30,7 +30,7 @@ use lus_core::value::{Elim, Env, Head, Value};
 use super::super::erase::core_error;
 use super::super::leaves::Leaves;
 use super::super::{LowerError, NoLayout};
-use super::{Fact, Lowering, Out, Tail, Walk, count, disagree, internal};
+use super::{Lowering, Tail, Walk, count, internal};
 use crate::rir::{Lay, LayoutId, MOST_LEAVES, Op, Ty, ValueId};
 
 /// One step from the address of what a cell holds to one of its leaves.
@@ -88,7 +88,7 @@ impl Lowering<'_> {
         level: Lvl,
         origin: Origin,
     ) -> Result<Option<Vec<ValueId>>, LowerError> {
-        let Some(Some((address, paths))) = w.slots.get(&level.0).cloned() else {
+        let Some((address, paths)) = w.slots.get(&level.0).cloned() else {
             return Ok(None);
         };
         load_all(w, address, &paths, false, origin).map(Some)
@@ -116,35 +116,16 @@ impl Lowering<'_> {
             // What the cell gives is its address, its access and its frame
             // mark, and only the address is in the program: the slot.
             Form::Cell(ty) => {
-                let lay = if w.planning() {
-                    let lay = self.plan_cell(w, ty, origin)?;
-                    w.tape.push(Fact::Cell(lay.clone()));
-                    lay
-                } else {
-                    match w.take(origin)? {
-                        Fact::Cell(lay) => lay,
-                        _ => return Err(disagree(origin)),
-                    }
-                };
+                let lay = self.cell_lay(w.leaves, ty, origin)?;
                 w.one(Op::Slot(lay), origin)?
             }
             Form::Field(at, field, _) => {
-                let fact = if w.planning() {
-                    let fact = self.plan_field(w, at, field, origin)?;
-                    w.tape.push(fact.clone());
-                    fact
-                } else {
-                    w.take(origin)?
-                };
-                let Fact::FieldAddr(found) = fact else {
-                    return Err(disagree(origin));
-                };
+                let found = self.field_in(w.leaves, at, field, origin)?;
                 let base = self.lower(w, at, Tail::No, rec)?;
                 if !w.live {
                     return Ok(Vec::new());
                 }
                 match found {
-                    _ if w.planning() => Vec::new(),
                     Some((of, field)) => w.one(
                         Op::FieldAddr {
                             base: one_of(base, origin)?,
@@ -161,17 +142,7 @@ impl Lowering<'_> {
             // The address of a constant is the address of a data symbol
             // that holds its value, read-only (`lang.md` 2.15 and 5).
             Form::ConstantRef(global) => {
-                let data = match &mut w.out {
-                    Out::Plan(leaves) => {
-                        let data = self.constant_data(leaves, global, origin, rec)?;
-                        w.tape.push(Fact::Static(data));
-                        data
-                    }
-                    Out::Emit(_) => match w.take(origin)? {
-                        Fact::Static(data) => data,
-                        _ => return Err(disagree(origin)),
-                    },
-                };
+                let data = self.constant_data(w.leaves, global, origin, rec)?;
                 w.one(Op::ConstData(data), origin)?
             }
             // The fact that holds of that address has no bytes.
@@ -208,56 +179,39 @@ impl Lowering<'_> {
             _ => None,
         }
         .ok_or_else(|| internal(origin, "an element address at no machine number"))?;
-        let lay = if w.planning() {
-            let lay = self.plan_cell(w, ty, origin)?;
-            w.tape.push(Fact::Cell(lay.clone()));
-            lay
-        } else {
-            match w.take(origin)? {
-                Fact::Cell(lay) => lay,
-                _ => return Err(disagree(origin)),
-            }
-        };
+        let lay = self.cell_lay(w.leaves, ty, origin)?;
         let base = self.lower(w, at, Tail::No, rec)?;
         if !w.live {
             return Ok(Vec::new());
         }
-        let leaves = match w.planning() {
-            true => Vec::new(),
-            false => {
-                let base = one_of(base, origin)?;
-                let index = one_of(w.one(Op::ConstI64(index), origin)?, origin)?;
-                // Nothing proves the element inside the array: an address
-                // past it is one no access is at.
-                w.one(
-                    Op::ElemAddr {
-                        base,
-                        of: lay,
-                        index,
-                        in_bounds: false,
-                    },
-                    origin,
-                )?
-            }
-        };
+        let base = one_of(base, origin)?;
+        let index = one_of(w.one(Op::ConstI64(index), origin)?, origin)?;
+        // Nothing proves the element inside the array: an address past it is
+        // one no access is at.
+        let leaves = w.one(
+            Op::ElemAddr {
+                base,
+                of: lay,
+                index,
+                in_bounds: false,
+            },
+            origin,
+        )?;
         self.finish_value(w, tail, leaves, origin)
     }
 
     /// What the slot of a local with an address holds: the layout of its
     /// type. A cell of a type of no size takes no byte, and has an address
     /// all the same.
-    fn plan_cell(
+    fn cell_lay(
         &mut self,
-        w: &mut Walk<'_>,
+        leaves: &mut Leaves,
         ty: TermId,
         origin: Origin,
     ) -> Result<Lay, LowerError> {
         let ty = self.value_here(ty, origin)?;
         let depth = self.scope.depth();
         let ty = self.close_erased(depth, &ty, origin)?;
-        let Out::Plan(leaves) = &mut w.out else {
-            return Err(disagree(origin));
-        };
         match self.lay_here(leaves, depth, &ty, origin) {
             Ok(lay) => Ok(lay),
             Err(LowerError::NoLayout {
@@ -271,13 +225,13 @@ impl Lowering<'_> {
     /// Where the cell of a field sits in the record the address `at` points
     /// to: the struct and the number of the field in it, or `None` when the
     /// record is one leaf and the field is at the address itself.
-    fn plan_field(
+    fn field_in(
         &mut self,
-        w: &mut Walk<'_>,
+        leaves: &mut Leaves,
         at: TermId,
         field: u32,
         origin: Origin,
-    ) -> Result<Fact, LowerError> {
+    ) -> Result<Option<(LayoutId, u32)>, LowerError> {
         let fail = |error| core_error(origin, error);
         let ty = self.type_here(at, origin)?;
         let mut record = ref_pointee(self.cx, &ty)
@@ -315,18 +269,15 @@ impl Lowering<'_> {
             record = eval(self.cx, &env, last.ty).map_err(fail)?;
         }
         let record = self.close_erased(depth, &record, origin)?;
-        let Out::Plan(leaves) = &mut w.out else {
-            return Err(disagree(origin));
-        };
         match self.lay_here(leaves, depth, &record, origin)? {
             Lay::Struct(of) => {
                 let index = leaves
                     .field_index(self.cx, self.levels, self.names, depth, &record, field)
                     .map_err(|error| self.leaf_error(error, origin, depth, &record))?
                     .ok_or_else(|| internal(origin, "the address of a field with no cell"))?;
-                Ok(Fact::FieldAddr(Some((of, index))))
+                Ok(Some((of, index)))
             }
-            Lay::Leaf(_) | Lay::Array { .. } => Ok(Fact::FieldAddr(None)),
+            Lay::Leaf(_) | Lay::Array { .. } => Ok(None),
             Lay::Unaligned(_) => Err(unaligned_record(origin)),
         }
     }
@@ -382,31 +333,22 @@ impl Lowering<'_> {
                 }
             }
             Term::Repeat(_, item, count_term) => {
-                let times = if w.planning() {
-                    let times = match self.count_of(count_term, origin)? {
-                        Count::Closed(times) => times,
-                        Count::Runs => {
-                            return Err(LowerError::NotBuilt {
-                                origin,
-                                what: "an array value whose length runs: allocate it",
-                            });
-                        }
-                    };
-                    if times > MOST_LEAVES || self.is_uninit(item) {
+                let times = match self.count_of(count_term, origin)? {
+                    Count::Closed(times) => times,
+                    Count::Runs => {
                         return Err(LowerError::NotBuilt {
                             origin,
-                            what: "an array of empty cells or of more leaves than a value holds, \
-                                   outside a cell",
+                            what: "an array value whose length runs: allocate it",
                         });
                     }
-                    w.tape.push(Fact::Times(times));
-                    times
-                } else {
-                    match w.take(origin)? {
-                        Fact::Times(times) => times,
-                        _ => return Err(disagree(origin)),
-                    }
                 };
+                if times > MOST_LEAVES || self.is_uninit(item) {
+                    return Err(LowerError::NotBuilt {
+                        origin,
+                        what: "an array of empty cells or of more leaves than a value holds, \
+                               outside a cell",
+                    });
+                }
                 let leaves = self.lower(w, item, Tail::No, rec)?;
                 if !w.live {
                     return Ok(Vec::new());
@@ -569,9 +511,6 @@ pub(super) fn load_all(
     volatile: bool,
     origin: Origin,
 ) -> Result<Vec<ValueId>, LowerError> {
-    if w.planning() {
-        return Ok(Vec::new());
-    }
     let mut out = Vec::with_capacity(paths.len());
     for (path, ty) in paths {
         let at = leaf_address(w, base, path, origin)?;
@@ -600,9 +539,6 @@ pub(super) fn store_all(
     volatile: bool,
     origin: Origin,
 ) -> Result<(), LowerError> {
-    if w.planning() {
-        return Ok(());
-    }
     if leaves.len() != paths.len() {
         return Err(internal(
             origin,

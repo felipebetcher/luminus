@@ -4,23 +4,21 @@
 //! own, and a call in tail position within one recursion cycle a jump
 //! (`lang.md` 5).
 //!
-//! **Two passes, one walk.** A function being built borrows the program, and
-//! the program belongs to the table of leaves, which adds a variant or a
-//! struct whenever a type is asked about. So each function is walked twice by
-//! the same code. The first pass plans: it asks every type its leaves, plans
-//! every extern, enters every instance it calls, and builds every lambda it
-//! meets as a function of its own. What it learns goes on a tape, in the order
-//! the walk asks. The second pass has the function open and reads the tape in
-//! the same order while it writes the blocks. Both passes go into the same
-//! branches and bind the same names, so a variable has one level in both.
+//! **One walk.** The blocks of a function are built apart from the program
+//! (`Body`), so the walk holds them beside the table of leaves, which owns
+//! the program and adds a variant, a struct, a symbol or a function whenever
+//! a type or a call asks for one. Each construct asks the program what it
+//! needs and writes its instructions at the same step, and a lambda met on
+//! the way is built as a function of its own while the one around it is
+//! open.
 //!
 //! **Where a value goes.** A term is lowered to the list of its leaves. In
 //! tail position it is not handed back but sent where the value of the
 //! function or of a `loop` goes: a `Return`, a jump to the block where the
 //! branches of a `match` meet, or a `TailCall`. A block that ends, by a jump,
 //! a return or `exit`, leaves the walk with no open block, and nothing after
-//! it is walked in either pass: the runtime IR has no block that the entry
-//! does not reach.
+//! it is walked: the runtime IR has no block that the entry does not
+//! reach.
 //!
 //! **Erasure.** An argument whose binder is erased is not lowered. One whose
 //! binder is named at runtime but has no size is lowered for what it does
@@ -39,7 +37,7 @@
 //! **`self` of a local function** is that function, closed like any other:
 //! inside its body, and inside a lambda written there (`lang.md` 2.5), a
 //! call of it is a direct call and its value is its address. It is known
-//! before its body is walked, so both passes read it alike.
+//! before its body is walked.
 //!
 //! **Keys.** A key is nothing at the call: the instance is compiled for its
 //! value, which the scope defines. At each mention it stands as that value,
@@ -102,7 +100,7 @@ use super::erase::{
     core_error, definition_runs, erased_scrutinee, held, let_presence, mark_of, match_kind,
     open_fields_in, presence, runtime_position_check,
 };
-use super::externs::{ExternArg, ExternCall, Externs, Plan, Row};
+use super::externs::{ExternArg, ExternCall, Externs};
 use super::facts::{FactsOf, LeafFact, Sized, facts_of, total};
 use super::instance::{Instances, Printer, main_of};
 use super::leaves::{LeafError, Leaves};
@@ -110,10 +108,9 @@ use super::names::rewrite;
 use super::types::{children, free_levels};
 use super::{Entries, Exported, Instance, InstanceArg, LowerError};
 use crate::layout::{Layouts, Target};
-use crate::rir::build::FunctionBuilder;
+use crate::rir::build::Body;
 use crate::rir::{
-    BlockId, CType, DataId, DeclaredId, End, FuncId, FunctionFacts, Lay, LayoutId, Op, Program,
-    StringId, Ty, ValueId,
+    BlockId, CType, DataId, End, FuncId, FunctionFacts, Lay, Op, Program, Ty, ValueId,
 };
 
 mod constant;
@@ -381,8 +378,8 @@ struct Back {
     /// The level of the binder.
     level: Lvl,
     given: Given,
-    /// The address the function was handed, in the emission pass.
-    address: Option<ValueId>,
+    /// The address the function was handed.
+    address: ValueId,
 }
 
 /// What a call does with one binder of its callee that is given back in
@@ -412,105 +409,14 @@ struct Closed {
     address: FuncId,
 }
 
-/// What the planning pass learned at one step of the walk, read back by the
-/// emission pass at the same step.
-#[derive(Clone, Debug)]
-enum Fact {
-    /// What each argument of a call is at runtime.
-    Presences(Vec<Presence>),
-    /// A string constant.
-    Str(StringId),
-    /// A cell of static memory.
-    Static(DataId),
-    /// A declared value.
-    Declared(DeclaredId),
-    /// A call of an instance.
-    Call {
-        func: FuncId,
-        presences: Vec<Presence>,
-        given: Vec<Option<Given>>,
-        results: Vec<Ty>,
-        whole: Vec<Ty>,
-        cycle: Option<u32>,
-    },
-    /// A call of an extern.
-    Extern {
-        plan: Plan,
-        presences: Vec<Presence>,
-        ended: bool,
-    },
-    /// A call through a function value.
-    Code {
-        params: Vec<Ty>,
-        results: Vec<Ty>,
-        presences: Vec<Presence>,
-    },
-    /// A call of a tracked function through a function value: nothing
-    /// (`lang.md` 5).
-    Tracked,
-    /// The address of a function, as a value.
-    Address(FuncId),
-    /// A lambda or a local function: the function its value is the address
-    /// of, or the one a call of it calls.
-    Lambda(FuncId),
-    /// A constructor: the variant and the number of the constructor when the
-    /// type is a variant, what each field is, and how many leaves each field
-    /// has by its type.
-    Ctor {
-        make: Option<(crate::rir::VariantId, u32)>,
-        presences: Vec<Presence>,
-        sizes: Vec<usize>,
-    },
-    /// A tuple: what each field is, and how many leaves each has by its type.
-    Tuple {
-        presences: Vec<Presence>,
-        sizes: Vec<usize>,
-    },
-    /// A field of a record value: where its leaves start and how many.
-    Select { start: usize, len: usize },
-    /// A field of a record in memory: the struct and the field, or `None`
-    /// when the record is one leaf and the field is at the address itself.
-    FieldAddr(Option<(LayoutId, u32)>),
-    /// A binding: what it is at runtime, the class it is held at, and
-    /// whether its value is a call that is no term, which gives its name no
-    /// definition (rule 6 of `lang.md` 1.3).
-    Let {
-        presence: Presence,
-        class: Class,
-        new: bool,
-    },
-    /// How a `match` is lowered.
-    Kind(MatchKind),
-    /// A switch: each branch's constructor and the leaves it takes, the
-    /// constructors that go to the catch-all, and the leaves of the result
-    /// when the branches meet in a block.
-    Switch {
-        arms: Vec<(u32, Vec<Ty>)>,
-        defaults: Vec<(u32, Vec<Ty>)>,
-        join: Option<Vec<Ty>>,
-    },
-    /// The leaves of each field of a branch, empty for one that has none.
-    Fields(Vec<Vec<Ty>>),
-    /// A term closed over the keys of the instance: the value form it is
-    /// lowered as, or `None` when it runs as written (`lang.md` 2.15).
-    Closed(Option<TermId>),
-    /// A call whose head is closed over the keys: the global it names, when
-    /// it names one, which the call then calls directly (`lang.md` 4.7).
-    Direct(Option<GlobalId>),
-    /// Whether a `match` is on a value closed over the keys, which compiles
-    /// to the branch taken (`lang.md` 2.15).
-    Decided(bool),
-    /// A `loop`: what each state is, the leaves of each, and the leaves of
-    /// its value when it is not in tail position.
-    Loop {
-        presences: Vec<Presence>,
-        states: Vec<Vec<Ty>>,
-        join: Option<Vec<Ty>>,
-    },
-    /// The cell of a local with an address: what its slot holds.
-    Cell(Lay),
-    /// How many times `[e; n]` repeats its element, as a value.
-    Times(u64),
+/// The arms of a switch on a variant.
+struct Arms {
+    /// The constructor of each branch, and the leaves it takes.
+    arms: Vec<(u32, Vec<Ty>)>,
+    /// The constructors that go to the catch-all, and the leaves of each.
+    defaults: Vec<(u32, Vec<Ty>)>,
+    /// The leaves of the result when the branches meet in a block.
+    join: Option<Vec<Ty>>,
 }
 
 /// Where the value of a term goes.
@@ -533,7 +439,6 @@ enum Exit {
     Join {
         block: Option<(BlockId, Vec<ValueId>)>,
         types: Vec<Ty>,
-        reached: bool,
     },
 }
 
@@ -542,7 +447,7 @@ enum Exit {
 enum SelfCall {
     /// The name of a `loop`: a jump to its header.
     Loop {
-        header: Option<BlockId>,
+        header: BlockId,
         presences: Vec<Presence>,
         /// How many leaves each state has by its type.
         sizes: Vec<usize>,
@@ -566,28 +471,21 @@ struct LocalSelf {
     address: FuncId,
 }
 
-/// Which pass a walk is: the planning pass owns the table of leaves, the
-/// emission pass the open function.
-enum Out<'b> {
-    Plan(&'b mut Leaves),
-    Emit(FunctionBuilder<'b>),
-}
-
-/// One pass over the body of one function.
+/// The walk over the body of one function: the blocks being written, and the
+/// table of leaves, which owns the program they are checked against.
 struct Walk<'b> {
-    out: Out<'b>,
-    tape: Vec<Fact>,
-    cursor: usize,
+    leaves: &'b mut Leaves,
+    body: Body,
     /// False once the block ends: nothing after it runs, and nothing after
     /// it is walked.
     live: bool,
-    /// The open block, in the emission pass.
+    /// The open block.
     block: Option<BlockId>,
-    /// The leaves of each level that has them, in the emission pass.
+    /// The leaves of each level that has them.
     env: Vec<Option<Vec<ValueId>>>,
-    /// The levels that live in a cell: in the emission pass the address of
-    /// the cell and where each leaf sits in it, in the planning pass nothing.
-    slots: BTreeMap<u32, Option<(ValueId, LeafPaths)>>,
+    /// The levels that live in a cell: the address of the cell and where
+    /// each leaf sits in it.
+    slots: BTreeMap<u32, (ValueId, LeafPaths)>,
     exits: Vec<Exit>,
     selves: Vec<(Lvl, SelfCall)>,
     /// The first level of the function's own scope: a variable below it is
@@ -611,11 +509,24 @@ struct Walk<'b> {
 }
 
 impl<'b> Walk<'b> {
-    fn new(out: Out<'b>, base: Lvl, results: Vec<Ty>, cycle: Option<u32>) -> Walk<'b> {
-        Walk {
-            out,
-            tape: Vec::new(),
-            cursor: 0,
+    /// A walk that writes `body`, of a function in the recursion cycle
+    /// `cycle`, and the parameters of its entry block, which takes `params`
+    /// and is open.
+    fn new(
+        leaves: &'b mut Leaves,
+        mut body: Body,
+        params: &[Ty],
+        base: Lvl,
+        results: Vec<Ty>,
+        cycle: Option<u32>,
+        origin: Origin,
+    ) -> Result<(Walk<'b>, Vec<ValueId>), LowerError> {
+        if let Some(cycle) = cycle {
+            body.set_cycle(cycle);
+        }
+        let mut walk = Walk {
+            leaves,
+            body,
             live: true,
             block: None,
             env: Vec::new(),
@@ -629,26 +540,14 @@ impl<'b> Walk<'b> {
             cycle,
             backs: Vec::new(),
             read_back: BTreeMap::new(),
-        }
+        };
+        let (entry, values) = walk.new_block(params, origin)?;
+        walk.resume(entry, origin)?;
+        Ok((walk, values))
     }
 
-    fn planning(&self) -> bool {
-        matches!(self.out, Out::Plan(_))
-    }
-
-    /// The next fact of the tape, in the emission pass.
-    fn take(&mut self, origin: Origin) -> Result<Fact, LowerError> {
-        let fact = self
-            .tape
-            .get(self.cursor)
-            .cloned()
-            .ok_or_else(|| disagree(origin))?;
-        self.cursor = self.cursor.saturating_add(1);
-        Ok(fact)
-    }
-
-    /// The leaves bound to a level, in the emission pass. A level bound so
-    /// is in registers until a cell is given it.
+    /// The leaves bound to a level. A level bound so is in registers until
+    /// a cell is given it.
     fn bind(&mut self, level: Lvl, leaves: Option<Vec<ValueId>>) {
         self.slots.remove(&level.0);
         let at = level.0 as usize;
@@ -660,27 +559,17 @@ impl<'b> Walk<'b> {
         }
     }
 
-    fn builder(&mut self, origin: Origin) -> Result<&mut FunctionBuilder<'b>, LowerError> {
-        match &mut self.out {
-            Out::Emit(function) => Ok(function),
-            Out::Plan(_) => Err(internal(origin, "an instruction written while planning")),
-        }
-    }
-
-    /// Adds an instruction to the open block, in the emission pass.
+    /// Adds an instruction to the open block.
     fn op(&mut self, op: Op, origin: Origin) -> Result<Vec<ValueId>, LowerError> {
-        if self.planning() {
-            return Ok(Vec::new());
-        }
-        self.builder(origin)?
-            .op(op)
+        self.body
+            .op(self.leaves.builder().program(), op)
             .map_err(|_| internal(origin, "the runtime IR refused an instruction"))
     }
 
     /// The one value an instruction defines.
     fn one(&mut self, op: Op, origin: Origin) -> Result<Vec<ValueId>, LowerError> {
         let values = self.op(op, origin)?;
-        if !self.planning() && values.len() != 1 {
+        if values.len() != 1 {
             return Err(internal(origin, "an instruction gave other than one value"));
         }
         Ok(values)
@@ -688,11 +577,9 @@ impl<'b> Walk<'b> {
 
     /// Ends the open block. Nothing after it is walked.
     fn end(&mut self, end: End, origin: Origin) -> Result<(), LowerError> {
-        if !self.planning() {
-            self.builder(origin)?
-                .end(end)
-                .map_err(|_| internal(origin, "the runtime IR refused the end of a block"))?;
-        }
+        self.body
+            .end(self.leaves.builder().program(), end)
+            .map_err(|_| internal(origin, "the runtime IR refused the end of a block"))?;
         self.live = false;
         self.block = None;
         Ok(())
@@ -704,13 +591,12 @@ impl<'b> Walk<'b> {
         params: &[Ty],
         origin: Origin,
     ) -> Result<(BlockId, Vec<ValueId>), LowerError> {
-        let open = self.block;
-        let function = self.builder(origin)?;
-        let made = function
-            .block(params)
+        let made = self
+            .body
+            .block(self.leaves.builder().program(), params)
             .map_err(|_| internal(origin, "the runtime IR refused a block"))?;
-        if let Some(open) = open {
-            function
+        if let Some(open) = self.block {
+            self.body
                 .at(open)
                 .map_err(|_| internal(origin, "the runtime IR lost a block"))?;
         }
@@ -718,13 +604,11 @@ impl<'b> Walk<'b> {
     }
 
     /// Goes on in a block that a jump or a switch reaches.
-    fn resume(&mut self, block: Option<BlockId>, origin: Origin) -> Result<(), LowerError> {
-        if let Some(block) = block {
-            self.builder(origin)?
-                .at(block)
-                .map_err(|_| internal(origin, "the runtime IR lost a block"))?;
-        }
-        self.block = block;
+    fn resume(&mut self, block: BlockId, origin: Origin) -> Result<(), LowerError> {
+        self.body
+            .at(block)
+            .map_err(|_| internal(origin, "the runtime IR lost a block"))?;
+        self.block = Some(block);
         self.live = true;
         Ok(())
     }
@@ -732,11 +616,7 @@ impl<'b> Walk<'b> {
     /// Adds an exit where values meet in a block of these leaves, the value
     /// of a `match` or a `loop`.
     fn join(&mut self, types: Vec<Ty>) -> usize {
-        self.exits.push(Exit::Join {
-            block: None,
-            types,
-            reached: false,
-        });
+        self.exits.push(Exit::Join { block: None, types });
         self.exits.len().saturating_sub(1)
     }
 
@@ -774,12 +654,8 @@ impl<'b> Walk<'b> {
         if !self.live {
             return Ok(());
         }
-        let planning = self.planning();
-        let (target, types) = match self.exits.get_mut(exit) {
+        let (target, types) = match self.exits.get(exit) {
             Some(Exit::Return) => {
-                if planning {
-                    return self.end(End::Return(Vec::new()), origin);
-                }
                 let wrong = || {
                     internal(
                         origin,
@@ -789,7 +665,7 @@ impl<'b> Walk<'b> {
                 let backs = self.backs.clone();
                 let mut rest = leaves.as_slice();
                 let mut returned = Vec::with_capacity(self.results.len());
-                let mut stores: Vec<(ValueId, usize, ValueId)> = Vec::new();
+                let mut stores: Vec<(&Back, usize, ValueId)> = Vec::new();
                 let mut at = 0usize;
                 for (number, back) in backs.iter().enumerate() {
                     let before = back.given.start.checked_sub(at).ok_or_else(wrong)?;
@@ -800,13 +676,12 @@ impl<'b> Walk<'b> {
                     if kept.contains(&number) {
                         continue;
                     }
-                    let address = back.address.ok_or_else(|| disagree(origin))?;
                     let (own, others) =
                         rest.split_at_checked(back.given.len()).ok_or_else(wrong)?;
                     rest = others;
                     for (leaf, value) in own.iter().enumerate() {
-                        if !self.is_there(address, leaf, *value) {
-                            stores.push((address, leaf, *value));
+                        if !self.is_there(back.address, leaf, *value) {
+                            stores.push((back, leaf, *value));
                         }
                     }
                 }
@@ -814,37 +689,23 @@ impl<'b> Walk<'b> {
                 if returned.len() != self.results.len() {
                     return Err(wrong());
                 }
-                for (address, leaf, value) in stores {
-                    let back = backs
-                        .iter()
-                        .find(|back| back.address == Some(address))
-                        .ok_or_else(|| disagree(origin))?;
+                for (back, leaf, value) in stores {
                     let one = back
                         .given
                         .slot
                         .paths
                         .get(leaf..leaf.saturating_add(1))
-                        .ok_or_else(|| disagree(origin))?
+                        .ok_or_else(|| internal(origin, "a leaf past the cell that holds it"))?
                         .to_vec();
-                    memory::store_all(self, address, &one, &[value], false, origin)?;
+                    memory::store_all(self, back.address, &one, &[value], false, origin)?;
                 }
                 return self.end(End::Return(returned), origin);
             }
-            Some(Exit::Join {
-                block,
-                types,
-                reached,
-                ..
-            }) => {
-                *reached = true;
+            Some(Exit::Join { block, types }) => {
                 (block.as_ref().map(|(block, _)| *block), types.clone())
             }
             None => return Err(internal(origin, "a value sent to no exit")),
         };
-        if planning {
-            self.live = false;
-            return Ok(());
-        }
         if leaves.len() != types.len() {
             return Err(internal(
                 origin,
@@ -873,21 +734,16 @@ impl<'b> Walk<'b> {
     /// After the branches that meet at a join: the walk goes on in its block
     /// when one of them reached it, with its parameters as the value.
     fn after_join(&mut self, exit: usize, origin: Origin) -> Result<Vec<ValueId>, LowerError> {
-        let (block, reached) = match self.exits.get(exit) {
-            Some(Exit::Join { block, reached, .. }) => (block.clone(), *reached),
+        let block = match self.exits.get(exit) {
+            Some(Exit::Join { block, .. }) => block.clone(),
             _ => return Err(internal(origin, "a join that is no join")),
         };
-        if !reached {
+        let Some((block, params)) = block else {
             self.live = false;
             self.block = None;
             return Ok(Vec::new());
-        }
-        if self.planning() {
-            self.live = true;
-            return Ok(Vec::new());
-        }
-        let (block, params) = block.ok_or_else(|| disagree(origin))?;
-        self.resume(Some(block), origin)?;
+        };
+        self.resume(block, origin)?;
         Ok(params)
     }
 
@@ -903,14 +759,14 @@ impl<'b> Walk<'b> {
         let Some(address) = self
             .back_at(level)
             .and_then(|number| self.backs.get(number))
-            .and_then(|back| back.address)
+            .map(|back| back.address)
         else {
             return;
         };
-        let (Some(block), Out::Emit(function)) = (self.block, &self.out) else {
+        let Some(block) = self.block else {
             return;
         };
-        let Some(after) = function.open_insts().map(<[_]>::len) else {
+        let Some(after) = self.body.open_insts().map(<[_]>::len) else {
             return;
         };
         for (place, value) in values.iter().enumerate() {
@@ -929,10 +785,7 @@ impl<'b> Walk<'b> {
         if (from, at, Some(block)) != (address, leaf, self.block) {
             return false;
         }
-        let Out::Emit(function) = &self.out else {
-            return false;
-        };
-        function
+        self.body
             .open_insts()
             .and_then(|insts| insts.get(after..))
             .is_some_and(|since| since.iter().all(|inst| reads_only(&inst.op)))
@@ -950,6 +803,14 @@ impl<'b> Walk<'b> {
             .rev()
             .find(|(at, _)| *at == level)
             .map(|(_, call)| call.clone())
+    }
+
+    /// Writes the blocks into their function.
+    fn finish(self, origin: Origin) -> Result<(), LowerError> {
+        self.leaves
+            .builder_mut()
+            .define(self.body)
+            .map_err(|_| internal(origin, "the runtime IR refused a function"))
     }
 }
 
@@ -1165,7 +1026,7 @@ impl<'a> Lowering<'a> {
         let whole = decl
             .body
             .ok_or_else(|| internal(origin, "a definition with no body"))?;
-        let (body, names) = match self.cx.store().term(whole) {
+        let (body_term, names) = match self.cx.store().term(whole) {
             Some(Term::Lam(telescope, body)) => {
                 if self.cx.store().telescope_len(telescope) as usize != instance.args.len() {
                     return Err(internal(origin, "a body whose binders are not its type's"));
@@ -1177,8 +1038,9 @@ impl<'a> Lowering<'a> {
         };
         let (scope, _) = Scope::of_instance(self.cx, self.levels, self.instances.keys(), instance)?;
 
-        self.scope = scope.clone();
-        self.bound_at(Lvl(0), scope.len(), origin);
+        let len = scope.len();
+        self.scope = scope;
+        self.bound_at(Lvl(0), len, origin);
         // A key is nothing at the call and its value at each mention; the
         // scope defines it as that value (`lang.md` 2.15). The placeholder
         // is at level 0, and the binders follow it.
@@ -1194,20 +1056,6 @@ impl<'a> Lowering<'a> {
             self.binder_names
                 .insert(count(place).saturating_add(1), *name);
         }
-        let mut plan = Walk::new(
-            Out::Plan(leaves),
-            Lvl(0),
-            declared.results.clone(),
-            declared.cycle,
-        );
-        plan.whole = declared.whole.clone();
-        plan.backs = backs_of(&declared, &[]);
-        self.param_slots(&mut plan, &declared, None, origin)?;
-        self.lower(&mut plan, body, Tail::To(0), 0)?;
-        let tape = std::mem::take(&mut plan.tape);
-        drop(plan);
-
-        self.scope = scope;
         let (facts, sized) = facts_of(&FactsOf {
             info: self.info,
             global: instance.global,
@@ -1220,26 +1068,24 @@ impl<'a> Lowering<'a> {
                 param,
                 lay,
             }));
-        let function = leaves
-            .builder_mut()
-            .function(declared.func)
+        let body = leaves
+            .builder()
+            .open(declared.func)
             .map_err(|_| internal(origin, "the runtime IR refused to open a function"))?;
-        let mut emit = Walk::new(
-            Out::Emit(function),
+        let flat: Vec<Ty> = declared.params.iter().flatten().copied().collect();
+        let (mut w, values) = Walk::new(
+            leaves,
+            body,
+            &flat,
             Lvl(0),
             declared.results.clone(),
             declared.cycle,
-        );
-        emit.tape = tape;
-        emit.whole = declared.whole.clone();
-        let flat: Vec<Ty> = declared.params.iter().flatten().copied().collect();
-        let (entry, values) = emit.new_block(&flat, origin)?;
-        emit.resume(Some(entry), origin)?;
-        if let Out::Emit(function) = &mut emit.out {
-            function
-                .set_facts(facts)
-                .map_err(|_| internal(origin, "the runtime IR refused the facts of a function"))?;
-        }
+            origin,
+        )?;
+        w.body
+            .set_facts(facts)
+            .map_err(|_| internal(origin, "the runtime IR refused the facts of a function"))?;
+        w.whole = declared.whole.clone();
         let mut rest = values.as_slice();
         let mut bound = Vec::with_capacity(declared.params.len());
         for (place, (tys, presence)) in declared
@@ -1250,21 +1096,24 @@ impl<'a> Lowering<'a> {
         {
             let level = Lvl(count(place).saturating_add(1));
             let leaves = split(&mut rest, tys.len(), *presence, origin)?;
-            emit.bind(level, leaves.clone());
+            w.bind(level, leaves.clone());
             bound.push(leaves);
         }
-        emit.backs = backs_of(&declared, &bound);
-        self.param_slots(&mut emit, &declared, Some(&bound), origin)?;
-        if let (Some(cycle), Out::Emit(function)) = (declared.cycle, &mut emit.out) {
-            function.set_cycle(cycle);
+        // Each binder given back in place lives in its cell, at the address
+        // the function was handed (`lang.md` 5).
+        w.backs = backs_of(&declared, &bound, origin)?;
+        for back in w.backs.clone() {
+            w.bind(back.level, None);
+            w.slots
+                .insert(back.level.0, (back.address, back.given.slot.paths));
         }
-        self.lower(&mut emit, body, Tail::To(0), 0)?;
-        finish(emit, origin)
+        self.lower(&mut w, body_term, Tail::To(0), 0)?;
+        w.finish(origin)
     }
 
     /// Builds a lambda, or a local function, as a function of its own, with
     /// its own parameters and nothing else (`lang.md` 5). It is built while
-    /// the function around it is being planned, in the scope where it is
+    /// the function around it is being walked, in the scope where it is
     /// written, since its types may name the erased variables of that
     /// scope.
     ///
@@ -1283,7 +1132,7 @@ impl<'a> Lowering<'a> {
         let len = self.scope.len();
         let defs = self.cx.def_count();
         let depth = self.scope.depth();
-        let (telescope, body, fix, pi) = match self.cx.store().term(term) {
+        let (telescope, body_term, fix, pi) = match self.cx.store().term(term) {
             Some(Term::Lam(telescope, body)) => {
                 let ty = self.type_here(term, origin)?;
                 let Value::Pi(pi, _) = ty else {
@@ -1330,7 +1179,7 @@ impl<'a> Lowering<'a> {
 
         // The function is declared, and its address made, before its body is
         // walked: a `self` in the body, or in a lambda written there, reads
-        // them in both passes.
+        // them.
         let mut own: Vec<Vec<Ty>> = Vec::with_capacity(binders.len());
         for (ty, _, presence) in &binders {
             own.push(if *presence == Presence::Leaves {
@@ -1372,8 +1221,29 @@ impl<'a> Lowering<'a> {
         });
         let selves = self.local_selves.len();
 
-        let mut plan = Walk::new(Out::Plan(leaves), depth, results.clone(), cycle);
+        let body = leaves
+            .builder()
+            .open(func)
+            .map_err(|_| internal(origin, "the runtime IR refused to open a function"))?;
+        let (mut w, values) =
+            Walk::new(leaves, body, &params, depth, results.clone(), cycle, origin)?;
+        // A lambda or a local function is part of the definition it is
+        // written in, and returns when that definition does (`lang.md` 2.8).
+        let facts = FunctionFacts {
+            total: total(self.info, self.current),
+            params: Vec::new(),
+        };
+        w.body
+            .set_facts(facts)
+            .map_err(|_| internal(origin, "the runtime IR refused the facts of a function"))?;
+        let mut rest = values.as_slice();
         self.bind_binders(&binders, &names, origin);
+        for (place, (_, _, presence)) in binders.iter().enumerate() {
+            let level = Lvl(depth.0.saturating_add(count(place)));
+            let size = own.get(place).map_or(0, Vec::len);
+            let leaves = split(&mut rest, size, *presence, origin)?;
+            w.bind(level, leaves);
+        }
         if let Some((ty, name, call)) = &own_self {
             let level = self.bind_self(ty, origin);
             self.binder_names.insert(level.0, *name);
@@ -1383,59 +1253,12 @@ impl<'a> Lowering<'a> {
                 address,
             });
         }
-        let planned = self.lower(&mut plan, body, Tail::To(0), rec);
-        let tape = std::mem::take(&mut plan.tape);
-        drop(plan);
+        let lowered = self.lower(&mut w, body_term, Tail::To(0), rec);
         self.local_selves.truncate(selves);
         self.scope.truncate(len);
         self.cx.truncate_defs(defs);
-        planned?;
-
-        // The emission pass.
-        let function = leaves
-            .builder_mut()
-            .function(func)
-            .map_err(|_| internal(origin, "the runtime IR refused to open a function"))?;
-        let mut emit = Walk::new(Out::Emit(function), depth, results.clone(), cycle);
-        emit.tape = tape;
-        let (entry, values) = emit.new_block(&params, origin)?;
-        emit.resume(Some(entry), origin)?;
-        if let (Some(cycle), Out::Emit(function)) = (cycle, &mut emit.out) {
-            function.set_cycle(cycle);
-        }
-        // A lambda or a local function is part of the definition it is
-        // written in, and returns when that definition does (`lang.md` 2.8).
-        if let Out::Emit(function) = &mut emit.out {
-            let facts = FunctionFacts {
-                total: total(self.info, self.current),
-                params: Vec::new(),
-            };
-            function
-                .set_facts(facts)
-                .map_err(|_| internal(origin, "the runtime IR refused the facts of a function"))?;
-        }
-        let mut rest = values.as_slice();
-        self.bind_binders(&binders, &names, origin);
-        for (place, (_, _, presence)) in binders.iter().enumerate() {
-            let level = Lvl(depth.0.saturating_add(count(place)));
-            let size = own.get(place).map_or(0, Vec::len);
-            let leaves = split(&mut rest, size, *presence, origin)?;
-            emit.bind(level, leaves);
-        }
-        if let Some((ty, _, call)) = &own_self {
-            let level = self.bind_self(ty, origin);
-            self.local_selves.push(LocalSelf {
-                level,
-                call: call.clone(),
-                address,
-            });
-        }
-        let emitted = self.lower(&mut emit, body, Tail::To(0), rec);
-        self.local_selves.truncate(selves);
-        self.scope.truncate(len);
-        self.cx.truncate_defs(defs);
-        emitted?;
-        finish(emit, origin)?;
+        lowered?;
+        w.finish(origin)?;
         Ok(Closed { func, address })
     }
 
@@ -1445,38 +1268,6 @@ impl<'a> Lowering<'a> {
         let level = self.scope.bind(ty.clone(), Mark::Many, Presence::Leaves);
         self.origins.insert(level.0, origin);
         level
-    }
-
-    /// Puts each binder that is given back in place in its cell, in both
-    /// passes: the cell is at the address the function was handed, and the
-    /// binder lives there (`lang.md` 5). `bound` holds what each binder was
-    /// bound to in the emission pass.
-    fn param_slots(
-        &mut self,
-        w: &mut Walk<'_>,
-        declared: &Declared,
-        bound: Option<&[Option<Vec<ValueId>>]>,
-        origin: Origin,
-    ) -> Result<(), LowerError> {
-        for (place, given) in declared.given.iter().enumerate() {
-            let Some(given) = given else {
-                continue;
-            };
-            let level = Lvl(count(place).saturating_add(1));
-            let address = match bound {
-                None => None,
-                Some(bound) => match bound.get(place) {
-                    Some(Some(values)) => match values.as_slice() {
-                        [address] => Some((*address, given.slot.paths.clone())),
-                        _ => return Err(internal(origin, "an address that is not one leaf")),
-                    },
-                    _ => return Err(disagree(origin)),
-                },
-            };
-            w.bind(level, None);
-            w.slots.insert(level.0, address);
-        }
-        Ok(())
     }
 
     /// Brings the binders of a lambda or a local function into scope, with
@@ -1886,25 +1677,21 @@ impl<'a> Lowering<'a> {
             .map(|function| format!("{}_dcode", function.name))
             .ok_or_else(|| internal(origin, "a function the program does not hold"))?;
         let refused = |_| internal(origin, "the runtime IR refused the address of a function");
-        let builder = leaves.builder_mut();
-        let made = builder
+        let made = leaves
+            .builder_mut()
             .declare_function(&name, whole.to_vec())
             .map_err(refused)?;
-        let function = builder.function(made).map_err(refused)?;
-        let mut w = Walk::new(Out::Emit(function), Lvl(0), whole.to_vec(), None);
-        let params: Vec<Ty> = plain.iter().flatten().copied().collect();
-        let (entry, values) = w.new_block(&params, origin)?;
-        w.resume(Some(entry), origin)?;
+        let mut body = leaves.builder().open(made).map_err(refused)?;
         // It does nothing but call `func`, so it returns when `func` does:
         // the facts of the whole program settle that.
-        if let Out::Emit(function) = &mut w.out {
-            function
-                .set_facts(FunctionFacts {
-                    total: true,
-                    params: Vec::new(),
-                })
-                .map_err(refused)?;
-        }
+        body.set_facts(FunctionFacts {
+            total: true,
+            params: Vec::new(),
+        })
+        .map_err(refused)?;
+        let params: Vec<Ty> = plain.iter().flatten().copied().collect();
+        let (mut w, values) =
+            Walk::new(leaves, body, &params, Lvl(0), whole.to_vec(), None, origin)?;
         let short = || internal(origin, "fewer leaves than the binders take");
         let mut rest = values.as_slice();
         let mut args = Vec::with_capacity(values.len());
@@ -1945,7 +1732,7 @@ impl<'a> Lowering<'a> {
         }
         value.extend_from_slice(rest);
         w.end(End::Return(value), origin)?;
-        finish(w, origin)?;
+        w.finish(origin)?;
         self.wrappers.insert(func, made);
         Ok(made)
     }
@@ -1976,14 +1763,12 @@ impl<'a> Lowering<'a> {
             .ok_or_else(|| internal(origin, "a term the store does not hold"))?;
         if !self.consts.is_empty()
             && matches!(node, Term::Var(_) | Term::Proj(..) | Term::App(..))
-            && let Some(form) = self.closed_form(w, term, origin)?
+            && let Some(form) = self.closed_form(term, origin)?
         {
             return self.lower(w, form, tail, rec);
         }
-        if w.planning() {
-            runtime_position_check(self.cx, &self.scope, term)
-                .map_err(|error| self.erased_at_instance(error, origin))?;
-        }
+        runtime_position_check(self.cx, &self.scope, term)
+            .map_err(|error| self.erased_at_instance(error, origin))?;
         match node {
             Term::Var(ix) => {
                 let leaves = self.var(w, ix, origin)?;
@@ -2002,23 +1787,13 @@ impl<'a> Lowering<'a> {
                 self.finish_value(w, tail, leaves, origin)
             }
             Term::Str(id) => {
-                let string = match &mut w.out {
-                    Out::Plan(leaves) => {
-                        let bytes = self
-                            .cx
-                            .store()
-                            .str_bytes(id)
-                            .ok_or_else(|| internal(origin, "a string the store does not hold"))?
-                            .to_vec();
-                        let string = leaves.builder_mut().string(&bytes);
-                        w.tape.push(Fact::Str(string));
-                        string
-                    }
-                    Out::Emit(_) => match w.take(origin)? {
-                        Fact::Str(string) => string,
-                        _ => return Err(disagree(origin)),
-                    },
-                };
+                let bytes = self
+                    .cx
+                    .store()
+                    .str_bytes(id)
+                    .ok_or_else(|| internal(origin, "a string the store does not hold"))?
+                    .to_vec();
+                let string = w.leaves.builder_mut().string(&bytes);
                 let leaves = w.one(Op::ConstString(string), origin)?;
                 self.finish_value(w, tail, leaves, origin)
             }
@@ -2057,28 +1832,7 @@ impl<'a> Lowering<'a> {
     /// computes, an `extern` or a definition that may not end, runs as
     /// written. A term closed without a key is left as it stands: the
     /// checker computed every `const` of it already.
-    fn closed_form(
-        &mut self,
-        w: &mut Walk<'_>,
-        term: TermId,
-        origin: Origin,
-    ) -> Result<Option<TermId>, LowerError> {
-        if !w.planning() {
-            return match w.take(origin)? {
-                Fact::Closed(form) => Ok(form),
-                _ => Err(disagree(origin)),
-            };
-        }
-        let form = self.plan_closed_form(term, origin)?;
-        w.tape.push(Fact::Closed(form));
-        Ok(form)
-    }
-
-    fn plan_closed_form(
-        &mut self,
-        term: TermId,
-        origin: Origin,
-    ) -> Result<Option<TermId>, LowerError> {
+    fn closed_form(&mut self, term: TermId, origin: Origin) -> Result<Option<TermId>, LowerError> {
         if !self.closed_over_keys(term, origin)? {
             return Ok(None);
         }
@@ -2231,15 +1985,12 @@ impl<'a> Lowering<'a> {
             return w.one(Op::ConstCode(found.address), origin);
         }
         let presence = self.scope.presence(level);
-        if w.planning() {
-            let runtime = matches!(presence, Some(Presence::Leaves | Presence::Empty));
-            if runtime && w.captures(level) {
-                return Err(internal(
-                    origin,
-                    "a lambda or a local function names a runtime variable of the scope around it",
-                ));
-            }
-            return Ok(Vec::new());
+        let runtime = matches!(presence, Some(Presence::Leaves | Presence::Empty));
+        if runtime && w.captures(level) {
+            return Err(internal(
+                origin,
+                "a lambda or a local function names a runtime variable of the scope around it",
+            ));
         }
         if let Some(leaves) = self.read_slot(w, level, origin)? {
             w.note_read(level, 0, &leaves);
@@ -2276,17 +2027,7 @@ impl<'a> Lowering<'a> {
         // of a data symbol that holds the value the cell starts with
         // (`lang.md` 2.2 and 5).
         if let Some(cell) = self.cx.signature().static_cell(global).copied() {
-            let data = match &mut w.out {
-                Out::Plan(leaves) => {
-                    let data = self.static_cell(leaves, global, cell, origin, rec)?;
-                    w.tape.push(Fact::Static(data));
-                    data
-                }
-                Out::Emit(_) => match w.take(origin)? {
-                    Fact::Static(data) => data,
-                    _ => return Err(disagree(origin)),
-                },
-            };
+            let data = self.static_cell(w.leaves, global, cell, origin, rec)?;
             let leaves = w.one(Op::ConstData(data), origin)?;
             return self.finish_value(w, tail, leaves, origin);
         }
@@ -2325,26 +2066,16 @@ impl<'a> Lowering<'a> {
                     return Err(internal(origin, "a `Ref` that is not applied to one type"));
                 };
                 let held = held.clone();
-                let declared = match &mut w.out {
-                    Out::Plan(leaves) => {
-                        let name = (self.names)(decl.name);
-                        if !crate::rir::build::is_name(&name) {
-                            return Err(internal(
-                                origin,
-                                "a declared value has a name that is no C symbol",
-                            ));
-                        }
-                        let depth = self.scope.depth();
-                        let lay = self.constant_lay(leaves, depth, &held, origin)?;
-                        let declared = leaves.builder_mut().declared(&name, lay);
-                        w.tape.push(Fact::Declared(declared));
-                        declared
-                    }
-                    Out::Emit(_) => match w.take(origin)? {
-                        Fact::Declared(declared) => declared,
-                        _ => return Err(disagree(origin)),
-                    },
-                };
+                let name = (self.names)(decl.name);
+                if !crate::rir::build::is_name(&name) {
+                    return Err(internal(
+                        origin,
+                        "a declared value has a name that is no C symbol",
+                    ));
+                }
+                let depth = self.scope.depth();
+                let lay = self.constant_lay(w.leaves, depth, &held, origin)?;
+                let declared = w.leaves.builder_mut().declared(&name, lay);
                 let leaves = w.one(Op::ConstDeclared(declared), origin)?;
                 self.finish_value(w, tail, leaves, origin)
             }
@@ -2381,34 +2112,20 @@ impl<'a> Lowering<'a> {
         origin: Origin,
         tail: Tail,
     ) -> Result<Vec<ValueId>, LowerError> {
-        let func = match &mut w.out {
-            Out::Plan(leaves) => {
-                let depth = self.scope.depth();
-                let arity = self.cx.store().telescope_len(pi.telescope);
-                let fresh: Vec<Value> = (0..arity)
-                    .map(|place| Value::var(Lvl(depth.0.saturating_add(place))))
-                    .collect();
-                let instance = self.instances.instance_of(
-                    self.cx,
-                    self.levels,
-                    &self.scope,
-                    global,
-                    &fresh,
-                )?;
-                let printer = self.printer();
-                let number = self
-                    .instances
-                    .enter(self.cx, printer, instance.clone(), origin)?;
-                let declared = self.declare(leaves, number, &instance)?;
-                let func = self.address_of(leaves, &declared, origin)?;
-                w.tape.push(Fact::Address(func));
-                func
-            }
-            Out::Emit(_) => match w.take(origin)? {
-                Fact::Address(func) => func,
-                _ => return Err(disagree(origin)),
-            },
-        };
+        let depth = self.scope.depth();
+        let arity = self.cx.store().telescope_len(pi.telescope);
+        let fresh: Vec<Value> = (0..arity)
+            .map(|place| Value::var(Lvl(depth.0.saturating_add(place))))
+            .collect();
+        let instance =
+            self.instances
+                .instance_of(self.cx, self.levels, &self.scope, global, &fresh)?;
+        let printer = self.printer();
+        let number = self
+            .instances
+            .enter(self.cx, printer, instance.clone(), origin)?;
+        let declared = self.declare(w.leaves, number, &instance)?;
+        let func = self.address_of(w.leaves, &declared, origin)?;
         let leaves = w.one(Op::ConstCode(func), origin)?;
         self.finish_value(w, tail, leaves, origin)
     }
@@ -2475,17 +2192,7 @@ impl<'a> Lowering<'a> {
             return self.call_code(w, term, head, args, tail, rec);
         }
         let origin = self.origin(term);
-        let direct = if w.planning() {
-            let direct = self.named_function(head, origin)?;
-            w.tape.push(Fact::Direct(direct));
-            direct
-        } else {
-            match w.take(origin)? {
-                Fact::Direct(direct) => direct,
-                _ => return Err(disagree(origin)),
-            }
-        };
-        match direct {
+        match self.named_function(head, origin)? {
             Some(global) => self.call_global(w, term, global, args, tail, rec),
             None => self.call_code(w, term, head, args, tail, rec),
         }
@@ -2577,26 +2284,17 @@ impl<'a> Lowering<'a> {
         tail: Tail,
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
-        let presences = if w.planning() {
-            let (pi, _) = self.global_pi(global, origin)?;
-            let presences = match &pi {
-                Some(pi) => call_presences(
-                    self.cx,
-                    self.levels,
-                    &Callee::Function {
-                        pi,
-                        locals: self.scope.locals(),
-                    },
-                )?,
-                None => Vec::new(),
-            };
-            w.tape.push(Fact::Presences(presences.clone()));
-            presences
-        } else {
-            match w.take(origin)? {
-                Fact::Presences(presences) => presences,
-                _ => return Err(disagree(origin)),
-            }
+        let (pi, _) = self.global_pi(global, origin)?;
+        let presences = match &pi {
+            Some(pi) => call_presences(
+                self.cx,
+                self.levels,
+                &Callee::Function {
+                    pi,
+                    locals: self.scope.locals(),
+                },
+            )?,
+            None => Vec::new(),
         };
         self.lower_args(w, args, &presences, origin, rec)?;
         if !w.live {
@@ -2617,48 +2315,23 @@ impl<'a> Lowering<'a> {
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
         let terms = self.cx.store().terms(args).to_vec();
-        let (func, presences, given, results, whole, cycle) = if w.planning() {
-            let values = self.values_here(&terms, origin)?;
-            let instance =
-                self.instances
-                    .instance_of(self.cx, self.levels, &self.scope, global, &values)?;
-            let printer = self.printer();
-            let number = self
-                .instances
-                .enter(self.cx, printer, instance.clone(), origin)?;
-            let Out::Plan(leaves) = &mut w.out else {
-                return Err(disagree(origin));
-            };
-            let declared = self.declare(leaves, number, &instance)?;
-            w.tape.push(Fact::Call {
-                func: declared.func,
-                presences: declared.presences.clone(),
-                given: declared.given.clone(),
-                results: declared.results.clone(),
-                whole: declared.whole.clone(),
-                cycle: declared.cycle,
-            });
-            (
-                declared.func,
-                declared.presences,
-                declared.given,
-                declared.results,
-                declared.whole,
-                declared.cycle,
-            )
-        } else {
-            match w.take(origin)? {
-                Fact::Call {
-                    func,
-                    presences,
-                    given,
-                    results,
-                    whole,
-                    cycle,
-                } => (func, presences, given, results, whole, cycle),
-                _ => return Err(disagree(origin)),
-            }
-        };
+        let values = self.values_here(&terms, origin)?;
+        let instance =
+            self.instances
+                .instance_of(self.cx, self.levels, &self.scope, global, &values)?;
+        let printer = self.printer();
+        let number = self
+            .instances
+            .enter(self.cx, printer, instance.clone(), origin)?;
+        let Declared {
+            func,
+            presences,
+            given,
+            results,
+            whole,
+            cycle,
+            ..
+        } = self.declare(w.leaves, number, &instance)?;
         let returning = matches!(tail, Tail::To(exit) if w.returns(exit));
         // A tail call leaves each binder the callee gives back in place in
         // the cell where the caller owes that field of its own result, so
@@ -2689,7 +2362,9 @@ impl<'a> Lowering<'a> {
                     .backs
                     .iter()
                     .position(|ours| ours.given.start == back.start)
-                    .ok_or_else(|| disagree(origin))?;
+                    .ok_or_else(|| {
+                        internal(origin, "a tail call with a field the caller owes not")
+                    })?;
                 if own == Some(cell) {
                     Hand::On(cell)
                 } else {
@@ -2723,19 +2398,6 @@ impl<'a> Lowering<'a> {
         if !w.live {
             return Ok(Vec::new());
         }
-        if w.planning() {
-            if tail_call {
-                w.end(
-                    End::TailCall {
-                        func,
-                        args: Vec::new(),
-                    },
-                    origin,
-                )?;
-                return Ok(Vec::new());
-            }
-            return self.finish_value(w, tail, Vec::new(), origin);
-        }
         // Every argument is lowered, so every leaf read from a cell was read
         // before the first store into one.
         let mut flat: Vec<ValueId> = Vec::new();
@@ -2759,8 +2421,8 @@ impl<'a> Lowering<'a> {
                 Hand::On(cell) | Hand::Into(cell) => w
                     .backs
                     .get(cell)
-                    .and_then(|ours| ours.address)
-                    .ok_or_else(|| disagree(origin))?,
+                    .map(|ours| ours.address)
+                    .ok_or_else(|| internal(origin, "a cell the caller does not have"))?,
             };
             if !matches!(hand, Hand::On(_)) {
                 if leaves.len() != back.len() {
@@ -2783,7 +2445,7 @@ impl<'a> Lowering<'a> {
         for (address, paths, leaf, value) in stores {
             let one = paths
                 .get(leaf..leaf.saturating_add(1))
-                .ok_or_else(|| disagree(origin))?
+                .ok_or_else(|| internal(origin, "a leaf past the cell that holds it"))?
                 .to_vec();
             memory::store_all(w, address, &one, &[value], false, origin)?;
         }
@@ -2811,7 +2473,7 @@ impl<'a> Lowering<'a> {
             let back = given
                 .get(place)
                 .and_then(Option::as_ref)
-                .ok_or_else(|| disagree(origin))?;
+                .ok_or_else(|| internal(origin, "a binder given back in place that is not"))?;
             let before = start.checked_sub(at).ok_or_else(short)?;
             let (taken, others) = rest.split_at_checked(before).ok_or_else(short)?;
             value.extend_from_slice(taken);
@@ -2832,7 +2494,7 @@ impl<'a> Lowering<'a> {
                 .get(place)
                 .copied()
                 .flatten()
-                .ok_or_else(|| disagree(origin))?;
+                .ok_or_else(|| internal(origin, "a binder given back in place with no cell"))?;
             let read = memory::load_all(w, address, &back.slot.paths, false, origin)?;
             if let Some(Hand::On(cell)) = hand
                 && let Some(level) = w.backs.get(cell).map(|ours| ours.level)
@@ -2851,8 +2513,8 @@ impl<'a> Lowering<'a> {
         }
     }
 
-    /// The function of a lambda or of a local function met in the planning
-    /// pass: built once, the first time it is asked for.
+    /// The function of a lambda or of a local function: built once, the
+    /// first time it is asked for.
     fn build_closed(
         &mut self,
         w: &mut Walk<'_>,
@@ -2871,10 +2533,7 @@ impl<'a> Lowering<'a> {
         let anywhere = free_levels(self.cx, term, self.scope.depth())
             .map_err(|error| core_error(origin, error))?
             .is_empty();
-        let Out::Plan(leaves) = &mut w.out else {
-            return Err(disagree(origin));
-        };
-        let closed = self.closed_job(leaves, term, rec)?;
+        let closed = self.closed_job(w.leaves, term, rec)?;
         w.built.insert(term, closed);
         if anywhere {
             self.closed_lambdas.insert(term, closed);
@@ -2891,17 +2550,8 @@ impl<'a> Lowering<'a> {
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
         let origin = self.origin(term);
-        let func = if w.planning() {
-            let closed = self.build_closed(w, term, rec)?;
-            w.tape.push(Fact::Lambda(closed.address));
-            closed.address
-        } else {
-            match w.take(origin)? {
-                Fact::Lambda(func) => func,
-                _ => return Err(disagree(origin)),
-            }
-        };
-        w.one(Op::ConstCode(func), origin)
+        let closed = self.build_closed(w, term, rec)?;
+        w.one(Op::ConstCode(closed.address), origin)
     }
 
     /// A call of an extern: an instruction of the table, or a C symbol.
@@ -2915,82 +2565,52 @@ impl<'a> Lowering<'a> {
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
         let terms = self.cx.store().terms(args).to_vec();
-        let (plan, presences, ended) = if w.planning() {
-            let values = self.values_here(&terms, origin)?;
-            let (pi, ty) = self.global_pi(global, origin)?;
-            let depth = self.scope.depth();
-            let (presences, extern_args, result) = match &pi {
-                Some(pi) => {
-                    let locals = self.scope.locals();
-                    let presences =
-                        call_presences(self.cx, self.levels, &Callee::Function { pi, locals })?;
-                    let opened = lus_core::eval::open_telescope(self.cx, pi, &values, 0)
-                        .map_err(|error| core_error(origin, error))?;
-                    let extern_args: Vec<ExternArg> = opened
-                        .into_iter()
-                        .zip(presences.iter())
-                        .zip(values.iter())
-                        .map(|((binder, presence), value)| ExternArg {
-                            presence: *presence,
-                            ty: binder.ty,
-                            value: Some(value.clone()),
-                        })
-                        .collect();
-                    let result = close_body(self.cx, pi, &values, 0)
-                        .map_err(|error| core_error(origin, error))?;
-                    (presences, extern_args, result)
-                }
-                None => (Vec::new(), Vec::new(), ty),
-            };
-            let call = ExternCall {
-                extern_id: global,
-                origin,
-                depth,
-                args: &extern_args,
-                result: &result,
-            };
-            let Out::Plan(leaves) = &mut w.out else {
-                return Err(disagree(origin));
-            };
-            let plan = self
-                .externs
-                .plan(self.cx, self.levels, self.names, leaves, &call)?;
-            let ended = self.externs.row(global) == Some(Row::Exit);
-            w.tape.push(Fact::Extern {
-                plan: plan.clone(),
-                presences: presences.clone(),
-                ended,
-            });
-            (plan, presences, ended)
-        } else {
-            match w.take(origin)? {
-                Fact::Extern {
-                    plan,
-                    presences,
-                    ended,
-                } => (plan, presences, ended),
-                _ => return Err(disagree(origin)),
+        let values = self.values_here(&terms, origin)?;
+        let (pi, ty) = self.global_pi(global, origin)?;
+        let depth = self.scope.depth();
+        let (presences, extern_args, result) = match &pi {
+            Some(pi) => {
+                let locals = self.scope.locals();
+                let presences =
+                    call_presences(self.cx, self.levels, &Callee::Function { pi, locals })?;
+                let opened = lus_core::eval::open_telescope(self.cx, pi, &values, 0)
+                    .map_err(|error| core_error(origin, error))?;
+                let extern_args: Vec<ExternArg> = opened
+                    .into_iter()
+                    .zip(presences.iter())
+                    .zip(values.iter())
+                    .map(|((binder, presence), value)| ExternArg {
+                        presence: *presence,
+                        ty: binder.ty,
+                        value: Some(value.clone()),
+                    })
+                    .collect();
+                let result = close_body(self.cx, pi, &values, 0)
+                    .map_err(|error| core_error(origin, error))?;
+                (presences, extern_args, result)
             }
+            None => (Vec::new(), Vec::new(), ty),
         };
+        let call = ExternCall {
+            extern_id: global,
+            origin,
+            depth,
+            args: &extern_args,
+            result: &result,
+        };
+        // What the call asks of the program is made before its arguments
+        // are lowered, and its instructions are written after them.
+        let plan = self
+            .externs
+            .plan(self.cx, self.levels, self.names, w.leaves, &call)?;
         let lowered = self.lower_args(w, args, &presences, origin, rec)?;
         if !w.live {
             return Ok(Vec::new());
         }
-        if w.planning() {
-            if ended {
-                w.live = false;
-                return Ok(Vec::new());
-            }
-            return self.finish_value(w, tail, Vec::new(), origin);
-        }
-        let at = w.block.ok_or_else(|| disagree(origin))?;
-        let done = {
-            let function = w.builder(origin)?;
-            plan.emit(function, at, &lowered)?
-        };
-        if done.ended != ended {
-            return Err(disagree(origin));
-        }
+        let at = w
+            .block
+            .ok_or_else(|| internal(origin, "a call with no open block"))?;
+        let done = plan.emit(w.leaves.builder().program(), &mut w.body, at, &lowered)?;
         if done.ended {
             w.live = false;
             w.block = None;
@@ -3048,64 +2668,40 @@ impl<'a> Lowering<'a> {
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
         let origin = self.origin(term);
-        let plan = if w.planning() {
-            let ty = self.type_here(head, origin)?;
-            let Value::Pi(pi, class) = ty else {
-                return Err(internal(origin, "a call of a value that is no function"));
-            };
-            // A call of a tracked function is nothing, and neither its
-            // callee nor its arguments are in the program (`lang.md` 2.5
-            // and 5).
-            if class == PiClass::Tracked {
-                w.tape.push(Fact::Tracked);
-                return self.finish_value(w, tail, Vec::new(), origin);
-            }
-            let depth = self.scope.depth();
-            let locals = self.scope.locals();
-            let presences =
-                call_presences(self.cx, self.levels, &Callee::Function { pi: &pi, locals })?;
-            let Out::Plan(leaves) = &mut w.out else {
-                return Err(disagree(origin));
-            };
-            let mut params: Vec<Ty> = Vec::new();
-            let fields = open_fields_in(
-                self.cx,
-                self.levels,
-                self.scope.locals(),
-                pi.telescope,
-                pi.env.clone(),
-            )
-            .map_err(|error| core_error(origin, error))?;
-            let above = fields
-                .last()
-                .map_or(depth, |last| Lvl(last.level.0.saturating_add(1)));
-            let fresh: Vec<Value> = fields.iter().map(|field| Value::var(field.level)).collect();
-            for field in &fields {
-                if field.presence == Presence::Leaves {
-                    params.extend(self.leaves_of(leaves, above, &field.ty, origin)?);
-                }
-            }
-            let result =
-                close_body(self.cx, &pi, &fresh, 0).map_err(|error| core_error(origin, error))?;
-            let results = self.leaves_of(leaves, above, &result, origin)?;
-            w.tape.push(Fact::Code {
-                params: params.clone(),
-                results: results.clone(),
-                presences: presences.clone(),
-            });
-            (params, results, presences)
-        } else {
-            match w.take(origin)? {
-                Fact::Code {
-                    params,
-                    results,
-                    presences,
-                } => (params, results, presences),
-                Fact::Tracked => return self.finish_value(w, tail, Vec::new(), origin),
-                _ => return Err(disagree(origin)),
-            }
+        let ty = self.type_here(head, origin)?;
+        let Value::Pi(pi, class) = ty else {
+            return Err(internal(origin, "a call of a value that is no function"));
         };
-        let (params, results, presences) = plan;
+        // A call of a tracked function is nothing, and neither its callee
+        // nor its arguments are in the program (`lang.md` 2.5 and 5).
+        if class == PiClass::Tracked {
+            return self.finish_value(w, tail, Vec::new(), origin);
+        }
+        let depth = self.scope.depth();
+        let locals = self.scope.locals();
+        let presences =
+            call_presences(self.cx, self.levels, &Callee::Function { pi: &pi, locals })?;
+        let mut params: Vec<Ty> = Vec::new();
+        let fields = open_fields_in(
+            self.cx,
+            self.levels,
+            self.scope.locals(),
+            pi.telescope,
+            pi.env.clone(),
+        )
+        .map_err(|error| core_error(origin, error))?;
+        let above = fields
+            .last()
+            .map_or(depth, |last| Lvl(last.level.0.saturating_add(1)));
+        let fresh: Vec<Value> = fields.iter().map(|field| Value::var(field.level)).collect();
+        for field in &fields {
+            if field.presence == Presence::Leaves {
+                params.extend(self.leaves_of(w.leaves, above, &field.ty, origin)?);
+            }
+        }
+        let result =
+            close_body(self.cx, &pi, &fresh, 0).map_err(|error| core_error(origin, error))?;
+        let results = self.leaves_of(w.leaves, above, &result, origin)?;
         let callee = self.lower(w, head, Tail::No, rec)?;
         if !w.live {
             return Ok(Vec::new());
@@ -3113,9 +2709,6 @@ impl<'a> Lowering<'a> {
         let lowered = self.lower_args(w, args, &presences, origin, rec)?;
         if !w.live {
             return Ok(Vec::new());
-        }
-        if w.planning() {
-            return self.finish_value(w, tail, Vec::new(), origin);
         }
         let [code] = callee.as_slice() else {
             return Err(internal(origin, "a function value that is not one address"));
@@ -3160,15 +2753,10 @@ impl<'a> Lowering<'a> {
                 if !w.live {
                     return Ok(Vec::new());
                 }
-                check_sizes(w, &lowered, &sizes, origin)?;
-                if w.planning() {
-                    w.live = false;
-                    return Ok(Vec::new());
-                }
-                let to = header.ok_or_else(|| disagree(origin))?;
+                check_sizes(&lowered, &sizes, origin)?;
                 w.end(
                     End::Jump {
-                        to,
+                        to: header,
                         args: lowered.into_iter().flatten().collect(),
                     },
                     origin,
@@ -3194,13 +2782,6 @@ impl<'a> Lowering<'a> {
                     }
                     Tail::No => false,
                 };
-                if w.planning() {
-                    if tail_call {
-                        w.live = false;
-                        return Ok(Vec::new());
-                    }
-                    return self.finish_value(w, tail, Vec::new(), origin);
-                }
                 let flat: Vec<ValueId> = lowered.into_iter().flatten().collect();
                 if tail_call {
                     w.end(End::TailCall { func, args: flat }, origin)?;
@@ -3245,45 +2826,26 @@ impl<'a> Lowering<'a> {
         if terms.len() != arity.saturating_add(fields) {
             return Err(internal(origin, "a constructor not given every argument"));
         }
-        let (make, presences, sizes) = if w.planning() {
-            let params_terms = terms.get(..arity).unwrap_or(&[]);
-            let params = self.values_here(params_terms, origin)?;
-            let depth = self.scope.depth();
-            let fields = open_fields_in(
-                self.cx,
-                self.levels,
-                self.scope.locals(),
-                decl.fields,
-                Env::empty().extend(params),
-            )
-            .map_err(|error| core_error(origin, error))?;
-            let presences: Vec<Presence> = fields.iter().map(|field| field.presence).collect();
-            let ty = self.type_here(term, origin)?;
-            let Out::Plan(leaves) = &mut w.out else {
-                return Err(disagree(origin));
-            };
-            let tys = self.leaves_of(leaves, depth, &ty, origin)?;
-            let make = match tys.as_slice() {
-                [Ty::Variant(id)] if several => Some((*id, decl.number)),
-                _ => None,
-            };
-            let sizes = self.field_sizes(leaves, &fields, depth, origin)?;
-            w.tape.push(Fact::Ctor {
-                make,
-                presences: presences.clone(),
-                sizes: sizes.clone(),
-            });
-            (make, presences, sizes)
-        } else {
-            match w.take(origin)? {
-                Fact::Ctor {
-                    make,
-                    presences,
-                    sizes,
-                } => (make, presences, sizes),
-                _ => return Err(disagree(origin)),
-            }
+        let params_terms = terms.get(..arity).unwrap_or(&[]);
+        let params = self.values_here(params_terms, origin)?;
+        let depth = self.scope.depth();
+        let fields = open_fields_in(
+            self.cx,
+            self.levels,
+            self.scope.locals(),
+            decl.fields,
+            Env::empty().extend(params),
+        )
+        .map_err(|error| core_error(origin, error))?;
+        let presences: Vec<Presence> = fields.iter().map(|field| field.presence).collect();
+        let ty = self.type_here(term, origin)?;
+        let tys = self.leaves_of(w.leaves, depth, &ty, origin)?;
+        // A variant is made from its fields; a record is its fields.
+        let make = match tys.as_slice() {
+            [Ty::Variant(id)] if several => Some((*id, decl.number)),
+            _ => None,
         };
+        let sizes = self.field_sizes(w.leaves, &fields, depth, origin)?;
         let mut all = vec![Presence::Erased; arity];
         all.extend(presences);
         let lowered = self.lower_args(w, args, &all, origin, rec)?;
@@ -3291,7 +2853,7 @@ impl<'a> Lowering<'a> {
             return Ok(Vec::new());
         }
         let own = lowered.get(arity..).unwrap_or(&[]);
-        check_sizes(w, own, &sizes, origin)?;
+        check_sizes(own, &sizes, origin)?;
         let flat: Vec<ValueId> = lowered.into_iter().flatten().collect();
         let leaves = match make {
             Some((variant, number)) => w.one(
@@ -3317,41 +2879,25 @@ impl<'a> Lowering<'a> {
         tail: Tail,
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
-        let (presences, sizes) = if w.planning() {
-            let value = self.value_here(ty, origin)?;
-            let forced = force(self.cx, value).map_err(|error| core_error(origin, error))?;
-            let Value::TupleTy(closure, _) = forced else {
-                return Err(internal(origin, "a tuple whose type is no tuple type"));
-            };
-            let depth = self.scope.depth();
-            let opened = open_fields_in(
-                self.cx,
-                self.levels,
-                self.scope.locals(),
-                closure.telescope,
-                closure.env.clone(),
-            )
-            .map_err(|error| core_error(origin, error))?;
-            let presences: Vec<Presence> = opened.iter().map(|field| field.presence).collect();
-            let Out::Plan(leaves) = &mut w.out else {
-                return Err(disagree(origin));
-            };
-            let sizes = self.field_sizes(leaves, &opened, depth, origin)?;
-            w.tape.push(Fact::Tuple {
-                presences: presences.clone(),
-                sizes: sizes.clone(),
-            });
-            (presences, sizes)
-        } else {
-            match w.take(origin)? {
-                Fact::Tuple { presences, sizes } => (presences, sizes),
-                _ => return Err(disagree(origin)),
-            }
+        let value = self.value_here(ty, origin)?;
+        let forced = force(self.cx, value).map_err(|error| core_error(origin, error))?;
+        let Value::TupleTy(closure, _) = forced else {
+            return Err(internal(origin, "a tuple whose type is no tuple type"));
         };
+        let depth = self.scope.depth();
+        let opened = open_fields_in(
+            self.cx,
+            self.levels,
+            self.scope.locals(),
+            closure.telescope,
+            closure.env.clone(),
+        )
+        .map_err(|error| core_error(origin, error))?;
+        let mut presences: Vec<Presence> = opened.iter().map(|field| field.presence).collect();
+        let mut sizes = self.field_sizes(w.leaves, &opened, depth, origin)?;
         // The value a function returns: a field that is the very binder
         // it gives back in place is in its cell already, so it is neither
         // read nor written (`lang.md` 5).
-        let (mut presences, mut sizes) = (presences, sizes);
         let mut kept = Vec::new();
         if let Tail::To(exit) = tail
             && w.returns(exit)
@@ -3378,7 +2924,7 @@ impl<'a> Lowering<'a> {
         if !w.live {
             return Ok(Vec::new());
         }
-        check_sizes(w, &lowered, &sizes, origin)?;
+        check_sizes(&lowered, &sizes, origin)?;
         let flat = lowered.into_iter().flatten().collect();
         match tail {
             Tail::To(exit) if !kept.is_empty() => {
@@ -3399,70 +2945,56 @@ impl<'a> Lowering<'a> {
         tail: Tail,
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
-        let fact = if w.planning() {
-            let fact = self.plan_proj(w, base, field, origin)?;
-            w.tape.push(fact.clone());
-            fact
-        } else {
-            w.take(origin)?
-        };
+        let (start, len) = self.field_place(w.leaves, base, field, origin)?;
         // A field of a binder given back in place is read where it sits in
         // the binder's cell: the leaves of the field, and no other
         // (`lang.md` 5).
-        if let Fact::Select { start, len } = &fact
-            && let Some(Term::Var(ix)) = self.cx.store().term(base)
+        if let Some(Term::Var(ix)) = self.cx.store().term(base)
             && let Some(level) = Lvl::of_index(self.scope.depth(), ix)
             && w.back_at(level).is_some()
         {
-            if w.planning() {
-                return self.finish_value(w, tail, Vec::new(), origin);
-            }
-            let Some(Some((address, paths))) = w.slots.get(&level.0).cloned() else {
-                return Err(disagree(origin));
+            let Some((address, paths)) = w.slots.get(&level.0).cloned() else {
+                return Err(internal(
+                    origin,
+                    "a binder given back in place with no cell",
+                ));
             };
             let part = paths
-                .get(*start..start.saturating_add(*len))
+                .get(start..start.saturating_add(len))
                 .ok_or_else(|| internal(origin, "a field past the leaves of its record"))?
                 .to_vec();
             let leaves = memory::load_all(w, address, &part, false, origin)?;
-            w.note_read(level, *start, &leaves);
+            w.note_read(level, start, &leaves);
             return self.finish_value(w, tail, leaves, origin);
         }
         let lowered = self.lower(w, base, Tail::No, rec)?;
         if !w.live {
             return Ok(Vec::new());
         }
-        if w.planning() {
-            return self.finish_value(w, tail, Vec::new(), origin);
-        }
-        let leaves = match fact {
-            Fact::Select { start, len } => lowered
-                .get(start..start.saturating_add(len))
-                .map(<[ValueId]>::to_vec)
-                .ok_or_else(|| internal(origin, "a field past the leaves of its record"))?,
-            _ => return Err(disagree(origin)),
-        };
+        let leaves = lowered
+            .get(start..start.saturating_add(len))
+            .map(<[ValueId]>::to_vec)
+            .ok_or_else(|| internal(origin, "a field past the leaves of its record"))?;
         self.finish_value(w, tail, leaves, origin)
     }
 
-    fn plan_proj(
+    /// Where the leaves of a field start among those of its record, and how
+    /// many it has.
+    fn field_place(
         &mut self,
-        w: &mut Walk<'_>,
+        leaves: &mut Leaves,
         base: TermId,
         field: u32,
         origin: Origin,
-    ) -> Result<Fact, LowerError> {
+    ) -> Result<(usize, usize), LowerError> {
         let ty = self.type_here(base, origin)?;
         let depth = self.scope.depth();
-        let Out::Plan(leaves) = &mut w.out else {
-            return Err(disagree(origin));
-        };
         // A record that is not in the program has no leaf, so neither has a
         // field of it, whatever its type (`lang.md` 2.4).
         let holder = held(self.cx, self.levels, &mut self.scope, base)
             .map_err(|error| core_error(origin, error))?;
         if holder != Held::Program {
-            return Ok(Fact::Select { start: 0, len: 0 });
+            return Ok((0, 0));
         }
         let fields = self.record_fields(&ty, origin)?;
         let above = fields
@@ -3476,7 +3008,7 @@ impl<'a> Lowering<'a> {
                 0
             };
             if place == field as usize {
-                return Ok(Fact::Select { start, len: size });
+                return Ok((start, size));
             }
             start = start.saturating_add(size);
         }
@@ -3575,27 +3107,10 @@ impl<'a> Lowering<'a> {
             .let_data(id)
             .ok_or_else(|| internal(origin, "a binding the store does not hold"))?;
         let ty = self.value_here(data.ty, origin)?;
-        let (presence, class, new) = if w.planning() {
-            let (class, presence) =
-                let_presence(self.cx, self.levels, self.info, &self.scope, id, &ty)?;
-            let new = binds_a_new_value(self.cx, self.scope.locals(), data.value, 0)
-                .map_err(|error| core_error(origin, error))?;
-            w.tape.push(Fact::Let {
-                presence,
-                class,
-                new,
-            });
-            (presence, class, new)
-        } else {
-            match w.take(origin)? {
-                Fact::Let {
-                    presence,
-                    class,
-                    new,
-                } => (presence, class, new),
-                _ => return Err(disagree(origin)),
-            }
-        };
+        let (class, presence) =
+            let_presence(self.cx, self.levels, self.info, &self.scope, id, &ty)?;
+        let new = binds_a_new_value(self.cx, self.scope.locals(), data.value, 0)
+            .map_err(|error| core_error(origin, error))?;
         let leaves = match presence {
             Presence::Erased => None,
             Presence::Empty => {
@@ -3643,33 +3158,12 @@ impl<'a> Lowering<'a> {
             .store()
             .match_data(id)
             .ok_or_else(|| internal(origin, "a match the store does not hold"))?;
-        if !self.consts.is_empty() {
-            let decided = if w.planning() {
-                let decided = self.closed_over_keys(data.scrutinee, origin)?;
-                w.tape.push(Fact::Decided(decided));
-                decided
-            } else {
-                match w.take(origin)? {
-                    Fact::Decided(decided) => decided,
-                    _ => return Err(disagree(origin)),
-                }
-            };
-            if decided {
-                return self.decided_match(w, &data, origin, tail, rec);
-            }
+        if !self.consts.is_empty() && self.closed_over_keys(data.scrutinee, origin)? {
+            return self.decided_match(w, &data, origin, tail, rec);
         }
-        let kind = if w.planning() {
-            let erased = erased_scrutinee(self.cx, &self.scope, data.scrutinee);
-            let kind = match_kind(self.cx, self.levels, &mut self.scope, &data)
-                .map_err(|error| self.erased_by_instance(error, origin, erased))?;
-            w.tape.push(Fact::Kind(kind));
-            kind
-        } else {
-            match w.take(origin)? {
-                Fact::Kind(kind) => kind,
-                _ => return Err(disagree(origin)),
-            }
-        };
+        let erased = erased_scrutinee(self.cx, &self.scope, data.scrutinee);
+        let kind = match_kind(self.cx, self.levels, &mut self.scope, &data)
+            .map_err(|error| self.erased_by_instance(error, origin, erased))?;
         match kind {
             MatchKind::Switch => self.switch(w, &data, origin, tail, rec),
             MatchKind::Refuted => {
@@ -3795,9 +3289,7 @@ impl<'a> Lowering<'a> {
                 Some(name) => self.binder_names.insert(level.0, name),
                 None => self.binder_names.remove(&level.0),
             };
-            if !w.planning() {
-                w.bind(level, None);
-            }
+            w.bind(level, None);
         }
         // The hypotheses after the fields are erased (`lang.md` 2.6).
         let hypotheses = self
@@ -3812,9 +3304,7 @@ impl<'a> Lowering<'a> {
                 Ok(ty) => {
                     let level = self.scope.bind(ty, Mark::Erased, Presence::Erased);
                     self.binder_names.insert(level.0, hypothesis.name);
-                    if !w.planning() {
-                        w.bind(level, None);
-                    }
+                    w.bind(level, None);
                 }
                 Err(error) => {
                     bound = Err(fail(error));
@@ -3880,9 +3370,7 @@ impl<'a> Lowering<'a> {
             .unwrap_or_default();
         for (level, name) in entered.hypotheses.iter().zip(hypotheses) {
             self.binder_names.insert(level.0, name);
-            if !w.planning() {
-                w.bind(*level, None);
-            }
+            w.bind(*level, None);
         }
         let result = self.branch_body(w, &fields, leaves, branch.body, origin, tail, rec);
         self.scope.leave_branch(self.cx, entered);
@@ -3915,25 +3403,23 @@ impl<'a> Lowering<'a> {
         tail: Tail,
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
-        let sizes = self.field_leaves(w, fields, origin)?;
+        let sizes = self.field_leaves(w.leaves, fields, origin)?;
         for (level, _) in fields {
             self.origins.insert(level.0, origin);
         }
-        if !w.planning() {
-            let leaves = leaves.unwrap_or_default();
-            let total: usize = sizes.iter().map(Vec::len).sum();
-            if total != leaves.len() {
-                return Err(internal(
-                    origin,
-                    "a branch whose fields have other leaves than its scrutinee",
-                ));
-            }
-            let mut rest = leaves.as_slice();
-            for ((level, _), tys) in fields.iter().zip(sizes.iter()) {
-                let presence = self.scope.presence(*level).unwrap_or(Presence::Erased);
-                let leaves = split(&mut rest, tys.len(), presence, origin)?;
-                w.bind(*level, leaves);
-            }
+        let leaves = leaves.unwrap_or_default();
+        let total: usize = sizes.iter().map(Vec::len).sum();
+        if total != leaves.len() {
+            return Err(internal(
+                origin,
+                "a branch whose fields have other leaves than its scrutinee",
+            ));
+        }
+        let mut rest = leaves.as_slice();
+        for ((level, _), tys) in fields.iter().zip(sizes.iter()) {
+            let presence = self.scope.presence(*level).unwrap_or(Presence::Erased);
+            let leaves = split(&mut rest, tys.len(), presence, origin)?;
+            w.bind(*level, leaves);
         }
         self.lower(w, body, tail, rec)
     }
@@ -3941,20 +3427,11 @@ impl<'a> Lowering<'a> {
     /// The leaves of each field of the branch the scope is in.
     fn field_leaves(
         &mut self,
-        w: &mut Walk<'_>,
+        leaves: &mut Leaves,
         fields: &[(Lvl, Class)],
         origin: Origin,
     ) -> Result<Vec<Vec<Ty>>, LowerError> {
-        if !w.planning() {
-            return match w.take(origin)? {
-                Fact::Fields(sizes) => Ok(sizes),
-                _ => Err(disagree(origin)),
-            };
-        }
         let depth = self.scope.depth();
-        let Out::Plan(leaves) = &mut w.out else {
-            return Err(disagree(origin));
-        };
         let mut sizes = Vec::with_capacity(fields.len());
         for (level, _) in fields {
             if self.scope.presence(*level) != Some(Presence::Leaves) {
@@ -3963,7 +3440,6 @@ impl<'a> Lowering<'a> {
             }
             sizes.push(self.level_leaves(leaves, *level, depth, origin)?);
         }
-        w.tape.push(Fact::Fields(sizes.clone()));
         Ok(sizes)
     }
 
@@ -3978,21 +3454,11 @@ impl<'a> Lowering<'a> {
         tail: Tail,
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
-        let fact = if w.planning() {
-            let fact = self.plan_switch(w, data, origin, tail)?;
-            w.tape.push(fact.clone());
-            fact
-        } else {
-            w.take(origin)?
-        };
-        let Fact::Switch {
+        let Arms {
             arms,
             defaults,
             join,
-        } = fact
-        else {
-            return Err(disagree(origin));
-        };
+        } = self.arms(w.leaves, data, origin, tail)?;
         let tag = self.lower(w, data.scrutinee, Tail::No, rec)?;
         if !w.live {
             return Ok(Vec::new());
@@ -4000,50 +3466,49 @@ impl<'a> Lowering<'a> {
         let exit = match (tail, join) {
             (Tail::To(exit), None) => exit,
             (Tail::No, Some(types)) => w.join(types),
-            _ => return Err(disagree(origin)),
+            _ => return Err(internal(origin, "a switch whose value goes nowhere")),
         };
         // The blocks of the arms, made before the switch that reaches them.
         let mut arm_blocks = Vec::with_capacity(arms.len());
+        for (_, params) in &arms {
+            arm_blocks.push(w.new_block(params, origin)?);
+        }
         let mut edges = Vec::with_capacity(defaults.len());
         let mut default_block = None;
-        if !w.planning() {
-            for (_, params) in &arms {
-                arm_blocks.push(w.new_block(params, origin)?);
+        if !defaults.is_empty() {
+            let (block, _) = w.new_block(&[], origin)?;
+            default_block = Some(block);
+            for (_, params) in &defaults {
+                let (edge, _) = w.new_block(params, origin)?;
+                edges.push(edge);
             }
-            if !defaults.is_empty() {
-                let (block, _) = w.new_block(&[], origin)?;
-                default_block = Some(block);
-                for (_, params) in &defaults {
-                    let (edge, _) = w.new_block(params, origin)?;
-                    edges.push(edge);
-                }
-            }
-            let [on] = tag.as_slice() else {
-                return Err(internal(origin, "a switch on a value that is not one leaf"));
-            };
-            let mut table: Vec<(u32, BlockId)> = arms
+        }
+        let [on] = tag.as_slice() else {
+            return Err(internal(origin, "a switch on a value that is not one leaf"));
+        };
+        let mut table: Vec<(u32, BlockId)> = arms
+            .iter()
+            .zip(arm_blocks.iter())
+            .map(|((number, _), (block, _))| (*number, *block))
+            .collect();
+        table.extend(
+            defaults
                 .iter()
-                .zip(arm_blocks.iter())
-                .map(|((number, _), (block, _))| (*number, *block))
-                .collect();
-            table.extend(
-                defaults
-                    .iter()
-                    .zip(edges.iter())
-                    .map(|((number, _), block)| (*number, *block)),
-            );
-            table.sort_by_key(|(number, _)| *number);
-            w.end(
-                End::Switch {
-                    on: *on,
-                    arms: table,
-                },
-                origin,
-            )?;
-            // The edges of the catch-all go straight to it.
+                .zip(edges.iter())
+                .map(|((number, _), block)| (*number, *block)),
+        );
+        table.sort_by_key(|(number, _)| *number);
+        w.end(
+            End::Switch {
+                on: *on,
+                arms: table,
+            },
+            origin,
+        )?;
+        // The edges of the catch-all go straight to it.
+        if let Some(to) = default_block {
             for edge in &edges {
-                w.resume(Some(*edge), origin)?;
-                let to = default_block.ok_or_else(|| disagree(origin))?;
+                w.resume(*edge, origin)?;
                 w.end(
                     End::Jump {
                         to,
@@ -4052,26 +3517,20 @@ impl<'a> Lowering<'a> {
                     origin,
                 )?;
             }
-        } else {
-            w.live = false;
         }
         let branches = self.cx.store().branches(data.branches).to_vec();
-        if branches.len() != arms.len() {
-            return Err(disagree(origin));
+        if branches.len() != arm_blocks.len() {
+            return Err(internal(origin, "a switch with other branches than arms"));
         }
-        for (place, branch) in branches.iter().enumerate() {
-            let (block, params) = match arm_blocks.get(place) {
-                Some((block, params)) => (Some(*block), Some(params.clone())),
-                None => (None, None),
-            };
+        for (branch, (block, params)) in branches.iter().zip(arm_blocks) {
             w.resume(block, origin)?;
-            self.branch(w, data, branch, params, origin, Tail::To(exit), rec)?;
+            self.branch(w, data, branch, Some(params), origin, Tail::To(exit), rec)?;
         }
-        if !defaults.is_empty() {
+        if let Some(block) = default_block {
             let default = data
                 .default
                 .ok_or_else(|| internal(origin, "a switch with no catch-all to go to"))?;
-            w.resume(default_block, origin)?;
+            w.resume(block, origin)?;
             self.lower(w, default, Tail::To(exit), rec)?;
         }
         match tail {
@@ -4084,13 +3543,16 @@ impl<'a> Lowering<'a> {
         }
     }
 
-    fn plan_switch(
+    /// The arms of a switch: each branch's constructor and the leaves it
+    /// takes, the constructors that go to the catch-all, and the leaves of
+    /// the result when the branches meet in a block.
+    fn arms(
         &mut self,
-        w: &mut Walk<'_>,
+        leaves: &mut Leaves,
         data: &lus_core::term::MatchData,
         origin: Origin,
         tail: Tail,
-    ) -> Result<Fact, LowerError> {
+    ) -> Result<Arms, LowerError> {
         let ty = self.type_here(data.scrutinee, origin)?;
         let depth = self.scope.depth();
         let motive = if tail == Tail::No {
@@ -4099,9 +3561,6 @@ impl<'a> Lowering<'a> {
             Some(eval(self.cx, &env, data.motive).map_err(|error| core_error(origin, error))?)
         } else {
             None
-        };
-        let Out::Plan(leaves) = &mut w.out else {
-            return Err(disagree(origin));
         };
         let tys = self.leaves_of(leaves, depth, &ty, origin)?;
         let [Ty::Variant(variant)] = tys.as_slice() else {
@@ -4155,7 +3614,7 @@ impl<'a> Lowering<'a> {
             Some(motive) => Some(self.leaves_of(leaves, depth, &motive, origin)?),
             None => None,
         };
-        Ok(Fact::Switch {
+        Ok(Arms {
             arms,
             defaults,
             join,
@@ -4188,29 +3647,11 @@ impl<'a> Lowering<'a> {
                 self.finish_value(w, tail, leaves, origin)
             }
             (FixKind::Function, Some(args)) => {
-                let (func, presences) = if w.planning() {
-                    let closed = self.build_closed(w, term, rec)?;
-                    let presences = self.fix_presences(id, origin)?;
-                    w.tape.push(Fact::Lambda(closed.func));
-                    w.tape.push(Fact::Presences(presences.clone()));
-                    (closed.func, presences)
-                } else {
-                    let func = match w.take(origin)? {
-                        Fact::Lambda(func) => func,
-                        _ => return Err(disagree(origin)),
-                    };
-                    let presences = match w.take(origin)? {
-                        Fact::Presences(presences) => presences,
-                        _ => return Err(disagree(origin)),
-                    };
-                    (func, presences)
-                };
+                let func = self.build_closed(w, term, rec)?.func;
+                let presences = self.fix_presences(id, origin)?;
                 let lowered = self.lower_args(w, args, &presences, origin, rec)?;
                 if !w.live {
                     return Ok(Vec::new());
-                }
-                if w.planning() {
-                    return self.finish_value(w, tail, Vec::new(), origin);
                 }
                 let flat: Vec<ValueId> = lowered.into_iter().flatten().collect();
                 let leaves = w.op(Op::Call { func, args: flat }, origin)?;
@@ -4254,78 +3695,51 @@ impl<'a> Lowering<'a> {
             .ok_or_else(|| internal(origin, "a loop the store does not hold"))?;
         let env = self.scope.env().clone();
         let binders = self.open_binders(data.telescope, &env, origin)?;
-        let (presences, states, join) = if w.planning() {
-            let presences: Vec<Presence> =
-                binders.iter().map(|(_, _, presence)| *presence).collect();
-            let depth = self.scope.depth();
-            let above = Lvl(depth.0.saturating_add(count(binders.len())));
-            let join = if tail == Tail::No {
-                let terms = self.cx.store().terms(args).to_vec();
-                let values = self.values_here(&terms, origin)?;
-                let result = eval(self.cx, &env.extend(values), data.result)
-                    .map_err(|error| core_error(origin, error))?;
-                Some(result)
-            } else {
-                None
-            };
-            let Out::Plan(leaves) = &mut w.out else {
-                return Err(disagree(origin));
-            };
-            let mut states = Vec::with_capacity(binders.len());
-            for (ty, _, presence) in &binders {
-                states.push(if *presence == Presence::Leaves {
-                    self.leaves_of(leaves, above, ty, origin)?
-                } else {
-                    Vec::new()
-                });
-            }
-            let join = match join {
-                Some(result) => Some(self.leaves_of(leaves, depth, &result, origin)?),
-                None => None,
-            };
-            w.tape.push(Fact::Loop {
-                presences: presences.clone(),
-                states: states.clone(),
-                join: join.clone(),
-            });
-            (presences, states, join)
+        let presences: Vec<Presence> = binders.iter().map(|(_, _, presence)| *presence).collect();
+        let depth = self.scope.depth();
+        let above = Lvl(depth.0.saturating_add(count(binders.len())));
+        let result = if tail == Tail::No {
+            let terms = self.cx.store().terms(args).to_vec();
+            let values = self.values_here(&terms, origin)?;
+            let result = eval(self.cx, &env.extend(values), data.result)
+                .map_err(|error| core_error(origin, error))?;
+            Some(result)
         } else {
-            match w.take(origin)? {
-                Fact::Loop {
-                    presences,
-                    states,
-                    join,
-                } => (presences, states, join),
-                _ => return Err(disagree(origin)),
-            }
+            None
+        };
+        let mut states = Vec::with_capacity(binders.len());
+        for (ty, _, presence) in &binders {
+            states.push(if *presence == Presence::Leaves {
+                self.leaves_of(w.leaves, above, ty, origin)?
+            } else {
+                Vec::new()
+            });
+        }
+        let join = match result {
+            Some(result) => Some(self.leaves_of(w.leaves, depth, &result, origin)?),
+            None => None,
         };
         let first = self.lower_args(w, args, &presences, origin, rec)?;
         if !w.live {
             return Ok(Vec::new());
         }
         let sizes: Vec<usize> = states.iter().map(Vec::len).collect();
-        check_sizes(w, &first, &sizes, origin)?;
+        check_sizes(&first, &sizes, origin)?;
         let exit = match (tail, join) {
             (Tail::To(exit), None) => exit,
             (Tail::No, Some(types)) => w.join(types),
-            _ => return Err(disagree(origin)),
+            _ => return Err(internal(origin, "a loop whose value goes nowhere")),
         };
-        let mut header = None;
-        let mut values = Vec::new();
-        if !w.planning() {
-            let flat: Vec<Ty> = states.iter().flatten().copied().collect();
-            let (block, params) = w.new_block(&flat, origin)?;
-            w.end(
-                End::Jump {
-                    to: block,
-                    args: first.into_iter().flatten().collect(),
-                },
-                origin,
-            )?;
-            w.resume(Some(block), origin)?;
-            header = Some(block);
-            values = params;
-        }
+        let flat: Vec<Ty> = states.iter().flatten().copied().collect();
+        let (header, values) = w.new_block(&flat, origin)?;
+        w.end(
+            End::Jump {
+                to: header,
+                args: first.into_iter().flatten().collect(),
+            },
+            origin,
+        )?;
+        w.resume(header, origin)?;
         let len = self.scope.len();
         let names = self.telescope_names(data.telescope, origin)?;
         let mut rest = values.as_slice();
@@ -4335,10 +3749,8 @@ impl<'a> Lowering<'a> {
             if let Some(name) = names.get(place) {
                 self.binder_names.insert(level.0, *name);
             }
-            if !w.planning() {
-                let leaves = split(&mut rest, tys.len(), *presence, origin)?;
-                w.bind(level, leaves);
-            }
+            let leaves = split(&mut rest, tys.len(), *presence, origin)?;
+            w.bind(level, leaves);
         }
         let self_ty = self.fix_type(id, origin)?;
         let level = self.scope.bind(self_ty, Mark::Many, Presence::Erased);
@@ -4634,19 +4046,6 @@ fn alias_target_once(cx: &Cx, global: GlobalId) -> GlobalId {
     }
 }
 
-/// Ends the emission pass: every fact was read, and the function is written.
-fn finish(walk: Walk<'_>, origin: Origin) -> Result<(), LowerError> {
-    if walk.cursor != walk.tape.len() {
-        return Err(disagree(origin));
-    }
-    match walk.out {
-        Out::Emit(function) => function
-            .finish()
-            .map_err(|_| internal(origin, "the runtime IR refused a function")),
-        Out::Plan(_) => Err(disagree(origin)),
-    }
-}
-
 /// The next `size` values of a list of leaves, for a binder of this
 /// presence: none for an erased one, and an empty list for one of no size.
 fn split(
@@ -4668,18 +4067,14 @@ fn split(
     }
 }
 
-/// Checks that each field that was lowered has the leaves its type was
-/// planned with. A field with more would shift every field after it, so a
-/// difference is never let through.
+/// Checks that each field that was lowered has the leaves of its type. A
+/// field with more would shift every field after it, so a difference is
+/// never let through.
 fn check_sizes(
-    w: &Walk<'_>,
     lowered: &[Vec<ValueId>],
     sizes: &[usize],
     origin: Origin,
 ) -> Result<(), LowerError> {
-    if w.planning() {
-        return Ok(());
-    }
     if lowered.len() != sizes.len()
         || lowered
             .iter()
@@ -4688,14 +4083,12 @@ fn check_sizes(
     {
         return Err(internal(
             origin,
-            "a field with other leaves than its type was planned with",
+            "a field with other leaves than its type has",
         ));
     }
     Ok(())
 }
 
-/// The error of the two passes over one function reading different things,
-/// which a defect of the lowering alone can give.
 /// True for an instruction that writes no memory and calls nothing: one
 /// that leaves what a cell holds as it was. An instruction this does not
 /// know may write.
@@ -4735,37 +4128,43 @@ fn reads_only(op: &Op) -> bool {
     )
 }
 
-fn disagree(origin: Origin) -> LowerError {
-    internal(origin, "the two passes over a function disagree")
-}
-
 fn internal(origin: Origin, what: &'static str) -> LowerError {
     LowerError::Internal { origin, what }
 }
 
 /// The binders of a function that are given back in place, in the order of
 /// their fields in the result, each with the address the function was
-/// handed for it: `bound` holds what each binder was bound to in the
-/// emission pass, and is empty in the planning pass.
-fn backs_of(declared: &Declared, bound: &[Option<Vec<ValueId>>]) -> Vec<Back> {
-    let mut backs: Vec<Back> = declared
-        .given
-        .iter()
-        .enumerate()
-        .filter_map(|(place, given)| {
-            let address = match bound.get(place) {
-                Some(Some(values)) => values.first().copied(),
-                _ => None,
-            };
-            Some(Back {
-                level: Lvl(count(place).saturating_add(1)),
-                given: given.clone()?,
-                address,
-            })
-        })
-        .collect();
+/// handed for it: `bound` holds what each binder was bound to.
+fn backs_of(
+    declared: &Declared,
+    bound: &[Option<Vec<ValueId>>],
+    origin: Origin,
+) -> Result<Vec<Back>, LowerError> {
+    let mut backs = Vec::new();
+    for (place, given) in declared.given.iter().enumerate() {
+        let Some(given) = given else {
+            continue;
+        };
+        let address = match bound.get(place) {
+            Some(Some(values)) => match values.as_slice() {
+                [address] => *address,
+                _ => return Err(internal(origin, "an address that is not one leaf")),
+            },
+            _ => {
+                return Err(internal(
+                    origin,
+                    "a binder given back in place with no address",
+                ));
+            }
+        };
+        backs.push(Back {
+            level: Lvl(count(place).saturating_add(1)),
+            given: given.clone(),
+            address,
+        });
+    }
     backs.sort_by_key(|back| back.given.start);
-    backs
+    Ok(backs)
 }
 
 /// A length as a `u32`. A term never has more of anything than that.

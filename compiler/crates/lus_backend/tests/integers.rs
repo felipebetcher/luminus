@@ -1808,8 +1808,9 @@ fn row_function(
     let mut args: Vec<Vec<ValueId>> = vec![Vec::new(); before];
     args.extend(params.iter().map(|param| vec![*param]));
     args.extend(vec![Vec::new(); after]);
+    let (program, body) = function.parts();
     let done = plan
-        .emit(&mut function, at, &args)
+        .emit(program, body, at, &args)
         .unwrap_or_else(|error| panic!("{name} is written: {error:?}"));
     assert!(!done.ended);
     function.at(done.block).expect("the block is open");
@@ -2999,8 +3000,9 @@ fn planned(
     at: BlockId,
     args: &[Vec<ValueId>],
 ) -> Vec<ValueId> {
+    let (program, body) = f.parts();
     let done = plan
-        .emit(f, at, args)
+        .emit(program, body, at, args)
         .unwrap_or_else(|error| panic!("the call is written: {error:?}"));
     assert!(!done.ended);
     assert_eq!(done.block, at);

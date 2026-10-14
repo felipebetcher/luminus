@@ -3278,8 +3278,9 @@ fn call(
     at: BlockId,
     args: &[Vec<ValueId>],
 ) -> (Vec<ValueId>, BlockId) {
+    let (program, body) = function.parts();
     let done = plan
-        .emit(function, at, args)
+        .emit(program, body, at, args)
         .unwrap_or_else(|error| panic!("the call is written: {error:?}"));
     assert!(!done.ended);
     (done.leaves, done.block)

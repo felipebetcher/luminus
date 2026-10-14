@@ -3,25 +3,25 @@
 //! every other extern reached at runtime is a C symbol that receives the
 //! leaves of its runtime arguments.
 //!
-//! **Two steps.** A call of an extern is lowered in two steps, because the
-//! function being built borrows the program that the table of leaves owns,
-//! and the table may add a variant, a struct or a symbol to that program:
+//! **Two steps.** A call of an extern is lowered in two steps, one on each
+//! side of its arguments: what the call needs of the program is read off its
+//! types, and its instructions need the leaves of its arguments.
 //!
-//! 1. [`Externs::plan`], while no function is open, asks the table of leaves
-//!    about every type the call needs and declares every symbol and variant
-//!    it uses. It gives a [`Plan`], which holds ids only.
-//! 2. [`Plan::emit`], with the function open, writes the instructions into
-//!    it and gives the leaves of the result as a [`Lowered`].
+//! 1. [`Externs::plan`], before the arguments are lowered, asks the table of
+//!    leaves about every type the call needs and declares every symbol,
+//!    variant and function it uses. It gives a [`Plan`], which holds ids
+//!    only.
+//! 2. [`Plan::emit`], once they are, writes the instructions into the body
+//!    of the function and gives the leaves of the result as a [`Lowered`].
 //!
 //! The signatures the lowering of a body calls:
 //!
 //! ```text
 //! Externs::new(cx: &Cx) -> Externs
-//! Externs::row(&self, id: GlobalId) -> Option<Row>
 //! Externs::plan(&mut self, cx: &mut Cx, levels: &mut LevelGraph,
 //!               names: &dyn Fn(Name) -> String, leaves: &mut Leaves,
 //!               call: &ExternCall<'_>) -> Result<Plan, LowerError>
-//! Plan::emit(&self, function: &mut FunctionBuilder<'_>, at: BlockId,
+//! Plan::emit(&self, program: &Program, body: &mut Body, at: BlockId,
 //!            args: &[Vec<ValueId>]) -> Result<Lowered, LowerError>
 //! ```
 //!
@@ -150,11 +150,11 @@ use super::body::memory::{Access, LeafPaths, is_unaligned, leaf_paths};
 use super::erase::{Presence, open_fields};
 use super::leaves::{IntegerKey, LeafError, Leaves, integer_key};
 use super::{LowerError, NoLayout};
-use crate::rir::build::{BuildError, Builder, FunctionBuilder, is_name};
+use crate::rir::build::{Body, BuildError, Builder, is_name};
 use crate::rir::verify::crosses;
 use crate::rir::{
     BlockId, CArg, CType, CheckedOp, Compare, CtorDef, End, FuncId, IntOp, Lay, LayoutId, Op,
-    Order, SymbolId, Ty, ValueId, VariantId, Wrap,
+    Order, Program, SymbolId, Ty, ValueId, VariantId, Wrap,
 };
 
 /// One extern of the table: an instruction of `lang.md` 5, or one of the
@@ -745,7 +745,7 @@ impl Externs {
     }
 
     /// The row of an extern, or `None` when it is a symbol.
-    pub fn row(&self, id: GlobalId) -> Option<Row> {
+    fn row(&self, id: GlobalId) -> Option<Row> {
         self.rows.get(&id).copied()
     }
 
@@ -755,8 +755,7 @@ impl Externs {
     }
 
     /// Decides what a call of an extern lowers to, asking the table of leaves
-    /// about its types and declaring the symbols and variants it uses. No
-    /// function of the program may be open while this runs.
+    /// about its types and declaring the symbols and variants it uses.
     pub fn plan(
         &mut self,
         cx: &mut Cx,
@@ -1398,14 +1397,14 @@ fn build_entry(ask: &mut Ask<'_, '_>, entry: &Entry) -> Result<FuncId, LowerErro
     let func = builder
         .declare_function(&name, Vec::new())
         .map_err(refused)?;
-    let mut function = builder.function(func).map_err(refused)?;
-    let (start, params) = function.block(&[Ty::Ptr]).map_err(refused)?;
+    let mut body = builder.open(func).map_err(refused)?;
+    let (_, params) = body.block(builder.program(), &[Ty::Ptr]).map_err(refused)?;
     let [block] = params.as_slice() else {
         return Err(internal("a block has other parameters than it was given"));
     };
-    function.at(start).map_err(refused)?;
     let mut out = Emit {
-        function: &mut function,
+        program: builder.program(),
+        body: &mut body,
         args: &[],
         origin,
     };
@@ -1444,7 +1443,7 @@ fn build_entry(ask: &mut Ask<'_, '_>, entry: &Entry) -> Result<FuncId, LowerErro
         out.store_leaves(at, paths, &results)?;
     }
     out.end(End::Return(Vec::new()))?;
-    function.finish().map_err(refused)?;
+    builder.define(body).map_err(refused)?;
     Ok(func)
 }
 
@@ -2146,13 +2145,14 @@ enum Kind {
 }
 
 impl Plan {
-    /// Writes the call into the function, at the end of the open block `at`,
-    /// with one list of leaves for each argument (empty for one that is
-    /// `Erased` or `Empty`). An allocation adds blocks and leaves the block
-    /// where they meet open.
+    /// Writes the call into the body of a function of `program`, at the end
+    /// of the open block `at`, with one list of leaves for each argument
+    /// (empty for one that is `Erased` or `Empty`). An allocation adds
+    /// blocks and leaves the block where they meet open.
     pub fn emit(
         &self,
-        function: &mut FunctionBuilder<'_>,
+        program: &Program,
+        body: &mut Body,
         at: BlockId,
         args: &[Vec<ValueId>],
     ) -> Result<Lowered, LowerError> {
@@ -2160,7 +2160,8 @@ impl Plan {
             return Err(self.internal("a call of an extern with the wrong number of arguments"));
         }
         let mut out = Emit {
-            function,
+            program,
+            body,
             args,
             origin: self.origin,
         };
@@ -2544,13 +2545,14 @@ impl Plan {
 }
 
 /// What writing one call works on.
-struct Emit<'f, 'b, 'a> {
-    function: &'f mut FunctionBuilder<'b>,
+struct Emit<'f, 'a> {
+    program: &'a Program,
+    body: &'f mut Body,
     args: &'a [Vec<ValueId>],
     origin: Origin,
 }
 
-impl Emit<'_, '_, '_> {
+impl Emit<'_, '_> {
     fn internal(&self, what: &'static str) -> LowerError {
         LowerError::Internal {
             origin: self.origin,
@@ -2578,7 +2580,9 @@ impl Emit<'_, '_, '_> {
     }
 
     fn op(&mut self, op: Op) -> Result<Vec<ValueId>, LowerError> {
-        self.function.op(op).map_err(|error| self.built(error))
+        self.body
+            .op(self.program, op)
+            .map_err(|error| self.built(error))
     }
 
     /// The one value an instruction defines.
@@ -2590,8 +2594,8 @@ impl Emit<'_, '_, '_> {
     }
 
     fn block(&mut self, params: &[Ty]) -> Result<(BlockId, Vec<ValueId>), LowerError> {
-        self.function
-            .block(params)
+        self.body
+            .block(self.program, params)
             .map_err(|error| self.built(error))
     }
 
@@ -2605,11 +2609,13 @@ impl Emit<'_, '_, '_> {
     }
 
     fn at(&mut self, block: BlockId) -> Result<(), LowerError> {
-        self.function.at(block).map_err(|error| self.built(error))
+        self.body.at(block).map_err(|error| self.built(error))
     }
 
     fn end(&mut self, end: End) -> Result<(), LowerError> {
-        self.function.end(end).map_err(|error| self.built(error))
+        self.body
+            .end(self.program, end)
+            .map_err(|error| self.built(error))
     }
 
     /// The address of the cell an instruction works on: the address in

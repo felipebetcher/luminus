@@ -4,8 +4,8 @@
 //! A constant is a closed value form, and a value form lowers to operands
 //! and to no instruction that runs: a word, the address of a string, of a
 //! function or of another constant, and a constructor of a variant over
-//! those. So the value is lowered as any term is, by the two passes of the
-//! walk, into blocks that belong to no function, and the constant is read
+//! those. So the value is lowered as any term is, by the walk, into blocks
+//! that belong to no function, and the constant is read
 //! back from them: the value of each leaf is the operand the walk returned
 //! for it. Every value form has its data this way, since every value form
 //! has its operands: a record and a tuple are their fields, an array its
@@ -24,7 +24,8 @@ use lus_core::value::Value;
 
 use super::super::leaves::Leaves;
 use super::super::{LowerError, NoLayout};
-use super::{Lowering, Out, Tail, Walk, alias_target, alias_target_once, disagree, internal};
+use super::{Lowering, Tail, Walk, alias_target, alias_target_once, internal};
+use crate::rir::build::Body;
 use crate::rir::{Block, DataId, Datum, End, Lay, Op, Ty};
 
 impl Lowering<'_> {
@@ -65,9 +66,8 @@ impl Lowering<'_> {
         done
     }
 
-    /// Puts a closed value form of the type `ty` in static data. It is
-    /// called while the function around it is planned, in the scope where
-    /// the value stands, as a lambda is built.
+    /// Puts a closed value form of the type `ty` in static data, in the
+    /// scope where the value stands.
     pub(super) fn constant_job(
         &mut self,
         leaves: &mut Leaves,
@@ -232,35 +232,22 @@ impl Lowering<'_> {
         let lay = self.constant_lay(leaves, depth, ty, origin)?;
         let results = self.leaves_of(leaves, depth, ty, origin)?;
 
-        let mut plan = Walk::new(Out::Plan(leaves), depth, results.clone(), None);
-        let planned = self.lower(&mut plan, value, Tail::To(0), rec);
-        let tape = std::mem::take(&mut plan.tape);
-        drop(plan);
-        self.scope.truncate(len);
-        self.cx.truncate_defs(defs);
-        planned?;
-
-        // The emission pass writes into blocks of no function.
-        let mut emit = Walk::new(
-            Out::Emit(leaves.builder_mut().scratch()),
+        // The value is written into blocks of no function.
+        let (mut w, _) = Walk::new(
+            leaves,
+            Body::scratch(),
+            &[],
             depth,
             results.clone(),
             None,
-        );
-        emit.tape = tape;
-        let (entry, _) = emit.new_block(&[], origin)?;
-        emit.resume(Some(entry), origin)?;
-        let emitted = self.lower(&mut emit, value, Tail::To(0), rec);
+            origin,
+        )?;
+        let lowered = self.lower(&mut w, value, Tail::To(0), rec);
         self.scope.truncate(len);
         self.cx.truncate_defs(defs);
-        emitted?;
-        if emit.cursor != emit.tape.len() {
-            return Err(disagree(origin));
-        }
-        let Out::Emit(function) = emit.out else {
-            return Err(disagree(origin));
-        };
-        let blocks = function
+        lowered?;
+        let blocks = w
+            .body
             .into_blocks()
             .map_err(|_| internal(origin, "the runtime IR refused the value of a constant"))?;
         let data = folded(&blocks, &results, origin)?;
