@@ -422,16 +422,17 @@ No dependency. Each is a deletion and a change of tests.
 - **The operators as builtins**: `add_u64`, `sub_u64`, `half_u64`,
   `lt_u64`, `eq_u64`, `succ_u64`, `add_u64_checked`, `u64_type`, and the
   library with `u64` alone. No file of `std/` or `examples/` declares one.
-  The kernel is done (13e8d5dd); its fixtures declare no old name. The core: the tail of
+  The kernel is done (13e8d5dd), and so is the elaborator (d28f8d3d). The core: the tail of
   `machine_call` and `checked_sum` in `eval.rs`, arms in `strict.rs`,
   `closed.rs`, `integer.rs`, `typing.rs`, `nosize.rs`, about 140 lines,
   and the fixture libraries of `testing.rs`. The elaborator: the tail of
-  `one_operator`, `literal_half`, `extern_of`, `only_two` and the rows of
-  `top.rs`, about 200 lines.
-- **The tests that pin them.** 17 test files of `lus_elab` run over
-  `tests/memory_lib/`, a second copy of the library (811 lines) that lacks
-  `placed`, `address`, `align` and more, so they do not test what `std/`
-  runs. They move to `std/`.
+  done.
+- **The tests that pin them.** Done for the kernel and the elaborator:
+  the 17 files that ran over a copy of the library run over `std/`. With
+  S1c: the default `MACHINE` of `elab_lib` is still `pub extern u64: *
+  Type;`, `elab_some_types.rs` declares its own `eq_u64`, and
+  `tests/holes/ok/a_const_in_runtime_code.holes` still says `lt_u64` and
+  `pow2_64` (its case waits, so nothing compares it).
 - **`Term::U64` and `Value::U64` beside `Term::Integer(U64, _)`**: one
   literal, two forms. About 97 mentions in the core, 60 lines in the
   kernel, 16 arms in the elaborator, 15 lines in the backend.
@@ -440,7 +441,6 @@ No dependency. Each is a deletion and a change of tests.
   `Stuck::Cell` ("a function type with a `mut` parameter"),
   `CheckCode::NotBuiltYet`, `Why::NotBuilt`, `Builtins::ptr`; the fields
   `leak`, `offset_whole`, `array_eq` and `wf_lex` of `Builtins`;
-  `opened_record_mut`, `unifier_mut`, `resolve_head` in the elaborator;
   in the kernel, nothing: what was dead went with 13e8d5dd, and
   `lib::former_mentions` and two methods of the cache are read by tests
   that measure.
@@ -456,10 +456,8 @@ No dependency. Each is a deletion and a change of tests.
   (the patch on `lane/memory` has it unfinished); `IntegerRow::{Widen,
   Narrow, NarrowChecked}`, externs the library does not have; `lower` and
   `lower_roots`, wrappers only tests call.
-- **Stale text**: `compiler.md` 3.6 ("one walk and no IR in between",
-  `widen`, `narrow`); the doc of `Stmt::Let` in `ast.rs`; "a function type
-  with a `mut` parameter" in four files of the core; the header of
-  `rir_programs.rs`; the doubled prefix of the LUS9001 message.
+- **Stale text**: "a function type with a `mut` parameter" in four files
+  of the core; the header of `rir_programs.rs`.
 - **The documents.** No `Ptr`, twin, `Place` or lend of the old language
   is left in `lang.md`, `rationale.md`, `std/` or `examples/` but as
   history: the retired rows of `lang.md` section 8 and two entries of
@@ -651,7 +649,11 @@ for comfort.
   a `--root` with no `NAME=`. Two of `lus_kernel/tests/source.rs` need
   terms built by hand. `elab_holes.rs:1198` fails on a count only, 23
   against 8. `mutants::every_mutant..` waits for the corpus.
-- **Messages.** The LUS3001 of a division by a variable prints `Empty`
+- **Messages.** LUS4001 on a tracked binder that is never used points at
+  the `{` of the body, not at its type, where the type is `Access(at,
+  value)` of `std/` (its `part` has a default):
+  `elab_static/a_function_that_is_not_main_does_not_leave_the_access`.
+  The LUS3001 of a division by a variable prints `Empty`
   and not `NotZero(b)`. A closed goal over `size` that fails has no
   counterexample. LUS4022 on a `Device` says "the access to". The LUS9001
   of a large array says "cannot check". `lus check --root case=. .`
