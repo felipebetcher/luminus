@@ -70,8 +70,11 @@ pub int_diff = function (a: Nat, b: Nat) -> Int {
         }
     }
 };
+pub extern int_neg: function (x: Int) -> Int;
 pub extern int_add: function (x: Int, y: Int) -> Int;
-pub extern int_sub: function (x: Int, y: Int) -> Int;
+pub int_sub = function (x: Int, y: Int) -> Int {
+    int_add(x, int_neg(y))
+};
 pub extern int_mul: function (x: Int, y: Int) -> Int;
 pub extern int_div: function (x: Int, y: Int) -> Int;
 pub extern int_rem: function (x: Int, y: Int) -> Int;

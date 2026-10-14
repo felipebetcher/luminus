@@ -825,11 +825,6 @@ impl<'a> Translation<'a> {
                         jobs.push(Job::ReadInt(right));
                         jobs.push(Job::ReadInt(left));
                     }
-                    IntShape::Sub(left, right) => {
-                        jobs.push(Job::Minus);
-                        jobs.push(Job::ReadInt(right));
-                        jobs.push(Job::ReadInt(left));
-                    }
                     IntShape::Scaled(by, inner) => {
                         jobs.push(Job::Scale(by));
                         jobs.push(Job::ReadInt(inner));
@@ -1480,8 +1475,6 @@ enum IntShape {
     Diff(Value, Value),
     /// `int_add(x, y)`.
     Add(Value, Value),
-    /// `int_sub(x, y)`, which is not truncated.
-    Sub(Value, Value),
     /// `int_neg(x)`, or `int_mul` with a literal on one side: the literal
     /// and the other side.
     Scaled(BigInt, Value),
@@ -1498,6 +1491,34 @@ enum IntShape {
     Atom(Value),
 }
 
+/// A term as it was written, with no glued call unfolded, or the body of
+/// the call when its head is one the table reads through its body:
+/// `nat_op` and `int_op` of `machine.lus`, a `match` on an `op` written at
+/// each use, are the function that `op` names, `add(a, b)` for `.Add`, and
+/// `int_sub` of the prelude is a sum (`lang.md` 2.11). A call whose body is
+/// no call of a global, at an `op` that is not closed, stays as it was. A
+/// body that is one of them in turn, `int_op` at `.Sub`, is read through
+/// as well.
+fn through_body(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Value, CoreError> {
+    let read = [builtins.nat_op, builtins.int_op, builtins.int_sub];
+    let mut folded = force_at_with(cx, value.clone(), 0, Unfolding::No)?;
+    // Each step goes through one of them, so a longer chain is a cycle.
+    for _ in 0..read.len() {
+        let Value::Unfold(UnfoldHead::Global(id), _, work) = &folded else {
+            break;
+        };
+        if !read.contains(&Some(*id)) {
+            break;
+        }
+        let named = force_at_with(cx, work.get(cx, 0)?, 0, Unfolding::No)?;
+        if global_call(&named).is_none() {
+            break;
+        }
+        folded = named;
+    }
+    Ok(folded)
+}
+
 /// Which row of the table a term falls in.
 ///
 /// The head is read as it was written first: `add`, `sub` and `half` are
@@ -1506,19 +1527,7 @@ enum IntShape {
 /// name can hide a number: `pow2_64` of `machine.lus` is a definition whose
 /// body is the literal `2^64`.
 fn shape_of(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Shape, CoreError> {
-    let mut folded = force_at_with(cx, value.clone(), 0, Unfolding::No)?;
-    // `nat_op(op, a, b)` of `machine.lus` is what an operation computes of
-    // two numbers, and its `op` is written at each use, so it is the
-    // function of `Nat` that `op` names (`lang.md` 2.11): `add(a, b)` for
-    // `.Add`. An `op` that is not closed leaves it an atom.
-    if let Value::Unfold(UnfoldHead::Global(id), _, work) = &folded
-        && builtins.nat_op == Some(*id)
-    {
-        let named = force_at_with(cx, work.get(cx, 0)?, 0, Unfolding::No)?;
-        if global_call(&named).is_some() {
-            folded = named;
-        }
-    }
+    let folded = through_body(cx, builtins, value)?;
     if let Some(shape) = number_shape(builtins, &folded) {
         return Ok(shape);
     }
@@ -1617,17 +1626,7 @@ fn shape_of(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Shape, CoreEr
 /// unfolded, because a name can hide a number: `int_low(.W8)` of
 /// `machine.lus` is `-128`.
 fn int_shape(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<IntShape, CoreError> {
-    let mut folded = force_at_with(cx, value.clone(), 0, Unfolding::No)?;
-    // `int_op(op, x, y)` of `machine.lus` at a closed `op` is the function
-    // of `Int` that `op` names, as `nat_op` is one of `Nat` (`lang.md` 2.11).
-    if let Value::Unfold(UnfoldHead::Global(id), _, work) = &folded
-        && builtins.int_op == Some(*id)
-    {
-        let named = force_at_with(cx, work.get(cx, 0)?, 0, Unfolding::No)?;
-        if global_call(&named).is_some() {
-            folded = named;
-        }
-    }
+    let folded = through_body(cx, builtins, value)?;
     if let Some(shape) = int_literal_shape(builtins, &folded) {
         return Ok(shape);
     }
@@ -1649,9 +1648,6 @@ fn int_shape(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<IntShape, Co
             }
             if builtins.int_add == Some(id) {
                 return Ok(IntShape::Add(left.clone(), right.clone()));
-            }
-            if builtins.int_sub == Some(id) {
-                return Ok(IntShape::Sub(left.clone(), right.clone()));
             }
             // A product by a literal is a multiple, and a product of two
             // terms that are not literals is an atom.

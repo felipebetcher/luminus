@@ -142,7 +142,16 @@ impl Fixture {
         let int_diff = declare(&mut p, "int_diff", 2);
         let int_neg = declare(&mut p, "int_neg", 1);
         let int_add = declare(&mut p, "int_add", 2);
-        let int_sub = declare(&mut p, "int_sub", 2);
+        // int_sub = function (x, y) { int_add(x, int_neg(y)) };
+        let x = p.b.binder(Mark::Many, "x", nat_ty);
+        let y = p.b.binder(Mark::Many, "y", nat_ty);
+        let ty = p.b.pi(&[x, y], nat_ty);
+        let negated = p.b.var(0);
+        let negated = p.call(int_neg, &[negated]);
+        let first = p.b.var(1);
+        let body = p.call(int_add, &[first, negated]);
+        let body = p.b.lam(&[x, y], body);
+        let int_sub = p.b.define("int_sub", ty, body);
         let int_mul = declare(&mut p, "int_mul", 2);
         let int_div = declare(&mut p, "int_div", 2);
         let int_rem = declare(&mut p, "int_rem", 2);
