@@ -1580,14 +1580,11 @@ fn branch(
         };
         let expected = shape.expected(ctx, &known)?;
         let hypotheses = push_hypotheses(ctx, &owed, case.pat)?;
-        let named = match as_name {
-            Some(name) => Some(bind_as(ctx, name, &shape.subject.ty, &applied)?),
-            None => None,
-        };
-        let body = open_nested(ctx, &opened.nested, &expected, &mut |ctx| {
-            body_of(ctx, shape, (case, here), &expected, &mut *rest)
+        let body = with_as(ctx, as_name, (&shape.subject.ty, &applied), &mut |ctx| {
+            open_nested(ctx, &opened.nested, &expected, &mut |ctx| {
+                body_of(ctx, shape, (case, here), &expected, &mut *rest)
+            })
         })?;
-        let body = close_as(ctx, named, body)?;
         Ok((opened.names, hypotheses, body))
     })(ctx);
     ctx.cx_mut().truncate_defs(defs);
@@ -2113,6 +2110,23 @@ struct Named {
     level: Lvl,
     /// Where `as` is written.
     origin: Origin,
+}
+
+/// What `body` makes with the name of an `as`, when the pattern has one,
+/// in scope as the whole value: `whole` is its type and the value
+/// (`lang.md` 2.6).
+fn with_as(
+    ctx: &mut Ctx,
+    name: Option<Ident>,
+    (ty, whole): (&Value, &Value),
+    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
+    let named = match name {
+        Some(name) => Some(bind_as(ctx, name, ty, whole)?),
+        None => None,
+    };
+    let made = body(ctx)?;
+    close_as(ctx, named, made)
 }
 
 /// Brings the name of an `as` into scope as a transparent binding of `whole`
@@ -2802,14 +2816,12 @@ fn catch_all(ctx: &mut Ctx, shape: &Shape<'_>, case: &Case, rest: Rest<'_, '_>) 
             _ => None,
         };
         // `_ as name` and `other as name` name the scrutinee as it is.
-        let named = match as_name {
-            Some(found) => Some(bind_as(ctx, found, &shape.subject.ty, &shape.inner_value)?),
-            None => None,
-        };
-        let known = shape.inner_value.clone();
-        let expected = shape.expected(ctx, &known)?;
-        let body = body_of(ctx, shape, (case, here), &expected, rest)?;
-        Ok((name, ty, close_as(ctx, named, body)?))
+        let whole = (&shape.subject.ty, &shape.inner_value);
+        let body = with_as(ctx, as_name, whole, &mut |ctx| {
+            let expected = shape.expected(ctx, &shape.inner_value)?;
+            body_of(ctx, shape, (case, here), &expected, &mut *rest)
+        })?;
+        Ok((name, ty, body))
     })(ctx);
     ctx.truncate_locals(here);
     let (name, ty, body) = made?;
@@ -2919,14 +2931,12 @@ fn tuple_branch(
             right: applied.clone(),
         };
         let hypotheses = push_hypotheses(ctx, &[owed], case.pat)?;
-        let named = match as_name {
-            Some(name) => Some(bind_as(ctx, name, &shape.subject.ty, &applied)?),
-            None => None,
-        };
-        let body = open_nested(ctx, &opened.nested, &expected, &mut |ctx| {
-            body_of(ctx, shape, (case, here), &expected, &mut *rest)
+        let body = with_as(ctx, as_name, (&shape.subject.ty, &applied), &mut |ctx| {
+            open_nested(ctx, &opened.nested, &expected, &mut |ctx| {
+                body_of(ctx, shape, (case, here), &expected, &mut *rest)
+            })
         })?;
-        Ok((opened.names, hypotheses, close_as(ctx, named, body)?))
+        Ok((opened.names, hypotheses, body))
     })(ctx);
     ctx.cx_mut().truncate_defs(defs);
     ctx.truncate_locals(here);
