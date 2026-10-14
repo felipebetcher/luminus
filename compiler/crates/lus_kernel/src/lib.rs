@@ -346,7 +346,7 @@ pub struct Kernel<'a> {
     /// When set, the problem read for each certificate, in the order the
     /// evidence is walked, and no certificate is run: what [`arith::read`]
     /// fills a hand-built evidence with.
-    pub readings: Option<Vec<Option<lus_core::arith::problem::Problem>>>,
+    pub(crate) readings: Option<Vec<Option<lus_core::arith::problem::Problem>>>,
 }
 
 /// The answer of a kernel that was told no name: no field is the value of a
