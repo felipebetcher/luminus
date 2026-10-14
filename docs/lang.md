@@ -404,7 +404,9 @@ position that runs or is tracked is reported at the mention (LUS4002).
    use of it, whatever its constructors (section 2.6).
 6. **An action is not a term.** A function type **takes or gives a value
    used once** when the function runs or is tracked and a binder or the
-   result is declared of a type known to be used once (rule 2). A
+   result is declared of a type known to be used once (rule 2). A binder
+   declared `tracked`, `x: tracked T`, is one whatever `T` is, `T: Type`
+   included: the mark says that it is used once. A
    definition is an **action** when its type is such a type, or when its
    body calls an action or binds a local with an address (section 2.10). A
    call under `const` is not in the body: the checker runs it, and the body
@@ -415,8 +417,9 @@ position that runs or is tracked is reported at the mention (LUS4002).
    out what may not end (section 2.8); nothing is written on the
    definition. A declared function is an action by its type alone.
 
-   A call is a **term** only when the type of its callee neither takes nor
-   gives a value used once, its callee is no action, and every argument for
+   A call is a **term** only when its callee is no tracked function, the
+   type of its callee neither takes nor gives a value used once, its callee
+   is no action, and every argument for
    a binder in the program that holds a code address is closed (section
    2.15) and holds no action. The first test is by the type of the callee,
    whatever its head: a definition, a declared function, a parameter, or a
@@ -448,8 +451,10 @@ position that runs or is tracked is reported at the mention (LUS4002).
    function value held at `0` is closed, so a call through it is a term,
    unless its type takes or gives a value used once: `Eq(f(a), f(b))` in
    the type of `cong` of the prelude, with `f: 0 function (x: A) -> B`, is
-   one. A call of `step: tracked function (held: P) -> (got: Q)` counts its
-   tokens, and is no term wherever `step` is held. A function that calls
+   one. A call of a tracked function is no term, whatever its type: with
+   `P, Q: tracked Type`, `step: tracked function (held: P) -> (got: Q)` has
+   no binder known to be used once by the letter, and a call of it counts
+   its tokens, and is no term wherever `step` is held. A function that calls
    through a function value that runs still reduces when it is given a
    known function. With `twice = function
    (f: function (x: u64) -> u64, n: u64) -> u64 { f(f(n)) }` and `succ` a
@@ -1516,8 +1521,9 @@ class `0` and is not objective (section 3.8): an `In`, an `Acquires`, a
 enclosing scope inside a lambda is an error, in a lambda that runs, in one
 for a tracked function type and in an erased one. The lambda takes the fact
 as a binder, and its caller gives it. Where `Objective` is not decided for
-the type of the variable, a type variable of sort `0 Type` or an application
-of a variable, the capture needs the fact `Objective(P)` in scope. So what
+the type of the variable, a type variable of any sort, an application of a
+variable or a call that does not reduce (section 3.8), the capture needs the
+fact `Objective(P)` in scope. So what
 stands behind a function value is true at every view, and a function value
 is objective: it goes to another thread in a field, in the state of `spawn`
 or in a content, as it is.
@@ -2349,7 +2355,9 @@ with an address**:
   in scope from there, with no name. So is its **frame mark**, a token of the
   built-in type `Frame(at)`, with `at` the address of the cell. The end of the
   cell takes it, once, and nothing else does: no declaration gives a frame mark
-  or takes one.
+  or takes one. The cell stands only as a binding: it is made where the local
+  is bound, written there with the value of the local, and it ends in the
+  scope of that binding. So its frame mark always has an end.
 - A read by name reads through that access, and `mut x = e;` writes through it.
   So the rules of a cell hold of it: a read of a value of class `1` moves it
   out and leaves `.Uninit`, and a write asks the whole access.
@@ -2498,7 +2506,11 @@ checker does both, where a field or the whole is asked (section 4.6):
   the erased fields of a shared record are not chosen again.
 - An access whose content is `.Uninit` is cut into accesses whose contents are
   `.Uninit`, and mended from them. So a record is built in its cell field by
-  field.
+  field. An empty cell holds no token: no `tracked` field comes out of such a
+  cut, and its mend takes none.
+- What a cut gives is bound before it is taken apart, as the value of a call
+  that is no term is (section 2.7): a pattern takes apart the name it is
+  bound to, and no path reads a field of the cut itself.
 - A `tracked` field of the content comes out at the cut, and not where it is
   asked. It comes out as itself when the part is 1. Below 1 it comes out only
   when it is an `Access`, an `Alloc`, a `Device` (section 4.2), a `Stake`
@@ -3310,7 +3322,11 @@ is a lemma.
 **Addresses.** `a == b` on two `Ref(T)` compares their numbers. Its value is a
 `Dec(Eq(address(at = a), address(at = b)))`, never a `Dec(Eq(a, b))`: two
 addresses of two allocations are never equal, whatever their numbers (section
-2.10). It is `eq_ref` of `memory.lus`. No other operator takes an address.
+2.10). On the addresses of two cells that are both live it decides whether
+they are one cell: where an access to each is in scope, at parts that sum
+above 1, two cells that are not one are apart and their numbers differ
+(`apart`, section 4.6), so equal numbers say that the two are one. It is
+`eq_ref` of `memory.lus`. No other operator takes an address.
 
 **Hoisting.** An operator expression is hoisted, left to right, into bindings
 in front of the statement it appears in. `mid = lower + { upper - lower } / 2;`
@@ -5040,7 +5056,9 @@ is:
   field in the program are `Valid` at the type of the field. The bytes of
   padding are free, and may be `.Uninit`. A type with a field
   that is erased or tracked fails the hole, which names the field: no bytes
-  give that field;
+  give that field. A value with a proof is built by its constructor from the
+  plain tuple of its fields in the program, which bytes give: `from_bytes`
+  at `(n: u64)`, then `(n, ok = _)`, where `ok` is owed;
 - at a `type` with a tag (section 5), when the bytes of the tag are
   `bytes.number`s that make the number of one of its constructors, in the
   byte order of the target, and the bytes of the fields of that constructor
@@ -5242,17 +5260,20 @@ pub extern depth: function (P: Type) -> Nat;
 4.8). The checker computes it by looking at `P`:
 
 - `Mask(thread, bound)` reaches `bound`;
-- a `type`, a tuple type and an applied former reach what their parameters and
-  the types of their fields reach. So an `At(P, v)`, a `Pending(P, thread)` and
-  a `Released(P, thread)` reach what `P` reaches (section 4.10);
+- a `type` and a tuple type reach what the types of their fields reach, and
+  nothing of their parameters but through a field. An applied declared former
+  reaches what its parameters that are types reach. So an `At(P, v)`, a
+  `Pending(P, thread)` and a `Released(P, thread)` reach what `P` reaches
+  (section 4.10);
 - a `type` that holds itself reaches, at `Self` with all the same parameters,
   nothing more than it already reaches, and at other parameters what it
   reaches there, read where the field stands: with `Step(m: Mask(t, n),
   other: Self(t, 9))`, `Far(t, 3)` reaches 3 and then 9. A reach that does
   not end, as with `other: Self(t, .Succ(n))`, stops at a limit of the
   compiler, and the hole is not decided (LUS9002);
-- a `match` that does not reduce reaches what each of its branches reaches,
-  and a call of a definition that does not reduce what its body reaches;
+- a `match` that does not reduce reaches what each of its branches reaches.
+  A call of a definition that does not reduce is not read: it is an atom
+  (below);
 - a function type that is erased or tracked reaches what the types of its
   binders and its result reach;
 - a `Trade(Give, Get, bound)` reaches what `Give` and `Get` reach, and
@@ -5270,7 +5291,8 @@ level)` when it reaches none. The bounds come in the order of the type: the
 fields in order, and the constructors in order. A bound that is a binder
 inside the type, the field `k` of `m: Mask(t, k)`, is never below a level. On
 a type variable `depth(P)` is an atom of 3.1,
-and so is `depth(R(value))` on an application of a variable. So a generic
+and so is `depth(R(value))` on an application of a variable, and `depth` of a
+call of a definition that does not reduce. So a generic
 declaration takes the fact as a parameter, `deep: Lt(depth(P), level)`, and a
 call decides it at its `P`. `create` owes it of a content that is a family over
 the name of its invariant, `deep: function (name: Name) -> Lt(depth(P(name)),
@@ -5324,7 +5346,8 @@ pub extern Objective: function (P: tracked Type) -> 0 Type;
 It is what `create` and `close` owe of the content of an invariant that any
 thread opens (section 4.8), and what moves a token between two threads with no
 memory order (section 4.10). A hole of that type is decided by looking at `P`,
-as `depth(P)` is computed:
+as `depth(P)` is computed. No class is objective by itself: `Dec(In(v))` is of
+class `*`, and its `.Yes` holds a fact of one thread.
 
 - an `At(Q, v)` is objective, whatever `Q` is;
 - an `Invariant`, a `Permanent`, a `Stake`, an `Own`, an `Alloc`, a `Cell`, a
@@ -5337,25 +5360,24 @@ as `depth(P)` is computed:
   one thread;
 - any other declared type of class `tracked` is not objective: a `Heap`, a
   `Host`, a `Device`, a `Trade`;
-- any other declared type of class `0` is objective: a `ViewLe`, a `PartLe`, an
-  `Exposed`;
-- a type of class `*` is objective: a copyable type holds no token;
+- any other declared type of class `0` or `*` is objective: a `ViewLe`, a
+  `PartLe`, an `Exposed`, an integer type, a `Ref`. It is a fact of no thread,
+  or bytes;
 - a declared type of class `1` is objective when this list says so. A
   `Thread(R)` is: `join` is where its result becomes the joiner's. An
   `Array(T, n)` is objective when `T` is;
-- a `type` and a tuple type of any other class are objective when the type of
-  every field of every constructor is, `Self` counting as one that is. A `Vec`
-  is not: it holds the `Access` to its buffer;
+- a `type` and a tuple type of any class are objective when the type of every
+  field of every constructor is, the erased fields included, `Self` counting
+  as one that is. A `Vec` is not: it holds the `Access` to its buffer;
+- a sort is objective: a `Type` as a field holds no token;
 - a function type holds no token and is objective: a lambda captures nothing
   that is not objective (section 2.5);
-- a `match` that does not reduce is objective when each of its branches is, and
-  a call of a definition that does not reduce when its body is;
-- a type variable `T: * Type` is objective. On any other type variable, `T: 1
-  Type`, `T: tracked Type`, `T: 0 Type` or `T: Type`, and on an application of
-  a variable or of a projection, `algebra.Valid(value)`, `Objective(P)` is not
-  decided by looking. A hole of
-  that type then reads the facts `Objective` in scope, the erased variables and
-  fields of that type: each says it of one type, and the hole asks them for
+- a `match` that does not reduce is objective when each of its branches is;
+- on a type variable of any sort, `T: * Type` included, on an application of
+  a variable or of a projection, `algebra.Valid(value)`, and on a call of a
+  definition that does not reduce, `Objective(P)` is not decided by looking.
+  A hole of that type then reads the facts `Objective` in scope, the erased
+  variables and fields of that type: each says it of one type, and the hole asks them for
   what it does not decide, at any depth of `P`. So a generic declaration takes
   the fact as a parameter, `objective: Objective(P)`, and a call decides it at
   its `P`.
@@ -5404,7 +5426,10 @@ main = function (host: Host) -> (host) { ... };
 
 `main` has this type and no other (LUS6005). Its result is a tuple of class
 `tracked`, so its body has no value, and the `Host` is found at each exit
-(section 2.5).
+(section 2.5). `main` is the one of the root module, the file named on the
+command line (section 5), and nothing calls it, itself included: a call of it
+would get a second `RootMask(invariant.first)` and a second access to each
+cell of static memory (below).
 
 **Effects.** An effect is a function that takes the `Host` and gives it
 back. So the order of two effects is in their types: the second takes the
@@ -6838,8 +6863,12 @@ erased or a tracked value may stand there: a binding of an erased value, a
 binding with a pattern on a fact, `.Refl = eq;`, a `match` on a value held
 `tracked` (rule 5 of 1.3). None of them is an instruction. A binding with a
 pattern that one constructor fits, on a value in the program, is no jump and
-may stand there too: the result of the instruction is taken apart so. What
-is refused is what runs. The `Opened` is held from the call that gives it to
+may stand there too: the result of the instruction is taken apart so. A list
+literal, the address of a local with an address, `x.ref`, and the address of
+a field, `p.f.ref`, are no instruction and may stand there. A machine
+operation in an argument of the instruction, `old + 1` as the value it
+stores, is a call that runs and is refused: the program computes it before
+`open`. What is refused is what runs. The `Opened` is held from the call that gives it to
 the call that takes it, and no longer, though its name stays in scope. The
 rule is checked at every statement while the `Opened` is held, and not where
 the invariant is closed. So code that never closes it is refused too, at the
@@ -8003,10 +8032,14 @@ definition and every tracked function. After that:
   representation. A `Ref(T)` is one word whatever `T` is, the address of a
   cell, so a record may hold the address of its own type. An `Array(T, n)`
   is `n` times the layout of `T`, with the alignment of `T`. An
-  `Integer(sign, width)` has as many bits as its width, whatever its sign, and
+  `Integer(sign, width)` has as many bits as its width, whatever its sign,
+  and its alignment is its size. A `Ref(T)` is aligned to the word, and
   `Unaligned(T)` is the layout of `T` at alignment 1.
-  `Byte` is one byte: the byte type `b8` where the LLVM in use has it, and
-  `i8` with no `noundef` where it has not (section 2.10).
+  `Byte` is one byte, at alignment 1: the byte type `b8` where the LLVM in
+  use has it, and `i8` with no `noundef` where it has not (section 2.10). A
+  `Thread(R)` is one word, and a function value, a code address, one word
+  aligned to the word. A record or a tuple with no field in the program left
+  has the size 0 and the alignment 1.
   `size(T)` of `memory.lus` is the size in bytes that this layout gives `T`,
   padding included (section 2.10);
 - a type of two constructors, one with no field in the program and one whose
@@ -8088,7 +8121,10 @@ definition and every tracked function. After that:
   without bound through recursion, and these are all the recursive calls
   there are, so state machines written as mutually recursive functions run
   in constant stack. The backend picks one calling convention for the cycle
-  (`tailcc` in LLVM). A tail call reuses the frame: the cell of every local
+  (`tailcc` in LLVM). The jump asks that the callee gives back in place the
+  same fields of its result as the caller does (below): where the two
+  functions of a cycle do not, the tail call is an ordinary call and uses the
+  stack. A tail call reuses the frame: the cell of every local
   with an address has ended before it (section 2.10). In a `function` a
   recursive call anywhere else is an ordinary call and uses the stack. In a
   `loop` it is an error;
@@ -8096,9 +8132,11 @@ definition and every tracked function. After that:
   of the body is a label, and a `self`, or a call to the loop's label, moves
   the new values into the registers and jumps. There is no call and no
   closure. `fuel` is gone, and so is every state held at `0` or `tracked`;
-- a read is one load and a write is one store. `read` and `move_out` of
-  `memory.lus` are a load, `write` and `set` a store, and their forms at an
-  index the same at the offset of `i` cells (section 2.10). A field step is
+- a read is one load for each leaf of its type, and a write one store for
+  each: a record is read and written field by field, at the offset of each.
+  `read` and `move_out` of `memory.lus` are loads, `write` and `set` stores,
+  and their forms at an index the same at the offset of `i` cells (section
+  2.10). A field step is
   a constant offset, and `index` and `slice` are an addition. A step through
   a `Ref` that is held in memory is a load of that word first;
 - a local is a register, or a slot of the frame from its binding when it is
@@ -8112,7 +8150,11 @@ definition and every tracked function. After that:
   is given back in place: in registers when it has at most two words,
   through its address when it has more. Nobody else sees a value used once
   between the call and the return, so nothing is copied. A value of class
-  `*` of any size is copied by `f(x)`, and `f(at = x.ref)` passes one word;
+  `*` of any size is copied by `f(x)`, and `f(at = x.ref)` passes one word.
+  A call through a function value, and a call from C, use the plain
+  convention: the binder goes as its leaves and comes back as its leaves.
+  The function value is the address of a function of that convention, which
+  makes the cell and calls the one that gives the binder back in place;
 - a token is nothing. A call of a tracked function produces no code, and
   neither does the search of section 4.6: it runs in the checker, where each
   statement stands, and finding, cutting, mending, splitting and joining a
@@ -8147,8 +8189,8 @@ definition and every tracked function. After that:
   and the backend sees no module. A `pub` definition whose value is a field
   of another module, `pub Vec = std.vec.Vec;`, is an alias of that symbol,
   not a call;
-- `device.read` is a volatile load and `device.write` a volatile store
-  (section 4.2);
+- `device.read` is one volatile load for each leaf of its type, and
+  `device.write` one volatile store for each (section 4.2);
 - `alloca` is a variable-length array. The block that contains it saves the
   stack pointer where it starts and restores it at its `}`, so the cells end
   with the block, as the cell of a local does (section 4.2);
@@ -8177,6 +8219,12 @@ definition and every tracked function. After that:
   branch on the value read right after each such instruction. The branch is
   written in assembly, so the optimizer neither drops it nor moves a store
   over it. On x86 nothing is put;
+- on arm64 a store at `.Sequential` is `stlr`, and a later store may be done
+  before it. So an instruction that stores at `.Sequential` is followed by a
+  full barrier, a `seq_cst` fence, `dmb ish`: a `store`, a `fetch_add` and a
+  `fetch_sub` at that order, and a `compare_exchange` whose success order is
+  `.Sequential`, whether it exchanged or not. On x86 such a store is an
+  exchange, and nothing is put;
 - `*` values are copied bit by bit, and values of class `1` are moved. No
   reference counting, no garbage collector: if a function does not give a
   value of class `1` back, it passed it to someone who ended it;
@@ -8184,7 +8232,10 @@ definition and every tracked function. After that:
   Neither is ever a symbol, declared or defined. The root module is the file
   named on the command line of `lus build` or `lus run`, the one that holds
   `main`. A `pub` definition of it that runs is a symbol, unless it has a
-  `Type` binder or a key: then it has no one C type and is not a symbol;
+  `Type` binder or a key: then it has no one C type and is not a symbol. Its
+  C prototype is read as that of a declared symbol is (below). A `pub`
+  definition that is not a function, a constant, is no data symbol: a
+  mention of it is its value form;
 - a declared function that runs and is mentioned in the program is one of
   two things:
   - an **instruction**, when the backend has it in its table. It is lowered
@@ -8230,8 +8281,11 @@ definition and every tracked function. After that:
     anything a program declares. It receives its arguments in the program
     and nothing about the erased ones, so it cannot depend on the size of a
     `T`. Its C prototype has its binders in the program that have a size, in
-    order, and its C result is the fields in the program of its result. A
-    `Ref(T)` is `T *`, and a `Ref(Str)` is `char *`. Tokens and erased
+    order, and its C result is the fields in the program of its result. An
+    unsigned integer of `N` bits is `uintN_t`, a signed one `intN_t`, and a
+    `Byte` an `unsigned char`. A `Ref(T)` is `T *`, and a `Ref(Str)` is
+    `char *`. An `Unaligned(T)` by value crosses as `T`, and a record with
+    such a field as the packed C struct. Tokens and erased
     binders are absent. So `extern fill: function (n: u64, buffer:
     Ref(Array(u64, nat(n))), old: 0 Array(u64, nat(n)), access:
     Access(buffer, old), value: u64) -> (access: Access(buffer, [value;
@@ -8553,9 +8607,9 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS4021 | a call that takes or gives a value used once stands where nothing is counted | The call, and where it stands: a type, a binding written `0`, an erased function. A call through a function value that is not known is the same, unless the value is held at `0` and its type neither takes nor gives a value used once. So is a call of an action that runs in the body of a tracked function (rule 6 of 1.3). |
 | LUS4022 | a value that holds tokens is opened outside its module | The request, the content it would open, and the module that sees its constructor: "the access to the buffer is inside a `Vec`, which only `vec.lus` opens". A `tracked` value that the search would open or build outside the module of its constructor is the same error (section 4.6). |
 | LUS4023 | tokens differ where paths meet | The token, and the two paths with what each leaves: the branches of a `match`, or a `self` of a loop against its entry, or an exit against its entry for a captured token that the value of the loop does not take. "Carry it as a state" for a token that a loop changes, and for a local with no address from outside that its body rebinds. "Give it in the value of the branch" for a content that names what only a branch has (sections 2.6 and 2.14). |
-| LUS4024 | more than one instruction while an atomic invariant is open | The statement, and where the `Opened` that is still held there was given: the `open` of the `.Atomic` or the `.Sequential` invariant, or the binder of an `Opened` that came in as a parameter. The statement is a second atomic instruction, a call that runs, a read or a write of a cell, the frame of a local cell, a `match` on a value in the program, or a loop. The count is one for every such `Opened` held, and a tracked call that takes one and gives one keeps it. A call that runs and takes or gives such an `Opened` is refused where it stands, and a function that runs with one among its binders or in its result where it is declared: at the binder, or at the function. An `Opened` whose kind is not forced follows the rule. A call of a tracked or an erased function, a constructor, `prophecy.resolve`, a statement on an erased or a tracked value, and a binding with a pattern that one constructor fits are not refused (section 4.8). |
+| LUS4024 | more than one instruction while an atomic invariant is open | The statement, and where the `Opened` that is still held there was given: the `open` of the `.Atomic` or the `.Sequential` invariant, or the binder of an `Opened` that came in as a parameter. The statement is a second atomic instruction, a call that runs, a read or a write of a cell, the frame of a local cell, a `match` on a value in the program, or a loop. The count is one for every such `Opened` held, and a tracked call that takes one and gives one keeps it. A call that runs and takes or gives such an `Opened` is refused where it stands, and a function that runs with one among its binders or in its result where it is declared: at the binder, or at the function. An `Opened` whose kind is not forced follows the rule. A call of a tracked or an erased function, a constructor, `prophecy.resolve`, a statement on an erased or a tracked value, a binding with a pattern that one constructor fits, a list literal, `x.ref` of a local and the address of a field are not refused. A machine operation in an argument of the instruction is a call that runs (section 4.8). |
 | LUS4025 | a mask or an open invariant is stored | The type that mentions a `Mask`, a `RootMask`, an `Above` or an `Opened`, and where it stands: a field of a `type`, the state given to `spawn`, the content of an invariant, the kept part of a `Trade`. A hole of `NoMask(S)` that fails: the type and where the one it mentions stands in it. A function type and the `Give` and the `Get` of a `Trade` mention none (section 4.8). |
-| LUS4028 | a lambda captures a fact that is not objective | The variable, where the lambda or the local function mentions it, whether `Objective` says no of its type or does not decide it, and the part of the type that is not objective, with the field it stands in. A variable whose type is of class `0` and is not objective is an `In`, an `Acquires`, a `Releases`, or a type that holds one: the lambda takes the fact as a binder, and its caller gives it. Where the type is a type variable of sort `0 Type` or an application of a variable, the fact `Objective(P)` in scope allows the capture (sections 2.5 and 3.8). |
+| LUS4028 | a lambda captures a fact that is not objective | The variable, where the lambda or the local function mentions it, whether `Objective` says no of its type or does not decide it, and the part of the type that is not objective, with the field it stands in. A variable whose type is of class `0` and is not objective is an `In`, an `Acquires`, a `Releases`, or a type that holds one: the lambda takes the fact as a binder, and its caller gives it. Where the type is a type variable of any sort, an application of a variable or a call that does not reduce, the fact `Objective(P)` in scope allows the capture (sections 2.5 and 3.8). |
 | LUS4029 | an instruction that a sequential invariant does not admit | The instruction, and where the `Opened` of the `.Sequential(cells)` invariant that is held there was given. The instruction is one that takes an order, "an instruction over a `Cell`", a `fence`, or an instruction over a sequential cell whose address is not one of `cells`: "`other` is not one of the cells of the invariant". Under such an `Opened` the one instruction is `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add` or `seq_fetch_sub` at an address that `cells` lists (section 4.8). |
 | LUS5001 | recursion is not structural | The call. The message says to write a `fuel`, or to write a `loop`. |
 | LUS5002 | a call to a loop is not in tail position | The call, and what runs after it. Inside a lambda, `self` is the loop: a label on the enclosing `function` reaches it. |

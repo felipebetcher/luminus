@@ -97,6 +97,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A function value held at `0` is closed, so a call through it is a term, unless its type takes or gives a value used once.** `cong` of the prelude states `Eq(f(a), f(b))` over any `f: 0 function (x: A) -> B`. With every call through a function value that is not known read as no term, that type could not be written: building the checker showed it. A tracked function type is of class `0`, so `step: tracked function (held: P) -> (got: Q)` is held at `0` too. A call of it counts its tokens. Read as a term it could be written twice with one token, in a type, where nothing is counted.
 
+**A call of a tracked function is no term, whatever its type, and `x: tracked T` makes an action by type whatever `T` is.** With `P, Q: tracked Type`, `step: tracked function (held: P) -> (got: Q)` has no binder known to be used once by the letter, so a test on the types of its binders made a call of it a term, which could be written twice with one token. The mark says that the binder is used once, so it is read as such, `T: Type` included.
+
 **A tracked function calls no action that runs, and a token is no argument where a value has to exist.** A tracked function emits no code (1.2), so a call that runs has nowhere to run in it. A token is not in the program, so where a binder asks a value of the program there is nothing of the token to pass: it is the usage error, at the argument.
 
 ### 1.4 Universes
@@ -777,6 +779,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **The search reads a pair only where its question would stop it.** A request compares the address it asks with each candidate, and most comparisons are with a candidate that another one outranks: the token proved at the address answers. A pair stated at each of them is the quadratic cost again, in front of every call that returns two accesses. So the pair is read where LUS4008 would be the answer.
 
+**3.2 takes no hints.** A hint is a lemma that 3.2 instantiates on the terms of the goal, `length_append` or `first_snoc`. It would save about 35 statements of the library, and it costs a search in 3.2, which is deterministic. Rejected for now.
+
 ### 3.3 No size
 
 **Whether a `type` needs a tag is decided by unifying the results of its constructors.** That constructors must not unify is what tells `Dec`, which needs its tag, from a proof with two shapes. The class of a `type` used once rests on it (1.3).
@@ -847,7 +851,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`depth` is a declared function of the prelude.** A signature names it: `create` owes `Lt(depth(P), level)`, and `trade.make` owes `Lt(depth(Kept), .Succ(bound))`. It gives a `Nat`, and on a type variable it is an atom of 3.1, so a generic declaration takes the fact as a parameter.
 
-**A `match` reaches what each of its branches reaches.** What a state of an atomic cell guards is a `match` on the state (4.10). The depth is the largest bound that a type reaches, so it is taken over every branch, and over the body of a definition that does not reduce.
+**A `match` reaches what each of its branches reaches.** What a state of an atomic cell guards is a `match` on the state (4.10). The depth is the largest bound that a type reaches, so it is taken over every branch. A call of a definition that does not reduce is an atom, as a type variable is: both checkers read it so, and a generic declaration takes the fact as a parameter.
 
 **A `type` that holds itself is read again at every other parameter.** `Self` at the same parameters is the type that is being read, so it adds no bound. At other parameters it is another type: `Far(t, 3)` that holds a `Far(t, 9)` holds a `Mask(t, 9)`, and a level of 4 would let that mask open the invariant that holds it. A reach that never comes back to parameters it met has no largest bound, so it is a limit and no verdict. A bound that a field gives is a different number in every value, and the level is one number. Rejected: any application of the former inside itself reaches nothing, which lets that mask in, since a bound stands in a parameter; and a fixpoint over the parameters, which needs an order on them that the checker does not have.
 
@@ -863,7 +867,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`Objective` is a judgment on a type, decided as the depth is.** Whether a token depends on what a thread has seen is read off its type: an access does, and a token of ghost state does not. The model has the same check on the syntax of a content, and proves it sound: a content that passes it is a content of an `.Atomic` invariant. A generic declaration cannot look at its `P`, so it takes the fact as a parameter, as it takes the depth (3.6). The reason of the rule is in 4.8.
 
-**A type of class `*` is objective, and a type of class `1` is objective by its fields.** A copyable type holds no token. A `1 type` may hold one: a `Vec` holds the `Access` to its buffer, and an access is not objective. Read as objective, a `Vec` put in a content that any thread opens would be read by a thread that has not seen the writes to its buffer. A `Thread(R)` is objective by the list: `join` is where its result becomes the joiner's (4.2). On `T: 1 Type` nothing is known of the fields, so the fact is a parameter.
+**No class is objective by itself.** `Dec(In(v))` is of class `*`, and its `.Yes` holds a fact of one thread: a content that holds one gives it to the thread that opens it, which has not seen what it says. So a `type` and a tuple type of any class are objective by the types of their fields, the erased fields included. A `1 type` may hold a token: a `Vec` holds the `Access` to its buffer, and read as objective, a `Vec` put in a content that any thread opens would be read by a thread that has not seen the writes to its buffer. A declared type of class `*` or `0` that the list does not name is bytes or a fact of no thread, so it is objective, and a sort holds no token. A `Thread(R)` is objective by the list: `join` is where its result becomes the joiner's (4.2). A type variable of any sort, `T: * Type` too, may be `Dec(In(v))`, so the fact is a parameter, which a call decides at its `T`. Rejected: "a type of class `*` is objective", which let a fact of one thread through inside a copyable type.
 
 **A hole of `Objective(P)` reads the facts `Objective` in scope for what it does not decide.** The judgment looks at a type, and a type variable or an application of a field, `algebra.Valid(value)`, has nothing to look at. A generic declaration was given the fact as a parameter, or holds it in a field, as a `Law` holds `plain`: that fact is what the hole asks.
 
@@ -928,6 +932,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 **A token that is not objective goes to a thread through `spawn`, and comes back through `join`.** The model proves the two as programs over a block of two cells, a flag and a place for the result. The new thread runs the function, stores the result, and stores 1 in the flag at `.Release`: what it gives is published by that write. The rule of the flag makes 0 `.Held` by the new thread and 1 `.Final`, so the load at `.Acquire` in `join` that reads 1 has read the last write, and takes what it published.
 
 **`join` frees the block of the thread, and a handle is joined once.** The new thread and the handle each hold half of the stake of the invariant of the thread and half of the `Seen` of its flag. The thread leaves its halves in what its last write publishes. So `join` holds both whole: it cancels the invariant, turns the flag back into a cell that is not atomic, and frees the two cells. The handle holds a token with one holder and the whole right to free the block, and the model refutes two handles of one thread. In the model `spawn` never refuses, since its machine always forks and always allocates, and the result is one word.
+
+**`main` is called by nothing, itself included, and it is the one of the root module.** `main` starts with the `RootMask` of the first thread and the access to each cell of static memory, given with nothing written. A call of it would give each a second time.
 
 ### 4.3 Copyable data
 
