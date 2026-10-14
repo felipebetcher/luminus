@@ -39,14 +39,13 @@ was refused or accepted wrongly is a test that passes, and
 
 | Piece | Where | After |
 |---|---|---|
-| S4, the backend: the rows; then one walk over a type | `lus_backend`, `lus_cli` | S1 there |
 | S4, the kernel | `lus_kernel` | S1 there |
 | S4, the core: the children of a term; then the closure and the kind of a function type; then the two lists | `lus_core`, read by `lus_elab` | S1 there |
 | S4, the search | `lus_elab` (`moves`, `memory`, `tokens`, `facts`) | S1 there |
 | S4, the front | `lus_elab` (the other files), `lus_core` for Tarjan | S1 there |
 | S3. One walk over the formation of a type | `lus_kernel`; `lus_core`, each written apart | S4 there |
 | S2, step 0: six changes that do not depend on each other | `std/`, `lus_core`, `lus_kernel`, `lus_backend` | S1 |
-| S2, step 1: `layout` | `std/`, `lus_core`, `lus_kernel`, `lus_backend`, `lang.md` | the one walk of S4 in the backend |
+| S2, step 1: `layout` | `std/`, `lus_core`, `lus_kernel`, `lus_backend`, `lang.md` | nothing |
 | S2, steps 2 to 6, in their order | `std/`, `lus_core`, `lus_decide`, `lus_kernel`, `lang.md` | step 1; each after the one before |
 
 ### 2. Complete
@@ -59,7 +58,7 @@ was refused or accepted wrongly is a test that passes, and
 | E4 | `lus_elab` | the text |
 | C | `lus_core` | S1 there; the items that name S2 or S3 after them |
 | K | `lus_kernel` | S2 and S3 |
-| B | `lus_backend` | the one pass of S4 |
+| B | `lus_backend` | nothing |
 | X | `lus_elab`, `lus_kernel` | step 0f of S2 |
 | L | `std/` | `NoMask` in C; the law of a piece after its lemma in the model |
 | "Not settled" | by crate | with the group of the same crate |
@@ -478,19 +477,13 @@ compares only the former too; no case was built. One walk has one rule.
 
 No change of the language. In each crate, in this order.
 
-- **The backend.**
-  1. Lower in one pass: done (b45aa4fc), the IR unchanged. The plan and
-     the emission of a call of an extern stay two, since the plan
-     declares what the call needs before its arguments are lowered.
-  2. A row finds its operands as "the n-th binder in the program", as
-     the rows of the integers do; `arity` and about 100 written positions
-     go. `Free`, `FreeArray` and `FreeLibc` are then one row.
-  3. One walk over a type for its leaves and its layout
-     (`lower/leaves.rs` has two, about 150 to 200 lines), before step 1
-     of S2, so that one walk is compared.
-  4. `ERASED_MATCH` and `ERASED_READ` are a variant, not a message
-     compared by text. `run` and `build_with` of the driver share their
-     steps.
+- **The backend** is done (b45aa4fc to 76fda623): one walk of a body, the
+  operands of a row as the binders in the program (rows that lower alike
+  share one), one walk over a type for its leaves, layout and facts, and
+  an erased binder as a variant. The IR did not change. The plan and the
+  emission of a call of an extern stay two: the plan declares what the
+  call needs before its arguments are lowered. No source program reaches
+  LUS6008, so it has no test end to end.
 - **The kernel.**
   1. `root.rs`, `statics.rs` and `devices.rs` are three copies of one
      rule, what `main` holds and may leave (about 200 lines).
