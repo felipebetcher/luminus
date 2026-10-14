@@ -100,11 +100,6 @@ impl Graph {
         level
     }
 
-    /// How many nodes the graph has.
-    pub fn node_count(&self) -> u32 {
-        self.nodes
-    }
-
     /// Every constraint, in the order they were recorded.
     pub fn constraints(&self) -> &[Constraint] {
         &self.constraints
@@ -346,7 +341,6 @@ mod tests {
         assert_eq!(graph.of_core(LevelId::new(4)), one);
         assert_ne!(one, other);
         assert_ne!(graph.fresh(), one);
-        assert_eq!(graph.node_count(), 3);
     }
 
     #[test]

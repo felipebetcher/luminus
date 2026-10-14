@@ -102,11 +102,6 @@ impl Cache {
         self.work
     }
 
-    /// How many terms and environments have their weak head normal form kept.
-    pub fn len(&self) -> usize {
-        self.whnf.len()
-    }
-
     /// True when nothing is kept.
     pub fn is_empty(&self) -> bool {
         self.whnf.is_empty()
