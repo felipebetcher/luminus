@@ -1027,11 +1027,6 @@ impl<'s> Ctx<'s> {
         &self.unifier
     }
 
-    /// The same, to make an equation.
-    pub fn unifier_mut(&mut self) -> &mut Unifier {
-        &mut self.unifier
-    }
-
     /// Adds a term to the store.
     pub fn add(&mut self, term: Term, origin: Origin) -> TermId {
         self.cx.store_mut().add(term, origin)
@@ -1982,15 +1977,6 @@ impl<'s> Ctx<'s> {
     pub fn opened_record(&self, local: Lvl) -> Option<&Opened> {
         self.opened
             .iter()
-            .rev()
-            .find(|(_, opened)| opened.local == local)
-            .map(|(_, opened)| opened)
-    }
-
-    /// The same, to change what a field holds.
-    pub fn opened_record_mut(&mut self, local: Lvl) -> Option<&mut Opened> {
-        self.opened
-            .iter_mut()
             .rev()
             .find(|(_, opened)| opened.local == local)
             .map(|(_, opened)| opened)

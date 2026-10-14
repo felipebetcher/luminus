@@ -31,15 +31,6 @@ pub enum Resolved {
     Global(GlobalId),
 }
 
-/// What the head of a path stands for: a module, or whatever a bare name
-/// stands for.
-pub enum PathHead {
-    /// A module, whose `pub` item the name after the dot is.
-    Module(ModuleId),
-    /// A value.
-    Value(Resolved),
-}
-
 /// The constructor `.name` reaches in the type its place gives, if any. The
 /// type has to force to an inductive type with a constructor of that name that
 /// is visible here (`lang.md` 2.3).
@@ -341,24 +332,6 @@ fn local_module_name(ctx: &Ctx, at: usize) -> Option<FromModule> {
     match ctx.local(at)?.kind {
         LocalKind::FromModule(target) => Some(target),
         _ => None,
-    }
-}
-
-/// What the head of a path reaches: a module, or whatever a bare name
-/// reaches.
-pub fn resolve_head(ctx: &mut Ctx, name: Ident) -> Elab<PathHead> {
-    if let Some(at) = ctx.lookup_local(name.sym) {
-        return Ok(match local_module_name(ctx, at) {
-            Some(FromModule::Module(target)) => PathHead::Module(target),
-            Some(FromModule::Global(global)) => PathHead::Value(Resolved::Global(global)),
-            None => PathHead::Value(Resolved::Local(at)),
-        });
-    }
-    let module = ctx.module();
-    match ctx.session().lookup(module, ctx.statement(), name.sym) {
-        Some(Head::Module(target)) => Ok(PathHead::Module(target)),
-        Some(Head::Item(item)) => Ok(PathHead::Value(global_of(ctx, item)?)),
-        None => Err(unknown(ctx, name)),
     }
 }
 
