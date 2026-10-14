@@ -424,21 +424,13 @@ and not yet tried. Sizes are counted lines unless they say "about".
 
 No dependency. Each is a deletion and a change of tests.
 
-- **The operators as builtins**: `add_u64`, `sub_u64`, `half_u64`,
-  `lt_u64`, `eq_u64`, `succ_u64`, `add_u64_checked`, `u64_type`, and the
-  library with `u64` alone. No file of `std/` or `examples/` declares one.
-  The kernel, the elaborator and the backend are done (13e8d5dd,
-  d28f8d3d, 6d11c880). The core: the tail of
-  `machine_call` and `checked_sum` in `eval.rs`, arms in `strict.rs`,
-  `closed.rs`, `integer.rs`, `typing.rs`, `nosize.rs`, about 140 lines,
-  and the fixture libraries of `testing.rs`. The elaborator: the tail of
-  done.
-- **The tests that pin them.** Done for the kernel and the elaborator:
-  the 17 files that ran over a copy of the library run over `std/`. With
-  S1c: the default `MACHINE` of `elab_lib` is still `pub extern u64: *
-  Type;`, `elab_some_types.rs` declares its own `eq_u64`, and
-  `tests/holes/ok/a_const_in_runtime_code.holes` still says `lt_u64` and
-  `pow2_64` (its case waits, so nothing compares it).
+- **The operators as builtins** are gone from every crate and every
+  fixture (215ade7d). `a_const_in_runtime_code.holes` still names
+  `lt_u64`: its case is refused at `const { 4000 + 96 }` until E1 gives
+  the operands of `+` the expected type.
+- **The library with `u64` alone**: the default `MACHINE` of `elab_lib`,
+  `pub extern u64: * Type;`, and `Cells` of `testing.rs` go with
+  `Term::U64`.
 - **`Term::U64` and `Value::U64` beside `Term::Integer(U64, _)`**: one
   literal, two forms. About 97 mentions in the core, 60 lines in the
   kernel, 16 arms in the elaborator, 15 lines in the backend.
