@@ -3862,15 +3862,19 @@ bound_frozen = 0 function (i: Nat, below: Lt(i, 2)) -> (
 ) {
     match i {
         .Zero { (at = low.ref, value = low) }
-        .Succ(.Zero) { (at = high.ref, value = high) }
-        .Succ(.Succ(_)) { absurd() }
+        .Succ(j) {
+            match j {
+                .Zero { (at = high.ref, value = high) }
+                .Succ(_) { absurd() }
+            }
+        }
     }
 };
 
 bound = function (index: u64, inside: Lt(nat(index), 2)) -> u64 {
     entry = bounds.ref;
     at = entry[index];                                       // a load from static data
-    found = bound_frozen(i = nat(index), below = inside);    // erased: `found.frozen` is in scope
+    found = bound_frozen(nat(index), inside);                // erased: `found.frozen` is in scope
     at.deref                                                 // a load through that `Frozen`
 };
 ```

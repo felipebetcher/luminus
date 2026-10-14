@@ -44,7 +44,7 @@ was refused or accepted wrongly is a test that passes, and
 | S1c. The old names go from `Builtins` and from the fixture libraries | `lus_core`, and tests of every crate | S1a in the three crates |
 | S1d. `check_named` goes | `lus_kernel`, and tests of `lus_elab` | S1a in `lus_elab` |
 | S1e. `Term::U64` goes | the four crates | S1c |
-| S1f. Stale text | `compiler.md`, comments | nothing |
+| S1f. Stale text | comments, with S1a and S1b of each crate (`compiler.md` 3.6 is done) | nothing |
 | S4, the backend: one pass; then the rows; then one walk over a type | `lus_backend`, `lus_cli` | S1 there |
 | S4, the kernel | `lus_kernel` | S1 there |
 | S4, the core: the children of a term; then the closure and the kind of a function type; then the two lists | `lus_core`, read by `lus_elab` | S1 there |
@@ -60,7 +60,6 @@ was refused or accepted wrongly is a test that passes, and
 
 | Piece | Where | After |
 |---|---|---|
-| The text: "The text" and "Decided here" | `lang.md`, `rationale.md` | nothing; every group reads it |
 | E1 | `lus_elab` | S1 there, the text |
 | M3, then M1: with them, E2 | `lus_elab` | S4 of the search (one channel for a move), the text |
 | M5, then E3. M4 with "a `Device` cut by range" | `lus_elab` | S4 of the search; M4 after step 0 of S2 |
@@ -81,149 +80,26 @@ written at once.
 
 ### Where it stands
 
-On `classes` at the commit of this file: the gate passes, with 5433
-tests, none failing and 23 ignored. Nothing of the three parts is begun
-but S1a of the kernel: the worktree of `lane/kernel` holds
-`lus_kernel/src/eval.rs` changed and not committed (the path of the old
-operators deleted, not built and not tested).
+On `classes` after 2a793ce5, with clang 21: the gate passes, with 5433
+tests, none failing and 23 ignored. The text is written. S1 is in work,
+one crate at a time; the change of `lus_kernel/src/eval.rs` that a
+worktree held before is not on any branch, and is done again.
 
-## Decided here, not written yet
+## Decided here, and written
 
-Ten questions the findings left open, each settled from the text, the
-code and the model. The owner may change any of them; none waits.
+Ten questions the findings left open were settled from the text, the code
+and the model, and are in `lang.md` and `rationale.md` with every item that
+was decided and not stated (2a793ce5 and the two commits before it). What
+of them is code is in the groups below: decision 10 in E1, 9 in E2, 2 and
+4 in C, 4 and 6 in K and B, 1, 4, 5 and 8 in L. The owner may change any
+of them; none waits.
 
-1. **3.1: `magnitude` stays an atom, and the library proves its law.**
-   `magnitude_same: function (x: Int, least: IntLe(0, x)) ->
-   Eq(.NonNeg(magnitude(x)), x)`, proved by a `match` on `x`. A program
-   that reasons about the count of a signed shift calls it, and 3.1
-   decides the rest: tried on this tree, `Lt(magnitude(int(b)), 32)` from
-   `Counts` and `Shifts` passes with the lemma in scope and fails without.
-   Why: the general code covers the case, so a rule of 3.1 for it is an
-   optimization. No code in either checker. Item: L.
-2. **3.1: `Not(P)` is a goal of function type.** `P` is a hypothesis, read
-   if 3.1 reads its form and left unread if not, as any hypothesis in
-   scope is, and the goal is `Empty`. The opening of 3.1 is changed to say
-   so. Why: "Numbering" already states it, the kernel is written so
-   (`lus_kernel/src/arith.rs:1373`), and it is the rule of every goal of
-   function type, so the list of the opening is a second rule for the
-   same thing. Code: C, the checker stops refusing `Not` of a `P` that is
-   no goal form as "not read as arithmetic".
-3. **2.15: an operation under `const` that does not meet what it owes is
-   LUS2029, alone.** "stuck at `add_exact`, whose result does not fit" is
-   the fourth way a `const` is stuck. Why: the operands are closed, so the
-   hole of the operation would say the same fault with the same numbers;
-   one fault is one error. No code.
-4. **4.8: "mentions" reads no function type and no `Give` or `Get` of a
-   `Trade`.** A function over a `Mask` holds no `Mask`: 4.8 already says
-   they are "binders and results of functions". The code does this
-   (`lus_core/src/depth.rs:21`).
-   **A type variable given to what stores is held by a judgment,
-   `NoMask(S)`**, a goal form decided by looking at the type, as `Splits`
-   and `Objective` are, with the walk of "mentions". `spawn` owes it of
-   its state, `invariant.create` of its content, `trade.make` of its kept
-   part. On a type variable it is not decided, and generic code takes
-   `plain: NoMask(S)`. Why: today `go(S, state: S)` that spawns passes at
-   `S = Mask(..)`, and a `Mask` in another thread is what the rule is
-   there to refuse. Rejected: a check at each instance, which reads the
-   body of a generic function again for each call and gives the kernel
-   nothing to check at the definition; `Lt(depth(S), 1)`, which holds of
-   `Mask(t, 0)` and does not read `RootMask`, `Above` or `Opened`. It is
-   no walk of its own: it is one more table over the one walk of S3, and
-   waits for it. Then `std/`, and a lemma of the model for each of the
-   three externs.
-5. **4.9: `AtomicUpdate` is a definition of `trade.lus`, not a rule.** It
-   is a `tracked type` over what the language has: a kept part and a step
-   that takes either "give up", and gives the update back, or "confirm",
-   and gives the result. 4.9 keeps its paragraph and gains the signature
-   when the library has it. Why: the proposal names it in one sentence
-   and no rule of the language is special to it; `lang.md` states rules,
-   and section 6 lists what the library has. If the definition is refused
-   (positivity, the level of the kept part), the refusal is the finding.
-   Item: L.
-6. **5 and 3.3: a type of several constructors that needs no tag is laid
-   out as a tagged one, less the tag.** Each constructor's fields in the
-   program are a struct at offset 0; the size is the largest, rounded up
-   to the largest alignment. So `size` of it is a closed number at every
-   index. Why: an index is erased, and what is erased changes no code, so
-   the layout cannot follow it; a function over `Pick(which)` with
-   `which` not known is compiled once. Rejected: a layout for each index,
-   which makes `size(Pick(n))` an atom and the type unsized where `n` is
-   not closed. Today the backend gives `Pick` a tag (`i1`) and both
-   fields, since its test for a tag is weaker than 3.3. It is written
-   once, in the primitive `layout` of S2, which the core, the kernel and
-   the backend then read; it is not patched into the three layouts of
-   today.
-7. **2.15: no rule for an address of a constant loaded from a table.**
-   The `Frozen` is made where `.ref` is made and is carried as any fact:
-   the program keeps, beside the table, an erased function from an index
-   to the `Frozen` of its entry. 2.15 gains the sentence and an example
-   that the checker accepts. Why: the explicit language comes first, and
-   nothing here needs a rule; a table type that carries its facts is
-   under discussion.
-8. **3.5: the number of a piece.** `nat(value(piece(of, k)))` is
-   `rem(div(nat(address(of)), pow2(mul(8, k))), 256)` for `k` below 8,
-   and `freeze_bytes` leaves that number. Why: 3.5 says it in prose, both
-   targets are little-endian (section 0 trusts the order of bytes), and
-   `address` exposes nothing. The text now; the `extern` of `bytes.lus`
-   after its lemma in the model, which has `joins_bytes_of` over the
-   pieces already.
-9. **2.6: a `match` whose every branch never returns agrees with any
-   tokens**, as a `match` with no branches does. Why: 2.6 says it "never
-   returns itself", control never gets past it, and the tokens its
-   branches took are owed to no one. Code: E2.
-10. **2.11 stands: no integer type is the default.** The examples of 2.2
-    and 2.15 become `limit: u64 = const { 4000 + 96 };`. The expected
-    type of `+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `<<`, `>>` is the type
-    of its operands, so it reaches two literals; `<` and `==` of two
-    literals stay LUS2002. Why: what you read is what runs, and a width
-    nobody wrote is not read. Code: E1.
-
-## The text
-
-Decided, and not in `lang.md` or `rationale.md`. The decision is in
-`findings.md` under the section named, or in the code cited.
-
-- **1.3, rule 6.** `x: tracked T` with `T: Type` makes its function an
-  action by type. A call of a tracked function is no term, whatever its
-  type.
-- **2.10.** The cell of a local stands only as a binding, which gives its
-  frame mark an end, and a cut taken apart is bound first. What a cut
-  gives of a `tracked` field of an `.Uninit` content.
-- **2.11, 2.12, 8.** The code of a negative literal at an unsigned type
-  (LUS2015 today) and at `Nat` (LUS2001 today). `==` on the addresses of
-  two live cells decides whether they are one cell.
-- **2.15 and the row of LUS2029.** A fourth way a `const` is stuck: an
-  operation whose operands do not meet what it owes ("stuck at
-  `div_exact`, whose divisor is zero").
-- **3.1.** The two guarded facts of `size(Array(T, n))`, as
-  `arith/translate.rs` has them. A call of closed arguments that does not
-  compute to a number falls to the other rules. An atom that names a
-  parameter of a goal of function type stands in no made hypothesis, and
-  a `Not(Eq(a, b))` that is itself a parameter makes no difference.
-- **3.5.** A value with a proof is built by its constructor from the
-  plain tuple of its fields.
-- **3.6.** A `type` reaches only its fields, a declared former its type
-  parameters. A call of a definition that does not reduce is an atom.
-- **3.8, 2.5 and the row of LUS4028.** No class is objective by itself. A
-  declared type of class `*` or `0` that the list does not name is
-  objective. A sort is objective. A variable of any sort is not decided.
-  The sentence on a call that does not reduce goes. `rationale.md` 3.8
-  follows.
-- **4.2.** `main` is called by nothing, itself included, and it is the
-  one of the root module. (Its code is E4.)
-- **4.8.** A machine operation in an argument of the instruction is
-  computed before `open`. A list literal, a lend and the address of a
-  field are named among what is admitted while an `Opened` is held.
-- **5.** The C type of an integer, of `Byte` and of `Unaligned(T)`. A
-  `.Sequential` store on arm64 is `stlr` and a full barrier (the backend
-  writes it). A read of a record is one load for each leaf, and so is
-  `device.read`. The alignment of an integer, a `Ref` and a `Byte`. The
-  size of a record with no field left, of `Thread`, of a function value.
-  The convention of a call through a function type for a binder given
-  back in place. A tail call in a cycle whose functions do not give the
-  same fields back is no jump. A `pub` constant is no data symbol. The C
-  prototype of a `pub` definition.
-- **`rationale.md`.** 3.2: hints, rejected for now.
+Found while writing them, each now an item of its group: nothing has a
+code for a call of `main` (E4); the kernel lets only an `Access` and an
+`Alloc` out of a cut below part 1, where 2.10 and 3.7 name five (K); the
+core's layout reads neither `Thread` nor a function type, which the
+backend gives one word each (C); `rir.rs` says `CType::ConstPtr` is the C
+prototype of a `Ref T`, where `lang.md` 5 says `T *` (B).
 
 Decided, not written and not built, so the text goes with the code of
 its group: `Guarded(P = Q)` as a some-type (E4), a literal under open
@@ -299,6 +175,10 @@ cure. None is built by itself.
 - **4.6.** A token given by name is not cast along a proved "same
   address", where a found one is (M5 of S5): with `left` proved to be
   `at_offset(..)`, `take4(p = left, a = a)` is LUS2001.
+- **2.15, 4.6.** The example of 2.15 for an address loaded from a table
+  is LUS4018 at `at.deref`: the address read from `entry[index]` is not
+  found to be `found.at`, whose `Frozen` is in scope, though `found.same`
+  and the content of `bounds` say so. `bound_frozen` itself passes.
 
 - **4.2, 4.6.** A `Device` cut by range is not built. With
   `pub extern REGS: Ref(Array(u64, 4));`,
@@ -348,10 +228,15 @@ cure. None is built by itself.
   `pub top: u64 = close(h = open(x = 1));`
 - **4.2.** A call of `main` is accepted:
   `again = function (host: Host) -> (host) { main(); };`
+  No code of section 8 says it: a row and a constant of `codes.rs` come
+  with it.
 - **8.** No failing case expects LUS9002 (`elab_fail.rs:155`, ignored).
 
 ## C. `lus_core`
 
+- **5, 3.1.** The layout of the core reads neither `Thread` nor a function
+  type, which are atoms of 3.1, where `lang.md` 5 and the backend give each
+  one word. Read. With S2, step 1.
 - **3.8.** `Objective` of a type that holds itself at other parameters is
   accepted where it is false (S3): with `Pick(.Yes) = Host`, `Pick(.No) =
   Unit` and `Loop = tracked type (b) { Here(x: Pick(b)), Next(rest:
@@ -404,6 +289,9 @@ cure. None is built by itself.
 
 ## K. `lus_kernel`
 
+- **2.10, 3.7.** A cut below part 1 lets out only an `Access` and an
+  `Alloc` (`forms.rs`, `cutting`), where the text names an `Access`, an
+  `Alloc`, a `Device`, a `Stake` and a `Seen`. Read, not tried.
 - **4.6.** The kernel refuses a read of a cell whose content is a
   `match`. The example of 4.6 itself is LUS7001:
   `(larger) = pick(first = a, second = b, is_second); value = larger.deref;`
@@ -417,6 +305,9 @@ cure. None is built by itself.
 
 ## B. `lus_backend`
 
+- **5.** The doc of `CType::ConstPtr` in `rir.rs` says it is the C
+  prototype of a `Ref T`; `lang.md` 5 says `T *`, and it is used only for
+  the fixed C functions. Read.
 - **5.** The tables of the library are keyed by file and name under any
   root (`lower/names.rs:56`): a program's own `memory.lus` with
   `pub extern free: function (x: u64) -> u64;` is taken for the
@@ -457,6 +348,7 @@ by it.
 - **3.1.** `magnitude_same` in the prelude (decision 1).
 - **4.9.** `AtomicUpdate` in `trade.lus`, as a `tracked type` over the
   rules the language has (decision 5).
+  Section 6 of `lang.md` lists it already.
 - **4.8.** `spawn`, `invariant.create` and `trade.make` take `NoMask` of
   what they store (decision 4), after C.
 - **3.5.** The law of the number of a piece (decision 8), after its lemma
