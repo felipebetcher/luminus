@@ -34,22 +34,14 @@ use crate::signature::GlobalKind;
 use crate::term::{FixKind, Term, Unfold, Written};
 use crate::value::{Env, Value};
 
-/// Why a definition never reduces.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Blocker {
-    /// It reaches an `extern` function with no equation.
-    Extern(GlobalId),
-    /// It reaches a definition that may not end.
-    MayNotEnd(GlobalId),
-}
-
 /// What is known of one global.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Facts {
     /// It may not end (`lang.md` 2.8).
     may_not_end: bool,
-    /// What stops it from reducing, when something does.
-    blocker: Option<Blocker>,
+    /// It never reduces: it reaches an `extern` function with no equation
+    /// or a definition that may not end.
+    blocked: bool,
 }
 
 /// The table of what never reduces, by global, filled as it is asked. It
@@ -76,11 +68,10 @@ impl Table {
         Ok(self.facts(cx, id)?.may_not_end)
     }
 
-    /// What stops the global from reducing, when something does: an `extern`
-    /// with no equation or a definition that may not end, that it mentions or
-    /// is.
-    pub fn blocker(&mut self, cx: &Cx, id: GlobalId) -> Result<Option<Blocker>, CoreError> {
-        Ok(self.facts(cx, id)?.blocker)
+    /// Whether the global never reduces: it is or mentions an `extern` with
+    /// no equation or a definition that may not end.
+    pub fn blocked(&mut self, cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
+        Ok(self.facts(cx, id)?.blocked)
     }
 
     /// The answer for one global. Every global it reaches that has no final
@@ -122,16 +113,14 @@ impl Table {
                         continue;
                     };
                     facts.may_not_end = facts.may_not_end || found.may_not_end;
-                    facts.blocker = facts.blocker.or(found.blocker);
+                    facts.blocked = facts.blocked || found.blocked;
                     open = open || *other_open;
                 }
-                if facts.may_not_end {
-                    facts.blocker = order.get(at).copied().map(Blocker::MayNotEnd);
-                }
+                facts.blocked = facts.blocked || facts.may_not_end;
                 if let Some(slot) = current.get_mut(at) {
                     changed = changed
                         || slot.0.may_not_end != facts.may_not_end
-                        || slot.0.blocker.is_some() != facts.blocker.is_some()
+                        || slot.0.blocked != facts.blocked
                         || slot.1 != open;
                     *slot = (facts, open);
                 }
@@ -160,11 +149,7 @@ impl Table {
             (GlobalKind::Extern, _) => Pending {
                 own: Facts {
                     may_not_end: false,
-                    blocker: if no_equation(cx, id)? {
-                        Some(Blocker::Extern(id))
-                    } else {
-                        None
-                    },
+                    blocked: no_equation(cx, id)?,
                 },
                 mentions: Vec::new(),
                 open: false,
@@ -174,7 +159,7 @@ impl Table {
             (GlobalKind::Def, None) => Pending {
                 own: Facts {
                     may_not_end: decl.unfold == Unfold::Opaque,
-                    blocker: None,
+                    blocked: false,
                 },
                 mentions: Vec::new(),
                 open: true,
@@ -183,7 +168,7 @@ impl Table {
                 let (mentioned, opaque) = mentions(cx, body)?;
                 let mut own = Facts {
                     may_not_end: opaque || decl.unfold == Unfold::Opaque,
-                    blocker: None,
+                    blocked: false,
                 };
                 let mut rest = Vec::new();
                 for other in mentioned {
@@ -193,7 +178,7 @@ impl Table {
                     match self.facts.get(&other) {
                         Some(found) => {
                             own.may_not_end = own.may_not_end || found.may_not_end;
-                            own.blocker = own.blocker.or(found.blocker);
+                            own.blocked = own.blocked || found.blocked;
                         }
                         None => rest.push(other),
                     }
@@ -205,9 +190,7 @@ impl Table {
                 }
             }
         };
-        if node.own.may_not_end {
-            node.own.blocker = Some(Blocker::MayNotEnd(id));
-        }
+        node.own.blocked = node.own.blocked || node.own.may_not_end;
         Ok(node)
     }
 }
@@ -659,7 +642,7 @@ impl Walk<'_> {
                 // A call of an action is no term, so it never reduces and
                 // runs as written (rule 6 of `lang.md` 1.3, and 2.15).
                 let reaches =
-                    self.cx.signature().is_action(id) || self.table.blocker(self.cx, id)?.is_some();
+                    self.cx.signature().is_action(id) || self.table.blocked(self.cx, id)?;
                 Ok(Info {
                     reaches,
                     ..Info::leaf(true)
