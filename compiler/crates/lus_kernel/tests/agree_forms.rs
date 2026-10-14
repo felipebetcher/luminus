@@ -1442,6 +1442,21 @@ fn a_token_held_at_a_part_comes_out_at_the_product_of_the_two_parts() {
 // ---- the fixture -------------------------------------------------------------
 
 #[test]
+fn the_kernel_takes_the_fixture_where_u64_is_an_integer_as_machine_lus_defines_it() {
+    // `u64 = Integer(.Unsigned, .W64)`, a definition over the one declared
+    // former of the integer types, which the table holds (`lang.md` 2.11,
+    // section 5). A definition of a type is erased by its type (1.2).
+    let fm = Fm::new();
+    let word = fm.c.b.signature.builtins().u64_type;
+    let decl = word.and_then(|id| fm.c.b.signature.global(id));
+    assert!(
+        decl.is_some_and(|decl| decl.body.is_some()),
+        "`u64` is a definition"
+    );
+    fm.accepted();
+}
+
+#[test]
 fn a_refusal_of_the_fixture_carries_its_reason() {
     // A table of kinds that says `u64` runs, where its type says it is
     // erased and it ends, is refused (`lang.md` 1.2). The kernel says so
