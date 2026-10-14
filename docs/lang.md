@@ -139,7 +139,7 @@ every call (section 2.15):
 
 | | Class | Known by the checker | Example |
 |---|---|---|---|
-| a constant | `*` | yes | `limit = 4096;`, `const crc_step(crc = 255)` |
+| a constant | `*` | yes | `limit: u64 = 4096;`, `const crc_step(crc = 255)` |
 | an erased value | `0` | no | the `items` of a `Vec` |
 | a token | `tracked` | no | a `Heap` |
 | a resource | `1` | no | a `Thread(R)` |
@@ -807,8 +807,9 @@ which the checker never erases (section 2.8).
 
 **The top level.** There is no variable of the program at the top level, so
 every definition there is the checker's. A definition of a value of class
-`*` is a value form, `limit = 4096;`, or writes `const`, `limit = const {
-4000 + 96 };` (section 2.15). A closed computation without `const` is an
+`*` is a value form, `limit: u64 = 4096;`, or writes `const`, `limit: u64 =
+const { 4000 + 96 };` (section 2.15). No integer type is the default, so the
+type is written (section 2.11). A closed computation without `const` is an
 error there as in a body, and so is a `const` that is stuck. A definition of
 class `1` or `tracked` at the top level is an error, as a declared one is
 (LUS2031), with a token inside or with none: a constant of class `1` is a
@@ -1673,8 +1674,10 @@ a branch in one of two ways: as a token of the scope outside the branch, one
 whose type names only what is in scope where the `match` starts, or in the
 value of the branch. The first branch that falls through gives the tokens
 the others have to leave: at the end of every other branch each of them is
-asked, as a call asks a found binder (section 4.6). A token that one branch
-leaves and another does not is LUS4023. Where the branches leave an access
+asked, as a call asks a found binder (section 4.6). A `match` whose every
+branch never returns agrees with any tokens, as a `match` with no branches does: it never returns itself,
+control never gets past it, and the tokens its branches took are owed to no
+one. A token that one branch leaves and another does not is LUS4023. Where the branches leave an access
 with different contents and the scrutinee is a variable, the content after
 the `match` is the `match` of the scrutinee over what each branch left, so a
 later `match` on the same scrutinee reads it back. Where the scrutinee is
@@ -1865,8 +1868,8 @@ mut cell.deref = 7;
 
 A binding or a statement that computes a closed value of class `1` or `*`
 writes `const` (section 2.15): `seed = const crc_step(crc = 255);`. A value
-form needs none, `limit = 4096;`, and neither does a call that is no term,
-`chain.empty()`.
+form needs none, `limit: u64 = 4096;`, and neither does a call that is no
+term, `chain.empty()`.
 
 **Patterns in a binding.** A statement may bind a pattern instead of a name.
 Both forms are defined by `match`, so indices refine, the branch hypothesis
@@ -2976,7 +2979,8 @@ byte of an address.
   address.
 - `freeze_bytes` is a load, a `freeze` and a store, over a `Ref(Array(Byte,
   n))`. A byte that nothing defined becomes some number, which stays. A number
-  stays. A piece of an address becomes that byte of its number. What it leaves
+  stays. A piece of an address becomes that byte of its number (section
+  3.5). What it leaves
   is numbers: `numbers(values)` is the bytes that a list of `u8` is, and the
   content it leaves is `contents(numbers(values))` for some `values`, as many
   as the bytes it was given: `long`. The lemma `numbers_len` says that
@@ -3017,12 +3021,14 @@ program, in the order they are declared. Everything else of this section is an
 
 A decimal literal is typed by the expected type: `Nat`, `Int`, an integer type
 whose sign and width are closed, or a `Part` (below). A literal that does not
-fit its integer type is an error (LUS2015). A literal is a value form (section
-2.15), so it never needs `const`.
+fit its integer type is an error (LUS2015). No integer type is the default:
+a literal that nothing gives a type is LUS2002, "cannot infer". A literal is a
+value form (section 2.15), so it never needs `const`.
 
 `-` right before a number, where an operand starts, is part of the literal:
-`-1`. A negative literal is an `Int` or a value of a signed type. There is no
-unary minus: the negation of `x` is the difference `0 - x`, which owes that it
+`-1`. A negative literal is an `Int` or a value of a signed type. Where an
+unsigned type is expected it does not fit (LUS2015), and where a `Nat` is
+expected it is a value of another type (LUS2001). There is no unary minus: the negation of `x` is the difference `0 - x`, which owes that it
 fits as any difference does (section 2.12).
 
 **Integers.** There is one integer type for each sign and width. The eight are
@@ -3261,7 +3267,11 @@ of those is one instruction (section 5). How they bind is section 2.1.
 An operator takes two operands of one integer type, and it takes their sign and
 their width: the keys of its extern are found from the type of an operand, and
 the result of an arithmetic operator has that type. A literal operand takes the
-type of the other. Two operands of two types are a type error, and one of them
+type of the other. The type that is expected of `+`, `-`, `*`, `/`, `%`, `&`,
+`|`, `^`, `<<` and `>>` is the type of its operands, so it reaches two
+literals: `limit: u64 = const { 4000 + 96 };`. `<` and `==` give a `Dec`, and
+what is expected of it says nothing of their operands: two literals there are
+LUS2002, "cannot infer". Two operands of two types are a type error, and one of them
 is converted by name first (section 2.11).
 
 What each operator owes is a hole, decided as in 3.1. Each is a former of
@@ -3755,7 +3765,11 @@ class of the rest of the block, are read with the names so.
 `const e` normalizes `e`. When the normal form is a value form, that is the
 value of `const e`. Otherwise it is an error that names the head that stopped
 it (LUS2029): "stuck at `input`, a parameter", "stuck at `puts`, an extern with
-no equation", "stuck at `spin`, which may not end". The evaluation has a limit
+no equation", "stuck at `spin`, which may not end", and an operation whose
+operands do not meet what it owes, "stuck at `add_exact`, whose result does not
+fit", "stuck at `div_exact`, whose divisor is zero". That is the one error: the
+hole of the operation, which would show the same fault with the same numbers,
+is not reported beside it. The evaluation has a limit
 of 10,000,000 steps, and a `const` cut short there is a limit of the compiler,
 not of the language (LUS9005). A cell of an array that is built, read or
 written whole is a step, and the checker's memory (below) is bounded: a `const`
@@ -3812,6 +3826,39 @@ Such an address is a value form, so a constant or a cell of static memory
 may hold one: `places: Array(Ref(u64), 2) = [counter, table[3].ref];` is a
 table of two address constants, which the linker resolves (section 5).
 
+No rule gives the `Frozen` of an address that the program loads from such a
+table when it runs: the address read is a new value, and no `.ref` made it
+there. The `Frozen` is made where `.ref` is made, and is carried as any fact
+is: the program keeps, beside the table, an erased function from an index to
+the `Frozen` of its entry.
+
+```
+low: u64 = 10;
+high: u64 = 20;
+bounds: Array(Ref(u64), 2) = [low.ref, high.ref];
+
+// The entry of `bounds` at `i`, and the `Frozen` its `.ref` made.
+bound_frozen = 0 function (i: Nat, below: Lt(i, 2)) -> (
+    at: Ref(u64),
+    same: Eq(.Init(at), content_at(contents([low.ref, high.ref]), i)),
+    value: u64,
+    frozen: Frozen(at, .Init(value)),
+) {
+    match i {
+        .Zero { (at = low.ref, value = low) }
+        .Succ(.Zero) { (at = high.ref, value = high) }
+        .Succ(.Succ(_)) { absurd() }
+    }
+};
+
+bound = function (index: u64, inside: Lt(nat(index), 2)) -> u64 {
+    entry = bounds.ref;
+    at = entry[index];                                       // a load from static data
+    found = bound_frozen(i = nat(index), below = inside);    // erased: `found.frozen` is in scope
+    at.deref                                                 // a load through that `Frozen`
+};
+```
+
 The name of a cell of static memory, and a declared value of type `Ref(T)`,
 is the address already: `counter` is the address of the cell, and no step
 is written to get it. The name is a constant whose value is that address,
@@ -3825,8 +3872,8 @@ of read-only static data that holds the address of the cell, with its
 **closed computation**. Without `const` it is an error at that subterm
 (LUS2028): "`crc_step(crc = 255)` depends on nothing: write `const crc_step(crc
 = 255)` for the checker to compute it, or give it an input". A value form is
-never this error, so `x = 4096`, `origin = .Point(x = 0, y = 0)` and `f =
-function (n) { .Succ(n) }` write no `const`. A call that reaches an `extern`
+never this error, so `x: u64 = 4096`, `origin = .Point(x = 0, y = 0)` and
+`f = function (n) { .Succ(n) }` write no `const`. A call that reaches an `extern`
 with no equation, or a definition that may not end, is not a closed
 computation: nothing could compute it, so it runs as written. A call that is
 no term (rule 6 of 1.3) is never a closed computation either: it writes no
@@ -3840,9 +3887,9 @@ binding. Several constants from one `const` are a tuple, bound with its type so
 that the tuple has one (section 2.13), and a pattern:
 
 ```
-limit = 4096;                                  // a value form: an immediate
-limit = const { 4000 + 96 };                   // the checker adds: an immediate 4096
-limit = 4000 + 96;                             // error: depends on nothing
+limit: u64 = 4096;                             // a value form: an immediate
+limit: u64 = const { 4000 + 96 };              // the checker adds: an immediate 4096
+limit: u64 = 4000 + 96;                        // error: depends on nothing
 k = const { crc_step(crc = 255) + crc_step(crc = 1) };
 total = next + k;
 both: const (mask: u64, seed: u64) = const (mask = low_bits(bits = 12), seed = crc_step(crc = 255));
@@ -4028,7 +4075,8 @@ position. Proofs come from five places:
 - a hole `_`, for what the checker decides: linear arithmetic over the integers
   and over parts, `Empty` from the hypotheses and `Full` (section 3.1),
   equalities (3.2), `NoSize` (3.3), `Valid` (3.5), the depth of a type (3.6),
-  `Splits` (3.7) and `Objective` (3.8), and a function type to one of those,
+  `Splits` (3.7), `Objective` (3.8) and `NoMask` (4.8), and a function type
+  to one of those,
   decided under its parameters, which are hypotheses like the rest of the
   scope (section 2.3).
 
@@ -4073,11 +4121,14 @@ by rule 5 of 1.3, compiling to `value`.
 ### 3.1 Decided arithmetic
 
 A hole `_` in an erased position (section 2.3) whose expected type is `Eq(a,
-b)` over `Nat`, `Le(a, b)`, `Lt(a, b)`, `Not` of one of these, or `Empty`, is
-decided by the checker instead of being read as a proof: `mid_ok: Lt(nat(mid),
-length(items)) = _;`. So is the same over `Int`, with its orders, and over
-`Part`: `Eq(p, q)`, `PartLe(p, q)`, `PartLt(p, q)` and `Not` of one of these. A
-`Lex` over these (section 2.8) is decided as its two cases. `Full(content)` is
+b)` over `Nat`, `Le(a, b)`, `Lt(a, b)` or `Empty` is decided by the checker
+instead of being read as a proof: `mid_ok: Lt(nat(mid), length(items)) = _;`.
+So is the same over `Int`, with its orders, and over `Part`: `Eq(p, q)`,
+`PartLe(p, q)` and `PartLt(p, q)`. `Not(P)` is a goal of function type, `P`
+to `Empty`, as any goal of function type is (section 3): `P` is a hypothesis,
+read where 3.1 reads its form and left unread where it does not, as any
+hypothesis in scope is, and the goal is `Empty` (below, "Numbering"). A `Lex`
+over these (section 2.8) is decided as its two cases. `Full(content)` is
 decided by the steps of the contents (below).
 
 A proposition is read by its head as written, before it is computed.
@@ -4098,7 +4149,9 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   that computes to a closed number: `pow2(3)` is one. A call all of whose
   arguments compute to closed numbers is read as the number it computes to,
   before any other rule: `div(7, 2)` is `3` and no quotient, and
-  `int_floor(5, 0)` is the number the function of the prelude gives. The
+  `int_floor(5, 0)` is the number the function of the prelude gives. A call
+  of closed arguments that does not compute to a number falls to the other
+  rules, as a call of arguments that are not closed does. The
   rules by a literal and by zero below are for a call whose other argument is
   not closed. `nat(x)` and `int(x)` of a literal are that literal (section
   2.11), and a name that a binding or a pattern on a known value made a
@@ -4117,7 +4170,12 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   terms may be below zero: its literals, the negative ones included,
   `.NonNeg(n)`, `.Neg(p)`, `int_diff`, `int_neg`, `int_add` and `int_sub`,
   which is not truncated, are interpreted, and so are `int_mul`, `int_div`, `int_rem`,
-  `int_floor` and `int_mod` by a literal. `int_mul` by a literal is the term
+  `int_floor` and `int_mod` by a literal. `magnitude` is no such function:
+  `magnitude(x)` is an atom of type `Nat`, and `magnitude_same` of the
+  prelude, `function (x: Int, least: IntLe(0, x)) -> Eq(.NonNeg(magnitude(x)),
+  x)`, gives its value where `x` is at or above zero. A program that reasons
+  about the count of a shift of a signed integer, `shift(b)` of section 2.11,
+  has the lemma in scope. `int_mul` by a literal is the term
   of its other argument times the literal, of either sign or zero. `int_div`
   rounds
   towards zero and `int_rem` has the sign of its first argument; `int_floor`
@@ -4149,11 +4207,10 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   tuple, a type with a tag, the one-word shape, and what is nested in them.
   Whoever checks a certificate computes the same
   layout from the same section: `size(u64)` is `8` in every reading of a
-  problem. `size(Array(T, n))` is above zero exactly when `n` and
-  `size(T)` are: `Lt(0, size(Array(T, n)))` is read as `Lt(0, n)` and `Lt(0,
-  size(T))`.
-  A `size(Array(T, n))` that is met twice is one unknown, and its facts are
-  stated once. Of `Part`, the
+  problem. A `size(Array(T, n))` that is not closed is one unknown `s`, and
+  two guarded facts say that it is above zero exactly when `n` and `size(T)`
+  are (below, "The problem"). A `size(Array(T, n))` that is met twice is one
+  unknown, and its facts are stated once. Of `Part`, the
   literals, `part_sum`, `part_half`, and `part_of` with a literal on one side
   are interpreted. A `part_of` of two parts that are not literals is one
   unknown. Any other term of type `Part` is an atom, as the part of a token
@@ -4225,6 +4282,12 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   of `s`, then of `t`. The two atoms stay two unknowns, and the hypothesis is
   the two facts of an `Eq`. The problem is then read again with them, and
   that reading is the problem.
+
+  A hypothesis the checker makes is a term under the names in scope at the
+  hole, and the parameters of a goal of function type are not among those
+  names (section 3). So an atom that names such a parameter stands in no
+  made hypothesis, and is compared with no other atom, and a `Not(Eq(a, b))`
+  that is itself such a parameter makes no difference.
 - **Built in.** The bound of its type for every atom `nat(x)` and every
   `int(x)` of a signed type, where the width `w` is closed, at 8, 16, 32 and
   64 bits: `Lt(nat(x), pow2(w))` for an unsigned type of `w` bits, and the
@@ -4338,7 +4401,12 @@ A guarded fact is a guard `g` and a list of terms, and means: when `g >= 0`,
 every term of the list is at least zero. It exists over integers only: no term
 of it names an unknown of the rational sort. A truncated `sub(a, b)` is an
 unknown `d` with two guarded facts, `d = a - b` when `a >= b` and `d = 0` when
-`a < b`.
+`a < b`. A `size(Array(T, n))` that is not closed is an unknown `s` with two
+guarded facts, with `e` the term of `size(T)` and `n` the term of the length:
+the first has the guard `s - 1` and the terms `n - 1` and `e - 1`, so an
+array of some size has a cell and its cell has a size; the second has the
+guard `n - 1` and the term `s - e`, so an array of one cell or more is at
+least as large as one cell.
 
 A hypothesis of function type, `function (g: G) -> R`, is a guarded fact
 when all of this holds:
@@ -4442,7 +4510,8 @@ call makes comes after theirs. A call that was met before makes no unknown,
 and its arguments are still read. The arguments of an atom are not read, and
 a `mul` by the literal zero reads its other argument as any `mul` by a literal
 does: `sub(a, b)` gives the unknowns of `a`, those of
-`b`, then `d`, and `div(a, k)` those of `a`, then `q`. The two unknowns of an
+`b`, then `d`, `div(a, k)` those of `a`, then `q`, and `size(Array(T, n))`
+those of `size(T)`, those of `n`, then `s`. The two unknowns of an
 integer of either sign are numbered together, `u` and then `v`. Facts are
 numbered from zero in the order they are stated, strict or not, in one list.
 Differences are numbered from zero in their own list, and guarded facts in
@@ -4453,8 +4522,8 @@ first, and the guarded fact then takes the next number of its list. A
 certificate uses it by *Use*, with a fact in hand that is its guard, as it
 uses the guarded facts of a `sub`. The facts of a `half` and of a quotient are stated when its unknown is
 made, so they come before the facts of the proposition that is being read. The
-guarded facts of a `sub` and of an `int_div` are stated at that same point, in
-their list. The bounds are stated last, after the negated goal, in one pass in
+guarded facts of a `sub`, of an `int_div` and of a `size(Array(T, n))` are
+stated at that same point, in their list. The bounds are stated last, after the negated goal, in one pass in
 the order of the unknowns: `2^w - 1 - u >= 0` for an atom `nat(x)` and for an
 `int(x)` of a signed type, and `p > 0` for a `Part` atom and for a product.
 
@@ -4852,6 +4921,8 @@ type needs a tag, and an error that rests on it shows the equation. `Option`
 needs one: `.None` and `.Some` have the same result type. `Eq`, `Acc` and
 `Unit` have one constructor and need none, and neither does a type whose
 indices leave one constructor at each instance, as `Holds` of `chain.lus`.
+Such a type is laid out as one with a tag, less the tag: one layout for
+every index (section 5).
 
 The tag is what rule 2 of 1.3 asks: a `type` that is used once and needs a tag
 is in the program, so `Option(Access(at, value))` is of class `1`. A `type`
@@ -5103,6 +5174,13 @@ hole of that type is decided by looking at `T`, the bytes and the part, as
 A program that wants the number of an address held as bytes reads the `Ref`
 and takes `address` of it, or reads each `Byte` and takes `bytes.value`:
 neither is an instruction more than the load.
+
+**The number of a piece.** For `k` below 8, `nat(bytes.value(bytes.piece(of,
+k)))` is `rem(div(nat(address(of)), pow2(mul(8, k))), 256)`: byte `k` of the
+number of the address, the lowest byte first, which is the order of every
+target the compiler has (section 0). `freeze_bytes` leaves that number where
+it was given a piece: the byte it leaves there is `bytes.number` of it
+(section 2.10). The equation exposes nothing, as `address` does not.
 
 The bytes of `numbers(values)` are numbers, and the bytes of an integer in
 `to_bytes(value)` are numbers. Past a stretch whose count is no number no
@@ -6826,6 +6904,19 @@ that opens it.
 field of a `type`, no state given to `spawn`, no content of an invariant and
 no kept part of a `Trade` has a type that mentions one (LUS4025). They are
 binders and results of functions, and nothing else: a result gives one back.
+A type mentions one when the walk of section 3.6 meets one in it, but for
+two things it does not read: a function type, whose binders and result are
+where the four stand, and the `Give` and the `Get` of a `Trade`, which are
+the binder and the result of its step.
+
+What is stored may be of a type variable, which the walk does not read. So
+the rule is a judgment too: `NoMask(S)` says that `S` mentions no `Mask`,
+`RootMask`, `Above` or `Opened`. It is a goal form, decided by looking at the
+type with the walk of "mentions", as `Splits` and `Objective` are (sections
+3.7 and 3.8). `spawn` owes it of its state, `invariant.create` of its
+content, and `trade.make` of its kept part. On a type variable it is not
+decided, so generic code takes the fact as a parameter, `plain: NoMask(S)`,
+and a call decides it at its `S`. When it fails the error is LUS4025.
 A thread has one `RootMask`. That of the first thread,
 `RootMask(invariant.first)`, is in scope in `main` from its first statement,
 with no name, as the access to a cell of static memory is, and `main` may
@@ -7159,7 +7250,10 @@ which gives `Access(vector, held)` (section 2.10).
 
 **`AtomicUpdate`.** `AtomicUpdate` of `trade.lus` is such a package for a
 specification that is atomic. Its holder looks at the state it speaks of any
-number of times, and then gives it up or confirms it, once.
+number of times, and then gives it up or confirms it, once. It is a
+definition of the library, and no rule of the language: a `tracked type` over
+what the language has, a kept part and a step that takes either "give up",
+and gives the update back, or "confirm", and gives the result.
 
 ### 4.10 Atomics
 
@@ -7931,6 +8025,13 @@ definition and every tracked function. After that:
   theirs, and its size is that offset plus the largest of their sizes,
   rounded up to the alignment. A type whose constructors have no field in
   the program is the tag alone;
+- a type of several constructors that needs no tag, one whose indices leave
+  one constructor at each instance (section 3.3), is laid out as a type with
+  a tag, less the tag: the fields in the program of each constructor are a
+  struct of their own at offset 0, and its size is the largest of their
+  sizes, rounded up to the largest of their alignments. An index is erased,
+  so the layout is the same at every index, and `size` of the type is a
+  closed number wherever its other parameters are;
 - a some-type is a tuple type in the core, which has no form of its own for
   it: it is told by its last field, `self` (section 2.13). The parameters
   left out are erased, so a value of `Vec(T = u64)` has the layout of a
@@ -8197,7 +8298,7 @@ All of it is `extern` declarations plus definitions. The library is in
 
 | File | Contents |
 |---|---|
-| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`; `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`; `Int`, `int_diff`, `int_neg`, `magnitude`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Array`, `Content`, `Full`, `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the eleven lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `update_same` and `array_eq`. Every lemma has its proof. `std.prelude`, always in scope |
+| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`; `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Array`, `Content`, `Full`, `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the eleven lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `update_same` and `array_eq`. Every lemma has its proof. `std.prelude`, always in scope |
 | `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `nat_bound`, `int_bound_low` and `int_bound_high`, and `nat_inj` and `int_inj`; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift` and `ShiftedRight`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap` (section 2.11). `std.machine`, always in scope |
 | `memory.lus` | `Ref`; `Part`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write`, `set` and their forms at an index, `read_at`, `move_out_at`, `write_at`, `set_at`; `array_len`, `size`, `align`, `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Host`, `Str`, `puts`, `exit`, `abort`, `open_heap`, `close_heap` |
@@ -8411,7 +8512,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2026 | a catch-all that covers one constructor | The catch-all and the constructor: "`_` covers only `.None`; write `.None`", "`other` covers only `.Cons`; write `.Cons(_, _) as other`". |
 | LUS2027 | a block has a value, and none is expected here | The expression, and the function or the branch that expects none. The fix is a `;`, or a `-> T` on the function. A binding of a call that has no value: the call, which "has no value". |
 | LUS2028 | a closed computation without `const` | The subterm: "`crc_step(crc = 255)` depends on nothing: write `const crc_step(crc = 255)` for the checker to compute it, or give it an input". |
-| LUS2029 | a `const` is stuck | The head that stopped it, and what it is: "stuck at `input`, a parameter", "stuck at `puts`, an extern with no equation", "stuck at `spin`, which may not end". |
+| LUS2029 | a `const` is stuck | The head that stopped it, and what it is: "stuck at `input`, a parameter", "stuck at `puts`, an extern with no equation", "stuck at `spin`, which may not end", "stuck at `div_exact`, whose divisor is zero": an operation whose operands do not meet what it owes. It is the one error of such an operation: its hole is not reported (section 2.15). |
 | LUS2030 | a key given a term that is not closed | The key and the variable of the program the term mentions: "`n` is a key: give it a constant". For an instance, the instances of that type in scope: "`ord` is a key: give it an instance, `ord = ord.of_u64`". |
 | LUS2031 | a declared value that nothing can give | The declaration or the definition, and its type. A declared or top-level value of class `1` or `tracked`: each mention would be a fresh value used once, from nothing; a module that hands out a resource writes a function. A declared value of class `*` whose type is no `Ref(T)`: each mention would be a load from a symbol; "declare its address". A declared value of type `Empty`: it would prove anything (section 2.2). |
 | LUS2032 | a binding takes a name already in scope | The name and where it was bound: "`x` already exists: write `mut x = e`". There is no shadowing (section 2.7). |
@@ -8453,7 +8554,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS4022 | a value that holds tokens is opened outside its module | The request, the content it would open, and the module that sees its constructor: "the access to the buffer is inside a `Vec`, which only `vec.lus` opens". A `tracked` value that the search would open or build outside the module of its constructor is the same error (section 4.6). |
 | LUS4023 | tokens differ where paths meet | The token, and the two paths with what each leaves: the branches of a `match`, or a `self` of a loop against its entry, or an exit against its entry for a captured token that the value of the loop does not take. "Carry it as a state" for a token that a loop changes, and for a local with no address from outside that its body rebinds. "Give it in the value of the branch" for a content that names what only a branch has (sections 2.6 and 2.14). |
 | LUS4024 | more than one instruction while an atomic invariant is open | The statement, and where the `Opened` that is still held there was given: the `open` of the `.Atomic` or the `.Sequential` invariant, or the binder of an `Opened` that came in as a parameter. The statement is a second atomic instruction, a call that runs, a read or a write of a cell, the frame of a local cell, a `match` on a value in the program, or a loop. The count is one for every such `Opened` held, and a tracked call that takes one and gives one keeps it. A call that runs and takes or gives such an `Opened` is refused where it stands, and a function that runs with one among its binders or in its result where it is declared: at the binder, or at the function. An `Opened` whose kind is not forced follows the rule. A call of a tracked or an erased function, a constructor, `prophecy.resolve`, a statement on an erased or a tracked value, and a binding with a pattern that one constructor fits are not refused (section 4.8). |
-| LUS4025 | a mask or an open invariant is stored | The type that mentions a `Mask`, a `RootMask`, an `Above` or an `Opened`, and where it stands: a field of a `type`, the state given to `spawn`, the content of an invariant, the kept part of a `Trade` (section 4.8). |
+| LUS4025 | a mask or an open invariant is stored | The type that mentions a `Mask`, a `RootMask`, an `Above` or an `Opened`, and where it stands: a field of a `type`, the state given to `spawn`, the content of an invariant, the kept part of a `Trade`. A hole of `NoMask(S)` that fails: the type and where the one it mentions stands in it. A function type and the `Give` and the `Get` of a `Trade` mention none (section 4.8). |
 | LUS4028 | a lambda captures a fact that is not objective | The variable, where the lambda or the local function mentions it, whether `Objective` says no of its type or does not decide it, and the part of the type that is not objective, with the field it stands in. A variable whose type is of class `0` and is not objective is an `In`, an `Acquires`, a `Releases`, or a type that holds one: the lambda takes the fact as a binder, and its caller gives it. Where the type is a type variable of sort `0 Type` or an application of a variable, the fact `Objective(P)` in scope allows the capture (sections 2.5 and 3.8). |
 | LUS4029 | an instruction that a sequential invariant does not admit | The instruction, and where the `Opened` of the `.Sequential(cells)` invariant that is held there was given. The instruction is one that takes an order, "an instruction over a `Cell`", a `fence`, or an instruction over a sequential cell whose address is not one of `cells`: "`other` is not one of the cells of the invariant". Under such an `Opened` the one instruction is `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add` or `seq_fetch_sub` at an address that `cells` lists (section 4.8). |
 | LUS5001 | recursion is not structural | The call. The message says to write a `fuel`, or to write a `loop`. |

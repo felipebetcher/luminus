@@ -133,7 +133,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A declared `tracked function` is how the library states what it assumes of tokens.** It takes the tokens it speaks of and gives them back, and the call is counted as any other, so a token already used gives nothing (4.6). It is no code, and the kind says so (1.2).
 
-**A declared value in the program is a `Ref(T)` or a function.** `extern x: u64;` would make each mention of `x` a load from a symbol, with no `.deref` written and no access asked, against "what you read is what runs". The address says the same and hides nothing: `extern x: Ref(u64);`, read as `x.deref` with the `Device` that 4.2 gives. Rejected: a load at each mention, which is a read of memory that another unit may write, with no token. Rejected: a constant the linker gives, `x` as an immediate that a relocation fills: no row of the backend's table states a relocated immediate of any width, and the checker would know nothing of its value. A constant of the program is a definition, `limit = 4096;`. Rejected: a mark on a declaration, `extern x: 0 u64;`, for an erased machine integer: nothing erased gives a value with a size (3.3), and a number of the specification is a `Nat`, `extern limit: Nat;`.
+**A declared value in the program is a `Ref(T)` or a function.** `extern x: u64;` would make each mention of `x` a load from a symbol, with no `.deref` written and no access asked, against "what you read is what runs". The address says the same and hides nothing: `extern x: Ref(u64);`, read as `x.deref` with the `Device` that 4.2 gives. Rejected: a load at each mention, which is a read of memory that another unit may write, with no token. Rejected: a constant the linker gives, `x` as an immediate that a relocation fills: no row of the backend's table states a relocated immediate of any width, and the checker would know nothing of its value. A constant of the program is a definition, `limit: u64 = 4096;`. Rejected: a mark on a declaration, `extern x: 0 u64;`, for an erased machine integer: nothing erased gives a value with a size (3.3), and a number of the specification is a `Nat`, `extern limit: Nat;`.
 
 **A declared value of type `Empty` is always false, a declared function to `Empty` says that its binders never hold together, and `abort` is a definition with an `unbounded` loop.** A declared value of type `Empty` is an `Empty` from nothing, and proves anything. A declared function to `Empty` is `Not` of its binders: it is false only when they can hold together. Two tokens that exclude each other are stated this way and in no other, and a `match` on the call ends the path where both are in scope. The earlier rule refused every declaration to `Empty`, which left such tokens with no statement. A function that runs and never returns is not declared so: its binders do hold, a `Host` and a status, and its `Empty` would prove anything in the code after the call. A definition that may not end is never erased. A `match` with no branches agrees with any usage, so the values used once in scope stay where they are.
 
@@ -296,6 +296,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 **A pattern takes its form from its constructor, and follows the order of the declaration.** It reads as a value is written (2.3), whatever class the value is held at. Rejected: free order.
 
 **The branches of a `match` leave the same tokens, and the first that falls through says which.** The code after the `match` is checked once, so it has one set of tokens in scope. Where the contents differ the content is the `match` of the scrutinee over them, which a later `match` reads back: a term that splits only where a read needs a constructor, as 3.1 splits a `sub`. A token whose address is known only inside a branch could not be asked after it, so it leaves in the value of the branch. Rejected: the join of the branches as the only content, which loses what each path knows.
+
+**A `match` whose every branch never returns agrees with any tokens.** It never returns itself, as a `match` with no branches does not, so control never gets past it, and the tokens its branches took are owed to no one.
 
 **A token leaves a branch as a token of the scope outside it, or in the value of the branch.** The code after the `match` is checked in the scope where the `match` starts. A token whose type names a variable that only the branch bound has no type there, so nothing after the `match` could ask it. The value of the branch is the one thing that carries a name out, so such a token is a field of it.
 
@@ -501,6 +503,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **Literals are typed by expectation, and `nat(literal)` reduces.** No `zero_u64`, no `nat_zero`, and none of their casts.
 
+**No integer type is the default.** What you read is what runs, and a width nobody wrote is not read. So a literal that nothing gives a type is "cannot infer", and a constant at the top level writes its type: `limit: u64 = const { 4000 + 96 };`. Rejected: a default width for a literal.
+
 **`Nat` is kept in binary by the checker.** Decided arithmetic needs it, and `pow2(64)` computes to a literal and is not an extern.
 
 **One integer type for each width and sign, and no implicit conversion.** Bytes need `u8`. C's promotions are a known source of bugs, and Zig, Rust, Austral and Verus have none (2.12).
@@ -522,6 +526,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 ### 2.12 Operators
 
 **Operators for machine integers only, fixed table.** An operator is one instruction and never a hidden call. `+` compiles only with a proof that it fits.
+
+**What is expected of an arithmetic operator reaches its operands.** The result of `+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `<<` and `>>` has the type of its operands, so the type that is expected of it is theirs, and `4000 + 96` where a `u64` is expected is two `u64` literals. `<` and `==` give a `Dec`, which names no width, so two literals there have none, and the error says so.
 
 **An operator in a block's tail expression is hoisted after the block's statements.** Its equation stays in scope where the names it mentions are. A block with no statement is transparent, so `{ upper - lower } / 2` leaves its equation for the rest of the statement, where a measure reads it.
 
@@ -611,6 +617,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A closed computation without `const` is an error.** Otherwise an edit from `crc_step(crc = 255)` to `crc_step(crc = input)` moves work from the checker to the machine with no word; with `const` it is an error at the binding, "stuck at `input`". The writer chooses: `const`, an input, or the literal. A call that nothing could compute, of an extern with no equation or of a definition that may not end, runs as written. A call that is no term is never a closed computation: what it gives is a new value at each call (1.3), so nothing computed once could stand for it, and `chain.empty()` writes no `const`. Rejected: folding in silence, the cliff of Zig's inferred "comptime-known"; running it as written, an `add` nobody asked for, and no rule for the top level, where nothing runs; `!` on a call that runs, a mark on every call; `'` on a name that depends on a parameter, a mark per mention, or at the declaration a mark on the common case; `:=` for a binding that runs, which cannot mark a parameter.
 
+**An operation under `const` that does not meet what it owes is LUS2029, alone.** Its operands are closed, so the hole of the operation would show the same fault with the same numbers, and one fault is one error.
+
 **`const` on what adds nothing is an error.** One spelling, as for a mark (2.1).
 
 **`.ref` of a constant is the address of its value in read-only static data, with its `Frozen`.** A table as an immediate is copied at each mention; its address puts it in static data once. Nobody holds the whole access to it, so it is never written or freed, as Rust's `'static` and Mojo's `StaticConstantOrigin`, and the fact says so to every reader (4.6). It is `.ref`, the one way to take an address (2.10), on any constant, so every value form is emitted.
@@ -618,6 +626,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 **An address inside a top-level address is a value form, and an element of it is `at_cell` itself.** A symbol and a constant offset is an address constant in C and to every linker, so it costs nothing and is the same address at every mention: it stands in a type, in a top-level definition and as a key. The offset of an element is written with the function that names it in types, so the tokens are found at it by the rules they are found by anywhere, and nothing new is said of addresses. The index is a number inside the array, which is what `index` owes. Rejected: a call of `index`, which is a new value at each call, so two mentions would not be one address and no definition at the top level could hold it; a third way to write an address, beside `.ref` and the steps of a path.
 
 **A top-level name of an address inside a constant gives the `Frozen` at each mention.** The fact holds wherever the address is made, and a mention of a top-level name is its value form. Rejected: a `Frozen` passed to every reader of `entry`, which is the cost `.ref` of a constant was made to remove.
+
+**No rule gives the `Frozen` of an address of a constant that is loaded from a table.** The `Frozen` is made where `.ref` is made, and a program carries it as it carries any fact: beside the table, an erased function from an index to the `Frozen` of its entry. The explicit language comes first, and nothing here needs a rule. A table type that carries the facts of its entries is left open.
 
 **A key, `name: const T`, is `const` read from the other side.** "What I receive is closed" lets the body treat it as known, match on it and use it as an immediate, and honoring that means one body per value, as `T: Type` already has. Rust's const generics and Zig's `comptime` parameters are this. A key that takes many values is an input, and costs code size, which the signature shows. Rejected: a key inferred from the body, so that a body change breaks callers; a key read off the signature by a rule, implicit where the word costs nothing.
 
@@ -666,6 +676,10 @@ reason is given once, in the section of its rule, and other sections cite it.
 **A type is closed by what it names as written.** A tuple type written in a function stands under the binders of the function and names none of them: `size((low: u8, high: u64))` is 16 there as at the top level, and a goal must not change when the text around it does. Rejected: closed as "stands under no local", which is what an implementation sees first and made the size of the same tuple type an atom inside every function; `Ref(T)` read as one word where `T` is a local, which is true of the bytes and would make "closed" two rules, one by former.
 
 **The equations of the steps of the contents are hypotheses of the problem, held by the hole.** A step rewrites `length(append(l, r))` to a sum, and the certificate is over the problem after the step. Who checks the certificate builds the problem again from what the `decided` term holds, so the equation has to be there, with its chain of lemmas, at a place the text fixes: after the hypotheses of the scope, before the ones made of them. Rejected: rewriting the terms where they are read and holding nothing, which makes every reader of the problem take the same steps in the same order with no term to show for them.
+
+**`Not(P)` is a goal of function type.** It is the rule of every goal of function type: `P` is a hypothesis, read where its form is one 3.1 reads and left unread where it is not, and the goal is `Empty`. "Numbering" reads it so, and so does the kernel. Rejected: `Not` of a goal form in the list of the opening, a second rule for the same thing, which said otherwise of a `P` that is no goal form.
+
+**`magnitude` is an atom, and the prelude proves its law.** `magnitude_same` gives `Eq(.NonNeg(magnitude(x)), x)` where `x` is at or above zero, by a `match` on `x`. With it in scope, `Lt(magnitude(int(b)), 32)` follows from `Counts` and `Shifts`, and without it it does not. The general code covers the case, so a rule of 3.1 for `magnitude` would be an optimization, and is not taken.
 
 **The checker decides linear arithmetic; nothing else is automated.** Bounds and overflow are most of what machine code proves, and the fragment is decidable: a proof or a counterexample, never a timeout. It is erased, so it hides nothing that runs.
 
@@ -775,6 +789,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`Unaligned(T)` has the size of `T`.** It is the layout of `T` at alignment 1 (5), so it has none exactly when `T` has none. Read as any declared type outside the table, it had no size, and a binder of it held nothing in the program.
 
+**A type whose indices leave one constructor at each instance has one layout for every index.** It needs no tag, and it is laid out as a tagged type less the tag, since a layout cannot follow an erased index. The reason is in 5.
+
 ### 3.4 Equal types
 
 **A mismatch between equal types is closed by the checker.** Only where there was an error, by decided procedures, on erased arguments: nothing that runs is affected, and failure is the old error plus the equation. It removes the casts whose target type is already written.
@@ -822,6 +838,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 **An erased or a tracked field of a value has no bytes.** `to_bytes(value)` is the bytes of the layout, and the layout has no place for the field. So a record that carries a proof is written out, or read as integers, as the record without it. At its own type the bytes are still refused: reading them back would build the proof. Rejected: no rule reads the bytes of such a value, which keeps a record with a ghost field from being copied out as bytes.
 
 **The word of a one-word type that is not known is full.** It is an address or zero, and both are full bytes, so it reads as a `u64`. It is not known to be an address, so it does not read as a `Ref`. Rejected: no rule reads it, as for a type with a tag, where the constructor chooses which bytes are `.Uninit`; here no byte ever is.
+
+**The number of a piece is an equation.** 3.5 said in prose that a piece is byte `k` of the number of its address, and `bytes.value` and `freeze_bytes` give that byte, so the text states it as `rem(div(nat(address(of)), pow2(mul(8, k))), 256)`. Both targets put the lowest byte first, and the order of bytes is trusted already (0). `address` exposes nothing, so the equation exposes nothing either.
 
 ### 3.6 Depth
 
@@ -1079,6 +1097,10 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`Mask`, `RootMask`, `Above` and `Opened` are never stored.** Each says what a thread has open now. A stored one would say it at another moment, or in another thread.
 
+**"Mentions" reads no function type, and no `Give` or `Get` of a `Trade`.** A function over a `Mask` holds no `Mask`: the four are binders and results of functions, which is where they stand.
+
+**A type variable given to what stores is held by a judgment, `NoMask(S)`.** Without it `go(S, state: S)` that spawns passed at `S = Mask(..)`, and a `Mask` in another thread is what the rule is there to refuse. It is decided by looking at the type, with the walk of "mentions", as `Splits` and `Objective` are, and generic code takes it as a parameter. Rejected: a check at each instance, which reads the body of a generic function again for each call and gives the kernel nothing to check at the definition. Rejected: `Lt(depth(S), 1)`, which holds of `Mask(t, 0)` and does not read `RootMask`, `Above` or `Opened`.
+
 **A `Stake` left is a leak, and only `make_permanent` makes an invariant last for ever.** A `Stake` is a token, so it is used once (1.1): an invariant ends by `cancel`, which gives its content back, or lasts by name.
 
 ### 4.9 Ghost state
@@ -1102,6 +1124,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 **A `Trade` shows the depth of what it keeps.** A `Trade` is a closure in erased code, so it counts in the depth of a type (3.6). Its kept part is not in its type, so a parameter of the `Trade` bounds it, which `trade.make` owes, and the depth is read off the type.
 
 **"At most `bound`" is written `Lt(depth(Kept), .Succ(bound))`, and `bound` has the default 0.** `Lt(depth(P), level)` is the one goal form over a depth (3.6), so `trade.make` states its premise in it, and no second form is added. `bound` is 0 where it is not written, in `trade.make` as in the type `Trade(Give, Get)`: the kept part of `lend` of `vec.lus` is accesses, a shell and an `Alloc`, and reaches no `Mask`.
+
+**`AtomicUpdate` is a definition of `trade.lus`, not a rule.** No rule of the language is special to it: it is a `tracked type` over a kept part and a step, which the language has. `lang.md` states rules, and section 6 lists what the library has, so 4.9 keeps its paragraph and gains the signature when the library has it.
 
 ### 4.10 Atomics
 
@@ -1220,6 +1244,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 **`--no-attributes` drops what the optimizer is told.** Each attribute is only as true as the checker, so a program is built and run both ways, and the two have to agree.
 
 **A tag is one word at offset 0, and the constructors share one offset.** The number is the place in the declaration, so a `match` is a jump table with no translation, and the fields of every constructor start at one offset, so the address of a field does not depend on a second read. A word keeps the payload aligned for an address with no padding the program did not expect. Rejected: the smallest tag that holds the count, which saves bytes only where every field is narrower than a word and makes the layout depend on the count of constructors; a tag packed into the padding of a field, which no address of a field survives.
+
+**A type of several constructors that needs no tag is laid out as a tagged one, less the tag.** An index is erased, and what is erased changes no code, so the layout cannot follow it: a function over `Pick(which)` with `which` not known is compiled once. Each constructor's fields are a struct at offset 0, so `size` of the type is a closed number at every index. Rejected: a layout for each index, which makes `size(Pick(n))` an atom and the type unsized where `n` is not closed.
 
 ## 6. System library
 
