@@ -442,8 +442,8 @@ No dependency. Each is a deletion and a change of tests.
   in the kernel, nothing: what was dead went with 13e8d5dd, and
   `lib::former_mentions` and two methods of the cache are read by tests
   that measure.
-- **Only tests call it**: `check_named`, with `naming`, `with_mains` and
-  `mains: Option` (25 callers, all tests). The reading mode of the kernel
+- **Only tests call it**: `check_named` is gone (328b8bc7); every test
+  checks through `check_program` with the mains `lus_cli` gives. The reading mode of the kernel
   (`Kernel.readings`, `arith::read`) stays: about 57 sites of its tests
   read their evidence through it, and only the kernel sets it now. It is
   looked at again with S2, when the kernel calls no decision procedure.
