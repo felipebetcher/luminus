@@ -307,9 +307,6 @@ pub enum PiClass {
     Computed,
     /// Written `0 function`: erased whatever its result.
     Zero,
-    /// A function type with a `mut` parameter: it writes, so it runs even
-    /// when its result is a fact about what it wrote.
-    Runs,
     /// Written `tracked function`: it takes tokens and gives tokens, and
     /// emits no code. Its type is of class `0`.
     Tracked,

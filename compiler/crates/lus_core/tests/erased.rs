@@ -831,27 +831,6 @@ fn a_result_of_class_one_runs_and_reports_a_mention() {
 }
 
 #[test]
-fn a_function_type_with_a_mut_parameter_runs_whatever_its_result() {
-    let mut s = Setup::new();
-    // `fill: function (h: mut Heap) -> Fact`, written with a `mut`, so its
-    // class is `Runs`: it writes, so it runs (`lang.md` 2.5).
-    let h = s.b.written(Written::None, "h", s.heap);
-    let ty = s.b.pi_of(&[h], s.fact_ty, PiClass::Runs);
-    let mention = global_at(&mut s.b, s.fact, 30);
-    let h = var(&mut s.b, 0);
-    let head = s.b.global(s.hold);
-    let call = s.b.app(head, &[mention, h]);
-    let binder = s.b.written(Written::None, "h", s.heap);
-    let body = s.b.lam(&[binder], call);
-    let fill = s.b.define("fill", ty, body);
-    let fact = s.fact;
-    let mut run = Run::of(s);
-    let answer = run.check(&[fact, fill]);
-    assert!(!run.erased(fill));
-    assert_eq!(only(&answer, fill).origin, Origin(30));
-}
-
-#[test]
 fn the_result_of_a_curried_type_decides() {
     let mut s = Setup::new();
     // `runner: function (T: Type) -> function (h: Heap) -> Heap`, which

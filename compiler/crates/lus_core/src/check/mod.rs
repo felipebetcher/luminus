@@ -20,7 +20,7 @@ pub mod tokens;
 pub mod typing;
 pub mod usage;
 
-use crate::ids::{CtorId, GlobalId, Mark, Name, Origin, TermId, TypeConId};
+use crate::ids::{GlobalId, Mark, Name, Origin, TermId, TypeConId};
 use nosize::SizeReason;
 
 /// What the passes inferred about a run. Each list is indexed by the id its
@@ -109,9 +109,6 @@ pub enum CheckCode {
     NotStrictlyPositive,
     /// LUS6001: a `0 function` written to run handles a value with a size.
     HandlesAValueWithASize,
-    /// LUS9001: this compiler cannot check this yet. The error says what is
-    /// not built.
-    NotBuiltYet,
 }
 
 impl CheckCode {
@@ -137,7 +134,6 @@ impl CheckCode {
             CheckCode::MayNotEndInErasedPosition => 5003,
             CheckCode::NotStrictlyPositive => 5004,
             CheckCode::HandlesAValueWithASize => 6001,
-            CheckCode::NotBuiltYet => 9001,
         }
     }
 }
@@ -160,8 +156,6 @@ pub enum Datum {
     Global(GlobalId),
     /// A type former.
     TypeCon(TypeConId),
-    /// A constructor.
-    Ctor(CtorId),
     /// A term, to be printed under the names of the place of the error.
     Term(TermId),
     /// Why a type has a size (`lang.md` 3.3).
@@ -231,7 +225,6 @@ mod tests {
         assert_eq!(CheckCode::ActionNotInCode.number(), 4021);
         assert_eq!(CheckCode::NotStrictlyPositive.number(), 5004);
         assert_eq!(CheckCode::HandlesAValueWithASize.number(), 6001);
-        assert_eq!(CheckCode::NotBuiltYet.number(), 9001);
     }
 
     #[test]

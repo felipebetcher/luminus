@@ -386,10 +386,6 @@ fn describe(ctx: &Ctx, loc: Loc, stuck: Stuck) -> (String, String) {
                 }
             }
         }
-        Stuck::Cell(id) => (
-            global(id),
-            "which needs a cell, and no constant has one".to_string(),
-        ),
         Stuck::Owes(id) => (global(id), owes(ctx, id).to_string()),
         Stuck::Memory => (
             "_".to_string(),

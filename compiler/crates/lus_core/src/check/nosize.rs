@@ -720,7 +720,6 @@ pub fn in_table(cx: &Cx, id: GlobalId) -> bool {
     let builtins = cx.signature().builtins();
     builtins.u64_type == Some(id)
         || builtins.integer == Some(id)
-        || builtins.ptr == Some(id)
         || builtins.ref_type == Some(id)
         || builtins.byte == Some(id)
         || builtins.thread == Some(id)

@@ -88,7 +88,7 @@ fn two_sorts_of_one_level_convert_whatever_types_they_admit() {
 }
 
 #[test]
-fn a_function_type_written_zero_or_that_runs_is_another_type() {
+fn a_function_type_written_zero_or_tracked_is_another_type() {
     for (left, right, expected) in [(0, 1, false), (0, 2, false), (1, 2, false), (0, 3, true)] {
         let mut p = Prelude::new(true);
         let types = four_function_types(&mut p);
@@ -96,13 +96,13 @@ fn a_function_type_written_zero_or_that_runs_is_another_type() {
     }
 }
 
-/// `function (x: Nat) -> Nat` computed, written `0`, running, and computed
-/// again.
+/// `function (x: Nat) -> Nat` computed, written `0`, written `tracked`, and
+/// computed again.
 fn four_function_types(p: &mut Prelude) -> [TermId; 4] {
     let classes = [
         PiClass::Computed,
         PiClass::Zero,
-        PiClass::Runs,
+        PiClass::Tracked,
         PiClass::Computed,
     ];
     classes.map(|class| {
@@ -259,15 +259,6 @@ fn every_class_of_a_sort_prints_in_front_of_type() {
     })
     .collect();
     assert_eq!(texts, vec!["Type", "0 Type", "1 Type", "* Type"]);
-}
-
-#[test]
-fn a_function_type_that_runs_prints_as_any_function_type() {
-    // What makes it run is its `mut` parameter, which is written already.
-    let mut b = Builder::new();
-    let sort = b.sort();
-    let ty = b.pi_of(&[], sort, PiClass::Runs);
-    assert_eq!(b.print(ty), "function () -> Type");
 }
 
 /// `match n { zero => 0, succ(m) with (h: Eq(Nat, n, succ(m))) => m }` under

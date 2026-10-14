@@ -345,7 +345,7 @@ pub fn signature_of_class(
         PiClass::Zero => Callee::Erased,
         // A tracked function is a counted callee, as one that runs is
         // (`lang.md` 2.3).
-        PiClass::Runs | PiClass::Tracked => Callee::Runtime,
+        PiClass::Tracked => Callee::Runtime,
         // A function runs by its result or by a binder declared used once
         // (`lang.md` 1.2), which the class of its type says. The roles are
         // no part of that class, so the type is read once before it has

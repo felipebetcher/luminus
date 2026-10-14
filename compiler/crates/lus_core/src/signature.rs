@@ -228,8 +228,6 @@ pub struct Builtins {
     pub acc: Option<CtorId>,
     /// `wf_nat` of the prelude, the first fuel of one measure.
     pub wf_nat: Option<GlobalId>,
-    /// `wf_lex` of the prelude, the first fuel of a pair of measures.
-    pub wf_lex: Option<GlobalId>,
     /// `Str` of `effects.lus`, the type of a string literal.
     pub str_type: Option<GlobalId>,
     /// The token `main` takes and gives back (`lang.md` 5).
@@ -339,9 +337,6 @@ pub struct Builtins {
     pub lex: Option<TypeConId>,
     /// `NoSize` of the prelude, a declared type former.
     pub no_size: Option<GlobalId>,
-    /// A declared type former the backend's table holds that no other entry
-    /// names: it has a size whatever it is applied to (`lang.md` 3.3).
-    pub ptr: Option<GlobalId>,
     /// `.Uninit`, the constructor of an empty cell, of `Content`.
     pub uninit: Option<CtorId>,
     /// `.Init`, the constructor of a full cell, of `Content`. A value where a
@@ -525,9 +520,6 @@ pub struct Builtins {
     /// `cell_of_offset` of `memory.lus`, a law of addresses: a cell of a
     /// range is a cell of the array.
     pub cell_of_offset: Option<GlobalId>,
-    /// `offset_whole` of `memory.lus`, a law of addresses: the range that is
-    /// the whole array is the array.
-    pub offset_whole: Option<GlobalId>,
     /// `forget` of `memory.lus`, the move that empties a content of class
     /// `*` (`lang.md` 2.10).
     pub forget: Option<GlobalId>,
@@ -557,8 +549,6 @@ pub struct Builtins {
     pub freeze: Option<GlobalId>,
     /// `thaw` of `memory.lus`, which reads through a `Frozen`.
     pub thaw: Option<GlobalId>,
-    /// `leak` of `memory.lus`, which gives an `Alloc` up.
-    pub leak: Option<GlobalId>,
     /// `split_alloc` of `memory.lus`, the split of an `Alloc` by part.
     pub split_alloc: Option<GlobalId>,
     /// `join_alloc` of `memory.lus`, the join of two parts of an `Alloc`.

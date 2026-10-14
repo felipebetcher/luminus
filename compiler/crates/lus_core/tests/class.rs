@@ -228,15 +228,6 @@ fn a_function_type_written_zero_is_zero_whatever_it_returns() {
 }
 
 #[test]
-fn a_function_type_that_runs_is_many_even_when_it_returns_a_fact() {
-    let mut f = Fixture::new();
-    let x = f.b.binder(Mark::Many, "x", f.u64);
-    let fact = f.fact();
-    let ty = f.b.pi_of(&[x], fact, PiClass::Runs);
-    assert_eq!(f.class(ty), Class4::Many);
-}
-
-#[test]
 fn a_function_type_whose_result_is_a_variable_of_a_classed_sort_is_a_function() {
     // `function (T: * Type, x: T) -> T` is a function: `*`, and not the class
     // of `T`, which happens to be `*` too; the same with `T: 1 Type` shows it.
