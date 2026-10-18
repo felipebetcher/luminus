@@ -49,6 +49,7 @@ use lus_core::arith::rational::Rational;
 use lus_core::arith::translate::{
     Kind, NotInFragment, Translated, int_order, is_int, is_part, translate, translate_empty,
 };
+use lus_core::check::nosize::is_fact_of;
 use lus_core::check::nosize::{NoSize, SizeReason, covers, is_hypothesis, no_size};
 use lus_core::check::typing::{Locals, field_type, type_of};
 use lus_core::conv::{Conv, ConvAt, ConvMode, NoSolving, convert, full_cells};
@@ -2309,10 +2310,11 @@ impl Decide<'_> {
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
         let mut facts = Vec::new();
         let mut known = Vec::new();
+        let former = cx.signature().builtins().objective;
         for fact in &scope.facts {
-            if let Some(of) = objective_of(cx, &fact.ty, 0)? {
+            if is_fact_of(cx, former, &fact.ty, 0)? {
                 facts.push(fact.term);
-                known.push(of);
+                known.push(fact.ty.clone());
             }
         }
         let locals = lus_core::class::Locals::Types(&scope.types);
@@ -2374,10 +2376,11 @@ impl Decide<'_> {
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
         let mut facts = Vec::new();
         let mut known = Vec::new();
+        let former = cx.signature().builtins().no_mask;
         for fact in &scope.facts {
-            if let Some(of) = no_mask_of(cx, &fact.ty, 0)? {
+            if is_fact_of(cx, former, &fact.ty, 0)? {
                 facts.push(fact.term);
-                known.push(of);
+                known.push(fact.ty.clone());
             }
         }
         let locals = lus_core::class::Locals::Types(&scope.types);
@@ -2462,8 +2465,7 @@ impl Decide<'_> {
         let mut facts = Vec::new();
         let mut known = Vec::new();
         for fact in &scope.facts {
-            let forced = force_at_with(cx, fact.ty.clone(), 0, Unfolding::No)?;
-            if matches!(forced, Value::Rigid(Head::Global(id), _) if Some(id) == splits) {
+            if is_fact_of(cx, splits, &fact.ty, 0)? {
                 facts.push(fact.term);
                 known.push(fact.ty.clone());
             }

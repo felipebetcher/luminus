@@ -1,0 +1,19 @@
+// `pattern(x)` has no rule of its own in lang.md 3.1, so it is computed, and
+// on a signed `x` it computes to `int_mod(int(x), pow2(bits(width)))`, a call
+// of a function 3.1 names. That call is what is read: a remainder by `2^16`,
+// below it, with a quotient and the unknown of `int(x)`. The equations of
+// `convert_wrap` and `sub_wrap` below are in scope at the hole of `x0 * 158`
+// and are read the same way.
+
+pub f = function (x0: u32, x2: i16) -> u32 {
+    (to = v1) = convert_wrap(x = x0, sign = .Signed, width = .W16);
+    (diff = v2) = sub_wrap(a = v1, b = v1);
+    match x0 < 174 {
+        .Yes { x0 * 158 }
+        .No { x0 }
+    }
+};
+
+pub below = function (x: i16) -> Lt(pattern(x), 65536) {
+    _
+};

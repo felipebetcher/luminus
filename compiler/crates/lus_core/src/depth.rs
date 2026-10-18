@@ -148,8 +148,10 @@ impl NoMask {
 /// Whether the type `ty`, which stands under `locals`, mentions no `Mask`,
 /// `RootMask`, `Above` or `Opened` (`lang.md` 4.8).
 ///
-/// `known` holds the `S` of each fact `NoMask(S)` in scope: a part that the
-/// rules do not decide mentions none when it is one of them, by conversion.
+/// `known` holds the type of each fact of the form `NoMask(S)` in scope, or
+/// of a function type that ends in one: a part that the rules do not decide
+/// mentions none when one of them says so at an instance (`lang.md`
+/// section 3).
 /// `levels` takes the edges that comparing two types records.
 pub fn no_mask(
     cx: &mut Cx,
@@ -278,7 +280,7 @@ impl Rules for Depth {
 
 /// The rules of what a type mentions (`lang.md` 4.8).
 struct Mentions<'k> {
-    /// The `S` of each fact `NoMask(S)` in scope.
+    /// The type of each fact of the form `NoMask(S)` in scope.
     known: &'k [Value],
     /// Whether a part that nothing computes is not decided. When it is not,
     /// it mentions nothing that is known.
@@ -317,12 +319,9 @@ impl Rules for Mentions<'_> {
 
     /// A fact in scope says it of the whole type, whatever it is made of.
     fn fact(walk: &mut Walk<'_, Self>, ty: &Value, rec: u32) -> Result<bool, CoreError> {
-        for known in walk.rules.known {
-            if walk.same(known, ty, rec)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        let former = walk.cx.signature().builtins().no_mask;
+        let known = walk.rules.known;
+        walk.said(former, known, ty, rec)
     }
 
     fn declared(
