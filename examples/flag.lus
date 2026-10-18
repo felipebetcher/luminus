@@ -11,6 +11,8 @@
 // of the two opens around its one instruction. Each holds a half of the Stake
 // of the invariant and a half of the Seen of the flag. After the join main
 // holds both whole: it ends the invariant, and the flag is a plain cell again.
+// Where no thread can be made, `spawn` gives the state back, and main sets the
+// flag itself before it waits (lang.md 4.2).
 //
 // The program exits with the flag, 1.
 
@@ -19,7 +21,7 @@ threads = std.threads;
 invariant = std.invariant;
 (Name) = std.ghost;
 (Ref, Access) = std.memory;
-(Host, exit, abort) = std.effects;
+(Host, exit) = std.effects;
 (ThreadId, RootMask, Mask, Invariant, Stake) = std.invariant;
 (Phase, Write, Cell, Seen, Turn, none) = std.atomic;
 
@@ -152,14 +154,12 @@ main = function (host: Host) -> (host) {
     invariant.take_mask(bound = 2);
     // The access to `done` goes into the atomic cell.
     (shared = fact) = start(at = done.ref);
-    .Ok(value = worker) = threads.spawn(
-        state = (at = done.ref),
-        run = set,
-    ) else {
-        .Error { match abort(status = 1) { } }
-    };
+    // The thread that sets the flag takes the mask itself.
+    invariant.give_mask();
+    (running = setter) = threads.start(state = (at = done.ref), run = set);
+    invariant.take_mask(bound = 2);
     wait(at = done.ref);
-    threads.join(thread = worker);
+    threads.finish(running = setter);
     // The two halves are back: the invariant ends, and the whole Seen gives
     // the access to `done` again.
     invariant.cancel(handle = fact);
