@@ -19,6 +19,7 @@ From luminus.atomics Require Export shared.
 From luminus Require Import builtin.
 From luminus.threads Require Import soundness.
 From luminus.invariants Require Import world.
+From luminus.std Require Import bytes.
 From iris.prelude Require Import options.
 
 (** The instructions of memory that are one step: what a [Resolve] takes. *)
@@ -220,6 +221,23 @@ Section prophecy.
     iIntros (pvs' Heq) "Hp". iApply ("HΦ" with "[%] [Hp] Hv").
     - rewrite Heq /=. by apply values_cons; [apply Hd|].
     - iExists pvs'. by iFrame.
+  Qed.
+
+  (** [prophecy.resolve], with the premises of the library: [filled] is
+      [Filled(value)], and [valid] is [Valid(V, to_bytes(value))], whose
+      reading says that the type keeps no erased level and is fixed where it
+      has no cell. *)
+  Lemma resolve_valid T tid E Φ p vs v ws
+      (valid : valid_bytes T (byte_contents (ty_bytes T v))) :
+    ↑histN ⊆ E → ty_filled T v →
+    Prophecy T p vs -∗ ty_rep T v 1 ws -∗
+    (∀ rest, ⌜vs = v :: rest⌝ -∗ Prophecy T p rest -∗ ty_rep T v 1 ws -∗ Φ #☠) -∗
+    vlwp tid E (resolve p ws) Φ.
+  Proof.
+    destruct valid as [v' (_ & _ & _ & _ & Hh & Hfx)].
+    iIntros (? Hf) "Hp Hv HΦ".
+    iApply (resolve_spec with "Hp Hv HΦ"); [done|done| |done].
+    rewrite Hh. by apply Forall_replicate.
   Qed.
 
   (** [prophecy.end]: a prophecy may be dropped, whatever its list still

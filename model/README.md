@@ -306,7 +306,7 @@ give get`, read as `Trade M give get`),
 | `trade.make` | move | `make` | `std/trade.v` | same | `shallow` |
 | `trade.use` | move | `use` | `std/trade.v` | same | |
 | `prophecy.new` | move | `new_spec` | `atomics/prophecy.v` | less | |
-| `prophecy.resolve` | instruction | `resolve_spec` | `atomics/prophecy.v` | same | `V: * Type` |
+| `prophecy.resolve` | instruction | `resolve_valid`, over `resolve_spec` | `atomics/prophecy.v` | same | `V: * Type` |
 | `prophecy.end` | move | `prophecy_end` | `atomics/prophecy.v` | same | |
 | `threads.spawn` | call to C | `spawn_spec` | `threads/spawn.v` | same | |
 | `threads.join` | call to C | `join_spec` | `threads/spawn.v` | same | |
