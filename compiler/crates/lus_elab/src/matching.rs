@@ -2245,6 +2245,24 @@ impl Inline<'_> {
         }
     }
 
+    /// The value of a path on the binder: the fields of the value the binder
+    /// names, taken one step at a time. `None` when it is too deep.
+    fn path_value(&self, ctx: &Ctx, term: TermId, rec: u32) -> Elab<Option<Value>> {
+        if rec >= MAX_PATH {
+            return Ok(None);
+        }
+        match ctx.cx().store().term(term) {
+            Some(Term::Var(_)) => Ok(Some(self.whole.clone())),
+            Some(Term::Proj(base, field, name)) => {
+                let Some(base) = self.path_value(ctx, base, rec.saturating_add(1))? else {
+                    return Ok(None);
+                };
+                Ok(Some(lus_core::eval::project(ctx.cx(), base, field, name)?))
+            }
+            _ => Err(ElabError::Core(CoreError::Malformed)),
+        }
+    }
+
     /// `term`, which stands under `depth` binders, the one taken out among
     /// them, as it reads once rewritten. `None` when it is too deep.
     fn term(
@@ -2348,6 +2366,17 @@ impl Inline<'_> {
                     return Ok(None);
                 };
                 Term::Tuple(ty, fields)
+            }
+            // A path on the binder, where the binder is gone, is the field
+            // of its value: a projection stands on a path, never on a
+            // constructor (`lang.md` 2.6).
+            Term::Proj(..) if matches!(mode, Mode::Inline) && self.on_binder(ctx, term, depth, 0) => {
+                let Some(value) = self.path_value(ctx, term, 0)? else {
+                    return Ok(None);
+                };
+                let now = Inline::depth(mode, depth);
+                let value = quote(ctx.cx_mut(), now, &value, QuoteMode::Folded)?;
+                return Ok(Some(placed(ctx, value, origin, 0)?));
             }
             Term::Proj(base, field, name) => {
                 let Some(base) = self.term(ctx, base, depth, mode, next)? else {
