@@ -7283,10 +7283,24 @@ which gives `Access(vector, held)` (section 2.10).
 
 **`AtomicUpdate`.** `AtomicUpdate` of `trade.lus` is such a package for a
 specification that is atomic. Its holder looks at the state it speaks of any
-number of times, and then gives it up or confirms it, once. It is a
-definition of the library, and no rule of the language: a `tracked type` over
-what the language has, a kept part and a step that takes either "give up",
-and gives the update back, or "confirm", and gives the result.
+number of times, and then confirms it, once. It is a definition of the
+library, and no rule of the language: a `tracked type` over the state and a
+`Trade`.
+
+```
+pub AtomicUpdate = tracked type (State: tracked Type, Post: tracked Type, Result: tracked Type,
+                                 bound: Nat = 0) {
+    pub Update(state: State, confirm: Trade(Post, Result, bound)),
+};
+```
+
+- The holder looks at the state by taking the update apart and using
+  `state`. It gives the state up by building the update again with it.
+- It confirms once: the instruction that changes the state makes a `Post`
+  of it, and `trade.use` gives the `Result` for it.
+- Giving up is no step of the trade. A step that gives the update back
+  would make a trade whose step makes a trade, and no recursion that ends
+  writes it (section 2.8).
 
 ### 4.10 Atomics
 

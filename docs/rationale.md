@@ -1131,7 +1131,9 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **"At most `bound`" is written `Lt(depth(Kept), .Succ(bound))`, and `bound` has the default 0.** `Lt(depth(P), level)` is the one goal form over a depth (3.6), so `trade.make` states its premise in it, and no second form is added. `bound` is 0 where it is not written, in `trade.make` as in the type `Trade(Give, Get)`: the kept part of `lend` of `vec.lus` is accesses, a shell and an `Alloc`, and reaches no `Mask`.
 
-**`AtomicUpdate` is a definition of `trade.lus`, not a rule.** No rule of the language is special to it: it is a `tracked type` over a kept part and a step, which the language has. `lang.md` states rules, and section 6 lists what the library has, so 4.9 keeps its paragraph and gains the signature when the library has it.
+**`AtomicUpdate` is a definition of `trade.lus`, not a rule.** No rule of the language is special to it: it is a `tracked type` over the state and a `Trade`, which the language has. `lang.md` states rules, and section 6 lists what the library has, so 4.9 has its signature and no rule of its own.
+
+**Giving up an `AtomicUpdate` is building it again, not a step of its trade.** In Iris an atomic update is a greatest fixed point: the step that aborts gives the update back. Here that step would make a trade whose step makes a trade, a recursion with nothing that decreases, and 2.8 refuses it. Putting the state back into the record is what aborting does, and the constructor does it. The holder may put back another token of the same type, as Iris's update quantifies over the state. Rejected: a step that takes a choice of "give up" or "confirm", which cannot be made; and a count of tries as a parameter, which makes every holder name a bound it does not have.
 
 ### 4.10 Atomics
 
