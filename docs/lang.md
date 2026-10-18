@@ -1095,7 +1095,11 @@ of its type: a former is an erased callee, and a type only mentions a value
 (rule 1 of 1.3). So each may be left out: with `Arc = type (T: * Type,
 value: T) { ... }`, `Arc(T = T)` is an `Arc` of some `value`. A parameter
 that is a type is written, so a former with a positional parameter that is a
-type has no some-type by its bare name: the bare name is the former. A
+type has no some-type by its bare name: the bare name is the former. It
+has one with that parameter written by name and the others left out:
+`Guarded(P = Q)` of `mutex.lus` is a `Guarded` over `Q` in some `state`. A
+former with every positional parameter written by name leaves none out, and
+is written by position (LUS2020). A
 parameter with a default takes it, and an implicit parameter that those fix
 is found as in any call, and is not left out: in `Vec(T = u64)`, `A` is
 `memory.malloc` and `id` is `heap`, found from the type of `A`. A `Vec` of

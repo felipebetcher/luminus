@@ -1,0 +1,9 @@
+inside : function (wrap: (n: 0 Nat, self: Wrap(u64, n))) -> u64
+roles inside(wrap named)
+inside = function (wrap: (n: 0 Nat, self: Wrap(u64, n))) { wrap.self.inside; }
+which : function (wrap: 0 (n: 0 Nat, self: Wrap(u64, n))) -> Nat
+roles which(wrap positional)
+which = function (wrap: 0 (n: 0 Nat, self: Wrap(u64, n))) { wrap.n; }
+packed : function (n: Nat, wrap: Wrap(u64, n)) -> u64
+roles packed(n implicit, wrap named)
+packed = function (n: Nat, wrap: Wrap(u64, n)) { inside((n, wrap)); }

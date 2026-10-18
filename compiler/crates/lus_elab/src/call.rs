@@ -211,7 +211,7 @@ fn call(
     // some, is the type of some value of it (`lang.md` 2.3).
     if callee_kind == Callee::Erased
         && written.iter().all(|arg| arg.name.is_some())
-        && crate::some::leaves_out(ctx, fun, binders.telescope)?
+        && crate::some::leaves_out(ctx, fun, binders.telescope, &written)?
     {
         let name = callee_name(ctx, callee);
         return crate::some::former(ctx, origin, (fun, &closure), &written, name, expected);
@@ -1408,6 +1408,10 @@ fn read_entries(
                 // The one entry of a tuple value names its field on a tuple
                 // of class `0` too (`lang.md` 2.13).
                 (Callee::Erased, Role::Positional) if call.one_entry != OneEntry::No => {}
+                // A former written with no positional argument writes a
+                // parameter that is a type by name, and leaves the value
+                // parameters out: `Guarded(P = Q)` (`lang.md` 2.3).
+                (Callee::Erased, Role::Positional) if leaving_out => {}
                 (Callee::Erased, Role::Positional) => {
                     return Err(entry_error(
                         loc,
