@@ -5372,7 +5372,9 @@ class `*`, and its `.Yes` holds a fact of one thread.
   `Array(T, n)` is objective when `T` is;
 - a `type` and a tuple type of any class are objective when the type of every
   field of every constructor is, the erased fields included, `Self` counting
-  as one that is. A `Vec` is not: it holds the `Access` to its buffer;
+  as one that is. `Self` is the former at all the same parameters, the value
+  parameters included, as in 3.7. A `Vec` is not: it holds the `Access` to
+  its buffer;
 - a sort is objective: a `Type` as a field holds no token;
 - a function type holds no token and is objective: a lambda captures nothing
   that is not objective (section 2.5);
