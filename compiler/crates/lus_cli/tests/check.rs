@@ -1097,7 +1097,6 @@ fn an_owned_state_dropped_on_the_way_out_stays_one_and_names_the_exit() {
 /// At `*` the binding is needed many times, which its value, data, allows,
 /// so the state is `*` and the program checks (`lang.md` 1.2).
 #[test]
-#[ignore = "waits for the kernel to accept the evidence of a hole that reads the equation of a quotient by a literal (lang.md 3.1)"]
 fn a_state_whose_first_value_is_a_binding_of_data_is_many() {
     let text = "\
 pub through = function (start: u64) -> u64 {

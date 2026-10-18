@@ -1050,10 +1050,7 @@ fn a_tuple_of_erased_fields_and_then_a_record_is_cut_field_by_field() {
 }
 
 #[test]
-#[ignore = "2.3, 2.10: a some-type is told by its field `self`; the checker tells it by its \
-            marks, and cuts every tuple of erased fields and one record through to the fields \
-            of the record"]
-fn a_tuple_of_erased_fields_and_then_a_record_is_where_the_checkers_differ() {
+fn a_tuple_of_erased_fields_and_then_a_record_is_cut_alike_by_both_checkers() {
     both_accept(tuple_cell(Shape::GhostThenRecordByField));
     both_refuse(tuple_cell(Shape::GhostThenRecordThrough), Why::Cell);
 }
