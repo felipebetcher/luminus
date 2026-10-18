@@ -1519,51 +1519,128 @@ fn through_body(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Value, Co
     Ok(folded)
 }
 
+/// The term computed by one step: the body of the glued call at its head,
+/// with no solved meta or defined variable in the way. `None` when the head
+/// is no call that unfolds: a declared function, a `match` on what is not a
+/// constructor, a variable. `None` too for a call of a function `lang.md`
+/// 3.1 names that no row read: `bitwise`, or `mul` of two terms that are not
+/// literals, is an atom and is not computed.
+fn unfolded_once(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Option<Value>, CoreError> {
+    if let Some((id, _)) = global_call(value)
+        && named_in_the_table(builtins, id)
+    {
+        return Ok(None);
+    }
+    match force_at_with(cx, value.clone(), 0, Unfolding::No)? {
+        Value::Unfold(_, _, work) => {
+            let body = work.get(cx, 0)?;
+            Ok(Some(force_at_with(cx, body, 0, Unfolding::No)?))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// True for a function the table of `lang.md` 3.1 names: a call of one is
+/// read by its rule, or is an atom where no rule fits it.
+fn named_in_the_table(builtins: &Builtins, id: GlobalId) -> bool {
+    [
+        builtins.add,
+        builtins.sub,
+        builtins.half,
+        builtins.pow2,
+        builtins.mul,
+        builtins.div,
+        builtins.rem,
+        builtins.bitwise,
+        builtins.nat_op,
+        builtins.nat_of_u64,
+        builtins.int_diff,
+        builtins.int_of,
+        builtins.int_op,
+        builtins.int_neg,
+        builtins.int_add,
+        builtins.int_sub,
+        builtins.int_mul,
+        builtins.int_div,
+        builtins.int_rem,
+        builtins.int_floor,
+        builtins.int_mod,
+        builtins.size,
+        builtins.align,
+    ]
+    .contains(&Some(id))
+}
+
 /// Which row of the table a term falls in.
 ///
 /// The head is read as it was written first: `add`, `sub` and `half` are
 /// definitions, so unfolding them would leave a `match` on a variable and the
-/// rule would be lost. Only when no row fires is the term unfolded, because a
-/// name can hide a number: `pow2_64` of `machine.lus` is a definition whose
-/// body is the literal `2^64`.
+/// rule would be lost. Only when no row fires is the term computed, one
+/// unfolding at a time, and each step read again: a name can hide a number,
+/// as `pow2_64` of `machine.lus` hides `2^64`, and a call of a function the
+/// table names, as `pattern(x)` of a signed `x` is `int_mod(int(x),
+/// pow2(bits(width)))` (`lang.md` 2.11 and 3.1). A term that computes to
+/// neither is an atom, kept as it was written.
 fn shape_of(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Shape, CoreError> {
     let folded = through_body(cx, builtins, value)?;
-    if let Some(shape) = number_shape(builtins, &folded) {
+    let mut current = folded.clone();
+    for _ in 0..MAX_DEPTH {
+        if let Some(shape) = shape_by_head(cx, builtins, &current)? {
+            return Ok(shape);
+        }
+        match unfolded_once(cx, builtins, &current)? {
+            Some(next) => current = through_body(cx, builtins, &next)?,
+            None => break,
+        }
+    }
+    // A call stuck on a builtin computes once what it waits on is known.
+    if let Some(shape) = number_shape(builtins, &force_at(cx, current, 0)?) {
         return Ok(shape);
+    }
+    // The atom is kept as it was written, so that whoever reports a
+    // counterexample shows `length(items)` and not what it computes to.
+    Ok(Shape::Atom(folded))
+}
+
+/// The row of the table the head of a term falls in as it stands, or `None`
+/// when no row fires on it.
+fn shape_by_head(cx: &Cx, builtins: &Builtins, folded: &Value) -> Result<Option<Shape>, CoreError> {
+    if let Some(shape) = number_shape(builtins, folded) {
+        return Ok(Some(shape));
     }
     // The size and the alignment of a closed type are the numbers its
     // layout gives (`lang.md` 2.10 and 3.1).
-    if let Some((id, args)) = global_call(&folded)
+    if let Some((id, args)) = global_call(folded)
         && (builtins.size == Some(id) || builtins.align == Some(id))
         && let [ty] = args.as_ref()
         && let Some(number) =
             crate::arith::layout::number(cx, builtins, ty, builtins.size == Some(id))?
     {
-        return Ok(Shape::Number(number));
+        return Ok(Some(Shape::Number(number)));
     }
     // A call of closed numbers is the number it computes to, before any
     // rule below reads it (`lang.md` 3.1): `sub(3, 5)` is `0` and no
     // unknown, and `div(7, 2)` is `3` and no quotient.
-    if of_closed_numbers(cx, builtins, &folded)?
-        && let Some(number) = closed_nat(cx, builtins, &folded)?
+    if of_closed_numbers(cx, builtins, folded)?
+        && let Some(number) = closed_nat(cx, builtins, folded)?
     {
-        return Ok(Shape::Number(number));
+        return Ok(Some(Shape::Number(number)));
     }
-    if let Some((id, args)) = global_call(&folded) {
+    if let Some((id, args)) = global_call(folded) {
         if builtins.add == Some(id)
             && let [left, right] = args.as_ref()
         {
-            return Ok(Shape::Add(left.clone(), right.clone()));
+            return Ok(Some(Shape::Add(left.clone(), right.clone())));
         }
         if builtins.sub == Some(id)
             && let [left, right] = args.as_ref()
         {
-            return Ok(Shape::Sub(left.clone(), right.clone()));
+            return Ok(Some(Shape::Sub(left.clone(), right.clone())));
         }
         if builtins.half == Some(id)
             && let [only] = args.as_ref()
         {
-            return Ok(Shape::Half(only.clone()));
+            return Ok(Some(Shape::Half(only.clone())));
         }
         // A product by a literal is a multiple. A product of two terms that
         // are not literals is an atom (`lang.md` 3.1).
@@ -1571,10 +1648,10 @@ fn shape_of(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Shape, CoreEr
             && let [left, right] = args.as_ref()
         {
             if let Some(by) = closed_nat(cx, builtins, left)? {
-                return Ok(Shape::Scaled(by, right.clone()));
+                return Ok(Some(Shape::Scaled(by, right.clone())));
             }
             if let Some(by) = closed_nat(cx, builtins, right)? {
-                return Ok(Shape::Scaled(by, left.clone()));
+                return Ok(Some(Shape::Scaled(by, left.clone())));
             }
         }
         // A division by a literal. Both functions are total: `div(a, 0)` is
@@ -1584,12 +1661,12 @@ fn shape_of(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Shape, CoreEr
             && let Some(by) = closed_nat(cx, builtins, by)?
         {
             let quotient = builtins.div == Some(id);
-            return Ok(match (quotient, by == BigUint::ZERO) {
+            return Ok(Some(match (quotient, by == BigUint::ZERO) {
                 (true, true) => Shape::Number(BigUint::ZERO),
                 (false, true) => Shape::Scaled(BigUint::from(1u8), of.clone()),
                 (true, false) => Shape::Div(folded.clone(), of.clone(), by),
                 (false, false) => Shape::Rem(folded.clone(), of.clone(), by),
-            });
+            }));
         }
         // By zero `int_mod` is not what is left of `int_floor`, so it stays
         // an atom there.
@@ -1598,7 +1675,7 @@ fn shape_of(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Shape, CoreEr
             && let Some(by) = closed_nat(cx, builtins, by)?
             && by != BigUint::ZERO
         {
-            return Ok(Shape::IntMod(folded.clone(), of.clone(), by));
+            return Ok(Some(Shape::IntMod(folded.clone(), of.clone(), by)));
         }
         // The size of an array that is not closed is an atom that two
         // guarded facts speak of (`lang.md` 3.1). The size of any other type
@@ -1607,15 +1684,10 @@ fn shape_of(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Shape, CoreEr
             && let [ty] = args.as_ref()
             && let Some((elem, length)) = array_parts(cx, builtins, ty)?
         {
-            return Ok(Shape::Sized(folded.clone(), elem, length));
+            return Ok(Some(Shape::Sized(folded.clone(), elem, length)));
         }
     }
-    if let Some(shape) = number_shape(builtins, &force_at(cx, folded.clone(), 0)?) {
-        return Ok(shape);
-    }
-    // The atom is kept as it was written, so that whoever reports a
-    // counterexample shows `length(items)` and not what it computes to.
-    Ok(Shape::Atom(folded))
+    Ok(None)
 }
 
 /// Which row of the table a term of type `Int` falls in.
@@ -1623,40 +1695,65 @@ fn shape_of(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Shape, CoreEr
 /// The head is read as it was written first, as for a term of type `Nat`:
 /// the functions of `Int` are definitions by cases, so unfolding one would
 /// leave a `match` on a variable. Only when no row fires is the term
-/// unfolded, because a name can hide a number: `int_low(.W8)` of
-/// `machine.lus` is `-128`.
+/// computed, one unfolding at a time, as [`shape_of`] computes a term of
+/// type `Nat`: a name can hide a number, as `int_low(.W8)` of `machine.lus`
+/// hides `-128`, or a call of a function the table names.
 fn int_shape(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<IntShape, CoreError> {
     let folded = through_body(cx, builtins, value)?;
-    if let Some(shape) = int_literal_shape(builtins, &folded) {
+    let mut current = folded.clone();
+    for _ in 0..MAX_DEPTH {
+        if let Some(shape) = int_shape_by_head(cx, builtins, &current)? {
+            return Ok(shape);
+        }
+        match unfolded_once(cx, builtins, &current)? {
+            Some(next) => current = through_body(cx, builtins, &next)?,
+            None => break,
+        }
+    }
+    if let Some(shape) = int_literal_shape(builtins, &force_at(cx, current, 0)?) {
         return Ok(shape);
+    }
+    // The atom is kept as it was written, as one of type `Nat` is.
+    Ok(IntShape::Atom(folded))
+}
+
+/// The row of the table the head of a term of type `Int` falls in as it
+/// stands, or `None` when no row fires on it.
+fn int_shape_by_head(
+    cx: &Cx,
+    builtins: &Builtins,
+    folded: &Value,
+) -> Result<Option<IntShape>, CoreError> {
+    if let Some(shape) = int_literal_shape(builtins, folded) {
+        return Ok(Some(shape));
     }
     // A call of closed numbers is the number it computes to, before any
     // rule below reads it (`lang.md` 3.1): `int_floor(5, 0)` is the number
     // the function gives, and no atom.
-    if of_closed_numbers(cx, builtins, &folded)? {
+    if of_closed_numbers(cx, builtins, folded)? {
         let forced = force_at(cx, folded.clone(), 0)?;
         if closed_int(cx, builtins, &forced)?.is_some()
             && let Some(shape) = int_literal_shape(builtins, &forced)
         {
-            return Ok(shape);
+            return Ok(Some(shape));
         }
     }
-    if let Some((id, args)) = global_call(&folded) {
+    if let Some((id, args)) = global_call(folded) {
         if let [left, right] = args.as_ref() {
             if builtins.int_diff == Some(id) {
-                return Ok(IntShape::Diff(left.clone(), right.clone()));
+                return Ok(Some(IntShape::Diff(left.clone(), right.clone())));
             }
             if builtins.int_add == Some(id) {
-                return Ok(IntShape::Add(left.clone(), right.clone()));
+                return Ok(Some(IntShape::Add(left.clone(), right.clone())));
             }
             // A product by a literal is a multiple, and a product of two
             // terms that are not literals is an atom.
             if builtins.int_mul == Some(id) {
                 if let Some(by) = closed_int(cx, builtins, left)? {
-                    return Ok(IntShape::Scaled(by, right.clone()));
+                    return Ok(Some(IntShape::Scaled(by, right.clone())));
                 }
                 if let Some(by) = closed_int(cx, builtins, right)? {
-                    return Ok(IntShape::Scaled(by, left.clone()));
+                    return Ok(Some(IntShape::Scaled(by, left.clone())));
                 }
             }
             // By zero the quotient is `0`, and what was divided is not read.
@@ -1666,12 +1763,12 @@ fn int_shape(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<IntShape, Co
                 && let Some(by) = closed_int(cx, builtins, right)?
             {
                 let quotient = builtins.int_div == Some(id);
-                return Ok(match (quotient, by == BigInt::ZERO) {
+                return Ok(Some(match (quotient, by == BigInt::ZERO) {
                     (true, true) => IntShape::NonNeg(Value::Nat(BigUint::ZERO)),
                     (false, true) => IntShape::Scaled(BigInt::from(1), left.clone()),
                     (true, false) => IntShape::Div(folded.clone(), left.clone(), by),
                     (false, false) => IntShape::Rem(folded.clone(), left.clone(), by),
-                });
+                }));
             }
             // By zero `int_floor` of a number below zero is `-1`, which is
             // no quotient, so it stays an atom there.
@@ -1679,13 +1776,13 @@ fn int_shape(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<IntShape, Co
                 && let Some(by) = closed_nat(cx, builtins, right)?
                 && by != BigUint::ZERO
             {
-                return Ok(IntShape::Floor(folded.clone(), left.clone(), by));
+                return Ok(Some(IntShape::Floor(folded.clone(), left.clone(), by)));
             }
         }
         if builtins.int_neg == Some(id)
             && let [only] = args.as_ref()
         {
-            return Ok(IntShape::Scaled(BigInt::from(-1), only.clone()));
+            return Ok(Some(IntShape::Scaled(BigInt::from(-1), only.clone())));
         }
         // `int(x)` is read by the keys of the type of `x` (`lang.md` 3.1).
         // At an unsigned sign it is the term of `nat(x)`, whether the width
@@ -1703,19 +1800,17 @@ fn int_shape(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<IntShape, Co
             match (sign, closed) {
                 (Sign::Unsigned, _) => {
                     if let Some(number) = nat_of_unsigned(cx, builtins, closed, width, of)? {
-                        return Ok(IntShape::NonNeg(number));
+                        return Ok(Some(IntShape::NonNeg(number)));
                     }
                 }
-                (Sign::Signed, Some(width)) => return Ok(IntShape::Of(folded.clone(), width)),
+                (Sign::Signed, Some(width)) => {
+                    return Ok(Some(IntShape::Of(folded.clone(), width)));
+                }
                 (Sign::Signed, None) => {}
             }
         }
     }
-    if let Some(shape) = int_literal_shape(builtins, &force_at(cx, folded.clone(), 0)?) {
-        return Ok(shape);
-    }
-    // The atom is kept as it was written, as one of type `Nat` is.
-    Ok(IntShape::Atom(folded))
+    Ok(None)
 }
 
 /// `nat(x)` of an `x` of an unsigned type, as a value: what `int(x)` of that
@@ -1833,16 +1928,8 @@ fn closed_nat_at(
         [a, b] if id == builtins.add => Some(crate::nat::add(a, b)),
         [a, b] if id == builtins.sub => Some(crate::nat::sub(a, b)),
         [a, b] if id == builtins.mul => Some(a * b),
-        // Both are total: `div(a, 0)` is `0` and `rem(a, 0)` is `a`
-        // (`lang.md` 2.11).
-        [a, b] if id == builtins.div => Some(match *b == BigUint::ZERO {
-            true => BigUint::ZERO,
-            false => a / b,
-        }),
-        [a, b] if id == builtins.rem => Some(match *b == BigUint::ZERO {
-            true => a.clone(),
-            false => a % b,
-        }),
+        [a, b] if id == builtins.div => Some(crate::nat::div(a, b)),
+        [a, b] if id == builtins.rem => Some(crate::nat::rem(a, b)),
         [a] if id == builtins.half => Some(crate::nat::half(a)),
         [a] if id == builtins.pow2 => crate::nat::pow2(a),
         _ => None,
