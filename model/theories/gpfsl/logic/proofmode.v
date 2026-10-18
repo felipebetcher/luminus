@@ -173,17 +173,17 @@ Qed.
 
 Lemma tac_wp_write K Δ Δ' Δ'' E i l o e v' Φ tid :
   ↑histN ⊆ E → IntoVal e v' →
-  MaybeIntoLaterNEnvs 1 Δ Δ' →
+  MaybeIntoLaterNEnvs 1 Δ Δ' → is_byte_val v' →
   (∃ v, envs_lookup i Δ' = Some (false, l ↦ v)%I) ∨
   envs_lookup i Δ' = Some (false, l ↦ ?)%I →
   envs_simple_replace i false (Esnoc Enil i (l ↦ v')) Δ' = Some Δ'' →
   envs_entails Δ'' (WP fill K #☠ @ tid; E {{ Φ }}) →
   envs_entails Δ (WP fill K (Write o #l e) @ tid; E {{ Φ }}).
 Proof.
-  intros ? <-. rewrite envs_entails_unseal; intros ?[[??]|?]? HΔ''.
+  intros ? <-. rewrite envs_entails_unseal; intros ? ?[[??]|?]? HΔ''.
   - rewrite -wp_bind // into_laterN_env_sound envs_simple_replace_sound //; simpl.
     rewrite HΔ'' right_id. iIntros "[>Hl ?]".
-    iApply (wp_write with "[Hl]"); [done| |done].
+    iApply (wp_write with "[Hl]"); [done|done| |done].
     by iApply (own_loc_na_own_loc with "Hl").
   - rewrite -wp_bind // into_laterN_env_sound envs_simple_replace_sound //; simpl.
     rewrite HΔ'' right_id. iIntros "[>Hl ?]".
@@ -291,6 +291,7 @@ Tactic Notation "wp_write" :=
                                 [try solve [ fast_done | solve_ndisj ]|apply _|..])
       |fail 1 "wp_write: cannot find 'Write' in" e];
     [apply _
+    |try solve [done | simpl; lia]
     |first
        [left; eexists; iAssumptionCore |
         right; iAssumptionCore |

@@ -499,13 +499,6 @@ Section cell.
       + by rewrite /towers /= /tower /=.
   Qed.
 
-  (** The whole access to a cell of one word is that cell of the machine. *)
-  Lemma access_word_cell A (f : A → val) `{!Inj (=) (=) f} l (a : A) :
-    access (word A f) l (Init a) 1 ⊢ cell l 1 (f a).
-  Proof.
-    iIntros "[_ [(%ws & Hl & %Hw) _]]". simplify_eq/=. by rewrite cells_singleton.
-  Qed.
-
   (** ** A cell of the machine, as the logic owns it *)
 
   (** What a points-to of the machine says at a view [V] the thread has
@@ -651,7 +644,7 @@ Section cell.
     apply lookup_replicate in Hk as [_ Hk].
     destruct (lookup_lt_is_Some_2 (LitV <$> mem_int z 8) k) as [w Hw].
     { by rewrite length_fmap mem_int_length. }
-    by iApply (big_sepL_lookup with "Hb").
+    by iDestruct (big_sepL_lookup with "Hb") as "[$ _]".
   Qed.
 
   (** The eight cells made atomic: one write, of [z]. *)
@@ -834,7 +827,8 @@ Section cell.
     - iApply big_sepL_forall. iIntros (k w Hk).
       have Hk' : (k < 8)%nat.
       { apply lookup_lt_Some in Hk. by rewrite length_fmap mem_int_length in Hk. }
-      by iApply marks_lookup.
+      iSplit; [by iApply marks_lookup|]. iPureIntro.
+      by eapply Forall_lookup_1; [apply mem_int_bytes|].
   Qed.
 
   (** The whole [Seen] has seen every access to the cell, and so its last

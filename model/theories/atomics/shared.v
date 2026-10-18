@@ -45,10 +45,6 @@ Notation fetch_sub or ow l k := (RmwN 8 MinusOp l%E k%E or ow) (only parsing).
 
 (** A number below [256] is a [u64], and so is a number below [2 ^ 64],
     as the type states it. *)
-Lemma u64_byte (z : Z) : (0 ≤ z < 256)%Z → (0 ≤ z < 2 ^ 64)%Z.
-Proof. rewrite (_ : (2 ^ 64 = 18446744073709551616)%Z); [lia|done]. Qed.
-Lemma in_width_u64 (z : Z) : (0 ≤ z < 2 ^ 64)%Z → in_width false 8 z.
-Proof. by rewrite /in_width (_ : (256 ^ 8 = 2 ^ 64)%Z). Qed.
 
 (** A load, a store, a compare-and-exchange and an update in place on an
     atomic cell are each one step of the machine, at every order. *)

@@ -61,10 +61,10 @@ extern:
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
 | `device.lus` | 5 | 1 | | 4 | 4 | | |
 | `effects.lus` | 6 | 2 | | 4 | 4 | | |
-| `bytes.lus` | 29 | 7 | | 22 | 19 | 3 | |
+| `bytes.lus` | 29 | 7 | | 22 | 20 | 2 | |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
 | `prelude.lus` | 6 | 6 | | | | | |
-| all | 247 | 70 | 3 | 174 | 170 | 4 | |
+| all | 247 | 70 | 3 | 174 | 171 | 3 | |
 
 Three laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -135,16 +135,6 @@ Each of these is an extern whose lemma asks more, or gives less.
   `Byte` gives back what a record keeps. `as_uninit` holds as written where
   `T` has no field that is erased, nor an array of cells of no size, in a
   record at any depth.
-- **`freeze_bytes` of `bytes.lus`** asks that the words of its cells are
-  bytes: poison, a number below 256 or a piece of an address
-  (`byte_word`). It takes the access with its words (`access_words`,
-  which any access is: `access_words_access`). The cells of the machine
-  still hold words, and an empty cell holds a word that its access does
-  not name. A cell of `int` holds a whole word, `as_bytes` takes the
-  access to it holding `1000` to one byte `.Uninit` over that word, and
-  `FreezeOp` has no step on it. When a cell holds a byte only (step 7 of
-  "Bytes"), every word in a cell is a byte, and the premise is true of
-  every access.
 
 ### `memory.lus`
 
@@ -402,7 +392,7 @@ gives, and `bytes_of`, `value_at`, `pack` and `unpack` are the identity.
 | `as_bytes` | move | `as_bytes` | `std/bytes.v` | same | |
 | `as_uninit` | move | `as_uninit`; as written, `as_uninit_false` | `std/bytes.v` | less | |
 | `copy_bytes` | call to C | `copy_bytes`, over `copy_spec` | `std/bytes.v` | same | |
-| `freeze_bytes` | instruction | `freeze_bytes`, over `freeze_cells_spec` | `std/bytes.v` | less | |
+| `freeze_bytes` | instruction | `freeze_bytes`, over `freeze_cells_spec` | `std/bytes.v` | same | |
 
 `bytes_len` is stated of any value of the type, an erased one too: a
 value of a type is well formed (`ty_wf`), and the bytes of a well formed
@@ -459,9 +449,9 @@ program, a `u64`, and `same` makes it `n`.
 store (`freeze_cells_spec`, over `freeze_spec` of `wide.v`). It gives the
 numbers `values`, each below 256, `long`, `stays`, and the whole access to
 `contents(numbers(values))`, whose marks are all full. A list is no word,
-so `values` is in the logic only, and the program gives the unit. The row
-is "less": the lemma asks that the words of the cells are bytes, see
-"Where a statement of the library is not proved as written".
+so `values` is in the logic only, and the program gives the unit. Every
+cell holds a byte, an empty one too (`cell_byte`), so `FreezeOp` has a
+step on each.
 
 
 ### `machine.lus`, `prelude.lus`
@@ -480,7 +470,8 @@ value of a type that holds no array, an array whose cells are each `.Init`
 of a filled value, a record whose fields are each filled, and `Unaligned`
 of a type as that type. `Full(content)` is `Init v` with `ty_filled T v`.
 `Solid` is a definition of the library. One type of the model has no
-filled value: `int`, one cell of one word, which is no run of bytes.
+filled value: `word`, one cell of one byte that the type does not
+name, which is the state of a thread in `threads/spawn.v`.
 
 ## The machine
 
@@ -506,7 +497,7 @@ reaches:
 | An access at `.Sequential` that reads the last write at that order | No. Which write a load reads is the step of the machine. | Yes, and ORC11 is not copied for it: the step of the language, in `lang.v`, asks more of the step of ORC11 where the order is `SeqCst`. |
 | Prophecies | No. A step of the language has no observation: their type is empty. | Yes: observations in `lang.v`, and the prophecies beside the state in `weakestpre.v`. |
 | A number for an address | In part. A placement of the blocks at numbers, taken as a parameter as the layout is, states `address` and alignment. It gives `expose`, `from_exposed` and `==` no step, and the allocator does not know it. | Yes: the placement is a function fixed once, the step of an allocation gives a block whose numbers no live cell has, and four operators read the numbers. |
-| Bytes | In part. A reading of a word cell as bytes states `to_bytes`. A cell of 1, 2 or 4 bytes that is atomic, a raw byte in a cell and arithmetic that wraps need values and cells of the machine. | Yes, and it is not done: the cell of ORC11 has to be the byte, and an access of several bytes a step over several cells. See "Bytes" below. |
+| Bytes | In part. A reading of a word cell as bytes states `to_bytes`. A cell of 1, 2 or 4 bytes that is atomic, a raw byte in a cell and arithmetic that wraps need values and cells of the machine. | Yes: the cell of ORC11 is the byte, and an access of several bytes is a step over several cells. See "Bytes" below. |
 
 So the copy is the way that reaches all six, and the model takes it.
 
@@ -640,7 +631,7 @@ later store.
 **The number of an address.** `place b` is the number of the first cell of
 the block `b`, a function fixed once, as the layout is: `Z.pos b`. `addr
 l` is `place l.1 + l.2`. A number counts bytes, as a size does: a cell
-of the machine is a byte, but for the one word of an `int`.
+of the machine is a byte.
 
 - An allocation names its alignment, `Alloc a n`, a constant of the
   instruction as the order of a load is. It gives a block that starts at
@@ -798,13 +789,12 @@ the part it changes.
 | 4. `FreezeOp` | `lang.v`, one base rule | Nothing. |
 | 5. `types.v` in bytes | `type` gains `ty_align` and `ty_bytes`; `word` is a run of bytes; `record` computes its offsets and owns its padding; `access` has the three facts | `access.v`, `instructions.v`, `heap.v`, `frozen.v`, `builtin.v`, `numbers.v`: 2400 lines whose statements stay and whose proofs read `ty_size` and `tiles`. `invariants/tokens.v` for the codes of the types. |
 | 6. An atomic access of several cells | One instruction `Wide` in `lang.v` for the load, the store, the compare-and-exchange and the update in place of `k` cells, and their base rules over the lemmas of `history.v` used once for each cell, in `base_logic/wide_lifting.v` | `atomics/cell.v` restated over the eight cells and the base rules, with the statements it had and a `u64` where it had an `int`. `atomic_preds.v` and `atomic_ops.v` are not used by it. Above it the size of a block, and a range where a value is written: `shared.v`, `mutex.v`, `arc.v`, `counter.v`, `window.v`, `prophecy.v`, `sequential.v`, `std/atomic.v`, `spawn.v`. |
-| 7. A cell holds a byte only | `WriteS`, `CasSucS` and `RmwS` ask `is_byte`; one premise more in each base rule of a write | Nothing, once steps 5 and 6 are done: no rule stores a word then. It is last because every file that stores a word today breaks on it. |
+| 7. A cell holds a byte only | `WriteS`, `CasSucS` and `RmwS` ask `is_byte` of what they write; one premise more in each base rule of a write, in `base_lifting.v`, `lifting.v` and `atomic_ops.v` | `cell` of `machine.v` holds a byte, and a store asks one. A type says that the words of a value are bytes (`ty_rep_byte`): a record and an array say it of their padding and of their empty elements, and `word` holds a byte. `int` is gone: the programs that stored a word in one cell store a `u8` or a `u64`, and the state of a thread that is an address is its eight pieces. |
 | 8. `bytes.lus` and the widths | `as_bytes`, `as_value`, `as_uninit` over `ty_bytes`; `copy_bytes`, `freeze_bytes`; an integer of each width in its cells | New lemmas. `widths.v` keeps its arithmetic: a register is a word. |
 
 Steps 1 to 4 keep a cell a word: they are true of both machines, and the
 model builds after each. Step 5 moves the types to bytes while the
-machine still lets a word in a cell, which no type puts there. Step 7
-closes that.
+machine still lets a word in a cell. Step 7 closes that.
 
 **What the library owes.** Five things found while the design was
 written. The library was changed for each: an extern for the first, the
@@ -964,8 +954,7 @@ is at the alignment of its type: `local_begin`, `alloca`, `alloc_spec`,
 alignment of the record. The shell of a record keeps the facts of the
 record, so the mend gives them back (`record_placed`). The bytes of a
 cell have the alignment 1, and `as_value` and `as_uninit` take the
-alignment of `T` from their premise `aligned`. `int` stays one cell of
-one word, and no type of the library is read as it.
+alignment of `T` from their premise `aligned`.
 
 Step 6 is done. `Wide k w` is one step of the language over `k` cells
 from an address, made of `k` steps of ORC11: `LoadN`, `StoreN`, `CasN`
@@ -995,10 +984,27 @@ What changed above it:
   program of `mutex.v` and the `Arc` of `arc.v` are records of two `u64`,
   and the block of a thread in `spawn.v` is a `u64` flag then the state.
 
-Step 7 is not done. Step 8 is done over the cells as
-they are: every extern of `bytes.lus` has its lemma, and a run of bytes
-of a filled value is in its cells already. `freeze_bytes` asks that the
-words in its cells are bytes, which step 7 makes true of every cell.
+Step 7 is done. A store, a compare-and-exchange and an update in place
+have a step only where what they write is a byte (`is_byte_val` in
+`lang.v`), and each base rule of a write asks it: `iwp_write`,
+`iwp_cas_sc`, `iwp_rmw_at_sc` and the rules above them, in `lifting.v`
+and `atomic_ops.v`. The update in place of a word asks it of every result
+it may write; the update of a byte writes one always. `cell l q w` holds
+a byte (`cell_byte`), since a new cell holds poison and a store asks a
+byte (`store_spec`). So what a load gives is a byte, and `copy` asks
+nothing more. The words of a value are bytes too (`ty_rep_byte`, a law of
+a type): a record says it of its padding and an array of its empty
+elements, and `word` holds a byte. The store of a value is so a store of
+bytes, and `write` and `set` keep their statements. `int`, one cell of a
+whole word, is gone: the programs of the model that kept a number in a
+cell keep a `u8`, which is one cell, or a `u64`, and the state of a
+thread that is an address is the eight pieces of the address
+(`store_state`, `load_state` in `threads/spawn.v`). A flag of one cell
+that the atomics of gpfsl own is a `u8` (`access_u8_own`).
+
+Step 8 is done: every extern of `bytes.lus` has its lemma, and a run of
+bytes of a filled value is in its cells already. `freeze_bytes` takes the
+access as the library states it, since each cell holds a byte.
 
 What is there: the values and the operators, and no cell holds them yet.
 A literal `LitPiece l k` is byte `k` of the address `l`, and `is_byte`
@@ -1065,11 +1071,11 @@ What the machine still lacks is in the last section of "Atomics", and in
 - **An address** is a location: a block and an offset. A block is one
   allocation. Two locations of two blocks are never equal. `l >> n` is the
   location `n` cells after `l`, in the same block.
-- **A cell** holds one word: an integer, a location, or poison. Poison is
-  what a cell holds before its first store.
-- **A load** gives the word of the cell. **A store** puts a word in it. A
-  load that is not atomic and races with a store, and two stores that race,
-  are stuck.
+- **A cell** holds one byte: a number below 256, a piece of an address,
+  or poison. Poison is what a cell holds before its first store.
+- **A load** gives the byte of the cell. **A store** puts a byte in it,
+  and has no step on another word. A load that is not atomic and races
+  with a store, and two stores that race, are stuck.
 - **An allocation** of `n` cells, `n` above zero, makes a new block of `n`
   cells that hold poison, or gives the word of zero and no block. **A free** takes a whole block. A load or a store
   in a block that was freed is stuck.
@@ -1081,8 +1087,9 @@ Any part loads; the part 1 stores. `†l…n` is the right to free the block of
 `n` cells at `l`. `machine.v` builds five things on them:
 
 - `cell l q w` is `l ↦{q} w` with a mark that never goes: the cell is inside
-  an allocation, whose first cell and length the mark names. `cells l q ws`
-  is a run of cells from `l`, one for each word of `ws`.
+  an allocation, whose first cell and length the mark names. `w` is a
+  byte. `cells l q ws` is a run of cells from `l`, one for each word of
+  `ws`.
 - `fill l q b` is the part `q` of one mark for each cell. It is ghost state
   and no state of the machine: a value that moves out of a cell leaves its
   word there. The mark is a number. 0 is a full cell. A number above 0 is an
@@ -1118,9 +1125,6 @@ Iris would be smaller, and would be thrown away at the first weak order.
 - A proposition is a `vProp`: it may depend on what the thread has seen.
   An access is such a proposition. What is put in an invariant has to be
   cut from the thread first, with `@{V}`, as `Frozen` does.
-- A cell may still hold a whole word: the cell of an `int`, which the
-  atomic instructions read and write whole, is one cell of one word (step
-  6).
 - `new` never fails and a block is never resized, so `alloc` and
   `resize_array` are small programs over it: `alloc_cells`, which may
   refuse, and `resize`, which allocates, copies and frees.
@@ -1193,10 +1197,10 @@ A type has these laws, and every lemma below holds of every `type`:
 | `Ref(T)` | `ref T`: the eight pieces of a location, at the alignment 8, whose number has the bound of `T` (`fits_at`): above zero, and a cell of `T` there ends below `2^64`. `read_ref` is `load_ref` and `write_ref` is `store_word`. |
 | `Option(Ref(T))`, the one-word shape | `option_ref T`: the pieces of the address, or eight zero bytes for `.None`. `read_option_ref` and `write_option_ref`. |
 | `Unaligned(T)` | `unaligned T`: `T` at the alignment 1, the same values and bytes |
-| an atomic cell | `u64`: eight cells of the machine, at the alignment 8. An atomic instruction of 8 bytes reads and writes the eight as one step (`atomics/cell.v`). `int`, one cell that holds a machine word, is no type of the library. |
+| an atomic cell | `u64`: eight cells of the machine, at the alignment 8. An atomic instruction of 8 bytes reads and writes the eight as one step (`atomics/cell.v`). |
 | `Content(T)` | `content T`: `Uninit` or `Init v` |
 | `Part` | `Qp`, the positive rationals. `part_sum` is `+`, `part_of` is `*`. |
-| `size(T)` | `ty_size T`, in bytes: a cell of the machine for each, but for `int`, one cell of one word |
+| `size(T)` | `ty_size T`, in bytes: a cell of the machine for each |
 | `align(T)`, `Aligned(T, at)` | `ty_align T`, and `aligned T l`: `ty_align T` divides `addr l` |
 | `at_cell(at, i)`, `at_offset(at, from, count)` | `at_cell T l i` and `at_offset T l from`: `l >> (i * ty_size T)`. The count of a range is in its type only. |
 | `Access(at, content, part)` | `access T l c q`: the three facts of the address `l` (`placed_at T l`: `aligned T l`, `0 < addr l`, `addr l + ty_size T < 2^64`), and the part `q` of the cells at `l` with the words the content says, of the tokens the content holds, of the marks `content_fill T c`, and of the towers `content_ghost T c` |
@@ -1209,7 +1213,7 @@ A type has these laws, and every lemma below holds of every `type`:
 | `Splits(T)` | `Splits T`: `ty_rep` is fractional in the part |
 
 An empty content says three things. `content_rep T Uninit q ws` says only
-that `ws` has the length of `T`: an empty cell holds words nobody knows.
+that `ws` has the length of `T`: an empty cell holds bytes nobody knows.
 `content_fill T Uninit` is `ty_empty T`: every cell is marked empty.
 `content_ghost T Uninit` is blank at every level. So `.Uninit` and
 `.Init(v)` are two states, two parts of one cell agree on which it is, and
@@ -1238,8 +1242,9 @@ the whole changes it.
 
 The types the lemmas are stated over:
 
-- `word A f` is one cell whose word is `f a`, with `f` injective: `int`,
-  `ref`, `option_ref`.
+- `word A f` is one cell whose word is `f a`, a byte, with `f`
+  injective. `integer`, `byte_ty`, `ref` and `option_ref` are runs of
+  bytes (`run`).
 - `erased A f` is a value with no cell. `f` is the erased value it is.
 - `record Ts` is the fields `Ts` in the order they are declared. Its words
   are the words of its fields, one after the other.
@@ -1257,14 +1262,13 @@ The types the lemmas are stated over:
 padding up to the alignment of the record, the largest of its fields'.
 `record_offsets Ts` is the list of the offsets, and a lemma on a record
 takes the offsets `os` with `os = record_offsets Ts`. The cells of padding
-are cells of the record: an access to it holds them with any words,
+are cells of the record: an access to it holds them with any bytes,
 empty in a value as in an empty record, and with no erased part. Its cut
 gives them to the shell (`pads`). The bytes of the padding are `None`. For
 an array the model fixes what the language states: element `i` is at
 `i * ty_size T`, and the array takes `n * ty_size T` cells, at the
-alignment of `T`. `ty_size` counts bytes. `int` is the one type whose
-cell holds a word. No type of the library is read as `int`: an atomic
-cell is a `u64`.
+alignment of `T`. `ty_size` counts bytes. The words of every value are
+bytes (`ty_rep_byte`), so a store of a value is a store of bytes.
 
 ## The form of a statement
 
@@ -1534,7 +1538,7 @@ A stuck thread is undefined behaviour. On this machine it is:
   never written is used;
 - an operator on words it is not defined on.
 
-A cell that a value moved out of still holds its word, so the machine does
+A cell that a value moved out of still holds its byte, so the machine does
 not see that it is empty. That no program reads such a cell is what the
 logic says: `read` and `move_out` ask a full content, and no lemma gives one
 for a cell that is empty.
@@ -1947,12 +1951,14 @@ word. So a state and a result of several words go through memory, as the
 C ABI passes a large struct. The backend lowers `spawn` and `join` per
 state and result, so `spawn ns nr` and `join ns nr` are programs for a
 state of `ns` words and a result of `nr` words. A word of either is any
-word, `any`.
+byte, `any`: an address in the state is its eight pieces (`store_state`,
+`load_state`).
 
 - The caller of `spawn` writes the state in cells it holds and gives their
   address, as C passes a struct by value. `spawn` asks the allocator for
-  one block of `1 + ns + nr` cells: a flag, the state, and the place of the
-  result (`lang.md` section 5). Where the allocator refuses, `spawn` gives
+  one block of `8 + ns + nr` cells, at an address that 8 divides: a flag,
+  which is a `u64`, the state, and the place of the result (`lang.md`
+  section 5). Where the allocator refuses, `spawn` gives
   the zero. Else it stores 0 in the flag, copies the state into the block,
   and forks a thread. That thread runs the function on the address of the
   state and the address of the place of the result, and then stores 1 in

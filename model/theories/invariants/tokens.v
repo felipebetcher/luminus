@@ -26,9 +26,9 @@ From iris.prelude Require Import options.
 
 (** * Codes of types *)
 
-(** The types whose access a content may hold: a word, an integer of [k]
-    bytes, and an array. A value of the type is a value of [tcar], which no
-    logic is in. *)
+(** The types whose access a content may hold: a word of one cell, an
+    integer of [k] bytes, and an array. A value of the type is a value of
+    [tcar], which no logic is in. *)
 Inductive tcode : Type :=
   | CWord (A : Type) (f : A → val) (Hf : Inj (=) (=) f)
   | CInteger (signed : bool) (k : nat) (Hk : is_align k)
@@ -41,8 +41,7 @@ Fixpoint tcar (T : tcode) : Type :=
   | CArray T _ => list (option (tcar T))
   end.
 
-Definition CInt : tcode := CWord Z (λ z, #z) int_inj.
-Definition CRef : tcode := CWord loc (λ l, #l) ref_inj.
+Definition CU8 : tcode := CInteger false 1 is_align_1.
 Definition CU64 : tcode := CInteger false 8 is_align_8.
 
 (** * Tokens and stamps *)
@@ -222,20 +221,19 @@ Section tokens.
     interp mask (PAtom (TAccess T l c q)) ⊣⊢ access (tinterp T) l (tcontent T c) q.
   Proof. done. Qed.
 
-  Lemma access_int_code l (z : Z) q :
-    interp mask (PAtom (TAccess CInt l (Some z) q)) ⊣⊢ access int l (Init z) q.
-  Proof. done. Qed.
-
   Lemma access_u64_code l (z : Z) q :
     interp mask (PAtom (TAccess CU64 l (Some z) q)) ⊣⊢ access u64 l (Init z) q.
   Proof. done. Qed.
 
-  (** The whole access to a cell of an integer is the cell of the machine.
-      This is where a cell becomes an atomic cell: the mark of its block
-      and its flag are dropped, and it is not freed after. *)
-  Lemma access_int_own l (z : Z) : access int l (Init z) 1 ⊢ l ↦ #z.
+  (** The whole access to a [u8] is the cell of the machine, which holds
+      its number. This is where a cell becomes an atomic cell of one byte:
+      the mark of its block and its flag are dropped, and it is not freed
+      after. *)
+  Lemma access_u8_own l (z : Z) : access u8 l (Init z) 1 ⊢ l ↦ #z.
   Proof.
-    iIntros "[_ [(%ws & Hl & %Hw) _]]". simplify_eq/=. rewrite cells_singleton.
-    iDestruct "Hl" as "[$ _]".
+    iIntros "[_ [(%ws & Hl & [%Hz ->]) _]]".
+    rewrite /= /num_bytes /= cells_singleton. iDestruct "Hl" as "[Hl _]".
+    rewrite /byte_of Z.pow_0_r Z.div_1_r Z.mod_small; [done|].
+    rewrite /in_width /= in Hz. lia.
   Qed.
 End tokens.

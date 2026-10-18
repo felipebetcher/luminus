@@ -315,7 +315,7 @@ Qed.
 (* A store. With [sco] it is at [SeqCst], its write is above what [𝓢0] holds
    of the cell, and the view of all the threads holds the write. *)
 Lemma AtomicSeen_writeX_sc
-  (sco : bool) (𝓢0 : view) l γ ζ' ζ (m : AtomicMode) q (tx tx' : time) o tid (Vrel : view) V Vb v' E :
+  (sco : bool) (𝓢0 : view) l γ ζ' ζ (m : AtomicMode) q (tx tx' : time) o tid (Vrel : view) V Vb v' E (BYTE : is_byte_val v') :
   Relaxed ⊑ o →
   (sco → o = SeqCst) →
   ↑histN ⊆ E →
@@ -363,7 +363,7 @@ Proof.
 
   iApply iwp_fupd.
   iApply (base_lifting.iwp_write_atomic_sc sco 𝓢0 with "[$sV $HC $NA $AW $SC]");
-    [done| | |done|done|done|..].
+    [done|done| | |done|done|done|..].
   { apply (absHist_alloc_local_mono _ _ C' C ζ' ζ Va); [done..|].
     by eapply alloc_local_mono. }
   { eapply na_local_mono; [..|eauto]; [done|solve_lat]. }
@@ -505,7 +505,7 @@ Proof.
 Qed.
 
 Lemma AtomicSeen_writeX
-  l γ ζ' ζ (m : AtomicMode) q (tx tx' : time) o tid (Vrel : view) V Vb v' E :
+  l γ ζ' ζ (m : AtomicMode) q (tx tx' : time) o tid (Vrel : view) V Vb v' E (BYTE : is_byte_val v') :
   Relaxed ⊑ o →
   ↑histN ⊆ E →
   {{{ l sn⊒{γ} ζ' ∗ ⎡ own_writer γ m q ζ' tx' ⎤ ∗
@@ -528,13 +528,13 @@ Lemma AtomicSeen_writeX
 Proof.
   iIntros (RLX SUB Φ) "(SR & W & Pts & sV & HV) Post".
   iApply (AtomicSeen_writeX_sc false ∅ with "[$SR $W $Pts $sV $HV]");
-    [done|by intros []|done|done|].
+    [done|done|by intros []|done|done|].
   iIntros "!>" (t' V' V'') "(%F & sV & _ & H)". iApply "Post". iFrame "sV H".
   iPureIntro. destruct F as (?&?&_&?). done.
 Qed.
 
 Lemma AtomicSeen_write
-  l γ ζ' ζ (m : AtomicMode) q (tx' : time) o tid (Vrel : view) V Vb v' E :
+  l γ ζ' ζ (m : AtomicMode) q (tx' : time) o tid (Vrel : view) V Vb v' E (BYTE : is_byte_val v') :
   Relaxed ⊑ o →
   ↑histN ⊆ E →
   {{{ l sn⊒{γ} ζ' ∗ ⎡ own_writer γ m q ζ' tx' ⎤ ∗
@@ -562,7 +562,7 @@ Proof.
 Qed.
 
 Lemma AtomicSeen_write_vj
-  l γ ζ' ζ (m : AtomicMode) q (tx' : time) o tid (Vrel : view) V Vb v' E :
+  l γ ζ' ζ (m : AtomicMode) q (tx' : time) o tid (Vrel : view) V Vb v' E (BYTE : is_byte_val v') :
   Relaxed ⊑ o →
   ↑histN ⊆ E →
   {{{ l sn⊒{γ} ζ' ∗ ⎡ own_writer γ m q ζ' tx' ⎤ ∗
@@ -598,7 +598,7 @@ Proof.
 Qed.
 
 (** AtomicSeen write concurrent *)
-Lemma AtomicSeen_concurrent_writeX l γ ζ' t ζ o tid (Vrel : view) V Vb v' E :
+Lemma AtomicSeen_concurrent_writeX l γ ζ' t ζ o tid (Vrel : view) V Vb v' E (BYTE : is_byte_val v') :
   Relaxed ⊑ o →
   ↑histN ⊆ E →
   {{{ l sn⊒{γ} ζ' ∗ @{Vb} l atX↦{γ,t} ζ ∗ ⊒V ∗
@@ -621,7 +621,7 @@ Proof.
   iApply ("Post" $! t' V' V''). by iFrame "∗#".
 Qed.
 
-Lemma AtomicSeen_concurrent_write l γ ζ' ζ o tid (Vrel : view) V Vb v' E :
+Lemma AtomicSeen_concurrent_write l γ ζ' ζ o tid (Vrel : view) V Vb v' E (BYTE : is_byte_val v') :
   Relaxed ⊑ o →
   ↑histN ⊆ E →
   {{{ l sn⊒{γ} ζ' ∗ @{Vb} l at↦{γ} ζ ∗ ⊒V ∗
@@ -644,7 +644,7 @@ Proof.
 Qed.
 
 (** AtomicCASer concurrent write *)
-Lemma AtomicCASer_write l γ q ζ' ζ o tid (Vrel : view) V Vb v' E :
+Lemma AtomicCASer_write l γ q ζ' ζ o tid (Vrel : view) V Vb v' E (BYTE : is_byte_val v') :
   Relaxed ⊑ o →
   ↑histN ⊆ E →
   {{{ l cas⊒{γ,q} ζ' ∗ @{Vb} l cas↦{γ} ζ ∗ ⊒V ∗
@@ -673,7 +673,7 @@ Proof.
 Qed.
 
 (* SW writes *)
-Lemma AtomicSWriter_writeX l γ tx ζ o tid (Vrel : view) V Vb v' E :
+Lemma AtomicSWriter_writeX l γ tx ζ o tid (Vrel : view) V Vb v' E (BYTE : is_byte_val v') :
   Relaxed ⊑ o →
   ↑histN ⊆ E →
   {{{ l sw⊒{γ} ζ ∗ @{Vb} l swX↦{γ,tx} ζ ∗ ⊒V ∗
@@ -714,7 +714,7 @@ Proof.
     intros t0 [vV0 Eq0]. case (decide (t0 = t')) => [->//|?].
     rewrite lookup_insert_ne // in Eq0. apply Pos.lt_le_incl, MAX'. by eexists.
 Qed.
-Lemma AtomicSWriter_write l γ ζ o tid (Vrel : view) V Vb v' E :
+Lemma AtomicSWriter_write l γ ζ o tid (Vrel : view) V Vb v' E (BYTE : is_byte_val v') :
   Relaxed ⊑ o →
   ↑histN ⊆ E →
   {{{ l sw⊒{γ} ζ ∗ @{Vb} l sw↦{γ} ζ ∗ ⊒V ∗
@@ -736,7 +736,7 @@ Proof.
   iFrame "sV' SS'". iExists _. iFrame.
 Qed.
 
-Lemma AtomicSWriter_write_resource l γ ζ o tid (Vrel : view) V Vb v' P E :
+Lemma AtomicSWriter_write_resource l γ ζ o tid (Vrel : view) V Vb v' P E (BYTE : is_byte_val v') :
   Relaxed ⊑ o →
   ↑histN ⊆ E →
   {{{ l sw⊒{γ} ζ ∗ @{Vb} l sw↦{γ} ζ ∗ ⊒V ∗
@@ -773,7 +773,7 @@ Proof.
   - rewrite decide_False // in HV''. destruct HV''. by iFrame.
 Qed.
 
-Lemma AtomicSWriter_release_write l γ ζ tid V Vb v' P E :
+Lemma AtomicSWriter_release_write l γ ζ tid V Vb v' P E (BYTE : is_byte_val v') :
   ↑histN ⊆ E →
   {{{ l sw⊒{γ} ζ ∗ @{Vb} l sw↦{γ} ζ ∗ P ∗ ⊒V }}}
     #l <-ʳᵉˡ v' @ tid; E
@@ -784,13 +784,13 @@ Lemma AtomicSWriter_release_write l γ ζ tid V Vb v' P E :
 Proof.
   iIntros (SUB Φ) "(SW & Pts & P & LeV) Post".
   iApply (AtomicSWriter_write_resource _ _ _ _ _ ∅ with "[$SW $Pts P $LeV]");
-    [done|done|iExact "P"|..].
+    [done|done|done|iExact "P"|..].
   iIntros "!>" (t' V' V'') "(F & SV' & P & SW & Pts)".
   iApply ("Post" $! t' V''). simpl.
   iDestruct "F" as %(F1 & F2 & ? & ? & <-). by iFrame.
 Qed.
 
-Corollary AtomicSWriter_release_write_cur l γ ζ tid v' P E :
+Corollary AtomicSWriter_release_write_cur l γ ζ tid v' P E (BYTE : is_byte_val v') :
   ↑histN ⊆ E →
   {{{ l sw⊒{γ} ζ ∗ l sw↦{γ} ζ ∗ P }}}
     #l <-ʳᵉˡ v' @ tid; E
@@ -802,7 +802,7 @@ Proof.
   iIntros (SUB Φ) "(SW & Pt & P) Post".
   iDestruct (view_at_intro with "Pt") as (V) "[#SeenV Pt]".
   iApply (AtomicSWriter_release_write _ _ _ _ _ _ _ P with "[-Post]");
-    [done|by iFrame|].
+    [done|done|by iFrame|].
   iIntros "!>" (t' V') "(%MAX & #SeenV' & [P SW'] & Pt)".
   iApply ("Post" $! t' V'). iFrame "SeenV' P".
   iSplit. { iPureIntro. intros. by apply MAX. }
@@ -811,7 +811,7 @@ Proof.
   iApply monPred_in_view_op. by iFrame "#".
 Qed.
 
-Lemma AtomicSWriter_relaxed_write l γ ζ tid (Vrel : view) V Vb v' P E :
+Lemma AtomicSWriter_relaxed_write l γ ζ tid (Vrel : view) V Vb v' P E (BYTE : is_byte_val v') :
   ↑histN ⊆ E →
   {{{ l sw⊒{γ} ζ ∗ @{Vb} l sw↦{γ} ζ ∗ ⊒V ∗ @{Vrel} P ∗ △{tid} ⊒Vrel }}}
     #l <-ʳˡˣ v' @ tid; E
@@ -824,7 +824,7 @@ Lemma AtomicSWriter_relaxed_write l γ ζ tid (Vrel : view) V Vb v' P E :
 Proof.
   iIntros (SUB Φ) "(SW & Pts & LeV & Prel) Post".
   iApply (AtomicSWriter_write_resource with "[$SW $Pts Prel $LeV]");
-    [done|done|iExact "Prel"|..]. simpl. by iFrame.
+    [done|done|done|iExact "Prel"|..]. simpl. by iFrame.
 Qed.
 
 (** * AtomicSeen CAS *)
@@ -834,7 +834,7 @@ Qed.
    holds the write. *)
 Lemma AtomicSeen_CASX_later_sc
   (sco : bool) (𝓢0 : view) l γ ζ' ζ tx orf or ow (vr : lit) (vw : val) (Vrel : view) (bl : bool) V Vb mo
-  tid E E' Er (El: loc → coPset) (Φ : val → vProp) :
+  tid E E' Er (El: loc → coPset) (Φ : val → vProp) (BYTE : is_byte_val vw) :
   Relaxed ⊑ orf → Relaxed ⊑ or → Relaxed ⊑ ow →
   (sco → orf = SeqCst ∧ or = SeqCst ∧ ow = SeqCst) →
   ↑histN ⊆ E → ↑histN ⊆ Er → (∀ l', ↑histN ⊆ El l') →
@@ -1244,7 +1244,7 @@ Qed.
 
 Lemma AtomicSeen_CASX_later
   l γ ζ' ζ tx orf or ow (vr : lit) (vw : val) (Vrel : view) (bl : bool) V Vb mo
-  tid E E' Er (El: loc → coPset) (Φ : val → vProp) :
+  tid E E' Er (El: loc → coPset) (Φ : val → vProp) (BYTE : is_byte_val vw) :
   Relaxed ⊑ orf → Relaxed ⊑ or → Relaxed ⊑ ow →
   ↑histN ⊆ E → ↑histN ⊆ Er → (∀ l', ↑histN ⊆ El l') →
   (∀ t v, no_earlier_time ζ' t → fst <$> ζ !! t = Some v →
@@ -1310,7 +1310,7 @@ Proof.
   intros ORF OR OW SUB SubEr SubEl COMP Wv.
   iIntros "SN P sV sR Post".
   iApply (AtomicSeen_CASX_later_sc false ∅ _ _ _ _ _ _ _ _ _ _ _ bl _ _ _ _ _ E' Er El
-            with "SN P sV sR [//]"); [done|done|done|by intros []|done..|].
+            with "SN P sV sR [//]"); [done|done|done|done|by intros []|done..|].
   iIntros (b t' v' Vr Vw V'' ζ'' ζn F).
   iDestruct ("Post" $! b t' v' Vr Vw V'' ζ'' ζn with "[%]") as (Pr) "(Pr & HPr & Post)".
   { by destruct F as [_ F]. }
@@ -1321,7 +1321,7 @@ Proof.
 Qed.
 
 Lemma AtomicSeen_CASX'
-  l γ ζ' ζ tx orf or ow (vr : lit) (vw : val) tid (Vrel : view) Pr V Vb mo E :
+  l γ ζ' ζ tx orf or ow (vr : lit) (vw : val) tid (Vrel : view) Pr V Vb mo E (BYTE : is_byte_val vw) :
   Relaxed ⊑ orf → Relaxed ⊑ or → Relaxed ⊑ ow →
   ↑histN ⊆ E →
   (∀ t v, no_earlier_time ζ' t → fst <$> ζ !! t = Some v →
@@ -1371,7 +1371,7 @@ Lemma AtomicSeen_CASX'
 Proof.
   iIntros (ORF OR OW SUB COMP Wv Φ) "(SR & Pts & sV & HRel & Pr & #PrP) Post".
   iApply (AtomicSeen_CASX_later _ _ _ _ _ _ _ _ _ _ _ false _ _ _ _ _ E E (λ _, E)
-              _ ORF OR OW SUB SUB with "SR Pts sV HRel"); [done|done|..].
+              _ BYTE ORF OR OW SUB SUB with "SR Pts sV HRel"); [done|done|..].
   iIntros (b t' v' Vr Vw V'' ζ'' ζn F). iExists Pr. iFrame "Pr".
   iSplitR.
   { iIntros "!>". destruct b; [|by destruct vr]. destruct vr; [done| |done..].
@@ -1392,7 +1392,7 @@ Proof.
 Qed.
 
 Lemma AtomicSeen_CASX
-  l γ ζ' ζ tx orf or ow (vr : lit) (vw : val) tid (Vrel : view) Pr V Vb E :
+  l γ ζ' ζ tx orf or ow (vr : lit) (vw : val) tid (Vrel : view) Pr V Vb E (BYTE : is_byte_val vw) :
   Relaxed ⊑ orf → Relaxed ⊑ or → Relaxed ⊑ ow →
   ↑histN ⊆ E →
   (∀ t v, no_earlier_time ζ' t → fst <$> ζ !! t = Some v →
@@ -1446,7 +1446,7 @@ Proof.
 Qed.
 
 Lemma AtomicSeen_CAS
-  l γ ζ' ζ orf or ow (vr : lit) (vw : val) tid (Vrel : view) Pr V Vb E :
+  l γ ζ' ζ orf or ow (vr : lit) (vw : val) tid (Vrel : view) Pr V Vb E (BYTE : is_byte_val vw) :
   Relaxed ⊑ orf → Relaxed ⊑ or → Relaxed ⊑ ow →
   ↑histN ⊆ E →
   (∀ t v, no_earlier_time ζ' t → fst <$> ζ !! t = Some v →
@@ -1498,7 +1498,7 @@ Qed.
 
 (* AtomicCASer CAS *)
 Lemma AtomicCASer_CAS
-  l γ q ζ' ζ orf or ow (vr : lit) (vw : val) Pr tid (Vrel : view) V Vb E :
+  l γ q ζ' ζ orf or ow (vr : lit) (vw : val) Pr tid (Vrel : view) V Vb E (BYTE : is_byte_val vw) :
   Relaxed ⊑ orf → Relaxed ⊑ or → Relaxed ⊑ ow →
   ↑histN ⊆ E →
   (∀ t v, no_earlier_time ζ' t → fst <$> ζ !! t = Some v →
@@ -1552,7 +1552,7 @@ Proof.
 Qed.
 
 Lemma AtomicCASer_CAS_int
-  l γ q ζ' ζ orf or ow (vr : Z) (vw : val) tid (Vrel : view) V Vb E :
+  l γ q ζ' ζ orf or ow (vr : Z) (vw : val) tid (Vrel : view) V Vb E (BYTE : is_byte_val vw) :
   Relaxed ⊑ orf → Relaxed ⊑ or → Relaxed ⊑ ow →
   ↑histN ⊆ E →
   (∀ t v, no_earlier_time ζ' t → fst <$> ζ !! t = Some v →
@@ -1593,7 +1593,7 @@ Proof.
 Qed.
 
 Lemma AtomicCASer_CAS_live_loc
-  l γ q ζ' ζ orf or ow (lr : loc) (vw : val) Pr tid (Vrel : view) V Vb E :
+  l γ q ζ' ζ orf or ow (lr : loc) (vw : val) Pr tid (Vrel : view) V Vb E (BYTE : is_byte_val vw) :
   Relaxed ⊑ orf → Relaxed ⊑ or → Relaxed ⊑ ow →
   ↑histN ⊆ E →
   (∀ t v, no_earlier_time ζ' t → fst <$> ζ !! t = Some v →
@@ -1636,7 +1636,7 @@ Qed.
 
 (* AtomicSeen Concurrent CAS *)
 Lemma AtomicSeen_CON_CAS
-  l γ ζ' ζ orf or ow (vr : lit) (vw : val) tid (Vrel : view) Pr V Vb E :
+  l γ ζ' ζ orf or ow (vr : lit) (vw : val) tid (Vrel : view) Pr V Vb E (BYTE : is_byte_val vw) :
   Relaxed ⊑ orf → Relaxed ⊑ or → Relaxed ⊑ ow →
   ↑histN ⊆ E →
   (∀ t v, no_earlier_time ζ' t → fst <$> ζ !! t = Some v →
@@ -1688,7 +1688,7 @@ Proof.
 Qed.
 
 Lemma AtomicSeen_CON_CAS_int
-  l γ ζ' ζ orf or ow (vr : Z) (vw : val) tid (Vrel : view) V Vb E :
+  l γ ζ' ζ orf or ow (vr : Z) (vw : val) tid (Vrel : view) V Vb E (BYTE : is_byte_val vw) :
   Relaxed ⊑ orf → Relaxed ⊑ or → Relaxed ⊑ ow →
   ↑histN ⊆ E →
   (∀ t v, no_earlier_time ζ' t → fst <$> ζ !! t = Some v →
@@ -1731,7 +1731,7 @@ Qed.
 
 (* CAS on locs values *)
 Lemma AtomicSeen_CON_CAS_live_loc
-  l γ ζ' ζ orf or ow (lr : loc) (vw : val) Pr tid (Vrel : view) V Vb E :
+  l γ ζ' ζ orf or ow (lr : loc) (vw : val) Pr tid (Vrel : view) V Vb E (BYTE : is_byte_val vw) :
   Relaxed ⊑ orf → Relaxed ⊑ or → Relaxed ⊑ ow →
   ↑histN ⊆ E →
   (∀ t v, no_earlier_time ζ' t → fst <$> ζ !! t = Some v →
@@ -1775,7 +1775,7 @@ Qed.
 
 (** Atomic shared Single-Writer CAS *)
 Lemma AtomicSWriter_CAS
-  l γ ζ' ζc ζ orf or ow (vr : lit) (vw : val) Pr tid (Vrel : view) V Vb Vc E :
+  l γ ζ' ζc ζ orf or ow (vr : lit) (vw : val) Pr tid (Vrel : view) V Vb Vc E (BYTE : is_byte_val vw) :
   Relaxed ⊑ orf → Relaxed ⊑ or → Relaxed ⊑ ow →
   ↑histN ⊆ E →
   (∀ t v, no_earlier_time ζ' t → fst <$> ζ !! t = Some v →
@@ -1830,7 +1830,7 @@ Proof.
 Qed.
 
 Lemma AtomicSWriter_CAS_int
-  l γ ζ' ζc ζ orf or ow (vr : Z) (vw : val) tid (Vrel : view) V Vb Vc E :
+  l γ ζ' ζc ζ orf or ow (vr : Z) (vw : val) tid (Vrel : view) V Vb Vc E (BYTE : is_byte_val vw) :
   Relaxed ⊑ orf → Relaxed ⊑ or → Relaxed ⊑ ow →
   ↑histN ⊆ E →
   (∀ t v, no_earlier_time ζ' t → fst <$> ζ !! t = Some v →
@@ -1873,7 +1873,7 @@ Proof.
 Qed.
 
 Lemma AtomicSWriter_CAS_live_loc
-  l γ ζ' ζc ζ orf or ow (lr : loc) (vw : val) Pr tid (Vrel : view) V Vb Vc E :
+  l γ ζ' ζc ζ orf or ow (lr : loc) (vw : val) Pr tid (Vrel : view) V Vb Vc E (BYTE : is_byte_val vw) :
   Relaxed ⊑ orf → Relaxed ⊑ or → Relaxed ⊑ ow →
   ↑histN ⊆ E →
   (∀ t v, no_earlier_time ζ' t → fst <$> ζ !! t = Some v →
@@ -1924,7 +1924,7 @@ Qed.
    holds of the cell, and the view of all the threads holds the write. *)
 Lemma AtomicSeen_RMWX_later_sc
   (sco : bool) (𝓢0 : view) l γ ζ' ζ tx op (zw : Z) or ow (Vrel : view) V Vb mo
-  tid E E' (Φ : val → vProp) :
+  tid E E' (Φ : val → vProp) (BYTE : ∀ zo zn, rmw_eval op zo zw = Some zn → 0 ≤ zn < 256) :
   Relaxed ⊑ or → Relaxed ⊑ ow →
   (sco → or = SeqCst ∧ ow = SeqCst) →
   ↑histN ⊆ E →
@@ -2238,7 +2238,7 @@ Qed.
 
 Lemma AtomicSeen_RMWX_later
   l γ ζ' ζ tx op (zw : Z) or ow (Vrel : view) V Vb mo
-  tid E E' (Φ : val → vProp) :
+  tid E E' (Φ : val → vProp) (BYTE : ∀ zo zn, rmw_eval op zo zw = Some zn → 0 ≤ zn < 256) :
   Relaxed ⊑ or → Relaxed ⊑ ow →
   ↑histN ⊆ E →
   (∀ z, is_Some (rmw_eval op z zw)) →
@@ -2277,7 +2277,7 @@ Proof.
   intros OR OW SUB OP INT Wv.
   iIntros "SN P sV sR Post".
   iApply (AtomicSeen_RMWX_later_sc false ∅ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ E'
-            with "SN P sV sR [//]"); [done|done|by intros []|done..|].
+            with "SN P sV sR [//]"); [done|done|done|by intros []|done..|].
   iIntros (t' zo zn Vr Vw V'' ζ'' ζn F) "H1".
   iMod ("Post" $! t' zo zn Vr Vw V'' ζ'' ζn with "[%] H1") as "Post".
   { by destruct F as [_ F]. }
@@ -2286,7 +2286,7 @@ Qed.
 
 (** The update in place of a cell that any thread writes. *)
 Lemma AtomicSeen_CON_RMW
-  l γ ζ' ζ op (zw : Z) or ow tid (Vrel : view) V Vb E :
+  l γ ζ' ζ op (zw : Z) or ow tid (Vrel : view) V Vb E (BYTE : ∀ zo zn, rmw_eval op zo zw = Some zn → 0 ≤ zn < 256) :
   Relaxed ⊑ or → Relaxed ⊑ ow →
   ↑histN ⊆ E →
   (∀ z, is_Some (rmw_eval op z zw)) →
@@ -2350,7 +2350,7 @@ Proof.
   iPureIntro. destruct F as (?&?&?&?&?&SCF). do 5 (split; [done|]). by apply SCF.
 Qed.
 
-Lemma AtomicSeen_concurrent_write_sc (𝓢0 : view) l γ ζ' ζ tid V Vb v' E :
+Lemma AtomicSeen_concurrent_write_sc (𝓢0 : view) l γ ζ' ζ tid V Vb v' E (BYTE : is_byte_val v') :
   ↑histN ⊆ E →
   {{{ l sn⊒{γ} ζ' ∗ @{Vb} l at↦{γ} ζ ∗ ⊒V ∗ ⎡ sc_view 𝓢0 ⎤ }}}
     Write SeqCst #l v' @ tid; E
@@ -2376,7 +2376,7 @@ Proof.
 Qed.
 
 Lemma AtomicSeen_CON_CAS_int_sc
-  (𝓢0 : view) l γ ζ' ζ (vr : Z) (vw : val) tid V Vb E :
+  (𝓢0 : view) l γ ζ' ζ (vr : Z) (vw : val) tid V Vb E (BYTE : is_byte_val vw) :
   ↑histN ⊆ E →
   (∀ t v, no_earlier_time ζ' t → fst <$> ζ !! t = Some v →
             ∃ vl : lit, v = #vl ∧ lit_comparable vr vl) →
@@ -2427,7 +2427,7 @@ Proof.
 Qed.
 
 Lemma AtomicSeen_CON_RMW_sc
-  (𝓢0 : view) l γ ζ' ζ op (zw : Z) tid V Vb E :
+  (𝓢0 : view) l γ ζ' ζ op (zw : Z) tid V Vb E (BYTE : ∀ zo zn, rmw_eval op zo zw = Some zn → 0 ≤ zn < 256) :
   ↑histN ⊆ E →
   (∀ z, is_Some (rmw_eval op z zw)) →
   (∀ t v, no_earlier_time ζ' t → fst <$> ζ !! t = Some v → ∃ z : Z, v = #z) →

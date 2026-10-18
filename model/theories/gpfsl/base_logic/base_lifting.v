@@ -806,6 +806,7 @@ Proof.
 Qed.
 
 Lemma write_base_reducible l (v : val) o C rs ws σ 𝓥:
+  is_byte_val v →
   alloc_local l C 𝓥.(cur) →
   na_local l rs 𝓥.(cur) →
   (o = NonAtomic → ∃ t m, C = {[t := m]}) →
@@ -815,7 +816,7 @@ Lemma write_base_reducible l (v : val) o C rs ws σ 𝓥:
         ⌜atr_local l rsa 𝓥.(cur) ∧ atw_local l ws 𝓥.(cur)⌝) -∗
   ⌜base_reducible (Write o #l v at 𝓥)%E σ⌝.
 Proof.
-  iIntros (ALLOC NA NASGL) "seen Hσ hist na ag at".
+  iIntros (BYTE ALLOC NA NASGL) "seen Hσ hist na ag at".
   iDestruct (hist_ctx_hist_allocated with "Hσ hist") as %MALLOC.
   iDestruct (hist_ctx_hist_cut with "Hσ hist") as %[Vc [LE [ta [Eqta [? _]]]]].
   iDestruct (hist_ctx_seen_wf with "Hσ seen") as %(WF & HC).
@@ -830,7 +831,7 @@ Proof.
   iPureIntro. subst C. have ALLOC2 := ALLOC.
   destruct ALLOC as [t' [m' [[Eqm' Le']%cell_cut_lookup_Some [_ SEEN]]]].
   destruct (write_base_step l v v o σ 𝓥) as [σ2 [𝓥2 STEP]];
-    [done|apply WF|apply WF|exact MALLOC| |by rewrite to_of_val|..].
+    [done|apply WF|apply WF|exact MALLOC| |by rewrite to_of_val|done|..].
   - do 2 eexists. by rewrite memory_lookup_cell.
   - by rewrite Eqna.
   - specialize (LE l). apply view_sqsubseteq in LE as [LE1 LE2].
@@ -845,6 +846,7 @@ Qed.
    above what [𝓢0] holds of the cell, and the view of all the threads holds
    the write. *)
 Lemma iwp_write_sc (sco : bool) 𝓢0 l (v: val) C Va rs ws o E 𝓥:
+  is_byte_val v →
   alloc_local l C 𝓥.(cur) → na_local l rs 𝓥.(cur) →
   (if decide (Relaxed ⊑ o) then atw_local l ws Va else atw_local l ws 𝓥.(cur)) →
   (o = NonAtomic → ∃ t m, C = {[t := m]}) →
@@ -870,7 +872,7 @@ Lemma iwp_write_sc (sco : bool) 𝓢0 l (v: val) C Va rs ws o E 𝓥:
             ∧ 𝓥.(cur) ≠ 𝓥'.(cur)
             ∧ write_helper 𝓥 o l t ∅ m.(mrel) 𝓥'⌝ }}}.
 Proof.
-  iIntros (ALLOC NA AT NASGL SCO SUB Φ) "(>seen & >hist & na & aw & ar & SC) HΦ".
+  iIntros (BYTE ALLOC NA AT NASGL SCO SUB Φ) "(>seen & >hist & na & aw & ar & SC) HΦ".
   iApply wp_lift_atomic_mem_step_no_fork; first auto.
   iIntros (σ1 ? κ κs ?) "[Hσ Htime]".
   (* accessing hist_ctx *)
@@ -900,7 +902,7 @@ Proof.
   { split; [done|]. split; last split; last split;
         [..|done|split]; [..|by inversion DRFPost|by inversion DRFPost|done].
     assert (DRF: drf_pre σ1.(na) 𝓥 σ1.(mem) (event.Write l v o)).
-    { eapply (DRFPre _ _ []); eauto. constructor. by apply to_of_val. }
+    { eapply (DRFPre _ _ []); eauto. constructor; [by apply to_of_val|done]. }
     by inversion DRF. }
   (* The stamp of the write is that of the message of the step. *)
   have Eqt' : 𝑚.(mto) = t'.
@@ -937,6 +939,7 @@ Proof.
 Qed.
 
 Lemma iwp_write l (v: val) C Va rs ws o E 𝓥:
+  is_byte_val v →
   alloc_local l C 𝓥.(cur) → na_local l rs 𝓥.(cur) →
   (if decide (Relaxed ⊑ o) then atw_local l ws Va else atw_local l ws 𝓥.(cur)) →
   (o = NonAtomic → ∃ t m, C = {[t := m]}) → ↑histN ⊆ E →
@@ -958,22 +961,22 @@ Lemma iwp_write l (v: val) C Va rs ws o E 𝓥:
             ∧ 𝓥.(cur) ≠ 𝓥'.(cur)
             ∧ write_helper 𝓥 o l t ∅ m.(mrel) 𝓥'⌝ }}}.
 Proof.
-  iIntros (ALLOC NA AT NASGL SUB Φ) "(seen & hist & na & aw & ar) HΦ".
+  iIntros (BYTE ALLOC NA AT NASGL SUB Φ) "(seen & hist & na & aw & ar) HΦ".
   iApply (iwp_write_sc false ∅ with "[$seen $hist $na $aw $ar //]");
-    [done|done|done|done|by intros []|done|].
+    [done|done|done|done|done|by intros []|done|].
   iIntros "!>" (𝓥' C' t) "(s & h & n & a & _ & %F)". iApply "HΦ". iFrame.
   iPureIntro. destruct F as (?&?&?&_&?). done.
 Qed.
 
 Lemma iwp_write_non_atomic l v E 𝓥 :
-  ↑histN ⊆ E →
+  is_byte_val v → ↑histN ⊆ E →
   {{{ ▷ seen 𝓥 ∗ (▷ l ↦ ?) 𝓥.(cur) }}} #l <- v at 𝓥 @ E
   {{{ 𝓥', RET #☠ at 𝓥'; ⌜𝓥 ⊑ 𝓥'⌝ ∗ seen 𝓥' ∗ (l ↦ v) 𝓥'.(cur) }}}.
 Proof.
-  iIntros (? Φ) "[>seen >hist] HΦ". rewrite own_loc_eq.
+  iIntros (? ? Φ) "[>seen >hist] HΦ". rewrite own_loc_eq.
   iDestruct "hist" as (t ?? rsn ws GH AL ARL AWL (Vna & NAL & LeVna)) "(hist & at & aw & na)".
   iApply (iwp_write _ _ _ ∅ with "[$seen $hist $na $aw at]");
-    [done|by eapply na_local_mono|done..
+    [done|done|by eapply na_local_mono|done..
     |move => _; by do 2 eexists|done|iExists _;by iFrame|].
   iIntros "!>" (𝓥' C' t') "(seen' & hist' & na & [aw ar] & %F)".
   destruct F as (Ext & WF & WF' & m & -> & FRESH & Eqv & ? & ? & WH).
@@ -991,7 +994,7 @@ Proof.
 Qed.
 
 Lemma iwp_write_atomic l (v: val) C Va rs ws o E 𝓥:
-  Relaxed ⊑ o → alloc_local l C 𝓥.(cur) → na_local l rs 𝓥.(cur) →
+  is_byte_val v → Relaxed ⊑ o → alloc_local l C 𝓥.(cur) → na_local l rs 𝓥.(cur) →
   atw_local l ws Va → ↑histN ⊆ E →
   {{{ ▷ seen 𝓥 ∗ ▷ hist l 1 C ∗ naread l 1 rs ∗ atwrite l 1 ws }}}
     Write o #l v at 𝓥 @ E
@@ -1007,9 +1010,9 @@ Lemma iwp_write_atomic l (v: val) C Va rs ws o E 𝓥:
             ∧ (¬ default ∅ m.(mrel) ⊑ 𝓥.(cur))
             ∧ write_helper 𝓥 o l t ∅ m.(mrel) 𝓥'⌝ }}}.
 Proof.
-  iIntros (RLX ALL NA AW SUB Φ) "(>s & >hist & na & aw) Post".
+  iIntros (BYTE RLX ALL NA AW SUB Φ) "(>s & >hist & na & aw) Post".
   iApply (iwp_write with "[$s $hist $na $aw]");
-    [done|done|by rewrite decide_True|by move => ?; subst o|
+    [done|done|done|by rewrite decide_True|by move => ?; subst o|
     done|by rewrite decide_True|..].
   iIntros (𝓥' C' t). rewrite !(decide_True _ _ RLX).
   iIntros "!> (s & hist & na & [aw %] & %F)". iApply "Post". iFrame.
@@ -1025,7 +1028,7 @@ Proof.
 Qed.
 
 Lemma iwp_write_atomic_sc (sco : bool) 𝓢0 l (v: val) C Va rs ws o E 𝓥:
-  Relaxed ⊑ o → alloc_local l C 𝓥.(cur) → na_local l rs 𝓥.(cur) →
+  is_byte_val v → Relaxed ⊑ o → alloc_local l C 𝓥.(cur) → na_local l rs 𝓥.(cur) →
   atw_local l ws Va → (sco → o = SeqCst) → ↑histN ⊆ E →
   {{{ ▷ seen 𝓥 ∗ ▷ hist l 1 C ∗ naread l 1 rs ∗ atwrite l 1 ws ∗
       (if sco then sc_view 𝓢0 else True) }}}
@@ -1044,9 +1047,9 @@ Lemma iwp_write_atomic_sc (sco : bool) 𝓢0 l (v: val) C Va rs ws o E 𝓥:
             ∧ (¬ default ∅ m.(mrel) ⊑ 𝓥.(cur))
             ∧ write_helper 𝓥 o l t ∅ m.(mrel) 𝓥'⌝ }}}.
 Proof.
-  iIntros (RLX ALL NA AW SCO SUB Φ) "(>s & >hist & na & aw & SC) Post".
+  iIntros (BYTE RLX ALL NA AW SCO SUB Φ) "(>s & >hist & na & aw & SC) Post".
   iApply (iwp_write_sc sco 𝓢0 with "[$s $hist $na $aw $SC]");
-    [done|done|by rewrite decide_True|by move => ?; subst o|done|
+    [done|done|done|by rewrite decide_True|by move => ?; subst o|done|
     done|by rewrite decide_True|..].
   iIntros (𝓥' C' t). rewrite !(decide_True _ _ RLX).
   iIntros "!> (s & hist & na & [aw %] & SC' & %F)". iApply "Post". iFrame.
@@ -1062,6 +1065,7 @@ Proof.
 Qed.
 
 Lemma cas_base_reducible σ l q C rs vr (vw: val) orf or ow 𝓥
+  (BYTE: is_byte_val vw)
   (ORF: Relaxed ⊑ orf) (OR: Relaxed ⊑ or) (OW: Relaxed ⊑ ow)
   (ALLOC: alloc_local l C 𝓥.(cur))
   (NA: na_local l rs 𝓥.(cur))
@@ -1110,6 +1114,7 @@ Qed.
    all the threads holds the write. *)
 Lemma iwp_cas_sc (sco : bool) 𝓢0 l vr vw orf or ow C q
   rsa rsn ws Va Vw E E' Er (El: loc → coPset) 𝓥 Φ
+  (BYTE: is_byte_val vw)
   (ORF: Relaxed ⊑ orf) (OR: Relaxed ⊑ or) (OW: Relaxed ⊑ ow)
   (SCO: sco → orf = SeqCst ∧ or = SeqCst ∧ ow = SeqCst)
   (ALL: alloc_local l C 𝓥.(cur))
@@ -1287,6 +1292,7 @@ Qed.
    could. Only a fraction of [hist] is needed in the case [vr ≠ v']. *)
 Lemma iwp_cas l vr vw orf or ow C q
   rsa rsn ws Va Vw E E' Er (El: loc → coPset) 𝓥 Φ
+  (BYTE: is_byte_val vw)
   (ORF: Relaxed ⊑ orf) (OR: Relaxed ⊑ or) (OW: Relaxed ⊑ ow)
   (ALL: alloc_local l C 𝓥.(cur))
   (ATR: atr_local l rsa Va)
@@ -1337,7 +1343,7 @@ Lemma iwp_cas l vr vw orf or ow C q
 Proof.
   iIntros "seen hist ar na aw HΦ".
   iApply (iwp_cas_sc false ∅ _ _ _ _ _ _ _ _ _ _ _ _ _ _ E' with "seen hist ar na aw [//]");
-    [done|done|done|by intros []|done..|].
+    [done|done|done|done|by intros []|done..|].
   iIntros (b tr v' 𝓥' C' t' F).
   iDestruct ("HΦ" $! b tr v' 𝓥' C' t' with "[%]") as (P) "(P & HP & HΦ)".
   { destruct F as (?&_&?). done. }
@@ -1353,6 +1359,8 @@ Lemma rmw_base_reducible σ l q C rs w op (zw : Z) or ow 𝓥
   (ALLOC: alloc_local l C 𝓥.(cur))
   (NA: na_local l rs 𝓥.(cur))
   (OP: ∀ z, is_Some (rmw_eval op z zw))
+  (BYTE: ∀ zo zn, rmw_reads w zo → rmw_at_eval w op zo zw = Some zn →
+     is_byte (LitInt zn))
   (INT: ∀ t m v, C !! t = Some m → 𝓥.(cur) !!w l ⊑ Some t →
                 memval_val_rel m.(mval) v → ∃ z : Z, v = #z ∧ rmw_reads w z) :
   seen 𝓥 -∗ hist_ctx σ -∗ hist l q C -∗ naread l 1 rs
@@ -1366,7 +1374,7 @@ Proof.
   iDestruct (hist_ctx_naread_eq with "Hσ na") as %Eqna.
   destruct (rmw_base_step l w op #zw zw or ow σ 𝓥 (global_wf_mem _ WF) HC)
     as [σ2 [𝓥2 [z STEP]]];
-    [apply WF|apply WF|exact MALLOC|done|done|done|done|done|..].
+    [apply WF|apply WF|exact MALLOC|done|done|done|done|done|done|..].
   - by rewrite Eqna.
   - specialize (LE l). apply view_sqsubseteq in LE as [LE1 LE2].
     rewrite LE1 Eqta. subst C. by eapply alloc_local_cut.
@@ -1402,6 +1410,8 @@ Lemma iwp_rmw_at_sc (sco : bool) 𝓢0 l w op (zw : Z) or ow C q
   (ATW: atw_local l ws Vw)
   (NA: na_local l rsn 𝓥.(cur))
   (OP: ∀ z, is_Some (rmw_eval op z zw))
+  (BYTE: ∀ zo zn, rmw_reads w zo → rmw_at_eval w op zo zw = Some zn →
+     is_byte (LitInt zn))
   (INT: ∀ t m v, C !! t = Some m → 𝓥.(cur) !!w l ⊑ Some t →
                 memval_val_rel m.(mval) v → ∃ z : Z, v = #z ∧ rmw_reads w z)
   (SUB: ↑histN ⊆ E) :
@@ -1508,6 +1518,7 @@ Lemma iwp_rmw_sc (sco : bool) 𝓢0 l op (zw : Z) or ow C q
   (ATW: atw_local l ws Vw)
   (NA: na_local l rsn 𝓥.(cur))
   (OP: ∀ z, is_Some (rmw_eval op z zw))
+  (BYTE: ∀ zo zn, rmw_eval op zo zw = Some zn → 0 ≤ zn < 256)
   (INT: ∀ t m v, C !! t = Some m → 𝓥.(cur) !!w l ⊑ Some t →
                 memval_val_rel m.(mval) v → ∃ z : Z, v = #z)
   (SUB: ↑histN ⊆ E) :
@@ -1541,7 +1552,8 @@ Lemma iwp_rmw_sc (sco : bool) 𝓢0 l op (zw : Z) or ow C q
 Proof.
   iIntros "seen hist ar na aw SC HΦ".
   iApply (iwp_rmw_at_sc sco 𝓢0 _ RmwWord _ _ _ _ _ _ _ _ _ _ _ _ E'
-            with "seen hist ar na aw SC"); [done..| |done|].
+            with "seen hist ar na aw SC"); [done..| | |done|].
+  { intros zo zn _ ?. by apply (BYTE zo). }
   { intros t m v ???. destruct (INT t m v) as [z ->]; [done..|]. by exists z. }
   iIntros (tr zo zn 𝓥' C' t' F) "s h ar na aw SC H2".
   iApply ("HΦ" $! tr zo zn 𝓥' C' t' with "[%] s h ar na aw SC H2").
@@ -1594,7 +1606,8 @@ Lemma iwp_rmw_byte_sc (sco : bool) 𝓢0 l op (zw : Z) or ow C q
 Proof.
   iIntros "seen hist ar na aw SC HΦ".
   iApply (iwp_rmw_at_sc sco 𝓢0 _ RmwByte _ _ _ _ _ _ _ _ _ _ _ _ E'
-            with "seen hist ar na aw SC"); [done..|].
+            with "seen hist ar na aw SC"); [done..| |done|done|].
+  { intros zo zn _ (z & _ & ->)%rmw_at_eval_byte. apply Z.mod_pos_bound. lia. }
   iIntros (tr zo zn' 𝓥' C' t' F) "s h ar na aw SC H2".
   destruct F as (?&?&(zn & ? & ->)%rmw_at_eval_byte&?&?).
   iApply ("HΦ" $! tr zo zn 𝓥' C' t' with "[%] s h ar na aw SC H2"). done.
@@ -1608,6 +1621,7 @@ Lemma iwp_rmw l op (zw : Z) or ow C q
   (ATW: atw_local l ws Vw)
   (NA: na_local l rsn 𝓥.(cur))
   (OP: ∀ z, is_Some (rmw_eval op z zw))
+  (BYTE: ∀ zo zn, rmw_eval op zo zw = Some zn → 0 ≤ zn < 256)
   (INT: ∀ t m v, C !! t = Some m → 𝓥.(cur) !!w l ⊑ Some t →
                 memval_val_rel m.(mval) v → ∃ z : Z, v = #z)
   (SUB: ↑histN ⊆ E) :

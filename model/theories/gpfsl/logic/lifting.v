@@ -300,9 +300,9 @@ Qed.
 
 (** Writes *)
 Lemma wp_write_non_atomic l v tid E:
-  ↑histN ⊆ E → {{{ l ↦ ? }}} #l <- v @ tid; E {{{ RET #☠; l ↦ v }}}.
+  is_byte_val v → ↑histN ⊆ E → {{{ l ↦ ? }}} #l <- v @ tid; E {{{ RET #☠; l ↦ v }}}.
 Proof. (* in iProp *)
-  iIntros (? Φ). apply bi.entails_wand. apply monPred_at_entails=> ?.
+  iIntros (? ? Φ). apply bi.entails_wand. apply monPred_at_entails=> ?.
   iIntros "own" (V ?) "Post". rewrite wp_eq /wp_def. iIntros (??) "H𝓥 s".
   iApply iwp_fupd. iApply (iwp_write_non_atomic with "[$s $own]"); [done..|].
   iNext. iIntros (𝓥') "(% & ? & ?)".
@@ -312,9 +312,9 @@ Proof. (* in iProp *)
 Qed.
 
 Lemma wp_write_atomic l v o tid E (HRLX: Relaxed ⊑ o) :
-  ↑histN ⊆ E → {{{ l ↦ ? }}} Write o #l v @ tid; E {{{ RET #☠; l ↦ v }}}.
+  is_byte_val v → ↑histN ⊆ E → {{{ l ↦ ? }}} Write o #l v @ tid; E {{{ RET #☠; l ↦ v }}}.
 Proof.
-  iIntros (? Φ). apply bi.entails_wand. apply monPred_at_entails=> ?.
+  iIntros (? ? Φ). apply bi.entails_wand. apply monPred_at_entails=> ?.
   iIntros "own" (? ->) "Post". iApply wp_hist_inv; [done|]. iIntros (? ->) "#HInv".
   rewrite wp_eq /wp_def. iIntros (𝓥 ->) "H𝓥 s".
   iApply iwp_fupd. rewrite own_loc_eq.
@@ -348,7 +348,7 @@ Proof.
 Qed.
 
 Lemma wp_write l v o tid E :
-  ↑histN ⊆ E → {{{ l ↦ ? }}} Write o #l v @ tid; E {{{ RET #☠; l ↦ v }}}.
+  is_byte_val v → ↑histN ⊆ E → {{{ l ↦ ? }}} Write o #l v @ tid; E {{{ RET #☠; l ↦ v }}}.
 Proof. destruct o; [by apply wp_write_non_atomic|by apply wp_write_atomic..]. Qed.
 
 (** Release fences *)

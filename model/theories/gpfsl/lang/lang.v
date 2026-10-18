@@ -247,6 +247,10 @@ Module base.
   Bind Scope val_scope with val.
   Delimit Scope val_scope with V.
 
+  (* A value that a cell holds: a byte. *)
+  Definition is_byte_val (v : val) : Prop :=
+    match v with LitV b => is_byte b | RecV _ _ _ => False end.
+
   Definition of_val (v : val) : expr :=
     match v with
     | RecV f x e => Rec f x e
@@ -539,9 +543,10 @@ Module base.
     end.
 
   (* What the form of an update reads, and what it writes. On a word it
-     reads any number and writes the result. On a byte it reads a number
-     below 256 and writes the result modulo 256: it has no step on a piece
-     or on poison, as it has none on an address. *)
+     reads any number and writes the result, and has a step only where the
+     result is a byte. On a byte it reads a number below 256 and writes the
+     result modulo 256: it has no step on a piece or on poison, as it has
+     none on an address. *)
   Definition rmw_reads (w : rmw_form) (z : Z) : Prop :=
     match w with RmwWord => True | RmwByte => 0 ≤ z < 256 end.
 
@@ -632,8 +637,10 @@ Module base.
                   (Some $ event.Read l v o)
                   (of_val vr)
                   []
+  (* A cell holds a byte: a store, a compare-and-exchange and an update in
+     place have a step only where what they write is one. *)
   | WriteS (l : loc) e v o :
-      to_val e = Some v →
+      to_val e = Some v → is_byte_val v →
       base_step M 𝓥 (Write o (Lit $ LitLoc l) e)
                   (Some $ event.Write l v o)
                   (Lit LitPoison)
@@ -659,7 +666,7 @@ Module base.
                   []
   | CasSucS (l : loc) e1 lit1 e2 v2 lito orf or ow:
       Relaxed ⊑ orf → Relaxed ⊑ or → Relaxed ⊑ ow →
-      to_val e1 = Some $ LitV lit1 → to_val e2 = Some v2 →
+      to_val e1 = Some $ LitV lit1 → to_val e2 = Some v2 → is_byte_val v2 →
       lit_eq M lit1 lito →
       (* all readable values must be comparable *)
       (∀ t m, M !! (l,t) = Some m → 𝓥.(cur) !!w l ⊑ Some t
@@ -671,7 +678,7 @@ Module base.
   | RmwS (l : loc) w op e2 (z2 zo zn : Z) or ow :
       Relaxed ⊑ or → Relaxed ⊑ ow →
       to_val e2 = Some $ LitV $ LitInt z2 →
-      rmw_at_eval w op zo z2 = Some zn →
+      rmw_at_eval w op zo z2 = Some zn → is_byte (LitInt zn) →
       (* all readable values must be integers, of the form of the update *)
       (∀ t m, M !! (l,t) = Some m → 𝓥.(cur) !!w l ⊑ Some t
           → ∃ z : Z, memval_val_rel m.(mval) (LitV $ LitInt z) ∧ rmw_reads w z) →
@@ -2071,7 +2078,7 @@ Section Progress.
     (AINV: alloc_inv σ.(mem))
     (ALLOC: allocated l σ.(mem))
     (NEMP: ∃ t, is_Some (σ.(mem) !! (l,t)))
-    (TOVAL: to_val e = Some v) :
+    (TOVAL: to_val e = Some v) (BYTE: is_byte_val v) :
     let ot :=  𝓥.(cur) in
     σ.(na) !!nr l ⊑ ot !!nr l →
     (* basic na safe *)
@@ -2115,7 +2122,7 @@ Section Progress.
     (AINV: alloc_inv σ.(mem))
     (ALLOC: allocated l σ.(mem)) (NE: σ.(mem) !!c l ≠ ∅)
     (TVR: to_val er = Some $ LitV vr)
-    (TVW: to_val ew = Some $ vw)
+    (TVW: to_val ew = Some $ vw) (BYTE: is_byte_val vw)
     (RLXR: Relaxed ⊑ orf) (RLXR2: Relaxed ⊑ or)
     (RLXW: Relaxed ⊑ ow) :
     (* basic na safe *)
@@ -2211,6 +2218,8 @@ Section Progress.
     (ALLOC: allocated l σ.(mem)) (NE: σ.(mem) !!c l ≠ ∅)
     (TVW: to_val ew = Some $ LitV $ LitInt zw)
     (OP: ∀ z, is_Some (rmw_eval op z zw))
+    (BYTE: ∀ zo zn, rmw_reads w zo → rmw_at_eval w op zo zw = Some zn →
+       is_byte (LitInt zn))
     (RLXR: Relaxed ⊑ or) (RLXW: Relaxed ⊑ ow) :
     σ.(na) !!nr l ⊑ 𝓥.(cur) !!nr l →
     let ot :=  𝓥.(cur) in
@@ -2233,7 +2242,7 @@ Section Progress.
     have IN: 𝑚 ∈ σ.(mem) by inversion RS as [READ]; inversion READ.
     have PLN: ot !!w l ⊑ Some 𝑚.(mto).
     { destruct RS as [[PLN] _]. by rewrite -EQL. }
-    destruct (NUB 𝑚.(mto) 𝑚.(mbase)) as [zo [REL _]]; [by rewrite -EQL|done|].
+    destruct (NUB 𝑚.(mto) 𝑚.(mbase)) as [zo [REL RD]]; [by rewrite -EQL|done|].
     have Eqvm: 𝑚.(mbase).(mval) = VVal (LitV (LitInt zo)) by inversion REL.
     have [zn Eqzn] : is_Some (rmw_at_eval w op zo zw).
     { destruct (OP zo) as [z Eqz]. rewrite /rmw_at_eval Eqz. by destruct w. }

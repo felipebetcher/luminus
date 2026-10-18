@@ -22,11 +22,11 @@ Local Abbreviation bump := luminus.atomics.counter.bump.
 Definition window_client : expr :=
   let: "c" := new_at 8 [ #8] in
   store_word ["c"; #8; #0];;
-  let: "d" := new [ #1] in
-  "d" <- #0;;
+  let: "d" := new_at 8 [ #8] in
+  store_word ["d"; #8; #0];;
   Fork (bump ["c"]);;
-  "d" <- LoadN 8 Relaxed "c";;
-  !"d".
+  store_word ["d"; #8; LoadN 8 Relaxed "c"];;
+  load_int ["d"; #8; #0].
 
 Section window.
   Context `{!memG Σ, !atomicG Σ, !cellG Σ, !levGS Σ code}.
@@ -43,11 +43,12 @@ Section window.
     wp_apply (write_integer false 8 is_align_8 _ _ _ _ 0%Z with "Hc");
       [done|by apply in_width_u64|].
     iIntros "Hc". vlwp_seq.
-    vlwp_bind (new _). iApply vlwp_base; [done|].
-    wp_apply (local_begin int with "[//]"); [done|]. iIntros (d) "[Hd _]".
+    vlwp_bind (new_at _ _). iApply vlwp_base; [done|].
+    wp_apply (local_begin u64 with "[//]"); [done|]. iIntros (d) "[Hd _]".
     vlwp_let.
-    vlwp_bind (_ <- _)%E. iApply vlwp_base; [done|].
-    wp_apply (store_one int _ _ _ _ 0%Z #0 with "[$Hd]"); [done..|].
+    vlwp_bind (store_word _). iApply vlwp_base; [done|].
+    wp_apply (write_integer false 8 is_align_8 _ _ _ _ 0%Z with "Hd");
+      [done|by apply in_width_u64, u64_byte|].
     iIntros "Hd". vlwp_seq.
     (* The [Mask] of the thread, at bound 2, from its [RootMask]. The two
        invariants are made with it: the counter at level 0, the cell of
@@ -100,8 +101,8 @@ Section window.
       iModIntro. iExists 1. iFrame "Hm". iSplit; [done|]. iExists z'.
       iSplit; [done|]. iApply (view_at_elim with "HV'' Hsh"). }
     iIntros (v) "(%b' & Hl & -> & %z' & -> & _)".
-    vlwp_bind (_ <- _)%E. iApply vlwp_base; [done|].
-    wp_apply (store_one int _ _ _ _ z' #z' with "[$Hd]"); [done..|].
+    vlwp_bind (store_word _). iApply vlwp_base; [done|].
+    wp_apply (write_integer_mod 8 is_align_8 with "Hd"); [done|].
     iIntros "Hd". vlwp_seq.
     iDestruct (close_local with "[Hd] Ho [Hl]") as "Hl"; [done| | |].
     { iApply cell_of_interp. by iExists _. }
@@ -109,7 +110,7 @@ Section window.
     iDestruct (open_local with "Hj Ht Hl") as "(Hc & _ & _ & _)"; [done|lia|].
     iDestruct (cell_of_interp with "Hc") as (z1) "Hd".
     iApply vlwp_base; [done|].
-    wp_apply (read_one int with "Hd"); [done..|]. by iIntros (w) "_".
+    wp_apply (read_u64 with "Hd"); [done|]. by iIntros "_".
   Qed.
 End window.
 
