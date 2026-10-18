@@ -576,6 +576,7 @@ impl<'a> Walk<'a> {
                     false => at,
                 };
                 self.position_at(written, at, Reads::Computed, next)?;
+                self.computed(written, next)?;
                 self.count(value, scale, next)
             }
             Term::Var(_) | Term::Proj(_, _, _) => {
@@ -854,6 +855,19 @@ impl<'a> Walk<'a> {
             });
         }
         Ok(())
+    }
+
+    /// The term a `const` computes, counted as code: the checker runs it,
+    /// and tokens move and are counted there as anywhere (`lang.md` 2.15),
+    /// so a token it makes and leaves, a `Heap` of the checker's memory not
+    /// given back, is the error of `lang.md` 1.1 at its binding. It is
+    /// closed, so what it mentions of the scope is only mentioned.
+    fn computed(&mut self, written: TermId, rec: u32) -> Result<(), CoreError> {
+        let here = self.slots.len();
+        let saved = self.take_trees(here);
+        let counted = self.count(written, Class::One, rec);
+        self.put_trees(saved);
+        counted.map(|_| ())
     }
 
     // ---- paths -------------------------------------------------------------

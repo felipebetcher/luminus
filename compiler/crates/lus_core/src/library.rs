@@ -230,6 +230,8 @@ table! {
     MachineWidthCtorW64: "machine" "W64" Ctor(MachineWidth) => widths[3];
     // `memory.lus`
     MemoryStatic: "memory" "static" Global => static_cell;
+    MemoryCheckerHeap: "memory" "checker_heap" Global => checker_heap;
+    MemoryCloseCheckerHeap: "memory" "close_checker_heap" Global => close_checker_heap;
     MemoryEqRef: "memory" "eq_ref" Global => eq_ref;
     MemoryArrayLen: "memory" "array_len" Global => array_len;
     MemoryPart: "memory" "Part" Global => part;

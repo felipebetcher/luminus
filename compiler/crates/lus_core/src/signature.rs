@@ -244,6 +244,11 @@ pub struct Builtins {
     /// `static` of `memory.lus`, which makes a cell of static memory as the
     /// value of a definition at the top level (`lang.md` 2.2 and 2.15).
     pub static_cell: Option<GlobalId>,
+    /// `checker_heap` of `memory.lus`, which gives the `Heap` of the
+    /// checker's memory (`lang.md` 2.15).
+    pub checker_heap: Option<GlobalId>,
+    /// `close_checker_heap` of `memory.lus`, which takes it back.
+    pub close_checker_heap: Option<GlobalId>,
     /// `Thread` of `threads.lus`, the handle of a thread: one word, the
     /// address of the block of the thread (`lang.md` section 5).
     pub thread: Option<GlobalId>,

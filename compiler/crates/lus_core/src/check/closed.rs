@@ -214,7 +214,12 @@ struct Pending {
 /// (`lang.md` 2.11 and 2.15), or a declared value of a class that runs,
 /// whose value only the linker knows.
 pub fn no_equation(cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
-    if cx.signature().builtins().computed(id).is_some() {
+    let builtins = cx.signature().builtins();
+    if builtins.computed(id).is_some() {
+        return Ok(false);
+    }
+    // The checker runs these two in its own memory (`lang.md` 2.15).
+    if builtins.checker_heap == Some(id) || builtins.close_checker_heap == Some(id) {
         return Ok(false);
     }
     let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;
