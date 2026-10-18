@@ -1826,6 +1826,76 @@ fn branch_hypotheses(
     Ok(())
 }
 
+/// Whether a term is a value of the type `expected`, its arguments typed
+/// against the binders they fill: a constructor applied to its parameters
+/// and fields, and a tuple, are read field by field, the erased ones
+/// included; any other term by the type typing gives it. A binder whose type
+/// is a sort takes a type, which a sort holds by its class and not by
+/// conversion, and one whose type is an array takes a list of its length,
+/// so neither is compared here.
+///
+/// Typing reads the type a term declares and does not type its arguments.
+/// This is the check where `lang.md` asks a value of a type of what is
+/// given: the content of a mend (2.10) and the arguments of the functions
+/// of a read and a write.
+pub fn typed_against(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    term: TermId,
+    expected: &Value,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = rec.saturating_add(1);
+    // A list stands where an array is asked, and its length is a fact the
+    // elaborator decided (`lang.md` 2.10): no conversion makes it an array.
+    let array = cx.signature().builtins().array;
+    match force_at(cx, expected.clone(), next)? {
+        Value::Sort(..) | Value::Array(..) => return Ok(true),
+        Value::Rigid(Head::Global(id), _) if Some(id) == array => return Ok(true),
+        _ => {}
+    }
+    let node = cx.store().term(term).ok_or(CoreError::BadId)?;
+    let parts = match node {
+        Term::App(fun, args) if matches!(cx.store().term(fun), Some(Term::Ctor(_))) => {
+            let callee = type_of_at(cx, levels, locals, fun, next)?;
+            Some((callee, cx.store().terms(args).to_vec(), false))
+        }
+        Term::Tuple(ty, fields) => {
+            let env = locals.env().clone();
+            let ty = eval_at(cx, &env, ty, next)?;
+            Some((ty, cx.store().terms(fields).to_vec(), true))
+        }
+        _ => None,
+    };
+    if let Some((ty, args, tuple)) = parts {
+        let env = locals.env().clone();
+        let mut values = Vec::with_capacity(args.len());
+        for arg in &args {
+            values.push(eval_at(cx, &env, *arg, next)?);
+        }
+        let closure = match force_at(cx, ty, next)? {
+            Value::Pi(closure, _) if !tuple => closure,
+            Value::TupleTy(closure, _) if tuple => closure,
+            _ => return Err(CoreError::Malformed),
+        };
+        let binders = open_telescope(cx, &closure, &values, next)?;
+        if binders.len() != args.len() {
+            return Ok(false);
+        }
+        for (arg, binder) in args.iter().zip(&binders) {
+            if !typed_against(cx, levels, locals, *arg, &binder.ty, next)? {
+                return Ok(false);
+            }
+        }
+    }
+    let found = type_of_at(cx, levels, locals, term, next)?;
+    same(cx, levels, locals.depth(), &found, expected, next)
+}
+
 /// Whether two values at `depth` convert, with nothing unknown solved by the
 /// question.
 fn same(

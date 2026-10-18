@@ -311,12 +311,13 @@ impl World {
         self.c.b.app(head, &[cap, data])
     }
 
-    /// `(cap: 0 u64, data: Block(cap))`, the type of the cell of `data`.
+    /// `(cap: 0 u64, self: Block(cap))`, the type of the cell of `data`: a
+    /// some-type, with the field as its value.
     fn data_cell(&mut self) -> TermId {
         let cap = self.c.b.written(Written::Ghost, "cap", self.c.u64_ty);
         let under_cap = self.c.b.var(0);
         let data_ty = self.c.call(self.block, &[under_cap]);
-        let data = self.c.b.written(Written::None, "data", data_ty);
+        let data = self.c.b.written(Written::None, "self", data_ty);
         self.c.b.tuple_ty(&[cap, data])
     }
 
@@ -326,7 +327,7 @@ impl World {
         self.c.b.tuple(ty, &[cap, data])
     }
 
-    /// `(n: 0 u64, value: Buffer(n))`: a buffer with its parameter left
+    /// `(n: 0 u64, self: Buffer(n))`: a buffer with its parameter left
     /// out, which is what a cell of a buffer holds.
     fn some_buffer(&mut self) -> TermId {
         let n = self.c.b.written(Written::Ghost, "n", self.c.u64_ty);
