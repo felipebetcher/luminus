@@ -28,12 +28,10 @@ fn a_token_given_by_name_is_cast_along_a_proof_of_its_address() {
 /// call asks is no answer: the proof is a hole of 3.1.
 #[test]
 fn a_test_on_a_local_bound_to_a_match_is_no_proof_of_a_sum() {
-    let out = run(
-        "pub f = function (x: u64) -> u64 {\n\
+    let out = run("pub f = function (x: u64) -> u64 {\n\
          \x20   v: u64 = match x < 100 { .Yes { x + 5 } .No { x } };\n\
          \x20   match v < 1000 { .Yes { v + 7 } .No { v } }\n\
-         };\n",
-    );
+         };\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
 }
