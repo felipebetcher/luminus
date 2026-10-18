@@ -52,19 +52,19 @@ extern:
 
 | | Externs | Names | The checker | Assumed | same | less | none |
 |---|---|---|---|---|---|---|---|
-| `memory.lus` | 71 | 20 | 3 | 48 | 45 | 2 | 1 |
+| `memory.lus` | 71 | 20 | 3 | 48 | 48 | | |
 | `atomic.lus` | 59 | 17 | | 42 | 42 | | |
-| `invariant.lus` | 19 | 9 | | 10 | 5 | 5 | |
+| `invariant.lus` | 19 | 9 | | 10 | 10 | | |
 | `ghost.lus` | 8 | 2 | | 6 | 6 | | |
-| `prophecy.lus` | 4 | 1 | | 3 | 1 | 2 | |
-| `threads.lus` | 3 | 1 | | 2 | | 2 | |
+| `prophecy.lus` | 4 | 1 | | 3 | 2 | 1 | |
+| `threads.lus` | 3 | 1 | | 2 | 2 | | |
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
-| `device.lus` | 5 | 1 | | 4 | | 2 | 2 |
-| `effects.lus` | 6 | 2 | | 4 | 2 | | 2 |
-| `bytes.lus` | 29 | 7 | | 22 | 15 | 2 | 5 |
+| `device.lus` | 5 | 1 | | 4 | 4 | | |
+| `effects.lus` | 6 | 2 | | 4 | 4 | | |
+| `bytes.lus` | 29 | 7 | | 22 | 19 | 3 | |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
 | `prelude.lus` | 6 | 6 | | | | | |
-| all | 247 | 70 | 3 | 174 | 149 | 15 | 10 |
+| all | 247 | 70 | 3 | 174 | 170 | 4 | |
 
 Three laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -77,27 +77,12 @@ of `atomic.lus` is proved from `at_plain`, `released_none` and
 
 Each of these is an extern whose lemma asks more, or gives less.
 
-- **`placed` of `memory.lus` asks no `sized`, and gives an alignment.**
-  The lemma asks `0 < ty_size T`. In the model an access to a type of no
-  cell holds at every address (`access_empty`), so nothing of the address
-  follows from holding one. The lemma gives the bound, `addr l + ty_size T
-  < 2^64`, in cells and not in bytes, and says nothing of alignment: a
-  number of the machine counts cells.
-- **`array_len` of `memory.lus`** is a fact of the type alone. The lemma
-  reads the length off an access: the content of `array T n` is any list.
-- **`create`, `open`, `open_permanent`, `close` and `cancel` of
-  `invariant.lus`** take one more token at the kinds `.Atomic` and
-  `.Sequential`, `Lent kd bs`, and one more premise, `Under kd l bs`. The
-  section "The thread that runs" says why. At the kind `.Local` the
-  statement is the extern's.
-- **`prophecy.new`** is an instruction here and a tracked function in the
-  library. **`prophecy.resolve`** takes a value of one word. In the
-  library it takes one value of any type of class `*`.
-- **`split_device` and `join_device` of `device.lus`** are proved of every
-  reading of `Device` that is fractional in its part. The model fixes no
-  reading: its machine has no register.
-- **`threads.spawn`** never refuses, has no `Host`, and its result is one
-  word. **`threads.join`** gives one word.
+- **`prophecy.new`** is an instruction here, `NewProph`, and a tracked
+  function in the library. The name it gives is a word the program of the
+  model holds, which its `Resolve` names. In the compiled program neither
+  the step nor the name is there, and that erasing them keeps every run is
+  not proved. A prophecy made by the logic with no step was tried: the
+  program then has no word that names it, so no step can resolve it.
 - **`as_value` of `bytes.lus`** is proved over the reading of `Valid`,
   which holds of fewer bytes than `lang.md` 3.5 decides. Two of the cases
   it leaves out are false in the model, whatever the reading:
@@ -127,21 +112,49 @@ Each of these is an extern whose lemma asks more, or gives less.
     machine it is `False`. The model's `Valid` asks a filled value, so
     `from_to_bytes` holds there only of a filled `item`.
 
-  The two others are not refuted, and the model does not reach them: a
-  record with a field of no cell that is an array of cells of no size
-  keeps an erased level, which bytes do not hold (`Array(Array(u8, 0),
-  2)`: `[.Uninit; 2]` and `[.Init([]); 2]` differ only there); and the
-  pieces of an erased address with no bound at `Ref(T)` by the first case
-  of the bound, which `lang.md` 3.5 already says no program reaches.
+  The others are not refuted, and the model does not reach them. A record
+  with a field of no cell that is an array of cells of no size keeps an
+  erased level, which bytes do not hold. A type of no cell that is not
+  fixed has values that no bytes tell apart (`Array(Array(u8, 0), 2)`:
+  `[.Uninit; 2]` and `[.Init([]); 2]` differ only in their erased part),
+  so the reading asks a type of no cell to be fixed, and `from_bytes` is
+  then the one filled value the bytes give. And the pieces of an erased
+  address with no bound at `Ref(T)` by the first case of the bound, which
+  `lang.md` 3.5 already says no program reaches.
+- **`as_uninit` of `bytes.lus`** is proved at a type that keeps no erased
+  level, and is false in the model at a type that keeps one
+  (`as_uninit_false`). Take the whole access to an empty `(a: 0 Atom, y:
+  u8)` and cut it: the shell holds the whole level of the record on the
+  cell of `y`, which is at offset 0. `as_bytes` takes `y` to one byte
+  `.Uninit`, and `as_uninit` at the record makes of it an empty record
+  again, whose access holds that whole level too. Two whole parts of one
+  level are `False`. In the library the shell is at `at` and the new cell
+  at `value_at(bytes_of(at_field(at, y)))`, two terms, so the library
+  derives nothing false; in the model they are one address. The bytes of a
+  cell hold no erased level, so no reading of `Access` at an array of
+  `Byte` gives back what a record keeps. `as_uninit` holds as written where
+  `T` has no field that is erased, nor an array of cells of no size, in a
+  record at any depth.
+- **`freeze_bytes` of `bytes.lus`** asks that the words of its cells are
+  bytes: poison, a number below 256 or a piece of an address
+  (`byte_word`). It takes the access with its words (`access_words`,
+  which any access is: `access_words_access`). The cells of the machine
+  still hold words, and an empty cell holds a word that its access does
+  not name. The atomic cell `int` holds a whole word, `as_bytes` takes the
+  access to it holding `1000` to one byte `.Uninit` over that word, and
+  `FreezeOp` has no step on it. When a cell holds a byte only (step 7 of
+  "Bytes"), every word in a cell is a byte, and the premise is true of
+  every access.
 
 ### `memory.lus`
 
 Names: `Ref` (a location), `Part` (`Qp`), `part_sum` (`+`), `part_half`
 (`/ 2`), `part_of` (`*`), `PartLe`, `PartLt`, `Access` (`access`), `Frozen`
 (`frozen`), `Shell` (`shell`), `at_cell`, `at_offset`, `Exposed`
-(`exposed`, which is `True`), `Region` and `heap` (an `Alloc` is read for
-`heap` only), `Heap` (`heap`, which is `True`), `Alloc` (`alloc`), `size`
-(`ty_size`, in cells). `libc` and `align` have no reading. The checker:
+(`exposed`, which is `True`), `Region`, `heap` and `libc` (the machine has
+one allocator, so an `Alloc` of either region is `alloc`), `Heap` (`heap`,
+which is `True`), `Alloc` (`alloc`), `size` (`ty_size`), `align`
+(`ty_align`). `Aligned` is `aligned`. The checker:
 `checker_heap`, `close_checker_heap`, `static`.
 
 | Extern | Kind | Lemma | File | Statement | Not used |
@@ -154,7 +167,7 @@ Names: `Ref` (a location), `Part` (`Qp`), `part_sum` (`+`), `part_half`
 | `move_out_at` | instruction | `move_out_at` | `instructions.v` | same | `inside`, `filled` |
 | `write_at` | instruction | `write_at` | `instructions.v` | same | `empty` |
 | `set_at` | instruction | `set_at` | `instructions.v` | same | `T: * Type` |
-| `array_len` | fact | `array_len` | `access.v` | less | |
+| `array_len` | fact | `array_len` | `access.v` | same | |
 | `index` | instruction | `index`, with `at_cell` | `instructions.v`, `types.v` | same | `inside`, a strict bound |
 | `slice` | instruction | `slice`, with `at_offset` | `instructions.v`, `types.v` | same | `fits` |
 | `offset_of_offset` | fact | `at_offset_at_offset` | `access.v` | same | |
@@ -175,7 +188,7 @@ Names: `Ref` (a location), `Part` (`Qp`), `part_sum` (`+`), `part_half`
 | `resize_array` | call to C | `resize_array` | `heap.v` | same | `spare` |
 | `free` | call to C | `free` | `heap.v` | same | |
 | `free_array` | call to C | `free_array` | `heap.v` | same | |
-| `free_libc` | call to C | | | none | |
+| `free_libc` | call to C | `free_libc` | `heap.v` | same | |
 | `move_array` | call to C | `move_array` | `heap.v` | same | |
 | `alloca` | instruction | `alloca`, ended by `local_end` | `builtin.v` | same | |
 | `forget` | move | `forget` | `access.v` | same | `T: * Type` |
@@ -193,7 +206,7 @@ Names: `Ref` (a location), `Part` (`Qp`), `part_sum` (`+`), `part_half`
 | `apart` | move | `apart` | `access.v` | same | |
 | `agree` | move | `agree` | `access.v` | same | |
 | `below_frozen` | move | `below_frozen` | `frozen.v` | same | |
-| `placed` | move | `placed` | `numbers.v` | less | |
+| `placed` | move | `placed` | `numbers.v` | same | |
 
 ### `atomic.lus`
 
@@ -264,18 +277,18 @@ Names: `ThreadId` (`thread`), `first`, `Invariant`, `Stake`, `Permanent`,
 |---|---|---|---|---|
 | `take_mask`, `give_mask` | move | the same names | `std/invariant.v` | same |
 | `split_stake`, `join_stake` | move | the same names | `std/moves.v` | same |
-| `create` | move | `create` | `std/moves.v` | less |
-| `open` | move | `open` | `std/moves.v` | less |
-| `open_permanent` | move | `open_permanent` | `std/moves.v` | less |
-| `close` | move | `close` | `std/moves.v` | less |
-| `cancel` | move | `cancel` | `std/moves.v` | less |
+| `create` | move | `create` | `std/moves.v` | same |
+| `open` | move | `open` | `std/moves.v` | same |
+| `open_permanent` | move | `open_permanent` | `std/moves.v` | same |
+| `close` | move | `close` | `std/moves.v` | same |
+| `cancel` | move | `cancel` | `std/moves.v` | same |
 | `make_permanent` | move | `make_permanent` | `std/moves.v` | same |
 
 ### `ghost.lus`, `trade.lus`, `prophecy.lus`, `threads.lus`
 
 Names: `Name` (`gname`), `Own` (`Own A γ a`), `Trade` (the code `CTrade
 give get`, read as `Trade M give get`),
-`Prophecy` (`Prophecy p vs`), `Thread` (`thread h Q`).
+`Prophecy` (`Prophecy p vs`), `Thread` (`thread ns nr h Q`).
 
 | Extern | Kind | Lemma | File | Statement | Not used |
 |---|---|---|---|---|---|
@@ -287,10 +300,10 @@ give get`, read as `Trade M give get`),
 | `trade.make` | move | `make` | `std/trade.v` | same | `shallow` |
 | `trade.use` | move | `use` | `std/trade.v` | same | |
 | `prophecy.new` | move | `new_spec` | `atomics/prophecy.v` | less | |
-| `prophecy.resolve` | instruction | `resolve_spec` | `atomics/prophecy.v` | less | `V: * Type` |
+| `prophecy.resolve` | instruction | `resolve_valid`, over `resolve_spec` | `atomics/prophecy.v` | same | `V: * Type` |
 | `prophecy.end` | move | `prophecy_end` | `atomics/prophecy.v` | same | |
-| `threads.spawn` | call to C | `spawn_spec` | `threads/spawn.v` | less | |
-| `threads.join` | call to C | `join_spec` | `threads/spawn.v` | less | |
+| `threads.spawn` | call to C | `spawn_spec` | `threads/spawn.v` | same | |
+| `threads.join` | call to C | `join_spec` | `threads/spawn.v` | same | |
 
 `Algebra(M)` is `algebra M`, with the fields and the laws of the library,
 which are those of a resource algebra with a total core. `Own` is the
@@ -298,14 +311,21 @@ which are those of a resource algebra with a total core. `Own` is the
 soundness fix their signature, and are not stated again with a camera of
 the program in it.
 
-`Prophecy p vs` is the prophecy of the machine, `prophecy p pvs`, read
-by the second value of each pair: `vs` is the list of the words that the
-calls of `resolve` to come carry. `resolve p w` is `Resolve FenceRel p w`:
-the machine resolves a prophecy at a step of memory, so the call is a
-fence that releases nothing, and the first value of each pair is the
-poison that fence gives. `resolve_spec` gives the rest of the list, that
-the list starts with `w`, and the `Prophecy` of the rest. A `Prophecy` is
-objective, with no premise: `Prophecy_objective`. `prophecy_resolve` and
+`Prophecy T p vs` is the prophecy of the machine, `prophecy p pvs`, read
+by the second word of each pair: `vs` is the list of the values of `T`
+that the calls of `resolve` to come carry (`values`). A value is its
+words, so `resolve p ws` is one step for each word, after one that carries
+`#0` and marks where a value starts, so that a value of no word is seen
+too. Each step is `Resolve NdInt p w`: the machine resolves a prophecy at a
+step, and `NdInt` touches neither the memory nor a view, and its number is
+not read. The backend emits nothing for `resolve`, which is the model with
+those steps taken out. The words of a value are read back by `ty_decode`,
+a law of every type: the words of a filled value of a type that keeps no
+erased level, and that is fixed where it has no cell, decode to that value
+(`ty_decode_rep`). That is what `filled` and `valid` of the library say, so
+`resolve_spec` gives that the list starts with the value and the
+`Prophecy` of the rest. A `Prophecy` is objective, with no premise:
+`Prophecy_objective`. `prophecy_resolve` and
 `prophecy_resolve_atomic` are the rule of a `Resolve` around any atomic
 instruction, which the library does not have.
 
@@ -323,63 +343,123 @@ tokens and any masks.
 
 `open_heap` and `close_heap` of `effects.lus` are `open_heap` and
 `close_heap` of `heap.v`, the same: `Heap` is `True`, and `Host` has no
-reading, so the two hold whatever `Host` is. `split_device` and
-`join_device` of `device.lus` are the two lemmas of those names in
-`std/device.v`, for every reading of `Device` that is fractional in its
-part. No other extern of `device.lus` and `effects.lus` has a lemma.
+reading, so the two hold whatever `Host` is. `puts` and `exit` are
+`puts_spec` and `exit_spec` of `std/effects.v`, which hold whatever `Host`
+is too. The machine has no output, so `puts` is what it does to memory:
+the loads of the bytes of its string up to the zero byte. `Access` at
+`Str`, which has no size, is `str_access l s q`: the cells of the bytes of
+`s`, none of them zero, and of the zero after them. The machine has no step
+that ends every thread, so `exit` is a loop that never ends and takes no
+step of memory: a run of the program that ends at `exit` is the beginning
+of a run of the model that loops there, and safety is a fact of every
+beginning of a run.
+
+A register is not memory of the machine: the hardware changes it with no
+step of the program. So `Device(at, part)` is `device T l q`, which holds
+of every address and part and keeps nothing. `read` is one `FreezeOp` of
+poison for each byte, which gives any number below 256, and `plain`, the
+reading of `Plain(T)`, makes those numbers a value of `T` (`freezes`,
+`read`). `write` takes the value whole and is a step that touches no cell:
+the hardware takes the bits. `split_device` and `join_device` are the
+fractional laws of `device`.
+
+| Extern | Kind | Lemma | File | Statement |
+|---|---|---|---|---|
+| `device.read` | instruction | `read`, over `freezes` | `std/device.v` | same |
+| `device.write` | instruction | `write` | `std/device.v` | same |
+| `split_device`, `join_device` | move | the same names | `std/device.v` | same |
+| `puts` | call to C | `puts_spec` | `std/effects.v` | same |
+| `exit` | call to C | `exit_spec` | `std/effects.v` | same |
+| `open_heap`, `close_heap` | move | the same names | `heap.v` | same |
 
 Names of `bytes.lus`: `Byte` (`byte_ty`), `piece` (`Piece`, which names
 an address and no type), `to_bytes` (`ty_bytes`, as contents by
 `byte_contents`), `Unaligned` (`unaligned`), `Valid` (`valid_bytes`),
 `from_bytes` (`from_bytes`), `Kept` (`kept_bytes`). `Aligned` of
-`memory.lus` is `aligned`. A function that gives the bits it is given is no step: its
-lemma says that the words of what it takes are the words of what it
+`memory.lus` is `aligned`. The definitions `content_bytes` and
+`contents(numbers(values))` of `bytes.lus` are `content_byte_contents` and
+`number_contents`. A function that gives the bits it is given is no step:
+its lemma says that the words of what it takes are the words of what it
 gives, and `bytes_of`, `value_at`, `pack` and `unpack` are the identity.
 
-| Extern | Kind | Lemma | File | Statement |
-|---|---|---|---|---|
-| `number` | instruction | `number` | `std/bytes.v` | same |
-| `value` | instruction | `value`, `NumOp` | `std/bytes.v` | same |
-| `value_number` | fact | `value_number` | `std/bytes.v` | same |
-| `bytes_len` | fact | `bytes_len` | `std/bytes.v` | less |
-| `bytes_of`, `value_at` | instruction | `bytes_of_spec`, `value_at_spec` | `std/bytes.v` | same |
-| `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address` | fact | the same names | `std/bytes.v` | same |
-| `unaligned_size`, `unaligned_align` | fact | the same names | `std/bytes.v` | same |
-| `pack`, `unpack` | instruction | `pack_spec`, `unpack_spec` | `std/bytes.v` | same |
-| `unpack_pack`, `pack_unpack` | fact | the same names | `std/bytes.v` | same |
-| `as_full_bytes` | move | `as_full_bytes` | `std/bytes.v` | same |
-| `as_value` | move | `as_value` | `std/bytes.v` | less |
-| `from_to_bytes`, `as_bytes`, `as_uninit` | fact, move | | | none |
-| `copy_bytes`, `freeze_bytes` | call to C, instruction | | | none |
+| Extern | Kind | Lemma | File | Statement | Not used |
+|---|---|---|---|---|---|
+| `number` | instruction | `number` | `std/bytes.v` | same | |
+| `value` | instruction | `value`, `NumOp` | `std/bytes.v` | same | |
+| `value_number` | fact | `value_number` | `std/bytes.v` | same | |
+| `bytes_len` | fact | `bytes_len` | `std/bytes.v` | same | |
+| `bytes_of`, `value_at` | instruction | `bytes_of_spec`, `value_at_spec` | `std/bytes.v` | same | |
+| `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address` | fact | the same names | `std/bytes.v` | same | |
+| `unaligned_size`, `unaligned_align` | fact | the same names | `std/bytes.v` | same | |
+| `pack`, `unpack` | instruction | `pack_spec`, `unpack_spec` | `std/bytes.v` | same | |
+| `unpack_pack`, `pack_unpack` | fact | the same names | `std/bytes.v` | same | |
+| `as_full_bytes` | move | `as_full_bytes` | `std/bytes.v` | same | |
+| `as_value` | move | `as_value` | `std/bytes.v` | less | |
+| `from_to_bytes` | fact | `from_to_bytes` | `std/bytes.v` | same | |
+| `as_bytes` | move | `as_bytes` | `std/bytes.v` | same | |
+| `as_uninit` | move | `as_uninit`; as written, `as_uninit_false` | `std/bytes.v` | less | |
+| `copy_bytes` | call to C | `copy_bytes`, over `copy_spec` | `std/bytes.v` | same | |
+| `freeze_bytes` | instruction | `freeze_bytes`, over `freeze_cells_spec` | `std/bytes.v` | less | |
 
-`bytes_len` is stated of a value the program holds, with its words
-(`ty_rep`): the length of the bytes of a value is a law of a type under
-its relation. The library states it of any `item`, an erased one too.
+`bytes_len` is stated of any value of the type, an erased one too: a
+value of a type is well formed (`ty_wf`), and the bytes of a well formed
+value are as many as the cells of its type (`ty_wf_bytes`).
 
 `Valid(T, bytes)` is `valid_bytes T bs`: a value `v` with the proof that
-it is filled, that each byte it defines is in `bs` (a byte it leaves free
-is any content), that any words holding `bs` are its words at any part,
-and that `T` keeps no erased level. `from_bytes` is that `v`. `Kept(T,
-bytes, part)` is `kept_bytes T bs q`: `q` is 1, or for every `valid` the
-bytes of `from_bytes(valid)`, with `.Uninit` where it leaves a byte free,
-are `bs`. Its three rules of `lang.md` 3.5 hold of it. At `Ref(T)` it
-compares pieces, and a piece carries no type, so the pieces of a `Ref(U)`
-are the pieces of the same address at `Ref(T)`: what `Valid` asks there is
-the bound, `fits_at (ty_size T)`.
+it is well formed and filled, that each byte it defines is in `bs` (a
+byte it leaves free is any content), that any words holding `bs` are its
+words at any part, that `T` keeps no erased level, and that `T` is fixed
+where it takes no cell. The last two say that no bytes give an erased
+field. `from_bytes` is that `v`. `Kept(T, bytes, part)` is `kept_bytes T
+bs q`: `q` is 1, or for every `valid` the bytes of `from_bytes(valid)`,
+with `.Uninit` where it leaves a byte free, are `bs`. Its three rules of
+`lang.md` 3.5 hold of it. At `Ref(T)` it compares pieces, and a piece
+carries no type, so the pieces of a `Ref(U)` are the pieces of the same
+address at `Ref(T)`: what `Valid` asks there is the bound, `fits_at
+(ty_size T)`.
+
+Two laws of `type` serve these lemmas, each proved at the eight
+constructors. `ty_rep_bytes`: the words of any value hold the bytes it
+defines, filled or not. `ty_bytes_known`: two filled, well formed values
+of a type that keeps no erased level, and that is fixed where it takes no
+cell, are one where each byte the first defines is that byte of the
+second. So `from_to_bytes` holds: `item` is well formed, as every value of
+its type is, and each byte that `from_bytes` defines is a byte of `item`.
 
 `as_full_bytes` is an entailment at any part. A filled value marks the
 bytes it defines full and the bytes it leaves free empty, padding among
 them, and its words hold its bytes: `ty_filled_fill` and
 `ty_filled_rep`. Its erased levels are dropped. `as_value` is an update at
 part 1, which sets the marks, and below it an entailment where `Kept`
-says the marks are already the value's. `aligned` is not used: an access
-carries no alignment yet. The row is "less" for the reading of `Valid`: see
+says the marks are already the value's. `aligned` gives the alignment of
+`T` to the new access: the access to the bytes has the alignment 1 only.
+`as_uninit` uses it the same way. The row is "less" for the reading of
+`Valid`: see
 "Where a statement of the library is not proved as written".
 
-| File | Names | Instructions | Calls to C | Facts | Moves |
-|---|---|---|---|---|---|
-| `device.lus` | `Device` | `read`, `write` | | | `split_device`, `join_device` |
-| `effects.lus` | `Host`, `Str` | | `puts`, `exit` | | `open_heap`, `close_heap` |
+`as_bytes` and `as_uninit` take the whole access. An empty cell is
+`.Uninit` and its bytes `[.Uninit; size(T)]`: the marks differ, so each is
+an update at part 1, which sets them. `as_bytes` holds of any content: the
+words hold the bytes (`ty_rep_bytes`), and the erased levels and the tokens
+of the content are dropped, since bytes hold none. `as_uninit` asks that
+`T` keeps no erased level: an empty cell of `T` then has none, and the
+bytes give it. At a type that keeps one it is false: see "Where a
+statement of the library is not proved as written".
+
+`copy_bytes` is `copy` of `machine.v`, a load and a store for each cell,
+whatever it holds, poison and pieces too (`copy_spec`). The target takes
+the words of the source, and its marks become the source's: an update at
+part 1. Two runs of bytes keep no erased level. `count` is a word of the
+program, a `u64`, and `same` makes it `n`.
+
+`freeze_bytes` is `freeze_cells`: for each cell a load, a `FreezeOp` and a
+store (`freeze_cells_spec`, over `freeze_spec` of `wide.v`). It gives the
+numbers `values`, each below 256, `long`, `stays`, and the whole access to
+`contents(numbers(values))`, whose marks are all full. A list is no word,
+so `values` is in the logic only, and the program gives the unit. The row
+is "less": the lemma asks that the words of the cells are bytes, see
+"Where a statement of the library is not proved as written".
+
 
 ### `machine.lus`, `prelude.lus`
 
@@ -476,6 +556,7 @@ other files of `logic/` are not used and not copied.
 | `logic/atomic_ops.v` | The twelve rules of a compare-and-exchange give the value read. New: `AtomicSeen_RMWX_later`, `AtomicSeen_CON_RMW`. |
 | `lang/lang.v` | Prophecies: the expressions `NewProph` and `Resolve e0 e1 e2`, the two contexts of a `Resolve`, the state `pstate` and the observations, the step `proph_step` of the machine over the step of memory, and `Atomic` over `atomic_instr`. The language of Iris is now that of `proph_step`; `nopro_mem_lang` is the language of the steps of memory. |
 | `lang/tactics.v` | `NewProph` and `Resolve` in the reified expressions, in `reshape_expr` and in `inv_base_step`. |
+| `lang/lang.v`, `lang/tactics.v` | `NdInt` is an `atomic_instr`: a step that touches neither the memory nor a view, which a `Resolve` of a value the program computed stands on. |
 | `base_logic/history.v` | The ghost state has the prophecies (`noprolG_prophG`), and the state interpretation holds `proph_map_interp`. The state of the memory is owned as the state of `nopro_mem_lang`. |
 | `base_logic/weakestpre.v` | The five lemmas that unfold the weakest precondition carry the prophecies along. New: `hist_interp_proph_step_seen`. |
 | `base_logic/base_lifting.v` | New: the lifting lemmas of Iris over the steps of memory (`wp_lift_atomic_mem_step` and four more), which every base rule now goes through, and `iwp_new_proph`, `iwp_resolve`. |
@@ -555,8 +636,8 @@ later store.
 
 **The number of an address.** `place b` is the number of the first cell of
 the block `b`, a function fixed once, as the layout is: `Z.pos b`. `addr
-l` is `place l.1 + l.2`. Numbers count cells, since a cell of this machine
-is one word, so every address is aligned.
+l` is `place l.1 + l.2`. A number counts bytes, as a size does: a cell
+of the machine is a byte, but for the one word of an `int`.
 
 - An allocation names its alignment, `Alloc a n`, a constant of the
   instruction as the order of a load is. It gives a block that starts at
@@ -572,7 +653,8 @@ is one word, so every address is aligned.
   again until it has a block, and gives for a block of no cell the address
   whose number is `a` (`wp_new_at_offset`). `new` is `new_at 1`, so the
   rule of `new` is the one it had, and a program that finds no room for a
-  local does not go on.
+  local does not go on. Each allocation that makes an access names the
+  alignment of its type (`new_at_spec`, `alloc_cells`, `resize`).
 - Four operators are pure steps. `AddrOp` gives the number of an address.
   `WithAddrOp` gives the address of the same block at another number.
   `EqAddrOp` compares the numbers of two addresses, and does not read the
@@ -686,12 +768,13 @@ program does not go on: a stack that is full is no undefined behaviour.
 A block of no cell has no step of the machine. `new` gives for it the
 address whose number is the alignment.
 
-*The access.* `access T l c q` says, beside what it says today, three
-facts of its address: its number is above zero, `ty_align T` divides it,
-and it plus `ty_size T` is not above `2^64`. They come from the block of
-its cells where it has one, and are kept as facts where it has none. So
-`placed` asks no `sized`. An access to a type of no cell holds at every
-address that has the three facts, and no longer at every address.
+*The access.* `access T l c q` says, beside its cells, three facts of its
+address (`placed_at`): `ty_align T` divides its number (`aligned`), the
+number is above zero, and it plus `ty_size T` is below `2^64`. They come
+from the block of its cells where it has one, and are kept as facts where
+it has none. So `placed` asks no `sized`. An access to a type of no cell
+holds at every address that has the three facts, and no longer at every
+address.
 
 *A `Ref`.* `address` gives a `u64`, so the number of a `Ref` is below
 `2^64`, and it is never zero. The library says more of a `Ref(T)`: its
@@ -707,7 +790,7 @@ the part it changes.
 | Step | Changed | Stands on it, proved again |
 |---|---|---|
 | 1. The placement: the bound, the failure of an allocation | `lang.v` (`alloc_fits`, `AllocS`, `AllocFailS`), `iwp_alloc`, `wp_alloc`, `new`, `in_block` | Nothing above `new_spec`: `new` still gives a block. `placed` gains `inside`. |
-| 2. The alignment of an allocation | `Alloc` takes a constant: `lang.v`, `tactics.v`, the three rules above, `new_at` | Nothing yet: `new` is `new_at 1`. The callers of `new` name the alignment of their type in step 5: `local_begin`, `alloca`, `alloc_cells`, `resize`, and the programs of the examples. |
+| 2. The alignment of an allocation | `Alloc` takes a constant: `lang.v`, `tactics.v`, the three rules above, `new_at` | `new` is `new_at 1`. The callers that make an access name the alignment of their type: `local_begin` and `alloca` run `new_at (ty_align T)`, `alloc_spec`, `alloc_array` and `resize_array` run `alloc_cells` and `resize` at it. |
 | 3. A load and a store of several bytes | Two programs in `machine.v`, with their rules over `cells` | Nothing: they are new. `loads` and `stores` are stated over them in step 5. |
 | 4. `FreezeOp` | `lang.v`, one base rule | Nothing. |
 | 5. `types.v` in bytes | `type` gains `ty_align` and `ty_bytes`; `word` is a run of bytes; `record` computes its offsets and owns its padding; `access` has the three facts | `access.v`, `instructions.v`, `heap.v`, `frozen.v`, `builtin.v`, `numbers.v`: 2400 lines whose statements stay and whose proofs read `ty_size` and `tiles`. `invariants/tokens.v` for the codes of the types. |
@@ -769,7 +852,12 @@ second, the fourth and the fifth, and the rule of `Valid` for the third.
   of the value a read gives: `.Full(value, filled)`. The model reads
   `Filled` as `ty_filled`, and proves `as_full_bytes` as an entailment at
   any part. For it, a cell of padding is empty in a value as in an empty
-  record: a value defines no byte there.
+  record: a value defines no byte there. `as_uninit` is proved at part 1
+  where `T` keeps no erased level: bytes hold no level, and where `T`
+  keeps one, `as_uninit_false` derives `False` from the move in the
+  model, where the shell of a record cut before and the new cell are one
+  address (see "Where a statement of the library is not proved as
+  written").
 - **`Valid` at `Ref(T)` did not ask the type of the address** whose
   pieces the bytes are (`lang.md` 3.5), and the bound of a `Ref(T)`
   names `size(T)`. `with_address` gives a `Ref(Byte)` at `2^64 - 8`:
@@ -829,12 +917,10 @@ second, the fourth and the fifth, and the rule of `Valid` for the third.
   the content of its source, and `freeze_bytes` takes the whole access.
 
 **How far.** Steps 1 to 4 are done. `in_block`, the mark of a cell, says
-that its block ends below `2^64` (`in_block_number`), and `placed` gives
-the bound of a cell that has a size. `Alloc` takes its alignment, and
-`new_at a` gives an address whose number `a` divides. Every program of the
-model allocates with `new`, at the alignment 1: a cell is still a word,
-and the alignment of a type comes with step 5. Step 3 is done, in `wide.v`, over the
-points-to of the machine:
+that its block ends below `2^64` (`in_block_number`). `Alloc` takes its
+alignment, and `new_at a` gives an address whose number `a` divides
+(`new_at_spec`). Step 3 is done, in `wide.v`, over the points-to of the
+machine:
 
 - `load_int` joins `k` bytes read highest first, and `load_int_spec`
   gives the number that the bytes are, lowest first (`le_num`), from any
@@ -860,18 +946,26 @@ poison it gives any number below 256, by a rule of its own
 (`wp_freeze_poison`). `freeze_spec`, in `wide.v`, is the one statement
 over every byte: the result is below 256, and it is the number of the
 byte where the byte has one. The loops `freeze_bytes` and `copy_bytes`
-come with step 8.
+are in `std/bytes.v`.
 
 Step 5 is done in part. A type has `ty_align` and `ty_bytes`; an integer,
 `Byte`, a `Ref` and the one-word shape are runs of bytes, read and
 written by `load_int`, `load_ref` and `store_word`; a record lays out its
-fields with padding, and its shell owns the padding. `access` does not
-carry the three facts of its address yet, so `placed` is still stated
-with `sized` and in no alignment, and `new` is still `new_at 1`. `int`
-stays one cell of one word for the atomic cells, which step 6 moves to
-bytes. Steps 6 and 7 are not done. Of step 8, `as_full_bytes` and
-`as_value` are proved, over the cells as they are: a run of bytes of a
-filled value is in its cells already.
+fields with padding, and its shell owns the padding. `access` carries
+the three facts of its address (`placed_at`), and `placed` gives them at
+every type, as the library states it. An allocation that makes an access
+is at the alignment of its type: `local_begin`, `alloca`, `alloc_spec`,
+`alloc_array` and `resize_array`. The facts pass to a part of a cell
+(`placed_at_inner`): a cell of an array, since `ty_align T` divides
+`ty_size T`, and a field, since its alignment divides its offset and the
+alignment of the record. The shell of a record keeps the facts of the
+record, so the mend gives them back (`record_placed`). The bytes of a
+cell have the alignment 1, and `as_value` and `as_uninit` take the
+alignment of `T` from their premise `aligned`. `int` stays one cell of
+one word for the atomic cells, which step 6 moves to bytes. Steps 6 and 7 are not done. Step 8 is done over the cells as
+they are: every extern of `bytes.lus` has its lemma, and a run of bytes
+of a filled value is in its cells already. `freeze_bytes` asks that the
+words in its cells are bytes, which step 7 makes true of every cell.
 
 What is there: the values and the operators, and no cell holds them yet.
 A literal `LitPiece l k` is byte `k` of the address `l`, and `is_byte`
@@ -991,10 +1085,9 @@ Iris would be smaller, and would be thrown away at the first weak order.
 - A proposition is a `vProp`: it may depend on what the thread has seen.
   An access is such a proposition. What is put in an invariant has to be
   cut from the thread first, with `@{V}`, as `Frozen` does.
-- A cell holds a whole word. The machine has no byte, no width and no
-  padding, so a size is a count of cells and the layout in bytes is outside
-  the model (below).
-- The number of an address counts cells, so alignment says nothing yet.
+- A cell may still hold a whole word: the cell of an `int`, which the
+  atomic instructions read and write whole, is one cell of one word (step
+  6).
 - `new` never fails and a block is never resized, so `alloc` and
   `resize_array` are small programs over it: `alloc_cells`, which may
   refuse, and `resize`, which allocates, copies and frees.
@@ -1049,6 +1142,16 @@ A type has these laws, and every lemma below holds of every `type`:
   its bytes. So its access is the access to its bytes (`as_full_bytes`).
 - `ty_fixed_code`: where the type is fixed and takes no cell, two values
   have one `ty_code`.
+- `ty_wf_bytes` and `ty_rep_wf`: a value of the type is well formed
+  (`ty_wf`: an array value has its length), a value the program holds is,
+  and the bytes of a well formed value are as many as the cells of the
+  type.
+- `ty_decode_rep`: the words of a filled value of a type that keeps no
+  erased level, and that is fixed where it has no cell, decode to that
+  value (`ty_decode`). A prophecy reads its values so.
+- `ty_rep_bytes` and `ty_bytes_known`: the words of any value hold its
+  bytes, and a filled, well formed value of such a type is known from its
+  bytes. `from_to_bytes` stands on it.
 
 | The language | The model |
 |---|---|
@@ -1060,10 +1163,11 @@ A type has these laws, and every lemma below holds of every `type`:
 | an atomic cell | `int`: one cell that holds a machine word. The atomic instructions of the machine read and write a cell whole, so an atomic cell is still one cell. |
 | `Content(T)` | `content T`: `Uninit` or `Init v` |
 | `Part` | `Qp`, the positive rationals. `part_sum` is `+`, `part_of` is `*`. |
-| `size(T)` | `ty_size T`, counted in cells and not in bytes. The library reads one thing of it, whether it is zero, and a type takes no cell when it takes no byte. |
+| `size(T)` | `ty_size T`, in bytes: a cell of the machine for each, but for `int`, one cell of one word |
+| `align(T)`, `Aligned(T, at)` | `ty_align T`, and `aligned T l`: `ty_align T` divides `addr l` |
 | `at_cell(at, i)`, `at_offset(at, from, count)` | `at_cell T l i` and `at_offset T l from`: `l >> (i * ty_size T)`. The count of a range is in its type only. |
-| `Access(at, content, part)` | `access T l c q`: the part `q` of the cells at `l` with the words the content says, of the tokens the content holds, of the marks `content_fill T c`, and of the towers `content_ghost T c` |
-| `Shell(at, content, part)` | `shell Ts l c q`: where the record keeps a level, on each cell of the record the part `q` of the level above the levels of its field, which holds the fields of `c` as erased values; and the part `q` of the cells of padding |
+| `Access(at, content, part)` | `access T l c q`: the three facts of the address `l` (`placed_at T l`: `aligned T l`, `0 < addr l`, `addr l + ty_size T < 2^64`), and the part `q` of the cells at `l` with the words the content says, of the tokens the content holds, of the marks `content_fill T c`, and of the towers `content_ghost T c` |
+| `Shell(at, content, part)` | `shell Ts l c q`: the three facts of the address of the record; where the record keeps a level, on each cell of the record the part `q` of the level above the levels of its field, which holds the fields of `c` as erased values; and the part `q` of the cells of padding |
 | `Alloc(at, by = heap, part)` | `alloc T l q`: `block l (ty_size T) q` |
 | `Frozen(at, content)` | `frozen T l c`: `∃ V, ⊒V ∗ inv memN (∃ q, @{V} access T l c q)`, an invariant that keeps some part of the access for ever |
 | `Heap` | `True`. The allocator of the machine keeps nothing. |
@@ -1159,7 +1263,10 @@ equation names.
   tokens taken ⊢ |={E}=> tokens given
   ```
 
-  for every mask `E` that holds `memN`. Most are proved as the entailment
+  for every mask `E` that holds `memN`. A move on an invariant that any
+  thread opens holds the mask of those invariants that a step lends, as
+  the update of Iris holds its invariants: see "The thread that runs".
+  Most are proved as the entailment
   `tokens taken ⊢ tokens given`, and the moves of the whole access that
   change its marks or its erased part as `⊢ |==>`: both are stronger. A cut
   and its mend are the two directions of one `⊣⊢`.
@@ -1220,7 +1327,10 @@ What each row says, where the name does not:
   through them each token the record holds: a token with a part at its part
   scaled by the part of the record, a token with no part as itself and only
   where the record is whole. An erased field gives nothing: the shell keeps
-  it.
+  it. The shell holds the three facts of the address of the record, and
+  the access to each field those of its own address, which follow from
+  them. So a token and an erased field come out with the facts of the
+  address of their field, and the mend takes them from the shell.
 - **The mend** takes the shell and the fields. Where the fields are those
   of the content of the shell, it gives that content back, at any part,
   part 1 too. Else it takes part 1, and gives the constructor applied to
@@ -1247,9 +1357,10 @@ is never held beside a part of it.
 
 Each of these is a lemma, and each shows that a premise is needed.
 
-- **A cell.** An access to no cell is nothing: `unbounded_empty` gives the
-  access to an empty array at every address and at every part, and
-  `frozen_empty` gives its whole access beside its `Frozen`. So `bounded`
+- **A cell.** An access to no cell is nothing but the facts of its
+  address: `unbounded_empty` gives the access to an empty array at every
+  address that has them and at every part, and `frozen_empty` gives its
+  whole access beside its `Frozen`. So `bounded`
   and `below_frozen` are false of an empty array. `disagree_empty` and
   `erased_any` name any erased value in a cell of no size, so `agree` is
   false there too.
@@ -1266,7 +1377,8 @@ Each of these is a lemma, and each shows that a premise is needed.
 
 ### What a lemma says less than its signature
 
-- `Alloc(at, by, part)` is read for `by = heap`. `free_libc` has no lemma.
+- `Alloc(at, by, part)` is `alloc` at both regions: the machine has one
+  allocator. `free_libc` is the step of `free`, with no `Heap`.
 - `join_part` of two whole accesses to a cell of no size, whose content
   holds a token with no part, gives one access at part 2 with one content:
   one of the two tokens is dropped. The logic does not see it. The count of
@@ -1276,10 +1388,6 @@ Each of these is a lemma, and each shows that a premise is needed.
   told. `from_exposed` runs `AtAddrOp`, which takes the address as an
   operand; that the compiled program, which has the number alone, runs the
   same is not proved.
-- `placed` gives that the number is above zero, that the cell ends below
-  `2^64`, that it is inside its allocation, and that its number is the
-  number of its block plus its offset. It says nothing of alignment:
-  numbers count cells.
 - `numbers_apart` says more than `lang.md` 2.12: `==` on the addresses of
   two live cells decides whether they are one cell. `eq_ref_spec` is the
   rule of `lang.md`, which compares numbers and gives no more.
@@ -1455,6 +1563,11 @@ Rocq, std++, Iris and gpfsl, and takes a while.
 
 On macOS, `zarith` needs `gmp` and `pkgconf` from Homebrew first:
 `brew install gmp pkgconf`.
+
+On Debian or Ubuntu, `zarith` needs `libgmp-dev` first: `apt-get install
+libgmp-dev`. In a container that has no `bwrap`, or that runs as root, run
+`opam init` with `--disable-sandboxing` and set `OPAMROOTISOK=1`. There the
+switch takes about 40 minutes on four cores, and the model about 8.
 
 ## Building
 
@@ -1743,7 +1856,7 @@ The `Mutex` of `std/mutex.lus`, with one state, is in the section
 | `soundness.v` | Soundness of memory, invariants and threads together. |
 | `mutex.v` | A mutex read as the writes of its flag, and three threads on one cell proved safe. |
 | `local.v` | Invariants of kind `.Local(thread)`, and a program that keeps one open across instructions. |
-| `spawn.v` | `spawn` and `join` as programs over a shared cell, and their lemmas. |
+| `spawn.v` | `spawn` and `join` as programs over a shared cell and one block from the allocator, and their lemmas. |
 | `assumptions.v` | `Print Assumptions` on each lemma of the tables. |
 
 | Rule or extern | Lemma | File |
@@ -1796,38 +1909,69 @@ cell by a load and a store that are not atomic, a third reads it, and no
 thread is ever stuck. With no mutex the two stores race, and a race is
 stuck.
 
-**`spawn` and `join`.** `spawn` makes a block of two cells, a flag and a
-place for the result, and forks a thread that runs the function on the
-state, stores the result, and stores 1 in the flag at `.Release`. `join`
-loads the flag at `.Acquire` until it reads 1, loads the result, and frees
-the block. The flag is a cell of `atomics/shared.v`, whose rule says that 0
-is `Held` by the new thread and 1 is `Final`.
+**`spawn` and `join`.** The machine has no tuple, and a function gives one
+word. So a state and a result of several words go through memory, as the
+C ABI passes a large struct. The backend lowers `spawn` and `join` per
+state and result, so `spawn ns nr` and `join ns nr` are programs for a
+state of `ns` words and a result of `nr` words. A word of either is any
+word, `any`.
 
-- What goes in comes out as the family says. `spawn_spec` takes `P`, every
-  token of the state, and a proof that the function, given `P` and a
-  `RootMask`, gives `Q` of its result and the `RootMask` back. `join_spec`
-  gives the result with `Q` of it. `Q` is a code for each result: it is
-  kept in the invariant, published by the last write of the thread.
+- The caller of `spawn` writes the state in cells it holds and gives their
+  address, as C passes a struct by value. `spawn` asks the allocator for
+  one block of `1 + ns + nr` cells: a flag, the state, and the place of the
+  result (`lang.md` section 5). Where the allocator refuses, `spawn` gives
+  the zero. Else it stores 0 in the flag, copies the state into the block,
+  and forks a thread. That thread runs the function on the address of the
+  state and the address of the place of the result, and then stores 1 in
+  the flag at `.Release`. `spawn` gives the address of the block.
+- The caller of `join` gives the address of a place for the result, as C's
+  `sret`. `join` loads the flag at `.Acquire` until it reads 1, copies the
+  result to that place, and frees the block.
+
+The flag is a cell of `atomics/shared.v`, whose rule says that 0 is `Held`
+by the new thread and 1 is `Final`.
+
+- What goes in comes out as the family says. `spawn_spec` takes the access
+  to the words `ws` of the state at `src`, at any part, and `P`, every
+  token of the state. It takes a proof that the function, given `P`, a
+  `RootMask`, a `Host`, the whole access to the copy of the state and the
+  whole access to the empty place of the result, gives the `RootMask` and
+  the `Host` back, the cells of the state with any content, and words `rs`
+  in the place of the result with `Q rs`. It gives the access at `src`
+  back as it was, and the zero with `P`, or the handle. `join_spec` takes
+  the handle and the whole access to a place of `nr` words with any
+  content, and gives the words `rs` there with `Q rs`. `Q` is a code for
+  each list of words, as the content of an invariant is: it is kept in the
+  invariant of the thread, published by the last write of the thread.
+- `.Error` is the zero. `spawn` only read the state, so it is where the
+  caller wrote it, with its words: that is `same`, and `P` comes back. The
+  machine always forks, so the allocator is the only one that refuses.
+- `Host` has no reading in the model (`std/effects.v`, `open_heap` of
+  `heap.v`). `spawn` makes the `Host` of the new thread from nothing, as
+  the signature of the library does. So `spawn_spec` holds for any reading
+  of `Host` that holds with no premise, `⊢ Host`. `True` is one, and
+  `par_client` uses it.
 - The load that reads 1 has read the last write, since 1 is `Final`. So it
   takes what that write published, against the token of the handle.
 - The block is freed. The new thread and the handle each hold half of the
   stake of the invariant and half of the `Seen` of the flag. The new thread
-  leaves its halves in what its last write publishes. `join` takes them,
-  cancels the invariant with the whole stake, turns the flag back into a
-  cell that is not atomic with the whole `Seen`, and frees the two cells.
-- The handle is used once. `thread h Q` holds a token with one holder, and
-  the whole right to free the block: `thread_once` refutes two handles of
-  one thread.
+  leaves its halves, the cells of the state and the result in what its
+  last write publishes. `join` takes them, copies the result, cancels the
+  invariant with the whole stake, turns the flag back into a cell that is
+  not atomic with the whole `Seen`, and frees the block.
+- The handle is used once. `thread ns nr h Q` holds a token with one
+  holder, and the whole right to free the block: `thread_once` refutes two
+  handles of one thread.
 
-`par_client_safe`: a thread is given the access to a cell, adds one to
-it, and the first thread, after `join`, loads the cell with a load that is
-not atomic. No thread is stuck, and the result is 2.
+`par_client_safe`: the state is the address of a cell, and the access to
+the cell goes to the thread with it. The thread adds one to the cell and
+writes what the cell holds as its result. Where `spawn` refuses, the first
+thread runs the function itself on the state that came back. After `join`
+it loads the cell and the result with loads that are not atomic. No thread
+is stuck, and the result is 2.
 
 ### Where a lemma differs from the library
 
-- **`spawn` never refuses.** The machine always forks and always allocates,
-  so the lemma has no case where the state comes back.
-- **The result is one word**, with tokens that are a code.
 - **The content of the invariant of a thread names its invariant**: it
   keeps half of its own stake. `create` of the library gives the name after
   the content, so `spawn` is proved with `create_shared_named`.
@@ -1885,9 +2029,9 @@ So holding the `Mask` of a thread is running as that thread:
 | `take_mask`, `give_mask` | `take_mask`, `give_mask` | `std/invariant.v` |
 | `Kind`, `Runs(kind, thread)`, `Owed(kind, Q)` | `kind`, `Runs kd th`, `Owed kd Q` | `std/moves.v` |
 | `Invariant(name, P, kind, level)`, `Stake(name, part)`, `Permanent(name)` | `Invariant n c kd l`, `Stake n q`, `Permanent n` | `std/moves.v` |
-| `Opened(name, kind, thread, bound)` | `Opened n kd th b bs` | `std/moves.v` |
+| `Opened(name, kind, thread, bound)` | `Opened n kd th b` | `std/moves.v` |
 | `split_stake`, `join_stake` | `split_stake`, `join_stake` | `std/moves.v` |
-| `create`, `open`, `open_permanent`, `close`, `cancel`, `make_permanent` | the same names | `std/moves.v` |
+| `create`, `open`, `open_permanent`, `close`, `cancel`, `make_permanent` | the same names, each with the update `lend` | `std/moves.v` |
 | an invariant that any thread opens is closed before the step ends | `opened_not_lent` | `std/moves.v` |
 | one token is not enough for the two families | `one_mask_twice` | `std/moves.v` |
 | an invariant that is open is not beside the `RootMask` | `opened_not_root` | `std/invariant.v` |
@@ -1924,29 +2068,37 @@ open the same invariant a second time: its content is held twice.
 `RootMask` held beside an invariant that is open, which is `False` here
 (`opened_not_root`).
 
+**The update of a move on an invariant.** An invariant of the kind
+`.Atomic` or `.Sequential` is in the family `Shared`, whose mask is beside
+the state of the machine between two steps: a step lends it at a bound and
+takes it back at that bound (`thread_wp_atomic`, `thread_wp_tracked`). A
+tracked move is an update, and the update of a move on an invariant is
+`lend kd b b' P`: it holds the lent mask at the bound `b` and gives it back
+at `b'`. That is how the update `|={E1,E2}=>` of Iris holds the
+invariants of Iris, at the mask `E1`, and gives them back at `E2`. The
+bounds are those of the `Mask` the move takes and gives. `open` lowers the
+lent mask with the `Mask` to the level of the invariant. `close` raises
+both back to the bound its `Opened` records, which is the bound of the
+`Mask` that `open` took. `create` and `cancel` give it back where it was.
+So the five moves take the tokens and the premises of the library and no
+other, and the rows are "same". At the kind `.Local` the update is one of
+ghost state.
+
+The rule of `thread_wp_atomic` is the rule of the checker for an `Opened`
+of such an invariant (LUS4024): one atomic instruction at most, between
+the update that lends the mask and the one that takes it back. Holding the
+lent mask in the `Mask` instead is false: between two steps the mask of
+`Shared` is beside the state of the machine, and a `Mask` that `open`
+lowers and that the end of the step accepts at any bound gives a content
+twice (`one_mask_twice`). `opened_not_lent` says that the lent mask at the
+bound of an `Opened` is not held beside it, so the step cannot end while
+the invariant is open. `load_open_thread` is the reading on one
+instruction.
+
 **Where it differs from the library.**
 
-- An invariant of the kind `.Atomic` or `.Sequential` is in the family
-  `Shared`, and its moves take two tokens: the `Mask` of the thread and
-  `Lent kd bs`, the mask of the family `Shared` at the bound `bs`, which a
-  step lends and takes back at `bs` (`thread_wp_atomic`,
-  `thread_wp_tracked`). So `create`, `open`, `open_permanent` and `cancel`
-  have one more premise, `Under kd l bs`: the level is below `bs`. `open`
-  gives `Lent kd l`, and `close` takes it and gives `Lent kd bs`. The
-  `Opened` records `bs` beside the bound of the `Mask`. At the kind
-  `.Local` the token and the premise are nothing, and the statement is the
-  one of the library. `load_open_thread` is the reading on one instruction.
-- One token cannot stand for both. Between two steps the mask of `Shared`
-  is beside the state of the machine, so the token a thread keeps has
-  none of it. Within a step, a token that `open` lowers and that the end
-  of the step accepts at any bound gives a content twice
-  (`one_mask_twice`): the token given back says the bound of the lent
-  mask in its type, and the one `open` gives is at another.
 - `fill` of `create` is an entailment with an update:
   `Stake n 1 ∗ Kept ⊢ |==> interp mask (c n) ∗ L n`.
-- The lemmas of an instruction are stated at an order of the machine.
-  The shapes of `std/atomic.lus`, with `Order`, `Did`, `Carries` and
-  `Exchanged`, are not stated yet.
 - A program proved for a free `tid` is a program of the thread of a
   `Mask` (`thread_wp_mask`). The programs of the other sections are not
   stated again.
@@ -2508,7 +2660,7 @@ pub extern spawn: function (
     state: S,
     run: function (state: S, thread: ThreadId, host: Host, root: RootMask(thread))
         -> (host, root, result: R(state)),
-) -> Result(Thread(R(state)), S);
+) -> Result(Thread(R(state)), (back: S, same: Eq(back, state)));
 
 pub extern join: function (R: Type, thread: Thread(R)) -> R;
 ```
@@ -2565,8 +2717,7 @@ own cell, with a store that is not atomic. The proof calls `cell_load` and
 the lemmas of `masks.v`, and nothing of `shared.v`.
 
 **`spawn` and `join`.** The section "Threads" says what the two lemmas
-state. `spawn` never gives the state back, the result is one word, and
-there is no `Host` in the model.
+state.
 
 ### What an order moves
 
@@ -2949,8 +3100,8 @@ pub extern new: function () -> (name: Name, values: 0 List(V), prophecy: Prophec
 | an atomic extern that takes `Prophecy(name, .Cons(v, rest))` and gives `Prophecy(name, rest)` | `prophecy_resolve`, and `prophecy_resolve_atomic` where an invariant of kind `.Atomic` is open: the rule of the instruction, with `v` its result |
 | a `Prophecy` is held once | `prophecy_once` |
 | a `Prophecy` does not depend on what a thread has seen | `prophecy_objective`, `Prophecy_objective` |
-| `Prophecy(name, values)`, with the values the calls of `resolve` carry | `Prophecy p vs`: `prophecy p pvs` with `vs` the second word of each pair |
-| `prophecy.new`, `prophecy.resolve`, `prophecy.end` | `new_spec`, `resolve_spec` on `resolve p w`, `prophecy_end` |
+| `Prophecy(name, values)`, with the values the calls of `resolve` carry | `Prophecy T p vs`: `prophecy p pvs` with `vs` the values of `T` that the second words of the pairs are |
+| `prophecy.new`, `prophecy.resolve`, `prophecy.end` | `new_spec`, `resolve_spec` on `resolve p ws`, `prophecy_end` |
 
 `prophecy_resolve` takes the rule of the instruction as it is, a weakest
 precondition of `e`, and gives the weakest precondition of `Resolve e #p
@@ -2972,11 +3123,9 @@ Where it differs from `lang.md` 4.9:
   HeapLang.
 - **A prophecy is resolved by an instruction that is one step.** The value
   it is resolved with is the value the instruction gives, and one more
-  word `w`, which the program holds. An erased value that is not one word
-  has no place in the `Resolve` of the machine. The `resolve` of the
-  library stands alone, so here it is a `Resolve` around a fence that
-  releases nothing, and its value is `w`.
-- **The values of a prophecy are words**, and not values of any type `V`.
+  word `w`, which the program holds. The `resolve` of the library stands
+  alone, so here it is a `Resolve` around `NdInt` for each word of its
+  value.
 
 ### Sequential consistency
 

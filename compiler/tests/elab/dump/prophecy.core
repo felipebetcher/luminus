@@ -2,7 +2,7 @@ extern Prophecy : function (V: Type, name: Name, values: List(V)) -> tracked Typ
 roles Prophecy(V implicit, name positional, values positional)
 extern new : tracked function (V: Type) -> (name: Name, values: List(V), prophecy: Prophecy(V, name, values))
 roles new(V implicit)
-extern resolve : function (V: * Type, name: Name, values: List(V), value: V, prophecy: Prophecy(V, name, values)) -> (rest: List(V), same: Eq(List(V), values, Cons(V, value, rest)), prophecy'1: Prophecy(V, name, rest))
-roles resolve(V implicit, name implicit, values implicit, value named, prophecy found)
+extern resolve : function (V: * Type, name: Name, values: List(V), value: V, filled: Filled(V, value), valid: Valid(V, to_bytes(V, value)), prophecy: Prophecy(V, name, values)) -> (rest: List(V), same: Eq(List(V), values, Cons(V, value, rest)), prophecy'1: Prophecy(V, name, rest))
+roles resolve(V implicit, name implicit, values implicit, value named, filled implicit, valid implicit, prophecy found)
 extern end : tracked function (V: Type, name: Name, values: List(V), prophecy: Prophecy(V, name, values)) -> Unit
 roles end(V implicit, name implicit, values implicit, prophecy found)

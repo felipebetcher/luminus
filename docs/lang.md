@@ -26,10 +26,8 @@ Two layers, and only the first is the language:
 
 The `extern` declarations are the trust boundary of a program. Everything
 else in the source is checked. Each `extern` of memory and of concurrency in
-the library is a lemma proved in the model, in `model/`, but for these, which
-have no lemma yet: the moves of `Own`, `prophecy.new`, `prophecy.resolve` and
-`prophecy.end` (section 4.9), `take_mask` and `give_mask` (section 4.8), and an access at
-`.Sequential` (section 4.10).
+the library is a lemma proved in the model, in `model/`, and `model/README.md`
+lists the pairs and says where a lemma states less than its `extern`.
 
 The checker is trusted too, and it is more than the rules of section 1. Its
 trusted parts are named here: closed `Nat` values computed in binary
@@ -5288,18 +5286,21 @@ pub extern depth: function (P: Type) -> Nat;
 - `Mask(thread, bound)` reaches `bound`;
 - a `type` and a tuple type reach what the types of their fields reach, and
   nothing of their parameters but through a field. An applied declared former
-  reaches what its parameters that are types reach. So an `At(P, v)`, a
+  reaches what its parameters that are types reach, and a parameter that is a
+  family of types what the family reaches under its binders. So an `At(P, v)`, a
   `Pending(P, thread)` and a `Released(P, thread)` reach what `P` reaches
   (section 4.10);
 - a `type` that holds itself reaches, at `Self` with all the same parameters,
   nothing more than it already reaches, and at other parameters what it
-  reaches there, read where the field stands: with `Step(m: Mask(t, n),
-  other: Self(t, 9))`, `Far(t, 3)` reaches 3 and then 9. A reach that does
-  not end, as with `other: Self(t, .Succ(n))`, stops at a limit of the
+  reaches there, read where the field stands: with `Step(back: Trade(P, Q,
+  n), other: Self(9))`, `Far(3)` reaches 3 and then 9. A reach that does
+  not end, as with `other: Self(.Succ(n))`, stops at a limit of the
   compiler, and the hole is not decided (LUS9002);
 - a `match` that does not reduce reaches what each of its branches reaches.
-  A call of a definition that does not reduce is not read: it is an atom
-  (below);
+  Met again inside a branch, on all the same terms, it adds nothing, as
+  `Self` does; on other terms it is read again, and a reach that does not end
+  stops at the limit, as a `type`'s does. A call of a definition that does
+  not reduce is not read: it is an atom (below);
 - a function type that is erased or tracked reaches what the types of its
   binders and its result reach;
 - a `Trade(Give, Get, bound)` reaches what `Give` and `Get` reach, and
@@ -5350,8 +5351,10 @@ by looking at `T`, as `NoSize` is:
   all the same parameters, the value parameters included: any other
   application of the former is read by the rules;
 - a function type holds no token and splits;
-- a `match` that does not reduce splits when each of its branches does;
-- a type variable `T: * Type` or `T: 0 Type` splits. On any other type
+- a `match` that does not reduce splits when each of its branches does,
+  one met again read as in section 3.6;
+- a type variable `T: * Type` or `T: 0 Type` splits, and so does an
+  application of a variable whose type ends in `* Type` or `0 Type`. On any other type
   variable `Splits(T)` is not decided, so a generic declaration takes the fact
   as a parameter, `splits: Splits(T)`, and a call decides it at its `T`.
 
@@ -5393,11 +5396,14 @@ class `*`, and its `.Yes` holds a fact of one thread.
   `Array(T, n)` is objective when `T` is;
 - a `type` and a tuple type of any class are objective when the type of every
   field of every constructor is, the erased fields included, `Self` counting
-  as one that is. A `Vec` is not: it holds the `Access` to its buffer;
+  as one that is. `Self` is the former at all the same parameters, as in
+  section 3.7: any other application of the former is read by the rules. A
+  `Vec` is not: it holds the `Access` to its buffer;
 - a sort is objective: a `Type` as a field holds no token;
 - a function type holds no token and is objective: a lambda captures nothing
   that is not objective (section 2.5);
-- a `match` that does not reduce is objective when each of its branches is;
+- a `match` that does not reduce is objective when each of its branches is,
+  one met again read as in section 3.6;
 - on a type variable of any sort, `T: * Type` included, on an application of
   a variable or of a projection, `algebra.Valid(value)`, and on a call of a
   definition that does not reduce, `Objective(P)` is not decided by looking.
@@ -7179,6 +7185,7 @@ pub extern new: tracked function (V: Type)
     -> (name: Name, values: List(V), prophecy: Prophecy(name, values));
 
 pub extern resolve: function (V: * Type, name: Name, values: List(V), value: V,
+                              filled: Filled(value), valid: Valid(V, to_bytes(value)),
                               prophecy: Prophecy(name, values))
     -> (rest: List(V), same: Eq(values, .Cons(value, rest)), prophecy: Prophecy(name, rest));
 
@@ -7196,6 +7203,11 @@ pub extern end: tracked function (V: Type, name: Name, values: List(V),
   is no instruction (section 5): it stands beside the one instruction of an
   atomic invariant that is open (section 4.8), and resolves the prophecy
   with what that instruction read.
+- The run sees the bytes of `value` and nothing else, so `resolve` asks
+  that the bytes are all of it: `filled`, no empty cell in it (section
+  3.1), and `valid`, its bytes `Valid` at its type, which fails where a
+  field of `V` is erased or tracked (section 3.5). At an integer type both
+  are decided, and a call writes neither.
 - `prophecy.end` takes the `Prophecy`, whatever is left of its list, and
   gives nothing. A `Prophecy` left at the `}` of its scope is a leak
   (LUS4001), as any token is: it is ended, or given to a caller.
@@ -7206,7 +7218,7 @@ pub extern end: tracked function (V: Type, name: Name, values: List(V),
   `Prophecy(name, rest)` resolves the next value to the `v` it reads.
 - A `Prophecy` is used once and has no part: it is not split, and an access
   whose content holds one is not split by part (section 3.7, LUS4019). It is
-  not objective (section 3.8).
+  objective (section 3.8).
 
 A function says in its type what it is going to find, before it runs:
 
@@ -7308,10 +7320,24 @@ which gives `Access(vector, held)` (section 2.10).
 
 **`AtomicUpdate`.** `AtomicUpdate` of `trade.lus` is such a package for a
 specification that is atomic. Its holder looks at the state it speaks of any
-number of times, and then gives it up or confirms it, once. It is a
-definition of the library, and no rule of the language: a `tracked type` over
-what the language has, a kept part and a step that takes either "give up",
-and gives the update back, or "confirm", and gives the result.
+number of times, and then confirms it, once. It is a definition of the
+library, and no rule of the language: a `tracked type` over the state and a
+`Trade`.
+
+```
+pub AtomicUpdate = tracked type (State: tracked Type, Post: tracked Type, Result: tracked Type,
+                                 bound: Nat = 0) {
+    pub Update(state: State, confirm: Trade(Post, Result, bound)),
+};
+```
+
+- The holder looks at the state by taking the update apart and using
+  `state`. It gives the state up by building the update again with it.
+- It confirms once: the instruction that changes the state makes a `Post`
+  of it, and `trade.use` gives the `Result` for it.
+- Giving up is no step of the trade. A step that gives the update back
+  would make a trade whose step makes a trade, and no recursion that ends
+  writes it (section 2.8).
 
 ### 4.10 Atomics
 
@@ -8228,8 +8254,12 @@ definition and every tracked function. After that:
   value (section 2.15);
 - a field path on a module is the field: `vec.push` is `push` of `vec.lus`,
   and the backend sees no module. A `pub` definition whose value is a field
-  of another module, `pub Vec = std.vec.Vec;`, is an alias of that symbol,
-  not a call;
+  of another module, `pub Vec = std.vec.Vec;`, is that definition under a
+  second name, not a call. In the root module, a `pub` definition whose
+  value names a function of the program, by its name or by a field path,
+  is the symbol of that function under a second name: an alias, at the same
+  address. One whose value names a declared symbol, `pub say = puts;`, is no
+  symbol of its own: the C name is the symbol;
 - `device.read` is one volatile load for each leaf of its type, and
   `device.write` one volatile store for each (section 4.2);
 - `alloca` is a variable-length array. The block that contains it saves the
@@ -8376,7 +8406,8 @@ for the cells of its fields, and not for a token the record holds.
   access from entry to exit, so the cell is there. Nothing is said of an
   address with no access: it may be one past the end of an array, or the
   address of a cell that was freed.
-- `nonnull` is written on every `Ref`.
+- `nonnull` is written on every `Ref` a function takes, and on what it gives
+  back when that is one `Ref`.
 
 A function that calls itself, alone or through others, says nothing of the
 parameters the cycle goes through. A `Frozen` says nothing: it is a fact,

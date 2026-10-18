@@ -48,13 +48,13 @@ b0:
 ; function start
 define internal fastcc void @f.start() nounwind {
 b0:
-  store volatile i64 7, ptr @port
-  store volatile i64 7, ptr @port
-  %v2 = load volatile i64, ptr @port
-  %v3 = load volatile i64, ptr @port
+  store volatile i64 7, ptr @port, align 8
+  store volatile i64 7, ptr @port, align 8
+  %v2 = load volatile i64, ptr @port, align 8
+  %v3 = load volatile i64, ptr @port, align 8
   call fastcc void @f.print_line(i64 noundef %v3)
-  store volatile i32 3, ptr @status
-  %v6 = load volatile i32, ptr @status
+  store volatile i32 3, ptr @status, align 4
+  %v6 = load volatile i32, ptr @status, align 4
   %v7 = zext i32 %v6 to i64
   call fastcc void @f.print_line(i64 noundef %v7)
   ret void

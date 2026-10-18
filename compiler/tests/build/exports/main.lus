@@ -1,0 +1,19 @@
+// The `pub` definitions of the root module are C symbols (lang.md 5).
+(Host, puts) = std.effects;
+(Ref) = std.memory;
+
+// What it gives back is a `Ref`, which is never null.
+pub same = function (p: Ref(u64)) -> Ref(u64) { p };
+
+// A re-export of a function of the program is another name of its symbol.
+pub again = same;
+
+// A re-export of a declared symbol is no symbol of its own: the C name is
+// the symbol.
+pub say = puts;
+
+main = function (host: Host) -> (host) {
+    cell: u64 = 7;
+    at = again(p = cell.ref);
+    say(text = "exports");
+};

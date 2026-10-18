@@ -17,15 +17,30 @@ Section heap.
   Implicit Types (T : type Σ) (l : loc) (q : Qp) (ws : list val) (n i : nat).
   Local Typeclasses Transparent access owned alloc heap.
 
+  (** The alignment of a type is a number an allocation takes. *)
+  Lemma align_range T : (0 < Z.of_nat (ty_align T) < 2 ^ 64)%Z.
+  Proof.
+    pose proof (is_align_pos _ (ty_align_ok T)).
+    pose proof (is_align_bound _ (ty_align_ok T)). lia.
+  Qed.
+
+  (** A block made at the alignment of [T], with room for a cell of [T],
+      is at an address that has the facts of [T]. *)
+  Lemma placed_at_alloc T l :
+    (0 < addr l ∧ addr l + ty_size T < 2 ^ 64)%Z ∧
+    (Z.of_nat (ty_align T) | addr l)%Z → placed_at T l.
+  Proof. intros [? ?%aligned_divide]. by split. Qed.
+
   (** A new block is an access to an empty cell, whole: its marks are set
       to those of an empty content, and it takes the levels its type
       asks. *)
   Lemma cells_poison_access T l :
+    placed_at T l →
     cells l 1 (replicate (ty_size T) #☠) ∗
     fills l 1 (replicate (ty_size T) 0%nat) ∗ rests l (ty_size T) ⊢
     |==> access T l Uninit 1.
   Proof.
-    iIntros "(Hl & Hf & Hg)".
+    iIntros (?) "(Hl & Hf & Hg)". iSplitR; [done|].
     iMod (fills_update _ _ (ty_empty T) with "Hf") as "$".
     { by rewrite length_replicate ty_empty_size. }
     rewrite -{2}(ty_heights_size T) rests_towers. iFrame "Hg".
@@ -33,19 +48,21 @@ Section heap.
   Qed.
 
   (** [alloc]: [.None], or an address with the whole access to its empty
-      cell and the whole right to free it. *)
+      cell and the whole right to free it. The block is at the alignment
+      of [T]. *)
   Lemma alloc_spec T tid E :
     ↑histN ⊆ E →
     {{{ heap }}}
-      alloc_cells [ #(ty_size T) ] @ tid; E
+      alloc_cells (ty_align T) [ #(ty_size T) ] @ tid; E
     {{{ w, RET w; heap ∗
         (⌜w = #0⌝ ∨ ∃ l, ⌜w = #l⌝ ∗ access T l Uninit 1 ∗ alloc T l 1) }}}.
   Proof.
     iIntros (? Φ) "_ Post". iApply wp_fupd.
-    wp_apply (alloc_cells_spec with "[//]"); [done|].
-    iIntros (w) "[->|(%l & -> & Hl & Hf & Hg & Hb)]".
+    wp_apply (alloc_cells_spec with "[//]"); [done|apply align_range|].
+    iIntros (w) "[->|(%l & -> & %Hp & Hl & Hf & Hg & Hb)]".
     - iApply "Post". iSplitR; [done|]. by iLeft.
-    - iMod (cells_poison_access with "[$Hl $Hf $Hg]") as "Hl".
+    - iMod (cells_poison_access with "[$Hl $Hf $Hg]") as "Hl";
+        [by apply placed_at_alloc|].
       iModIntro. iApply "Post". iSplitR; [done|]. iRight. iExists l.
       by iFrame.
   Qed.
@@ -54,7 +71,7 @@ Section heap.
   Lemma alloc_array T tid E (count : nat) :
     ↑histN ⊆ E →
     {{{ heap }}}
-      alloc_cells [ #(count * ty_size T)%nat ] @ tid; E
+      alloc_cells (ty_align T) [ #(count * ty_size T)%nat ] @ tid; E
     {{{ w, RET w; heap ∗
         (⌜w = #0⌝ ∨ ∃ l, ⌜w = #l⌝ ∗
           access (array T count) l (Init (replicate count Uninit)) 1 ∗
@@ -75,7 +92,7 @@ Section heap.
       delete [ #(ty_size T); #l ] @ tid; E
     {{{ RET #☠; heap }}}.
   Proof.
-    iIntros (? Φ) "(_ & [(%ws & Hl & Hc) _] & Hb) Post".
+    iIntros (? Φ) "(_ & [_ [(%ws & Hl & Hc) _]] & Hb) Post".
     iDestruct (content_rep_size with "Hc") as %Hlen. rewrite /alloc -Hlen.
     wp_apply (delete_spec with "[$Hl $Hb]"); [done..|]. iIntros "_".
     by iApply "Post".
@@ -88,6 +105,20 @@ Section heap.
       delete [ #(ty_size T); #l ] @ tid; E
     {{{ RET #☠; heap }}}.
   Proof. apply free_any. Qed.
+
+  (** [free_libc]: C's [free], of memory that C gave with an
+      [Alloc(at, libc)]. The machine has one allocator, so an [Alloc] of
+      [libc] is read as one of [heap], and the step is the step of [free].
+      It takes no [Heap]. *)
+  Lemma free_libc T tid E l :
+    ↑histN ⊆ E →
+    {{{ access T l Uninit 1 ∗ alloc T l 1 }}}
+      delete [ #(ty_size T); #l ] @ tid; E
+    {{{ RET #☠; True }}}.
+  Proof.
+    iIntros (? Φ) "[Ha Hb] Post".
+    iApply (free with "[$Ha $Hb]"); [done|]. iIntros "!> _". by iApply "Post".
+  Qed.
 
   (** [free_array]: the same for an array of empty cells. *)
   Lemma free_array T tid E n l :
@@ -130,7 +161,7 @@ Section heap.
   Lemma resize_array T tid E n l (cs : list (content T)) (count : nat) :
     ↑histN ⊆ E → drop count cs = replicate (n - count) Uninit →
     {{{ heap ∗ access (array T n) l (Init cs) 1 ∗ alloc (array T n) l 1 }}}
-      resize [ #l; #(n * ty_size T)%nat; #(count * ty_size T)%nat;
+      resize (ty_align T) [ #l; #(n * ty_size T)%nat; #(count * ty_size T)%nat;
                #((n `min` count) * ty_size T)%nat ] @ tid; E
     {{{ w, RET w; heap ∗
         ((⌜w = #0⌝ ∗
@@ -143,11 +174,11 @@ Section heap.
     iIntros (? _ Φ) "(_ & Hl & Hb) Post". wp_lam. wp_nd_int z. wp_op.
     case_bool_decide; wp_if.
     { iApply "Post". iSplit; [done|]. iLeft. by iFrame. }
-    iDestruct (array_len with "Hl") as %Hn.
-    wp_apply (new_spec with "[//]"); [done|].
-    iIntros (to) "(Hto & Hfto & Hgto & Hbto)". wp_let.
+    iDestruct (access_array_len with "Hl") as %Hn.
+    wp_apply (new_at_spec with "[//]"); [done|apply align_range|].
+    iIntros (to) "(%Hp & Hto & Hfto & Hgto & Hbto)". wp_let.
     iMod (cells_poison_access (array T count) with "[$Hto $Hfto $Hgto]")
-      as "Hto".
+      as "Hto"; [by apply placed_at_alloc|].
     set (m := (n `min` count)%nat).
     iMod (spread with "Hto") as "Hto".
     iDestruct (cut _ _ _ _ _ m with "Hto") as "[Hto Hrest]"; [lia|].

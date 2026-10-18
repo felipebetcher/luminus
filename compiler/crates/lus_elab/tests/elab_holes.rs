@@ -1195,10 +1195,14 @@ pub use_it = function (limit: Nat, box: One(limit)) -> u64 {{
 // ---- the library ------------------------------------------------------------
 
 #[test]
-#[ignore = "waits for `binary_search` of examples/binary_search.lus, which the checker answers with LUS2001: the value read at an index is not the `nth` of the list that `Holds` asks (lang.md 2.10)"]
 fn every_hole_of_the_binary_search_loop_is_decided() {
-    let out = lus_testkit::with_big_stack(|| {
-        let root = lus_testkit::repo_root();
+    let root = lus_testkit::repo_root();
+    let text = std::fs::read_to_string(root.join("examples/binary_search.lus"))
+        .unwrap_or_else(|error| panic!("cannot read binary_search.lus: {error}"));
+    // The bytes of the loop: from its binding to the result of the search.
+    let start = text.find("place: Found(items, key) = loop").unwrap_or(0);
+    let end = text.find("(found = place)").unwrap_or(text.len());
+    let out = lus_testkit::with_big_stack(move || {
         let library = root.join("std").to_string_lossy().to_string();
         let examples = root.join("examples").to_string_lossy().to_string();
         let file = root
@@ -1224,6 +1228,10 @@ fn every_hole_of_the_binary_search_loop_is_decided() {
         holes
             .into_iter()
             .filter(|hole| Some(hole.loc.file) == wanted)
+            .filter(|hole| {
+                let at = hole.loc.span.start as usize;
+                (start..end).contains(&at)
+            })
             .collect::<Vec<ReportedHole>>()
     });
     let open: Vec<&String> = out
@@ -1232,10 +1240,13 @@ fn every_hole_of_the_binary_search_loop_is_decided() {
         .map(|hole| &hole.goal)
         .collect();
     assert!(open.is_empty(), "these holes are not decided: {open:?}");
-    // The loop owes eight: the bound of the vector, what the `-`, the `/` and
-    // the `+` of the midpoint owe, the index, and for each branch the bound
-    // of its own sum and the decrease of its call (`lang.md` 2.14 and 3.1).
-    assert_eq!(out.len(), 8, "{:?}", out.len());
+    // The loop owes eleven: the bound of the vector at the entry; what the
+    // `-`, the `/` and the `+` of the midpoint owe; the index and that its
+    // cell is filled (`lang.md` 2.10); on the left the bound of the new
+    // `upper` and the decrease of the call; on the right what `mid + 1`
+    // owes, the bound and the decrease (`lang.md` 2.14 and 3.1).
+    let goals: Vec<&String> = out.iter().map(|hole| &hole.goal).collect();
+    assert_eq!(out.len(), 11, "{goals:?}");
 }
 
 // ---- what a decided hole stores ---------------------------------------------

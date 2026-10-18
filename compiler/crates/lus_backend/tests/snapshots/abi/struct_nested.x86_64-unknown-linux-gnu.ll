@@ -75,31 +75,31 @@ b0:
   %t.2 = alloca [3 x i64], align 8
   %t.3 = call ptr @malloc(i64 noundef 8)
   %v1 = freeze ptr %t.3
-  store i64 41, ptr %v1
-  store i64 1, ptr %t.0
+  store i64 41, ptr %v1, align 8
+  store i64 1, ptr %t.0, align 8
   %t.4 = getelementptr i8, ptr %t.0, i64 8
-  store ptr %v1, ptr %t.4
-  %t.5 = load i64, ptr %t.0
+  store ptr %v1, ptr %t.4, align 8
+  %t.5 = load i64, ptr %t.0, align 8
   %t.6 = freeze i64 %t.5
   %t.7 = getelementptr i8, ptr %t.0, i64 8
-  %t.8 = load ptr, ptr %t.7
+  %t.8 = load ptr, ptr %t.7, align 8
   %t.9 = freeze ptr %t.8
   %t.10 = call i64 @lus_read_cell(i64 noundef %t.6, ptr noundef %t.9)
   %v4 = freeze i64 %t.10
   call fastcc void @f.print_line(i64 noundef %v4)
-  store i64 5, ptr %t.1
+  store i64 5, ptr %t.1, align 8
   %t.11 = getelementptr i8, ptr %t.1, i64 8
-  store i64 2, ptr %t.11
+  store i64 2, ptr %t.11, align 8
   %t.12 = getelementptr i8, ptr %t.1, i64 16
-  store ptr %v1, ptr %t.12
+  store ptr %v1, ptr %t.12, align 8
   call void @lus_nest(ptr sret([3 x i64]) align 8 %t.2, ptr noundef byval([3 x i64]) align 8 %t.1)
-  %t.13 = load i64, ptr %t.2
+  %t.13 = load i64, ptr %t.2, align 8
   %v7 = freeze i64 %t.13
   %t.15 = getelementptr i8, ptr %t.2, i64 8
-  %t.14 = load i64, ptr %t.15
+  %t.14 = load i64, ptr %t.15, align 8
   %v8 = freeze i64 %t.14
   %t.17 = getelementptr i8, ptr %t.2, i64 16
-  %t.16 = load ptr, ptr %t.17
+  %t.16 = load ptr, ptr %t.17, align 8
   %v9 = freeze ptr %t.16
   call fastcc void @f.print_line(i64 noundef %v7)
   call fastcc void @f.print_line(i64 noundef %v8)

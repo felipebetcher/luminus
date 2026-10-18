@@ -195,7 +195,7 @@ Definition is_atomic_instr (e : expr) :=
      bool_decide (is_Some (to_val e1) ∧ is_Some (to_val e2))
   | CAS e0 e1 e2 _ _ _ =>
      bool_decide (is_Some (to_val e0) ∧ is_Some (to_val e1) ∧ is_Some (to_val e2))
-  | Fork _ | FenceRel | FenceAcq | FenceSC => true
+  | Fork _ | FenceRel | FenceAcq | FenceSC | NdInt => true
   | _ => false
   end.
 

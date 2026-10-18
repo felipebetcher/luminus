@@ -346,6 +346,9 @@ struct Declared {
     /// The leaves the function gives back: those of its result, without
     /// the ones of a binder given back in place.
     results: Vec<Ty>,
+    /// What each of `results` is as an address, in the same order, or
+    /// nothing when that is not known.
+    result_kinds: Vec<LeafFact>,
     /// The leaves of its result as a value: what a caller has of it.
     whole: Vec<Ty>,
     /// The recursion cycle the function belongs to (`lang.md` 5).
@@ -905,9 +908,10 @@ impl<'a> Lowering<'a> {
     /// A `pub` definition of the root module as a C symbol, or `None` when
     /// it is none (`lang.md` 5): what does not run, what is no function,
     /// what has a `Type` binder or a key and so no one C type, what has no
-    /// C prototype, and `main`, which is the C `main` already. A definition
-    /// whose value is another global is the function of that global, so the
-    /// two names are one symbol and the second an alias.
+    /// C prototype, `main`, which is the C `main` already, and a re-export of
+    /// a declared symbol, whose C name is the symbol. A definition whose
+    /// value is another global is the function of that global, so the two
+    /// names are one symbol and the second an alias.
     ///
     /// The function C reaches is the one a code address names: it has the
     /// plain convention, which the entry calls it with.
@@ -1061,6 +1065,8 @@ impl<'a> Lowering<'a> {
             global: instance.global,
             params: &declared.params,
             kinds: &declared.kinds,
+            results: &declared.results,
+            result_kinds: &declared.result_kinds,
         });
         self.sized
             .extend(sized.into_iter().map(|(param, lay)| Sized {
@@ -1231,7 +1237,7 @@ impl<'a> Lowering<'a> {
         // written in, and returns when that definition does (`lang.md` 2.8).
         let facts = FunctionFacts {
             total: total(self.info, self.current),
-            params: Vec::new(),
+            ..FunctionFacts::default()
         };
         w.body
             .set_facts(facts)
@@ -1404,6 +1410,13 @@ impl<'a> Lowering<'a> {
             }
         }
         let whole = self.leaves_raw(leaves, depth, &result, origin)?;
+        // A result whose kinds do not match its leaves gets no fact, which
+        // is always sound.
+        let mut result_kinds = leaves
+            .leaf_facts(self.cx, self.levels, self.names, depth, &result)
+            .ok()
+            .filter(|kinds| kinds.len() == whole.len())
+            .unwrap_or_default();
         let plain = params.clone();
         let given = self.given_back(leaves, instance.global, &scope, &result, &plain, &whole)?;
         // A binder given back in place is the address of its cell, which is
@@ -1412,7 +1425,11 @@ impl<'a> Lowering<'a> {
         let mut backs: Vec<&Given> = given.iter().flatten().collect();
         backs.sort_by_key(|back| std::cmp::Reverse(back.start));
         for back in backs {
-            results.drain(back.start..back.start.saturating_add(back.len()));
+            let range = back.start..back.start.saturating_add(back.len());
+            results.drain(range.clone());
+            if !result_kinds.is_empty() {
+                result_kinds.drain(range);
+            }
         }
         for (place, back) in given.iter().enumerate() {
             let Some(back) = back else {
@@ -1443,6 +1460,7 @@ impl<'a> Lowering<'a> {
             presences,
             kinds,
             results,
+            result_kinds,
             whole,
             cycle,
         })
@@ -1686,7 +1704,7 @@ impl<'a> Lowering<'a> {
         // the facts of the whole program settle that.
         body.set_facts(FunctionFacts {
             total: true,
-            params: Vec::new(),
+            ..FunctionFacts::default()
         })
         .map_err(refused)?;
         let params: Vec<Ty> = plain.iter().flatten().copied().collect();

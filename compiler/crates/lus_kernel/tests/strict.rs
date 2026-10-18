@@ -1796,7 +1796,6 @@ fn a_binding_that_may_not_end_is_run_even_when_it_is_erased() {
 }
 
 #[test]
-#[ignore = "waits for the kernel to accept the evidence of a hole decided over `Int`: it refuses the laws of the signed instances of ord.lus (lang.md 3.1)"]
 fn max_through_a_key_of_an_order_is_accepted() {
     // `ord.less(a, b)` is of class `0`: the field `less` of `Ord(T)` gives a
     // `0 Type`, and `Dec` asks for one (`lang.md` 4.7).

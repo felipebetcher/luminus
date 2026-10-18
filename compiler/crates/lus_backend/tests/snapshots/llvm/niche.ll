@@ -54,7 +54,7 @@ b0.arm0:
   br label %b1
 b1:
   %v2 = phi ptr [ %v0, %b0.arm0 ]
-  %v3 = load i64, ptr %v2
+  %v3 = load i64, ptr %v2, align 8
   ret i64 %v3
 b2:
   ret i64 %v1
@@ -72,18 +72,18 @@ b1:
   call void @exit(i32 noundef %t.1)
   unreachable
 b2:
-  store i64 42, ptr %v1
+  store i64 42, ptr %v1, align 8
   %v8 = call fastcc noundef i64 @f.read_or(ptr noundef %v1, i64 noundef 7)
   call fastcc void @f.print_line(i64 noundef %v8)
   %v10 = call fastcc noundef i64 @f.read_or(ptr noundef null, i64 noundef 7)
   call fastcc void @f.print_line(i64 noundef %v10)
   %v11 = getelementptr inbounds i8, ptr %v1, i64 8
-  store ptr %v1, ptr %v11
-  %v12 = load ptr, ptr %v11
+  store ptr %v1, ptr %v11, align 8
+  %v12 = load ptr, ptr %v11, align 8
   %v13 = call fastcc noundef i64 @f.read_or(ptr noundef %v12, i64 noundef 7)
   call fastcc void @f.print_line(i64 noundef %v13)
-  store ptr null, ptr %v11
-  %v14 = load ptr, ptr %v11
+  store ptr null, ptr %v11, align 8
+  %v14 = load ptr, ptr %v11, align 8
   %v15 = call fastcc noundef i64 @f.read_or(ptr noundef %v14, i64 noundef 7)
   call fastcc void @f.print_line(i64 noundef %v15)
   call fastcc void @f.print_line(i64 noundef 8)

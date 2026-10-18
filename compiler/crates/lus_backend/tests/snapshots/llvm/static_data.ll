@@ -64,9 +64,9 @@ b0:
 define internal fastcc noundef i64 @f.both(ptr noundef %v0) nounwind {
 b0:
   %v1 = getelementptr inbounds i8, ptr %v0, i64 0
-  %v2 = load i64, ptr %v1
+  %v2 = load i64, ptr %v1, align 8
   %v3 = getelementptr inbounds i8, ptr %v0, i64 8
-  %v4 = load i64, ptr %v3
+  %v4 = load i64, ptr %v3, align 8
   %v5 = add i64 %v2, %v4
   ret i64 %v5
 }
@@ -76,21 +76,21 @@ define internal fastcc noundef i64 @f.second_at(ptr noundef %v0, i64 noundef %v1
 b0:
   %v2 = getelementptr inbounds [16 x i8], ptr %v0, i64 %v1
   %v3 = getelementptr inbounds i8, ptr %v2, i64 8
-  %v4 = load i64, ptr %v3
+  %v4 = load i64, ptr %v3, align 8
   ret i64 %v4
 }
 
 ; function first_or_zero
 define internal fastcc noundef i64 @f.first_or_zero(ptr noundef %v0) nounwind {
 b0:
-  %v1 = load ptr, ptr %v0
+  %v1 = load ptr, ptr %v0, align 8
   %t.0 = icmp eq ptr %v1, null
   br i1 %t.0, label %b2, label %b0.arm0
 b0.arm0:
   br label %b1
 b1:
   %v2 = phi ptr [ %v1, %b0.arm0 ]
-  %v3 = load i64, ptr %v2
+  %v3 = load i64, ptr %v2, align 8
   ret i64 %v3
 b2:
   ret i64 0
@@ -99,14 +99,14 @@ b2:
 ; function measure
 define internal fastcc noundef i64 @f.measure(ptr noundef %v0) nounwind {
 b0:
-  %t.0 = load i64, ptr %v0
+  %t.0 = load i64, ptr %v0, align 8
   %t.1 = freeze i64 %t.0
   %v1.0 = trunc i64 %t.1 to i1
   %t.2 = getelementptr i8, ptr %v0, i64 8
-  %t.3 = load i64, ptr %t.2
+  %t.3 = load i64, ptr %t.2, align 8
   %v1.1 = freeze i64 %t.3
   %t.4 = getelementptr i8, ptr %v0, i64 16
-  %t.5 = load i64, ptr %t.4
+  %t.5 = load i64, ptr %t.4, align 8
   %v1.2 = freeze i64 %t.5
   br i1 %v1.0, label %b0.arm1, label %b0.arm0
 b0.arm0:
@@ -131,12 +131,12 @@ b0:
   %v4 = call fastcc noundef i64 @f.second_at(ptr noundef @d.1, i64 noundef 2)
   call fastcc void @f.print_line(i64 noundef %v4)
   %v6 = getelementptr inbounds i8, ptr @d.2, i64 0
-  %v7 = load ptr, ptr %v6
+  %v7 = load ptr, ptr %v6, align 8
   %v8 = getelementptr inbounds i8, ptr %v7, i64 8
-  %v9 = load i64, ptr %v8
+  %v9 = load i64, ptr %v8, align 8
   call fastcc void @f.print_line(i64 noundef %v9)
   %v10 = getelementptr inbounds i8, ptr @d.2, i64 8
-  %v11 = load ptr, ptr %v10
+  %v11 = load ptr, ptr %v10, align 8
   %t.0 = call i32 @puts(ptr noundef %v11)
   %t.1 = freeze i32 %t.0
   %v12 = sext i32 %t.1 to i64
@@ -150,7 +150,7 @@ b0:
   %v21 = call fastcc noundef i64 @f.measure(ptr noundef %v20)
   call fastcc void @f.print_line(i64 noundef %v21)
   %v23 = getelementptr inbounds i8, ptr @d.6, i64 64
-  %v24 = load ptr, ptr %v23
+  %v24 = load ptr, ptr %v23, align 8
   %v26 = call fastcc noundef i64 %v24(i64 noundef 21)
   call fastcc void @f.print_line(i64 noundef %v26)
   ret void

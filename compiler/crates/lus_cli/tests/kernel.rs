@@ -27,9 +27,9 @@ fn refusals(paths: &[PathBuf]) -> Vec<Refused> {
     let mut args = vec![
         "check".to_string(),
         "--root".to_string(),
-        std.to_string_lossy().into_owned(),
+        format!("std={}", std.to_string_lossy()),
         "--root".to_string(),
-        repo.join("examples").to_string_lossy().into_owned(),
+        format!("examples={}", repo.join("examples").to_string_lossy()),
         "--format".to_string(),
         "json".to_string(),
     ];
@@ -119,7 +119,9 @@ fn corpus() -> Vec<Vec<PathBuf>> {
 }
 
 #[test]
-#[ignore = "waits for the corpus"]
+#[ignore = "waits for the checker to accept the whole corpus: `const { 4000 + 96 }` in four \
+            cases of `holes/ok` gives the operands no type (lang.md 2.2, 2.15), and the steps \
+            of the ladder write a literal where a `Nat` is due (lang.md 2.11)"]
 fn the_kernel_refuses_nothing_the_checker_accepts() {
     let runs = corpus();
     assert!(runs.len() > 60, "the corpus is {} runs", runs.len());
@@ -144,15 +146,25 @@ fn lap(err: &str, phase: &str) -> f64 {
 }
 
 #[test]
-#[ignore = "waits for the corpus"]
 fn the_kernel_has_a_lap_of_its_own_and_the_library_checks_within_its_budget() {
     let repo = lus_testkit::repo_root();
     let std = repo.join("std").to_string_lossy().into_owned();
     let examples = repo.join("examples").to_string_lossy().into_owned();
-    let args: Vec<String> = ["check", "--root", &std, &std, &examples, "--timings"]
-        .iter()
-        .map(|arg| (*arg).to_string())
-        .collect();
+    let std_root = format!("std={std}");
+    let examples_root = format!("examples={examples}");
+    let args: Vec<String> = [
+        "check",
+        "--root",
+        &std_root,
+        "--root",
+        &examples_root,
+        &std,
+        &examples,
+        "--timings",
+    ]
+    .iter()
+    .map(|arg| (*arg).to_string())
+    .collect();
     let mut out = Vec::new();
     let mut err = Vec::new();
     let _ = lus_cli::run(&args, &mut out, &mut err);

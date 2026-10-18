@@ -25,7 +25,7 @@ use crate::abi::{
     struct_parameters, struct_result, words_stay_whole, words_type,
 };
 use crate::layout::Layouts;
-use crate::llvm::func::convention;
+use crate::llvm::func::{BLOCK_ALIGN, convention};
 use crate::llvm::memory::{At, Mem, Step, field_addr};
 use crate::llvm::text::Names;
 use crate::llvm::ty::{
@@ -77,7 +77,7 @@ impl Writer<'_> {
         let address = self.names.take();
         let _ = writeln!(
             self.allocas,
-            "  {address} = alloca {}, align 8",
+            "  {address} = alloca {}, align {BLOCK_ALIGN}",
             block_type(size)
         );
         address
@@ -351,7 +351,11 @@ pub fn entry_text(
                 };
                 for (at, (word, piece)) in words.iter().zip(&handed).enumerate() {
                     let address = w.word_address(&place, at);
-                    let _ = writeln!(w.body, "  store {} {piece}, ptr {address}", word.text());
+                    let _ = writeln!(
+                        w.body,
+                        "  store {} {piece}, ptr {address}, align {BLOCK_ALIGN}",
+                        word.text()
+                    );
                 }
                 args.extend(w.read_leaves(&path, &place, crossing)?);
             }
@@ -448,7 +452,11 @@ pub fn entry_text(
             for (at, word) in words.iter().enumerate() {
                 let address = w.word_address(&place, at);
                 let raw = w.names.take();
-                let _ = writeln!(w.body, "  {raw} = load {}, ptr {address}", word.text());
+                let _ = writeln!(
+                    w.body,
+                    "  {raw} = load {}, ptr {address}, align {BLOCK_ALIGN}",
+                    word.text()
+                );
                 let frozen = w.names.take();
                 let _ = writeln!(w.body, "  {frozen} = freeze {} {raw}", word.text());
                 loaded.push(frozen);
