@@ -1,0 +1,30 @@
+// same_cell.lus
+// Whether two addresses are the same one.
+//
+// `memory.eq_ref` compares the numbers of two addresses with one instruction,
+// and reads no cell. It decides that their numbers are equal, and nothing of
+// the addresses themselves: two allocations may have equal numbers, as one
+// that ended and one made after it (lang.md 2.12). So it answers what a
+// program asks of two addresses it is given, such as whether a source and a
+// destination are one cell, and no proof is drawn from it.
+//
+// `report` takes two addresses and no access: it compares them and says what
+// it found. The two calls below are one of each answer.
+
+(Host, puts) = std.effects;
+memory = std.memory;
+(Ref) = std.memory;
+
+report = function (host: Host, from: Ref(u64), to: Ref(u64)) -> (host) {
+    match memory.eq_ref(a = from, b = to) {
+        .Yes { puts(text = "one cell"); }
+        .No { puts(text = "two cells"); }
+    };
+};
+
+main = function (host: Host) -> (host) {
+    first: u64 = 3;
+    second: u64 = 4;
+    report(from = first.ref, to = first.ref);
+    report(from = first.ref, to = second.ref);
+};
