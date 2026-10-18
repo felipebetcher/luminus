@@ -55,8 +55,8 @@ b0:
 define internal fastcc void @f.follow(i64 noundef %v0) nounwind {
 b0:
   %v2 = getelementptr [8 x i8], ptr @d.3, i64 %v0
-  %v3 = load ptr, ptr %v2
-  %v4 = load i64, ptr %v3
+  %v3 = load ptr, ptr %v2, align 8
+  %v4 = load i64, ptr %v3, align 8
   call fastcc void @f.print_line(i64 noundef %v4)
   ret void
 }
@@ -64,18 +64,18 @@ b0:
 ; function start
 define internal fastcc void @f.start() nounwind {
 b0:
-  store i64 7, ptr @gate
+  store i64 7, ptr @gate, align 8
   %v3 = getelementptr inbounds i8, ptr @block, i64 8
-  store i64 9, ptr %v3
+  store i64 9, ptr %v3, align 8
   call fastcc void @f.follow(i64 noundef 0)
   call fastcc void @f.follow(i64 noundef 1)
   call fastcc void @f.follow(i64 noundef 2)
   call fastcc void @f.follow(i64 noundef 3)
   call fastcc void @f.follow(i64 noundef 4)
-  %v11 = load ptr, ptr @d.4
-  store i64 11, ptr %v11
+  %v11 = load ptr, ptr @d.4, align 8
+  store i64 11, ptr %v11, align 8
   %v14 = getelementptr inbounds i8, ptr @d.1, i64 8
-  %v15 = load i64, ptr %v14
+  %v15 = load i64, ptr %v14, align 8
   call fastcc void @f.print_line(i64 noundef %v15)
   ret void
 }

@@ -3253,19 +3253,22 @@ fn a_load_and_a_store_of_a_leaf_at_alignment_one_say_so() {
     };
     let count = |text: &str| module.lines().filter(|line| line.contains(text)).count();
     assert_eq!(count("store i32") + count("load i32"), 6, "{module}");
-    // Three stores and three loads of the record at an odd address, one of
-    // each for the record in its slot, and one of each for the cell.
+    // Past its byte, two stores and two loads of the record at an odd
+    // address, one of each for the record in its slot, and one of each for
+    // the cell.
     let loose = module
         .lines()
         .filter(|line| line.contains("store ") || line.contains("= load "))
+        // A byte is at alignment 1 wherever it is.
+        .filter(|line| !line.contains(" i8"))
         .filter(|line| line.ends_with(", align 1"))
         .count();
-    assert_eq!(loose, 3 + 3 + 1 + 1 + 1 + 1, "{module}");
+    assert_eq!(loose, 2 + 2 + 1 + 1 + 1 + 1, "{module}");
     // The tail of the record in its slot is where its alignment divides.
     assert!(
         module
             .lines()
-            .any(|line| line.contains("store i16") && !line.contains("align")),
+            .any(|line| line.contains("store i16") && line.ends_with(", align 2")),
         "{module}"
     );
 }

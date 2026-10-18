@@ -8194,8 +8194,10 @@ definition and every tracked function. After that:
   reaches no `extern`, produces no code. Neither does building or taking
   apart a value of no size. A fact, `.Init`, `contents` and a `Region`
   produce nothing;
-- `[e; n]` in the program is a loop of `n` stores of `e`. `[.Uninit; n]` is
-  nothing;
+- `[e; n]` in the program is a loop of `n` stores of `e`, and a call of
+  `memset` where `e` is a literal whose bytes are one byte. It is written
+  into the cell it fills, so it may hold more leaves than a value holds.
+  `[.Uninit; n]` is nothing;
 - a function value is a code address. A lambda (section 2.5) is a closed
   top-level function and its value is the address of that function; there is
   no struct of captures, and nothing is allocated;
@@ -8217,8 +8219,12 @@ definition and every tracked function. After that:
   value (section 2.15);
 - a field path on a module is the field: `vec.push` is `push` of `vec.lus`,
   and the backend sees no module. A `pub` definition whose value is a field
-  of another module, `pub Vec = std.vec.Vec;`, is an alias of that symbol,
-  not a call;
+  of another module, `pub Vec = std.vec.Vec;`, is that definition under a
+  second name, not a call. In the root module, a `pub` definition whose
+  value names a function of the program, by its name or by a field path,
+  is the symbol of that function under a second name: an alias, at the same
+  address. One whose value names a declared symbol, `pub say = puts;`, is no
+  symbol of its own: the C name is the symbol;
 - `device.read` is one volatile load for each leaf of its type, and
   `device.write` one volatile store for each (section 4.2);
 - `alloca` is a variable-length array. The block that contains it saves the
@@ -8365,7 +8371,8 @@ for the cells of its fields, and not for a token the record holds.
   access from entry to exit, so the cell is there. Nothing is said of an
   address with no access: it may be one past the end of an array, or the
   address of a cell that was freed.
-- `nonnull` is written on every `Ref`.
+- `nonnull` is written on every `Ref` a function takes, and on what it gives
+  back when that is one `Ref`.
 
 A function that calls itself, alone or through others, says nothing of the
 parameters the cycle goes through. A `Frozen` says nothing: it is a fact,

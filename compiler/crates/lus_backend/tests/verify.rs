@@ -936,6 +936,18 @@ fn a_fact_sits_only_on_an_address() {
 }
 
 #[test]
+fn a_result_is_never_null_only_when_it_is_one_address() {
+    for results in ["i64", "ptr, ptr"] {
+        let text = format!("function f() -> ({results} nonnull) {{\nb0():\n    unreachable\n}}\n");
+        assert_eq!(
+            one(&text),
+            at(Some(0), None, None, RirErrorKind::FactOnAResult),
+            "{results}"
+        );
+    }
+}
+
+#[test]
 fn the_facts_of_the_parameters_are_none_or_one_for_each() {
     let mut built = Program::new();
     built.functions.push(Function {
@@ -950,6 +962,7 @@ fn the_facts_of_the_parameters_are_none_or_one_for_each() {
         facts: FunctionFacts {
             total: false,
             params: vec![ParamFacts::default(), ParamFacts::default()],
+            nonnull_result: false,
         },
     });
     assert_eq!(

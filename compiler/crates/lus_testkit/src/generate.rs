@@ -1,0 +1,1813 @@
+//! Whole programs written from a seed, for the differential test.
+//!
+//! A program is a `main` that calls one function for each case, with the inputs
+//! of the case as literals. A case calls functions of the shapes the backend
+//! lowers: the operators and the externs of the integers at every width and
+//! sign, their checked and wrapping forms, the three conversions, a `loop`, a
+//! cell written through its address and through a copy of it, an array read
+//! through its address in a loop, a record given back in place, a type of
+//! several constructors, a cell of the heap, a cell of static memory, an array
+//! filled with `[e; n]`, a function value and a key. The generator computes
+//! what each call gives, and the case compares: it prints `case N` where a
+//! value differs. `main` prints `done` at its end. A program that runs right
+//! prints `done` alone, built with the facts of its proofs or without them, or
+//! interpreted.
+//!
+//! Every program is one the checker accepts. An operator that owes a proof
+//! stands under a test that gives it (`lang.md` 2.12), and an operation that
+//! may not fit is the wrapping or the checked extern. No literal stands
+//! where only another literal could give it a type (`lang.md` 2.11), and no
+//! call has only literals for arguments, which would be a closed computation
+//! (`lang.md` 2.15).
+
+use std::fmt::Write as _;
+
+/// A program and how many values its cases compare.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Generated {
+    /// The text of the file, with `main`.
+    pub text: String,
+    /// How many `case N` lines it may print.
+    pub cases: usize,
+}
+
+/// What a generated program prints when every value is the one computed.
+pub const RIGHT: &str = "done\n";
+
+/// The program of a seed. The same seed gives the same text.
+pub fn program(seed: u64) -> Generated {
+    let mut writer = Writer {
+        rng: Rng(seed),
+        top: String::new(),
+        main: String::new(),
+        cases: 0,
+        funcs: Vec::new(),
+        names: 0,
+        params: Vec::new(),
+    };
+    writer.write_all();
+    let mut text = String::new();
+    let _ = writeln!(
+        text,
+        "// Written by the generator of programs, seed {seed}."
+    );
+    text.push_str(HEADER);
+    text.push_str(&writer.top);
+    text.push_str("main = function (host: Host) -> (host) {\n");
+    text.push_str(&writer.main);
+    text.push_str("    puts(text = \"done\");\n};\n");
+    Generated {
+        text,
+        cases: writer.cases,
+    }
+}
+
+/// What every program imports, and the helpers its cells use.
+const HEADER: &str = "\
+(Host, puts, open_heap, close_heap) = std.effects;
+(Ref, Access) = std.memory;
+memory = std.memory;
+orders = std.ord;
+Ord = std.ord.Ord;
+
+Box = type { Box(p: Ref(u64)) };
+
+put = function (p: Ref(u64), old: 0 u64, w: Access(p, old), value: u64) -> (w: Access(p, value)) {
+    mut p.deref = value;
+};
+
+poke = function (
+    p: 0 Ref(u64),
+    old: 0 u64,
+    w: Access(p, old),
+    b: Ref(Box),
+    rb: Access(b, .Box(p), part = _),
+    value: u64,
+) -> (w: Access(p, value), rb) {
+    q = b.p;
+    mut q.deref = value;
+};
+
+take = function (at: Ref(u64), v: 0 u64, access: Access(at, v)) -> (got: u64, access: Access(at, .Uninit)) {
+    (got = at.deref)
+};
+
+larger = function (T: * Type, a: T, b: T, ord: const Ord(T)) -> T {
+    match ord.lt(a, b) {
+        .Yes { b }
+        .No { a }
+    }
+};
+
+";
+
+// ---- numbers ---------------------------------------------------------------
+
+/// SplitMix64: small, and the same on every machine.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    /// A number in `0..count`, or 0 when `count` is 0.
+    fn below(&mut self, count: u64) -> u64 {
+        if count == 0 { 0 } else { self.next() % count }
+    }
+
+    /// An index into a list of `len` things.
+    fn index(&mut self, len: usize) -> usize {
+        usize::try_from(self.below(len as u64)).unwrap_or(0)
+    }
+
+    /// True `num` times in `den`.
+    fn chance(&mut self, num: u64, den: u64) -> bool {
+        self.below(den) < num
+    }
+
+    /// A number in `low..=high`, or `low` when the range is empty.
+    fn between(&mut self, low: i128, high: i128) -> i128 {
+        if high <= low {
+            return low;
+        }
+        let span = u128::try_from(high - low).unwrap_or(u128::MAX);
+        let wide = (u128::from(self.next()) << 64) | u128::from(self.next());
+        let step = if span == u128::MAX {
+            wide
+        } else {
+            wide % (span + 1)
+        };
+        low + i128::try_from(step).unwrap_or(0)
+    }
+}
+
+/// An integer type of the machine (`lang.md` 2.11).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Int {
+    signed: bool,
+    bits: u32,
+}
+
+/// The eight integer types.
+const INTS: [Int; 8] = [
+    Int {
+        signed: false,
+        bits: 8,
+    },
+    Int {
+        signed: false,
+        bits: 16,
+    },
+    Int {
+        signed: false,
+        bits: 32,
+    },
+    Int {
+        signed: false,
+        bits: 64,
+    },
+    Int {
+        signed: true,
+        bits: 8,
+    },
+    Int {
+        signed: true,
+        bits: 16,
+    },
+    Int {
+        signed: true,
+        bits: 32,
+    },
+    Int {
+        signed: true,
+        bits: 64,
+    },
+];
+
+/// `u64`, the type of a count and of a cell.
+const U64: Int = Int {
+    signed: false,
+    bits: 64,
+};
+
+impl Int {
+    fn name(self) -> String {
+        format!("{}{}", if self.signed { 'i' } else { 'u' }, self.bits)
+    }
+
+    fn sign(self) -> &'static str {
+        if self.signed { ".Signed" } else { ".Unsigned" }
+    }
+
+    fn width(self) -> String {
+        format!(".W{}", self.bits)
+    }
+
+    fn min(self) -> i128 {
+        if self.signed {
+            -(1i128 << (self.bits - 1))
+        } else {
+            0
+        }
+    }
+
+    fn max(self) -> i128 {
+        if self.signed {
+            (1i128 << (self.bits - 1)) - 1
+        } else {
+            (1i128 << self.bits) - 1
+        }
+    }
+
+    fn mask(self) -> u128 {
+        (1u128 << self.bits) - 1
+    }
+
+    /// The bits of a value: its residue modulo `2^bits`.
+    fn pattern(self, value: i128) -> u128 {
+        (value as u128) & self.mask()
+    }
+
+    /// The value of a pattern of bits.
+    fn of_pattern(self, pattern: u128) -> i128 {
+        let pattern = pattern & self.mask();
+        let negative = self.signed && (pattern >> (self.bits - 1)) & 1 == 1;
+        let value = i128::try_from(pattern).unwrap_or(0);
+        if negative {
+            value - (1i128 << self.bits)
+        } else {
+            value
+        }
+    }
+
+    fn wrap(self, value: i128) -> i128 {
+        self.of_pattern(self.pattern(value))
+    }
+
+    fn holds(self, value: i128) -> bool {
+        self.min() <= value && value <= self.max()
+    }
+
+    /// True when every value of `other` is one of this type.
+    fn holds_type(self, other: Int) -> bool {
+        self.holds(other.min()) && self.holds(other.max())
+    }
+
+    /// A value of the type: small ones, the ends, and any.
+    fn value(self, rng: &mut Rng) -> i128 {
+        match rng.below(6) {
+            0 => rng.between(0, 16.min(self.max())),
+            1 => [self.min(), self.max(), self.min() + 1, self.max() - 1][rng.index(4)],
+            2 if self.signed => rng.between(-16, 16),
+            _ => self.of_pattern(u128::from(rng.next())),
+        }
+    }
+
+    /// A value of the type that is not below zero, to stand as an operand.
+    /// At a signed type it is below 5000: the equation of a wrapping
+    /// operation by a larger literal makes the checker go deeper than it can
+    /// at the next hole (LUS9002).
+    fn operand(self, rng: &mut Rng) -> i128 {
+        let most = if self.signed { 5000 } else { self.max() };
+        if rng.chance(2, 3) {
+            rng.between(0, 40.min(self.max()))
+        } else {
+            rng.between(0, most.min(self.max()))
+        }
+    }
+}
+
+// ---- functions over integers -------------------------------------------------
+
+/// What a statement reads: a local or a literal.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Operand {
+    Local(usize),
+    Lit(i128),
+}
+
+/// The three wrapping and checked operations.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Arith {
+    Add,
+    Sub,
+    Mul,
+}
+
+impl Arith {
+    const ALL: [Arith; 3] = [Arith::Add, Arith::Sub, Arith::Mul];
+
+    /// The extern's stem and the field of its result.
+    fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Arith::Add => ("add", "sum"),
+            Arith::Sub => ("sub", "diff"),
+            Arith::Mul => ("mul", "product"),
+        }
+    }
+
+    fn exact(self, a: i128, b: i128) -> Option<i128> {
+        match self {
+            Arith::Add => a.checked_add(b),
+            Arith::Sub => a.checked_sub(b),
+            Arith::Mul => a.checked_mul(b),
+        }
+    }
+
+    fn wrapped(self, ty: Int, a: i128, b: i128) -> i128 {
+        let (a, b) = (ty.pattern(a), ty.pattern(b));
+        let bits = match self {
+            Arith::Add => a.wrapping_add(b),
+            Arith::Sub => a.wrapping_sub(b),
+            Arith::Mul => a.wrapping_mul(b),
+        };
+        ty.of_pattern(bits)
+    }
+}
+
+/// A wrapping operation at this type. A product is unsigned only: the
+/// equation of `mul_wrap` at a signed type in scope makes the checker go
+/// deeper than it can at the next hole (LUS9002).
+fn wrapping(rng: &mut Rng, ty: Int) -> Arith {
+    let most = if ty.signed { 2 } else { 3 };
+    Arith::ALL[rng.index(most)]
+}
+
+/// The three operators on bits.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Bitwise {
+    And,
+    Or,
+    Xor,
+}
+
+impl Bitwise {
+    const ALL: [Bitwise; 3] = [Bitwise::And, Bitwise::Or, Bitwise::Xor];
+
+    fn text(self) -> &'static str {
+        match self {
+            Bitwise::And => "&",
+            Bitwise::Or => "|",
+            Bitwise::Xor => "^",
+        }
+    }
+
+    fn apply(self, ty: Int, a: i128, b: i128) -> i128 {
+        let (a, b) = (ty.pattern(a), ty.pattern(b));
+        ty.of_pattern(match self {
+            Bitwise::And => a & b,
+            Bitwise::Or => a | b,
+            Bitwise::Xor => a ^ b,
+        })
+    }
+}
+
+/// How a value goes to another integer type.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Conversion {
+    /// `convert`: the target holds every value of the source.
+    Exact,
+    /// `convert_wrap`: the bits, modulo the width.
+    Wrap,
+    /// `convert_checked`, and this value where it does not fit.
+    Checked(Operand),
+}
+
+/// What one statement computes.
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum Op {
+    /// `add_wrap`, `sub_wrap` or `mul_wrap`.
+    Wrap(Arith, Operand, Operand),
+    /// `&`, `|` or `^`.
+    Bits(Bitwise, Operand, Operand),
+    /// `<<` or `>>` by a literal below the width.
+    Shift { left: bool, x: Operand, count: u32 },
+    /// `/` or `%` by a literal above zero.
+    Divide { rem: bool, x: Operand, by: i128 },
+    /// A `match` on `x < y` or on `x == y`.
+    Select {
+        equal: bool,
+        x: Operand,
+        y: Operand,
+        yes: Operand,
+        no: Operand,
+    },
+    /// Unsigned: `x + add` where `x < below`, `x` elsewhere.
+    AddBelow { x: Operand, below: i128, add: i128 },
+    /// Unsigned: `x * by` where `x < below`, `x` elsewhere.
+    MulBelow { x: Operand, below: i128, by: i128 },
+    /// Unsigned: `x` where `x < at`, `x - at` elsewhere.
+    SubFrom { x: Operand, at: i128 },
+    /// Signed: `x + add` where `low < x < high`, `x` elsewhere. `add` may be
+    /// below zero, and is then a subtraction.
+    AddBetween {
+        x: Operand,
+        low: i128,
+        high: i128,
+        add: i128,
+    },
+    /// Signed: `0 - x` where it fits, `x` elsewhere.
+    Negate(Operand),
+    /// `add_checked`, `sub_checked` or `mul_checked`, and this value where it
+    /// does not fit.
+    Checked(Arith, Operand, Operand, Operand),
+    /// The value of `x` at another type.
+    Convert(Conversion, Operand),
+    /// A call of a function before this one.
+    Call(usize, Vec<Operand>),
+}
+
+/// One statement: what it computes and the type of the local it binds.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Stmt {
+    ty: Int,
+    op: Op,
+}
+
+/// A function over integers: its parameters, then one local for each
+/// statement. It gives back its last local.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct IntFunc {
+    name: String,
+    params: Vec<Int>,
+    stmts: Vec<Stmt>,
+}
+
+impl IntFunc {
+    fn result(&self) -> Int {
+        self.stmts
+            .last()
+            .map(|stmt| stmt.ty)
+            .or_else(|| self.params.first().copied())
+            .unwrap_or(U64)
+    }
+
+    fn local_ty(&self, at: usize) -> Int {
+        match at.checked_sub(self.params.len()) {
+            None => self.params.get(at).copied().unwrap_or(U64),
+            Some(stmt) => self.stmts.get(stmt).map_or(U64, |stmt| stmt.ty),
+        }
+    }
+
+    fn local_count(&self) -> usize {
+        self.params.len() + self.stmts.len()
+    }
+
+    /// True when the value of a local is no `match` in the core: a
+    /// parameter, a wrapping operation, an operator on bits, a shift, or a
+    /// conversion that cannot fail.
+    fn plain(&self, at: usize) -> bool {
+        let Some(stmt) = at
+            .checked_sub(self.params.len())
+            .and_then(|stmt| self.stmts.get(stmt))
+        else {
+            return at < self.params.len();
+        };
+        matches!(
+            stmt.op,
+            Op::Wrap(..)
+                | Op::Bits(..)
+                | Op::Shift { .. }
+                | Op::Convert(Conversion::Wrap | Conversion::Exact, _)
+        )
+    }
+}
+
+/// The name of a local: `x0` for a parameter, `v3` for a statement.
+fn local_name(func: &IntFunc, at: usize) -> String {
+    if at < func.params.len() {
+        format!("x{at}")
+    } else {
+        format!("v{at}")
+    }
+}
+
+/// What a function gives on these arguments.
+fn eval(funcs: &[IntFunc], index: usize, args: &[i128]) -> i128 {
+    let Some(func) = funcs.get(index) else {
+        return 0;
+    };
+    let mut values: Vec<i128> = args.to_vec();
+    for stmt in &func.stmts {
+        let get = |operand: Operand| match operand {
+            Operand::Local(at) => values.get(at).copied().unwrap_or(0),
+            Operand::Lit(value) => value,
+        };
+        let ty = stmt.ty;
+        let value = match &stmt.op {
+            Op::Wrap(arith, a, b) => arith.wrapped(ty, get(*a), get(*b)),
+            Op::Bits(bits, a, b) => bits.apply(ty, get(*a), get(*b)),
+            Op::Shift { left, x, count } => {
+                let x = get(*x);
+                if *left {
+                    ty.of_pattern(ty.pattern(x) << count)
+                } else if ty.signed {
+                    x >> count
+                } else {
+                    ty.of_pattern(ty.pattern(x) >> count)
+                }
+            }
+            Op::Divide { rem, x, by } => {
+                let x = get(*x);
+                if *rem { x % by } else { x / by }
+            }
+            Op::Select {
+                equal,
+                x,
+                y,
+                yes,
+                no,
+            } => {
+                let holds = if *equal {
+                    get(*x) == get(*y)
+                } else {
+                    get(*x) < get(*y)
+                };
+                get(if holds { *yes } else { *no })
+            }
+            Op::AddBelow { x, below, add } => {
+                let x = get(*x);
+                if x < *below { x + add } else { x }
+            }
+            Op::MulBelow { x, below, by } => {
+                let x = get(*x);
+                if x < *below { x * by } else { x }
+            }
+            Op::SubFrom { x, at } => {
+                let x = get(*x);
+                if x < *at { x } else { x - at }
+            }
+            Op::AddBetween { x, low, high, add } => {
+                let x = get(*x);
+                if x < *high && *low < x { x + add } else { x }
+            }
+            Op::Negate(x) => {
+                let x = get(*x);
+                if ty.holds(-x) { -x } else { x }
+            }
+            Op::Checked(arith, a, b, fallback) => match arith.exact(get(*a), get(*b)) {
+                Some(value) if ty.holds(value) => value,
+                _ => get(*fallback),
+            },
+            Op::Convert(conversion, x) => {
+                let x = get(*x);
+                match conversion {
+                    Conversion::Exact => x,
+                    Conversion::Wrap => ty.wrap(x),
+                    Conversion::Checked(fallback) => {
+                        if ty.holds(x) {
+                            x
+                        } else {
+                            get(*fallback)
+                        }
+                    }
+                }
+            }
+            Op::Call(callee, call_args) => {
+                let call_args: Vec<i128> = call_args.iter().map(|arg| get(*arg)).collect();
+                eval(funcs, *callee, &call_args)
+            }
+        };
+        values.push(value);
+    }
+    values.last().copied().unwrap_or(0)
+}
+
+/// Builds the body of a function over integers.
+struct Body<'a> {
+    rng: &'a mut Rng,
+    func: IntFunc,
+    /// The functions it may call.
+    callable: &'a [IntFunc],
+    /// The type most of its statements take.
+    home: Int,
+}
+
+impl Body<'_> {
+    /// A local of this type, the later ones more often, or none.
+    fn local_of(&mut self, ty: Int) -> Option<usize> {
+        let found: Vec<usize> = (0..self.func.local_count())
+            .filter(|at| self.func.local_ty(*at) == ty)
+            .collect();
+        if found.is_empty() {
+            return None;
+        }
+        // Half the time the last of them, so that values flow on.
+        if self.rng.chance(1, 2) {
+            return found.last().copied();
+        }
+        found.get(self.rng.index(found.len())).copied()
+    }
+
+    /// A local of this type whose value is no `match`, made from a parameter
+    /// where there is none. An exact operator, a test and a call stand as a
+    /// `match` in the core, and the fact of a test on one of them is not
+    /// found for the operator under it.
+    fn plain_of(&mut self, ty: Int) -> Operand {
+        let found: Vec<usize> = (0..self.func.local_count())
+            .filter(|at| self.func.local_ty(*at) == ty && self.func.plain(*at))
+            .collect();
+        if let Some(at) = found.get(self.rng.index(found.len())) {
+            return Operand::Local(*at);
+        }
+        let from = self.rng.index(self.func.params.len());
+        let op = self.conversion_to(ty, from);
+        self.push(ty, op);
+        Operand::Local(self.func.local_count() - 1)
+    }
+
+    /// A conversion of a local to `ty`. To a signed type it is no wrapping
+    /// one: a signed operation on the value of `convert_wrap`, and then a
+    /// hole, is LUS7001, the kernel reading another problem.
+    fn conversion_to(&mut self, ty: Int, from: usize) -> Op {
+        let x = Operand::Local(from);
+        if !ty.signed {
+            return Op::Convert(Conversion::Wrap, x);
+        }
+        if ty.holds_type(self.func.local_ty(from)) {
+            return Op::Convert(Conversion::Exact, x);
+        }
+        Op::Convert(Conversion::Checked(Operand::Lit(ty.operand(self.rng))), x)
+    }
+
+    /// A parameter of this type, or none.
+    fn param_of(&mut self, ty: Int) -> Option<Operand> {
+        let found: Vec<usize> = (0..self.func.params.len())
+            .filter(|at| self.func.local_ty(*at) == ty)
+            .collect();
+        found
+            .get(self.rng.index(found.len()))
+            .map(|at| Operand::Local(*at))
+    }
+
+    /// An operand of this type: a local, or a literal that is not below zero.
+    fn operand_of(&mut self, ty: Int) -> Operand {
+        if self.rng.chance(2, 3)
+            && let Some(at) = self.local_of(ty)
+        {
+            return Operand::Local(at);
+        }
+        Operand::Lit(ty.operand(self.rng))
+    }
+
+    /// A local of this type, made by a conversion where there is none.
+    fn name_of(&mut self, ty: Int) -> Operand {
+        if let Some(at) = self.local_of(ty) {
+            return Operand::Local(at);
+        }
+        let from = self.rng.index(self.func.local_count());
+        let op = self.conversion_to(ty, from);
+        self.push(ty, op);
+        Operand::Local(self.func.local_count() - 1)
+    }
+
+    fn push(&mut self, ty: Int, op: Op) {
+        self.func.stmts.push(Stmt { ty, op });
+    }
+
+    /// The type of the next statement: mostly the one of the function.
+    fn next_ty(&mut self) -> Int {
+        if self.rng.chance(2, 3) {
+            self.home
+        } else {
+            INTS[self.rng.index(INTS.len())]
+        }
+    }
+
+    /// One more statement.
+    fn statement(&mut self) {
+        let ty = self.next_ty();
+        let op = match self.rng.below(12) {
+            0 | 1 if ty.signed => match self.param_of(ty) {
+                // At a signed type a wrapping operation takes parameters and
+                // literals: its equation over the value of a conversion makes
+                // the kernel read another problem at the next hole (LUS7001).
+                Some(a) => {
+                    let b = match self.param_of(ty) {
+                        Some(b) if self.rng.chance(1, 2) => b,
+                        _ => Operand::Lit(ty.operand(self.rng)),
+                    };
+                    Op::Wrap(wrapping(self.rng, ty), a, b)
+                }
+                None => {
+                    let a = self.name_of(ty);
+                    Op::Bits(Bitwise::Xor, a, self.operand_of(ty))
+                }
+            },
+            0 | 1 => {
+                let arith = wrapping(self.rng, ty);
+                let a = self.name_of(ty);
+                Op::Wrap(arith, a, self.operand_of(ty))
+            }
+            2 => {
+                let bits = Bitwise::ALL[self.rng.index(3)];
+                let a = self.name_of(ty);
+                Op::Bits(bits, a, self.operand_of(ty))
+            }
+            3 => {
+                let x = self.name_of(ty);
+                let count = u32::try_from(self.rng.below(u64::from(ty.bits))).unwrap_or(0);
+                Op::Shift {
+                    left: self.rng.chance(1, 2),
+                    x,
+                    count,
+                }
+            }
+            4 => {
+                let x = self.name_of(ty);
+                let by = self.rng.between(1, 40.min(ty.max()));
+                Op::Divide {
+                    rem: self.rng.chance(1, 2),
+                    x,
+                    by,
+                }
+            }
+            5 => {
+                let on = if self.rng.chance(1, 2) {
+                    ty
+                } else {
+                    INTS[self.rng.index(INTS.len())]
+                };
+                let x = self.name_of(on);
+                let y = self.operand_of(on);
+                let (yes, no) = (self.operand_of(ty), self.operand_of(ty));
+                Op::Select {
+                    equal: self.rng.chance(1, 3),
+                    x,
+                    y,
+                    yes,
+                    no,
+                }
+            }
+            6 | 7 => self.guarded(ty),
+            8 => {
+                let arith = Arith::ALL[self.rng.index(3)];
+                let a = self.name_of(ty);
+                let (b, fallback) = (self.operand_of(ty), self.operand_of(ty));
+                Op::Checked(arith, a, b, fallback)
+            }
+            9 => {
+                let from = INTS[self.rng.index(INTS.len())];
+                let x = self.name_of(from);
+                let conversion = match self.rng.below(3) {
+                    0 if ty != from && ty.holds_type(from) => Conversion::Exact,
+                    2 if !ty.signed => Conversion::Wrap,
+                    _ => Conversion::Checked(self.operand_of(ty)),
+                };
+                Op::Convert(conversion, x)
+            }
+            _ => match self.call() {
+                Some((callee, args, result)) => {
+                    self.push(result, Op::Call(callee, args));
+                    return;
+                }
+                None => {
+                    let a = self.name_of(ty);
+                    Op::Wrap(Arith::Add, a, self.operand_of(ty))
+                }
+            },
+        };
+        self.push(ty, op);
+    }
+
+    /// An operator that owes a proof, under the test that gives it.
+    fn guarded(&mut self, ty: Int) -> Op {
+        let x = self.plain_of(ty);
+        if ty.signed {
+            if self.rng.chance(1, 4) {
+                return Op::Negate(x);
+            }
+            let low = self.rng.between(ty.min(), ty.max() - 2);
+            let high = self.rng.between(low + 2, ty.max());
+            // `low < x < high`, so `x + add` fits when `high - 1 + add` and
+            // `low + 1 + add` do. The literal is written as a number of the
+            // type that is not below zero, after `+` or `-`.
+            let least = (ty.min() - (low + 1)).max(-ty.max());
+            let most = (ty.max() - (high - 1)).min(ty.max());
+            let add = self.rng.between(least, most);
+            return Op::AddBetween { x, low, high, add };
+        }
+        match self.rng.below(3) {
+            0 => {
+                let below = self.rng.between(1, ty.max());
+                let add = self.rng.between(0, ty.max() - (below - 1));
+                Op::AddBelow { x, below, add }
+            }
+            1 => {
+                let below = self.rng.between(1, 1000.min(ty.max()));
+                let most = ty.max() / (below - 1).max(1);
+                let by = self.rng.between(0, most.min(1000));
+                Op::MulBelow { x, below, by }
+            }
+            _ => Op::SubFrom {
+                x,
+                at: self.rng.between(0, ty.max()),
+            },
+        }
+    }
+
+    /// A call of a function before this one, with an argument of each type it
+    /// takes and at least one local among them.
+    fn call(&mut self) -> Option<(usize, Vec<Operand>, Int)> {
+        if self.callable.is_empty() {
+            return None;
+        }
+        let callee = self.rng.index(self.callable.len());
+        let target = self.callable.get(callee)?;
+        let (params, result) = (target.params.clone(), target.result());
+        let mut args: Vec<Operand> = params.iter().map(|ty| self.operand_of(*ty)).collect();
+        if !args.iter().any(|arg| matches!(arg, Operand::Local(_))) {
+            let first = params.first().copied().unwrap_or(U64);
+            let name = self.name_of(first);
+            if let Some(slot) = args.first_mut() {
+                *slot = name;
+            }
+        }
+        Some((callee, args, result))
+    }
+}
+
+/// The text of an operand.
+fn operand_text(func: &IntFunc, operand: Operand) -> String {
+    match operand {
+        Operand::Local(at) => local_name(func, at),
+        Operand::Lit(value) => value.to_string(),
+    }
+}
+
+/// The text of a function over integers.
+fn int_func_text(funcs: &[IntFunc], func: &IntFunc) -> String {
+    let mut out = String::new();
+    let params: Vec<String> = func
+        .params
+        .iter()
+        .enumerate()
+        .map(|(at, ty)| format!("x{at}: {}", ty.name()))
+        .collect();
+    let _ = writeln!(
+        out,
+        "{} = function ({}) -> {} {{",
+        func.name,
+        params.join(", "),
+        func.result().name()
+    );
+    for (index, stmt) in func.stmts.iter().enumerate() {
+        let at = func.params.len() + index;
+        let name = local_name(func, at);
+        let ty = stmt.ty.name();
+        let o = |operand: Operand| operand_text(func, operand);
+        match &stmt.op {
+            Op::Wrap(arith, a, b) => {
+                let (stem, field) = arith.names();
+                let _ = writeln!(
+                    out,
+                    "    ({field} = {name}) = {stem}_wrap(a = {}, b = {});",
+                    o(*a),
+                    o(*b)
+                );
+            }
+            Op::Bits(bits, a, b) => {
+                let _ = writeln!(
+                    out,
+                    "    {name}: {ty} = {{ {} {} {} }};",
+                    o(*a),
+                    bits.text(),
+                    o(*b)
+                );
+            }
+            Op::Shift { left, x, count } => {
+                let shift = if *left { "<<" } else { ">>" };
+                let _ = writeln!(out, "    {name}: {ty} = {{ {} {shift} {count} }};", o(*x));
+            }
+            Op::Divide { rem, x, by } => {
+                let divide = if *rem { "%" } else { "/" };
+                let _ = writeln!(out, "    {name}: {ty} = {{ {} {divide} {by} }};", o(*x));
+            }
+            Op::Select {
+                equal,
+                x,
+                y,
+                yes,
+                no,
+            } => {
+                let test = if *equal { "==" } else { "<" };
+                let _ = writeln!(
+                    out,
+                    "    {name}: {ty} = match {} {test} {} {{ .Yes {{ {} }} .No {{ {} }} }};",
+                    o(*x),
+                    o(*y),
+                    o(*yes),
+                    o(*no)
+                );
+            }
+            Op::AddBelow { x, below, add } => {
+                let x = o(*x);
+                let _ = writeln!(
+                    out,
+                    "    {name}: {ty} = match {x} < {below} {{ .Yes {{ {x} + {add} }} .No {{ {x} }} }};"
+                );
+            }
+            Op::MulBelow { x, below, by } => {
+                let x = o(*x);
+                let _ = writeln!(
+                    out,
+                    "    {name}: {ty} = match {x} < {below} {{ .Yes {{ {x} * {by} }} .No {{ {x} }} }};"
+                );
+            }
+            Op::SubFrom { x, at } => {
+                let x = o(*x);
+                let _ = writeln!(
+                    out,
+                    "    {name}: {ty} = match {x} < {at} {{ .Yes {{ {x} }} .No {{ {x} - {at} }} }};"
+                );
+            }
+            Op::AddBetween { x, low, high, add } => {
+                let x = o(*x);
+                let step = if *add < 0 {
+                    format!("{x} - {}", -add)
+                } else {
+                    format!("{x} + {add}")
+                };
+                // A bound below zero is a typed binding, since a literal
+                // beside a test takes no type from it.
+                let _ = writeln!(out, "    low{at}: {ty} = {low};");
+                let _ = writeln!(out, "    high{at}: {ty} = {high};");
+                let _ = writeln!(out, "    {name}: {ty} = match {x} < high{at} {{");
+                let _ = writeln!(out, "        .Yes {{");
+                let _ = writeln!(
+                    out,
+                    "            match low{at} < {x} {{ .Yes {{ {step} }} .No {{ {x} }} }}"
+                );
+                let _ = writeln!(out, "        }}");
+                let _ = writeln!(out, "        .No {{ {x} }}");
+                let _ = writeln!(out, "    }};");
+            }
+            Op::Negate(x) => {
+                let x = o(*x);
+                let low = stmt.ty.min();
+                let _ = writeln!(out, "    {name}: {ty} = match {x} < 0 {{");
+                let _ = writeln!(out, "        .Yes {{");
+                let _ = writeln!(out, "            low{at}: {ty} = {low};");
+                let _ = writeln!(
+                    out,
+                    "            match low{at} < {x} {{ .Yes {{ 0 - {x} }} .No {{ {x} }} }}"
+                );
+                let _ = writeln!(out, "        }}");
+                let _ = writeln!(out, "        .No {{ 0 - {x} }}");
+                let _ = writeln!(out, "    }};");
+            }
+            Op::Checked(arith, a, b, fallback) => {
+                let (stem, field) = arith.names();
+                let _ = writeln!(
+                    out,
+                    "    {name}: {ty} = match {stem}_checked(a = {}, b = {}) {{",
+                    o(*a),
+                    o(*b)
+                );
+                let _ = writeln!(out, "        .Ok(value = ({field} = s{at})) {{ s{at} }}");
+                let _ = writeln!(out, "        .Error {{ {} }}", o(*fallback));
+                let _ = writeln!(out, "    }};");
+            }
+            Op::Convert(conversion, x) => {
+                let x = o(*x);
+                let (sign, width) = (stmt.ty.sign(), stmt.ty.width());
+                match conversion {
+                    Conversion::Exact => {
+                        let _ = writeln!(
+                            out,
+                            "    (to = {name}) = convert(x = {x}, sign = {sign}, width = {width});"
+                        );
+                    }
+                    Conversion::Wrap => {
+                        let _ = writeln!(
+                            out,
+                            "    (to = {name}) = convert_wrap(x = {x}, sign = {sign}, width = {width});"
+                        );
+                    }
+                    Conversion::Checked(fallback) => {
+                        let _ = writeln!(
+                            out,
+                            "    {name}: {ty} = match convert_checked(x = {x}, sign = {sign}, width = {width}) {{"
+                        );
+                        let _ = writeln!(out, "        .Some(value = (to = t{at})) {{ t{at} }}");
+                        let _ = writeln!(out, "        .None {{ {} }}", o(*fallback));
+                        let _ = writeln!(out, "    }};");
+                    }
+                }
+            }
+            Op::Call(callee, args) => {
+                let callee_name = funcs.get(*callee).map_or("", |f| f.name.as_str());
+                let args: Vec<String> = args
+                    .iter()
+                    .enumerate()
+                    .map(|(place, arg)| {
+                        // A bare name fills the binder of its name.
+                        let text = o(*arg);
+                        if text == format!("x{place}") {
+                            text
+                        } else {
+                            format!("x{place} = {text}")
+                        }
+                    })
+                    .collect();
+                let _ = writeln!(out, "    {name} = {callee_name}({});", args.join(", "));
+            }
+        }
+    }
+    let last = local_name(func, func.local_count().saturating_sub(1));
+    let _ = writeln!(out, "    {last}\n}};\n");
+    out
+}
+
+// ---- the program -------------------------------------------------------------
+
+/// What writes one program.
+struct Writer {
+    rng: Rng,
+    /// The definitions above `main`.
+    top: String,
+    /// The statements of the case being written, and of `main` between
+    /// two cases.
+    main: String,
+    /// How many values the cases compare.
+    cases: usize,
+    /// The functions over integers written so far.
+    funcs: Vec<IntFunc>,
+    /// How many names were made, for the next one.
+    names: usize,
+    /// The parameters of the case being written: a name, a type and the
+    /// value `main` gives it.
+    params: Vec<(String, Int, i128)>,
+}
+
+impl Writer {
+    fn fresh(&mut self, stem: &str) -> String {
+        self.names += 1;
+        format!("{stem}{}", self.names)
+    }
+
+    /// The case compares a value with the one computed, and says which
+    /// case differs.
+    fn compare(&mut self, got: &str, ty: Int, expected: i128) {
+        let case = self.cases;
+        self.cases += 1;
+        let _ = writeln!(
+            self.main,
+            "    match {got} == {} {{ .Yes {{ }} .No {{ puts(text = \"case {case}\"); }} }};",
+            ty.wrap(expected)
+        );
+    }
+
+    /// Parameters of the case being written that take these values, and
+    /// the name of each. The case is checked with its parameters unknown, so
+    /// no call in it is a computation the checker would run (`lang.md`
+    /// 2.15); `main` gives the values as literals.
+    fn inputs(&mut self, ty: Int, values: &[i128]) -> Vec<String> {
+        let mut names = Vec::with_capacity(values.len());
+        for value in values {
+            let name = self.fresh("in");
+            self.params.push((name.clone(), ty, *value));
+            names.push(name);
+        }
+        names
+    }
+
+    /// Every case of the program: four to seven functions over integers,
+    /// one case of each other shape, and sometimes a second loop and cell.
+    fn write_all(&mut self) {
+        let ints = usize::try_from(self.rng.between(4, 7)).unwrap_or(4);
+        let mut shapes: Vec<u8> = vec![0; ints];
+        shapes.extend([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        if self.rng.chance(1, 2) {
+            shapes.extend([1, 2]);
+        }
+        for shape in shapes {
+            // Every case is a function of its own that `main` calls with the
+            // values of its parameters: the goal of a hole binds every local
+            // of its site, so a long `main` would make each one slower.
+            let before = std::mem::take(&mut self.main);
+            // What a case takes beside `host` and its values, and gives back
+            // beside `host`.
+            let mut tokens: Option<(String, String)> = None;
+            match shape {
+                0 => self.int_case(),
+                1 => self.loop_case(),
+                2 => self.cell_case(),
+                3 => self.scan_case(),
+                4 => self.record_case(),
+                5 => self.variant_case(),
+                6 => self.heap_case(),
+                7 => tokens = Some(self.static_case()),
+                9 => self.fill_case(),
+                _ => {
+                    self.apply_case();
+                    self.key_case();
+                }
+            }
+            let body = std::mem::replace(&mut self.main, before);
+            let params = std::mem::take(&mut self.params);
+            let name = self.fresh("test");
+            let mut binders = vec!["host: Host".to_string()];
+            let mut args = Vec::new();
+            for (param, ty, value) in &params {
+                binders.push(format!("{param}: {}", ty.name()));
+                args.push(format!("{param} = {value}"));
+            }
+            let mut result = "host".to_string();
+            if let Some((taken, given)) = tokens {
+                binders.push(taken);
+                result.push_str(", ");
+                result.push_str(&given);
+            }
+            let head = binders.join(", ");
+            let _ = writeln!(
+                self.top,
+                "{name} = function ({head}) -> ({result}) {{\n{body}}};\n"
+            );
+            let _ = writeln!(self.main, "    {name}({});", args.join(", "));
+        }
+    }
+
+    /// A function over integers that gives back a value of `result`, when
+    /// that is said.
+    fn int_function(&mut self, params: Vec<Int>, home: Int, result: Option<Int>) -> usize {
+        let name = self.fresh("f");
+        let count = self.rng.between(2, 6);
+        let mut body = Body {
+            rng: &mut self.rng,
+            func: IntFunc {
+                name,
+                params,
+                stmts: Vec::new(),
+            },
+            callable: &self.funcs,
+            home,
+        };
+        for _ in 0..count {
+            body.statement();
+        }
+        if let Some(result) = result
+            && body.func.result() != result
+        {
+            let last = body.func.local_count() - 1;
+            let op = body.conversion_to(result, last);
+            body.push(result, op);
+        }
+        let func = body.func;
+        self.top.push_str(&int_func_text(&self.funcs, &func));
+        self.funcs.push(func);
+        self.funcs.len() - 1
+    }
+
+    fn int_case(&mut self) {
+        let home = INTS[self.rng.index(INTS.len())];
+        let mut params = vec![home];
+        for _ in 0..self.rng.below(3) {
+            params.push(if self.rng.chance(1, 2) {
+                home
+            } else {
+                INTS[self.rng.index(INTS.len())]
+            });
+        }
+        let index = self.int_function(params.clone(), home, None);
+        let values: Vec<i128> = params.iter().map(|ty| ty.value(&mut self.rng)).collect();
+        let mut args = Vec::new();
+        for (place, (ty, value)) in params.iter().zip(&values).enumerate() {
+            let cell = self.inputs(*ty, &[*value]);
+            args.push(format!("x{place} = {}", cell.join("")));
+        }
+        let Some(func) = self.funcs.get(index) else {
+            return;
+        };
+        let (name, result) = (func.name.clone(), func.result());
+        let expected = eval(&self.funcs, index, &values);
+        let got = format!("{name}({})", args.join(", "));
+        self.compare(&got, result, expected);
+    }
+
+    /// A `loop` in tail position: a count of turns, and a state that each
+    /// turn changes with one or two operations.
+    fn loop_case(&mut self) {
+        let ty = INTS[self.rng.index(INTS.len())];
+        let name = self.fresh("l");
+        let turns = self.rng.between(0, 40);
+        let steps = self.rng.between(1, 3);
+        let mut early = self.rng.chance(1, 3);
+        let mut body = String::new();
+        let mut ops: Vec<(u8, i128)> = Vec::new();
+        let mut last = "acc".to_string();
+        for step in 0..steps {
+            let mut kind = u8::try_from(self.rng.below(5)).unwrap_or(0);
+            if kind == 2 && ty.signed {
+                kind = 0;
+            }
+            let by = if self.rng.chance(1, 2) {
+                None
+            } else {
+                Some(ty.operand(&mut self.rng))
+            };
+            let by_text = by.map_or_else(|| "x1".to_string(), |value| value.to_string());
+            let next = format!("t{step}");
+            match kind {
+                0..=2 => {
+                    let arith = Arith::ALL[usize::from(kind)];
+                    let (stem, field) = arith.names();
+                    let _ = writeln!(
+                        body,
+                        "        ({field} = {next}) = {stem}_wrap(a = {last}, b = {by_text});"
+                    );
+                }
+                3 => {
+                    let _ = writeln!(
+                        body,
+                        "        {next}: {} = {{ {last} ^ {by_text} }};",
+                        ty.name()
+                    );
+                }
+                _ => {
+                    let _ = writeln!(
+                        body,
+                        "        {next}: {} = {{ {last} | {by_text} }};",
+                        ty.name()
+                    );
+                }
+            }
+            ops.push((kind, by.unwrap_or(i128::MIN)));
+            last = next;
+        }
+        // A loop that leaves early on a test of a product is LUS9003 in the
+        // search for its measure.
+        if ops.iter().any(|(kind, _)| *kind == 2) {
+            early = false;
+        }
+        let ty_name = ty.name();
+        let mut text = String::new();
+        let _ = writeln!(
+            text,
+            "{name} = function (x0: {ty_name}, x1: {ty_name}) -> {ty_name} {{"
+        );
+        let _ = writeln!(text, "    loop (i: u64 = 0, acc: {ty_name} = x0) {{");
+        let _ = writeln!(text, "        .Yes = i < {turns} else {{ .No {{ acc }} }};");
+        text.push_str(&body);
+        if early {
+            let _ = writeln!(
+                text,
+                "        match {last} == x1 {{ .Yes {{ {last} }} .No {{ self(i = i + 1, acc = {last}) }} }}"
+            );
+        } else {
+            let _ = writeln!(text, "        self(i = i + 1, acc = {last})");
+        }
+        let _ = writeln!(text, "    }}\n}};\n");
+        self.top.push_str(&text);
+        let (start, other) = (ty.value(&mut self.rng), ty.value(&mut self.rng));
+        let mut acc = start;
+        for _ in 0..turns {
+            let mut value = acc;
+            for (kind, by) in &ops {
+                let by = if *by == i128::MIN { other } else { *by };
+                value = match kind {
+                    0..=2 => Arith::ALL[usize::from(*kind)].wrapped(ty, value, by),
+                    3 => Bitwise::Xor.apply(ty, value, by),
+                    _ => Bitwise::Or.apply(ty, value, by),
+                };
+            }
+            acc = value;
+            if early && value == other {
+                break;
+            }
+        }
+        let cells = self.inputs(ty, &[start, other]);
+        let got = format!("{name}(x0 = {}, x1 = {})", cells[0], cells[1]);
+        self.compare(&got, ty, acc);
+    }
+
+    /// A cell written and read through its address, and written through a
+    /// copy of the address that a record holds, which no fact of `p` may
+    /// hide (`lang.md` 5).
+    fn cell_case(&mut self) {
+        let name = self.fresh("c");
+        let through_copy = self.rng.chance(2, 3);
+        let values: Vec<i128> = (0..3).map(|_| U64.value(&mut self.rng)).collect();
+        let start = U64.value(&mut self.rng);
+        let names = ["x", "y", "z"];
+        let mut cell = start;
+        let mut got = values[0];
+        let mut last: Option<usize> = None;
+        let mut body = String::new();
+        let mut acc = "x".to_string();
+        let steps = self.rng.between(2, 8);
+        for step in 0..steps {
+            let kind = self.rng.below(if through_copy { 4 } else { 3 });
+            let which = self.rng.index(3);
+            let value = values[which];
+            match kind {
+                0 => {
+                    let _ = writeln!(body, "    mut p.deref = {};", names[which]);
+                    cell = value;
+                    last = Some(which);
+                }
+                1 => {
+                    let _ = writeln!(body, "    put(p, value = {});", names[which]);
+                    cell = value;
+                    last = Some(which);
+                }
+                2 => {
+                    let _ = writeln!(body, "    r{step} = p.deref;");
+                    let _ = writeln!(
+                        body,
+                        "    (product = h{step}) = mul_wrap(a = {acc}, b = 31);"
+                    );
+                    let _ = writeln!(
+                        body,
+                        "    (sum = g{step}) = add_wrap(a = h{step}, b = r{step});"
+                    );
+                    got = U64.wrap(U64.wrap(got * 31) + cell);
+                    acc = format!("g{step}");
+                }
+                _ => {
+                    let _ = writeln!(body, "    poke(b, value = {});", names[which]);
+                    cell = value;
+                    last = Some(which);
+                }
+            }
+        }
+        // The content the access comes back with is what was written last.
+        let last = match last {
+            Some(which) => names[which].to_string(),
+            None => {
+                let _ = writeln!(body, "    mut p.deref = z;");
+                cell = values[2];
+                "z".to_string()
+            }
+        };
+        let copy_params = if through_copy {
+            ", b: Ref(Box), rb: Access(b, .Box(p), part = _)"
+        } else {
+            ""
+        };
+        let copy_result = if through_copy { ", rb" } else { "" };
+        let _ = writeln!(
+            self.top,
+            "{name} = function (p: Ref(u64), old: 0 u64, w: Access(p, old){copy_params}, x: u64, y: u64, z: u64)\n    -> (got: u64, w: Access(p, {last}){copy_result}) {{"
+        );
+        self.top.push_str(&body);
+        let _ = writeln!(self.top, "    (got = {acc})\n}};\n");
+        let at = self.fresh("cell");
+        let _ = writeln!(self.main, "    {at}: u64 = {start};");
+        let copy_arg = if through_copy {
+            let boxed = self.fresh("box");
+            let _ = writeln!(self.main, "    {boxed}: Box = .Box(p = {at}.ref);");
+            format!(", b = {boxed}.ref")
+        } else {
+            String::new()
+        };
+        let cells = self.inputs(U64, &values);
+        let result = self.fresh("got");
+        let _ = writeln!(
+            self.main,
+            "    (got = {result}) = {name}(p = {at}.ref{copy_arg}, x = {}, y = {}, z = {});",
+            cells[0], cells[1], cells[2]
+        );
+        self.compare(&result, U64, got);
+        self.compare(&at, U64, cell);
+    }
+
+    /// An array of the frame read through its address in a loop, with the
+    /// part of the access a read takes and gives back (`lang.md` 2.10).
+    fn scan_case(&mut self) {
+        let ty = INTS[self.rng.index(INTS.len())];
+        let ty_name = ty.name();
+        let name = self.fresh("s");
+        let kind = self.rng.below(if ty.signed { 2 } else { 3 });
+        let step = match kind {
+            0 => "(sum = next) = add_wrap(a = total, b = values[i]);".to_string(),
+            1 => format!("next: {ty_name} = {{ total ^ values[i] }};"),
+            _ => "(product = scaled) = mul_wrap(a = total, b = 3);\n        (sum = next) = add_wrap(a = scaled, b = values[i]);".to_string(),
+        };
+        let _ = writeln!(
+            self.top,
+            "{name} = function (
+    n: Nat,
+    items: List({ty_name}),
+    values: Ref(Array({ty_name}, n)),
+    long: Eq(length(items), n),
+    read: Access(values, items),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+    seed: {ty_name},
+) -> (total: {ty_name}, read) {{
+    loop (i: u64 = 0, total: {ty_name} = seed) {{
+        .Yes = i < count else {{ .No {{ (total) }} }};
+        {step}
+        self(i = i + 1, total = next)
+    }}
+}};
+"
+        );
+        let length = usize::try_from(self.rng.between(1, 12)).unwrap_or(1);
+        let items: Vec<i128> = (0..length).map(|_| ty.value(&mut self.rng)).collect();
+        let seed = ty.value(&mut self.rng);
+        let mut total = seed;
+        for item in &items {
+            total = match kind {
+                0 => Arith::Add.wrapped(ty, total, *item),
+                1 => Bitwise::Xor.apply(ty, total, *item),
+                _ => Arith::Add.wrapped(ty, Arith::Mul.wrapped(ty, total, 3), *item),
+            };
+        }
+        let data = self.fresh("data");
+        let list: Vec<String> = items.iter().map(ToString::to_string).collect();
+        let _ = writeln!(
+            self.main,
+            "    {data}: Array({ty_name}, {length}) = [{}];",
+            list.join(", ")
+        );
+        let cells = self.inputs(ty, &[seed]);
+        let result = self.fresh("total");
+        let _ = writeln!(
+            self.main,
+            "    (total = {result}) = {name}(values = {data}.ref, count = {length}, seed = {});",
+            cells[0]
+        );
+        self.compare(&result, ty, total);
+    }
+
+    /// A record taken and given back in place: its fields moved among
+    /// themselves, one of them added to (`lang.md` 5).
+    fn record_case(&mut self) {
+        let record = self.fresh("R");
+        let name = self.fresh("r");
+        let count = usize::try_from(self.rng.between(2, 5)).unwrap_or(2);
+        let tys: Vec<Int> = (0..count)
+            .map(|_| INTS[self.rng.index(INTS.len())])
+            .collect();
+        let fields: Vec<String> = tys
+            .iter()
+            .enumerate()
+            .map(|(at, ty)| format!("f{at}: {}", ty.name()))
+            .collect();
+        let _ = writeln!(
+            self.top,
+            "{record} = type {{ {record}({}) }};\n",
+            fields.join(", ")
+        );
+        let changed = self.rng.index(count);
+        let ty = tys[changed];
+        // Each field takes the value of a field of its type.
+        let sources: Vec<usize> = (0..count)
+            .map(|at| {
+                let same: Vec<usize> = (0..count).filter(|other| tys[*other] == tys[at]).collect();
+                same.get(self.rng.index(same.len())).copied().unwrap_or(at)
+            })
+            .collect();
+        let names: Vec<String> = (0..count).map(|at| format!("f{at}")).collect();
+        let built: Vec<String> = (0..count)
+            .map(|at| {
+                if at == changed {
+                    format!("f{at} = n")
+                } else if sources[at] == at {
+                    // A bare name fills the binder of its name.
+                    format!("f{at}")
+                } else {
+                    format!("f{at} = f{}", sources[at])
+                }
+            })
+            .collect();
+        let _ = writeln!(
+            self.top,
+            "{name} = function (r: {record}, k: u64) -> (r: {record}) {{
+    .{record}({}) = r;
+    (to = kk) = convert_wrap(x = k, sign = {}, width = {});
+    (sum = n) = add_wrap(a = f{}, b = kk);
+    (r = .{record}({}))
+}};
+",
+            names.join(", "),
+            ty.sign(),
+            ty.width(),
+            sources[changed],
+            built.join(", ")
+        );
+        let values: Vec<i128> = tys.iter().map(|ty| ty.value(&mut self.rng)).collect();
+        let k = U64.value(&mut self.rng);
+        let given = self.fresh("rec");
+        let mut literal = Vec::with_capacity(count);
+        for (at, (ty, value)) in tys.iter().zip(&values).enumerate() {
+            let cell = self.inputs(*ty, &[*value]);
+            literal.push(format!("f{at} = {}", cell[0]));
+        }
+        let _ = writeln!(
+            self.main,
+            "    {given}: {record} = .{record}({});",
+            literal.join(", ")
+        );
+        let cells = self.inputs(U64, &[k]);
+        let out = self.fresh("out");
+        let _ = writeln!(
+            self.main,
+            "    (r = {out}) = {name}(r = {given}, k = {});",
+            cells[0]
+        );
+        let parts: Vec<String> = (0..count).map(|at| format!("f{at} = {out}_{at}")).collect();
+        let _ = writeln!(self.main, "    .{record}({}) = {out};", parts.join(", "));
+        for at in 0..count {
+            let expected = if at == changed {
+                Arith::Add.wrapped(ty, values[sources[changed]], ty.wrap(k))
+            } else {
+                values[sources[at]]
+            };
+            self.compare(&format!("{out}_{at}"), tys[at], expected);
+        }
+    }
+
+    /// A type of several constructors: one is chosen by a number, and its
+    /// fields are folded into one.
+    fn variant_case(&mut self) {
+        let ty_name = self.fresh("V");
+        let make = self.fresh("mk");
+        let fold = self.fresh("fold");
+        let ctors = usize::try_from(self.rng.between(2, 4)).unwrap_or(2);
+        let mut shapes: Vec<Vec<Int>> = Vec::new();
+        for _ in 0..ctors {
+            let fields = usize::try_from(self.rng.between(0, 3)).unwrap_or(0);
+            shapes.push(
+                (0..fields)
+                    .map(|_| INTS[self.rng.index(INTS.len())])
+                    .collect(),
+            );
+        }
+        let mut params: Vec<(String, Int)> = Vec::new();
+        let mut decl = Vec::new();
+        for (number, fields) in shapes.iter().enumerate() {
+            let ctor = format!("C{number}");
+            if fields.is_empty() {
+                decl.push(ctor);
+                continue;
+            }
+            let list: Vec<String> = fields
+                .iter()
+                .enumerate()
+                .map(|(at, ty)| {
+                    params.push((format!("a{number}_{at}"), *ty));
+                    format!("g{at}: {}", ty.name())
+                })
+                .collect();
+            decl.push(format!("{ctor}({})", list.join(", ")));
+        }
+        // Its class is written: constructors with no field would make it a
+        // type of class `0`, and a `match` on one runs nowhere (`lang.md` 2.4).
+        let _ = writeln!(self.top, "{ty_name} = * type {{ {} }};\n", decl.join(", "));
+        // The constructor `k` picks: the first whose bound is above it.
+        let bounds: Vec<i128> = {
+            let mut found: Vec<i128> = (0..ctors - 1).map(|_| self.rng.between(1, 100)).collect();
+            found.sort_unstable();
+            found
+        };
+        let build = |number: usize| -> String {
+            let fields = shapes.get(number).map_or(0, Vec::len);
+            if fields == 0 {
+                return format!(".C{number}");
+            }
+            let list: Vec<String> = (0..fields)
+                .map(|at| format!("g{at} = a{number}_{at}"))
+                .collect();
+            format!(".C{number}({})", list.join(", "))
+        };
+        let mut chain = build(ctors - 1);
+        for (number, bound) in bounds.iter().enumerate().rev() {
+            chain = format!(
+                "match k < {bound} {{ .Yes {{ {} }} .No {{ {chain} }} }}",
+                build(number)
+            );
+        }
+        let param_list: Vec<String> = params
+            .iter()
+            .map(|(name, ty)| format!("{name}: {}", ty.name()))
+            .collect();
+        let mut all_params = vec!["k: u64".to_string()];
+        all_params.extend(param_list);
+        let _ = writeln!(
+            self.top,
+            "{make} = function ({}) -> {ty_name} {{\n    {chain}\n}};\n",
+            all_params.join(", ")
+        );
+        let tags: Vec<i128> = (0..ctors).map(|_| U64.operand(&mut self.rng)).collect();
+        let mut arms = String::new();
+        for (number, fields) in shapes.iter().enumerate() {
+            if fields.is_empty() {
+                let _ = writeln!(arms, "        .C{number} {{ {} }}", tags[number]);
+                continue;
+            }
+            let binders: Vec<String> = (0..fields.len()).map(|at| format!("g{at}")).collect();
+            let _ = writeln!(arms, "        .C{number}({}) {{", binders.join(", "));
+            let mut acc = tags[number].to_string();
+            for at in 0..fields.len() {
+                let _ = writeln!(
+                    arms,
+                    "            (to = w{at}) = convert_wrap(x = g{at}, sign = .Unsigned, width = .W64);"
+                );
+                let _ = writeln!(
+                    arms,
+                    "            (sum = s{at}) = add_wrap(a = w{at}, b = {acc});"
+                );
+                acc = format!("s{at}");
+            }
+            let _ = writeln!(arms, "            {acc}\n        }}");
+        }
+        let _ = writeln!(
+            self.top,
+            "{fold} = function (v: {ty_name}) -> u64 {{\n    match v {{\n{arms}    }}\n}};\n"
+        );
+        let k = if self.rng.chance(1, 4) {
+            U64.value(&mut self.rng)
+        } else {
+            self.rng.between(0, 110)
+        };
+        let values: Vec<i128> = params
+            .iter()
+            .map(|(_, ty)| ty.value(&mut self.rng))
+            .collect();
+        let chosen = bounds
+            .iter()
+            .position(|bound| k < *bound)
+            .unwrap_or(ctors - 1);
+        let mut expected = tags[chosen];
+        let mut at = 0usize;
+        for (number, fields) in shapes.iter().enumerate() {
+            for _ in fields {
+                if number == chosen {
+                    let value = values.get(at).copied().unwrap_or(0);
+                    expected = Arith::Add.wrapped(U64, U64.wrap(value), expected);
+                }
+                at += 1;
+            }
+        }
+        let mut args = vec![format!("k = {}", self.inputs(U64, &[k])[0])];
+        for ((name, ty), value) in params.iter().zip(&values) {
+            let cell = self.inputs(*ty, &[*value]);
+            args.push(format!("{name} = {}", cell[0]));
+        }
+        let got = format!("{fold}(v = {make}({}))", args.join(", "));
+        self.compare(&got, U64, expected);
+    }
+
+    /// A cell of the heap: allocated, written, read, moved out and freed.
+    fn heap_case(&mut self) {
+        let value = U64.value(&mut self.rng);
+        let cells = self.inputs(U64, &[value]);
+        let (seen, moved) = (self.fresh("seen"), self.fresh("moved"));
+        let first = self.cases;
+        self.cases += 2;
+        let _ = writeln!(
+            self.main,
+            "    open_heap();
+    match memory.alloc(T = u64).made {{
+        .Some(value = (at)) {{
+            mut at.deref = {};
+            {seen} = at.deref;
+            (got = {moved}) = take(at);
+            memory.free(at);
+            close_heap();
+            match {seen} == {value} {{ .Yes {{ }} .No {{ puts(text = \"case {first}\"); }} }};
+            match {moved} == {value} {{ .Yes {{ }} .No {{ puts(text = \"case {}\"); }} }};
+        }}
+        .None {{ close_heap(); }}
+    }};",
+            cells[0],
+            first + 1
+        );
+    }
+
+    /// A cell of static memory, read, written through a function, and read
+    /// again. The case takes the access to the cell, which `main` holds
+    /// (`lang.md` 4.2), and gives it back with what it wrote: the binders
+    /// it takes for it and the one it gives back.
+    fn static_case(&mut self) -> (String, String) {
+        let ty = INTS[self.rng.index(4)];
+        let ty_name = ty.name();
+        let cell = self.fresh("st");
+        let store = self.fresh("store");
+        let start = ty.operand(&mut self.rng);
+        let _ = writeln!(
+            self.top,
+            "pub {cell} = memory.static(value = {start}, T = {ty_name});
+
+{store} = function (value: 0 {ty_name}, access: Access({cell}, value), x: {ty_name}) -> (access: Access({cell}, x)) {{
+    mut {cell}.deref = x;
+}};
+"
+        );
+        self.compare(&format!("{cell}.deref"), ty, start);
+        let value = ty.value(&mut self.rng);
+        let cells = self.inputs(ty, &[value]);
+        let _ = writeln!(self.main, "    {store}(x = {});", cells[0]);
+        self.compare(&format!("{cell}.deref"), ty, value);
+        (
+            format!("before: 0 {ty_name}, access: Access({cell}, before)"),
+            format!("access: Access({cell}, {})", cells[0]),
+        )
+    }
+
+    /// A function value: a function of one argument given to one that calls
+    /// it twice.
+    fn apply_case(&mut self) {
+        let ty = INTS[self.rng.index(INTS.len())];
+        let index = self.int_function(vec![ty], ty, Some(ty));
+        let Some(func) = self.funcs.get(index) else {
+            return;
+        };
+        let unary = func.name.clone();
+        let ty_name = ty.name();
+        let apply = self.fresh("ap");
+        let _ = writeln!(
+            self.top,
+            "{apply} = function (f: function (x0: {ty_name}) -> {ty_name}, v: {ty_name}) -> {ty_name} {{
+    f(x0 = f(x0 = v))
+}};
+"
+        );
+        let value = ty.value(&mut self.rng);
+        let once = eval(&self.funcs, index, &[value]);
+        let twice = eval(&self.funcs, index, &[once]);
+        let cells = self.inputs(ty, &[value]);
+        let got = format!("{apply}(f = {unary}, v = {})", cells[0]);
+        self.compare(&got, ty, twice);
+    }
+
+    /// An array of the frame filled with `[e; n]`: a loop of stores, or
+    /// `memset` where `e` is a literal of one byte repeated (`lang.md` 5).
+    fn fill_case(&mut self) {
+        let ty = INTS[self.rng.index(INTS.len())];
+        let count = self.rng.between(17, 300);
+        let (item, value) = match self.rng.below(3) {
+            0 => {
+                let value = ty.value(&mut self.rng);
+                (self.inputs(ty, &[value]).join(""), value)
+            }
+            1 => {
+                // One byte below 128, in every byte of the type.
+                let byte = self.rng.between(0, 127);
+                let value = (1..ty.bits / 8).fold(byte, |word, _| (word << 8) | byte);
+                (value.to_string(), value)
+            }
+            _ => {
+                let value = ty.operand(&mut self.rng);
+                (value.to_string(), value)
+            }
+        };
+        let cells = self.fresh("cells");
+        let _ = writeln!(
+            self.main,
+            "    {cells}: Array({}, {count}) = [{item}; {count}];",
+            ty.name()
+        );
+        let at = self.rng.between(0, count - 1);
+        self.compare(&format!("{cells}[{at}]"), ty, value);
+    }
+
+    /// A key: the larger of two values by the order of their type, a call
+    /// the instance compiles to a compare (`lang.md` 2.15).
+    fn key_case(&mut self) {
+        let ty = INTS[self.rng.index(INTS.len())];
+        let (a, b) = (ty.value(&mut self.rng), ty.value(&mut self.rng));
+        let cells = self.inputs(ty, &[a, b]);
+        let got = format!(
+            "larger(a = {}, b = {}, ord = orders.of_{})",
+            cells[0],
+            cells[1],
+            ty.name()
+        );
+        self.compare(&got, ty, a.max(b));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_seed_gives_one_program() {
+        assert_eq!(program(7), program(7));
+        assert_ne!(program(7).text, program(8).text);
+    }
+
+    #[test]
+    fn a_value_wraps_to_its_type() {
+        let i8 = Int {
+            signed: true,
+            bits: 8,
+        };
+        assert_eq!(i8.wrap(128), -128);
+        assert_eq!(i8.wrap(-129), 127);
+        assert_eq!(U64.wrap(-1), i128::from(u64::MAX));
+        assert_eq!(
+            Arith::Mul.wrapped(U64, i128::from(u64::MAX), 2),
+            i128::from(u64::MAX - 1)
+        );
+    }
+}

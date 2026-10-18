@@ -14,7 +14,8 @@
 //! address.
 //!
 //! **An address** has what its own type says (`lang.md` 2.10). A `Ref` is
-//! never null, wherever it sits among the leaves of a parameter. No
+//! never null, wherever it sits among the leaves of a parameter, and a
+//! result that is one `Ref` is never null either. No
 //! signature says what may be done through it, since the right to use it is
 //! a token (`lang.md` 5). The body says it: where every use of the cells
 //! behind a binder that is a `Ref` goes through that binder, it is
@@ -66,6 +67,10 @@ pub struct FactsOf<'a> {
     pub params: &'a [Vec<Ty>],
     /// What each of those leaves is, in the same order.
     pub kinds: &'a [Vec<LeafFact>],
+    /// The leaves the function gives back.
+    pub results: &'a [Ty],
+    /// What each of those is, in the same order, or nothing.
+    pub result_kinds: &'a [LeafFact],
 }
 
 /// A `dereferenceable` fact that waits for the layouts of the target: the
@@ -123,9 +128,14 @@ pub fn facts_of(of: &FactsOf<'_>) -> (FunctionFacts, Vec<(usize, Lay)>) {
         }
         at = at.saturating_add(tys.len());
     }
+    // A `Ref` is never null, and so neither is a result that is one
+    // (`lang.md` 5). A result of several leaves is a struct, which carries
+    // no attribute.
+    let nonnull_result = of.results == [Ty::Ptr] && of.result_kinds == [LeafFact::Address];
     let facts = FunctionFacts {
         total: total(of.info, of.global),
         params,
+        nonnull_result,
     };
     (facts, sized)
 }
@@ -133,8 +143,8 @@ pub fn facts_of(of: &FactsOf<'_>) -> (FunctionFacts, Vec<(usize, Lay)>) {
 // ---- the whole program -------------------------------------------------------
 
 /// The C symbols that return to their caller. `exit` does not.
-const RETURNS: [&str; 7] = [
-    "puts", "putchar", "malloc", "realloc", "free", "memmove", "memcpy",
+const RETURNS: [&str; 8] = [
+    "puts", "putchar", "malloc", "realloc", "free", "memmove", "memcpy", "memset",
 ];
 
 /// What the blocks of one function call.
@@ -289,6 +299,8 @@ mod tests {
             global: GlobalId::new(0),
             params: &params,
             kinds: &kinds,
+            results: &[],
+            result_kinds: &[],
         });
         let plain = ParamFacts {
             nonnull: true,
@@ -311,6 +323,31 @@ mod tests {
             ]
         );
         assert_eq!(sized, vec![(3, lay)]);
+    }
+
+    #[test]
+    fn a_result_that_is_one_ref_is_never_null() {
+        let info = CheckInfo::default();
+        let said = |results: &[Ty], result_kinds: &[LeafFact]| {
+            facts_of(&FactsOf {
+                info: &info,
+                global: GlobalId::new(0),
+                params: &[],
+                kinds: &[],
+                results,
+                result_kinds,
+            })
+            .0
+            .nonnull_result
+        };
+        assert!(said(&[Ty::Ptr], &[LeafFact::Address]));
+        // An address nothing is known of, and a struct of two leaves.
+        assert!(!said(&[Ty::Ptr], &[LeafFact::None]));
+        assert!(!said(&[Ty::Ptr], &[]));
+        assert!(!said(
+            &[Ty::Ptr, Ty::I64],
+            &[LeafFact::Address, LeafFact::None]
+        ));
     }
 
     #[test]
