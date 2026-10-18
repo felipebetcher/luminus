@@ -943,7 +943,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`join` frees the block of the thread, and a handle is joined once.** The new thread and the handle each hold half of the stake of the invariant of the thread and half of the `Seen` of its flag. The thread leaves its halves in what its last write publishes. So `join` holds both whole: it cancels the invariant, turns the flag back into a cell that is not atomic, and frees the two cells. The handle holds a token with one holder and the whole right to free the block, and the model refutes two handles of one thread. In the model `spawn` never refuses, since its machine always forks and always allocates, and the result is one word.
 
-**`main` is called by nothing, itself included, and it is the one of the root module.** `main` starts with the `RootMask` of the first thread and the access to each cell of static memory, given with nothing written. A call of it would give each a second time.
+**`main` is called by nothing, itself included, and it is the one of the root module.** `main` starts with the `RootMask` of the first thread and the access to each cell of static memory, given with nothing written. A call of it would give each a second time. Nothing names it but its definition: a name of it as a value could be passed on and called where no check sees `main`, and a mention in a type says nothing, since `main` gives no value. So the rule is on the name, one test over each body, and not on calls. Refusing only a call written `main(...)` was rejected: `self` inside it and a value passed to a function that calls it are the same call.
 
 ### 4.3 Copyable data
 
