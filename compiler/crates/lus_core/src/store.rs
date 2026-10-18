@@ -30,8 +30,6 @@ pub enum Evidence {
     /// problem the certificate was found for (`lang.md` 3.1, "The reading
     /// is compared"). The checker writes this one.
     Refuted(Box<Refutation>),
-    /// A `Lex` goal, decided as one of its two cases.
-    Lex(Box<LexCase>),
     /// A `NoSize` goal, decided by reading the type.
     NoSize,
     /// A `Splits` goal, decided by reading the type (`lang.md` 3.7). It
@@ -81,25 +79,6 @@ pub struct Refutation {
     pub problem: Problem,
     /// The steps that refute it.
     pub certificate: Certificate,
-}
-
-/// Which case of `Lex` was proved, with what each case owes.
-///
-/// `lex_first` owes one goal and `lex_second` owes two, so the two cases do
-/// not hold the same number of certificates. A measure is a pair of measures
-/// again when a loop has more than two (`lang.md` 2.8), so what a case owes
-/// may be another `Lex`.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum LexCase {
-    /// The first measure goes down.
-    First(Evidence),
-    /// The first measure stays and the second goes down.
-    Second {
-        /// That the two first measures are equal.
-        same: Evidence,
-        /// That the second measure goes down.
-        smaller: Evidence,
-    },
 }
 
 /// A point in the history of a [`TermStore`], which the store can be taken
@@ -341,11 +320,9 @@ impl TermStore {
     /// written. None of them stands under a binder of the form.
     pub fn form_parts(&self, form: Form) -> Vec<TermId> {
         match form {
-            Form::Part(..)
-            | Form::Bytes(_)
-            | Form::Frozen(_)
-            | Form::ConstantRef(_)
-            | Form::ConstantFrozen(_) => Vec::new(),
+            Form::Bytes(_) | Form::Frozen(_) | Form::ConstantRef(_) | Form::ConstantFrozen(_) => {
+                Vec::new()
+            }
             Form::Cell(part) | Form::Frame(part) | Form::Field(part, ..) | Form::Cut(part) => {
                 vec![part]
             }
@@ -366,11 +343,7 @@ impl TermStore {
     pub fn form_with_parts(&mut self, form: Form, parts: &[TermId]) -> Option<Form> {
         Some(match (form, parts) {
             (
-                Form::Part(..)
-                | Form::Bytes(_)
-                | Form::Frozen(_)
-                | Form::ConstantRef(_)
-                | Form::ConstantFrozen(_),
+                Form::Bytes(_) | Form::Frozen(_) | Form::ConstantRef(_) | Form::ConstantFrozen(_),
                 [],
             ) => form,
             (Form::Cell(_), [part]) => Form::Cell(*part),
@@ -392,8 +365,7 @@ impl TermStore {
     /// which are erased.
     pub fn form_code_parts(&self, form: Form) -> Vec<TermId> {
         match form {
-            Form::Part(..)
-            | Form::Bytes(_)
+            Form::Bytes(_)
             | Form::Frozen(_)
             | Form::ConstantRef(_)
             | Form::ConstantFrozen(_)

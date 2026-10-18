@@ -345,7 +345,6 @@ impl Walker<'_, '_> {
             | ValueKind::Nat(_)
             | ValueKind::Integer(..)
             | ValueKind::Str(_)
-            | ValueKind::Part(..)
             | ValueKind::Bytes(_)
             | ValueKind::FrozenStr(_)
             | ValueKind::ConstantAt(_)

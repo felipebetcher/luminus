@@ -22,7 +22,6 @@ use std::cell::Cell;
 use std::fmt;
 use std::rc::Rc;
 
-use crate::arith::rational::Rational;
 use crate::error::CoreError;
 use crate::eval::{Cx, DefStamp};
 use crate::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, LevelId, Lvl, MatchId};
@@ -109,8 +108,6 @@ pub enum Head {
 /// terms is under one environment.
 #[derive(Clone, Debug)]
 pub enum FormValue {
-    /// A part, in lowest terms, so that `2/4` and `1/2` are one value.
-    Part(Rational),
     /// The cell of a local of that type.
     Cell(Value),
     /// The type of the frame mark of the cell at that address.
@@ -139,8 +136,7 @@ impl FormValue {
     /// looks for a variable or a meta reads these.
     pub fn values(&self) -> Vec<Value> {
         match self {
-            FormValue::Part(_)
-            | FormValue::Bytes(_)
+            FormValue::Bytes(_)
             | FormValue::Frozen(_)
             | FormValue::ConstantRef(_)
             | FormValue::ConstantFrozen(_) => Vec::new(),

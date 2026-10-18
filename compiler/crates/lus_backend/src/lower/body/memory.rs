@@ -196,7 +196,7 @@ impl Lowering<'_> {
             Form::End(..) | Form::Cut(_) | Form::Mend(..) => Vec::new(),
             // A part, the type of a frame mark, the bytes of a literal in an
             // erased position and the fact that holds of it have no bytes.
-            Form::Part(..) | Form::Frame(_) | Form::Bytes(_) | Form::Frozen(_) => Vec::new(),
+            Form::Frame(_) | Form::Bytes(_) | Form::Frozen(_) => Vec::new(),
         };
         self.finish_value(w, tail, leaves, origin)
     }

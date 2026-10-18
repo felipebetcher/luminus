@@ -897,12 +897,6 @@ impl Bytes {
     }
 }
 
-/// The part 1, the whole.
-fn whole() -> Value {
-    let one = BigUint::from(1u32);
-    Value::new(ValueKind::Part(one.clone(), one))
-}
-
 /// True when an access at `part` to `bytes` may become the access to a cell
 /// of `ty`, by the rule `Kept` of `lang.md` 3.5. The move writes no byte,
 /// so the bytes are those of the value they make: `to_bytes(value)` with
@@ -929,7 +923,8 @@ pub fn kept(
         return Ok(true);
     }
     // A part is below 1 unless it is 1 by conversion.
-    let below = !conv(kernel, cx.depth(), part, &whole())?;
+    let whole = crate::forms::whole(kernel, Origin::CHECKER)?;
+    let below = !conv(kernel, cx.depth(), part, &whole)?;
     let mut asked = Asked::default();
     if !leaves(kernel, cx, ty, 0, DEPTH, &mut asked)? {
         return Ok(false);

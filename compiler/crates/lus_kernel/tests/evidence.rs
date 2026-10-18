@@ -22,7 +22,7 @@ use lus_core::arith::linear::{BigInt, Linear, Unknown};
 use lus_core::arith::problem::Problem;
 use lus_core::ids::{CtorId, GlobalId, Mark, Origin, TermId};
 use lus_core::signature::GlobalKind;
-use lus_core::store::{Evidence, LexCase, Refutation};
+use lus_core::store::{Evidence, Refutation};
 use lus_core::term::{SOME_VALUE, SortClass};
 use lus_elab::{DiskFiles, collect, load};
 use lus_kernel::reading::{Differs, From, Statement};
@@ -769,8 +769,9 @@ fn a_negated_goal_and_half_are_read() {
 
 // ---- Lex ------------------------------------------------------------------------------
 
-/// `Lex(Nat, Nat, Lt, Lt, (a, b), (c, d))` of four literals.
-fn lex_goal(ar: &mut Arith, small: [u64; 2], big: [u64; 2]) -> TermId {
+/// The six arguments of `Lex(Nat, Nat, Lt, Lt, (a, b), (c, d))` of four
+/// literals, and the goal.
+fn lex_goal(ar: &mut Arith, small: [u64; 2], big: [u64; 2]) -> ([TermId; 6], TermId) {
     let fx = &mut ar.fx;
     let nat = fx.nat_ty();
     let first = fx.many("first", nat);
@@ -781,7 +782,47 @@ fn lex_goal(ar: &mut Arith, small: [u64; 2], big: [u64; 2]) -> TermId {
     let (c, d) = (fx.lit(big[0]), fx.lit(big[1]));
     let big = fx.b.tuple(pair, &[c, d]);
     let less = fx.b.global(fx.lt);
-    fx.type_app(fx.lex, &[nat, nat, less, less, small, big])
+    let args = [nat, nat, less, less, small, big];
+    (args, fx.type_app(fx.lex, &args))
+}
+
+/// `Lt(m, n)` of two literals.
+fn lt_of(ar: &mut Arith, m: u64, n: u64) -> TermId {
+    let fx = &mut ar.fx;
+    let (m, n) = (fx.lit(m), fx.lit(n));
+    let head = fx.b.global(fx.lt);
+    fx.b.app(head, &[m, n])
+}
+
+/// `Eq(Nat, m, n)` of two literals.
+fn eq_of(ar: &mut Arith, m: u64, n: u64) -> TermId {
+    let fx = &mut ar.fx;
+    let nat = fx.nat_ty();
+    let (m, n) = (fx.lit(m), fx.lit(n));
+    let Some(eq) = fx.b.signature.builtins().eq else {
+        panic!("the fixture declares `Eq`");
+    };
+    fx.type_app(eq, &[nat, m, n])
+}
+
+/// A lemma of the `Lex` goal whose value is the constructor `ctor` at the
+/// six arguments, with a decided hole of each goal of `fields`, refuted
+/// with its certificate, the holes at `HERE`: the proof the checker writes
+/// of a `Lex` (`lang.md` 2.8), which the kernel types as any term.
+fn lex_lemma(
+    ar: &mut Arith,
+    (args, goal): ([TermId; 6], TermId),
+    ctor: CtorId,
+    fields: &[(TermId, Certificate)],
+) -> GlobalId {
+    let mut terms = args.to_vec();
+    for (field, certificate) in fields {
+        let hole = ar.fx.decided_refuted(*field, &[], certificate.clone());
+        terms.push(ar.fx.here(hole));
+    }
+    let head = ar.fx.b.ctor(ctor);
+    let body = ar.fx.b.app(head, &terms);
+    ar.fx.define("lemma", goal, body, true)
 }
 
 /// The certificate of `Eq(Nat, k, k)`: its negation is `0 != 0`, and the sum
@@ -802,14 +843,17 @@ fn a_lex_first_case_owes_the_first_measure_going_down() {
     // `Lt(2, 3)` is negated as `3 - 3 - 1 >= 0`.
     let mut ar = arith();
     let goal = lex_goal(&mut ar, [2, 9], [3, 1]);
-    let case = LexCase::First(unread(ends_at(0)));
-    let lemma = ar.lemma(goal, &[], Some(Evidence::Lex(Box::new(case))));
+    let down = lt_of(&mut ar, 2, 3);
+    let first = ar.fx.lex_first;
+    let lemma = lex_lemma(&mut ar, goal, first, &[(down, ends_at(0))]);
     ar.accepted(lemma);
-    // With the first measure the same, the first case owes `Lt(3, 3)`.
+    // With the first measure the same, the first case owes `Lt(3, 3)`, and
+    // no certificate refutes its negation.
     let mut ar = arith();
     let goal = lex_goal(&mut ar, [3, 1], [3, 5]);
-    let case = LexCase::First(unread(ends_at(0)));
-    let lemma = ar.lemma(goal, &[], Some(Evidence::Lex(Box::new(case))));
+    let down = lt_of(&mut ar, 3, 3);
+    let first = ar.fx.lex_first;
+    let lemma = lex_lemma(&mut ar, goal, first, &[(down, ends_at(0))]);
     ar.refused(lemma, Why::Evidence);
 }
 
@@ -818,36 +862,33 @@ fn a_lex_second_case_owes_the_same_first_and_a_smaller_second() {
     // `Eq(Nat, 3, 3)`, then `Lt(1, 5)`, negated as `2 - 5 - 1 >= 0`.
     let mut ar = arith();
     let goal = lex_goal(&mut ar, [3, 1], [3, 5]);
-    let case = LexCase::Second {
-        same: unread(same_number()),
-        smaller: unread(ends_at(0)),
-    };
-    let lemma = ar.lemma(goal, &[], Some(Evidence::Lex(Box::new(case))));
+    let (same, smaller) = (eq_of(&mut ar, 3, 3), lt_of(&mut ar, 1, 5));
+    let second = ar.fx.lex_second;
+    let fields = [(same, same_number()), (smaller, ends_at(0))];
+    let lemma = lex_lemma(&mut ar, goal, second, &fields);
     ar.accepted(lemma);
     // The second measure going up is not owed by the same certificate.
     let mut ar = arith();
     let goal = lex_goal(&mut ar, [3, 5], [3, 1]);
-    let case = LexCase::Second {
-        same: unread(same_number()),
-        smaller: unread(ends_at(0)),
-    };
-    let lemma = ar.lemma(goal, &[], Some(Evidence::Lex(Box::new(case))));
+    let (same, smaller) = (eq_of(&mut ar, 3, 3), lt_of(&mut ar, 5, 1));
+    let second = ar.fx.lex_second;
+    let fields = [(same, same_number()), (smaller, ends_at(0))];
+    let lemma = lex_lemma(&mut ar, goal, second, &fields);
     ar.refused(lemma, Why::Evidence);
-    // Nor is a first measure that differs.
+    // A hole of another goal than the field asks is no value of it.
     let mut ar = arith();
     let goal = lex_goal(&mut ar, [2, 1], [3, 5]);
-    let case = LexCase::Second {
-        same: unread(same_number()),
-        smaller: unread(ends_at(0)),
-    };
-    let lemma = ar.lemma(goal, &[], Some(Evidence::Lex(Box::new(case))));
-    ar.refused(lemma, Why::Evidence);
+    let (same, smaller) = (eq_of(&mut ar, 3, 3), lt_of(&mut ar, 1, 5));
+    let second = ar.fx.lex_second;
+    let fields = [(same, same_number()), (smaller, ends_at(0))];
+    let lemma = lex_lemma(&mut ar, goal, second, &fields);
+    ar.refused(lemma, Why::Mismatch);
 }
 
 #[test]
 fn a_certificate_for_a_lex_goal_is_refused() {
     let mut ar = arith();
-    let goal = lex_goal(&mut ar, [2, 9], [3, 1]);
+    let (_, goal) = lex_goal(&mut ar, [2, 9], [3, 1]);
     let lemma = ar.lemma_refuted(goal, &[], ends_at(0));
     ar.refused(lemma, Why::Evidence);
 }

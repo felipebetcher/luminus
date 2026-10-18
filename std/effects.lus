@@ -39,8 +39,13 @@ pub extern puts: function (
 // does not have to count what is still allocated: an Alloc is used once, and
 // only a `free` or a `leak` takes one, so a main that returns has freed every
 // cell it allocated, or leaked it by name.
-pub extern open_heap: tracked function (host: Host) -> (host, heap: Heap);
-pub extern close_heap: tracked function (host: Host, heap: Heap) -> (host);
+pub open_heap = tracked function (host: Host) -> (host, heap: Heap) {
+    (heap = .Heap)
+};
+
+pub close_heap = tracked function (host: Host, heap: Heap) -> (host) {
+    .Heap = heap;
+};
 
 // ---- Stopping --------------------------------------------------------------
 // `exit` ends the process with a status. Its type says that it gives the Host

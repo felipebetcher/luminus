@@ -109,36 +109,188 @@
               (block
                 (tail
                   (ctor Yes))))))))))
-(extern (pub) View
+(def (pub) Stamp
+  (mark 0
+    (type_def
+      (ctor_decl Stamp
+        (fields
+          (binder at
+            (type
+              (name Nat)))
+          (binder time
+            (type
+              (name Nat))))))))
+(def (pub) View
+  (mark 0
+    (type_def
+      (ctor_decl View
+        (fields
+          (binder stamps
+            (type
+              (call
+                (name List)
+                (arg
+                  (name Stamp))))))))))
+(def time_in
+  (function
+    (binder stamps
+      (type
+        (call
+          (name List)
+          (arg
+            (name Stamp)))))
+    (binder at
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (match
+            (name stamps)
+            (branch
+              (ctor Nil)
+              (block
+                (tail
+                  (number 0))))
+            (branch
+              (ctor Cons
+                (fields
+                  (field_pat
+                    (name first))
+                  (field_pat
+                    (name rest))))
+              (block
+                (let
+                  (name later)
+                  (call
+                    (self_fn)
+                    (arg
+                      (name rest))
+                    (arg
+                      (name at))))
+                (tail
+                  (match
+                    (call
+                      (name eq_nat)
+                      (arg a
+                        (path
+                          (name first)
+                          at))
+                      (arg b
+                        (name at)))
+                    (branch
+                      (ctor Yes)
+                      (block
+                        (tail
+                          (call
+                            (name add)
+                            (arg
+                              (name later))
+                            (arg
+                              (call
+                                (name sub)
+                                (arg
+                                  (path
+                                    (name first)
+                                    time))
+                                (arg
+                                  (name later))))))))
+                    (branch
+                      (ctor No)
+                      (block
+                        (tail
+                          (name later))))))))))))))
+(def (pub) time_at
+  (function
+    (binder v
+      (type
+        (name View)))
+    (binder at
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (call
+            (name time_in)
+            (arg
+              (path
+                (name v)
+                stamps))
+            (arg
+              (name at))))))))
+(def (pub) none
   (type
-    (mark 0
-      (type))))
-(extern (pub) none
-  (type
-    (name View)))
-(extern (pub) join
-  (type
-    (function
-      (binder a
-        (type
-          (name View)))
-      (binder b
-        (type
-          (name View)))
-      (result
-        (name View)))))
-(extern (pub) ViewLe
-  (type
-    (function
-      (binder a
-        (type
-          (name View)))
-      (binder b
-        (type
-          (name View)))
-      (result
-        (mark 0
-          (type))))))
+    (name View))
+  (call
+    (ctor View)
+    (arg
+      (ctor Nil))))
+(def (pub) join
+  (function
+    (binder a
+      (type
+        (name View)))
+    (binder b
+      (type
+        (name View)))
+    (result
+      (name View))
+    (body
+      (block
+        (tail
+          (call
+            (ctor View)
+            (arg
+              (call
+                (name append)
+                (arg
+                  (path
+                    (name a)
+                    stamps))
+                (arg
+                  (path
+                    (name b)
+                    stamps))))))))))
+(def (pub) ViewLe
+  (mark 0
+    (type_def
+      (params
+        (binder a
+          (type
+            (name View)))
+        (binder b
+          (type
+            (name View))))
+      (ctor_decl (pub) ViewLe
+        (fields
+          (binder at_each
+            (type
+              (function
+                (binder at
+                  (type
+                    (name Nat)))
+                (result
+                  (call
+                    (name Le)
+                    (arg
+                      (call
+                        (name time_at)
+                        (arg
+                          (name a))
+                        (arg
+                          (name at))))
+                    (arg
+                      (call
+                        (name time_at)
+                        (arg
+                          (name b))
+                        (arg
+                          (name at))))))))))))))
 (extern (pub) In
   (type
     (function
@@ -211,62 +363,106 @@
       (result
         (mark tracked
           (type))))))
-(extern (pub) le_refl
-  (type
-    (mark tracked
-      (function
-        (binder a
-          (type
-            (name View)))
-        (result
-          (tuple_type
-            (binder le
-              (type
+(def (pub) le_refl
+  (mark tracked
+    (function
+      (binder a
+        (type
+          (name View)))
+      (result
+        (tuple_type
+          (binder le
+            (type
+              (call
+                (name ViewLe)
+                (arg
+                  (name a))
+                (arg
+                  (name a)))))))
+      (body
+        (block
+          (tail
+            (tuple
+              (arg le
                 (call
-                  (name ViewLe)
+                  (ctor ViewLe)
                   (arg
-                    (name a))
-                  (arg
-                    (name a)))))))))))
-(extern (pub) le_trans
-  (type
-    (mark tracked
-      (function
-        (binder a
-          (type
-            (name View)))
-        (binder b
-          (type
-            (name View)))
-        (binder c
-          (type
-            (name View)))
-        (binder left
-          (type
-            (call
-              (name ViewLe)
-              (arg
-                (name a))
-              (arg
-                (name b)))))
-        (binder right
-          (type
-            (call
-              (name ViewLe)
-              (arg
-                (name b))
-              (arg
-                (name c)))))
-        (result
-          (tuple_type
-            (binder le
-              (type
+                    (lambda
+                      (field_pat
+                        (name at))
+                      (body
+                        (block
+                          (tail
+                            (hole)))))))))))))))
+(def (pub) le_trans
+  (mark tracked
+    (function
+      (binder a
+        (type
+          (name View)))
+      (binder b
+        (type
+          (name View)))
+      (binder c
+        (type
+          (name View)))
+      (binder left
+        (type
+          (call
+            (name ViewLe)
+            (arg
+              (name a))
+            (arg
+              (name b)))))
+      (binder right
+        (type
+          (call
+            (name ViewLe)
+            (arg
+              (name b))
+            (arg
+              (name c)))))
+      (result
+        (tuple_type
+          (binder le
+            (type
+              (call
+                (name ViewLe)
+                (arg
+                  (name a))
+                (arg
+                  (name c)))))))
+      (body
+        (block
+          (tail
+            (tuple
+              (arg le
                 (call
-                  (name ViewLe)
+                  (ctor ViewLe)
                   (arg
-                    (name a))
-                  (arg
-                    (name c)))))))))))
+                    (lambda
+                      (field_pat
+                        (name at))
+                      (body
+                        (block
+                          (let
+                            (name below)
+                            (call
+                              (path
+                                (name left)
+                                at_each)
+                              (arg
+                                (name at))))
+                          (let
+                            (name above)
+                            (call
+                              (path
+                                (name right)
+                                at_each)
+                              (arg
+                                (name at))))
+                          (tail
+                            (hole)))))))))))))))
 (extern (pub) in_none
   (type
     (mark tracked
@@ -1208,18 +1404,30 @@
       (ctor_decl (pub) Open)
       (ctor_decl (pub) Held)
       (ctor_decl (pub) Final))))
-(extern (pub) Write
-  (type
-    (mark 0
-      (type))))
-(extern (pub) view
-  (type
-    (function
-      (binder w
-        (type
-          (name Write)))
-      (result
-        (name View)))))
+(def (pub) Write
+  (mark 0
+    (type_def
+      (ctor_decl Write
+        (fields
+          (binder stamp
+            (type
+              (name Stamp)))
+          (binder seen
+            (type
+              (name View))))))))
+(def (pub) view
+  (function
+    (binder w
+      (type
+        (name Write)))
+    (result
+      (name View))
+    (body
+      (block
+        (tail
+          (path
+            (name w)
+            seen))))))
 (extern (pub) Cell
   (type
     (function

@@ -6,7 +6,8 @@
 
 pub extern Region: 0 Type;
 pub extern heap: Region;
-pub extern Part: 0 Type;
+pub Above = 0 type { Last(n: Nat), More(n: Nat, rest: Self) };
+pub Part = 0 type { Whole(n: Nat), Frac(whole: Nat, rest: Above) };
 pub extern Alloc: function (T: Type, at: Ref(T), by: Region = heap, part: Part = 1) -> tracked Type;
 pub extern malloc: Allocator(heap);
 

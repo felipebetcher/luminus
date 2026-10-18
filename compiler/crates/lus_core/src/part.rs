@@ -1,0 +1,243 @@
+//! A part as data (`lang.md` 2.10): the continued fraction of a positive
+//! rational, so that each rational has one spelling. `Whole(n)` is `n + 1`
+//! and `Frac(whole, rest)` is `whole + 1/rest`; the rest is above 1,
+//! `Last(n)` is `n + 2` and `More(n, rest)` is `n + 1 + 1/rest`.
+//!
+//! The elaborator writes the literal `m/n` as that spelling, and 3.1 reads a
+//! closed spelling as the rational it is.
+
+use crate::arith::rational::Rational;
+use crate::error::CoreError;
+use crate::eval::{Cx, force_at, number_of};
+use crate::ids::{Origin, TermId};
+use std::rc::Rc;
+
+use num_bigint::BigInt;
+
+use crate::nat::BigUint;
+use crate::signature::Builtins;
+use crate::store::TermStore;
+use crate::term::Term;
+use crate::value::Value;
+
+/// The terms of the continued fraction of `top / bottom`, both above zero:
+/// the whole part, then each term of the rest. The last term is at least 2
+/// when there is more than one. `None` when either number is zero.
+pub fn spelling(top: &BigUint, bottom: &BigUint) -> Option<Vec<BigUint>> {
+    if *top == BigUint::ZERO || *bottom == BigUint::ZERO {
+        return None;
+    }
+    let mut terms = Vec::new();
+    let (mut top, mut bottom) = (top.clone(), bottom.clone());
+    while bottom != BigUint::ZERO {
+        terms.push(&top / &bottom);
+        let left = &top % &bottom;
+        top = bottom;
+        bottom = left;
+    }
+    Some(terms)
+}
+
+/// The literal `top / bottom` as a term of type `Part`: its spelling, built
+/// from the constructors of `memory.lus`. `None` when either number is zero
+/// or the library declares no `Part`.
+pub fn literal(
+    store: &mut TermStore,
+    builtins: &Builtins,
+    top: &BigUint,
+    bottom: &BigUint,
+    origin: Origin,
+) -> Option<TermId> {
+    let (whole, frac, last, more) = (
+        builtins.part_whole?,
+        builtins.part_frac?,
+        builtins.above_last?,
+        builtins.above_more?,
+    );
+    let terms = spelling(top, bottom)?;
+    let one = BigUint::from(1u32);
+    let two = BigUint::from(2u32);
+    let nat = |store: &mut TermStore, n: BigUint| {
+        let id = store.add_nat(n);
+        store.add(Term::Nat(id), origin)
+    };
+    let apply = |store: &mut TermStore, ctor, fields: &[TermId]| {
+        let head = store.add(Term::Ctor(ctor), origin);
+        let range = store.add_terms(fields);
+        store.add(Term::App(head, range), origin)
+    };
+    let (first, rest) = terms.split_first()?;
+    let Some((final_term, middle)) = rest.split_last() else {
+        let n = nat(store, first - &one);
+        return Some(apply(store, whole, &[n]));
+    };
+    let n = nat(store, final_term - &two);
+    let mut tail = apply(store, last, &[n]);
+    for term in middle.iter().rev() {
+        let n = nat(store, term - &one);
+        tail = apply(store, more, &[n, tail]);
+    }
+    let w = nat(store, first.clone());
+    Some(apply(store, frac, &[w, tail]))
+}
+
+/// The part `top / bottom` as a value: its spelling. `None` when either
+/// number is zero or the library declares no `Part`.
+pub fn value_of(builtins: &Builtins, top: &BigUint, bottom: &BigUint) -> Option<Value> {
+    let (whole, frac, last, more) = (
+        builtins.part_whole?,
+        builtins.part_frac?,
+        builtins.above_last?,
+        builtins.above_more?,
+    );
+    let terms = spelling(top, bottom)?;
+    let one = BigUint::from(1u32);
+    let two = BigUint::from(2u32);
+    let apply = |ctor, fields: Vec<Value>| Value::Ctor(ctor, Rc::from(fields));
+    let (first, rest) = terms.split_first()?;
+    let Some((final_term, middle)) = rest.split_last() else {
+        return Some(apply(whole, vec![Value::Nat(first - &one)]));
+    };
+    let mut tail = apply(last, vec![Value::Nat(final_term - &two)]);
+    for term in middle.iter().rev() {
+        tail = apply(more, vec![Value::Nat(term - &one), tail]);
+    }
+    Some(apply(frac, vec![Value::Nat(first.clone()), tail]))
+}
+
+/// The part a positive rational is, as a value.
+pub fn of_rational(builtins: &Builtins, part: &Rational) -> Option<Value> {
+    if !part.is_positive() {
+        return None;
+    }
+    value_of(builtins, part.numerator().magnitude(), part.denominator())
+}
+
+/// A part as the literal it computes to when it is closed, and as it is
+/// written otherwise: the product of `1/2` and `1/2` is `1/4`, and the half
+/// of a variable stays the call, which 3.1 reads by its head.
+pub fn computed(cx: &Cx, part: Value, depth: u32) -> Result<Value, CoreError> {
+    let builtins = *cx.signature().builtins();
+    Ok(match value(cx, &part, depth)? {
+        Some(rational) => of_rational(&builtins, &rational).unwrap_or(part),
+        None => part,
+    })
+}
+
+/// The fraction a term is, top over bottom in lowest terms, when it is a
+/// spelling of a part written out with number literals: how the printer
+/// shows a part, `1/2` and `1`.
+pub fn of_term(store: &TermStore, builtins: &Builtins, term: TermId) -> Option<(BigUint, BigUint)> {
+    let ctor_call = |term: TermId| -> Option<(crate::ids::CtorId, Vec<TermId>)> {
+        let Term::App(head, args) = store.term(term)? else {
+            return None;
+        };
+        let Term::Ctor(ctor) = store.term(head)? else {
+            return None;
+        };
+        Some((ctor, store.terms(args).to_vec()))
+    };
+    let number = |term: TermId| -> Option<BigUint> {
+        match store.term(term)? {
+            Term::Nat(id) => store.nat(id).cloned(),
+            _ => None,
+        }
+    };
+    let one = BigUint::from(1u32);
+    let (head, fields) = ctor_call(term)?;
+    if Some(head) == builtins.part_whole {
+        let [n] = fields.as_slice() else {
+            return None;
+        };
+        return Some((number(*n)? + &one, one));
+    }
+    if Some(head) != builtins.part_frac {
+        return None;
+    }
+    let [w, rest] = fields.as_slice() else {
+        return None;
+    };
+    let first = number(*w)?;
+    let mut rest = *rest;
+    let mut terms = Vec::new();
+    let last_term = loop {
+        let (head, fields) = ctor_call(rest)?;
+        match fields.as_slice() {
+            [n] if Some(head) == builtins.above_last => break number(*n)? + BigUint::from(2u32),
+            [n, inner] if Some(head) == builtins.above_more => {
+                terms.push(number(*n)? + &one);
+                rest = *inner;
+            }
+            _ => return None,
+        }
+    };
+    let (mut top, mut bottom) = (last_term, one);
+    for term in terms.iter().rev() {
+        let next = term * &top + &bottom;
+        bottom = top;
+        top = next;
+    }
+    Some((&first * &top + &bottom, top))
+}
+
+/// The rational a value of type `Part` is, when it computes to a spelling
+/// whose numbers are all closed. `None` for any other value.
+pub fn value(cx: &Cx, value: &Value, depth: u32) -> Result<Option<Rational>, CoreError> {
+    let builtins = *cx.signature().builtins();
+    let (Some(whole), Some(frac), Some(last), Some(more)) = (
+        builtins.part_whole,
+        builtins.part_frac,
+        builtins.above_last,
+        builtins.above_more,
+    ) else {
+        return Ok(None);
+    };
+    let one = Rational::one();
+    let number = |n: &Value| -> Result<Option<Rational>, CoreError> {
+        Ok(number_of(cx, n.clone(), depth)?.map(|n| Rational::from(BigInt::from(n))))
+    };
+    let Value::Ctor(head, fields) = force_at(cx, value.clone(), depth)? else {
+        return Ok(None);
+    };
+    let (first, mut rest) = match (head, fields.as_ref()) {
+        (id, [n]) if id == whole => return Ok(number(n)?.map(|n| n.add(&one))),
+        (id, [w, rest]) if id == frac => match number(w)? {
+            Some(w) => (w, rest.clone()),
+            None => return Ok(None),
+        },
+        _ => return Ok(None),
+    };
+    // The terms of the rest, outermost first, each with what it adds.
+    let mut terms = Vec::new();
+    let tail = loop {
+        let Value::Ctor(head, fields) = force_at(cx, rest.clone(), depth)? else {
+            return Ok(None);
+        };
+        match (head, fields.as_ref()) {
+            (id, [n]) if id == last => match number(n)? {
+                Some(n) => break n.add(&one).add(&one),
+                None => return Ok(None),
+            },
+            (id, [n, inner]) if id == more => match number(n)? {
+                Some(n) => {
+                    terms.push(n.add(&one));
+                    rest = inner.clone();
+                }
+                None => return Ok(None),
+            },
+            _ => return Ok(None),
+        }
+    };
+    let mut above = tail;
+    for term in terms.iter().rev() {
+        above = term.add(&inverse(&above).ok_or(CoreError::Malformed)?);
+    }
+    Ok(Some(
+        first.add(&inverse(&above).ok_or(CoreError::Malformed)?),
+    ))
+}
+
+/// `1 / x`, for `x` not zero.
+fn inverse(x: &Rational) -> Option<Rational> {
+    Rational::new(BigInt::from(x.denominator().clone()), x.numerator().clone())
+}

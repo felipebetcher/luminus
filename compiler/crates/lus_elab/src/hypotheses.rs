@@ -31,7 +31,7 @@ use std::rc::Rc;
 
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, Unfolding, force_at_with};
-use lus_core::ids::GlobalId;
+use lus_core::ids::{GlobalId, TypeConId};
 use lus_core::ids::{Lvl, Name, TermId};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::Term;
@@ -359,31 +359,33 @@ fn speaks(
     spoken: Spoken,
 ) -> bool {
     let names = crate::facts::Declared::spoken_of(ctx.cx(), spoken);
+    let types = crate::facts::Declared::types_spoken_of(ctx.cx(), spoken);
     let Some(goal) = goal else {
         return true;
     };
     let mut left = MAX_MENTIONS;
-    if speaks_of(ctx.cx(), goal, &names, &mut left, 0).unwrap_or(true) {
+    if speaks_of(ctx.cx(), goal, &names, &types, &mut left, 0).unwrap_or(true) {
         return true;
     }
     for hypothesis in found.hypotheses.iter().take(read) {
         let Some(ty) = value_of(ctx.cx(), site.arity, hypothesis.ty) else {
             return true;
         };
-        if speaks_of(ctx.cx(), &ty, &names, &mut left, 0).unwrap_or(true) {
+        if speaks_of(ctx.cx(), &ty, &names, &types, &mut left, 0).unwrap_or(true) {
             return true;
         }
     }
     false
 }
 
-/// Whether a value mentions one of `names`, read through what is applied
-/// and through the definitions it unfolds. A value that is not read whole
-/// counts as one that does.
+/// Whether a value mentions one of `names` or of the types `types`, read
+/// through what is applied and through the definitions it unfolds. A value
+/// that is not read whole counts as one that does.
 fn speaks_of(
     cx: &Cx,
     value: &Value,
     names: &[GlobalId],
+    types: &[TypeConId],
     left: &mut u32,
     rec: u32,
 ) -> Result<bool, CoreError> {
@@ -396,7 +398,7 @@ fn speaks_of(
         for elim in spine {
             if let Elim::App(args) = elim {
                 for arg in args.iter() {
-                    if speaks_of(cx, arg, names, left, next)? {
+                    if speaks_of(cx, arg, names, types, left, next)? {
                         return Ok(true);
                     }
                 }
@@ -408,29 +410,30 @@ fn speaks_of(
         Value::Unfold(UnfoldHead::Global(id), spine, body) => {
             names.contains(id)
                 || in_spine(spine, left)?
-                || speaks_of(cx, &body.get(cx, 0)?, names, left, next)?
+                || speaks_of(cx, &body.get(cx, 0)?, names, types, left, next)?
         }
         Value::Unfold(_, spine, body) => {
-            in_spine(spine, left)? || speaks_of(cx, &body.get(cx, 0)?, names, left, next)?
+            in_spine(spine, left)? || speaks_of(cx, &body.get(cx, 0)?, names, types, left, next)?
         }
         Value::Rigid(Head::Global(id), spine) => names.contains(id) || in_spine(spine, left)?,
         Value::Rigid(_, spine) => in_spine(spine, left)?,
         // An unknown may be solved with anything.
         Value::Flex(..) => match force_at_with(cx, value.clone(), 0, Unfolding::No)? {
             Value::Flex(..) => true,
-            solved => speaks_of(cx, &solved, names, left, next)?,
+            solved => speaks_of(cx, &solved, names, types, left, next)?,
         },
+        Value::TypeCon(id, _) if types.contains(id) => true,
         Value::TypeCon(_, list) | Value::Ctor(_, list) | Value::Tuple(_, list) => {
             for one in list.iter() {
-                if speaks_of(cx, one, names, left, next)? {
+                if speaks_of(cx, one, names, types, left, next)? {
                     return Ok(true);
                 }
             }
             false
         }
         Value::Array(parts) => {
-            speaks_of(cx, &parts.0, names, left, next)?
-                || speaks_of(cx, &parts.1, names, left, next)?
+            speaks_of(cx, &parts.0, names, types, left, next)?
+                || speaks_of(cx, &parts.1, names, types, left, next)?
         }
         Value::Nat(_) | Value::Integer(..) | Value::Str(_) | Value::Sort(..) => false,
         // A function type or a function is read where it is applied.
