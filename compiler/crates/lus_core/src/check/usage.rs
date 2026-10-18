@@ -64,7 +64,6 @@ use super::atomic::{self, Binder, Call, Function, Runs, Seen, Taken, is_opened};
 use super::count::{Count, How, Limit, Tree, Uses, class_times, held_in};
 use super::ends::{global_may_not_end, runtime_may_not_end_at, term_may_not_end_at};
 use super::erased::is_zero_function;
-use super::nosize::{is_hypothesis, no_size_at};
 use super::tokens::{form_type, is_frame};
 use super::typing::type_of_at;
 use super::typing::{Locals, class_at, enter_branch_at, field_type_at, held_at, leave_branch};
@@ -2620,25 +2619,24 @@ impl<'a> Walk<'a> {
         Ok((delta, flow))
     }
 
-    /// Whether the scrutinee of a `match` has a type with no tag: one of no
-    /// size (`lang.md` 3.3), with every hypothesis in scope counted, or one
-    /// of several constructors that needs no tag. Nothing at runtime tells
-    /// its constructors apart.
+    /// Whether the scrutinee of a `match` has a type with no tag: one whose
+    /// layout has no byte (`lang.md` 3.3), or one of several constructors
+    /// that needs no tag. Nothing at runtime tells its constructors apart.
     fn no_tag(&mut self, data: &MatchData, rec: u32) -> Result<bool, CoreError> {
         let ty = type_of_at(self.cx, self.levels, &mut self.locals, data.scrutinee, rec)?;
-        let mut known = Vec::new();
-        for at in 0..self.locals.len() {
-            let Some(bound) = self.locals.ty(Lvl(count(at))).cloned() else {
-                continue;
-            };
-            let bound = force_at(self.cx, bound, rec)?;
-            if is_hypothesis(self.cx, &bound, rec)? {
-                known.push(bound);
-            }
-        }
         let depth = self.locals.depth();
-        if no_size_at(self.cx, self.levels, depth, &ty, &[], &known, rec)?.is_yes() {
-            return Ok(true);
+        {
+            let lookup = |level: Lvl| self.locals.ty(level).cloned();
+            let seen = crate::class::Locals::Lookup(depth, &lookup);
+            // A value of a type that is not in the program is erased, and its
+            // mention is the error (`lang.md` 1.2), not its tag.
+            let class = crate::class::class_of(self.cx, seen, &ty)?;
+            if matches!(class, crate::class::Class4::Zero) {
+                return Ok(false);
+            }
+            if crate::layout::no_byte(self.cx, seen, &ty)? {
+                return Ok(true);
+            }
         }
         // A type of several constructors that needs no tag is its fields
         // alone, at offset 0 (`lang.md` 3.3, section 5).

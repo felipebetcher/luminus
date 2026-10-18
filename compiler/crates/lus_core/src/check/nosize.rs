@@ -344,19 +344,61 @@ pub fn covers(
     ty: &Value,
     rec: u32,
 ) -> Result<bool, CoreError> {
+    Ok(matched(cx, levels, depth, hypothesis, ty, rec)?.is_some())
+}
+
+/// The proof that `ty` has no size which a hypothesis `proof` of type
+/// `hypothesis` gives, where it covers `ty`: the hypothesis applied to the
+/// arguments matching found, one list at a time.
+pub fn covered_by(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: Lvl,
+    (hypothesis, proof): (&Value, &Value),
+    ty: &Value,
+) -> Result<Option<Value>, CoreError> {
+    let Some((arities, solutions)) = matched(cx, levels, depth, hypothesis, ty, 0)? else {
+        return Ok(None);
+    };
+    let mut proof = proof.clone();
+    let mut rest = solutions.as_slice();
+    for arity in arities {
+        let (now, later) = rest.split_at(rest.len().min(arity as usize));
+        let args = crate::value::Args::from(now.to_vec());
+        proof = crate::eval::apply(cx, proof, args)?;
+        rest = later;
+    }
+    Ok(Some(proof))
+}
+
+/// The lengths of the parameter lists of a hypothesis, and the arguments
+/// that make it cover a type.
+type Matched = (Vec<u32>, Vec<Value>);
+
+/// The arguments at which a hypothesis covers `ty`, with the lengths of its
+/// parameter lists, as [`covers`] finds them.
+fn matched(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: Lvl,
+    hypothesis: &Value,
+    ty: &Value,
+    rec: u32,
+) -> Result<Option<Matched>, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
     let rec = rec.saturating_add(1);
     let Some(opened) = open_hypothesis(cx, depth, hypothesis, rec)? else {
-        return Ok(false);
+        return Ok(None);
     };
     let unknowns = opened
         .arities
         .iter()
         .fold(0u32, |sum, arity| sum.saturating_add(*arity));
     if unknowns == 0 {
-        return equal(cx, levels, depth, ty, &opened.subject, rec);
+        let same = equal(cx, levels, depth, ty, &opened.subject, rec)?;
+        return Ok(same.then(|| (opened.arities, Vec::new())));
     }
     let mut matcher = Matcher {
         base: opened.base,
@@ -369,24 +411,25 @@ pub fn covers(
     // everything it recorded is taken back. Only the last comparison below
     // writes into the graph.
     let mark = levels.mark();
-    let matched = matcher.pattern(cx, levels, &opened.subject, ty, rec);
+    let found = matcher.pattern(cx, levels, &opened.subject, ty, rec);
     levels.rewind(mark);
-    if !matched? {
-        return Ok(false);
+    if !found? {
+        return Ok(None);
     }
     // The solutions are not type-checked, and need not be: each one is a
     // subterm of `ty`, which is well typed, taken at the position of its
     // parameter in the subject. Nothing downstream reads them but the
     // conversion below, which compares the instance they build with `ty`.
     let Some(solutions) = matcher.solved(cx, rec)? else {
-        return Ok(false);
+        return Ok(None);
     };
     // The matcher only proposes. What is believed is that the hypothesis at
     // those arguments gives the type, by conversion.
     let Some(instance) = instance(cx, hypothesis, &opened.arities, &solutions, rec)? else {
-        return Ok(false);
+        return Ok(None);
     };
-    equal(cx, levels, depth, ty, &instance, rec)
+    let same = equal(cx, levels, depth, ty, &instance, rec)?;
+    Ok(same.then_some((opened.arities, solutions)))
 }
 
 /// Whether a type is a hypothesis about sizes: `NoSize(X)`, or a function
@@ -425,6 +468,14 @@ fn open_hypothesis(
     let mut arities = Vec::new();
     for step in 0..MAX_DEPTH {
         let at = rec.saturating_add(step);
+        // `NoSize` is a definition, so it is read where it is written.
+        if let Some(subject) = no_size_argument(cx, &value, at)? {
+            return Ok(Some(OpenHypothesis {
+                base: base.unwrap_or(depth),
+                arities,
+                subject,
+            }));
+        }
         match force_at(cx, value, at)? {
             Value::Pi(closure, _) => {
                 // The unknowns of every list follow one another, so a list
@@ -446,14 +497,7 @@ fn open_hypothesis(
                 arities.push(arity);
                 next = Lvl(next.0.saturating_add(arity));
             }
-            other => {
-                let subject = argument_of(cx, cx.signature().builtins().no_size, &other, at)?;
-                return Ok(subject.map(|subject| OpenHypothesis {
-                    base: base.unwrap_or(depth),
-                    arities,
-                    subject,
-                }));
-            }
+            _ => return Ok(None),
         }
     }
     Err(CoreError::TooDeep)
@@ -484,7 +528,45 @@ fn instance(
         value = close_body(cx, &closure, now, rec)?;
         rest = later;
     }
-    argument_of(cx, cx.signature().builtins().no_size, &value, rec)
+    no_size_argument(cx, &value, rec)
+}
+
+/// The proof of `NoSize(ty)` where the size of `ty` computes to `0`:
+/// `.Refl` (`lang.md` 3.3).
+pub fn by_computation(cx: &Cx, ty: &Value) -> Result<Option<Value>, CoreError> {
+    let Some(no_size) = cx.signature().builtins().no_size else {
+        return Ok(None);
+    };
+    let head = crate::eval::global_value(cx, no_size)?;
+    let goal = crate::eval::apply(cx, head, crate::value::Args::from(vec![ty.clone()]))?;
+    let Value::TypeCon(_, args) = force_at(cx, goal.clone(), 0)? else {
+        return Ok(None);
+    };
+    let [_, size, _] = args.as_ref() else {
+        return Ok(None);
+    };
+    let zero = matches!(force_at(cx, size.clone(), 0)?, Value::Nat(n) if n == 0u8.into());
+    if !zero {
+        return Ok(None);
+    }
+    crate::eval::refl_of(cx, &goal, 0)
+}
+
+/// `T` when `value` is `NoSize(T)` as it is written.
+pub fn no_size_argument(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
+    let Some(no_size) = cx.signature().builtins().no_size else {
+        return Ok(None);
+    };
+    let (id, spine) = match force_at_with(cx, value.clone(), rec, Unfolding::No)? {
+        Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) => {
+            (id, spine)
+        }
+        _ => return Ok(None),
+    };
+    Ok(match spine.as_slice() {
+        [Elim::App(args)] if id == no_size && args.len() == 1 => args.first().cloned(),
+        _ => None,
+    })
 }
 
 /// Whether two values are the same by conversion, with nothing solved.

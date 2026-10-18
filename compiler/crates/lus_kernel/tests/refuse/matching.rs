@@ -868,32 +868,3 @@ fn a_lex_case_that_owes_a_false_goal_is_refused() {
 fn the_lex_case_that_holds_passes() {
     lex_case(false).accepted();
 }
-
-// ---- a NoSize goal holds by lang.md 3.3 --------------------------------------
-
-/// `NoSize(u64)` decided as having no size, against `NoSize(Token)`. `u64` is
-/// an `extern` and has a size; `Token` is an `axiom` and has none.
-fn no_size(broken: bool) -> Case {
-    let mut fx = Fx::new();
-    let of = if broken {
-        fx.u64_ty()
-    } else {
-        fx.b.global(fx.token)
-    };
-    let goal = fx.call(fx.no_size, &[of]);
-    let hole = fx.decided(goal, &[], Some(Evidence::NoSize));
-    let hole = fx.here(hole);
-    let lemma = fx.define("flat", goal, hole, true);
-    let info = fx.info();
-    fx.case(info, lemma)
-}
-
-#[test]
-fn no_size_of_a_type_with_a_size_is_refused() {
-    no_size(true).refused(Why::Evidence);
-}
-
-#[test]
-fn no_size_of_a_type_with_none_passes() {
-    no_size(false).accepted();
-}

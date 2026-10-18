@@ -13,7 +13,6 @@ std/prelude.lus
   Dec: erased
   Maybe: erased
   Bool: erased
-  NoSize: not erased
   Splits: not erased
   Objective: not erased
   Nat: erased
@@ -95,6 +94,7 @@ std/prelude.lus
   layout: erased
   size_of: erased
   align_of: erased
+  NoSize: erased
   Array: not erased
   Content: erased
   Rep: erased

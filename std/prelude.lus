@@ -133,24 +133,17 @@ pub Maybe = * type (P: 0 Type) {
 // that runs gives a Dec or a Maybe.
 pub Bool = 0 type { pub Yes, pub No };
 
-// ---- No size ---------------------------------------------------------------
-// NoSize(T) says that a T occupies nothing when the program runs. A hole fills
-// it by looking at T (lang.md 3.3). A type of class `tracked` or `0` has no
-// size, so a generic declaration says it of a type variable by its sort,
-// `P: tracked Type`, and takes no proof.
-
-pub extern NoSize: function (T: Type) -> 0 Type;
-
+// ---- Judgments on a type --------------------------------------------------
 // Splits(T) says that every token a T holds has a part, so that a T may be
 // held by two at once: an access to a cell of T is split by part only under it
-// (memory.lus). A hole fills it by looking at T, as it fills NoSize.
+// (memory.lus). A hole fills it by looking at T.
 pub extern Splits: function (T: Type) -> 0 Type;
 
 // Objective(P) says that a P does not depend on what a thread has seen: what
 // one thread holds of it, any other thread holds as it is (lang.md 3.8). It is
 // what the content of an invariant that any thread opens has to be, and what
 // moves between two threads with no memory order (invariant.lus, atomic.lus).
-// A hole fills it by looking at P, as it fills NoSize. `P: tracked Type`: only
+// A hole fills it by looking at P, as it fills Splits. `P: tracked Type`: only
 // what has no bytes is asked.
 pub extern Objective: function (P: tracked Type) -> 0 Type;
 
@@ -583,7 +576,7 @@ pub magnitude_same = function (x: Int, least: IntLe(0, x)) -> Eq(Int.NonNeg(magn
 // ---- Depth -----------------------------------------------------------------
 // depth(P) is the largest bound of a Mask that the type P reaches, and 0 when
 // it reaches none (lang.md 3.6). The checker computes it by looking at P, as it
-// decides NoSize and Splits, and on a type variable it is an atom of the
+// decides Splits, and on a type variable it is an atom of the
 // arithmetic. It is declared here, after Nat, which it gives. A Trade says with
 // it how deep the part it keeps may be (trade.lus).
 
@@ -1122,6 +1115,11 @@ pub align_of = function (layout: Layout) -> Nat {
         .OneWord(_, _, _) { 8 }
     }
 };
+
+// NoSize(T) says that a T occupies nothing when the program runs: its layout
+// has no byte (lang.md 3.3). A hole of it is proved by computation where the
+// size computes, as `.Refl`, or by a fact in scope.
+pub NoSize = function (T: Type) -> 0 Type { Eq(size_of(layout(T)), 0) };
 
 // ---- Contents and arrays ---------------------------------------------------
 // A cell is a place in memory that holds a T, and its content is a value of

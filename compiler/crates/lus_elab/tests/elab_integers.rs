@@ -331,8 +331,6 @@ fn each_integer_type_has_the_size_of_its_width() {
 fn a_field_of_an_integer_type_gives_its_tuple_a_size() {
     let out = run("pub flat: NoSize((a: i16, b: Unit)) = _;\n");
     assert_eq!(codes(&out), vec!["LUS3003"]);
-    let none_in_it = run("pub flat: NoSize((a: Unit, b: Unit)) = _;\n");
-    assert_eq!(codes(&none_in_it), none());
 }
 
 #[test]

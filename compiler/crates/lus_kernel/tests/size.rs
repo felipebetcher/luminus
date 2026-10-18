@@ -17,24 +17,18 @@ use lus_core::term::{SortClass, Unfold};
 use lus_decide::omega::{Decision, decide};
 use lus_kernel::arith::problem_of;
 use lus_kernel::eval::eval;
-use lus_kernel::size::{Layout, laid, no_size};
+use lus_kernel::size::{Layout, laid, no_byte};
 use lus_kernel::typing::{Context, Local};
-use lus_kernel::value::{Env, Value};
+use lus_kernel::value::Env;
 use lus_kernel::{Kernel, Refusal};
 
-/// Whether the closed type `ty` has no size, with the facts `known`, each a
-/// closed type.
-fn flat(fx: &Fx, ty: TermId, known: &[TermId]) -> bool {
+/// Whether the closed type `ty` has no byte: its layout is of size 0
+/// (`lang.md` 3.3).
+fn flat(fx: &Fx, ty: TermId) -> bool {
     let info = fx.info();
     let mut kernel = Kernel::new(&fx.b.store, &fx.b.signature, &info);
-    let evaluated: Result<Vec<Value>, Refusal> = known
-        .iter()
-        .map(|&fact| eval(&mut kernel, &Env::new(), fact))
-        .collect();
-    let answer = evaluated.and_then(|known| {
-        let ty = eval(&mut kernel, &Env::new(), ty)?;
-        no_size(&mut kernel, &Context::new(), &ty, &known)
-    });
+    let answer: Result<bool, Refusal> = eval(&mut kernel, &Env::new(), ty)
+        .and_then(|ty| no_byte(&mut kernel, &Context::new(), &ty));
     match answer {
         Ok(answer) => answer,
         Err(refusal) => panic!("the judgment refused with {refusal:?}"),
@@ -63,8 +57,8 @@ fn a_declared_type_has_a_size_only_in_the_backends_table() {
     let mut fx = Fx::new();
     let token = fx.b.global(fx.token);
     let machine = fx.u64_ty();
-    assert!(flat(&fx, token, &[]));
-    assert!(!flat(&fx, machine, &[]));
+    assert!(flat(&fx, token));
+    assert!(!flat(&fx, machine));
     // `Ref` is in the table, whatever it points to (`lang.md` 2.10, 3.3).
     let sort = fx.b.sort();
     let t = fx.b.erased("T", sort);
@@ -75,9 +69,9 @@ fn a_declared_type_has_a_size_only_in_the_backends_table() {
     fx.b.signature.builtins_mut().ref_type = Some(reference);
     let (head, token) = (fx.b.global(reference), fx.b.global(fx.token));
     let address = fx.b.app(head, &[token]);
-    assert!(!flat(&fx, address, &[]));
-    // A type declared the way `u64` is, but not in the table, has none: a
-    // token and an opaque type are the same thing (`lang.md` 2.2).
+    assert!(!flat(&fx, address));
+    // A type declared the way `u64` is, but not in the table, has no layout,
+    // and its declaration is refused (LUS6009): nothing says it has no byte.
     let sort = fx.b.sort_of(SortClass::Many);
     let opaque = fx.b.declare_global(
         "Opaque",
@@ -87,7 +81,7 @@ fn a_declared_type_has_a_size_only_in_the_backends_table() {
         GlobalKind::Extern,
     );
     let opaque = fx.b.global(opaque);
-    assert!(flat(&fx, opaque, &[]));
+    assert!(!flat(&fx, opaque));
 }
 
 #[test]
@@ -109,7 +103,7 @@ fn a_type_stuck_on_a_match_of_a_declaration_is_no_declared_type() {
         motive,
         &[(fx.zero, on_zero), (fx.succ, on_succ)],
     );
-    assert!(!flat(&fx, stuck, &[]));
+    assert!(!flat(&fx, stuck));
     // The same match on a declared token in both branches is still no type
     // so declared: it is read by no rule.
     let token = fx.b.global(fx.token);
@@ -121,8 +115,9 @@ fn a_type_stuck_on_a_match_of_a_declaration_is_no_declared_type() {
         motive,
         &[(fx.zero, token), (fx.succ, token)],
     );
-    assert!(!flat(&fx, stuck_token, &[]));
-    // A declared former applied to arguments is one.
+    assert!(!flat(&fx, stuck_token));
+    // A declared former applied to arguments is read by its class: of a sort
+    // that says nothing of it, it has no layout.
     let sort = fx.sort();
     let t = fx.erased("T", sort);
     let sort = fx.sort();
@@ -130,7 +125,7 @@ fn a_type_stuck_on_a_match_of_a_declaration_is_no_declared_type() {
     let family = fx.b.declare("Opaque", family_ty);
     let machine = fx.u64_ty();
     let applied = fx.call(family, &[machine]);
-    assert!(flat(&fx, applied, &[]));
+    assert!(!flat(&fx, applied));
 }
 
 // ---- rule 2: tuples --------------------------------------------------------------------
@@ -138,14 +133,14 @@ fn a_type_stuck_on_a_match_of_a_declaration_is_no_declared_type() {
 #[test]
 fn a_field_of_class_zero_is_no_runtime_field() {
     // `tuple (n: Nat)` with nothing written: `Nat` is of class `0`, so the
-    // field has no bits at runtime and the tuple none either (`lang.md`
-    // 3.3), though `Nat` itself takes a tag.
+    // field has no bits at runtime and the tuple none either, and neither
+    // has `Nat`: a type not in the program has no byte (`lang.md` 3.3).
     let mut fx = Fx::new();
     let nat = fx.nat_ty();
-    assert!(!flat(&fx, nat, &[]));
+    assert!(flat(&fx, nat));
     let field = fx.many("n", nat);
     let tuple = fx.b.tuple_ty(&[field]);
-    assert!(flat(&fx, tuple, &[]));
+    assert!(flat(&fx, tuple));
 }
 
 #[test]
@@ -156,11 +151,11 @@ fn a_tuple_has_no_size_when_no_runtime_field_has_one() {
     let token = fx.b.global(fx.token);
     let owned = fx.many("b", token);
     let flat_tuple = fx.b.tuple_ty(&[erased, owned]);
-    assert!(flat(&fx, flat_tuple, &[]));
+    assert!(flat(&fx, flat_tuple));
     let machine = fx.u64_ty();
     let runtime = fx.many("a", machine);
     let sized = fx.b.tuple_ty(&[runtime, owned]);
-    assert!(!flat(&fx, sized, &[]));
+    assert!(!flat(&fx, sized));
 }
 
 // ---- rule 3: types -----------------------------------------------------------------------
@@ -171,40 +166,49 @@ fn a_type_with_one_constructor_and_no_runtime_field_has_no_size() {
     let machine = fx.u64_ty();
     let proof = plain_type(&mut fx, "Proof", &[&[(Mark::Erased, machine)]]);
     let proof = fx.b.type_con(proof);
-    assert!(flat(&fx, proof, &[]));
+    assert!(flat(&fx, proof));
     let machine = fx.u64_ty();
     let boxed = plain_type(&mut fx, "Boxed", &[&[(Mark::Many, machine)]]);
     let boxed = fx.b.type_con(boxed);
-    assert!(!flat(&fx, boxed, &[]));
+    assert!(!flat(&fx, boxed));
     let empty = fx.b.type_con(fx.empty);
-    assert!(flat(&fx, empty, &[]));
+    assert!(flat(&fx, empty));
 }
 
 #[test]
 fn two_constructors_whose_results_unify_take_a_tag() {
     let mut fx = Fx::new();
-    // `Dec`-like: two constructors of one result type and no runtime field.
+    // `Dec`-like: a `* type` of two constructors of one result type and no
+    // runtime field is its tag.
     let token = fx.b.global(fx.token);
-    let choice = plain_type(
+    let choice =
+        fx.b.declare_type_of("Choice", &[], &[], Some(lus_core::ids::Class::Many));
+    for name in ["yes", "no"] {
+        let field = fx.marked(Mark::Erased, "proof", token);
+        let _ = fx.b.declare_ctor(choice, name, &[field], &[]);
+    }
+    let choice = fx.b.type_con(choice);
+    assert!(!flat(&fx, choice));
+    // Not in the program, the same type has no byte, and no tag.
+    let token = fx.b.global(fx.token);
+    let quiet = plain_type(
         &mut fx,
-        "Choice",
+        "Quiet",
         &[&[(Mark::Erased, token)], &[(Mark::Erased, token)]],
     );
-    let choice = fx.b.type_con(choice);
-    assert!(!flat(&fx, choice, &[]));
-    let nat = fx.nat_ty();
-    assert!(!flat(&fx, nat, &[]));
+    let quiet = fx.b.type_con(quiet);
+    assert!(flat(&fx, quiet));
 }
 
 #[test]
 fn an_applied_type_reads_its_constructors_at_its_parameters() {
-    // `Le(zero, n)`: `le_refl` at `Le(zero, zero)` and `le_step` at
-    // `Le(zero, succ(k))` never unify. `Le(m, n)` for a variable `m`: they may.
+    // `Le(zero, n)` and `Le(m, n)`, for a variable `m`, are not in the
+    // program, so neither has a byte, whether its constructors unify or not.
     let mut fx = Fx::new();
     let zero = fx.ctor(fx.zero);
     let three = fx.lit(3);
     let known_first = fx.le_of(zero, three);
-    assert!(flat(&fx, known_first, &[]));
+    assert!(flat(&fx, known_first));
     let m_var = fx.var(0);
     let three = fx.lit(3);
     let body = fx.le_of(m_var, three);
@@ -218,22 +222,22 @@ fn an_applied_type_reads_its_constructors_at_its_parameters() {
             definition: None,
         });
         let open_le = eval(&mut kernel, cx.env(), body)?;
-        no_size(&mut kernel, &cx, &open_le, &[])
+        no_byte(&mut kernel, &cx, &open_le)
     });
-    assert_eq!(answer, Ok(false));
+    assert_eq!(answer, Ok(true));
 }
 
 #[test]
 fn a_field_of_the_type_itself_counts_as_having_no_size() {
     // `Chain = type Chain { link(* next: Chain); }`: its one runtime field is
-    // the type itself.
+    // the type itself, and nothing else gives it a byte.
     let mut fx = Fx::new();
     let chain = fx.b.declare_type("Chain", &[], &[]);
     let itself = fx.b.type_con(chain);
     let next = fx.many("next", itself);
     let _ = fx.b.declare_ctor(chain, "link", &[next], &[]);
     let chain_ty = fx.b.type_con(chain);
-    assert!(flat(&fx, chain_ty, &[]));
+    assert!(flat(&fx, chain_ty));
     // `Pack(T) = type { pack(* inner: T); }` at `Pack(Pack(Token))` reads the
     // inner `Pack(Token)` by the rules, and at `Pack(u64)` has a size.
     let sort = fx.sort();
@@ -245,11 +249,11 @@ fn a_field_of_the_type_itself_counts_as_having_no_size() {
     let token = fx.b.global(fx.token);
     let pack_token = fx.type_app(pack, &[token]);
     let twice = fx.type_app(pack, &[pack_token]);
-    assert!(flat(&fx, twice, &[]));
+    assert!(flat(&fx, twice));
     let machine = fx.u64_ty();
     let pack_machine = fx.type_app(pack, &[machine]);
     let twice = fx.type_app(pack, &[pack_machine]);
-    assert!(!flat(&fx, twice, &[]));
+    assert!(!flat(&fx, twice));
 }
 
 // ---- rule 4: function types --------------------------------------------------------------
@@ -261,69 +265,10 @@ fn a_function_type_has_a_size() {
     let x = fx.many("x", token);
     let token = fx.b.global(fx.token);
     let function = fx.b.pi(&[x], token);
-    assert!(!flat(&fx, function, &[]));
+    assert!(!flat(&fx, function));
     // A type of types is erased and occupies nothing.
     let sort = fx.sort();
-    assert!(flat(&fx, sort, &[]));
-}
-
-// ---- rule 5: facts in scope ----------------------------------------------------------------
-
-#[test]
-fn a_fact_in_scope_counts_and_nothing_else_does() {
-    // `Opaque` is a definition with no body the judgment can read: only a
-    // fact says it has no size.
-    let mut fx = Fx::new();
-    let sort = fx.sort();
-    let opaque = fx.b.declare_global(
-        "Opaque",
-        sort,
-        None,
-        lus_core::term::Unfold::Opaque,
-        lus_core::signature::GlobalKind::Def,
-    );
-    let opaque_ty = fx.b.global(opaque);
-    assert!(!flat(&fx, opaque_ty, &[]));
-    let fact = fx.call(fx.no_size, &[opaque_ty]);
-    assert!(flat(&fx, opaque_ty, &[fact]));
-    let token = fx.b.global(fx.token);
-    let other = fx.call(fx.no_size, &[token]);
-    assert!(!flat(&fx, opaque_ty, &[other]));
-}
-
-#[test]
-fn a_fact_about_a_family_counts_for_the_members_it_matches() {
-    // `Family: function (s: Nat) -> Type` is a definition with no body;
-    // `function (s: Nat) -> NoSize(Family(s))` covers `Family(3)`, and
-    // `function (s: Nat, t: Nat) -> NoSize(Family(s))` covers nothing, since
-    // `t` is never bound.
-    let mut fx = Fx::new();
-    let nat = fx.nat_ty();
-    let s = fx.erased("s", nat);
-    let sort = fx.sort();
-    let family_ty = fx.b.pi(&[s], sort);
-    let family = fx.b.declare_global(
-        "Family",
-        family_ty,
-        None,
-        lus_core::term::Unfold::Opaque,
-        lus_core::signature::GlobalKind::Def,
-    );
-    let three = fx.lit(3);
-    let member = fx.call(family, &[three]);
-    assert!(!flat(&fx, member, &[]));
-    let s_var = fx.var(0);
-    let any = fx.call(family, &[s_var]);
-    let fact = fx.call(fx.no_size, &[any]);
-    let covering = fx.b.pi(&[s], fact);
-    assert!(flat(&fx, member, &[covering]));
-    let nat = fx.nat_ty();
-    let t = fx.erased("t", nat);
-    let s_var = fx.var(1);
-    let any = fx.call(family, &[s_var]);
-    let fact = fx.call(fx.no_size, &[any]);
-    let loose = fx.b.pi(&[s, t], fact);
-    assert!(!flat(&fx, member, &[loose]));
+    assert!(flat(&fx, sort));
 }
 
 // ---- a token has no size ------------------------------------------------------------
@@ -343,7 +288,7 @@ fn token_flat(tk: &tokens::Tk, scope: &[TermId], ty: TermId) -> bool {
             });
         }
         let ty = eval(&mut kernel, cx.env(), ty)?;
-        no_size(&mut kernel, &cx, &ty, &[])
+        no_byte(&mut kernel, &cx, &ty)
     })();
     match answer {
         Ok(answer) => answer,

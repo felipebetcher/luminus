@@ -433,7 +433,7 @@ fn record(
             out.never = true;
             return Ok(false);
         }
-        if erased || size::no_size(kernel, &inner, field, &[])? {
+        if erased || size::no_byte(kernel, &inner, field)? {
             continue;
         }
         let Some(held) = size::layout_as_written(kernel, &inner, field)? else {
@@ -1450,7 +1450,7 @@ fn fields(
             ty: field.clone(),
             definition: None,
         });
-        if erased || size::no_size(kernel, &inner, field, &[])? {
+        if erased || size::no_byte(kernel, &inner, field)? {
             continue;
         }
         let Some(held) = size::layout_as_written(kernel, cx, field)? else {

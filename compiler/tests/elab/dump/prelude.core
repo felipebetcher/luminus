@@ -37,8 +37,6 @@ roles Maybe(P positional)
 Maybe = function (P: 0 Type) { Maybe(P); }
 Bool erased : Type
 Bool = Bool
-extern NoSize : function (T: Type) -> 0 Type
-roles NoSize(T positional)
 extern Splits : function (T: Type) -> 0 Type
 roles Splits(T positional)
 extern Objective : function (P: tracked Type) -> 0 Type
@@ -273,6 +271,9 @@ size_of = function (layout: Layout) { match layout as _ return Nat { Scalar(_, s
 align_of erased : function (layout: Layout) -> Nat
 roles align_of(layout positional)
 align_of = function (layout: Layout) { match layout as _ return Nat { Scalar(_, _'1, align) with (_'2: 0 Eq(Layout, layout, Scalar(_, _'1, align))) => align, Array(element, _) with (_'1: 0 Eq(Layout, layout, Array(element, _))) => align_of(element), Unaligned(_) with (_'1: 0 Eq(Layout, layout, Unaligned(_))) => 1, Record(_, _'1, align) with (_'2: 0 Eq(Layout, layout, Record(_, _'1, align))) => align, Field(_, _'1, _'2) with (_'3: 0 Eq(Layout, layout, Field(_, _'1, _'2))) => 1, Erased(_) with (_'1: 0 Eq(Layout, layout, Erased(_))) => 1, End with (_: 0 Eq(Layout, layout, End)) => 1, Tagged(_, _'1, _'2, align) with (_'3: 0 Eq(Layout, layout, Tagged(_, _'1, _'2, align))) => align, Untagged(_, _'1, align) with (_'2: 0 Eq(Layout, layout, Untagged(_, _'1, align))) => align, Choice(_, _'1) with (_'2: 0 Eq(Layout, layout, Choice(_, _'1))) => 1, Last(_) with (_'1: 0 Eq(Layout, layout, Last(_))) => 1, OneWord(_, _'1, _'2) with (_'3: 0 Eq(Layout, layout, OneWord(_, _'1, _'2))) => 8, }; }
+NoSize erased : function (T: Type) -> 0 Type
+roles NoSize(T positional)
+NoSize = function (T: Type) { Eq(Nat, size_of(layout(T)), 0); }
 extern Array : function (T: 1 Type, n: Nat) -> 1 Type
 roles Array(T positional, n positional)
 Content erased : function (T: Type) -> Type

@@ -49,7 +49,7 @@ use lus_core::arith::rational::Rational;
 use lus_core::arith::translate::{
     Kind, NotInFragment, Translated, int_order, is_int, is_part, translate, translate_empty,
 };
-use lus_core::check::nosize::{NoSize, SizeReason, covers, is_hypothesis, no_size};
+use lus_core::check::nosize::{NoSize, SizeReason, covered_by, is_hypothesis, no_size};
 use lus_core::check::typing::{Locals, field_type, type_of};
 use lus_core::conv::{Conv, ConvAt, ConvMode, NoSolving, convert, full_cells};
 use lus_core::depth::{Reach, depth_of, reaches};
@@ -1559,43 +1559,52 @@ impl Decide<'_> {
         closed: TermId,
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
         // A hypothesis in scope counts (`lang.md` 3.3): `NoSize(T)`, or a
-        // function that gives one for every type its parameters make. The
-        // hypothesis is stored with the decision, as the facts of an
-        // arithmetic hole are: what a proof rests on stands next to it.
-        if let Some(assumed) = self.assumed_to_have_no_size(cx, levels, scope, ty)? {
-            return Ok(Ok(decided_meta(
-                cx,
-                scope,
-                closed,
-                &[assumed],
-                Evidence::NoSize,
-            )?));
-        }
-        // Under a field, a hypothesis in scope still counts: the judgment
-        // takes their types as known. Which of them it read is not said back,
-        // so every one in scope is stored with the decision.
-        let (facts, known) = self.no_size_facts(cx, scope)?;
-        match no_size(cx, levels, scope.depth, ty, &[], &known)? {
-            NoSize::Yes => Ok(Ok(decided_meta(
-                cx,
-                scope,
-                closed,
-                &facts,
-                Evidence::NoSize,
-            )?)),
-            NoSize::No(reason) => {
-                let shown = self.show(cx, scope, ty)?;
-                Ok(Err(Box::new(HoleError {
-                    code: codes::NO_SIZE_FAILS,
-                    message: format!("`{shown}` has a size: {}", self.why(cx, &reason)),
-                    data: vec![
-                        ("type", Data::str(shown)),
-                        ("reason", Data::str(self.why(cx, &reason))),
-                    ],
-                    notes: self.size_notes(cx, scope, &reason)?,
-                })))
+        // function that gives one for every type its parameters make. It is
+        // the proof, at the arguments that make the type.
+        for fact in &scope.facts {
+            if !is_hypothesis(cx, &fact.ty, 0)? {
+                continue;
+            }
+            let hypothesis = (&fact.ty, &fact.value);
+            if let Some(proof) = covered_by(cx, levels, scope.depth, hypothesis, ty)? {
+                return Ok(Ok(decided_given(
+                    cx,
+                    scope,
+                    closed,
+                    &[],
+                    &proof,
+                    Given::Proof,
+                )?));
             }
         }
+        // Otherwise the size computes to `0`, and `.Refl` proves it.
+        if let Some(proof) = lus_core::check::nosize::by_computation(cx, ty)? {
+            return Ok(Ok(decided_given(
+                cx,
+                scope,
+                closed,
+                &[],
+                &proof,
+                Given::Proof,
+            )?));
+        }
+        // The judgment of 3.3 says why it has a size, or that its layout is
+        // not known here.
+        let (_, known) = self.no_size_facts(cx, scope)?;
+        let shown = self.show(cx, scope, ty)?;
+        let (reason, notes) = match no_size(cx, levels, scope.depth, ty, &[], &known)? {
+            NoSize::No(reason) => (self.why(cx, &reason), self.size_notes(cx, scope, &reason)?),
+            NoSize::Yes => (
+                format!("the layout of `{shown}` is not known here, so its size does not compute"),
+                Vec::new(),
+            ),
+        };
+        Ok(Err(Box::new(HoleError {
+            code: codes::NO_SIZE_FAILS,
+            message: format!("`{shown}` has a size: {reason}"),
+            data: vec![("type", Data::str(shown)), ("reason", Data::str(reason))],
+            notes,
+        })))
     }
 
     /// A goal `Lt(depth(P), level)` (`lang.md` 3.6): one `Lt(bound, level)`
@@ -3724,32 +3733,6 @@ impl Decide<'_> {
         })
     }
 
-    /// The hypothesis in scope that already says the type has no size
-    /// (`lang.md` 3.3), when there is one: its proof term, which the decision
-    /// rests on. A hypothesis about a family covers the instance a
-    /// first-order match finds.
-    fn assumed_to_have_no_size(
-        &self,
-        cx: &mut Cx,
-        levels: &mut LevelGraph,
-        scope: &Scope,
-        ty: &Value,
-    ) -> Result<Option<TermId>, CoreError> {
-        for number in 0..scope.facts.len() {
-            let Some(fact) = scope.facts.get(number) else {
-                continue;
-            };
-            let (known, term) = (fact.ty.clone(), fact.term);
-            if !is_hypothesis(cx, &known, 0)? {
-                continue;
-            }
-            if covers(cx, levels, scope.depth, &known, ty, 0)? {
-                return Ok(Some(term));
-            }
-        }
-        Ok(None)
-    }
-
     /// Every hypothesis about sizes in scope: its term, and its whole type,
     /// which is `NoSize(T')` or a function that gives one (`lang.md` 3.3).
     fn no_size_facts(
@@ -5402,6 +5385,10 @@ pub(crate) fn goal_kind(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
         if builtins.filled == Some(id) {
             return Some(GoalKind::Cells);
         }
+        // So is `NoSize` (`lang.md` 3.3).
+        if builtins.no_size == Some(id) {
+            return Some(GoalKind::Layout);
+        }
     }
     // The orders of `Int` are definitions by cases, so a forced one names
     // neither (`lang.md` 3.1).
@@ -5412,8 +5399,6 @@ pub(crate) fn goal_kind(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
         // `Empty` is decided from the hypotheses alone (`lang.md` 3.1).
         ref forced @ Value::TypeCon(..) if is_empty_type(cx, forced) => Some(GoalKind::Arithmetic),
         Value::TypeCon(id, _) => type_con_kind(&builtins, id),
-        // `NoSize` is an `axiom`, so it has no body and stays stuck.
-        Value::Rigid(Head::Global(id), _) if builtins.no_size == Some(id) => Some(GoalKind::Layout),
         // `Objective` is declared, and stays stuck as well (`lang.md` 3.8).
         Value::Rigid(Head::Global(id), _) if builtins.objective == Some(id) => {
             Some(GoalKind::Objective)
@@ -5520,6 +5505,11 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
     {
         return Ok(filled_of(cx, &folded, 0)?.map(|(ty, value)| Shape::Filled(ty, value)));
     }
+    if let Some((id, args)) = global_call(&folded)
+        && builtins.no_size == Some(id)
+    {
+        return Ok(args.first().map(|ty| Shape::NoSize(ty.clone())));
+    }
     if let Some((id, args)) = global_call(&folded) {
         if builtins.not == Some(id) {
             let Some(inner) = args.first() else {
@@ -5584,12 +5574,6 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
                 ]))));
             }
             Ok(None)
-        }
-        Value::Rigid(Head::Global(id), spine) if builtins.no_size == Some(id) => {
-            let [Elim::App(args)] = &spine[..] else {
-                return Ok(None);
-            };
-            Ok(args.first().map(|ty| Shape::NoSize(ty.clone())))
         }
         Value::Rigid(Head::Global(id), spine) if builtins.splits == Some(id) => {
             let [Elim::App(args)] = &spine[..] else {

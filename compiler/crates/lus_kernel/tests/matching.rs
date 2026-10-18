@@ -845,16 +845,15 @@ fn stuck(fx: &mut Fx) -> Stuck {
 }
 
 #[test]
-fn two_constructors_whose_first_equation_is_open_may_unify_so_the_type_has_a_size() {
+fn two_constructors_whose_first_equation_is_open_may_unify_so_the_type_needs_a_tag() {
     let mut fx = Fx::new();
     let stuck = stuck(&mut fx);
     let zero = fx.ctor(fx.zero);
     let closed = fx.type_app(stuck.ty, &[zero, zero]);
     let info = fx.info();
     let mut kernel = Kernel::new(&fx.b.store, &fx.b.signature, &info);
-    let answer = lus_kernel::eval::eval(&mut kernel, &Env::new(), closed).and_then(|ty| {
-        lus_kernel::size::no_size(&mut kernel, &lus_kernel::typing::Context::new(), &ty, &[])
-    });
+    let answer = lus_kernel::eval::eval(&mut kernel, &Env::new(), closed)
+        .and_then(|ty| lus_kernel::size::untagged(&mut kernel, Lvl(0), &ty));
     assert_eq!(answer, Ok(false));
 }
 

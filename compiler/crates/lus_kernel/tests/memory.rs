@@ -8,8 +8,7 @@
 mod forms;
 
 use forms::{
-    E, Fm, Local, Point, Proof, Resource, TwoCells, block, call, field, frame, half, lit, plain, v,
-    whole,
+    E, Fm, Local, Point, Proof, Resource, TwoCells, block, call, field, half, lit, plain, v, whole,
 };
 use lus_core::store::Evidence;
 use lus_core::term::{SortClass, Written};
@@ -195,18 +194,5 @@ fn splits_of_a_type_variable_holds_by_a_fact_in_scope() {
     let locals = [plain("T", sort), plain("known", goal.clone())];
     let hole = fm.decided(&locals, goal.clone(), Evidence::Splits, None);
     fm.lemma("generic", &locals, goal, call(hole, &[v("T"), v("known")]));
-    fm.accepted();
-}
-
-#[test]
-fn a_frame_mark_has_no_size() {
-    // mark = function (at: Ref(u64)) -> NoSize(Frame(at)) { _ };
-    let mut fm = Fm::new();
-    let no_size = fm.no_size();
-    let u = fm.u64();
-    let goal = call(E::Global(no_size), &[frame(v("at"))]);
-    let locals = [plain("at", fm.ref_of(u))];
-    let hole = fm.decided(&locals, goal.clone(), Evidence::NoSize, None);
-    fm.lemma("mark", &locals, goal, call(hole, &[v("at")]));
     fm.accepted();
 }

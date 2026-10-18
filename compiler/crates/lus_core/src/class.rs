@@ -224,6 +224,14 @@ pub fn class_of(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Class4, CoreE
     Ok(found.base)
 }
 
+/// What two sides of an equation of result indices give (`lang.md` 2.6).
+enum Split {
+    Clash,
+    Open,
+    Same,
+    Pairs(Vec<(Value, Value)>),
+}
+
 /// Whether the former `id` at the arguments `args`, under `locals`, needs a
 /// tag (`lang.md` 3.3): it has more than one constructor whose result types
 /// may unify.
@@ -1084,11 +1092,12 @@ impl<'a, 'f> Walk<'a, 'f> {
         let mut results: Vec<Vec<Value>> = Vec::with_capacity(ctors.len());
         // The fields of each constructor are variables of their own, above
         // every variable the walk has opened.
-        let mut level = self.level().0;
+        let base = self.level().0;
+        let mut level = base;
         for ctor in ctors {
             let found = self.results_of(ctor, given, &mut level, rec)?;
             for other in &results {
-                if !self.apart(other, &found, rec)? {
+                if !self.apart(other, &found, base, rec)? {
                     return Ok(true);
                 }
             }
@@ -1119,61 +1128,131 @@ impl<'a, 'f> Walk<'a, 'f> {
         Ok(found)
     }
 
-    /// Whether two lists of result indices differ at one index for certain.
-    fn apart(&self, left: &[Value], right: &[Value], rec: u32) -> Result<bool, CoreError> {
-        for (one, other) in left.iter().zip(right.iter()) {
-            if self.clash(one, other, rec)? {
-                return Ok(true);
+    /// Whether two lists of result indices cannot unify, read as `lang.md`
+    /// 2.6 reads them: the equations in order, with the fields of both
+    /// constructors, the variables from `base` on, as the unknowns. A clash
+    /// makes them apart; an equation left open stops the reading, and counts
+    /// as "may unify".
+    fn apart(
+        &self,
+        left: &[Value],
+        right: &[Value],
+        base: u32,
+        rec: u32,
+    ) -> Result<bool, CoreError> {
+        let mut solved: BTreeMap<u32, Value> = BTreeMap::new();
+        let mut work: Vec<(Value, Value)> = left
+            .iter()
+            .cloned()
+            .zip(right.iter().cloned())
+            .rev()
+            .collect();
+        let mut steps = 0u32;
+        while let Some((one, other)) = work.pop() {
+            steps = steps.saturating_add(1);
+            if steps > MAX_DEPTH {
+                return Ok(false);
+            }
+            let one = self.solved(&solved, one, rec)?;
+            let other = self.solved(&solved, other, rec)?;
+            let unknown = |value: &Value| match value {
+                Value::Rigid(Head::Var(level), spine) if spine.is_empty() && level.0 >= base => {
+                    Some(level.0)
+                }
+                _ => None,
+            };
+            match (unknown(&one), unknown(&other)) {
+                (Some(a), Some(b)) if a == b => continue,
+                (Some(a), _) => {
+                    solved.insert(a, other);
+                    continue;
+                }
+                (_, Some(b)) => {
+                    solved.insert(b, one);
+                    continue;
+                }
+                _ => {}
+            }
+            match self.split(&one, &other)? {
+                Split::Clash => return Ok(true),
+                Split::Open => return Ok(false),
+                Split::Same => {}
+                Split::Pairs(pairs) => work.extend(pairs.into_iter().rev()),
             }
         }
         Ok(false)
     }
 
-    /// Whether two values cannot be made equal: two constructors that
-    /// differ, two closed numbers that differ, or the same constructor over
-    /// two fields that cannot. A closed number is read as its constructors
-    /// (`lang.md` 2.11).
-    fn clash(&self, left: &Value, right: &Value, rec: u32) -> Result<bool, CoreError> {
-        if rec >= MAX_DEPTH {
-            return Err(CoreError::TooDeep);
+    /// A value forced, and read through the unknowns already solved at its
+    /// head.
+    fn solved(
+        &self,
+        solved: &BTreeMap<u32, Value>,
+        value: Value,
+        rec: u32,
+    ) -> Result<Value, CoreError> {
+        let mut value = force_at(self.cx, value, rec)?;
+        for _ in 0..MAX_DEPTH {
+            let Value::Rigid(Head::Var(level), spine) = &value else {
+                break;
+            };
+            let Some(bound) = spine.is_empty().then(|| solved.get(&level.0)).flatten() else {
+                break;
+            };
+            value = force_at(self.cx, bound.clone(), rec)?;
         }
-        let next = rec.saturating_add(1);
-        let left = force_at(self.cx, left.clone(), next)?;
-        let right = force_at(self.cx, right.clone(), next)?;
+        Ok(value)
+    }
+
+    /// What two forced sides give when neither is an unknown: two
+    /// constructors that differ, or two closed numbers, clash; one
+    /// constructor gives the equations of its fields; anything else is
+    /// left open. A closed number is read as its constructors (`lang.md`
+    /// 2.11).
+    fn split(&self, left: &Value, right: &Value) -> Result<Split, CoreError> {
         let builtins = self.cx.signature().builtins();
-        match (&left, &right) {
+        Ok(match (left, right) {
             (Value::Ctor(one, held), Value::Ctor(other, given)) => {
                 if one != other {
-                    return Ok(true);
+                    return Ok(Split::Clash);
                 }
-                self.apart(held, given, next)
+                Split::Pairs(held.iter().cloned().zip(given.iter().cloned()).collect())
             }
-            (Value::Nat(one), Value::Nat(other)) => Ok(one != other),
-            (Value::Integer(ty, one), Value::Integer(same, other)) => {
-                Ok(ty == same && one != other)
+            (Value::Nat(one), Value::Nat(other)) => match one == other {
+                true => Split::Same,
+                false => Split::Clash,
+            },
+            (Value::Integer(ty, one), Value::Integer(same, other)) if ty == same => {
+                match one == other {
+                    true => Split::Same,
+                    false => Split::Clash,
+                }
             }
             (Value::Nat(number), Value::Ctor(ctor, held))
             | (Value::Ctor(ctor, held), Value::Nat(number)) => {
                 let zero = BigUint::from(0u32);
                 if builtins.zero == Some(*ctor) {
-                    return Ok(*number != zero);
+                    return Ok(match *number == zero {
+                        true => Split::Same,
+                        false => Split::Clash,
+                    });
                 }
                 if builtins.succ != Some(*ctor) {
-                    return Ok(false);
+                    return Ok(Split::Open);
                 }
                 if *number == zero {
-                    return Ok(true);
+                    return Ok(Split::Clash);
                 }
                 match held.last() {
                     Some(pred) => {
                         let less = Value::Nat(number - BigUint::from(1u32));
-                        self.clash(&less, pred, next)
+                        Split::Pairs(vec![(less, pred.clone())])
                     }
-                    None => Ok(false),
+                    None => Split::Open,
                 }
             }
-            _ => Ok(false),
-        }
+            _ => Split::Open,
+        })
     }
 
     /// A formula at the arguments it is applied to. An argument that is not

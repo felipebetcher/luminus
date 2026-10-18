@@ -507,7 +507,7 @@ pub deep = function (other: List(Nat), big: Eq(other, replicate(16384, 0)))
 #[test]
 fn a_hole_of_no_size_of_a_declared_type_is_decided() {
     let out = run("\
-pub extern Heap: 1 Type;
+pub extern Heap: tracked Type;
 
 pub flat: NoSize(Heap) = _;
 ");
@@ -1065,9 +1065,9 @@ pub use_it = function (m: Nat, n: Nat, one: Le(m, n), two: Le(n, m)) -> u64 {{
 
 #[test]
 fn a_no_size_decided_from_a_hypothesis_stores_that_hypothesis() {
-    // Nothing of 3.3 reads a type variable, so the hypothesis in scope is
-    // what decides the goal (`lang.md` 3.3). What the decision rests on is
-    // stored with it, as the facts of an arithmetic hole are.
+    // Conversion knows no class of a type variable, so the hypothesis in
+    // scope is what decides the goal (`lang.md` 3.3): it is the proof, and
+    // the decision stores no hypothesis beside it.
     let out = run("\
 pub use_it = function (T: Type, known: NoSize(T)) -> Nat {
     flat: NoSize(T) = _;
@@ -1077,7 +1077,7 @@ pub use_it = function (T: Type, known: NoSize(T)) -> Nat {
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
     assert_eq!(out.goals(), vec!["NoSize(T)"]);
-    assert_eq!(out.rests_on, vec![1], "{:?}", out.decided);
+    assert_eq!(out.rests_on, vec![0], "{:?}", out.decided);
 }
 
 // ---- what a hypothesis says about numbers (lang.md 3.1) ---------------------
@@ -1365,12 +1365,12 @@ pub use_it = function (x: u64, y: u64, a: Nat, b: Nat, same: Eq(x, y), less: Lt(
 #[test]
 fn no_size_over_an_open_index_equation_shows_the_equation_and_fails() {
     // `f(a)` against `.Succ(c)` stays open, since `f` is an extern, so the
-    // two constructors may unify and `U(x, y)` has a size (`lang.md` 3.3).
-    // The equation speaks of the fields of both constructors, and is shown
-    // with their names.
+    // two constructors may unify and `U(x, y)`, which is in the program, has
+    // a tag (`lang.md` 3.3). The equation speaks of the fields of both
+    // constructors, and is shown with their names.
     let out = run("\
 extern f: function (n: Nat) -> Nat;
-U = type (i: Nat, j: Nat) {
+U = * type (i: Nat, j: Nat) {
     D1(a: Nat): Self(f(a), .Zero),
     D2(c: Nat): Self(.Succ(c), 1),
 };

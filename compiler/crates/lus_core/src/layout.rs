@@ -578,6 +578,13 @@ pub fn laid(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Option<Laid>, Cor
     walk.lay(cx, ty, 0)
 }
 
+/// Whether a type that stands under `locals` has no byte: its layout, read
+/// with the classes of those locals, is known and of size 0 (`lang.md` 3.3).
+/// A value of it holds no tag.
+pub fn no_byte(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<bool, CoreError> {
+    Ok(laid(cx, locals, ty)?.is_some_and(|laid| laid.size() == BigUint::ZERO))
+}
+
 /// The size and the alignment of a type that stands under `locals`, where
 /// its layout is known.
 pub fn size_align(
@@ -677,6 +684,14 @@ impl Walk<'_> {
                 Ok(Some(Laid::nothing()))
             }
             Value::Sort(..) => Ok(Some(Laid::nothing())),
+            // A type variable of a sort of class `0` or `tracked` holds types
+            // that have no byte (`lang.md` 3.3, section 5).
+            Value::Rigid(Head::Var(_), spine) if spine.is_empty() => {
+                Ok(match self.in_program(cx, &forced)? {
+                    Some(false) => Some(Laid::nothing()),
+                    _ => None,
+                })
+            }
             Value::Pi(..) => Ok(match self.in_program(cx, &forced)? {
                 Some(true) => Some(Laid::Scalar(Scalar::Code, WORD)),
                 Some(false) => Some(Laid::nothing()),

@@ -313,15 +313,6 @@
     (type_def
       (ctor_decl (pub) Yes)
       (ctor_decl (pub) No))))
-(extern (pub) NoSize
-  (type
-    (function
-      (binder T
-        (type
-          (type)))
-      (result
-        (mark 0
-          (type))))))
 (extern (pub) Splits
   (type
     (function
@@ -5475,6 +5466,29 @@
               (block
                 (tail
                   (number 8))))))))))
+(def (pub) NoSize
+  (function
+    (binder T
+      (type
+        (type)))
+    (result
+      (mark 0
+        (type)))
+    (body
+      (block
+        (tail
+          (call
+            (name Eq)
+            (arg
+              (call
+                (name size_of)
+                (arg
+                  (call
+                    (name layout)
+                    (arg
+                      (name T))))))
+            (arg
+              (number 0))))))))
 (extern (pub) Array
   (type
     (function

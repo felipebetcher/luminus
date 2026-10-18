@@ -44,8 +44,8 @@ memory and of proof that are built into it:
   (2.10);
 - the two sorts of decided arithmetic, with the checker of their
   certificates (3.1);
-- `Valid`, `depth`, `Splits` and `Objective`, judgments on a type, as
-  `NoSize` is (3.3, 3.5, 3.6, 3.7, 3.8).
+- `Valid`, `depth`, `Splits` and `Objective`, judgments on a type (3.5,
+  3.6, 3.7, 3.8).
 
 Everything else about memory is an `extern`. What is trusted of bytes is
 `layout` of the prelude, the layout of a type as data, which the checker
@@ -4845,7 +4845,7 @@ full. It is a definition over the value seen through the layout of `T`
 cell, of a record each field with bytes, of a type of several constructors
 the record of the one the value is, and of a scalar `Unit`. A hole of that
 type is decided by looking at `T` and then at the value (LUS4005 when it
-fails), as `NoSize` and `Valid` are, and the checker writes the proof its
+fails), as `Valid` is, and the checker writes the proof its
 reading amounts to, with the lemmas of the prelude:
 
 - at a type that holds no array, every value is filled. A type holds an array
@@ -5066,31 +5066,29 @@ that is not used once and has no field in the program is of class `0`, whatever
 its constructors: `Option(Lt(a, b))` has no tag, and a `* type` over it has
 one, as `Dec` and `Maybe` have.
 
-**`NoSize`.** `NoSize(T)` in the prelude says that a `T` occupies nothing when
-the program runs. A hole of that type is decided by looking at `T` (LUS3003
-when it fails):
+**No size.** A type has no size when its layout, read with the classes of
+the locals in scope, has no byte (section 2.10, section 5). That comes to:
 
 - a type of class `tracked` or `0` has no size: a token, a fact, specification
   data, `Heap`, `Host`, `Region`, an `Access`. So a type variable `P: tracked
   Type` or `P: 0 Type` has none, and that sort is how a generic declaration
   states it of its content: the content of an invariant is a `P: tracked Type`
   (section 4.8), and a family of such types is a `function (n: Nat) -> tracked
-  Type`. There is no hypothesis `NoSize(P)` to pass;
+  Type`;
 - a declared type of class `*` or `1` has the size the backend's table gives
   it: `u64` has eight bytes, and a `Ref(T)` one word, whatever it points to.
-  `Str` has none of its own (section 2.2). An `Array(T, n)` has no size when
-  `T` has none, and neither has an `Unaligned(T)`;
+  An `Array(T, n)` of a closed `n` has no size when `T` has none, and neither
+  has an `Unaligned(T)`;
 - a tuple type has no size when every field in the program has none;
 - a `type` of class `*` or `1` has no size when every field in the program of
-  every constructor has none, `Self` counting as having none, and it needs no
-  tag. `Self` is the former at the same parameters of type `Type` or of a
-  family type, whatever its value parameters and indices, since a size cannot
-  depend on an erased value. `Box(u64)` inside `Box(Box(u64))` is not `Self`
-  and is read by the rules. A `1 type` with one constructor and no field has
-  no size. `Dec` and `Maybe` have one: their tag;
+  every constructor has none and it needs no tag. A `1 type` with one
+  constructor and no field has no size. `Dec` and `Maybe` have one: their
+  tag;
 - a function type that runs has a size: a code address;
-- a type variable whose sort is `Type`, `1 Type` or `* Type` is not known, and
-  counts as having a size.
+- a type whose layout is not known has one: a type variable whose sort is
+  `Type`, `1 Type` or `* Type`, an array of a length that is no number, a
+  type that holds itself in a field in the program, and `Str`, whose bytes
+  are held behind a `Ref` (section 2.2).
 
 Class and size are two questions. The class says whether a value is in the
 program and whether it is used once, and the size how many bytes it takes. A
@@ -5100,13 +5098,22 @@ none. `u64` is `*` and has eight bytes,
 and `stored: 0 u64` has none at that binder, since a binder held at `0` has no
 bits. `Byte` is `*` and has one byte (section 2.10).
 
-The types of a cycle of forward declarations are taken to need no tag and to
-have no size while the cycle is looked at, as `Self` is, and the answer stands
-when every one of them passes.
+No size is what rule 5 of 1.3 and the rule that building, taking apart and
+passing a value with no size produces nothing (section 5) read. A program
+states it with `NoSize(T)` of the prelude:
 
-`NoSize` is the judgment behind the rule that building, taking apart and
-passing a value with no size produces nothing (section 5). To pin a layout at
-the declaration, state it: `tok_flat: NoSize(Tok) = _;`.
+```
+pub NoSize = function (T: Type) -> 0 Type { Eq(size_of(layout(T)), 0) };
+```
+
+A hole of that type is proved by `.Refl` where the size of `T` computes to
+`0`, and by a fact in scope that says it, `NoSize(T)` or a function that gives
+one, at the arguments a first-order match of its result against the goal
+finds (LUS3003 otherwise, with the reason the type has a size). Conversion
+knows no class of a local, so `NoSize(P)` of a type variable is not proved by
+computation, whatever its sort: a generic declaration states no size by the
+sort. To pin a layout at the declaration, state it: `tok_flat: NoSize(Tok) =
+_;`.
 
 ### 3.4 Equal types
 
@@ -5156,8 +5163,8 @@ section 4.6: there the address is compared, and the rest is found.
 `Valid(T, bytes)` of `bytes.lus` says that `bytes`, a list of `size(T)`
 contents of `Byte`, is a value of `T`. It is what `from_bytes` asks, and what
 an access to bytes owes to be an access to a cell of `T` (section 2.10). A hole
-of that type is decided by looking at `T` (LUS3005 when it fails), as `NoSize`
-is:
+of that type is decided by looking at `T` (LUS3005 when it fails), as
+`Splits` is:
 
 - at an integer type, bytes are `Valid` when every one is full: none is
   `.Uninit`. A `bytes.number(n)` is its number, and a `bytes.piece(of, k)` is
@@ -5433,7 +5440,7 @@ pub extern Splits: function (T: Type) -> 0 Type;
 
 It is what a split by part asks (section 4.6), so an access of a part below 1
 never holds a token with no part, at any depth. A hole of that type is decided
-by looking at `T`, as `NoSize` is:
+by looking at `T`:
 
 - an `Alloc`, a `Stake`, a `Device` and a `Seen` have a part: each splits;
 - an `Access` to a cell of `U` has a part, and its content is split with it:
@@ -8753,7 +8760,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2039 | a part written with a zero | The literal: in `m/n` neither number is zero (section 2.11). |
 | LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, or by origin when they have none ("the proof of `i < n` bound by `_` at line N", the equation of a branch), and the counterexample: a number for each atom. |
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. For a request that fixes the content of an access: the content that is asked and the content of the access found (section 4.6). |
-| LUS3003 | `NoSize` fails | The field that has a size, or the two constructors whose results unify or may unify. |
+| LUS3003 | `NoSize` fails | The field that has a size, the two constructors whose results unify or may unify, or that the layout of the type is not known where the hole stands. |
 | LUS3004 | retired | Was "cannot infer the measure". A recursion that no rule proves to end is LUS5005. |
 | LUS3005 | `Valid` or `Kept` fails | The type, and the byte that no rule reads: a byte that is `.Uninit` at an integer, a number at a `Ref`, a tag of no constructor (section 3.5). Of `Kept`, the byte that is not the value's: a piece at an integer, and below part 1 a full byte at padding. Where the length is what fails, what LUS3001 shows of `Eq(length(bytes), size(T))`. Where the bound of an address is, the address, the type it points to, and what LUS3001 shows of `Lt(add(nat(address(of)), size(T)), pow2(64))`. |
 | LUS3006 | the depth of a type is not below a level | The type, the level, and the `Mask` that the type reaches, with the field it stands in, and what LUS3001 shows of the `Lt(bound, level)` that failed. Where a part of the type is not computed, a type variable or an application of a variable, that part: the fact `Lt(depth(P), level)` of it in scope decides it. A level of `0` is above no depth (section 3.6). |

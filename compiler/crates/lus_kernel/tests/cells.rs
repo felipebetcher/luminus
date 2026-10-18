@@ -11,7 +11,7 @@ use lus_core::signature::GlobalKind;
 use lus_core::term::SortClass;
 use lus_kernel::conv::conv;
 use lus_kernel::eval::eval;
-use lus_kernel::size::no_size;
+use lus_kernel::size::no_byte;
 use lus_kernel::typing::Context;
 use lus_kernel::value::Env;
 use lus_kernel::{Kernel, Refusal};
@@ -155,11 +155,11 @@ fn an_array_type_is_compared_by_its_element_and_its_length() {
 
 // ---- size ---------------------------------------------------------------------------------
 
-/// True when the closed type `ty` has no size.
+/// True when the closed type `ty` has no byte.
 fn flat(world: &World, ty: TermId) -> bool {
     with_kernel(world, |kernel| {
         let ty = eval(kernel, &Env::new(), ty)?;
-        no_size(kernel, &Context::new(), &ty, &[])
+        no_byte(kernel, &Context::new(), &ty)
     })
 }
 
@@ -174,9 +174,11 @@ fn an_array_has_no_size_when_its_element_has_none() {
     assert!(!flat(&w, of_words));
 }
 
+/// The bytes of a string are held behind a `Ref`, and have no layout of
+/// their own: nothing says they have no byte (`lang.md` 2.2, 3.3).
 #[test]
-fn a_string_has_no_size() {
+fn a_string_has_no_layout() {
     let mut w = World::new();
     let text = w.fx.b.global(w.str_ty);
-    assert!(flat(&w, text));
+    assert!(!flat(&w, text));
 }

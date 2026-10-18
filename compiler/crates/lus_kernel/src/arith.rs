@@ -522,16 +522,6 @@ fn prove_goal(
             }
         }
         Evidence::Lex(case) => prove_lex(kernel, scope, goal, case),
-        Evidence::NoSize => {
-            let Some(of) = size::no_size_of(kernel, goal)? else {
-                return Err(refused);
-            };
-            if size::no_size(kernel, &scope.cx, &of, &scope.known)? {
-                Ok(())
-            } else {
-                Err(refused)
-            }
-        }
         Evidence::Splits => {
             let Some(of) = forms::splits_of(kernel, goal)? else {
                 return Err(refused);

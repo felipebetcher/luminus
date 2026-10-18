@@ -22,7 +22,7 @@ use crate::term::{
 /// A goal of linear arithmetic leaves a certificate, which the checker of
 /// `arith::certificate` reads again (3.1). A `Lex` goal is one of its two
 /// cases and leaves the certificate of each goal that case owes (2.8). A
-/// `NoSize` goal leaves nothing: the judgment of 3.3 is a walk over the type
+/// `Splits` goal leaves nothing: the judgment of 3.7 is a walk over the type
 /// and writes down no proof, so the type itself is the evidence.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Evidence {
@@ -32,10 +32,8 @@ pub enum Evidence {
     Refuted(Box<Refutation>),
     /// A `Lex` goal, decided as one of its two cases.
     Lex(Box<LexCase>),
-    /// A `NoSize` goal, decided by reading the type.
-    NoSize,
     /// A `Splits` goal, decided by reading the type (`lang.md` 3.7). It
-    /// leaves nothing, as a `NoSize` goal does.
+    /// leaves nothing.
     Splits,
     /// An `Objective` goal, decided by reading the type (`lang.md` 3.8).
     /// The hypotheses of the decision are the facts `Objective` in scope,
