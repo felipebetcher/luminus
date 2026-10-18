@@ -2673,7 +2673,7 @@ impl Decide<'_> {
         let hint = if refuting {
             Vec::new()
         } else {
-            goal_facts(translated)
+            translated.goal.clone()
         };
         match decide_within(&translated.problem, &hint, self.budget) {
             Decision::Proved(certificate) => {
@@ -3470,9 +3470,9 @@ impl Decide<'_> {
             let parameter = at.checked_sub(held)?;
             scope.facts.get(scope.held.checked_add(parameter)?)
         };
-        let goal: Vec<u32> = goal_facts(translated);
+        let goal = &translated.goal;
         let mut wanted: Vec<lus_core::arith::linear::Unknown> = Vec::new();
-        for at in &goal {
+        for at in goal {
             let Some(fact) = translated.problem.facts.get(*at as usize) else {
                 continue;
             };
@@ -4110,22 +4110,6 @@ fn refining_env(cx: &Cx, depth: Lvl) -> Env {
         env = env.push(value);
     }
     env
-}
-
-/// Which facts of a problem the negated goal left, which is the component the
-/// search reads first (`lang.md` 3.1).
-///
-/// A fact that only says what an interpreted head means carries no hypothesis
-/// either, so it is named here as well: it can only make the component the
-/// goal sits in larger, never smaller.
-fn goal_facts(translated: &Translated) -> Vec<u32> {
-    translated
-        .facts
-        .iter()
-        .enumerate()
-        .filter(|(_, from)| from.is_none())
-        .filter_map(|(at, _)| u32::try_from(at).ok())
-        .collect()
 }
 
 /// The first `depth` binders of the scope of a goal as the typing pass reads
