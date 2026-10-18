@@ -6,6 +6,9 @@
     So where every access to a cell is at [SeqCst], a load reads the last
     write, a store is the last write, and a compare-and-exchange and an
     update in place read the last write and put their own right after it.
+    The view of all the threads holds the stamps of the first of the eight
+    cells of the machine, and the stamp of a write of the atomic cell is
+    its stamp there.
 
     [seqcell l γ z], of [cell.v], is the reading of such a cell: its last
     write wrote [z]. It has no rule and no [Turn]: any thread stores, and
@@ -19,83 +22,58 @@ From iris.proofmode Require Import proofmode monpred.
 From gpfsl.algebra Require Import lattice_cmra.
 From luminus.atomics Require Export shared.
 From luminus.gpfsl.logic Require Import lifting proofmode new_delete relacq.
-From luminus Require Import builtin.
+From luminus Require Import builtin wide.
 From luminus.invariants Require Import world.
 From iris.prelude Require Import options.
 #[local] Open Scope nat_scope.
 
 (** A load, a store, a compare-and-exchange and an update in place at
-    [SeqCst]. *)
-Notation load_sc l := (Read SeqCst l%E) (only parsing).
-Notation store_sc l e := (Write SeqCst l%E e%E) (only parsing).
-Notation cas_sc l e d := (CAS l%E e%E d%E SeqCst SeqCst SeqCst) (only parsing).
+    [SeqCst], each of the eight bytes of a [u64]. *)
+Notation load_sc l := (LoadN 8 SeqCst l%E) (only parsing).
+Notation store_sc l e := (StoreN 8 SeqCst l%E e%E) (only parsing).
+Notation cas_sc l e d := (CasN 8 l%E e%E d%E SeqCst SeqCst SeqCst) (only parsing).
 
 (** * What the stamps say *)
 
 Section stamps.
-  Implicit Types (l : loc) (ζ : absHist) (t : time) (z : Z) (V 𝓢 : view).
+  Implicit Types (l : loc) (H : whist) (t : time) (z : Z) (V 𝓢 : view).
 
   (** A write that is not below what the view of all the threads holds of
       the cell is the last write. *)
-  Lemma seq_read_last l ζ t z V 𝓢 t' vV :
-    seq_write ζ t z V →
-    ζ = {[t := (#z, V)]} ∨ Some t ⊑ 𝓢 !!w l →
-    ζ !! t' = Some vV → 𝓢 !!w l ⊑ Some t' → t' = t.
+  Lemma seq_read_last l H t z V 𝓢 t' x :
+    seq_write H t z V →
+    H = {[t := (z, V)]} ∨ Some t ⊑ 𝓢 !!w l →
+    H !! t' = Some x → 𝓢 !!w l ⊑ Some t' → t' = t.
   Proof.
     intros [Hlt Hall] [->|HS] Ht' HS0.
     - by apply lookup_singleton_Some in Ht' as [<- _].
-    - destruct vV as [v1 V1]. destruct (Hall _ _ _ Ht') as [Hle _].
+    - have Hle := Hall _ _ Ht'.
       apply (anti_symm Pos.le); [done|]. change (Some t ⊑ Some t'). by etrans.
   Qed.
 
   (** A write right after a write of the cell, and above what the view of
       all the threads holds of the cell, is right after the last write. *)
-  Lemma seq_update_last l ζ t z V 𝓢 t' vV :
-    seq_write ζ t z V →
-    ζ = {[t := (#z, V)]} ∨ Some t ⊑ 𝓢 !!w l →
-    ζ !! t' = Some vV → 𝓢 !!w l ⊏ Some (t' + 1)%positive → t' = t.
+  Lemma seq_update_last l H t z V 𝓢 t' x :
+    seq_write H t z V →
+    H = {[t := (z, V)]} ∨ Some t ⊑ 𝓢 !!w l →
+    H !! t' = Some x → 𝓢 !!w l ⊏ Some (t' + 1)%positive → t' = t.
   Proof.
     intros [Hlt Hall] [->|HS] Ht' HS0.
     - by apply lookup_singleton_Some in Ht' as [<- _].
-    - destruct vV as [v1 V1]. destruct (Hall _ _ _ Ht') as [Hle _].
+    - have Hle := Hall _ _ Ht'.
       assert (Some t ⊏ Some (t' + 1)%positive) as [_ Hlt'].
       { by eapply strict_trans_r. }
       apply Pos.lt_nle in Hlt'. lia.
   Qed.
 
-  (** A write above what the view of all the threads holds of the cell, by
-      a thread that has seen some write of it, is after the last write. *)
-  Lemma seq_write_after l ζ ζq t z V 𝓢 t' :
-    ζq ≠ ∅ → ζq ⊆ ζ → fresh_max_time ζq t' →
-    ζ = {[t := (#z, V)]} ∨ Some t ⊑ 𝓢 !!w l →
-    𝓢 !!w l ⊏ Some t' → (t < t')%positive.
-  Proof.
-    intros Hne Hsub Hfresh [->|HS] HS0.
-    - apply Hfresh. apply map_choose in Hne as (t1 & x & H1).
-      pose proof (lookup_weaken _ _ _ _ H1 Hsub) as H2.
-      apply lookup_singleton_Some in H2 as [<- _]. by eexists.
-    - assert (Some t ⊏ Some t') as [_ Hlt'] by by eapply strict_trans_r.
-      by apply Pos.lt_nle in Hlt'.
-  Qed.
-
   (** A write after the last write is the last write. *)
-  Lemma seq_write_insert ζ t z V t' z' V' :
-    seq_write ζ t z V → (t < t')%positive →
-    seq_write (<[t' := (#z', V')]> ζ) t' z' V'.
+  Lemma seq_write_insert H t z V t' z' V' :
+    seq_write H t z V → (t < t')%positive →
+    seq_write (<[t' := (z', V')]> H) t' z' V'.
   Proof.
     intros [Hlt Hall] Hlt'. split; [by rewrite lookup_insert_eq|].
-    intros t1 v1 V1 [[<- [= <- <-]]|[Hne H1]]%lookup_insert_Some.
-    - split; [done|]. by exists z'.
-    - destruct (Hall _ _ _ H1) as (Hle & z1 & ->). split; [lia|]. by exists z1.
-  Qed.
-
-  Lemma seq_write_ints ζ t z V :
-    seq_write ζ t z V →
-    ∀ t' v', fst <$> ζ !! t' = Some v' → ∃ z' : Z, v' = #z'.
-  Proof.
-    intros [_ Hall] t' v' Hv'.
-    destruct (ζ !! t') as [[v0 V0]|] eqn:Ht'; simplify_eq/=.
-    destruct (Hall _ _ _ Ht') as (_ & z' & ->). by exists z'.
+    intros t1 x [[<- _]|[Hne H1]]%lookup_insert_Some; [done|].
+    have := Hall _ _ H1. lia.
   Qed.
 End stamps.
 
@@ -105,35 +83,16 @@ Section seqcell.
   Context `{!memG Σ, !atomicG Σ, !cellG Σ}.
   Local Abbreviation vProp := (vProp Σ).
   Local Typeclasses Transparent seqcell aseen.
-  (* The views of the parts of a [Seen] are ghost state of [cell.v]. *)
-  Local Existing Instance cell_seenG.
   Implicit Types (l : loc) (γ : cell_name) (z e d : Z).
-  Implicit Types (t : time) (V : view) (q : Qp) (ζ : absHist).
+  Implicit Types (t : time) (V : view) (q : Qp) (H : whist).
   Implicit Types (tid : thread_id) (E : coPset).
-
-  (** The part of the [Seen] that an instruction took, after it. *)
-  Local Lemma seq_seen_step l γ q Vs Vq V'' ζ :
-    Vq ⊑ V'' →
-    ⎡own (cell_seen γ) (●F (to_latT Vs))⎤ -∗
-    ⎡own (cell_seen γ) (◯F{q} (to_latT Vq))⎤ -∗
-    @{V''} l sn⊒{cell_hist γ} ζ ==∗
-    ⎡own (cell_seen γ) (●F (to_latT (Vs ⊔ V'')))⎤ ∗ @{V''} aseen l γ q.
-  Proof.
-    iIntros (HVq) "Ha Hs Hsn".
-    iMod (own_update_2 with "Ha Hs") as "[$ Hs]".
-    { apply (frac_auth_update _ _ _ (to_latT (Vs ⊔ V'')) (to_latT (Vq ⊔ V''))).
-      apply latT_local_update. }
-    iModIntro. rewrite /aseen. rewrite view_at_exist. iExists (Vq ⊔ V'').
-    rewrite view_at_exist. iExists ζ. rewrite !view_at_sep view_at_embed.
-    iFrame "Hs Hsn". iPureIntro. solve_lat.
-  Qed.
 
   (** What the cell knows of the view of all the threads, as a thread takes
       it to an instruction. *)
-  Local Lemma seq_known l ζ t z V :
-    (⌜ζ = {[t := (#z, V)]}⌝ ∨
+  Local Lemma seq_known l H t z V :
+    (⌜H = {[t := (z, V)]}⌝ ∨
      ∃ 𝓢 : view, ⎡sc_view 𝓢⎤ ∗ ⌜Some t ⊑ 𝓢 !!w l⌝) ⊢@{vPropI Σ} |==>
-    ∃ 𝓢 : view, ⎡sc_view 𝓢⎤ ∗ ⌜ζ = {[t := (#z, V)]} ∨ Some t ⊑ 𝓢 !!w l⌝.
+    ∃ 𝓢 : view, ⎡sc_view 𝓢⎤ ∗ ⌜H = {[t := (z, V)]} ∨ Some t ⊑ 𝓢 !!w l⌝.
   Proof.
     iIntros "[%Hone|(%𝓢 & HS & %HS)]".
     - iMod sc_view_bot as "HS". iModIntro. iExists ∅. iFrame "HS". by iLeft.
@@ -142,24 +101,19 @@ Section seqcell.
 
   (** ** A cell is made, and unmade *)
 
-  (** The whole access to a cell of an integer makes it a cell whose every
+  (** The whole access to a cell of a [u64] makes it a cell whose every
       access is at [SeqCst]. The one who makes it holds the whole [Seen]. *)
   Lemma seqcell_make l z :
-    access int l (Init z) 1 ==∗ ∃ γ, seqcell l γ z ∗ aseen l γ 1.
+    access u64 l (Init z) 1 ==∗ ∃ γ, seqcell l γ z ∗ aseen l γ 1.
   Proof.
-    rewrite access_int_split. iIntros "(Hl & Hb & Hf)".
-    iMod (AtomicPtsTo_CON_from_na_rel _ _ True%I with "[//] Hl")
-      as (γa t V) "(#HV & _ & #Hsn & Hat)".
-    iDestruct (view_at_intro with "Hat") as (Vb) "[#HVb Hat]".
-    iMod (own_alloc (●F (to_latT Vb) ⋅ ◯F (to_latT Vb))) as (γs) "[Ha Hs]";
-      [by apply frac_auth_valid|].
-    iModIntro. iExists (CellName γa γs γs). iSplitR "Hs".
-    - iExists _, Vb, Vb, t, V. iFrame "Hat Ha Hb Hf".
-      iSplit; [|by iSplit; [iLeft|]].
+    iIntros "Hl".
+    iMod (wbody_make l z True%I with "[//] Hl")
+      as (ds Vi H γs Vw) "(Hb & Hs & #HVw & _ & %LeVi & %t0 & _ & ->)".
+    iModIntro. iExists (CellName γs γs γs ds Vi). iSplitR "Hs".
+    - iExists _, Vw, Vw, t0, Vw. iFrame "Hb". iSplit; [|by iLeft].
       iPureIntro. split; [by rewrite lookup_singleton_eq|].
-      intros t' v' V' [<- [= <- <-]]%lookup_singleton_Some.
-      split; [done|]. by exists z.
-    - iExists Vb, _. by iFrame "#∗".
+      by intros t' x [<- _]%lookup_singleton_Some.
+    - iExists Vw. by iFrame "HVw Hs".
   Qed.
 
   (** The cell and the whole [Seen] give the access back, with the value of
@@ -167,22 +121,19 @@ Section seqcell.
   Lemma seqcell_unmake l γ z E :
     ↑histN ⊆ E →
     ⎡hist_inv⎤ -∗ seqcell l γ z -∗ aseen l γ 1 ={E}=∗
-    access int l (Init z) 1.
+    access u64 l (Init z) 1.
   Proof.
-    iIntros (?) "#Hinv (%ζ & %Vb & %Vs & %t & %V & Hat & %Hl & _ & %HVb & Ha & Hb & Hf)
-      (%V1 & %ζ1 & #HV1 & Hs & _)".
-    iDestruct (own_valid_2 with "Ha Hs") as %Hv%frac_auth_agree.
-    apply (inj to_latT) in Hv.
-    iAssert (⊒Vb)%I as "#HVb".
-    { iApply (monPred_in_mono with "HV1"). simpl. by rewrite HVb Hv. }
-    iDestruct (view_at_elim with "HVb Hat") as "Hat".
-    iMod (AtomicPtsTo_to_na with "Hinv Hat") as (t0 v) "[Hl %Ht0]"; [done|].
-    destruct Ht0 as [Hv0 Hmax]. destruct Hl as [Ht Hall].
-    destruct (ζ !! t0) as [[v0 V0]|] eqn:Hζ0; simplify_eq/=.
-    destruct (Hall _ _ _ Hζ0) as [Hle _].
-    assert (t0 = t) as ->.
-    { apply (anti_symm Pos.le); [done|]. apply Hmax. by eexists. }
-    simplify_eq. iModIntro. rewrite access_int_split. iFrame.
+    iIntros (SUB) "#Hinv (%H & %Vb & %Vs & %t & %V & Hb & %Hl & _)
+      (%V1 & #HV1 & _ & Hs)".
+    destruct Hl as [Ht Hall].
+    by iApply (wbody_unmake with "Hinv Hb HV1 Hs").
+  Qed.
+
+  (** The value of the cell is a [u64]. *)
+  Lemma seqcell_range l γ z : seqcell l γ z ⊢ ⌜(0 ≤ z < 2 ^ 64)%Z⌝.
+  Proof.
+    iIntros "(%H & %Vb & %Vs & %t & %V & Hb & %Hl & _)". destruct Hl as [Ht _].
+    by iApply (wbody_range _ _ _ _ _ _ _ _ Ht with "Hb").
   Qed.
 
   (** ** The instructions *)
@@ -191,168 +142,148 @@ Section seqcell.
   Lemma seqcell_load l γ z q tid V0 E :
     ↑histN ⊆ E →
     {{{ seqcell l γ z ∗ aseen l γ q ∗ ⊒V0 }}}
-      Read SeqCst #l @ tid; E
+      load_sc #l @ tid; E
     {{{ V'', RET #z;
         seqcell l γ z ∗ ⊒V'' ∗ @{V''} aseen l γ q ∗ ⌜V0 ⊑ V''⌝ }}}.
   Proof.
-    iIntros (? Φ) "((%ζ & %Vb & %Vs & %t & %V & Hat & %Hl & Hsc & %HVb & Ha & Hb & Hf) &
-      (%Vq & %ζq & #HVq & Hs & #Hsn) & #HV0) Post".
+    iIntros (SUB Φ) "((%H & %Vb & %Vs & %t & %V & Hb & %Hl & Hsc) & Hsh & #HV0) Post".
     iMod (seq_known with "Hsc") as (𝓢0) "[#HS %Hlast]".
-    iAssert (⊒(V0 ⊔ Vq))%I as "#HV"; [by iApply monPred_in_view_op; iFrame "#"|].
-    iApply wp_fupd.
-    iApply (AtomicSeen_read_sc 𝓢0 with "[$Hsn $Hat $HV $HS]"); [done|].
-    iIntros "!>" (t' v' V' V'' ζ'') "(%F & #HV'' & _ & #Hsn'' & Hat)".
-    destruct F as ([Hζq Hζ''] & Ht' & _ & _ & [HV0' HVq']%view_join_le & HS0).
-    assert (ζ !! t' = Some (v', V')) as Hζt' by by eapply lookup_weaken.
-    assert (t' = t) as -> by by eapply seq_read_last.
-    pose proof Hl as [Hlt Hall]. rewrite Hlt in Hζt'. simplify_eq.
-    iMod (seq_seen_step _ _ _ _ _ V'' with "Ha Hs Hsn''") as "[Ha Hs]"; [done|].
-    iModIntro. iApply ("Post" $! V''). iFrame "HV'' Hs". iSplitL; [|done].
-    iExists ζ, _, _, t, _. iFrame "Hat Ha Hb Hf". iSplit; [done|].
-    iSplit; [|iPureIntro; by apply cell.view_join_mono].
-    destruct Hlast as [->|HS]; [by iLeft|]. iRight. iExists 𝓢0. by iFrame "HS".
+    pose proof Hl as [Ht Hall].
+    iApply (wide_load true 𝓢0 _ _ _ _ _ _ _ _ _ SeqCst _ _ _ ltac:(done) ltac:(done) SUB
+              Ht Hall with "[$Hb $Hsh $HV0 $HS]").
+    iIntros "!>" (s zs Vr V'') "(Hb & #HV'' & Hsh & %F & _)".
+    destruct F as (LeV0 & Hs & HS0).
+    assert (s = t) as ->.
+    { eapply seq_read_last; [exact Hl|exact Hlast|exact Hs|by apply HS0]. }
+    rewrite Ht in Hs. injection Hs as <- <-.
+    iApply ("Post" $! V''). iFrame "HV'' Hsh". iSplitL; [|done].
+    iExists H, _, _, t, V. iFrame "Hb". iSplit; [done|].
+    destruct Hlast as [->|HS']; [by iLeft|]. iRight. iExists 𝓢0. by iFrame "HS".
   Qed.
 
-  (** [store] at [.Sequential], by any thread: the cell holds the value
-      stored. *)
+  (** [store] at [.Sequential], by any thread, of a [u64]: the cell holds the
+      value stored. *)
   Lemma seqcell_store l γ z q (z' : Z) tid V0 E :
-    ↑histN ⊆ E →
+    ↑histN ⊆ E → (0 ≤ z' < 2 ^ 64)%Z →
     {{{ seqcell l γ z ∗ aseen l γ q ∗ ⊒V0 }}}
-      Write SeqCst #l #z' @ tid; E
+      store_sc #l #z' @ tid; E
     {{{ V'', RET #☠;
         seqcell l γ z' ∗ ⊒V'' ∗ @{V''} aseen l γ q ∗ ⌜V0 ⊑ V''⌝ }}}.
   Proof.
-    iIntros (? Φ) "((%ζ & %Vb & %Vs & %t & %V & Hat & %Hl & Hsc & %HVb & Ha & Hb & Hf) &
-      (%Vq & %ζq & #HVq & Hs & #Hsn) & #HV0) Post".
+    iIntros (SUB Hz' Φ) "((%H & %Vb & %Vs & %t & %V & Hb & %Hl & Hsc) & Hsh & #HV0) Post".
     iMod (seq_known with "Hsc") as (𝓢0) "[#HS %Hlast]".
-    iDestruct (AtomicSeen_non_empty with "Hsn") as %Hne.
-    iDestruct (AtomicPtsTo_AtomicSeen_latest_1 with "Hat Hsn") as %Hsub.
-    iAssert (⊒(V0 ⊔ Vq))%I as "#HV"; [by iApply monPred_in_view_op; iFrame "#"|].
-    iApply wp_fupd.
-    iApply (AtomicSeen_concurrent_write_sc 𝓢0 _ _ _ _ _ _ _ #z'
-              with "[$Hsn $Hat $HV $HS]"); [done|].
-    iIntros "!>" (t' V' V'' 𝓢') "(%F & #HV'' & #HS' & #Hsn'' & Hat)".
-    destruct F as (Hfresh & Hnone & [HV0' HVq']%view_join_le & _ & _ & _ & HS0 & HS').
-    assert (t < t')%positive as Hlt' by by eapply seq_write_after.
-    iMod (seq_seen_step _ _ _ _ _ V'' with "Ha Hs Hsn''") as "[Ha Hs]"; [done|].
-    iModIntro. iApply ("Post" $! V''). iFrame "HV'' Hs". iSplitL; [|done].
-    iExists (<[t' := (#z', V')]> ζ), _, _, t', V'. iFrame "Hat Ha Hb Hf".
+    pose proof Hl as [Ht Hall].
+    iAssert ((seen_time l t ∨ ⌜true ∧ Some t ⊑ 𝓢0 !!w l⌝) ∗ wbody l γ H Vb Vs ∗
+             aseen l γ q)%I with "[Hb Hsh]" as "(#Hseen & Hb & Hsh)".
+    { destruct Hlast as [Hone|HS'].
+      - iDestruct (wbody_single_seen with "Hb Hsh") as "($ & $ & $)"; exact Hone.
+      - iFrame "Hb Hsh". by iRight. }
+    iApply (wide_store true 𝓢0 _ _ _ _ _ t z V _ SeqCst z' _ V0 ∅ _ ltac:(done)
+              ltac:(done) SUB Hz' Ht Hall with "[$Hb $Hsh $HV0 $Hseen $HS]").
+    iIntros "!>" (s' Vw V'') "(Hb & #HV'' & Hsh & _ & %F & HS')".
+    destruct F as (LeV0 & Hlt & Hnone & LeVw & _).
+    iDestruct "HS'" as (𝓢') "[HS' %HS']".
+    iApply ("Post" $! V''). iFrame "HV'' Hsh". iSplitL; [|done].
+    iExists _, _, _, s', Vw. iFrame "Hb".
     iSplit; [iPureIntro; by eapply seq_write_insert|].
-    iSplit; [|iPureIntro; by apply cell.view_join_mono].
     iRight. iExists 𝓢'. by iFrame "HS'".
   Qed.
 
   (** [compare_exchange] at [.Sequential] gives the value of the cell, and
-      the cell holds the new value where that is the value expected. *)
+      the cell holds the new value, a [u64], where that is the value
+      expected. *)
   Lemma seqcell_cas l γ z q e d tid V0 E :
-    ↑histN ⊆ E →
+    ↑histN ⊆ E → (0 ≤ d < 2 ^ 64)%Z →
     {{{ seqcell l γ z ∗ aseen l γ q ∗ ⊒V0 }}}
-      CAS #l #e #d SeqCst SeqCst SeqCst @ tid; E
+      cas_sc #l #e #d @ tid; E
     {{{ V'', RET #z;
         seqcell l γ (if decide (z = e) then d else z) ∗ ⊒V'' ∗
         @{V''} aseen l γ q ∗ ⌜V0 ⊑ V''⌝ }}}.
   Proof.
-    iIntros (? Φ) "((%ζ & %Vb & %Vs & %t & %V & Hat & %Hl & Hsc & %HVb & Ha & Hb & Hf) &
-      (%Vq & %ζq & #HVq & Hs & #Hsn) & #HV0) Post".
+    iIntros (SUB Hd Φ) "((%H & %Vb & %Vs & %t & %V & Hb & %Hl & Hsc) & Hsh & #HV0) Post".
     iMod (seq_known with "Hsc") as (𝓢0) "[#HS %Hlast]".
-    iAssert (⊒(V0 ⊔ Vq))%I as "#HV"; [by iApply monPred_in_view_op; iFrame "#"|].
-    iApply wp_fupd.
-    iApply (AtomicSeen_CON_CAS_int_sc 𝓢0 _ _ _ _ e #d
-              with "[$Hsn $Hat $HV $HS]"); [done| |].
-    { intros t1 v1 _ Hv1.
-      destruct (seq_write_ints _ _ _ _ Hl _ _ Hv1) as [z1 ->].
-      exists z1. split; [done|]. constructor. }
-    iIntros "!>" (b t' v' Vr V'' ζ'' ζn) "(%F & #HV'' & #Hsn'' & Hat & CASE)".
-    destruct F as ([Hζq Hζ''] & Ht' & _ & [HV0' HVq']%view_join_le).
-    iMod (seq_seen_step _ _ _ _ _ V'' with "Ha Hs Hsn''") as "[Ha Hs]"; [done|].
-    pose proof Hl as [Hlt Hall].
-    iDestruct "CASE" as "[%F|[[-> ->] (%Vw & %𝓢' & %F & _ & #HS')]]".
-    - (* It failed: it read the last write, of another value. *)
-      destruct F as (-> & Hneq & -> & _ & HS0).
-      assert (ζ !! t' = Some (#v', Vr)) as Hζt' by by eapply lookup_weaken.
-      assert (t' = t) as -> by by eapply seq_read_last.
-      rewrite Hlt in Hζt'. simplify_eq.
-      assert (z ≠ e) as Hne. { intros ->. by inversion Hneq. }
-      iModIntro. iApply ("Post" $! V''). iFrame "HV'' Hs". iSplitL; [|done].
-      rewrite decide_False; [|done].
-      iExists ζ, _, _, t, _. iFrame "Hat Ha Hb Hf". iSplit; [done|].
-      iSplit; [|iPureIntro; by apply cell.view_join_mono].
-      destruct Hlast as [->|HS]; [by iLeft|]. iRight. iExists 𝓢0. by iFrame "HS".
+    pose proof Hl as [Ht Hall].
+    iApply (wide_cas true 𝓢0 _ _ _ _ _ t z V _ SeqCst SeqCst SeqCst e d _ V0 ∅ _
+              ltac:(done) ltac:(done) ltac:(done) ltac:(done) SUB Hd Ht Hall
+              with "[$Hb $Hsh $HV0 $HS //]").
+    iIntros "!>" (s zs Vr V'') "(#HV'' & Hsh & %F & Hcase)".
+    destruct F as (LeV0 & Hs).
+    destruct (decide (zs = e)) as [->|Hne].
     - (* It read the last write, of the value expected, and put its own
          right after it. *)
-      destruct F as (Hfresh & -> & Htn & _ & _ & _ & _ & _ & HS0 & HS').
-      assert (ζ !! t' = Some (#e, Vr)) as Hζt'.
-      { eapply lookup_weaken in Ht'; [|exact Hζ''].
-        rewrite lookup_insert_ne in Ht'; [done|lia]. }
-      assert (t' = t) as -> by by eapply seq_update_last.
-      rewrite Hlt in Hζt'. simplify_eq.
-      iModIntro. iApply ("Post" $! V''). iFrame "HV'' Hs". iSplitL; [|done].
-      rewrite decide_True; [|done].
-      iExists _, _, _, (t + 1)%positive, Vw. iFrame "Hat Ha Hb Hf".
+      iDestruct "Hcase" as (Vw) "(Hb & _ & %F & _ & HS')".
+      destruct F as (Hnone & _ & _ & HS0).
+      assert (s = t) as ->.
+      { eapply seq_update_last; [exact Hl|exact Hlast|exact Hs|by apply HS0]. }
+      rewrite Ht in Hs. injection Hs as <- <-.
+      iDestruct "HS'" as (𝓢') "[HS' %HS']".
+      iApply ("Post" $! V''). rewrite decide_True; [|done].
+      iFrame "HV'' Hsh". iSplitL; [|done].
+      iExists _, _, _, (t + 1)%positive, Vw. iFrame "Hb".
       iSplit; [iPureIntro; eapply seq_write_insert; [done|lia]|].
-      iSplit; [|iPureIntro; by apply cell.view_join_mono].
       iRight. iExists 𝓢'. by iFrame "HS'".
+    - (* It failed: it read the last write, of another value. *)
+      iDestruct "Hcase" as "(Hb & %HS0 & _)".
+      assert (s = t) as ->.
+      { eapply seq_read_last; [exact Hl|exact Hlast|exact Hs|by apply HS0]. }
+      rewrite Ht in Hs. injection Hs as <- <-.
+      iApply ("Post" $! V''). rewrite decide_False; [|done].
+      iFrame "HV'' Hsh". iSplitL; [|done].
+      iExists H, _, _, t, V. iFrame "Hb". iSplit; [done|].
+      destruct Hlast as [->|HS']; [by iLeft|]. iRight. iExists 𝓢0. by iFrame "HS".
   Qed.
 
   (** [fetch_add] and [fetch_sub] at [.Sequential] give the value of the
-      cell, and the cell holds the sum or the difference. *)
+      cell, and the cell holds the sum or the difference, modulo
+      [2 ^ 64]. *)
   Lemma seqcell_rmw l γ z q op (k : Z) tid V0 E :
     ↑histN ⊆ E →
     (∀ x, is_Some (rmw_eval op x k)) →
     {{{ seqcell l γ z ∗ aseen l γ q ∗ ⊒V0 }}}
-      Rmw op #l #k SeqCst SeqCst @ tid; E
+      RmwN 8 op #l #k SeqCst SeqCst @ tid; E
     {{{ (zn : Z) V'', RET #z;
         ⌜rmw_eval op z k = Some zn⌝ ∗
-        seqcell l γ zn ∗ ⊒V'' ∗ @{V''} aseen l γ q ∗ ⌜V0 ⊑ V''⌝ }}}.
+        seqcell l γ (zn `mod` 2 ^ 64) ∗ ⊒V'' ∗ @{V''} aseen l γ q ∗ ⌜V0 ⊑ V''⌝ }}}.
   Proof.
-    iIntros (? Hop Φ) "((%ζ & %Vb & %Vs & %t & %V & Hat & %Hl & Hsc & %HVb & Ha & Hb & Hf) &
-      (%Vq & %ζq & #HVq & Hs & #Hsn) & #HV0) Post".
+    iIntros (SUB Hop Φ) "((%H & %Vb & %Vs & %t & %V & Hb & %Hl & Hsc) & Hsh & #HV0) Post".
     iMod (seq_known with "Hsc") as (𝓢0) "[#HS %Hlast]".
-    iAssert (⊒(V0 ⊔ Vq))%I as "#HV"; [by iApply monPred_in_view_op; iFrame "#"|].
-    iApply wp_fupd.
-    iApply (AtomicSeen_CON_RMW_sc 𝓢0 _ _ _ _ op k
-              with "[$Hsn $Hat $HV $HS]"); [done|done| |].
-    { intros t1 v1 _ Hv1. exact (seq_write_ints _ _ _ _ Hl _ _ Hv1). }
-    iIntros "!>" (t' zo zn Vr Vw V'' ζ'' ζn 𝓢')
-      "(%F & #HV'' & #Hsn'' & Hat & _ & #HS')".
-    destruct F as ([Hζq Hζ''] & Ht' & _ & [HV0' HVq']%view_join_le & Hzn &
-      Hfresh & -> & Htn & _ & _ & _ & _ & _ & HS0 & HS').
-    iMod (seq_seen_step _ _ _ _ _ V'' with "Ha Hs Hsn''") as "[Ha Hs]"; [done|].
-    pose proof Hl as [Hlt Hall].
-    assert (ζ !! t' = Some (#zo, Vr)) as Hζt'.
-    { eapply lookup_weaken in Ht'; [|exact Hζ''].
-      rewrite lookup_insert_ne in Ht'; [done|lia]. }
-    assert (t' = t) as -> by by eapply seq_update_last.
-    rewrite Hlt in Hζt'. simplify_eq.
-    iModIntro. iApply ("Post" $! zn V''). iFrame "HV'' Hs".
-    iSplit; [done|]. iSplitL; [|done].
-    iExists _, _, _, (t + 1)%positive, Vw. iFrame "Hat Ha Hb Hf".
+    pose proof Hl as [Ht Hall].
+    iApply (wide_rmw true 𝓢0 _ _ _ _ _ t z V _ op SeqCst SeqCst k _ V0 ∅ _ ltac:(done)
+              ltac:(done) ltac:(done) SUB Hop Ht Hall with "[$Hb $Hsh $HV0 $HS //]").
+    iIntros "!>" (s zs zn Vr Vw V'') "(%Hzn & Hb & #HV'' & Hsh & _ & %F & _ & HS')".
+    destruct F as (LeV0 & Hs & Hnone & _ & _ & HS0).
+    assert (s = t) as ->.
+    { eapply seq_update_last; [exact Hl|exact Hlast|exact Hs|by apply HS0]. }
+    rewrite Ht in Hs. injection Hs as <- <-.
+    iDestruct "HS'" as (𝓢') "[HS' %HS']".
+    iApply ("Post" $! zn V''). iFrame "HV'' Hsh". iSplit; [done|]. iSplitL; [|done].
+    iExists _, _, _, (t + 1)%positive, Vw. iFrame "Hb".
     iSplit; [iPureIntro; eapply seq_write_insert; [done|lia]|].
-    iSplit; [|iPureIntro; by apply cell.view_join_mono].
     iRight. iExists 𝓢'. by iFrame "HS'".
   Qed.
 End seqcell.
 
 (** * The mutual exclusion of Dekker *)
 
-(** Two threads and two cells, [x] and [y], that hold 0. The first thread
-    stores 1 in [x] and loads [y]; the second stores 1 in [y] and loads
-    [x]. A thread that loads 0 enters: it stores in a third cell, [c], with
-    a store that is not atomic. Two such stores that race are a stuck step
-    of the machine, so the program is safe only if at most one thread
-    enters. That holds because every access to [x] and to [y] is at
+(** Two threads and two cells of a [u64], [x] and [y], that hold 0. The
+    first thread stores 1 in [x] and loads [y]; the second stores 1 in [y]
+    and loads [x]. A thread that loads 0 enters: it stores in a third cell,
+    [c], with stores that are not atomic. Two such stores that race are a
+    stuck step of the machine, so the program is safe only if at most one
+    thread enters. That holds because every access to [x] and to [y] is at
     [SeqCst]: a load that gives 0 has read the last write, so the other
     thread has not stored yet, and its own load, which comes after its
     store, will give 1. *)
 Definition dekker : expr :=
-  let: "x" := new [ #1] in
-  let: "y" := new [ #1] in
-  let: "c" := new [ #1] in
-  "x" <- #0;;
-  "y" <- #0;;
-  "c" <- #0;;
-  Fork (store_sc "x" #1;; if: load_sc "y" = #0 then "c" <- #1 else #☠);;
-  store_sc "y" #1;; if: load_sc "x" = #0 then "c" <- #2 else #☠.
+  let: "x" := new_at 8 [ #8] in
+  let: "y" := new_at 8 [ #8] in
+  let: "c" := new_at 8 [ #8] in
+  store_word ["x"; #8; #0];;
+  store_word ["y"; #8; #0];;
+  store_word ["c"; #8; #0];;
+  Fork (store_sc "x" #1;;
+        if: load_sc "y" = #0 then store_word ["c"; #8; #1] else #☠);;
+  store_sc "y" #1;; if: load_sc "x" = #0 then store_word ["c"; #8; #2] else #☠.
 
 Section dekker.
   Context `{!memG Σ, !atomicG Σ, !cellG Σ, !levGS Σ code}.
@@ -371,7 +302,7 @@ Section dekker.
 
   (** The access to [c], or the token [a] of the thread that took it. *)
   Definition enter_code c V a a' : code :=
-    POr (PMod (At V) (PAtom (TAccess CInt c (Some 0%Z) 1)))
+    POr (PMod (At V) (PAtom (TAccess CU64 c (Some 0%Z) 1)))
       (POr (POnce a) (POnce a')).
 
   Definition dekker_inside x y c γx γy a1 b1 a2 b2 V : code :=
@@ -382,7 +313,7 @@ Section dekker.
   Definition side_part m γ a b z : vProp :=
     seqcell m γ z ∗ ((⌜z = 0%Z⌝ ∗ once a) ∨ (⌜z = 1%Z⌝ ∗ once b)).
   Definition enter_part c V a a' : vProp :=
-    @{V} access int c (Init 0%Z) 1 ∨ once a ∨ once a'.
+    @{V} access u64 c (Init 0%Z) 1 ∨ once a ∨ once a'.
 
   Lemma dekker_inside_interp x y c γx γy a1 b1 a2 b2 V :
     interp mask (dekker_inside x y c γx γy a1 b1 a2 b2 V) ⊣⊢
@@ -418,26 +349,26 @@ Section dekker.
       [a]: the access to [c] is in the invariant, and the thread takes it. *)
   Lemma dekker_side_spec n (C : code) m o c V γm γo am bm ao bo q qo (w : Z)
       tid `{!Objective (interp mask C)} :
-    fam n = Shared →
+    fam n = Shared → (0 ≤ w < 2 ^ 64)%Z →
     (interp mask C ⊣⊢
       ∃ zm zo, side_part m γm am bm zm ∗ side_part o γo ao bo zo ∗
         enter_part c V am ao) →
     invariant n C -∗ stake n DfracDiscarded -∗
     aseen m γm q -∗ aseen o γo qo -∗ once bm -∗ ⊒V -∗
     vlwp tid ⊤
-      (store_sc #m #1;; if: load_sc #o = #0 then #c <- #w else #☠)%E
+      (store_sc #m #1;; if: load_sc #o = #0 then store_word [ #c; #8; #w] else #☠)%E
       (λ _, True).
   Proof.
-    iIntros (Hn Hiso) "#Hi #Hs Hshm Hsho Hb #HV".
+    iIntros (Hn Hw Hiso) "#Hi #Hs Hshm Hsho Hb #HV".
     (* The store. The invariant keeps [bm] and gives [am]. *)
-    vlwp_bind (Write _ _ _).
-    pose proof (write_atomic SeqCst m 1 ltac:(done)).
+    vlwp_bind (Wide _ _ _ _ _).
+    pose proof (write_atomic SeqCst m 1).
     iApply (vlwp_atomic _ _ _ _ (S (level n))); [done|done|]. iIntros "Hm".
     iDestruct (open_shared with "Hi Hs Hm") as "(Hc & Ho & _ & Hm)";
       [done|lia|].
     iDestruct (Hiso with "Hc") as (zm zo) "([Hcell Hst] & Hother & Hen)".
     iModIntro.
-    iApply (seqcell_store with "[$Hcell $Hshm $HV]"); [done|].
+    iApply (seqcell_store with "[$Hcell $Hshm $HV]"); [done|by split; [lia|]|].
     iIntros "!>" (V1) "(Hcell & #HV1 & Hshm & _)".
     iDestruct "Hst" as "[[_ Ha]|[_ Hb']]";
       [|by iDestruct (once_exclusive with "Hb Hb'") as %[]].
@@ -447,8 +378,8 @@ Section dekker.
       by iFrame "Hb". }
     iModIntro. iFrame "Hm". vlwp_seq.
     (* The load. It gives the value of the cell of the other thread. *)
-    vlwp_bind (Read _ _).
-    pose proof (read_atomic SeqCst o ltac:(done)).
+    vlwp_bind (Wide _ _ _ _ _).
+    pose proof (read_atomic SeqCst o).
     iApply (vlwp_atomic _ _ _ _ (S (level n))); [done|done|]. iIntros "Hm".
     iDestruct (open_shared with "Hi Hs Hm") as "(Hc & Ho & _ & Hm)";
       [done|lia|].
@@ -469,7 +400,8 @@ Section dekker.
       iModIntro. iFrame "Hm". vlwp_op. vlwp_if.
       iDestruct (view_at_elim with "HV Hc") as "Hc".
       iApply vlwp_base; [done|].
-      wp_apply (store_one int _ _ _ _ w #w with "[$Hc]"); [done..|].
+      wp_apply (write_integer false 8 is_align_8 _ _ _ _ w with "Hc"); [done| |].
+      { rewrite /in_width (_ : (256 ^ 8 = 2 ^ 64)%Z); [done|done]. }
       by iIntros "_".
     - (* The other thread has stored: this one does not enter. *)
       iDestruct (close_shared _ C with "[Hcell Hst Hen Hmine] Ho Hm") as "Hm";
@@ -479,27 +411,35 @@ Section dekker.
       rewrite bool_decide_false; [|done]. vlwp_if. by iApply vlwp_value_into.
   Qed.
 
+  (** A store of zero in a new cell of a [u64]. *)
+  Local Lemma dekker_zero tid l :
+    access u64 l Uninit 1 -∗
+    vlwp tid ⊤ (store_word [ #l; #8; #0])%E (λ _, access u64 l (Init 0%Z) 1).
+  Proof.
+    iIntros "Hl". iApply vlwp_base; [done|].
+    wp_apply (write_integer false 8 is_align_8 _ _ _ _ 0%Z with "Hl"); [done| |].
+    { by rewrite /in_width. }
+    by iIntros "$".
+  Qed.
+
   Lemma dekker_spec tid : ⊢ vlwp tid ⊤ dekker (λ _, True).
   Proof.
     rewrite /dekker.
-    vlwp_bind (new _). iApply vlwp_base; [done|].
-    wp_apply (local_begin int with "[//]"); [done|]. iIntros (x) "[Hx _]".
+    vlwp_bind (new_at _ _). iApply vlwp_base; [done|].
+    wp_apply (local_begin u64 with "[//]"); [done|]. iIntros (x) "[Hx _]".
     vlwp_let.
-    vlwp_bind (new _). iApply vlwp_base; [done|].
-    wp_apply (local_begin int with "[//]"); [done|]. iIntros (y) "[Hy _]".
+    vlwp_bind (new_at _ _). iApply vlwp_base; [done|].
+    wp_apply (local_begin u64 with "[//]"); [done|]. iIntros (y) "[Hy _]".
     vlwp_let.
-    vlwp_bind (new _). iApply vlwp_base; [done|].
-    wp_apply (local_begin int with "[//]"); [done|]. iIntros (c) "[Hc _]".
+    vlwp_bind (new_at _ _). iApply vlwp_base; [done|].
+    wp_apply (local_begin u64 with "[//]"); [done|]. iIntros (c) "[Hc _]".
     vlwp_let.
-    vlwp_bind (_ <- _)%E. iApply vlwp_base; [done|].
-    wp_apply (store_one int _ _ _ _ 0%Z #0 with "[$Hx]"); [done..|].
-    iIntros "Hx". vlwp_seq.
-    vlwp_bind (_ <- _)%E. iApply vlwp_base; [done|].
-    wp_apply (store_one int _ _ _ _ 0%Z #0 with "[$Hy]"); [done..|].
-    iIntros "Hy". vlwp_seq.
-    vlwp_bind (_ <- _)%E. iApply vlwp_base; [done|].
-    wp_apply (store_one int _ _ _ _ 0%Z #0 with "[$Hc]"); [done..|].
-    iIntros "Hc". vlwp_seq.
+    vlwp_bind (store_word _). iApply (vlwp_wand with "[Hx]"); [by iApply dekker_zero|].
+    iIntros (?) "Hx". vlwp_seq.
+    vlwp_bind (store_word _). iApply (vlwp_wand with "[Hy]"); [by iApply dekker_zero|].
+    iIntros (?) "Hy". vlwp_seq.
+    vlwp_bind (store_word _). iApply (vlwp_wand with "[Hc]"); [by iApply dekker_zero|].
+    iIntros (?) "Hc". vlwp_seq.
     (* The two cells, the four tokens and the invariant are made before the
        next step. *)
     iApply (vlwp_tracked _ _ _ _ 1); [done|]. iIntros "Hm".
@@ -524,11 +464,11 @@ Section dekker.
     iApply (vlwp_fork with "[Hshx1 Hshy1 Hb1]"); [done| |].
     { iIntros "!>" (tid' k) "_".
       iApply (dekker_side_spec n _ x y c V γx γy a1 b1 a2 b2 _ _ 1
-                with "Hi Hs Hshx1 Hshy1 Hb1 HV"); [done|].
+                with "Hi Hs Hshx1 Hshy1 Hb1 HV"); [done|by split; [lia|]|].
       apply dekker_inside_interp. }
     iIntros "!>". vlwp_seq.
     iApply (dekker_side_spec n _ y x c V γy γx a2 b2 a1 b1 _ _ 2
-              with "Hi Hs Hshy2 Hshx2 Hb2 HV"); [done|].
+              with "Hi Hs Hshy2 Hshx2 Hb2 HV"); [done|by split; [lia|]|].
     apply dekker_inside_swap.
   Qed.
 End dekker.

@@ -11,13 +11,14 @@
     gives the address of the place of the result, as C does with [sret].
     The backend lowers [spawn] and [join] per state and result, so each is
     a program for [ns] words of state and [nr] words of result. A word of
-    the state or of the result is any word, [any]. The tokens of the state
+    the state or of the result is any byte, [any]. The tokens of the state
     are any proposition [P], which the fork moves to the new thread. The
     tokens of the result are a code [Q rs] over its words [rs], since they
     go through the invariant of the thread.
 
-    [spawn] asks the allocator for one block of [1 + ns + nr] cells: a
-    flag, the state, and the place of the result ([lang.md] section 5). The
+    [spawn] asks the allocator for one block of [8 + ns + nr] cells, at an
+    address that 8 divides: a flag, which is a [u64] of eight bytes, the
+    state, and the place of the result ([lang.md] section 5). The
     allocator may refuse: then [spawn] gives the zero, and the state is
     where the caller wrote it, with its tokens. That is [.Error] with
     [same]. The machine always forks, so the allocator is the only one that
@@ -53,29 +54,29 @@ From iris.proofmode Require Import proofmode monpred.
 From iris.base_logic.lib Require Import ghost_var.
 From luminus.atomics Require Export shared.
 From luminus.gpfsl.logic Require Import lifting proofmode new_delete.
-From luminus Require Import builtin.
+From luminus Require Import builtin wide.
 From luminus.invariants Require Import world.
 From iris.prelude Require Import options.
 #[local] Open Scope nat_scope.
 
 Definition spawn (ns nr : nat) : val :=
   λ: ["run"; "state"],
-    let: "h" := alloc_cells 1 [ #(1 + ns + nr)%nat ] in
+    let: "h" := alloc_cells 8 [ #(8 + ns + nr)%nat ] in
     if: "h" = #0 then #0
     else
-      "h" <- #0;;
-      copy ["h" +ₗ #1; "state"; #ns];;
-      Fork ("run" ["h" +ₗ #1; "h" +ₗ #(1 + ns)%nat];; "h" <-ʳᵉˡ #1);;
+      store_word ["h"; #8; #0];;
+      copy ["h" +ₗ #8; "state"; #ns];;
+      Fork ("run" ["h" +ₗ #8; "h" +ₗ #(8 + ns)%nat];; StoreN 8 AcqRel "h" #1);;
       "h".
 
 Definition join (ns nr : nat) : val :=
   rec: "join" ["h"; "result"] :=
-    if: !ᵃᶜ"h" then
-      copy ["result"; "h" +ₗ #(1 + ns)%nat; #nr];;
-      delete [ #(1 + ns + nr)%nat; "h"]
+    if: LoadN 8 AcqRel "h" then
+      copy ["result"; "h" +ₗ #(8 + ns)%nat; #nr];;
+      delete [ #(8 + ns + nr)%nat; "h"]
     else "join" ["h"; "result"].
 
-(** A word of the state or of the result is any word. *)
+(** A word of the state or of the result is any byte. *)
 Lemma any_inj : Inj (=) (=) (λ v : val, v).
 Proof. by intros ??. Qed.
 Definition CAny : tcode := CWord val (λ v, v) any_inj.
@@ -103,12 +104,16 @@ Section spawn.
 
   (** ** Runs of words *)
 
-  Lemma words_rep ws q ws0 : array_rep any (words ws) q ws0 ⊣⊢ ⌜ws0 = ws⌝.
+  Lemma words_rep ws q ws0 :
+    array_rep any (words ws) q ws0 ⊣⊢ ⌜ws0 = ws ∧ Forall is_byte_val ws⌝.
   Proof.
-    revert ws0. induction ws as [|w ws IH]; intros ws0; simpl; [done|].
+    revert ws0. induction ws as [|w ws IH]; intros ws0; simpl.
+    { iSplit; [iIntros (->); iPureIntro; split; [done|constructor]|by iIntros ([-> _])]. }
     setoid_rewrite IH. iSplit.
-    - by iIntros "(%ws1 & %ws2 & -> & -> & ->)".
-    - iIntros (->). by iExists [w], ws.
+    - iIntros "(%ws1 & %ws2 & -> & [-> %Hw] & [-> %Hws])". iPureIntro.
+      split; [done|]. by constructor.
+    - iIntros ([-> Hb]). apply Forall_cons in Hb as [Hw Hws]. iExists [w], ws.
+      iPureIntro. split_and!; done.
   Qed.
 
   (** An access to full words is the cells of the machine that hold
@@ -118,9 +123,9 @@ Section spawn.
     cells a q ws ∗
     (cells a q ws -∗ access (array any k) a (Init (words ws)) q).
   Proof.
-    iIntros "[#Hp [(%ws0 & Hl & %Hk & Hr) Hf]]". rewrite words_rep.
-    iDestruct "Hr" as %->. iFrame "Hl". iIntros "Hl". iFrame "Hp Hf".
-    iExists ws. iFrame "Hl". iSplit; [done|]. by rewrite words_rep.
+    iIntros "[#Hp [(%ws0 & Hl & %Hk & Hr & _) Hf]]". rewrite words_rep.
+    iDestruct "Hr" as %[-> Hb]. iFrame "Hl". iIntros "Hl". iFrame "Hp Hf".
+    iExists ws. iFrame "Hl". rewrite /= words_rep. iPureIntro. split_and!; done.
   Qed.
 
   (** The copy of [k] words, from any part of a source of full words to
@@ -135,42 +140,97 @@ Section spawn.
   Proof.
     iIntros (? <- Φ) "[Hs Hd] Post".
     iDestruct (words_cells with "Hs") as "[Hs Hsc]".
+    iDestruct (cells_bytes with "Hs") as %Hb.
     iDestruct (access_put with "Hd") as (ws0) "(Hd & %Hlen & Hdc)".
     iApply wp_fupd.
     wp_apply (copy_spec with "[$Hs $Hd]"); [done|simpl in Hlen; lia|].
     iIntros "[Hs Hd]". iMod ("Hdc" $! ws (words ws) with "Hd [] ") as "Hd".
-    { rewrite /= words_rep. iSplit; [|done]. by rewrite length_fmap. }
+    { rewrite /= words_rep. iPureIntro. split_and!; [by rewrite length_fmap|done..]. }
     iModIntro. iApply "Post". iFrame "Hd". by iApply "Hsc".
   Qed.
 
-  (** A new block is a flag, the state and the place of the result, each
-      empty. An empty cell of one word is the same at every type of a
-      word, so the flag is a cell of [int]. The block has the room the
-      allocator gave it. *)
-  Lemma block_parts h ns nr :
-    (0 < addr h ∧ addr h + (1 + ns + nr)%nat < 2 ^ 64)%Z →
-    cells h 1 (replicate (1 + ns + nr) #☠) ∗
-    fills h 1 (replicate (1 + ns + nr) 0%nat) ∗ rests h (1 + ns + nr) ⊢ |==>
-    access int h Uninit 1 ∗
-    access (array any ns) (h >> 1) (Init (replicate ns Uninit)) 1 ∗
-    access (array any nr) (h >> (1 + ns)) Uninit 1.
+  (** A state of one address: its eight pieces, stored and loaded as the
+      eight bytes of a [Ref]. *)
+  Lemma store_state tid E s (a : loc) :
+    ↑histN ⊆ E →
+    {{{ access (array any 8) s Uninit 1 }}}
+      store_word [ #s; #8; #a] @ tid; E
+    {{{ RET #☠; access (array any 8) s (Init (words (LitV <$> mem_loc a 8))) 1 }}}.
   Proof.
-    iIntros (Hn) "H".
-    assert (ty_size (array any (1 + ns + nr)) = 1 + ns + nr) as HN.
+    iIntros (? Φ) "H Post".
+    iDestruct (access_put with "H") as (ws0) "(Hl & %Hlen & Hclose)".
+    simpl in Hlen. iDestruct (cells_vec_acc with "Hl") as "[Hl Hcells]".
+    iApply wp_fupd.
+    iApply (store_ref_spec with "Hl"); [done|lia|]. iIntros "!> Hl".
+    iMod ("Hclose" $! (LitV <$> mem_loc a 8) (words (LitV <$> mem_loc a 8))
+      with "[Hl Hcells] []") as "H".
+    { iApply ("Hcells" with "[] [] Hl").
+      - by rewrite length_fmap mem_loc_length.
+      - iPureIntro. by apply mem_loc_bytes. }
+    { remember (LitV <$> mem_loc a 8) as pw eqn:Hpw.
+      rewrite /= words_rep. iPureIntro. subst pw.
+      split_and!; first [done|by apply mem_loc_bytes]. }
+    iModIntro. by iApply "Post".
+  Qed.
+
+  Lemma load_state tid E s (a : loc) q :
+    ↑histN ⊆ E →
+    {{{ access (array any 8) s (Init (words (LitV <$> mem_loc a 8))) q }}}
+      load_ref [ #s] @ tid; E
+    {{{ RET #a; access (array any 8) s (Init (words (LitV <$> mem_loc a 8))) q }}}.
+  Proof.
+    iIntros (? Φ) "H Post".
+    iDestruct (words_cells with "H") as "[Hl Hclose]".
+    iDestruct (cells_vec_acc with "Hl") as "[Hl Hcells]".
+    iApply (load_ref_spec with "Hl"); [done|]. iIntros "!> Hl".
+    iApply "Post". iApply "Hclose". iApply ("Hcells" with "[] [] Hl"); [done|].
+    iPureIntro. by apply mem_loc_bytes.
+  Qed.
+
+  Lemma rests_app (a : loc) (k m : nat) :
+    rests a (k + m) ⊣⊢ rests a k ∗ rests (a >> k) m.
+  Proof.
+    rewrite /rests seq_app big_sepL_app. f_equiv.
+    rewrite (_ : seq (0 + k) m = Nat.add k <$> seq 0 m);
+      [|by rewrite fmap_add_seq Nat.add_0_r].
+    rewrite big_sepL_fmap. apply big_sepL_proper.
+    intros i j _. by rewrite shift_lblock_assoc.
+  Qed.
+
+  (** A new block is a flag, the state and the place of the result, each
+      empty. The flag is a cell of [u64], at an address that 8 divides. The
+      block has the room the allocator gave it. *)
+  Lemma block_parts h ns nr :
+    (0 < addr h ∧ addr h + (8 + ns + nr)%nat < 2 ^ 64)%Z → (8 | addr h)%Z →
+    cells h 1 (replicate (8 + ns + nr) #☠) ∗
+    fills h 1 (replicate (8 + ns + nr) 0%nat) ∗ rests h (8 + ns + nr) ⊢ |==>
+    access u64 h Uninit 1 ∗
+    access (array any ns) (h >> 8) (Init (replicate ns Uninit)) 1 ∗
+    access (array any nr) (h >> (8 + ns)) Uninit 1.
+  Proof.
+    iIntros (Hn Ha) "(Hc & Hf & Hr)".
+    rewrite -!Nat.add_assoc !(replicate_add 8 (ns + nr)) cells_app fills_app
+      (rests_app h 8 (ns + nr)) !length_replicate.
+    iDestruct "Hc" as "[Hc Hc']". iDestruct "Hf" as "[Hf Hf']".
+    iDestruct "Hr" as "[Hr Hr']".
+    iMod (cells_poison_access u64 h with "[$Hc $Hf $Hr]") as "$".
+    { apply placed_at_alloc. split; [simpl; lia|done]. }
+    assert (ty_size (array any (ns + nr)) = ns + nr) as HN.
     { simpl. lia. }
-    rewrite -HN. iMod (cells_poison_access with "H") as "H".
-    { rewrite /placed_at /aligned /fits_at HN /=. split; [apply Z.mod_1_r|lia]. }
+    rewrite -HN. iMod (cells_poison_access with "[$Hc' $Hf' $Hr']") as "H".
+    { rewrite /placed_at /aligned /fits_at HN addr_shift /=.
+      split; [apply Z.mod_1_r|lia]. }
     iMod (spread with "H") as "H".
-    iDestruct (array_eq _ _ (S (length (replicate ns (Uninit (T:=any))) +
-      length (replicate nr (Uninit (T:=any)))))
-      _ _ (Uninit :: replicate ns Uninit ++ replicate nr Uninit) with "H")
+    iDestruct (array_eq _ _ (length (replicate ns (Uninit (T:=any))) +
+      length (replicate nr (Uninit (T:=any))))
+      _ _ (replicate ns Uninit ++ replicate nr Uninit) with "H")
       as "H".
     { rewrite !length_replicate. simpl. lia. }
     { by rewrite /= replicate_add. }
-    rewrite array_cons array_app. iDestruct "H" as "(Hf & Hs & Hr)".
+    rewrite array_app. iDestruct "H" as "(Hs & Hr)".
     rewrite !length_replicate /at_offset /= shift_lblock_assoc.
     iMod (gather with "Hr") as "Hr". iModIntro.
-    rewrite (Nat.mul_1_r ns). iFrame "Hs Hr". done.
+    rewrite (Nat.mul_1_r ns). iFrame "Hs Hr".
   Qed.
 
   (** ** What the invariant holds *)
@@ -178,13 +238,13 @@ Section spawn.
   (** The state's cells, with any content. *)
   Definition state_code ns h : code :=
     PExist (λ c : option (list (option val)),
-      PAtom (TAccess (CArray CAny ns) (h >> 1) c 1)).
+      PAtom (TAccess (CArray CAny ns) (h >> 8) c 1)).
 
   (** The result's cells, full with the words [rs], and what the family
       [Q] says comes with them. *)
   Definition result ns nr h Q : code :=
     PExist (λ rs : list val, PSep
-      (PAtom (TAccess (CArray CAny nr) (h >> (1 + ns)) (Some (Some <$> rs)) 1))
+      (PAtom (TAccess (CArray CAny nr) (h >> (8 + ns)) (Some (Some <$> rs)) 1))
       (Q rs)).
 
   Lemma words_code k (a : loc) rs :
@@ -246,7 +306,7 @@ Section spawn.
   Definition thread ns nr h Q : vProp :=
     ∃ n γ γj, ⌜fam n = Shared⌝ ∗ invariant n (join_inside ns nr h γ γj Q n) ∗
       stake n (DfracOwn (1/2)) ∗ aseen h γ (1/2) ∗ once γj ∗
-      block h (1 + ns + nr) 1.
+      block h (8 + ns + nr) 1.
 
   (** A handle is used once: two handles of one thread are not held. *)
   Lemma thread_once ns nr h Q : thread ns nr h Q -∗ thread ns nr h Q -∗ False.
@@ -288,15 +348,16 @@ Section spawn.
     rewrite /words length_fmap in Hws. vlwp_rec.
     vlwp_bind (alloc_cells _ _). iApply vlwp_base; [done|].
     wp_apply (alloc_cells_spec with "[//]"); [done|lia|].
-    iIntros (w) "[->|(%h & -> & [%Hroom _] & Hc & Hf & Hr & Hb)]".
+    iIntros (w) "[->|(%h & -> & [%Hroom %Hal] & Hc & Hf & Hr & Hb)]".
     { (* The allocator refused: the state is the caller's again. *)
       vlwp_let. vlwp_op. vlwp_if. iApply vlwp_value_into.
       iApply ("HΦ" with "Hsrc"). iLeft. by iFrame. }
     vlwp_let. vlwp_bind (BinOp _ _ _). iApply vlwp_base; [done|]. wp_op.
     vlwp_if.
-    iMod (block_parts with "[$Hc $Hf $Hr]") as "(Hflag & Hs & Hres)"; [done|].
-    vlwp_bind (_ <- _)%E. iApply vlwp_base; [done|].
-    wp_apply (store_one int _ _ _ _ 0%Z #0 with "[$Hflag]"); [done..|].
+    iMod (block_parts with "[$Hc $Hf $Hr]") as "(Hflag & Hs & Hres)"; [done|done|].
+    vlwp_bind (store_word _). iApply vlwp_base; [done|].
+    wp_apply (write_integer false 8 is_align_8 _ _ _ _ 0%Z with "Hflag");
+      [done|by apply in_width_u64|].
     iIntros "Hflag". vlwp_seq. vlwp_op.
     vlwp_bind (copy _). iApply vlwp_base; [done|].
     wp_apply (copy_words with "[$Hsrc $Hs]"); [done..|].
@@ -326,10 +387,11 @@ Section spawn.
       (* The write of 1 publishes the state's cells, the result, and the
          half of the stake and of the [Seen] of this thread. *)
       iApply (shared_store _ _ _ _ _ _ _ AcqRel 1%Z _ _
-                (access (array any ns) (h >> 1) (tcontent (CArray CAny ns) c') 1 ∗
-                 access (array any nr) (h >> (1 + ns)) (Init (words rs)) 1 ∗
+                (access (array any ns) (h >> 8) (tcontent (CArray CAny ns) c') 1 ∗
+                 access (array any nr) (h >> (8 + ns)) (Init (words rs)) 1 ∗
                  interp mask (Q rs))%I True%I
-                with "Hi Hst2 Hsh2 Ht [$Hs $Hres $HQ]"); [done|done| |].
+                with "Hi Hst2 Hsh2 Ht [$Hs $Hres $HQ]");
+        [done|done|apply u64_byte; lia| |].
       { simpl. iIntros "((Hs & Hres & HQ) & Hst & Hsh) !>". iSplitL; [|done].
         iRight. iFrame "Hst Hsh". iSplitL "Hs"; [by iExists c'|].
         iExists rs. iFrame "HQ". by iApply words_code_in. }
@@ -352,7 +414,7 @@ Section spawn.
     vlwp tid ⊤ (join ns nr [ #h; #dst])%E Φ.
   Proof.
     iIntros "(%n & %γ & %γj & %Hn & #Hi & Hst & Hsh & Hj & Hb) Hd HΦ".
-    iLöb as "IH". vlwp_rec. vlwp_bind (!ᵃᶜ _)%E.
+    iLöb as "IH". vlwp_rec. vlwp_bind (Wide _ _ _ _ _).
     iApply (shared_load _ _ _ _ _ _ _ AcqRel _ (once γj)
               (λ z, ⌜z = 1%Z⌝ ∗ interp mask (given ns nr h γ Q n))%I
               with "Hi Hst Hsh Hj"); [done|done| |].
@@ -361,7 +423,7 @@ Section spawn.
       iIntros "[[Hj'|Hg] Hj]".
       - iDestruct (once_exclusive with "Hj Hj'") as %[].
       - iModIntro. iSplitL "Hj"; [by iLeft|]. by iFrame. }
-    iIntros (z t' V') "Hst Hsh _ _ Hcase".
+    iIntros (z t' V') "Hst Hsh _ _ _ Hcase".
     destruct (decide (join_rule z = Final)) as [Hf|Hf].
     - (* It read the write of 1 at [.Acquire]: that write is the last, and
          the thread has seen it. *)
@@ -384,17 +446,19 @@ Section spawn.
       iMod (shared_cancel with "Hinv Hi Hst Hsh Hm") as (z) "(Hf & _ & $)";
         [done|lia|done|].
       iModIntro.
-      iDestruct (access_word_cell with "Hf") as "Hf".
+      iDestruct (access_u64_split with "Hf") as "(_ & Hf & _)".
       iDestruct (access_put with "Hs") as (ws1) "(Hs & %Hs & _)".
       iDestruct (access_put with "Hres") as (ws2) "(Hres & %Hr & _)".
       simpl in Hs, Hr.
-      assert (length (#z :: ws1 ++ ws2) = S (ns + nr)) as Hlen.
-      { rewrite /= length_app. lia. }
+      assert (length ((LitV <$> mem_int z 8) ++ ws1 ++ ws2) = 8 + (ns + nr)) as Hlen.
+      { rewrite !length_app length_fmap mem_int_length. lia. }
+      change (S (S (S (S (S (S (S (S (ns + nr))))))))) with (8 + (ns + nr)).
       rewrite -Hlen. iApply vlwp_base; [done|].
-      wp_apply (delete_spec _ _ h (#z :: ws1 ++ ws2) with "[Hf Hs Hres Hb]");
-        [done| |].
-      { rewrite cells_cons cells_app shift_lblock_assoc.
-        replace (1 + length ws1) with (1 + ns) by lia. iFrame. }
+      wp_apply (delete_spec _ _ h ((LitV <$> mem_int z 8) ++ ws1 ++ ws2)
+                  with "[Hf Hs Hres Hb]"); [done| |].
+      { rewrite !cells_app shift_lblock_assoc length_fmap mem_int_length Hlen.
+        replace (8 + length ws1) with (8 + ns) by lia.
+        rewrite (_ : 8 + (ns + nr) = 8 + ns + nr); [|lia]. iFrame. }
       iIntros "_". iApply ("HΦ" with "Hd HQ").
     - (* The thread has not ended: the loop goes on. *)
       assert (z = 0%Z) as -> by by destruct z.
@@ -408,7 +472,7 @@ End spawn.
     what the cell holds as the result. *)
 Definition incr : val :=
   λ: ["s"; "r"],
-    let: "d" := !"s" in
+    let: "d" := load_ref ["s"] in
     "d" <- !"d" + #1;;
     "r" <- !"d".
 
@@ -419,11 +483,11 @@ Definition incr : val :=
 Definition par_client : expr :=
   let: "d" := new [ #1] in
   "d" <- #0;;
-  let: "s" := new [ #1] in
-  "s" <- "d";;
+  let: "s" := new [ #8] in
+  store_word ["s"; #8; "d"];;
   let: "r" := new [ #1] in
-  let: "h" := spawn 1 1 [incr; "s"] in
-  (if: "h" = #0 then incr ["s"; "r"] else join 1 1 ["h"; "r"]);;
+  let: "h" := spawn 8 1 [incr; "s"] in
+  (if: "h" = #0 then incr ["s"; "r"] else join 8 1 ["h"; "r"]);;
   !"d" + !"r".
 
 Section client.
@@ -433,62 +497,54 @@ Section client.
   (** The family of the result over the state [data]: the result is 1, and
       the access to the cell comes back, with 1 in it. *)
   Definition incr_result data (rs : list val) : code :=
-    PSep (PPure (rs = [ #1])) (PAtom (TAccess CInt data (Some 1%Z) 1)).
+    PSep (PPure (rs = [ #1])) (PAtom (TAccess CU8 data (Some 1%Z) 1)).
 
   Lemma incr_spec data ls lr tid Φ :
-    access int data (Init 0%Z) 1 -∗
-    access (array any 1) ls (Init (words [ #data])) 1 -∗
+    access u8 data (Init 0%Z) 1 -∗
+    access (array any 8) ls (Init (words (LitV <$> mem_loc data 8))) 1 -∗
     access (array any 1) lr Uninit 1 -∗
-    (access int data (Init 1%Z) 1 -∗
-      access (array any 1) ls (Init (words [ #data])) 1 -∗
+    (access u8 data (Init 1%Z) 1 -∗
+      access (array any 8) ls (Init (words (LitV <$> mem_loc data 8))) 1 -∗
       access (array any 1) lr (Init (words [ #1])) 1 -∗ Φ #☠) -∗
     vlwp tid ⊤ (incr [ #ls; #lr])%E Φ.
   Proof.
     iIntros "Hd Hs Hr HΦ". iApply vlwp_base; [done|]. wp_rec.
-    rewrite /words /=. iDestruct (as_cell with "Hs") as "Hs".
-    rewrite at_cell_0.
-    wp_apply (read_one any with "Hs"); [done..|].
-    iIntros (w) "[%Hw Hs]". simpl in Hw. simplify_eq. wp_let.
-    wp_bind (!_)%E. wp_apply (read_one int with "Hd"); [done..|].
-    iIntros (w) "[%Hw Hd]". simpl in Hw. simplify_eq. wp_op.
-    wp_apply (store_one int _ _ _ _ 1%Z #1 with "[$Hd]"); [done..|].
+    wp_apply (load_state with "Hs"); [done|]. iIntros "Hs". wp_let.
+    wp_bind (!_)%E. wp_apply (read_one u8 with "Hd"); [done..|].
+    iIntros (w) "[[_ %Hw] Hd]". simplify_eq/=. wp_op.
+    wp_apply (store_one u8 _ _ _ _ 1%Z #1 with "[$Hd]"); [done..|].
     iIntros "Hd". wp_seq.
-    wp_apply (read_one int with "Hd"); [done..|].
-    iIntros (w) "[%Hw Hd]". simpl in Hw. simplify_eq.
+    wp_apply (read_one u8 with "Hd"); [done..|].
+    iIntros (w) "[[_ %Hw] Hd]". simplify_eq/=.
     iMod (spread with "Hr") as "Hr". iDestruct (as_cell with "Hr") as "Hr".
     rewrite at_cell_0.
     wp_apply (store_one any _ _ _ _ #1 #1 with "[$Hr]"); [done..|].
-    iIntros "Hr". iApply ("HΦ" with "Hd [Hs] [Hr]").
-    - iApply as_array. by rewrite at_cell_0.
-    - iApply as_array. by rewrite at_cell_0.
+    iIntros "Hr". iApply ("HΦ" with "Hd Hs [Hr]").
+    iApply as_array. by rewrite at_cell_0.
   Qed.
 
   Lemma par_client_spec tid : ⊢ vlwp tid ⊤ par_client (λ v, ⌜v = #2⌝).
   Proof.
     rewrite /par_client.
     vlwp_bind (new _). iApply vlwp_base; [done|].
-    wp_apply (local_begin int with "[//]"); [done|]. iIntros (data) "[Hd _]".
+    wp_apply (local_begin u8 with "[//]"); [done|]. iIntros (data) "[Hd _]".
     vlwp_let.
     vlwp_bind (_ <- _)%E. iApply vlwp_base; [done|].
-    wp_apply (store_one int _ _ _ _ 0%Z #0 with "[$Hd]"); [done..|].
+    wp_apply (store_one u8 _ _ _ _ 0%Z #0 with "[$Hd]"); [done..|].
     iIntros "Hd". vlwp_seq.
-    (* The state: one word, the address of the cell. *)
+    (* The state: eight words, the pieces of the address of the cell. *)
     vlwp_bind (new _). iApply vlwp_base; [done|].
-    wp_apply (local_begin any with "[//]"); [done|]. iIntros (s) "[Hs _]".
-    vlwp_let.
-    vlwp_bind (_ <- _)%E. iApply vlwp_base; [done|].
-    wp_apply (store_one any _ _ _ _ #data #data with "[$Hs]"); [done..|].
-    iIntros "Hs". vlwp_seq.
-    iAssert (access (array any 1) s (Init (words [ #data])) 1) with "[Hs]"
-      as "Hs".
-    { iApply as_array. by rewrite at_cell_0. }
+    wp_apply (local_begin (array any 8) with "[//]"); [done|].
+    iIntros (s) "[Hs _]". vlwp_let.
+    vlwp_bind (store_word _). iApply vlwp_base; [done|].
+    wp_apply (store_state with "Hs"); [done|]. iIntros "Hs". vlwp_seq.
     (* The place of the result. *)
     vlwp_bind (new _). iApply vlwp_base; [done|].
     wp_apply (local_begin (array any 1) with "[//]"); [done|].
     iIntros (r) "[Hr _]". vlwp_let.
     vlwp_bind (spawn _ _ _).
-    iApply (spawn_spec True 1 1 (access int data (Init 0%Z) 1)
-              (incr_result data) incr s [ #data] 1 0 with "Hs Hd");
+    iApply (spawn_spec True 8 1 (access u8 data (Init 0%Z) 1)
+              (incr_result data) incr s (LitV <$> mem_loc data 8) 1 0 with "Hs Hd");
       [by iPureIntro|intros rs; by split| |].
     { iIntros (tid' k ls lr) "Hd Hroot _ Hs Hr".
       iApply (incr_spec with "Hd Hs Hr").
@@ -503,20 +559,20 @@ Section client.
       iApply vlwp_base; [done|].
       rewrite /words /=. iDestruct (as_cell with "Hr") as "Hr".
       rewrite at_cell_0.
-      wp_bind (!_)%E. wp_apply (read_one int with "Hd"); [done..|].
-      iIntros (w) "[%Hw _]". simpl in Hw. simplify_eq.
+      wp_bind (!_)%E. wp_apply (read_one u8 with "Hd"); [done..|].
+      iIntros (w) "[[_ %Hw] _]". simplify_eq/=.
       wp_apply (read_one any with "Hr"); [done..|].
-      iIntros (w) "[%Hw _]". simpl in Hw. simplify_eq. wp_op. done.
+      iIntros (w) "[[%Hw _] _]". simplify_eq/=. wp_op. done.
     - vlwp_bind (BinOp _ _ _). iApply vlwp_base; [done|]. wp_op. vlwp_if.
       vlwp_bind (join _ _ _). iApply (join_spec with "Hh Hr").
       iIntros (rs) "Hr [-> Hd]". vlwp_seq.
       iApply vlwp_base; [done|].
       rewrite /words /=. iDestruct (as_cell with "Hr") as "Hr".
       rewrite at_cell_0.
-      wp_bind (!_)%E. wp_apply (read_one int with "Hd"); [done..|].
-      iIntros (w) "[%Hw _]". simpl in Hw. simplify_eq.
+      wp_bind (!_)%E. wp_apply (read_one u8 with "Hd"); [done..|].
+      iIntros (w) "[[_ %Hw] _]". simplify_eq/=.
       wp_apply (read_one any with "Hr"); [done..|].
-      iIntros (w) "[%Hw _]". simpl in Hw. simplify_eq. wp_op. done.
+      iIntros (w) "[[%Hw _] _]". simplify_eq/=. wp_op. done.
   Qed.
 End client.
 

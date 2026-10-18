@@ -108,7 +108,8 @@ Section instructions.
     iIntros (?) "H Hv Post".
     iDestruct (access_put with "H") as (ws0) "(Hl & % & Hclose)".
     iDestruct (ty_rep_size with "Hv") as %?.
-    iApply (stores_spec with "Hl"); [done|congruence|]. iIntros "Hl".
+    iDestruct (ty_rep_byte with "Hv") as %?.
+    iApply (stores_spec with "Hl"); [done|congruence|done|]. iIntros "Hl".
     iMod ("Hclose" with "Hl Hv") as "H". iModIntro. by iApply "Post".
   Qed.
 
@@ -154,8 +155,9 @@ Section instructions.
     iDestruct (access_put with "H") as (ws) "(Hl & %Hlen & Hclose)".
     iDestruct (ty_rep_size with "Hv") as %Hlen'. rewrite -Hlen' in Hlen.
     destruct ws as [|w0 [|??]]; simplify_eq/=. rewrite cells_singleton.
+    iDestruct (ty_rep_byte with "Hv") as %Hw. rewrite Forall_singleton in Hw.
     iApply wp_fupd.
-    iApply (store_spec with "Hl"); [done|]. iIntros "!> Hl".
+    iApply (store_spec _ _ _ _ w with "Hl"); [done|exact Hw|]. iIntros "!> Hl".
     iMod ("Hclose" $! [w] with "[Hl] Hv") as "H".
     { by rewrite cells_singleton. }
     iModIntro. by iApply "Post".
@@ -241,6 +243,7 @@ Section instructions.
   Proof.
     iIntros (? Φ) "[#Hp [(%ws & Hl & %Hz) Hf]] Post". destruct Hz as [Hr ->].
     iEval (rewrite bytes_vals num_bytes_lit) in "Hl".
+    iDestruct (cells_bytes with "Hl") as %Hbs.
     iDestruct (cells_vec_acc with "Hl") as "[Hl Hclose]".
     have Hk' : Z.of_nat k = Z.of_nat (length (mem_int z k))
       by rewrite mem_int_length.
@@ -248,8 +251,30 @@ Section instructions.
     iApply (load_int_spec with "Hl"); [done|apply mem_int_nums|].
     iIntros "!> Hl". rewrite mem_int_length le_num_bytes Z.mul_0_l Z.add_0_l.
     iApply "Post". iFrame "Hp Hf". iExists _. iSplitL.
-    - iApply ("Hclose" with "[] Hl"). by rewrite !length_fmap.
+    - iApply ("Hclose" with "[] [//] Hl"). by rewrite !length_fmap.
     - iPureIntro. split; [done|]. by rewrite bytes_vals num_bytes_lit.
+  Qed.
+
+  (** A [u64] is a number below [2 ^ 64]. *)
+  Lemma u64_byte (z : Z) : (0 ≤ z < 256)%Z → (0 ≤ z < 2 ^ 64)%Z.
+  Proof. rewrite (_ : (2 ^ 64 = 18446744073709551616)%Z); [lia|done]. Qed.
+  Lemma in_width_u64 (z : Z) : (0 ≤ z < 2 ^ 64)%Z → in_width false 8 z.
+  Proof. by rewrite /in_width (_ : (256 ^ 8 = 2 ^ 64)%Z). Qed.
+
+  (** A load of a [u64] gives its value. *)
+  Lemma read_u64 tid E l z q :
+    ↑histN ⊆ E →
+    {{{ access u64 l (Init z) q }}}
+      load_int [ #l; #8; #0] @ tid; E
+    {{{ RET #z; access u64 l (Init z) q }}}.
+  Proof.
+    iIntros (? Φ) "H Post".
+    iAssert (⌜in_width false 8 z⌝ ∗ access u64 l (Init z) q)%I with "[H]"
+      as "[%Hz H]".
+    { iDestruct "H" as "[#Hp [(%ws & Hl & %Hw) Hf]]". destruct Hw as [Hz Hws].
+      iSplit; [done|]. iFrame "Hp Hf". iExists ws. by iFrame. }
+    iApply (read_integer with "H"); [done|]. iIntros "!> H".
+    rewrite Z.mod_small; [by iApply "Post"|done].
   Qed.
 
   (** A store of an integer is [store_word] of its [k] bytes, over any
@@ -269,8 +294,56 @@ Section instructions.
     iApply (store_int_spec with "Hl"); [done|]. iIntros "!> Hl".
     iMod ("Hclose" $! (LitV <$> mem_int z (length ws0)) z
       with "[Hl Hcells] []") as "H".
-    { iApply ("Hcells" with "[] Hl"). by rewrite length_fmap mem_int_length. }
+    { iApply ("Hcells" with "[] [] Hl");
+        [by rewrite length_fmap mem_int_length|iPureIntro; apply mem_int_bytes]. }
     { iPureIntro. split; [done|]. by rewrite Hlen bytes_vals num_bytes_lit. }
+    iModIntro. by iApply "Post".
+  Qed.
+
+  (** Byte [j] of a number below [k] bytes is that byte of its low [k]
+      bytes. *)
+  Lemma byte_of_mod_pow z (k j : nat) :
+    (j < k)%nat → byte_of (z `mod` 256 ^ k) j = byte_of z j.
+  Proof.
+    intros Hj. rewrite /byte_of.
+    have E : (256 ^ k = 256 ^ j * 256 ^ (k - j))%Z.
+    { rewrite -Z.pow_add_r; [|lia|lia]. by rewrite (_ : (j + (k - j))%Z = k); [|lia]. }
+    have Hb : (0 < 256 ^ j)%Z by apply Z.pow_pos_nonneg; lia.
+    have Hc : (0 < 256 ^ (k - j))%Z by apply Z.pow_pos_nonneg; lia.
+    rewrite E Z.rem_mul_r; [|lia|lia].
+    rewrite (Z.mul_comm (256 ^ j)) Z.div_add; [|lia].
+    rewrite (Z.div_small (z `mod` 256 ^ j)); [|by apply Z.mod_pos_bound].
+    rewrite Z.add_0_l. apply Z.mod_mod_divide.
+    rewrite (_ : (k - j = 1 + (k - j - 1))%Z); [|lia]. rewrite Z.pow_add_r; [|lia|lia].
+    apply Z.divide_factor_l.
+  Qed.
+
+  Lemma mem_int_mod z (k : nat) : mem_int (z `mod` 256 ^ k) k = mem_int z k.
+  Proof.
+    rewrite /mem_int. apply list_fmap_ext. intros i j Hj.
+    apply lookup_seq in Hj as [-> Hj]. by rewrite byte_of_mod_pow.
+  Qed.
+
+  (** A store of any number in an unsigned integer of [k] bytes writes its
+      [k] low bytes: the integer is the number modulo [256 ^ k]. *)
+  Lemma write_integer_mod k Hk tid E l (c : content (integer false k Hk)) z :
+    ↑histN ⊆ E →
+    {{{ access (integer false k Hk) l c 1 }}}
+      store_word [ #l; #k; #z] @ tid; E
+    {{{ RET #☠; access (integer false k Hk) l (Init (z `mod` 256 ^ k)) 1 }}}.
+  Proof.
+    iIntros (? Φ) "H Post".
+    iDestruct (access_put with "H") as (ws0) "(Hl & %Hlen & Hclose)".
+    simpl in Hlen. iDestruct (cells_vec_acc with "Hl") as "[Hl Hcells]".
+    iApply wp_fupd. subst k.
+    iApply (store_int_spec with "Hl"); [done|]. iIntros "!> Hl".
+    iMod ("Hclose" $! (LitV <$> mem_int z (length ws0)) (z `mod` 256 ^ length ws0)
+      with "[Hl Hcells] []") as "H".
+    { iApply ("Hcells" with "[] [] Hl");
+        [by rewrite length_fmap mem_int_length|iPureIntro; apply mem_int_bytes]. }
+    { iPureIntro. split.
+      - rewrite /in_width. apply Z.mod_pos_bound. apply Z.pow_pos_nonneg; lia.
+      - by rewrite bytes_vals num_bytes_lit mem_int_mod. }
     iModIntro. by iApply "Post".
   Qed.
 
@@ -283,10 +356,11 @@ Section instructions.
   Proof.
     iIntros (? Φ) "[#Hp [(%ws & Hl & %Hz) Hf]] Post". destruct Hz as [Hr ->].
     iEval (rewrite bytes_vals pieces_lit) in "Hl".
+    iDestruct (cells_bytes with "Hl") as %Hbs.
     iDestruct (cells_vec_acc with "Hl") as "[Hl Hclose]".
     iApply (load_ref_spec with "Hl"); [done|].
     iIntros "!> Hl". iApply "Post". iFrame "Hp Hf". iExists _. iSplitL.
-    - iApply ("Hclose" with "[] Hl"). by rewrite !length_fmap.
+    - iApply ("Hclose" with "[] [//] Hl"). by rewrite !length_fmap.
     - iPureIntro. split; [done|]. by rewrite bytes_vals pieces_lit.
   Qed.
 
@@ -304,7 +378,8 @@ Section instructions.
     iApply wp_fupd.
     iApply (store_ref_spec with "Hl"); [done..|]. iIntros "!> Hl".
     iMod ("Hclose" $! (LitV <$> mem_loc l' 8) l' with "[Hl Hcells] []") as "H".
-    { iApply ("Hcells" with "[] Hl"). by rewrite length_fmap mem_loc_length. }
+    { iApply ("Hcells" with "[] [] Hl");
+        [by rewrite length_fmap mem_loc_length|iPureIntro; by apply mem_loc_bytes]. }
     { iPureIntro. split; [done|]. by rewrite bytes_vals pieces_lit. }
     iModIntro. by iApply "Post".
   Qed.
@@ -323,16 +398,17 @@ Section instructions.
   Proof.
     iIntros (? Φ) "[#Hp [(%ws & Hl & %Hz) Hf]] Post". destruct Hz as [Hr ->].
     iEval (rewrite bytes_vals) in "Hl".
+    iDestruct (cells_bytes with "Hl") as %Hbs.
     iDestruct (cells_vec_acc with "Hl") as "[Hl Hclose]".
     destruct o as [l'|].
     - iEval (change (opt_bytes (Some l')) with (pieces l'); rewrite pieces_lit)
         in "Hl". iApply (load_ref_spec with "Hl"); [done|].
       iIntros "!> Hl". iApply "Post". iFrame "Hp Hf". iExists _. iSplitL.
-      + iApply ("Hclose" with "[] Hl"). by rewrite !length_fmap.
+      + iApply ("Hclose" with "[] [//] Hl"). by rewrite !length_fmap.
       + iPureIntro. split; [done|]. by rewrite bytes_vals /opt_bytes pieces_lit.
     - iApply (load_ref_zero with "Hl"); [done|].
       iIntros "!> Hl". iApply "Post". iFrame "Hp Hf". iExists _. iSplitL.
-      + iApply ("Hclose" with "[] Hl"). done.
+      + iApply ("Hclose" with "[] [//] Hl"). done.
       + iPureIntro. split; [done|]. done.
   Qed.
 
@@ -352,7 +428,8 @@ Section instructions.
     - iApply (store_ref_spec with "Hl"); [done..|]. iIntros "!> Hl".
       iMod ("Hclose" $! (LitV <$> mem_loc l' 8) (Some l')
         with "[Hl Hcells] []") as "H".
-      { iApply ("Hcells" with "[] Hl"). by rewrite length_fmap mem_loc_length. }
+      { iApply ("Hcells" with "[] [] Hl");
+        [by rewrite length_fmap mem_loc_length|iPureIntro; by apply mem_loc_bytes]. }
       { iPureIntro. split; [done|]. by rewrite bytes_vals /opt_bytes pieces_lit. }
       iModIntro. by iApply "Post".
     - have H8 : 8%Z = Z.of_nat (length ws0) by rewrite Hlen.
@@ -360,7 +437,8 @@ Section instructions.
       iIntros "!> Hl".
       iMod ("Hclose" $! (LitV <$> mem_int 0 (length ws0)) None
         with "[Hl Hcells] []") as "H".
-      { iApply ("Hcells" with "[] Hl"). by rewrite length_fmap mem_int_length. }
+      { iApply ("Hcells" with "[] [] Hl");
+        [by rewrite length_fmap mem_int_length|iPureIntro; apply mem_int_bytes]. }
       { iPureIntro. split; [done|]. by rewrite Hlen bytes_vals /opt_bytes zeros_lit. }
       iModIntro. by iApply "Post".
   Qed.

@@ -2,9 +2,9 @@
 
     The memory of the model is the memory of ORC11, as [gpfsl.lang] has it.
     A location is a block and an offset. A block is one allocation. A cell
-    holds one word: an integer, a location, or poison. A load and a store
-    that are not atomic and race are stuck, and stuck is undefined
-    behaviour.
+    holds one byte: a number below 256, a piece of an address, or poison. A
+    store has a step only where it writes a byte. A load and a store that
+    are not atomic and race are stuck, and stuck is undefined behaviour.
 
     This file adds to it what the library of Luminus speaks of: a cell that
     knows the allocation it is in, a run of cells, whether a cell is full
@@ -113,8 +113,9 @@ Section cells.
     rewrite /addr in Hend. rewrite /addr Hb. lia.
   Qed.
 
-  (** The part [q] of the cell [c], which holds the word [w]. *)
-  Definition cell c q w : vProp := c ↦{q} w ∗ in_block c.
+  (** The part [q] of the cell [c], which holds the byte [w]. A cell holds
+      a byte from its allocation on, since a store writes only bytes. *)
+  Definition cell c q w : vProp := c ↦{q} w ∗ in_block c ∗ ⌜is_byte_val w⌝.
 
   (** A run of cells from [l], one for each word. *)
   Definition cells l q ws : vProp := [∗ list] i ↦ w ∈ ws, cell (l >> i) q w.
@@ -131,8 +132,9 @@ Section cells.
   Global Instance cell_fractional c w : Fractional (λ q, cell c q w).
   Proof.
     intros p q. rewrite /cell. iSplit.
-    - iIntros "[[$ $] #$]".
-    - iIntros "[[H1 #$] [H2 _]]". iCombine "H1 H2" as "$".
+    - iIntros "[[H1 H2] [#Hb %Hw]]". iSplitL "H1"; iFrame "#∗"; done.
+    - iIntros "[(H1 & #Hb & %Hw) [H2 _]]". iCombine "H1 H2" as "H".
+      iFrame "H Hb". done.
   Qed.
   Global Instance cell_as_fractional c q w :
     AsFractional (cell c q w) (λ q, cell c q w) q.
@@ -165,6 +167,17 @@ Section cells.
   Qed.
 
   (** Two parts of one cell hold one word. *)
+  (** What a cell holds is a byte. *)
+  Lemma cell_byte c q w : cell c q w ⊢ ⌜is_byte_val w⌝.
+  Proof. by iIntros "(_ & _ & %)". Qed.
+
+  Lemma cells_bytes l q ws : cells l q ws ⊢ ⌜Forall is_byte_val ws⌝.
+  Proof.
+    rewrite Forall_lookup. iIntros "H" (i w Hw).
+    iDestruct (big_sepL_lookup with "H") as "H"; [done|].
+    by iApply cell_byte.
+  Qed.
+
   Lemma cell_agree c q1 q2 w1 w2 : cell c q1 w1 -∗ cell c q2 w2 -∗ ⌜w1 = w2⌝.
   Proof.
     iIntros "[H1 _] [H2 _]". iApply (own_loc_na_agree with "H1 H2").
@@ -201,23 +214,24 @@ Section cells.
     (i < length ws)%nat → cells l q ws ⊢ in_block (l >> i).
   Proof.
     intros [w ?]%lookup_lt_is_Some_2. rewrite cells_lookup //.
-    iIntros "[_ $]".
+    iIntros "(_ & $ & _)".
   Qed.
 
-  (** The words of a run stay what they are for the machine: a run of cells
-      is a run of points-to. *)
   (** A run of cells is a run of points-to and the marks of its cells. The
-      marks stay for any words of the same length. *)
+      marks stay for any bytes of the same length. *)
   Lemma cells_vec_acc l q ws :
     cells l q ws ⊢ l ↦∗{q} ws ∗
-      (∀ ws', ⌜length ws' = length ws⌝ -∗ l ↦∗{q} ws' -∗ cells l q ws').
+      (∀ ws', ⌜length ws' = length ws⌝ -∗ ⌜Forall is_byte_val ws'⌝ -∗
+        l ↦∗{q} ws' -∗ cells l q ws').
   Proof.
-    rewrite /cells /cell /own_loc_na_vec big_sepL_sep.
-    iIntros "[$ #Hb]" (ws' Hlen) "Hl". rewrite big_sepL_sep. iFrame "Hl".
+    rewrite /cells /cell /own_loc_na_vec. iIntros "H".
+    iDestruct (big_sepL_sep with "H") as "[$ #Hb]".
+    iIntros (ws' Hlen Hws') "Hl". iApply big_sepL_sep. iFrame "Hl".
     iApply big_sepL_forall. iIntros (i w' Hw').
     destruct (lookup_lt_is_Some_2 ws i) as [w Hw].
     { rewrite -Hlen. by eapply lookup_lt_Some. }
-    by iApply (big_sepL_lookup with "Hb").
+    iDestruct (big_sepL_lookup with "Hb") as "[$ _]"; [exact Hw|].
+    iPureIntro. by eapply Forall_lookup_1.
   Qed.
 
   Lemma cells_own l q ws : cells l q ws ⊢ l ↦∗{q} ws.
@@ -561,12 +575,13 @@ Section cells.
     iIntros (? Φ) "[Hc #Hb] Post". wp_read. iApply "Post". by iFrame.
   Qed.
 
-  (** A store asks the whole cell. *)
+  (** A store asks the whole cell, and a byte. *)
   Lemma store_spec tid E c w w' :
-    ↑histN ⊆ E →
+    ↑histN ⊆ E → is_byte_val w' →
     {{{ cell c 1 w }}} #c <- w' @ tid; E {{{ RET #☠; cell c 1 w' }}}.
   Proof.
-    iIntros (? Φ) "[Hc #Hb] Post". wp_write. iApply "Post". by iFrame.
+    iIntros (? ? Φ) "(Hc & #Hb & _) Post". wp_write. iApply "Post".
+    iFrame "Hc Hb". done.
   Qed.
 
   (** The address [n] cells after [l]. It is an addition and touches no
@@ -609,15 +624,16 @@ Section cells.
   Qed.
 
   Lemma stores_spec tid E l ws ws' Φ :
-    ↑histN ⊆ E → length ws = length ws' →
+    ↑histN ⊆ E → length ws = length ws' → Forall is_byte_val ws' →
     cells l 1 ws -∗ (cells l 1 ws' ={E}=∗ Φ) -∗ stores tid E l ws' Φ.
   Proof.
-    intros ?. revert l ws. induction ws' as [|w' ws' IH]; intros l [|w ws] ?;
+    intros ?. revert l ws. induction ws' as [|w' ws' IH]; intros l [|w ws] ? Hb;
       simplify_eq/=.
     { iIntros "H Post". by iApply "Post". }
+    apply Forall_cons in Hb as [Hb Hbs].
     rewrite !cells_cons. iIntros "[Hc Hs] Post".
-    iApply (store_spec with "Hc"); [done|]. iIntros "!> Hc".
-    iApply (IH with "Hs"); [done|]. iIntros "Hs". iApply "Post". iFrame.
+    iApply (store_spec with "Hc"); [done..|]. iIntros "!> Hc".
+    iApply (IH with "Hs"); [done..|]. iIntros "Hs". iApply "Post". iFrame.
   Qed.
 
   (** A copy of [n] cells asks any part of the source and the whole
@@ -637,7 +653,8 @@ Section cells.
     iDestruct (cells_cons with "Hs") as "[Hs Hss]".
     iDestruct (cells_cons with "Hd") as "[Hd Hds]".
     wp_bind (!_)%E. iApply (load_spec with "Hs"); [done|]. iIntros "!> Hs".
-    wp_bind (_ <- _)%E. iApply (store_spec with "Hd"); [done|].
+    iDestruct (cell_byte with "Hs") as %Hb.
+    wp_bind (_ <- _)%E. iApply (store_spec with "Hd"); [done..|].
     iIntros "!> Hd". wp_seq. do 3 wp_op.
     replace (S (length ws) - 1) with (Z.of_nat (length ws)) by lia.
     iApply (IH with "[$Hss $Hds]"); [done|]. iIntros "!> [Hss Hds]".
@@ -782,7 +799,8 @@ Section cells.
       { by rewrite (big_sepL_seq (λ i, in_block (l >> i))) length_replicate. }
       rewrite /cells /own_loc_na_vec.
       iCombine "Hl Hb'" as "H". rewrite -big_sepL_sep.
-      iApply (big_sepL_impl with "H"). by iIntros "!>" (i w Hi) "[$ $]".
+      iApply (big_sepL_impl with "H").
+      by iIntros "!>" (i w [-> _]%lookup_replicate) "[$ $]".
     - iAssert ([∗ list] i ↦ _ ∈ replicate (S n) 0%nat,
         fill (l >> i) 1 0%nat)%I with "[Hc]" as "Hc".
       { by rewrite (big_sepL_seq (λ i, fill (l >> i) 1 0%nat))
