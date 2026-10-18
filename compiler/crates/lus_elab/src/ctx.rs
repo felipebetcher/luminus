@@ -811,9 +811,17 @@ pub struct Ctx<'s> {
     /// of its statement when the statement is elaborated again (`lang.md`
     /// 2.7).
     bind_first: BTreeSet<ExprId>,
+    /// The block in front of its statement whose body is a branch of its own
+    /// (`lang.md` 2.7), until its elaboration starts.
+    own_path: Option<ExprId>,
+    /// The type each construct found to be bound in front is checked
+    /// against there, as it stood where it was found (`lang.md` 2.7).
+    bind_types: BTreeMap<ExprId, Value>,
     /// The hoist points being elaborated, innermost last: the calls each
     /// one can bind in front of it.
     points: Vec<Vec<ExprId>>,
+    /// The expressions each point of `points` is made of.
+    point_roots: Vec<Vec<ExprId>>,
     /// The blocks being elaborated whose changes leave them in a tuple
     /// beside their value, innermost last.
     tuple_frames: Vec<crate::block::TupleFrame>,
@@ -918,7 +926,10 @@ impl<'s> Ctx<'s> {
             wanted: BTreeMap::new(),
             in_code: BTreeSet::new(),
             bind_first: BTreeSet::new(),
+            own_path: None,
+            bind_types: BTreeMap::new(),
             points: Vec::new(),
+            point_roots: Vec::new(),
             tuple_frames: Vec::new(),
             exit_frames: Vec::new(),
             meets: Vec::new(),
@@ -2066,19 +2077,52 @@ impl<'s> Ctx<'s> {
         self.bind_first.insert(call);
     }
 
+    /// Notes the type a construct found to be bound in front is checked
+    /// against there.
+    pub fn note_bind_type(&mut self, expr: ExprId, ty: Value) {
+        self.bind_types.insert(expr, ty);
+    }
+
+    /// The type [`Ctx::note_bind_type`] noted.
+    pub fn bind_type(&self, expr: ExprId) -> Option<Value> {
+        self.bind_types.get(&expr).cloned()
+    }
+
+    /// Says which block is about to be elaborated as the branch of its own
+    /// `match`, and gives what was said before.
+    pub fn set_own_path(&mut self, block: Option<ExprId>) -> Option<ExprId> {
+        std::mem::replace(&mut self.own_path, block)
+    }
+
+    /// The block [`Ctx::set_own_path`] named, if its elaboration has not
+    /// started.
+    pub fn own_path(&self) -> Option<ExprId> {
+        self.own_path
+    }
+
     /// Whether a call was found to be no term inside an expression.
     pub fn binds_first(&self, call: ExprId) -> bool {
         self.bind_first.contains(&call)
     }
 
     /// Starts a hoist point that can bind these calls in front of it.
-    pub fn enter_point(&mut self, calls: Vec<ExprId>) {
+    pub fn enter_point(&mut self, calls: Vec<ExprId>, roots: &[ExprId]) {
         self.points.push(calls);
+        self.point_roots.push(roots.to_vec());
+    }
+
+    /// Whether an expression is the whole of the point started last: what
+    /// it is, the point binds around it, and nothing binds it in front.
+    pub fn is_point_root(&self, expr: ExprId) -> bool {
+        self.point_roots
+            .last()
+            .is_some_and(|roots| roots.contains(&expr))
     }
 
     /// Ends the hoist point started last.
     pub fn leave_point(&mut self) {
         self.points.pop();
+        self.point_roots.pop();
     }
 
     /// Whether the hoist point started last is the one that binds a call:
@@ -3632,7 +3676,9 @@ impl<'s> Ctx<'s> {
         self.parameters = None;
         self.in_code.clear();
         self.bind_first.clear();
+        self.bind_types.clear();
         self.points.clear();
+        self.point_roots.clear();
         self.memory = crate::memory::State::default();
         // The unknowns of a definition are one range of ids, and a reader
         // counts them from its first: an edit somewhere else in the run then

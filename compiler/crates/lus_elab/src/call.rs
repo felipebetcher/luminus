@@ -301,6 +301,8 @@ fn in_code(ctx: &mut Ctx, expr: ExprId, term: TermId) -> Elab<()> {
     Err(ElabError::Bind(Box::new(crate::error::Unbound {
         call: expr,
         otherwise,
+        failed: None,
+        owned: false,
     })))
 }
 

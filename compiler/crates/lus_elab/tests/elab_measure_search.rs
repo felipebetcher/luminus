@@ -227,7 +227,6 @@ pub stall = function (limit: u64) -> u64 {
 ";
 
 #[test]
-#[ignore = "waits for the measure search to see a write to a state (lang.md 2.8)"]
 fn a_test_after_a_rebind_of_its_name_is_no_candidate() {
     let out = run(A_TEST_ON_A_REBOUND_STATE);
     assert_eq!(out.tried(), vec!["sub(nat(10), nat(i))", "nat(i)"]);

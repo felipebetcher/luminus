@@ -119,65 +119,25 @@ pub fn point_of(
     for root in roots {
         operators(ctx, ast, *root, Walk::Calls, &mut calls);
     }
-    calls.retain(|expr| is_a_call(ast, *expr));
+    calls.retain(|expr| is_a_call(ast, *expr) || is_nested(ast, *expr));
     if calls.is_empty() {
         return once(ctx, ast, roots, (names, root), own, expected, body);
     }
-    ctx.enter_point(calls);
-    let made = with_calls_bound(ctx, ast, roots, (names, root), own, expected, body);
+    ctx.enter_point(calls, roots);
+    let made = once(ctx, ast, roots, (names, root), own, expected, body);
+    // A part this point binds is bound by the retry of its statement, which
+    // elaborates the statement again with it in front (`lang.md` 2.7).
+    let made = match made {
+        Err(ElabError::Bind(mut unbound))
+            if !ctx.binds_first(unbound.call) && ctx.point_binds(unbound.call) =>
+        {
+            unbound.owned = true;
+            Err(ElabError::Bind(unbound))
+        }
+        other => other,
+    };
     ctx.leave_point();
     made
-}
-
-/// Elaborates a point, and elaborates it again each time a call under it
-/// turns out to be no term where it stands: a call through a function value
-/// that is not known, or one that is given a code address that is not closed
-/// (rule 6 of `lang.md` 1.3). What the first reading made is undone, and the
-/// call is bound in front of the point with the others, in the order they
-/// are written (`lang.md` 2.7).
-fn with_calls_bound(
-    ctx: &mut Ctx,
-    ast: &Ast,
-    roots: &[ExprId],
-    names: (Option<(ExprId, Ident)>, Root),
-    own: Option<ExprId>,
-    expected: Option<&Value>,
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
-    loop {
-        let checkpoint = ctx.checkpoint();
-        let changes = ctx.changes_mark();
-        // A request that waits from the statement before is answered inside
-        // the point: its node is written again each time the point is.
-        let waiting: Vec<(TermId, Option<Term>, Origin)> = ctx
-            .waiting_requests()
-            .iter()
-            .map(|request| {
-                (
-                    request.node,
-                    ctx.cx().store().term(request.node),
-                    request.origin,
-                )
-            })
-            .collect();
-        let unbound = match once(ctx, ast, roots, names, own, expected, body) {
-            Err(ElabError::Bind(unbound)) => unbound,
-            other => return other,
-        };
-        // A call of a point around this one is bound there, and a call that
-        // is bound already and still stands nowhere is its own error.
-        if ctx.binds_first(unbound.call) || !ctx.point_binds(unbound.call) {
-            return Err(ElabError::Bind(unbound));
-        }
-        ctx.rewind(checkpoint);
-        ctx.changes_back(changes);
-        for (node, term, origin) in waiting {
-            if let Some(term) = term {
-                ctx.cx_mut().store_mut().overwrite(node, term, origin);
-            }
-        }
-        ctx.bind_first(unbound.call);
-    }
 }
 
 /// One reading of a point: the operators and the calls known to be no term
@@ -200,9 +160,25 @@ fn once(
     found.retain(|expr| {
         !matches!(
             ctx.in_front(*expr),
-            Some(InFront::Operator(_) | InFront::Part(..))
+            Some(InFront::Operator(_) | InFront::Part(..) | InFront::Block(..))
         )
     });
+    // A name or a call that runs before a block, a `match` or a loop bound
+    // in front is bound in front before it, so that it reads what was there
+    // before the construct ran (`lang.md` 2.7). Any other is read where it
+    // stands.
+    let mut later = false;
+    let mut kept: Vec<ExprId> = Vec::with_capacity(found.len());
+    for expr in found.into_iter().rev() {
+        if is_nested(ast, expr) {
+            later = true;
+        } else if is_read(ctx, ast, expr) && !later {
+            continue;
+        }
+        kept.push(expr);
+    }
+    kept.reverse();
+    let mut found = kept;
     // The call the statement binds itself is in code where it stands.
     let own = own.filter(|own| is_a_call(ast, *own));
     found.retain(|expr| Some(*expr) != own);
@@ -422,6 +398,11 @@ fn operators(ctx: &mut Ctx, ast: &Ast, expr: ExprId, actions: Walk, found: &mut 
             operators(ctx, ast, rhs, actions, found);
             found.push(expr);
         }
+        // A name read where the statement runs, which a construct after it
+        // may change.
+        Expr::Name(_) if actions == Walk::Actions && runs_here(ctx, ast, expr) => {
+            found.push(expr);
+        }
         Expr::Call { head, args } => {
             operators(ctx, ast, head, actions, found);
             let keys = key_names(ctx, ast, expr);
@@ -438,7 +419,9 @@ fn operators(ctx: &mut Ctx, ast: &Ast, expr: ExprId, actions: Walk, found: &mut 
             }
             let binds = match actions {
                 Walk::Operators => false,
-                Walk::Actions => ctx.binds_first(expr) || calls_an_action(ctx, ast, expr),
+                // A constructor builds a value of what it is given, and reads
+                // nothing of its own.
+                Walk::Actions => !matches!(ast.expr(head), Expr::Ctor(_)),
                 Walk::Calls => true,
             };
             if binds {
@@ -455,7 +438,10 @@ fn operators(ctx: &mut Ctx, ast: &Ast, expr: ExprId, actions: Walk, found: &mut 
             stmts,
             tail: Some(tail),
         } if stmts.is_empty() => operators(ctx, ast, tail, actions, found),
-        Expr::Match { scrutinee, .. } => operators(ctx, ast, scrutinee, actions, found),
+        Expr::Match { scrutinee, .. } => {
+            operators(ctx, ast, scrutinee, actions, found);
+            nested_part(ctx, expr, actions, found);
+        }
         Expr::Loop(id) => {
             // The first values of the state stand outside the loop, so they
             // belong to the statement the loop stands in (`lang.md` 2.14).
@@ -466,9 +452,64 @@ fn operators(ctx: &mut Ctx, ast: &Ast, expr: ExprId, actions: Walk, found: &mut 
                     }
                 }
             }
+            nested_part(ctx, expr, actions, found);
         }
+        Expr::Block { .. } => nested_part(ctx, expr, actions, found),
         _ => {}
     }
+}
+
+/// A block with statements, a `match` or a loop, which a point binds in
+/// front of its statement once it is found to need it (`lang.md` 2.7): every
+/// one is the point's own, and one found so is bound.
+fn nested_part(ctx: &Ctx, expr: ExprId, actions: Walk, found: &mut Vec<ExprId>) {
+    let listed = match actions {
+        Walk::Operators => false,
+        Walk::Actions => ctx.binds_first(expr),
+        Walk::Calls => true,
+    };
+    if listed {
+        found.push(expr);
+    }
+}
+
+/// A block with statements, a `match` or a loop.
+pub(crate) fn is_nested(ast: &Ast, expr: ExprId) -> bool {
+    match ast.expr(expr) {
+        Expr::Block { stmts, .. } => !stmts.is_empty(),
+        Expr::Match { .. } | Expr::Loop(_) => true,
+        _ => false,
+    }
+}
+
+/// Whether a part of a point only reads: a name, or a call that the point
+/// does not have to bind. It is bound in front only before a construct that
+/// is.
+fn is_read(ctx: &mut Ctx, ast: &Ast, expr: ExprId) -> bool {
+    // A read through an address takes the access to the cell, and is bound
+    // as an operator is.
+    if crate::memory::binds(ctx, expr) {
+        return false;
+    }
+    match *ast.expr(expr) {
+        Expr::Name(_) => true,
+        Expr::Call { .. } => !ctx.binds_first(expr) && !calls_an_action(ctx, ast, expr),
+        _ => false,
+    }
+}
+
+/// Whether a name is a local of the program in scope: a read of it runs.
+fn runs_here(ctx: &Ctx, ast: &Ast, expr: ExprId) -> bool {
+    let Expr::Name(name) = *ast.expr(expr) else {
+        return false;
+    };
+    ctx.lookup_local(name.sym)
+        .and_then(|at| ctx.local(at))
+        .is_some_and(|local| {
+            local.kind.binds()
+                && local.in_program
+                && local.mark != Some(lus_core::ids::Mark::Erased)
+        })
 }
 
 /// What a path that names a cell in memory runs before the cell is reached:
@@ -513,6 +554,20 @@ fn bindings(
         return crate::memory::bind(ctx, first, &whole, &mut |ctx| {
             let floor = ctx.request_floor();
             crate::tokens::settle_statement(ctx, floor)?;
+            bindings(ctx, at, rest, (names, root), expected, body)
+        });
+    }
+    // A construct bound in front gives its value, and binds what it changed
+    // and the tokens it leaves after it (`lang.md` 2.7).
+    if is_nested(at.0, first) {
+        return crate::block::bound_in_front(ctx, first, &mut |ctx| {
+            let floor = ctx.request_floor();
+            crate::tokens::settle_statement(ctx, floor)?;
+            bindings(ctx, at, rest, (names, root), expected, body)
+        });
+    }
+    if is_read(ctx, at.0, first) {
+        return crate::block::read_in_front(ctx, first, &mut |ctx| {
             bindings(ctx, at, rest, (names, root), expected, body)
         });
     }

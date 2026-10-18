@@ -1686,7 +1686,9 @@ control never gets past it, and the tokens its branches took are owed to no
 one. A token that one branch leaves and another does not is LUS4023. Where the branches leave an access
 with different contents and the scrutinee is a variable, the content after
 the `match` is the `match` of the scrutinee over what each branch left, so a
-later `match` on the same scrutinee reads it back. Where the scrutinee is
+later `match` on the same scrutinee reads it back. Where every branch left
+the cell full, the content is `.Init` of the `match` of the values they left,
+so the cell is known to be full after it. Where the scrutinee is
 not a variable, nothing after the `match` names it: the content is an erased
 field of the value of the branch, which the type of the access names. A
 content that names what only a branch has does not leave it: "give it in the
@@ -1874,6 +1876,22 @@ So an action may be an argument, the head of a path or the scrutinee of a
 };                                       // the Heap is back, and the access and the Alloc of cell are in scope
 mut cell.deref = 7;
 ```
+
+**A block, a `match` or a `loop` inside an expression** that changes a local
+from outside it, uses a token from outside it, or gives a new value is bound
+in front of its statement the same way, in the order the statement runs, as
+the `match` of one branch that a block is (section 2.6). What it changed and
+the tokens it leaves are bound after it, and the parts of the statement
+written before it, a name or a call, are bound before it, so they read what
+was there before it ran:
+
+```
+exit(status = match c == 1 { .Yes { puts(text = "a"); 1 } .No { 2 } });   // the Host goes through the match
+y: u64 = x ^ { mut x = a; x };          // reads x before the block writes it, and the block after
+```
+
+Any other such construct, one that only computes from what is in scope, stays
+where it stands.
 
 A binding or a statement that computes a closed value of class `1` or `*`
 writes `const` (section 2.15): `seed = const crc_step(crc = 255);`. A value

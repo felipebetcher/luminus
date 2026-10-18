@@ -145,13 +145,26 @@ fn check_form(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
             check_against(ctx, term, &found, expected, origin)
         }
         Expr::Call { head, args } => call::check_call(ctx, expr, head, args, expected),
+        Expr::Block { stmts, tail } if !stmts.is_empty() => {
+            let made = block::nested(ctx, expr, Some(expected), &mut |ctx| {
+                let term = block::check_block(ctx, expr, stmts, tail, expected)?;
+                Ok((term, expected.clone()))
+            });
+            Ok(made?.0)
+        }
         Expr::Block { stmts, tail } => block::check_block(ctx, expr, stmts, tail, expected),
         Expr::Lambda { params, body } => lambda::check_lambda(ctx, expr, params, body, expected),
         Expr::Tuple(elems) => tuple::check_tuple(ctx, expr, elems, expected),
         Expr::Match {
             scrutinee,
             branches,
-        } => matching::check_match(ctx, expr, scrutinee, branches, expected),
+        } => {
+            let made = block::nested(ctx, expr, Some(expected), &mut |ctx| {
+                let term = matching::check_match(ctx, expr, scrutinee, branches, expected)?;
+                Ok((term, expected.clone()))
+            });
+            Ok(made?.0)
+        }
         // Each form knows the expected type, because an
         // operator against `u64` and a `loop` whose result type comes from
         // its place both need it (`lang.md` 2.8 and 2.11).
@@ -165,7 +178,13 @@ fn check_form(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
             let origin = ctx.origin_of_expr(expr);
             check_against(ctx, term, &found, expected, origin)
         }
-        Expr::Loop(id) => loops::check_loop(ctx, expr, id, expected),
+        Expr::Loop(id) => {
+            let made = block::nested(ctx, expr, Some(expected), &mut |ctx| {
+                let term = loops::check_loop(ctx, expr, id, expected)?;
+                Ok((term, expected.clone()))
+            });
+            Ok(made?.0)
+        }
         Expr::TupleType(binders) => tuple::check_tuple_type(ctx, expr, binders, expected),
         // `const Type` is `Type` (`lang.md` 2.15), and is inferred as it is.
         Expr::Const(inner) if !matches!(ctx.expr(inner), Expr::Type) => {
@@ -662,6 +681,11 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
         Expr::SelfFn => infer_self(ctx, expr, false),
         Expr::SelfType => infer_self(ctx, expr, true),
         Expr::Call { head, args } => call::infer_call(ctx, expr, head, args),
+        Expr::Block { stmts, tail } if !stmts.is_empty() => {
+            block::nested(ctx, expr, None, &mut |ctx| {
+                block::infer_block(ctx, expr, stmts, tail)
+            })
+        }
         Expr::Block { stmts, tail } => block::infer_block(ctx, expr, stmts, tail),
         Expr::Function(id) => function::infer_function(ctx, expr, id, SelfAs::Local),
         Expr::TupleType(binders) => tuple::infer_tuple_type(ctx, expr, binders),
@@ -669,7 +693,9 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
         Expr::Match {
             scrutinee,
             branches,
-        } => matching::infer_match(ctx, expr, scrutinee, branches),
+        } => block::nested(ctx, expr, None, &mut |ctx| {
+            matching::infer_match(ctx, expr, scrutinee, branches)
+        }),
         Expr::Ctor(name) => Err(names::nothing_gives_its_type(ctx, name)),
         // A mark before `Type`, `type`, `function` or a tuple type is part of
         // that type; anywhere else it stands inside a larger type, since the
@@ -723,7 +749,9 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
         // Operators and loops are handled by their dedicated modules.
         Expr::Binary { .. } => operator::binary(ctx, expr, None),
         Expr::Str(_) => operator::string(ctx, expr, None),
-        Expr::Loop(id) => loops::infer_loop(ctx, expr, id),
+        Expr::Loop(id) => {
+            block::nested(ctx, expr, None, &mut |ctx| loops::infer_loop(ctx, expr, id))
+        }
         // A file the parser could not read is not checked, so nothing reaches
         // this; it is here so that no input can make the checker panic.
         Expr::Error => Err(ElabError::not_built_yet(

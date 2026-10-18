@@ -1034,7 +1034,11 @@ fn value_of_definition(
         found = Some(ty);
         Ok(term)
     };
-    let term = crate::hoist::point(ctx, &[value], None, goal.as_ref(), &mut body)?;
+    // The value is a statement of its own: what its point binds in front is
+    // bound by its retry (`lang.md` 2.2, 2.7).
+    let term = crate::moves::statement(ctx, goal.as_ref(), &mut |ctx| {
+        crate::hoist::point(ctx, &[value], None, goal.as_ref(), &mut body)
+    })?;
     let Some(ty) = found else {
         return Err(ElabError::Core(lus_core::error::CoreError::BadId));
     };

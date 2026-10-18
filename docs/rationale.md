@@ -331,6 +331,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A call that is no term is bound in front of its statement.** It never reduces and its result is a new value (1.3), so it cannot stay inside a term. Binding it first, left to right, is what an operator already does (2.12), and lets an action stand as an argument or a scrutinee.
 
+**A block, a `match` or a loop inside an expression is bound in front of its statement when it has to be.** It is the rule of a call that is no term: what it changes, the tokens it uses and the new value it gives would otherwise stand inside a term, where no binding can carry them on. A construct that only computes stays where it is, so the term of a pure expression does not change. The parts before it are bound before it, which keeps the order of the text. Rejected: binding every construct in front, which turns every `match` on a value into a statement; a pass that rewrites the syntax first, which has no type to give a literal in the construct (2.11); refusing it, which was the state of the compiler and no rule.
+
 **A token leaves a block at an address in scope outside it, or in its value.** A block is a branch with one path (2.6). A token left with nowhere to go is a value used once that nothing used: the leak of an `Alloc` is the usage error.
 
 ### 2.8 Termination

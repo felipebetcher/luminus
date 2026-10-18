@@ -340,14 +340,10 @@ fn loop_pass(
                     ty: at_firsts,
                     ty_term: let_ty,
                     value,
-                    // A first value held `tracked` holds its tokens as the state
-                    // does (`lang.md` 2.4), and one of a state declared `0` is
-                    // erased as the state is (`lang.md` 1.2).
-                    written: match written {
-                        Written::Tracked => Written::Tracked,
-                        Written::Ghost => Written::Ghost,
-                        _ => Written::None,
-                    },
+                    // The first value is held as the state is: `tracked`
+                    // holds its tokens (`lang.md` 2.4), `0` erases it, and `1`
+                    // counts it once (`lang.md` 1.2 and 2.14).
+                    written,
                 };
                 // A loop is a runtime callee wherever it stands: a state that runs
                 // is named at every `self`, and a state of class `0` is found or
