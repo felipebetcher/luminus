@@ -6,6 +6,6 @@ error[LUS5001]: recursion is not structural
    = call: odd(n)
    = name: odd
    = argument: n
-note: write a `fuel` or a `loop`
+note: a cycle of forward declarations writes its fuel: `fuel: Acc(Lt, m) = wf_nat()` on each function, and `fuel = fuel.below(_)` at each call inside the cycle
   --> compiler/tests/check/fail/a_cycle_whose_call_does_not_go_down/main.lus:12:21
 1 error

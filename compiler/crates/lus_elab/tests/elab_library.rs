@@ -37,6 +37,44 @@ fn a_term_inside_a_list_is_shown_under_the_names_around_it() {
     assert!(text.contains("= argument: f\n"), "{text}");
 }
 
+// ---- termination ---------------------------------------------------------------
+
+/// A measure is inferred for one function or one loop, and not across a
+/// cycle of forward declarations: the cycle writes its fuel, and the note
+/// says how (`lang.md` 2.14). The same recursion through `self` infers it.
+#[test]
+fn a_cycle_of_forward_declarations_writes_its_fuel() {
+    let text = refused(
+        &["LUS5001"],
+        "down: function (n: u64) -> u64;\n\
+         up = function (n: u64) -> u64 {\n\
+         \x20   match n == 0 { .Yes { 0 } .No { down(n = n - 1) } }\n\
+         };\n\
+         down = function (n: u64) -> u64 {\n\
+         \x20   match n == 0 { .Yes { 0 } .No { up(n = n - 1) } }\n\
+         };\n",
+    );
+    assert!(
+        text.contains("a cycle of forward declarations writes its fuel"),
+        "{text}"
+    );
+    accepted(
+        "down: function (n: u64, fuel: Acc(Lt, nat(n)) = wf_nat()) -> u64;\n\
+         up = function (n: u64, fuel: Acc(Lt, nat(n)) = wf_nat()) -> u64 {\n\
+         \x20   match n == 0 { .Yes { 0 } .No { down(n = n - 1, fuel = fuel.below(_)) } }\n\
+         };\n\
+         down = function (n: u64, fuel: Acc(Lt, nat(n)) = wf_nat()) -> u64 {\n\
+         \x20   match n == 0 { .Yes { 0 } .No { up(n = n - 1, fuel = fuel.below(_)) } }\n\
+         };\n\
+         start = function (n: u64) -> u64 { up(n) };\n",
+    );
+    accepted(
+        "up = function (n: u64) -> u64 {\n\
+         \x20   match n == 0 { .Yes { 0 } .No { self(n = n - 1) } }\n\
+         };\n",
+    );
+}
+
 // ---- `as` --------------------------------------------------------------------
 
 /// A path on the name of an `as` reads that field of the value the name
