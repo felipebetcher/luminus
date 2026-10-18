@@ -98,7 +98,7 @@ Section device.
       with "[]") as "H".
     { iIntros (ns ??). by iPureIntro. }
     iApply (freezes_wand with "H"). iIntros (ws) "(%ns & -> & %Hns & %Hlen)".
-    destruct (pl ns Hns Hlen) as [v (_ & _ & Hrep & _)].
+    destruct (pl ns Hns Hlen) as [v (_ & _ & _ & Hrep & _)].
     iApply ("Post" $! v with "[] [//]"). iApply Hrep. apply numbers_held.
   Qed.
 

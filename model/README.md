@@ -61,10 +61,10 @@ extern:
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
 | `device.lus` | 5 | 1 | | 4 | 4 | | |
 | `effects.lus` | 6 | 2 | | 4 | 4 | | |
-| `bytes.lus` | 29 | 7 | | 22 | 16 | 1 | 5 |
+| `bytes.lus` | 29 | 7 | | 22 | 19 | 3 | |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
 | `prelude.lus` | 6 | 6 | | | | | |
-| all | 247 | 70 | 3 | 174 | 163 | 6 | 5 |
+| all | 247 | 70 | 3 | 174 | 166 | 8 | |
 
 Three laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -120,12 +120,39 @@ Each of these is an extern whose lemma asks more, or gives less.
     machine it is `False`. The model's `Valid` asks a filled value, so
     `from_to_bytes` holds there only of a filled `item`.
 
-  The two others are not refuted, and the model does not reach them: a
-  record with a field of no cell that is an array of cells of no size
-  keeps an erased level, which bytes do not hold (`Array(Array(u8, 0),
-  2)`: `[.Uninit; 2]` and `[.Init([]); 2]` differ only there); and the
-  pieces of an erased address with no bound at `Ref(T)` by the first case
-  of the bound, which `lang.md` 3.5 already says no program reaches.
+  The others are not refuted, and the model does not reach them. A record
+  with a field of no cell that is an array of cells of no size keeps an
+  erased level, which bytes do not hold. A type of no cell that is not
+  fixed has values that no bytes tell apart (`Array(Array(u8, 0), 2)`:
+  `[.Uninit; 2]` and `[.Init([]); 2]` differ only in their erased part),
+  so the reading asks a type of no cell to be fixed, and `from_bytes` is
+  then the one filled value the bytes give. And the pieces of an erased
+  address with no bound at `Ref(T)` by the first case of the bound, which
+  `lang.md` 3.5 already says no program reaches.
+- **`as_uninit` of `bytes.lus`** is proved at a type that keeps no erased
+  level, and is false in the model at a type that keeps one
+  (`as_uninit_false`). Take the whole access to an empty `(a: 0 Atom, y:
+  u8)` and cut it: the shell holds the whole level of the record on the
+  cell of `y`, which is at offset 0. `as_bytes` takes `y` to one byte
+  `.Uninit`, and `as_uninit` at the record makes of it an empty record
+  again, whose access holds that whole level too. Two whole parts of one
+  level are `False`. In the library the shell is at `at` and the new cell
+  at `value_at(bytes_of(at_field(at, y)))`, two terms, so the library
+  derives nothing false; in the model they are one address. The bytes of a
+  cell hold no erased level, so no reading of `Access` at an array of
+  `Byte` gives back what a record keeps. `as_uninit` holds as written where
+  `T` has no field that is erased, nor an array of cells of no size, in a
+  record at any depth.
+- **`freeze_bytes` of `bytes.lus`** asks that the words of its cells are
+  bytes: poison, a number below 256 or a piece of an address
+  (`byte_word`). It takes the access with its words (`access_words`,
+  which any access is: `access_words_access`). The cells of the machine
+  still hold words, and an empty cell holds a word that its access does
+  not name. The atomic cell `int` holds a whole word, `as_bytes` takes the
+  access to it holding `1000` to one byte `.Uninit` over that word, and
+  `FreezeOp` has no step on it. When a cell holds a byte only (step 7 of
+  "Bytes"), every word in a cell is a byte, and the premise is true of
+  every access.
 
 ### `memory.lus`
 
@@ -357,40 +384,55 @@ Names of `bytes.lus`: `Byte` (`byte_ty`), `piece` (`Piece`, which names
 an address and no type), `to_bytes` (`ty_bytes`, as contents by
 `byte_contents`), `Unaligned` (`unaligned`), `Valid` (`valid_bytes`),
 `from_bytes` (`from_bytes`), `Kept` (`kept_bytes`). `Aligned` of
-`memory.lus` is `aligned`. A function that gives the bits it is given is no step: its
-lemma says that the words of what it takes are the words of what it
+`memory.lus` is `aligned`. The definitions `content_bytes` and
+`contents(numbers(values))` of `bytes.lus` are `content_byte_contents` and
+`number_contents`. A function that gives the bits it is given is no step:
+its lemma says that the words of what it takes are the words of what it
 gives, and `bytes_of`, `value_at`, `pack` and `unpack` are the identity.
 
-| Extern | Kind | Lemma | File | Statement |
-|---|---|---|---|---|
-| `number` | instruction | `number` | `std/bytes.v` | same |
-| `value` | instruction | `value`, `NumOp` | `std/bytes.v` | same |
-| `value_number` | fact | `value_number` | `std/bytes.v` | same |
-| `bytes_len` | fact | `bytes_len` | `std/bytes.v` | same |
-| `bytes_of`, `value_at` | instruction | `bytes_of_spec`, `value_at_spec` | `std/bytes.v` | same |
-| `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address` | fact | the same names | `std/bytes.v` | same |
-| `unaligned_size`, `unaligned_align` | fact | the same names | `std/bytes.v` | same |
-| `pack`, `unpack` | instruction | `pack_spec`, `unpack_spec` | `std/bytes.v` | same |
-| `unpack_pack`, `pack_unpack` | fact | the same names | `std/bytes.v` | same |
-| `as_full_bytes` | move | `as_full_bytes` | `std/bytes.v` | same |
-| `as_value` | move | `as_value` | `std/bytes.v` | less |
-| `from_to_bytes`, `as_bytes`, `as_uninit` | fact, move | | | none |
-| `copy_bytes`, `freeze_bytes` | call to C, instruction | | | none |
+| Extern | Kind | Lemma | File | Statement | Not used |
+|---|---|---|---|---|---|
+| `number` | instruction | `number` | `std/bytes.v` | same | |
+| `value` | instruction | `value`, `NumOp` | `std/bytes.v` | same | |
+| `value_number` | fact | `value_number` | `std/bytes.v` | same | |
+| `bytes_len` | fact | `bytes_len` | `std/bytes.v` | same | |
+| `bytes_of`, `value_at` | instruction | `bytes_of_spec`, `value_at_spec` | `std/bytes.v` | same | |
+| `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address` | fact | the same names | `std/bytes.v` | same | |
+| `unaligned_size`, `unaligned_align` | fact | the same names | `std/bytes.v` | same | |
+| `pack`, `unpack` | instruction | `pack_spec`, `unpack_spec` | `std/bytes.v` | same | |
+| `unpack_pack`, `pack_unpack` | fact | the same names | `std/bytes.v` | same | |
+| `as_full_bytes` | move | `as_full_bytes` | `std/bytes.v` | same | |
+| `as_value` | move | `as_value` | `std/bytes.v` | less | `aligned` |
+| `from_to_bytes` | fact | `from_to_bytes` | `std/bytes.v` | same | |
+| `as_bytes` | move | `as_bytes` | `std/bytes.v` | same | |
+| `as_uninit` | move | `as_uninit`; as written, `as_uninit_false` | `std/bytes.v` | less | `aligned` |
+| `copy_bytes` | call to C | `copy_bytes`, over `copy_spec` | `std/bytes.v` | same | |
+| `freeze_bytes` | instruction | `freeze_bytes`, over `freeze_cells_spec` | `std/bytes.v` | less | |
 
 `bytes_len` is stated of any value of the type, an erased one too: a
 value of a type is well formed (`ty_wf`), and the bytes of a well formed
 value are as many as the cells of its type (`ty_wf_bytes`).
 
 `Valid(T, bytes)` is `valid_bytes T bs`: a value `v` with the proof that
-it is filled, that each byte it defines is in `bs` (a byte it leaves free
-is any content), that any words holding `bs` are its words at any part,
-and that `T` keeps no erased level. `from_bytes` is that `v`. `Kept(T,
-bytes, part)` is `kept_bytes T bs q`: `q` is 1, or for every `valid` the
-bytes of `from_bytes(valid)`, with `.Uninit` where it leaves a byte free,
-are `bs`. Its three rules of `lang.md` 3.5 hold of it. At `Ref(T)` it
-compares pieces, and a piece carries no type, so the pieces of a `Ref(U)`
-are the pieces of the same address at `Ref(T)`: what `Valid` asks there is
-the bound, `fits_at (ty_size T)`.
+it is well formed and filled, that each byte it defines is in `bs` (a
+byte it leaves free is any content), that any words holding `bs` are its
+words at any part, that `T` keeps no erased level, and that `T` is fixed
+where it takes no cell. The last two say that no bytes give an erased
+field. `from_bytes` is that `v`. `Kept(T, bytes, part)` is `kept_bytes T
+bs q`: `q` is 1, or for every `valid` the bytes of `from_bytes(valid)`,
+with `.Uninit` where it leaves a byte free, are `bs`. Its three rules of
+`lang.md` 3.5 hold of it. At `Ref(T)` it compares pieces, and a piece
+carries no type, so the pieces of a `Ref(U)` are the pieces of the same
+address at `Ref(T)`: what `Valid` asks there is the bound, `fits_at
+(ty_size T)`.
+
+Two laws of `type` serve these lemmas, each proved at the eight
+constructors. `ty_rep_bytes`: the words of any value hold the bytes it
+defines, filled or not. `ty_bytes_known`: two filled, well formed values
+of a type that keeps no erased level, and that is fixed where it takes no
+cell, are one where each byte the first defines is that byte of the
+second. So `from_to_bytes` holds: `item` is well formed, as every value of
+its type is, and each byte that `from_bytes` defines is a byte of `item`.
 
 `as_full_bytes` is an entailment at any part. A filled value marks the
 bytes it defines full and the bytes it leaves free empty, padding among
@@ -399,6 +441,29 @@ them, and its words hold its bytes: `ty_filled_fill` and
 part 1, which sets the marks, and below it an entailment where `Kept`
 says the marks are already the value's. `aligned` is not used: an access
 carries no alignment yet. The row is "less" for the reading of `Valid`: see
+"Where a statement of the library is not proved as written".
+
+`as_bytes` and `as_uninit` take the whole access. An empty cell is
+`.Uninit` and its bytes `[.Uninit; size(T)]`: the marks differ, so each is
+an update at part 1, which sets them. `as_bytes` holds of any content: the
+words hold the bytes (`ty_rep_bytes`), and the erased levels and the tokens
+of the content are dropped, since bytes hold none. `as_uninit` asks that
+`T` keeps no erased level: an empty cell of `T` then has none, and the
+bytes give it. At a type that keeps one it is false: see "Where a
+statement of the library is not proved as written".
+
+`copy_bytes` is `copy` of `machine.v`, a load and a store for each cell,
+whatever it holds, poison and pieces too (`copy_spec`). The target takes
+the words of the source, and its marks become the source's: an update at
+part 1. Two runs of bytes keep no erased level. `count` is a word of the
+program, a `u64`, and `same` makes it `n`.
+
+`freeze_bytes` is `freeze_cells`: for each cell a load, a `FreezeOp` and a
+store (`freeze_cells_spec`, over `freeze_spec` of `wide.v`). It gives the
+numbers `values`, each below 256, `long`, `stays`, and the whole access to
+`contents(numbers(values))`, whose marks are all full. A list is no word,
+so `values` is in the logic only, and the program gives the unit. The row
+is "less": the lemma asks that the words of the cells are bytes, see
 "Where a statement of the library is not proved as written".
 
 

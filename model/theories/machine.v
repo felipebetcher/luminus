@@ -428,6 +428,18 @@ Section cells.
     by apply cmra_update_exclusive.
   Qed.
 
+  (** The whole of a level is held once. *)
+  Lemma frame_excl c k x1 x2 : frame c k 1 x1 -∗ frame c k 1 x2 -∗ False.
+  Proof.
+    iIntros "(%base & %n & %γ & %γc & %γt & #Hm & H1) H2".
+    iDestruct "H2" as "(% & % & % & % & % & Hm' & H2)".
+    iDestruct (meta_agree with "Hm Hm'") as %[= <- <- <- <- <-].
+    iCombine "H1 H2" gives %Hv. iPureIntro. revert Hv.
+    rewrite /level discrete_fun_singleton_op discrete_fun_singleton_valid
+      -Some_op Some_valid.
+    intros [Hq _]%frac_agree_op_valid. by apply (Qp.not_add_le_l 1 1).
+  Qed.
+
   Lemma tower_nil c q o : tower c q o [] ⊣⊢ True.
   Proof. by rewrite /tower big_sepL_nil bi.True_emp. Qed.
 
