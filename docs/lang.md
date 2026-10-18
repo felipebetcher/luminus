@@ -3091,6 +3091,13 @@ fit its integer type is an error (LUS2015). No integer type is the default:
 a literal that nothing gives a type is LUS2002, "cannot infer". A literal is a
 value form (section 2.15), so it never needs `const`.
 
+Where the sign or the width of the expected integer type is a key of the
+definition (section 2.15), the literal is one literal for each value of that
+key: it stands as a `match` on the key, which each copy decides, so each copy
+holds one immediate. It has to fit each integer type the keys can give, or it
+is LUS2015 at the first it does not fit: `0` fits `Integer(sign, width)`, and
+`300` does not fit `Integer(.Unsigned, width)`, since `width` can be `.W8`.
+
 `-` right before a number, where an operand starts, is part of the literal:
 `-1`. A negative literal is an `Int` or a value of a signed type. Where an
 unsigned type is expected it does not fit (LUS2015), and where a `Nat` is

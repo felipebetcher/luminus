@@ -517,6 +517,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **No integer type is the default.** What you read is what runs, and a width nobody wrote is not read. So a literal that nothing gives a type is "cannot infer", and a constant at the top level writes its type: `limit: u64 = const { 4000 + 96 };`. Rejected: a default width for a literal.
 
+**A literal at a key's sign or width is one literal per copy.** A function over every integer type, `zero(sign, width)`, has to write its first value somewhere, and a key is a constructor in each copy, so the literal is an immediate there and costs nothing. It is checked against every type the keys can give: a key takes few values, two signs and four widths, and the literal then fits every copy any caller makes, which is what "the checker verified it" means. C++ checks a template at each instantiation, so a wrong one fails at the call far from the literal; Rust has no literal of a generic integer type, and a program goes through a trait. Rejected: a range goal of 3.1 over `range_low(sign, width)`, which 3.1 reads as one unknown and cannot decide; a check at each copy, which reports at a caller; and the program writing the `match` on the key itself, eight branches for one zero.
+
 **`Nat` is kept in binary by the checker.** Decided arithmetic needs it, and `pow2(64)` computes to a literal and is not an extern.
 
 **One integer type for each width and sign, and no implicit conversion.** Bytes need `u8`. C's promotions are a known source of bugs, and Zig, Rust, Austral and Verus have none (2.12).
