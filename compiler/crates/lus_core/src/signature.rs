@@ -220,6 +220,9 @@ pub struct Builtins {
     /// `Objective` of the prelude, which says that a type does not depend
     /// on what a thread has seen (`lang.md` 3.8).
     pub objective: Option<GlobalId>,
+    /// `NoMask` of the prelude, which says that a type mentions no `Mask`,
+    /// `RootMask`, `Above` or `Opened` (`lang.md` 4.8).
+    pub no_mask: Option<GlobalId>,
     /// `depth` of the prelude, the largest bound of a `Mask` a type reaches
     /// (`lang.md` 3.6).
     pub depth: Option<GlobalId>,
@@ -241,6 +244,11 @@ pub struct Builtins {
     /// `static` of `memory.lus`, which makes a cell of static memory as the
     /// value of a definition at the top level (`lang.md` 2.2 and 2.15).
     pub static_cell: Option<GlobalId>,
+    /// `checker_heap` of `memory.lus`, which gives the `Heap` of the
+    /// checker's memory (`lang.md` 2.15).
+    pub checker_heap: Option<GlobalId>,
+    /// `close_checker_heap` of `memory.lus`, which takes it back.
+    pub close_checker_heap: Option<GlobalId>,
     /// `Thread` of `threads.lus`, the handle of a thread: one word, the
     /// address of the block of the thread (`lang.md` section 5).
     pub thread: Option<GlobalId>,

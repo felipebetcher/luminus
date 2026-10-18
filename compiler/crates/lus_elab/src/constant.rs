@@ -853,7 +853,14 @@ pub fn closed_computations(
     // the checker made for an operator stands where its value does.
     let mut origin = first.origin;
     let mut at = first.term;
-    while let Some(Term::Let(id)) = ctx.cx().store().term(at)
+    // A loop is named by the loop, and not by its first start value, which
+    // the checker binds before the loop is called (`lang.md` 2.15).
+    let named_by_loop = loop_called_at_the_end(ctx, at);
+    if let Some(found) = named_by_loop {
+        origin = found;
+    }
+    while named_by_loop.is_none()
+        && let Some(Term::Let(id)) = ctx.cx().store().term(at)
         && let Some(data) = ctx.cx().store().let_data(id)
     {
         at = data.value;
@@ -889,6 +896,23 @@ pub fn closed_computations(
         )
         .with_data("term", Data::str(text)),
     ))
+}
+
+/// Where the loop stands that a closed computation is a call of, through the
+/// bindings of its start values in front of it, when it is one.
+fn loop_called_at_the_end(ctx: &Ctx, term: TermId) -> Option<Origin> {
+    let store = ctx.cx().store();
+    let mut at = term;
+    for _ in 0..lus_core::error::MAX_DEPTH {
+        match store.term(at)? {
+            Term::Let(id) => at = store.let_data(id)?.body,
+            Term::App(fun, _) if matches!(store.term(fun), Some(Term::Fix(_))) => {
+                return store.origin(fun).filter(|origin| !origin.is_checker());
+            }
+            _ => return None,
+        }
+    }
+    None
 }
 
 /// The text of the source at a place, on one line.

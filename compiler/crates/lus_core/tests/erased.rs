@@ -8,7 +8,7 @@
 //! A definition runs or is erased by the class of its type (`lang.md` 1.2):
 //! `Heap` is declared `1 Type`, `u64` is declared `* Type` and `Fact` is
 //! declared `0 Type`, so a result of `Fact` is erased, a result of `Heap` or
-//! `u64` runs, and a bare `T` with `T: Type` is tried in runtime mode.
+//! `u64` runs, and so does a bare `T` with `T: Type`, which counts as `1`.
 //!
 //! "No size" is the driver's answer (lang.md 3.3), so the fixture gives one:
 //! `Heap` is a token with no size, and every other type has one.
@@ -176,13 +176,8 @@ struct Setup {
     /// result. `x` has a size, so it is erased, and the `u64` it takes stands
     /// at origin 10.
     fact: GlobalId,
-    /// `extern other: function (x: u64) -> Fact;`, a second one. Its `u64`
-    /// stands at origin 11.
-    other: GlobalId,
     /// `extern hold: function (n: u64, h: Heap) -> Heap;`
     hold: GlobalId,
-    /// `extern hold_num: function (n: u64, h: Heap) -> u64;`
-    hold_num: GlobalId,
     /// `extern hold_any: function (T: 0 Type, n: u64, x: T) -> T;`, whose
     /// result is of the class of `T`.
     hold_any: GlobalId,
@@ -220,10 +215,6 @@ impl Setup {
         let x = b.written(Written::None, "x", taken);
         let ty = b.pi(&[x], fact_ty);
         let fact = b.declare("fact", ty);
-        let taken = global_at(&mut b, num_id, 11);
-        let x = b.written(Written::None, "x", taken);
-        let ty = b.pi(&[x], fact_ty);
-        let other = b.declare("other", ty);
 
         let two = b.declare_type("Two", &[], &[]);
         let two_ty = b.type_con(two);
@@ -235,11 +226,6 @@ impl Setup {
         let h = b.written(Written::None, "h", heap);
         let ty = b.pi(&[n, h], heap);
         let hold = b.declare("hold", ty);
-
-        let n = b.written(Written::None, "n", num);
-        let h = b.written(Written::None, "h", heap);
-        let ty = b.pi(&[n, h], num);
-        let hold_num = b.declare("hold_num", ty);
 
         let sort = b.sort();
         let t = b.erased("T", sort);
@@ -277,9 +263,7 @@ impl Setup {
             fact_id,
             fact_ty,
             fact,
-            other,
             hold,
-            hold_num,
             hold_any,
             both,
             ghost,
@@ -903,17 +887,23 @@ fn a_zero_function_inside_a_curried_type_is_erased() {
 // ---- a result whose class is not known ---------------------------------------
 
 #[test]
-fn a_definition_of_unknown_result_that_mentions_an_erased_declaration_is_erased() {
+fn a_definition_of_unknown_result_runs_and_reports_a_mention_of_an_erased_declaration() {
     let mut s = Setup::new();
     // `lemma: function (T: Type, t: T) -> T = function (T, t) {
-    // hold_any(T, fact, t) }`.
+    // hold_any(T, fact, t) }`: a bare `T` counts as `1` (`lang.md` 1.2).
     let mention = global_at(&mut s.b, s.fact, 30);
     let lemma = s.tried("lemma", mention);
     let fact = s.fact;
     let mut run = Run::of(s);
     let answer = run.check(&[fact, lemma]);
-    assert!(run.erased(lemma));
-    assert!(errors_of(&answer, lemma).is_empty());
+    assert!(!run.erased(lemma));
+    let error = only(&answer, lemma);
+    assert_eq!(error.code, CheckCode::ErasedDefinitionAtRuntime);
+    assert_eq!(error.origin, Origin(30));
+    assert_eq!(
+        error.related,
+        vec![(Origin(10), "the parameter that has a size")]
+    );
 }
 
 #[test]
@@ -928,7 +918,7 @@ fn a_definition_of_unknown_result_that_uses_nothing_erased_runs() {
 }
 
 #[test]
-fn a_definition_of_unknown_result_that_matches_on_an_erased_value_is_erased() {
+fn a_definition_of_unknown_result_runs_and_reports_a_match_on_an_erased_value() {
     let mut s = Setup::new();
     // `peek: function (T: Type, t: T, d: 0 Two) -> T = function (T, t, d) {
     // match d { one => t, two(n) => t } }`.
@@ -967,8 +957,12 @@ fn a_definition_of_unknown_result_that_matches_on_an_erased_value_is_erased() {
     let peek = s.b.define("peek", ty, body);
     let mut run = Run::of(s);
     let answer = run.check(&[peek]);
-    assert!(run.erased(peek));
-    assert!(errors_of(&answer, peek).is_empty());
+    assert!(!run.erased(peek));
+    let codes: Vec<CheckCode> = errors_of(&answer, peek)
+        .iter()
+        .map(|error| error.code)
+        .collect();
+    assert_eq!(codes, vec![CheckCode::RuntimeMatchOnErased]);
 }
 
 #[test]
@@ -1009,32 +1003,30 @@ fn a_definition_that_runs_keeps_the_error_of_a_match_on_an_erased_value() {
     assert!(codes.contains(&CheckCode::RuntimeMatchOnErased));
 }
 
-// ---- the chain of an erased definition ---------------------------------------
+// ---- why an erased definition is erased ---------------------------------------
 
-/// `lemma`, tried and erased because it mentions `fact` at origin 30, and a
-/// runner that mentions the lemma at runtime at origin 40.
-fn chain(s: &mut Setup) -> (GlobalId, GlobalId) {
+/// `lemma: 0 function (T: Type, t: T) -> T`, whose type is written at origin
+/// 35, and a runner that mentions it at runtime at origin 40.
+fn lemma_and_runner(s: &mut Setup) -> (GlobalId, GlobalId) {
+    let sort = s.b.sort();
+    let t = s.b.erased("T", sort);
+    let carrier = s.b.var(0);
+    let x = s.b.written(Written::None, "t", carrier);
+    let result = s.b.var(1);
+    let ty = pi_of_at(&mut s.b, 35, &[t, x], result, PiClass::Zero);
     let mention = global_at(&mut s.b, s.fact, 30);
-    let lemma = s.tried("lemma", mention);
+    let call = s.hold_any_under(0, mention);
+    let body = s.tried_lam(call);
+    let lemma = s.b.define("lemma", ty, body);
     let mention = global_at(&mut s.b, lemma, 40);
     let runner = s.runner(mention);
     (lemma, runner)
 }
 
-/// What the chain of a mention of `lemma` at runtime has to say: where the
-/// lemma mentions the declaration, and where the declaration takes a value
-/// with a size.
-fn chain_related() -> Vec<(Origin, &'static str)> {
-    vec![
-        (Origin(30), "what makes it erased"),
-        (Origin(10), "the parameter that has a size"),
-    ]
-}
-
 #[test]
-fn a_mention_of_a_lemma_names_why_the_lemma_is_erased() {
+fn a_mention_of_a_zero_function_names_its_type() {
     let mut s = Setup::new();
-    let (lemma, runner) = chain(&mut s);
+    let (lemma, runner) = lemma_and_runner(&mut s);
     let fact = s.fact;
     let mut run = Run::of(s);
     let answer = run.check(&[fact, lemma, runner]);
@@ -1044,131 +1036,27 @@ fn a_mention_of_a_lemma_names_why_the_lemma_is_erased() {
     assert_eq!(error.code, CheckCode::ErasedDefinitionAtRuntime);
     assert_eq!(error.origin, Origin(40));
     assert_eq!(error.data, vec![("definition", Datum::Global(lemma))]);
-    assert_eq!(error.related, chain_related());
+    assert_eq!(error.related, vec![(Origin(35), "a `0 function`")]);
 }
 
 #[test]
-fn the_chain_reaches_a_lemma_of_another_group() {
+fn the_type_of_an_erased_definition_of_another_group_is_named() {
     let mut s = Setup::new();
-    let (lemma, runner) = chain(&mut s);
+    let (lemma, runner) = lemma_and_runner(&mut s);
     let fact = s.fact;
     let mut run = Run::of(s);
     // The groups as the driver gives them: callees first, each on its own.
     run.check(&[fact]);
     run.check(&[lemma]);
     let answer = run.check(&[runner]);
-    assert_eq!(only(&answer, runner).related, chain_related());
-}
-
-#[test]
-fn a_definition_that_only_mentions_a_lemma_is_erased_too() {
-    let mut s = Setup::new();
-    let (lemma, _) = chain(&mut s);
-    let mention = global_at(&mut s.b, lemma, 50);
-    let also = s.tried("also", mention);
-    let fact = s.fact;
-    let mut run = Run::of(s);
-    run.check(&[fact]);
-    run.check(&[lemma]);
-    let answer = run.check(&[also]);
-    assert!(run.erased(also));
-    assert!(errors_of(&answer, also).is_empty());
-}
-
-#[test]
-fn a_chain_of_three_links_ends_at_the_declaration() {
-    let mut s = Setup::new();
-    // `deep` mentions `fact`, `near` mentions `deep`, and a runner mentions
-    // `near` where the program runs.
-    let mention = global_at(&mut s.b, s.fact, 30);
-    let deep = s.tried("deep", mention);
-    let mention = global_at(&mut s.b, deep, 31);
-    let near = s.tried("near", mention);
-    let mention = global_at(&mut s.b, near, 32);
-    let runner = s.runner(mention);
-
-    let fact = s.fact;
-    let mut run = Run::of(s);
-    let answer = run.check(&[fact, deep, near, runner]);
     assert_eq!(
         only(&answer, runner).related,
-        vec![
-            (Origin(31), "what makes it erased"),
-            (Origin(30), "what makes it erased"),
-            (Origin(10), "the parameter that has a size"),
-        ]
+        vec![(Origin(35), "a `0 function`")]
     );
 }
 
 #[test]
-fn a_chain_over_a_cycle_names_each_definition_once() {
-    let mut s = Setup::new();
-    // `ping` mentions `pong`, and `pong` mentions `ping` and `fact`: a cycle
-    // of forward declarations. A runner mentions `ping` where the program
-    // runs.
-    let ping = s.tried_forward("ping");
-    let pong = s.tried_forward("pong");
-    let mention = global_at(&mut s.b, pong, 60);
-    s.set_tried(ping, mention);
-    let head = s.b.global(s.both);
-    let mention = global_at(&mut s.b, ping, 61);
-    let fact_at = global_at(&mut s.b, s.fact, 62);
-    let value = s.b.app(head, &[mention, fact_at]);
-    s.set_tried(pong, value);
-    let mention = global_at(&mut s.b, ping, 63);
-    let runner = s.runner(mention);
-
-    let fact = s.fact;
-    let mut run = Run::of(s);
-    run.check(&[fact]);
-    run.check(&[ping, pong]);
-    let answer = run.check(&[runner]);
-    // `pong` names `ping` again, and the chain stops there.
-    assert_eq!(
-        only(&answer, runner).related,
-        vec![
-            (Origin(60), "what makes it erased"),
-            (Origin(61), "what makes it erased"),
-        ]
-    );
-}
-
-#[test]
-fn the_chain_names_the_first_mention_of_the_source() {
-    let mut s = Setup::new();
-    // `mix = function (T, t) { x = other; hold_any(T, both(x, fact), t) }`.
-    // The body of a binding is counted before its value, so the walk meets
-    // the mention of `fact` first and the source has the mention of `other`
-    // first.
-    let value = global_at(&mut s.b, s.other, 80);
-    let x = var(&mut s.b, 0);
-    let mention = global_at(&mut s.b, s.fact, 81);
-    let head = s.b.global(s.both);
-    let sum = s.b.app(head, &[x, mention]);
-    let inner = s.hold_any_under(1, sum);
-    let body = let_at(&mut s.b, 82, "x", s.num, value, inner);
-    let body = s.tried_lam(body);
-    let ty = s.tried_type();
-    let mix = s.b.define("mix", ty, body);
-    let mention = global_at(&mut s.b, mix, 83);
-    let runner = s.runner(mention);
-
-    let fact = s.fact;
-    let other = s.other;
-    let mut run = Run::of(s);
-    let answer = run.check(&[fact, other, mix, runner]);
-    assert!(run.erased(mix));
-    assert_eq!(
-        only(&answer, runner).related,
-        vec![
-            (Origin(80), "what makes it erased"),
-            (Origin(11), "the parameter that has a size"),
-        ]
-    );
-}
-
-#[test]
-fn a_chain_that_ends_at_a_definition_of_a_type_counts_nothing_in_it() {
+fn a_mention_of_a_definition_of_a_type_counts_nothing_in_it() {
     let mut s = Setup::new();
     // `Holder: function (T: Type) -> Type = function (T) { held = Two; Two };`
     let sort = s.b.sort();
@@ -1182,22 +1070,16 @@ fn a_chain_that_ends_at_a_definition_of_a_type_counts_nothing_in_it() {
     let body = s.b.lam(&[t], body);
     let holder = s.b.define("Holder", ty, body);
 
-    // `lemma` mentions `Holder` where the program runs.
+    // A runner mentions `Holder` where the program runs.
     let mention = global_at(&mut s.b, holder, 91);
-    let lemma = s.tried("lemma", mention);
-    let mention = global_at(&mut s.b, lemma, 92);
     let runner = s.runner(mention);
 
     let mut run = Run::of(s);
     run.check(&[holder]);
-    run.check(&[lemma]);
     let answer = run.check(&[runner]);
     assert_eq!(
         only(&answer, runner).related,
-        vec![
-            (Origin(91), "what makes it erased"),
-            (Origin(90), "a definition of a type"),
-        ]
+        vec![(Origin(90), "a definition of a type")]
     );
     // Rule 3 of `lang.md` 1.3 counts no use in a definition that gives a
     // type, so the binding inside `Holder` never got a mark.
@@ -1243,10 +1125,10 @@ fn a_zero_function_that_may_not_end_is_never_erased() {
 // ---- a cycle -----------------------------------------------------------------
 
 #[test]
-fn a_cycle_is_counted_again_when_one_member_turns_erased() {
+fn every_member_of_a_cycle_of_unknown_result_runs_and_keeps_its_errors() {
     let mut s = Setup::new();
-    // `ping` mentions `pong`, and `pong` mentions `ping` and `fact`. `pong`
-    // turns erased first, and `ping` is counted again and follows.
+    // `ping` mentions `pong`, and `pong` mentions `ping` and `fact`. Both
+    // results are a bare `T`, which counts as `1` (`lang.md` 1.2).
     let ping = s.tried_forward("ping");
     let pong = s.tried_forward("pong");
     let mention = global_at(&mut s.b, pong, 60);
@@ -1260,52 +1142,10 @@ fn a_cycle_is_counted_again_when_one_member_turns_erased() {
     let mut run = Run::of(s);
     run.check(&[fact]);
     let answer = run.check(&[ping, pong]);
-    assert!(run.erased(ping));
-    assert!(run.erased(pong));
+    assert!(!run.erased(ping));
+    assert!(!run.erased(pong));
     assert!(errors_of(&answer, ping).is_empty());
-    assert!(errors_of(&answer, pong).is_empty());
-}
-
-#[test]
-fn a_member_of_a_cycle_that_runs_keeps_its_errors() {
-    let mut s = Setup::new();
-    // `runner: function (h: Heap) -> u64 = function (h) { hold_num(ghost, h) };`
-    // `ghost = function (T, t) { hold_any(T, both(runner, fact), t) };`
-    let ty = s.takes_a_heap(s.num);
-    let runner =
-        s.b.declare_global("runner", ty, None, Unfold::Transparent, GlobalKind::Def);
-    let ghost = s.tried_forward("ghost");
-
-    let head = s.b.global(s.hold_num);
-    let mention = global_at(&mut s.b, ghost, 70);
-    let h = var(&mut s.b, 0);
-    let call = s.b.app(head, &[mention, h]);
-    let binder = s.b.written(Written::None, "h", s.heap);
-    let body = s.b.lam(&[binder], call);
-    ok(s.b.signature.set_global_body(runner, body));
-
-    let head = s.b.global(s.both);
-    let mention = global_at(&mut s.b, runner, 71);
-    let fact_at = global_at(&mut s.b, s.fact, 72);
-    let value = s.b.app(head, &[mention, fact_at]);
-    s.set_tried(ghost, value);
-
-    let fact = s.fact;
-    let mut run = Run::of(s);
-    run.check(&[fact]);
-    let answer = run.check(&[runner, ghost]);
-    assert!(run.erased(ghost));
-    assert!(!run.erased(runner));
-    let error = only(&answer, runner);
-    assert_eq!(error.origin, Origin(70));
-    assert_eq!(error.data, vec![("definition", Datum::Global(ghost))]);
-    assert_eq!(
-        error.related,
-        vec![
-            (Origin(72), "what makes it erased"),
-            (Origin(10), "the parameter that has a size"),
-        ]
-    );
+    assert_eq!(only(&answer, pong).origin, Origin(64));
 }
 
 // ---- a name that stands for another ------------------------------------------
@@ -1495,7 +1335,7 @@ fn a_definition_that_runs_is_left_alone() {
 #[test]
 fn the_answer_holds_every_global_in_the_order_of_the_group() {
     let mut s = Setup::new();
-    let (lemma, runner) = chain(&mut s);
+    let (lemma, runner) = lemma_and_runner(&mut s);
     let fact = s.fact;
     let mut run = Run::of(s);
     let answer = run.check(&[runner, fact, lemma]);

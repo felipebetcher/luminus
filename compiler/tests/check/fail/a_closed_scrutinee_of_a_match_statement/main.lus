@@ -1,0 +1,13 @@
+// The scrutinee of a `match` statement is runtime code like any other: a
+// closed one is a closed computation (lang.md 2.15), whose branches still
+// run what the program runs, as `puts` does.
+// The marker is on the scrutinee.
+
+(Host, puts) = std.effects;
+(u64) = std.machine;
+
+id = function (x: u64) -> u64 { x };
+
+main = function (host: Host) -> (host) {
+    match id(x = 7) == 0 { .Yes { } .No { puts(text = "wrong"); } };   //~ ERROR LUS2028
+};

@@ -1,0 +1,9 @@
+error[LUS4001]: usage of `name` does not match its type: `x` is used once, and its binder says `0`
+ --> compiler/tests/check/fail/a_function_whose_result_is_a_bare_type_runs/main.lus:8:5
+  |
+8 |     x   //~ ERROR LUS4001
+  |     ^
+  = path: x
+  = mark: 0
+  = count: once
+1 error

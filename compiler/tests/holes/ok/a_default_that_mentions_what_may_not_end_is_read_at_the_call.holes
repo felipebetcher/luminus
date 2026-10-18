@@ -1,0 +1,3 @@
+hole compiler/tests/holes/ok/a_default_that_mentions_what_may_not_end_is_read_at_the_call/main.lus:16:24
+  goal Eq(3, 3)
+  decided

@@ -2206,6 +2206,9 @@ fn a_type_splits_when_every_token_it_holds_has_a_part() {
     let access = w.c.access_of(u64_ty, at, empty, one);
     let (at, heap, one) = (w.c.b.var(0), w.c.b.global(w.c.heap), w.c.b.whole());
     let alloc = w.c.call(w.c.alloc, &[u64_ty, at, heap, one]);
+    // A shell has a part and holds no token (`lang.md` 3.7).
+    let (at, empty, half) = (w.c.b.var(0), w.c.uninit_of(u64_ty), w.c.b.part(1, 2));
+    let shell = w.c.shell_of(u64_ty, at, empty, half);
     let address = w.c.ref_of(u64_ty);
     let x = w.c.b.written(Written::None, "x", u64_ty);
     let function = w.c.b.pi(&[x], token);
@@ -2224,6 +2227,7 @@ fn a_type_splits_when_every_token_it_holds_has_a_part() {
         (address, address, Splits::Yes),
         (access, address, Splits::Yes),
         (alloc, address, Splits::Yes),
+        (shell, address, Splits::Yes),
         (owner, address, Splits::Yes),
         (function, address, Splits::Yes),
         (token, address, no_part.clone()),

@@ -553,6 +553,9 @@ fn prove_goal(
                 Err(refused)
             }
         }
+        // `NoMask` (`lang.md` 4.8) is not checked here yet, so its evidence
+        // proves nothing.
+        Evidence::NoMask => Err(refused),
         Evidence::Depth(cases) => prove_depth(kernel, scope, goal, cases),
         // A `Kept` goal is its own evidence too: the part, the type and the
         // bytes are read again (`lang.md` 3.5).
