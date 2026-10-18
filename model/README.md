@@ -83,9 +83,12 @@ Each of these is an extern whose lemma asks more, or gives less.
   follows from holding one. The lemma gives the bound, `addr l + ty_size T
   < 2^64`, in cells and not in bytes, and says nothing of alignment: a
   number of the machine counts cells.
-- **`prophecy.new`** is an instruction here and a tracked function in the
-  library. **`prophecy.resolve`** takes a value of one word. In the
-  library it takes one value of any type of class `*`.
+- **`prophecy.new`** is an instruction here, `NewProph`, and a tracked
+  function in the library. The name it gives is a word the program of the
+  model holds, which its `Resolve` names. In the compiled program neither
+  the step nor the name is there, and that erasing them keeps every run is
+  not proved. A prophecy made by the logic with no step was tried: the
+  program then has no word that names it, so no step can resolve it.
 - **`threads.spawn`** never refuses, has no `Host`, and its result is one
   word. **`threads.join`** gives one word.
 - **`as_value` of `bytes.lus`** is proved over the reading of `Valid`,
@@ -278,7 +281,7 @@ give get`, read as `Trade M give get`),
 | `trade.make` | move | `make` | `std/trade.v` | same | `shallow` |
 | `trade.use` | move | `use` | `std/trade.v` | same | |
 | `prophecy.new` | move | `new_spec` | `atomics/prophecy.v` | less | |
-| `prophecy.resolve` | instruction | `resolve_spec` | `atomics/prophecy.v` | less | `V: * Type` |
+| `prophecy.resolve` | instruction | `resolve_spec` | `atomics/prophecy.v` | same | `V: * Type` |
 | `prophecy.end` | move | `prophecy_end` | `atomics/prophecy.v` | same | |
 | `threads.spawn` | call to C | `spawn_spec` | `threads/spawn.v` | less | |
 | `threads.join` | call to C | `join_spec` | `threads/spawn.v` | less | |
@@ -289,14 +292,21 @@ which are those of a resource algebra with a total core. `Own` is the
 soundness fix their signature, and are not stated again with a camera of
 the program in it.
 
-`Prophecy p vs` is the prophecy of the machine, `prophecy p pvs`, read
-by the second value of each pair: `vs` is the list of the words that the
-calls of `resolve` to come carry. `resolve p w` is `Resolve FenceRel p w`:
-the machine resolves a prophecy at a step of memory, so the call is a
-fence that releases nothing, and the first value of each pair is the
-poison that fence gives. `resolve_spec` gives the rest of the list, that
-the list starts with `w`, and the `Prophecy` of the rest. A `Prophecy` is
-objective, with no premise: `Prophecy_objective`. `prophecy_resolve` and
+`Prophecy T p vs` is the prophecy of the machine, `prophecy p pvs`, read
+by the second word of each pair: `vs` is the list of the values of `T`
+that the calls of `resolve` to come carry (`values`). A value is its
+words, so `resolve p ws` is one step for each word, after one that carries
+`#0` and marks where a value starts, so that a value of no word is seen
+too. Each step is `Resolve NdInt p w`: the machine resolves a prophecy at a
+step, and `NdInt` touches neither the memory nor a view, and its number is
+not read. The backend emits nothing for `resolve`, which is the model with
+those steps taken out. The words of a value are read back by `ty_decode`,
+a law of every type: the words of a filled value of a type that keeps no
+erased level, and that is fixed where it has no cell, decode to that value
+(`ty_decode_rep`). That is what `filled` and `valid` of the library say, so
+`resolve_spec` gives that the list starts with the value and the
+`Prophecy` of the rest. A `Prophecy` is objective, with no premise:
+`Prophecy_objective`. `prophecy_resolve` and
 `prophecy_resolve_atomic` are the rule of a `Resolve` around any atomic
 instruction, which the library does not have.
 
@@ -2977,8 +2987,8 @@ pub extern new: function () -> (name: Name, values: 0 List(V), prophecy: Prophec
 | an atomic extern that takes `Prophecy(name, .Cons(v, rest))` and gives `Prophecy(name, rest)` | `prophecy_resolve`, and `prophecy_resolve_atomic` where an invariant of kind `.Atomic` is open: the rule of the instruction, with `v` its result |
 | a `Prophecy` is held once | `prophecy_once` |
 | a `Prophecy` does not depend on what a thread has seen | `prophecy_objective`, `Prophecy_objective` |
-| `Prophecy(name, values)`, with the values the calls of `resolve` carry | `Prophecy p vs`: `prophecy p pvs` with `vs` the second word of each pair |
-| `prophecy.new`, `prophecy.resolve`, `prophecy.end` | `new_spec`, `resolve_spec` on `resolve p w`, `prophecy_end` |
+| `Prophecy(name, values)`, with the values the calls of `resolve` carry | `Prophecy T p vs`: `prophecy p pvs` with `vs` the values of `T` that the second words of the pairs are |
+| `prophecy.new`, `prophecy.resolve`, `prophecy.end` | `new_spec`, `resolve_spec` on `resolve p ws`, `prophecy_end` |
 
 `prophecy_resolve` takes the rule of the instruction as it is, a weakest
 precondition of `e`, and gives the weakest precondition of `Resolve e #p
@@ -3000,11 +3010,9 @@ Where it differs from `lang.md` 4.9:
   HeapLang.
 - **A prophecy is resolved by an instruction that is one step.** The value
   it is resolved with is the value the instruction gives, and one more
-  word `w`, which the program holds. An erased value that is not one word
-  has no place in the `Resolve` of the machine. The `resolve` of the
-  library stands alone, so here it is a `Resolve` around a fence that
-  releases nothing, and its value is `w`.
-- **The values of a prophecy are words**, and not values of any type `V`.
+  word `w`, which the program holds. The `resolve` of the library stands
+  alone, so here it is a `Resolve` around `NdInt` for each word of its
+  value.
 
 ### Sequential consistency
 

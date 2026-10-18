@@ -1016,6 +1016,9 @@ Module base.
     | CAS e0 e1 e2 _ _ _ =>
       is_Some (to_val e0) ∧ is_Some (to_val e1) ∧ is_Some (to_val e2)
     | Fork _ | FenceRel | FenceAcq | FenceSC => True
+    (* A step that touches neither the memory nor a view: the step that a
+       [Resolve] of a value the program computed stands on. *)
+    | NdInt => True
     | _ => False
     end.
 

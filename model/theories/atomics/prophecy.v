@@ -108,48 +108,123 @@ Section prophecy.
   (** ** [resolve], standing alone *)
 
   (** In the library [resolve] is a call of its own, with the value the
-      program computed. The machine resolves a prophecy at a step of
-      memory, so the call is a fence that releases nothing, under a
-      [Resolve] that carries the value. *)
-  Definition resolve (p : proph_id) (w : val) : expr :=
-    Resolve FenceRel #(Z.pos p) w.
+      program computed, and the backend emits nothing for it. The machine
+      resolves a prophecy at a step, so the call is [NdInt] under a
+      [Resolve] that carries a word: a step that touches neither the memory
+      nor a view, and whose number nothing reads. A run of the compiled
+      program is a run of the model with those steps taken out.
 
-  (** [Prophecy(name, values)], where a value is one word: the values the
-      calls of [resolve] to come carry, in order. *)
-  Definition Prophecy p (vs : list val) : vProp :=
-    ∃ pvs, prophecy p pvs ∗ ⌜vs = pvs.*2⌝.
+      A value is its words, [ty_size T] of them, so it is resolved by one
+      such step for each word, after one that carries [#0] and marks where
+      the value starts: a value of no word is seen so too. *)
+  Fixpoint resolve_words (p : proph_id) (ws : list val) : expr :=
+    match ws with
+    | [] => #☠
+    | w :: ws => (Resolve NdInt #(Z.pos p) w ;; resolve_words p ws)%E
+    end.
+
+  Definition resolve (p : proph_id) (ws : list val) : expr :=
+    resolve_words p (#0 :: ws).
+
+  Global Instance resolve_words_closed X p ws : Closed X (resolve_words p ws).
+  Proof.
+    revert X. induction ws as [|w ws IH]; intros X; [done|].
+    rewrite /Closed /= !andb_True. split_and!; [apply IH|apply is_closed_of_val|done].
+  Qed.
+
+  (** The values of [T] that words are: a mark, then the words of a value.
+      The list stops at the first words that are no value. [fuel] bounds
+      the count of values: each takes one word at least. *)
+  Fixpoint values_of (T : type Σ) (fuel : nat) (ws : list val) : list (ty_car T) :=
+    match fuel, ws with
+    | S fuel, _ :: ws =>
+      match ty_decode T (take (ty_size T) ws) with
+      | Some v => v :: values_of T fuel (drop (ty_size T) ws)
+      | None => []
+      end
+    | _, _ => []
+    end.
+
+  Lemma values_of_fuel T f1 f2 ws :
+    (length ws ≤ f1)%nat → (length ws ≤ f2)%nat → values_of T f1 ws = values_of T f2 ws.
+  Proof.
+    revert f2 ws. induction f1 as [|f1 IH]; intros [|f2] [|w ws] H1 H2;
+      simpl in *; try done; try lia.
+    destruct (ty_decode T _); [|done]. f_equal. apply IH; rewrite length_drop; lia.
+  Qed.
+
+  Definition values (T : type Σ) (ws : list val) : list (ty_car T) :=
+    values_of T (length ws) ws.
+
+  Lemma values_cons T w ws rest v :
+    ty_decode T ws = Some v → length ws = ty_size T →
+    values T (w :: ws ++ rest) = v :: values T rest.
+  Proof.
+    intros Hd Hl. rewrite /values /= take_app_length' // Hd drop_app_length' //.
+    f_equal. apply values_of_fuel; rewrite ?length_app; lia.
+  Qed.
+
+  (** [Prophecy(name, values)]: the values of [T] that the calls of
+      [resolve] to come carry, in order. *)
+  Definition Prophecy (T : type Σ) p (vs : list (ty_car T)) : vProp :=
+    ∃ pvs, prophecy p pvs ∗ ⌜vs = values T (pvs.*2)⌝.
 
   (** A [Prophecy] is objective. *)
-  Global Instance Prophecy_objective p vs : Objective (Prophecy p vs).
+  Global Instance Prophecy_objective T p vs : Objective (Prophecy T p vs).
   Proof. apply _. Qed.
 
-  (** [prophecy.new], with the list of its values. *)
-  Lemma new_spec tid E Φ :
+  (** [prophecy.new], with the list of its values. The machine makes the
+      name: the step [NewProph]. *)
+  Lemma new_spec T tid E Φ :
     ↑histN ⊆ E →
-    (∀ p vs, Prophecy p vs -∗ Φ #(Z.pos p)) -∗ vlwp tid E NewProph Φ.
+    (∀ p vs, Prophecy T p vs -∗ Φ #(Z.pos p)) -∗ vlwp tid E NewProph Φ.
   Proof.
     iIntros (?) "HΦ". iApply prophecy_new; [done|]. iIntros (p pvs) "Hp".
-    iApply ("HΦ" $! p (pvs.*2)). iExists pvs. by iFrame.
+    iApply ("HΦ" $! p (values T pvs.*2)). iExists pvs. by iFrame.
+  Qed.
+
+  (** The steps of [resolve_words]: the prophecy is resolved with each word,
+      in order. *)
+  Lemma resolve_words_spec tid E Φ p ws pvs :
+    ↑histN ⊆ E →
+    prophecy p pvs -∗
+    (∀ pvs', ⌜pvs.*2 = ws ++ pvs'.*2⌝ -∗ prophecy p pvs' -∗ Φ #☠) -∗
+    vlwp tid E (resolve_words p ws) Φ.
+  Proof.
+    iIntros (?) "Hp HΦ". iInduction ws as [|w ws IH] forall (pvs); simpl.
+    { iApply vlwp_value_into. by iApply ("HΦ" with "[//] Hp"). }
+    vlwp_bind (Resolve _ _ _).
+    iApply (prophecy_resolve with "Hp"); [done..|].
+    iApply (wp_nd_int with "[//]").
+    iIntros "!>" (z) "_". iIntros (pvs1 ->) "Hp". vlwp_seq.
+    iApply ("IH" with "Hp"). iIntros (pvs' Heq) "Hp".
+    iApply ("HΦ" with "[%] Hp"). simpl. f_equal. apply Heq.
   Qed.
 
   (** [prophecy.resolve]: the list starts with the value, and the
-      [Prophecy] is that of the rest. *)
-  Lemma resolve_spec tid E Φ p w vs :
+      [Prophecy] is that of the rest. The value is one the program holds,
+      with its words; it is filled, and its type keeps no erased level and,
+      where it has no word, is fixed: its words are all of it. *)
+  Lemma resolve_spec T tid E Φ p vs v ws :
     ↑histN ⊆ E →
-    Prophecy p vs -∗
-    (∀ rest, ⌜vs = w :: rest⌝ -∗ Prophecy p rest -∗ Φ #☠) -∗
-    vlwp tid E (resolve p w) Φ.
+    ty_filled T v → Forall (λ h, h = O) (ty_heights T) →
+    (ty_size T = O → ty_fixed T = true) →
+    Prophecy T p vs -∗ ty_rep T v 1 ws -∗
+    (∀ rest, ⌜vs = v :: rest⌝ -∗ Prophecy T p rest -∗ ty_rep T v 1 ws -∗ Φ #☠) -∗
+    vlwp tid E (resolve p ws) Φ.
   Proof.
-    iIntros (?) "(%pvs & Hp & ->) HΦ". rewrite /resolve.
-    iApply (prophecy_resolve with "Hp"); [done..|].
-    iApply (wp_rel_fence True%I with "[//]"); [done|].
-    iIntros "!> _" (pvs' ->) "Hp". iApply ("HΦ" $! (pvs'.*2) with "[//]").
-    iExists pvs'. by iFrame.
+    iIntros (? Hf Hh Hfx) "(%pvs & Hp & ->) Hv HΦ".
+    iDestruct (ty_decode_rep with "Hv") as %Hd.
+    iDestruct (ty_rep_size with "Hv") as %Hl.
+    iApply (resolve_words_spec with "Hp"); [done|].
+    iIntros (pvs' Heq) "Hp". iApply ("HΦ" with "[%] [Hp] Hv").
+    - rewrite Heq /=. by apply values_cons; [apply Hd|].
+    - iExists pvs'. by iFrame.
   Qed.
 
   (** [prophecy.end]: a prophecy may be dropped, whatever its list still
       holds. *)
-  Lemma prophecy_end p vs E : Prophecy p vs ={E}=∗ True.
+  Lemma prophecy_end T p vs E : Prophecy T p vs ={E}=∗ True.
   Proof. by iIntros "_". Qed.
 
   (** ** A program *)
