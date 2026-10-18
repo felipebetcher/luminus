@@ -813,7 +813,7 @@
                           (name to))
                         (arg
                           (name rest))))))))))))))
-(def (pub) Fits
+(def (pub) Admits
   (mark 0
     (type_def
       (params
@@ -830,7 +830,7 @@
         (binder piece
           (type
             (name S))))
-      (ctor_decl (pub) Fits
+      (ctor_decl (pub) Admits
         (fields
           (binder rest
             (type
@@ -850,7 +850,7 @@
                       (name piece))
                     (arg
                       (name rest))))))))))))
-(def fits_part
+(def admits_part
   (function
     (binder S
       (type
@@ -868,10 +868,10 @@
     (binder b
       (type
         (name S)))
-    (binder fits
+    (binder admitted
       (type
         (call
-          (name Fits)
+          (name Admits)
           (arg
             (name law))
           (arg
@@ -885,7 +885,7 @@
                 (name b)))))))
     (result
       (call
-        (name Fits)
+        (name Admits)
         (arg
           (name law))
         (arg
@@ -893,16 +893,16 @@
     (body
       (block
         (let
-          (ctor Fits
+          (ctor Admits
             (fields
               (field_pat
                 (name rest))
               (field_pat
                 (name holds))))
-          (name fits))
+          (name admitted))
         (tail
           (call
-            (ctor Fits)
+            (ctor Admits)
             (arg
               (call
                 (path
@@ -932,7 +932,7 @@
                       (name b))
                     (arg
                       (name rest))))))))))))
-(def fits_step
+(def admits_step
   (function
     (binder S
       (type
@@ -963,10 +963,10 @@
             (name from))
           (arg
             (name to)))))
-    (binder fits
+    (binder admitted
       (type
         (call
-          (name Fits)
+          (name Admits)
           (arg
             (name law))
           (arg
@@ -980,7 +980,7 @@
                 (name frame)))))))
     (result
       (call
-        (name Fits)
+        (name Admits)
         (arg
           (name law))
         (arg
@@ -995,13 +995,13 @@
     (body
       (block
         (let
-          (ctor Fits
+          (ctor Admits
             (fields
               (field_pat
                 (name rest))
               (field_pat
                 (name holds))))
-          (name fits))
+          (name admitted))
         (let
           (name before)
           (call
@@ -1048,7 +1048,7 @@
               (name before))))
         (tail
           (call
-            (ctor Fits)
+            (ctor Admits)
             (arg
               (name rest))
             (arg
@@ -1108,7 +1108,7 @@
                   (block
                     (tail
                       (call
-                        (name Fits)
+                        (name Admits)
                         (arg
                           (name law))
                         (arg
@@ -1155,7 +1155,7 @@
                   (block
                     (tail
                       (call
-                        (name fits_part)
+                        (name admits_part)
                         (arg
                           (name b))
                         (arg
@@ -1313,7 +1313,7 @@
                     (name law))))
               (arg valid
                 (call
-                  (ctor Fits)
+                  (ctor Admits)
                   (arg
                     (path
                       (name law)
@@ -1409,7 +1409,7 @@
                     (block
                       (tail
                         (call
-                          (name fits_step)
+                          (name admits_step)
                           (arg
                             (name from))
                           (arg
@@ -1731,3 +1731,74 @@
                       (block
                         (tail
                           (ctor Refl))))))))))))))
+(def (pub) counter_assoc
+  (function
+    (binder a
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (binder c
+      (type
+        (name Nat)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name add)
+            (arg
+              (call
+                (name add)
+                (arg
+                  (name a))
+                (arg
+                  (name b))))
+            (arg
+              (name c))))
+        (arg
+          (call
+            (name add)
+            (arg
+              (name a))
+            (arg
+              (call
+                (name add)
+                (arg
+                  (name b))
+                (arg
+                  (name c))))))))
+    (body
+      (block
+        (tail
+          (hole))))))
+(def (pub) counter_comm
+  (function
+    (binder a
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name add)
+            (arg
+              (name a))
+            (arg
+              (name b))))
+        (arg
+          (call
+            (name add)
+            (arg
+              (name b))
+            (arg
+              (name a))))))
+    (body
+      (block
+        (tail
+          (hole))))))

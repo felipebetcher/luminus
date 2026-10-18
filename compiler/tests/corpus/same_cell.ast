@@ -1,0 +1,106 @@
+(let
+  (tuple
+    (field_pat
+      (name Host))
+    (field_pat
+      (name puts)))
+  (path
+    (name std)
+    effects))
+(def memory
+  (path
+    (name std)
+    memory))
+(let
+  (tuple
+    (field_pat
+      (name Ref)))
+  (path
+    (name std)
+    memory))
+(def report
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (binder from
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name u64)))))
+    (binder to
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name u64)))))
+    (result
+      (tuple_type
+        (given host)))
+    (body
+      (block
+        (expr
+          (match
+            (call
+              (path
+                (name memory)
+                eq_ref)
+              (arg a
+                (name from))
+              (arg b
+                (name to)))
+            (branch
+              (ctor Yes)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "one cell"))))))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "two cells"))))))))))))
+(def main
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (result
+      (tuple_type
+        (given host)))
+    (body
+      (block
+        (let
+          (name first)
+          (type
+            (name u64))
+          (number 3))
+        (let
+          (name second)
+          (type
+            (name u64))
+          (number 4))
+        (expr
+          (call
+            (name report)
+            (arg from
+              (address_of
+                (name first)))
+            (arg to
+              (address_of
+                (name first)))))
+        (expr
+          (call
+            (name report)
+            (arg from
+              (address_of
+                (name first)))
+            (arg to
+              (address_of
+                (name second)))))))))

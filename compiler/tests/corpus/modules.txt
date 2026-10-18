@@ -154,48 +154,50 @@ module std.machine
   item pub int_bound_high extern after 21
   item pub nat_inj extern after 22
   item pub int_inj extern after 23
-  item pub pattern def after 24
-  item pub Arith def after 25
-  item pub nat_op def after 26
-  item pub int_op def after 27
-  item pub Is def after 28
-  item pub Fits def after 29
-  item pub Under def after 30
-  item pub Misses def after 31
-  item pub Less def after 32
-  item pub NotZero def after 33
-  item pub Divides def after 34
-  item pub DivisionMisses def after 35
-  item pub Counts def after 36
-  item pub Shifts def after 37
-  item pub ShiftMisses def after 38
-  item pub shift def after 39
-  item pub ShiftedRight def after 40
-  item pub add_exact extern after 41
-  item pub sub_exact extern after 42
-  item pub mul_exact extern after 43
-  item pub div_exact extern after 44
-  item pub rem_exact extern after 45
-  item pub and extern after 46
-  item pub or extern after 47
-  item pub xor extern after 48
-  item pub shl extern after 49
-  item pub shr extern after 50
-  item pub lt extern after 51
-  item pub eq extern after 52
-  item pub add_wrap extern after 53
-  item pub sub_wrap extern after 54
-  item pub mul_wrap extern after 55
-  item pub add_checked extern after 56
-  item pub sub_checked extern after 57
-  item pub mul_checked extern after 58
-  item pub div_checked extern after 59
-  item pub rem_checked extern after 60
-  item pub shl_checked extern after 61
-  item pub shr_checked extern after 62
-  item pub convert extern after 63
-  item pub convert_checked extern after 64
-  item pub convert_wrap extern after 65
+  item pub nonneg_inj def after 24
+  item pub integer_inj def after 25
+  item pub pattern def after 26
+  item pub Arith def after 27
+  item pub nat_op def after 28
+  item pub int_op def after 29
+  item pub Is def after 30
+  item pub Fits def after 31
+  item pub Under def after 32
+  item pub Misses def after 33
+  item pub Less def after 34
+  item pub NotZero def after 35
+  item pub Divides def after 36
+  item pub DivisionMisses def after 37
+  item pub Counts def after 38
+  item pub Shifts def after 39
+  item pub ShiftMisses def after 40
+  item pub shift def after 41
+  item pub ShiftedRight def after 42
+  item pub add_exact extern after 43
+  item pub sub_exact extern after 44
+  item pub mul_exact extern after 45
+  item pub div_exact extern after 46
+  item pub rem_exact extern after 47
+  item pub and extern after 48
+  item pub or extern after 49
+  item pub xor extern after 50
+  item pub shl extern after 51
+  item pub shr extern after 52
+  item pub lt extern after 53
+  item pub eq extern after 54
+  item pub add_wrap extern after 55
+  item pub sub_wrap extern after 56
+  item pub mul_wrap extern after 57
+  item pub add_checked extern after 58
+  item pub sub_checked extern after 59
+  item pub mul_checked extern after 60
+  item pub div_checked extern after 61
+  item pub rem_checked extern after 62
+  item pub shl_checked extern after 63
+  item pub shr_checked extern after 64
+  item pub convert extern after 65
+  item pub convert_checked extern after 66
+  item pub convert_wrap extern after 67
 module std.ghost
   path std/ghost.lus
   state ok
@@ -212,9 +214,9 @@ module std.ghost
   item pub forget extern after 8
   item pub copy def after 9
   item pub Law def after 10
-  item pub Fits def after 11
-  item fits_part def after 12
-  item fits_step def after 13
+  item pub Admits def after 11
+  item admits_part def after 12
+  item admits_step def after 13
   item pub algebra def after 14
   item pub Token def after 15
   item pub start def after 16
@@ -223,6 +225,8 @@ module std.ghost
   item pub variable_join def after 19
   item pub variable_assoc def after 20
   item pub variable_comm def after 21
+  item pub counter_assoc def after 22
+  item pub counter_comm def after 23
 module std.memory
   path std/memory.lus
   state ok
@@ -501,6 +505,33 @@ module examples.hello
   bound Host = effects.Host
   bound puts = effects.puts
   item main def after 1
+module examples.register
+  path examples/register.lus
+  state ok
+  reaches std.prelude silent
+  reaches std.machine silent
+  reaches std.effects
+  reaches std.device
+  reaches std.memory
+  bound Host = effects.Host
+  bound puts = effects.puts
+  bound device = std.device
+  bound Ref = memory.Ref
+  item environ extern after 3
+  item main def after 4
+module examples.same_cell
+  path examples/same_cell.lus
+  state ok
+  reaches std.prelude silent
+  reaches std.machine silent
+  reaches std.effects
+  reaches std.memory
+  bound Host = effects.Host
+  bound puts = effects.puts
+  bound memory = std.memory
+  bound Ref = memory.Ref
+  item report def after 3
+  item main def after 4
 module examples.table
   path examples/table.lus
   state ok
@@ -674,6 +705,30 @@ module std.atomic
   item pub seq_compare_exchange extern after 70
   item pub seq_fetch_add extern after 71
   item pub seq_fetch_sub extern after 72
+module examples.seq_cell
+  path examples/seq_cell.lus
+  state ok
+  reaches std.prelude silent
+  reaches std.machine silent
+  reaches std.effects
+  reaches std.memory
+  reaches std.ghost
+  reaches std.invariant
+  reaches std.atomic
+  bound Host = effects.Host
+  bound puts = effects.puts
+  bound exit = effects.exit
+  bound Ref = memory.Ref
+  bound Part = memory.Part
+  bound Name = ghost.Name
+  bound ThreadId = invariant.ThreadId
+  bound Mask = invariant.Mask
+  bound SeqCell = atomic.SeqCell
+  bound Seen = atomic.Seen
+  bound atomic = std.atomic
+  bound invariant = std.invariant
+  item settle def after 7
+  item main def after 8
 module std.arc
   path std/arc.lus
   state ok
@@ -686,7 +741,7 @@ module std.arc
   bound ghost = std.ghost
   bound Name = ghost.Name
   bound Variable = ghost.Variable
-  bound Fits = ghost.Fits
+  bound Admits = ghost.Admits
   bound memory = std.memory
   bound Ref = memory.Ref
   bound Part = memory.Part
@@ -874,6 +929,9 @@ module std.threads
   item pub Thread extern after 2
   item pub spawn extern after 3
   item pub join extern after 4
+  item pub Running def after 5
+  item pub start def after 6
+  item pub finish def after 7
 module examples.arc_shared
   path examples/arc_shared.lus
   state ok
@@ -918,7 +976,6 @@ module examples.flag
   bound Access = memory.Access
   bound Host = effects.Host
   bound exit = effects.exit
-  bound abort = effects.abort
   bound ThreadId = invariant.ThreadId
   bound RootMask = invariant.RootMask
   bound Mask = invariant.Mask
@@ -1043,3 +1100,18 @@ module examples.heap
   bound close_heap = effects.close_heap
   bound vec = std.vec
   item main def after 2
+module examples.lend
+  path examples/lend.lus
+  state ok
+  reaches std.prelude silent
+  reaches std.machine silent
+  reaches std.effects
+  reaches std.vec
+  reaches std.trade
+  bound Host = effects.Host
+  bound puts = effects.puts
+  bound open_heap = effects.open_heap
+  bound close_heap = effects.close_heap
+  bound vec = std.vec
+  bound trade = std.trade
+  item main def after 3

@@ -1,0 +1,29 @@
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+declared environ: i64
+string s0 = "the register holds what was written"
+string s1 = "the register changed"
+
+function examples_dregister_dmain() -> () total {
+b0():
+    v0 = declared environ
+    v1 = load volatile v0 : i64
+    v2 = declared environ
+    store volatile v2, v1
+    v3 = declared environ
+    v4 = load volatile v3 : i64
+    v5 = compare eq i64 v1, v4 : Dec
+    switch v5 { Yes => b1, No => b2 }
+b1():
+    v6 = string s0
+    v7 = callsymbol puts(v6)
+    jump b3()
+b2():
+    v8 = string s1
+    v9 = callsymbol puts(v8)
+    jump b3()
+b3():
+    return
+}
+
+main = examples_dregister_dmain

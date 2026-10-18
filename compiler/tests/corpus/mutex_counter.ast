@@ -335,15 +335,19 @@
                     (name counter)))))
             (arg level
               (number 1))))
+        (expr
+          (call
+            (path
+              (name invariant)
+              give_mask)))
         (let
-          (ctor Ok
-            (fields
-              (field_pat value
-                (name first))))
+          (tuple
+            (field_pat running
+              (name first)))
           (call
             (path
               (name threads)
-              spawn)
+              start)
             (arg state
               (tuple
                 (arg flag
@@ -353,26 +357,15 @@
                   (address_of
                     (name counter)))))
             (arg run
-              (name add_one)))
-          (else
-            (branch
-              (ctor Error)
-              (block
-                (tail
-                  (match
-                    (call
-                      (name abort)
-                      (arg status
-                        (number 1)))))))))
+              (name add_one))))
         (let
-          (ctor Ok
-            (fields
-              (field_pat value
-                (name second))))
+          (tuple
+            (field_pat running
+              (name second)))
           (call
             (path
               (name threads)
-              spawn)
+              start)
             (arg state
               (tuple
                 (arg flag
@@ -382,31 +375,28 @@
                   (address_of
                     (name counter)))))
             (arg run
-              (name add_one)))
-          (else
-            (branch
-              (ctor Error)
-              (block
-                (tail
-                  (match
-                    (call
-                      (name abort)
-                      (arg status
-                        (number 1)))))))))
+              (name add_one))))
         (expr
           (call
             (path
               (name threads)
-              join)
-            (arg thread
+              finish)
+            (arg running
               (name first))))
         (expr
           (call
             (path
               (name threads)
-              join)
-            (arg thread
+              finish)
+            (arg running
               (name second))))
+        (expr
+          (call
+            (path
+              (name invariant)
+              take_mask)
+            (arg bound
+              (number 2))))
         (expr
           (call
             (path
