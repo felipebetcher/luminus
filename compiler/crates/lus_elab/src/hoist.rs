@@ -286,9 +286,10 @@ fn calls_an_action(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> bool {
     acts_by_type(ctx, &ty)
 }
 
-/// The names of the keys of the definition a call names by its callee,
-/// bare or through a module (`lang.md` 2.15). A callee of any other form
-/// has none here.
+/// The names of the keys of the definition a call names by its callee, and
+/// of its binders written `0`, bare or through a module (`lang.md` 1.2 and
+/// 2.15): nothing a point binds stands in their arguments. A callee of any
+/// other form has none here.
 fn key_names(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> Vec<String> {
     let Expr::Call { head, .. } = *ast.expr(call) else {
         return Vec::new();
@@ -317,7 +318,7 @@ fn key_names(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> Vec<String> {
         .telescope(telescope)
         .unwrap_or_default()
         .iter()
-        .filter(|binder| binder.key)
+        .filter(|binder| binder.key || binder.written == lus_core::term::Written::Ghost)
         .map(|binder| ctx.text_of(binder.name))
         .collect()
 }
@@ -421,7 +422,9 @@ fn operators(ctx: &mut Ctx, ast: &Ast, expr: ExprId, actions: Walk, found: &mut 
             let keys = key_names(ctx, ast, expr);
             for arg in ast.args(args) {
                 // The argument of a key is computed by the checker, and is a
-                // point of its own, as a `const` is (`lang.md` 2.15).
+                // point of its own, as a `const` is (`lang.md` 2.15). The
+                // argument of a binder written `0` is only mentioned, and
+                // nothing in it runs (`lang.md` 1.2, 2.12).
                 if arg
                     .name
                     .is_some_and(|name| keys.iter().any(|key| key == ctx.text(name.sym)))

@@ -68,3 +68,18 @@ fn move_out_after_a_write_finds_the_cell_full() {
          };\n",
     );
 }
+
+/// The argument of a binder written `0` is only mentioned: no read is bound
+/// in front for it, and a path there goes through no address (`lang.md`
+/// 2.10).
+#[test]
+fn a_read_in_an_argument_for_an_erased_binder_is_no_read() {
+    let out = run(
+        "pub extern need: function (x: u64, v: 0 u64, same: Eq(v, x)) -> u64;\n\
+         pub demo = function (p: Ref(u64), c: u64, a: Access(p, c)) -> (got: u64, a) {\n\
+         \x20   r = need(x = c, v = p.deref);\n\
+         \x20   (got = r)\n\
+         };\n",
+    );
+    assert_eq!(out.codes, vec!["LUS2011".to_string()], "{}", out.text);
+}
