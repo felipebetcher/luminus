@@ -57,75 +57,75 @@ b0:
   %t.5 = alloca [3 x i64], align 8
   %t.6 = alloca [4 x i64], align 8
   %t.7 = alloca [4 x i64], align 8
-  store i64 1, ptr %t.0
-  %t.8 = load i64, ptr %t.0
+  store i64 1, ptr %t.0, align 8
+  %t.8 = load i64, ptr %t.0, align 8
   %t.9 = freeze i64 %t.8
   %t.10 = call i64 @lus_w1(i64 noundef %t.9)
   %t.11 = freeze i64 %t.10
-  store i64 %t.11, ptr %t.1
-  %t.12 = load i64, ptr %t.1
+  store i64 %t.11, ptr %t.1, align 8
+  %t.12 = load i64, ptr %t.1, align 8
   %v4 = freeze i64 %t.12
   call fastcc void @f.print_line(i64 noundef %v4)
-  store i64 1, ptr %t.2
+  store i64 1, ptr %t.2, align 8
   %t.13 = getelementptr i8, ptr %t.2, i64 8
-  store i64 2, ptr %t.13
-  %t.14 = load i64, ptr %t.2
+  store i64 2, ptr %t.13, align 8
+  %t.14 = load i64, ptr %t.2, align 8
   %t.15 = freeze i64 %t.14
   %t.16 = getelementptr i8, ptr %t.2, i64 8
-  %t.17 = load i64, ptr %t.16
+  %t.17 = load i64, ptr %t.16, align 8
   %t.18 = freeze i64 %t.17
   %t.19 = insertvalue [2 x i64] poison, i64 %t.15, 0
   %t.20 = insertvalue [2 x i64] %t.19, i64 %t.18, 1
   %t.21 = call [2 x i64] @lus_w2([2 x i64] noundef %t.20)
   %t.22 = extractvalue [2 x i64] %t.21, 0
   %t.23 = freeze i64 %t.22
-  store i64 %t.23, ptr %t.3
+  store i64 %t.23, ptr %t.3, align 8
   %t.24 = extractvalue [2 x i64] %t.21, 1
   %t.25 = freeze i64 %t.24
   %t.26 = getelementptr i8, ptr %t.3, i64 8
-  store i64 %t.25, ptr %t.26
-  %t.27 = load i64, ptr %t.3
+  store i64 %t.25, ptr %t.26, align 8
+  %t.27 = load i64, ptr %t.3, align 8
   %v5 = freeze i64 %t.27
   %t.29 = getelementptr i8, ptr %t.3, i64 8
-  %t.28 = load i64, ptr %t.29
+  %t.28 = load i64, ptr %t.29, align 8
   %v6 = freeze i64 %t.28
   call fastcc void @f.print_line(i64 noundef %v5)
   call fastcc void @f.print_line(i64 noundef %v6)
-  store i64 1, ptr %t.4
+  store i64 1, ptr %t.4, align 8
   %t.30 = getelementptr i8, ptr %t.4, i64 8
-  store i64 2, ptr %t.30
+  store i64 2, ptr %t.30, align 8
   %t.31 = getelementptr i8, ptr %t.4, i64 16
-  store i64 3, ptr %t.31
+  store i64 3, ptr %t.31, align 8
   call void @lus_w3(ptr sret([3 x i64]) align 8 %t.5, ptr noundef %t.4)
-  %t.32 = load i64, ptr %t.5
+  %t.32 = load i64, ptr %t.5, align 8
   %v7 = freeze i64 %t.32
   %t.34 = getelementptr i8, ptr %t.5, i64 8
-  %t.33 = load i64, ptr %t.34
+  %t.33 = load i64, ptr %t.34, align 8
   %v8 = freeze i64 %t.33
   %t.36 = getelementptr i8, ptr %t.5, i64 16
-  %t.35 = load i64, ptr %t.36
+  %t.35 = load i64, ptr %t.36, align 8
   %v9 = freeze i64 %t.35
   call fastcc void @f.print_line(i64 noundef %v7)
   call fastcc void @f.print_line(i64 noundef %v8)
   call fastcc void @f.print_line(i64 noundef %v9)
-  store i64 1, ptr %t.6
+  store i64 1, ptr %t.6, align 8
   %t.37 = getelementptr i8, ptr %t.6, i64 8
-  store i64 2, ptr %t.37
+  store i64 2, ptr %t.37, align 8
   %t.38 = getelementptr i8, ptr %t.6, i64 16
-  store i64 3, ptr %t.38
+  store i64 3, ptr %t.38, align 8
   %t.39 = getelementptr i8, ptr %t.6, i64 24
-  store i64 4, ptr %t.39
+  store i64 4, ptr %t.39, align 8
   call void @lus_w4(ptr sret([4 x i64]) align 8 %t.7, ptr noundef %t.6)
-  %t.40 = load i64, ptr %t.7
+  %t.40 = load i64, ptr %t.7, align 8
   %v10 = freeze i64 %t.40
   %t.42 = getelementptr i8, ptr %t.7, i64 8
-  %t.41 = load i64, ptr %t.42
+  %t.41 = load i64, ptr %t.42, align 8
   %v11 = freeze i64 %t.41
   %t.44 = getelementptr i8, ptr %t.7, i64 16
-  %t.43 = load i64, ptr %t.44
+  %t.43 = load i64, ptr %t.44, align 8
   %v12 = freeze i64 %t.43
   %t.46 = getelementptr i8, ptr %t.7, i64 24
-  %t.45 = load i64, ptr %t.46
+  %t.45 = load i64, ptr %t.46, align 8
   %v13 = freeze i64 %t.45
   call fastcc void @f.print_line(i64 noundef %v10)
   call fastcc void @f.print_line(i64 noundef %v11)

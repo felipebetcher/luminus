@@ -49,13 +49,13 @@ b0:
   br i1 %v3, label %b2, label %b1
 b1:
   %t.0 = getelementptr inbounds { i64, i64, i64, i64 }, ptr %ret, i32 0, i32 0
-  store i64 %v0, ptr %t.0
+  store i64 %v0, ptr %t.0, align 8
   %t.1 = getelementptr inbounds { i64, i64, i64, i64 }, ptr %ret, i32 0, i32 1
-  store i64 %v1, ptr %t.1
+  store i64 %v1, ptr %t.1, align 8
   %t.2 = getelementptr inbounds { i64, i64, i64, i64 }, ptr %ret, i32 0, i32 2
-  store i64 1, ptr %t.2
+  store i64 1, ptr %t.2, align 8
   %t.3 = getelementptr inbounds { i64, i64, i64, i64 }, ptr %ret, i32 0, i32 3
-  store i64 7, ptr %t.3
+  store i64 7, ptr %t.3, align 8
   ret void
 b2:
   %v7 = sub nuw i64 %v0, 1
@@ -71,13 +71,13 @@ b0:
   br i1 %v3, label %b2, label %b1
 b1:
   %t.0 = getelementptr inbounds { i64, i64, i64, i64 }, ptr %ret, i32 0, i32 0
-  store i64 %v0, ptr %t.0
+  store i64 %v0, ptr %t.0, align 8
   %t.1 = getelementptr inbounds { i64, i64, i64, i64 }, ptr %ret, i32 0, i32 1
-  store i64 %v1, ptr %t.1
+  store i64 %v1, ptr %t.1, align 8
   %t.2 = getelementptr inbounds { i64, i64, i64, i64 }, ptr %ret, i32 0, i32 2
-  store i64 2, ptr %t.2
+  store i64 2, ptr %t.2, align 8
   %t.3 = getelementptr inbounds { i64, i64, i64, i64 }, ptr %ret, i32 0, i32 3
-  store i64 7, ptr %t.3
+  store i64 7, ptr %t.3, align 8
   ret void
 b2:
   %v7 = sub nuw i64 %v0, 1
@@ -92,13 +92,13 @@ b0:
   %t.0 = alloca { i64, i64, i64, i64 }
   call tailcc void @f.walk_a(ptr noundef %t.0, i64 noundef 1000000, i64 noundef 0)
   %t.1 = getelementptr inbounds { i64, i64, i64, i64 }, ptr %t.0, i32 0, i32 0
-  %v2 = load i64, ptr %t.1
+  %v2 = load i64, ptr %t.1, align 8
   %t.2 = getelementptr inbounds { i64, i64, i64, i64 }, ptr %t.0, i32 0, i32 1
-  %v3 = load i64, ptr %t.2
+  %v3 = load i64, ptr %t.2, align 8
   %t.3 = getelementptr inbounds { i64, i64, i64, i64 }, ptr %t.0, i32 0, i32 2
-  %v4 = load i64, ptr %t.3
+  %v4 = load i64, ptr %t.3, align 8
   %t.4 = getelementptr inbounds { i64, i64, i64, i64 }, ptr %t.0, i32 0, i32 3
-  %v5 = load i64, ptr %t.4
+  %v5 = load i64, ptr %t.4, align 8
   call fastcc void @f.print_line(i64 noundef %v2)
   call fastcc void @f.print_line(i64 noundef %v3)
   call fastcc void @f.print_line(i64 noundef %v4)

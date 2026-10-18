@@ -4,7 +4,7 @@
 //! of the line, and a blank line is nothing. A line that is wrong is reported
 //! and skipped, so a file gives at most one error per line, each with its line
 //! and its column in bytes, both counted from one. A line end may be `\n` or
-//! `\r\n`, and a line of more than 65,536 bytes is an error of its own.
+//! `\r\n`, and a line may be of any length: what the printer writes is read.
 //!
 //! ```text
 //! program  ::= item*
@@ -75,8 +75,9 @@
 //!
 //! function ::= head block+ "}"
 //! head     ::= "function" NAME "(" [ param {"," param} ] ")"
-//!              "->" "(" [ ty {"," ty} ] ")" [ "total" ] [ "cycle" NUM ] "{"
+//!              "->" "(" [ result {"," result} ] ")" [ "total" ] [ "cycle" NUM ] "{"
 //! param    ::= VALUE ":" ty fact*
+//! result   ::= ty [ "nonnull" ]                     `nonnull` on the one result
 //! fact     ::= "noalias" | "readonly" | "nonnull" | "deref" NUM
 //! block    ::= label inst* end
 //! label    ::= BLOCK "(" [ VALUE ":" ty {"," VALUE ":" ty} ] ")" ":"
@@ -290,11 +291,6 @@ struct Token {
     tok: Tok,
     column: u32,
 }
-
-/// How long a line may be. A file that goes past it is not one a person or a
-/// compiler wrote, and reading it would cost more than it is worth. The
-/// printer writes a constant over lines so that none goes past it.
-pub(crate) const LINE_LIMIT: usize = 65_536;
 
 /// The punctuation of the grammar. The two letter ones come first, so that
 /// `->` is not read as `-`.
@@ -793,6 +789,8 @@ struct RawFunction {
     name: Named,
     params: Vec<RawParam>,
     results: Vec<RawTyAt>,
+    /// A result said to be `nonnull`.
+    nonnull_result: bool,
     total: bool,
     cycle: Option<u32>,
     blocks: Vec<RawBlock>,
@@ -1012,10 +1010,6 @@ fn read(text: &str, errors: &mut Errors) -> RawProgram {
             line: number,
             column: 1,
         };
-        if source.len() > LINE_LIMIT {
-            errors.at(last, format!("this line is longer than {LINE_LIMIT} bytes"));
-            continue;
-        }
         let tokens = match lex_line(source, number) {
             Ok(tokens) => tokens,
             Err(found) => {
@@ -1491,7 +1485,12 @@ fn read_head(line: &mut Line) -> Result<RawFunction, TextError> {
     let name = line.named()?;
     let params = line.list("(", ")", read_param)?;
     line.punct("->")?;
-    let results = line.list("(", ")", read_ty)?;
+    let mut nonnull_result = false;
+    let results = line.list("(", ")", |line| {
+        let ty = read_ty(line)?;
+        nonnull_result |= line.eat_word("nonnull");
+        Ok(ty)
+    })?;
     let total = line.eat_word("total");
     let cycle = match line.eat_word("cycle") {
         true => Some(line.u32()?),
@@ -1503,6 +1502,7 @@ fn read_head(line: &mut Line) -> Result<RawFunction, TextError> {
         name,
         params,
         results,
+        nonnull_result,
         total,
         cycle,
         blocks: Vec::new(),
@@ -2632,6 +2632,7 @@ fn resolve_signatures(raw: &RawProgram, names: &Names, program: &mut Program, er
             facts: FunctionFacts {
                 total: item.total,
                 params,
+                nonnull_result: item.nonnull_result,
             },
         });
     }
@@ -3541,17 +3542,23 @@ mod tests {
     }
 
     #[test]
-    fn a_line_that_is_too_long_is_refused_once() {
-        let mut text = String::from("// ");
-        text.push_str(&"x".repeat(70_000));
-        text.push('\n');
-        let found = errors_of(&text);
-        assert_eq!(found.len(), 1, "{found:?}");
-        assert!(
-            found
+    fn a_line_of_any_length_is_read() {
+        // A head of six thousand parameters is longer than any row the
+        // printer writes a constant in, and is read as any other.
+        let params: Vec<String> = (0..6000).map(|at| format!("v{at}: i64")).collect();
+        let text = format!(
+            "function f({}) -> () {{\nb0({}):\n    return\n}}\n",
+            params.join(", "),
+            params.join(", ")
+        );
+        assert!(text.len() > 65_536);
+        let program = parse_program(&text).expect("the program reads");
+        assert_eq!(
+            program
+                .functions
                 .first()
-                .is_some_and(|error| error.message.contains("65536")),
-            "{found:?}"
+                .map(|function| function.params().len()),
+            Some(6000)
         );
     }
 

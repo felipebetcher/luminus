@@ -1225,6 +1225,7 @@ impl<'k, 'a> Walk<'k, 'a> {
     ) -> Result<Flow, Refusal> {
         let store = self.kernel.store;
         let args = store.terms(args).to_vec();
+        let mut callee = Kind::Runs;
         let classes = match store.term(fun) {
             Some(Term::Fix(id))
                 if store.fix_data(id).map(|data| data.kind) == Some(FixKind::Loop) =>
@@ -1236,6 +1237,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             Some(Term::Ctor(ctor)) => self.ctor_classes(scope, ctor, &args, scale, at)?,
             _ => {
                 let (telescope, kind) = self.head_function(scope, fun, at)?;
+                callee = kind;
                 self.telescope_classes(scope, &telescope, &args, Holder::Function(kind), at)?
             }
         };
@@ -1248,6 +1250,11 @@ impl<'k, 'a> Walk<'k, 'a> {
                 self.mention(id, fun_at)?;
                 Flow::empty()
             }
+            // The type of a tracked or an erased function is of class `0`
+            // (rule 2 of 1.3): the function value is only mentioned by its
+            // call, wherever it is held, and the call counts the tokens of
+            // its arguments (rule 6 of 1.3).
+            _ if callee != Kind::Runs => Flow::empty(),
             _ => self.count(scope, fun, scale)?,
         };
         for (&arg, &class) in args.iter().zip(&classes) {

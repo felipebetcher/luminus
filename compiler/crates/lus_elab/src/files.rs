@@ -61,7 +61,7 @@ pub struct DiskFiles;
 
 impl Files for DiskFiles {
     fn read(&self, path: &str) -> Result<String, ReadError> {
-        let path = Path::new(path);
+        let path = on_disk(path);
         let size = fs::metadata(path).map_err(of_io)?.len();
         if size > MAX_BYTES {
             return Err(ReadError::TooLarge);
@@ -73,17 +73,30 @@ impl Files for DiskFiles {
     fn identity(&self, path: &str) -> Option<String> {
         // The canonical path names one file whatever way it was reached, links
         // and `..` included.
-        Some(fs::canonicalize(path).ok()?.to_string_lossy().into_owned())
+        Some(
+            fs::canonicalize(on_disk(path))
+                .ok()?
+                .to_string_lossy()
+                .into_owned(),
+        )
     }
 
     fn list(&self, dir: &str) -> Option<Vec<String>> {
+        let dir = on_disk(dir);
         if !fs::metadata(dir).ok()?.is_dir() {
             return None;
         }
-        let mut found = walk(Path::new(dir))?;
+        let mut found = walk(dir)?;
         found.sort();
         Some(found)
     }
+}
+
+/// The path the file system is asked for. A path of a run is printed with
+/// its leading `./` dropped, so the directory the run is in is the empty
+/// text, which the file system knows as `.`.
+fn on_disk(path: &str) -> &Path {
+    Path::new(if path.is_empty() { "." } else { path })
 }
 
 /// Every `*.lus` file under `top`, each as the path below it, in no order. It
@@ -237,6 +250,14 @@ mod tests {
             "too large: a source file is at most 4294967295 bytes"
         );
         assert_eq!(ReadError::Other("broken".to_string()).reason(), "broken");
+    }
+
+    #[test]
+    fn the_empty_path_is_the_directory_the_run_is_in() {
+        // `lus check --root case=. .` prints `.` as the empty path.
+        assert_eq!(DiskFiles.list(""), DiskFiles.list("."));
+        assert!(DiskFiles.list("").is_some());
+        assert_eq!(DiskFiles.identity(""), DiskFiles.identity("."));
     }
 
     #[test]

@@ -1518,6 +1518,7 @@ mod tests {
             body.set_facts(FunctionFacts {
                 total: true,
                 params: vec![one],
+                nonnull_result: false,
             }),
             Err(BuildError::WrongFacts { want: 2, got: 1 })
         );
@@ -1525,6 +1526,7 @@ mod tests {
         body.set_facts(FunctionFacts {
             total: true,
             params: vec![ParamFacts::default(), ParamFacts::default()],
+            nonnull_result: false,
         })
         .expect("the length is right");
         body.end(End::Unreachable).expect("the entry ends");
@@ -1552,6 +1554,7 @@ mod tests {
                 nonnull: true,
                 dereferenceable: 64,
             }],
+            nonnull_result: false,
         })
         .expect("one entry for one parameter");
         body.end(End::Unreachable).expect("the entry ends");

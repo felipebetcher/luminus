@@ -157,6 +157,9 @@ IntLe = function (x: Int, y: Int) { match x as _ return 0 Type { NonNeg(a) with 
 IntLt erased : function (x: Int, y: Int) -> 0 Type
 roles IntLt(x positional, y positional)
 IntLt = function (x: Int, y: Int) { IntLe(int_add(x, NonNeg(1)), y); }
+magnitude_same erased : function (x: Int, least: IntLe(NonNeg(0), x)) -> Eq(Int, NonNeg(magnitude(x)), x)
+roles magnitude_same(x implicit, least positional)
+magnitude_same = function (x: Int, least: IntLe(NonNeg(0), x)) { match x as _ return Eq(Int, NonNeg(magnitude(x)), x) { NonNeg(a) with (_: 0 Eq(Int, x, NonNeg(a))) => Refl(Int, NonNeg(magnitude(x))), Neg(p) with (_: 0 Eq(Int, x, Neg(p))) => absurd(Eq(Int, NonNeg(magnitude(x)), x), _), }; }
 extern depth erased : function (P: Type) -> Nat
 roles depth(P positional)
 Acc erased : function (T: Type, less: function (small: T, big: T) -> 0 Type, x: T) -> Type

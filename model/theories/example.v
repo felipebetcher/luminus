@@ -10,7 +10,7 @@ From iris.prelude Require Import options.
 
 (** A cell of an integer: allocated, written, read and freed. *)
 Definition one_cell : expr :=
-  let: "p" := alloc_cells [ #1 ] in
+  let: "p" := alloc_cells 1 [ #1 ] in
   if: "p" = #0 then #0
   else "p" <- #7;;
        let: "x" := !"p" in
@@ -20,7 +20,7 @@ Definition one_cell : expr :=
 (** A record of two integers, built in its cell field by field, the second
     field first, and freed. *)
 Definition two_fields : expr :=
-  let: "p" := alloc_cells [ #2 ] in
+  let: "p" := alloc_cells 1 [ #2 ] in
   if: "p" = #0 then #0
   else ("p" +ₗ #1) <- #3;;
        "p" <- #1;;
@@ -37,7 +37,7 @@ Section example.
     {{{ heap }}} one_cell @ tid; E {{{ w, RET w; heap ∗ ⌜w = #0 ∨ w = #7⌝ }}}.
   Proof.
     iIntros (? Φ) "Hh Post". rewrite /one_cell.
-    wp_bind (alloc_cells _). iApply (alloc_spec int with "Hh"); [done|].
+    wp_bind (alloc_cells _ _). iApply (alloc_spec int with "Hh"); [done|].
     iIntros "!>" (w) "[Hh [->|(%l & -> & Hl & Ha)]]"; wp_let; wp_op; wp_if.
     { iApply "Post". iFrame. by iLeft. }
     wp_apply (store_one int _ _ _ _ 7 #7 with "[$Hl]"); [done..|].
@@ -56,7 +56,7 @@ Section example.
     {{{ heap }}} two_fields @ tid; E {{{ w, RET w; heap ∗ ⌜w = #0 ∨ w = #3⌝ }}}.
   Proof.
     iIntros (? Φ) "Hh Post". rewrite /two_fields.
-    wp_bind (alloc_cells _).
+    wp_bind (alloc_cells _ _).
     iApply (alloc_spec (record [int; int]) with "Hh"); [done|].
     iIntros "!>" (w) "[Hh [->|(%l & -> & Hl & Ha)]]"; wp_let; wp_op; wp_if.
     { iApply "Post". iFrame. by iLeft. }

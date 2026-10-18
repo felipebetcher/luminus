@@ -652,10 +652,7 @@ fn a_local_of_a_some_type_is_a_cell_of_it() {
 }
 
 #[test]
-#[ignore = "2.3, 2.10: the cell type of a dependent field is a some-type, with its value in \
-            `self`; the checker names the value by the field, `(cap: 0 u64, data: ..)`, \
-            which is a record"]
-fn the_address_of_a_dependent_field_is_where_the_checkers_differ() {
+fn the_address_of_a_dependent_field_is_taken_alike_by_both_checkers() {
     accepted(
         "pub Buf = type { pub Buf(cap: u64, data: Ref(Array(u64, nat(cap)))) };\n\
          pub demo = function (p: Ref(Buf)) -> u64 {\n\
@@ -991,5 +988,23 @@ fn a_cast_of_a_token_in_a_tracked_function_is_a_term() {
          \x20   (left = copied, right = whole) = cut(a = algebra.core(value), b = value, own = token);\n\
          \x20   (token = whole, core = copied)\n\
          };\n",
+    );
+}
+
+#[test]
+fn a_tracked_function_given_as_a_parameter_is_called_in_a_tracked_function() {
+    // The type of a tracked function is of class `0`, so `change` is held at
+    // `0` and its call only mentions it. The call counts its tokens: `held`
+    // is used once there (rules 2 and 6 of `lang.md` 1.3).
+    assert_eq!(
+        kernel_says_over_the_library(
+            "step = tracked function (S: tracked Type, change: tracked function (n: Nat) -> Unit) \
+             -> Unit { change(n = 3) };\n\
+             give = tracked function (S: tracked Type, P: tracked Type, held: S,\n\
+             \x20   change: tracked function (state: S) -> (post: P)) -> (post: P) {\n\
+             \x20   change(state = held);\n\
+             };\n",
+        ),
+        Vec::new(),
     );
 }

@@ -24,6 +24,7 @@ pub mod depth;
 pub mod ending;
 pub mod eval;
 pub mod filled;
+pub mod formation;
 pub mod forms;
 pub mod held;
 pub mod integers;
@@ -633,7 +634,7 @@ fn check_former(kernel: &mut Kernel, global: GlobalId, type_con: TypeConId) -> R
     kernel.cache.clear();
     checked?;
     ending::check_former_ending(kernel, type_con)?;
-    held::check_former_root(kernel, type_con)
+    held::check_former_held(kernel, type_con)
 }
 
 /// What the type and the body of a global mention: the globals, and the type

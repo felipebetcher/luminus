@@ -12,6 +12,7 @@
 //! | `nonnull` | `nonnull` | the parameter |
 //! | `dereferenceable` = n > 0 | `dereferenceable(n)` | the parameter |
 //! | `total` | `mustprogress willreturn` | the function, before `nounwind` |
+//! | `nonnull_result` | `nonnull` | what the function gives back in a register |
 //!
 //! The order is fixed: `noundef` first, then the rows above in that order.
 //!
@@ -98,6 +99,30 @@ pub fn function_attributes(function: &Function, options: EmitOptions) -> &'stati
     } else {
         ""
     }
+}
+
+/// What is written after the `noundef` of what a function gives back in a
+/// register: `nonnull ` when that is one address that is never null. It is
+/// empty or ends with a space. The fact on what is no one address is a
+/// broken program, with the facts on and off, as the verifier says.
+pub fn result_attributes(
+    function: &Function,
+    options: EmitOptions,
+) -> Result<&'static str, EmitError> {
+    if !function.facts.nonnull_result {
+        return Ok("");
+    }
+    if function.results != [Ty::Ptr] {
+        return Err(EmitError::Broken(format!(
+            "the function `{}` says its result is never null, and it gives back no one address",
+            function.name
+        )));
+    }
+    Ok(if proof_facts_written(options) {
+        "nonnull "
+    } else {
+        ""
+    })
 }
 
 /// True when a parameter's facts say anything at all.
@@ -217,6 +242,7 @@ mod tests {
             FunctionFacts {
                 total: false,
                 params: vec![every_fact()],
+                nonnull_result: false,
             },
         );
         assert_eq!(
@@ -238,6 +264,7 @@ mod tests {
             FunctionFacts {
                 total: false,
                 params: vec![some, ParamFacts::default(), ParamFacts::default()],
+                nonnull_result: false,
             },
         );
         assert_eq!(
@@ -253,6 +280,7 @@ mod tests {
             FunctionFacts {
                 total: true,
                 params: vec![every_fact()],
+                nonnull_result: false,
             },
         );
         assert_eq!(
@@ -279,6 +307,7 @@ mod tests {
                 FunctionFacts {
                     total: false,
                     params: vec![every_fact()],
+                    nonnull_result: false,
                 },
             );
             for facts in [true, false] {
@@ -298,6 +327,7 @@ mod tests {
             FunctionFacts {
                 total: false,
                 params: vec![every_fact()],
+                nonnull_result: false,
             },
         );
         let found = parameter_attributes(&program(), &function, EmitOptions { facts: true });
@@ -315,6 +345,7 @@ mod tests {
             FunctionFacts {
                 total: false,
                 params: vec![every_fact()],
+                nonnull_result: false,
             },
         );
         let found = parameter_attributes(&program(), &function, EmitOptions { facts: true });

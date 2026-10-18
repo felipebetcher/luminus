@@ -138,8 +138,8 @@ fn start_of_main(
 }
 
 /// The bindings at the start of `main` in the global `id` that bind a token
-/// of the kind `held`, each as its id, its term and its value. The
-/// `RootMask` is bound by the first of them, around all the others.
+/// of the kind `held`, each as its id, its term and its value. The three
+/// kinds come in any order (`lang.md` 4.2).
 fn bound_at_start(
     kernel: &mut Kernel,
     id: GlobalId,
@@ -148,11 +148,8 @@ fn bound_at_start(
     let signature = kernel.signature;
     Ok(start_of_main(kernel, id)?
         .into_iter()
-        .enumerate()
-        .filter(|(index, (.., bound))| {
-            held.holds(signature, *bound) && (held != Held::Root || *index == 0)
-        })
-        .map(|(_, (let_id, term, value, _))| (let_id, term, value))
+        .filter(|(.., bound)| held.holds(signature, *bound))
+        .map(|(let_id, term, value, _)| (let_id, term, value))
         .collect())
 }
 
@@ -373,12 +370,12 @@ pub fn check_held(
         let checked = check_kind(kernel, id, own.clone(), held);
         kernel.cache.clear();
         checked?;
-        // The type former `id` is bound to mentions no `RootMask` either.
-        if let (Held::Root, Some(former)) = (held, former) {
-            check_former_root(kernel, former)?;
-        }
     }
-    Ok(())
+    // The type former `id` is bound to mentions none of the three either.
+    match former {
+        Some(former) => check_former_held(kernel, former),
+        None => Ok(()),
+    }
 }
 
 /// The check of `check_held` for the kind `held`.
@@ -445,22 +442,25 @@ fn check_device(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Checks that the type former `id` does not mention the `RootMask` of the
-/// first thread: in the types of its parameters and indices, and in the
-/// fields and the indices of its constructors.
-pub fn check_former_root(kernel: &Kernel, id: TypeConId) -> Result<(), Refusal> {
+/// Checks that the type former `id` mentions no token `main` holds: no
+/// `RootMask` of the first thread, no access to a cell of static memory and
+/// no `Device`, and calls no `memory.static`. They stand at the start of
+/// `main` and nowhere else (`lang.md` 4.2), and a former is not `main`: its
+/// parameters and indices, and the fields and indices of its constructors,
+/// are read.
+pub fn check_former_held(kernel: &Kernel, id: TypeConId) -> Result<(), Refusal> {
     let Some(found) = former_terms(kernel.store, kernel.signature, id) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
-    if kernel.signature.builtins().first_root.is_none() {
-        return Ok(());
-    }
-    let terms = found
+    let terms: Vec<TermId> = found
         .into_iter()
         .filter_map(|found| match found {
             FormerTerm::Term { term, .. } => Some(term),
             FormerTerm::NoTelescope(_) | FormerTerm::NoCtor => None,
         })
         .collect();
-    only_bound(kernel, terms, &[], Held::Root)
+    for held in Held::ALL {
+        only_bound(kernel, terms.clone(), &[], held)?;
+    }
+    Ok(())
 }

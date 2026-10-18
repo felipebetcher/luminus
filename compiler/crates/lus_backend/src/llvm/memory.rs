@@ -30,14 +30,15 @@
 //! A niche variant is one address in memory, read and written as a leaf.
 //!
 //! A volatile `load` or `store` makes every access it writes volatile, the
-//! tag and the payload alike. One that is not said to be aligned writes
-//! `align 1` on every access it makes: without it LLVM takes the address for
-//! a multiple of the alignment of the type (`lang.md` 2.10).
+//! tag and the payload alike. Every access says its alignment: the alignment
+//! of its scalar on the target, which the layout keeps every scalar of an
+//! aligned type at (`lang.md` 5), or `align 1` for one that is not said to
+//! be aligned, whose address may be any (`lang.md` 2.10).
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use crate::layout::Layouts;
+use crate::layout::{Layouts, Target};
 use crate::llvm::EmitError;
 use crate::llvm::text::Names;
 use crate::llvm::ty::{scalar_types, tag_text, variant_def};
@@ -133,6 +134,22 @@ fn memory_of(kind: &str) -> &'static str {
     }
 }
 
+/// The alignment of a scalar of this LLVM type on the target: the one its
+/// type has in the layout (`lang.md` 5). A type that is no scalar of the
+/// program says 1, which holds of any address.
+pub fn align_of(target: Target, kind: &str) -> u64 {
+    let ty = match kind {
+        WORD => Ty::I64,
+        HALF => Ty::I32,
+        SHORT => Ty::I16,
+        OCTET => Ty::I8,
+        BYTE => Ty::Byte,
+        ADDRESS => Ty::Ptr,
+        _ => return 1,
+    };
+    target.scalar(ty).map_or(1, |found| found.align)
+}
+
 /// What a load and a store of a whole type need: the program, its layout, and
 /// the names the emitter makes up.
 pub struct Mem<'a> {
@@ -142,8 +159,8 @@ pub struct Mem<'a> {
     /// What every access carries after `load` or `store`: nothing, or
     /// ` volatile`.
     volatile: &'static str,
-    /// What every access carries after its address: nothing, or `, align 1`.
-    align: &'static str,
+    /// Every access is at alignment 1: the address may be any.
+    unaligned: bool,
 }
 
 impl<'a> Mem<'a> {
@@ -154,14 +171,14 @@ impl<'a> Mem<'a> {
             layouts,
             names,
             volatile: "",
-            align: "",
+            unaligned: false,
         }
     }
 
     /// The same reader and writer, whose every access is at alignment 1
     /// when `unaligned` says so: the address may be any.
     pub fn unaligned(mut self, unaligned: bool) -> Mem<'a> {
-        self.align = if unaligned { ", align 1" } else { "" };
+        self.unaligned = unaligned;
         self
     }
 
@@ -171,6 +188,17 @@ impl<'a> Mem<'a> {
     pub fn volatile(mut self, volatile: bool) -> Mem<'a> {
         self.volatile = if volatile { " volatile" } else { "" };
         self
+    }
+
+    /// What an access of a scalar of this LLVM type carries after its
+    /// address: its alignment.
+    fn align(&self, kind: &str) -> String {
+        let align = if self.unaligned {
+            1
+        } else {
+            align_of(self.layouts.target(), kind)
+        };
+        format!(", align {align}")
     }
 
     /// True when a type moves as one leaf: a scalar, or a niche variant.
@@ -206,7 +234,7 @@ impl<'a> Mem<'a> {
         let (Ty::Variant(id), false) = (ty, self.is_leaf(ty)) else {
             let (name, kind) = self.first(into, &kinds)?;
             let address = self.address(out, at);
-            let (volatile, align) = (self.volatile, self.align);
+            let (volatile, align) = (self.volatile, self.align(kind));
             let _ = writeln!(
                 out,
                 "  {name} = load{volatile} {kind}, ptr {address}{align}"
@@ -236,7 +264,7 @@ impl<'a> Mem<'a> {
         let (Ty::Variant(id), false) = (ty, self.is_leaf(ty)) else {
             let (value, kind) = self.first(values, &kinds)?;
             let address = self.address(out, at);
-            let (volatile, align) = (self.volatile, self.align);
+            let (volatile, align) = (self.volatile, self.align(kind));
             let _ = writeln!(
                 out,
                 "  store{volatile} {kind} {value}, ptr {address}{align}"
@@ -394,7 +422,7 @@ impl<'a> Mem<'a> {
     fn load_tag(&mut self, out: &mut String, at: At<'_>, plan: &Plan, tag: &str) {
         let address = self.address(out, at.at(plan.tag));
         let word = self.names.take();
-        let (volatile, align) = (self.volatile, self.align);
+        let (volatile, align) = (self.volatile, self.align(WORD));
         let _ = writeln!(
             out,
             "  {word} = load{volatile} {WORD}, ptr {address}{align}"
@@ -418,7 +446,7 @@ impl<'a> Mem<'a> {
             tag.to_string()
         };
         let address = self.address(out, at.at(plan.tag));
-        let (volatile, align) = (self.volatile, self.align);
+        let (volatile, align) = (self.volatile, self.align(WORD));
         let _ = writeln!(out, "  store{volatile} {WORD} {word}, ptr {address}{align}");
     }
 
@@ -528,7 +556,7 @@ impl<'a> Mem<'a> {
         let memory = memory_of(kind);
         let address = self.address(out, at);
         let raw = self.names.take();
-        let (volatile, align) = (self.volatile, self.align);
+        let (volatile, align) = (self.volatile, self.align(memory));
         let _ = writeln!(
             out,
             "  {raw} = load{volatile} {memory}, ptr {address}{align}"
@@ -553,7 +581,7 @@ impl<'a> Mem<'a> {
             value.to_string()
         };
         let address = self.address(out, at);
-        let (volatile, align) = (self.volatile, self.align);
+        let (volatile, align) = (self.volatile, self.align(memory));
         let _ = writeln!(
             out,
             "  store{volatile} {memory} {word}, ptr {address}{align}"

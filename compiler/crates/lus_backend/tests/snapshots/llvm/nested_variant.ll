@@ -92,19 +92,19 @@ b0:
   %t.0 = call ptr @malloc(i64 noundef 24)
   %v7 = freeze ptr %t.0
   %v8 = getelementptr inbounds i8, ptr %v7, i64 0
-  store i64 5, ptr %v8
+  store i64 5, ptr %v8, align 8
   %v10 = getelementptr inbounds i8, ptr %v7, i64 8
   %t.1 = zext i1 false to i64
-  store i64 %t.1, ptr %v10
+  store i64 %t.1, ptr %v10, align 8
   %t.2 = getelementptr i8, ptr %v10, i64 8
-  store i64 7, ptr %t.2
-  %v11 = load i64, ptr %v8
+  store i64 7, ptr %t.2, align 8
+  %v11 = load i64, ptr %v8, align 8
   call fastcc void @f.print_line(i64 noundef %v11)
-  %t.3 = load i64, ptr %v10
+  %t.3 = load i64, ptr %v10, align 8
   %t.4 = freeze i64 %t.3
   %v12.0 = trunc i64 %t.4 to i1
   %t.5 = getelementptr i8, ptr %v10, i64 8
-  %t.6 = load i64, ptr %t.5
+  %t.6 = load i64, ptr %t.5, align 8
   %v12.1 = freeze i64 %t.6
   call fastcc void @f.show_option(i1 noundef %v12.0, i64 noundef %v12.1)
   call void @free(ptr noundef %v7)

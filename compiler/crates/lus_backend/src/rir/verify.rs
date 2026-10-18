@@ -242,6 +242,9 @@ pub enum RirErrorKind {
         /// The type it has.
         ty: Ty,
     },
+    /// `nonnull` sits on what a function gives back, and that is not one
+    /// address.
+    FactOnAResult,
     /// The value is defined more than once in its function.
     ValueDefinedTwice(ValueId),
     /// The value is defined where this use does not see it.
@@ -1336,8 +1339,11 @@ fn check_function(program: &Program, id: FuncId, function: &Function, errors: &m
 }
 
 /// The facts of a function: one for each parameter or none at all, and only on
-/// an address.
+/// an address; and `nonnull` on its result only when that is one address.
 fn check_facts(function: &Function, at: Place, errors: &mut Vec<RirError>) {
+    if function.facts.nonnull_result && function.results != [Ty::Ptr] {
+        report(errors, at, RirErrorKind::FactOnAResult);
+    }
     let params = function.params();
     let facts = &function.facts.params;
     if !facts.is_empty() && facts.len() != params.len() {
@@ -2358,6 +2364,9 @@ fn write_kind(
             out,
             "parameter {param} is {} and carries a fact only an address may carry",
             ty_text(names, *ty)
+        ),
+        RirErrorKind::FactOnAResult => out.write_str(
+            "this function says its result is never null, and it gives back no one address",
         ),
         RirErrorKind::ValueDefinedTwice(id) => {
             write!(out, "v{} is defined more than once", id.index())

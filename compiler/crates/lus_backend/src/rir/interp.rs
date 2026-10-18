@@ -118,6 +118,15 @@ pub enum Strict {
 /// [`InterpError::StackOverflow`]. A `tailcall` never adds to it.
 pub const MOST_FRAMES: usize = 1_000_000;
 
+/// How many threads may stand made and not joined at once. A
+/// `threadcreate` past it makes nothing and gives `EAGAIN`, as
+/// `pthread_create` does when the system has no room for one more, so the
+/// path of a program where no thread is made runs here too (`lang.md` 5).
+pub const MOST_THREADS: usize = 64;
+
+/// What `threadcreate` gives when no thread was made: `EAGAIN` of Linux.
+const NO_ROOM: u64 = 11;
+
 /// How many bytes the whole memory may take. A `malloc` past it gives null,
 /// which a program has to be ready for anyway.
 pub const MEMORY_LIMIT: u64 = 1 << 28;
@@ -1546,6 +1555,9 @@ impl<'a> Machine<'a> {
             ),
             Op::FromExposed { number } => Value::Ptr(self.word(base, *number)?),
             Op::ThreadCreate { handle, entry, arg } => {
+                if self.ended.len() >= MOST_THREADS {
+                    return self.results(base, inst, vec![Value::I64(NO_ROOM)]);
+                }
                 let at = self.address(base, *handle)?;
                 let arg = self.get(base, *arg)?.clone();
                 self.threads += 1;
