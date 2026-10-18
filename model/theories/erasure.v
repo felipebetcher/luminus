@@ -382,11 +382,12 @@ Proof.
   - constructor.
 Qed.
 
-(** A step of an expression that has a step, which the step of its erasure
-    is the erasure of. The two expressions are each a redex of one form,
-    and the step of the erasure names what the step of the expression
-    reads; where it writes, it writes the word of the expression. This
-    lemma is for a step that touches no memory. *)
+(** Back: a step of the erasure of an expression that has a step is the
+    erasure of a step of the expression. The step of the expression fixes
+    the form of the redex, and the erasure has the same form. Where the
+    step reads, the expression reads the word whose erasure the step of the
+    erasure read; where it writes, it writes its own word. This lemma is
+    for a step that touches no memory. *)
 Lemma base_step_unerase_pure M 𝓥 e evo0 e20 efs0 e2' efs' :
   base.base_step M 𝓥 e evo0 e20 efs0 →
   base.base_step (map_mem erase_val M) 𝓥 (erase_expr e) None e2' efs' →

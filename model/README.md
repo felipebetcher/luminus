@@ -19,6 +19,8 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `frozen.v` | `Frozen`, with `freeze`, `thaw` and `below_frozen`. |
 | `builtin.v` | The cell of a local, the address of a field, the cut of a record by field with its shell, and its mend. |
 | `adequacy.v` | Soundness: a program proved with the lemmas has no undefined behaviour. |
+| `memory_map.v` | The steps of the memory of ORC11 under a map on the words of its messages. |
+| `erasure.v` | Prophecies are erased: a safe program is safe with them taken out. |
 | `example.v` | Two small programs proved with the lemmas and nothing else, and safe by soundness. |
 | `numbers.v` | The number of an address: `address`, `with_address`, `expose`, `from_exposed`, `==`, `placed`, and two programs proved safe. |
 | `widths.v` | The integers of every sign and width, and the operations of `machine.lus` as programs over the pure operators of the machine. |
@@ -56,7 +58,7 @@ extern:
 | `atomic.lus` | 59 | 17 | | 42 | 42 | | |
 | `invariant.lus` | 19 | 9 | | 10 | 10 | | |
 | `ghost.lus` | 8 | 2 | | 6 | 6 | | |
-| `prophecy.lus` | 4 | 1 | | 3 | 2 | 1 | |
+| `prophecy.lus` | 4 | 1 | | 3 | 3 | | |
 | `threads.lus` | 3 | 1 | | 2 | 2 | | |
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
 | `device.lus` | 5 | 1 | | 4 | 4 | | |
@@ -64,7 +66,7 @@ extern:
 | `bytes.lus` | 29 | 7 | | 22 | 19 | 3 | |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
 | `prelude.lus` | 6 | 6 | | | | | |
-| all | 247 | 70 | 3 | 174 | 170 | 4 | |
+| all | 247 | 70 | 3 | 174 | 171 | 3 | |
 
 Three laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -77,12 +79,6 @@ of `atomic.lus` is proved from `at_plain`, `released_none` and
 
 Each of these is an extern whose lemma asks more, or gives less.
 
-- **`prophecy.new`** is an instruction here, `NewProph`, and a tracked
-  function in the library. The name it gives is a word the program of the
-  model holds, which its `Resolve` names. In the compiled program neither
-  the step nor the name is there, and that erasing them keeps every run is
-  not proved. A prophecy made by the logic with no step was tried: the
-  program then has no word that names it, so no step can resolve it.
 - **`as_value` of `bytes.lus`** is proved over the reading of `Valid`,
   which holds of fewer bytes than `lang.md` 3.5 decides. Two of the cases
   it leaves out are false in the model, whatever the reading:
@@ -299,7 +295,7 @@ give get`, read as `Trade M give get`),
 | `ghost.forget` | move | `forget` | `std/ghost.v` | same | |
 | `trade.make` | move | `make` | `std/trade.v` | same | `shallow` |
 | `trade.use` | move | `use` | `std/trade.v` | same | |
-| `prophecy.new` | move | `new_spec` | `atomics/prophecy.v` | less | |
+| `prophecy.new` | move | `new_spec`, with `prophecy_erasure` | `atomics/prophecy.v`, `erasure.v` | same | |
 | `prophecy.resolve` | instruction | `resolve_valid`, over `resolve_spec` | `atomics/prophecy.v` | same | `V: * Type` |
 | `prophecy.end` | move | `prophecy_end` | `atomics/prophecy.v` | same | |
 | `threads.spawn` | call to C | `spawn_spec` | `threads/spawn.v` | same | |
@@ -501,7 +497,7 @@ reaches:
 | A compare-and-exchange that gives the value it found | No. The instruction gives a boolean, and a load after it is a second step, which may read another write. | Yes: the result of the two cases of the step, in `lang.v`. |
 | `fetch_add` and `fetch_sub` as one instruction | No. A load and a compare-and-exchange in a loop are several steps, and several steps do not stand where an invariant of kind `.Atomic` is open. | Yes: one instruction more in `lang.v`. ORC11 has its event already, the update. |
 | An access at `.Sequential` that reads the last write at that order | No. Which write a load reads is the step of the machine. | Yes, and ORC11 is not copied for it: the step of the language, in `lang.v`, asks more of the step of ORC11 where the order is `SeqCst`. |
-| Prophecies | No. A step of the language has no observation: their type is empty. | Yes: observations in `lang.v`, and the prophecies beside the state in `weakestpre.v`. |
+| Prophecies | No. A step of the language has no observation: their type is empty. | Yes: observations in `lang.v`, and the prophecies beside the state in `weakestpre.v`. `erasure.v` proves they cost nothing. |
 | A number for an address | In part. A placement of the blocks at numbers, taken as a parameter as the layout is, states `address` and alignment. It gives `expose`, `from_exposed` and `==` no step, and the allocator does not know it. | Yes: the placement is a function fixed once, the step of an allocation gives a block whose numbers no live cell has, and four operators read the numbers. |
 | Bytes | In part. A reading of a word cell as bytes states `to_bytes`. A cell of 1, 2 or 4 bytes that is atomic, a raw byte in a cell and arithmetic that wraps need values and cells of the machine. | Yes, and it is not done: the cell of ORC11 has to be the byte, and an access of several bytes a step over several cells. See "Bytes" below. |
 
@@ -554,8 +550,8 @@ other files of `logic/` are not used and not copied.
 | `lang/tactics.v` | `RmwAt` in the reified expressions and in `reshape_expr`. |
 | `base_logic/base_lifting.v` | `iwp_cas` gives the value read. New: `rmw_base_reducible`, `iwp_rmw`, and for the two forms `iwp_rmw_at_sc`, `iwp_rmw_byte_sc`. |
 | `logic/atomic_ops.v` | The twelve rules of a compare-and-exchange give the value read. New: `AtomicSeen_RMWX_later`, `AtomicSeen_CON_RMW`. |
-| `lang/lang.v` | Prophecies: the expressions `NewProph` and `Resolve e0 e1 e2`, the two contexts of a `Resolve`, the state `pstate` and the observations, the step `proph_step` of the machine over the step of memory, and `Atomic` over `atomic_instr`. The language of Iris is now that of `proph_step`; `nopro_mem_lang` is the language of the steps of memory. |
-| `lang/tactics.v` | `NewProph` and `Resolve` in the reified expressions, in `reshape_expr` and in `inv_base_step`. |
+| `lang/lang.v` | Prophecies: the expressions `NewProph` and `Resolve e0 e1 e2`, with no context in a `Resolve`, the literal `LitProph p` of a name, which every step treats as poison (`UnOpFreezeProph`), the state `pstate` and the observations, the step `proph_step` of the machine over the step of memory, and `Atomic` over `atomic_instr`. The language of Iris is now that of `proph_step`; `nopro_mem_lang` is the language of the steps of memory. |
+| `lang/tactics.v` | `NewProph` and `Resolve` in the reified expressions and in `inv_base_step`. |
 | `lang/lang.v`, `lang/tactics.v` | `NdInt` is an `atomic_instr`: a step that touches neither the memory nor a view, which a `Resolve` of a value the program computed stands on. |
 | `base_logic/history.v` | The ghost state has the prophecies (`noprolG_prophG`), and the state interpretation holds `proph_map_interp`. The state of the memory is owned as the state of `nopro_mem_lang`. |
 | `base_logic/weakestpre.v` | The five lemmas that unfold the weakest precondition carry the prophecies along. New: `hist_interp_proph_step_seen`. |
@@ -587,13 +583,16 @@ program finds whether it succeeded by comparing the two.
 the set of the names of prophecies it gave. A step is seen from outside as
 a list of observations, each a name and two values.
 
-- `NewProph` gives a name the machine has not given, as an integer.
+- `NewProph` gives a name the machine has not given, the literal
+  `LitProph p`. A name is no number: every step treats it as poison.
+  `FreezeOp` gives any number below 256 of it, and no other operator, no
+  comparison and no branch takes it. It is loaded and stored as any word.
 - `Resolve e #p w` takes the one step of `e`, which is an instruction of
   memory whose operands are values: a load, a store, a
   compare-and-exchange or an update in place with an order, an
   allocation, a free, a fence, a fork. The step is seen as the name `p`
-  with the value `e` gave and `w`. `e` is not evaluated in a context: it
-  is an instruction already.
+  with the value `e` gave and `w`. No part of a `Resolve` is evaluated in
+  a context: `e` is an instruction already, and `#p` and `w` are values.
 - Every other step is a step of memory, as before, seen as nothing.
 
 The step of memory is the relation gpfsl had, unchanged, and the step of
@@ -604,6 +603,34 @@ memory resolves nothing. The logic keeps, beside the state, the values
 that the steps to come resolve each name with (`proph_map_interp`, of
 Iris). `iwp_resolve` is the rule of HeapLang for its `Resolve`, proved for
 this machine.
+
+**The erasure of prophecies.** `erasure.v` proves the theorem of Jung et
+al., "The Future is Ours" (POPL 2020), which Iris proves for HeapLang in
+`proph_erasure.v`. The erasure `erase_expr` makes `NewProph` the step
+`Skip`, which gives poison, `Resolve e0 _ _` the instruction `e0`, and a
+name `LitProph p` poison (`erase_lit`, `erase_val`). The memory is erased
+message by message, and the set of names is dropped (`erase_pstate`).
+
+```
+Theorem prophecy_erasure (e : expr) (φ : val → Prop) :
+  safe e φ → safe (erase_expr e) (λ v, ∃ v0, v = erase_val v0 ∧ φ v0).
+```
+
+A name is poison to every step, and a `Resolve` steps as its instruction,
+so the two programs step in lock step. The proof is a backward simulation
+(`erased_steps_unerase`): every run of the erasure is the erasure of a run
+of the program. A thread of the erasure that steps is the erasure of a
+thread of the program, which is not stuck since the program is safe, and
+the step of the erasure is the erasure of a step of that thread
+(`prim_step_unerase`). Where the step reads the memory, the thread reads
+the message whose erasure the erased step read; where it writes, it writes
+the word of its own expression. `memory_map.v` proves that each step of
+ORC11 commutes with a map on the words of messages that keeps the marks of
+an allocation and a free, both ways, and that the race conditions,
+`sc_pre`, `sc_post`, `lit_eq`, `alloc_fits` and `numbers_inv` read the
+erased memory as they read the memory. `soundness_erased` is
+`soundness_invariants` for the erasure: a program proved with the lemmas
+of the model has a safe erasure.
 
 **An access at `.Sequential`.** ORC11 keeps one view for all the threads,
 `σ.(sc)`, which `fence(.Sequential)` joins with the view of its thread. On
@@ -1747,7 +1774,8 @@ of `std/atomic.lus` (`cellG`) and of the invariants. `safe` is the `safe` of
 `adequacy.v`: no thread is ever stuck, and the value of the first thread
 satisfies `φ`. A proof with no invariant is a proof here, by `vlwp_base`,
 so `soundness_memory` gives `soundness` back from this theorem: the one
-statement covers both.
+statement covers both. `soundness_erased`, in `erasure.v`, gives the same of
+the program with its prophecies taken out.
 
 It stands on `vlwp_adequacy`, in `invariants/soundness.v`, which is the
 same for any universe of codes, any well formed state `σ` of the memory
@@ -3118,9 +3146,13 @@ Where it differs from `lang.md` 4.9:
 
 - **`prophecy.new` is an instruction here**, `NewProph`, and so is the
   resolve. The library has them tracked, with no code. The machine of the
-  model is the program with its prophecies still in it. That a program
-  with them erased has the same runs is not proved here. Iris proves it for
-  HeapLang.
+  model is the program with its prophecies still in it, and
+  `prophecy_erasure` proves they cost nothing: the program with each
+  `NewProph` made `Skip`, each `Resolve e0 _ _` made `e0` and each name
+  made poison is safe, and its results are those of the program, erased.
+  `Skip` and the `NdInt` a `resolve` leaves are steps that touch neither
+  the memory nor a view, and whose value nothing reads: the backend emits
+  nothing for them.
 - **A prophecy is resolved by an instruction that is one step.** The value
   it is resolved with is the value the instruction gives, and one more
   word `w`, which the program holds. The `resolve` of the library stands
@@ -3219,7 +3251,5 @@ Peterson's lock is not proved. It is Dekker's argument with a third cell.
 - An algebra of the library in the signature of the theorems of soundness:
   `Own` over any algebra is in `std/ghost.v`, for a signature that has its
   camera.
-- The erasure of prophecies: that a program with `NewProph` and `Resolve`
-  taken out has the same runs.
 - A width for an integer: `fetch_add` adds integers.
 - A cell of another type than one integer.
