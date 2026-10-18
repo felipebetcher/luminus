@@ -4,11 +4,15 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use super::parse::LINE_LIMIT;
 use super::{
     Block, CArg, CType, Datum, End, Function, Inst, Lay, LayoutId, Op, Program, Ty, ValueId,
     VariantId,
 };
+
+/// The longest line a constant is written on whole. One that is longer is
+/// written in rows, so that it can be read; the reader takes a line of any
+/// length.
+const ONE_LINE: usize = 65_536;
 
 /// How wide a row of a constant written over lines is, the comma at its end
 /// counted, and a piece of a string written over lines, its quotes counted.
@@ -82,7 +86,7 @@ pub fn print_program(program: &Program) -> String {
         let text = escape(bytes);
         out.push_str(&head);
         // On one line the bytes stand between two quotes.
-        if head.len() + text.len() + 2 <= LINE_LIMIT {
+        if head.len() + text.len() + 2 <= ONE_LINE {
             let _ = writeln!(out, "\"{text}\"");
         } else {
             print_pieces(bytes, &mut out);
@@ -102,7 +106,7 @@ pub fn print_program(program: &Program) -> String {
             length.saturating_add(leaf.len()).saturating_add(2)
         });
         out.push_str(&head);
-        if length <= LINE_LIMIT {
+        if length <= ONE_LINE {
             out.push_str(&braces(&leaves));
             out.push('\n');
         } else {
@@ -319,11 +323,17 @@ fn print_function(program: &Program, function: &Function, out: &mut String) {
             text
         })
         .collect();
-    let results: Vec<String> = function
+    let mut results: Vec<String> = function
         .results
         .iter()
         .map(|ty| ty_text(program, *ty))
         .collect();
+    // The verifier lets `nonnull` stand only on a function with one result.
+    if function.facts.nonnull_result
+        && let Some(last) = results.last_mut()
+    {
+        last.push_str(" nonnull");
+    }
     let _ = write!(out, "({}) -> ({})", params.join(", "), results.join(", "));
     if function.facts.total {
         out.push_str(" total");
