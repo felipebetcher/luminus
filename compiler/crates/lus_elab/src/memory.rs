@@ -385,6 +385,11 @@ fn cell_of_name(ctx: &Ctx, expr: ExprId) -> Option<CellLocal> {
     cell_at(ctx, level)
 }
 
+/// Whether the local bound at that level has an address (`lang.md` 2.10).
+pub(crate) fn has_a_cell(ctx: &Ctx, level: Lvl) -> bool {
+    cell_at(ctx, level).is_some()
+}
+
 /// The local with an address whose value was bound at that level.
 fn cell_at(ctx: &Ctx, level: Lvl) -> Option<CellLocal> {
     let state = ctx.memory_now();
