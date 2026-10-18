@@ -2926,7 +2926,7 @@ fn a_byte_is_an_i8_that_is_not_said_to_be_defined_where_llvm_has_no_byte_type() 
         vec![
             "b0:",
             "%v2 = getelementptr inbounds [1 x i8], ptr %v0, i64 %v1",
-            "%v3 = load i8, ptr %v2",
+            "%v3 = load i8, ptr %v2, align 1",
             "ret i8 %v3",
         ]
     );
@@ -2935,7 +2935,7 @@ fn a_byte_is_an_i8_that_is_not_said_to_be_defined_where_llvm_has_no_byte_type() 
         vec![
             "b0:",
             "%v2 = freeze i8 %v1",
-            "store i8 %v2, ptr %v0",
+            "store i8 %v2, ptr %v0, align 1",
             "ret void",
         ]
     );
@@ -2969,7 +2969,7 @@ fn a_byte_is_a_b8_where_llvm_has_the_byte_type() {
         vec![
             "b0:",
             "%v2 = getelementptr inbounds [1 x i8], ptr %v0, i64 %v1",
-            "%v3 = load b8, ptr %v2",
+            "%v3 = load b8, ptr %v2, align 1",
             "ret b8 %v3",
         ]
     );
@@ -2978,7 +2978,7 @@ fn a_byte_is_a_b8_where_llvm_has_the_byte_type() {
         vec![
             "b0:",
             "%v2 = freeze b8 %v1",
-            "store b8 %v2, ptr %v0",
+            "store b8 %v2, ptr %v0, align 1",
             "ret void",
         ]
     );

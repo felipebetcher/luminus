@@ -57,11 +57,11 @@ b1:
   call void @exit(i32 noundef %t.1)
   unreachable
 b2:
-  store volatile i64 9, ptr %v1
-  %v6 = load volatile i64, ptr %v1
+  store volatile i64 9, ptr %v1, align 8
+  %v6 = load volatile i64, ptr %v1, align 8
   call fastcc void @f.print_line(i64 noundef %v6)
-  store volatile i64 10, ptr %v1
-  %v8 = load volatile i64, ptr %v1
+  store volatile i64 10, ptr %v1, align 8
+  %v8 = load volatile i64, ptr %v1, align 8
   call fastcc void @f.print_line(i64 noundef %v8)
   call void @free(ptr noundef %v1)
   ret void

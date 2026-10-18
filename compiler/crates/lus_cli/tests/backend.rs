@@ -463,6 +463,8 @@ fn each_register_of_a_block_is_read_and_written_at_its_own_width_and_offset() {
                 ),
             };
             let at = line.rsplit("ptr ").next().unwrap_or_default();
+            // Every access says its alignment after its address.
+            let at = at.split(", align").next().unwrap_or_default();
             let offset = offsets
                 .iter()
                 .rev()

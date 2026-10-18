@@ -36,7 +36,7 @@ use crate::llvm::facts::{
     function_attributes, parameter_attributes, proof_facts_written, result_address,
 };
 use crate::llvm::intrinsic::{Checked, Intrinsic, Sign, Used, Width, checked_overflow};
-use crate::llvm::memory::{At, Mem, Step, elem_addr, field_addr, splits};
+use crate::llvm::memory::{At, Mem, Step, align_of, elem_addr, field_addr, splits};
 use crate::llvm::text::Names;
 use crate::llvm::ty::{
     RESULT_ADDRESS, VariantKind, ctype_extension, ctype_is_a_bit, ctype_text, direct_parameter,
@@ -1363,7 +1363,8 @@ impl<'a> Func<'a> {
                 out,
                 "  {field} = getelementptr inbounds {whole}, ptr {address}, i32 0, i32 {slot}"
             );
-            let _ = writeln!(out, "  {name} = load {kind}, ptr {field}");
+            let align = align_of(self.layouts.target(), kind);
+            let _ = writeln!(out, "  {name} = load {kind}, ptr {field}, align {align}");
         }
         Ok(())
     }
@@ -1578,7 +1579,11 @@ impl<'a> Func<'a> {
                     let _ = writeln!(out, "  {frozen} = freeze {} {piece}", word.text());
                     let at = u64::try_from(index).unwrap_or(0);
                     let address = self.word_address(out, &place, at);
-                    let _ = writeln!(out, "  store {} {frozen}, ptr {address}", word.text());
+                    let _ = writeln!(
+                        out,
+                        "  store {} {frozen}, ptr {address}, align {BLOCK_ALIGN}",
+                        word.text()
+                    );
                 }
                 Ok(())
             }
@@ -1815,7 +1820,8 @@ impl<'a> Func<'a> {
                     out,
                     "  {field} = getelementptr inbounds {whole}, ptr {RESULT_ADDRESS}, i32 0, i32 {slot}"
                 );
-                let _ = writeln!(out, "  store {kind} {operand}, ptr {field}");
+                let align = align_of(self.layouts.target(), kind);
+                let _ = writeln!(out, "  store {kind} {operand}, ptr {field}, align {align}");
             }
             out.push_str("  ret void\n");
             return Ok(());
@@ -2115,7 +2121,11 @@ impl<'a> Func<'a> {
             let at = u64::try_from(index).unwrap_or(0);
             let address = self.word_address(out, place, at);
             let raw = self.names.take();
-            let _ = writeln!(out, "  {raw} = load {}, ptr {address}", word.text());
+            let _ = writeln!(
+                out,
+                "  {raw} = load {}, ptr {address}, align {BLOCK_ALIGN}",
+                word.text()
+            );
             let frozen = self.names.take();
             let _ = writeln!(out, "  {frozen} = freeze {} {raw}", word.text());
             loaded.push(frozen);
@@ -2547,14 +2557,17 @@ fn places(
     found
 }
 
+/// The alignment of a block of memory a struct crosses in, and so of each of
+/// its words, which stand eight bytes apart. The `byval` and `sret` of the C
+/// ABI both want 8, which is what a block of words has anyway.
+pub(crate) const BLOCK_ALIGN: u64 = 8;
+
 /// One `alloca` of the entry block for a struct that crosses to C, and its
 /// name.
 fn block_of_memory(size: u64, names: &mut Names, allocas: &mut Vec<String>) -> String {
     let address = names.take();
-    // The `byval` and `sret` of the C ABI both want an alignment of 8, which
-    // is what a block of words has anyway.
     allocas.push(format!(
-        "  {address} = alloca {}, align 8",
+        "  {address} = alloca {}, align {BLOCK_ALIGN}",
         block_type(size)
     ));
     address
