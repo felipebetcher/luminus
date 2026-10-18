@@ -1439,6 +1439,12 @@ fn read_entries(
                         "leave it out",
                     ));
                 }
+                // A token given by name is checked in its place, as a token
+                // the checker finds is asked where the call ends: an address
+                // the call writes before it is its address, and the token is
+                // cast to it along a proof that the two are the same
+                // (`lang.md` 3.4 and 4.6).
+                (Callee::Runtime, Role::Found) => {}
                 _ => plan.first.push((at, written)),
             }
             // How the entry breaks the rule of its binder says more than

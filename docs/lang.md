@@ -969,6 +969,14 @@ after `cap`". A pattern follows the same order (section 2.6). A pattern on a
 module is in any order (section 2.9). An entry not written as the callee
 asks is LUS2020.
 
+The entries are checked in the order of the declaration, but an implicit or
+defaulted entry that is written is checked before the others, so that what
+it fixes is known to them. A found entry that is written, a token the
+program names, is checked in its place, as a found binder that is left out
+is answered where the call ends: an address the call writes before it is
+its address, and a token at an address proved the same is cast along that
+proof (section 3.4), as a token the search finds is (section 4.6).
+
 **What is left out.** A slot the entries do not fill is found. A found
 binder is answered by the search of section 4.6, and by nothing else. An
 implicit binder is found by unification with the other arguments, with the

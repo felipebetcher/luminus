@@ -665,8 +665,11 @@ fn proposition(ctx: &mut Ctx, request: &Request, asked: &Value, pass: Pass) -> E
             }
             continue;
         }
+        // A hypothesis answers when the two unify; one that only leaves an
+        // equation waiting says nothing of what is asked.
         let checkpoint = ctx.checkpoint();
-        let unifies = ctx.unify(request.origin, &held, &request.ty).is_ok();
+        let unifies = ctx.unify(request.origin, &held, &request.ty).is_ok()
+            && ctx.waiting_equation().is_none();
         ctx.rewind(checkpoint);
         if !unifies {
             continue;

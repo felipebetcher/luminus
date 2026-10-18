@@ -213,6 +213,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **Two lambdas are the same when their binders are, and then their bodies.** The binders are the type. What changes what runs is compared; names, defaults and roles are how a call is written. Rejected: bodies only, which equates two functions of different types.
 
+**A token given by name is checked in its place, and cast as a found one is.** The search casts a token along a proof that two addresses are the same, and "the search writes what the program could write", so the token the program names has to take the same cast. Checked first, the token would fix the address from its own type, and an address the call writes after it would be refused as another one, though proved the same. Rejected: a rule of its own in the unifier for addresses, a second way to say what 3.4 says.
+
 ### 2.4 Inductive types
 
 **One `type` construct.** Record, variant and empty are one, many or no constructors.
