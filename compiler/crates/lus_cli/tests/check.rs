@@ -297,7 +297,6 @@ fn a_loop_state_read_only_on_the_way_out_is_many() {
 }
 
 #[test]
-#[ignore = "waits for the mark written on a loop state on its start value (lang.md 1.2 and 2.14)"]
 fn an_owned_loop_state_dropped_on_a_path_stays_one_and_names_the_path() {
     let dir = scratch("check_loop_state_owned_dropped");
     write_lib(&dir);

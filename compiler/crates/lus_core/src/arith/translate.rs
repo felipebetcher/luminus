@@ -90,6 +90,12 @@ pub struct Translated {
     /// type it is the reading of, and `None` for one that says what a
     /// truncated `sub` or a quotient means.
     pub guarded_from: Vec<Option<u32>>,
+    /// The facts of `problem.facts` that the negated goal left, with what
+    /// the heads it names mean. A search reads their component first
+    /// (`lang.md` 3.1). A fact that says what a head of a hypothesis means
+    /// is not one: it would pull a component that shares no atom with the
+    /// goal in front of the goal's own.
+    pub goal: Vec<u32>,
 }
 
 impl Translated {
@@ -154,12 +160,16 @@ pub fn translate(
     // The hypotheses come first so that the facts of the problem are read in
     // the order the scope was written, and the negated goal is what is left.
     run.read_hypotheses(cx, hypotheses)?;
+    let first = count(run.facts.len())?;
     let Some(read) = run.read_prop(cx, goal)? else {
         return Ok(Err(NotInFragment::Goal(why_not(cx, &run.builtins, goal)?)));
     };
     run.assert(cx, &read.negated())?;
+    let last = count(run.facts.len())?;
     run.state_built_in()?;
-    Ok(Ok(run.finish()?))
+    let mut translated = run.finish()?;
+    translated.goal = (first..last).collect();
+    Ok(Ok(translated))
 }
 
 /// The hypotheses in scope as a problem whose refutation proves the goal
@@ -386,6 +396,7 @@ impl<'a> Translation<'a> {
             facts: self.from_each,
             differ_from: self.differ_from,
             guarded_from,
+            goal: Vec::new(),
         })
     }
 

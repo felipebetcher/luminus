@@ -227,7 +227,10 @@ pub fn settle_call(ctx: &mut Ctx, from: usize) -> Elab<()> {
 /// Asks the requests that wait, where their statement ends: what the
 /// statement fixes is fixed, so each is answered here or is an error.
 pub fn settle_statement(ctx: &mut Ctx, from: usize) -> Elab<()> {
-    settle(ctx, from, true)
+    settle(ctx, from, true)?;
+    // A proof that a cell is full, left out of a call, is decided once the
+    // token the call asks is found (`lang.md` 3.1).
+    crate::memory::pending_full(ctx)
 }
 
 fn settle(ctx: &mut Ctx, from: usize, last: bool) -> Elab<()> {
@@ -665,8 +668,11 @@ fn proposition(ctx: &mut Ctx, request: &Request, asked: &Value, pass: Pass) -> E
             }
             continue;
         }
+        // A hypothesis answers when the two unify; one that only leaves an
+        // equation waiting says nothing of what is asked.
         let checkpoint = ctx.checkpoint();
-        let unifies = ctx.unify(request.origin, &held, &request.ty).is_ok();
+        let unifies = ctx.unify(request.origin, &held, &request.ty).is_ok()
+            && ctx.waiting_equation().is_none();
         ctx.rewind(checkpoint);
         if !unifies {
             continue;

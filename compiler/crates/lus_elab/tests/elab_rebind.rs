@@ -233,16 +233,17 @@ fn a_tuple_read_whole_in_infer_takes_its_type_from_nowhere() {
 
 // ---- what a scope keeps -----------------------------------------------------
 
+/// A write in a branch reaches the block after the `match` (`lang.md` 2.7):
+/// after it the field holds what the branch that ran left, a field of the
+/// tuple the `match` gives, and no longer the field of the parameter.
 #[test]
-#[ignore = "its rule changed: a write in a branch reaches the block after the match (lang.md 2.7), and that is not built yet"]
-fn a_rebind_inside_a_branch_is_gone_after_the_match() {
-    let out = over_vec(
+fn a_write_inside_a_branch_reaches_the_block_after_the_match() {
+    let out = over_box(
         "Nat",
-        "    n = match four {\n        .Zero { four }\n        .Succ(pred = k) {\n            mut v.len = k;\n            v.len\n        }\n    };\n    v.len",
+        "    n = match four {\n        .Zero { four }\n        .Succ(pred = k) {\n            mut b.tag = k;\n            b.tag\n        }\n    };\n    b.tag",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
-    // Outside the branch the field is the projection it always was.
-    assert!(out.body().ends_with("v.len; }; }"), "{}", out.body());
+    assert!(!out.body().ends_with("b.tag; }; }"), "{}", out.body());
 }
 
 // ---- a nested path ----------------------------------------------------------
