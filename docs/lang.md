@@ -5756,6 +5756,13 @@ pub extern join: function (R: Type, thread: Thread(R)) -> R;
   is at the address that the caller wrote: after `.Refl = same;` an access
   in `back` is the access that went in, and the program goes on with it.
   `halves.lus` sums both halves of its array in `main` there.
+- `start` of `threads.lus` is a definition over `spawn`: where no thread
+  could be made it runs `run` on the state that came back, on the thread
+  that asked, with that thread's identity, `Host` and `RootMask`, and casts
+  its result along `same`. It gives a `Running(R(state))`, `.Started` with
+  the handle or `.Done` with the result, and `finish` joins the one or gives
+  the other. So the work is done either way: `mutex_counter.lus`,
+  `flag.lus` and `arc_shared.lus` go on there.
 - The thread has a `Host` and a `RootMask` of its own (section 4.8), which
   `run` takes and gives back. They end with the thread. A thread that
   allocates opens its own `Heap` from its `Host`. There is one `malloc`
@@ -7108,8 +7115,8 @@ pub Law = 0 type (S: 0 Type) {
     ),
 };
 
-pub Fits = 0 type (S: 0 Type, law: Law(S), piece: S) {
-    pub Fits(rest: S, holds: law.Inv(law.join(piece, rest))),
+pub Admits = 0 type (S: 0 Type, law: Law(S), piece: S) {
+    pub Admits(rest: S, holds: law.Inv(law.join(piece, rest))),
 };
 
 pub Token = function (S: 0 Type, law: Law(S), name: Name, piece: S) -> tracked Type {
@@ -7122,14 +7129,14 @@ pub Token = function (S: 0 Type, law: Law(S), name: Name, piece: S) -> tracked T
   the transitions, each from a piece to a piece, and `keeps` says that a
   transition keeps the invariant, whatever the other pieces are. `plain` says
   that a piece does not depend on what a thread has seen.
-- `Fits(law, piece)` says that a piece is valid: some rest completes it to a
+- `Admits(law, piece)` says that a piece is valid: some rest completes it to a
   state that the invariant holds of.
 - `algebra(law)` is the algebra of a `Law`, a definition. Its join is that of
-  the pieces, its `Valid` is `Fits`, and the core of every piece is `empty`.
+  the pieces, its `Valid` is `Admits`, and the core of every piece is `empty`.
   Its laws are proved, so a `Law` adds nothing to what is assumed.
 - `Token(law, name, piece)` is the `Own` of that algebra: a token that changes
   only as the transitions allow. It is cut and joined by `cut` and `join`,
-  `valid` gives its `Fits`, and `forget` ends it.
+  `valid` gives its `Admits`, and `forget` ends it.
 - `start(law, state, holds)` makes a new state machine from a whole state that
   the invariant holds of, and gives its name with the `Token` of the whole
   state.
@@ -7142,8 +7149,9 @@ pub Token = function (S: 0 Type, law: Law(S), name: Name, piece: S) -> tracked T
   three constructors: `.Free`, `.Held(value)`, and `.Clash`, which two pieces
   that both hold it join to, and which the invariant of the machine refuses.
   `variable_join` is its join, and `variable_assoc` and `variable_comm` are
-  proved. A counter is a number whose join adds. The count of handles of
-  `arc.lus` is a `Law` of two fields, a variable and a counter.
+  proved. A counter is a `Nat` whose join is `add`: `counter_assoc` and
+  `counter_comm` are its laws, proved. The count of handles of `arc.lus` is
+  a `Law` of two fields, a variable and a counter.
 
 **Prophecies.** `prophecy.lus` declares a token for a value that the program
 has not read yet:
@@ -7270,12 +7278,15 @@ pub lend = function (
     access: Access(vector, held),
     index: u64,
     in_bounds: Lt(nat(index), length(held.items)),
-    flat: Lt(depth(T), 1),
 ) -> (
     element: Ref(T),
     same: Eq(element, at_cell(held.buf, nat(index))),
     piece: Access(element, nth(held.items, nat(index), in_bounds)),
-    back: Trade(Access(element, nth(held.items, nat(index), in_bounds)), Access(vector, held)),
+    back: Trade(
+        Access(element, nth(held.items, nat(index), in_bounds)),
+        Access(vector, held),
+        depth(T),
+    ),
 ) { ... };
 
 (element) = vec.lend(vector = numbers.ref, index = 0);   // the access to `numbers` goes; `piece` and `back` are in scope
@@ -7283,9 +7294,10 @@ first = element.deref;
 trade.use();                                             // `back` and `piece` go, and the access to `numbers` is back
 ```
 
-`flat` says that `T` reaches no `Mask`: the kept part holds cells of `T`, and
-`make` owes its depth (section 3.6). A call writes nothing for it, and it is
-decided at the `T` of the call.
+The kept part holds cells of `T`, so it reaches what `T` reaches, and the
+bound of `back` is `depth(T)`. `make` owes that depth (section 3.6), and it is
+decided in the body of `lend` for every `T`. So an element of any depth is
+lent, and the `Trade` shows that depth in its type.
 
 What `back` keeps is the access to the `Vec`, cut: the cells of its three
 fields and its shell, the block before the element and the block after it,
@@ -8395,15 +8407,15 @@ a program named like one of them, `app.memory`, is not the library: its
 | File | Contents |
 |---|---|
 | `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`; `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Array`, `Content`, `Full`, `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the eleven lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `update_same` and `array_eq`. Every lemma has its proof. `std.prelude`, always in scope |
-| `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `nat_bound`, `int_bound_low` and `int_bound_high`, and `nat_inj` and `int_inj`; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift` and `ShiftedRight`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap` (section 2.11). `std.machine`, always in scope |
+| `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `nat_bound`, `int_bound_low` and `int_bound_high`, and `nat_inj` and `int_inj`, with `integer_inj`, the same at either sign, and `nonneg_inj`, both proved; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift` and `ShiftedRight`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap` (section 2.11). `std.machine`, always in scope |
 | `memory.lus` | `Ref`; `Part`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write`, `set` and their forms at an index, `read_at`, `move_out_at`, `write_at`, `set_at`; `array_len`, `size`, `align`, `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Host`, `Str`, `puts`, `exit`, `abort`, `open_heap`, `close_heap` |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend` |
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the `Alloc` of each node, and that the search builds; and `Stack` with `empty`, `push`, `pop`, `drain`, `free` |
-| `threads.lus` | `Thread(R)`, `spawn`, `join` (section 4.2) |
+| `threads.lus` | `Thread(R)`, `spawn`, `join`; `Running`, `start`, `finish` (section 4.2) |
 | `invariant.lus` | `ThreadId`, `first`, `Kind`, `Invariant`, `Stake`, `Permanent`, `RootMask`, `Mask`, `Above`, `Opened`; `take_mask`, `give_mask`; `Owed`, `Runs`, and `create`, `open`, `close`, `cancel`, `make_permanent`; the moves of the checker `split_stake`, `join_stake` and `open_permanent` (section 4.8) |
-| `ghost.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Fits`, `algebra`, `Token`, `start`, `step`; `Variable`, `variable_join`, `variable_assoc`, `variable_comm` (section 4.9) |
+| `ghost.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Admits`, `algebra`, `Token`, `start`, `step`; `Variable`, `variable_join`, `variable_assoc`, `variable_comm`; `counter_assoc`, `counter_comm` (section 4.9) |
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
 | `atomic.lus` | `Order`, `Reads`, `Writes`; `View`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add`, `seq_fetch_sub` (section 4.10) |
