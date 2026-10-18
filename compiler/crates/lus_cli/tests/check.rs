@@ -1385,3 +1385,36 @@ pub pair: Array(Fd, 2) = [.Fd(raw = 1), .Fd(raw = 2)];
     assert!(out.contains("error[LUS2031]"), "{out}");
     assert!(out.ends_with("1 error\n"), "{out}");
 }
+
+// ---- an atomic update --------------------------------------------------------------
+
+/// The holder of an `AtomicUpdate` takes it apart and builds it again with
+/// the state, any number of times, and confirms once through its trade
+/// (`lang.md` 4.9). The `Done` comes only from the trade.
+#[test]
+fn an_atomic_update_is_given_up_and_then_confirmed() {
+    let text = "\
+trade = std.trade;
+(AtomicUpdate) = std.trade;
+(Host) = std.effects;
+
+extern Post: tracked Type;
+extern Done: tracked Type;
+extern change: tracked function (state: Host) -> (post: Post);
+
+look = tracked function (update: AtomicUpdate(Host, Post, Done)) -> (result: Done) {
+    .Update(state = held, confirm = back) = update;
+    again: AtomicUpdate(Host, Post, Done) = .Update(state = held, confirm = back);
+    .Update(state = later, confirm = last) = again;
+    (post) = change(state = later);
+    trade.use(trade = last, give = post);
+};
+";
+    let (status, out, _) = check_on_the_library("atomic_update_confirmed", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+    let unconfirmed = text.replace("    trade.use(trade = last, give = post);\n", "");
+    let (status, out, _) = check_on_the_library("atomic_update_not_confirmed", &unconfirmed);
+    assert_eq!(status, 1, "{out}");
+    assert!(out.contains("error[LUS4018]"), "{out}");
+}

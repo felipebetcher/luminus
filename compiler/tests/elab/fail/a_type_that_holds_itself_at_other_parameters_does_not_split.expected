@@ -1,0 +1,7 @@
+error[LUS4019]: an access is not whole: an access to a `Loop(No)` is not split by part: the content holds a `Host`, which has no part
+  --> compiler/tests/elab/fail/a_type_that_holds_itself_at_other_parameters_does_not_split/main.lus:13:28
+   |
+13 | wrong: Splits(Loop(.No)) = _;   //~ ERROR LUS4019
+   |                            ^
+   = type: Loop(No)
+1 error

@@ -66,3 +66,22 @@ pub extern use: tracked function (
     trade: Trade(Give, Get, bound),
     give: Give,
 ) -> (get: Get);
+
+// An atomic update: the state it speaks of, and the trade that takes what the
+// state becomes and gives the result. It is no rule of the language, only a
+// tracked type over a trade (lang.md 4.9).
+//
+// Its holder looks at the state any number of times: it takes the update apart,
+// uses `state`, and builds the update again with the state, which is giving the
+// state up. It confirms once: the one instruction that changes the state makes
+// a `Post` of it, and `trade.use` gives the `Result` for it. Giving up is no
+// step of the trade: a step that gives the update back makes a trade whose step
+// makes a trade, and no recursion that ends writes it (lang.md 2.8).
+pub AtomicUpdate = tracked type (
+    State: tracked Type,
+    Post: tracked Type,
+    Result: tracked Type,
+    bound: Nat = 0,
+) {
+    pub Update(state: State, confirm: Trade(Post, Result, bound)),
+};

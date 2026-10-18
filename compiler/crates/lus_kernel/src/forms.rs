@@ -27,9 +27,10 @@ use num_bigint::BigUint;
 use crate::class::{self, Class4};
 use crate::conv::conv;
 use crate::eval::{self, binder_type, binders, enter, eval, fresh, leave, whnf};
+use crate::formation::{Judgment, Walk};
 use crate::typing::{self, Closedness, Context, Local, Position, check, type_of};
 use crate::value::{Elim, Env, FIRST_PLACEHOLDER, Made, Telescope, Value, ValueKind};
-use crate::{Kernel, Refusal, Why, ending, size};
+use crate::{Kernel, Refusal, Why, ending};
 
 // ---- the names the forms are read against ------------------------------------
 
@@ -691,8 +692,8 @@ struct Cutting {
 /// former stands for each field in the program, at the address of the
 /// field and at the same part. The content of an access is `.Uninit` or
 /// `.Init(v)` (`unreadable` otherwise). A `tracked` field of a full content
-/// comes out as itself when the part is 1; below 1 only an `Access` or an
-/// `Alloc` does, at its part scaled by the part of the cell, and a content
+/// comes out as itself when the part is 1; below 1 only a token that has a
+/// part does, at its part scaled by the part of the cell, and a content
 /// that holds any other token is `Why::NoPart`. A `Device` has no content,
 /// so nothing stands for a field that is a token; a record with no field in
 /// the program is not cut (`unreadable`): its mend would make a `Device`
@@ -816,9 +817,10 @@ fn piece_type(
 }
 
 /// The type a token of type `token` comes out at from a content whose
-/// access has the part `outer`, below 1: an `Access` or an `Alloc` at
+/// access has the part `outer`, below 1: one of the five tokens that have a
+/// part, an `Access`, an `Alloc`, a `Device`, a `Stake` or a `Seen`, at
 /// `part_of(outer, inner)`, and `None` for a token with no part (`lang.md`
-/// 2.10).
+/// 2.10). Each takes its part last.
 fn scaled(
     kernel: &mut Kernel,
     token: &Value,
@@ -827,15 +829,21 @@ fn scaled(
 ) -> Result<Option<Value>, Refusal> {
     let builtins = *kernel.signature.builtins();
     let part_of = named(kernel, builtins.part_of, at)?;
-    let scale = |inner: &Value| applied_to(part_of, vec![outer.clone(), inner.clone()]);
-    for former in [builtins.access, builtins.alloc] {
-        let (Some(id), Some(args)) = (former, arguments(kernel, token, former, 4)?) else {
+    let parted = [
+        (builtins.access, 4),
+        (builtins.alloc, 4),
+        (builtins.device, 3),
+        (builtins.stake, 2),
+        (builtins.seen, 3),
+    ];
+    for (former, arity) in parted {
+        let (Some(id), Some(mut args)) = (former, arguments(kernel, token, former, arity)?) else {
             continue;
         };
-        let [first, second, third, inner] = args.as_slice() else {
+        let Some(inner) = args.pop() else {
             continue;
         };
-        let args = vec![first.clone(), second.clone(), third.clone(), scale(inner)];
+        args.push(applied_to(part_of, vec![outer.clone(), inner]));
         return Ok(Some(applied_to(id, args)));
     }
     Ok(None)
@@ -1552,179 +1560,11 @@ pub(crate) fn splits_of(kernel: &mut Kernel, fact: &Value) -> Result<Option<Valu
 /// judgment of `lang.md` 3.7: every token a content of it holds, at any
 /// depth, has a part. `known` are the facts in scope, each the type of one:
 /// a `Splits(T)` among them says it of `T`.
-pub(crate) fn splits(
+pub fn splits(
     kernel: &mut Kernel,
     cx: &Context,
     ty: &Value,
     known: &[Value],
 ) -> Result<bool, Refusal> {
-    let mut assumed = Vec::new();
-    judge(kernel, cx, ty, known, &mut assumed)
-}
-
-/// A type former being looked at, with the parameters that make `Self`.
-struct Assumed {
-    type_con: TypeConId,
-    params: Vec<Option<Value>>,
-}
-
-fn judge(
-    kernel: &mut Kernel,
-    cx: &Context,
-    ty: &Value,
-    known: &[Value],
-    assumed: &mut Vec<Assumed>,
-) -> Result<bool, Refusal> {
-    enter(kernel, Origin::CHECKER)?;
-    let found = judge_type(kernel, cx, ty, known, assumed);
-    leave(kernel);
-    found
-}
-
-fn judge_type(
-    kernel: &mut Kernel,
-    cx: &Context,
-    ty: &Value,
-    known: &[Value],
-    assumed: &mut Vec<Assumed>,
-) -> Result<bool, Refusal> {
-    let builtins = *kernel.signature.builtins();
-    let normal = whnf(kernel, ty)?;
-    let by_rules = match normal.kind() {
-        // An `Alloc` has a part. An `Access` to a cell of `U` has one, and
-        // its content is split with it. Any other declared type of class
-        // `tracked` is a token with no part, and one of class `*`, `1` or
-        // `0` holds no token.
-        ValueKind::Global(id, spine) if spine.iter().all(|elim| matches!(elim, Elim::App(_))) => {
-            if Some(*id) == builtins.access {
-                match spine.as_slice() {
-                    [Elim::App(args)] => match args.first() {
-                        Some(of) => Some(judge(kernel, cx, of, known, assumed)?),
-                        None => None,
-                    },
-                    _ => None,
-                }
-            } else if Some(*id) == builtins.alloc {
-                Some(true)
-            } else if kernel.signature.global(*id).map(|decl| decl.kind) == Some(GlobalKind::Extern)
-            {
-                match class::class_of(kernel, cx, &normal)? {
-                    Class4::Many | Class4::One | Class4::Zero => Some(true),
-                    Class4::Tracked => Some(false),
-                    Class4::Unknown | Class4::Absent | Class4::Once => None,
-                }
-            } else {
-                None
-            }
-        }
-        // A frame mark is a token with no part.
-        ValueKind::Frame(_) => Some(false),
-        ValueKind::Array(elem, _) => Some(judge(kernel, cx, elem, known, assumed)?),
-        ValueKind::Pi(..) | ValueKind::Sort(..) => Some(true),
-        ValueKind::TupleTy(telescope, _) => {
-            Some(fields_split(kernel, cx, telescope, known, assumed)?)
-        }
-        ValueKind::TypeCon(id, args) => type_con(kernel, cx, *id, args, known, assumed)?,
-        // A type variable `T: * Type` or `T: 0 Type` holds no token.
-        ValueKind::Var(..) => match class::class_of(kernel, cx, &normal)? {
-            Class4::Many | Class4::Zero => Some(true),
-            _ => None,
-        },
-        _ => None,
-    };
-    if let Some(answer) = by_rules {
-        return Ok(answer);
-    }
-    // Not decided by looking at the type: a fact in scope says it.
-    for fact in known {
-        if let Some(of) = splits_of(kernel, fact)?
-            && (conv(kernel, cx.depth(), &of, ty)? || conv(kernel, cx.depth(), &of, &normal)?)
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// True when the type of every field of a telescope splits. A field written
-/// `0` is only mentioned, and holds no token.
-fn fields_split(
-    kernel: &mut Kernel,
-    cx: &Context,
-    telescope: &Telescope,
-    known: &[Value],
-    assumed: &mut Vec<Assumed>,
-) -> Result<bool, Refusal> {
-    let list = binders(kernel, telescope, Origin::CHECKER)?;
-    let mut inner = cx.clone();
-    let mut vars = Vec::with_capacity(list.len());
-    for binder in &list {
-        let ty = binder_type(kernel, telescope, binder, &vars)?;
-        vars.push(Value::var(inner.depth()));
-        inner = inner.push(Local {
-            ty: ty.clone(),
-            definition: None,
-        });
-        if binder.written != Written::Ghost && !judge(kernel, &inner, &ty, known, assumed)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-/// The rule of a `type`: the type of every field of every constructor
-/// splits, `Self` counting as one that does. `None` when the former is short
-/// of arguments.
-fn type_con(
-    kernel: &mut Kernel,
-    cx: &Context,
-    id: TypeConId,
-    args: &[Value],
-    known: &[Value],
-    assumed: &mut Vec<Assumed>,
-) -> Result<Option<bool>, Refusal> {
-    let store = kernel.store;
-    let depth = cx.depth();
-    let Some(decl) = kernel.signature.type_con(id) else {
-        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
-    };
-    let (param_telescope, ctors) = (decl.params, decl.ctors.clone());
-    let Some(param_binders) = store.telescope(param_telescope).map(<[Binder]>::to_vec) else {
-        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
-    };
-    let arity = param_binders.len() + store.telescope_len(decl.indices) as usize;
-    if args.len() != arity {
-        return Ok(None);
-    }
-    let params = args.get(..param_binders.len()).unwrap_or(&[]).to_vec();
-    // A value parameter may choose the type of a field, and with it the
-    // tokens a content holds, so `Self` is the former at these very
-    // parameters, every one of them.
-    let key: Vec<Option<Value>> = params.iter().cloned().map(Some).collect();
-    for entry in assumed.iter() {
-        if entry.type_con == id && size::same_key(kernel, depth, &entry.params, &key)? {
-            return Ok(Some(true));
-        }
-    }
-    assumed.push(Assumed {
-        type_con: id,
-        params: key,
-    });
-    let mut answer = Ok(true);
-    for ctor in ctors {
-        let Some(fields) = kernel.signature.ctor(ctor).map(|decl| decl.fields) else {
-            answer = Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
-            break;
-        };
-        let telescope = Telescope::of_term(Env::new().extend(&params), fields);
-        match fields_split(kernel, cx, &telescope, known, assumed) {
-            Ok(true) => {}
-            other => {
-                answer = other;
-                break;
-            }
-        }
-    }
-    assumed.pop();
-    answer.map(Some)
+    Walk::new(Judgment::Splits(known)).read(kernel, cx, ty)
 }

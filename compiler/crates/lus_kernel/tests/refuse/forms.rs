@@ -217,6 +217,11 @@ pub struct Fm {
     pub res: GlobalId,
     /// `extern Heap: tracked Type`: a token with no part.
     pub heap_token: GlobalId,
+    /// `extern Stake: function (name: Name, part: Part) -> tracked Type`:
+    /// a token with a part, of `extern name: Name` with `extern Name: 0
+    /// Type`.
+    pub stake: GlobalId,
+    pub name: GlobalId,
     /// `Point = type { Point(x: u64, y: u64) }`.
     pub point: TypeConId,
     pub point_of: CtorId,
@@ -230,6 +235,10 @@ pub struct Fm {
     /// with no part.
     pub keeper: TypeConId,
     pub keeper_of: CtorId,
+    /// `Staked = type { Staked(n: u64, stake: Stake(name, 1)) }`: it holds a
+    /// token with a part that is no `Access`.
+    pub staked: TypeConId,
+    pub staked_of: CtorId,
     /// `Held = type (at: Ref(u64)) { Held(n: u64, value: 0 u64, access:
     /// Access(at, value)) }`: it holds an erased field and a token with a
     /// part.
@@ -261,6 +270,8 @@ impl Fm {
             split_part: unset,
             res: unset,
             heap_token: unset,
+            stake: unset,
+            name: unset,
             point: no_type,
             point_of: no_ctor,
             rows: unset,
@@ -268,6 +279,8 @@ impl Fm {
             buf_of: no_ctor,
             keeper: no_type,
             keeper_of: no_ctor,
+            staked: no_type,
+            staked_of: no_ctor,
             held: no_type,
             held_of: no_ctor,
             tag: unset,
@@ -314,6 +327,20 @@ impl Fm {
         fm.res = fm.family("Res", &[], SortClass::One);
         let tracked = fm.c.b.sort_of(SortClass::Tracked);
         fm.heap_token = fm.c.b.declare("Heap", tracked);
+        let zero = fm.c.b.sort_of(SortClass::Zero);
+        let name_ty = fm.c.b.declare("Name", zero);
+        let name_ty = fm.c.b.global(name_ty);
+        fm.name = fm.c.b.declare("name", name_ty);
+        let tracked = E::Closed(fm.c.b.sort_of(SortClass::Tracked));
+        let part = E::Closed(fm.c.part_ty);
+        fm.stake = fm.declare(
+            "Stake",
+            &[plain("name", E::Closed(name_ty)), plain("part", part)],
+            tracked,
+            PiClass::Computed,
+        );
+        fm.kinds.insert(fm.stake, Kind::Erased);
+        fm.c.b.signature.builtins_mut().stake = Some(fm.stake);
         let u64_ty = fm.u64();
 
         (fm.point, fm.point_of) = fm.record(
@@ -337,6 +364,12 @@ impl Fm {
                 plain("n", u64_ty.clone()),
                 plain("heap", E::Global(fm.heap_token)),
             ],
+        );
+        let stake = call(E::Global(fm.stake), &[E::Global(fm.name), whole()]);
+        (fm.staked, fm.staked_of) = fm.record(
+            "Staked",
+            &[],
+            &[plain("n", u64_ty.clone()), plain("stake", stake)],
         );
         let inside = fm.access(
             u64_ty.clone(),
@@ -1579,6 +1612,49 @@ pub fn keeper(part: E) -> (Fm, GlobalId) {
     let bindings = [("c", pieces, here(cut(v("access"))))];
     let body = block(&bindings, mend(old, of("c", 0), &[of("c", 1), of("c", 2)]));
     let id = fm.acting("keeper", &params, whole_access, body);
+    (fm, id)
+}
+
+/// ```text
+/// staked = function (p: Ref(Staked), old: 0 Staked, access: Access(p, old, part))
+///     -> Access(p, old, part) {
+///     c = cut(access);
+///     mend(old, c.shell, c.n, c.stake)
+/// };
+/// ```
+/// The `Stake` comes out at the cut at the part `inside`: its own when the
+/// part is 1, and scaled by the part of the cell below it.
+pub fn staked(part: E, inside: E) -> (Fm, GlobalId) {
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let ty = E::Con(fm.staked);
+    let old = fm.init(ty.clone(), v("old"));
+    let token = call(E::Global(fm.stake), &[E::Global(fm.name), inside]);
+    let pieces = tuple_ty(&[
+        (
+            "#shell",
+            fm.shell(ty.clone(), v("p"), old.clone(), part.clone()),
+        ),
+        (
+            "#n",
+            fm.access(
+                u.clone(),
+                field(v("p"), 0),
+                fm.init(u, of("old", 0)),
+                part.clone(),
+            ),
+        ),
+        ("#stake", token),
+    ]);
+    let whole_access = fm.access(ty.clone(), v("p"), old.clone(), part);
+    let params = [
+        plain("p", fm.ref_of(ty.clone())),
+        ghost("old", ty),
+        plain("access", whole_access.clone()),
+    ];
+    let bindings = [("c", pieces, here(cut(v("access"))))];
+    let body = block(&bindings, mend(old, of("c", 0), &[of("c", 1), of("c", 2)]));
+    let id = fm.acting("staked", &params, whole_access, body);
     (fm, id)
 }
 

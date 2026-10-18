@@ -569,6 +569,17 @@ pub IntLt = function (x: Int, y: Int) -> 0 Type {
     IntLe(int_add(x, 1), y)
 };
 
+// The law of `magnitude`: at or above zero, an integer is .NonNeg of how far it
+// is from zero. A hole reads `magnitude(x)` as an atom, so a program that
+// reasons about it, as the count of a shift of a signed integer, has this in
+// scope (lang.md 3.1).
+pub magnitude_same = function (x: Int, least: IntLe(0, x)) -> Eq(Int.NonNeg(magnitude(x)), x) {
+    match x {
+        .NonNeg(a) { .Refl }
+        .Neg(p) { absurd() }
+    }
+};
+
 // ---- Depth -----------------------------------------------------------------
 // depth(P) is the largest bound of a Mask that the type P reaches, and 0 when
 // it reaches none (lang.md 3.6). The checker computes it by looking at P, as it
@@ -688,3 +699,4 @@ pub wf_lex = function (
     lex_acc(all_b, all_a(a = first), all_b(b = second))
 };
 
+// ---- Lists -----------------------------------------------------------------

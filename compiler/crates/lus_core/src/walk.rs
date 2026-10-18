@@ -1,0 +1,567 @@
+//! The walk over the formation of a type that the judgments read off a type
+//! share: `NoSize` (`lang.md` 3.3), `depth` (3.6), `Splits` (3.7),
+//! `Objective` (3.8) and what a type mentions (4.8). Each reads the type the
+//! same way and answers it differently, so the walk is written once and a
+//! judgment is a table of [`Rules`] that states only what differs.
+//!
+//! The walk reads the type forced:
+//!
+//! - a fact of the judgment's own form in scope settles the whole type;
+//! - a `match` that does not reduce is read branch by branch, and a branch
+//!   that is the same `match` again adds nothing;
+//! - an array, `[T; n]` or `Array(T, n)`, is read at `T`;
+//! - a tuple type is read field by field, each under the ones before it;
+//! - a `type` is read constructor by constructor, the fields under the
+//!   parameters it is given and under the fields before them;
+//! - a function type is read at the types of its binders and its result,
+//!   when the judgment reads it at all;
+//! - a sort adds nothing;
+//! - a declared type at its arguments, a variable and a stuck term are the
+//!   leaves, which the judgment answers by name.
+//!
+//! **A type that holds itself.** A `type` met again inside its own walk is
+//! `Self` only at the same former and the same parameters, compared by
+//! conversion: all of them, or those that make a size (3.3). At `Self` it
+//! adds nothing. At other parameters it is another type, and it is read by
+//! the rules again where the field stands. A reach that does not end stops
+//! at a limit of the compiler, and the answer is then not decided
+//! (`TooDeep`), never an acceptance.
+//!
+//! An error ends the walk, and nothing reads it after: a part that fails
+//! leaves the stacks as they stood.
+
+use crate::class::{Class4, Locals, branch_bodies, class_of};
+use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
+use crate::error::{CoreError, MAX_DEPTH};
+use crate::eval::{Cx, apply_at, close_body, eval_at, force_at, open_telescope};
+use crate::ids::{CtorId, GlobalId, Lvl, MatchId, Name, Origin, TermId, TypeConId};
+use crate::level::LevelGraph;
+use crate::term::{Binder, Term};
+use crate::value::{Args, Closure, Elim, Env, Head, Value};
+
+/// How many applications of `type`s one walk stands inside at once. A `type`
+/// that holds itself at parameters that never come back, `Self(.Succ(n))`,
+/// is read without end, and the walk stops here.
+pub const MAX_FORMERS: usize = 256;
+
+/// How many applications of `type`s one walk reads in all. A `type` that
+/// holds itself twice at other parameters is not deep and does not end in
+/// years.
+pub const MAX_FORMERS_READ: u32 = MAX_DEPTH;
+
+/// Which parameters of a former make `Self` when they are the same.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SelfAt {
+    /// All of them, the value parameters included (`lang.md` 3.6, 3.7,
+    /// 3.8).
+    All,
+    /// Those of type `Type` or of a family type: a size cannot depend on an
+    /// erased value (`lang.md` 3.3).
+    Types,
+}
+
+/// One field the walk read, where it stands.
+pub(crate) struct Field<'b> {
+    /// The constructor it belongs to, or `None` for a field of a tuple type.
+    pub(crate) ctor: Option<CtorId>,
+    /// Its place among the fields, from zero.
+    pub(crate) place: u32,
+    /// The field as declared.
+    pub(crate) binder: &'b Binder,
+}
+
+/// What one judgment says where the walk leaves it the choice.
+pub(crate) trait Rules: Sized {
+    /// What it says of a part.
+    type Answer;
+
+    /// Which parameters make `Self`.
+    const SELF_AT: SelfAt;
+
+    /// Whether a `match` that does not reduce is read branch by branch.
+    /// When it is not, it is a leaf.
+    const BRANCHES: bool = true;
+
+    /// The answer that adds nothing: a sort, `Self`, a type with no field.
+    fn neutral() -> Self::Answer;
+
+    /// Whether the walk reads on after this answer of a part. A judgment
+    /// that is one answer for the whole stops at the first part that is
+    /// not neutral.
+    fn goes_on(walk: &Walk<'_, Self>, answer: &Self::Answer) -> bool;
+
+    /// Whether a fact of the judgment's form in scope settles `ty`.
+    fn fact(_walk: &mut Walk<'_, Self>, _ty: &Value, _rec: u32) -> Result<bool, CoreError> {
+        Ok(false)
+    }
+
+    /// A declared type at its arguments, or a call of a definition that does
+    /// not reduce.
+    fn declared(
+        walk: &mut Walk<'_, Self>,
+        id: GlobalId,
+        args: &[Value],
+        whole: Value,
+        rec: u32,
+    ) -> Result<Self::Answer, CoreError>;
+
+    /// A function type: `None` reads the types of its binders and its
+    /// result.
+    fn function(
+        walk: &mut Walk<'_, Self>,
+        whole: &Value,
+        rec: u32,
+    ) -> Result<Option<Self::Answer>, CoreError>;
+
+    /// A variable, an application of one, a projection that does not
+    /// reduce, a `type` not given all its parameters, or any other form the
+    /// walk does not read.
+    fn leaf(walk: &mut Walk<'_, Self>, whole: Value, rec: u32) -> Result<Self::Answer, CoreError>;
+
+    /// Whether a field is read.
+    fn counts(_walk: &Walk<'_, Self>, _binder: &Binder, _ty: &Value) -> Result<bool, CoreError> {
+        Ok(true)
+    }
+
+    /// What the answer of a field says of the type that holds it.
+    fn field(_walk: &Walk<'_, Self>, answer: Self::Answer, _field: Field<'_>) -> Self::Answer {
+        answer
+    }
+
+    /// A `type` at its arguments, before anything of it is read: `Some`
+    /// answers for it.
+    fn former(
+        _walk: &mut Walk<'_, Self>,
+        _id: TypeConId,
+        _args: &[Value],
+        _rec: u32,
+    ) -> Result<Option<Self::Answer>, CoreError> {
+        Ok(None)
+    }
+
+    /// A `type` every field of which went on, at its parameters.
+    fn formed(
+        _walk: &mut Walk<'_, Self>,
+        _id: TypeConId,
+        _given: &[Value],
+        _rec: u32,
+    ) -> Result<Self::Answer, CoreError> {
+        Ok(Self::neutral())
+    }
+}
+
+/// One variable the walk opened.
+struct Opened {
+    /// Its type, when the walk has it.
+    ty: Option<Value>,
+    /// Its name, or `None` for a place the walk skipped.
+    name: Option<Name>,
+}
+
+/// One walk over a type. The variables below `outer.depth()` are the
+/// caller's; the ones above are what the walk opened.
+pub(crate) struct Walk<'a, R> {
+    pub(crate) cx: &'a mut Cx,
+    pub(crate) levels: &'a mut LevelGraph,
+    /// What the judgment holds.
+    pub(crate) rules: R,
+    outer: Locals<'a>,
+    inner: Vec<Opened>,
+    /// The name of each field the walk is inside of, the outermost first.
+    path: Vec<Name>,
+    /// The formers whose fields the walk is reading, each at its parameters.
+    formers: Vec<(TypeConId, Vec<Value>)>,
+    /// The `match`es whose branches the walk is reading.
+    matches: Vec<MatchId>,
+    /// How many applications of `type`s were read so far.
+    read: u32,
+}
+
+impl<'a, R: Rules> Walk<'a, R> {
+    pub(crate) fn new(
+        cx: &'a mut Cx,
+        levels: &'a mut LevelGraph,
+        outer: Locals<'a>,
+        rules: R,
+    ) -> Walk<'a, R> {
+        Walk {
+            cx,
+            levels,
+            rules,
+            outer,
+            inner: Vec::new(),
+            path: Vec::new(),
+            formers: Vec::new(),
+            matches: Vec::new(),
+            read: 0,
+        }
+    }
+
+    /// The level the next variable the walk opens takes.
+    pub(crate) fn level(&self) -> Lvl {
+        Lvl(self.outer.depth().saturating_add(count(self.inner.len())))
+    }
+
+    /// The names of the variables the walk opened, the outermost first.
+    pub(crate) fn under(&self) -> Vec<Name> {
+        self.inner.iter().filter_map(|opened| opened.name).collect()
+    }
+
+    /// The fields the walk is inside of, the outermost first.
+    pub(crate) fn path(&self) -> Vec<Name> {
+        self.path.clone()
+    }
+
+    /// The class of a type where the walk stands.
+    pub(crate) fn class(&self, ty: &Value) -> Result<Class4, CoreError> {
+        let outer = self.outer.depth();
+        let lookup = |level: Lvl| match level.0.checked_sub(outer) {
+            None => self.outer.type_of(level),
+            Some(at) => self
+                .inner
+                .get(at as usize)
+                .and_then(|opened| opened.ty.clone()),
+        };
+        class_of(self.cx, Locals::Lookup(self.level(), &lookup), ty)
+    }
+
+    /// Whether two values are the same by conversion where the walk stands,
+    /// with nothing solved.
+    pub(crate) fn same(&mut self, one: &Value, other: &Value, rec: u32) -> Result<bool, CoreError> {
+        let at = ConvAt {
+            depth: self.level(),
+            mode: ConvMode::Full,
+            origin: Origin::CHECKER,
+        };
+        let answer = convert_at(self.cx, self.levels, at, one, other, &mut NoSolving, rec)?;
+        Ok(answer.is_equal())
+    }
+
+    /// Opens one variable for what comes after it.
+    pub(crate) fn open(&mut self, name: Option<Name>, ty: Option<Value>) -> Value {
+        let var = Value::var(self.level());
+        self.inner.push(Opened { ty, name });
+        var
+    }
+
+    /// Reads one part of the type.
+    pub(crate) fn judge(&mut self, ty: Value, rec: u32) -> Result<R::Answer, CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        if R::fact(self, &ty, next)? {
+            return Ok(R::neutral());
+        }
+        let forced = force_at(self.cx, ty, rec)?;
+        if R::BRANCHES
+            && let Value::Rigid(_, spine) = &forced
+            && let Some(Elim::Match(id, env)) = spine.last()
+        {
+            let (id, env) = (*id, env.clone());
+            return self.branches(id, &env, next);
+        }
+        match &forced {
+            Value::Sort(..) => Ok(R::neutral()),
+            Value::Array(parts) => self.judge(parts.0.clone(), next),
+            Value::TupleTy(closure, _) => self.tuple(closure, next),
+            Value::TypeCon(id, args) => self.former(*id, args, forced.clone(), next),
+            Value::Pi(closure, _) => match R::function(self, &forced, next)? {
+                Some(answer) => Ok(answer),
+                None => self.function(closure, next),
+            },
+            Value::Rigid(Head::Global(id), spine) => {
+                let id = *id;
+                let args: Vec<Value> = match spine.as_slice() {
+                    [] => Vec::new(),
+                    [Elim::App(args)] => args.to_vec(),
+                    _ => return R::leaf(self, forced, next),
+                };
+                // `Array(T, n)` holds values of `T` and nothing else.
+                if self.cx.signature().builtins().array == Some(id)
+                    && let Some(elem) = args.first()
+                {
+                    return self.judge(elem.clone(), next);
+                }
+                R::declared(self, id, &args, forced, next)
+            }
+            _ => R::leaf(self, forced, next),
+        }
+    }
+
+    /// A `match` that does not reduce: each of its branches.
+    fn branches(&mut self, id: MatchId, env: &Env, rec: u32) -> Result<R::Answer, CoreError> {
+        if self.matches.contains(&id) {
+            return Ok(R::neutral());
+        }
+        let bodies = branch_bodies(self.cx, self.level(), id, env, rec)?;
+        self.matches.push(id);
+        for body in bodies {
+            let base = self.inner.len();
+            for name in &body.under {
+                self.open(Some(*name), None);
+            }
+            let answer = self.judge(body.value, rec)?;
+            self.inner.truncate(base);
+            if !R::goes_on(self, &answer) {
+                self.matches.pop();
+                return Ok(answer);
+            }
+        }
+        self.matches.pop();
+        Ok(R::neutral())
+    }
+
+    /// A tuple type: its fields.
+    fn tuple(&mut self, closure: &Closure, rec: u32) -> Result<R::Answer, CoreError> {
+        let binders = self.cx.store().telescope(closure.telescope);
+        let binders = binders.ok_or(CoreError::BadId)?.to_vec();
+        // The fields stand above everything in scope: above the variables
+        // of the walk, and above the environment the tuple type was written
+        // in, whichever reaches further.
+        let base = self.inner.len();
+        while self.level().0 < closure.env.len() {
+            self.open(None, None);
+        }
+        let stopped = self.fields(&binders, closure.env.clone(), None, rec)?;
+        self.inner.truncate(base);
+        Ok(stopped.unwrap_or_else(R::neutral))
+    }
+
+    /// A `type` at its arguments: every field of every constructor, and
+    /// then what the judgment says of the whole.
+    fn former(
+        &mut self,
+        id: TypeConId,
+        args: &[Value],
+        whole: Value,
+        rec: u32,
+    ) -> Result<R::Answer, CoreError> {
+        if let Some(answer) = R::former(self, id, args, rec)? {
+            return Ok(answer);
+        }
+        let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+        let params = self.cx.store().telescope_len(decl.params) as usize;
+        let ctors = decl.ctors.clone();
+        let Some(given) = args.get(..params) else {
+            return R::leaf(self, whole, rec);
+        };
+        let given = given.to_vec();
+        if self.is_self(id, &given, rec)? {
+            return Ok(R::neutral());
+        }
+        if self.formers.len() >= MAX_FORMERS || self.read >= MAX_FORMERS_READ {
+            return Err(CoreError::TooDeep);
+        }
+        self.read = self.read.saturating_add(1);
+        self.formers.push((id, given.clone()));
+        for ctor in ctors {
+            let fields = self
+                .cx
+                .signature()
+                .ctor(ctor)
+                .ok_or(CoreError::BadId)?
+                .fields;
+            let fields = self.cx.store().telescope(fields);
+            let fields = fields.ok_or(CoreError::BadId)?.to_vec();
+            let env = Env::empty().extend(given.iter().cloned());
+            if let Some(answer) = self.fields(&fields, env, Some(ctor), rec)? {
+                self.formers.pop();
+                return Ok(answer);
+            }
+        }
+        let answer = R::formed(self, id, &given, rec)?;
+        self.formers.pop();
+        Ok(answer)
+    }
+
+    /// Whether a former at these parameters is one the walk is reading:
+    /// `Self`, compared on the parameters the judgment names.
+    fn is_self(&mut self, id: TypeConId, given: &[Value], rec: u32) -> Result<bool, CoreError> {
+        if !self.formers.iter().any(|(former, _)| *former == id) {
+            return Ok(false);
+        }
+        let compared: Vec<bool> = match R::SELF_AT {
+            SelfAt::All => vec![true; given.len()],
+            SelfAt::Types => {
+                let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+                let binders = self.cx.store().telescope(decl.params);
+                let binders = binders.ok_or(CoreError::BadId)?;
+                binders
+                    .iter()
+                    .map(|binder| gives_a_type(self.cx, binder.ty))
+                    .collect()
+            }
+        };
+        for at in 0..self.formers.len() {
+            let Some((former, held)) = self.formers.get(at).cloned() else {
+                break;
+            };
+            if former != id || held.len() != given.len() {
+                continue;
+            }
+            let mut same = true;
+            for (place, (one, other)) in held.iter().zip(given).enumerate() {
+                if compared.get(place).copied().unwrap_or(true) && !self.same(one, other, rec)? {
+                    same = false;
+                    break;
+                }
+            }
+            if same {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// A run of fields, each opened for the ones after it. `Some` is the
+    /// answer of the first field the walk does not go on after.
+    fn fields(
+        &mut self,
+        binders: &[Binder],
+        mut env: Env,
+        ctor: Option<CtorId>,
+        rec: u32,
+    ) -> Result<Option<R::Answer>, CoreError> {
+        let base = self.inner.len();
+        let mut stopped = None;
+        for (place, binder) in binders.iter().enumerate() {
+            let ty = eval_at(self.cx, &env, binder.ty, rec)?;
+            if R::counts(self, binder, &ty)? {
+                self.path.push(binder.name);
+                let answer = self.judge(ty.clone(), rec)?;
+                self.path.pop();
+                let place = count(place);
+                let answer = R::field(
+                    self,
+                    answer,
+                    Field {
+                        ctor,
+                        place,
+                        binder,
+                    },
+                );
+                if !R::goes_on(self, &answer) {
+                    stopped = Some(answer);
+                    break;
+                }
+            }
+            env = env.push(self.open(Some(binder.name), Some(ty)));
+        }
+        self.inner.truncate(base);
+        Ok(stopped)
+    }
+
+    /// A function type the judgment reads: the types of its binders, each
+    /// under the ones before it, and its result.
+    fn function(&mut self, closure: &Closure, rec: u32) -> Result<R::Answer, CoreError> {
+        let binders = self.cx.store().telescope(closure.telescope);
+        let binders = binders.ok_or(CoreError::BadId)?.to_vec();
+        let base = self.inner.len();
+        let mut env = closure.env.clone();
+        let mut fresh = Vec::with_capacity(binders.len());
+        for binder in &binders {
+            let ty = eval_at(self.cx, &env, binder.ty, rec)?;
+            let answer = self.judge(ty.clone(), rec)?;
+            if !R::goes_on(self, &answer) {
+                self.inner.truncate(base);
+                return Ok(answer);
+            }
+            let var = self.open(Some(binder.name), Some(ty));
+            env = env.push(var.clone());
+            fresh.push(var);
+        }
+        let result = close_body(self.cx, closure, &fresh, rec)?;
+        let answer = self.judge(result, rec)?;
+        self.inner.truncate(base);
+        Ok(answer)
+    }
+
+    /// The arguments of a declared former that are types, each read, and
+    /// those that are families of types, each read under its parameters.
+    /// `Some` is the answer of the first the walk does not go on after.
+    pub(crate) fn parameters(
+        &mut self,
+        id: GlobalId,
+        args: &[Value],
+        rec: u32,
+    ) -> Result<Option<R::Answer>, CoreError> {
+        let declared = self.cx.signature().global(id).ok_or(CoreError::BadId)?.ty;
+        let ty = eval_at(self.cx, &Env::empty(), declared, rec)?;
+        let Value::Pi(closure, _) = force_at(self.cx, ty, rec)? else {
+            return Ok(None);
+        };
+        let binders = open_telescope(self.cx, &closure, args, rec)?;
+        for (binder, arg) in binders.iter().zip(args) {
+            let base = self.inner.len();
+            let mut sort = force_at(self.cx, binder.ty.clone(), rec)?;
+            let mut arg = arg.clone();
+            for _ in 0..MAX_DEPTH {
+                sort = match sort {
+                    Value::Sort(..) => {
+                        let answer = self.judge(arg, rec)?;
+                        if !R::goes_on(self, &answer) {
+                            self.inner.truncate(base);
+                            return Ok(Some(answer));
+                        }
+                        break;
+                    }
+                    Value::Pi(family, _) => {
+                        let names = self.cx.store().telescope(family.telescope);
+                        let names: Vec<Name> = names
+                            .ok_or(CoreError::BadId)?
+                            .iter()
+                            .map(|binder| binder.name)
+                            .collect();
+                        let fresh: Vec<Value> = names
+                            .into_iter()
+                            .map(|name| self.open(Some(name), None))
+                            .collect();
+                        let result = close_body(self.cx, &family, &fresh, rec)?;
+                        arg = apply_at(self.cx, arg, Args::from(fresh), rec)?;
+                        force_at(self.cx, result, rec)?
+                    }
+                    _ => break,
+                };
+            }
+            self.inner.truncate(base);
+        }
+        Ok(None)
+    }
+}
+
+/// The `X` of a value that is `F(X)`, for the declared former `F` of one
+/// parameter: what a fact of that form in scope speaks of.
+pub(crate) fn argument_of(
+    cx: &Cx,
+    former: Option<GlobalId>,
+    value: &Value,
+    rec: u32,
+) -> Result<Option<Value>, CoreError> {
+    let Value::Rigid(Head::Global(id), spine) = force_at(cx, value.clone(), rec)? else {
+        return Ok(None);
+    };
+    Ok(match spine.as_slice() {
+        [Elim::App(args)] if Some(id) == former && args.len() == 1 => args.first().cloned(),
+        _ => None,
+    })
+}
+
+/// Whether a binder's type, as declared, is `Type` or a function type to
+/// `Type`: a type or a family of types, which is what a layout may depend on.
+fn gives_a_type(cx: &Cx, ty: TermId) -> bool {
+    let mut at = ty;
+    for _ in 0..MAX_DEPTH {
+        match cx.store().term(at) {
+            Some(Term::Sort(..)) => return true,
+            Some(Term::Pi(_, body, _)) => at = body,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// A length as a `u32`. A program never declares more than that.
+pub(crate) fn count(length: usize) -> u32 {
+    u32::try_from(length).unwrap_or(u32::MAX)
+}

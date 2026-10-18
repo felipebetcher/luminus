@@ -1,0 +1,13 @@
+// `Self` in `depth` is the former at all the same parameters (lang.md 3.6).
+// `Loop(.No)` holds a `Loop(.Yes)` in `rest`, which is another type: it is
+// read where the field stands, and its `x` is a `Trade` of bound 5, which is
+// not below 3. The marker is on the hole.
+
+(Trade) = std.trade;
+
+Pick = function (b: Bool) -> tracked Type { match b { .Yes { Trade(Unit, Unit, 5) } .No { Unit } } };
+Flip = function (b: Bool) -> Bool { match b { .Yes { .No } .No { .Yes } } };
+
+Loop = tracked type (b: Bool) { Here(x: Pick(b)), Next(rest: Self(Flip(b))) };
+
+wrong: Lt(depth(Loop(.No)), 3) = _;   //~ ERROR LUS3006
