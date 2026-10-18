@@ -66,8 +66,8 @@ use super::ends::{global_may_not_end, runtime_may_not_end_at, term_may_not_end_a
 use super::erased::is_zero_function;
 use super::nosize::{is_hypothesis, no_size_at};
 use super::tokens::{form_type, is_frame};
-use super::typing::type_of_at;
 use super::typing::{Locals, class_at, enter_branch_at, field_type_at, held_at, leave_branch};
+use super::typing::{type_of_at, typed_against};
 use super::{CheckCode, CheckError, CheckInfo, Datum, Kind};
 use crate::class::{self, Class4, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
@@ -75,7 +75,7 @@ use crate::eval::{Cx, OpenBinder, close_body, eval_at, force_at, open_telescope,
 use crate::ids::{Class, FixId, FormId, GlobalId, LetId, Lvl, Mark, MatchId, Name, Origin};
 use crate::ids::{TelescopeId, TermId};
 use crate::level::LevelGraph;
-use crate::objective::{Objective, objective, objective_of};
+use crate::objective::{Objective, objective};
 use crate::strict::{lambdas_in, mentions_outside};
 use crate::term::{BranchData, FixData, FixKind, Form, MatchData, PiClass};
 use crate::term::{Range, Term, Written};
@@ -1124,6 +1124,29 @@ impl<'a> Walk<'a> {
         if opened.len() != args.len() {
             return Err(CoreError::Arity);
         }
+        // A read or a write gives what its access and its proof of `Full`
+        // say of the cell, so each is a value of the type its binder asks:
+        // an access of another content, or a `Full` of another, is no
+        // argument of it (`lang.md` 2.10). The list of the cells is given
+        // as the content it is, which no conversion makes an `Array`, so it
+        // is not compared.
+        if self.reads_or_writes(fun) {
+            for (arg, binder) in args.iter().zip(&opened) {
+                if !self.access_or_full(&binder.ty, rec)? {
+                    continue;
+                }
+                if !typed_against(
+                    self.cx,
+                    self.levels,
+                    &mut self.locals,
+                    *arg,
+                    &binder.ty,
+                    rec,
+                )? {
+                    return Err(CoreError::Malformed);
+                }
+            }
+        }
         for (arg, binder) in args.iter().zip(&opened) {
             let position = match builds {
                 true => self.field_position(scale, binder.written, &binder.ty)?,
@@ -1348,6 +1371,37 @@ impl<'a> Walk<'a> {
             .functions
             .insert(body, Function { binders, gives });
         Ok(())
+    }
+
+    /// Whether a type is an `Access` or a `Full`: what a read or a write is
+    /// given of the cell.
+    fn access_or_full(&self, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+        let b = self.cx.signature().builtins();
+        Ok(match force_at(self.cx, ty.clone(), rec)? {
+            Value::Rigid(Head::Global(id), _) => b.access == Some(id),
+            Value::TypeCon(id, _) => b.full == Some(id),
+            _ => false,
+        })
+    }
+
+    /// Whether a callee is one of the functions of a read or a write of
+    /// `memory.lus`.
+    fn reads_or_writes(&self, fun: TermId) -> bool {
+        let Some(Term::Global(id)) = self.cx.store().term(fun) else {
+            return false;
+        };
+        let b = self.cx.signature().builtins();
+        [
+            b.read,
+            b.move_out,
+            b.write,
+            b.set,
+            b.read_at,
+            b.move_out_at,
+            b.write_at,
+            b.set_at,
+        ]
+        .contains(&Some(id))
     }
 
     /// Whether a value is a call of a tracked function, whose result is held
@@ -2084,9 +2138,10 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// The `P` of each fact `Objective(P)` in scope: the variables of that
-    /// type, and the fields of that type of every record in scope, reached
-    /// by path (`lang.md` 3.8).
+    /// The type of each fact of the form `Objective(P)` in scope, or of a
+    /// function type that ends in one: the variables of that type, and the
+    /// fields of that type of every record in scope, reached by path
+    /// (`lang.md` section 3 and 3.8).
     fn objective_facts(&mut self, rec: u32) -> Result<Vec<Value>, CoreError> {
         let mut known = Vec::new();
         for level in 0..self.locals.depth().0 {
@@ -2108,8 +2163,9 @@ impl<'a> Walk<'a> {
         known: &mut Vec<Value>,
         rec: u32,
     ) -> Result<(), CoreError> {
-        if let Some(of) = objective_of(self.cx, ty, rec)? {
-            known.push(of);
+        let former = self.cx.signature().builtins().objective;
+        if super::nosize::is_fact_of(self.cx, former, ty, rec)? {
+            known.push(ty.clone());
             return Ok(());
         }
         if fields >= FACT_FIELDS {

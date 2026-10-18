@@ -76,7 +76,7 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use super::typing::{Locals, class_above, type_of_at};
+use super::typing::{Locals, class_above, type_of_at, typed_against};
 use super::{CheckCode, CheckError, Datum};
 use crate::arith::rational::Rational;
 use crate::class::{self, Class4, class_of, fits};
@@ -1025,6 +1025,12 @@ impl At<'_> {
         let found = self.type_of(content)?;
         let held = Value::TypeCon(self.names.content, Rc::from(vec![shell.ty.clone()]));
         if !self.same(&found, &held)? {
+            return Err(CoreError::Malformed);
+        }
+        // The content is a value of that type, its erased fields included
+        // (`lang.md` 2.10): a proof in it of another statement is no content
+        // of the cell.
+        if !typed_against(self.cx, self.levels, self.locals, content, &held, self.rec)? {
             return Err(CoreError::Malformed);
         }
         let whole = Token {
