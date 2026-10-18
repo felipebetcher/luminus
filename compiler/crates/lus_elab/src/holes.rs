@@ -5493,6 +5493,18 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
                 return Ok(None);
             };
             let inner = inner.clone();
+            // `Not(P)` of a `P` that is no comparison, a `Not` or `Empty`, is
+            // a goal of function type: `P` is a hypothesis and the goal is
+            // `Empty` (`lang.md` 3.1).
+            let inner_folded = force_at_with(cx, inner.clone(), 0, Unfolding::No)?;
+            let negation = matches!(
+                global_call(&inner_folded),
+                Some((id, _)) if builtins.not == Some(id)
+            );
+            let inner_forced = force_at_with(cx, inner.clone(), 0, Unfolding::Yes)?;
+            if negation || is_empty_type(cx, &inner_forced) {
+                return Ok(None);
+            }
             return Ok(match shape_of(cx, &inner, rec.saturating_add(1))? {
                 // `Not(Le(a, b))` and `Not(Eq(Nat, a, b))` are read as
                 // inequalities (`lang.md` 3.1).
