@@ -1,0 +1,13 @@
+// `Self` in `Objective` is the former at all the same parameters (lang.md
+// 3.8). `Loop(.No)` holds a `Loop(.Yes)` in `rest`, which is another type:
+// it is read by the rules, and its `x` is a `Host`, which is not objective.
+// The marker is on the hole.
+
+(Host, puts, abort, exit) = std.effects;
+
+Pick = function (b: Bool) -> tracked Type { match b { .Yes { Host } .No { Unit } } };
+Flip = function (b: Bool) -> Bool { match b { .Yes { .No } .No { .Yes } } };
+
+Loop = tracked type (b: Bool) { Here(x: Pick(b)), Next(rest: Self(Flip(b))) };
+
+wrong: Objective(Loop(.No)) = _;   //~ ERROR LUS3007
