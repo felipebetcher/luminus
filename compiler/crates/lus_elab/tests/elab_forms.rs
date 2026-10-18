@@ -690,6 +690,24 @@ fn the_label_of_a_local_function_hides_a_parameter_of_that_name() {
     assert_eq!(out.codes(), Vec::<String>::new());
 }
 
+/// A local function that calls itself keeps the mark written before
+/// `function`: `0 function` is an erased callee, which takes its binders by
+/// position, at its own call and at the call of `self` (`lang.md` 2.3 and
+/// 2.5).
+#[test]
+fn a_local_function_that_calls_itself_keeps_its_mark() {
+    let out = forms(
+        "pub g = function (n: Nat) -> u64 {\n\
+         \x20   pick = 0 function (m: Nat) -> u64 {\n\
+         \x20       match m { .Zero { one } .Succ(k) { self(k) } }\n\
+         \x20   };\n\
+         \x20   same: Eq(pick(n), pick(n)) = .Refl;\n\
+         \x20   one\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new(), "{:?}", out.diagnostics);
+}
+
 #[test]
 fn the_label_of_a_local_function_is_not_a_value_outside_it() {
     let out = forms(

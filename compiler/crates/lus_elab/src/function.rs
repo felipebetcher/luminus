@@ -168,7 +168,7 @@ pub fn infer_function_of_class(
         return crate::loops::function_with_fuel(ctx, expr, id, local, written);
     }
     if recursive && self_as == SelfAs::Local {
-        return fix::infer_fix(ctx, expr, id);
+        return fix::infer_fix(ctx, expr, id, written);
     }
     let origin = ctx.origin_of_expr(expr);
     let signature = signature_of_class(ctx, expr, id, written)?;
@@ -300,13 +300,9 @@ fn under_first_root(
 /// Elaborates the binders and the result of a `function`, and leaves the
 /// binders in scope. Every type is elaborated in an erased position, and each
 /// one is a type at a level of its own, at most the level of the whole
-/// (`lang.md` 1.4).
-pub fn signature(ctx: &mut Ctx, expr: ExprId, id: FunctionId) -> Elab<FunctionSignature> {
-    signature_of_class(ctx, expr, id, PiClass::Computed)
-}
-
-/// The same, with the class written before `function`. The roles of the
-/// binders follow the class of the function type (`lang.md` 2.3 and 2.5).
+/// (`lang.md` 1.4). `written` is the class written before `function`, and
+/// the roles of the binders follow the class of the function type
+/// (`lang.md` 2.3 and 2.5).
 pub fn signature_of_class(
     ctx: &mut Ctx,
     expr: ExprId,
