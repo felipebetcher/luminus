@@ -81,7 +81,8 @@ use crate::term::{BranchData, FixData, FixKind, Form, MatchData, PiClass};
 use crate::term::{Range, Term, Written};
 use crate::value::{Elim, Env, Head, Value};
 
-/// The three errors that only mean "this definition is erased" (`lang.md` 1.2).
+/// The three errors of a use that only an erased definition could make
+/// (`lang.md` 1.2).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum ErasedKind {
     /// A runtime `match` on an erased value outside rule 5 of `lang.md`
@@ -94,21 +95,18 @@ pub enum ErasedKind {
     ErasedPath,
 }
 
-/// One thing the pass refuses, with whether it is a reason for the definition
-/// to be erased instead.
+/// One thing the pass refuses, with whether it is of an erased kind.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct UsageError {
     /// What is refused.
     pub error: CheckError,
-    /// Which erased kind it is, or `None` when it is an error whatever the
-    /// definition turns out to be.
+    /// Which erased kind it is, or `None` for any other error.
     pub kind: Option<ErasedKind>,
 }
 
 impl UsageError {
     /// The name this error is about when it is a mention of an erased
-    /// definition, which is the next link of the chain that says why that
-    /// definition is erased (`lang.md` 1.2).
+    /// definition, whose cause the error shows (`lang.md` 1.2).
     pub fn erased_definition(&self) -> Option<GlobalId> {
         if self.kind != Some(ErasedKind::ErasedDefinition) {
             return None;

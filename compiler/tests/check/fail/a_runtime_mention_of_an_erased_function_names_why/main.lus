@@ -1,0 +1,18 @@
+// `inner` is written `0 function`, so it is erased whatever its result
+// (lang.md 1.2), and its `match` on the erased `n` is no error. `bad`
+// answers a `u64`, so it runs, and its mention of `inner` is an error:
+// LUS4002 names the `0 function` that makes `inner` erased. A function whose
+// result is a bare `T` runs, so its own errors are reported where they stand
+// and never at a caller.
+// The marker is on the use in `bad`.
+
+inner = 0 function (T: Type, n: Nat, x: T) -> T {
+    match n {
+        .Zero { x }
+        .Succ(pred) { x }
+    }
+};
+
+bad = function (x: u64) -> u64 {
+    inner(.Zero, x)   //~ ERROR LUS4002
+};
