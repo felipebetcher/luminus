@@ -7154,6 +7154,7 @@ pub extern new: tracked function (V: Type)
     -> (name: Name, values: List(V), prophecy: Prophecy(name, values));
 
 pub extern resolve: function (V: * Type, name: Name, values: List(V), value: V,
+                              filled: Filled(value), valid: Valid(V, to_bytes(value)),
                               prophecy: Prophecy(name, values))
     -> (rest: List(V), same: Eq(values, .Cons(value, rest)), prophecy: Prophecy(name, rest));
 
@@ -7171,6 +7172,11 @@ pub extern end: tracked function (V: Type, name: Name, values: List(V),
   is no instruction (section 5): it stands beside the one instruction of an
   atomic invariant that is open (section 4.8), and resolves the prophecy
   with what that instruction read.
+- The run sees the bytes of `value` and nothing else, so `resolve` asks
+  that the bytes are all of it: `filled`, no empty cell in it (section
+  3.1), and `valid`, its bytes `Valid` at its type, which fails where a
+  field of `V` is erased or tracked (section 3.5). At an integer type both
+  are decided, and a call writes neither.
 - `prophecy.end` takes the `Prophecy`, whatever is left of its list, and
   gives nothing. A `Prophecy` left at the `}` of its scope is a leak
   (LUS4001), as any token is: it is ended, or given to a caller.
@@ -7181,7 +7187,7 @@ pub extern end: tracked function (V: Type, name: Name, values: List(V),
   `Prophecy(name, rest)` resolves the next value to the `v` it reads.
 - A `Prophecy` is used once and has no part: it is not split, and an access
   whose content holds one is not split by part (section 3.7, LUS4019). It is
-  not objective (section 3.8).
+  objective (section 3.8).
 
 A function says in its type what it is going to find, before it runs:
 
