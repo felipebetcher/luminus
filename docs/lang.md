@@ -8749,8 +8749,11 @@ stopped: a limit of the compiler".
 syntax error is not checked further, and neither is a module that reaches
 it. In a module that is checked, each top-level definition gives at most one
 error, the first one in it. A definition that failed keeps its declared
-type, so the ones that mention it are still checked. With no declared type
-they are not, and the run lists them as not checked. A module that reaches
+type, so the ones that mention it are still checked. A `type` declares its
+type with its parameters: one that failed after them keeps the type they
+give, with no body and no constructor, and a constructor of it is unknown
+(LUS2024). With no declared type they are not checked, and the run lists
+them as not checked. A module that reaches
 a file with a syntax error, a module that was not found, or a module on a
 cycle, is listed the same way: `not checked: NAME (imports NAME)` in the
 text form, where `imports` is the word the command prints for "reaches",

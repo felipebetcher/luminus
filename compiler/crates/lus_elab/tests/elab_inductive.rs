@@ -695,7 +695,6 @@ fn a_type_under_a_binder_that_it_does_not_mention_is_built() {
 // ---- what a definition that failed leaves ----------------------------------
 
 #[test]
-#[ignore = "waits for a constructor of a `type` that failed to be an unknown constructor, LUS2024"]
 fn a_type_that_failed_keeps_its_name_and_has_no_constructor() {
     // The definition keeps a type and no body, so what mentions it is still
     // checked (`lang.md` section 8), and its constructors are in no side

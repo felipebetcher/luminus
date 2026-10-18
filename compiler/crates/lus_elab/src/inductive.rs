@@ -157,7 +157,7 @@ fn type_def(
 
     let item = definition_item(ctx, expr);
     let name = type_name(ctx, data, item, id);
-    type_body(
+    let made = type_body(
         ctx,
         (expr, origin, item, name),
         data,
@@ -165,7 +165,18 @@ fn type_def(
         (sort, self_ty, &self_value, level),
         (outer, base, &captured),
         class,
-    )
+    );
+    // A `type` declares its type with its parameters, so one that failed
+    // after them keeps that type, with no body and no constructor, and what
+    // mentions it is still checked (`lang.md` section 8).
+    if made.is_err()
+        && let Some(item) = item
+        && ctx.global_of_item(item).is_none()
+    {
+        let global = ctx.declare_item(item, name, self_ty, GlobalKind::Def);
+        ctx.set_definition_global(global);
+    }
+    made
 }
 
 /// The rest of a `type` once its parameters are read: its constructors, the
