@@ -1933,6 +1933,41 @@ pub enum Unfolding {
     Yes,
 }
 
+/// The value forced as far as it is written: a glued call stays the call,
+/// and a glued constant, which takes no argument, is unfolded, since its
+/// name says nothing of what it is.
+pub fn force_written(cx: &Cx, value: Value, depth: u32) -> Result<Value, CoreError> {
+    let mut current = value;
+    for _ in 0..MAX_DEPTH {
+        match force_at_with(cx, current, depth, Unfolding::No)? {
+            Value::Unfold(UnfoldHead::Global(_), spine, work) if spine.is_empty() => {
+                current = work.get(cx, depth)?;
+            }
+            other => return Ok(other),
+        }
+    }
+    Err(CoreError::TooDeep)
+}
+
+/// The global a value calls and its arguments, as the call is written: a
+/// glued call is read before it unfolds, so a definition the library names,
+/// as `at_cell` and `bytes_of` are, is seen by its name.
+pub fn written_call(
+    cx: &Cx,
+    value: &Value,
+    depth: u32,
+) -> Result<Option<(GlobalId, Args)>, CoreError> {
+    Ok(match force_written(cx, value.clone(), depth)? {
+        Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) => {
+            match spine.as_slice() {
+                [Elim::App(args)] => Some((id, args.clone())),
+                _ => None,
+            }
+        }
+        _ => None,
+    })
+}
+
 /// The value in weak head normal form: glued values are unfolded, a solved
 /// meta is seen through, and a variable with a local definition is replaced by
 /// it.

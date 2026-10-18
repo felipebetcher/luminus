@@ -17,10 +17,9 @@ use lus_core::arith::rational::Rational;
 use lus_core::check::tokens::{CutPiece, Refused};
 use lus_core::class::Class4;
 use lus_core::error::CoreError;
-use lus_core::eval::{Unfolding, force_at_with};
 use lus_core::ids::{CtorId, GlobalId, Lvl, Name, Origin, TermId};
 use lus_core::term::{Form, Term, Written};
-use lus_core::value::{Closure, Head, Lazy, UnfoldHead, Value};
+use lus_core::value::{Closure, Head, Lazy, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 
@@ -1726,19 +1725,9 @@ pub fn rest_of(ctx: &mut Ctx, wanted: &Value, held: &Value) -> Elab<Option<Value
     // The functions of parts are read as they are called, before they
     // unfold.
     let call = |ctx: &Ctx, value: &Value, id: Option<GlobalId>| -> Elab<Option<Vec<Value>>> {
-        let folded = force_at_with(ctx.cx(), value.clone(), 0, Unfolding::No)?;
-        Ok(match folded {
-            Value::Rigid(Head::Global(found), spine)
-            | Value::Unfold(UnfoldHead::Global(found), spine, _)
-                if Some(found) == id =>
-            {
-                match spine.as_slice() {
-                    [lus_core::value::Elim::App(args)] => Some(args.to_vec()),
-                    _ => None,
-                }
-            }
-            _ => None,
-        })
+        Ok(call_of(ctx, value)?
+            .filter(|(found, _)| Some(*found) == id)
+            .map(|(_, args)| args))
     };
     let part_sum = ctx.cx().signature().builtins().part_sum;
     if let Some(args) = call(ctx, held, part_sum)?
@@ -2376,19 +2365,22 @@ enum Step {
     Cell { base: Value, index: Value },
 }
 
-/// The arguments of a call of a declared name, when a value is one.
+/// An address forced as far as it is written: a glued call stays the call,
+/// so a cell, `at_cell`, is still read by its name (`lang.md` 2.10).
+pub(crate) fn written(ctx: &Ctx, at: &Value) -> Elab<Value> {
+    Ok(lus_core::eval::force_written(ctx.cx(), at.clone(), 0)?)
+}
+
+/// The arguments of a call of a declared name, when a value is one, read as
+/// the call is written: `at_cell` and `bytes_of` are definitions, and are
+/// read by their names before they unfold.
 fn call_of(ctx: &Ctx, value: &Value) -> Elab<Option<(lus_core::ids::GlobalId, Vec<Value>)>> {
-    let Value::Rigid(Head::Global(id), spine) = ctx.force(value)? else {
-        return Ok(None);
-    };
-    Ok(match spine.as_slice() {
-        [lus_core::value::Elim::App(args)] => Some((id, args.to_vec())),
-        _ => None,
-    })
+    let called = lus_core::eval::written_call(ctx.cx(), value, 0)?;
+    Ok(called.map(|(id, args)| (id, args.to_vec())))
 }
 
 /// The step an address is, read as it is written.
-fn written_step(ctx: &Ctx, at: &Value) -> Elab<Option<Step>> {
+fn written_step(ctx: &mut Ctx, at: &Value) -> Elab<Option<Step>> {
     let builtins = *ctx.cx().signature().builtins();
     let Some((id, args)) = call_of(ctx, at)? else {
         return Ok(None);
@@ -2403,6 +2395,32 @@ fn written_step(ctx: &Ctx, at: &Value) -> Elab<Option<Step>> {
             base: base.clone(),
             index: index.clone(),
         }),
+        // `at_cell` unfolded: a range of one cell at the type of its element
+        // (`lang.md` 2.10).
+        [_, to, range, _] if Some(id) == builtins.retype => match call_of(ctx, range)? {
+            Some((inner, parts)) if Some(inner) == builtins.at_offset => match parts.as_slice() {
+                [elem, _, base, from, count]
+                    if matches!(ctx.force(count)?, Value::Nat(one) if one == 1u32.into())
+                        && crate::call::converts_as_is(ctx, to, elem)? =>
+                {
+                    Some(Step::Cell {
+                        base: base.clone(),
+                        index: from.clone(),
+                    })
+                }
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+/// The array and the index of an address that is a cell of an array, as it
+/// is written: `at_cell(at, i)`, folded or unfolded.
+pub(crate) fn cell_parts(ctx: &mut Ctx, at: &Value) -> Elab<Option<(Value, Value)>> {
+    Ok(match written_step(ctx, at)? {
+        Some(Step::Cell { base, index }) => Some((base, index)),
         _ => None,
     })
 }
@@ -2514,7 +2532,7 @@ fn sum(ctx: &mut Ctx, one: &Value, other: &Value) -> Elab<Value> {
 
 /// Where an address is inside the array it is in.
 fn inside(ctx: &mut Ctx, at: &Value) -> Elab<Inside> {
-    let mut current = ctx.force(at)?;
+    let mut current = written(ctx, at)?;
     let mut start = Value::Nat(0u32.into());
     let mut count = None;
     let mut steps = 0u32;
@@ -2529,11 +2547,11 @@ fn inside(ctx: &mut Ctx, at: &Value) -> Elab<Inside> {
                 if steps == 0 {
                     count = Some(cells);
                 }
-                current = ctx.force(&base)?;
+                current = written(ctx, &base)?;
             }
             Some(Step::Cell { base, index }) => {
                 start = sum(ctx, &index, &start)?;
-                current = ctx.force(&base)?;
+                current = written(ctx, &base)?;
             }
             None => break,
         }
@@ -3520,7 +3538,7 @@ fn cut_point(ctx: &mut Ctx, at: &Value) -> Elab<Option<Value>> {
         let Some(address) = args.get(1) else {
             continue;
         };
-        let mut current = ctx.force(address)?;
+        let mut current = written(ctx, address)?;
         for _ in 0..crate::path::MAX_PATH {
             match step_of(ctx, &current)? {
                 Some(Step::Range { base, from, count }) => {
@@ -3531,9 +3549,9 @@ fn cut_point(ctx: &mut Ctx, at: &Value) -> Elab<Option<Value>> {
                         }
                         break;
                     }
-                    current = ctx.force(&base)?;
+                    current = written(ctx, &base)?;
                 }
-                Some(Step::Cell { base, .. }) => current = ctx.force(&base)?,
+                Some(Step::Cell { base, .. }) => current = written(ctx, &base)?,
                 None => break,
             }
         }
@@ -4190,11 +4208,8 @@ fn address_under(
     global: Option<lus_core::ids::GlobalId>,
     at: &Value,
 ) -> Elab<Option<(Value, Value)>> {
-    let Value::Rigid(Head::Global(id), spine) = ctx.force(at)? else {
-        return Ok(None);
-    };
-    Ok(match spine.as_slice() {
-        [lus_core::value::Elim::App(args)] if Some(id) == global => match args.as_ref() {
+    Ok(match call_of(ctx, at)? {
+        Some((id, args)) if Some(id) == global => match args.as_slice() {
             [cell, inner] => Some((cell.clone(), inner.clone())),
             _ => None,
         },
@@ -4824,10 +4839,14 @@ fn value_of_its_bytes(
     let Some(bytes) = held_value(ctx, content)? else {
         return Ok(None);
     };
-    let Some((id, args)) = call_of(ctx, &bytes)? else {
+    // `content_bytes(.Init(item))` computes to `to_bytes(item)`.
+    let Value::Rigid(Head::Global(id), spine) = ctx.force(&bytes)? else {
         return Ok(None);
     };
-    let [of, item] = args.as_slice() else {
+    let [lus_core::value::Elim::App(args)] = spine.as_slice() else {
+        return Ok(None);
+    };
+    let [of, item] = args.as_ref() else {
         return Ok(None);
     };
     if id != to_bytes || !crate::call::converts_as_is(ctx, of, cell)? {

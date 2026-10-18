@@ -29,37 +29,43 @@ b4():
     unreachable
 b5(v7: ptr):
     v9 = const 8
-    v11 = const 0
-    jump b6(v11)
-b6(v10: i64):
-    v12 = compare ult i64 v10, v9 : ptr_test
-    switch v12 { equal => b7, differ => b8 }
+    v10 = call std_dbytes_dbytes__of_d1(v7)
+    v12 = const 0
+    jump b6(v12)
+b6(v11: i64):
+    v13 = compare ult i64 v11, v9 : ptr_test
+    switch v13 { equal => b7, differ => b8 }
 b7():
-    v13 = elemaddr inbounds v7, byte, v10
-    v14 = load v13 : byte
-    v15 = freeze v14
-    store v13, v15
-    v16 = const 1
-    v17 = int addnuw i64 v10, v16
-    jump b6(v17)
+    v14 = elemaddr inbounds v10, byte, v11
+    v15 = load v14 : byte
+    v16 = freeze v15
+    store v14, v16
+    v17 = const 1
+    v18 = int addnuw i64 v11, v17
+    jump b6(v18)
 b8():
-    v18 = load v7 : i64
     v19 = load v7 : i64
+    v20 = load v7 : i64
     callsymbol free(v7)
-    v20 = compare eq i64 v18, v19 : Dec
-    switch v20 { Yes => b9, No => b10 }
+    v21 = compare eq i64 v19, v20 : Dec
+    switch v21 { Yes => b9, No => b10 }
 b9():
-    v21 = string s0
-    v22 = callsymbol puts(v21)
+    v22 = string s0
+    v23 = callsymbol puts(v22)
     jump b11()
 b10():
-    v23 = string s1
-    v24 = callsymbol puts(v23)
+    v24 = string s1
+    v25 = callsymbol puts(v24)
     jump b11()
 b11():
-    v25 = const 9
-    callsymbol exit(v25)
+    v26 = const 9
+    callsymbol exit(v26)
     unreachable
+}
+
+function std_dbytes_dbytes__of_d1(v0: ptr nonnull) -> (ptr nonnull) total {
+b0(v0: ptr):
+    return v0
 }
 
 main = main_dmain

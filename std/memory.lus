@@ -8,13 +8,15 @@
 // right to free it. A call never writes a token: the checker finds it by its
 // address (lang.md 4.6).
 //
-// Everything here is `extern` but `Part` and its functions, `Allocator`,
-// `malloc`, `Aligned`, and the laws that are proved from the others: `with_address_back`, `forget_at` and
-// `apart_ranges`. The types say what the checker assumes of each extern, and
+// Everything here is `extern` but `Part` and its functions, `Region` and
+// `Heap`, `at_cell`, `Allocator`, `malloc`, `Aligned`, and the laws that are
+// proved from the others: `cell_of_offset`, `with_address_back`, `forget_at`
+// and `apart_ranges`. The types say what the checker assumes of each extern, and
 // what exists when the program runs:
 //   a function that runs   a read, a write, an address inside an array, the
-//                          number of an address, an allocator: an instruction
-//                          of the backend's table
+//                          same address at another type, the number of an
+//                          address, an allocator: an instruction of the
+//                          backend's table
 //   a tracked function     a move of the checker, or a fact it states: it takes
 //                          tokens and gives tokens, and is no code
 //   an erased function     at_cell, at_offset, array_len, size, align, the
@@ -30,6 +32,7 @@
 //   a store        write, set, write_at, set_at
 //   an addition    index, slice
 //   a comparison   eq_ref
+//   nothing        retype gives the word it is given
 //   a number       address (ptrtoaddr), with_address (a byte offset), expose
 //                  (ptrtoint), from_exposed (inttoptr)
 //   a call to C    alloc, alloc_array (malloc), resize_array (realloc),
@@ -51,6 +54,39 @@
 // know it by name, for the address of a local and of a field (lang.md 2.10).
 
 pub extern Ref: function (T: Type) -> * Type;
+
+// The size of a T in bytes, and its alignment, by its layout (lang.md section
+// 5). Each is a closed number where T is closed, and an atom of the arithmetic
+// otherwise.
+pub extern size: function (T: Type) -> Nat;
+pub extern align: function (T: Type) -> Nat;
+
+// The same address at another type: one word, whatever it points to. It takes
+// no token, so it is a function of its argument, and it gives the word it was
+// given (lang.md 2.10, section 5). It owes that a cell of U is no larger than a
+// cell of T, so the cell at the address still ends below 2^64, as a Ref says.
+// Its laws are what that says: at its own type it is the address, two in a row
+// are one, and its number is the number of the address (`address_retype`,
+// below `address`). Nothing else is known of it: the address of a field and the
+// address of its record are two addresses, at any type, even where their
+// numbers are one.
+pub extern retype: function (T: Type, U: Type, at: Ref(T), fits: Le(size(U), size(T))) -> Ref(U);
+
+pub extern retype_same: function (T: Type, at: Ref(T), fits: Le(size(T), size(T)))
+    -> Eq(retype(at, U = T, fits = fits), at);
+
+pub extern retype_retype: function (
+    T: Type,
+    U: Type,
+    V: Type,
+    at: Ref(T),
+    first: Le(size(U), size(T)),
+    second: Le(size(V), size(U)),
+    both: Le(size(V), size(T)),
+) -> Eq(
+    retype(at = retype(at, U = U, fits = first), U = V, fits = second),
+    retype(at, U = V, fits = both),
+);
 
 // ---- Parts -----------------------------------------------------------------
 // A part is a positive rational: how much of a right a token is. Where a Part
@@ -315,10 +351,20 @@ pub extern set_at: function (
 // what they name is no word of the program: a Ref that runs is made by `index`
 // or `slice`, which owe the bound.
 
-pub extern at_cell: 0 function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: Nat) -> Ref(T);
-
 pub extern at_offset: 0 function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), from: Nat, count: Nat)
     -> Ref(Array(T, count));
+
+// A cell is a range of one, at the type of its element, which is no larger
+// than the range (lang.md 3.1). The proof is a lemma of its own and no hole in
+// the body: a hole is read at its site, and a call of at_cell is unfolded at
+// many.
+cell_fits = function (T: 1 Type) -> Le(size(T), size(Array(T, 1))) {
+    _
+};
+
+pub at_cell = 0 function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: Nat) -> Ref(T) {
+    retype(at = at_offset(at, i, count = 1), U = T, fits = cell_fits(T))
+};
 
 pub extern index: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: u64, inside: Lt(nat(i), n))
     -> (cell: Ref(T), same: Eq(cell, at_cell(at, nat(i))));
@@ -353,14 +399,16 @@ pub extern offset_of_offset: function (
     k: Nat,
 ) -> Eq(at_offset(at_offset(at, i, count = m), j, count = k), at_offset(at, add(i, j), count = k));
 
-pub extern cell_of_offset: function (
+pub cell_of_offset = function (
     T: 1 Type,
     n: Nat,
     at: Ref(Array(T, n)),
     i: Nat,
     m: Nat,
     j: Nat,
-) -> Eq(at_cell(at_offset(at, i, count = m), j), at_cell(at, add(i, j)));
+) -> Eq(at_cell(at_offset(at, i, count = m), j), at_cell(at, add(i, j))) {
+    cong(function (range) { retype(at = range, U = T, fits = cell_fits(T)) }, offset_of_offset(at, i, m, j, 1))
+};
 
 pub extern offset_whole: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)))
     -> Eq(at_offset(at, 0, count = n), at);
@@ -373,17 +421,15 @@ pub extern offset_whole: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)))
 // argument, and it exposes nothing: it is no way back to the address.
 pub extern address: function (T: Type, at: Ref(T)) -> u64;
 
+// The same address at another type has the same number.
+pub extern address_retype: function (T: Type, U: Type, at: Ref(T), fits: Le(size(U), size(T)))
+    -> Eq(address(at = retype(at, U = U, fits = fits)), address(at));
+
 // `a == b` on two addresses: one comparison of their numbers. Two addresses of
 // two allocations are never equal, whatever their numbers, so it decides
 // nothing of the addresses themselves (lang.md 2.12).
 pub extern eq_ref: function (T: Type, a: Ref(T), b: Ref(T))
     -> Dec(Eq(address(at = a), address(at = b)));
-
-// The size of a T in bytes, and its alignment, by its layout (lang.md section
-// 5). Each is a closed number where T is closed, and an atom of the arithmetic
-// otherwise.
-pub extern size: function (T: Type) -> Nat;
-pub extern align: function (T: Type) -> Nat;
 
 // The address of the same allocation at another number: a byte offset by the
 // difference. It is how a tag is kept in the low bits of an address and taken

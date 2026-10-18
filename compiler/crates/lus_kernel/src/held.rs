@@ -254,8 +254,12 @@ fn is_inside(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
                 return Ok(kernel.signature.static_cell(*cell).is_some());
             }
             ValueKind::FieldAt(record, _) => record.clone(),
+            // A cell, a range, or the same address at another type
+            // (`lang.md` 2.10): each names its base third.
             ValueKind::Global(step, spine)
-                if Some(*step) == builtins.at_cell || Some(*step) == builtins.at_offset =>
+                if Some(*step) == builtins.at_cell
+                    || Some(*step) == builtins.at_offset
+                    || Some(*step) == builtins.retype =>
             {
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok(false);

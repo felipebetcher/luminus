@@ -1589,9 +1589,13 @@ impl<'c, 's> Run<'c, 's> {
                 Ok(())
             }
             other => {
-                let forced = self.whnf(other)?;
                 // An address inside static memory is a symbol and a constant
-                // offset (`lang.md` 2.15).
+                // offset (`lang.md` 2.15): `at_cell` is read as it is
+                // written, before it unfolds.
+                if crate::check::closed::is_static_address_value(self.cx, &other, 0)? {
+                    return Ok(());
+                }
+                let forced = self.whnf(other)?;
                 if crate::check::closed::is_static_address_value(self.cx, &forced, 0)? {
                     return Ok(());
                 }

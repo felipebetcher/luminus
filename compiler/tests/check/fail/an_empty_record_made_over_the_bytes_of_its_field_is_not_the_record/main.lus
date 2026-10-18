@@ -1,0 +1,25 @@
+// An empty record with an erased field, `(a: Atom, y: u8)` with `Atom` of class
+// `0`, has one byte: the byte of `y`. Bytes keep no erased field, so the empty
+// record that `as_uninit` makes over the bytes of `y` is a record of its own,
+// at `value_at(bytes_of(at.y.ref))`. That is `retype` of the address of the
+// field, and no law makes it the address of the record (lang.md 2.10, 3.5).
+// So it is not the record at `at`, whose field `y` went to `as_bytes`, and the
+// two whole accesses at `at` that `twice` asks are not there.
+
+bytes = std.bytes;
+(Ref, Access) = std.memory;
+
+Atom = 0 type { Atom };
+
+Pair = type {
+    Pair(a: Atom, y: u8),
+};
+
+extern twice: function (at: Ref(Pair), one: Access(at, .Uninit), other: Access(at, .Uninit));
+
+again = function (at: Ref(Pair), access: Access(at, .Uninit)) {
+    raw = bytes.bytes_of(at = at.y.ref);
+    (bytes = held) = bytes.as_bytes(at = at.y.ref);
+    (cell) = bytes.as_uninit(raw, T = Pair, access = held);
+    twice(at);   //~ ERROR LUS4018
+};

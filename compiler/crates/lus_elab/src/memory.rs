@@ -3007,8 +3007,12 @@ fn static_root(ctx: &mut Ctx, at: &Value) -> Elab<Option<(bool, GlobalId)>> {
                 FormValue::Field(base, ..) => base.clone(),
                 _ => return Ok(None),
             },
+            // A cell, a range, or the same address at another type: each
+            // names its base third.
             Value::Rigid(Head::Global(id), spine)
-                if Some(*id) == builtins.at_cell || Some(*id) == builtins.at_offset =>
+                if Some(*id) == builtins.at_cell
+                    || Some(*id) == builtins.at_offset
+                    || Some(*id) == builtins.retype =>
             {
                 match spine.as_slice() {
                     [Elim::App(args)] => match args.get(2) {
@@ -3531,7 +3535,8 @@ pub fn pieces(
         return Ok(());
     };
     let taken = record.taken;
-    let at = ctx.force(&record.at)?;
+    // The address as it is written: a cell, `at_cell`, is read by its name.
+    let at = crate::moves::written(ctx, &record.at)?;
     // A move is written from what the request fixes: an address that still
     // mentions an unknown says nothing yet.
     if !crate::equal_types::is_known(ctx, &at)? {
@@ -3598,7 +3603,7 @@ pub fn pieces(
     // and so on outwards: a field of a field cuts the outer record first.
     let mut base = field_base(&at);
     while let Some(outer) = base {
-        let outer = ctx.force(&outer)?;
+        let outer = crate::moves::written(ctx, &outer)?;
         for (pointed, address, token) in &tokens {
             let record_ty = ref_of(ctx, pointed.clone())?;
             if let Some(cast) = at_this_address(ctx, &outer, address, &record_ty, request.origin)? {
@@ -3770,18 +3775,8 @@ pub(crate) fn at_this_address(
 
 /// The address of the array and the index, when an address is written as
 /// that of a cell of an array: `at_cell(at, i)`.
-fn cell_of(ctx: &Ctx, at: &Value) -> Elab<Option<(Value, Value)>> {
-    let at_cell = ctx.cx().signature().builtins().at_cell;
-    let Value::Rigid(Head::Global(id), spine) = ctx.force(at)? else {
-        return Ok(None);
-    };
-    Ok(match spine.as_slice() {
-        [Elim::App(args)] if Some(id) == at_cell => match args.as_ref() {
-            [_, _, base, index] => Some((base.clone(), index.clone())),
-            _ => None,
-        },
-        _ => None,
-    })
+fn cell_of(ctx: &mut Ctx, at: &Value) -> Elab<Option<(Value, Value)>> {
+    crate::moves::cell_parts(ctx, at)
 }
 
 /// The address of the record and the number of the field, when an address

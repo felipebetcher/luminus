@@ -2283,7 +2283,8 @@ impl Translation {
 
     /// `size(of)`, written as `value`: the size the layout of section 5
     /// gives a closed type, a closed number, and an atom for any other type
-    /// (`lang.md` 2.10, 3.1). The size of an array is
+    /// (`lang.md` 2.10, 3.1). The size of an array whose element has a closed
+    /// size `k` is `k` times its length. The size of any other array is
     /// above zero exactly when its length and the size of its element are
     /// (`lang.md` 2.10, 3.1). So with `e` the term of `size(T)`, the unknown
     /// `s` of `size(Array(T, n))` has two guarded facts: `s - 1 >= 0` gives
@@ -2312,6 +2313,12 @@ impl Translation {
             },
             _ => return self.atom(kernel, value),
         };
+        // An element of a closed size `k` makes the size of the array `k`
+        // times its length (section 5).
+        if let Some(layout) = size::layout(kernel, &self.cx, &elem)? {
+            let n = self.term(kernel, &len)?;
+            return Ok(n.times(&BigInt::from(layout.size)));
+        }
         let of_elem = Value::new(ValueKind::Global(size, vec![Elim::App(vec![elem])]));
         let e = self.term(kernel, &of_elem)?;
         let n = self.term(kernel, &len)?;

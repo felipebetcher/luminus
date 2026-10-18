@@ -3105,8 +3105,7 @@ impl Rows {
         for name in [
             "bytes.number",
             "bytes.value",
-            "bytes.bytes_of",
-            "bytes.value_at",
+            "memory.retype",
             "bytes.copy_bytes",
             "bytes.freeze_bytes",
             "memory.read_at",
@@ -3247,9 +3246,15 @@ impl BytePlans {
             rows.runtime("Ref(Byte)"),
         );
         let (word, byte) = (rows.runtime("u64"), rows.runtime("Byte"));
-        // bytes_of(T, at) and value_at(T, raw).
-        let bytes_of = rows.plan("bytes.bytes_of", &[rows.of_type("u64"), cell]);
-        let value_at = rows.plan("bytes.value_at", &[rows.of_type("u64"), raw.clone()]);
+        // retype(T, U, at): the bytes of a cell, and the cell over bytes.
+        let bytes_of = rows.plan(
+            "memory.retype",
+            &[rows.of_type("u64"), rows.of_type("Byte"), cell],
+        );
+        let value_at = rows.plan(
+            "memory.retype",
+            &[rows.of_type("Byte"), rows.of_type("u64"), raw.clone()],
+        );
         let number = rows.plan("bytes.number", &[rows.runtime("u8")]);
         let value = rows.plan("bytes.value", std::slice::from_ref(&byte));
         // read_at(T, n, at, cells, part, i, inside, full, access)
@@ -3400,7 +3405,12 @@ fn bytes_program() -> Program {
     store(f, cell, start);
     let none = Vec::new();
     // raw = bytes_of(cell.ref): the same address.
-    let (raw, _) = call(&plans.bytes_of, f, at, &[none.clone(), vec![cell]]);
+    let (raw, _) = call(
+        &plans.bytes_of,
+        f,
+        at,
+        &[none.clone(), none.clone(), vec![cell]],
+    );
     assert_eq!(raw, vec![cell]);
     // second = value(raw[1]).
     let index = one(f, Op::ConstI64(1));
@@ -3453,11 +3463,21 @@ fn bytes_program() -> Program {
     };
     call(&plans.set_at, f, at, &set(first, &raw, &byte));
     // held = read(value_at(raw)).
-    let (back, _) = call(&plans.value_at, f, at, &[none.clone(), raw.clone()]);
+    let (back, _) = call(
+        &plans.value_at,
+        f,
+        at,
+        &[none.clone(), none.clone(), raw.clone()],
+    );
     assert_eq!(back, vec![cell]);
     let held = load(f, back[0], Ty::I64);
     // copy_bytes(count = 8, source = raw, target = bytes_of(other.ref)).
-    let (other_raw, _) = call(&plans.bytes_of, f, at, &[none.clone(), vec![other]]);
+    let (other_raw, _) = call(
+        &plans.bytes_of,
+        f,
+        at,
+        &[none.clone(), none.clone(), vec![other]],
+    );
     let count = one(f, Op::ConstI64(8));
     let args = [
         none.clone(),

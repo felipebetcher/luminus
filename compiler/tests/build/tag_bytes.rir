@@ -21,126 +21,138 @@ b0():
     v2 = make Shape_i8_i64_i64.Wide(v0, v1)
     v3 = slot Shape_i8_i64_i64
     store v3, v2
-    v4 = const 24
-    v6 = const 0
-    jump b1(v6)
-b1(v5: i64):
-    v7 = compare ult i64 v5, v4 : ptr_test
-    switch v7 { equal => b2, differ => b3 }
+    v4 = call std_dbytes_dbytes__of_d1(v3)
+    v5 = const 24
+    v7 = const 0
+    jump b1(v7)
+b1(v6: i64):
+    v8 = compare ult i64 v6, v5 : ptr_test
+    switch v8 { equal => b2, differ => b3 }
 b2():
-    v8 = elemaddr inbounds v3, byte, v5
-    v9 = load v8 : byte
-    v10 = freeze v9
-    store v8, v10
-    v11 = const 1
-    v12 = int addnuw i64 v5, v11
-    jump b1(v12)
+    v9 = elemaddr inbounds v4, byte, v6
+    v10 = load v9 : byte
+    v11 = freeze v10
+    store v9, v11
+    v12 = const 1
+    v13 = int addnuw i64 v6, v12
+    jump b1(v13)
 b3():
-    v13 = const 0
-    v14 = elemaddr inbounds v3, byte, v13
-    v15 = load v14 : byte
-    v16 = numberof v15
-    v17 = const 8
-    v18 = elemaddr inbounds v3, byte, v17
-    v19 = load v18 : byte
-    v20 = numberof v19
-    v21 = const i8 7
-    v22 = compare eq i8 v20, v21 : Dec
-    switch v22 { Yes => b4, No => b5 }
+    v14 = const 0
+    v15 = elemaddr inbounds v4, byte, v14
+    v16 = load v15 : byte
+    v17 = numberof v16
+    v18 = const 8
+    v19 = elemaddr inbounds v4, byte, v18
+    v20 = load v19 : byte
+    v21 = numberof v20
+    v22 = const i8 7
+    v23 = compare eq i8 v21, v22 : Dec
+    switch v23 { Yes => b4, No => b5 }
 b4():
-    v23 = string s0
-    v24 = callsymbol puts(v23)
+    v24 = string s0
+    v25 = callsymbol puts(v24)
     jump b6()
 b5():
-    v25 = string s1
-    v26 = callsymbol puts(v25)
+    v26 = string s1
+    v27 = callsymbol puts(v26)
     jump b6()
 b6():
-    v27 = const 16
-    v28 = elemaddr inbounds v3, byte, v27
-    v29 = load v28 : byte
-    v30 = numberof v29
-    v31 = const i8 9
-    v32 = compare eq i8 v30, v31 : Dec
-    switch v32 { Yes => b7, No => b8 }
+    v28 = const 16
+    v29 = elemaddr inbounds v4, byte, v28
+    v30 = load v29 : byte
+    v31 = numberof v30
+    v32 = const i8 9
+    v33 = compare eq i8 v31, v32 : Dec
+    switch v33 { Yes => b7, No => b8 }
 b7():
-    v33 = string s2
-    v34 = callsymbol puts(v33)
+    v34 = string s2
+    v35 = callsymbol puts(v34)
     jump b9()
 b8():
-    v35 = string s3
-    v36 = callsymbol puts(v35)
+    v36 = string s3
+    v37 = callsymbol puts(v36)
     jump b9()
 b9():
-    v37 = const i8 5
-    v38 = make Shape_i8_i64_i64.Narrow(v37)
-    store v3, v38
-    v39 = load v3 : Shape_i8_i64_i64
-    switch v39 { Empty => b10, Narrow => b11, Wide => b12 }
+    v38 = const i8 5
+    v39 = make Shape_i8_i64_i64.Narrow(v38)
+    store v3, v39
+    v40 = load v3 : Shape_i8_i64_i64
+    switch v40 { Empty => b10, Narrow => b11, Wide => b12 }
 b10():
-    v43 = string s4
-    v44 = callsymbol puts(v43)
+    v44 = string s4
+    v45 = callsymbol puts(v44)
     jump b13()
-b11(v40: i8):
-    v45 = string s5
-    v46 = callsymbol puts(v45)
+b11(v41: i8):
+    v46 = string s5
+    v47 = callsymbol puts(v46)
     jump b13()
-b12(v41: i64, v42: i64):
-    v47 = string s6
-    v48 = callsymbol puts(v47)
+b12(v42: i64, v43: i64):
+    v48 = string s6
+    v49 = callsymbol puts(v48)
     jump b13()
 b13():
-    v49 = make Link_ptr.End()
-    v50 = slot Link_ptr
-    store v50, v49
-    v51 = const 8
-    v53 = const 0
-    jump b14(v53)
-b14(v52: i64):
-    v54 = compare ult i64 v52, v51 : ptr_test
-    switch v54 { equal => b15, differ => b16 }
+    v50 = make Link_ptr.End()
+    v51 = slot Link_ptr
+    store v51, v50
+    v52 = call std_dbytes_dbytes__of_d2(v51)
+    v53 = const 8
+    v55 = const 0
+    jump b14(v55)
+b14(v54: i64):
+    v56 = compare ult i64 v54, v53 : ptr_test
+    switch v56 { equal => b15, differ => b16 }
 b15():
-    v55 = elemaddr inbounds v50, byte, v52
-    v56 = load v55 : byte
-    v57 = freeze v56
-    store v55, v57
-    v58 = const 1
-    v59 = int addnuw i64 v52, v58
-    jump b14(v59)
+    v57 = elemaddr inbounds v52, byte, v54
+    v58 = load v57 : byte
+    v59 = freeze v58
+    store v57, v59
+    v60 = const 1
+    v61 = int addnuw i64 v54, v60
+    jump b14(v61)
 b16():
-    v60 = const 0
-    v61 = const i8 0
-    jump b17(v60, v61)
-b17(v62: i64, v63: i8):
-    v64 = const 8
-    v65 = compare ult i64 v62, v64 : Dec
-    switch v65 { Yes => b18, No => b19 }
+    v62 = const 0
+    v63 = const i8 0
+    jump b17(v62, v63)
+b17(v64: i64, v65: i8):
+    v66 = const 8
+    v67 = compare ult i64 v64, v66 : Dec
+    switch v67 { Yes => b18, No => b19 }
 b18():
-    v66 = elemaddr inbounds v50, byte, v62
-    v67 = load v66 : byte
-    v68 = numberof v67
-    v69 = const 1
-    v70 = int addnuw i64 v62, v69
-    v71 = int or i8 v63, v68
-    jump b17(v70, v71)
+    v68 = elemaddr inbounds v52, byte, v64
+    v69 = load v68 : byte
+    v70 = numberof v69
+    v71 = const 1
+    v72 = int addnuw i64 v64, v71
+    v73 = int or i8 v65, v70
+    jump b17(v72, v73)
 b19():
-    jump b20(v63)
-b20(v72: i8):
-    v73 = const i8 0
-    v74 = compare eq i8 v72, v73 : Dec
-    switch v74 { Yes => b21, No => b22 }
+    jump b20(v65)
+b20(v74: i8):
+    v75 = const i8 0
+    v76 = compare eq i8 v74, v75 : Dec
+    switch v76 { Yes => b21, No => b22 }
 b21():
-    v75 = string s7
-    v76 = callsymbol puts(v75)
-    jump b23()
-b22():
-    v77 = string s8
+    v77 = string s7
     v78 = callsymbol puts(v77)
     jump b23()
+b22():
+    v79 = string s8
+    v80 = callsymbol puts(v79)
+    jump b23()
 b23():
-    v79 = convert i8 to i64 v16
-    callsymbol exit(v79)
+    v81 = convert i8 to i64 v17
+    callsymbol exit(v81)
     unreachable
+}
+
+function std_dbytes_dbytes__of_d1(v0: ptr nonnull) -> (ptr nonnull) total {
+b0(v0: ptr):
+    return v0
+}
+
+function std_dbytes_dbytes__of_d2(v0: ptr nonnull) -> (ptr nonnull) total {
+b0(v0: ptr):
+    return v0
 }
 
 main = main_dmain
