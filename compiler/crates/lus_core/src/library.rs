@@ -99,6 +99,7 @@ macro_rules! table {
 table! {
     // `prelude.lus`
     PreludeObjective: "prelude" "Objective" Global => objective;
+    PreludeNoMask: "prelude" "NoMask" Global => no_mask;
     PreludeDepth: "prelude" "depth" Global => depth;
     PreludeNat: "prelude" "Nat" Type => nat;
     PreludeAdd: "prelude" "add" Global => add;

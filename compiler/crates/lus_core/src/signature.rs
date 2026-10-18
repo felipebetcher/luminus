@@ -220,6 +220,9 @@ pub struct Builtins {
     /// `Objective` of the prelude, which says that a type does not depend
     /// on what a thread has seen (`lang.md` 3.8).
     pub objective: Option<GlobalId>,
+    /// `NoMask` of the prelude, which says that a type mentions no `Mask`,
+    /// `RootMask`, `Above` or `Opened` (`lang.md` 4.8).
+    pub no_mask: Option<GlobalId>,
     /// `depth` of the prelude, the largest bound of a `Mask` a type reaches
     /// (`lang.md` 3.6).
     pub depth: Option<GlobalId>,

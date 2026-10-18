@@ -16,6 +16,7 @@ std/prelude.lus
   NoSize: not erased
   Splits: not erased
   Objective: not erased
+  NoMask: not erased
   Nat: erased
   add: erased
   sub: erased
