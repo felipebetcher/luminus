@@ -115,3 +115,39 @@
             (binder get
               (type
                 (name Get)))))))))
+(def (pub) AtomicUpdate
+  (mark tracked
+    (type_def
+      (params
+        (binder State
+          (type
+            (mark tracked
+              (type))))
+        (binder Post
+          (type
+            (mark tracked
+              (type))))
+        (binder Result
+          (type
+            (mark tracked
+              (type))))
+        (binder bound
+          (type
+            (name Nat))
+          (default
+            (number 0))))
+      (ctor_decl (pub) Update
+        (fields
+          (binder state
+            (type
+              (name State)))
+          (binder confirm
+            (type
+              (call
+                (name Trade)
+                (arg
+                  (name Post))
+                (arg
+                  (name Result))
+                (arg
+                  (name bound))))))))))

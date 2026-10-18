@@ -318,6 +318,19 @@ fn a_cut_below_part_1_of_a_content_that_holds_a_token_with_no_part_is_refused() 
 }
 
 #[test]
+fn a_stake_comes_out_of_a_cut_below_part_1_scaled_by_the_part_of_the_cell() {
+    // A `Stake` has a part (`lang.md` 2.10, 3.7), as an `Access` has.
+    let (fm, _) = forms::staked(whole(), whole());
+    fm.accepted();
+    let (fm, _) = forms::staked(half(), half());
+    fm.accepted();
+    let (fm, _) = forms::staked(E::Part(1, 4), E::Part(2, 8));
+    fm.accepted();
+    let (fm, id) = forms::staked(half(), whole());
+    fm.refused(id, Why::Mismatch);
+}
+
+#[test]
 fn a_tracked_field_that_comes_out_below_part_1_at_its_own_part_is_refused() {
     let (fm, id) = forms::open(half(), whole());
     fm.refused(id, Why::Mismatch);

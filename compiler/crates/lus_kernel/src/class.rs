@@ -22,6 +22,7 @@ use lus_core::ids::{Class, CtorId, FixId, GlobalId, Lvl, MatchId, Origin, Telesc
 use lus_core::term::{Binder, PiClass, SortClass, Written};
 
 use crate::eval::{binder_type, binders, enter, leave, open, whnf};
+use crate::formation::{self, Judgment};
 use crate::typing::{Context, Local};
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
@@ -509,8 +510,7 @@ pub fn takes_or_gives_once_in(
 /// field in the program whose type holds one (`lang.md` 2.5, rule 6 of 1.3).
 /// A type variable holds none.
 pub fn holds_code(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<bool, Refusal> {
-    let mut seen = Vec::new();
-    Walk::new(kernel, false).holds_code(cx, ty, &mut seen)
+    Ok(!formation::Walk::new(Judgment::NoCode).read(kernel, cx, ty)?)
 }
 
 /// Goes under the binders of a telescope: each is a local of its type, a
@@ -919,111 +919,6 @@ impl Walk<'_, '_> {
             });
         }
         Ok(false)
-    }
-
-    /// Whether a value of the type holds a code address, one step deeper.
-    /// `seen` holds the formers being looked at: a type that holds itself
-    /// adds nothing through that field.
-    fn holds_code(
-        &mut self,
-        cx: &Context,
-        ty: &Value,
-        seen: &mut Vec<TypeConId>,
-    ) -> Result<bool, Refusal> {
-        enter(self.kernel, Origin::CHECKER)?;
-        let found = self.holds_code_in(cx, ty, seen);
-        leave(self.kernel);
-        found
-    }
-
-    fn holds_code_in(
-        &mut self,
-        cx: &Context,
-        ty: &Value,
-        seen: &mut Vec<TypeConId>,
-    ) -> Result<bool, Refusal> {
-        let ty = whnf(self.kernel, ty)?;
-        match ty.kind() {
-            ValueKind::Pi(telescope, closure, class) => {
-                Ok(self.pi_kind(cx, telescope, closure, *class)? == Kind::Runs)
-            }
-            ValueKind::TupleTy(_, Some(Class::Zero)) => Ok(false),
-            ValueKind::TupleTy(telescope, _) => {
-                let list = binders(self.kernel, telescope, Origin::CHECKER)?;
-                let mut inner = cx.clone();
-                let mut vars = Vec::with_capacity(list.len());
-                for binder in &list {
-                    let field = binder_type(self.kernel, telescope, binder, &vars)?;
-                    if self.field_holds_code(&inner, binder, &field, seen)? {
-                        return Ok(true);
-                    }
-                    vars.push(Value::var(inner.depth()));
-                    inner = inner.push(Local {
-                        ty: field,
-                        definition: None,
-                    });
-                }
-                Ok(false)
-            }
-            ValueKind::TypeCon(id, args) => {
-                let store = self.kernel.store;
-                let signature = self.kernel.signature;
-                let Some(decl) = signature.type_con(*id) else {
-                    return Err(self.refuse(Why::Malformed));
-                };
-                let absent = matches!(decl.class, Some(Class::Zero | Class::Tracked));
-                if absent || seen.contains(id) {
-                    return Ok(false);
-                }
-                let count = store.telescope_len(decl.params) as usize;
-                let params: Vec<Value> = args.iter().take(count).cloned().collect();
-                seen.push(*id);
-                let mut found = false;
-                for &ctor in &decl.ctors {
-                    let Some(fields) = signature.ctor(ctor).map(|decl| decl.fields) else {
-                        return Err(self.refuse(Why::Malformed));
-                    };
-                    let telescope = Telescope::of_term(Env::new().extend(&params), fields);
-                    let list = binders(self.kernel, &telescope, Origin::CHECKER)?;
-                    let mut inner = cx.clone();
-                    let mut vars = Vec::with_capacity(list.len());
-                    for binder in &list {
-                        let field = binder_type(self.kernel, &telescope, binder, &vars)?;
-                        if self.field_holds_code(&inner, binder, &field, seen)? {
-                            found = true;
-                            break;
-                        }
-                        vars.push(Value::var(inner.depth()));
-                        inner = inner.push(Local {
-                            ty: field,
-                            definition: None,
-                        });
-                    }
-                    if found {
-                        break;
-                    }
-                }
-                seen.pop();
-                Ok(found)
-            }
-            ValueKind::Array(elem, _) => self.holds_code(cx, elem, seen),
-            _ => Ok(false),
-        }
-    }
-
-    /// Whether a field holds a code address: it is in the program and its
-    /// type holds one.
-    fn field_holds_code(
-        &mut self,
-        cx: &Context,
-        binder: &Binder,
-        ty: &Value,
-        seen: &mut Vec<TypeConId>,
-    ) -> Result<bool, Refusal> {
-        if matches!(binder.written, Written::Ghost | Written::Tracked) {
-            return Ok(false);
-        }
-        self.holds_code(cx, ty, seen)
     }
 
     /// A global that stays a head (`lang.md` 1.3, rule 2). A declared type
