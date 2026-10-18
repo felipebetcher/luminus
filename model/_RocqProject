@@ -62,6 +62,8 @@ theories/heap.v
 theories/frozen.v
 theories/builtin.v
 theories/adequacy.v
+theories/memory_map.v
+theories/erasure.v
 theories/example.v
 theories/assumptions.v
 theories/atomics/cell.v
