@@ -10,7 +10,13 @@ use std_lib::run;
 fn accepted(text: &str) -> String {
     let out = run(text);
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
-    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+    assert_eq!(
+        out.kernel,
+        Vec::<String>::new(),
+        "{:?}\n{}",
+        out.kernel,
+        out.dump
+    );
     out.dump
 }
 
@@ -35,6 +41,24 @@ fn a_term_inside_a_list_is_shown_under_the_names_around_it() {
          ping = function (f: Flag) -> Nat { xs: List(Nat) = [pong(f)]; .Zero };\n",
     );
     assert!(text.contains("= argument: f\n"), "{text}");
+}
+
+// ---- a `type` in a block ----------------------------------------------------------
+
+/// A `type` in a body that mentions a parameter of the function takes it as a
+/// parameter of its former, and the binding is the former at that parameter:
+/// a value of it is built, checked and read, and the kernel agrees
+/// (`lang.md` 2.4).
+#[test]
+fn a_type_in_a_body_over_a_parameter_is_built_and_used() {
+    let dump = accepted(
+        "pub h = function (x: u64) -> u64 {\n\
+         \x20   Box = type { Box(inner: u64, same: Eq(inner, x)) };\n\
+         \x20   b: Box = .Box(inner = x, same = .Refl);\n\
+         \x20   b.inner\n\
+         };\n",
+    );
+    assert!(dump.contains("Box: Type = Box(x)"), "{dump}");
 }
 
 // ---- the top level ---------------------------------------------------------------

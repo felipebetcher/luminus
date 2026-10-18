@@ -2126,6 +2126,10 @@ fn binding(
     ty: Option<ExprId>,
     value: ExprId,
 ) -> Elab<(TermId, Value, Written)> {
+    // A `type` bound to a name is named after it (`lang.md` 2.4).
+    if let Some(name) = name {
+        crate::inductive::note_binding_name(ctx, value, name);
+    }
     let Some(declared) = ty else {
         let (term, ty) = infer(ctx, value)?;
         return Ok((term, ty, Written::None));

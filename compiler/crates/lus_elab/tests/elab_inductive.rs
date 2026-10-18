@@ -610,7 +610,6 @@ fn a_type_that_would_hold_itself_makes_a_cycle_of_levels() {
 // ---- a `type` that is not the value of a definition ------------------------
 
 #[test]
-#[ignore = "waits for a `type` in a block to be built as the value of its binding (lang.md 2.4)"]
 fn a_type_in_a_block_is_named_after_its_binding() {
     let out = run(&[
         ("lib/prelude.lus", ""),
@@ -625,7 +624,6 @@ fn a_type_in_a_block_is_named_after_its_binding() {
 }
 
 #[test]
-#[ignore = "waits for a `type` in a block to be built as the value of its binding (lang.md 2.4)"]
 fn a_constructor_of_a_local_type_is_reached_through_its_type() {
     let out = run(&[
         ("lib/prelude.lus", ""),
@@ -642,26 +640,47 @@ fn a_constructor_of_a_local_type_is_reached_through_its_type() {
 }
 
 #[test]
-fn a_type_under_a_binder_that_it_mentions_is_not_built_yet() {
-    // A `TypeConDecl` stands under its own parameters alone, so a field that
-    // reaches a binder outside the `type` has nowhere to be kept. It is a
-    // limit of this compiler and not of the language (the language reference
-    // says nothing about it).
+fn a_type_under_a_binder_that_it_mentions_takes_it_as_a_parameter() {
+    // `T` is a parameter of the former, before the declared ones, and the
+    // binding is the former at the `T` of `f` (`lang.md` 2.4).
     let out = main(
         "pub f = function (T: Type) -> Type {\n\
          \x20   Holder = type { Hold(value: T) };\n\
          \x20   Holder\n\
          };\n",
     );
-    assert_eq!(out.codes(), vec!["LUS9001"]);
-    assert_eq!(
-        out.field("what"),
-        vec!["a `type` that mentions a name bound outside it"]
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(out.type_of("Holder"), Some((1, 0)));
+    assert!(
+        out.dump.contains("{ Holder: Type = Holder(T); Holder; }"),
+        "{}",
+        out.dump
     );
 }
 
 #[test]
-#[ignore = "waits for a `type` in a block to be built as the value of its binding (lang.md 2.4)"]
+fn a_type_in_a_block_over_a_name_of_its_scope_names_itself_and_has_parameters() {
+    // `Self` is the former applied to the names of the scope, and a declared
+    // parameter comes after them (`lang.md` 2.4).
+    let out = main(
+        "pub f = function (T: Type) -> Type {\n\
+         \x20   Chain = type { End, Link(value: T, rest: Self) };\n\
+         \x20   Pair = type (U: Type) { Both(left: T, right: U) };\n\
+         \x20   Pair(Chain)\n\
+         };\n",
+    );
+    assert_eq!(out.codes(), Vec::<String>::new());
+    assert_eq!(out.type_of("Chain"), Some((1, 0)));
+    assert_eq!(out.type_of("Pair"), Some((2, 0)));
+    assert!(
+        out.dump
+            .contains("Pair: function (U: Type) -> Type = function (U: Type) { Pair(T, U); }"),
+        "{}",
+        out.dump
+    );
+}
+
+#[test]
 fn a_type_under_a_binder_that_it_does_not_mention_is_built() {
     let out = main(
         "pub f = function (T: Type) -> Type {\n\

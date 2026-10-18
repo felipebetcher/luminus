@@ -233,6 +233,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **Inside a constructor only the parameters of the type are names.** The name of an index could only mean a hidden field of each constructor, and the language has no hidden fields. So a constructor of a type with an index writes its result type: with it omitted there would be nothing to put at the index.
 
+**A `type` in a block takes the names it mentions as parameters.** A record of a function's own, over the function's type parameter, is written where it is used. The former is a top-level thing in the core, and a field that names a local would have nothing to stand under, so each name the `type` mentions becomes a parameter before the declared ones, and the binding is the former applied to those names. It is the rule of Coq's sections, where a `Variable` an `Inductive` mentions becomes its parameter at `End`, and of Agda's module parameters. Every parameter of a former is erased, so it costs nothing. Rejected: Rust's rule, an error for an item that names a generic parameter of the item around it (E0401), which forces the parameter to be written twice for nothing; taking every name in scope, which gives a former parameters nothing in it reads.
+
 **Constructors are separated by `,`.** A constructor is an entry of a list, as in the enums of Rust and Zig. Rejected: `;`, which makes the body of a `type` read as a block.
 
 ### 2.5 Functions

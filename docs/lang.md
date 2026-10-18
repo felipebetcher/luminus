@@ -1262,6 +1262,24 @@ Le = type (m: Nat, n: Nat) {
 `type Name (params) { ctors }` also binds `Name`, a label, for a `type`
 nested in this one that has to reach it past its own `Self` (section 2.2).
 
+**A `type` in a block.** A `type` may be the value of a binding in a block,
+in a body as anywhere. Its former is named after the binding. It may
+mention the names in scope there, as a type mentions any value (rule 1 of
+1.3): each name it mentions, and each name the type of one of them mentions,
+is a parameter of the former, before the declared ones and in the order of
+the scope, the same in every constructor. The binding is the former applied
+to those names as they are in scope, and `Self` inside is the former applied
+to them too. So
+
+```
+f = function (T: Type) -> Type { Holder = type { Hold(value: T) }; Holder };
+```
+
+makes a former over `T`, and `Holder` is that former at the `T` of `f`. A
+call never writes those parameters: `.Hold(value = x)` takes them from the
+type its place asks for, as it takes any parameter (section 2.3). Nothing of
+this runs: a former is erased.
+
 Each parameter is a *parameter* (the same variable in every constructor's
 result) or an *index* (varies). The parameters are a prefix: once one is an
 index, the ones after it are too. The classification is read off the text
