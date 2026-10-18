@@ -1358,7 +1358,16 @@ fn app_type(
         sort_above(kernel, &levels, at);
     }
     if let Some(id) = hole {
-        arith::check_evidence_at(kernel, cx, id, &values, place(kernel, fun))?;
+        let at = place(kernel, fun);
+        // A certificate is checked once over the binders of its goal; one
+        // that holds only with what the site refined is read there. What
+        // `readings_of` collects is the reading at the site.
+        let once = kernel.readings.is_none()
+            && arith::is_certificate(kernel, id)
+            && arith::check_once(kernel, id, at).is_ok();
+        if !once {
+            arith::check_evidence_at(kernel, cx, id, &values, at)?;
+        }
     }
     if callee == Callee::Function {
         // A tracked function emits no code. A call in its body of a
@@ -2185,7 +2194,7 @@ fn decided_type(kernel: &mut Kernel, id: DecidedId, at: Origin) -> Result<Value,
         return Err(kernel.refuse(at, Why::Evidence));
     }
     let goal = decided_goal(kernel, id, at)?;
-    arith::check_evidence(kernel, id, at)?;
+    arith::check_once(kernel, id, at)?;
     Ok(goal)
 }
 

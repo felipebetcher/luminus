@@ -4169,10 +4169,16 @@ what it reads and nothing else of the scope.
   local that a branch defined (section 2.6) is read as its definition and is
   no binder. A hole whose goal and hypotheses mention no local is the term
   alone, applied to nothing.
-- **Who checks it** reads the goal at the arguments, the type of each
-  hypothesis under the same locals, and the evidence against those. Nothing
-  else of the scope is read, and a term that holds more than its evidence
-  reads is checked the same way. The checker holds more in one case: when
+- **Who checks it** reads a certificate of 3.1 once, over the binders of
+  the goal, the type of each hypothesis under the same binders, and the
+  certificate against those. The term is closed, so wherever it stands
+  applied, to the locals of its site or to what a substitution made of
+  them, as in the type of a call, it proves its goal at those arguments. A
+  certificate that holds only with what a branch around the site refined is
+  read at the arguments, with the definitions of the site, and so is every
+  other evidence: a judgment read off the goal (3.3, 3.5 to 3.8, `Full`) is
+  decided again where it stands. Nothing else of the scope is read, and a
+  term that holds more than its evidence reads is checked the same way. The checker holds more in one case: when
   the second reading passes the budget of the compiler, the term keeps the
   first certificate with every hypothesis it was read from.
 

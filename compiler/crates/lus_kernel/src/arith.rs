@@ -41,6 +41,33 @@ pub fn check_evidence(kernel: &mut Kernel, id: DecidedId, at: Origin) -> Result<
     check_evidence_at(kernel, &Context::new(), id, &[], at)
 }
 
+/// Checks the evidence of the decided hole `id` against its closed goal,
+/// once: the hole is checked over the binders of its own goal, and wherever
+/// it stands applied, to the locals of its site or to the arguments a
+/// substitution gave them, it proves its goal at those (`lang.md` 3, "Who
+/// checks it").
+pub fn check_once(kernel: &mut Kernel, id: DecidedId, at: Origin) -> Result<(), Refusal> {
+    if kernel.decided.contains(&id) {
+        return Ok(());
+    }
+    check_evidence(kernel, id, at)?;
+    kernel.decided.insert(id);
+    Ok(())
+}
+
+/// Whether the evidence of the decided hole `id` is a certificate of 3.1,
+/// which is checked once over the binders of its goal ([`check_once`]). A
+/// judgment read off the goal, of a type or of a value in hand, is decided
+/// again where the hole stands, at its arguments (`lang.md` 3).
+pub fn is_certificate(kernel: &Kernel, id: DecidedId) -> bool {
+    let store = kernel.store;
+    store
+        .decided(id)
+        .and_then(|data| data.certificate)
+        .and_then(|certificate| store.evidence(certificate))
+        .is_some_and(|evidence| matches!(evidence, Evidence::Refuted(_)))
+}
+
 /// Checks the evidence of the decided hole `id` where it stands: applied to
 /// `args` in `cx`. The first binders of the goal are the arguments, so the
 /// goal and the hypotheses are read at the values of the site, and the

@@ -344,6 +344,10 @@ pub struct Kernel<'a> {
     /// evidence is walked, and no certificate is run: what [`arith::read`]
     /// fills a hand-built evidence with.
     pub(crate) readings: Option<Vec<Option<lus_core::arith::problem::Problem>>>,
+    /// The decided holes whose evidence was checked, each once, over the
+    /// binders of its own goal (`lang.md` 3): a hole stands applied to many
+    /// arguments, and each instance proves its goal by substitution.
+    pub(crate) decided: BTreeSet<lus_core::ids::DecidedId>,
 }
 
 /// The answer of a kernel that was told no name: no field is the value of a
@@ -381,6 +385,7 @@ impl<'a> Kernel<'a> {
             mains: &[],
             sizing: Vec::new(),
             readings: None,
+            decided: BTreeSet::new(),
         }
     }
 
