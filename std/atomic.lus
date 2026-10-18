@@ -83,10 +83,53 @@ pub Writes = function (order: Order) -> Bool {
 //                           acquires
 //   Releases(v, thread)     a fact: the thread has released `v`
 
-pub extern View: 0 Type;
-pub extern none: View;
-pub extern join: function (a: View, b: View) -> View;
-pub extern ViewLe: function (a: View, b: View) -> 0 Type;
+// A view is data: the finite map of the model from a location to the time of
+// the last write a thread has seen there. It is a list of stamps, and a
+// location no stamp names is at time 0; where two stamps name one location the
+// later time counts. Its constructor is not exported: a view comes from `none`,
+// `join`, a write, or a move of this file.
+
+pub Stamp = 0 type {
+    Stamp(at: Nat, time: Nat),
+};
+
+pub View = 0 type {
+    View(stamps: List(Stamp)),
+};
+
+// The time a list of stamps has seen at `at`.
+time_in = function (stamps: List(Stamp), at: Nat) -> Nat {
+    match stamps {
+        .Nil { 0 }
+        .Cons(first, rest) {
+            later = self(rest, at);
+            match eq_nat(a = first.at, b = at) {
+                .Yes { add(later, sub(first.time, later)) }
+                .No { later }
+            }
+        }
+    }
+};
+
+// The time a view has seen at a location.
+pub time_at = function (v: View, at: Nat) -> Nat {
+    time_in(v.stamps, at)
+};
+
+// The view that has seen nothing, and the view that has seen what either of
+// two has: the later time at each location.
+pub none: View = .View(.Nil);
+
+pub join = function (a: View, b: View) -> View {
+    .View(append(a.stamps, b.stamps))
+};
+
+// Every write of `a` is in `b`: at each location, `b` has seen as late a time.
+// It is a type of its own over that order, so a call that is given one finds
+// the two views by unification.
+pub ViewLe = 0 type (a: View, b: View) {
+    pub ViewLe(at_each: function (at: Nat) -> Le(time_at(a, at), time_at(b, at))),
+};
 pub extern In: function (v: View) -> 0 Type;
 pub extern Acquires: function (v: View, thread: ThreadId) -> 0 Type;
 pub extern Releases: function (v: View, thread: ThreadId) -> 0 Type;
@@ -94,14 +137,24 @@ pub extern At: function (P: tracked Type, v: View) -> tracked Type;
 pub extern Pending: function (P: tracked Type, thread: ThreadId) -> tracked Type;
 pub extern Released: function (P: tracked Type, thread: ThreadId) -> tracked Type;
 
-pub extern le_refl: tracked function (a: View) -> (le: ViewLe(a, a));
-pub extern le_trans: tracked function (
+// The order of views is an order: each location is ordered by `Le`.
+pub le_refl = tracked function (a: View) -> (le: ViewLe(a, a)) {
+    (le = .ViewLe(function (at) { _ }))
+};
+
+pub le_trans = tracked function (
     a: View,
     b: View,
     c: View,
     left: ViewLe(a, b),
     right: ViewLe(b, c),
-) -> (le: ViewLe(a, c));
+) -> (le: ViewLe(a, c)) {
+    (le = .ViewLe(function (at) {
+        below = left.at_each(at);
+        above = right.at_each(at);
+        _
+    }))
+};
 
 pub extern in_none: tracked function () -> (saw: In(none));
 pub extern in_mono: tracked function (a: View, b: View, le: ViewLe(a, b), saw: In(b))
@@ -278,10 +331,16 @@ pub extern fence: function (
 
 pub Phase = 0 type { pub Open, pub Held, pub Final };
 
-// A write of an atomic cell, and its view: what its thread had seen when it
-// wrote, as far as its order says.
-pub extern Write: 0 Type;
-pub extern view: function (w: Write) -> View;
+// A write of an atomic cell: its stamp, and its view, what its thread had
+// seen when it wrote, as far as its order says. A write is data; its
+// constructor is not exported, and the instructions of this file give it.
+pub Write = 0 type {
+    Write(stamp: Stamp, seen: View),
+};
+
+pub view = function (w: Write) -> View {
+    w.seen
+};
 
 // Cell(at, id, rule, value, w) is a token: the cell at `at` is atomic, and its
 // last write, `w`, wrote `value`, the state of the cell. `id` is the name of

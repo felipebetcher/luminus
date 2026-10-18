@@ -6,12 +6,24 @@ Reads = function (order: Order) { match order as _ return Bool { Relaxed with (_
 Writes erased : function (order: Order) -> Bool
 roles Writes(order positional)
 Writes = function (order: Order) { match order as _ return Bool { Relaxed with (_: 0 Eq(Order, order, Relaxed)) => No, Acquire with (_: 0 Eq(Order, order, Acquire)) => No, Release with (_: 0 Eq(Order, order, Release)) => Yes, AcquireRelease with (_: 0 Eq(Order, order, AcquireRelease)) => Yes, Sequential with (_: 0 Eq(Order, order, Sequential)) => Yes, }; }
-extern View : 0 Type
-extern none erased : View
-extern join : function (a: View, b: View) -> View
+Stamp erased : Type
+Stamp = Stamp
+View erased : Type
+View = View
+time_in erased : function (stamps: List(Stamp), at: Nat) -> Nat
+roles time_in(stamps positional, at positional)
+time_in = function (stamps: List(Stamp), at: Nat) { match stamps as _ return Nat { Nil with (_: 0 Eq(List(Stamp), stamps, Nil(Stamp))) => 0, Cons(first, rest) with (_: 0 Eq(List(Stamp), stamps, Cons(Stamp, first, rest))) => { later: 0 Nat = time_in(rest, at); { eq_nat(): 0 Dec(Eq(Nat, first.at, at)) = eq_nat(first.at, at); match eq_nat() as _'1 return Nat { Yes(proof: proof) with (_'1: 0 Eq(Dec(Eq(Nat, first.at, at)), eq_nat(first.at, at), Yes(Eq(Nat, first.at, at), proof))) => add(later, sub(first.time, later)), No(refutation: refutation) with (_'1: 0 Eq(Dec(Eq(Nat, first.at, at)), eq_nat(first.at, at), No(Eq(Nat, first.at, at), refutation))) => later, }; }; }, }; }
+time_at erased : function (v: View, at: Nat) -> Nat
+roles time_at(v positional, at positional)
+time_at = function (v: View, at: Nat) { time_in(v.stamps, at); }
+none erased : View
+none = View(Nil(Stamp))
+join erased : function (a: View, b: View) -> View
 roles join(a positional, b positional)
-extern ViewLe : function (a: View, b: View) -> 0 Type
+join = function (a: View, b: View) { View(append(Stamp, a.stamps, b.stamps)); }
+ViewLe erased : function (a: View, b: View) -> Type
 roles ViewLe(a positional, b positional)
+ViewLe = function (a: View, b: View) { ViewLe(a, b); }
 extern In : function (v: View) -> 0 Type
 roles In(v positional)
 extern Acquires : function (v: View, thread: ThreadId) -> 0 Type
@@ -24,10 +36,12 @@ extern Pending : function (P: tracked Type, thread: ThreadId) -> tracked Type
 roles Pending(P positional, thread positional)
 extern Released : function (P: tracked Type, thread: ThreadId) -> tracked Type
 roles Released(P positional, thread positional)
-extern le_refl : tracked function (a: View) -> (le: ViewLe(a, a))
+le_refl : tracked function (a: View) -> (le: ViewLe(a, a))
 roles le_refl(a implicit)
-extern le_trans : tracked function (a: View, b: View, c: View, left: ViewLe(a, b), right: ViewLe(b, c)) -> (le: ViewLe(a, c))
+le_refl = function (a: View) { (ViewLe(a, a, function (at: Nat) { _; })); }
+le_trans : tracked function (a: View, b: View, c: View, left: ViewLe(a, b), right: ViewLe(b, c)) -> (le: ViewLe(a, c))
 roles le_trans(a implicit, b implicit, c implicit, left implicit, right implicit)
+le_trans = function (a: View, b: View, c: View, left: ViewLe(a, b), right: ViewLe(b, c)) { (ViewLe(a, c, function (at: Nat) { { below: 0 Le(time_at(a, at), time_at(b, at)) = left.at_each(at); { above: 0 Le(time_at(b, at), time_at(c, at)) = right.at_each(at); _; }; }; })); }
 extern in_none : tracked function () -> (saw: In(none))
 roles in_none()
 extern in_mono : tracked function (a: View, b: View, le: ViewLe(a, b), saw: In(b)) -> (saw'1: In(a))
@@ -75,9 +89,11 @@ extern fence : function (order: const Order, P: tracked Type = Unit, Q: tracked 
 roles fence(order implicit, P defaulted, Q defaulted, thread implicit, bound implicit, pending found, held found, mask found)
 Phase erased : Type
 Phase = Phase
-extern Write : 0 Type
-extern view : function (w: Write) -> View
+Write erased : Type
+Write = Write
+view erased : function (w: Write) -> View
 roles view(w positional)
+view = function (w: Write) { w.seen; }
 extern Cell erased : function (at: Ref(u64), id: Name, rule: function (value: u64) -> Phase, value: u64, w: Write) -> tracked Type
 roles Cell(at positional, id positional, rule positional, value positional, w positional)
 extern Seen erased : function (at: Ref(u64), id: Name, part: Part) -> tracked Type
@@ -149,6 +165,10 @@ roles Order.Acquire()
 roles Order.Release()
 roles Order.AcquireRelease()
 roles Order.Sequential()
+roles Stamp.Stamp(at positional, time positional)
+roles View.View(stamps positional)
+roles ViewLe.ViewLe(at_each positional)
 roles Phase.Open()
 roles Phase.Held()
 roles Phase.Final()
+roles Write.Write(stamp positional, seen positional)

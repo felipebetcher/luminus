@@ -7354,14 +7354,22 @@ that a write at that order releases. `Bool` of the prelude is `.Yes` or
 **Views.** A **view** is a set of writes. What a thread **has seen** is a
 view, and it only grows. A token that is not objective (section 3.8) is true
 of what its thread has seen: an access says what its cell holds for a thread
-that has seen the writes to it. `atomic.lus` declares the views and what is
-said with them:
+that has seen the writes to it. A view is data: the finite map from a
+location to the time of the last write seen there, written as a list of
+stamps, where a location no stamp names is at time 0 and the later of two
+stamps of one location counts. `atomic.lus` defines the views and declares
+what is said with them:
 
 ```
-pub extern View: 0 Type;
-pub extern none: View;
-pub extern join: function (a: View, b: View) -> View;
-pub extern ViewLe: function (a: View, b: View) -> 0 Type;
+pub Stamp = 0 type { Stamp(at: Nat, time: Nat) };
+pub View = 0 type { View(stamps: List(Stamp)) };
+pub time_at = function (v: View, at: Nat) -> Nat { .. };
+pub none: View = .View(.Nil);
+pub join = function (a: View, b: View) -> View { .View(append(a.stamps, b.stamps)) };
+pub ViewLe = 0 type (a: View, b: View) {
+    pub ViewLe(at_each: function (at: Nat) -> Le(time_at(a, at), time_at(b, at))),
+};
+
 pub extern In: function (v: View) -> 0 Type;
 pub extern Acquires: function (v: View, thread: ThreadId) -> 0 Type;
 pub extern Releases: function (v: View, thread: ThreadId) -> 0 Type;
@@ -7380,12 +7388,16 @@ pub extern Released: function (P: tracked Type, thread: ThreadId) -> tracked Typ
 | `Acquires(v, thread)` | a fact: the thread will have seen `v` once it acquires |
 | `Releases(v, thread)` | a fact: the thread has released `v` |
 
-Their moves are tracked functions, and facts:
+The constructors of `Stamp` and `View` are not exported: a view comes from
+`none`, `join`, a write, or a move of `atomic.lus`. `ViewLe` is a type of its
+own over the order at each location, so a call given one finds its two views
+by unification. Its two laws are proved, and the other moves are tracked
+functions, and facts:
 
 ```
-pub extern le_refl: tracked function (a: View) -> (le: ViewLe(a, a));
-pub extern le_trans: tracked function (a: View, b: View, c: View, left: ViewLe(a, b), right: ViewLe(b, c))
-    -> (le: ViewLe(a, c));
+pub le_refl = tracked function (a: View) -> (le: ViewLe(a, a)) { .. };
+pub le_trans = tracked function (a: View, b: View, c: View, left: ViewLe(a, b), right: ViewLe(b, c))
+    -> (le: ViewLe(a, c)) { .. };
 pub extern in_none: tracked function () -> (saw: In(none));
 pub extern in_mono: tracked function (a: View, b: View, le: ViewLe(a, b), saw: In(b)) -> (saw: In(a));
 pub extern in_join: tracked function (a: View, b: View, left: In(a), right: In(b)) -> (saw: In(join(a, b)));
@@ -7504,8 +7516,8 @@ of a `u64`, and gives it back:
 ```
 pub Phase = 0 type { pub Open, pub Held, pub Final };
 
-pub extern Write: 0 Type;
-pub extern view: function (w: Write) -> View;
+pub Write = 0 type { Write(stamp: Stamp, seen: View) };
+pub view = function (w: Write) -> View { w.seen };
 
 pub extern Cell: function (at: Ref(u64), id: Name, rule: function (value: u64) -> Phase,
                            value: u64, w: Write) -> tracked Type;
@@ -8397,7 +8409,7 @@ a program named like one of them, `app.memory`, is not the library: its
 | `ghost.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Fits`, `algebra`, `Token`, `start`, `step`; `Variable`, `variable_join`, `variable_assoc`, `variable_comm` (section 4.9) |
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
-| `atomic.lus` | `Order`, `Reads`, `Writes`; `View`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add`, `seq_fetch_sub` (section 4.10) |
+| `atomic.lus` | `Order`, `Reads`, `Writes`; `Stamp`, `View`, `time_at`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add`, `seq_fetch_sub` (section 4.10) |
 | `bytes.lus` | `Byte`, `number`, `piece`, `value`, `value_number`; `to_bytes`, `bytes_len`, `content_bytes`, `Valid`, `Kept`, `from_bytes`, `from_to_bytes`, `Plain`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`, `freeze_bytes`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
 | `device.lus` | `Device`, `read`, `write`, `split_device`, `join_device` (section 4.2) |
 | `dlist.lus` | a doubly linked list of `u64`: `DList`, with `empty`, `free`, `push_front`, `pop_front`, `push_back` and `pop_back`. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the `Alloc` of every node are in a list that the header holds `tracked`, so the header is two words and a node three |
