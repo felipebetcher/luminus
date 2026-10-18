@@ -25,7 +25,7 @@ use lus_core::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written}
 use lus_core::value::{Args, Closure, Elim, Env, Value};
 use lus_diag::span::{Loc, Span};
 use lus_syntax::ast::{Arg, Ast, Binder as AstBinder, Expr, ExprId, FunctionData, FunctionId};
-use lus_syntax::ast::{Pat, PatId, Range, Stmt, StmtId};
+use lus_syntax::ast::{Pat, PatId, Range, Stmt, StmtId, TypeDefId};
 use lus_syntax::intern::Symbol;
 
 use crate::equal_types::Settle;
@@ -118,8 +118,11 @@ pub enum SelfFunction {
     /// which is what a `Fix` binds (`fix.rs`).
     Local,
     /// The `type` being defined, which `Self` and its label stand for: the
-    /// name is that global, as for a top-level definition.
-    Type(GlobalId),
+    /// name is that global, as for a top-level definition. A `type` that
+    /// takes names of its scope as parameters gives them first, from the
+    /// level of the first, how many there are, so the name is the global
+    /// applied to those parameters (`lang.md` 2.4).
+    Type(GlobalId, Lvl, u32),
 }
 
 /// What a name in scope is bound to.
@@ -766,6 +769,13 @@ pub struct Ctx<'s> {
     /// starts: a function captures no token, so the search looks at the
     /// locals after these (`lang.md` 2.5).
     body_first: usize,
+    /// True inside the body of a function, a loop or a lambda. Outside every
+    /// one the term is the value of a top-level definition, which is the
+    /// checker's: nothing runs there (`lang.md` 2.2).
+    in_body: bool,
+    /// The name of the binding of a block whose value is a `type`, by that
+    /// `type`: its former is named after it (`lang.md` 2.4).
+    type_names: BTreeMap<TypeDefId, Symbol>,
     /// Where each token in scope that was used went (`lang.md` 4.6).
     token_uses: Vec<TokenUse>,
     /// The requests for a token that wait for the end of their statement
@@ -915,6 +925,8 @@ impl<'s> Ctx<'s> {
             body_runs: true,
             body_tracked: false,
             body_first: 0,
+            in_body: false,
+            type_names: BTreeMap::new(),
             token_uses: Vec::new(),
             requests: Vec::new(),
             builds: 0,
@@ -1767,17 +1779,38 @@ impl<'s> Ctx<'s> {
     /// tracked function, and that its binders start after the locals in
     /// scope here. It gives what was said before, which the caller puts
     /// back with [`Ctx::leave_body`].
-    pub fn enter_body(&mut self, tracked: bool) -> (bool, usize) {
-        let was = (self.body_tracked, self.body_first);
+    pub fn enter_body(&mut self, tracked: bool) -> (bool, usize, bool) {
+        let was = (self.body_tracked, self.body_first, self.in_body);
         self.body_tracked = tracked;
         self.body_first = self.locals.len();
+        self.in_body = true;
         was
     }
 
     /// Puts back what [`Ctx::enter_body`] gave.
-    pub fn leave_body(&mut self, (tracked, first): (bool, usize)) {
+    pub fn leave_body(&mut self, (tracked, first, in_body): (bool, usize, bool)) {
         self.body_tracked = tracked;
         self.body_first = first;
+        self.in_body = in_body;
+    }
+
+    /// Says that the binding of a block named `name` has the `type` `id` as
+    /// its value.
+    pub fn name_type_def(&mut self, id: TypeDefId, name: Symbol) {
+        self.type_names.insert(id, name);
+    }
+
+    /// The name of the binding whose value is the `type` `id`, when it is
+    /// one.
+    pub fn type_def_name(&self, id: TypeDefId) -> Option<Symbol> {
+        self.type_names.get(&id).copied()
+    }
+
+    /// Whether the term being elaborated stands outside every function, loop
+    /// and lambda: in the value of a top-level definition, where nothing runs
+    /// (`lang.md` 2.2).
+    pub fn at_top_level(&self) -> bool {
+        !self.in_body
     }
 
     /// How many locals were in scope where the innermost function body
@@ -2233,9 +2266,9 @@ impl<'s> Ctx<'s> {
     /// The local `Self` stands for: the innermost `type` in scope, whatever
     /// its label (`lang.md` 2.1).
     pub fn lookup_self_type(&self) -> Option<usize> {
-        self.locals
-            .iter()
-            .rposition(|local| matches!(local.kind, LocalKind::SelfFunction(SelfFunction::Type(_))))
+        self.locals.iter().rposition(|local| {
+            matches!(local.kind, LocalKind::SelfFunction(SelfFunction::Type(..)))
+        })
     }
 
     /// The term and the value of a use of a local. A binder is a variable, and
@@ -2245,10 +2278,25 @@ impl<'s> Ctx<'s> {
             return Err(ElabError::Core(CoreError::BadId));
         };
         if let LocalKind::SelfFunction(
-            SelfFunction::Definition(global) | SelfFunction::Type(global),
+            SelfFunction::Definition(global) | SelfFunction::Type(global, _, 0),
         ) = local.kind
         {
             let term = self.add(Term::Global(global), origin);
+            let value = self.eval(term)?;
+            return Ok((term, value));
+        }
+        if let LocalKind::SelfFunction(SelfFunction::Type(global, first, count)) = local.kind {
+            let head = self.add(Term::Global(global), origin);
+            let mut args = Vec::with_capacity(count as usize);
+            for at in 0..count {
+                let level = Lvl(first.0.saturating_add(at));
+                let Some(ix) = level.to_index(self.depth) else {
+                    return Err(ElabError::Core(CoreError::BadId));
+                };
+                args.push(self.add(Term::Var(ix), origin));
+            }
+            let range = self.cx.store_mut().add_terms(&args);
+            let term = self.add(Term::App(head, range), origin);
             let value = self.eval(term)?;
             return Ok((term, value));
         }
@@ -3689,6 +3737,7 @@ impl<'s> Ctx<'s> {
         self.limit_work();
         self.position = Position::Runtime;
         self.body_runs = true;
+        self.in_body = false;
         self.checker_body = false;
         self.branches_on_input = 0;
         self.parameters = None;

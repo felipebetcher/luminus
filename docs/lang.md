@@ -813,7 +813,12 @@ every definition there is the checker's. A definition of a value of class
 `*` is a value form, `limit: u64 = 4096;`, or writes `const`, `limit: u64 =
 const { 4000 + 96 };` (section 2.15). No integer type is the default, so the
 type is written (section 2.11). A closed computation without `const` is an
-error there as in a body, and so is a `const` that is stuck. A definition of
+error there as in a body, and so is a `const` that is stuck. Nothing of a
+value there runs, so a call that is no term (rule 6 of 1.3), at any depth of
+the value, has no code to stand in: it is an error, as in a type (LUS4021).
+`close(h = open(x = 1))` is one, and so is a block whose statement binds
+`open(x = 1)`. A call of a function whose result is `const` is none: the
+checker runs it (section 2.15). A definition of
 class `1` or `tracked` at the top level is an error, as a declared one is
 (LUS2031), with a token inside or with none: a constant of class `1` is a
 key or a local of type `const T` (section 2.15). The class is the class of
@@ -1095,7 +1100,11 @@ of its type: a former is an erased callee, and a type only mentions a value
 (rule 1 of 1.3). So each may be left out: with `Arc = type (T: * Type,
 value: T) { ... }`, `Arc(T = T)` is an `Arc` of some `value`. A parameter
 that is a type is written, so a former with a positional parameter that is a
-type has no some-type by its bare name: the bare name is the former. A
+type has no some-type by its bare name: the bare name is the former. It
+has one with that parameter written by name and the others left out:
+`Guarded(P = Q)` of `mutex.lus` is a `Guarded` over `Q` in some `state`. A
+former with every positional parameter written by name leaves none out, and
+is written by position (LUS2020). A
 parameter with a default takes it, and an implicit parameter that those fix
 is found as in any call, and is not left out: in `Vec(T = u64)`, `A` is
 `memory.malloc` and `id` is `heap`, found from the type of `A`. A `Vec` of
@@ -1252,6 +1261,24 @@ Le = type (m: Nat, n: Nat) {
 
 `type Name (params) { ctors }` also binds `Name`, a label, for a `type`
 nested in this one that has to reach it past its own `Self` (section 2.2).
+
+**A `type` in a block.** A `type` may be the value of a binding in a block,
+in a body as anywhere. Its former is named after the binding. It may
+mention the names in scope there, as a type mentions any value (rule 1 of
+1.3): each name it mentions, and each name the type of one of them mentions,
+is a parameter of the former, before the declared ones and in the order of
+the scope, the same in every constructor. The binding is the former applied
+to those names as they are in scope, and `Self` inside is the former applied
+to them too. So
+
+```
+f = function (T: Type) -> Type { Holder = type { Hold(value: T) }; Holder };
+```
+
+makes a former over `T`, and `Holder` is that former at the `T` of `f`. A
+call never writes those parameters: `.Hold(value = x)` takes them from the
+type its place asks for, as it takes any parameter (section 2.3). Nothing of
+this runs: a former is erased.
 
 Each parameter is a *parameter* (the same variable in every constructor's
 result) or an *index* (varies). The parameters are a prefix: once one is an
@@ -5471,7 +5498,8 @@ main = function (host: Host) -> (host) { ... };
 (section 2.5). `main` is the one of the root module, the file named on the
 command line (section 5), and nothing calls it, itself included: a call of it
 would get a second `RootMask(invariant.first)` and a second access to each
-cell of static memory (below).
+cell of static memory (below). Nothing names it either but its definition: a
+call, a `self` inside it, and its name as a value or in a type are LUS2041.
 
 **Effects.** An effect is a function that takes the `Host` and gives it
 back. So the order of two effects is in their types: the second takes the
@@ -8659,6 +8687,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2038 | `.ref` of what is no place | The expression: "keep the value in a variable first". A place is a variable held at `1` or `*`, a field or an element of a place, or the `.deref` of an address (section 2.10). |
 | LUS2039 | a part written with a zero | The literal: in `m/n` neither number is zero (section 2.11). |
 | LUS2040 | a write to a top-level definition | The name: "`limit` is a top-level definition, and nothing writes it: bind a local, `limit_now = limit;`" (section 2.7). |
+| LUS2041 | a mention of `main` | Where `main` is named: a call of it, `self` inside it, or its name as a value or in a type. Nothing names `main` but its definition (section 4.2). |
 | LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, or by origin when they have none ("the proof of `i < n` bound by `_` at line N", the equation of a branch), and the counterexample: a number for each atom. |
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. For a request that fixes the content of an access: the content that is asked and the content of the access found (section 4.6). |
 | LUS3003 | `NoSize` fails | The field that has a size, or the two constructors whose results unify or may unify. |
@@ -8686,7 +8715,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS4018 | there is no access here | The request, and where the token went: "there is no access to `b` here: `read_b` went to `spawn` at line 12, and comes back at the `join`". An access to the cell of a local that the result asks: "it went to the `}` of `x`" (section 2.10). A token of any other type that no candidate answers is the same error. So are a read through an address and a second `free`, after a `free` (section 4.6). |
 | LUS4019 | an access is not whole | The address, the part that is asked, and where each part went: "`data` needs part 1: 1/2 is here, 1/2 went to `keep_half` at line 8". The cell of a local whose access is not whole at its `}`. A content that is cut below 1 and holds a token with no part, and a split by part of an access whose type does not split: "the content holds a `Prophecy`" (sections 2.10, 3.7 and 4.6). Any other token that has a part and is asked whole: `unshare` asks the whole `Seen` (section 4.10). An empty cell taken as its bytes, or empty bytes taken as the cell, below part 1 (section 4.6). |
 | LUS4020 | several tokens answer a request | The request and the candidates that answer it. The call names the one it means: `access = mine`. |
-| LUS4021 | a call that takes or gives a value used once stands where nothing is counted | The call, and where it stands: a type, a binding written `0`, an erased function. A call through a function value that is not known is the same, unless the value is held at `0` and its type neither takes nor gives a value used once. So is a call of an action that runs in the body of a tracked function (rule 6 of 1.3). |
+| LUS4021 | a call that takes or gives a value used once stands where nothing is counted | The call, and where it stands: a type, a binding written `0`, an erased function, the value of a top-level definition (section 2.2). A call through a function value that is not known is the same, unless the value is held at `0` and its type neither takes nor gives a value used once. So is a call of an action that runs in the body of a tracked function (rule 6 of 1.3). |
 | LUS4022 | a value that holds tokens is opened outside its module | The request, the content it would open, and the module that sees its constructor: "the access to the buffer is inside a `Vec`, which only `vec.lus` opens". A `tracked` value that the search would open or build outside the module of its constructor is the same error (section 4.6). |
 | LUS4023 | tokens differ where paths meet | The token, and the two paths with what each leaves: the branches of a `match`, or a `self` of a loop against its entry, or an exit against its entry for a captured token that the value of the loop does not take. "Carry it as a state" for a token that a loop changes, and for a local with no address from outside that its body rebinds. "Give it in the value of the branch" for a content that names what only a branch has (sections 2.6 and 2.14). |
 | LUS4024 | more than one instruction while an atomic invariant is open | The statement, and where the `Opened` that is still held there was given: the `open` of the `.Atomic` or the `.Sequential` invariant, or the binder of an `Opened` that came in as a parameter. The statement is a second atomic instruction, a call that runs, a read or a write of a cell, the frame of a local cell, a `match` on a value in the program, or a loop. The count is one for every such `Opened` held, and a tracked call that takes one and gives one keeps it. A call that runs and takes or gives such an `Opened` is refused where it stands, and a function that runs with one among its binders or in its result where it is declared: at the binder, or at the function. An `Opened` whose kind is not forced follows the rule. A call of a tracked or an erased function, a constructor, `prophecy.resolve`, a statement on an erased or a tracked value, a binding with a pattern that one constructor fits, a list literal, `x.ref` of a local and the address of a field are not refused. A machine operation in an argument of the instruction is a call that runs (section 4.8). |
@@ -8729,8 +8758,11 @@ stopped: a limit of the compiler".
 syntax error is not checked further, and neither is a module that reaches
 it. In a module that is checked, each top-level definition gives at most one
 error, the first one in it. A definition that failed keeps its declared
-type, so the ones that mention it are still checked. With no declared type
-they are not, and the run lists them as not checked. A module that reaches
+type, so the ones that mention it are still checked. A `type` declares its
+type with its parameters: one that failed after them keeps the type they
+give, with no body and no constructor, and a constructor of it is unknown
+(LUS2024). With no declared type they are not checked, and the run lists
+them as not checked. A module that reaches
 a file with a syntax error, a module that was not found, or a module on a
 cycle, is listed the same way: `not checked: NAME (imports NAME)` in the
 text form, where `imports` is the word the command prints for "reaches",

@@ -148,9 +148,16 @@ fn is_a_type(ctx: &mut Ctx, term: TermId) -> Elab<bool> {
 }
 
 /// Whether a callee written with no positional argument leaves parameters
-/// out: it is a `type`, it has positional binders, and each of them is an
-/// erased value parameter (`lang.md` 2.3).
-pub fn leaves_out(ctx: &mut Ctx, fun: TermId, telescope: TelescopeId) -> Elab<bool> {
+/// out: it is a `type`, and of its positional binders that `written` does
+/// not give by name there is one at least, and each is an erased value
+/// parameter. A parameter that is a type is written, by name here:
+/// `Guarded(P = Q)` leaves `state` out (`lang.md` 2.3).
+pub fn leaves_out(
+    ctx: &mut Ctx,
+    fun: TermId,
+    telescope: TelescopeId,
+    written: &[Arg],
+) -> Elab<bool> {
     if !is_a_type(ctx, fun)? {
         return Ok(false);
     }
@@ -160,9 +167,13 @@ pub fn leaves_out(ctx: &mut Ctx, fun: TermId, telescope: TelescopeId) -> Elab<bo
         .telescope(telescope)
         .ok_or(CoreError::BadId)?
         .to_vec();
+    let named: Vec<Name> = written
+        .iter()
+        .filter_map(|arg| arg.name.map(|name| ctx.name(name.sym)))
+        .collect();
     let mut positional = binders
         .iter()
-        .filter(|binder| binder.role == Role::Positional)
+        .filter(|binder| binder.role == Role::Positional && !named.contains(&binder.name))
         .peekable();
     Ok(positional.peek().is_some() && positional.all(|binder| is_left_out(ctx, binder)))
 }

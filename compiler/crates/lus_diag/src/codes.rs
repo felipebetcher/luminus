@@ -153,6 +153,9 @@ codes! {
     PART_WRITTEN_WITH_A_ZERO = 2039, "a part written with a zero";
     /// A `mut` on a name that no write changes: a top-level definition.
     WRITE_TO_A_TOP_LEVEL_NAME = 2040, "a write to a top-level definition";
+    /// A mention of `main` other than its definition: a call of it, `self`
+    /// inside it, or its name as a value.
+    MAIN_IS_NAMED = 2041, "a mention of `main`";
     /// An arithmetic goal that section 3.1 could not close.
     ARITHMETIC_HOLE_FAILS = 3001, "an arithmetic hole fails";
     /// An equality goal that section 3.2 could not close.

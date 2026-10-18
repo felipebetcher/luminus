@@ -141,6 +141,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A top-level name is in scope after it is written.** One order to read a file in, and a name used before its line is a misspelling far more often than a plan. Mutual recursion has the forward declaration.
 
+**A call that is no term is an error at the top level (LUS4021).** The top level is the checker's: a value there is computed or is a value form, and nothing of it runs. A call that takes or gives a value used once has no statement there to stand in front of, and what it gives would be bound in a value that every mention reads again. So it is the error of a call that is no term where nothing is counted, as in a type. Rejected: binding it in front of the value as in a body, which made a token of a value read at every mention and was reported as a token used more than once; a code of its own, when the place is one more where nothing is counted.
+
 **No declared or top-level value is used once.** A top-level name is unrestricted, so it would be a fresh resource at each mention, made from nothing; declared, it is the same token from nothing, spelled `extern`. A function gives one call and one owner.
 
 **A cell of static memory is made by `memory.static`, at the top level.** A name stays a value, the cell is behind a `Ref` as every other cell is, and the top level stays the checker's. It is the design of `Device` (4.2). Rejected: `mut counter: u64 = 0;` at the top level, written by name, where `mut` would mark a binder, the top level would gain a variable of the program, and `counter = 5;` in a body would make a local in silence, since a local may take the name of a top-level definition.
@@ -195,7 +197,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **The value of a some-type is in a field named `self`, and that field is what tells a some-type.** A some-type is a tuple type (2.13), and so is a record that the source writes with erased fields, `(k: 0 u64, v: Point)`. Told by its marks, erased fields and then one value, that record could not be told from a some-type, and the two checkers differed on it: one refused a cell of that type as malformed, and the other cut it. `self` is a reserved word, so no field of the source has that name, and the test is one name.
 
-**Only a `type` leaves parameters out.** A declared former has no body: nothing says which of its arguments are part of what a cell holds, and `Ref(Array(u64, 4))` needs its `4` for the layout. A parameter that is a type is always written, since a layout depends on it, so a former whose positional parameter is a type has no some-type by its bare name.
+**Only a `type` leaves parameters out.** A declared former has no body: nothing says which of its arguments are part of what a cell holds, and `Ref(Array(u64, 4))` needs its `4` for the layout. A parameter that is a type is always written, since a layout depends on it, so a former whose positional parameter is a type has no some-type by its bare name. It has one with that parameter written by name, `Guarded(P = Q)`: a token in some state is what a function over the mutex takes, and the name says which parameter is written, so the entries stay by name, as those of `Vec(T = u64)` are. Writing the type by position, `Guarded(Q)`, was rejected: one positional argument is an application that misses the rest, LUS2008, and reading it as a some-type would make a missing argument a type of its own.
 
 **Constructors omit type parameters.** Otherwise every `.Nil` needs its type.
 
@@ -230,6 +232,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 **For `Self` inside another former, polarity is computed for a `type`, and a declared former is positive in its `Type` parameters only.** Coq and Agda compute polarity for nested inductives, and Agda lets a postulate declare it (`POLARITY`); a declaration here is already an assumption, and for `Ref` it is true. `Self` in any other argument is refused: a shared handle whose content could be its own type could hold its own last share and strand its content.
 
 **Inside a constructor only the parameters of the type are names.** The name of an index could only mean a hidden field of each constructor, and the language has no hidden fields. So a constructor of a type with an index writes its result type: with it omitted there would be nothing to put at the index.
+
+**A `type` in a block takes the names it mentions as parameters.** A record of a function's own, over the function's type parameter, is written where it is used. The former is a top-level thing in the core, and a field that names a local would have nothing to stand under, so each name the `type` mentions becomes a parameter before the declared ones, and the binding is the former applied to those names. It is the rule of Coq's sections, where a `Variable` an `Inductive` mentions becomes its parameter at `End`, and of Agda's module parameters. Every parameter of a former is erased, so it costs nothing. Rejected: Rust's rule, an error for an item that names a generic parameter of the item around it (E0401), which forces the parameter to be written twice for nothing; taking every name in scope, which gives a former parameters nothing in it reads.
 
 **Constructors are separated by `,`.** A constructor is an entry of a list, as in the enums of Rust and Zig. Rejected: `;`, which makes the body of a `type` read as a block.
 
@@ -943,7 +947,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`join` frees the block of the thread, and a handle is joined once.** The new thread and the handle each hold half of the stake of the invariant of the thread and half of the `Seen` of its flag. The thread leaves its halves in what its last write publishes. So `join` holds both whole: it cancels the invariant, turns the flag back into a cell that is not atomic, and frees the two cells. The handle holds a token with one holder and the whole right to free the block, and the model refutes two handles of one thread. In the model `spawn` never refuses, since its machine always forks and always allocates, and the result is one word.
 
-**`main` is called by nothing, itself included, and it is the one of the root module.** `main` starts with the `RootMask` of the first thread and the access to each cell of static memory, given with nothing written. A call of it would give each a second time.
+**`main` is called by nothing, itself included, and it is the one of the root module.** `main` starts with the `RootMask` of the first thread and the access to each cell of static memory, given with nothing written. A call of it would give each a second time. Nothing names it but its definition: a name of it as a value could be passed on and called where no check sees `main`, and a mention in a type says nothing, since `main` gives no value. So the rule is on the name, one test over each body, and not on calls. Refusing only a call written `main(...)` was rejected: `self` inside it and a value passed to a function that calls it are the same call.
 
 ### 4.3 Copyable data
 
@@ -1300,6 +1304,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 **One code for the kernel, and its message says it is a bug in the compiler.** When the second checker, the kernel, refuses what the checker accepted, the program is not wrong, and no repair by the writer is right. Rejected: the code of the pass that disagreed, which sends the writer to repair a program with no error.
 
 **The kernel runs only on a run with no other error.** To report more, callers of a failed declaration are checked against the type it claims. That reads a refused declaration as if it held. The kernel has no notion of a failed declaration, and must not have one, since reading the declaration as written is exactly what it refuses. So it would add one LUS7001 per caller, beside the one error to repair. Rejected: giving the kernel only the definitions that reach no failed declaration, a walk to report a compiler bug in a run that must be repaired first anyway.
+
+**A failed `type` keeps the type its parameters give.** The parameters are read before the constructors, so the type of the former is known before a constructor fails. Kept with no constructor, a mention of the type is still checked, and a constructor of it is an unknown constructor. Rejected: listing every mention as not checked, which hides the errors of the rest of the file behind one error in a field.
 
 **Codes that start with 9 are limits of the compiler.** A model that reads LUS2001 repairs its program. One that reads "too deep" or "not built yet" must not: nothing in it is wrong, and a repair would make it worse.
 

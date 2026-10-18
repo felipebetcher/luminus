@@ -211,7 +211,7 @@ fn call(
     // some, is the type of some value of it (`lang.md` 2.3).
     if callee_kind == Callee::Erased
         && written.iter().all(|arg| arg.name.is_some())
-        && crate::some::leaves_out(ctx, fun, binders.telescope)?
+        && crate::some::leaves_out(ctx, fun, binders.telescope, &written)?
     {
         let name = callee_name(ctx, callee);
         return crate::some::former(ctx, origin, (fun, &closure), &written, name, expected);
@@ -323,6 +323,27 @@ pub(crate) fn action_not_in_code(ctx: &mut Ctx, expr: ExprId) -> ElabError {
             loc,
             format!(
                 "`{call}` stands in {stands}: a call that is no term stands in code only; bind it where the program runs, and name what it gives"
+            ),
+        )
+        .with_data("call", Data::str(call))
+        .with_data("where", Data::str(stands)),
+    )
+}
+
+/// LUS4021: a call that is no term in the value of a top-level definition,
+/// which is the checker's: there is no code there for it to stand in
+/// (`lang.md` 2.2 and rule 6 of 1.3).
+pub(crate) fn action_at_top_level(ctx: &mut Ctx, expr: ExprId) -> ElabError {
+    let loc = ctx.expr_loc(expr);
+    let call = source_of(ctx, expr).unwrap_or_default();
+    let call = call.split_whitespace().collect::<Vec<&str>>().join(" ");
+    let stands = "the value of a top-level definition";
+    ElabError::of(
+        Diagnostic::new(
+            codes::ACTION_WHERE_NOTHING_IS_COUNTED,
+            loc,
+            format!(
+                "`{call}` stands in {stands}: nothing runs at the top level, and a call that is no term stands in code only; call it from a function"
             ),
         )
         .with_data("call", Data::str(call))
@@ -1431,6 +1452,10 @@ fn read_entries(
                 // The one entry of a tuple value names its field on a tuple
                 // of class `0` too (`lang.md` 2.13).
                 (Callee::Erased, Role::Positional) if call.one_entry != OneEntry::No => {}
+                // A former written with no positional argument writes a
+                // parameter that is a type by name, and leaves the value
+                // parameters out: `Guarded(P = Q)` (`lang.md` 2.3).
+                (Callee::Erased, Role::Positional) if leaving_out => {}
                 (Callee::Erased, Role::Positional) => {
                     return Err(entry_error(
                         loc,

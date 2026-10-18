@@ -40,7 +40,7 @@ use std::collections::BTreeMap;
 
 use lus_core::class::Class4;
 use lus_core::error::CoreError;
-use lus_core::ids::{Lvl, Mark, Name, Origin, TermId};
+use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TermId};
 use lus_core::integer::{Operation, keys_at};
 use lus_core::term::{Binder, BranchData, LetData, MatchData, Term, Written};
 use lus_core::value::{Closure, Lazy, Value};
@@ -181,6 +181,19 @@ fn once(
     let mut found = kept;
     // The call the statement binds itself is in code where it stands.
     let own = own.filter(|own| is_a_call(ast, *own));
+    // The value of a top-level definition is the checker's and nothing of it
+    // runs (`lang.md` 2.2), so a call that is no term has no code to stand
+    // in there. A `const` says what is stuck in it itself (`lang.md` 2.15).
+    if ctx.at_top_level() && ctx.inside_const() == 0 {
+        let action = found
+            .iter()
+            .chain(own.iter())
+            .copied()
+            .find(|expr| runs_as_code(ctx, ast, *expr));
+        if let Some(call) = action {
+            return Err(crate::call::action_at_top_level(ctx, call));
+        }
+    }
     found.retain(|expr| Some(*expr) != own);
     if let Some(own) = own {
         ctx.stand_in_code(own);
@@ -254,25 +267,8 @@ fn calls_an_action(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> bool {
     let Expr::Call { head, .. } = *ast.expr(call) else {
         return false;
     };
-    let resolved = match *ast.expr(head) {
-        Expr::Name(name) => crate::names::resolve(ctx, name).ok(),
-        Expr::SelfFn => ctx.lookup_self().map(Resolved::Local),
-        Expr::Path { base, field } => match crate::names::module_of(ctx, base) {
-            Ok(Some(module)) => crate::names::member(ctx, module, field).ok(),
-            _ => None,
-        },
-        _ => None,
-    };
-    let global = match resolved {
-        Some(Resolved::Global(global)) => Some(global),
-        Some(Resolved::Local(at)) => match ctx.local(at).map(|local| &local.kind) {
-            Some(LocalKind::SelfFunction(SelfFunction::Definition(global))) => Some(*global),
-            _ => None,
-        },
-        None => None,
-    };
     // A definition called by its name is an action when the table says so.
-    if let Some(global) = global {
+    if let Some(global) = callee_global(ctx, ast, call) {
         return ctx.cx().signature().is_action(global);
     }
     // A call through a variable, or through a field of one, is read by the
@@ -284,6 +280,46 @@ fn calls_an_action(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> bool {
         return false;
     };
     acts_by_type(ctx, &ty)
+}
+
+/// Whether a call stands in code only: it names an action, or it was found
+/// to be no term where it stood, and it is no call of a function whose
+/// result is `const`, which the checker runs (`lang.md` 2.15).
+fn runs_as_code(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> bool {
+    if !is_a_call(ast, call) {
+        return false;
+    }
+    if callee_global(ctx, ast, call)
+        .is_some_and(|global| ctx.cx().signature().runs_in_checker(global))
+    {
+        return false;
+    }
+    ctx.binds_first(call) || calls_an_action(ctx, ast, call)
+}
+
+/// The definition a call names as its callee: by a name or a path, or as the
+/// self name of one.
+fn callee_global(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> Option<GlobalId> {
+    let Expr::Call { head, .. } = *ast.expr(call) else {
+        return None;
+    };
+    let resolved = match *ast.expr(head) {
+        Expr::Name(name) => crate::names::resolve(ctx, name).ok(),
+        Expr::SelfFn => ctx.lookup_self().map(Resolved::Local),
+        Expr::Path { base, field } => match crate::names::module_of(ctx, base) {
+            Ok(Some(module)) => crate::names::member(ctx, module, field).ok(),
+            _ => None,
+        },
+        _ => None,
+    };
+    match resolved {
+        Some(Resolved::Global(global)) => Some(global),
+        Some(Resolved::Local(at)) => match ctx.local(at).map(|local| &local.kind) {
+            Some(LocalKind::SelfFunction(SelfFunction::Definition(global))) => Some(*global),
+            _ => None,
+        },
+        None => None,
+    }
 }
 
 /// The names of the keys of the definition a call names by its callee, and

@@ -152,7 +152,6 @@ const CODES: &[&str] = &[
 ];
 
 #[test]
-#[ignore = "waits for a case of LUS9002, a term too deep for the checker"]
 fn every_error_code_has_a_failing_case() {
     let mut found = BTreeSet::new();
     for case in cases() {
