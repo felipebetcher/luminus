@@ -26,6 +26,12 @@ b0:
   ret i64 %v3
 }
 
+; function same
+define internal fastcc noundef ptr @f.same(ptr noundef %v0) nounwind {
+b0:
+  ret ptr %v0
+}
+
 ; function walk
 define internal tailcc void @f.walk(ptr noundef nonnull noalias %ret, ptr noundef %v0, i64 noundef %v1) nounwind {
 b0:
@@ -101,6 +107,7 @@ b2:
   %t.6 = getelementptr inbounds { i1, i64, ptr, i64 }, ptr %t.0, i32 0, i32 3
   %v6.3 = load i64, ptr %t.6, align 8
   %v7 = call fastcc noundef i64 @f.only_full(i1 noundef %v6.0, i64 noundef %v6.1, ptr noundef %v6.2, i64 noundef %v6.3)
+  %v8 = call fastcc noundef ptr @f.same(ptr noundef %v1)
   ret void
 }
 

@@ -311,6 +311,28 @@ fn an_address_is_noalias_only_where_the_body_reaches_its_cell_through_it() {
     }
 }
 
+#[test]
+fn a_returned_ref_is_never_null_and_a_re_export_is_an_alias_or_no_symbol() {
+    require_clang();
+    let dir = scratch("exports-ir");
+    let ir = ir_of(&dir, "exports", true);
+    assert_eq!(
+        define_of(&ir, "same"),
+        "define internal fastcc noundef nonnull ptr @f.main_dsame(ptr noundef nonnull %v0) \
+         mustprogress willreturn nounwind {"
+    );
+    // A re-export of a function of the program is the same symbol under
+    // another name, and a re-export of `puts` is no symbol (`lang.md` 5).
+    assert!(
+        ir.lines()
+            .any(|line| line == "@again = alias ptr (ptr), ptr @same"),
+        "{ir}"
+    );
+    assert!(!ir.contains("@say"), "{ir}");
+    let plain = ir_of(&dir, "exports", false);
+    assert!(!define_of(&plain, "same").contains("nonnull"), "{plain}");
+}
+
 /// The lines of the IR that hold this instruction.
 fn lines_with<'a>(ir: &'a str, instruction: &str) -> Vec<&'a str> {
     ir.lines()

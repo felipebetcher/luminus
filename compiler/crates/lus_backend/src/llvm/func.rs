@@ -34,6 +34,7 @@ use crate::layout::{Layouts, Target};
 use crate::llvm::atomic::{barrier_after_store, branch_on_read, order_text};
 use crate::llvm::facts::{
     function_attributes, parameter_attributes, proof_facts_written, result_address,
+    result_attributes,
 };
 use crate::llvm::intrinsic::{Checked, Intrinsic, Sign, Used, Width, checked_overflow};
 use crate::llvm::memory::{At, Mem, Step, align_of, elem_addr, field_addr, splits};
@@ -374,6 +375,9 @@ impl<'a> Func<'a> {
         // A result that holds a byte is not said to be defined (`lang.md` 5).
         if ret != "void" && !ret.contains(BYTE) {
             out.push_str("noundef ");
+        }
+        if !self.through_memory {
+            out.push_str(result_attributes(function, self.options)?);
         }
         let _ = write!(out, "{ret} @f.{}(", function.name);
         let mut written = 0;
