@@ -854,7 +854,12 @@ second, the fourth and the fifth, and the rule of `Valid` for the third.
   of the value a read gives: `.Full(value, filled)`. The model reads
   `Filled` as `ty_filled`, and proves `as_full_bytes` as an entailment at
   any part. For it, a cell of padding is empty in a value as in an empty
-  record: a value defines no byte there.
+  record: a value defines no byte there. `as_uninit` is proved at part 1
+  where `T` keeps no erased level: bytes hold no level, and where `T`
+  keeps one, `as_uninit_false` derives `False` from the move in the
+  model, where the shell of a record cut before and the new cell are one
+  address (see "Where a statement of the library is not proved as
+  written").
 - **`Valid` at `Ref(T)` did not ask the type of the address** whose
   pieces the bytes are (`lang.md` 3.5), and the bound of a `Ref(T)`
   names `size(T)`. `with_address` gives a `Ref(Byte)` at `2^64 - 8`:
@@ -945,7 +950,7 @@ poison it gives any number below 256, by a rule of its own
 (`wp_freeze_poison`). `freeze_spec`, in `wide.v`, is the one statement
 over every byte: the result is below 256, and it is the number of the
 byte where the byte has one. The loops `freeze_bytes` and `copy_bytes`
-come with step 8.
+are in `std/bytes.v`.
 
 Step 5 is done in part. A type has `ty_align` and `ty_bytes`; an integer,
 `Byte`, a `Ref` and the one-word shape are runs of bytes, read and
@@ -954,9 +959,10 @@ fields with padding, and its shell owns the padding. `access` does not
 carry the three facts of its address yet, so `placed` is still stated
 with `sized` and in no alignment, and `new` is still `new_at 1`. `int`
 stays one cell of one word for the atomic cells, which step 6 moves to
-bytes. Steps 6 and 7 are not done. Of step 8, `as_full_bytes` and
-`as_value` are proved, over the cells as they are: a run of bytes of a
-filled value is in its cells already.
+bytes. Steps 6 and 7 are not done. Step 8 is done over the cells as
+they are: every extern of `bytes.lus` has its lemma, and a run of bytes
+of a filled value is in its cells already. `freeze_bytes` asks that the
+words in its cells are bytes, which step 7 makes true of every cell.
 
 What is there: the values and the operators, and no cell holds them yet.
 A literal `LitPiece l k` is byte `k` of the address `l`, and `is_byte`
@@ -1134,6 +1140,16 @@ A type has these laws, and every lemma below holds of every `type`:
   its bytes. So its access is the access to its bytes (`as_full_bytes`).
 - `ty_fixed_code`: where the type is fixed and takes no cell, two values
   have one `ty_code`.
+- `ty_wf_bytes` and `ty_rep_wf`: a value of the type is well formed
+  (`ty_wf`: an array value has its length), a value the program holds is,
+  and the bytes of a well formed value are as many as the cells of the
+  type.
+- `ty_decode_rep`: the words of a filled value of a type that keeps no
+  erased level, and that is fixed where it has no cell, decode to that
+  value (`ty_decode`). A prophecy reads its values so.
+- `ty_rep_bytes` and `ty_bytes_known`: the words of any value hold its
+  bytes, and a filled, well formed value of such a type is known from its
+  bytes. `from_to_bytes` stands on it.
 
 | The language | The model |
 |---|---|
@@ -2641,7 +2657,7 @@ pub extern spawn: function (
     state: S,
     run: function (state: S, thread: ThreadId, host: Host, root: RootMask(thread))
         -> (host, root, result: R(state)),
-) -> Result(Thread(R(state)), S);
+) -> Result(Thread(R(state)), (back: S, same: Eq(back, state)));
 
 pub extern join: function (R: Type, thread: Thread(R)) -> R;
 ```
@@ -2698,8 +2714,7 @@ own cell, with a store that is not atomic. The proof calls `cell_load` and
 the lemmas of `masks.v`, and nothing of `shared.v`.
 
 **`spawn` and `join`.** The section "Threads" says what the two lemmas
-state. `spawn` never gives the state back, the result is one word, and
-there is no `Host` in the model.
+state.
 
 ### What an order moves
 
