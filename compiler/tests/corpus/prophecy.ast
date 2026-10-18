@@ -5,6 +5,15 @@
   (path
     (name std)
     ghost))
+(let
+  (tuple
+    (field_pat
+      (name Valid))
+    (field_pat
+      (name to_bytes)))
+  (path
+    (name std)
+    bytes))
 (extern (pub) Prophecy
   (type
     (function
@@ -68,6 +77,23 @@
       (binder value
         (type
           (name V)))
+      (binder filled
+        (type
+          (call
+            (name Filled)
+            (arg
+              (name value)))))
+      (binder valid
+        (type
+          (call
+            (name Valid)
+            (arg
+              (name V))
+            (arg
+              (call
+                (name to_bytes)
+                (arg
+                  (name value)))))))
       (binder prophecy
         (type
           (call
