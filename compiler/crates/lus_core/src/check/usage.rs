@@ -75,7 +75,7 @@ use crate::eval::{Cx, OpenBinder, close_body, eval_at, force_at, open_telescope,
 use crate::ids::{Class, FixId, FormId, GlobalId, LetId, Lvl, Mark, MatchId, Name, Origin};
 use crate::ids::{TelescopeId, TermId};
 use crate::level::LevelGraph;
-use crate::objective::{Objective, objective, objective_of};
+use crate::objective::{Objective, objective};
 use crate::strict::{lambdas_in, mentions_outside};
 use crate::term::{BranchData, FixData, FixKind, Form, MatchData, PiClass};
 use crate::term::{Range, Term, Written};
@@ -2138,9 +2138,10 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// The `P` of each fact `Objective(P)` in scope: the variables of that
-    /// type, and the fields of that type of every record in scope, reached
-    /// by path (`lang.md` 3.8).
+    /// The type of each fact of the form `Objective(P)` in scope, or of a
+    /// function type that ends in one: the variables of that type, and the
+    /// fields of that type of every record in scope, reached by path
+    /// (`lang.md` section 3 and 3.8).
     fn objective_facts(&mut self, rec: u32) -> Result<Vec<Value>, CoreError> {
         let mut known = Vec::new();
         for level in 0..self.locals.depth().0 {
@@ -2162,8 +2163,9 @@ impl<'a> Walk<'a> {
         known: &mut Vec<Value>,
         rec: u32,
     ) -> Result<(), CoreError> {
-        if let Some(of) = objective_of(self.cx, ty, rec)? {
-            known.push(of);
+        let former = self.cx.signature().builtins().objective;
+        if super::nosize::is_fact_of(self.cx, former, ty, rec)? {
+            known.push(ty.clone());
             return Ok(());
         }
         if fields >= FACT_FIELDS {

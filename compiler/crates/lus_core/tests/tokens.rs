@@ -2284,3 +2284,47 @@ fn a_type_variable_splits_by_its_sort_or_by_a_hypothesis() {
         w.c.b.signature = signature;
     }
 }
+
+/// A family of facts is a fact of the form of the judgment (`lang.md`
+/// section 3): `each: function (n: u64) -> Splits(F(n))` says it of `F(x)`
+/// for any `x`, read at the instance matching finds. It says nothing of a
+/// type that is no instance of `F`.
+#[test]
+fn a_family_of_facts_splits_each_instance_it_names() {
+    let mut w = World::new();
+    let u64_ty = w.c.u64_ty;
+    // Under [F: function (n: u64) -> tracked Type, x: u64].
+    let n = w.c.b.written(Written::None, "n", u64_ty);
+    let tracked = w.c.b.sort_of(SortClass::Tracked);
+    let family = w.c.b.pi(&[n], tracked);
+    // `function (n: u64) -> Splits(F(n))` under [F, x]: `F` is index 2 under
+    // `n`.
+    let n = w.c.b.written(Written::None, "n", u64_ty);
+    let (f, bound) = (w.c.b.var(2), w.c.b.var(0));
+    let at_n = w.c.b.app(f, &[bound]);
+    let says = w.c.call(w.c.splits, &[at_n]);
+    let each = w.c.b.pi(&[n], says);
+    // `F(x)`, and `(first: F(x))`, under [F, x].
+    let (f, x) = (w.c.b.var(1), w.c.b.var(0));
+    let at_x = w.c.b.app(f, &[x]);
+    let first = w.c.b.written(Written::None, "first", at_x);
+    let pair = w.c.b.tuple_ty(&[first]);
+    let mut levels = w.c.b.level_graph();
+    let mut cx = w.c.b.take_cx();
+    let env = Env::empty()
+        .push(Value::var(Lvl(0)))
+        .push(Value::var(Lvl(1)));
+    let types = [
+        ok(eval(&cx, &Env::empty(), family)),
+        ok(eval(&cx, &Env::empty(), u64_ty)),
+    ];
+    let locals = class::Locals::Types(&types);
+    let known = [ok(eval(&cx, &env, each))];
+    for ty in [at_x, pair] {
+        let value = ok(eval(&cx, &env, ty));
+        let found = ok(splits(&mut cx, &mut levels, locals, &value, &[]));
+        assert_eq!(found, Splits::No(NoPart::Unknown));
+        let found = ok(splits(&mut cx, &mut levels, locals, &value, &known));
+        assert_eq!(found, Splits::Yes);
+    }
+}
