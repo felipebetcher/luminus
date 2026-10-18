@@ -201,7 +201,7 @@ Section instructions.
     (access (array T n) l (Init (<[i := Init v]> cs)) 1 -∗ Φ) -∗
     stores tid E (at_cell T l i) ws Φ.
   Proof.
-    iIntros (? Hi) "H Hv Post". iDestruct (array_len with "H") as %Hn.
+    iIntros (? Hi) "H Hv Post". iDestruct (access_array_len with "H") as %Hn.
     destruct (lookup_lt_is_Some_2 cs i) as [c Hc]; [lia|].
     iDestruct (array_acc with "H") as "[Hi Hclose]"; [done|].
     iApply (store with "Hi Hv"); [done|]. iIntros "Hi".

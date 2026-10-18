@@ -168,9 +168,14 @@ Section access.
   (** * Arrays *)
 
   (** The length of the content of an array is the length of the array. *)
-  Lemma array_len T n l (cs : list (content T)) q :
+  Lemma access_array_len T n l (cs : list (content T)) q :
     access (array T n) l (Init cs) q ⊢ ⌜length cs = n⌝.
   Proof. iIntros "[(%ws & _ & % & _) _]". done. Qed.
+
+  (** [array_len]: the content of an [Array(T, n)] is [n] cells long. It is
+      a fact of the type: a value of it is well formed. *)
+  Lemma array_len T n (a : ty_car (array T n)) : ty_wf (array T n) a → length a = n.
+  Proof. by intros [? _]. Qed.
 
   Lemma array_nil T l q : access (array T 0) l (Init []) q ⊣⊢ True.
   Proof.
@@ -252,7 +257,7 @@ Section access.
     access (array T k) (at_offset T l 0) (Init (take k cs)) q ∗
     access (array T (n - k)) (at_offset T l k) (Init (drop k cs)) q.
   Proof.
-    iIntros (?) "H". iDestruct (array_len with "H") as %Hn.
+    iIntros (?) "H". iDestruct (access_array_len with "H") as %Hn.
     iDestruct (array_eq _ _ (length (take k cs) + length (drop k cs)) _ _
       (take k cs ++ drop k cs) with "H") as "H".
     { rewrite length_take length_drop. lia. }
@@ -270,8 +275,8 @@ Section access.
     access (array T (n - k)) (at_offset T l k) (Init back) q ⊢
     access (array T n) l (Init (front ++ back)) q.
   Proof.
-    iIntros (?) "[H1 H2]". iDestruct (array_len with "H1") as %Hk.
-    iDestruct (array_len with "H2") as %Hn.
+    iIntros (?) "[H1 H2]". iDestruct (access_array_len with "H1") as %Hk.
+    iDestruct (access_array_len with "H2") as %Hn.
     iApply (array_eq _ (length front + length back)); [lia|done|].
     rewrite array_app Hk Hn /at_offset /= shift_lblock_0. iFrame.
   Qed.
@@ -340,7 +345,7 @@ Section access.
     (∀ c', access T (at_cell T l i) c' q -∗
       access (array T n) l (Init (<[i := c']> cs)) q).
   Proof.
-    iIntros (Hi) "H". iDestruct (array_len with "H") as %<-.
+    iIntros (Hi) "H". iDestruct (access_array_len with "H") as %<-.
     iInduction cs as [|c0 cs IH] forall (l i Hi); [done|].
     rewrite array_cons. iDestruct "H" as "[H0 H]". destruct i as [|i]; simpl.
     - simplify_eq/=. rewrite /at_cell /= shift_lblock_0. iFrame "H0".
@@ -357,7 +362,7 @@ Section access.
     access (array T n) l (Init cs) 1 ⊢
     |==> access (array T n) l (Init (<[i := Uninit]> cs)) 1.
   Proof.
-    iIntros (? Hi) "H". iDestruct (array_len with "H") as %Hn.
+    iIntros (? Hi) "H". iDestruct (access_array_len with "H") as %Hn.
     destruct (lookup_lt_is_Some_2 cs i) as [c Hc]; [lia|].
     iDestruct (array_acc with "H") as "[Hi Hclose]"; [done|].
     iMod (forget with "Hi") as "Hi". iModIntro. by iApply "Hclose".

@@ -4,7 +4,7 @@
     | [Kind] | [kind]: [KAtomic], [KLocal owner], [KSequential cells] |
     | [Invariant(name, P, kind, level)] | [Invariant n c kd l]: the fact of [world.v], the level, and the family of the kind |
     | [Stake(name, part)], [Permanent(name)] | [Stake n q], [Permanent n] |
-    | [Opened(name, kind, thread, bound)] | [Opened n kd th b bs] |
+    | [Opened(name, kind, thread, bound)] | [Opened n kd th b] |
     | [Owed(kind, Q)], [Runs(kind, thread)] | [Owed kd Q], [Runs kd th] |
     | [P], a content | a code [c], read by [interp mask c] |
     | [Lt(depth(P), level)], [Objective(P)] | [below c l], [Objective (interp mask c)] |
@@ -13,20 +13,27 @@
     thread [owner]. One of the kind [.Atomic] or [.Sequential] is in the
     family [Shared].
 
-    Where the model differs from the library is the family [Shared]. Its
-    mask is not held by a thread: it is beside the state of the machine,
-    and a step lends it at a bound and takes it back whole at that bound
-    ([thread_wp_atomic], [thread_wp_tracked]). So a move on an invariant
-    that any thread opens takes one more token, [Lent kd bs], the mask of
-    [Shared] at the bound [bs], and one more premise, [Under kd l bs]: the
-    level is below [bs]. At the kind [.Local] both are nothing. The
-    [Opened] of such an invariant records [bs] beside the bound of the
-    [Mask], so [close] gives the lent mask back at [bs].
+    The family [Shared] is where the reading of a move is more than an
+    entailment. Its mask is not held by a thread: it is beside the state
+    of the machine, and a step lends it at a bound and takes it back whole
+    at that bound ([thread_wp_atomic], [thread_wp_tracked]). A tracked move
+    is an update, and the update of a move on an invariant is [lend kd b
+    b']: it holds the lent mask at the bound [b] and gives it back at [b'],
+    as the update [|={E1,E2}=>] of Iris holds the invariants of Iris at the
+    mask [E1] and gives them back at [E2]. The two bounds are those of the
+    [Mask] the move takes and gives: [open] lowers the lent mask with the
+    [Mask], to the level of the invariant, and [close] raises both back to
+    the bound its [Opened] records. So each move takes the tokens and the
+    premises of the library, and no other. At the kind [.Local] the update
+    is one of ghost state.
 
-    [one_mask_twice] says why one token is not enough: a [Mask] that opens
-    an invariant of the family [Shared] with no other token, and that gives
-    the lent mask back at whatever bound it is when the step ends, gives a
-    content twice. *)
+    [one_mask_twice] says why the lent mask is in the update and not in
+    the [Mask]: a [Mask] that opens an invariant of the family [Shared]
+    with no other token, and that gives the lent mask back at whatever
+    bound it is when the step ends, gives a content twice. The rule of
+    [thread_wp_atomic] is what the rule of the checker for an [Opened] of
+    such an invariant says: the update is around one atomic instruction at
+    most. *)
 
 From iris.bi Require Import monpred.
 From iris.proofmode Require Import proofmode monpred.
@@ -64,14 +71,6 @@ Definition Owed (kd : kind) (Q : Prop) : Prop :=
   | _ => Q
   end.
 
-(** What a move on a kind that any thread opens asks of the bound of the
-    lent mask: the level is below it. *)
-Definition Under (kd : kind) (l bs : nat) : Prop :=
-  match kd with
-  | KLocal _ => True
-  | _ => l < bs
-  end.
-
 Section moves.
   Local Set Default Proof Using "All".
   Context `{!noprolG Σ, !levGS Σ code, !Universe (vPropI Σ) code}.
@@ -90,22 +89,31 @@ Section moves.
   Definition Permanent n : vProp := stake n DfracDiscarded.
 
   (** The mask of the family [Shared] that a step lends, at the bound
-      [bs]. A kind that one thread opens takes none of it. *)
-  Definition Lent kd bs : vProp :=
+      [b]. A kind that one thread opens takes none of it. *)
+  Definition Lent kd b : vProp :=
     match kd with
     | KLocal _ => True
-    | _ => mask Shared bs
+    | _ => mask Shared b
     end.
 
+  (** The update of a tracked move on an invariant. It holds the mask of
+      [Shared] that the step lends at the bound [b], and gives it back at
+      [b']: the update [|={E1,E2}=>] of Iris holds the invariants of Iris
+      in the same way, at the mask [E1], and gives them back at [E2]. The
+      two bounds are those of the [Mask] that the move takes and gives, so
+      a move names no bound the library does not. At the kind [.Local] it
+      is an update of ghost state. *)
+  Definition lend kd b b' (P : vProp) : vProp := Lent kd b ==∗ Lent kd b' ∗ P.
+
   (** [Opened(name, kind, thread, bound)]. It records the thread and the
-      bound of the [Mask] that [open] took. Of a kind that any thread opens
-      it records the bound [bs] of the lent mask too. The content is not in
-      its type: the fact [Invariant] says what it is. *)
-  Definition Opened n kd th b bs : vProp :=
+      bound of the [Mask] that [open] took, which is the bound the lent
+      mask is given back at. The content is not in its type: the fact
+      [Invariant] says what it is. *)
+  Definition Opened n kd th b : vProp :=
     ⌜Runs kd th⌝ ∗ ∃ c,
       match kd with
       | KLocal _ => opened n c b
-      | _ => opened n c bs ∗
+      | _ => opened n c b ∗
              (local_mask (thread_key th) (level n) -∗
               local_mask (thread_key th) b)
       end.
@@ -137,36 +145,35 @@ Section moves.
 
   (** [create]. [fill] is a tracked function: an entailment, with the
       updates of ghost state it may make. *)
-  Lemma create (c : name → code) (L : name → vProp) (Kept : vProp)
-      kd l th b bs :
-    (∀ n, below (c n) l) → l < b → Under kd l bs → Runs kd th →
+  Lemma create (c : name → code) (L : name → vProp) (Kept : vProp) kd l th b :
+    (∀ n, below (c n) l) → l < b → Runs kd th →
     Owed kd (∀ n, Objective (interp mask (c n))) →
     (∀ n, Stake n 1 ∗ Kept ⊢ |==> interp mask (c n) ∗ L n) →
-    Kept -∗ Mask th b -∗ Lent kd bs ==∗
-    ∃ n, Invariant n (c n) kd l ∗ L n ∗ Mask th b ∗ Lent kd bs.
+    Kept -∗ Mask th b -∗
+    lend kd b b (∃ n, Invariant n (c n) kd l ∗ L n ∗ Mask th b).
   Proof.
-    iIntros (Hdeep Hb Hbs Hruns Hobj Hfill) "Hk Hm Hl".
+    rewrite /lend. iIntros (Hdeep Hb Hruns Hobj Hfill) "Hk Hm Hl".
     rewrite /Mask /Invariant. iDestruct "Hm" as "[Hrun Hm]".
     destruct kd as [|owner|cells]; simpl in *.
     2: { subst owner.
       iMod (create_named c L (Thread (thread_key th)) l b Hdeep Hb
               with "Hm [Hk]") as (n Hn) "(Hi & HL & Hm)".
       { iIntros (n _) "Hs". iApply Hfill. iFrame. }
-      iModIntro. iExists n. by iFrame. }
-    all: iMod (create_shared_named c L l bs Hobj Hdeep Hbs with "Hl [Hk]")
+      iModIntro. iFrame "Hl". iExists n. by iFrame. }
+    all: iMod (create_shared_named c L l b Hobj Hdeep Hb with "Hl [Hk]")
         as (n Hn) "(Hi & HL & Hl)";
       [iIntros (n _) "Hs"; iApply Hfill; iFrame|];
-      iModIntro; iExists n; by iFrame.
+      iModIntro; iFrame "Hl"; iExists n; by iFrame.
   Qed.
 
   (** [open], with any part of the [Stake] or with [Permanent]. *)
-  Lemma open_any n c kd l th b bs dq :
-    l < b → Under kd l bs → Runs kd th →
-    Invariant n c kd l -∗ stake n dq -∗ Mask th b -∗ Lent kd bs -∗
-    interp mask c ∗ Opened n kd th b bs ∗ stake n dq ∗ Mask th l ∗ Lent kd l.
+  Lemma open_any n c kd l th b dq :
+    l < b → Runs kd th →
+    Invariant n c kd l -∗ stake n dq -∗ Mask th b -∗
+    lend kd b l (interp mask c ∗ Opened n kd th b ∗ stake n dq ∗ Mask th l).
   Proof.
-    iIntros (Hb Hbs Hruns) "[[%Hf %Hlev] #Hi] Hs Hm Hl". subst l.
-    rewrite /Mask /Opened. iDestruct "Hm" as "[Hrun Hm]".
+    rewrite /lend. iIntros (Hb Hruns) "[[%Hf %Hlev] #Hi] Hs Hm Hl". subst l.
+    rewrite /Mask /Opened. iDestruct "Hm" as "[Hrun Hm]". iModIntro.
     destruct kd as [|owner|cells]; simpl in *.
     2: { subst owner.
       iDestruct (open_local with "Hi Hs Hm") as "(Hc & Ho & Hs & Hm)"; [done..|].
@@ -178,34 +185,36 @@ Section moves.
   Qed.
 
   (** [open]. *)
-  Lemma open n c kd l th b bs q :
-    l < b → Under kd l bs → Runs kd th →
-    Invariant n c kd l -∗ Stake n q -∗ Mask th b -∗ Lent kd bs -∗
-    interp mask c ∗ Opened n kd th b bs ∗ Stake n q ∗ Mask th l ∗ Lent kd l.
+  Lemma open n c kd l th b q :
+    l < b → Runs kd th →
+    Invariant n c kd l -∗ Stake n q -∗ Mask th b -∗
+    lend kd b l (interp mask c ∗ Opened n kd th b ∗ Stake n q ∗ Mask th l).
   Proof. apply open_any. Qed.
 
   (** [open_permanent]. [Permanent] is a fact, so it is not given back. *)
-  Lemma open_permanent n c kd l th b bs :
-    l < b → Under kd l bs → Runs kd th →
-    Invariant n c kd l -∗ Permanent n -∗ Mask th b -∗ Lent kd bs -∗
-    interp mask c ∗ Opened n kd th b bs ∗ Mask th l ∗ Lent kd l.
+  Lemma open_permanent n c kd l th b :
+    l < b → Runs kd th →
+    Invariant n c kd l -∗ Permanent n -∗ Mask th b -∗
+    lend kd b l (interp mask c ∗ Opened n kd th b ∗ Mask th l).
   Proof.
-    iIntros (???) "Hi Hp Hm Hl".
-    iDestruct (open_any with "Hi Hp Hm Hl") as "($ & $ & _ & $ & $)"; done.
+    iIntros (??) "Hi Hp Hm".
+    iDestruct (open_any with "Hi Hp Hm") as "H"; [done..|].
+    rewrite /lend. iIntros "Hl".
+    iMod ("H" with "Hl") as "($ & $ & $ & _ & $)". done.
   Qed.
 
   (** [close]. *)
-  Lemma close n c kd l th b bs :
+  Lemma close n c kd l th b :
     Owed kd (Objective (interp mask c)) →
-    Invariant n c kd l -∗ Opened n kd th b bs -∗ interp mask c -∗
-    Mask th l -∗ Lent kd l -∗
-    Mask th b ∗ Lent kd bs.
+    Invariant n c kd l -∗ Opened n kd th b -∗ interp mask c -∗
+    Mask th l -∗ lend kd l b (Mask th b).
   Proof.
+    rewrite /lend.
     iIntros (Hobj) "[[%Hf %Hlev] #Hi] [%Hruns (%c' & Ho)] Hc Hm Hl". subst l.
-    rewrite /Mask. iDestruct "Hm" as "[$ Hm]".
+    rewrite /Mask. iDestruct "Hm" as "[Hrun Hm]". iModIntro. iFrame "Hrun".
     destruct kd as [|owner|cells]; simpl in *.
     2: { subst owner. iDestruct (opened_agree with "Hi Ho") as %->.
-      iSplit; [|done]. by iApply (close_local with "Hc Ho Hm"). }
+      iFrame "Hl". by iApply (close_local with "Hc Ho Hm"). }
     all: iDestruct "Ho" as "[Ho Hw]";
       iDestruct (opened_agree with "Hi Ho") as %->;
       iDestruct (close_shared with "Hc Ho Hl") as "$"; [done|];
@@ -213,17 +222,18 @@ Section moves.
   Qed.
 
   (** [cancel]. *)
-  Lemma cancel n c kd l th b bs :
-    l < b → Under kd l bs → Runs kd th →
-    Invariant n c kd l -∗ Stake n 1 -∗ Mask th b -∗ Lent kd bs -∗
-    interp mask c ∗ Mask th b ∗ Lent kd bs.
+  Lemma cancel n c kd l th b :
+    l < b → Runs kd th →
+    Invariant n c kd l -∗ Stake n 1 -∗ Mask th b -∗
+    lend kd b b (interp mask c ∗ Mask th b).
   Proof.
-    iIntros (Hb Hbs Hruns) "[[%Hf %Hlev] #Hi] Hs Hm Hl". subst l.
-    rewrite /Mask. iDestruct "Hm" as "[$ Hm]".
+    rewrite /lend. iIntros (Hb Hruns) "[[%Hf %Hlev] #Hi] Hs Hm Hl". subst l.
+    rewrite /Mask. iDestruct "Hm" as "[Hrun Hm]". iModIntro. iFrame "Hrun".
     destruct kd as [|owner|cells]; simpl in *.
-    2: { subst owner.
+    2: { subst owner. iFrame "Hl".
       iDestruct (cancel_local with "Hi Hs Hm") as "[$ $]"; done. }
-    all: iDestruct (cancel_shared with "Hi Hs Hl") as "[$ $]"; done.
+    all: iDestruct (cancel_shared with "Hi Hs Hl") as "[Hc Hl]"; [done..|];
+      by iFrame.
   Qed.
 
   (** [make_permanent]. *)
@@ -233,11 +243,12 @@ Section moves.
   (** ** What keeps an invariant from staying open *)
 
   (** An invariant that any thread opens is not open beside the lent mask
-      at the bound the step lent. The step takes that mask back, so the
-      invariant is closed before the step ends. *)
-  Lemma opened_not_lent n c kd l th b bs :
+      at the bound of its [Opened]. The step takes the mask back at the
+      bound it lent it at, so the invariant is closed before the step
+      ends. *)
+  Lemma opened_not_lent n c kd l th b :
     kind_fam kd = Shared →
-    Invariant n c kd l -∗ Opened n kd th b bs -∗ Lent kd bs -∗ False.
+    Invariant n c kd l -∗ Opened n kd th b -∗ Lent kd b -∗ False.
   Proof.
     iIntros (Hkd) "[[%Hf _] _] [_ (%c' & Ho)] Hl". rewrite Hkd in Hf.
     destruct kd as [|owner|cells]; [|done|]; simpl.

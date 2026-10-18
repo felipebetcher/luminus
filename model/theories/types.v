@@ -315,6 +315,7 @@ Section types.
     ty_bytes : ty_car → list (option byte);
     ty_filled : ty_car → Prop;
     ty_fixed : bool;
+    ty_wf : ty_car → Prop;
     ty_rep_size v q ws : ty_rep v q ws ⊢ ⌜length ws = ty_size⌝;
     ty_fill_size v q ws : ty_rep v q ws ⊢ ⌜length (ty_fill v) = ty_size⌝;
     ty_empty_size : length ty_empty = ty_size;
@@ -331,7 +332,8 @@ Section types.
     ty_join v p q ws : ty_rep v p ws -∗ ty_rep v q ws -∗ ty_rep v (p + q) ws;
     ty_align_ok : is_align ty_align;
     ty_align_size : (ty_align | ty_size)%nat;
-    ty_bytes_size v q ws : ty_rep v q ws ⊢ ⌜length (ty_bytes v) = ty_size⌝;
+    ty_wf_bytes v : ty_wf v → length (ty_bytes v) = ty_size;
+    ty_rep_wf v q ws : ty_rep v q ws ⊢ ⌜ty_wf v⌝;
     ty_filled_fill v : ty_filled v → ty_fill v = byte_mark <$> ty_bytes v;
     ty_filled_rep v q ws :
       ty_rep v q ws ⊢ ⌜ty_filled v → bytes_held (ty_bytes v) ws⌝;
@@ -341,6 +343,15 @@ Section types.
     ty_rep_timeless v q ws : Timeless (ty_rep v q ws);
   }.
   Global Existing Instance ty_rep_timeless.
+
+  (** The bytes of a value the program holds are as many as the cells of
+      its type. *)
+  Lemma ty_bytes_size T v q ws :
+    ty_rep T v q ws ⊢ ⌜length (ty_bytes T v) = ty_size T⌝.
+  Proof.
+    iIntros "H". iDestruct (ty_rep_wf with "H") as %Hv. iPureIntro.
+    by apply ty_wf_bytes.
+  Qed.
 
   (** A type of class [*]: a value holds no token, so its relation is a
       fact that no part changes. *)
@@ -412,6 +423,13 @@ Section types.
     match c with
     | Uninit => replicate (ty_size T) None
     | Init v => ty_bytes T v
+    end.
+
+  (** A content of a value that is well formed. *)
+  Definition content_wf T (c : content T) : Prop :=
+    match c with
+    | Uninit => True
+    | Init v => ty_wf T v
     end.
 
   Lemma content_bytes_size T c q ws :
@@ -561,6 +579,7 @@ Section types.
     ty_bytes _ := [None];
     ty_filled _ := False;
     ty_fixed := true;
+    ty_wf _ := True;
   |}.
   Next Obligation. by iIntros (A f ? a q ws ->). Qed.
   Next Obligation. by iIntros (A f ? a q ws ->). Qed.
@@ -576,6 +595,7 @@ Section types.
   Next Obligation. by iIntros (A f ? a p q ws) "$ _". Qed.
   Next Obligation. intros. apply is_align_1. Qed.
   Next Obligation. intros. apply Nat.divide_1_l. Qed.
+  Next Obligation. by intros. Qed.
   Next Obligation. by iIntros (A f ? a q ws) "_". Qed.
   Next Obligation. by intros ????[]. Qed.
   Next Obligation. iIntros (A f ? a q ws) "_ !%". by intros []. Qed.
@@ -623,6 +643,7 @@ Section types.
     ty_bytes x := Some <$> f x;
     ty_filled x := P x;
     ty_fixed := true;
+    ty_wf := P;
   |}.
   Next Obligation.
     iIntros (A P k a f Hf Hk Ha Hak Hok x q ws [_ ->]).
@@ -650,8 +671,9 @@ Section types.
   Next Obligation. intros. done. Qed.
   Next Obligation. intros. done. Qed.
   Next Obligation.
-    iIntros (A P k a f Hf Hk Ha Hak Hok x q ws) "_". by rewrite length_fmap Hk.
+    intros A P k a f Hf Hk Ha Hak Hok x _. by rewrite length_fmap Hk.
   Qed.
+  Next Obligation. by iIntros (A P k a f Hf Hk Ha Hak Hok x q ws [Hx _]). Qed.
   Next Obligation.
     intros A P k a f Hf Hk Ha Hak Hok x _. by rewrite byte_mark_some Hk.
   Qed.
@@ -804,6 +826,7 @@ Section types.
     ty_bytes := ty_bytes T;
     ty_filled := ty_filled T;
     ty_fixed := ty_fixed T;
+    ty_wf := ty_wf T;
   |}.
   Next Obligation. intros T. apply ty_rep_size. Qed.
   Next Obligation. intros T. apply ty_fill_size. Qed.
@@ -815,7 +838,8 @@ Section types.
   Next Obligation. intros T. apply ty_join. Qed.
   Next Obligation. intros. apply is_align_1. Qed.
   Next Obligation. intros. apply Nat.divide_1_l. Qed.
-  Next Obligation. intros T. apply ty_bytes_size. Qed.
+  Next Obligation. intros T. apply ty_wf_bytes. Qed.
+  Next Obligation. intros T. apply ty_rep_wf. Qed.
   Next Obligation. intros T. apply ty_filled_fill. Qed.
   Next Obligation. intros T. apply ty_filled_rep. Qed.
   Next Obligation. intros T. apply ty_fixed_code. Qed.
@@ -840,6 +864,7 @@ Section types.
     ty_bytes _ := [];
     ty_filled _ := True;
     ty_fixed := false;
+    ty_wf _ := True;
   |}.
   Next Obligation. by iIntros (A f ? a q ws ->). Qed.
   Next Obligation. by iIntros (A f ? a q ws ->). Qed.
@@ -854,6 +879,7 @@ Section types.
   Next Obligation. by iIntros (A f ? a p q ws) "$ _". Qed.
   Next Obligation. intros. apply is_align_1. Qed.
   Next Obligation. intros. apply Nat.divide_1_l. Qed.
+  Next Obligation. by intros. Qed.
   Next Obligation. by iIntros (A f ? a q ws) "_". Qed.
   Next Obligation. by intros. Qed.
   Next Obligation. iIntros (A f ? a q ws ->) "!%". intros _. by constructor. Qed.
@@ -888,6 +914,7 @@ Section types.
     ty_bytes _ := [];
     ty_filled _ := True;
     ty_fixed := true;
+    ty_wf _ := True;
   |}.
   Next Obligation. by iIntros (P ?? p [] q ws) "[-> _]". Qed.
   Next Obligation. by iIntros (P ?? p [] q ws) "_". Qed.
@@ -902,6 +929,7 @@ Section types.
   Qed.
   Next Obligation. intros. apply is_align_1. Qed.
   Next Obligation. intros. apply Nat.divide_1_l. Qed.
+  Next Obligation. by intros. Qed.
   Next Obligation. by iIntros (P ?? p [] q ws) "_". Qed.
   Next Obligation. by intros. Qed.
   Next Obligation. iIntros (P ?? p [] q ws) "[-> _] !%". intros _. by constructor. Qed.
@@ -931,6 +959,7 @@ Section types.
     ty_bytes _ := [];
     ty_filled _ := True;
     ty_fixed := true;
+    ty_wf _ := True;
   |}.
   Next Obligation. by iIntros (P ? [] q ws) "[-> _]". Qed.
   Next Obligation. by iIntros (P ? [] q ws) "_". Qed.
@@ -945,6 +974,7 @@ Section types.
   Qed.
   Next Obligation. intros. apply is_align_1. Qed.
   Next Obligation. intros. apply Nat.divide_1_l. Qed.
+  Next Obligation. by intros. Qed.
   Next Obligation. by iIntros (P ? [] q ws) "_". Qed.
   Next Obligation. by intros. Qed.
   Next Obligation. iIntros (P ? [] q ws) "[-> _] !%". intros _. by constructor. Qed.
@@ -1291,6 +1321,31 @@ Section types.
     | T :: Ts => λ vs, ty_filled T vs.1 ∧ fields_filled Ts vs.2
     end.
 
+  (** A value of a record is well formed where each field is. *)
+  Fixpoint fields_wf (Ts : list type) : fields Ts → Prop :=
+    match Ts with
+    | [] => λ _, True
+    | T :: Ts => λ vs, ty_wf T vs.1 ∧ fields_wf Ts vs.2
+    end.
+
+  Lemma fields_wf_bytes A o Ts vs :
+    fields_wf Ts vs → length (fields_bytes A o Ts vs) = fields_size A o Ts.
+  Proof.
+    revert o vs. induction Ts as [|T Ts IH]; intros o vs; simpl.
+    - intros _. by rewrite length_replicate.
+    - intros [H1 H2]. rewrite !length_app length_replicate (ty_wf_bytes T _ H1).
+      rewrite (IH _ _ H2). lia.
+  Qed.
+
+  Lemma fields_rep_wf A o Ts vs q ws : fields_rep A o Ts vs q ws ⊢ ⌜fields_wf Ts vs⌝.
+  Proof.
+    revert o vs ws. induction Ts as [|T Ts IH]; intros o vs ws; simpl.
+    - by iIntros "_".
+    - iIntros "(%wp & %ws1 & %ws2 & _ & H1 & H2)".
+      iDestruct (ty_rep_wf with "H1") as %?. iDestruct (IH with "H2") as %?.
+      by iPureIntro.
+  Qed.
+
   Lemma fields_filled_fill A o Ts vs :
     fields_filled Ts vs →
     fields_fill A o Ts vs = byte_mark <$> fields_bytes A o Ts vs.
@@ -1356,6 +1411,7 @@ Section types.
     ty_bytes := fields_bytes (record_align Ts) 0 Ts;
     ty_filled := fields_filled Ts;
     ty_fixed := record_fixed Ts;
+    ty_wf := fields_wf Ts;
   |}.
   Next Obligation. intros. apply fields_rep_size. Qed.
   Next Obligation. intros. apply fields_fill_size. Qed.
@@ -1394,7 +1450,8 @@ Section types.
   Next Obligation. intros. apply fields_join. Qed.
   Next Obligation. intros. apply record_align_ok. Qed.
   Next Obligation. intros. apply record_size_divide. Qed.
-  Next Obligation. intros. apply fields_bytes_size. Qed.
+  Next Obligation. intros. by apply fields_wf_bytes. Qed.
+  Next Obligation. intros. apply fields_rep_wf. Qed.
   Next Obligation. intros. by apply fields_filled_fill. Qed.
   Next Obligation. intros. apply fields_filled_rep. Qed.
   Next Obligation.
@@ -1550,6 +1607,23 @@ Section types.
       rewrite length_app. lia.
   Qed.
 
+  Lemma array_wf_bytes T cs :
+    Forall (content_wf T) cs → length (array_bytes T cs) = (length cs * ty_size T)%nat.
+  Proof.
+    induction 1 as [|c cs Hc _ IH]; [done|]. rewrite /= length_app IH.
+    destruct c; simpl in *; [by rewrite length_replicate|by rewrite (ty_wf_bytes T _ Hc)].
+  Qed.
+
+  Lemma array_rep_wf T cs q ws : array_rep T cs q ws ⊢ ⌜Forall (content_wf T) cs⌝.
+  Proof.
+    revert ws. induction cs as [|c cs IH]; intros ws; simpl.
+    - iIntros "_". iPureIntro. constructor.
+    - iIntros "(%ws1 & %ws2 & -> & H1 & H2)". iDestruct (IH with "H2") as %?.
+      destruct c; simpl.
+      + iPureIntro. by constructor.
+      + iDestruct (ty_rep_wf with "H1") as %?. iPureIntro. by constructor.
+  Qed.
+
   Lemma array_empty_size T n : length (array_empty T n) = (n * ty_size T)%nat.
   Proof.
     induction n as [|n IH]; [done|].
@@ -1700,6 +1774,7 @@ Section types.
     ty_bytes cs := array_bytes T cs;
     ty_filled := array_filled T;
     ty_fixed := bool_decide (n = 0 ∨ ty_size T ≠ 0)%nat;
+    ty_wf cs := length cs = n ∧ Forall (content_wf T) cs;
   |}.
   Next Obligation.
     iIntros (T n cs q ws) "[<- H]". iApply (array_rep_size with "H").
@@ -1726,8 +1801,10 @@ Section types.
   Qed.
   Next Obligation. intros. apply ty_align_ok. Qed.
   Next Obligation. intros. apply Nat.divide_mul_r, ty_align_size. Qed.
+  Next Obligation. intros T n cs [<- Hcs]. by apply array_wf_bytes. Qed.
   Next Obligation.
-    iIntros (T n cs q ws) "[<- H]". iApply (array_bytes_size with "H").
+    iIntros (T n cs q ws) "[%Hn H]". iDestruct (array_rep_wf with "H") as %?.
+    by iPureIntro.
   Qed.
   Next Obligation. intros. by apply array_filled_fill. Qed.
   Next Obligation.

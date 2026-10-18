@@ -52,19 +52,19 @@ extern:
 
 | | Externs | Names | The checker | Assumed | same | less | none |
 |---|---|---|---|---|---|---|---|
-| `memory.lus` | 71 | 20 | 3 | 48 | 45 | 2 | 1 |
+| `memory.lus` | 71 | 20 | 3 | 48 | 47 | 1 | |
 | `atomic.lus` | 59 | 17 | | 42 | 42 | | |
-| `invariant.lus` | 19 | 9 | | 10 | 5 | 5 | |
+| `invariant.lus` | 19 | 9 | | 10 | 10 | | |
 | `ghost.lus` | 8 | 2 | | 6 | 6 | | |
 | `prophecy.lus` | 4 | 1 | | 3 | 1 | 2 | |
 | `threads.lus` | 3 | 1 | | 2 | | 2 | |
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
-| `device.lus` | 5 | 1 | | 4 | | 2 | 2 |
-| `effects.lus` | 6 | 2 | | 4 | 2 | | 2 |
-| `bytes.lus` | 29 | 7 | | 22 | 15 | 2 | 5 |
+| `device.lus` | 5 | 1 | | 4 | 4 | | |
+| `effects.lus` | 6 | 2 | | 4 | 4 | | |
+| `bytes.lus` | 29 | 7 | | 22 | 16 | 1 | 5 |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
 | `prelude.lus` | 6 | 6 | | | | | |
-| all | 247 | 70 | 3 | 174 | 149 | 15 | 10 |
+| all | 247 | 70 | 3 | 174 | 163 | 6 | 5 |
 
 Three laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -83,19 +83,9 @@ Each of these is an extern whose lemma asks more, or gives less.
   follows from holding one. The lemma gives the bound, `addr l + ty_size T
   < 2^64`, in cells and not in bytes, and says nothing of alignment: a
   number of the machine counts cells.
-- **`array_len` of `memory.lus`** is a fact of the type alone. The lemma
-  reads the length off an access: the content of `array T n` is any list.
-- **`create`, `open`, `open_permanent`, `close` and `cancel` of
-  `invariant.lus`** take one more token at the kinds `.Atomic` and
-  `.Sequential`, `Lent kd bs`, and one more premise, `Under kd l bs`. The
-  section "The thread that runs" says why. At the kind `.Local` the
-  statement is the extern's.
 - **`prophecy.new`** is an instruction here and a tracked function in the
   library. **`prophecy.resolve`** takes a value of one word. In the
   library it takes one value of any type of class `*`.
-- **`split_device` and `join_device` of `device.lus`** are proved of every
-  reading of `Device` that is fractional in its part. The model fixes no
-  reading: its machine has no register.
 - **`threads.spawn`** never refuses, has no `Host`, and its result is one
   word. **`threads.join`** gives one word.
 - **`as_value` of `bytes.lus`** is proved over the reading of `Valid`,
@@ -139,9 +129,10 @@ Each of these is an extern whose lemma asks more, or gives less.
 Names: `Ref` (a location), `Part` (`Qp`), `part_sum` (`+`), `part_half`
 (`/ 2`), `part_of` (`*`), `PartLe`, `PartLt`, `Access` (`access`), `Frozen`
 (`frozen`), `Shell` (`shell`), `at_cell`, `at_offset`, `Exposed`
-(`exposed`, which is `True`), `Region` and `heap` (an `Alloc` is read for
-`heap` only), `Heap` (`heap`, which is `True`), `Alloc` (`alloc`), `size`
-(`ty_size`, in cells). `libc` and `align` have no reading. The checker:
+(`exposed`, which is `True`), `Region`, `heap` and `libc` (the machine has
+one allocator, so an `Alloc` of either region is `alloc`), `Heap` (`heap`,
+which is `True`), `Alloc` (`alloc`), `size` (`ty_size`). `align` has no
+reading. The checker:
 `checker_heap`, `close_checker_heap`, `static`.
 
 | Extern | Kind | Lemma | File | Statement | Not used |
@@ -154,7 +145,7 @@ Names: `Ref` (a location), `Part` (`Qp`), `part_sum` (`+`), `part_half`
 | `move_out_at` | instruction | `move_out_at` | `instructions.v` | same | `inside`, `filled` |
 | `write_at` | instruction | `write_at` | `instructions.v` | same | `empty` |
 | `set_at` | instruction | `set_at` | `instructions.v` | same | `T: * Type` |
-| `array_len` | fact | `array_len` | `access.v` | less | |
+| `array_len` | fact | `array_len` | `access.v` | same | |
 | `index` | instruction | `index`, with `at_cell` | `instructions.v`, `types.v` | same | `inside`, a strict bound |
 | `slice` | instruction | `slice`, with `at_offset` | `instructions.v`, `types.v` | same | `fits` |
 | `offset_of_offset` | fact | `at_offset_at_offset` | `access.v` | same | |
@@ -175,7 +166,7 @@ Names: `Ref` (a location), `Part` (`Qp`), `part_sum` (`+`), `part_half`
 | `resize_array` | call to C | `resize_array` | `heap.v` | same | `spare` |
 | `free` | call to C | `free` | `heap.v` | same | |
 | `free_array` | call to C | `free_array` | `heap.v` | same | |
-| `free_libc` | call to C | | | none | |
+| `free_libc` | call to C | `free_libc` | `heap.v` | same | |
 | `move_array` | call to C | `move_array` | `heap.v` | same | |
 | `alloca` | instruction | `alloca`, ended by `local_end` | `builtin.v` | same | |
 | `forget` | move | `forget` | `access.v` | same | `T: * Type` |
@@ -264,11 +255,11 @@ Names: `ThreadId` (`thread`), `first`, `Invariant`, `Stake`, `Permanent`,
 |---|---|---|---|---|
 | `take_mask`, `give_mask` | move | the same names | `std/invariant.v` | same |
 | `split_stake`, `join_stake` | move | the same names | `std/moves.v` | same |
-| `create` | move | `create` | `std/moves.v` | less |
-| `open` | move | `open` | `std/moves.v` | less |
-| `open_permanent` | move | `open_permanent` | `std/moves.v` | less |
-| `close` | move | `close` | `std/moves.v` | less |
-| `cancel` | move | `cancel` | `std/moves.v` | less |
+| `create` | move | `create` | `std/moves.v` | same |
+| `open` | move | `open` | `std/moves.v` | same |
+| `open_permanent` | move | `open_permanent` | `std/moves.v` | same |
+| `close` | move | `close` | `std/moves.v` | same |
+| `cancel` | move | `cancel` | `std/moves.v` | same |
 | `make_permanent` | move | `make_permanent` | `std/moves.v` | same |
 
 ### `ghost.lus`, `trade.lus`, `prophecy.lus`, `threads.lus`
@@ -323,10 +314,34 @@ tokens and any masks.
 
 `open_heap` and `close_heap` of `effects.lus` are `open_heap` and
 `close_heap` of `heap.v`, the same: `Heap` is `True`, and `Host` has no
-reading, so the two hold whatever `Host` is. `split_device` and
-`join_device` of `device.lus` are the two lemmas of those names in
-`std/device.v`, for every reading of `Device` that is fractional in its
-part. No other extern of `device.lus` and `effects.lus` has a lemma.
+reading, so the two hold whatever `Host` is. `puts` and `exit` are
+`puts_spec` and `exit_spec` of `std/effects.v`, which hold whatever `Host`
+is too. The machine has no output, so `puts` is what it does to memory:
+the loads of the bytes of its string up to the zero byte. `Access` at
+`Str`, which has no size, is `str_access l s q`: the cells of the bytes of
+`s`, none of them zero, and of the zero after them. The machine has no step
+that ends every thread, so `exit` is a loop that never ends and takes no
+step of memory: a run of the program that ends at `exit` is the beginning
+of a run of the model that loops there, and safety is a fact of every
+beginning of a run.
+
+A register is not memory of the machine: the hardware changes it with no
+step of the program. So `Device(at, part)` is `device T l q`, which holds
+of every address and part and keeps nothing. `read` is one `FreezeOp` of
+poison for each byte, which gives any number below 256, and `plain`, the
+reading of `Plain(T)`, makes those numbers a value of `T` (`freezes`,
+`read`). `write` takes the value whole and is a step that touches no cell:
+the hardware takes the bits. `split_device` and `join_device` are the
+fractional laws of `device`.
+
+| Extern | Kind | Lemma | File | Statement |
+|---|---|---|---|---|
+| `device.read` | instruction | `read`, over `freezes` | `std/device.v` | same |
+| `device.write` | instruction | `write` | `std/device.v` | same |
+| `split_device`, `join_device` | move | the same names | `std/device.v` | same |
+| `puts` | call to C | `puts_spec` | `std/effects.v` | same |
+| `exit` | call to C | `exit_spec` | `std/effects.v` | same |
+| `open_heap`, `close_heap` | move | the same names | `heap.v` | same |
 
 Names of `bytes.lus`: `Byte` (`byte_ty`), `piece` (`Piece`, which names
 an address and no type), `to_bytes` (`ty_bytes`, as contents by
@@ -341,7 +356,7 @@ gives, and `bytes_of`, `value_at`, `pack` and `unpack` are the identity.
 | `number` | instruction | `number` | `std/bytes.v` | same |
 | `value` | instruction | `value`, `NumOp` | `std/bytes.v` | same |
 | `value_number` | fact | `value_number` | `std/bytes.v` | same |
-| `bytes_len` | fact | `bytes_len` | `std/bytes.v` | less |
+| `bytes_len` | fact | `bytes_len` | `std/bytes.v` | same |
 | `bytes_of`, `value_at` | instruction | `bytes_of_spec`, `value_at_spec` | `std/bytes.v` | same |
 | `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address` | fact | the same names | `std/bytes.v` | same |
 | `unaligned_size`, `unaligned_align` | fact | the same names | `std/bytes.v` | same |
@@ -352,9 +367,9 @@ gives, and `bytes_of`, `value_at`, `pack` and `unpack` are the identity.
 | `from_to_bytes`, `as_bytes`, `as_uninit` | fact, move | | | none |
 | `copy_bytes`, `freeze_bytes` | call to C, instruction | | | none |
 
-`bytes_len` is stated of a value the program holds, with its words
-(`ty_rep`): the length of the bytes of a value is a law of a type under
-its relation. The library states it of any `item`, an erased one too.
+`bytes_len` is stated of any value of the type, an erased one too: a
+value of a type is well formed (`ty_wf`), and the bytes of a well formed
+value are as many as the cells of its type (`ty_wf_bytes`).
 
 `Valid(T, bytes)` is `valid_bytes T bs`: a value `v` with the proof that
 it is filled, that each byte it defines is in `bs` (a byte it leaves free
@@ -376,10 +391,6 @@ says the marks are already the value's. `aligned` is not used: an access
 carries no alignment yet. The row is "less" for the reading of `Valid`: see
 "Where a statement of the library is not proved as written".
 
-| File | Names | Instructions | Calls to C | Facts | Moves |
-|---|---|---|---|---|---|
-| `device.lus` | `Device` | `read`, `write` | | | `split_device`, `join_device` |
-| `effects.lus` | `Host`, `Str` | | `puts`, `exit` | | `open_heap`, `close_heap` |
 
 ### `machine.lus`, `prelude.lus`
 
@@ -1159,7 +1170,10 @@ equation names.
   tokens taken ⊢ |={E}=> tokens given
   ```
 
-  for every mask `E` that holds `memN`. Most are proved as the entailment
+  for every mask `E` that holds `memN`. A move on an invariant that any
+  thread opens holds the mask of those invariants that a step lends, as
+  the update of Iris holds its invariants: see "The thread that runs".
+  Most are proved as the entailment
   `tokens taken ⊢ tokens given`, and the moves of the whole access that
   change its marks or its erased part as `⊢ |==>`: both are stronger. A cut
   and its mend are the two directions of one `⊣⊢`.
@@ -1266,7 +1280,8 @@ Each of these is a lemma, and each shows that a premise is needed.
 
 ### What a lemma says less than its signature
 
-- `Alloc(at, by, part)` is read for `by = heap`. `free_libc` has no lemma.
+- `Alloc(at, by, part)` is `alloc` at both regions: the machine has one
+  allocator. `free_libc` is the step of `free`, with no `Heap`.
 - `join_part` of two whole accesses to a cell of no size, whose content
   holds a token with no part, gives one access at part 2 with one content:
   one of the two tokens is dropped. The logic does not see it. The count of
@@ -1455,6 +1470,11 @@ Rocq, std++, Iris and gpfsl, and takes a while.
 
 On macOS, `zarith` needs `gmp` and `pkgconf` from Homebrew first:
 `brew install gmp pkgconf`.
+
+On Debian or Ubuntu, `zarith` needs `libgmp-dev` first: `apt-get install
+libgmp-dev`. In a container that has no `bwrap`, or that runs as root, run
+`opam init` with `--disable-sandboxing` and set `OPAMROOTISOK=1`. There the
+switch takes about 40 minutes on four cores, and the model about 8.
 
 ## Building
 
@@ -1885,9 +1905,9 @@ So holding the `Mask` of a thread is running as that thread:
 | `take_mask`, `give_mask` | `take_mask`, `give_mask` | `std/invariant.v` |
 | `Kind`, `Runs(kind, thread)`, `Owed(kind, Q)` | `kind`, `Runs kd th`, `Owed kd Q` | `std/moves.v` |
 | `Invariant(name, P, kind, level)`, `Stake(name, part)`, `Permanent(name)` | `Invariant n c kd l`, `Stake n q`, `Permanent n` | `std/moves.v` |
-| `Opened(name, kind, thread, bound)` | `Opened n kd th b bs` | `std/moves.v` |
+| `Opened(name, kind, thread, bound)` | `Opened n kd th b` | `std/moves.v` |
 | `split_stake`, `join_stake` | `split_stake`, `join_stake` | `std/moves.v` |
-| `create`, `open`, `open_permanent`, `close`, `cancel`, `make_permanent` | the same names | `std/moves.v` |
+| `create`, `open`, `open_permanent`, `close`, `cancel`, `make_permanent` | the same names, each with the update `lend` | `std/moves.v` |
 | an invariant that any thread opens is closed before the step ends | `opened_not_lent` | `std/moves.v` |
 | one token is not enough for the two families | `one_mask_twice` | `std/moves.v` |
 | an invariant that is open is not beside the `RootMask` | `opened_not_root` | `std/invariant.v` |
@@ -1924,29 +1944,37 @@ open the same invariant a second time: its content is held twice.
 `RootMask` held beside an invariant that is open, which is `False` here
 (`opened_not_root`).
 
+**The update of a move on an invariant.** An invariant of the kind
+`.Atomic` or `.Sequential` is in the family `Shared`, whose mask is beside
+the state of the machine between two steps: a step lends it at a bound and
+takes it back at that bound (`thread_wp_atomic`, `thread_wp_tracked`). A
+tracked move is an update, and the update of a move on an invariant is
+`lend kd b b' P`: it holds the lent mask at the bound `b` and gives it back
+at `b'`. That is how the update `|={E1,E2}=>` of Iris holds the
+invariants of Iris, at the mask `E1`, and gives them back at `E2`. The
+bounds are those of the `Mask` the move takes and gives. `open` lowers the
+lent mask with the `Mask` to the level of the invariant. `close` raises
+both back to the bound its `Opened` records, which is the bound of the
+`Mask` that `open` took. `create` and `cancel` give it back where it was.
+So the five moves take the tokens and the premises of the library and no
+other, and the rows are "same". At the kind `.Local` the update is one of
+ghost state.
+
+The rule of `thread_wp_atomic` is the rule of the checker for an `Opened`
+of such an invariant (LUS4024): one atomic instruction at most, between
+the update that lends the mask and the one that takes it back. Holding the
+lent mask in the `Mask` instead is false: between two steps the mask of
+`Shared` is beside the state of the machine, and a `Mask` that `open`
+lowers and that the end of the step accepts at any bound gives a content
+twice (`one_mask_twice`). `opened_not_lent` says that the lent mask at the
+bound of an `Opened` is not held beside it, so the step cannot end while
+the invariant is open. `load_open_thread` is the reading on one
+instruction.
+
 **Where it differs from the library.**
 
-- An invariant of the kind `.Atomic` or `.Sequential` is in the family
-  `Shared`, and its moves take two tokens: the `Mask` of the thread and
-  `Lent kd bs`, the mask of the family `Shared` at the bound `bs`, which a
-  step lends and takes back at `bs` (`thread_wp_atomic`,
-  `thread_wp_tracked`). So `create`, `open`, `open_permanent` and `cancel`
-  have one more premise, `Under kd l bs`: the level is below `bs`. `open`
-  gives `Lent kd l`, and `close` takes it and gives `Lent kd bs`. The
-  `Opened` records `bs` beside the bound of the `Mask`. At the kind
-  `.Local` the token and the premise are nothing, and the statement is the
-  one of the library. `load_open_thread` is the reading on one instruction.
-- One token cannot stand for both. Between two steps the mask of `Shared`
-  is beside the state of the machine, so the token a thread keeps has
-  none of it. Within a step, a token that `open` lowers and that the end
-  of the step accepts at any bound gives a content twice
-  (`one_mask_twice`): the token given back says the bound of the lent
-  mask in its type, and the one `open` gives is at another.
 - `fill` of `create` is an entailment with an update:
   `Stake n 1 ∗ Kept ⊢ |==> interp mask (c n) ∗ L n`.
-- The lemmas of an instruction are stated at an order of the machine.
-  The shapes of `std/atomic.lus`, with `Order`, `Did`, `Carries` and
-  `Exchanged`, are not stated yet.
 - A program proved for a free `tid` is a program of the thread of a
   `Mask` (`thread_wp_mask`). The programs of the other sections are not
   stated again.

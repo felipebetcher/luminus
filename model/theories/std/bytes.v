@@ -60,10 +60,10 @@ Section bytes.
   Proof. done. Qed.
 
   (** [bytes_len]: the bytes of a value are as many as the size of its
-      type. The value is one the program holds, with its words. *)
-  Lemma bytes_len T v q ws :
-    ty_rep T v q ws ⊢ ⌜length (ty_bytes T v) = ty_size T⌝.
-  Proof. apply ty_bytes_size. Qed.
+      type. The value is any value of the type, an erased one too: a value
+      of a type is well formed. *)
+  Lemma bytes_len T (v : ty_car T) : ty_wf T v → length (ty_bytes T v) = ty_size T.
+  Proof. apply ty_wf_bytes. Qed.
 
   (** [bytes_of]: a [Ref(T)] is a [Ref(Array(Byte, size(T)))] of the same
       number, and the bound of [T] is the bound of its bytes. *)

@@ -89,6 +89,20 @@ Section heap.
     {{{ RET #☠; heap }}}.
   Proof. apply free_any. Qed.
 
+  (** [free_libc]: C's [free], of memory that C gave with an
+      [Alloc(at, libc)]. The machine has one allocator, so an [Alloc] of
+      [libc] is read as one of [heap], and the step is the step of [free].
+      It takes no [Heap]. *)
+  Lemma free_libc T tid E l :
+    ↑histN ⊆ E →
+    {{{ access T l Uninit 1 ∗ alloc T l 1 }}}
+      delete [ #(ty_size T); #l ] @ tid; E
+    {{{ RET #☠; True }}}.
+  Proof.
+    iIntros (? Φ) "[Ha Hb] Post".
+    iApply (free with "[$Ha $Hb]"); [done|]. iIntros "!> _". by iApply "Post".
+  Qed.
+
   (** [free_array]: the same for an array of empty cells. *)
   Lemma free_array T tid E n l :
     ↑histN ⊆ E →
@@ -143,7 +157,7 @@ Section heap.
     iIntros (? _ Φ) "(_ & Hl & Hb) Post". wp_lam. wp_nd_int z. wp_op.
     case_bool_decide; wp_if.
     { iApply "Post". iSplit; [done|]. iLeft. by iFrame. }
-    iDestruct (array_len with "Hl") as %Hn.
+    iDestruct (access_array_len with "Hl") as %Hn.
     wp_apply (new_spec with "[//]"); [done|].
     iIntros (to) "(Hto & Hfto & Hgto & Hbto)". wp_let.
     iMod (cells_poison_access (array T count) with "[$Hto $Hfto $Hgto]")

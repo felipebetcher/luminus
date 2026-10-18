@@ -32,6 +32,7 @@ Print Assumptions at_offset_at_offset.
 (** The tracked moves. *)
 Print Assumptions forget.
 Print Assumptions forget_at.
+Print Assumptions array_len.
 Print Assumptions spread.
 Print Assumptions gather.
 Print Assumptions split_part.
@@ -66,6 +67,7 @@ Print Assumptions alloc_array.
 Print Assumptions resize_array.
 Print Assumptions free.
 Print Assumptions free_array.
+Print Assumptions free_libc.
 Print Assumptions move_array.
 Print Assumptions split_alloc.
 Print Assumptions join_alloc.

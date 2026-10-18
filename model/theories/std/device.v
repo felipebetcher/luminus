@@ -1,32 +1,120 @@
-(** The parts of a [Device]: [std/device.lus].
+(** The registers of the hardware: [std/device.lus].
 
-    A [Device] is the right to use a register of the hardware. The machine
-    of the model has no register: no cell of it changes with no step of
-    the program. So [Device] has no reading of its own here, and [read]
-    and [write] have no lemma.
+    A [Device] is the right to use a register. A register is not memory of
+    the machine: the hardware changes it, and no step of the program is
+    needed for that. So the model keeps nothing of it. [Device(at, part)]
+    is [device T l q], which holds of every address and every part, and
+    has a part only so that the moves of the library have a reading.
 
-    What the library says of a [Device] beside those two is that it has a
-    part and no content. The two moves below hold of every reading that is
-    fractional in its part: [dev T l q], for a type, an address and a
-    part. *)
+    [read] is a volatile load. The bits it gives are any bits: the model
+    reads it as one [FreezeOp] of poison for each byte, which gives any
+    number below 256. [Plain(T)] says that every list of [size(T)] such
+    numbers is a value of [T], and [read] gives that value. [write] is a
+    volatile store: the hardware takes the bits, and the memory of the
+    program does not change. The model reads it as a step that touches no
+    cell. *)
 
 From iris.bi Require Import fractional.
-From iris.base_logic.lib Require Import own.
 From iris.proofmode Require Import proofmode.
-From luminus.gpfsl.base_logic Require Import vprop.
+From luminus.gpfsl.logic Require Import lifting proofmode.
+From luminus Require Import instructions.
+From luminus.std Require Import bytes.
 From iris.prelude Require Import options.
 
+(** The read of [n] bytes of a register: [n] numbers below 256, any. As a
+    load of several cells, it is no one expression: [freezes n Φ] says
+    that the [n] steps, each run to its end before the next, give words
+    that satisfy [Φ]. *)
+Section freezes.
+  Context `{!memG Σ}.
+  Local Abbreviation vProp := (vProp Σ).
+
+  Fixpoint freezes tid E (n : nat) (Φ : list val → vProp) : vProp :=
+    match n with
+    | O => |={E}=> Φ []
+    | S n => WP UnOp FreezeOp #☠ @ tid; E {{ w, freezes tid E n (λ ws, Φ (w :: ws)) }}
+    end.
+
+  Lemma freezes_wand tid E n Φ Ψ :
+    freezes tid E n Φ -∗ (∀ ws, Φ ws -∗ Ψ ws) -∗ freezes tid E n Ψ.
+  Proof.
+    iInduction n as [|n IH] forall (Φ Ψ); iIntros "H HΦ"; simpl.
+    - iMod "H". iModIntro. by iApply "HΦ".
+    - iApply (wp_wand with "H"). iIntros (w) "H".
+      iApply ("IH" with "H"). iIntros (ws). iApply "HΦ".
+  Qed.
+
+  (** Each step gives a number below 256, any. *)
+  Lemma freezes_numbers tid E n (Ψ : list Z → vProp) :
+    (∀ ns, ⌜Forall (λ m, 0 ≤ m < 256)%Z ns⌝ -∗ ⌜length ns = n⌝ -∗ Ψ ns) -∗
+    freezes tid E n (λ ws, ∃ ns, ⌜ws = (λ m : Z, #m) <$> ns⌝ ∗ Ψ ns).
+  Proof.
+    iInduction n as [|n IH] forall (Ψ); iIntros "H"; simpl.
+    - iModIntro. iExists []. iSplit; [done|]. by iApply "H".
+    - iApply wp_freeze_poison; [done|]. iIntros "!>" (m Hm).
+      iSpecialize ("IH" $! (λ ns, Ψ (m :: ns)) with "[H]").
+      { iIntros (ns Hns Hlen). iApply "H"; iPureIntro; [by constructor|by rewrite /= Hlen]. }
+      iApply (freezes_wand with "IH"). iIntros (ws) "(%ns & -> & H)".
+      iExists (m :: ns). by iFrame.
+  Qed.
+End freezes.
+
 Section device.
-  Context {Σ : gFunctors} {type address : Type}.
-  Context (dev : type → address → Qp → vProp Σ).
-  Context (dev_fractional : ∀ T l, Fractional (dev T l)).
-  Implicit Types (T : type) (l : address) (p q : Qp).
+  Context `{!memG Σ}.
+  Local Abbreviation vProp := (vProp Σ).
+  Implicit Types (T : type Σ) (l : loc) (p q : Qp) (ws : list val).
+
+  (** [Device(at, part)]. *)
+  Definition device T l q : vProp := True.
+
+  Global Instance device_fractional T l : Fractional (device T l).
+  Proof. intros p q. rewrite /device. iSplit; auto. Qed.
+
+  (** [Plain(T)]: every list of [size(T)] numbers below 256 is a value of
+      [T]. *)
+  Definition plain T : Type :=
+    ∀ ns : list Z, Forall (λ n, 0 ≤ n < 256)%Z ns → length ns = ty_size T →
+      valid_bytes T (byte_contents ((λ n, Some (Num n)) <$> ns)).
+
+  (** Numbers below 256, as words, hold the bytes they are. *)
+  Lemma numbers_held ns :
+    contents_held (byte_contents ((λ n, Some (Num n)) <$> ns)) ((λ n : Z, #n) <$> ns).
+  Proof.
+    induction ns as [|n ns IH]; [constructor|].
+    rewrite /contents_held /byte_contents /=. constructor; [|done].
+    by intros b [= <-].
+  Qed.
+
+  (** [read]: any part reads, and gives a value of [T] made of the bits
+      the hardware gives. *)
+  Lemma read T tid E l q (pl : plain T) Φ :
+    device T l q -∗
+    (∀ (got : ty_car T) ws, ty_rep T got 1 ws -∗ device T l q -∗ Φ ws) -∗
+    freezes tid E (ty_size T) Φ.
+  Proof.
+    iIntros "_ Post".
+    iPoseProof (freezes_numbers tid E (ty_size T)
+      (λ ns, ⌜Forall (λ m, 0 ≤ m < 256)%Z ns ∧ length ns = ty_size T⌝)%I
+      with "[]") as "H".
+    { iIntros (ns ??). by iPureIntro. }
+    iApply (freezes_wand with "H"). iIntros (ws) "(%ns & -> & %Hns & %Hlen)".
+    destruct (pl ns Hns Hlen) as [v (_ & _ & Hrep & _)].
+    iApply ("Post" $! v with "[] [//]"). iApply Hrep. apply numbers_held.
+  Qed.
+
+  (** [write]: any part writes. The value is taken whole, with its words,
+      and nothing of the memory changes. *)
+  Lemma write T tid E l q v ws :
+    {{{ device T l q ∗ ty_rep T v 1 ws }}} Skip @ tid; E {{{ RET #☠; device T l q }}}.
+  Proof.
+    iIntros (Φ) "[Hd _] Post". wp_seq. by iApply "Post".
+  Qed.
 
   (** [split_device]. *)
-  Lemma split_device T l p q : dev T l (p + q) ⊢ dev T l p ∗ dev T l q.
-  Proof using dev_fractional. by rewrite fractional. Qed.
+  Lemma split_device T l p q : device T l (p + q) ⊢ device T l p ∗ device T l q.
+  Proof. by rewrite fractional. Qed.
 
   (** [join_device]. *)
-  Lemma join_device T l p q : dev T l p ∗ dev T l q ⊢ dev T l (p + q).
-  Proof using dev_fractional. by rewrite fractional. Qed.
+  Lemma join_device T l p q : device T l p ∗ device T l q ⊢ device T l (p + q).
+  Proof. by rewrite fractional. Qed.
 End device.
