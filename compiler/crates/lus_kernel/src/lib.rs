@@ -24,6 +24,7 @@ pub mod depth;
 pub mod ending;
 pub mod eval;
 pub mod filled;
+pub mod formation;
 pub mod forms;
 pub mod held;
 pub mod integers;
