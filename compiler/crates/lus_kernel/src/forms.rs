@@ -692,8 +692,8 @@ struct Cutting {
 /// former stands for each field in the program, at the address of the
 /// field and at the same part. The content of an access is `.Uninit` or
 /// `.Init(v)` (`unreadable` otherwise). A `tracked` field of a full content
-/// comes out as itself when the part is 1; below 1 only an `Access` or an
-/// `Alloc` does, at its part scaled by the part of the cell, and a content
+/// comes out as itself when the part is 1; below 1 only a token that has a
+/// part does, at its part scaled by the part of the cell, and a content
 /// that holds any other token is `Why::NoPart`. A `Device` has no content,
 /// so nothing stands for a field that is a token; a record with no field in
 /// the program is not cut (`unreadable`): its mend would make a `Device`
@@ -817,9 +817,10 @@ fn piece_type(
 }
 
 /// The type a token of type `token` comes out at from a content whose
-/// access has the part `outer`, below 1: an `Access` or an `Alloc` at
+/// access has the part `outer`, below 1: one of the five tokens that have a
+/// part, an `Access`, an `Alloc`, a `Device`, a `Stake` or a `Seen`, at
 /// `part_of(outer, inner)`, and `None` for a token with no part (`lang.md`
-/// 2.10).
+/// 2.10). Each takes its part last.
 fn scaled(
     kernel: &mut Kernel,
     token: &Value,
@@ -828,15 +829,21 @@ fn scaled(
 ) -> Result<Option<Value>, Refusal> {
     let builtins = *kernel.signature.builtins();
     let part_of = named(kernel, builtins.part_of, at)?;
-    let scale = |inner: &Value| applied_to(part_of, vec![outer.clone(), inner.clone()]);
-    for former in [builtins.access, builtins.alloc] {
-        let (Some(id), Some(args)) = (former, arguments(kernel, token, former, 4)?) else {
+    let parted = [
+        (builtins.access, 4),
+        (builtins.alloc, 4),
+        (builtins.device, 3),
+        (builtins.stake, 2),
+        (builtins.seen, 3),
+    ];
+    for (former, arity) in parted {
+        let (Some(id), Some(mut args)) = (former, arguments(kernel, token, former, arity)?) else {
             continue;
         };
-        let [first, second, third, inner] = args.as_slice() else {
+        let Some(inner) = args.pop() else {
             continue;
         };
-        let args = vec![first.clone(), second.clone(), third.clone(), scale(inner)];
+        args.push(applied_to(part_of, vec![outer.clone(), inner]));
         return Ok(Some(applied_to(id, args)));
     }
     Ok(None)
