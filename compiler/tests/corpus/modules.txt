@@ -451,8 +451,8 @@ module std.effects
   item pub Host extern after 1
   item pub Str extern after 2
   item pub puts extern after 3
-  item pub open_heap extern after 4
-  item pub close_heap extern after 5
+  item pub open_heap def after 4
+  item pub close_heap def after 5
   item pub exit extern after 6
   item pub abort def after 7
 module examples.counter

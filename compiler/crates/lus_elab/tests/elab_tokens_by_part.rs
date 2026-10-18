@@ -173,14 +173,15 @@ fn a_split_of_a_content_that_holds_a_token_with_no_part_is_refused() {
     let out = fails(
         "a_split_of_a_content_that_holds_a_token_with_no_part_is_refused",
         "LUS4019",
-        "pub Keeper = type { Keeper(count: u64, heap: Heap) };\n\
+        "pub extern Ticket: tracked Type;\n\
+         pub Keeper = type { Keeper(count: u64, ticket: Ticket) };\n\
          pub extern share: function (at: Ref(Keeper), old: 0 Keeper, half: Access(at, old, 1/2));\n\
          pub give = function (k: Ref(Keeper), old: 0 Keeper, access: Access(k, old)) -> (rest: Access(k, old, 1/2)) {\n\
          \x20   share(at = k);\n\
          };\n",
     );
     assert!(
-        out.text.contains("the content holds a `Heap`"),
+        out.text.contains("the content holds a `Ticket`"),
         "{}",
         out.text
     );

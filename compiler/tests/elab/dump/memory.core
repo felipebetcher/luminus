@@ -95,10 +95,14 @@ extern expose : function (T: Type, at: Ref(T), content: Content(T), part: Part, 
 roles expose(T implicit, at named, content implicit, part implicit, access found)
 extern from_exposed : function (T: Type, a: u64, at: 0 Ref(T), exposed: Exposed(T, at), same: Eq(Nat, nat(W64, a), nat(W64, address(T, at)))) -> (back: Ref(T), is: Eq(Ref(T), back, at))
 roles from_exposed(T implicit, a named, at implicit, exposed implicit, same implicit)
-extern Region : 0 Type
-extern heap erased : Region
-extern Heap : tracked Type
-extern libc erased : Region
+Region erased : Type
+Region = Region
+heap erased : Region
+heap = Malloc
+Heap erased : Type
+Heap = Heap
+libc erased : Region
+libc = Libc
 extern Alloc erased : function (T: Type, at: Ref(T), by: Region = heap, part: Part = 1) -> tracked Type
 roles Alloc(T implicit, at positional, by defaulted, part defaulted)
 extern leak : tracked function (T: Type, at: Ref(T), by: Region, part: Part, alloc: Alloc(T, at, by, part)) -> Unit
@@ -126,10 +130,12 @@ roles Allocator(id positional)
 Allocator = function (id: Region) { Allocator(id); }
 malloc : Allocator(heap)
 malloc = Allocator(heap, Heap, alloc, alloc_array, resize_array, free, free_array)
-extern checker_heap : function () -> Heap
+checker_heap : function () -> Heap
 roles checker_heap()
-extern close_checker_heap : function (heap: Heap) -> Unit
+checker_heap = function () { Heap; }
+close_checker_heap : function (heap: Heap) -> Unit
 roles close_checker_heap(heap found)
+close_checker_heap = function (heap: Heap) { match heap as _ return Unit { Heap with (_: 0 Eq(Heap, heap, Heap)) => Unit, }; }
 extern static : function (T: 1 Type, value: const T) -> Ref(T)
 roles static(T implicit, value named)
 extern alloca : function (T: 1 Type, count: u64) -> (at: Ref(Array(T, nat(W64, count))), access: Access(Array(T, nat(W64, count)), at, Init(Array(T, nat(W64, count)), [Uninit(T); nat(W64, count)]), 1))

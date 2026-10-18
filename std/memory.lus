@@ -489,20 +489,29 @@ pub extern from_exposed: function (
 
 // ---- The right to free -----------------------------------------------------
 // An identity names who gave a piece of memory, so that only its own `free`
-// takes it back. It is erased, and nobody builds one: it is a declared
-// constant, so two allocators never have the same one by accident.
+// takes it back. It is erased data. The library names two, and its
+// constructors are not exported: an allocator of a program declares its own
+// identity as a constant, so two allocators never have the same one by
+// accident.
 
-pub extern Region: 0 Type;
+pub Region = 0 type {
+    Malloc,
+    Libc,
+};
 
 // The identity of the `malloc` allocator, and its state: a token that
-// allocating and freeing take and give back. `open_heap` of effects.lus gives
-// one for the Host.
-pub extern heap: Region;
-pub extern Heap: tracked Type;
+// allocating and freeing take and give back. A Heap says nothing of memory:
+// the model reads it as true, so one made from nothing proves nothing.
+// `open_heap` of effects.lus gives one for the Host.
+pub heap: Region = .Malloc;
+
+pub Heap = tracked type {
+    pub Heap,
+};
 
 // The identity of memory that C allocated and that C's `free` takes back.
 // Nothing allocates in it from Luminus, so it has a `free` and no instance.
-pub extern libc: Region;
+pub libc: Region = .Libc;
 
 // Alloc(at, by, part) is the right to free the allocation at `at`, which `by`
 // gave. It is a token apart from the access, and it has a part as an access
@@ -721,8 +730,14 @@ pub malloc: Allocator(heap) = .Allocator(alloc, alloc_array, resize = resize_arr
 // second, and a Heap of the checker never reaches the
 // program, so everything allocated under it is freed before the value that
 // was computed leaves (lang.md 2.15).
-pub extern checker_heap: function () -> const Heap;
-pub extern close_checker_heap: function (heap: Heap) -> const Unit;
+pub checker_heap = function () -> const Heap {
+    .Heap
+};
+
+pub close_checker_heap = function (heap: Heap) -> const Unit {
+    .Heap = heap;
+    .Unit
+};
 
 // ---- Static memory ---------------------------------------------------------
 // A cell that lives as long as the program. `static` runs in the checker: its

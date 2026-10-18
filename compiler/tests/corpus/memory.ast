@@ -2233,20 +2233,23 @@
                   (name back))
                 (arg
                   (name at))))))))))
-(extern (pub) Region
+(def (pub) Region
+  (mark 0
+    (type_def
+      (ctor_decl Malloc)
+      (ctor_decl Libc))))
+(def (pub) heap
   (type
-    (mark 0
-      (type))))
-(extern (pub) heap
+    (name Region))
+  (ctor Malloc))
+(def (pub) Heap
+  (mark tracked
+    (type_def
+      (ctor_decl (pub) Heap))))
+(def (pub) libc
   (type
-    (name Region)))
-(extern (pub) Heap
-  (type
-    (mark tracked
-      (type))))
-(extern (pub) libc
-  (type
-    (name Region)))
+    (name Region))
+  (ctor Libc))
 (extern (pub) Alloc
   (type
     (function
@@ -3230,21 +3233,30 @@
       (name free))
     (arg
       (name free_array))))
-(extern (pub) checker_heap
-  (type
-    (function
-      (result
-        (const
-          (name Heap))))))
-(extern (pub) close_checker_heap
-  (type
-    (function
-      (binder heap
-        (type
-          (name Heap)))
-      (result
-        (const
-          (name Unit))))))
+(def (pub) checker_heap
+  (function
+    (result
+      (const
+        (name Heap)))
+    (body
+      (block
+        (tail
+          (ctor Heap))))))
+(def (pub) close_checker_heap
+  (function
+    (binder heap
+      (type
+        (name Heap)))
+    (result
+      (const
+        (name Unit)))
+    (body
+      (block
+        (let
+          (ctor Heap)
+          (name heap))
+        (tail
+          (ctor Unit))))))
 (extern (pub) static
   (type
     (function

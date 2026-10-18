@@ -727,8 +727,7 @@ arguments (rule 6 of 1.3).
 A declared `tracked function` is not in the program that runs. It produces
 nothing, is never a symbol, and is never an instruction. A call of it is
 nothing at runtime: its arguments are counted, tokens move, and no
-instruction is emitted. `open_heap` takes the `Host` and gives it back with
-a `Heap` this way (section 4.2). It is how the library states what it
+instruction is emitted. `leak` takes an `Alloc` this way (section 4.2). It is how the library states what it
 assumes of tokens.
 
 A declared erased function is a lemma or a specification function: `nat`,
@@ -740,8 +739,8 @@ position that runs, it is an error (LUS4002). In an erased position it is
 allowed.
 
 **Declared types.** A declared type or former writes its class in the place
-of `Type` (rule 2 of 1.3): `extern Byte: * Type`, `extern Heap: tracked
-Type`, `extern Region: 0 Type`, `extern Ref: function (T: Type) -> * Type`.
+of `Type` (rule 2 of 1.3): `extern Byte: * Type`, `extern Host: tracked
+Type`, `extern Exposed: function (at: u64) -> 0 Type`, `extern Ref: function (T: Type) -> * Type`.
 Bare `Type` in a declaration is the error "declare the class" (LUS2017). The
 class says what the type is:
 
@@ -5343,8 +5342,7 @@ by looking at `T`, as `NoSize` is:
 - an `Access` to a cell of `U` has a part, and its content is split with it:
   it splits when `U` does;
 - any other declared type of class `tracked` has no part and does not split: a
-  `Heap`, a `Host`, a `Prophecy`, an `Own`, a `Trade`, a `Cell`, a `SeqCell`,
-  a `Turn`;
+  `Host`, a `Prophecy`, an `Own`, a `Trade`, a `Cell`, a `SeqCell`, a `Turn`;
 - a declared type of class `*`, `1` or `0` holds no token and splits. An
   `Array(T, n)` splits when `T` does;
 - a `type` and a tuple type split when the type of every field of every
@@ -5418,10 +5416,10 @@ content holds an `Access`: put it under `At`".
 
 ### 4.1 Private constructors
 
-`Vec`, `Stack` and `Thread(R)` are resources, and `Heap`, `Host`, `Access`
-and `Alloc` are tokens. Two things make either. Its type is used once: it is
+`Vec`, `Stack` and `Thread(R)` are resources, and `Host`, `Access` and
+`Alloc` are tokens. Two things make either. Its type is used once: it is
 of class `1`, in the program, or of class `tracked`, a token (section 1.1).
-It is so by declaration (`Thread`, `Heap`, `Host`, `Access`) or by a field
+It is so by declaration (`Thread`, `Host`, `Access`) or by a field
 (`Vec` holds the access and the `Alloc` of its buffer, and `Stack` the
 tokens of its nodes). And no constructor is reachable: either the type is
 declared with `extern` and has no constructors, or its constructor is not
@@ -5473,8 +5471,8 @@ pub extern puts: function (host: Host, text: Ref(Str), bytes: 0 Str, part: Part,
 
 pub extern exit: function (host: Host, status: u64) -> (host);
 
-pub extern open_heap: tracked function (host: Host) -> (host, heap: Heap);
-pub extern close_heap: tracked function (host: Host, heap: Heap) -> (host);
+pub open_heap = tracked function (host: Host) -> (host, heap: Heap) { (heap = .Heap) };
+pub close_heap = tracked function (host: Host, heap: Heap) -> (host) { .Heap = heap; };
 ```
 
 A call names `text` or `status` and nothing else: `puts(text = "hello");`.
@@ -5503,9 +5501,11 @@ each turn has nowhere to go, and owes nothing. `match abort(status = 1) { }`
 ends a path, and agrees with any usage and with any tokens (section 2.6).
 
 **`Heap`.** `Heap` is the state of `malloc`, the allocator of the library
-(section 4.7). It is a token with no index, declared in `memory.lus`.
-`open_heap` gives one for the `Host`, and `close_heap` takes one back. Both
-are tracked functions, so neither is code: `open_heap();` puts a `Heap` in
+(section 4.7). It is a token with no index, data of `memory.lus`, `pub Heap =
+tracked type { pub Heap };`. It says nothing of memory, so one made from
+nothing proves nothing, and its constructor is exported. `open_heap` gives
+one for the `Host`, and `close_heap` takes one back. Both are tracked
+functions with a body, so neither is code: `open_heap();` puts a `Heap` in
 scope, with no name. Allocating and freeing take the `Heap` and give it
 back, so a data-structure library depends on `Heap` and not on the `Host`.
 The state of another allocator comes from what it is built on.
@@ -5517,8 +5517,9 @@ one gives a value that its caller uses once, whatever the function took.
 **`Alloc`.** The right to free is a token apart from the access:
 
 ```
-pub extern Region: 0 Type;
-pub extern heap: Region;
+pub Region = 0 type { Malloc, Libc };
+pub heap: Region = .Malloc;
+pub libc: Region = .Libc;
 pub extern Alloc: function (T: Type, at: Ref(T), by: Region = heap, part: Part = 1) -> tracked Type;
 ```
 
@@ -5835,8 +5836,8 @@ access to `data` is not whole at its `}` (LUS4019).
 comes from two functions of `memory.lus` that the checker runs:
 
 ```
-pub extern checker_heap: function () -> const Heap;
-pub extern close_checker_heap: function (heap: Heap) -> const Unit;
+pub checker_heap = function () -> const Heap { .Heap };
+pub close_checker_heap = function (heap: Heap) -> const Unit { .Heap = heap; .Unit };
 ```
 
 `checker_heap` gives the state of the checker's `malloc`, and
