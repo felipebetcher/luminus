@@ -373,6 +373,16 @@ fn the_facts_of_a_function_and_of_a_parameter_come_back() {
 }
 
 #[test]
+fn a_result_that_is_never_null_comes_back() {
+    let text =
+        "function same(v0: ptr nonnull) -> (ptr nonnull) {\nb0(v0: ptr):\n    return v0\n}\n";
+    let program = parse_program(text).expect("the program reads");
+    let function = program.functions.first().expect("there is a function");
+    assert!(function.facts.nonnull_result);
+    assert_eq!(print_program(&program), text);
+}
+
+#[test]
 fn a_program_the_builder_makes_reads_back_as_itself() {
     let mut builder = Builder::new();
     let dec = builder
@@ -484,6 +494,7 @@ fn a_program_the_builder_makes_reads_back_as_itself() {
             },
             ParamFacts::default(),
         ],
+        nonnull_result: false,
     })
     .expect("one entry for each parameter");
     body.set_cycle(0);

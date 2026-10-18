@@ -1,0 +1,23 @@
+symbol puts(const ptr) -> int
+string s0 = "exports"
+
+function main_dsame(v0: ptr nonnull) -> (ptr nonnull) total {
+b0(v0: ptr):
+    return v0
+}
+
+function main_dmain() -> () total {
+b0():
+    v0 = const 7
+    v1 = slot i64
+    store v1, v0
+    v2 = call main_dsame(v1)
+    v3 = string s0
+    v4 = callsymbol puts(v3)
+    return
+}
+
+export same(ptr) -> ptr = main_dsame
+export again(ptr) -> ptr = main_dsame
+
+main = main_dmain

@@ -74,7 +74,7 @@ b3:
   br i1 %v11, label %b5, label %b4
 b4:
   %v12 = getelementptr [8 x i8], ptr %v3, i64 %v10
-  store i64 %v10, ptr %v12
+  store i64 %v10, ptr %v12, align 8
   %v14 = add i64 %v10, 1
   br label %b3
 b5:
@@ -86,7 +86,7 @@ b6:
   br i1 %v19, label %b8, label %b7
 b7:
   %v20 = getelementptr [8 x i8], ptr %v3, i64 %v17
-  %v21 = load i64, ptr %v20
+  %v21 = load i64, ptr %v20, align 8
   %v22 = add i64 %v18, %v21
   %v24 = add i64 %v17, 1
   br label %b6

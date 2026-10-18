@@ -64,12 +64,12 @@ b3:
   br i1 %v9, label %b5, label %b4
 b4:
   %v10 = getelementptr inbounds [8 x i8], ptr %v6, i64 %v8
-  store i64 %v8, ptr %v10
+  store i64 %v8, ptr %v10, align 8
   %v12 = add nuw i64 %v8, 1
   br label %b3
 b5:
   %v14 = getelementptr inbounds [8 x i8], ptr %v6, i64 99
-  %v15 = load i64, ptr %v14
+  %v15 = load i64, ptr %v14, align 8
   %v16 = add nuw i64 %v2, %v15
   %v17 = icmp ne i64 %v15, 99
   br i1 %v17, label %b5.arm1, label %b6

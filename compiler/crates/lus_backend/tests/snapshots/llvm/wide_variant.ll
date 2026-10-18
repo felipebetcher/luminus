@@ -8,13 +8,13 @@ b0:
   br i1 %v3, label %b2, label %b1
 b1:
   %t.0 = getelementptr inbounds { i1, i64, ptr, i64 }, ptr %ret, i32 0, i32 0
-  store i1 false, ptr %t.0
+  store i1 false, ptr %t.0, align 1
   %t.1 = getelementptr inbounds { i1, i64, ptr, i64 }, ptr %ret, i32 0, i32 1
-  store i64 %v0, ptr %t.1
+  store i64 %v0, ptr %t.1, align 8
   %t.2 = getelementptr inbounds { i1, i64, ptr, i64 }, ptr %ret, i32 0, i32 2
-  store ptr %v1, ptr %t.2
+  store ptr %v1, ptr %t.2, align 8
   %t.3 = getelementptr inbounds { i1, i64, ptr, i64 }, ptr %ret, i32 0, i32 3
-  store i64 %v0, ptr %t.3
+  store i64 %v0, ptr %t.3, align 8
   ret void
 b2:
   %v6 = sub nuw i64 %v0, 1
@@ -35,13 +35,13 @@ b0:
   %t.0 = alloca { i1, i64, ptr, i64 }
   call tailcc void @f.walk(ptr noundef %t.0, i64 noundef 2, ptr noundef null)
   %t.1 = getelementptr inbounds { i1, i64, ptr, i64 }, ptr %t.0, i32 0, i32 0
-  %v2.0 = load i1, ptr %t.1
+  %v2.0 = load i1, ptr %t.1, align 1
   %t.2 = getelementptr inbounds { i1, i64, ptr, i64 }, ptr %t.0, i32 0, i32 1
-  %v2.1 = load i64, ptr %t.2
+  %v2.1 = load i64, ptr %t.2, align 8
   %t.3 = getelementptr inbounds { i1, i64, ptr, i64 }, ptr %t.0, i32 0, i32 2
-  %v2.2 = load ptr, ptr %t.3
+  %v2.2 = load ptr, ptr %t.3, align 8
   %t.4 = getelementptr inbounds { i1, i64, ptr, i64 }, ptr %t.0, i32 0, i32 3
-  %v2.3 = load i64, ptr %t.4
+  %v2.3 = load i64, ptr %t.4, align 8
   br i1 %v2.0, label %b2, label %b0.arm0
 b0.arm0:
   br label %b1

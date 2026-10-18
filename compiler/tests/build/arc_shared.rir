@@ -241,7 +241,7 @@ b10():
     jump b1(v14)
 }
 
-function examples_darc__shared_dhandle__or__end(v0: Option_ptr) -> (ptr) {
+function examples_darc__shared_dhandle__or__end(v0: Option_ptr) -> (ptr nonnull) {
 b0(v0: Option_ptr):
     switch v0 { None => b1, Some => b2 }
 b1():

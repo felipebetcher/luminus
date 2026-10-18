@@ -85,7 +85,7 @@ fn ir(name: &str, text: &str, target: Target, facts: bool) -> String {
 
 /// A program with every fact a proof can give: `total`, a parameter that
 /// carries all four parameter facts, a parameter that carries one, parameters
-/// that carry none, a cycle whose results go through memory, a `nuw`, an
+/// that carry none, a result that is never null, a cycle whose results go through memory, a `nuw`, an
 /// address of a field and one of an element, a constructor a proof ruled out
 /// and an end control never gets to.
 const EVERY_FACT: &str = r#"
@@ -115,6 +115,12 @@ b0(v0: ptr, v1: i64):
     v2 = elemaddr inbounds v0, i64, v1
     v3 = load v2 : i64
     return v3
+}
+
+// What it gives back is the address it is given, which is never null.
+function same(v0: ptr nonnull) -> (ptr nonnull) total {
+b0(v0: ptr):
+    return v0
 }
 
 // A cycle of two functions whose one result is four scalars, so they write to
@@ -170,6 +176,7 @@ b2():
     v5 = const 0
     v6 = call walk(v1, v5)
     v7 = call only_full(v6)
+    v8 = call same(v1)
     return
 }
 
@@ -193,6 +200,14 @@ fn every_fact_is_an_attribute_of_the_definition() {
     // A parameter with one fact carries that one and nothing else.
     assert!(
         found.contains("@f.at(ptr noundef nonnull %v0, i64 noundef %v1) nounwind {"),
+        "{found}"
+    );
+    // A result that is never null says so after its `noundef`.
+    assert!(
+        found.contains(
+            "define internal fastcc noundef nonnull ptr @f.same(ptr noundef nonnull %v0) \
+             mustprogress willreturn nounwind {"
+        ),
         "{found}"
     );
     // `%ret` comes first, with the facts of the construction; the facts of a
@@ -235,6 +250,10 @@ fn without_the_facts_the_same_program_carries_none_of_them() {
     // What is left of the ruled-out constructor and of the end a proof gave is
     // a trap.
     assert!(found.contains("call void @llvm.trap()"), "{found}");
+    assert!(
+        found.contains("define internal fastcc noundef ptr @f.same(ptr noundef %v0) nounwind {"),
+        "{found}"
+    );
 }
 
 #[test]
@@ -530,6 +549,7 @@ fn a_fact_on_a_parameter_that_is_not_an_address_is_broken() {
             FunctionFacts {
                 total: false,
                 params: vec![every_parameter_fact()],
+                nonnull_result: false,
             },
         );
         let where_ = broken_place(&program);
@@ -538,6 +558,16 @@ fn a_fact_on_a_parameter_that_is_not_an_address_is_broken() {
             "{ty:?}: {where_}"
         );
     }
+}
+
+#[test]
+fn a_result_said_to_be_never_null_that_is_no_one_address_is_broken() {
+    let mut program = one_function(Vec::new(), FunctionFacts::default());
+    if let Some(function) = program.functions.first_mut() {
+        function.facts.nonnull_result = true;
+    }
+    let where_ = broken_place(&program);
+    assert!(where_.contains("gives back no one address"), "{where_}");
 }
 
 #[test]
@@ -552,6 +582,7 @@ fn a_fact_on_a_variant_with_fields_is_broken() {
                 noalias: true,
                 ..ParamFacts::default()
             }],
+            nonnull_result: false,
         },
     );
     let where_ = broken_place(&program);
@@ -565,6 +596,7 @@ fn facts_that_are_not_one_for_each_parameter_are_broken() {
         FunctionFacts {
             total: false,
             params: vec![every_parameter_fact()],
+            nonnull_result: false,
         },
     );
     let where_ = broken_place(&program);
@@ -580,6 +612,7 @@ fn a_parameter_whose_facts_are_all_off_is_no_fact_at_all() {
         FunctionFacts {
             total: true,
             params: vec![every_parameter_fact(), ParamFacts::default()],
+            nonnull_result: false,
         },
     );
     let found = emit(&program, Target::Arm64Apple, EmitOptions { facts: true });
