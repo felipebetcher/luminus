@@ -3,6 +3,7 @@
 
 From luminus.atomics Require Import cell views shared masks mutex arc counter.
 From luminus.atomics Require Import window prophecy sequential.
+From luminus Require Import erasure.
 From luminus.threads Require Import spawn.
 From luminus.invariants Require Import world.
 
@@ -124,6 +125,11 @@ Print Assumptions prophecy_end.
 Print Assumptions Prophecy_objective.
 Print Assumptions resolve_atomic.
 Print Assumptions foresee_safe.
+
+(** Prophecies are erased: a safe program is safe with them taken out, and
+    so is a program proved with the lemmas of the model. *)
+Print Assumptions prophecy_erasure.
+Print Assumptions soundness_erased.
 
 (** A cell whose every access is at [.Sequential]: the rules of the
     machine, the cell, and the mutual exclusion of Dekker. *)

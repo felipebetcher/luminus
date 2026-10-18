@@ -39,7 +39,6 @@ was refused or accepted wrongly is a test that passes, and
 
 | Piece | Where | After |
 |---|---|---|
-| S3. One walk over the formation of a type | `lus_kernel`; `lus_core`, each written apart | nothing |
 | S2, step 0: six changes that do not depend on each other | `std/`, `lus_core`, `lus_kernel`, `lus_backend` | S1 |
 | S2, step 1: `layout` | `std/`, `lus_core`, `lus_kernel`, `lus_backend`, `lang.md` | nothing |
 | S2, steps 2 to 6, in their order | `std/`, `lus_core`, `lus_decide`, `lus_kernel`, `lang.md` | step 1; each after the one before |
@@ -67,6 +66,16 @@ written at once.
 "Optimization, last" below, after every piece of 1 and 2.
 
 ### Where it stands
+
+Since 60fd45b: S3, the batch of the backend (B but for the layout with
+no tag, the backend's lines of S4 and of "Not settled", the generator
+and the differential test over it) and 170 of 174 assumed externs proved
+in the model are in, and `check.sh` passes (17 ignored). The tests that
+build need clang 21: on another, set `LUS_CLANG`. The hot loop of
+`binary_search.lus` is 11 or 12 instructions a turn on x86-64 and 9 on
+arm64. `lus check` on `std` and `examples` reports nothing, in 42 s on a
+machine of four cores, 36 s of it in "types and holes".
+
 
 On `classes` at 42242dcd, with clang 21: S1 is done but for what its
 section lists, and the text is written. The full gate passed at d8b6ce71
@@ -315,13 +324,8 @@ cure. None is built by itself.
 
 ## B. `lus_backend`
 
-- **5.** A returned `Ref` has no `nonnull`:
-  `pub same = function (p: Ref(u64)) -> Ref(u64) { p };` gives
-  `noundef ptr`, and the parameter has it.
 - **5, 3.3.** After S2, step 1: a type of several constructors that needs
   no tag has one: `Pick` above is passed as `(i1, i64, i64)` (decision 6).
-- **5.** Whether a re-export is an alias is not settled: every export is
-  a wrapper that calls the function.
 
 ## X. Where the checker accepts and the kernel refuses
 
@@ -377,7 +381,6 @@ or nothing. Lines are of `findings.md` at `6c1d1587`.
 - `lus_kernel`: 729-732; 751-753; 768-769 (a `RootMask` left in a loop of
   `main`); 772-773 and 779-788 (LUS4025, and what is admitted while an
   `Opened` is held); 796-797 (LUS4028); 803-805; 812-814; 831-838.
-- `lus_backend`: 428-430; 693-697; 706-707 and 714-715 (the interpreter).
 - README, "Reported, not confirmed": a type whose arguments grow at each
   nesting; an array with `update`s of stuck contents; the five entries of
   "Smaller" on printing, tuples and `abort`.
@@ -467,19 +470,8 @@ tree (28,640 lines outside tests against 28,648 stated).
 
 ### S3. One walk over the formation of a type
 
-Feasible in both checkers, each written apart. In the kernel: `Splits`,
-`Objective`, `depth` and `holds_code` are one skeleton with four tables
-(877 lines today, about 350 fewer). In the core: `depth`, `Objective`,
-`Splits` and `NoSize` (about 400 to 500 fewer). What differs is a table:
-which fields count, how answers combine, the leaves by name, the fact in
-scope. `NoMask` is then one more table. `class` stays apart in both: it
-is a formula over the parameters of a former, and needs no limit.
-
-The walks disagree today on the rule for a type that holds itself, and it
-is a fault: the core's `Objective` does not compare the parameters, so it
-accepts `Objective(Loop(.No))` where `Next(rest: Self(Flip(b)))` reaches a
-`Host` (the kernel refuses it, LUS7001). The kernel's `holds_code`
-compares only the former too; no case was built. One walk has one rule.
+Done (e46d79b): one walk in each checker, written apart, and one rule
+for a type that holds itself, compared by its parameters.
 
 ### S4. One mechanism where copies stand
 
@@ -521,7 +513,7 @@ No change of the language. In each crate, in this order.
   `as` bound in one place, one table of what is bound in front of a
   statement, the states of a loop in one loop. Every operator but `<` and
   `==` that is the whole value of a binding takes its name (2.12). Left:
-  the backend's own Tarjan (`lower/instance.rs:644`); whether
+  whether
   `matching.rs` `as_on_as` is reachable; a label now hides only the body
   in `function.rs` `mentions`, as 2.2 says.
 
@@ -599,16 +591,32 @@ for comfort.
 - **What LLVM is told** beyond what is built: `nonnull` on a returned
   `Ref` (in B above, last of its group).
 
+## Found by the differential generator
+
+Each repro is a whole file, checked with `lus check --root std=std`; each
+is due to pass. Sent to the group of its crate.
+
+- E: a guarded `+` on a local bound to a `match` whose branch holds an
+  exact operator gets the fact of the test where the proof of `+` is due
+  (LUS2001); the measure of a loop with `mul_wrap` and an exit on `==`
+  (LUS9003, "pinned its unknown to too many values"); a loop bound to a
+  local and used after it (LUS7001); `Filled(items)` after the loop of
+  `table.lus` gives no `Full` of a cell (LUS4005); `move_out` of a heap
+  cell after a write cannot infer `full` (LUS2002).
+- C, K: a signed wrapping operation by a literal above about 5,000, or
+  any signed `mul_wrap`, then any hole, is LUS9002; a signed operation on
+  the value of `convert_wrap`, or a signed `mul_wrap` then a read at an
+  index, is LUS7001, the two readings of the hole differing; a `match` on
+  the result of a call with arguments the checker half knows runs the
+  callee (LUS9002); a `*` field of the result of a tracked function is
+  accepted and refused only by the backend (LUS9003).
+
 ## Not language, not structure
 
-- **Tests.** Four `#[ignore]` that pass and go:
-  `agree_forms::a_tuple_of_erased_fields_and_then_a_record..`,
-  `source::the_address_of_a_dependent_field..`,
-  `strict::max_through_a_key_of_an_order_is_accepted`, and
-  `lus_cli/tests/check.rs:1100`. Two of `lus_cli/tests/kernel.rs` fail on
-  a `--root` with no `NAME=`. Two of `lus_kernel/tests/source.rs` need
-  terms built by hand. `elab_holes.rs:1198` fails on a count only, 23
-  against 8. `mutants::every_mutant..` waits for the corpus.
+- **Tests.** `mutants::every_mutant..` and the corpus test of
+  `lus_cli/tests/kernel.rs` wait for the corpus: `const { 4000 + 96 }` in
+  `holes/ok` (E1) and the ladder writing a literal where a `Nat` is due.
+  Two of `lus_kernel/tests/source.rs` need terms built by hand.
 - **Messages.** LUS4001 on a tracked binder that is never used points at
   the `{` of the body, not at its type, where the type is `Access(at,
   value)` of `std/` (its `part` has a default):
@@ -616,18 +624,14 @@ for comfort.
   The LUS3001 of a division by a variable prints `Empty`
   and not `NotZero(b)`. A closed goal over `size` that fails has no
   counterexample. LUS4022 on a `Device` says "the access to". The LUS9001
-  of a large array says "cannot check". `lus check --root case=. .`
-  prints "lus: : not found". A side of a split by case that fails is
+  of a large array says "cannot check". A side of a split by case that fails is
   LUS4005.
-- **The backend.** A plain `load` or `store` carries no `align`. An exact
-  divide is a plain `udiv`. The reader refuses a line over 65,536 bytes.
-  No generator of programs for a differential test.
 - **The library.** `lend` of `vec.lus` takes `flat`. No example uses
   `device.lus`, `eq_ref` or the `seq_*` instructions. `Int` has no lemma,
   and `int_inj` is over a signed type only. `Fits` is two names. Three
   examples abort where `spawn` gives the state back. `ghost.lus` has only
   `Variable`.
-- **Others.** The CLI locks stderr before `run`. `objective_facts` reads
+- **Others.** `objective_facts` reads
   a field with no look at visibility.
 - **The model.** It follows the definitions: its bytes wait for S2, steps
   4 to 6, so that it proves `Valid`, `Kept` and `Filled` as the one

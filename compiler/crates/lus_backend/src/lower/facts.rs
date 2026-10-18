@@ -143,8 +143,8 @@ pub fn facts_of(of: &FactsOf<'_>) -> (FunctionFacts, Vec<(usize, Lay)>) {
 // ---- the whole program -------------------------------------------------------
 
 /// The C symbols that return to their caller. `exit` does not.
-const RETURNS: [&str; 7] = [
-    "puts", "putchar", "malloc", "realloc", "free", "memmove", "memcpy",
+const RETURNS: [&str; 8] = [
+    "puts", "putchar", "malloc", "realloc", "free", "memmove", "memcpy", "memset",
 ];
 
 /// What the blocks of one function call.

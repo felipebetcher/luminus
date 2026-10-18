@@ -62,16 +62,22 @@ Lemma with_address_twice l a b :
   with_address (with_address l a) b = with_address l b.
 Proof. done. Qed.
 
+(** The name of a prophecy. *)
+Definition proph_id := positive.
+
 (** Literals **)
 (* [LitPiece l k] is byte [k] of the address [l], lowest first: a byte that
    keeps the block of the address it is a piece of. It is a byte for [k]
    below 8, and no operator gives one with another [k].
    [LitPart l k] is the pieces from 7 down to [k] of [l], joined: what the
    making of an address from its pieces holds between two steps. It is not a
-   byte. *)
+   byte.
+   [LitProph p] is the name of the prophecy [p]. It is no number: every step
+   treats it as it treats poison, so a program cannot tell a name from
+   poison, and a run with its names made poison is a run. *)
 Inductive lit :=
   | LitPoison | LitLoc (l : loc) | LitInt (n : Z) | LitPiece (l : loc) (k : nat)
-  | LitPart (l : loc) (k : nat).
+  | LitPart (l : loc) (k : nat) | LitProph (p : proph_id).
 
 Global Instance lit_inhabited : Inhabited lit := populate LitPoison.
 
@@ -82,7 +88,7 @@ Definition is_byte (b : lit) : Prop :=
   | LitPoison => True
   | LitInt n => 0 ≤ n < 256
   | LitPiece _ k => (k < 8)%nat
-  | LitLoc _ | LitPart _ _ => False
+  | LitLoc _ | LitPart _ _ | LitProph _ => False
   end.
 
 Global Instance is_byte_dec b : Decision (is_byte b).
@@ -262,11 +268,12 @@ Module base.
   | FreeRCtx (v1 : val)
   | CaseCtx (el : list expr)
   | RmwLCtx (w : rmw_form) (op : bin_op) (or ow : memOrder) (e2 : expr)
-  | RmwRCtx (w : rmw_form) (op : bin_op) (or ow : memOrder) (v1 : val)
-  (* The instruction under a [Resolve] is not evaluated in a context: it is
-     an instruction already, and it takes its one step with the [Resolve]. *)
-  | ResolveMCtx (e0 : expr) (vr : val)
-  | ResolveRCtx (e0 e1 : expr).
+  | RmwRCtx (w : rmw_form) (op : bin_op) (or ow : memOrder) (v1 : val).
+  (* No part of a [Resolve] is evaluated in a context. The instruction under
+     it is an instruction already, and takes its one step with the
+     [Resolve]; the name and the value it carries are values already. So a
+     [Resolve] with its prophecy taken out is its instruction, step for
+     step. *)
 
   Definition fill_item (Ki : ectx_item) (e : expr) : expr :=
     match Ki with
@@ -287,8 +294,6 @@ Module base.
     | CaseCtx el => Case e el
     | RmwLCtx w op or ow e2 => RmwAt w op e e2 or ow
     | RmwRCtx w op or ow v1 => RmwAt w op (of_val v1) e or ow
-    | ResolveMCtx e0 vr => Resolve e0 e (of_val vr)
-    | ResolveRCtx e0 e1 => Resolve e0 e1 e
     end.
 
   Definition fill (K : list ectx_item) (e : expr) : expr := foldl (flip fill_item) e K.
@@ -371,7 +376,10 @@ Module base.
   | UnOpFreezeNum b n :
       byte_num b = Some n → un_op_eval FreezeOp b (LitInt n)
   | UnOpFreezePoison n :
-      0 ≤ n < 256 → un_op_eval FreezeOp LitPoison (LitInt n).
+      0 ≤ n < 256 → un_op_eval FreezeOp LitPoison (LitInt n)
+  (* The name of a prophecy is frozen as poison is. *)
+  | UnOpFreezeProph p n :
+      0 ≤ n < 256 → un_op_eval FreezeOp (LitProph p) (LitInt n).
 
   Notation memory := (@memory loc lblock_loc val).
   Notation event := (@event loc val).
@@ -727,8 +735,8 @@ Module base.
     to_val e1 = None → to_val e2 = None →
     fill_item Ki1 e1 = fill_item Ki2 e2 → Ki1 = Ki2.
   Proof.
-    destruct Ki1 as [| | | |v1 vl1 el1| | | | | | | | | | | | | |],
-             Ki2 as [| | | |v2 vl2 el2| | | | | | | | | | | | | |];
+    destruct Ki1 as [| | | |v1 vl1 el1| | | | | | | | | | | |],
+             Ki2 as [| | | |v2 vl2 el2| | | | | | | | | | | |];
     intros He1 He2 EQ; try discriminate; simplify_eq/=;
       repeat match goal with
       | H : to_val (of_val _) = None |- _ => by rewrite to_of_val in H
@@ -838,14 +846,16 @@ Module base.
           | LitLoc l => inr (inl l)
           | LitInt n => inr (inr (inl n))
           | LitPiece l k => inr (inr (inr (inl (l, k))))
-          | LitPart l k => inr (inr (inr (inr (l, k))))
+          | LitPart l k => inr (inr (inr (inr (inl (l, k)))))
+          | LitProph p => inr (inr (inr (inr (inr p))))
           end)
       (λ s, match s with
           | inl () => Some LitPoison
           | inr (inl l) => Some $ LitLoc l
           | inr (inr (inl n)) => Some $ LitInt n
           | inr (inr (inr (inl (l, k)))) => Some $ LitPiece l k
-          | inr (inr (inr (inr (l, k)))) => Some $ LitPart l k
+          | inr (inr (inr (inr (inl (l, k))))) => Some $ LitPart l k
+          | inr (inr (inr (inr (inr p)))) => Some $ LitProph p
           end) _); by intros [].
   Qed.
 
@@ -1062,11 +1072,10 @@ Notation tview_Lat := (@tview_Lat loc lblock_loc).
 
 Definition state := @global loc lblock_loc val.
 
-(** Prophecies. The name of a prophecy is a positive number, which the
-    program holds as an integer. A step that resolves one is seen from
-    outside as the name with the two values it was resolved with. The
-    machine keeps the names it gave. *)
-Definition proph_id := positive.
+(** Prophecies. The program holds the name of a prophecy as the literal
+    [LitProph]. A step that resolves one is seen from outside as the name
+    with the two values it was resolved with. The machine keeps the names it
+    gave. *)
 Definition observation : Type := proph_id * (val * val).
 (* The coercion goes to the record of ORC11 and not to its name [state]: a
    coercion is found by the head of the type that is expected. *)
@@ -1319,11 +1328,11 @@ Module nopro_lang.
   | new_proph_step 𝓥 σ ps (p : proph_id)
       (Fresh : p ∉ ps)
     : proph_step (mkExpr NewProph 𝓥) (mkPState σ ps) []
-                 (mkExpr (Lit $ LitInt $ Z.pos p) 𝓥) (mkPState σ ({[p]} ∪ ps)) []
+                 (mkExpr (Lit $ LitProph p) 𝓥) (mkPState σ ({[p]} ∪ ps)) []
   | resolve_step e0 (p : proph_id) w v 𝓥 𝓥' σ σ' κ ps efs
       (MemStep : base_step (mkExpr e0 𝓥) σ κ (mkExpr (base.of_val v) 𝓥') σ' efs)
     : proph_step
-        (mkExpr (Resolve e0 (Lit $ LitInt $ Z.pos p) (base.of_val w)) 𝓥)
+        (mkExpr (Resolve e0 (Lit $ LitProph p) (base.of_val w)) 𝓥)
         (mkPState σ ps) [(p, (v, w))]
         (mkExpr (base.of_val v) 𝓥') (mkPState σ' ps) efs.
 
@@ -1346,9 +1355,7 @@ Module nopro_lang.
     inversion 1 as [| |e0 p w v 𝓥 𝓥' ????? MemStep EqE]; subst.
     - by eapply (base_ctx_step_val Ki (mkExpr e 𝓥e)).
     - destruct Ki; done.
-    - apply fmap_is_Some. simpl in *.
-      destruct Ki; try done; simplify_eq/=;
-        [by eexists|by rewrite base.to_of_val].
+    - destruct Ki; done.
   Qed.
 
   Lemma nopro_ectxi_lang_mixin :
@@ -1464,7 +1471,7 @@ Lemma resolve_reducible e (p : proph_id) w 𝓥 (ρ : pstate) :
   atomic_instr e →
   language.reducible (mkExpr e 𝓥) ρ →
   language.reducible
-    (mkExpr (Resolve e (Lit $ LitInt $ Z.pos p) (of_val w)) 𝓥) ρ.
+    (mkExpr (Resolve e (Lit $ LitProph p) (of_val w)) 𝓥) ρ.
 Proof.
   intros He Hred.
   apply (prim_base_reducible (mkExpr e 𝓥)) in Hred;
@@ -1474,23 +1481,23 @@ Proof.
     as (σ & σ' & ps & v & 𝓥' & κ0 & -> & -> & -> & -> & MemStep); [|done].
   eexists [(p, (v, w))], (mkExpr (of_val v) 𝓥'), (mkPState σ' ps), efs.
   apply (base_prim_step
-    (mkExpr (Resolve e (Lit $ LitInt $ Z.pos p) (of_val w)) 𝓥)).
+    (mkExpr (Resolve e (Lit $ LitProph p) (of_val w)) 𝓥)).
   by econstructor.
 Qed.
 
 Lemma resolve_prim_step e (p : proph_id) w 𝓥 (ρ : pstate) κ e2 (ρ2 : pstate) efs :
   language.prim_step
-    (mkExpr (Resolve e (Lit $ LitInt $ Z.pos p) (of_val w)) 𝓥) ρ κ e2 ρ2 efs →
+    (mkExpr (Resolve e (Lit $ LitProph p) (of_val w)) 𝓥) ρ κ e2 ρ2 efs →
   ∃ v 𝓥', κ = [(p, (v, w))] ∧ e2 = mkExpr (of_val v) 𝓥' ∧
     language.prim_step (mkExpr e 𝓥) ρ [] (mkExpr (of_val v) 𝓥') ρ2 efs.
 Proof.
   intros [K e1' e2' Heq1 Heq2 STEP].
   assert (K = []) as ->.
   { eapply (ectxi_language_sub_redexes_are_values
-      (mkExpr (Resolve e (Lit $ LitInt $ Z.pos p) (of_val w)) 𝓥)); [|done|].
+      (mkExpr (Resolve e (Lit $ LitProph p) (of_val w)) 𝓥)); [|done|].
     - intros Ki [e' ?] Hfill. apply/fmap_is_Some.
       inversion Hfill as [Hfill']; subst; clear Hfill.
-      destruct Ki; simplify_eq/=; [by eexists|by rewrite to_of_val].
+      by destruct Ki.
     - by eapply (val_base_stuck e1'). }
   simpl in *. subst e1' e2.
   inversion STEP as [?? κ0 ???? MemStep| |???? 𝓥0 𝓥' ????? MemStep]; subst.
