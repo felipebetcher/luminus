@@ -853,11 +853,14 @@ module std.prophecy
   reaches std.prelude silent
   reaches std.machine silent
   reaches std.ghost
+  reaches std.bytes
   bound Name = ghost.Name
-  item pub Prophecy extern after 1
-  item pub new extern after 2
-  item pub resolve extern after 3
-  item pub end extern after 4
+  bound Valid = bytes.Valid
+  bound to_bytes = bytes.to_bytes
+  item pub Prophecy extern after 2
+  item pub new extern after 3
+  item pub resolve extern after 4
+  item pub end extern after 5
 module std.threads
   path std/threads.lus
   state ok

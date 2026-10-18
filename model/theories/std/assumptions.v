@@ -2,7 +2,7 @@
     under the global context": no axiom, and nothing admitted. *)
 
 From luminus.std Require Import invariant atomic moves.
-From luminus.std Require ghost trade device bytes.
+From luminus.std Require ghost trade device effects bytes.
 From luminus.invariants Require Import world.
 
 (** The thread that runs. *)
@@ -100,9 +100,15 @@ Print Assumptions trade.trade_below.
 Print Assumptions trade.trade_depth.
 Print Assumptions trade.trade_local.
 
-(** The parts of a [Device]. *)
+(** A [Device]. *)
+Print Assumptions device.read.
+Print Assumptions device.write.
 Print Assumptions device.split_device.
 Print Assumptions device.join_device.
+
+(** The effects of [std/effects.lus]. *)
+Print Assumptions effects.puts_spec.
+Print Assumptions effects.exit_spec.
 
 (** The bytes of [std/bytes.lus]. *)
 Print Assumptions luminus.std.bytes.number.
@@ -122,3 +128,12 @@ Print Assumptions luminus.std.bytes.unpack_pack.
 Print Assumptions luminus.std.bytes.pack_unpack.
 Print Assumptions luminus.std.bytes.as_full_bytes.
 Print Assumptions luminus.std.bytes.as_value.
+Print Assumptions luminus.std.bytes.from_to_bytes.
+Print Assumptions luminus.std.bytes.as_bytes.
+Print Assumptions luminus.std.bytes.as_uninit.
+Print Assumptions luminus.std.bytes.as_uninit_false.
+Print Assumptions luminus.std.bytes.copy_bytes.
+Print Assumptions luminus.std.bytes.freeze_cells_spec.
+Print Assumptions luminus.std.bytes.freeze_bytes.
+Print Assumptions luminus.std.bytes.placed_at_bytes.
+Print Assumptions luminus.std.bytes.placed_at_value.

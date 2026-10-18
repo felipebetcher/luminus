@@ -159,16 +159,24 @@ Definition add_under : val :=
     unlock ["b"];;
     #0.
 
+(** The function of the second thread: its state is the address of the
+    block, and its result has no word. *)
+Definition add_state : val :=
+  λ: ["s"; "r"], let: "b" := !"s" in add_under ["b"];; #☠.
+
 (** Two threads add under the mutex. The first joins the second, takes the
     mutex, ends it, loads the cell with a load that is not atomic, and
-    frees the block of the flag and the cell. *)
+    frees the block of the flag and the cell. Where [spawn] refuses, the
+    first thread adds twice. *)
 Definition mutex_client : expr :=
   let: "b" := new [ #2] in
   "b" <- #0;;
   ("b" +ₗ #1) <- #0;;
-  let: "h" := spawn [add_under; "b"] in
+  let: "s" := new [ #1] in
+  "s" <- "b";;
+  let: "h" := spawn 1 0 [add_state; "s"] in
   add_under ["b"];;
-  join ["h"];;
+  (if: "h" = #0 then add_under ["b"] else join 1 0 ["h"; "s"]);;
   lock ["b"];;
   let: "x" := !("b" +ₗ #1) in
   delete [ #2; "b"];;
@@ -204,8 +212,29 @@ Section client.
 
   (** What the thread gives back with its result: its half of the stake and
       of the [Seen] of the flag. *)
-  Definition add_result n blk γ (w : val) : code :=
+  Definition add_result n blk γ (rs : list val) : code :=
     PSep (PStake n (DfracOwn (1/2))) (PAtom (TShare blk γ (1/2))).
+
+  Lemma add_state_spec n blk γ ls lr tid Φ :
+    fam n = Shared →
+    invariant n (mutex_inside blk γ (cell_ok (blk >> 1))) -∗
+    stake n (DfracOwn (1/2)) -∗ aseen blk γ (1/2) -∗
+    access (array any 1) ls (Init (words [ #blk])) 1 -∗
+    (stake n (DfracOwn (1/2)) -∗ aseen blk γ (1/2) -∗
+      access (array any 1) ls (Init (words [ #blk])) 1 -∗ Φ #☠) -∗
+    vlwp tid ⊤ (add_state [ #ls; #lr])%E Φ.
+  Proof.
+    iIntros (?) "#Hi Hs Hsh Hl HΦ". rewrite /add_state. vlwp_rec.
+    rewrite /words /=. iDestruct (as_cell with "Hl") as "Hl".
+    rewrite at_cell_0.
+    vlwp_bind (!_)%E. iApply vlwp_base; [done|].
+    wp_apply (read_one any with "Hl"); [done..|].
+    iIntros (w) "[%Hw Hl]". simpl in Hw. simplify_eq. vlwp_let.
+    vlwp_bind (add_under _).
+    iApply (add_under_spec with "Hi Hs Hsh"); [done|].
+    iIntros "Hs Hsh". vlwp_seq. iApply vlwp_value_into.
+    iApply ("HΦ" with "Hs Hsh"). iApply as_array. by rewrite at_cell_0.
+  Qed.
 
   Lemma mutex_client_spec tid : ⊢ vlwp tid ⊤ mutex_client (λ _, True).
   Proof.
@@ -232,19 +261,45 @@ Section client.
     iDestruct (aseen_cut _ _ (1/2) (1/2) with "[Hsh]") as "[Hsh1 Hsh2]".
     { by rewrite Qp.div_2. }
     iModIntro.
-    vlwp_bind (spawn _).
-    iApply (spawn_spec (stake n (DfracOwn (1/2)) ∗ aseen blk γ (1/2))%I
-              (add_result n blk γ) add_under #blk 0 with "[$Hs2 $Hsh2]");
-      [done| |].
-    { iIntros (tid' k) "[Hs Hsh] Hroot".
-      iApply (add_under_spec with "Hi Hs Hsh"); [done|].
-      iIntros "Hs Hsh". iFrame "Hroot". iFrame. }
-    iIntros (h) "Hh". vlwp_let.
+    (* The state: one word, the address of the block. *)
+    vlwp_bind (new _). iApply vlwp_base; [done|].
+    wp_apply (local_begin any with "[//]"); [done|]. iIntros (s) "[Hl _]".
+    vlwp_let.
+    vlwp_bind (_ <- _)%E. iApply vlwp_base; [done|].
+    wp_apply (store_one any _ _ _ _ #blk #blk with "[$Hl]"); [done..|].
+    iIntros "Hl". vlwp_seq.
+    iAssert (access (array any 1) s (Init (words [ #blk])) 1) with "[Hl]"
+      as "Hl".
+    { iApply as_array. by rewrite at_cell_0. }
+    vlwp_bind (spawn _ _ _).
+    iApply (spawn_spec True 1 0
+              (stake n (DfracOwn (1/2)) ∗ aseen blk γ (1/2))%I
+              (add_result n blk γ) add_state s [ #blk] 1 0
+              with "Hl [$Hs2 $Hsh2]"); [by iPureIntro|done| |].
+    { iIntros (tid' k ls lr) "[Hs Hsh] Hroot _ Hl Hr".
+      iDestruct (access_placed with "Hr") as %Hpr.
+      iApply (add_state_spec with "Hi Hs Hsh Hl"); [done|].
+      iIntros "Hs Hsh Hl". iFrame "Hroot". iSplit; [done|].
+      iSplitL "Hl"; [by iExists _|]. iExists []. iFrame.
+      rewrite /words /= array_nil. by iPureIntro. }
+    iIntros (w) "Hl Hw". iDestruct (access_placed with "Hl") as %Hps. vlwp_let.
     vlwp_bind (add_under _).
     iApply (add_under_spec with "Hi Hs1 Hsh1"); [done|].
     iIntros "Hs1 Hsh1". vlwp_seq.
-    vlwp_bind (join _). iApply (join_spec with "Hh").
-    iIntros (w) "[Hs2 Hsh2]". vlwp_seq.
+    iAssert (vlwp tid ⊤
+      (if: w = #0 then add_under [ #blk] else join 1 0 [of_val w; #s])%E
+      (λ _, stake n (DfracOwn (1/2)) ∗ aseen blk γ (1/2))%I)
+      with "[Hw]" as "Hw".
+    { iDestruct "Hw" as "[[-> [Hs2 Hsh2]]|(%h & -> & Hh)]".
+      - vlwp_op. vlwp_if.
+        iApply (add_under_spec with "Hi Hs2 Hsh2"); [done|].
+        iIntros "Hs2 Hsh2". iFrame.
+      - vlwp_bind (BinOp _ _ _). iApply vlwp_base; [done|]. wp_op. vlwp_if.
+        iApply (join_spec with "Hh []").
+        { iApply access_empty; [done|]. by eapply placed_at_array_0. }
+        iIntros (rs) "_ [Hs2 Hsh2]". iFrame. }
+    vlwp_bind (If _ _ _). iApply (vlwp_wand with "Hw").
+    iIntros (v) "[Hs2 Hsh2]". vlwp_seq.
     iAssert (stake n (DfracOwn 1)) with "[Hs1 Hs2]" as "Hs".
     { rewrite -(Qp.div_2 1) stake_split Qp.div_2. iFrame. }
     iDestruct (aseen_join _ _ (1/2) (1/2) with "[$Hsh1 $Hsh2]") as "Hsh".

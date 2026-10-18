@@ -1,0 +1,19 @@
+// A prophecy is resolved with a value whose bytes are all of it (lang.md
+// 4.9): what a run sees of the value is its bytes. An erased field is no byte,
+// and a proof may compute it from the prophecy itself, so `valid`, that the
+// bytes of the value are Valid at its type, fails where the type has one
+// (lang.md 3.5).
+
+(Name) = std.ghost;
+prophecy = std.prophecy;
+(Prophecy) = std.prophecy;
+
+pub tell = function (
+    seer: Name,
+    values: List((n: u64, k: Name)),
+    value: (n: u64, k: Name),
+    oracle: Prophecy(seer, values),
+) -> (rest: List((n: u64, k: Name)), oracle: Prophecy(seer, rest)) {
+    (rest = later) = prophecy.resolve(value);   //~ ERROR LUS3005
+    (rest = later)
+};

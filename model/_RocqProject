@@ -89,5 +89,6 @@ theories/std/atomic.v
 theories/std/ghost.v
 theories/std/trade.v
 theories/std/device.v
+theories/std/effects.v
 theories/std/bytes.v
 theories/std/assumptions.v
