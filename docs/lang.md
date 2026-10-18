@@ -6001,7 +6001,8 @@ a hypothesis does.
 **The search.** A candidate **answers** a request when it has the type
 former of the request and each argument that the request fixes is proved the
 same as its own: by conversion, and for an address, a `Nat`, an `Int` or a
-`Part` by 3.2 and 3.1. The arguments that the request leaves open are then
+`Part` by 3.2 and 3.1. Any other fixed argument, a content among them, is
+compared by conversion only. The arguments that the request leaves open are then
 found by unification with the candidate. An argument is **open** when it is
 a binder that the same call leaves out, or a `_` of the signature. The
 search ends in one of three ways:
@@ -6525,7 +6526,7 @@ built in, and are no declaration.
 | `as_bytes`, `as_full_bytes`, `as_value`, `as_uninit` | goes between the access to a cell and the access to its bytes. These four are of `bytes.lus` |
 | `freeze`, `thaw` | makes a `Frozen`, and reads through one |
 | `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen`, `placed` | states the five facts |
-| `offset_of_offset`, `cell_of_offset`, `offset_whole` | states the laws of addresses where it cuts (section 2.10). These three are erased functions |
+| `offset_of_offset`, `cell_of_offset` | states two laws of addresses where it cuts (section 2.10). These two are erased functions. The checker never states the third, `offset_whole`: a program calls it |
 
 `forget_at` is a definition, proved from the others: it cuts the access
 around the cell, forgets the cell, and mends the pieces. `apart_ranges` is

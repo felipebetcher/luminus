@@ -977,6 +977,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A request is answered where its statement stands.** "The same address" is a proof by 3.2 and 3.1 (3.2), and the tokens that one statement leaves are what the request of the next one sees. So such a goal is decided at that point, with the hypotheses in scope there, and not at the end of the definition.
 
+**A request compares only an address and numbers by 3.2; any other fixed argument by conversion.** An address, a `Nat`, an `Int` and a `Part` are where two spellings of one value are common, and 3.2 and 3.1 decide them. Rejected: every fixed argument by 3.2. Tried, it made a candidate that conversion answered "no" become "not known" wherever 3.2 waits on an unknown, so a request with one right candidate among others failed. It also made the check of the library about four times slower. The few `.Refl = same` it would remove are written by the program.
+
 **The requests that one candidate answers go first.** Steel does this: the candidates that are unique first, the ambiguous ones delayed.
 
 **An unknown of a binder that the same call leaves out is open, and any other is one that the statement fixes.** The first is found from the candidate that answers, and the request does not wait for it. The second is fixed by the rest of the statement, so the request waits for its end. A call bound in front of its statement is a statement of its own, so its requests end there.
