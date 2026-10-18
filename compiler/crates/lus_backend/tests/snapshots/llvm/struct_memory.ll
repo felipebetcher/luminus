@@ -50,14 +50,14 @@ b0:
   %t.0 = call ptr @malloc(i64 noundef 16)
   %v1 = freeze ptr %t.0
   %v2 = getelementptr inbounds i8, ptr %v1, i64 0
-  store i64 11, ptr %v2
+  store i64 11, ptr %v2, align 8
   %v4 = getelementptr inbounds i8, ptr %v1, i64 8
-  store i64 22, ptr %v4
+  store i64 22, ptr %v4, align 8
   %v6 = getelementptr inbounds i8, ptr %v1, i64 0
-  %v7 = load i64, ptr %v6
+  %v7 = load i64, ptr %v6, align 8
   call fastcc void @f.print_line(i64 noundef %v7)
   %v8 = getelementptr inbounds i8, ptr %v1, i64 8
-  %v9 = load i64, ptr %v8
+  %v9 = load i64, ptr %v8, align 8
   call fastcc void @f.print_line(i64 noundef %v9)
   call void @free(ptr noundef %v1)
   ret void

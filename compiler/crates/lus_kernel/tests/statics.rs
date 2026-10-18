@@ -201,6 +201,34 @@ fn rewrite(store: &mut TermStore, signature: &Signature, name: GlobalId, body: T
 
 /// The cell is read and written in `main` through the access bound at its
 /// start, a function takes that access and gives it back, and `main`
+/// Writes `token` for both sides of the equation that is the type of the
+/// field `same` of the one constructor of the former `name`, as a checker
+/// that was wrong would give it.
+fn mention_in_former(
+    store: &mut TermStore,
+    signature: &Signature,
+    name: GlobalId,
+    token: GlobalId,
+) {
+    let body = signature
+        .global(name)
+        .and_then(|decl| decl.body)
+        .expect("the former has a body");
+    let Some(Term::TypeCon(former)) = store.term(body) else {
+        panic!("the global is no former");
+    };
+    let ctor = signature.type_con(former).expect("the former").ctors[0];
+    let fields = signature.ctor(ctor).expect("the constructor").fields;
+    let same = store.telescope(fields).expect("the fields")[1].ty;
+    let Some(Term::App(head, args)) = store.term(same) else {
+        panic!("the field is no equation");
+    };
+    let of = store.terms(args)[0];
+    let token = store.add(Term::Global(token), Origin::CHECKER);
+    let args = store.add_terms(&[of, token, token]);
+    assert!(store.overwrite(same, Term::App(head, args), Origin::CHECKER));
+}
+
 /// leaves it at its `}`: nothing is refused.
 #[test]
 fn a_cell_used_through_its_access_is_accepted() {
@@ -439,4 +467,19 @@ fn an_access_outside_static_memory_is_not_left_by_main() {
         kernel_says_of(&text, &["LUS4001"], &|_, _, _| {}),
         vec![("main".to_string(), Why::Marks)]
     );
+}
+
+/// No type mentions the access either: it stands at the start of `main`
+/// and nowhere else (`lang.md` 4.2).
+#[test]
+fn the_access_mentioned_in_a_type_is_refused() {
+    let text = format!(
+        "{PROGRAM}\nSame = 0 type {{ Same(held: 0 Access(counter, 0), same: Eq(held, held)) }};\n"
+    );
+    assert_eq!(kernel_says_of(&text, &[], &|_, _, _| {}), Vec::new());
+    let refused = kernel_says_of(&text, &[], &|store, signature, find| {
+        let access = cell_of(signature, find("counter")).access;
+        mention_in_former(store, signature, find("Same"), access);
+    });
+    assert_eq!(refused, vec![("Same".to_string(), Why::Static)]);
 }

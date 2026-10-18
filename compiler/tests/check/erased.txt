@@ -55,6 +55,7 @@ std/prelude.lus
   int_mod: erased
   IntLe: erased
   IntLt: erased
+  magnitude_same: erased
   depth: erased
   Acc: erased
   acc_below: erased

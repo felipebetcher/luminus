@@ -1,0 +1,269 @@
+//! The judgments that look at the formation of a type, on programs written
+//! as source over the library of the repository: `depth` (`lang.md` 3.6),
+//! `Splits` (3.7), `Objective` (3.8), and whether a value holds a code
+//! address (2.5, rule 6 of 1.3). A `type` that holds itself at other
+//! parameters is read again there, and is `Self` only at all the same
+//! parameters.
+
+use lus_core::ids::Origin;
+use lus_elab::{DiskFiles, collect, load};
+use lus_kernel::class::{holds_code, open_binders};
+use lus_kernel::eval::{apply, eval, whnf};
+use lus_kernel::typing::Context;
+use lus_kernel::value::{Env, Value, ValueKind};
+use lus_kernel::{Kernel, Refusal, Why, depth, forms, objective};
+
+/// Elaborates `text` over the library of the repository, which the
+/// elaborator and the passes over the core accept, and gives `ask` a kernel
+/// over it with the definition `probe` opened: its parameters are the
+/// locals, and the type it gives is the type asked about.
+fn probing<T>(
+    name: &str,
+    text: &str,
+    ask: impl FnOnce(&mut Kernel, &Context, &Value) -> T + Send,
+) -> T
+where
+    T: Send,
+{
+    let repo = lus_testkit::repo_root();
+    let dir = std::env::temp_dir().join(format!("lus-formation-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    if let Err(error) = std::fs::create_dir_all(&dir) {
+        panic!("cannot make {}: {error}", dir.display());
+    }
+    let file = dir.join("main.lus");
+    if let Err(error) = std::fs::write(&file, text) {
+        panic!("cannot write {}: {error}", file.display());
+    }
+    let roots = vec![(
+        "std".to_string(),
+        repo.join("std").to_string_lossy().into_owned(),
+    )];
+    let inputs = vec![dir.to_string_lossy().into_owned()];
+    let answer = lus_testkit::with_big_stack(|| {
+        let mut session = load(&DiskFiles, &roots, &inputs);
+        collect(&mut session);
+        let mut run = lus_elab::elaborate(&session);
+        let mut said = session.diagnostics().to_vec();
+        said.extend(run.diagnostics().iter().cloned());
+        said.extend(lus_elab::passes::run(&mut run));
+        let said: Vec<String> = said
+            .iter()
+            .map(|diag| format!("{}: {}", diag.code, diag.message))
+            .collect();
+        assert!(said.is_empty(), "{}", said.join("\n"));
+        let ctx = run.ctx();
+        let cx = ctx.cx();
+        let Some(probe) = run
+            .definitions()
+            .iter()
+            .find(|defined| ctx.text_of(defined.name) == "probe")
+            .map(|defined| defined.global)
+        else {
+            panic!("no `probe` in the program");
+        };
+        let mut kernel = Kernel::new(cx.store(), cx.signature(), run.check_info());
+        let opened = (|| -> Result<(Context, Value), Refusal> {
+            let Some(decl) = cx.signature().global(probe).copied() else {
+                panic!("`probe` is not declared");
+            };
+            let Some(body) = decl.body else {
+                panic!("`probe` has no body");
+            };
+            let ty = eval(&mut kernel, &Env::new(), decl.ty)?;
+            let ty = whnf(&mut kernel, &ty)?;
+            let ValueKind::Pi(telescope, _, _) = ty.kind() else {
+                panic!("`probe` is no function");
+            };
+            let (locals, vars) = open_binders(&mut kernel, &Context::new(), telescope)?;
+            let fun = eval(&mut kernel, &Env::new(), body)?;
+            Ok((locals, apply(&mut kernel, &fun, vars, Origin::CHECKER)?))
+        })();
+        let (locals, ty) = opened.unwrap_or_else(|refusal| panic!("{refusal:?}"));
+        ask(&mut kernel, &locals, &ty)
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    answer
+}
+
+/// `Loop(b)` holds a `Pick(b)` and then a `Loop` at the other `b`. So
+/// `Loop(.No)` holds a `Unit`, and through `Self(.Yes)` what `Pick(.Yes)` is.
+fn looping(yes: &str, rest: &str) -> String {
+    format!(
+        "\
+(Host) = std.effects;
+Pick = function (b: Bool) -> tracked Type {{
+    match b {{
+        .Yes {{ {yes} }}
+        .No {{ Unit }}
+    }}
+}};
+Flip = function (b: Bool) -> Bool {{
+    match b {{
+        .Yes {{ .No }}
+        .No {{ .Yes }}
+    }}
+}};
+Loop = tracked type (b: Bool) {{
+    Here(x: Pick(b)),
+    Next(rest: Self(Flip(b))),
+}};
+{rest}"
+    )
+}
+
+/// The answer of `Objective` on the type `probe` gives in `text`.
+fn objective(name: &str, text: &str) -> Result<bool, Why> {
+    probing(name, text, |kernel, cx, ty| {
+        objective::objective(kernel, cx, ty, &[]).map_err(|refusal| refusal.why)
+    })
+}
+
+/// The answer of `Splits` on the type `probe` gives in `text`.
+fn splits(name: &str, text: &str) -> Result<bool, Why> {
+    probing(name, text, |kernel, cx, ty| {
+        forms::splits(kernel, cx, ty, &[]).map_err(|refusal| refusal.why)
+    })
+}
+
+/// Whether a value of the type `probe` gives in `text` holds a code
+/// address.
+fn code(name: &str, text: &str) -> Result<bool, Why> {
+    probing(name, text, |kernel, cx, ty| {
+        holds_code(kernel, cx, ty).map_err(|refusal| refusal.why)
+    })
+}
+
+/// The bounds of a `Mask` the type `probe` gives in `text` reaches, each a
+/// number, in order.
+fn reached(name: &str, text: &str) -> Result<Vec<u64>, Why> {
+    probing(name, text, |kernel, cx, ty| {
+        let bounds = depth::reaches(kernel, cx, ty).map_err(|refusal| refusal.why)?;
+        let mut numbers = Vec::new();
+        for (_, bound) in bounds {
+            let bound = whnf(kernel, &bound).map_err(|refusal| refusal.why)?;
+            let ValueKind::Nat(number) = bound.kind() else {
+                panic!("a bound that is no number: {bound:?}");
+            };
+            numbers.push(u64::try_from(number).unwrap_or(u64::MAX));
+        }
+        Ok(numbers)
+    })
+}
+
+const LOOP_OF_NO: &str = "probe = function (b: Bool) -> tracked Type { Loop(.No) };\n";
+
+#[test]
+fn objective_reads_a_type_that_holds_itself_at_other_parameters_there() {
+    // `Loop(.No)` holds `Loop(.Yes)`, which holds a `Host`: it is no
+    // `Self` (`lang.md` 3.7, 3.8).
+    let text = looping("Host", LOOP_OF_NO);
+    assert_eq!(objective("objective-host", &text), Ok(false));
+    // With a `Unit` there, `Loop(.Yes)` holds `Loop(.No)` again: that one
+    // is `Self`, and adds nothing.
+    let text = looping("Unit", LOOP_OF_NO);
+    assert_eq!(objective("objective-unit", &text), Ok(true));
+}
+
+#[test]
+fn splits_reads_a_type_that_holds_itself_at_other_parameters_there() {
+    let text = looping("Host", LOOP_OF_NO);
+    assert_eq!(splits("splits-host", &text), Ok(false));
+    let text = looping("Unit", LOOP_OF_NO);
+    assert_eq!(splits("splits-unit", &text), Ok(true));
+}
+
+#[test]
+fn a_type_holds_a_code_address_through_itself_at_other_parameters() {
+    // `Loop(.No)` holds a `Unit`, and through `Loop(.Yes)` a function that
+    // runs: a code address (`lang.md` 2.5, rule 6 of 1.3).
+    let text = looping("function (x: u64) -> u64", LOOP_OF_NO);
+    let text = text
+        .replace("tracked Type", "Type")
+        .replace("tracked type", "type");
+    assert_eq!(code("code-function", &text), Ok(true));
+    let text = looping("Unit", LOOP_OF_NO);
+    let text = text
+        .replace("tracked Type", "Type")
+        .replace("tracked type", "type");
+    assert_eq!(code("code-unit", &text), Ok(false));
+}
+
+#[test]
+fn a_match_met_again_is_read_again_at_what_it_takes_apart() {
+    // `Swap(.Succ(.Zero), Unit)` is `Host`. The `match` of `Swap(n, Unit)`
+    // meets itself again at `Swap(k, Host)`, which is no `Self`.
+    let text = "\
+(Host) = std.effects;
+Swap = function (n: Nat, T: tracked Type) -> tracked Type {
+    match n {
+        .Zero { T }
+        .Succ(k) { self(k, Host) }
+    }
+};
+probe = function (n: Nat) -> tracked Type { Swap(n, Unit) };
+";
+    assert_eq!(objective("match-again", text), Ok(false));
+    assert_eq!(splits("match-again-splits", text), Ok(false));
+}
+
+#[test]
+fn a_match_that_does_not_reduce_splits_when_each_branch_does() {
+    // `lang.md` 3.7.
+    let text = looping(
+        "Unit",
+        "probe = function (b: Bool) -> tracked Type { Pick(b) };\n",
+    );
+    assert_eq!(splits("match-units", &text), Ok(true));
+    let text = looping(
+        "Host",
+        "probe = function (b: Bool) -> tracked Type { Pick(b) };\n",
+    );
+    assert_eq!(splits("match-host", &text), Ok(false));
+}
+
+#[test]
+fn a_stake_a_device_and_a_seen_have_a_part_and_split() {
+    // `lang.md` 3.7: each has a part, and a `Host` has none.
+    let parted = "\
+(Host) = std.effects;
+(Ref) = std.memory;
+(Name) = std.ghost;
+(Stake) = std.invariant;
+(Device) = std.device;
+(Seen) = std.atomic;
+probe = function (name: Name, at: Ref(u64)) -> tracked Type {
+    (stake: Stake(name, 1), device: Device(at), seen: Seen(at, name, 1))
+};
+";
+    assert_eq!(splits("parted", parted), Ok(true));
+    let host = parted.replace("seen: Seen(at, name, 1)", "host: Host");
+    assert_eq!(splits("parted-host", &host), Ok(false));
+}
+
+/// `Far(n)` holds a `Trade` of bound `n` and a `Far` at `rest`.
+fn far(rest: &str) -> String {
+    format!(
+        "\
+(Trade) = std.trade;
+Far = tracked type (n: Nat) {{
+    Step(trade: Trade(Unit, Unit, n), other: Self({rest})),
+}};
+probe = function (n: Nat) -> tracked Type {{ Far(3) }};
+"
+    )
+}
+
+#[test]
+fn depth_reads_a_type_that_holds_itself_at_other_parameters_there() {
+    // `lang.md` 3.6: `Far(3)` reaches 3 and then 9, and `Far(9)` met
+    // again is `Self`.
+    assert_eq!(reached("far", &far("9")), Ok(vec![3, 9]));
+}
+
+#[test]
+fn a_reach_that_does_not_end_stops_at_the_limit_of_the_kernel() {
+    // `Far(3)` holds `Far(4)`, which holds `Far(5)`, and no two are the
+    // same: the walk is refused, never taken as done (`lang.md` 3.6).
+    assert_eq!(reached("far-on", &far(".Succ(n)")), Err(Why::Limit));
+}

@@ -160,11 +160,16 @@ Section cell.
     access int l (Init z) 1 ⊣⊢ l ↦ #z ∗ in_block l ∗ fill l 1 0%nat.
   Proof.
     rewrite /access /owned /=. iSplit.
-    - iIntros "[(%ws & Hl & %Hw) [Hf _]]". simplify_eq/=.
+    - iIntros "[_ [(%ws & Hl & %Hw) [Hf _]]]". simplify_eq/=.
       rewrite cells_singleton /cell /fills /= shift_lblock_0.
       iDestruct "Hl" as "[$ $]". iDestruct "Hf" as "[$ _]".
-    - iIntros "(Hl & Hb & Hf)". iSplitL "Hl Hb"; [|iSplitL].
-      + iExists [ #z]. rewrite cells_singleton /cell. by iFrame.
+    - iIntros "(Hl & #Hb & Hf)".
+      iDestruct (in_block_number with "Hb") as %[? ?].
+      iSplit.
+      { iPureIntro. rewrite /placed_at /aligned /fits_at /=.
+        split; [apply Z.mod_1_r|lia]. }
+      iSplitL "Hl"; [|iSplitL].
+      + iExists [ #z]. rewrite cells_singleton /cell. by iFrame "Hl Hb".
       + rewrite /fills /= shift_lblock_0. by iFrame.
       + by rewrite /towers /= /tower /=.
   Qed.
@@ -173,7 +178,7 @@ Section cell.
   Lemma access_word_cell A (f : A → val) `{!Inj (=) (=) f} l (a : A) :
     access (word A f) l (Init a) 1 ⊢ cell l 1 (f a).
   Proof.
-    iIntros "[(%ws & Hl & %Hw) _]". simplify_eq/=. by rewrite cells_singleton.
+    iIntros "[_ [(%ws & Hl & %Hw) _]]". simplify_eq/=. by rewrite cells_singleton.
   Qed.
 
   (** ** The parts of a [Seen] *)

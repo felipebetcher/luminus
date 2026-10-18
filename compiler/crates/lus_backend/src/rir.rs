@@ -662,6 +662,8 @@ pub struct FunctionFacts {
     pub total: bool,
     /// One entry for each parameter of the entry block.
     pub params: Vec<ParamFacts>,
+    /// What it gives back is one address, and never the null address.
+    pub nonnull_result: bool,
 }
 
 /// What a proof gave about one parameter.

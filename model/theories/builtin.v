@@ -22,17 +22,19 @@ Section builtin.
   Definition frame T l : vProp := block l (ty_size T) 1.
 
   (** The binder gives an address, the whole access to its empty cell, and
-      the frame mark. The first value is a write. *)
+      the frame mark. The first value is a write. The cell is at the
+      alignment of [T]. *)
   Lemma local_begin T tid E :
     ↑histN ⊆ E →
     {{{ True }}}
-      new [ #(ty_size T) ] @ tid; E
+      new_at (ty_align T) [ #(ty_size T) ] @ tid; E
     {{{ l, RET #l; access T l Uninit 1 ∗ frame T l }}}.
   Proof.
     iIntros (? Φ) "_ Post". iApply wp_fupd.
-    wp_apply (new_spec with "[//]"); [done|].
-    iIntros (l) "(Hl & Hf & Hg & Hb)".
-    iMod (cells_poison_access with "[$Hl $Hf $Hg]") as "Hl".
+    wp_apply (new_at_spec with "[//]"); [done|apply align_range|].
+    iIntros (l) "(%Hp & Hl & Hf & Hg & Hb)".
+    iMod (cells_poison_access with "[$Hl $Hf $Hg]") as "Hl";
+      [by apply placed_at_alloc|].
     iModIntro. iApply "Post". iFrame.
   Qed.
 
@@ -58,7 +60,7 @@ Section builtin.
   Lemma alloca T tid E (count : nat) :
     ↑histN ⊆ E →
     {{{ True }}}
-      new [ #(count * ty_size T)%nat ] @ tid; E
+      new_at (ty_align T) [ #(count * ty_size T)%nat ] @ tid; E
     {{{ l, RET #l;
         access (array T count) l (Init (replicate count Uninit)) 1 ∗
         frame (array T count) l }}}.
@@ -162,7 +164,8 @@ Section builtin.
       the erased fields, any part of it reads them, and only the whole
       changes them. It owns the cells of padding, which are empty. *)
   Definition shell Ts l (c : content (record Ts)) q : vProp :=
-    (record_top Ts l (shell_top Ts c) q ∗ pads (record_align Ts) 0 Ts l q 1)%I.
+    (⌜placed_at (record Ts) l⌝ ∗
+     record_top Ts l (shell_top Ts c) q ∗ pads (record_align Ts) 0 Ts l q 1)%I.
 
   Global Instance shell_timeless Ts l c q : Timeless (shell Ts l c q).
   Proof. apply _. Qed.
@@ -183,7 +186,7 @@ Section builtin.
     shell Ts l c1 q1 -∗ shell Ts l c2 q2 -∗ ⌜shell_top Ts c1 = shell_top Ts c2⌝.
   Proof.
     rewrite /shell /record_top -fields_heights_size. intros -> ?.
-    iIntros "[H1 _] [H2 _]".
+    iIntros "[_ [H1 _]] [_ [H2 _]]".
     destruct (fields_heights _ _ Ts) as [|h hs]; [simpl in *; lia|].
     rewrite !big_sepL_cons. iDestruct "H1" as "[H1 _]".
     iDestruct "H2" as "[H2 _]".
@@ -194,7 +197,7 @@ Section builtin.
   Lemma shell_update Ts l (c c' : content (record Ts)) :
     shell Ts l c 1 ⊢ |==> shell Ts l c' 1.
   Proof.
-    rewrite /shell /record_top. iIntros "[H $]".
+    rewrite /shell /record_top. iIntros "[$ [H $]]".
     destruct (record_fixed Ts); [done|].
     iApply big_sepL_bupd.
     iApply (big_sepL_impl with "H"). iIntros "!>" (i h _) "H".
@@ -218,16 +221,17 @@ Section builtin.
     by rewrite /= replicate_cons_app.
   Qed.
 
-  (** The access to a full record is its top and its fields with their
-      padding, bare. *)
+  (** The access to a full record is the facts of its address, its top,
+      and its fields with their padding, bare. *)
   Lemma record_tops Ts l (vs : fields Ts) q :
     access (record Ts) l (Init vs) q ⊣⊢
-    record_top Ts l (fields_top Ts vs) q ∗
+    ⌜placed_at (record Ts) l⌝ ∗ record_top Ts l (fields_top Ts vs) q ∗
     owned l q (fields_rep (record_align Ts) 0 Ts vs q)
       (fields_fill (record_align Ts) 0 Ts vs)
       (fields_ghost (record_align Ts) 0 Ts vs).
   Proof.
-    rewrite /access /owned /= /record_ghost /record_top.
+    rewrite /access. apply bi.sep_proper; [done|].
+    rewrite /owned /= /record_ghost /record_top.
     destruct (record_fixed Ts).
     { iSplit; [iIntros "$"|iIntros "[_ $]"]. }
     rewrite towers_tops. iSplit.
@@ -239,12 +243,13 @@ Section builtin.
 
   Lemma record_uninit_tops Ts l q :
     access (record Ts) l Uninit q ⊣⊢
-    record_top Ts l blank q ∗
+    ⌜placed_at (record Ts) l⌝ ∗ record_top Ts l blank q ∗
     owned l q (λ ws, ⌜length ws = fields_size (record_align Ts) 0 Ts⌝)%I
       (fields_empty (record_align Ts) 0 Ts)
       ((λ h, replicate h blank) <$> fields_heights (record_align Ts) 0 Ts).
   Proof.
-    rewrite /access /owned /= /record_heights /record_top.
+    rewrite /access. apply bi.sep_proper; [done|].
+    rewrite /owned /= /record_heights /record_top.
     destruct (record_fixed Ts).
     { iSplit; [iIntros "$"|iIntros "[_ $]"]. }
     rewrite blanks_S towers_tops blanks_heights.
@@ -262,15 +267,53 @@ Section builtin.
     l >> round_up o (ty_align T) >> ty_size T = l >> next o T.
   Proof. rewrite shift_lblock_assoc /next. f_equal; lia. Qed.
 
+  (** The facts of the address [l] of a record whose fields [Ts] start
+      from the offset [o]: it is above zero, [A] divides it and the
+      alignment of each field divides [A], and the record ends below
+      [2^64]. *)
+  Definition fields_placed (A o : nat) (Ts : list (type Σ)) l : Prop :=
+    (0 < addr l)%Z ∧ (Z.of_nat A | addr l)%Z ∧
+    Forall (λ T, (ty_align T | A)%nat) Ts ∧
+    (addr l + o + fields_size A o Ts < 2 ^ 64)%Z.
+
+  Lemma record_placed Ts l :
+    placed_at (record Ts) l → fields_placed (record_align Ts) 0 Ts l.
+  Proof.
+    intros [Hal Hf]. apply aligned_divide in Hal. destruct Hf as [H0 Hend].
+    split; [done|]. split; [done|]. split; [|simpl in *; lia].
+    apply Forall_forall. intros T HT.
+    apply (struct_align_divide (layout Ts) (ty_size T, ty_align T)).
+    - apply Forall_fmap, Forall_forall. intros ? _. apply ty_align_ok.
+    - by apply (list_elem_of_fmap_2 (λ T : type Σ, (ty_size T, ty_align T))).
+  Qed.
+
+  (** The first field is at an address that has the facts of its type,
+      and the rest of the fields start from the offset after it. *)
+  Lemma fields_placed_cons A o T Ts l :
+    fields_placed A o (T :: Ts) l →
+    placed_at T (l >> round_up o (ty_align T)) ∧ fields_placed A (next o T) Ts l.
+  Proof.
+    intros (H0 & HA & HTs & Hend). apply Forall_cons in HTs as [HT HTs].
+    pose proof (round_up_spec o (ty_align T)
+      (is_align_pos _ (ty_align_ok T))) as [Hr _].
+    simpl in Hend. rewrite /next /round_up in Hend |- *. split.
+    - rewrite /placed_at aligned_divide /fits_at addr_shift. split; [|lia].
+      apply Z.divide_add_r; [|by apply Nat2Z.divide].
+      etrans; [|exact HA]. by apply Nat2Z.divide.
+    - split; [done|]. split; [done|]. split; [done|]. lia.
+  Qed.
+
   Lemma fields_cut_from A o Ts l (vs : fields Ts) q :
+    fields_placed A o Ts l →
     owned (l >> o) q (fields_rep A o Ts vs q) (fields_fill A o Ts vs)
       (fields_ghost A o Ts vs) ⊣⊢
     pads A o Ts l q 1 ∗
     accesses Ts (struct_offsets o (layout Ts)) l (inits Ts vs) q.
   Proof.
-    revert o vs. induction Ts as [|T Ts IH]; intros o vs; simpl.
+    revert o vs. induction Ts as [|T Ts IH]; intros o vs Hpl; simpl.
     - iSplit; [by iIntros "$"|by iIntros "[$ _]"].
     - destruct vs as [v vs]. simpl.
+      destruct (fields_placed_cons _ _ _ _ _ Hpl) as [HT Hrest].
       set (p := pad o (ty_align T)).
       rewrite (owned_proper _ _ _ (λ ws, ∃ ws1 ws2, ⌜ws = ws1 ++ ws2⌝ ∗
         ⌜length ws1 = p⌝ ∗ (∃ ws3 ws4, ⌜ws2 = ws3 ++ ws4⌝ ∗
@@ -289,32 +332,34 @@ Section builtin.
         (fields_rep A (next o T) Ts vs q) _ _ _ _ (ty_size T));
         [|apply ty_rep_size|apply ty_fill_size
          |apply (content_ghost_size T (Init v))].
-      fold (next o T) (layout Ts). rewrite shift_pad shift_next IH.
+      fold (next o T) (layout Ts). rewrite shift_pad shift_next (IH _ _ Hrest).
       rewrite /access /=. iSplit.
-      + iIntros "[$ [$ [$ $]]]".
-      + iIntros "[[$ $] [$ $]]".
+      + iIntros "[$ [$ [$ $]]]". by iPureIntro.
+      + iIntros "[[$ $] [[_ $] $]]".
   Qed.
 
   Lemma fields_uninit_cut_from A o Ts l q :
+    fields_placed A o Ts l →
     owned (l >> o) q (λ ws, ⌜length ws = fields_size A o Ts⌝)%I
       (fields_empty A o Ts)
       ((λ h, replicate h blank) <$> fields_heights A o Ts) ⊣⊢
     pads A o Ts l q 1 ∗
     accesses Ts (struct_offsets o (layout Ts)) l (uninits Ts) q.
   Proof.
-    revert o. induction Ts as [|T Ts IH]; intros o; simpl.
+    revert o. induction Ts as [|T Ts IH]; intros o Hpl; simpl.
     - rewrite fmap_replicate /=. iSplit; [by iIntros "$"|by iIntros "[$ _]"].
-    - rewrite !fmap_app fmap_replicate /=.
+    - destruct (fields_placed_cons _ _ _ _ _ Hpl) as [HT Hrest].
+      rewrite !fmap_app fmap_replicate /=.
       set (p := pad o (ty_align T)).
       rewrite -Nat.add_assoc.
       rewrite uninit_split; [|by rewrite length_replicate
         |by rewrite length_replicate].
       rewrite uninit_split; [|apply ty_empty_size
         |by rewrite length_fmap ty_heights_size].
-      fold (next o T) (layout Ts). rewrite shift_pad shift_next IH.
+      fold (next o T) (layout Ts). rewrite shift_pad shift_next (IH _ Hrest).
       rewrite /access /=. iSplit.
-      + iIntros "[$ [$ [$ $]]]".
-      + iIntros "[[$ $] [$ $]]".
+      + iIntros "[$ [$ [$ $]]]". by iPureIntro.
+      + iIntros "[[$ $] [[_ $] $]]".
   Qed.
 
   (** The cut of a full record, and its mend at any part: the access to a
@@ -329,11 +374,10 @@ Section builtin.
     access (record Ts) l (Init vs) q ⊣⊢
     shell Ts l (Init vs) q ∗ accesses Ts os l (inits Ts vs) q.
   Proof.
-    intros ->. have Hc := fields_cut_from (record_align Ts) 0 Ts l vs q.
-    rewrite shift_lblock_0 in Hc. rewrite record_tops Hc.
-    rewrite /shell /=. iSplit.
-    - iIntros "[$ [$ $]]".
-    - iIntros "[[$ $] $]".
+    intros ->. rewrite record_tops /shell -!assoc. apply pure_sep_iff.
+    intros Hp. have Hc := fields_cut_from (record_align Ts) 0 Ts l vs q.
+    rewrite shift_lblock_0 in Hc. rewrite Hc; [|by apply record_placed].
+    done.
   Qed.
 
   (** An empty record is cut into its shell and empty fields, and mended
@@ -343,11 +387,10 @@ Section builtin.
     access (record Ts) l Uninit q ⊣⊢
     shell Ts l Uninit q ∗ accesses Ts os l (uninits Ts) q.
   Proof.
-    intros ->. have Hc := fields_uninit_cut_from (record_align Ts) 0 Ts l q.
-    rewrite shift_lblock_0 in Hc. rewrite record_uninit_tops Hc.
-    rewrite /shell /=. iSplit.
-    - iIntros "[$ [$ $]]".
-    - iIntros "[[$ $] $]".
+    intros ->. rewrite record_uninit_tops /shell -!assoc. apply pure_sep_iff.
+    intros Hp. have Hc := fields_uninit_cut_from (record_align Ts) 0 Ts l q.
+    rewrite shift_lblock_0 in Hc. rewrite Hc; [|by apply record_placed].
+    done.
   Qed.
 
   (** The mend at part 1: the whole shell, whatever content it had, and
@@ -413,44 +456,52 @@ Section builtin.
   (** * A token inside a content *)
 
   (** A field of a token with a part comes out of the cut at its part
-      scaled by the part of the cell, at any part of the cell. [Stake] and
-      [Device] are read as such a family, as [Access] and [Alloc] are. *)
+      scaled by the part of the cell, at any part of the cell, with the
+      facts of the address of the field. [Stake] and [Device] are read as
+      such a family, as [Access] and [Alloc] are. *)
   Lemma token_out (P : Qp → vProp) `{!∀ q, Timeless (P q)} `{!Joins P} p l q :
-    access (token P p) l (Init ()) q ⊣⊢ P (q * p)%Qp.
+    access (token P p) l (Init ()) q ⊣⊢
+    ⌜placed_at (token P p) l⌝ ∗ P (q * p)%Qp.
   Proof.
-    rewrite /access /owned /= fills_nil towers_nil. iSplit.
+    rewrite /access. apply bi.sep_proper; [done|].
+    rewrite /owned /= fills_nil towers_nil. iSplit.
     - iIntros "[(%ws & _ & _ & $) _]".
     - iIntros "H". iSplit; [|done]. iExists []. rewrite cells_nil. by iFrame.
   Qed.
 
   (** An [Access] inside a content. *)
   Lemma access_token_out T l' (c : content T) p l q :
-    access (access_token T l' c p) l (Init ()) q ⊣⊢ access T l' c (q * p).
+    access (access_token T l' c p) l (Init ()) q ⊣⊢
+    ⌜placed_at (access_token T l' c p) l⌝ ∗ access T l' c (q * p).
   Proof. apply token_out. Qed.
 
   (** An [Alloc] inside a content. *)
   Lemma alloc_token_out T l' p l q :
-    access (alloc_token T l' p) l (Init ()) q ⊣⊢ alloc T l' (q * p).
+    access (alloc_token T l' p) l (Init ()) q ⊣⊢
+    ⌜placed_at (alloc_token T l' p) l⌝ ∗ alloc T l' (q * p).
   Proof. apply token_out. Qed.
 
   (** A token with no part comes out as itself, and only when the access
       is whole: below 1 there is no such access. *)
   Lemma whole_token_out (P : vProp) `{!Timeless P} l q :
-    access (whole_token P) l (Init ()) q ⊣⊢ ⌜(1 ≤ q)%Qp⌝ ∗ P.
+    access (whole_token P) l (Init ()) q ⊣⊢
+    ⌜placed_at (whole_token P) l⌝ ∗ ⌜(1 ≤ q)%Qp⌝ ∗ P.
   Proof.
-    rewrite /access /owned /= fills_nil towers_nil. iSplit.
+    rewrite /access. apply bi.sep_proper; [done|].
+    rewrite /owned /= fills_nil towers_nil. iSplit.
     - iIntros "[(%ws & _ & _ & $) _]".
     - iIntros "H". iSplit; [|done]. iExists []. rewrite cells_nil. by iFrame.
   Qed.
 
   (** The tokens a record holds come out at its cut: the access to a field
-      that is a token is the token. A token with a part comes out at its
-      part scaled by the part of the record, at any part. *)
+      that is a token is the token, with the facts of the address of the
+      field, which the facts of the record give. A token with a part comes
+      out at its part scaled by the part of the record, at any part. *)
   Lemma accesses_token (P : Qp → vProp) `{!∀ q, Timeless (P q)} `{!Joins P}
       p Ts o os l (cs : contents Ts) q :
     accesses (token P p :: Ts) (o :: os) l
       (@Init _ _ (token P p) (), cs) q ⊣⊢
-    P (q * p)%Qp ∗ accesses Ts os l cs q.
+    (⌜placed_at (token P p) (l >> o)⌝ ∗ P (q * p)%Qp) ∗ accesses Ts os l cs q.
   Proof. by rewrite /= token_out. Qed.
 
   (** A token with no part comes out as itself, and the record is whole. *)
@@ -458,19 +509,21 @@ Section builtin.
       Ts o os l (cs : contents Ts) q :
     accesses (whole_token P :: Ts) (o :: os) l
       (@Init _ _ (whole_token P) (), cs) q ⊣⊢
-    (⌜(1 ≤ q)%Qp⌝ ∗ P) ∗ accesses Ts os l cs q.
+    (⌜placed_at (whole_token P) (l >> o)⌝ ∗ ⌜(1 ≤ q)%Qp⌝ ∗ P) ∗
+    accesses Ts os l cs q.
   Proof. by rewrite /= whole_token_out. Qed.
 
-  (** An erased field gives nothing at the cut: the shell keeps it. *)
+  (** An erased field gives nothing at the cut but the facts of its
+      address: the shell keeps it. *)
   Lemma accesses_erased (A : Type) (f : A → erasure) `{!Inj (=) (=) f}
       Ts o os l (a : A) (cs : contents Ts) q :
     accesses (erased A f :: Ts) (o :: os) l
       (@Init _ _ (erased A f) a, cs) q ⊣⊢
-    accesses Ts os l cs q.
+    ⌜placed_at (erased A f) (l >> o)⌝ ∗ accesses Ts os l cs q.
   Proof.
-    rewrite /=. iSplit; [iIntros "[_ $]"|]. iIntros "$".
-    rewrite /access /owned /= fills_nil towers_nil. iSplit; [|done].
-    iExists []. by rewrite cells_nil.
+    rewrite /=. iSplit; [iIntros "[[$ _] $]"|]. iIntros "[% $]".
+    rewrite /access /owned /= fills_nil towers_nil. iSplit; [done|].
+    iSplit; [|done]. iExists []. by rewrite cells_nil.
   Qed.
 
   (** A content that holds a token with no part is in no access below
@@ -478,7 +531,7 @@ Section builtin.
   Lemma whole_token_not_below (P : vProp) `{!Timeless P} l q :
     (q < 1)%Qp → access (whole_token P) l (Init ()) q ⊢ False.
   Proof.
-    rewrite whole_token_out. iIntros (Hq) "[%Hle _]".
+    rewrite whole_token_out. iIntros (Hq) "[_ [%Hle _]]".
     by apply Qp.lt_nge in Hq.
   Qed.
 

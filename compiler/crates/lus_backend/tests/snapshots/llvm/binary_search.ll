@@ -61,7 +61,7 @@ b2:
   %v9 = lshr i64 %v7, 1
   %v10 = add nuw i64 %v4, %v9
   %v11 = getelementptr inbounds [8 x i8], ptr %v0, i64 %v10
-  %v12 = load i64, ptr %v11
+  %v12 = load i64, ptr %v11, align 8
   %v13 = icmp ne i64 %v12, %v1
   br i1 %v13, label %b5, label %b4
 b3:
@@ -113,7 +113,7 @@ b1:
   br i1 %v8, label %b3, label %b2
 b2:
   %v9 = getelementptr inbounds [8 x i8], ptr %v3, i64 %v6
-  store i64 %v7, ptr %v9
+  store i64 %v7, ptr %v9, align 8
   %v11 = add nuw i64 %v6, 1
   %v13 = add nuw i64 %v7, 7
   br label %b1

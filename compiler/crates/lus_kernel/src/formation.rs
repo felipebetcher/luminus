@@ -1,0 +1,469 @@
+//! The walk over the formation of a type that four judgments share: `depth`
+//! (`lang.md` 3.6), `Splits` (3.7), `Objective` (3.8), and whether a value
+//! of a type holds a code address (2.5, rule 6 of 1.3). Each reads a type the
+//! same way, and differs only in which fields count, the declared types it
+//! names, a function type, a frame mark, and what it reads where its rules
+//! do not decide. Those are the tables below the walk.
+//!
+//! The walk asks whether a type is clear of what the judgment looks for, and
+//! a type is clear when each of its parts is: it is objective, it splits, or
+//! it holds no code address. `depth` finds every part clear and lists the
+//! bounds it meets on the way, in the order of the type.
+//!
+//! A `type` met again inside its own walk is `Self` only at the same former
+//! and all the same parameters, the value parameters included, compared by
+//! conversion. There it adds nothing, as 3.6 and 3.7 say. At other
+//! parameters it is read again where the field stands. A `match` that does
+//! not reduce, met again, is read by the same rule: what it gives depends on
+//! what it takes apart. A reach that does not end stops at `MAX_OPEN`, a
+//! limit of the compiler (3.6), which is a refusal.
+
+use lus_core::check::Kind;
+use lus_core::ids::{Class, GlobalId, MatchId, Origin, TypeConId};
+use lus_core::signature::GlobalKind;
+use lus_core::term::Written;
+
+use crate::class::{self, Class4};
+use crate::conv::conv;
+use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf};
+use crate::typing::{Context, Local};
+use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
+use crate::{Kernel, Refusal, Why, forms, objective};
+
+/// How many instances of one former, or of one `match` that does not
+/// reduce, the walk holds open at once. One more is refused with
+/// `Why::Limit`: a reach that grows a parameter at each step never meets
+/// `Self`, and 3.6 lets the compiler stop it. Every instance met is compared
+/// with each open one of its head, so the limit also bounds that work.
+const MAX_OPEN: usize = 64;
+
+/// The head of an instance the walk holds open.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Head {
+    Former(TypeConId),
+    Match(MatchId),
+}
+
+/// A judgment that looks at a type.
+#[derive(Clone, Copy)]
+pub(crate) enum Judgment<'f> {
+    /// `Objective` (3.8), with the facts the hole reads.
+    Objective(&'f [Value]),
+    /// `Splits` (3.7), with the facts the hole reads.
+    Splits(&'f [Value]),
+    /// That a value of the type holds no code address (2.5, rule 6 of 1.3).
+    NoCode,
+    /// `depth` (3.6).
+    Depth,
+}
+
+/// One walk: the judgment, and the bounds `depth` met.
+pub(crate) struct Walk<'f> {
+    judgment: Judgment<'f>,
+    pub(crate) bounds: Vec<(Context, Value)>,
+    /// What is being read, the outermost first: each former at the
+    /// parameters that make `Self`, and each `match` that does not reduce.
+    reading: Vec<(Head, Value)>,
+}
+
+impl<'f> Walk<'f> {
+    pub(crate) fn new(judgment: Judgment<'f>) -> Self {
+        Walk {
+            judgment,
+            bounds: Vec::new(),
+            reading: Vec::new(),
+        }
+    }
+
+    /// True when the type `ty`, under the locals of `cx`, is clear, one
+    /// step deeper: a type nested past the kernel's depth is `Why::Limit`.
+    pub(crate) fn read(
+        &mut self,
+        kernel: &mut Kernel,
+        cx: &Context,
+        ty: &Value,
+    ) -> Result<bool, Refusal> {
+        enter(kernel, Origin::CHECKER)?;
+        let found = self.read_type(kernel, cx, ty);
+        leave(kernel);
+        found
+    }
+
+    fn read_type(
+        &mut self,
+        kernel: &mut Kernel,
+        cx: &Context,
+        ty: &Value,
+    ) -> Result<bool, Refusal> {
+        let normal = whnf(kernel, ty)?;
+        // A `match` that does not reduce is clear when each of its branches
+        // is.
+        if let Some((id, bodies)) = class::waiting_match(kernel, cx, &normal)? {
+            let head = Head::Match(id);
+            return self.again(kernel, cx, head, normal.clone(), |walk, kernel| {
+                for (inner, body) in &bodies {
+                    if !walk.read(kernel, inner, body)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            });
+        }
+        let array = kernel.signature.builtins().array;
+        match normal.kind() {
+            ValueKind::Array(elem, _) => self.read(kernel, cx, elem),
+            ValueKind::Global(id, spine) if Some(*id) == array => match spine.as_slice() {
+                [Elim::App(args)] if args.len() == 2 => self.read(kernel, cx, &args[0]),
+                _ => self.open(kernel, cx, ty, &normal),
+            },
+            ValueKind::Global(id, spine)
+                if spine.iter().all(|elim| matches!(elim, Elim::App(_)))
+                    && kernel.signature.global(*id).map(|decl| decl.kind)
+                        == Some(GlobalKind::Extern) =>
+            {
+                match self.declared(kernel, cx, &normal, *id, spine)? {
+                    Some(answer) => Ok(answer),
+                    None => self.open(kernel, cx, ty, &normal),
+                }
+            }
+            // A type never exists at runtime: it holds no token, no code
+            // and no `Mask` (`lang.md` 1.3, rule 3).
+            ValueKind::Sort(..) => Ok(true),
+            // A frame mark is a token with no part, of one frame of one
+            // thread, and not in the program (`lang.md` 2.10).
+            ValueKind::Frame(_) => Ok(matches!(self.judgment, Judgment::NoCode | Judgment::Depth)),
+            ValueKind::Pi(telescope, closure, _) => {
+                self.function(kernel, cx, &normal, telescope, closure)
+            }
+            ValueKind::TupleTy(telescope, whole) => {
+                Ok(self.fields(kernel, cx, telescope, *whole)?.is_some())
+            }
+            // A `type` is clear when the type of every field that counts of
+            // every constructor is, `Self` counting as one that is.
+            ValueKind::TypeCon(id, args) => {
+                let store = kernel.store;
+                let Some(decl) = kernel.signature.type_con(*id) else {
+                    return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+                };
+                let (whole, ctors) = (decl.class, decl.ctors.clone());
+                let count = store.telescope_len(decl.params) as usize;
+                let arity = count + store.telescope_len(decl.indices) as usize;
+                let Some(params) = args.get(..count).filter(|_| args.len() == arity) else {
+                    return self.open(kernel, cx, ty, &normal);
+                };
+                let key = Value::new(ValueKind::TypeCon(*id, params.to_vec()));
+                let env = Env::new().extend(params);
+                self.again(kernel, cx, Head::Former(*id), key, |walk, kernel| {
+                    for ctor in ctors {
+                        let Some(fields) = kernel.signature.ctor(ctor).map(|decl| decl.fields)
+                        else {
+                            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+                        };
+                        let telescope = Telescope::of_term(env.clone(), fields);
+                        if walk.fields(kernel, cx, &telescope, whole)?.is_none() {
+                            return Ok(false);
+                        }
+                    }
+                    Ok(true)
+                })
+            }
+            _ => self.open(kernel, cx, ty, &normal),
+        }
+    }
+
+    /// Reads the fields of a telescope that count, each under the fields
+    /// before it. It gives the context under every field and the variables
+    /// that stand for them, or `None` when a field is not clear.
+    fn fields(
+        &mut self,
+        kernel: &mut Kernel,
+        cx: &Context,
+        telescope: &Telescope,
+        whole: Option<Class>,
+    ) -> Result<Option<(Context, Vec<Value>)>, Refusal> {
+        let list = binders(kernel, telescope, Origin::CHECKER)?;
+        let mut inner = cx.clone();
+        let mut vars = Vec::with_capacity(list.len());
+        for binder in &list {
+            let ty = binder_type(kernel, telescope, binder, &vars)?;
+            if self.counts(binder.written, whole) && !self.read(kernel, &inner, &ty)? {
+                return Ok(None);
+            }
+            vars.push(Value::var(inner.depth()));
+            inner = inner.push(Local {
+                ty,
+                definition: None,
+            });
+        }
+        Ok(Some((inner, vars)))
+    }
+
+    /// Reads what `key`, of head `head`, gives by `read`, unless `key` is
+    /// being read already and converts with what it is now: then it is
+    /// `Self`, and adds nothing.
+    fn again(
+        &mut self,
+        kernel: &mut Kernel,
+        cx: &Context,
+        head: Head,
+        key: Value,
+        read: impl FnOnce(&mut Self, &mut Kernel) -> Result<bool, Refusal>,
+    ) -> Result<bool, Refusal> {
+        let mut open = 0;
+        for (held_head, held) in &self.reading {
+            if *held_head != head {
+                continue;
+            }
+            if conv(kernel, cx.depth(), held, &key)? {
+                return Ok(true);
+            }
+            open += 1;
+        }
+        if open >= MAX_OPEN {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Limit));
+        }
+        self.reading.push((head, key));
+        let answer = read(self, kernel);
+        self.reading.pop();
+        answer
+    }
+
+    // ---- the tables ------------------------------------------------------------------
+
+    /// True when a field written `written`, in a whole whose class is
+    /// written `whole`, counts.
+    fn counts(&self, written: Written, whole: Option<Class>) -> bool {
+        match self.judgment {
+            // Every field, the erased ones included: a fact held in a
+            // content is part of it (3.8).
+            Judgment::Objective(_) | Judgment::Depth => true,
+            // A field written `0` is only mentioned, and holds no token.
+            Judgment::Splits(_) => written != Written::Ghost,
+            // The fields in the program only.
+            Judgment::NoCode => {
+                !matches!(written, Written::Ghost | Written::Tracked)
+                    && !matches!(whole, Some(Class::Zero | Class::Tracked))
+            }
+        }
+    }
+
+    /// An applied declared type or former, `id` with its arguments `spine`.
+    /// `None` where the rules do not decide it.
+    fn declared(
+        &mut self,
+        kernel: &mut Kernel,
+        cx: &Context,
+        normal: &Value,
+        id: GlobalId,
+        spine: &[Elim],
+    ) -> Result<Option<bool>, Refusal> {
+        let builtins = *kernel.signature.builtins();
+        let args = match spine {
+            [Elim::App(args)] => args.as_slice(),
+            _ => &[],
+        };
+        let by_class: fn(Class4) -> Option<bool> = match self.judgment {
+            // `At` is objective whatever it holds, a type the list names as
+            // the list says, and any other by its class.
+            Judgment::Objective(_) => {
+                if Some(id) == builtins.at {
+                    return Ok(Some(true));
+                }
+                if let Some(answer) = kernel.signature.objective_by_name(id) {
+                    return Ok(Some(answer));
+                }
+                |class| match class {
+                    Class4::Many | Class4::Zero => Some(true),
+                    Class4::One | Class4::Tracked => Some(false),
+                    Class4::Unknown | Class4::Absent | Class4::Once => None,
+                }
+            }
+            // An `Access` to a cell of `U` has a part, and its content is
+            // split with it. An `Alloc`, a `Stake`, a `Device` and a `Seen`
+            // have a part. Any other declared type of class `tracked` has
+            // none, and one of class `*`, `1` or `0` holds no token.
+            Judgment::Splits(_) => {
+                if Some(id) == builtins.access {
+                    return match args.first() {
+                        Some(of) => self.read(kernel, cx, of).map(Some),
+                        None => Ok(None),
+                    };
+                }
+                let parted = [
+                    builtins.alloc,
+                    builtins.stake,
+                    builtins.device,
+                    builtins.seen,
+                ];
+                if parted.contains(&Some(id)) {
+                    return Ok(Some(true));
+                }
+                |class| match class {
+                    Class4::Many | Class4::One | Class4::Zero => Some(true),
+                    Class4::Tracked => Some(false),
+                    Class4::Unknown | Class4::Absent | Class4::Once => None,
+                }
+            }
+            // A declared type holds no code address.
+            Judgment::NoCode => return Ok(Some(true)),
+            Judgment::Depth => return self.reached(kernel, cx, id, spine).map(|()| Some(true)),
+        };
+        Ok(by_class(class::class_of(kernel, cx, normal)?))
+    }
+
+    /// What a declared type or former reaches: a `Mask` its bound, a
+    /// `Trade` what `Give` and `Get` reach and then its bound, an
+    /// `Invariant` nothing. Any other reaches what its parameters that are
+    /// types reach, in order.
+    fn reached(
+        &mut self,
+        kernel: &mut Kernel,
+        cx: &Context,
+        id: GlobalId,
+        spine: &[Elim],
+    ) -> Result<(), Refusal> {
+        let builtins = *kernel.signature.builtins();
+        match spine {
+            _ if Some(id) == builtins.invariant => return Ok(()),
+            [Elim::App(args)] if Some(id) == builtins.mask => {
+                if let [_, bound] = args.as_slice() {
+                    self.bounds.push((cx.clone(), bound.clone()));
+                }
+                return Ok(());
+            }
+            [Elim::App(args)] if Some(id) == builtins.trade => {
+                if let [give, get, bound] = args.as_slice() {
+                    self.read(kernel, cx, give)?;
+                    self.read(kernel, cx, get)?;
+                    self.bounds.push((cx.clone(), bound.clone()));
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
+        let Some(decl) = kernel.signature.global(id).copied() else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        let mut ty = eval(kernel, &Env::new(), decl.ty)?;
+        for elim in spine {
+            let normal = whnf(kernel, &ty)?;
+            let (Elim::App(args), ValueKind::Pi(telescope, closure, _)) = (elim, normal.kind())
+            else {
+                break;
+            };
+            let list = binders(kernel, telescope, Origin::CHECKER)?;
+            for (number, (binder, arg)) in list.iter().zip(args).enumerate() {
+                let before = args.get(..number).unwrap_or(&[]);
+                let param = binder_type(kernel, telescope, binder, before)?;
+                self.parameter(kernel, cx, &param, arg)?;
+            }
+            ty = open(kernel, closure, args, Origin::CHECKER)?;
+        }
+        Ok(())
+    }
+
+    /// A parameter of a declared former, of type `param`, given `arg`. A
+    /// type is read as it is, and a family of types under its binders. A
+    /// parameter that is a value reaches nothing.
+    fn parameter(
+        &mut self,
+        kernel: &mut Kernel,
+        cx: &Context,
+        param: &Value,
+        arg: &Value,
+    ) -> Result<(), Refusal> {
+        let normal = whnf(kernel, param)?;
+        match normal.kind() {
+            ValueKind::Sort(..) => self.read(kernel, cx, arg).map(|_| ()),
+            ValueKind::Pi(telescope, closure, _) => {
+                let (inner, vars) = class::open_binders(kernel, cx, telescope)?;
+                let result = open(kernel, closure, &vars, Origin::CHECKER)?;
+                let member = eval::apply(kernel, arg, vars, Origin::CHECKER)?;
+                enter(kernel, Origin::CHECKER)?;
+                let done = self.parameter(kernel, &inner, &result, &member);
+                leave(kernel);
+                done
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// A function type, `normal`.
+    fn function(
+        &mut self,
+        kernel: &mut Kernel,
+        cx: &Context,
+        normal: &Value,
+        telescope: &Telescope,
+        closure: &Closure,
+    ) -> Result<bool, Refusal> {
+        match self.judgment {
+            // A function type holds no token.
+            Judgment::Objective(_) | Judgment::Splits(_) => Ok(true),
+            // A function value that runs is a code address; an erased or a
+            // tracked one is nothing of the program (2.5).
+            Judgment::NoCode => {
+                Ok(class::kind_of_function(kernel, cx, normal)? != Some(Kind::Runs))
+            }
+            // One that is erased or tracked reaches what the types of its
+            // binders and its result reach.
+            Judgment::Depth => {
+                if class::class_of(kernel, cx, normal)? == Class4::Zero
+                    && let Some((inner, vars)) = self.fields(kernel, cx, telescope, None)?
+                {
+                    let result = open(kernel, closure, &vars, Origin::CHECKER)?;
+                    self.read(kernel, &inner, &result)?;
+                }
+                Ok(true)
+            }
+        }
+    }
+
+    /// What the rules do not decide: a variable, an application of one, a
+    /// call that does not reduce. `ty` is the type as it stands and
+    /// `normal` its weak head normal form.
+    fn open(
+        &mut self,
+        kernel: &mut Kernel,
+        cx: &Context,
+        ty: &Value,
+        normal: &Value,
+    ) -> Result<bool, Refusal> {
+        type Said = fn(&mut Kernel, &Value) -> Result<Option<Value>, Refusal>;
+        let (known, said): (&[Value], Said) = match self.judgment {
+            Judgment::Objective(known) => (known, objective::objective_of),
+            // A type variable `T: * Type` or `T: 0 Type` holds no token.
+            Judgment::Splits(known) => {
+                if matches!(normal.kind(), ValueKind::Var(..))
+                    && matches!(
+                        class::class_of(kernel, cx, normal)?,
+                        Class4::Many | Class4::Zero
+                    )
+                {
+                    return Ok(true);
+                }
+                (known, forms::splits_of)
+            }
+            // A type variable holds no code address.
+            Judgment::NoCode => return Ok(true),
+            // Nothing computes it: its depth is an atom of 3.1.
+            Judgment::Depth => {
+                if let Some(depth) = kernel.signature.builtins().depth {
+                    let atom = Elim::App(vec![normal.clone()]);
+                    let atom = Value::new(ValueKind::Global(depth, vec![atom]));
+                    self.bounds.push((cx.clone(), atom));
+                }
+                return Ok(true);
+            }
+        };
+        // A fact in scope says it of that very type.
+        for fact in known {
+            if let Some(of) = said(kernel, fact)?
+                && (conv(kernel, cx.depth(), &of, ty)? || conv(kernel, cx.depth(), &of, normal)?)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}

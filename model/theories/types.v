@@ -104,6 +104,24 @@ Proof.
   by intros ? [= <-].
 Qed.
 
+(** Each byte that [obs1] defines is defined the same in [obs2]. *)
+Definition bytes_below (obs1 obs2 : list (option byte)) : Prop :=
+  Forall2 (λ o1 o2, ∀ b, o1 = Some b → o2 = Some b) obs1 obs2.
+
+Lemma bytes_below_some (bs1 bs2 : list byte) :
+  bytes_below (Some <$> bs1) (Some <$> bs2) → bs1 = bs2.
+Proof.
+  revert bs2. induction bs1 as [|b1 bs1 IH]; intros [|b2 bs2] H;
+    inversion H as [|?? ?? Hb Hbs]; subst; [done|].
+  specialize (Hb b1 eq_refl). simplify_eq. f_equal. by apply IH.
+Qed.
+
+Lemma bytes_below_app obs1 obs2 obs1' obs2' :
+  length obs1 = length obs1' →
+  bytes_below (obs1 ++ obs2) (obs1' ++ obs2') →
+  bytes_below obs1 obs1' ∧ bytes_below obs2 obs2'.
+Proof. apply Forall2_app_inv. Qed.
+
 Lemma byte_mark_some (bs : list byte) :
   byte_mark <$> (Some <$> bs) = replicate (length bs) 0%nat.
 Proof. induction bs as [|b bs IH]; [done|]. by rewrite !fmap_cons IH. Qed.
@@ -301,7 +319,11 @@ Section types.
       Three laws. No value marks its cells as an empty content does, or as
       an empty array around it does. A value is known from its words, its
       tokens, its marks and its erased part. Two parts of the tokens of a
-      value join. *)
+      value join.
+
+      The words of any value hold the bytes it defines. A filled value of a
+      type that keeps no erased level, and that is fixed where it takes no
+      cell, is known from the bytes it defines. *)
   Record type := Ty {
     ty_car : Type;
     ty_size : nat;
@@ -315,6 +337,8 @@ Section types.
     ty_bytes : ty_car → list (option byte);
     ty_filled : ty_car → Prop;
     ty_fixed : bool;
+    ty_wf : ty_car → Prop;
+    ty_decode : list val → option ty_car;
     ty_rep_size v q ws : ty_rep v q ws ⊢ ⌜length ws = ty_size⌝;
     ty_fill_size v q ws : ty_rep v q ws ⊢ ⌜length (ty_fill v) = ty_size⌝;
     ty_empty_size : length ty_empty = ty_size;
@@ -331,16 +355,35 @@ Section types.
     ty_join v p q ws : ty_rep v p ws -∗ ty_rep v q ws -∗ ty_rep v (p + q) ws;
     ty_align_ok : is_align ty_align;
     ty_align_size : (ty_align | ty_size)%nat;
-    ty_bytes_size v q ws : ty_rep v q ws ⊢ ⌜length (ty_bytes v) = ty_size⌝;
+    ty_wf_bytes v : ty_wf v → length (ty_bytes v) = ty_size;
+    ty_rep_wf v q ws : ty_rep v q ws ⊢ ⌜ty_wf v⌝;
     ty_filled_fill v : ty_filled v → ty_fill v = byte_mark <$> ty_bytes v;
     ty_filled_rep v q ws :
       ty_rep v q ws ⊢ ⌜ty_filled v → bytes_held (ty_bytes v) ws⌝;
     ty_fixed_code v1 v2 q1 q2 ws1 ws2 :
       ty_rep v1 q1 ws1 -∗ ty_rep v2 q2 ws2 -∗
       ⌜ty_fixed = true → ty_size = O → ty_code v1 = ty_code v2⌝;
+    ty_decode_rep v q ws :
+      ty_rep v q ws ⊢
+      ⌜ty_filled v → Forall (λ h, h = O) ty_heights → (ty_size = O → ty_fixed = true) →
+       ty_decode ws = Some v⌝;
+    ty_rep_bytes v q ws : ty_rep v q ws ⊢ ⌜bytes_held (ty_bytes v) ws⌝;
+    ty_bytes_known v1 v2 :
+      ty_wf v1 → ty_wf v2 → ty_filled v1 → ty_filled v2 →
+      ty_heights = replicate ty_size 0%nat → (ty_size = O → ty_fixed = true) →
+      bytes_below (ty_bytes v1) (ty_bytes v2) → v1 = v2;
     ty_rep_timeless v q ws : Timeless (ty_rep v q ws);
   }.
   Global Existing Instance ty_rep_timeless.
+
+  (** The bytes of a value the program holds are as many as the cells of
+      its type. *)
+  Lemma ty_bytes_size T v q ws :
+    ty_rep T v q ws ⊢ ⌜length (ty_bytes T v) = ty_size T⌝.
+  Proof.
+    iIntros "H". iDestruct (ty_rep_wf with "H") as %Hv. iPureIntro.
+    by apply ty_wf_bytes.
+  Qed.
 
   (** A type of class [*]: a value holds no token, so its relation is a
       fact that no part changes. *)
@@ -414,11 +457,63 @@ Section types.
     | Init v => ty_bytes T v
     end.
 
+  (** A content of a value that is well formed. *)
+  Definition content_wf T (c : content T) : Prop :=
+    match c with
+    | Uninit => True
+    | Init v => ty_wf T v
+    end.
+
   Lemma content_bytes_size T c q ws :
     content_rep T c q ws ⊢ ⌜length (content_bytes T c) = ty_size T⌝.
   Proof.
     destruct c; simpl; [|apply ty_bytes_size].
     iIntros "_". by rewrite length_replicate.
+  Qed.
+
+  (** * The address of a cell *)
+
+  (** What the number of a [Ref(T)] says, with [n] the size of [T]: it is
+      above zero, and a cell of [T] there ends below [2^64] ([lang.md]
+      2.10). *)
+  Definition fits_at (n : nat) (l : loc) : Prop :=
+    (0 < addr l ∧ addr l + n < 2 ^ 64)%Z.
+
+  (** [Aligned(T, at)]: the alignment of [T] divides the number. *)
+  Definition aligned T l : Prop := (addr l `mod` Z.of_nat (ty_align T) = 0)%Z.
+
+  (** The three facts of the address of a cell of [T], which [placed]
+      gives: the alignment of [T] divides its number, the number is above
+      zero, and the cell ends below [2^64]. *)
+  Definition placed_at T l : Prop := aligned T l ∧ fits_at (ty_size T) l.
+
+  Lemma aligned_divide T l : aligned T l ↔ (Z.of_nat (ty_align T) | addr l)%Z.
+  Proof.
+    pose proof (is_align_pos _ (ty_align_ok T)). rewrite /aligned.
+    split; [apply Z.mod_divide; lia|apply Z.mod_divide; lia].
+  Qed.
+
+  (** The facts hold of a part of the cell: an address [k] cells after
+      [l], aligned for its own type, whose cell ends inside the cell at
+      [l]. *)
+  Lemma placed_at_inner T U l k :
+    placed_at U l → (ty_align T | ty_align U)%nat → (ty_align T | k)%nat →
+    (k + ty_size T ≤ ty_size U)%nat → placed_at T (l >> k).
+  Proof.
+    rewrite /placed_at /fits_at !aligned_divide addr_shift.
+    intros (Hal & H0 & Hend) HTU HTk Hk. split; [|lia].
+    apply Z.divide_add_r; [|by apply Nat2Z.divide].
+    etrans; [|exact Hal]. by apply Nat2Z.divide.
+  Qed.
+
+  (** The facts hold of the whole cell where they hold of its start, and
+      where a part of it that reaches its end holds them. *)
+  Lemma placed_at_outer T U l k :
+    aligned U l → (0 < addr l)%Z → placed_at T (l >> k) →
+    (ty_size U ≤ k + ty_size T)%nat → placed_at U l.
+  Proof.
+    rewrite /placed_at /fits_at addr_shift. intros ?? (_ & _ & Hend) ?.
+    split; [done|lia].
   Qed.
 
   (** The part [q] of a run of cells at [l], whose words satisfy [A],
@@ -427,12 +522,16 @@ Section types.
       (gs : list (list erasure)) : vProp :=
     (∃ ws, cells l q ws ∗ A ws) ∗ fills l q bs ∗ towers l q gs.
 
-  (** [Access(at, content, part)]: the part [q] of the cells of [T] at
-      [l], with the words the content says, the part [q] of every token
-      the content holds, the cells full where the content fills them, and
-      the part [q] of the erased part of the content. Any part reads the
-      erased part, and only the whole changes it. *)
+  (** [Access(at, content, part)]: the three facts of the address [l],
+      and the part [q] of the cells of [T] at [l], with the words the
+      content says, the part [q] of every token the content holds, the
+      cells full where the content fills them, and the part [q] of the
+      erased part of the content. Any part reads the erased part, and only
+      the whole changes it. The facts come from the allocation of the
+      cells, and a cell of no size has them too: an access to it is at an
+      address where a cell of its type could be. *)
   Definition access T l (c : content T) q : vProp :=
+    ⌜placed_at T l⌝ ∗
     owned l q (content_rep T c q) (content_fill T c) (content_ghost T c).
 
   (** [Alloc(at, part)], by the heap: the part [q] of the right to free
@@ -530,7 +629,7 @@ Section types.
   Lemma join_part T l (c : content T) p q :
     access T l c p ∗ access T l c q ⊢ access T l c (p + q).
   Proof.
-    iIntros "[[(%ws1 & H1 & Hc1) [Hf1 Hg1]] [(%ws2 & H2 & Hc2) [Hf2 Hg2]]]".
+    iIntros "[[$ [(%ws1 & H1 & Hc1) [Hf1 Hg1]]] [_ [(%ws2 & H2 & Hc2) [Hf2 Hg2]]]]".
     iDestruct (content_rep_size with "Hc1") as %?.
     iDestruct (content_rep_size with "Hc2") as %?.
     iDestruct (cells_agree with "H1 H2") as %<-; [congruence|].
@@ -561,6 +660,8 @@ Section types.
     ty_bytes _ := [None];
     ty_filled _ := False;
     ty_fixed := true;
+    ty_wf _ := True;
+    ty_decode _ := None;
   |}.
   Next Obligation. by iIntros (A f ? a q ws ->). Qed.
   Next Obligation. by iIntros (A f ? a q ws ->). Qed.
@@ -576,10 +677,16 @@ Section types.
   Next Obligation. by iIntros (A f ? a p q ws) "$ _". Qed.
   Next Obligation. intros. apply is_align_1. Qed.
   Next Obligation. intros. apply Nat.divide_1_l. Qed.
+  Next Obligation. by intros. Qed.
   Next Obligation. by iIntros (A f ? a q ws) "_". Qed.
   Next Obligation. by intros ????[]. Qed.
   Next Obligation. iIntros (A f ? a q ws) "_ !%". by intros []. Qed.
   Next Obligation. by iIntros (A f ? a1 a2 q1 q2 ws1 ws2) "_ _ !%". Qed.
+  Next Obligation. iIntros (A f ? a q ws) "_ !%". by intros []. Qed.
+  Next Obligation.
+    iIntros (A f ? a q ws ->) "!%". constructor; [by intros ? [=]|constructor].
+  Qed.
+  Next Obligation. by intros A f ? a1 a2 _ _ []. Qed.
   Solve All Obligations with (intros; apply _).
 
   Global Instance word_copy A f `{!Inj (=) (=) f} : Copy (word A f).
@@ -601,6 +708,22 @@ Section types.
   Local Instance byte_val_inj : Inj (=) (=) (λ b, LitV (byte_lit b)).
   Proof. intros ?? [= ?%(inj byte_lit)]. done. Qed.
 
+  (** The bytes that words are, where each is a byte. *)
+  Definition val_to_byte (w : val) : option byte :=
+    match w with
+    | LitV (LitInt n) => Some (Num n)
+    | LitV (LitPiece l k) => Some (Piece l k)
+    | _ => None
+    end.
+  Definition vals_to_bytes (ws : list val) : option (list byte) :=
+    mapM val_to_byte ws.
+
+  Lemma vals_bytes bs : vals_to_bytes ((λ b, LitV (byte_lit b)) <$> bs) = Some bs.
+  Proof.
+    rewrite /vals_to_bytes. induction bs as [|[n|l k] bs IH]; [done| |];
+      by rewrite /= IH.
+  Qed.
+
   (** A type whose value is a run of [k] bytes in its cells, at the
       alignment [a]. [f x] are the bytes of [x], and [P] says which values
       the type has. Two values of the type have two runs of bytes. The cells
@@ -609,7 +732,8 @@ Section types.
   Program Definition run (A : Type) (P : A → Prop) (k a : nat)
       (f : A → list byte) (Hf : ∀ x y, P x → P y → f x = f y → x = y)
       (Hk : ∀ x, length (f x) = k) (Ha : is_align a) (Hak : (a | k)%nat)
-      (Hok : ∀ x, P x → Forall byte_ok (f x)) :
+      (Hok : ∀ x, P x → Forall byte_ok (f x))
+      (g : list byte → option A) (Hg : ∀ x, P x → g (f x) = Some x) :
       type := {|
     ty_car := A;
     ty_size := k;
@@ -623,47 +747,62 @@ Section types.
     ty_bytes x := Some <$> f x;
     ty_filled x := P x;
     ty_fixed := true;
+    ty_wf := P;
+    ty_decode ws := vals_to_bytes ws ≫= g;
   |}.
   Next Obligation.
-    iIntros (A P k a f Hf Hk Ha Hak Hok x q ws [_ ->]).
+    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg x q ws [_ ->]).
     by rewrite length_fmap Hk.
   Qed.
   Next Obligation.
-    iIntros (A P k a f Hf Hk Ha Hak Hok x q ws) "_". by rewrite length_replicate.
+    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg x q ws) "_". by rewrite length_replicate.
   Qed.
   Next Obligation. intros. by rewrite length_replicate. Qed.
   Next Obligation. intros. by rewrite length_replicate. Qed.
   Next Obligation.
-    iIntros (A P k a f Hf Hk Ha Hak Hok x q ws) "_". by rewrite fmap_replicate.
+    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg x q ws) "_". by rewrite fmap_replicate.
   Qed.
   Next Obligation.
-    iIntros (A P k a f Hf Hk Ha Hak Hok x q ws) "_". iPureIntro. intros ? j.
+    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg x q ws) "_". iPureIntro. intros ? j.
     rewrite fmap_replicate. destruct k as [|k]; [lia|]. simpl.
     intros [= ?]. lia.
   Qed.
   Next Obligation.
-    iIntros (A P k a f Hf Hk Ha Hak Hok x1 x2 q1 q2 ws [H1 ->] [H2 Heq]).
+    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg x1 x2 q1 q2 ws [H1 ->] [H2 Heq]).
     iPureIntro. intros _ _ _. apply Hf; [done..|].
     by apply (inj (fmap (λ b, LitV (byte_lit b)))).
   Qed.
-  Next Obligation. by iIntros (A P k a f Hf Hk Ha Hak Hok x p q ws) "$ _". Qed.
+  Next Obligation. by iIntros (A P k a f Hf Hk Ha Hak Hok g Hg x p q ws) "$ _". Qed.
   Next Obligation. intros. done. Qed.
   Next Obligation. intros. done. Qed.
   Next Obligation.
-    iIntros (A P k a f Hf Hk Ha Hak Hok x q ws) "_". by rewrite length_fmap Hk.
+    intros A P k a f Hf Hk Ha Hak Hok g Hg x _. by rewrite length_fmap Hk.
+  Qed.
+  Next Obligation. by iIntros (A P k a f Hf Hk Ha Hak Hok g Hg x q ws [Hx _]). Qed.
+  Next Obligation.
+    intros A P k a f Hf Hk Ha Hak Hok g Hg x _. by rewrite byte_mark_some Hk.
   Qed.
   Next Obligation.
-    intros A P k a f Hf Hk Ha Hak Hok x _. by rewrite byte_mark_some Hk.
-  Qed.
-  Next Obligation.
-    iIntros (A P k a f Hf Hk Ha Hak Hok x q ws [Hx ->]) "!%". intros _.
+    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg x q ws [Hx ->]) "!%". intros _.
     by apply bytes_held_some, Hok.
   Qed.
-  Next Obligation. by iIntros (A P k a f Hf Hk Ha Hak Hok x1 x2 q1 q2 ws1 ws2) "_ _ !%". Qed.
+  Next Obligation. by iIntros (A P k a f Hf Hk Ha Hak Hok g Hg x1 x2 q1 q2 ws1 ws2) "_ _ !%". Qed.
+  Next Obligation.
+    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg x q ws [Hx ->]) "!%". intros _ _ _.
+    rewrite /= vals_bytes. by apply Hg.
+  Qed.
+  Next Obligation.
+    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg x q ws [Hx ->]) "!%".
+    by apply bytes_held_some, Hok.
+  Qed.
+  Next Obligation.
+    intros A P k a f Hf Hk Ha Hak Hok g Hg x y Hx Hy _ _ _ _ Hb.
+    by apply Hf, bytes_below_some.
+  Qed.
   Solve All Obligations with (intros; apply _).
 
-  Global Instance run_copy A P k a f Hf Hk Ha Hak Hok :
-    Copy (run A P k a f Hf Hk Ha Hak Hok).
+  Global Instance run_copy A P k a f Hf Hk Ha Hak Hok g Hg :
+    Copy (run A P k a f Hf Hk Ha Hak Hok g Hg).
   Proof. split; [apply _|done]. Qed.
 
   (** ** Integers *)
@@ -709,11 +848,42 @@ Section types.
     apply Forall_fmap, Forall_forall. intros ??. apply byte_of_range.
   Qed.
 
+  (** The number that bytes are, where each is a number: their pattern,
+      lowest byte first, read with a sign or not. *)
+  Definition num_of (b : byte) : option Z :=
+    match b with Num n => Some n | Piece _ _ => None end.
+
+  Definition from_pattern (signed : bool) (k : nat) (m : Z) : Z :=
+    if signed && bool_decide (256 ^ k ≤ 2 * m)%Z then (m - 256 ^ k)%Z else m.
+
+  Definition num_decode (signed : bool) (k : nat) (bs : list byte) : option Z :=
+    (λ ns, from_pattern signed k (le_num ns)) <$> mapM num_of bs.
+
+  Lemma num_decode_bytes signed k z :
+    in_width signed k z → num_decode signed k (num_bytes z k) = Some z.
+  Proof.
+    intros Hz. rewrite /num_decode.
+    assert (mapM num_of (num_bytes z k) = Some ((λ j, byte_of z j) <$> seq 0 k))
+      as ->.
+    { rewrite /num_bytes. generalize (seq 0 k).
+      intros js. induction js as [|j js IH]; [done|]. by rewrite /= IH. }
+    rewrite /= le_num_bytes. f_equal. rewrite /from_pattern.
+    assert (0 < 256 ^ k)%Z by (apply Z.pow_pos_nonneg; lia).
+    destruct signed; simpl in *.
+    - destruct (decide (0 ≤ z)%Z).
+      + rewrite Z.mod_small; [|lia]. rewrite bool_decide_false; [done|lia].
+      + replace (z `mod` 256 ^ k)%Z with (z + 256 ^ k)%Z.
+        { rewrite bool_decide_true; lia. }
+        apply (Z.mod_unique_pos _ _ (-1)); lia.
+    - by rewrite Z.mod_small.
+  Qed.
+
   (** [Integer(sign, width)]: [k] bytes, at the alignment [k]. *)
   Definition integer (signed : bool) (k : nat) (Hk : is_align k) : type :=
     run Z (in_width signed k) k k (λ z, num_bytes z k)
       (num_bytes_inj signed k) (λ z, num_bytes_length z k) Hk
-      (Nat.divide_refl k) (λ z _, num_bytes_ok z k).
+      (Nat.divide_refl k) (λ z _, num_bytes_ok z k)
+      (num_decode signed k) (num_decode_bytes signed k).
 
   Definition u8 : type := integer false 1 is_align_1.
   Definition u64 : type := integer false 8 is_align_8.
@@ -725,10 +895,14 @@ Section types.
     byte_ok x → byte_ok y → [x] = [y] → x = y.
   Proof. by intros _ _ [= ->]. Qed.
 
+  Definition byte_decode (bs : list byte) : option byte :=
+    match bs with [b] => Some b | _ => None end.
+
   (** [Byte]: one byte, at the alignment 1. *)
   Definition byte_ty : type :=
     run byte byte_ok 1 1 (λ b, [b]) byte_single_inj (λ _, eq_refl) is_align_1
-      (Nat.divide_refl 1) (λ b Hb, proj2 (Forall_singleton _ b) Hb).
+      (Nat.divide_refl 1) (λ b Hb, proj2 (Forall_singleton _ b) Hb)
+      byte_decode (λ _ _, eq_refl).
 
   (** ** Addresses *)
 
@@ -750,17 +924,22 @@ Section types.
     apply Forall_fmap, Forall_forall. intros k Hk%elem_of_seq. simpl. lia.
   Qed.
 
-  (** What the number of a [Ref(T)] says, with [n] the size of [T]: it is
-      above zero, and a cell of [T] there ends below [2^64] ([lang.md]
-      2.10). *)
-  Definition fits_at (n : nat) (l : loc) : Prop :=
-    (0 < addr l ∧ addr l + n < 2 ^ 64)%Z.
+  (** The address whose eight pieces bytes are. *)
+  Definition pieces_decode (bs : list byte) : option loc :=
+    match bs with
+    | Piece l _ :: _ => if decide (bs = pieces l) then Some l else None
+    | _ => None
+    end.
+
+  Lemma pieces_decode_pieces l : pieces_decode (pieces l) = Some l.
+  Proof. by rewrite /pieces_decode /= decide_True. Qed.
 
   (** [Ref(T)]: the eight pieces of an address, at the alignment 8. Its
       number has the bound of [T]. *)
   Definition ref (T : type) : type :=
     run loc (fits_at (ty_size T)) 8 8 pieces (pieces_inj _) pieces_length
-      is_align_8 (Nat.divide_refl 8) (λ l _, pieces_ok l).
+      is_align_8 (Nat.divide_refl 8) (λ l _, pieces_ok l)
+      pieces_decode (λ l _, pieces_decode_pieces l).
 
   (** The one-word shape, [Option(Ref(T))]: the pieces of the address, or
       eight zeros for [.None]. *)
@@ -783,10 +962,21 @@ Section types.
     apply Forall_replicate. simpl. lia.
   Qed.
 
+  Definition opt_decode (bs : list byte) : option (option loc) :=
+    if decide (bs = replicate 8 (Num 0)) then Some None else Some <$> pieces_decode bs.
+
+  Lemma opt_decode_bytes o : opt_decode (opt_bytes o) = Some o.
+  Proof.
+    rewrite /opt_decode. destruct o as [l|]; cbn [opt_bytes].
+    - case_decide as Hd; [|by rewrite pieces_decode_pieces].
+      revert Hd. rewrite /pieces. by intros [=].
+    - by case_decide.
+  Qed.
+
   Definition option_ref (T : type) : type :=
     run (option loc) (opt_ok (ty_size T)) 8 8 opt_bytes
       (opt_bytes_inj _) opt_bytes_length is_align_8 (Nat.divide_refl 8)
-      (λ o _, opt_bytes_ok o).
+      (λ o _, opt_bytes_ok o) opt_decode (λ o _, opt_decode_bytes o).
 
   (** ** [Unaligned(T)] *)
 
@@ -804,6 +994,8 @@ Section types.
     ty_bytes := ty_bytes T;
     ty_filled := ty_filled T;
     ty_fixed := ty_fixed T;
+    ty_wf := ty_wf T;
+    ty_decode := ty_decode T;
   |}.
   Next Obligation. intros T. apply ty_rep_size. Qed.
   Next Obligation. intros T. apply ty_fill_size. Qed.
@@ -815,10 +1007,14 @@ Section types.
   Next Obligation. intros T. apply ty_join. Qed.
   Next Obligation. intros. apply is_align_1. Qed.
   Next Obligation. intros. apply Nat.divide_1_l. Qed.
-  Next Obligation. intros T. apply ty_bytes_size. Qed.
+  Next Obligation. intros T. apply ty_wf_bytes. Qed.
+  Next Obligation. intros T. apply ty_rep_wf. Qed.
   Next Obligation. intros T. apply ty_filled_fill. Qed.
   Next Obligation. intros T. apply ty_filled_rep. Qed.
   Next Obligation. intros T. apply ty_fixed_code. Qed.
+  Next Obligation. intros T. apply ty_decode_rep. Qed.
+  Next Obligation. intros T. apply ty_rep_bytes. Qed.
+  Next Obligation. intros T. apply ty_bytes_known. Qed.
   Solve All Obligations with (intros; apply _).
 
   Global Instance unaligned_copy T : Copy T → Copy (unaligned T).
@@ -840,6 +1036,8 @@ Section types.
     ty_bytes _ := [];
     ty_filled _ := True;
     ty_fixed := false;
+    ty_wf _ := True;
+    ty_decode _ := None;
   |}.
   Next Obligation. by iIntros (A f ? a q ws ->). Qed.
   Next Obligation. by iIntros (A f ? a q ws ->). Qed.
@@ -854,10 +1052,16 @@ Section types.
   Next Obligation. by iIntros (A f ? a p q ws) "$ _". Qed.
   Next Obligation. intros. apply is_align_1. Qed.
   Next Obligation. intros. apply Nat.divide_1_l. Qed.
+  Next Obligation. by intros. Qed.
   Next Obligation. by iIntros (A f ? a q ws) "_". Qed.
   Next Obligation. by intros. Qed.
   Next Obligation. iIntros (A f ? a q ws ->) "!%". intros _. by constructor. Qed.
   Next Obligation. by iIntros (A f ? a1 a2 q1 q2 ws1 ws2) "_ _ !%". Qed.
+  Next Obligation.
+    iIntros (A f ? a q ws) "_ !%". intros _ _ Hfx. by specialize (Hfx eq_refl).
+  Qed.
+  Next Obligation. iIntros (A f ? a q ws ->) "!%". by constructor. Qed.
+  Next Obligation. intros A f ? a1 a2 _ _ _ _ _ Hfx. by specialize (Hfx eq_refl). Qed.
   Solve All Obligations with (intros; apply _).
 
   Global Instance erased_copy A f `{!Inj (=) (=) f} : Copy (erased A f).
@@ -888,6 +1092,8 @@ Section types.
     ty_bytes _ := [];
     ty_filled _ := True;
     ty_fixed := true;
+    ty_wf _ := True;
+    ty_decode _ := Some ();
   |}.
   Next Obligation. by iIntros (P ?? p [] q ws) "[-> _]". Qed.
   Next Obligation. by iIntros (P ?? p [] q ws) "_". Qed.
@@ -902,10 +1108,14 @@ Section types.
   Qed.
   Next Obligation. intros. apply is_align_1. Qed.
   Next Obligation. intros. apply Nat.divide_1_l. Qed.
+  Next Obligation. by intros. Qed.
   Next Obligation. by iIntros (P ?? p [] q ws) "_". Qed.
   Next Obligation. by intros. Qed.
   Next Obligation. iIntros (P ?? p [] q ws) "[-> _] !%". intros _. by constructor. Qed.
   Next Obligation. by iIntros (P ?? p [] [] q1 q2 ws1 ws2) "_ _ !%". Qed.
+  Next Obligation. by iIntros (P ?? p [] q ws) "_ !%". Qed.
+  Next Obligation. iIntros (P ?? p [] q ws) "[-> _] !%". by constructor. Qed.
+  Next Obligation. by intros P ?? p [] []. Qed.
   Solve All Obligations with (intros; apply _).
 
   Global Instance token_splits P `{!∀ q, Timeless (P q)} `{!Joins P} p :
@@ -931,6 +1141,8 @@ Section types.
     ty_bytes _ := [];
     ty_filled _ := True;
     ty_fixed := true;
+    ty_wf _ := True;
+    ty_decode _ := Some ();
   |}.
   Next Obligation. by iIntros (P ? [] q ws) "[-> _]". Qed.
   Next Obligation. by iIntros (P ? [] q ws) "_". Qed.
@@ -945,10 +1157,14 @@ Section types.
   Qed.
   Next Obligation. intros. apply is_align_1. Qed.
   Next Obligation. intros. apply Nat.divide_1_l. Qed.
+  Next Obligation. by intros. Qed.
   Next Obligation. by iIntros (P ? [] q ws) "_". Qed.
   Next Obligation. by intros. Qed.
   Next Obligation. iIntros (P ? [] q ws) "[-> _] !%". intros _. by constructor. Qed.
   Next Obligation. by iIntros (P ? [] [] q1 q2 ws1 ws2) "_ _ !%". Qed.
+  Next Obligation. by iIntros (P ? [] q ws) "_ !%". Qed.
+  Next Obligation. iIntros (P ? [] q ws) "[-> _] !%". by constructor. Qed.
+  Next Obligation. by intros P ? [] []. Qed.
   Solve All Obligations with (intros; apply _).
 
   (** * A record *)
@@ -1291,6 +1507,61 @@ Section types.
     | T :: Ts => λ vs, ty_filled T vs.1 ∧ fields_filled Ts vs.2
     end.
 
+  (** A value of a record is well formed where each field is. *)
+  Fixpoint fields_wf (Ts : list type) : fields Ts → Prop :=
+    match Ts with
+    | [] => λ _, True
+    | T :: Ts => λ vs, ty_wf T vs.1 ∧ fields_wf Ts vs.2
+    end.
+
+  Lemma fields_wf_bytes A o Ts vs :
+    fields_wf Ts vs → length (fields_bytes A o Ts vs) = fields_size A o Ts.
+  Proof.
+    revert o vs. induction Ts as [|T Ts IH]; intros o vs; simpl.
+    - intros _. by rewrite length_replicate.
+    - intros [H1 H2]. rewrite !length_app length_replicate (ty_wf_bytes T _ H1).
+      rewrite (IH _ _ H2). lia.
+  Qed.
+
+  Lemma fields_rep_wf A o Ts vs q ws : fields_rep A o Ts vs q ws ⊢ ⌜fields_wf Ts vs⌝.
+  Proof.
+    revert o vs ws. induction Ts as [|T Ts IH]; intros o vs ws; simpl.
+    - by iIntros "_".
+    - iIntros "(%wp & %ws1 & %ws2 & _ & H1 & H2)".
+      iDestruct (ty_rep_wf with "H1") as %?. iDestruct (IH with "H2") as %?.
+      by iPureIntro.
+  Qed.
+
+  (** The fields that words are: each field from its offset, as its type
+      reads its words. *)
+  Fixpoint fields_decode (A o : nat) (Ts : list type) :
+      list val → option (fields Ts) :=
+    match Ts with
+    | [] => λ _, Some ()
+    | T :: Ts => λ ws,
+      let ws' := drop (pad o (ty_align T)) ws in
+      v ← ty_decode T (take (ty_size T) ws');
+      vs ← fields_decode A (next o T) Ts (drop (ty_size T) ws');
+      Some (v, vs)
+    end.
+
+  Lemma fields_decode_rep A o Ts vs q ws :
+    fields_rep A o Ts vs q ws ⊢
+    ⌜fields_filled Ts vs → Forall (λ h, h = O) (fields_heights A o Ts) →
+     forallb ty_fixed Ts → fields_decode A o Ts ws = Some vs⌝.
+  Proof.
+    revert o vs ws. induction Ts as [|T Ts IH]; intros o vs ws; simpl.
+    - iIntros "_ !%". by destruct vs.
+    - destruct vs as [v vs]. iIntros "(%wp & %ws1 & %ws2 & [-> %Hp] & H1 & H2)".
+      iDestruct (ty_rep_size with "H1") as %Hs.
+      iDestruct (ty_decode_rep with "H1") as %H1.
+      iDestruct (IH with "H2") as %H2. iPureIntro.
+      intros [Hf1 Hf2] [_ [Hh1 Hh2]%Forall_app]%Forall_app [Hx1 Hx2]%andb_True.
+      rewrite -Hp drop_app_length -Hs take_app_length drop_app_length.
+      rewrite (H1 Hf1 Hh1 (λ _, proj1 (Is_true_true _) Hx1)) /= (H2 Hf2 Hh2 Hx2).
+      done.
+  Qed.
+
   Lemma fields_filled_fill A o Ts vs :
     fields_filled Ts vs →
     fields_fill A o Ts vs = byte_mark <$> fields_bytes A o Ts vs.
@@ -1312,6 +1583,41 @@ Section types.
     iDestruct (IH with "H2") as %H2. iPureIntro. intros [F1 F2].
     apply bytes_held_app; [by apply bytes_held_none|].
     apply bytes_held_app; [by apply H1|by apply H2].
+  Qed.
+
+  Lemma fields_rep_bytes A o Ts vs q ws :
+    fields_rep A o Ts vs q ws ⊢ ⌜bytes_held (fields_bytes A o Ts vs) ws⌝.
+  Proof.
+    revert o vs ws. induction Ts as [|T Ts IH]; intros o vs ws; simpl.
+    { iIntros (Hl) "!%". by apply bytes_held_none. }
+    iIntros "(%wp & %ws1 & %ws2 & [-> %Hp] & H1 & H2)".
+    iDestruct (ty_rep_bytes with "H1") as %H1.
+    iDestruct (IH with "H2") as %H2. iPureIntro.
+    apply bytes_held_app; [by apply bytes_held_none|by apply bytes_held_app].
+  Qed.
+
+  (** Where every field is fixed and keeps no level, filled fields are
+      known from their bytes. *)
+  Lemma fields_bytes_known A o Ts vs1 vs2 :
+    forallb ty_fixed Ts = true →
+    fields_heights A o Ts = replicate (fields_size A o Ts) 0%nat →
+    fields_wf Ts vs1 → fields_wf Ts vs2 →
+    fields_filled Ts vs1 → fields_filled Ts vs2 →
+    bytes_below (fields_bytes A o Ts vs1) (fields_bytes A o Ts vs2) → vs1 = vs2.
+  Proof.
+    revert o. induction Ts as [|T Ts IH]; intros o; simpl.
+    { by destruct vs1, vs2. }
+    destruct vs1 as [v1 vs1], vs2 as [v2 vs2]; simpl.
+    intros [HT HTs]%andb_true_iff Hh [W1 Ws1] [W2 Ws2] [F1 Fs1] [F2 Fs2] Hb.
+    rewrite !replicate_add -app_assoc in Hh.
+    apply app_inj_1 in Hh as [_ Hh]; [|by rewrite !length_replicate].
+    apply app_inj_1 in Hh as [HhT Hhs];
+      [|by rewrite length_replicate ty_heights_size].
+    apply bytes_below_app in Hb as [_ Hb]; [|by rewrite !length_replicate].
+    apply bytes_below_app in Hb as [HbT Hbs];
+      [|by rewrite !ty_wf_bytes].
+    f_equal; [|by eapply IH].
+    by apply (ty_bytes_known T).
   Qed.
 
   Lemma fields_fixed_codes A o Ts vs1 vs2 q1 q2 ws1 ws2 :
@@ -1343,6 +1649,24 @@ Section types.
     if record_fixed Ts then fields_ghost (record_align Ts) 0 Ts vs
     else tops (fields_top Ts vs) (fields_ghost (record_align Ts) 0 Ts vs).
 
+  Lemma record_decode_rep Ts vs q ws :
+    fields_rep (record_align Ts) 0 Ts vs q ws ⊢
+    ⌜fields_filled Ts vs → Forall (λ h, h = O) (record_heights Ts) →
+     (fields_size (record_align Ts) 0 Ts = O → record_fixed Ts = true) →
+     fields_decode (record_align Ts) 0 Ts ws = Some vs⌝.
+  Proof.
+    iIntros "H". iDestruct (fields_decode_rep with "H") as %Hd. iPureIntro.
+    intros Hf Hh Hfx. rewrite /record_heights in Hh.
+    destruct (record_fixed Ts) eqn:Hr.
+    { apply Hd; [done..|]. rewrite /record_fixed in Hr. by rewrite Hr. }
+    exfalso.
+    destruct (fields_heights (record_align Ts) 0 Ts) eqn:Hl.
+    - assert (fields_size (record_align Ts) 0 Ts = O) as Hz.
+      { by rewrite -(fields_heights_size (record_align Ts) 0 Ts) Hl. }
+      by specialize (Hfx Hz).
+    - rewrite fmap_cons in Hh. by apply Forall_cons in Hh as [? _].
+  Qed.
+
   Program Definition record (Ts : list type) : type := {|
     ty_car := fields Ts;
     ty_size := fields_size (record_align Ts) 0 Ts;
@@ -1356,6 +1680,8 @@ Section types.
     ty_bytes := fields_bytes (record_align Ts) 0 Ts;
     ty_filled := fields_filled Ts;
     ty_fixed := record_fixed Ts;
+    ty_wf := fields_wf Ts;
+    ty_decode := fields_decode (record_align Ts) 0 Ts;
   |}.
   Next Obligation. intros. apply fields_rep_size. Qed.
   Next Obligation. intros. apply fields_fill_size. Qed.
@@ -1394,13 +1720,25 @@ Section types.
   Next Obligation. intros. apply fields_join. Qed.
   Next Obligation. intros. apply record_align_ok. Qed.
   Next Obligation. intros. apply record_size_divide. Qed.
-  Next Obligation. intros. apply fields_bytes_size. Qed.
+  Next Obligation. intros. by apply fields_wf_bytes. Qed.
+  Next Obligation. intros. apply fields_rep_wf. Qed.
   Next Obligation. intros. by apply fields_filled_fill. Qed.
   Next Obligation. intros. apply fields_filled_rep. Qed.
   Next Obligation.
     intros Ts vs1 vs2 q1 q2 ws1 ws2. simpl. iIntros "H1 H2".
     iDestruct (fields_fixed_codes with "H1 H2") as %Hc. iPureIntro.
     intros Hfx Hs. rewrite /fields_top. f_equal. by apply Hc.
+  Qed.
+  Next Obligation. intros. apply record_decode_rep. Qed.
+  Next Obligation. intros. apply fields_rep_bytes. Qed.
+  Next Obligation.
+    intros Ts vs1 vs2 W1 W2 F1 F2 Hh Hfx Hb. simpl in *.
+    rewrite /record_heights in Hh.
+    destruct (record_fixed Ts) eqn:Hf; [by eapply fields_bytes_known|].
+    exfalso. destruct (decide (fields_size (record_align Ts) 0 Ts = O)) as [Hs|Hs].
+    { by specialize (Hfx Hs). }
+    rewrite -(fields_heights_size (record_align Ts) 0 Ts) in Hh Hs.
+    destruct (fields_heights _ _ Ts); simplify_eq/=; lia.
   Qed.
   Solve All Obligations with (intros; apply _).
 
@@ -1550,6 +1888,23 @@ Section types.
       rewrite length_app. lia.
   Qed.
 
+  Lemma array_wf_bytes T cs :
+    Forall (content_wf T) cs → length (array_bytes T cs) = (length cs * ty_size T)%nat.
+  Proof.
+    induction 1 as [|c cs Hc _ IH]; [done|]. rewrite /= length_app IH.
+    destruct c; simpl in *; [by rewrite length_replicate|by rewrite (ty_wf_bytes T _ Hc)].
+  Qed.
+
+  Lemma array_rep_wf T cs q ws : array_rep T cs q ws ⊢ ⌜Forall (content_wf T) cs⌝.
+  Proof.
+    revert ws. induction cs as [|c cs IH]; intros ws; simpl.
+    - iIntros "_". iPureIntro. constructor.
+    - iIntros "(%ws1 & %ws2 & -> & H1 & H2)". iDestruct (IH with "H2") as %?.
+      destruct c; simpl.
+      + iPureIntro. by constructor.
+      + iDestruct (ty_rep_wf with "H1") as %?. iPureIntro. by constructor.
+  Qed.
+
   Lemma array_empty_size T n : length (array_empty T n) = (n * ty_size T)%nat.
   Proof.
     induction n as [|n IH]; [done|].
@@ -1686,6 +2041,71 @@ Section types.
     apply bytes_held_app; [by apply H1|by apply H2].
   Qed.
 
+  (** The cells that words are: [n] values of [T], one after the other. *)
+  Fixpoint array_decode (T : type) (n : nat) (ws : list val) :
+      option (list (content T)) :=
+    match n with
+    | O => Some []
+    | S n =>
+      v ← ty_decode T (take (ty_size T) ws);
+      cs ← array_decode T n (drop (ty_size T) ws);
+      Some (Init v :: cs)
+    end.
+
+  Lemma array_decode_rep T n cs q ws :
+    (⌜length cs = n⌝ ∗ array_rep T cs q ws) ⊢
+    ⌜array_filled T cs → Forall (λ h, h = O) (array_heights T n) →
+     ((n * ty_size T)%nat = O → bool_decide (n = 0 ∨ ty_size T ≠ 0)%nat = true) →
+     array_decode T n ws = Some cs⌝.
+  Proof.
+    iIntros "[<- H]". iInduction cs as [|c cs IH] forall (ws); simpl.
+    { by iPureIntro. }
+    iDestruct "H" as "(%ws1 & %ws2 & -> & H1 & H2)".
+    iDestruct ("IH" with "H2") as %H2.
+    iDestruct (content_rep_size with "H1") as %Hs.
+    destruct c as [|v]; simpl.
+    { iPureIntro. by intros [(? & [=] & _) _]%Forall_cons. }
+    iDestruct (ty_decode_rep with "H1") as %H1. iPureIntro.
+    intros [(v' & [= <-] & Hv) Hcs]%Forall_cons [Hh1 Hh2]%Forall_app Hfx.
+    assert (ty_size T ≠ O) as Hnz.
+    { intros Hz. rewrite Hz Nat.mul_0_r in Hfx. specialize (Hfx eq_refl).
+      apply bool_decide_eq_true in Hfx. lia. }
+    rewrite -Hs take_app_length drop_app_length (H1 Hv Hh1 (λ Hz, ltac:(lia))) /=.
+    rewrite (H2 Hcs Hh2); [done|]. intros _. apply bool_decide_eq_true. lia.
+  Qed.
+
+  Lemma array_rep_bytes T cs q ws :
+    array_rep T cs q ws ⊢ ⌜bytes_held (array_bytes T cs) ws⌝.
+  Proof.
+    revert ws. induction cs as [|c cs IH]; intros ws; simpl.
+    { iIntros (->) "!%". constructor. }
+    iIntros "(%ws1 & %ws2 & -> & H1 & H2)".
+    iDestruct (IH with "H2") as %H2.
+    destruct c as [|v]; simpl.
+    - iDestruct "H1" as %H1. iPureIntro.
+      apply bytes_held_app; [by apply bytes_held_none|done].
+    - iDestruct (ty_rep_bytes with "H1") as %H1. iPureIntro.
+      by apply bytes_held_app.
+  Qed.
+
+  (** Filled cells of a type that takes a cell and keeps no level are
+      known from their bytes. *)
+  Lemma array_bytes_known T cs1 cs2 :
+    ty_heights T = replicate (ty_size T) 0%nat → ty_size T ≠ O →
+    length cs1 = length cs2 →
+    Forall (content_wf T) cs1 → Forall (content_wf T) cs2 →
+    array_filled T cs1 → array_filled T cs2 →
+    bytes_below (array_bytes T cs1) (array_bytes T cs2) → cs1 = cs2.
+  Proof.
+    intros Hh Hs. revert cs2.
+    induction cs1 as [|c1 cs1 IH]; intros [|c2 cs2] Hl W1 W2 F1 F2 Hb;
+      simplify_eq/=; [done|].
+    apply Forall_cons in W1 as [W1 Ws1], W2 as [W2 Ws2].
+    apply Forall_cons in F1 as [(v1 & -> & F1) Fs1], F2 as [(v2 & -> & F2) Fs2].
+    simpl in *. apply bytes_below_app in Hb as [Hb Hbs]; [|by rewrite !ty_wf_bytes].
+    f_equal; [|by apply IH]. f_equal. by apply (ty_bytes_known T).
+  Qed.
+
   (** [Array(T, n)]: [n] times [T], with nothing between two elements. *)
   Program Definition array (T : type) (n : nat) : type := {|
     ty_car := list (content T);
@@ -1700,6 +2120,8 @@ Section types.
     ty_bytes cs := array_bytes T cs;
     ty_filled := array_filled T;
     ty_fixed := bool_decide (n = 0 ∨ ty_size T ≠ 0)%nat;
+    ty_wf cs := length cs = n ∧ Forall (content_wf T) cs;
+    ty_decode := array_decode T n;
   |}.
   Next Obligation.
     iIntros (T n cs q ws) "[<- H]". iApply (array_rep_size with "H").
@@ -1726,8 +2148,10 @@ Section types.
   Qed.
   Next Obligation. intros. apply ty_align_ok. Qed.
   Next Obligation. intros. apply Nat.divide_mul_r, ty_align_size. Qed.
+  Next Obligation. intros T n cs [<- Hcs]. by apply array_wf_bytes. Qed.
   Next Obligation.
-    iIntros (T n cs q ws) "[<- H]". iApply (array_bytes_size with "H").
+    iIntros (T n cs q ws) "[%Hn H]". iDestruct (array_rep_wf with "H") as %?.
+    by iPureIntro.
   Qed.
   Next Obligation. intros. by apply array_filled_fill. Qed.
   Next Obligation.
@@ -1738,6 +2162,21 @@ Section types.
     intros Hfx%bool_decide_eq_true Hz.
     assert (n = 0)%nat as -> by (destruct Hfx; nia).
     destruct cs1, cs2; simplify_eq/=. done.
+  Qed.
+  Next Obligation. intros. apply array_decode_rep. Qed.
+  Next Obligation.
+    iIntros (T n cs q ws) "[_ H]". iApply (array_rep_bytes with "H").
+  Qed.
+  Next Obligation.
+    intros T n cs1 cs2 [Hl1 W1] [Hl2 W2] F1 F2 Hh Hfx Hb.
+    destruct n as [|n]; [by destruct cs1, cs2; simplify_eq/=|].
+    assert (ty_size T ≠ O) as Hs.
+    { intros Hs. rewrite Hs Nat.mul_0_r in Hfx.
+      specialize (Hfx eq_refl). apply bool_decide_eq_true in Hfx. lia. }
+    apply (array_bytes_known T); [|done|congruence|done..].
+    rewrite /= replicate_add in Hh.
+    apply app_inj_1 in Hh as [-> _]; [done|].
+    by rewrite ty_heights_size length_replicate.
   Qed.
   Solve All Obligations with (intros; apply _).
 

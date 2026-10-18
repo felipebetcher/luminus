@@ -2002,6 +2002,81 @@ fn the_interpreter_refuses_a_second_join_of_one_thread() {
     assert_eq!(found, Err(InterpError::NoThread { handle: 1 }));
 }
 
+/// Threads made and never joined until one is not made: the status is how
+/// many were.
+const UNTIL_NONE: &str = "variant Dec { yes; no; }
+symbol exit(int)
+
+function worker(v0: ptr) -> () {
+b0(v0: ptr):
+    return
+}
+
+function start() -> () {
+b0():
+    v0 = slot i64
+    v1 = const 0
+    jump b1(v1)
+b1(v2: i64):
+    v3 = threadcreate v0, worker, v0
+    v4 = const 0
+    v5 = compare eq i64 v3, v4 : Dec
+    switch v5 { yes => b2, no => b3 }
+b2():
+    v6 = const 1
+    v7 = int add i64 v2, v6
+    jump b1(v7)
+b3():
+    callsymbol exit(v2)
+    unreachable
+}
+
+main = start
+";
+
+#[test]
+fn the_interpreter_makes_no_thread_past_its_budget() {
+    // So the path of `spawn` where no thread was made runs in the
+    // interpreter, as it does where the system has no room for a thread.
+    let program = parse_program(UNTIL_NONE).expect("the program reads");
+    let found = run_with(&program, target(), Steps::DEFAULT, Strict::No).expect("the program runs");
+    assert_eq!(
+        found.exit,
+        i32::try_from(lus_backend::rir::interp::MOST_THREADS).unwrap_or(0)
+    );
+}
+
+/// `memset` of four words with the byte 2, and the last word read back.
+const SET_BYTES: &str = "symbol memset(ptr, int, i64) -> ptr
+symbol exit(int)
+
+function start() -> () {
+b0():
+    v0 = slot [i64; 4]
+    v1 = const 2
+    v2 = const 32
+    v3 = callsymbol memset(v0, v1, v2)
+    v4 = const 3
+    v5 = elemaddr v0, i64, v4
+    v6 = load v5 : i64
+    v7 = const 56
+    v8 = int lshr i64 v6, v7
+    callsymbol exit(v8)
+    unreachable
+}
+
+main = start
+";
+
+#[test]
+fn the_interpreter_runs_memset_as_c_does() {
+    let program = parse_program(SET_BYTES).expect("the program reads");
+    let found =
+        run_with(&program, target(), Steps::DEFAULT, Strict::Yes).expect("the program runs");
+    // The top byte of the last word is the byte written.
+    assert_eq!(found.exit, 2);
+}
+
 // ---- the registers of the hardware, and a prophecy --------------------------------------------
 
 /// `read` and `write` of `device.lus` (`lang.md` 4.2) and `resolve` of
@@ -2926,7 +3001,7 @@ fn a_byte_is_an_i8_that_is_not_said_to_be_defined_where_llvm_has_no_byte_type() 
         vec![
             "b0:",
             "%v2 = getelementptr inbounds [1 x i8], ptr %v0, i64 %v1",
-            "%v3 = load i8, ptr %v2",
+            "%v3 = load i8, ptr %v2, align 1",
             "ret i8 %v3",
         ]
     );
@@ -2935,7 +3010,7 @@ fn a_byte_is_an_i8_that_is_not_said_to_be_defined_where_llvm_has_no_byte_type() 
         vec![
             "b0:",
             "%v2 = freeze i8 %v1",
-            "store i8 %v2, ptr %v0",
+            "store i8 %v2, ptr %v0, align 1",
             "ret void",
         ]
     );
@@ -2969,7 +3044,7 @@ fn a_byte_is_a_b8_where_llvm_has_the_byte_type() {
         vec![
             "b0:",
             "%v2 = getelementptr inbounds [1 x i8], ptr %v0, i64 %v1",
-            "%v3 = load b8, ptr %v2",
+            "%v3 = load b8, ptr %v2, align 1",
             "ret b8 %v3",
         ]
     );
@@ -2978,7 +3053,7 @@ fn a_byte_is_a_b8_where_llvm_has_the_byte_type() {
         vec![
             "b0:",
             "%v2 = freeze b8 %v1",
-            "store b8 %v2, ptr %v0",
+            "store b8 %v2, ptr %v0, align 1",
             "ret void",
         ]
     );

@@ -91,13 +91,13 @@ b0:
   br i1 %v2, label %b2, label %b1
 b1:
   %t.0 = getelementptr inbounds { i1, i64, i1, i64 }, ptr %ret, i32 0, i32 0
-  store i1 false, ptr %t.0
+  store i1 false, ptr %t.0, align 1
   %t.1 = getelementptr inbounds { i1, i64, i1, i64 }, ptr %ret, i32 0, i32 1
-  store i64 9, ptr %t.1
+  store i64 9, ptr %t.1, align 8
   %t.2 = getelementptr inbounds { i1, i64, i1, i64 }, ptr %ret, i32 0, i32 2
-  store i1 true, ptr %t.2
+  store i1 true, ptr %t.2, align 1
   %t.3 = getelementptr inbounds { i1, i64, i1, i64 }, ptr %ret, i32 0, i32 3
-  store i64 0, ptr %t.3
+  store i64 0, ptr %t.3, align 8
   ret void
 b2:
   %v7 = sub nuw i64 %v0, 1
@@ -161,13 +161,13 @@ b0:
   call fastcc void @f.show(i1 noundef %v3.0, i64 noundef %v3.1)
   call tailcc void @f.wide_down(ptr noundef %t.0, i64 noundef 3)
   %t.2 = getelementptr inbounds { i1, i64, i1, i64 }, ptr %t.0, i32 0, i32 0
-  %v5.0 = load i1, ptr %t.2
+  %v5.0 = load i1, ptr %t.2, align 1
   %t.3 = getelementptr inbounds { i1, i64, i1, i64 }, ptr %t.0, i32 0, i32 1
-  %v5.1 = load i64, ptr %t.3
+  %v5.1 = load i64, ptr %t.3, align 8
   %t.4 = getelementptr inbounds { i1, i64, i1, i64 }, ptr %t.0, i32 0, i32 2
-  %v6.0 = load i1, ptr %t.4
+  %v6.0 = load i1, ptr %t.4, align 1
   %t.5 = getelementptr inbounds { i1, i64, i1, i64 }, ptr %t.0, i32 0, i32 3
-  %v6.1 = load i64, ptr %t.5
+  %v6.1 = load i64, ptr %t.5, align 8
   call fastcc void @f.show(i1 noundef %v5.0, i64 noundef %v5.1)
   call fastcc void @f.show(i1 noundef %v6.0, i64 noundef %v6.1)
   %t.6 = call fastcc noundef { i64, i1, i64 } @f.spread(i64 noundef 7)

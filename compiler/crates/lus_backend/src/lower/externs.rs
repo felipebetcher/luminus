@@ -589,6 +589,15 @@ struct ThreadShape {
     results: Vec<Ty>,
 }
 
+/// What a loop that fills a cell needs: see [`Externs::fill`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Fill {
+    /// The two constructors of a test of two words, `equal` first.
+    pub test: VariantId,
+    /// `memset`, when it is asked for.
+    pub memset: Option<SymbolId>,
+}
+
 /// One of the fixed C symbols the table calls.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Fixed {
@@ -597,6 +606,7 @@ enum Fixed {
     Free,
     Memmove,
     Memcpy,
+    Memset,
     Puts,
     Exit,
 }
@@ -605,7 +615,8 @@ impl Fixed {
     /// The name and the C types: `malloc(size_t) -> void *`,
     /// `realloc(void *, size_t) -> void *`, `free(void *)`,
     /// `memmove(void *, const void *, size_t) -> void *`, `memcpy` the same,
-    /// `puts(const char *) -> int`, `exit(int)`.
+    /// `memset(void *, int, size_t) -> void *`, `puts(const char *) -> int`,
+    /// `exit(int)`.
     fn signature(self) -> (&'static str, Vec<CType>, Option<CType>) {
         let word = CType::Leaf(Ty::I64);
         let address = CType::Leaf(Ty::Ptr);
@@ -616,6 +627,7 @@ impl Fixed {
             Fixed::Free => ("free", vec![address], None),
             Fixed::Memmove => ("memmove", vec![address, reader, word], Some(address)),
             Fixed::Memcpy => ("memcpy", vec![address, reader, word], Some(address)),
+            Fixed::Memset => ("memset", vec![address, CType::Int, word], Some(address)),
             Fixed::Puts => ("puts", vec![reader], Some(CType::Int)),
             Fixed::Exit => ("exit", vec![CType::Int], None),
         }
@@ -644,6 +656,41 @@ impl Externs {
             rows,
             ..Externs::default()
         }
+    }
+
+    /// True when the extern is `write` or `set` of `memory.lus`: a store of
+    /// a whole value into a cell, which a value `[e; n]` may be written by
+    /// a loop of stores (`lang.md` 5).
+    pub fn is_write(&self, id: GlobalId) -> bool {
+        self.row(id) == Some(Row::Write)
+    }
+
+    /// What a loop that fills a cell with `[e; n]` needs of the program: the
+    /// variant of the test that ends it, and `memset` when the bytes of `e`
+    /// are one.
+    pub fn fill(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        names: &dyn Fn(Name) -> String,
+        leaves: &mut Leaves,
+        call: &ExternCall<'_>,
+        memset: bool,
+    ) -> Result<Fill, LowerError> {
+        let mut ask = Ask {
+            cx,
+            levels,
+            names,
+            leaves,
+            call,
+        };
+        Ok(Fill {
+            test: self.test(&mut ask)?,
+            memset: match memset {
+                true => Some(self.fixed(&mut ask, Fixed::Memset)?),
+                false => None,
+            },
+        })
     }
 
     /// The row of an extern, or `None` when it is a symbol.

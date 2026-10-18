@@ -1,23 +1,25 @@
 //! Whether a type has no size (`lang.md` 3.3): whether a value of it occupies
 //! nothing at runtime.
 //!
-//! The five rules are read in the order 3.3 writes them, on the forced type. A
-//! declared type has a size when it is in the backend's table, `Integer` and
-//! `Ref`, and none otherwise; a tuple type has no size when every runtime
-//! field has none; a `type` has no size when every runtime field of every
-//! constructor has none and no two constructors have result types that
-//! unify; a function type has a size; an array `[T; n]` has none when `T` has
-//! none; anything else is unknown, which counts as having a size.
+//! The rules are read in the order 3.3 writes them, on the forced type, by
+//! the walk of [`crate::walk`]. A declared type has a size when it is in the
+//! backend's table, `Integer` and `Ref`, and none otherwise; a tuple type has
+//! no size when every runtime field has none; a `type` has no size when every
+//! runtime field of every constructor has none and no two constructors have
+//! result types that unify; a function type has a size; an array `[T; n]`
+//! has none when `T` has none; a sort has none; anything else is unknown,
+//! which counts as having a size.
 //!
 //! The judgment is asked of an applied type, as `NoSize(Chain(head, items))`
 //! is, so the fields of a `type` are read under the parameters the application
 //! gives. `Le(zero, n)` then has no size, since `zero` cannot be the `succ(k)`
 //! of `le_step`, while `Le(m, n)` for an unknown `m` has one.
 //!
-//! **What counts as having no size while the answer is being found**: the type
-//! itself, and every type former of `assume`. A cycle of forward declarations
-//! is passed in `assume` and the answer stands when every one of them passes
-//! (`lang.md` 3.3).
+//! **What counts as having no size while the answer is being found**: `Self`,
+//! the type at the same parameters of type `Type` or of a family type, and
+//! every type former of `assume` at any arguments. A cycle of forward
+//! declarations is passed in `assume` and the answer stands when every one of
+//! them passes (`lang.md` 3.3).
 //!
 //! A hypothesis in scope also counts (`lang.md` 3.3). The caller gathers
 //! them and gives the whole type of each as `known`. `NoSize(X)` covers a type
@@ -37,21 +39,22 @@
 //! 2): the class is read after the parameters are replaced by the arguments.
 //!
 //! **Whether a type splits** (`lang.md` 3.7) is the other judgment on a type
-//! that lives here: [`splits`] reads the type as [`no_size`] does, and says
+//! that lives here: [`splits`] reads the type with the same walk, and says
 //! whether every token a content of it holds has a part.
 
-use crate::class::{Class4, Locals, class_of};
+use crate::class::{Class4, Locals};
 use crate::conv::{Conv, ConvAt, ConvMode, NoSolving, convert_at};
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, Unfolding, close_body, eval_at, force_at, force_at_with, open_telescope};
-use crate::ids::{CtorId, GlobalId, Lvl, Name, Origin, TelescopeId, TermId, TypeConId};
+use crate::eval::{Cx, Unfolding, close_body, eval_at, force_at, force_at_with};
+use crate::ids::{CtorId, GlobalId, Lvl, Name, Origin, TelescopeId, TypeConId};
 use crate::index_unify::{Indices, Occurs, as_constructor, occurs, unify_indices_at};
 use crate::integer::closed_width_at;
 use crate::level::LevelGraph;
 use crate::quote::{QuoteMode, quote_at};
 use crate::signature::GlobalKind;
-use crate::term::{Binder, Term, Written};
-use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
+use crate::term::{Binder, Written};
+use crate::value::{Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
+use crate::walk::{Field, Rules, SelfAt, Walk, argument_of, count};
 
 /// Whether a type occupies nothing at runtime.
 #[derive(Clone, Debug)]
@@ -135,39 +138,6 @@ impl PartialEq for UnifyingCtors {
 
 impl Eq for UnifyingCtors {}
 
-/// One type former that counts as having no size while an answer is being
-/// found: `Self`, which is the former at the same parameters and any indices
-/// (`lang.md` 3.3), or a former of a cycle a caller assumes, at any arguments.
-#[derive(Clone)]
-struct Assumed {
-    /// The former.
-    id: TypeConId,
-    /// The parameters it stands at, or `None` for a former a caller assumes
-    /// whatever its arguments.
-    params: Option<Vec<Value>>,
-}
-
-/// What counts as having no size while an answer is being found: the type
-/// formers a caller assumes, the ones being looked at, and the hypotheses in
-/// scope.
-#[derive(Clone, Copy)]
-struct Taken<'a> {
-    /// The type formers of a cycle, and the ones being looked at.
-    assume: &'a [Assumed],
-    /// The whole type of each hypothesis in scope.
-    known: &'a [Value],
-}
-
-impl<'a> Taken<'a> {
-    /// The same, with one more type former assumed.
-    fn with(self, assume: &'a [Assumed]) -> Taken<'a> {
-        Taken {
-            assume,
-            known: self.known,
-        }
-    }
-}
-
 /// Whether `ty` has no size, where `depth` says how many variables are in
 /// scope around it, `assume` holds the type formers that count as having none
 /// and `known` the type of each hypothesis in scope: `NoSize(X)`, or a
@@ -197,101 +167,162 @@ pub fn no_size_at(
     known: &[Value],
     rec: u32,
 ) -> Result<NoSize, CoreError> {
-    if rec >= MAX_DEPTH {
-        return Err(CoreError::TooDeep);
-    }
-    let assumed: Vec<Assumed> = assume
-        .iter()
-        .map(|&id| Assumed { id, params: None })
-        .collect();
-    let taken = Taken {
-        assume: &assumed,
-        known,
-    };
-    judge(cx, levels, depth, ty, taken, rec)
+    // The variables in scope have no type this judgment sees, so one of
+    // them has a class that is not known.
+    let outer = Locals::Lookup(depth, &no_local);
+    let mut walk = Walk::new(cx, levels, outer, Size { assume, known });
+    walk.judge(ty.clone(), rec)
 }
 
-/// The judgment itself, with what is taken as having no size in one place.
-fn judge(
-    cx: &mut Cx,
-    levels: &mut LevelGraph,
-    depth: Lvl,
-    ty: &Value,
-    taken: Taken<'_>,
-    rec: u32,
-) -> Result<NoSize, CoreError> {
-    if rec >= MAX_DEPTH {
-        return Err(CoreError::TooDeep);
+/// The type of no variable.
+fn no_local(_: Lvl) -> Option<Value> {
+    None
+}
+
+/// The rules of `NoSize`: the type formers of a cycle that count as having
+/// none, and the hypotheses in scope.
+struct Size<'k> {
+    assume: &'k [TypeConId],
+    known: &'k [Value],
+}
+
+impl Rules for Size<'_> {
+    type Answer = NoSize;
+
+    // Only a parameter that is a type, or a family of types, can change the
+    // size: a value parameter is erased, and a size cannot depend on an
+    // erased value (`lang.md` 3.3). So `Chain(next, tail)` inside
+    // `chain_node` is `Self` whatever `next` is, and `Box(u64)` inside
+    // `Box(Box(u64))` is not.
+    const SELF_AT: SelfAt = SelfAt::Types;
+
+    // A `match` that does not reduce is a type stuck on an erased value,
+    // which the rules cannot read: its branches may have two layouts.
+    const BRANCHES: bool = false;
+
+    fn neutral() -> NoSize {
+        NoSize::Yes
     }
-    let rec = rec.saturating_add(1);
-    // The last rule of `lang.md` 3.3: a hypothesis in scope settles the type
-    // it speaks of, and the five rules below are not read at all.
-    if is_known(cx, levels, depth, ty, taken.known, rec)? {
-        return Ok(NoSize::Yes);
+
+    fn goes_on(_: &Walk<'_, Self>, answer: &NoSize) -> bool {
+        answer.is_yes()
     }
-    match force_at(cx, ty.clone(), rec)? {
-        // Rule 1: a declared type, applied or not.
-        // Rule 1 speaks of the type an `extern` declares. A
-        // `match` waiting on such a value is not that type: it is a type
-        // stuck on an erased value, which the rules cannot read.
-        Value::Rigid(Head::Global(id), spine)
-            if !spine.iter().any(|elim| matches!(elim, Elim::Match(..))) =>
-        {
-            if cx.signature().builtins().integer == Some(id) {
-                return integer(cx, ty, id, rec);
+
+    /// The last rule of `lang.md` 3.3: a hypothesis in scope settles the
+    /// type it speaks of, and the rules are not read at all.
+    fn fact(walk: &mut Walk<'_, Self>, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+        let depth = walk.level();
+        for hypothesis in walk.rules.known {
+            if covers(walk.cx, walk.levels, depth, hypothesis, ty, rec)? {
+                return Ok(true);
             }
-            // `Unaligned(T)` is the layout of `T` at alignment 1 (`lang.md`
-            // section 5): it has no size when `T` has none.
-            if cx.signature().builtins().unaligned == Some(id)
-                && let [Elim::App(args)] = spine.as_slice()
-                && let [of] = args.as_ref()
+        }
+        Ok(false)
+    }
+
+    /// A declared type has the size the backend's table gives it, and none
+    /// when it is not in the table.
+    fn declared(
+        walk: &mut Walk<'_, Self>,
+        id: GlobalId,
+        args: &[Value],
+        whole: Value,
+        rec: u32,
+    ) -> Result<NoSize, CoreError> {
+        let builtins = *walk.cx.signature().builtins();
+        if builtins.integer == Some(id) {
+            return integer(walk.cx, &whole, id, rec);
+        }
+        // `Unaligned(T)` is the layout of `T` at alignment 1 (`lang.md`
+        // section 5): it has no size when `T` has none.
+        if builtins.unaligned == Some(id)
+            && let [of] = args
+        {
+            return walk.judge(of.clone(), rec);
+        }
+        declared(walk.cx, id)
+    }
+
+    /// A function type is a code address.
+    fn function(_: &mut Walk<'_, Self>, _: &Value, _: u32) -> Result<Option<NoSize>, CoreError> {
+        Ok(Some(NoSize::No(SizeReason::FunctionType)))
+    }
+
+    /// The frame mark of a cell is a token, and a token occupies nothing
+    /// (`lang.md` 2.10). Anything else is a type the rules cannot read: a
+    /// variable, a stuck term, a metavariable. A hypothesis `NoSize(T)` is
+    /// what answers those.
+    fn leaf(_: &mut Walk<'_, Self>, whole: Value, _: u32) -> Result<NoSize, CoreError> {
+        Ok(match whole {
+            Value::Rigid(Head::Form(form), spine)
+                if spine.is_empty() && matches!(&*form, FormValue::Frame(_)) =>
             {
-                return judge(cx, levels, depth, of, taken, rec);
+                NoSize::Yes
             }
-            declared(cx, id)
-        }
-        // Rule 2: a tuple type.
-        Value::TupleTy(closure, _) => tuple(cx, levels, depth, &closure, taken, rec),
-        // Rule 3: a `type`.
-        Value::TypeCon(id, args) => inductive(cx, levels, depth, id, &args, taken, rec),
-        // Rule 4.
-        Value::Pi(_, _) => Ok(NoSize::No(SizeReason::FunctionType)),
-        // An array is `n` times its element, so it has no size when its
-        // element has none (`lang.md` 3.3).
-        Value::Array(parts) => judge(cx, levels, depth, &parts.0, taken, rec),
-        // The frame mark of a cell is a token, and a token occupies nothing
-        // (`lang.md` 2.10).
-        Value::Rigid(Head::Form(form), spine)
-            if spine.is_empty() && matches!(&*form, FormValue::Frame(_)) =>
-        {
-            Ok(NoSize::Yes)
-        }
-        // Rule 5: a `Type` is erased and is never there to occupy anything
-        // (`lang.md` 1.3 rule 3). Everything else is a value and no type, or a
-        // type the rules cannot read: a variable, a stuck term, a
-        // metavariable. A hypothesis `NoSize(T)` is what answers those, and
-        // the caller holds the hypotheses.
-        Value::Sort(..) => Ok(NoSize::Yes),
-        _ => Ok(NoSize::No(SizeReason::Unknown)),
+            _ => NoSize::No(SizeReason::Unknown),
+        })
     }
-}
 
-/// Whether a hypothesis in scope already says this type has no size
-/// (`lang.md` 3.3, the last rule).
-fn is_known(
-    cx: &mut Cx,
-    levels: &mut LevelGraph,
-    depth: Lvl,
-    ty: &Value,
-    known: &[Value],
-    rec: u32,
-) -> Result<bool, CoreError> {
-    for hypothesis in known {
-        if covers(cx, levels, depth, hypothesis, ty, rec)? {
-            return Ok(true);
+    /// Only a field in the program occupies anything.
+    fn counts(walk: &Walk<'_, Self>, binder: &Binder, ty: &Value) -> Result<bool, CoreError> {
+        is_runtime(walk, binder.written, ty)
+    }
+
+    fn field(_: &Walk<'_, Self>, answer: NoSize, field: Field<'_>) -> NoSize {
+        match answer {
+            NoSize::Yes => NoSize::Yes,
+            NoSize::No(why) => {
+                NoSize::No(sized_field(field.ctor, field.place, field.binder.name, why))
+            }
         }
     }
-    Ok(false)
+
+    fn former(
+        walk: &mut Walk<'_, Self>,
+        id: TypeConId,
+        args: &[Value],
+        _: u32,
+    ) -> Result<Option<NoSize>, CoreError> {
+        let decl = walk.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+        let store = walk.cx.store();
+        let arity = store
+            .telescope_len(decl.params)
+            .saturating_add(store.telescope_len(decl.indices));
+        // A former that does not hold every parameter and every index is not
+        // a type yet, so nothing can be said of it.
+        if count(args.len()) != arity {
+            return Ok(Some(NoSize::No(SizeReason::Unknown)));
+        }
+        // A type of the cycle being looked at counts as having no size while
+        // it is looked at, whatever its arguments (`lang.md` 3.3).
+        if walk.rules.assume.contains(&id) {
+            return Ok(Some(NoSize::Yes));
+        }
+        Ok(None)
+    }
+
+    /// A `type` with no field that has a size has none when no two of its
+    /// constructors need a tag to be told apart.
+    fn formed(
+        walk: &mut Walk<'_, Self>,
+        id: TypeConId,
+        given: &[Value],
+        rec: u32,
+    ) -> Result<NoSize, CoreError> {
+        let ctors = walk.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+        let ctors = ctors.ctors.clone();
+        let depth = walk.level();
+        for (place, &first) in ctors.iter().enumerate() {
+            for &second in ctors.iter().skip(place.saturating_add(1)) {
+                let pair = (first, second);
+                if let Some(reason) = results_unify(walk.cx, walk.levels, depth, given, pair, rec)?
+                {
+                    return Ok(NoSize::No(reason));
+                }
+            }
+        }
+        Ok(NoSize::Yes)
+    }
 }
 
 // ---- a hypothesis about a family of types -------------------------------------
@@ -416,7 +447,8 @@ fn open_hypothesis(
                 next = Lvl(next.0.saturating_add(arity));
             }
             other => {
-                return Ok(subject_of(cx, &other).map(|subject| OpenHypothesis {
+                let subject = argument_of(cx, cx.signature().builtins().no_size, &other, at)?;
+                return Ok(subject.map(|subject| OpenHypothesis {
                     base: base.unwrap_or(depth),
                     arities,
                     subject,
@@ -452,23 +484,7 @@ fn instance(
         value = close_body(cx, &closure, now, rec)?;
         rest = later;
     }
-    let forced = force_at(cx, value, rec)?;
-    Ok(subject_of(cx, &forced))
-}
-
-/// The type a `NoSize(X)` speaks of, or nothing when the value is not one.
-fn subject_of(cx: &Cx, value: &Value) -> Option<Value> {
-    let declared = cx.signature().builtins().no_size?;
-    let Value::Rigid(Head::Global(id), spine) = value else {
-        return None;
-    };
-    if *id != declared {
-        return None;
-    }
-    match spine.as_slice() {
-        [Elim::App(args)] if args.len() == 1 => args.first().cloned(),
-        _ => None,
-    }
+    argument_of(cx, cx.signature().builtins().no_size, &value, rec)
 }
 
 /// Whether two values are the same by conversion, with nothing solved.
@@ -722,229 +738,17 @@ pub fn in_table(cx: &Cx, id: GlobalId) -> bool {
     )
 }
 
-/// Rule 2: a tuple type has no size when every runtime field has none. A
-/// field stands under the fields before it, which are fresh variables.
-fn tuple(
-    cx: &mut Cx,
-    levels: &mut LevelGraph,
-    depth: Lvl,
-    closure: &Closure,
-    taken: Taken<'_>,
-    rec: u32,
-) -> Result<NoSize, CoreError> {
-    // The fresh variables stand above everything in scope: above the context
-    // the caller named, and above the environment the tuple type was written
-    // in, whichever reaches further.
-    let base = Lvl(depth.0.max(closure.env.len()));
-    let arity = cx.store().telescope_len(closure.telescope);
-    let fresh: Vec<Value> = (0..arity)
-        .map(|step| Value::var(Lvl(base.0.saturating_add(step))))
-        .collect();
-    let open = open_telescope(cx, closure, &fresh, rec)?;
-    let types: Vec<Value> = open.iter().map(|binder| binder.ty.clone()).collect();
-    for (place, binder) in open.iter().enumerate() {
-        let before = types.get(..place).unwrap_or_default();
-        if !is_runtime(cx, binder.written, &binder.ty, base, before)? {
-            continue;
-        }
-        let under = Lvl(base.0.saturating_add(count(place)));
-        if let NoSize::No(why) = judge(cx, levels, under, &binder.ty, taken, rec)? {
-            return Ok(NoSize::No(sized_field(
-                None,
-                count(place),
-                binder.name,
-                why,
-            )));
-        }
-    }
-    Ok(NoSize::Yes)
-}
-
-/// Rule 3: a `type` applied to its parameters and its indices.
-fn inductive(
-    cx: &mut Cx,
-    levels: &mut LevelGraph,
-    depth: Lvl,
-    id: TypeConId,
-    args: &[Value],
-    taken: Taken<'_>,
-    rec: u32,
-) -> Result<NoSize, CoreError> {
-    let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-    let (params, indices, ctors) = (decl.params, decl.indices, decl.ctors.clone());
-    let arity = cx
-        .store()
-        .telescope_len(params)
-        .saturating_add(cx.store().telescope_len(indices));
-    // A former that does not hold every parameter and every index is not a
-    // type yet, so nothing can be said of it.
-    if count(args.len()) != arity {
-        return Ok(NoSize::No(SizeReason::Unknown));
-    }
-    let given: Vec<Value> = args
-        .iter()
-        .take(cx.store().telescope_len(params) as usize)
-        .cloned()
-        .collect();
-    // A type of the cycle being looked at counts as having no size while it
-    // is looked at, and so does `Self`: the former at the same parameters,
-    // whatever its indices (`lang.md` 3.3). The former at other parameters,
-    // `Box(u64)` inside `Box(Box(u64))`, is another type and is read by the
-    // rules.
-    if is_assumed(cx, levels, depth, id, &given, taken.assume, rec)? {
-        return Ok(NoSize::Yes);
-    }
-    let mut inner = taken.assume.to_vec();
-    inner.push(Assumed {
-        id,
-        params: Some(given.clone()),
-    });
-    let inner = taken.with(&inner);
-    for &ctor in &ctors {
-        if let Some(reason) = field_with_a_size(cx, levels, depth, ctor, &given, inner, rec)? {
-            return Ok(NoSize::No(reason));
-        }
-    }
-    for (place, &first) in ctors.iter().enumerate() {
-        for &second in ctors.iter().skip(place.saturating_add(1)) {
-            let pair = (first, second);
-            if let Some(reason) = results_unify(cx, levels, depth, &given, pair, rec)? {
-                return Ok(NoSize::No(reason));
-            }
-        }
-    }
-    Ok(NoSize::Yes)
-}
-
-/// Whether a former at these parameters is one that counts as having no size
-/// while the answer is found.
-fn is_assumed(
-    cx: &mut Cx,
-    levels: &mut LevelGraph,
-    depth: Lvl,
-    id: TypeConId,
-    given: &[Value],
-    assume: &[Assumed],
-    rec: u32,
-) -> Result<bool, CoreError> {
-    // Only a parameter that is a type, or a family of types, can change the
-    // size: a value parameter is erased, and a layout cannot depend on an
-    // erased value (`lang.md` 5). So `Chain(next, tail)` inside `chain_node`
-    // is `Self` whatever `next` is, and `Box(u64)` inside `Box(Box(u64))` is
-    // not.
-    let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-    let binders = cx
-        .store()
-        .telescope(decl.params)
-        .ok_or(CoreError::BadId)?
-        .to_vec();
-    let is_type: Vec<bool> = binders
-        .iter()
-        .map(|binder| gives_a_type(cx, binder.ty))
-        .collect();
-    for assumed in assume {
-        if assumed.id != id {
-            continue;
-        }
-        let Some(params) = &assumed.params else {
-            return Ok(true);
-        };
-        if params.len() != given.len() {
-            continue;
-        }
-        let mut same = true;
-        for (place, (one, other)) in params.iter().zip(given.iter()).enumerate() {
-            if !is_type.get(place).copied().unwrap_or(true) {
-                continue;
-            }
-            if !equal(cx, levels, depth, one, other, rec)? {
-                same = false;
-                break;
-            }
-        }
-        if same {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// Whether a binder's type, as declared, is `Type` or a function type to
-/// `Type`: a type or a family of types, which is what a layout may depend on.
-fn gives_a_type(cx: &Cx, ty: TermId) -> bool {
-    let mut at = ty;
-    for _ in 0..MAX_DEPTH {
-        match cx.store().term(at) {
-            Some(Term::Sort(..)) => return true,
-            Some(Term::Pi(_, body, _)) => at = body,
-            _ => return false,
-        }
-    }
-    false
-}
-
-/// The first runtime field of one constructor whose type has a size. The
-/// fields stand under the parameters the application gave and under the fields
-/// before them.
-fn field_with_a_size(
-    cx: &mut Cx,
-    levels: &mut LevelGraph,
-    depth: Lvl,
-    ctor: CtorId,
-    given: &[Value],
-    taken: Taken<'_>,
-    rec: u32,
-) -> Result<Option<SizeReason>, CoreError> {
-    let fields = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?.fields;
-    let under_params = Env::empty().extend(given.iter().cloned());
-    let (open, _) = open_binders(cx, fields, &under_params, depth, rec)?;
-    let types: Vec<Value> = open.iter().map(|(_, ty)| ty.clone()).collect();
-    for (place, (binder, ty)) in open.iter().enumerate() {
-        let before = types.get(..place).unwrap_or_default();
-        if !is_runtime(cx, binder.written, ty, depth, before)? {
-            continue;
-        }
-        let under = Lvl(depth.0.saturating_add(count(place)));
-        if let NoSize::No(why) = judge(cx, levels, under, ty, taken, rec)? {
-            return Ok(Some(sized_field(
-                Some(ctor),
-                count(place),
-                binder.name,
-                why,
-            )));
-        }
-    }
-    Ok(None)
-}
-
 /// Whether a field is there at runtime: written `1`, or nothing written on
 /// it and its type of class `1` or `*` at this instance (`lang.md` 1.3, rule
 /// 2). A field written `tracked` or of class `tracked` is a token, which is
-/// not. `before` holds the types of the fields before it, the first at the
-/// level `base`; a variable below `base` has a type this judgment does not
-/// see, and a class that is not known counts as `1`, which is there.
-fn is_runtime(
-    cx: &Cx,
-    written: Written,
-    ty: &Value,
-    base: Lvl,
-    before: &[Value],
-) -> Result<bool, CoreError> {
+/// not. A class that is not known counts as `1`, which is there.
+fn is_runtime(walk: &Walk<'_, Size<'_>>, written: Written, ty: &Value) -> Result<bool, CoreError> {
     match written {
-        Written::Ghost | Written::Tracked => return Ok(false),
+        Written::Ghost | Written::Tracked => Ok(false),
         // `1` stands only on a type of class `*` (`lang.md` 1.2).
-        Written::Once => return Ok(true),
-        Written::None => {}
+        Written::Once => Ok(true),
+        Written::None => Ok(walk.class(ty)?.counts_as().in_program()),
     }
-    let lookup = |level: Lvl| {
-        level
-            .0
-            .checked_sub(base.0)
-            .and_then(|at| before.get(at as usize).cloned())
-    };
-    let top = Lvl(base.0.saturating_add(count(before.len())));
-    let class = class_of(cx, Locals::Lookup(top, &lookup), ty)?;
-    Ok(class.counts_as().in_program())
 }
 
 /// Whether the result types of two constructors unify or may unify, asked as
@@ -1080,15 +884,15 @@ pub enum NoPart {
 /// scope around it and `known` the type of each hypothesis `Splits(X)` in
 /// scope.
 ///
-/// The rules are read in the order `lang.md` 3.7 writes them, on the forced
-/// type. An `Access` to a cell of `U` holds what a content of `U` holds, so
-/// it splits when `U` does; an `Alloc` holds nothing. Any other declared
-/// type of class `tracked` is a token with no part. A declared type of
-/// another class holds no token, and an array holds what its element does.
-/// A `type` and a tuple type split when the type of every field that is not
-/// written `0` does, the type itself counting as one that does while it is
-/// looked at. A function type and a sort hold no token. A type variable
-/// splits when its sort is `* Type` or `0 Type`.
+/// An `Alloc`, a `Stake`, a `Device` and a `Seen` have a part. An `Access`
+/// to a cell of `U` holds what a content of `U` holds, so it splits when `U`
+/// does. Any other declared type of class `tracked` is a token with no part.
+/// A declared type of another class holds no token, and an array holds what
+/// its element does. A `type` and a tuple type split when the type of every
+/// field that is not written `0` does, `Self` counting as one that does: the
+/// former at all the same parameters. A function type and a sort hold no
+/// token. A `match` that does not reduce splits when each of its branches
+/// does. A type variable splits when its sort is `* Type` or `0 Type`.
 pub fn splits(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -1096,196 +900,97 @@ pub fn splits(
     ty: &Value,
     known: &[Value],
 ) -> Result<Splits, CoreError> {
-    let mut walk = Parts {
-        outer: locals,
-        inner: Vec::new(),
-        assume: Vec::new(),
-        known,
-    };
-    walk.judge(cx, levels, ty, 0)
+    let former = cx.signature().builtins().splits;
+    let mut said = Vec::new();
+    for hypothesis in known {
+        said.extend(argument_of(cx, former, hypothesis, 0)?);
+    }
+    let mut walk = Walk::new(cx, levels, locals, Parts { known: said });
+    walk.judge(ty.clone(), 0)
 }
 
-/// One walk of [`splits`]. The variables below `outer.depth()` are the
-/// caller's; the ones above are the fields the walk went under, and `inner`
-/// holds their types.
-struct Parts<'a> {
-    outer: Locals<'a>,
-    inner: Vec<Value>,
-    /// The type formers being looked at, each at its parameters.
-    assume: Vec<Assumed>,
-    known: &'a [Value],
+/// The rules of `Splits`: the `X` of each hypothesis `Splits(X)` in scope.
+struct Parts {
+    known: Vec<Value>,
 }
 
-impl Parts<'_> {
-    /// The level the next variable the walk goes under takes.
-    fn depth(&self) -> Lvl {
-        Lvl(self.outer.depth().saturating_add(count(self.inner.len())))
+impl Rules for Parts {
+    type Answer = Splits;
+
+    const SELF_AT: SelfAt = SelfAt::All;
+
+    fn neutral() -> Splits {
+        Splits::Yes
     }
 
-    /// The class of a type where the walk stands.
-    fn class(&self, cx: &Cx, ty: &Value) -> Result<Class4, CoreError> {
-        let outer = self.outer.depth();
-        let lookup = |level: Lvl| match level.0.checked_sub(outer) {
-            None => self.outer.type_of(level),
-            Some(at) => self.inner.get(at as usize).cloned(),
-        };
-        class_of(cx, Locals::Lookup(self.depth(), &lookup), ty)
+    fn goes_on(_: &Walk<'_, Self>, answer: &Splits) -> bool {
+        answer.is_yes()
     }
 
-    fn judge(
-        &mut self,
-        cx: &mut Cx,
-        levels: &mut LevelGraph,
-        ty: &Value,
-        rec: u32,
-    ) -> Result<Splits, CoreError> {
-        if rec >= MAX_DEPTH {
-            return Err(CoreError::TooDeep);
-        }
-        let rec = rec.saturating_add(1);
-        let depth = self.depth();
-        let builtins = *cx.signature().builtins();
-        // A hypothesis in scope settles the type it speaks of.
-        for hypothesis in self.known {
-            let said = match (builtins.splits, force_at(cx, hypothesis.clone(), rec)?) {
-                (Some(former), Value::Rigid(Head::Global(id), spine)) if id == former => {
-                    match spine.as_slice() {
-                        [Elim::App(args)] => args.first().cloned(),
-                        _ => None,
-                    }
-                }
-                _ => None,
+    /// A hypothesis in scope settles the type it speaks of.
+    fn fact(walk: &mut Walk<'_, Self>, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+        for at in 0..walk.rules.known.len() {
+            let Some(said) = walk.rules.known.get(at).cloned() else {
+                break;
             };
-            if let Some(said) = said
-                && equal(cx, levels, depth, ty, &said, rec)?
-            {
-                return Ok(Splits::Yes);
+            if walk.same(ty, &said, rec)? {
+                return Ok(true);
             }
         }
-        let forced = force_at(cx, ty.clone(), rec)?;
-        match &forced {
-            Value::Rigid(Head::Global(id), spine)
-                if !spine.iter().any(|elim| matches!(elim, Elim::Match(..))) =>
-            {
-                let first = match spine.as_slice() {
-                    [Elim::App(args)] => args.first().cloned(),
-                    _ => None,
-                };
-                // An access holds what the content of its cell holds, and
-                // an array what its elements do.
-                if Some(*id) == builtins.access || Some(*id) == builtins.array {
-                    return match first {
-                        Some(held) => self.judge(cx, levels, &held, rec),
-                        None => Ok(Splits::No(NoPart::Unknown)),
-                    };
-                }
-                if Some(*id) == builtins.alloc {
-                    return Ok(Splits::Yes);
-                }
-                let decl = cx.signature().global(*id).ok_or(CoreError::BadId)?;
-                if decl.kind != GlobalKind::Extern {
-                    return Ok(Splits::No(NoPart::Unknown));
-                }
-                Ok(match self.class(cx, &forced)? {
-                    Class4::Tracked => Splits::No(NoPart::Holds(*id)),
-                    Class4::Zero | Class4::One | Class4::Many => Splits::Yes,
-                    Class4::Unknown => Splits::No(NoPart::Unknown),
-                })
-            }
-            Value::TupleTy(closure, _) => {
-                let binders = cx
-                    .store()
-                    .telescope(closure.telescope)
-                    .ok_or(CoreError::BadId)?
-                    .to_vec();
-                self.fields(cx, levels, &binders, closure.env.clone(), rec)
-            }
-            Value::TypeCon(id, args) => self.inductive(cx, levels, *id, args, rec),
-            Value::Array(parts) => self.judge(cx, levels, &parts.0, rec),
-            // A function is code or nothing, an address is a word, and a
-            // type is erased: none holds a token.
-            Value::Pi(..) | Value::Sort(..) => Ok(Splits::Yes),
-            // A type variable of `* Type` or of `0 Type` stands for types
-            // that hold no token. Any other waits for a hypothesis.
-            _ => Ok(match self.class(cx, &forced)? {
-                Class4::Many | Class4::Zero => Splits::Yes,
-                _ => Splits::No(NoPart::Unknown),
-            }),
-        }
+        Ok(false)
     }
 
-    /// A `type` applied to its parameters and its indices: every field of
-    /// every constructor.
-    fn inductive(
-        &mut self,
-        cx: &mut Cx,
-        levels: &mut LevelGraph,
-        id: TypeConId,
+    fn declared(
+        walk: &mut Walk<'_, Self>,
+        id: GlobalId,
         args: &[Value],
+        whole: Value,
         rec: u32,
     ) -> Result<Splits, CoreError> {
-        let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-        let (params, ctors) = (decl.params, decl.ctors.clone());
-        let params = cx.store().telescope_len(params) as usize;
-        let Some(given) = args.get(..params) else {
-            return Ok(Splits::No(NoPart::Unknown));
-        };
-        let given = given.to_vec();
-        let depth = self.depth();
-        if is_assumed(cx, levels, depth, id, &given, &self.assume, rec)? {
+        let builtins = *walk.cx.signature().builtins();
+        // An access holds what the content of its cell holds.
+        if builtins.access == Some(id) {
+            return match args.first() {
+                Some(held) => walk.judge(held.clone(), rec),
+                None => Ok(Splits::No(NoPart::Unknown)),
+            };
+        }
+        let parted = [
+            builtins.alloc,
+            builtins.stake,
+            builtins.device,
+            builtins.seen,
+        ];
+        if parted.contains(&Some(id)) {
             return Ok(Splits::Yes);
         }
-        self.assume.push(Assumed {
-            id,
-            params: Some(given.clone()),
-        });
-        let mut answer = Splits::Yes;
-        for ctor in ctors {
-            let fields = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?.fields;
-            let binders = cx
-                .store()
-                .telescope(fields)
-                .ok_or(CoreError::BadId)?
-                .to_vec();
-            let env = Env::empty().extend(given.iter().cloned());
-            answer = self.fields(cx, levels, &binders, env, rec)?;
-            if !answer.is_yes() {
-                break;
-            }
+        let decl = walk.cx.signature().global(id).ok_or(CoreError::BadId)?;
+        if decl.kind != GlobalKind::Extern {
+            return Ok(Splits::No(NoPart::Unknown));
         }
-        self.assume.pop();
-        Ok(answer)
+        Ok(match walk.class(&whole)? {
+            Class4::Tracked => Splits::No(NoPart::Holds(id)),
+            Class4::Zero | Class4::One | Class4::Many => Splits::Yes,
+            Class4::Unknown => Splits::No(NoPart::Unknown),
+        })
     }
 
-    /// The fields of a constructor or of a tuple type, each under the ones
-    /// before it. A field written `0` is only mentioned: it holds no token.
-    fn fields(
-        &mut self,
-        cx: &mut Cx,
-        levels: &mut LevelGraph,
-        binders: &[Binder],
-        mut env: Env,
-        rec: u32,
-    ) -> Result<Splits, CoreError> {
-        let before = self.inner.len();
-        let mut answer = Splits::Yes;
-        for binder in binders {
-            let ty = eval_at(cx, &env, binder.ty, rec)?;
-            if binder.written != Written::Ghost {
-                answer = self.judge(cx, levels, &ty, rec)?;
-                if !answer.is_yes() {
-                    break;
-                }
-            }
-            env = env.push(Value::var(self.depth()));
-            self.inner.push(ty);
-        }
-        self.inner.truncate(before);
-        Ok(answer)
+    /// A function is code or nothing: it holds no token.
+    fn function(_: &mut Walk<'_, Self>, _: &Value, _: u32) -> Result<Option<Splits>, CoreError> {
+        Ok(Some(Splits::Yes))
     }
-}
 
-/// A length as a `u32`. A program never declares more than that.
-fn count(length: usize) -> u32 {
-    u32::try_from(length).unwrap_or(u32::MAX)
+    /// A type variable of `* Type` or of `0 Type` stands for types that hold
+    /// no token. Any other waits for a hypothesis.
+    fn leaf(walk: &mut Walk<'_, Self>, whole: Value, _: u32) -> Result<Splits, CoreError> {
+        Ok(match walk.class(&whole)? {
+            Class4::Many | Class4::Zero => Splits::Yes,
+            _ => Splits::No(NoPart::Unknown),
+        })
+    }
+
+    /// A field written `0` is only mentioned: it holds no token.
+    fn counts(_: &Walk<'_, Self>, binder: &Binder, _: &Value) -> Result<bool, CoreError> {
+        Ok(binder.written != Written::Ghost)
+    }
 }

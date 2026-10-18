@@ -19,6 +19,7 @@
 // an invariant that any thread opens as it is (lang.md 3.8).
 
 (Name) = std.ghost;
+(Valid, to_bytes) = std.bytes;
 
 pub extern Prophecy: function (V: Type, name: Name, values: List(V)) -> tracked Type;
 
@@ -33,11 +34,19 @@ pub extern new: tracked function (V: Type)
 // program computed it, and nothing in the program reads an erased value. A
 // tracked function would take any erased `value`, one that reads the prophecy
 // too, and the first value would be whatever a proof wants.
+//
+// What the run sees of `value` is its bytes, so the bytes are all of it:
+// `valid` says that no field of V is erased or tracked, and `filled` that no
+// cell in it is empty (lang.md 3.5). An erased field is computed by a proof,
+// which may read the prophecy, and two values with the same bytes would make
+// `same` a circle. At an integer type both are decided with no word written.
 pub extern resolve: function (
     V: * Type,
     name: Name,
     values: List(V),
     value: V,
+    filled: Filled(value),
+    valid: Valid(V, to_bytes(value)),
     prophecy: Prophecy(name, values),
 ) -> (rest: List(V), same: Eq(values, .Cons(value, rest)), prophecy: Prophecy(name, rest));
 

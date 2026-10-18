@@ -118,6 +118,15 @@ pub enum Strict {
 /// [`InterpError::StackOverflow`]. A `tailcall` never adds to it.
 pub const MOST_FRAMES: usize = 1_000_000;
 
+/// How many threads may stand made and not joined at once. A
+/// `threadcreate` past it makes nothing and gives `EAGAIN`, as
+/// `pthread_create` does when the system has no room for one more, so the
+/// path of a program where no thread is made runs here too (`lang.md` 5).
+pub const MOST_THREADS: usize = 64;
+
+/// What `threadcreate` gives when no thread was made: `EAGAIN` of Linux.
+const NO_ROOM: u64 = 11;
+
 /// How many bytes the whole memory may take. A `malloc` past it gives null,
 /// which a program has to be ready for anyway.
 pub const MEMORY_LIMIT: u64 = 1 << 28;
@@ -855,6 +864,7 @@ enum Known {
     Free,
     Memmove,
     Memcpy,
+    Memset,
     Puts,
     Putchar,
     Exit,
@@ -879,6 +889,7 @@ impl Known {
             "free" => Known::Free,
             "memmove" => Known::Memmove,
             "memcpy" => Known::Memcpy,
+            "memset" => Known::Memset,
             "puts" => Known::Puts,
             "putchar" => Known::Putchar,
             "exit" => Known::Exit,
@@ -895,6 +906,10 @@ impl Known {
             Known::Free => (&[Param::Address], None),
             Known::Memmove | Known::Memcpy => (
                 &[Param::Address, Param::Address, Param::Word],
+                Some(CType::Leaf(Ty::Ptr)),
+            ),
+            Known::Memset => (
+                &[Param::Address, Param::Int, Param::Word],
                 Some(CType::Leaf(Ty::Ptr)),
             ),
             Known::Puts => (&[Param::Address], Some(CType::Int)),
@@ -1546,6 +1561,9 @@ impl<'a> Machine<'a> {
             ),
             Op::FromExposed { number } => Value::Ptr(self.word(base, *number)?),
             Op::ThreadCreate { handle, entry, arg } => {
+                if self.ended.len() >= MOST_THREADS {
+                    return self.results(base, inst, vec![Value::I64(NO_ROOM)]);
+                }
                 let at = self.address(base, *handle)?;
                 let arg = self.get(base, *arg)?.clone();
                 self.threads += 1;
@@ -1726,6 +1744,16 @@ impl<'a> Machine<'a> {
                     return Err(InterpError::Overlap { to, from, size });
                 }
                 self.memory.copy(to, from, size)?;
+                Value::Ptr(to)
+            }
+            Known::Memset => {
+                let (to, byte, size) = (arg(0)?, arg(1)?, arg(2)?);
+                if size > MEMORY_LIMIT {
+                    return Err(broken("a `memset` of more bytes than the memory holds"));
+                }
+                // C converts the `int` to an `unsigned char`.
+                let bytes = vec![byte as u8; usize::try_from(size).unwrap_or(usize::MAX)];
+                self.memory.write(to, &bytes)?;
                 Value::Ptr(to)
             }
             Known::Puts => {

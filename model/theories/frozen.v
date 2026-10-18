@@ -54,7 +54,7 @@ Section frozen.
     (0 < ty_size T)%nat →
     access T l c q0 -∗ access T l c' q -∗ ⌜(q < 1)%Qp⌝.
   Proof.
-    iIntros (?) "[(%ws0 & H0 & Hc0) _] [(%ws & H & Hc) _]".
+    iIntros (?) "[_ [(%ws0 & H0 & Hc0) _]] [_ [(%ws & H & Hc) _]]".
     iDestruct (content_rep_size with "Hc0") as %?.
     iDestruct (content_rep_size with "Hc") as %?.
     destruct ws0 as [|w0 ws0], ws as [|w ws]; simpl in *; try lia.
@@ -96,12 +96,15 @@ Section frozen.
   Qed.
 
   (** A frozen array of no cell says nothing of a part: the whole access
-      is still there beside the fact. So [below_frozen] asks a cell. *)
+      is still there beside the fact, at an address that has the facts of
+      its type. So [below_frozen] asks a cell. *)
   Lemma frozen_empty T E l :
+    placed_at (array T 0) l →
     ⊢ |={E}=> frozen (array T 0) l (Init []) ∗
               access (array T 0) l (Init []) 1.
   Proof.
-    iMod (freeze _ _ _ _ 1%Qp with "[]") as "$"; [by iApply unbounded_empty|].
+    intros. iMod (freeze _ _ _ _ 1%Qp with "[]") as "$";
+      [by iApply unbounded_empty|].
     iModIntro. by iApply unbounded_empty.
   Qed.
 End frozen.
