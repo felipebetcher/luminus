@@ -5320,7 +5320,9 @@ It is what a split by part asks (section 4.6), so an access of a part below 1
 never holds a token with no part, at any depth. A hole of that type is decided
 by looking at `T`, as `NoSize` is:
 
-- an `Alloc`, a `Stake`, a `Device` and a `Seen` have a part: each splits;
+- an `Alloc`, a `Stake`, a `Device`, a `Seen` and a `Shell` have a part:
+  each splits. A `Shell` holds the erased fields and the padding of a record,
+  and no token;
 - an `Access` to a cell of `U` has a part, and its content is split with it:
   it splits when `U` does;
 - any other declared type of class `tracked` has no part and does not split: a
