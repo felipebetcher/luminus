@@ -46,7 +46,7 @@ Proof. repeat constructor. Qed.
 Lemma is_byte_num b : is_byte b ↔ b = LitPoison ∨ is_Some (byte_num b).
 Proof.
   split.
-  - destruct b; simpl; [by left|done|..|done]; intros; right; by rewrite decide_True.
+  - destruct b; simpl; [by left|done|..|done|done]; intros; right; by rewrite decide_True.
   - intros [->|[n ?]]; [done|]. by eapply byte_num_is_byte.
 Qed.
 
