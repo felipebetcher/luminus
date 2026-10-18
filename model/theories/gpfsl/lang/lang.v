@@ -82,13 +82,14 @@ Inductive lit :=
 Global Instance lit_inhabited : Inhabited lit := populate LitPoison.
 
 (** A byte: a number below 256, a piece of an address, or poison, the byte
-    that nothing defined. *)
+    that nothing defined. The name of a prophecy is a byte as poison is:
+    every step treats it as poison, so that the name erases to poison. *)
 Definition is_byte (b : lit) : Prop :=
   match b with
-  | LitPoison => True
+  | LitPoison | LitProph _ => True
   | LitInt n => 0 ≤ n < 256
   | LitPiece _ k => (k < 8)%nat
-  | LitLoc _ | LitPart _ _ | LitProph _ => False
+  | LitLoc _ | LitPart _ _ => False
   end.
 
 Global Instance is_byte_dec b : Decision (is_byte b).

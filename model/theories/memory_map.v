@@ -581,4 +581,83 @@ Section map.
 
   Lemma numbers_inv_map M : numbers_inv (map_mem M) ↔ numbers_inv M.
   Proof. rewrite /numbers_inv. by setoid_rewrite live_map. Qed.
+  (** ** Several steps of memory in one step of the language *)
+
+  Lemma written_map evt : written (map_event evt) = f <$> written evt.
+  Proof. by destruct evt. Qed.
+
+  Lemma mem_event_step_map σ 𝓥 evt σ1 𝓥1 :
+    mem_event_step σ 𝓥 evt σ1 𝓥1 →
+    mem_event_step (map_global σ) 𝓥 (map_event evt) (map_global σ1) 𝓥1.
+  Proof.
+    destruct 1 as [ot 𝑚s 𝓥' M' 𝓢' 𝓝' PStep SCPre DRFPost DRFPre].
+    rewrite /map_global /= -(sc_post_map 𝓢' evt 𝑚s).
+    econstructor.
+    - by apply machine_step_map.
+    - by apply sc_pre_map.
+    - by apply drf_post_map.
+    - by apply drf_pre_map.
+  Qed.
+
+  (** Back, where the word the step writes is given. *)
+  Lemma mem_event_step_unmap σ 𝓥 evt' σ1' 𝓥1 (w : val) :
+    mem_event_step (map_global σ) 𝓥 evt' σ1' 𝓥1 →
+    (∀ v', written evt' = Some v' → v' = f w) →
+    ∃ evt σ1, map_event evt = evt' ∧ (∀ v, written evt = Some v → v = w) ∧
+      map_global σ1 = σ1' ∧ mem_event_step σ 𝓥 evt σ1 𝓥1.
+  Proof.
+    destruct 1 as [ot 𝑚s' 𝓥' M'' 𝓢' 𝓝' PStep SCPre DRFPost DRFPre]. intros HW.
+    simpl in *.
+    destruct (machine_step_unmap _ _ _ _ _ _ _ _ _ w PStep HW)
+      as (evt & 𝑚s & M' & <- & Hw & <- & <- & P).
+    exists evt, (mkGB (sc_post 𝓢' evt 𝑚s) 𝓝' M'). split_and!; [done|done| |].
+    - by rewrite /map_global /= sc_post_map.
+    - econstructor; [exact P| | |].
+      + exact (proj1 (sc_pre_map _ _ _ _) SCPre).
+      + exact (proj1 (drf_post_map _ _ _ _ _) DRFPost).
+      + exact (proj1 (drf_pre_map _ _ _ _) DRFPre).
+  Qed.
+
+  Lemma mem_steps_map l σ 𝓥 evts ts σ' 𝓥' :
+    mem_steps l σ 𝓥 evts ts σ' 𝓥' →
+    mem_steps l (map_global σ) 𝓥 (map_event <$> evts) ts (map_global σ') 𝓥'.
+  Proof.
+    induction 1 as [|??????????? ES Ht _ IH]; simpl; [constructor|].
+    econstructor; [by apply mem_event_step_map|done|exact IH].
+  Qed.
+
+  (** Back, where each word written is its own image. *)
+  Lemma mem_steps_unmap l σ 𝓥 evts' ts σ2' 𝓥2 :
+    mem_steps l (map_global σ) 𝓥 evts' ts σ2' 𝓥2 →
+    Forall (λ e', ∀ v', written e' = Some v' → f v' = v') evts' →
+    ∃ evts σ2, map_event <$> evts = evts' ∧
+      Forall2 (λ e e', written e = written e') evts evts' ∧
+      map_global σ2 = σ2' ∧ mem_steps l σ 𝓥 evts ts σ2 𝓥2.
+  Proof.
+    intros S. remember (map_global σ) as σm eqn:Eσ. revert σ Eσ.
+    induction S as [l σm 𝓥|l σm 𝓥 evt' evts' t ts σ1' 𝓥1 σ2' 𝓥2 ES Ht S IH];
+      intros σ -> HF.
+    { exists [], σ. split_and!; [done|constructor|done|constructor]. }
+    apply Forall_cons in HF as [Hw HF].
+    set w := default (LitV LitPoison) (written evt').
+    destruct (mem_event_step_unmap σ 𝓥 evt' σ1' 𝓥1 w ES) as (evt & σ1 & <- & Hw' & <- & ES').
+    { intros v' Hv'. rewrite /w Hv' /=. symmetry. by apply Hw. }
+    destruct (IH σ1 eq_refl HF) as (evts & σ2 & <- & Hws & <- & S').
+    exists (evt :: evts), σ2. split_and!; [done| |done|by econstructor].
+    constructor; [|done].
+    have Wm : ∀ e, written (map_event e) = f <$> written e by intros [].
+    rewrite Wm. destruct (written evt) as [v|] eqn:E; [|done]. simpl.
+    have Hv := Hw' v eq_refl. rewrite /w Wm E /= in Hv. by rewrite -Hv.
+  Qed.
+
+  Lemma cells_agree_map M l tms r : cells_agree (map_mem M) l tms r ↔ cells_agree M l tms r.
+  Proof.
+    have LS : ∀ l t, last_stamp (map_mem M !!c l) t ↔ last_stamp (M !!c l) t.
+    { intros l' t. rewrite /last_stamp map_mem_cell.
+      setoid_rewrite lookup_fmap. setoid_rewrite fmap_is_Some. done. }
+    have HW : ∀ l z, has_write (map_mem M !!c l) z ↔ has_write (M !!c l) z.
+    { intros l' z. rewrite /has_write map_mem_cell.
+      setoid_rewrite lookup_fmap. setoid_rewrite fmap_is_Some. done. }
+    rewrite /cells_agree. setoid_rewrite LS. setoid_rewrite HW. done.
+  Qed.
 End map.

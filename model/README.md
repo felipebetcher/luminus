@@ -66,7 +66,7 @@ extern:
 | `bytes.lus` | 29 | 7 | | 22 | 20 | 2 | |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
 | `prelude.lus` | 6 | 6 | | | | | |
-| all | 247 | 70 | 3 | 174 | 171 | 3 | |
+| all | 247 | 70 | 3 | 174 | 172 | 2 | |
 
 Three laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -580,7 +580,8 @@ a list of observations, each a name and two values.
 - `NewProph` gives a name the machine has not given, the literal
   `LitProph p`. A name is no number: every step treats it as poison.
   `FreezeOp` gives any number below 256 of it, and no other operator, no
-  comparison and no branch takes it. It is loaded and stored as any word.
+  comparison and no branch takes it. It is a byte as poison is (`is_byte`):
+  a cell holds it, and it is loaded and stored as any byte.
 - `Resolve e #p w` takes the one step of `e`, which is an instruction of
   memory whose operands are values: a load, a store, a
   compare-and-exchange or an update in place with an order, an
@@ -622,7 +623,10 @@ the word of its own expression. `memory_map.v` proves that each step of
 ORC11 commutes with a map on the words of messages that keeps the marks of
 an allocation and a free, both ways, and that the race conditions,
 `sc_pre`, `sc_post`, `lit_eq`, `alloc_fits` and `numbers_inv` read the
-erased memory as they read the memory. `soundness_erased` is
+erased memory as they read the memory. An access of several cells is a
+list of such steps (`mem_steps_map`, `mem_steps_unmap`); its bytes are
+numbers or pieces of an address, never a name, so it is its own erasure
+(`wide_step_erase`, `wide_step_unerase`). `soundness_erased` is
 `soundness_invariants` for the erasure: a program proved with the lemmas
 of the model has a safe erasure.
 

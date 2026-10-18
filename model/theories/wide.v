@@ -315,7 +315,8 @@ Section stores.
   (** * [freeze] *)
 
   (** [FreezeOp] makes a number of any byte. The number of a byte that has
-      one stays, and poison gives some number below 256. *)
+      one stays, and poison, or the name of a prophecy, gives some number
+      below 256. *)
   Lemma freeze_spec tid E (b : lit) :
     is_byte b →
     {{{ True }}}
@@ -323,7 +324,7 @@ Section stores.
     {{{ (n : Z), RET #n;
         ⌜(0 ≤ n < 256)%Z ∧ ∀ m, byte_num b = Some m → n = m⌝ }}}.
   Proof.
-    iIntros (Hb Φ) "_ Post". destruct b as [|?|n|l' k|??|?]; simpl in Hb; [|done|..|done|done].
+    iIntros (Hb Φ) "_ Post". destruct b as [|?|n|l' k|??|p]; simpl in Hb; [|done|..|done|].
     - iApply (wp_freeze_poison with "[//]"). iIntros "!>" (n) "%".
       iApply "Post". iPureIntro. split; [done|]. by intros m [=].
     - wp_pure (UnOp _ _). iApply ("Post" $! n). iPureIntro. split; [done|].
@@ -331,6 +332,8 @@ Section stores.
     - wp_pure (UnOp _ _). iApply ("Post" $! (byte_of (addr l') k)).
       iPureIntro. split; [apply byte_of_range|].
       intros m. rewrite /= decide_True; [|done]. by intros [= <-].
+    - iApply (wp_freeze_proph with "[//]"). iIntros "!>" (n) "%".
+      iApply "Post". iPureIntro. split; [done|]. by intros m [=].
   Qed.
 
   (** What a store of a number leaves, a load of an integer reads back,

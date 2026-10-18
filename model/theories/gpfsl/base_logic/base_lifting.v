@@ -452,6 +452,24 @@ Proof.
     inversion Hop; simplify_eq/=. iApply "HΦ". by iFrame.
 Qed.
 
+(* [FreezeOp] on the name of a prophecy gives some number below 256, as
+   on poison. *)
+Lemma iwp_freeze_proph E 𝓥 p :
+  {{{ ▷ seen 𝓥 }}}
+    UnOp FreezeOp #(LitProph p) at 𝓥 @ E
+  {{{ (n : Z), RET #n at 𝓥; ⌜0 ≤ n < 256⌝ ∗ seen 𝓥 }}}.
+Proof.
+  iIntros (Φ) ">seen HΦ". iApply wp_lift_atomic_mem_step_no_fork; auto.
+  iIntros (σ1 ? κ κs ?) "[Hσ Htime] !>". iSplit.
+  - iPureIntro. eexists [], (#0 at 𝓥)%E, σ1, [].
+    econstructor; [apply UnOpS, (UnOpFreezeProph p 0); lia|constructor].
+  - iNext. iIntros (v2 σ2 efs Hstep) "_"; inv_base_step.
+    iMod (time_interp_step with "Htime") as "Htime".
+    iModIntro. iSplit; [done|]. iFrame.
+    rename select (un_op_eval _ _ _) into Hop.
+    inversion Hop; simplify_eq/=. iApply "HΦ". by iFrame.
+Qed.
+
 Lemma iwp_nd_int E 𝓥 :
   {{{ ▷ seen 𝓥 }}}
     NdInt at 𝓥 @ E
