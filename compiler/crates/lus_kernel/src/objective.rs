@@ -33,7 +33,7 @@ pub(crate) fn objective_of(kernel: &mut Kernel, fact: &Value) -> Result<Option<V
 /// True when the type `ty`, under the locals of `cx`, is objective by the
 /// judgment of `lang.md` 3.8. `known` are the facts the hole reads, each the
 /// type of one: an `Objective(X)` among them says it of `X`.
-pub(crate) fn objective(
+pub fn objective(
     kernel: &mut Kernel,
     cx: &Context,
     ty: &Value,

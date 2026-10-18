@@ -64,7 +64,7 @@ pub(crate) fn below(kernel: &Kernel, bound: Value, level: Value) -> Option<Value
 /// of `lang.md` 3.6, in the order the type gives them, each with the context
 /// it stands in. A part of the type that nothing computes reaches `depth` of
 /// itself.
-pub(crate) fn reaches(
+pub fn reaches(
     kernel: &mut Kernel,
     cx: &Context,
     ty: &Value,

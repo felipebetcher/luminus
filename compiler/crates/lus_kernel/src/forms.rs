@@ -1553,7 +1553,7 @@ pub(crate) fn splits_of(kernel: &mut Kernel, fact: &Value) -> Result<Option<Valu
 /// judgment of `lang.md` 3.7: every token a content of it holds, at any
 /// depth, has a part. `known` are the facts in scope, each the type of one:
 /// a `Splits(T)` among them says it of `T`.
-pub(crate) fn splits(
+pub fn splits(
     kernel: &mut Kernel,
     cx: &Context,
     ty: &Value,
