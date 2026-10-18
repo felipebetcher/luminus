@@ -4624,3 +4624,87 @@ fn a_call_of_a_lemma_generic_in_its_type_counts_nothing() {
     assert_eq!(errors, Vec::new());
     assert_eq!(info.let_marks, vec![Mark::Erased]);
 }
+
+/// A function that runs and gives a result of class `0` gives it in an
+/// erased position (`lang.md` 1.1, 1.2): the fact a binding holds at `0` is
+/// only mentioned there, and the token it was made from is used once.
+#[test]
+fn a_result_of_class_zero_of_a_function_that_runs_is_only_mentioned() {
+    // extern seal: tracked function (heap: Heap) -> Fact;
+    // function (heap: Heap) -> Fact { pinned = seal(heap); pinned }
+    let mut t = Tokens::new();
+    let given = t.b.written(Written::None, "heap", t.heap_ty);
+    let seal_ty = t.b.tracked_pi(&[given], t.fact_ty);
+    let seal = t.b.declare("seal", seal_ty);
+    // It takes a token, so it is an action, and the binding holds a new
+    // value (rule 6 of `lang.md` 1.3).
+    if let Err(error) = t.b.signature.set_action(seal) {
+        panic!("the core said: {error}");
+    }
+    let heap = heap_binder(&mut t, "heap", 1);
+    let ty = t.b.pi(&[heap], t.fact_ty);
+    let taken = var(&mut t.b, 0, 2);
+    let value = t.call(seal, &[taken]);
+    let pinned = var(&mut t.b, 0, 3);
+    let fact_ty = t.fact_ty;
+    let body = let_at(&mut t.b, 4, "pinned", fact_ty, value, pinned);
+    let body = t.b.lam(&[heap], body);
+    let (errors, _) = defined(&mut t, ty, body);
+    assert_eq!(errors, Vec::new());
+}
+
+/// The same result through a `match` of one branch: each branch gives the
+/// result, so each is an erased position.
+#[test]
+fn a_result_of_class_zero_given_by_a_branch_is_only_mentioned() {
+    // function (holds: Holds) -> Fact { match holds { .Holds(access, fact) { spend(access); fact } } }
+    let mut t = Tokens::new();
+    let holds = t.b.written(Written::None, "holds", t.holds_ty);
+    let ty = t.b.pi(&[holds], t.fact_ty);
+    let access = var(&mut t.b, 1, 2);
+    let spent = t.call(t.spend, &[access]);
+    let fact = var(&mut t.b, 1, 3);
+    let u64_ty = t.u64_ty;
+    let body = let_at(&mut t.b, 5, "spent", u64_ty, spent, fact);
+    let scrutinee = var(&mut t.b, 0, 6);
+    let motive = t.fact_ty;
+    let cases = [Case {
+        ctor: Some(t.holds_of),
+        names: &["access", "fact"],
+        body,
+    }];
+    let body = match_at(&mut t.b, 7, scrutinee, Some(t.holds), motive, &cases, None);
+    let body = t.b.lam(&[holds], body);
+    let (errors, _) = defined(&mut t, ty, body);
+    assert_eq!(errors, Vec::new());
+}
+
+/// The result of a tracked function is held as a value held `tracked` is
+/// (`lang.md` 1.2): its field declared `*` is held at `0`, and a function
+/// that runs may not give it as a value.
+#[test]
+fn a_many_field_of_the_result_of_a_tracked_function_is_held_at_zero() {
+    // extern tf: tracked function (k: u64) -> (n: u64);
+    // function (k: u64) -> u64 { got = tf(k); got.n }
+    let mut t = Tokens::new();
+    let k = t.b.written(Written::None, "k", t.u64_ty);
+    let n = t.b.written(Written::None, "n", t.u64_ty);
+    let gives = t.b.tuple_ty(&[n]);
+    let tf_ty = t.b.tracked_pi(&[k], gives);
+    let tf = t.b.declare("tf", tf_ty);
+    let k = t.b.written(Written::None, "k", t.u64_ty);
+    let ty = t.b.pi(&[k], t.u64_ty);
+    let given = var(&mut t.b, 0, 2);
+    let value = t.call(tf, &[given]);
+    let got = var(&mut t.b, 0, 3);
+    let field = proj_at(&mut t.b, 4, got, 0, "n");
+    let n = t.b.written(Written::None, "n", t.u64_ty);
+    let gives = t.b.tuple_ty(&[n]);
+    let body = let_at(&mut t.b, 5, "got", gives, value, field);
+    let body = t.b.lam(&[k], body);
+    let (errors, _) = defined(&mut t, ty, body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 4, Some(ErasedKind::ErasedPath));
+    assert_eq!(shows(error, "path"), &token_path(&mut t, "got", &["n"]));
+    assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Erased));
+}

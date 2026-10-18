@@ -44,8 +44,8 @@ memory and of proof that are built into it:
   (2.10);
 - the two sorts of decided arithmetic, with the checker of their
   certificates (3.1);
-- `Valid`, `depth`, `Splits` and `Objective`, judgments on a type, as
-  `NoSize` is (3.3, 3.5, 3.6, 3.7, 3.8).
+- `Valid`, `depth`, `Splits`, `Objective` and `NoMask`, judgments on a
+  type, as `NoSize` is (3.3, 3.5, 3.6, 3.7, 3.8, 4.8).
 
 Everything else about memory is an `extern`. What is trusted of bytes is the
 table of layouts, the order of bytes, what LLVM says of `load`, `store`,
@@ -4110,8 +4110,9 @@ what it reads and nothing else of the scope.
   and holds the certificate of that reading. Evidence of more than one
   certificate, of a `Lex` (section 2.8) or of a depth (3.6), holds the
   hypotheses that any of them names, and each certificate is of its goal
-  under that whole list. A judgment that is read off a type, 3.3, 3.5, 3.7
-  and 3.8, holds the facts of its own form that are in scope.
+  under that whole list. A judgment that is read off a type, 3.3, 3.5, 3.7,
+  3.8 and `NoMask` of 4.8, holds the facts of its own form that are in
+  scope.
 - **The locals.** The term is closed. Its goal is a function type over
   locals of the scope, and the term stands applied to those locals. They are
   the locals that the goal or a hypothesis it holds mentions, and the locals
@@ -5317,7 +5318,9 @@ It is what a split by part asks (section 4.6), so an access of a part below 1
 never holds a token with no part, at any depth. A hole of that type is decided
 by looking at `T`, as `NoSize` is:
 
-- an `Alloc`, a `Stake`, a `Device` and a `Seen` have a part: each splits;
+- an `Alloc`, a `Stake`, a `Device`, a `Seen` and a `Shell` have a part:
+  each splits. A `Shell` holds the erased fields and the padding of a record,
+  and no token;
 - an `Access` to a cell of `U` has a part, and its content is split with it:
   it splits when `U` does;
 - any other declared type of class `tracked` has no part and does not split: a
@@ -6956,13 +6959,22 @@ where the four stand, and the `Give` and the `Get` of a `Trade`, which are
 the binder and the result of its step.
 
 What is stored may be of a type variable, which the walk does not read. So
-the rule is a judgment too: `NoMask(S)` says that `S` mentions no `Mask`,
-`RootMask`, `Above` or `Opened`. It is a goal form, decided by looking at the
-type with the walk of "mentions", as `Splits` and `Objective` are (sections
-3.7 and 3.8). `spawn` owes it of its state, `invariant.create` of its
-content, and `trade.make` of its kept part. On a type variable it is not
-decided, so generic code takes the fact as a parameter, `plain: NoMask(S)`,
-and a call decides it at its `S`. When it fails the error is LUS4025.
+the rule is a judgment too: `NoMask(S)` of the prelude says that `S`
+mentions no `Mask`, `RootMask`, `Above` or `Opened`.
+
+```
+pub extern NoMask: function (S: Type) -> 0 Type;
+```
+
+It is a goal form, decided by looking at the type with the walk of
+"mentions", as `Splits` and `Objective` are (sections 3.7 and 3.8): every
+field counts, the erased ones too. `spawn` owes it of its state,
+`invariant.create` of its content, and `trade.make` of its kept part. On a
+type variable, an application of a variable and a call of a definition that
+does not reduce it is not decided by looking: a hole reads the facts
+`NoMask(X)` in scope for them, so generic code takes the fact as a
+parameter, `plain: NoMask(S)`, and a call decides it at its `S`. When it
+fails the error is LUS4025.
 A thread has one `RootMask`. That of the first thread,
 `RootMask(invariant.first)`, is in scope in `main` from its first statement,
 with no name, as the access to a cell of static memory is, and `main` may
@@ -8406,7 +8418,7 @@ a program named like one of them, `app.memory`, is not the library: its
 
 | File | Contents |
 |---|---|
-| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`; `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Array`, `Content`, `Full`, `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the eleven lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `update_same` and `array_eq`. Every lemma has its proof. `std.prelude`, always in scope |
+| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`; `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Array`, `Content`, `Full`, `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the eleven lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `update_same` and `array_eq`. Every lemma has its proof. `std.prelude`, always in scope |
 | `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `nat_bound`, `int_bound_low` and `int_bound_high`, and `nat_inj` and `int_inj`, with `integer_inj`, the same at either sign, and `nonneg_inj`, both proved; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift` and `ShiftedRight`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap` (section 2.11). `std.machine`, always in scope |
 | `memory.lus` | `Ref`; `Part`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write`, `set` and their forms at an index, `read_at`, `move_out_at`, `write_at`, `set_at`; `array_len`, `size`, `align`, `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Host`, `Str`, `puts`, `exit`, `abort`, `open_heap`, `close_heap` |

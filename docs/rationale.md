@@ -865,6 +865,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **For `Splits`, `Self` is the former at all the same parameters, the value parameters too.** What a type holds may depend on a value parameter: a field whose type is a `match` on one holds a token at one value and none at another (4.10). So only the former at the very same parameters is taken to split while it is looked at, and any other application is read by the rules. For `NoSize` the value parameters are left free (3.3): a size cannot depend on an erased value.
 
+**A `Shell` splits.** It carries a part, as an `Access` does, and the model proves it fractional (`shell_split`): two holders of a record cut below part 1 each hold a part of its shell. It holds the erased fields and the padding of the record, and the tokens of the content came out at the cut, so nothing in it has no part. Rejected: a `Shell` as a token with no part, which refused a split of an access to a cell that holds one for no reason the model has.
+
 ### 3.8 `Objective`
 
 **`Objective` is a judgment on a type, decided as the depth is.** Whether a token depends on what a thread has seen is read off its type: an access does, and a token of ghost state does not. The model has the same check on the syntax of a content, and proves it sound: a content that passes it is a content of an `.Atomic` invariant. A generic declaration cannot look at its `P`, so it takes the fact as a parameter, as it takes the depth (3.6). The reason of the rule is in 4.8.

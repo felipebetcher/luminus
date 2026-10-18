@@ -1,0 +1,15 @@
+// The fields of the result of a tracked function are held as the fields of a
+// value held `tracked` are (lang.md 1.2): `n`, declared `*`, is held at `0`.
+// It is only mentioned, so a function that runs may not give it as a value.
+// The marker is on the use of `n`.
+
+(u64) = std.machine;
+
+tf = tracked function (k: u64) -> (n: u64) {
+    (n = k)
+};
+
+f = function (k: u64) -> (out: u64) {
+    (n) = tf(k);
+    (out = n)   //~ ERROR LUS4001
+};

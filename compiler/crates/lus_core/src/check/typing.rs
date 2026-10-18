@@ -698,15 +698,16 @@ pub fn content_length(
         if let Some(args) = args_of(builtins.take)
             && let [of, count, items] = args.as_ref()
         {
-            // The lesser of the two: `count - (count - length)`.
+            // The lesser of the two, as `lang.md` 2.10 writes it:
+            // `sub(length(c), sub(length(c), n))`.
             let all = content_length(cx, levels, locals, items, of, next)?;
             let Some(all) = all else {
                 return Ok(None);
             };
-            let Some(over) = call(cx, builtins.sub, vec![count.clone(), all])? else {
+            let Some(left) = call(cx, builtins.sub, vec![all.clone(), count.clone()])? else {
                 return Ok(None);
             };
-            break 'read call(cx, builtins.sub, vec![count.clone(), over])?;
+            break 'read call(cx, builtins.sub, vec![all, left])?;
         }
         if let Some(args) = args_of(builtins.drop)
             && let [of, count, items] = args.as_ref()
