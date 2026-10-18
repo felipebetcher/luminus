@@ -3346,8 +3346,9 @@ pub fn content_trouble(ctx: &mut Ctx, cell: &Value, asked: &Value, held: &Value)
         match crate::roles::class_here(ctx, cell)? {
             Class4::Many => return Ok(Trouble::Forget),
             // A value used once is never forgotten, so a cell that holds one
-            // cannot be emptied (`lang.md` 1.1, 2.10).
-            Class4::One | Class4::Tracked => {
+            // cannot be emptied (`lang.md` 1.1, 2.10). An array goes cell by
+            // cell, below.
+            Class4::One | Class4::Tracked if !matches!(ctx.force(cell)?, Value::Array(_)) => {
                 let names = ctx.names();
                 return Ok(Trouble::CannotDie(ctx.show(cell, &names)));
             }
