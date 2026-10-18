@@ -1265,6 +1265,77 @@ fn two_constructors_whose_results_may_unify_need_a_tag() {
     assert_eq!(closed_class(&cx, ty), Class4::One);
 }
 
+/// `Pair = type (i: Nat, j: Nat)` with two constructors over a `Heap`:
+/// `Same(x: Nat, heap: Heap): Self(x, x)`, and `Apart(y: Nat, heap: Heap):
+/// Self(zero, succ(y))`, or `Self(f(y), succ(zero))` with `f` declared when
+/// `stuck` is set; then `Same` gives `Self(succ(x), zero)`. Applied to two
+/// variables.
+fn pair(t: &mut Tokens, stuck: bool) -> (TermId, TermId) {
+    let nat = t.b.declare_type("Nat", &[], &[]);
+    let nat_ty = t.b.type_con(nat);
+    let zero = t.b.declare_ctor(nat, "Zero", &[], &[]);
+    let pred = t.b.written(Written::None, "pred", nat_ty);
+    let succ = t.b.declare_ctor(nat, "Succ", &[pred], &[]);
+    let n = t.b.written(Written::None, "n", nat_ty);
+    let f_ty = t.b.pi(&[n], nat_ty);
+    let f = t.b.declare("f", f_ty);
+    let i = t.b.erased("i", nat_ty);
+    let j = t.b.erased("j", nat_ty);
+    let pair = t.b.declare_type("Pair", &[], &[i, j]);
+    // Each result stands under [field, heap]: the field is index 1.
+    let x = t.b.erased("x", nat_ty);
+    let heap = t.b.written(Written::None, "heap", t.heap_ty);
+    let (left, right) = match stuck {
+        false => (t.b.var(1), t.b.var(1)),
+        true => {
+            let head = t.b.ctor(succ);
+            let field = t.b.var(1);
+            (t.b.app(head, &[field]), t.b.ctor(zero))
+        }
+    };
+    t.b.declare_ctor(pair, "Same", &[x, heap], &[left, right]);
+    let y = t.b.erased("y", nat_ty);
+    let heap = t.b.written(Written::None, "heap", t.heap_ty);
+    let (left, right) = match stuck {
+        false => {
+            let head = t.b.ctor(succ);
+            let field = t.b.var(1);
+            (t.b.ctor(zero), t.b.app(head, &[field]))
+        }
+        true => {
+            let head = t.b.global(f);
+            let field = t.b.var(1);
+            let first = t.b.ctor(zero);
+            let succ_head = t.b.ctor(succ);
+            (t.b.app(head, &[field]), t.b.app(succ_head, &[first]))
+        }
+    };
+    t.b.declare_ctor(pair, "Apart", &[y, heap], &[left, right]);
+    let head = t.b.type_con(pair);
+    let (a, b) = (t.b.var(1), t.b.var(0));
+    (t.b.app(head, &[a, b]), nat_ty)
+}
+
+/// The tag of `lang.md` 3.3 asks as 2.6 does: `x` is solved as `zero`, and
+/// `zero` against `succ(y)` is two constructors that differ.
+#[test]
+fn a_variable_solved_by_one_index_tells_two_constructors_apart_at_the_next() {
+    let mut t = Tokens::new();
+    let (ty, nat) = pair(&mut t, false);
+    let cx = t.b.take_cx();
+    assert_eq!(open_class(&cx, &[nat, nat], ty), Class4::Tracked);
+}
+
+/// `f(y)` against `succ(x)` fits no rule of 2.6, so the unification stops
+/// there and the two may unify: the index after it is not read.
+#[test]
+fn an_equation_no_rule_fits_stops_before_an_index_that_differs() {
+    let mut t = Tokens::new();
+    let (ty, nat) = pair(&mut t, true);
+    let cx = t.b.take_cx();
+    assert_eq!(open_class(&cx, &[nat, nat], ty), Class4::One);
+}
+
 #[test]
 fn a_tuple_type_has_the_class_its_fields_give_and_needs_no_tag() {
     let mut t = Tokens::new();
