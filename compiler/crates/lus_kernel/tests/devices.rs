@@ -195,6 +195,34 @@ fn rewrite(store: &mut TermStore, signature: &Signature, name: GlobalId, body: T
     assert!(store.overwrite(whole, Term::Lam(telescope, body), Origin::CHECKER));
 }
 
+/// Writes `token` for both sides of the equation that is the type of the
+/// field `same` of the one constructor of the former `name`, as a checker
+/// that was wrong would give it.
+fn mention_in_former(
+    store: &mut TermStore,
+    signature: &Signature,
+    name: GlobalId,
+    token: GlobalId,
+) {
+    let body = signature
+        .global(name)
+        .and_then(|decl| decl.body)
+        .expect("the former has a body");
+    let Some(Term::TypeCon(former)) = store.term(body) else {
+        panic!("the global is no former");
+    };
+    let ctor = signature.type_con(former).expect("the former").ctors[0];
+    let fields = signature.ctor(ctor).expect("the constructor").fields;
+    let same = store.telescope(fields).expect("the fields")[1].ty;
+    let Some(Term::App(head, args)) = store.term(same) else {
+        panic!("the field is no equation");
+    };
+    let of = store.terms(args)[0];
+    let token = store.add(Term::Global(token), Origin::CHECKER);
+    let args = store.add_terms(&[of, token, token]);
+    assert!(store.overwrite(same, Term::App(head, args), Origin::CHECKER));
+}
+
 /// Two registers are written and read in `main` through the `Device`s
 /// bound at its start, a function takes one and gives it back, and `main`
 /// leaves both at its `}`: nothing is refused.
@@ -369,4 +397,19 @@ fn a_mend_of_a_device_at_another_address_is_refused() {
         refused.contains(&("reset".to_string(), Why::Mend)),
         "{refused:?}"
     );
+}
+
+/// No type mentions the `Device` either: it stands at the start of `main`
+/// and nowhere else (`lang.md` 4.2).
+#[test]
+fn the_device_mentioned_in_a_type_is_refused() {
+    let text = format!(
+        "{PROGRAM}\nSame = 0 type {{ Same(held: 0 Device(UART0), same: Eq(held, held)) }};\n"
+    );
+    assert_eq!(kernel_says_of(&text, &|_, _, _| {}), Vec::new());
+    let refused = kernel_says_of(&text, &|store, signature, find| {
+        let device = device_of(signature, find("UART0"));
+        mention_in_former(store, signature, find("Same"), device);
+    });
+    assert_eq!(refused, vec![("Same".to_string(), Why::Device)]);
 }
