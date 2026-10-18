@@ -417,6 +417,25 @@ fn a_call_of_an_action_inside_an_expression_is_bound_in_front() {
     );
 }
 
+/// In a cycle of forward declarations, a definition that calls a member
+/// whose own body, later, makes it an action binds that call in front of its
+/// statement as any call of an action (rule 6 of `lang.md` 1.3).
+#[test]
+fn a_call_of_an_action_known_only_by_a_later_body_is_bound_in_front() {
+    let out = accepted(
+        "a_call_of_an_action_known_only_by_a_later_body_is_bound_in_front",
+        "id = function (a: u64) -> u64 { a };\n\
+         later: function (x: u64) -> u64;\n\
+         early = function (x: u64) -> u64 { id(a = later(x)) };\n\
+         later = function (x: u64) -> u64 { spend(x, token = make().token) };\n",
+    );
+    assert!(
+        out.dump.contains("{ later(x): u64 = later(x);"),
+        "{}",
+        out.dump
+    );
+}
+
 /// A value of class `1` makes an action as a token does (rule 6 of `lang.md`
 /// 1.3): a call that takes or gives one is bound in front of its statement
 /// as an argument, as the head of a path and as the scrutinee of a `match`.

@@ -413,7 +413,9 @@ position that runs or is tracked is reported at the mention (LUS4002).
    action: `absurd` and `cast` of the prelude, which give a bare `T` and a
    `Family(to)`, stand in a type. The checker works this out, as it works
    out what may not end (section 2.8); nothing is written on the
-   definition. A declared function is an action by its type alone.
+   definition. In a cycle of forward declarations a member whose body makes
+   it an action is one for the members before that body too. A declared
+   function is an action by its type alone.
 
    A call is a **term** only when its callee is no tracked function, the
    type of its callee neither takes nor gives a value used once, its callee

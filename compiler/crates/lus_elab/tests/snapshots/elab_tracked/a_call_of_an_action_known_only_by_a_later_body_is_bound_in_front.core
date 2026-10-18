@@ -1,0 +1,9 @@
+id : function (a: u64) -> u64
+roles id(a named)
+id = function (a: u64) { a; }
+later : function (x: u64) -> u64
+roles later(x named)
+later = function (x: u64) { { tokens.make(): (token: Token) = make(); { tokens.spend(x, token = tokens.make().token): u64 = spend(tokens.make().token, x); tokens.spend(x, token = tokens.make().token); }; }; }
+early : function (x: u64) -> u64
+roles early(x named)
+early = function (x: u64) { { later(x): u64 = later(x); id(later(x)); }; }

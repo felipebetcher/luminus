@@ -113,6 +113,12 @@ pub struct Elaboration<'s> {
     fuels: Fuels,
     /// How many times a statement was taken back to be elaborated again.
     rewinds: u32,
+    /// The forward declarations known to be actions from where they are
+    /// declared: a run before this one found it at their definition.
+    given_actions: BTreeSet<ItemRef>,
+    /// The forward declarations that turned out actions at their definition
+    /// while a definition elaborated in between mentions them.
+    late_actions: BTreeSet<ItemRef>,
 }
 
 impl<'s> Elaboration<'s> {
@@ -189,7 +195,7 @@ pub fn elaborate(session: &Session) -> Elaboration<'_> {
 /// is how something the source has no words for yet reaches a name: the run
 /// still checks what the source says about the item and keeps the global that
 /// is there.
-pub fn elaborate_with(session: &Session, prepare: impl FnOnce(&mut Ctx)) -> Elaboration<'_> {
+pub fn elaborate_with(session: &Session, prepare: impl Fn(&mut Ctx)) -> Elaboration<'_> {
     elaborate_all(session, Fuels::default(), prepare)
 }
 
@@ -201,12 +207,31 @@ pub fn elaborate_from<'s>(session: &'s Session, fuels: &Fuels) -> Elaboration<'s
     elaborate_all(session, fuels.clone(), |_| {})
 }
 
-/// The run itself.
-fn elaborate_all(
-    session: &Session,
+/// The run itself. In a cycle of forward declarations a definition may call
+/// a member that only its own body, later, shows to be an action (rule 6 of
+/// `lang.md` 1.3). The run is then made again with that member an action
+/// from its declaration on, so that the call is bound in front of its
+/// statement as any call of an action is. Actions only grow, so this ends.
+fn elaborate_all(session: &Session, given: Fuels, prepare: impl Fn(&mut Ctx)) -> Elaboration<'_> {
+    let mut given = given;
+    let mut actions = BTreeSet::new();
+    loop {
+        let run = elaborate_once(session, given, actions.clone(), &prepare);
+        if run.late_actions.is_subset(&actions) {
+            return run;
+        }
+        actions.extend(run.late_actions.iter().copied());
+        given = run.fuels.clone();
+    }
+}
+
+/// One run, with the forward declarations known to be actions.
+fn elaborate_once<'s>(
+    session: &'s Session,
     given: Fuels,
-    prepare: impl FnOnce(&mut Ctx),
-) -> Elaboration<'_> {
+    given_actions: BTreeSet<ItemRef>,
+    prepare: &impl Fn(&mut Ctx),
+) -> Elaboration<'s> {
     let mut run = Elaboration {
         ctx: Ctx::new(session),
         diagnostics: Vec::new(),
@@ -219,6 +244,8 @@ fn elaborate_all(
         given,
         fuels: Fuels::default(),
         rewinds: 0,
+        given_actions,
+        late_actions: BTreeSet::new(),
     };
     prepare(&mut run.ctx);
     for module in session.modules() {
@@ -308,6 +335,8 @@ fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
     let outcome = until_it_ends(run, &attempt);
     if let Err(error) = outcome {
         failed(run, item, &error, loc);
+    } else if global.is_some() && matches!(attempt.made, Made::Defined(..)) {
+        note_late_action(run, item);
     }
     // A definition that failed keeps its declared type, so it is in the dump
     // with no body. A forward declaration and its definition are one item and
@@ -324,6 +353,73 @@ fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
         });
     }
     run.ctx.end_definition();
+}
+
+/// A definition that follows its forward declaration and turned out an
+/// action, while a definition elaborated in between mentions it: that one
+/// read it as no action, so the run is made again (rule 6 of `lang.md`
+/// 1.3).
+fn note_late_action(run: &mut Elaboration, item: ItemRef) {
+    if run.given_actions.contains(&item) {
+        return;
+    }
+    let Some(global) = run.ctx.global_of_item(item) else {
+        return;
+    };
+    if !run.ctx.cx().signature().is_action(global) {
+        return;
+    }
+    let Some(at) = run
+        .definitions
+        .iter()
+        .position(|defined| defined.item == item)
+    else {
+        return;
+    };
+    let between: Vec<GlobalId> = run
+        .definitions
+        .iter()
+        .skip(at + 1)
+        .map(|defined| defined.global)
+        .collect();
+    let signature = run.ctx.cx().signature();
+    let mentioned = between.into_iter().any(|other| {
+        signature
+            .global(other)
+            .and_then(|decl| decl.body)
+            .is_some_and(|body| mentions_global(&run.ctx, body, global))
+    });
+    if mentioned {
+        run.late_actions.insert(item);
+    }
+}
+
+/// Whether a term mentions the global, at any depth.
+fn mentions_global(ctx: &Ctx, term: TermId, global: GlobalId) -> bool {
+    let store = ctx.cx().store();
+    let mut todo = vec![term];
+    let mut seen = BTreeSet::new();
+    while let Some(at) = todo.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        let Some(found) = store.term(at) else {
+            continue;
+        };
+        if found == Term::Global(global) {
+            return true;
+        }
+        match store.flat_parts(found) {
+            Some(parts) => todo.extend(parts),
+            None => todo.extend(
+                lus_core::children::children(store, ctx.cx().signature(), found)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|child| child.term),
+            ),
+        }
+    }
+    false
 }
 
 /// What one statement is elaborated from, as many times as its recursions
@@ -411,6 +507,15 @@ fn once(run: &mut Elaboration, attempt: &Attempt) -> Elab<()> {
         }
     };
     made.and_then(|()| zonk_new_types(&mut run.ctx, attempt.first_new_type))?;
+    // A forward declaration that a run before this one found an action is
+    // one from here on, for the definitions before its own (rule 6 of
+    // `lang.md` 1.3).
+    if matches!(attempt.made, Made::Declared(_, GlobalKind::Def))
+        && run.given_actions.contains(&attempt.item)
+        && let Some(global) = run.ctx.global_of_item(attempt.item)
+    {
+        run.ctx.cx_mut().signature_mut().set_action(global)?;
+    }
     actions_of(run, attempt.item)
 }
 
