@@ -2002,6 +2002,50 @@ fn the_interpreter_refuses_a_second_join_of_one_thread() {
     assert_eq!(found, Err(InterpError::NoThread { handle: 1 }));
 }
 
+/// Threads made and never joined until one is not made: the status is how
+/// many were.
+const UNTIL_NONE: &str = "variant Dec { yes; no; }
+symbol exit(int)
+
+function worker(v0: ptr) -> () {
+b0(v0: ptr):
+    return
+}
+
+function start() -> () {
+b0():
+    v0 = slot i64
+    v1 = const 0
+    jump b1(v1)
+b1(v2: i64):
+    v3 = threadcreate v0, worker, v0
+    v4 = const 0
+    v5 = compare eq i64 v3, v4 : Dec
+    switch v5 { yes => b2, no => b3 }
+b2():
+    v6 = const 1
+    v7 = int add i64 v2, v6
+    jump b1(v7)
+b3():
+    callsymbol exit(v2)
+    unreachable
+}
+
+main = start
+";
+
+#[test]
+fn the_interpreter_makes_no_thread_past_its_budget() {
+    // So the path of `spawn` where no thread was made runs in the
+    // interpreter, as it does where the system has no room for a thread.
+    let program = parse_program(UNTIL_NONE).expect("the program reads");
+    let found = run_with(&program, target(), Steps::DEFAULT, Strict::No).expect("the program runs");
+    assert_eq!(
+        found.exit,
+        i32::try_from(lus_backend::rir::interp::MOST_THREADS).unwrap_or(0)
+    );
+}
+
 // ---- the registers of the hardware, and a prophecy --------------------------------------------
 
 /// `read` and `write` of `device.lus` (`lang.md` 4.2) and `resolve` of
