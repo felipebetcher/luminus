@@ -56,4 +56,8 @@ Print Assumptions local_client_safe.
 (** Threads. *)
 Print Assumptions spawn_spec.
 Print Assumptions join_spec.
+Print Assumptions thread_once.
+Print Assumptions words_cells.
+Print Assumptions copy_words.
+Print Assumptions block_parts.
 Print Assumptions par_client_safe.

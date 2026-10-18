@@ -56,15 +56,15 @@ extern:
 | `atomic.lus` | 59 | 17 | | 42 | 42 | | |
 | `invariant.lus` | 19 | 9 | | 10 | 10 | | |
 | `ghost.lus` | 8 | 2 | | 6 | 6 | | |
-| `prophecy.lus` | 4 | 1 | | 3 | 1 | 2 | |
-| `threads.lus` | 3 | 1 | | 2 | | 2 | |
+| `prophecy.lus` | 4 | 1 | | 3 | 2 | 1 | |
+| `threads.lus` | 3 | 1 | | 2 | 2 | | |
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
 | `device.lus` | 5 | 1 | | 4 | 4 | | |
 | `effects.lus` | 6 | 2 | | 4 | 4 | | |
 | `bytes.lus` | 29 | 7 | | 22 | 19 | 3 | |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
 | `prelude.lus` | 6 | 6 | | | | | |
-| all | 247 | 70 | 3 | 174 | 166 | 8 | |
+| all | 247 | 70 | 3 | 174 | 169 | 5 | |
 
 Three laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -89,8 +89,6 @@ Each of these is an extern whose lemma asks more, or gives less.
   the step nor the name is there, and that erasing them keeps every run is
   not proved. A prophecy made by the logic with no step was tried: the
   program then has no word that names it, so no step can resolve it.
-- **`threads.spawn`** never refuses, has no `Host`, and its result is one
-  word. **`threads.join`** gives one word.
 - **`as_value` of `bytes.lus`** is proved over the reading of `Valid`,
   which holds of fewer bytes than `lang.md` 3.5 decides. Two of the cases
   it leaves out are false in the model, whatever the reading:
@@ -296,7 +294,7 @@ Names: `ThreadId` (`thread`), `first`, `Invariant`, `Stake`, `Permanent`,
 
 Names: `Name` (`gname`), `Own` (`Own A γ a`), `Trade` (the code `CTrade
 give get`, read as `Trade M give get`),
-`Prophecy` (`Prophecy p vs`), `Thread` (`thread h Q`).
+`Prophecy` (`Prophecy p vs`), `Thread` (`thread ns nr h Q`).
 
 | Extern | Kind | Lemma | File | Statement | Not used |
 |---|---|---|---|---|---|
@@ -310,8 +308,8 @@ give get`, read as `Trade M give get`),
 | `prophecy.new` | move | `new_spec` | `atomics/prophecy.v` | less | |
 | `prophecy.resolve` | instruction | `resolve_spec` | `atomics/prophecy.v` | same | `V: * Type` |
 | `prophecy.end` | move | `prophecy_end` | `atomics/prophecy.v` | same | |
-| `threads.spawn` | call to C | `spawn_spec` | `threads/spawn.v` | less | |
-| `threads.join` | call to C | `join_spec` | `threads/spawn.v` | less | |
+| `threads.spawn` | call to C | `spawn_spec` | `threads/spawn.v` | same | |
+| `threads.join` | call to C | `join_spec` | `threads/spawn.v` | same | |
 
 `Algebra(M)` is `algebra M`, with the fields and the laws of the library,
 which are those of a resource algebra with a total core. `Own` is the
@@ -1839,7 +1837,7 @@ The `Mutex` of `std/mutex.lus`, with one state, is in the section
 | `soundness.v` | Soundness of memory, invariants and threads together. |
 | `mutex.v` | A mutex read as the writes of its flag, and three threads on one cell proved safe. |
 | `local.v` | Invariants of kind `.Local(thread)`, and a program that keeps one open across instructions. |
-| `spawn.v` | `spawn` and `join` as programs over a shared cell, and their lemmas. |
+| `spawn.v` | `spawn` and `join` as programs over a shared cell and one block from the allocator, and their lemmas. |
 | `assumptions.v` | `Print Assumptions` on each lemma of the tables. |
 
 | Rule or extern | Lemma | File |
@@ -1892,38 +1890,69 @@ cell by a load and a store that are not atomic, a third reads it, and no
 thread is ever stuck. With no mutex the two stores race, and a race is
 stuck.
 
-**`spawn` and `join`.** `spawn` makes a block of two cells, a flag and a
-place for the result, and forks a thread that runs the function on the
-state, stores the result, and stores 1 in the flag at `.Release`. `join`
-loads the flag at `.Acquire` until it reads 1, loads the result, and frees
-the block. The flag is a cell of `atomics/shared.v`, whose rule says that 0
-is `Held` by the new thread and 1 is `Final`.
+**`spawn` and `join`.** The machine has no tuple, and a function gives one
+word. So a state and a result of several words go through memory, as the
+C ABI passes a large struct. The backend lowers `spawn` and `join` per
+state and result, so `spawn ns nr` and `join ns nr` are programs for a
+state of `ns` words and a result of `nr` words. A word of either is any
+word, `any`.
 
-- What goes in comes out as the family says. `spawn_spec` takes `P`, every
-  token of the state, and a proof that the function, given `P` and a
-  `RootMask`, gives `Q` of its result and the `RootMask` back. `join_spec`
-  gives the result with `Q` of it. `Q` is a code for each result: it is
-  kept in the invariant, published by the last write of the thread.
+- The caller of `spawn` writes the state in cells it holds and gives their
+  address, as C passes a struct by value. `spawn` asks the allocator for
+  one block of `1 + ns + nr` cells: a flag, the state, and the place of the
+  result (`lang.md` section 5). Where the allocator refuses, `spawn` gives
+  the zero. Else it stores 0 in the flag, copies the state into the block,
+  and forks a thread. That thread runs the function on the address of the
+  state and the address of the place of the result, and then stores 1 in
+  the flag at `.Release`. `spawn` gives the address of the block.
+- The caller of `join` gives the address of a place for the result, as C's
+  `sret`. `join` loads the flag at `.Acquire` until it reads 1, copies the
+  result to that place, and frees the block.
+
+The flag is a cell of `atomics/shared.v`, whose rule says that 0 is `Held`
+by the new thread and 1 is `Final`.
+
+- What goes in comes out as the family says. `spawn_spec` takes the access
+  to the words `ws` of the state at `src`, at any part, and `P`, every
+  token of the state. It takes a proof that the function, given `P`, a
+  `RootMask`, a `Host`, the whole access to the copy of the state and the
+  whole access to the empty place of the result, gives the `RootMask` and
+  the `Host` back, the cells of the state with any content, and words `rs`
+  in the place of the result with `Q rs`. It gives the access at `src`
+  back as it was, and the zero with `P`, or the handle. `join_spec` takes
+  the handle and the whole access to a place of `nr` words with any
+  content, and gives the words `rs` there with `Q rs`. `Q` is a code for
+  each list of words, as the content of an invariant is: it is kept in the
+  invariant of the thread, published by the last write of the thread.
+- `.Error` is the zero. `spawn` only read the state, so it is where the
+  caller wrote it, with its words: that is `same`, and `P` comes back. The
+  machine always forks, so the allocator is the only one that refuses.
+- `Host` has no reading in the model (`std/effects.v`, `open_heap` of
+  `heap.v`). `spawn` makes the `Host` of the new thread from nothing, as
+  the signature of the library does. So `spawn_spec` holds for any reading
+  of `Host` that holds with no premise, `⊢ Host`. `True` is one, and
+  `par_client` uses it.
 - The load that reads 1 has read the last write, since 1 is `Final`. So it
   takes what that write published, against the token of the handle.
 - The block is freed. The new thread and the handle each hold half of the
   stake of the invariant and half of the `Seen` of the flag. The new thread
-  leaves its halves in what its last write publishes. `join` takes them,
-  cancels the invariant with the whole stake, turns the flag back into a
-  cell that is not atomic with the whole `Seen`, and frees the two cells.
-- The handle is used once. `thread h Q` holds a token with one holder, and
-  the whole right to free the block: `thread_once` refutes two handles of
-  one thread.
+  leaves its halves, the cells of the state and the result in what its
+  last write publishes. `join` takes them, copies the result, cancels the
+  invariant with the whole stake, turns the flag back into a cell that is
+  not atomic with the whole `Seen`, and frees the block.
+- The handle is used once. `thread ns nr h Q` holds a token with one
+  holder, and the whole right to free the block: `thread_once` refutes two
+  handles of one thread.
 
-`par_client_safe`: a thread is given the access to a cell, adds one to
-it, and the first thread, after `join`, loads the cell with a load that is
-not atomic. No thread is stuck, and the result is 2.
+`par_client_safe`: the state is the address of a cell, and the access to
+the cell goes to the thread with it. The thread adds one to the cell and
+writes what the cell holds as its result. Where `spawn` refuses, the first
+thread runs the function itself on the state that came back. After `join`
+it loads the cell and the result with loads that are not atomic. No thread
+is stuck, and the result is 2.
 
 ### Where a lemma differs from the library
 
-- **`spawn` never refuses.** The machine always forks and always allocates,
-  so the lemma has no case where the state comes back.
-- **The result is one word**, with tokens that are a code.
 - **The content of the invariant of a thread names its invariant**: it
   keeps half of its own stake. `create` of the library gives the name after
   the content, so `spawn` is proved with `create_shared_named`.
