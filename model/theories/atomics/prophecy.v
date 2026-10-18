@@ -35,7 +35,7 @@ Proof. rewrite /=. eauto. Qed.
 
 (** An instruction of memory under a [Resolve] is one step. *)
 Lemma resolve_atomic e (p : proph_id) (w : val) :
-  atomic_instr e → Atomic (Resolve e #(Z.pos p) w).
+  atomic_instr e → Atomic (Resolve e #(LitProph p) w).
 Proof.
   intros. rewrite /Atomic /=. split; [done|]. split; [by eexists|].
   by rewrite to_of_val.
@@ -67,7 +67,7 @@ Section prophecy.
   (** [prophecy.new]: a new name, and the values it will be resolved with. *)
   Lemma prophecy_new tid E Φ :
     ↑histN ⊆ E →
-    (∀ p pvs, prophecy p pvs -∗ Φ #(Z.pos p)) -∗ vlwp tid E NewProph Φ.
+    (∀ p pvs, prophecy p pvs -∗ Φ #(LitProph p)) -∗ vlwp tid E NewProph Φ.
   Proof.
     iIntros (?) "HΦ". iApply vlwp_base; [done|].
     iApply wp_new_proph; [done|]. iIntros "!>" (p pvs) "Hp". by iApply "HΦ".
@@ -81,7 +81,7 @@ Section prophecy.
     prophecy p pvs -∗
     WP e @ tid; E {{ r, ∀ pvs', ⌜pvs = (r, w) :: pvs'⌝ -∗
                       prophecy p pvs' -∗ Φ r }} -∗
-    vlwp tid E (Resolve e #(Z.pos p) w) Φ.
+    vlwp tid E (Resolve e #(LitProph p) w) Φ.
   Proof.
     iIntros (???) "Hp WP". iApply vlwp_base; [done|].
     by iApply (wp_resolve with "Hp WP").
@@ -95,7 +95,7 @@ Section prophecy.
     (mask Shared b ={E}=∗
       WP e @ tid; E {{ r, ∀ pvs', ⌜pvs = (r, w) :: pvs'⌝ -∗
                         prophecy p pvs' ={E}=∗ mask Shared b ∗ Φ r }}) -∗
-    vlwp tid E (Resolve e #(Z.pos p) w) Φ.
+    vlwp tid E (Resolve e #(LitProph p) w) Φ.
   Proof.
     iIntros (Hi He ?) "Hp H". pose proof (resolve_atomic e p w Hi).
     iApply (vlwp_atomic _ _ _ _ b); [done|done|]. iIntros "Hm".
@@ -121,7 +121,7 @@ Section prophecy.
   Fixpoint resolve_words (p : proph_id) (ws : list val) : expr :=
     match ws with
     | [] => #☠
-    | w :: ws => (Resolve NdInt #(Z.pos p) w ;; resolve_words p ws)%E
+    | w :: ws => (Resolve NdInt #(LitProph p) w ;; resolve_words p ws)%E
     end.
 
   Definition resolve (p : proph_id) (ws : list val) : expr :=
@@ -178,7 +178,7 @@ Section prophecy.
       name: the step [NewProph]. *)
   Lemma new_spec T tid E Φ :
     ↑histN ⊆ E →
-    (∀ p vs, Prophecy T p vs -∗ Φ #(Z.pos p)) -∗ vlwp tid E NewProph Φ.
+    (∀ p vs, Prophecy T p vs -∗ Φ #(LitProph p)) -∗ vlwp tid E NewProph Φ.
   Proof.
     iIntros (?) "HΦ". iApply prophecy_new; [done|]. iIntros (p pvs) "Hp".
     iApply ("HΦ" $! p (values T pvs.*2)). iExists pvs. by iFrame.
