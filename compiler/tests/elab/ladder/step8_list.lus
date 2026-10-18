@@ -1052,25 +1052,26 @@ pub Scalar = 0 type {
     pub Code,
 };
 
-// A field of a record, in the order it is declared: at its offset with its
-// layout, or with no bytes, where it is held at `0`, tracked, or of no size.
-pub Field = 0 type (L: Type) {
-    pub At(offset: Nat, layout: L),
-    pub Erased,
-};
-
-// A record is a tuple type or a type of one constructor. A type of several
-// constructors that needs a tag has it as one word at offset 0, and each
-// constructor is a record that starts at `start`; one of the one-word shape is
-// the record `held` of its constructor `full`, and zero for `empty`; one that
-// needs no tag has each constructor at offset 0.
+// A record is the chain of its fields in the order they are declared to
+// `.End`: each at its offset with its layout, or `.Erased`, with no bytes,
+// where it is held at `0` or tracked. A type of several constructors is the
+// chain of their records, `.Choice` to `.Last`. One that needs a tag has it as
+// one word at offset 0, and each record starts at `start`; one of the one-word
+// shape is the record `held` of its constructor `full`, and zero for `empty`;
+// one that needs no tag has each record at offset 0. A link of a chain has no
+// size of its own.
 pub Layout = 0 type {
     pub Scalar(kind: Scalar, size: Nat, align: Nat),
     pub Array(element: Self, count: Nat),
     pub Unaligned(inner: Self),
-    pub Record(fields: List(Field(Self)), size: Nat, align: Nat),
-    pub Tagged(ctors: List(Self), start: Nat, size: Nat, align: Nat),
-    pub Untagged(ctors: List(Self), size: Nat, align: Nat),
+    pub Record(fields: Self, size: Nat, align: Nat),
+    pub Field(offset: Nat, layout: Self, rest: Self),
+    pub Erased(rest: Self),
+    pub End,
+    pub Tagged(ctors: Self, start: Nat, size: Nat, align: Nat),
+    pub Untagged(ctors: Self, size: Nat, align: Nat),
+    pub Choice(record: Self, rest: Self),
+    pub Last(record: Self),
     pub OneWord(empty: Nat, full: Nat, held: Self),
 };
 
@@ -1083,8 +1084,13 @@ pub size_of = function (layout: Layout) -> Nat {
         .Array(element, count) { mul(count, self(element)) }
         .Unaligned(inner) { self(inner) }
         .Record(_, size, _) { size }
+        .Field(_, _, _) { 0 }
+        .Erased(_) { 0 }
+        .End { 0 }
         .Tagged(_, _, size, _) { size }
         .Untagged(_, size, _) { size }
+        .Choice(_, _) { 0 }
+        .Last(_) { 0 }
         .OneWord(_, _, _) { 8 }
     }
 };
@@ -1095,8 +1101,13 @@ pub align_of = function (layout: Layout) -> Nat {
         .Array(element, _) { self(element) }
         .Unaligned(_) { 1 }
         .Record(_, _, align) { align }
+        .Field(_, _, _) { 1 }
+        .Erased(_) { 1 }
+        .End { 1 }
         .Tagged(_, _, _, align) { align }
         .Untagged(_, _, align) { align }
+        .Choice(_, _) { 1 }
+        .Last(_) { 1 }
         .OneWord(_, _, _) { 8 }
     }
 };
@@ -1139,10 +1150,109 @@ pub Content = 0 type (T: Type) {
 // Full is deep: the value has no empty cell in it. An array is the list of
 // the contents of its cells, so `.Init(cells)` alone says nothing of them.
 // Filled(value) says that every cell of every array in `value` is full, at
-// any depth. The checker decides it by looking at T and then at the value,
-// as it decides NoSize (lang.md 3.1), and a value read whole from a cell is
-// then a value the program has in hand.
-pub extern Filled: function (T: Type, value: T) -> 0 Type;
+// any depth (lang.md 3.1). It is read through the layout of T: a value seen
+// through it is the contents of the cells of an array, the fields of a record,
+// or which constructor of several it is. A scalar holds no cell, and nothing
+// of it is seen.
+
+// The value of a type seen through its layout (lang.md 2.10).
+pub Rep = function (layout: Layout) -> Type {
+    match layout {
+        .Scalar(_, _, _) { Unit }
+        .Array(element, _) { List(Content(self(element))) }
+        .Unaligned(inner) { self(inner) }
+        .Record(fields, _, _) { self(fields) }
+        .Field(_, layout, rest) { (head: self(layout), tail: self(rest)) }
+        .Erased(rest) { self(rest) }
+        .End { Unit }
+        .Tagged(ctors, _, _, _) { self(ctors) }
+        .Untagged(ctors, _, _) { self(ctors) }
+        .Choice(record, rest) { Result(self(record), self(rest)) }
+        .Last(record) { self(record) }
+        .OneWord(_, _, held) { Option(self(held)) }
+    }
+};
+
+// `value` seen through the layout of its type. It is declared with no body:
+// the checker computes it where the layout of T computes, at a scalar and a
+// record whatever the value is, at an array as `rep_cells` of its cells, and
+// at a type of several constructors where the value is one of them (lang.md
+// 2.10).
+pub extern rep: 0 function (T: Type, value: T) -> Rep(layout(T));
+
+// The contents of the cells of an array, each value seen through the layout
+// of the element.
+pub rep_cells = function (T: Type, cells: List(Content(T))) -> List(Content(Rep(layout(T)))) {
+    match cells {
+        .Nil { .Nil }
+        .Cons(cell, rest) {
+            match cell {
+                .Uninit { .Cons(.Uninit, self(rest)) }
+                .Init(value) { .Cons(.Init(rep(value)), self(rest)) }
+            }
+        }
+    }
+};
+
+// Every cell is full, of a value `P` holds of.
+pub AllFull = function (T: Type, P: function (value: T) -> 0 Type, cells: List(Content(T)))
+    -> 0 Type {
+    match cells {
+        .Nil { Unit }
+        .Cons(cell, rest) {
+            match cell {
+                .Uninit { Empty }
+                .Init(value) { (head: P(value), tail: self(P, rest)) }
+            }
+        }
+    }
+};
+
+// `P` of the value of an `.Ok`, or `Q` of the reason of an `.Error`.
+pub OnSide = function (
+    A: Type,
+    B: Type,
+    P: function (value: A) -> 0 Type,
+    Q: function (reason: B) -> 0 Type,
+    result: Result(A, B),
+) -> 0 Type {
+    match result {
+        .Ok(value) { P(value) }
+        .Error(reason) { Q(reason) }
+    }
+};
+
+// `P` of the value of a `.Some`, and nothing of `.None`.
+pub OnSome = function (A: Type, P: function (value: A) -> 0 Type, option: Option(A)) -> 0 Type {
+    match option {
+        .None { Unit }
+        .Some(value) { P(value) }
+    }
+};
+
+// Every cell of every array of a value seen through a layout is full.
+pub FilledRep = function (layout: Layout, value: Rep(layout)) -> 0 Type {
+    match layout {
+        .Scalar(_, _, _) { Unit }
+        .Array(element, _) { AllFull(function (cell) { self(element, cell) }, value) }
+        .Unaligned(inner) { self(inner, value) }
+        .Record(fields, _, _) { self(fields, value) }
+        .Field(_, layout, rest) { (head: self(layout, value.head), tail: self(rest, value.tail)) }
+        .Erased(rest) { self(rest, value) }
+        .End { Unit }
+        .Tagged(ctors, _, _, _) { self(ctors, value) }
+        .Untagged(ctors, _, _) { self(ctors, value) }
+        .Choice(record, rest) {
+            OnSide(function (this) { self(record, this) }, function (other) { self(rest, other) }, value)
+        }
+        .Last(record) { self(record, value) }
+        .OneWord(_, _, held) { OnSome(function (this) { self(held, this) }, value) }
+    }
+};
+
+pub Filled = function (T: Type, value: T) -> 0 Type {
+    FilledRep(layout(T), rep(value))
+};
 
 // Every value of T is filled: T holds no array. A hole fills it for a type
 // that is known, and a generic function that reads a T whole takes it as a
@@ -1409,6 +1519,219 @@ pub snoc_spare = function (
 ) {
     .Refl = room;
     update_snoc(items, item, replicate(rest, .Uninit))
+};
+
+// ---- Filled ----------------------------------------------------------------
+// The steps a hole of Filled is proved by (lang.md 3.1). The checker decides
+// such a hole by looking at the type and then at the value, and writes the
+// proof its reading amounts to with these lemmas.
+
+// Whether one of two is yes.
+pub either = function (a: Bool, b: Bool) -> Bool {
+    match a {
+        .Yes { .Yes }
+        .No { b }
+    }
+};
+
+// Neither of two is yes.
+pub neither = function (a: Bool, b: Bool, none: Eq(either(a, b), .No))
+    -> (left: Eq(a, .No), right: Eq(b, .No)) {
+    match a {
+        .Yes { match none { } }
+        .No { (.Refl, none) }
+    }
+};
+
+// Whether a layout holds an array, at any depth.
+pub has_array = function (layout: Layout) -> Bool {
+    match layout {
+        .Scalar(_, _, _) { .No }
+        .Array(_, _) { .Yes }
+        .Unaligned(inner) { self(inner) }
+        .Record(fields, _, _) { self(fields) }
+        .Field(_, layout, rest) { either(self(layout), self(rest)) }
+        .Erased(rest) { self(rest) }
+        .End { .No }
+        .Tagged(ctors, _, _, _) { self(ctors) }
+        .Untagged(ctors, _, _) { self(ctors) }
+        .Choice(record, rest) { either(self(record), self(rest)) }
+        .Last(record) { self(record) }
+        .OneWord(_, _, held) { self(held) }
+    }
+};
+
+// A value seen through a layout that holds no array has no empty cell.
+pub filled_rep_no_array = function (
+    layout: Layout,
+    value: Rep(layout),
+    none: Eq(has_array(layout), .No),
+) -> FilledRep(layout, value) {
+    match layout {
+        .Scalar(_, _, _) { .Unit }
+        .Array(_, _) { match none { } }
+        .Unaligned(inner) { self(inner, value, none) }
+        .Record(fields, _, _) { self(fields, value, none) }
+        .Field(_, layout, rest) {
+            parts = neither(none);
+            (self(layout, value.head, parts.left), self(rest, value.tail, parts.right))
+        }
+        .Erased(rest) { self(rest, value, none) }
+        .End { .Unit }
+        .Tagged(ctors, _, _, _) { self(ctors, value, none) }
+        .Untagged(ctors, _, _) { self(ctors, value, none) }
+        .Choice(record, rest) {
+            parts = neither(none);
+            match value {
+                .Ok(value = this) { self(record, this, parts.left) }
+                .Error(reason = other) { self(rest, other, parts.right) }
+            }
+        }
+        .Last(record) { self(record, value, none) }
+        .OneWord(_, _, held) {
+            match value {
+                .None { .Unit }
+                .Some(value = this) { self(held, this, none) }
+            }
+        }
+    }
+};
+
+// A value of a type whose layout holds no array is filled. The checker
+// proves `none` by computation where the type is known: `.Refl`.
+pub filled_no_array = function (T: Type, value: T, none: Eq(has_array(layout(T)), .No))
+    -> Filled(value) {
+    filled_rep_no_array(layout(T), rep(value), none)
+};
+
+// Every value of such a type is filled.
+pub solid_no_array = function (T: Type, none: Eq(has_array(layout(T)), .No)) -> Solid(T) {
+    function (value) { filled_no_array(value, none) }
+};
+
+// A value the program has in hand is filled (lang.md 2.10): an array in hand
+// is n values, each in its cell. The checker writes it in the proof of a hole
+// for such a value alone, and the kernel checks that the value is one.
+extern held: function (T: Type, value: T) -> Filled(value);
+
+// The cells of a list of contents are full, each of a filled value: what
+// `Filled` of an array of T computes to.
+pub FilledCells = function (T: Type, cells: List(Content(T))) -> 0 Type {
+    AllFull(function (cell) { FilledRep(layout(T), cell) }, rep_cells(cells))
+};
+
+// A full cell of a filled value, before full cells.
+pub filled_cons = function (
+    T: Type,
+    value: T,
+    rest: List(Content(T)),
+    here: Filled(value),
+    others: FilledCells(rest),
+) -> FilledCells(.Cons(.Init(value), rest)) {
+    (here, others)
+};
+
+// Full cells, then full cells.
+pub filled_append = function (
+    T: Type,
+    left: List(Content(T)),
+    right: List(Content(T)),
+    first: FilledCells(left),
+    second: FilledCells(right),
+) -> FilledCells(append(left, right)) {
+    match left {
+        .Nil { second }
+        .Cons(cell, rest) {
+            match cell {
+                .Uninit { match first { } }
+                .Init(value) {
+                    (first.head, self(rest, right, first.tail, second))
+                }
+            }
+        }
+    }
+};
+
+// The cells of an array full of `items`, each of a type whose every value is
+// filled.
+pub filled_contents = function (T: Type, items: List(T), every: Solid(T))
+    -> FilledCells(contents(items)) {
+    match items {
+        .Nil { .Unit }
+        .Cons(head, tail) { (every(head), self(tail, every)) }
+    }
+};
+
+// Cells that all hold one filled value.
+pub filled_replicate = function (T: Type, count: Nat, value: T, here: Filled(value))
+    -> FilledCells(replicate(count, .Init(value))) {
+    match count {
+        .Zero { .Unit }
+        .Succ(count1) { (here, self(count1, value, here)) }
+    }
+};
+
+// The first cells of full cells.
+pub filled_take = function (T: Type, count: Nat, cells: List(Content(T)), all: FilledCells(cells))
+    -> FilledCells(take(count, cells)) {
+    match count {
+        .Zero { .Unit }
+        .Succ(count1) {
+            match cells {
+                .Nil { .Unit }
+                .Cons(cell, rest) {
+                    match cell {
+                        .Uninit { match all { } }
+                        .Init(_) { (all.head, self(count1, rest, all.tail)) }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// The cells after the first ones of full cells.
+pub filled_drop = function (T: Type, count: Nat, cells: List(Content(T)), all: FilledCells(cells))
+    -> FilledCells(drop(count, cells)) {
+    match count {
+        .Zero { all }
+        .Succ(count1) {
+            match cells {
+                .Nil { .Unit }
+                .Cons(cell, rest) {
+                    match cell {
+                        .Uninit { match all { } }
+                        .Init(_) { self(count1, rest, all.tail) }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// Full cells with one of them written with a filled value.
+pub filled_update = function (
+    T: Type,
+    cells: List(Content(T)),
+    at: Nat,
+    value: T,
+    all: FilledCells(cells),
+    here: Filled(value),
+) -> FilledCells(update(cells, at, .Init(value))) {
+    match cells {
+        .Nil { .Unit }
+        .Cons(cell, rest) {
+            match cell {
+                .Uninit { match all { } }
+                .Init(old) {
+                    match at {
+                        .Zero { (here, all.tail) }
+                        .Succ(at1) { (all.head, self(rest, at1, value, all.tail, here)) }
+                    }
+                }
+            }
+        }
+    }
 };
 
 // ---- Pieces of an array ----------------------------------------------------

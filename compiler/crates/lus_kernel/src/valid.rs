@@ -903,6 +903,30 @@ fn whole() -> Value {
     Value::new(ValueKind::Part(one.clone(), one))
 }
 
+/// True when one of `facts` is `Filled(ty, value)`: the hole holds the proof
+/// that the value has no empty cell (`lang.md` 3.1).
+fn filled_known(
+    kernel: &mut Kernel,
+    cx: &Context,
+    ty: &Value,
+    value: &Value,
+    facts: &[Value],
+) -> Result<bool, Refusal> {
+    let Some(filled) = kernel.signature.builtins().filled else {
+        return Ok(false);
+    };
+    let goal = Value::new(ValueKind::Global(
+        filled,
+        vec![Elim::App(vec![ty.clone(), value.clone()])],
+    ));
+    for fact in facts {
+        if conv(kernel, cx.depth(), fact, &goal)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// True when an access at `part` to `bytes` may become the access to a cell
 /// of `ty`, by the rule `Kept` of `lang.md` 3.5. The move writes no byte,
 /// so the bytes are those of the value they make: `to_bytes(value)` with
@@ -924,7 +948,7 @@ pub fn kept(
     // A value with an empty cell in it may have the bytes of another.
     if let Some((_, [of, value])) = call_of(&written, &[to_bytes])
         && conv(kernel, cx.depth(), of, ty)?
-        && crate::filled::filled(kernel, cx, ty, value, facts)?
+        && filled_known(kernel, cx, ty, value, facts)?
     {
         return Ok(true);
     }

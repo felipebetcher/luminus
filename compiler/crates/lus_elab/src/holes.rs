@@ -1104,7 +1104,12 @@ impl Decide<'_> {
             let here: &Scope = scope;
             let mut close =
                 |cx: &mut Cx, goal: &Value, terms: &[TermId], evidence: Evidence| match closing(
-                    cx, here, here.depth, goal, terms,
+                    cx,
+                    here,
+                    here.depth,
+                    goal,
+                    terms,
+                    &[],
                 )? {
                     Some(closing) => decided_kept(cx, &closing, evidence, here.depth),
                     None => {
@@ -1767,24 +1772,23 @@ impl Decide<'_> {
         (ty, value): (&Value, &Value),
         closed: TermId,
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
-        let mut facts = Vec::new();
         let mut known = Vec::new();
         for fact in &scope.facts {
-            if let Some(said) = known_of(cx, scope.depth, &fact.ty, 0)? {
-                facts.push(fact.term);
+            if let Some(said) = known_of(cx, scope.depth, &fact.ty, &fact.value, 0)? {
                 known.push(said);
             }
         }
         let locals = lus_core::class::Locals::Types(&scope.types);
         let held = Self::held_in_program(scope);
         let stops = match filled(cx, levels, locals, &held, ty, value, &known)? {
-            Filled::Yes => {
-                return Ok(Ok(decided_meta(
+            Filled::Yes(proof) => {
+                return Ok(Ok(decided_given(
                     cx,
                     scope,
                     closed,
-                    &facts,
-                    Evidence::Filled,
+                    &[],
+                    &proof,
+                    Given::Proof,
                 )?));
             }
             Filled::No(stops) => stops,
@@ -1923,7 +1927,9 @@ impl Decide<'_> {
             }
             Valid::No(fails) => (true, fails),
             Valid::Open(fails) => (false, fails),
-            Valid::Length(_) | Valid::Bounds(_) => return Err(CoreError::Malformed),
+            Valid::Length(_) | Valid::Bounds(_) | Valid::Filled(_) => {
+                return Err(CoreError::Malformed);
+            }
         };
         Ok(Err(self.valid_error(
             cx,
@@ -1966,11 +1972,9 @@ impl Decide<'_> {
                 )?));
             }
         }
-        let mut filled_facts = Vec::new();
         let mut known = Vec::new();
         for fact in &scope.facts {
-            if let Some(said) = known_of(cx, scope.depth, &fact.ty, 0)? {
-                filled_facts.push(fact.term);
+            if let Some(said) = known_of(cx, scope.depth, &fact.ty, &fact.value, 0)? {
                 known.push(said);
             }
         }
@@ -2008,8 +2012,18 @@ impl Decide<'_> {
         }
         let (decided, fails) = match read {
             Valid::Yes | Valid::Bounds(_) => {
-                held.extend(filled_facts);
                 return Ok(Ok(decided_meta(cx, scope, closed, &held, Evidence::Kept)?));
+            }
+            // The proof that the value is filled is one more hypothesis.
+            Valid::Filled(proof) => {
+                return Ok(Ok(decided_given(
+                    cx,
+                    scope,
+                    closed,
+                    &held,
+                    &proof,
+                    Given::Hypothesis(Evidence::Kept),
+                )?));
             }
             Valid::No(fails) => (true, fails),
             Valid::Open(fails) => (false, fails),
@@ -3275,7 +3289,7 @@ impl Decide<'_> {
                 };
                 let terms = terms_of(&facts);
                 let evidence = Evidence::Refuted(found);
-                let term = match closing(cx, scope, scope.depth, &goal, &terms)? {
+                let term = match closing(cx, scope, scope.depth, &goal, &terms, &[])? {
                     Some(closing) => decided_kept(cx, &closing, evidence, scope.depth)?,
                     None => {
                         let closed = closed_goal(cx, scope, &goal)?;
@@ -4674,6 +4688,9 @@ struct Closing {
     goal: TermId,
     /// The proofs the certificate numbers, each under the kept locals.
     hypotheses: Vec<TermId>,
+    /// The proofs the checker wrote, each under the kept locals, and then
+    /// the parameters of a goal of function type.
+    given: Vec<TermId>,
     /// The locals kept, in the order of the binders of `goal`.
     kept: Vec<Lvl>,
 }
@@ -4825,6 +4842,7 @@ fn closing(
     depth: Lvl,
     goal: &Value,
     hypotheses: &[TermId],
+    given: &[Value],
 ) -> Result<Option<Closing>, CoreError> {
     // The definitions of the branches, the proofs of the scope and the types
     // of its binders are the same for every goal closed at this depth, so
@@ -4888,6 +4906,19 @@ fn closing(
             .insert(term, (written, names_parameter, mentions));
         proofs.push((written, names_parameter));
     }
+    // A proof the checker wrote is written as a proof of the scope is.
+    for proof in given {
+        let (written, names_parameter) = match unfolded(cx, depth, unfold, proof) {
+            Ok(term) => (term, false),
+            Err(CoreError::BadId) if inner.0 > depth.0 => {
+                (unfolded(cx, inner, &unfold_inner, proof)?, true)
+            }
+            Err(error) => return Err(error),
+        };
+        let at = if names_parameter { inner } else { depth };
+        waiting.extend(mentioned(cx, at, written, open)?);
+        proofs.push((written, names_parameter));
+    }
     // What each binder kept needs, found from the goal and the proofs and then
     // from the types of what they found.
     let mut needs: BTreeMap<Lvl, Vec<Lvl>> = BTreeMap::new();
@@ -4936,10 +4967,12 @@ fn closing(
     let held = cx.swap_defs(SavedDefs::default());
     let moved = moved_onto(cx, scope, &kept, &moving);
     cx.swap_defs(held);
-    let (goal, written) = moved?;
+    let (goal, mut written) = moved?;
+    let given = written.split_off(hypotheses.len());
     Ok(Some(Closing {
         goal,
         hypotheses: written,
+        given,
         kept,
     }))
 }
@@ -5046,10 +5079,71 @@ fn decided_meta(
     terms: &[TermId],
     evidence: Evidence,
 ) -> Result<Value, CoreError> {
-    let Some(closing) = closing(cx, scope, scope.arity, &scope.written, terms)? else {
+    let Some(closing) = closing(cx, scope, scope.arity, &scope.written, terms, &[])? else {
         return decided_value(cx, closed, terms, evidence);
     };
-    let body = decided_kept(cx, &closing, evidence, scope.arity)?;
+    decided_closed(cx, scope, &closing, evidence)
+}
+
+/// What the proof the checker wrote for a decided hole is: the evidence
+/// itself, or one more hypothesis of this evidence.
+enum Given {
+    Proof,
+    Hypothesis(Evidence),
+}
+
+/// As [`decided_meta`], with a proof the checker wrote, a value under the
+/// binders of the goal, closed as the hypotheses are.
+fn decided_given(
+    cx: &mut Cx,
+    scope: &Scope,
+    closed: TermId,
+    terms: &[TermId],
+    proof: &Value,
+    given: Given,
+) -> Result<Value, CoreError> {
+    let closing = closing(
+        cx,
+        scope,
+        scope.arity,
+        &scope.written,
+        terms,
+        std::slice::from_ref(proof),
+    )?;
+    let Some(mut closing) = closing else {
+        return match given {
+            Given::Proof => {
+                let term = quote(cx, scope.depth, proof, QuoteMode::Folded)?;
+                decided_value(cx, closed, terms, Evidence::Term(term))
+            }
+            Given::Hypothesis(evidence) => {
+                let term = quote(cx, scope.arity, proof, QuoteMode::Folded)?;
+                let mut terms = terms.to_vec();
+                terms.push(term);
+                decided_value(cx, closed, &terms, evidence)
+            }
+        };
+    };
+    let written = closing.given.pop().ok_or(CoreError::Malformed)?;
+    let evidence = match given {
+        Given::Proof => Evidence::Term(written),
+        Given::Hypothesis(evidence) => {
+            closing.hypotheses.push(written);
+            evidence
+        }
+    };
+    decided_closed(cx, scope, &closing, evidence)
+}
+
+/// The value a metavariable of a decided hole takes, once its goal and its
+/// proofs are closed over the locals they read.
+fn decided_closed(
+    cx: &mut Cx,
+    scope: &Scope,
+    closing: &Closing,
+    evidence: Evidence,
+) -> Result<Value, CoreError> {
+    let body = decided_kept(cx, closing, evidence, scope.arity)?;
     // Under no binder the metavariable is the term itself.
     if scope.arity.0 == 0 {
         return eval_at(cx, &Env::empty(), body, 0);
@@ -5303,6 +5397,11 @@ pub(crate) fn goal_kind(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
         if builtins.lt == Some(id) {
             return Some(GoalKind::Arithmetic);
         }
+        // `Filled` is a definition, read where it is written (`lang.md`
+        // 3.1).
+        if builtins.filled == Some(id) {
+            return Some(GoalKind::Cells);
+        }
     }
     // The orders of `Int` are definitions by cases, so a forced one names
     // neither (`lang.md` 3.1).
@@ -5325,7 +5424,6 @@ pub(crate) fn goal_kind(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
         Value::Rigid(Head::Global(id), _) if builtins.valid == Some(id) => Some(GoalKind::Bytes),
         // And `Kept`, its premise below part 1.
         Value::Rigid(Head::Global(id), _) if builtins.kept == Some(id) => Some(GoalKind::Bytes),
-        Value::Rigid(Head::Global(id), _) if builtins.filled == Some(id) => Some(GoalKind::Cells),
         // The orders of parts are declared, and stay stuck as well.
         Value::Rigid(Head::Global(id), _) if is_part_order(&builtins, id) => {
             Some(GoalKind::Arithmetic)
@@ -5417,6 +5515,11 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
     }
     let builtins = *cx.signature().builtins();
     let folded = force_at_with(cx, ty.clone(), 0, Unfolding::No)?;
+    if let Some((id, _)) = global_call(&folded)
+        && builtins.filled == Some(id)
+    {
+        return Ok(filled_of(cx, &folded, 0)?.map(|(ty, value)| Shape::Filled(ty, value)));
+    }
     if let Some((id, args)) = global_call(&folded) {
         if builtins.not == Some(id) {
             let Some(inner) = args.first() else {
@@ -5505,9 +5608,6 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
         }
         ref forced @ Value::Rigid(Head::Global(id), _) if builtins.kept == Some(id) => {
             Ok(kept_of(cx, forced, 0)?.map(|(ty, bytes, part)| Shape::Kept(ty, bytes, part)))
-        }
-        ref forced @ Value::Rigid(Head::Global(id), _) if builtins.filled == Some(id) => {
-            Ok(filled_of(cx, forced, 0)?.map(|(ty, value)| Shape::Filled(ty, value)))
         }
         _ => Ok(None),
     }

@@ -464,15 +464,33 @@ pub struct Builtins {
     /// `Layout` of the prelude, the type of its result.
     pub layout_type: Option<TypeConId>,
     /// Its constructors `.Scalar`, `.Array`, `.Unaligned`, `.Record`,
-    /// `.Tagged`, `.Untagged` and `.OneWord`, in that order.
-    pub layouts: [Option<CtorId>; 7],
+    /// `.Field`, `.Erased`, `.End`, `.Tagged`, `.Untagged`, `.Choice`,
+    /// `.Last` and `.OneWord`, in that order.
+    pub layouts: [Option<CtorId>; 12],
     /// The constructors of `Scalar` of the prelude: `.Number`, `.Byte`,
     /// `.Address` and `.Code`, in that order.
     pub scalars: [Option<CtorId>; 4],
-    /// `.At` of `Field` of the prelude: a field at an offset with a layout.
-    pub field_at: Option<CtorId>,
-    /// `.Erased` of `Field`: a field with no bytes.
-    pub field_erased: Option<CtorId>,
+    /// `rep` of the prelude, a value seen through the layout of its type:
+    /// declared with no body, and computed by the checker (`lang.md` 2.10).
+    pub rep: Option<GlobalId>,
+    /// `Rep` of the prelude, the type of a value seen through a layout.
+    pub rep_type: Option<GlobalId>,
+    /// `rep_cells` of the prelude, the cells of an array seen so.
+    pub rep_cells: Option<GlobalId>,
+    /// `held` of the prelude: a value the program has in hand is filled
+    /// (`lang.md` 2.10). The kernel takes it of such a value alone.
+    pub held: Option<GlobalId>,
+    /// The lemmas of the prelude a proof of `Filled` is written with:
+    /// `filled_no_array`, `solid_no_array`, `filled_cons`, `filled_append`,
+    /// `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`,
+    /// `filled_update` and `has_array`, in that order (`lang.md` 3.1).
+    pub filled_steps: [Option<GlobalId>; 10],
+    /// `.Unit` of the prelude, the value of a record with no field seen so.
+    pub unit_value: Option<CtorId>,
+    /// `.None` and `.Some` of `Option` of the prelude.
+    pub options: [Option<CtorId>; 2],
+    /// `.Ok` and `.Error` of `Result` of the prelude.
+    pub results: [Option<CtorId>; 2],
     /// `.Yes` of `Bool` of the prelude.
     pub yes: Option<CtorId>,
     /// `.No` of `Bool`.

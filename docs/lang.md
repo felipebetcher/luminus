@@ -51,8 +51,9 @@ memory and of proof that are built into it:
 
 Everything else about memory is an `extern`. What is trusted of bytes is
 `layout` of the prelude, the layout of a type as data, which the checker
-computes by section 5 and the backend compares with its own (2.10, 5); the
-order of bytes; what LLVM says of `load`, `store`, `memcpy` and `freeze`; and
+computes by section 5 and the backend compares with its own, and `rep`, a
+value seen through it (2.10, 5); `held`, that a value in hand is filled
+(2.10, 3.1); the order of bytes; what LLVM says of `load`, `store`, `memcpy` and `freeze`; and
 IEEE-754 (2.10).
 
 A search that only proposes, such as the one that finds a certificate, an
@@ -2809,18 +2810,28 @@ a value of the data type `Layout`:
 
 ```
 pub Scalar = 0 type { pub Number(signed: Bool), pub Byte, pub Address, pub Code };
-pub Field = 0 type (L: Type) { pub At(offset: Nat, layout: L), pub Erased };
 pub Layout = 0 type {
     pub Scalar(kind: Scalar, size: Nat, align: Nat),
     pub Array(element: Self, count: Nat),
     pub Unaligned(inner: Self),
-    pub Record(fields: List(Field(Self)), size: Nat, align: Nat),
-    pub Tagged(ctors: List(Self), start: Nat, size: Nat, align: Nat),
-    pub Untagged(ctors: List(Self), size: Nat, align: Nat),
+    pub Record(fields: Self, size: Nat, align: Nat),
+    pub Field(offset: Nat, layout: Self, rest: Self),
+    pub Erased(rest: Self),
+    pub End,
+    pub Tagged(ctors: Self, start: Nat, size: Nat, align: Nat),
+    pub Untagged(ctors: Self, size: Nat, align: Nat),
+    pub Choice(record: Self, rest: Self),
+    pub Last(record: Self),
     pub OneWord(empty: Nat, full: Nat, held: Self),
 };
 pub extern layout: function (T: Type) -> Layout;
 ```
+
+The fields of a record are a chain to `.End`, in the order they are
+declared: `.Field(offset, layout, rest)` for a field with bytes, `.Erased(rest)`
+for one held at `0` or `tracked`. The records of the constructors of a type
+of several are a chain too, `.Choice(record, rest)` to `.Last(record)`, in
+the order they are declared. A link of a chain has no size of its own.
 
 `layout` is declared with no body, and it is the one place where a type
 becomes data: no Luminus function reads the formers of a type (rule 3 of
@@ -2834,19 +2845,47 @@ becomes data: no Luminus function reads the formers of a type (rule 3 of
 | a function type that runs | `.Scalar(.Code, 8, 8)` |
 | `Array(T, n)`, whatever `T` and `n` | `.Array(layout(T), n)` |
 | `Unaligned(T)`, whatever `T` | `.Unaligned(layout(T))` |
-| a type of class `0` or `tracked`, a type of no constructor, `Type` | `.Record(.Nil, 0, 1)`: no byte |
-| a tuple type, or a `type` of one constructor, that names no variable | `.Record` of its fields in the order they are declared: `.Erased` for one held at `0` or `tracked`, `.At(offset, layout)` for every other, with the size and the alignment of section 5 |
-| a `type` of several constructors that names no variable | `.Tagged`, `.OneWord` or `.Untagged`, each constructor a `.Record` (section 5) |
+| a type of class `0` or `tracked`, a type of no constructor, `Type` | `.Record(.End, 0, 1)`: no byte |
+| a tuple type, or a `type` of one constructor | `.Record` of its fields, each at its offset with its layout, with the size and the alignment of section 5 |
+| a `type` of several constructors whose parameters name no variable | `.Tagged`, `.OneWord` or `.Untagged` of the records of its constructors (section 5) |
 
-A type names a variable in an argument, in a parameter of a `type`, in an
-element or a length, or in the type of a field of a tuple type, the fields
-before it standing as no variable. An index is erased and no layout reads
-it, so `layout(Pick(n))` of a `Pick` whose index leaves one constructor
-computes whatever `n` is. `layout` is stuck everywhere else: at a type
-variable, at an integer whose sign or width is not closed, at a tuple type
-or a `type` that names a variable, at a field whose layout is stuck, at
-`Str`, at a declared `* Type` or `1 Type` the table does not hold, and at a
-type asked inside its own layout, which holds itself (section 5).
+Conversion knows no local, so a record is laid out where the layout of each
+of its fields is known whatever the variables it names: `Vec(T)` of
+`vec.lus`, whose fields are two integers, an address and erased fields, is
+laid out for every `T`. A field whose layout reads a variable, as a field of
+type `T` does, leaves the record stuck. A type names a variable in an
+argument, in a parameter of a `type`, in an element or a length, or in the
+type of a field of a tuple type. Whether a type of several constructors
+needs a tag is read by unification, which a variable may change once it has
+a value, so such a type is laid out only where its parameters name none. An
+index is erased and no layout reads it, so `layout(Pick(n))` of a `Pick`
+whose index leaves one constructor computes whatever `n` is. `layout` is
+stuck everywhere else: at a type variable, at an integer whose sign or width
+is not closed, at a field whose layout is stuck, at `Str`, at a declared
+`* Type` or `1 Type` the table does not hold, and at a type asked inside its
+own layout, which holds itself (section 5).
+
+**A value seen through its layout.** `rep(value)` of the prelude is `value`
+seen through the layout of its type, a value of `Rep(layout(T))`:
+
+```
+pub Rep = function (layout: Layout) -> Type { .. };
+pub extern rep: 0 function (T: Type, value: T) -> Rep(layout(T));
+pub rep_cells = function (T: Type, cells: List(Content(T))) -> List(Content(Rep(layout(T))));
+```
+
+`Rep` of an array is the list of the contents of its cells, of a record the
+chain of its fields with bytes, `(head, tail)` to `Unit`, and of a type of
+several constructors which one it is: `.Error` past each record before it,
+then `.Ok` of its record, but at the last, whose record stands alone; of a
+one-word type `.Some` of the record of `full`, or `.None`. A scalar holds no
+cell, and nothing of it is seen: its `Rep` is `Unit`. `rep` is declared with
+no body, and is the value half of `layout`: no Luminus function takes a
+value of any `T` apart. The checker computes it where `layout(T)` computes:
+at an array as `rep_cells` of its cells, at an `Unaligned` on `pack(x)` as
+`rep(x)`, at a scalar as `.Unit`, at a record whatever the value is, each
+field read by projection, and at a type of several constructors where the
+value is a constructor. It is stuck everywhere else.
 
 **Size and alignment.** `size(T)` and `align(T)` of `memory.lus` are the
 size of `T` in bytes, padding included, and its alignment, definitions over
@@ -4785,7 +4824,7 @@ shows the goal and each pair of indices that was not decided.
 **`Full`.** `Full(content)` of the prelude says that a content is full:
 
 ```
-pub extern Filled: function (T: Type, value: T) -> 0 Type;
+pub Filled = function (T: Type, value: T) -> 0 Type { FilledRep(layout(T), rep(value)) };
 
 pub Full = 0 type (T: Type, content: Content(T)) {
     pub Full(value: T, filled: Filled(value)): Self(.Init(value)),
@@ -4803,14 +4842,21 @@ again.
 **`Filled`.** `Filled(value)`, with `value: T`, says that every cell of every
 array in `value` is full, at any depth. It is the second field of `.Full`, so
 `Full` is deep: `.Init(cells)` of an array whose cells are not known is not
-full. A hole of that type is decided by looking at `T` and then at the value
-(LUS4005 when it fails), as `NoSize` and `Valid` are:
+full. It is a definition over the value seen through the layout of `T`
+(section 2.10): `FilledRep` of an array is `.Init` of a filled value at each
+cell, of a record each field with bytes, of a type of several constructors
+the record of the one the value is, and of a scalar `Unit`. A hole of that
+type is decided by looking at `T` and then at the value (LUS4005 when it
+fails), as `NoSize` and `Valid` are, and the checker writes the proof its
+reading amounts to, with the lemmas of the prelude:
 
 - at a type that holds no array, every value is filled. A type holds an array
   when it is an `Array`, or a field in the program of a tuple type or of a
   constructor of a `type` holds one, or it is `Unaligned` of such a type. An
   address holds none, whatever it points to, and neither does a function
-  type;
+  type. The proof is `filled_no_array(value, .Refl)`: `has_array(layout(T))`
+  computes to `.No`. Where the layout of `T` does not compute, the reading
+  goes on below;
 - at an `Array(U, n)`, the value is the list of the contents of its cells, and
   it is filled when each is `.Init(x)` with `x` filled at `U`. The list is
   read as it is written: a list written out cell by cell; `contents(l)`,
@@ -4824,8 +4870,18 @@ full. A hole of that type is decided by looking at `T` and then at the value
 - a fact in scope answers for what is not written: `Filled(v)` of that value,
   or of that list of cells, and `function (value: T) -> Filled(value)` of
   every value of `T`;
+- a value in hand is filled (section 2.10): the proof is `held(value)`, a
+  declaration of the prelude that only the checker writes, and the kernel
+  takes it of a value in hand alone;
 - a type whose layout is not known, a type variable among them, may hold an
   array: nothing is decided of it without such a fact.
+
+Each form of a list of cells is a lemma, proved in the prelude over
+`FilledCells(U, cells)`, which `Filled` of an `Array(U, n)` computes to:
+`filled_cons`, `filled_append`, `filled_contents` with `Solid(U)`,
+`filled_replicate`, `filled_take`, `filled_drop` and `filled_update`. A
+value written out is the tuple of the proofs of its fields with bytes. The
+proof is a term, and the kernel types it against the goal.
 
 ```
 pub Solid = function (T: Type) -> 0 Type { function (value: T) -> Filled(value) };
@@ -8437,7 +8493,7 @@ a program named like one of them, `app.memory`, is not the library: its
 
 | File | Contents |
 |---|---|
-| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`; `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Scalar`, `Field`, `Layout`, `layout`, `size_of`, `align_of` (section 2.10); `Array`, `Content`, `Full`, `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the eleven lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `update_same` and `array_eq`. Every lemma has its proof. `std.prelude`, always in scope |
+| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`; `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `AllFull`, `OnSide`, `OnSome`, `FilledRep`, `Full`, `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the eleven lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `update_same` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop` and `filled_update`. Every lemma has its proof. `std.prelude`, always in scope |
 | `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `nat_bound`, `int_bound_low` and `int_bound_high`, and `nat_inj` and `int_inj`; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift` and `ShiftedRight`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap` (section 2.11). `std.machine`, always in scope |
 | `memory.lus` | `Ref`; `Part`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write`, `set` and their forms at an index, `read_at`, `move_out_at`, `write_at`, `set_at`; `array_len`, `size`, `align`, `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Host`, `Str`, `puts`, `exit`, `abort`, `open_heap`, `close_heap` |

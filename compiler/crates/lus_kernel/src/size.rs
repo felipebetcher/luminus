@@ -392,7 +392,7 @@ pub enum Scalar {
 
 /// The layout of a type with every number of it known, as `Layout` of the
 /// prelude writes it (`lang.md` 2.10, section 5).
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, Debug)]
 pub enum Laid {
     /// A scalar, with its size and its alignment.
     Scalar(Scalar, Layout),
@@ -547,9 +547,11 @@ pub fn check_table(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
 /// It is computed one former at a time. An array and an `Unaligned` give the
 /// layout of what they hold as a call of `layout`, whatever it is; a `Ref`, a
 /// `Thread`, a byte, an integer of a closed sign and width and a function
-/// that runs are one scalar whatever their arguments. A tuple type and a
-/// `type` are laid out when they name no variable. Conversion knows no
-/// context, so their fields are read under no local.
+/// that runs are one scalar whatever their arguments. A record is laid out
+/// where the layout of each of its fields is known, and a `type` of several
+/// constructors where its parameters name no variable too. Conversion knows
+/// no context, so the fields are read under no local, and a field whose
+/// layout reads a variable is stuck.
 ///
 /// A declared type that is asked inside its own layout holds itself, and
 /// has none.
@@ -580,16 +582,225 @@ pub(crate) fn layout_value(kernel: &mut Kernel, ty: &Value) -> Result<Option<Val
     Ok(closed_laid(kernel, &ty)?.map(|laid| writer.write(&laid)))
 }
 
+/// `rep(ty, value)` as conversion computes it (`lang.md` 2.10): `value`
+/// seen through the layout of `ty`, or `None` where the call is stuck. An
+/// array gives `rep_cells` of its cells, and an `Unaligned` what `pack` was
+/// given. A scalar gives `.Unit`. A record gives the chain of `rep` of each
+/// of its fields in the program, read by projection, so it computes on a
+/// value that is not written. A type of several constructors computes on a
+/// constructor alone: which one it is, and its record.
+pub(crate) fn rep_value(
+    kernel: &mut Kernel,
+    ty: &Value,
+    value: &Value,
+) -> Result<Option<Value>, Refusal> {
+    let (Some(writer), Some(rep)) = (Writer::new(kernel), Reps::new(kernel)) else {
+        return Ok(None);
+    };
+    let ty = whnf(kernel, ty)?;
+    let cells = |elem: &Value| Reps::call(rep.cells, vec![elem.clone(), value.clone()]);
+    if let ValueKind::Array(elem, _) = ty.kind() {
+        return Ok(Some(cells(elem)));
+    }
+    if let ValueKind::Global(id, spine) = ty.kind()
+        && let [Elim::App(args)] = spine.as_slice()
+    {
+        let pack = kernel.signature.builtins().pack;
+        match (declared(kernel.signature, *id), args.as_slice()) {
+            (Some(Declared::Array), [elem, _]) => return Ok(Some(cells(elem))),
+            (Some(Declared::Unaligned), [of]) => {
+                let packed = eval::whnf_to(kernel, value, &[pack])?;
+                return Ok(match packed.kind() {
+                    ValueKind::Global(id, spine) if Some(*id) == pack => match spine.as_slice() {
+                        [Elim::App(given)] => given
+                            .get(1)
+                            .map(|item| Reps::call(rep.rep, vec![of.clone(), item.clone()])),
+                        _ => None,
+                    },
+                    _ => None,
+                });
+            }
+            _ => {}
+        }
+    }
+    let Some(laid) = closed_laid(kernel, &ty)? else {
+        return Ok(None);
+    };
+    let several = !matches!(laid, Laid::Record(..));
+    if let Laid::Scalar(..) = laid {
+        return Ok(Some(rep.ctor(rep.unit, Vec::new())));
+    }
+    let Some((at, types, values)) = fields_of(kernel, &ty, value, several)? else {
+        return Ok(None);
+    };
+    let record = |laid: Option<&Laid>| match laid {
+        Some(Laid::Record(fields, _)) => Some(rep.record(fields, &types, &values)),
+        _ => None,
+    };
+    match &laid {
+        Laid::Record(..) => Ok(record(Some(&laid))),
+        Laid::Tagged(records, ..) | Laid::Untagged(records, ..) => {
+            let Some(mut chosen) = record(records.get(at)) else {
+                return Ok(None);
+            };
+            // `.Error` past each constructor before it, then `.Ok`, but at
+            // the last, whose record stands alone.
+            for from in (0..=at).rev() {
+                if from + 1 == records.len() {
+                    continue;
+                }
+                let Some(one) = records.get(from) else {
+                    return Ok(None);
+                };
+                let rest = writer.choices(records.get(from + 1..).unwrap_or(&[]));
+                let side = rep.results[usize::from(from != at)];
+                let types = vec![rep.of(&writer.write(one)), rep.of(&rest)];
+                chosen = rep.ctor(side, [types, vec![chosen]].concat());
+            }
+            Ok(Some(chosen))
+        }
+        Laid::OneWord { full, held, .. } => {
+            let of = rep.of(&writer.write(held));
+            if at != *full {
+                return Ok(Some(rep.ctor(rep.options[0], vec![of])));
+            }
+            Ok(record(Some(held)).map(|record| rep.ctor(rep.options[1], vec![of, record])))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// The place of a constructor, the types of its fields and the fields.
+type Fields = (usize, Vec<Value>, Vec<Value>);
+
+/// The fields of `value`, of the type `ty`, each with its type read under
+/// the fields before it, and the place of its constructor. Of a type of
+/// `several` constructors, the value must be one; of a record, each field
+/// is its projection.
+fn fields_of(
+    kernel: &mut Kernel,
+    ty: &Value,
+    value: &Value,
+    several: bool,
+) -> Result<Option<Fields>, Refusal> {
+    let (env, list, telescope, at, values) = match ty.kind() {
+        ValueKind::TupleTy(telescope, _) if !several => {
+            let list = binders(kernel, telescope, Origin::CHECKER)?;
+            (Env::new(), list, Some(telescope.clone()), 0, None)
+        }
+        ValueKind::TypeCon(id, args) => {
+            let Some((params, ctors)) = constructors(kernel, *id, args)? else {
+                return Ok(None);
+            };
+            let (at, values) = match several {
+                true => {
+                    let written = whnf(kernel, value)?;
+                    let ValueKind::Ctor(ctor, values) = written.kind() else {
+                        return Ok(None);
+                    };
+                    let at = ctors.iter().position(|known| known == ctor);
+                    let values = values.get(params.len()..).unwrap_or(&[]).to_vec();
+                    (at, Some(values))
+                }
+                false => (Some(0).filter(|_| ctors.len() == 1), None),
+            };
+            let (Some(at), Some(&ctor)) = (at, at.and_then(|at| ctors.get(at))) else {
+                return Ok(None);
+            };
+            (
+                Env::new().extend(&params),
+                ctor_fields(kernel, ctor)?,
+                None,
+                at,
+                values,
+            )
+        }
+        _ => return Ok(None),
+    };
+    let mut types = Vec::with_capacity(list.len());
+    let mut before = Vec::with_capacity(list.len());
+    for (number, binder) in list.iter().enumerate() {
+        types.push(match &telescope {
+            Some(telescope) => eval::binder_type(kernel, telescope, binder, &before)?,
+            None => eval(kernel, &env.extend(&before), binder.ty)?,
+        });
+        before.push(match &values {
+            Some(values) => match values.get(number) {
+                Some(field) => field.clone(),
+                None => return Ok(None),
+            },
+            None => {
+                let number = u32::try_from(number).unwrap_or(u32::MAX);
+                eval::project(kernel, value, number, Origin::CHECKER)?
+            }
+        });
+    }
+    Ok(Some((at, types, before)))
+}
+
+/// What writes a value seen through a layout: the names of the prelude it is
+/// written with.
+struct Reps {
+    rep: GlobalId,
+    rep_type: GlobalId,
+    cells: GlobalId,
+    unit: CtorId,
+    options: [CtorId; 2],
+    results: [CtorId; 2],
+}
+
+impl Reps {
+    fn new(kernel: &Kernel) -> Option<Reps> {
+        let builtins = kernel.signature.builtins();
+        let ([none, some], [ok, error]) = (builtins.options, builtins.results);
+        Some(Reps {
+            rep: builtins.rep?,
+            rep_type: builtins.rep_type?,
+            cells: builtins.rep_cells?,
+            unit: builtins.unit_value?,
+            options: [none?, some?],
+            results: [ok?, error?],
+        })
+    }
+
+    fn call(id: GlobalId, args: Vec<Value>) -> Value {
+        Value::new(ValueKind::Global(id, vec![Elim::App(args)]))
+    }
+
+    fn ctor(&self, ctor: CtorId, args: Vec<Value>) -> Value {
+        Value::new(ValueKind::Ctor(ctor, args))
+    }
+
+    /// `Rep(layout)`, the type of a value seen through `layout`.
+    fn of(&self, layout: &Value) -> Value {
+        Reps::call(self.rep_type, vec![layout.clone()])
+    }
+
+    /// The chain of `rep` of each field in the program at its type, to
+    /// `.Unit`.
+    fn record(
+        &self,
+        fields: &[Option<(BigUint, Laid)>],
+        types: &[Value],
+        values: &[Value],
+    ) -> Value {
+        let mut chain = self.ctor(self.unit, Vec::new());
+        for ((field, ty), value) in fields.iter().zip(types).zip(values).rev() {
+            if field.is_some() {
+                let here = Reps::call(self.rep, vec![ty.clone(), value.clone()]);
+                chain = Value::new(ValueKind::Tuple(vec![here, chain]));
+            }
+        }
+        chain
+    }
+}
+
 /// The layout of the type `ty`, as `layout` computes it whole: `None` where
-/// the call is stuck, at a type that names a variable and is laid out by
-/// more than its head, or at one that has no layout. Its fields are read
+/// the call is stuck, or at a type that has no layout. Its fields are read
 /// under no local. What the backend compares its own layouts with
 /// (`lang.md` section 5).
 pub fn closed_laid(kernel: &mut Kernel, ty: &Value) -> Result<Option<Laid>, Refusal> {
     let ty = whnf(kernel, ty)?;
-    if names_a_variable(kernel, Lvl(FIELDS), &ty, LAYOUT_DEPTH)? && !by_head(kernel, &ty)? {
-        return Ok(None);
-    }
     let former = match ty.kind() {
         ValueKind::TypeCon(id, _) => Some(*id),
         _ => None,
@@ -601,24 +812,13 @@ pub fn closed_laid(kernel: &mut Kernel, ty: &Value) -> Result<Option<Laid>, Refu
         kernel.sizing.push(id);
     }
     let mut left = LAYOUT_TYPES;
+    kernel.laying = kernel.laying.saturating_add(1);
     let found = lay(kernel, &Context::new(), &ty, LAYOUT_DEPTH, &mut left);
+    kernel.laying = kernel.laying.saturating_sub(1);
     if former.is_some() {
         kernel.sizing.pop();
     }
     found
-}
-
-/// True when the layout of a type is read off its head alone, whatever its
-/// arguments: a declared type, and a function type.
-fn by_head(kernel: &Kernel, ty: &Value) -> Result<bool, Refusal> {
-    Ok(match ty.kind() {
-        ValueKind::Global(id, _) => !matches!(
-            declared(kernel.signature, *id),
-            Some(Declared::Integer | Declared::Array | Declared::Unaligned)
-        ),
-        ValueKind::Pi(..) | ValueKind::Sort(..) | ValueKind::Frame(_) => true,
-        _ => false,
-    })
 }
 
 /// The first level of the variables that stand for the fields of a tuple
@@ -952,6 +1152,16 @@ fn several(
     depth: u32,
     left: &mut u32,
 ) -> Result<Option<Laid>, Refusal> {
+    // Conversion lays out a type of several constructors only where its
+    // parameters name no variable: whether it needs a tag is read by
+    // unification, and may change once a variable has a value.
+    if kernel.laying > 0 {
+        for param in params {
+            if names_a_variable(kernel, Lvl(FIELDS), param, LAYOUT_DEPTH)? {
+                return Ok(None);
+            }
+        }
+    }
     let mut needs_tag = false;
     'pairs: for (at, &first) in ctors.iter().enumerate() {
         for &second in ctors.iter().skip(at + 1) {
@@ -1110,16 +1320,10 @@ pub(crate) fn rounded_up(offset: &BigUint, by: &BigUint) -> BigUint {
 /// constructors of the prelude it is written with.
 struct Writer {
     layout: GlobalId,
-    layout_type: Value,
-    field_type: Value,
-    layouts: [CtorId; 7],
+    layouts: [CtorId; 12],
     scalars: [CtorId; 4],
-    field_at: CtorId,
-    field_erased: CtorId,
     yes: CtorId,
     no: CtorId,
-    nil: CtorId,
-    cons: CtorId,
 }
 
 impl Writer {
@@ -1127,22 +1331,13 @@ impl Writer {
     /// computes.
     fn new(kernel: &Kernel) -> Option<Writer> {
         let builtins = kernel.signature.builtins();
-        let layout_type = Value::new(ValueKind::TypeCon(builtins.layout_type?, Vec::new()));
-        let field_at = builtins.field_at?;
-        let field = kernel.signature.ctor(field_at)?.type_con;
         let all = |list: &[Option<CtorId>]| list.iter().copied().collect::<Option<Vec<_>>>();
         Some(Writer {
             layout: builtins.layout?,
-            field_type: Value::new(ValueKind::TypeCon(field, vec![layout_type.clone()])),
-            layout_type,
             layouts: all(&builtins.layouts)?.try_into().ok()?,
             scalars: all(&builtins.scalars)?.try_into().ok()?,
-            field_at,
-            field_erased: builtins.field_erased?,
             yes: builtins.yes?,
             no: builtins.no?,
-            nil: builtins.nil?,
-            cons: builtins.cons?,
         })
     }
 
@@ -1170,13 +1365,18 @@ impl Writer {
         self.ctor(self.layouts[2], vec![inner])
     }
 
-    /// A list of the type `of`, from its items.
-    fn list(&self, of: &Value, items: Vec<Value>) -> Value {
-        let mut list = self.ctor(self.nil, vec![of.clone()]);
-        for item in items.into_iter().rev() {
-            list = self.ctor(self.cons, vec![of.clone(), item, list]);
+    /// The chain of the records of several constructors, `.Choice` to
+    /// `.Last`.
+    fn choices(&self, ctors: &[Laid]) -> Value {
+        let mut written: Vec<Value> = ctors.iter().map(|laid| self.write(laid)).collect();
+        let Some(last) = written.pop() else {
+            return self.ctor(self.layouts[6], Vec::new());
+        };
+        let mut chain = self.ctor(self.layouts[10], vec![last]);
+        while let Some(record) = written.pop() {
+            chain = self.ctor(self.layouts[9], vec![record, chain]);
         }
-        list
+        chain
     }
 
     fn write(&self, laid: &Laid) -> Value {
@@ -1197,43 +1397,34 @@ impl Writer {
             Laid::Array(element, count) => self.array(self.write(element), self.number(count)),
             Laid::Unaligned(inner) => self.unaligned(self.write(inner)),
             Laid::Record(fields, numbers) => {
-                let items = fields
-                    .iter()
-                    .map(|field| match field {
+                let mut chain = self.ctor(self.layouts[6], Vec::new());
+                for field in fields.iter().rev() {
+                    chain = match field {
                         Some((offset, laid)) => self.ctor(
-                            self.field_at,
-                            vec![
-                                self.layout_type.clone(),
-                                self.number(offset),
-                                self.write(laid),
-                            ],
+                            self.layouts[4],
+                            vec![self.number(offset), self.write(laid), chain],
                         ),
-                        None => self.ctor(self.field_erased, vec![self.layout_type.clone()]),
-                    })
-                    .collect();
-                let fields = self.list(&self.field_type, items);
+                        None => self.ctor(self.layouts[5], vec![chain]),
+                    };
+                }
                 let (size, align) = (self.number(&numbers.size), self.number(&numbers.align));
-                self.ctor(self.layouts[3], vec![fields, size, align])
+                self.ctor(self.layouts[3], vec![chain, size, align])
             }
             Laid::Tagged(ctors, start, numbers) => {
-                let ctors = ctors.iter().map(|laid| self.write(laid)).collect();
-                let ctors = self.list(&self.layout_type, ctors);
                 let (size, align) = (self.number(&numbers.size), self.number(&numbers.align));
                 self.ctor(
-                    self.layouts[4],
-                    vec![ctors, self.number(start), size, align],
+                    self.layouts[7],
+                    vec![self.choices(ctors), self.number(start), size, align],
                 )
             }
             Laid::Untagged(ctors, numbers) => {
-                let ctors = ctors.iter().map(|laid| self.write(laid)).collect();
-                let ctors = self.list(&self.layout_type, ctors);
                 let (size, align) = (self.number(&numbers.size), self.number(&numbers.align));
-                self.ctor(self.layouts[5], vec![ctors, size, align])
+                self.ctor(self.layouts[8], vec![self.choices(ctors), size, align])
             }
             Laid::OneWord { empty, full, held } => {
                 let place = |n: usize| self.number(&BigUint::from(n));
                 self.ctor(
-                    self.layouts[6],
+                    self.layouts[11],
                     vec![place(*empty), place(*full), self.write(held)],
                 )
             }

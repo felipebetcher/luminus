@@ -571,18 +571,6 @@ fn prove_goal(
                 Err(refusal) => Err(refusal),
             }
         }
-        // The type and the value are read again here, under the facts the
-        // hole holds (`lang.md` 3.1, "`Full`").
-        Evidence::Filled => {
-            let Some((of, value)) = crate::filled::filled_of(kernel, goal)? else {
-                return Err(refused);
-            };
-            if crate::filled::filled(kernel, &scope.cx, &of, &value, &scope.hypotheses)? {
-                Ok(())
-            } else {
-                Err(refused)
-            }
-        }
         // A term is typed against the goal, under the binders the goal
         // stands under (`lang.md` section 3).
         Evidence::Term(term) => typing::check(kernel, &scope.cx, *term, goal),

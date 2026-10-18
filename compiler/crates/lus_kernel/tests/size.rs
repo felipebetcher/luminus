@@ -443,40 +443,11 @@ fn layouts(fx: &mut Fx) -> (GlobalId, GlobalId, GlobalId) {
         fx.b.declare_ctor(scalar, "Code", &[], &[]),
     ];
     let scalar_ty = fx.b.type_con(scalar);
-    // pub List = 0 type (T: Type) { Nil, Cons(head: T, tail: Self(T)) };
-    let sort = fx.sort();
-    let t = fx.erased("T", sort);
-    let list = fx.b.declare_type_of("List", &[t], &[], Some(Class::Zero));
-    let t = fx.var(0);
-    let head = fx.many("head", t);
-    let list_of_t = {
-        let var = fx.var(1);
-        fx.type_app(list, &[var])
-    };
-    let tail = fx.many("tail", list_of_t);
-    let nil = fx.b.declare_ctor(list, "Nil", &[], &[]);
-    let cons = fx.b.declare_ctor(list, "Cons", &[head, tail], &[]);
-    // pub Field = 0 type (L: Type) { At(offset: Nat, layout: L), Erased };
-    let sort = fx.sort();
-    let l = fx.erased("L", sort);
-    let field = fx.b.declare_type_of("Field", &[l], &[], Some(Class::Zero));
-    let offset = fx.many("offset", nat);
-    let laid = {
-        let var = fx.var(1);
-        fx.many("layout", var)
-    };
-    let field_at = fx.b.declare_ctor(field, "At", &[offset, laid], &[]);
-    let field_erased = fx.b.declare_ctor(field, "Erased", &[], &[]);
     // pub Layout = 0 type { .. };
     let layout_type = fx.b.declare_type_of("Layout", &[], &[], Some(Class::Zero));
     let me = fx.b.type_con(layout_type);
-    let fields_ty = {
-        let field_of = fx.type_app(field, &[me]);
-        fx.type_app(list, &[field_of])
-    };
-    let ctors_ty = fx.type_app(list, &[me]);
     let field = |fx: &mut Fx, name: &str, ty: TermId| fx.many(name, ty);
-    let shapes: [(&str, Vec<(&str, TermId)>); 7] = [
+    let shapes: [(&str, Vec<(&str, TermId)>); 12] = [
         (
             "Scalar",
             vec![("kind", scalar_ty), ("size", nat), ("align", nat)],
@@ -485,21 +456,21 @@ fn layouts(fx: &mut Fx) -> (GlobalId, GlobalId, GlobalId) {
         ("Unaligned", vec![("inner", me)]),
         (
             "Record",
-            vec![("fields", fields_ty), ("size", nat), ("align", nat)],
+            vec![("fields", me), ("size", nat), ("align", nat)],
         ),
+        ("Field", vec![("offset", nat), ("layout", me), ("rest", me)]),
+        ("Erased", vec![("rest", me)]),
+        ("End", vec![]),
         (
             "Tagged",
-            vec![
-                ("ctors", ctors_ty),
-                ("start", nat),
-                ("size", nat),
-                ("align", nat),
-            ],
+            vec![("ctors", me), ("start", nat), ("size", nat), ("align", nat)],
         ),
         (
             "Untagged",
-            vec![("ctors", ctors_ty), ("size", nat), ("align", nat)],
+            vec![("ctors", me), ("size", nat), ("align", nat)],
         ),
+        ("Choice", vec![("record", me), ("rest", me)]),
+        ("Last", vec![("record", me)]),
         ("OneWord", vec![("empty", nat), ("full", nat), ("held", me)]),
     ];
     let mut layouts = Vec::new();
@@ -530,8 +501,8 @@ fn layouts(fx: &mut Fx) -> (GlobalId, GlobalId, GlobalId) {
                 fx.b.app(function, &[argument])
             };
             match (number, sized) {
-                (0 | 3 | 5, true) | (4, true) => fx.var(1),
-                (0 | 3 | 4 | 5, false) => fx.var(0),
+                (0 | 3 | 7 | 8, true) => fx.var(1),
+                (0 | 3 | 7 | 8, false) => fx.var(0),
                 (1, true) => {
                     let count = fx.var(0);
                     let one = me_call(fx, 1);
@@ -540,10 +511,12 @@ fn layouts(fx: &mut Fx) -> (GlobalId, GlobalId, GlobalId) {
                 (1, false) => me_call(fx, 1),
                 (2, true) => me_call(fx, 0),
                 (2, false) => fx.lit(1),
+                (4 | 5 | 6 | 9 | 10, true) => fx.lit(0),
+                (4 | 5 | 6 | 9 | 10, false) => fx.lit(1),
                 _ => fx.lit(8),
             }
         };
-        let counts = [3, 2, 1, 3, 4, 3, 3];
+        let counts = [3, 2, 1, 3, 3, 1, 0, 4, 3, 2, 1, 3];
         let branches: Vec<(CtorId, TermId)> = layouts
             .iter()
             .zip(counts)
@@ -592,18 +565,11 @@ fn layouts(fx: &mut Fx) -> (GlobalId, GlobalId, GlobalId) {
         .clone()
         .try_into()
         .ok()
-        .map(|all: [CtorId; 7]| all.map(Some))
-        .unwrap_or([None; 7]);
+        .map(|all: [CtorId; 12]| all.map(Some))
+        .unwrap_or([None; 12]);
     builtins.scalars = scalars.map(Some);
-    builtins.field_at = Some(field_at);
-    builtins.field_erased = Some(field_erased);
     builtins.yes = Some(yes);
     builtins.no = Some(no);
-    if builtins.list.is_none() {
-        builtins.list = Some(list);
-        builtins.nil = Some(nil);
-        builtins.cons = Some(cons);
-    }
     (size, align, mul)
 }
 

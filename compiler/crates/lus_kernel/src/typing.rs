@@ -1360,6 +1360,19 @@ fn app_type(
     if let Some(id) = hole {
         arith::check_evidence_at(kernel, cx, id, &values, place(kernel, fun))?;
     }
+    // `held` of the prelude proves `Filled` of a value the program has in
+    // hand, and of no other (`lang.md` 2.10).
+    if let Some(Term::Global(id)) = store.term(fun)
+        && kernel.signature.builtins().held == Some(id)
+    {
+        let in_hand = match values.as_slice() {
+            [_, value] => crate::cells::in_hand(kernel, cx, value)?,
+            _ => false,
+        };
+        if !in_hand {
+            return Err(kernel.refuse(at, Why::Evidence));
+        }
+    }
     if callee == Callee::Function {
         // A tracked function emits no code. A call in its body of a
         // function that runs is a term, as it is in a type, when the

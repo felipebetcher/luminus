@@ -1116,6 +1116,12 @@ fn builtin_call(
         };
         return crate::layout::value(cx, of, depth);
     }
+    if builtins.rep == Some(id) {
+        let [of, value] = args else {
+            return Ok(None);
+        };
+        return crate::layout::rep(cx, of, value, depth);
+    }
     let two = |cx: &Cx| -> Result<Option<(BigUint, BigUint)>, CoreError> {
         let [left, right] = args else {
             return Ok(None);

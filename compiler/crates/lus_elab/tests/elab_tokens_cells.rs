@@ -76,7 +76,8 @@ pub Content = 0 type (T: Type) {
     pub Uninit,
     pub Init(value: T),
 };
-pub extern Filled: function (T: Type, value: T) -> 0 Type;
+pub Trivial = 0 type { pub Trivial };
+pub Filled = function (T: Type, value: T) -> 0 Type { Trivial };
 pub Full = 0 type (T: Type, content: Content(T)) {
     pub Full(value: T, filled: Filled(value)): Self(.Init(value)),
 };

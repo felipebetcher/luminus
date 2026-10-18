@@ -365,6 +365,20 @@ impl Conversion<'_> {
         {
             return self.spines(at, (&left, &right), left_spine, right_spine);
         }
+        // Two calls of `Filled` with an unknown among their arguments are
+        // compared by their arguments, as the declaration of `Filled` was:
+        // unfolding them runs into the unknown inside the layout, where the
+        // equation can no longer wait for it (`lang.md` 2.3).
+        if let (
+            Value::Unfold(UnfoldHead::Global(left_id), left_spine, _),
+            Value::Unfold(UnfoldHead::Global(right_id), right_spine, _),
+        ) = (&left, &right)
+            && left_id == right_id
+            && Some(*left_id) == self.cx.signature().builtins().filled
+            && (holds_unknown(self.cx, &left, 0)? || holds_unknown(self.cx, &right, 0)?)
+        {
+            return self.spines(at, (&left, &right), left_spine, right_spine);
+        }
         // `contents(x)`, with `x` unknown, against a list whose cells are
         // all `.Init` gives `x` as the list of their values (`lang.md` 2.3).
         if let Some(items) = self.contents_of_an_unknown(at, &left)?
@@ -1602,6 +1616,41 @@ pub fn full_cells(cx: &Cx, list: &Value, rec: u32) -> Result<Option<Value>, Core
         end = Value::Ctor(cons, Args::from(vec![elem, value, end]));
     }
     Ok(Some(end))
+}
+
+/// Whether a value holds an unknown the elaborator has not solved, as far
+/// as its calls, constructors and tuples are written.
+fn holds_unknown(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError> {
+    if rec >= 64 {
+        return Ok(false);
+    }
+    let next = rec.saturating_add(1);
+    let spine_holds = |spine: &crate::value::Spine| -> Result<bool, CoreError> {
+        for elim in spine.iter() {
+            if let Elim::App(args) = elim {
+                for arg in args.iter() {
+                    if holds_unknown(cx, arg, next)? {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        Ok(false)
+    };
+    Ok(
+        match force_at_with(cx, value.clone(), rec, Unfolding::No)? {
+            Value::Flex(..) => true,
+            Value::Rigid(_, spine) | Value::Unfold(_, spine, _) => spine_holds(&spine)?,
+            Value::Ctor(_, args) | Value::TypeCon(_, args) | Value::Tuple(_, args) => {
+                let mut found = false;
+                for arg in args.iter() {
+                    found = found || holds_unknown(cx, arg, next)?;
+                }
+                found
+            }
+            _ => false,
+        },
+    )
 }
 
 #[cfg(test)]

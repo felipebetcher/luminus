@@ -21,7 +21,7 @@ fn ok<T>(result: Result<T, CoreError>) -> T {
 
 /// A type that stays a name, a definition that is not unfolded, has no
 /// layout that is known: it may be an array, and here it is one. Nothing is
-/// decided of a value of it without a fact. A declared type holds none.
+/// decided of a value of it without a fact.
 #[test]
 fn a_type_that_is_not_unfolded_may_hold_an_array() {
     let mut m = Memory::new();
@@ -33,14 +33,10 @@ fn a_type_that_is_not_unfolded_may_hold_an_array() {
     let hidden = m.b.global(hidden);
     let cells = m.b.declare("cells", hidden);
     let cells = m.b.global(cells);
-    let word = m.b.declare("word", m.u64_ty);
-    let word = m.b.global(word);
-    let u64_ty = m.u64_ty;
     let mut levels = m.b.level_graph();
     let mut cx = m.b.take_cx();
     let env = Env::empty();
     let (hidden, cells) = (ok(eval(&cx, &env, hidden)), ok(eval(&cx, &env, cells)));
-    let (u64_ty, word) = (ok(eval(&cx, &env, u64_ty)), ok(eval(&cx, &env, word)));
     let answer = ok(filled(
         &mut cx,
         &mut levels,
@@ -51,14 +47,4 @@ fn a_type_that_is_not_unfolded_may_hold_an_array() {
         &[],
     ));
     assert!(matches!(answer, Filled::No(_)), "{answer:?}");
-    let answer = ok(filled(
-        &mut cx,
-        &mut levels,
-        Locals::closed(),
-        &[],
-        &u64_ty,
-        &word,
-        &[],
-    ));
-    assert!(matches!(answer, Filled::Yes), "{answer:?}");
 }

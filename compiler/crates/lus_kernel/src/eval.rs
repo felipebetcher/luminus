@@ -1181,8 +1181,7 @@ pub fn reducible(kernel: &Kernel, value: &Value) -> bool {
                 || (machine(kernel, *id).is_some() && matches!(spine.first(), Some(Elim::App(_))))
                 || (part_function(kernel, *id).is_some()
                     && matches!(spine.first(), Some(Elim::App(_))))
-                || (kernel.signature.builtins().layout == Some(*id)
-                    && matches!(spine.first(), Some(Elim::App(_))))
+                || (layout_primitive(kernel, *id) && matches!(spine.first(), Some(Elim::App(_))))
         }
         ValueKind::Fix(id, _, spine) => {
             kernel
@@ -1354,27 +1353,38 @@ enum Builtin {
 pub const MAX_POW2: u32 = 1 << 16;
 
 /// `layout(T)` of the prelude, as the value of `Layout` that section 5 gives
-/// `T` (`lang.md` 2.10), with the rest of the spine run on the result.
-/// `None` when the global is not `layout`, or the call is stuck: `layout` is
-/// declared with no body.
+/// `T`, and `rep(T, value)`, the value seen through that layout (`lang.md`
+/// 2.10), with the rest of the spine run on the result. `None` when the
+/// global is neither, or the call is stuck: both are declared with no body.
 fn layout_rule(
     kernel: &mut Kernel,
     id: GlobalId,
     spine: &[Elim],
 ) -> Result<Option<Value>, Refusal> {
-    if kernel.signature.builtins().layout != Some(id) {
+    if !layout_primitive(kernel, id) {
         return Ok(None);
     }
     let Some((Elim::App(args), rest)) = spine.split_first() else {
         return Ok(None);
     };
-    let [of] = args.as_slice() else {
-        return Ok(None);
+    let computed = match args.as_slice() {
+        [of] if kernel.signature.builtins().layout == Some(id) => {
+            crate::size::layout_value(kernel, of)?
+        }
+        [of, value] => crate::size::rep_value(kernel, of, value)?,
+        _ => None,
     };
-    let Some(layout) = crate::size::layout_value(kernel, of)? else {
-        return Ok(None);
-    };
-    replay(kernel, layout, rest, Origin::CHECKER).map(Some)
+    match computed {
+        Some(computed) => replay(kernel, computed, rest, Origin::CHECKER).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// True for `layout` and `rep`, which compute by the rules of `lang.md`
+/// 2.10 and have no body.
+fn layout_primitive(kernel: &Kernel, id: GlobalId) -> bool {
+    let builtins = kernel.signature.builtins();
+    builtins.layout == Some(id) || builtins.rep == Some(id)
 }
 
 /// Which literal rule computes a call of this global, if one does.

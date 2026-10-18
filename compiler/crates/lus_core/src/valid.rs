@@ -59,6 +59,9 @@ const MAX_RUNS: usize = 1 << 16;
 pub enum Valid {
     /// The bytes are a value of the type.
     Yes,
+    /// The bytes are `to_bytes` of a value of the type, and this proves the
+    /// value filled (`lang.md` 3.5, `Kept`).
+    Filled(Value),
     /// They are not, or no bytes are.
     No(Fails),
     /// It is not decided.
@@ -376,8 +379,8 @@ pub fn kept(
     {
         let filled =
             crate::filled::filled(judge.cx, judge.levels, locals, held, ty, &value, known)?;
-        if matches!(filled, crate::filled::Filled::Yes) {
-            return Ok(Valid::Yes);
+        if let crate::filled::Filled::Yes(proof) = filled {
+            return Ok(Valid::Filled(proof));
         }
     }
     let layout = match judge.walk.layout(judge.cx, ty.clone(), 0)? {

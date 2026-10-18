@@ -1,24 +1,25 @@
 //! An array the program has in hand (`lang.md` 2.10): a local held in the
 //! program names the list of the contents of its cells, every one full, so
-//! `Filled` holds of it and its bytes are full (`lang.md` 3.1, 3.5). A local
-//! that is closed, as the parameter of an erased function is, holds a list of
-//! contents nothing is known of. Each judgment is asked under one local.
+//! `held` of the prelude proves `Filled` of it and its bytes are full
+//! (`lang.md` 3.1, 3.5). A local that is closed, as the parameter of an
+//! erased function is, holds a list of contents nothing is known of. Each
+//! judgment is asked under one local.
 
 use lus_core::check::CheckInfo;
-use lus_core::ids::{GlobalId, Lvl, TermId, TypeConId};
+use lus_core::ids::{GlobalId, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{SortClass, Unfold};
 use lus_core::testing::Memory;
 use lus_kernel::Kernel;
 use lus_kernel::eval::eval;
 use lus_kernel::typing::{Closedness, Context, Local};
-use lus_kernel::value::{Env, Value};
+use lus_kernel::value::Env;
 
-/// `Byte`, `to_bytes` and `Filled`, with `Array(Byte, 8)`.
+/// `Byte`, `to_bytes`, `Filled` and `held`, with `Array(Byte, 8)`.
 struct Fx {
     m: Memory,
     to_bytes: GlobalId,
-    filled: GlobalId,
+    held: GlobalId,
     /// `Array(Byte, 8)`.
     word: TermId,
 }
@@ -52,6 +53,17 @@ impl Fx {
         let ty = b.pi(&[t, value], zero);
         let filled = b.declare_global("Filled", ty, None, Unfold::Transparent, GlobalKind::Extern);
 
+        // held: function (T: Type, value: T) -> Filled(T, value)
+        let sort = b.sort();
+        let t = b.erased("T", sort);
+        let of = b.var(0);
+        let value = b.erased("value", of);
+        let head = b.global(filled);
+        let (of, value_ty) = (b.var(1), b.var(0));
+        let said = b.app(head, &[of, value_ty]);
+        let ty = b.pi(&[t, value], said);
+        let held = b.declare("held", ty);
+
         let eight = b.nat_lit(8);
         let word = b.array(byte_ty, eight);
 
@@ -59,10 +71,11 @@ impl Fx {
         builtins.byte = Some(byte);
         builtins.to_bytes = Some(to_bytes);
         builtins.filled = Some(filled);
+        builtins.held = Some(held);
         Fx {
             m,
             to_bytes,
-            filled,
+            held,
             word,
         }
     }
@@ -97,14 +110,16 @@ impl Fx {
         )
     }
 
-    /// What `Filled(Array(Byte, 8), x)` says of the one local `x`.
-    fn filled(&self, closedness: Closedness) -> bool {
+    /// Whether `held(Array(Byte, 8), x)` is a proof of `Filled` of the one
+    /// local `x`.
+    fn filled(&mut self, closedness: Closedness) -> bool {
+        let head = self.m.b.global(self.held);
+        let local = self.m.b.var(0);
+        let proof = self.m.b.app(head, &[self.word, local]);
         let info = self.info();
         let mut kernel = Kernel::new(&self.m.b.store, &self.m.b.signature, &info);
         let cx = Self::under(&mut kernel, self.word, closedness);
-        let ty = eval(&mut kernel, &Env::new(), self.word).expect("a type");
-        let local = Value::var(Lvl(0));
-        lus_kernel::filled::filled(&mut kernel, &cx, &ty, &local, &[]).expect("an answer")
+        lus_kernel::typing::type_of(&mut kernel, &cx, proof).is_ok()
     }
 
     /// What `Valid(u64, to_bytes(x))` says of the one local `x`, eight
@@ -124,7 +139,7 @@ impl Fx {
 
 #[test]
 fn a_local_in_hand_is_filled() {
-    let fx = Fx::new();
+    let mut fx = Fx::new();
     assert!(fx.filled(Closedness::ByType));
 }
 
@@ -132,7 +147,7 @@ fn a_local_in_hand_is_filled() {
 /// caller gives any list of contents, `[.Uninit; 8]` among them.
 #[test]
 fn a_closed_local_is_not_filled() {
-    let fx = Fx::new();
+    let mut fx = Fx::new();
     assert!(!fx.filled(Closedness::Closed));
 }
 
@@ -146,25 +161,4 @@ fn the_bytes_of_a_local_in_hand_are_an_integer() {
 fn the_bytes_of_a_closed_local_are_not_an_integer() {
     let mut fx = Fx::new();
     assert!(!fx.valid(Closedness::Closed));
-}
-
-/// `Filled` of a local in hand needs no fact; a fact says it of a closed one.
-#[test]
-fn a_fact_says_filled_of_a_closed_local() {
-    let fx = Fx::new();
-    let info = fx.info();
-    let mut kernel = Kernel::new(&fx.m.b.store, &fx.m.b.signature, &info);
-    let cx = Fx::under(&mut kernel, fx.word, Closedness::Closed);
-    let ty = eval(&mut kernel, &Env::new(), fx.word).expect("a type");
-    let local = Value::var(Lvl(0));
-    let filled = Value::new(lus_kernel::value::ValueKind::Global(
-        fx.filled,
-        vec![lus_kernel::value::Elim::App(vec![
-            ty.clone(),
-            local.clone(),
-        ])],
-    ));
-    let said =
-        lus_kernel::filled::filled(&mut kernel, &cx, &ty, &local, &[filled]).expect("an answer");
-    assert!(said);
 }
