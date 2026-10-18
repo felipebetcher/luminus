@@ -324,9 +324,9 @@ fn callee_global(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> Option<GlobalId> {
 
 /// The names of the keys of the definition a call names by its callee, and
 /// of its binders written `0`, bare or through a module (`lang.md` 1.2 and
-/// 2.15): nothing a point binds stands in their arguments. A callee of any
-/// other form has none here.
-fn key_names(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> Vec<String> {
+/// 2.15), each with whether it is a key. A callee of any other form has
+/// none here.
+fn key_names(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> Vec<(String, bool)> {
     let Expr::Call { head, .. } = *ast.expr(call) else {
         return Vec::new();
     };
@@ -355,7 +355,7 @@ fn key_names(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> Vec<String> {
         .unwrap_or_default()
         .iter()
         .filter(|binder| binder.key || binder.written == lus_core::term::Written::Ghost)
-        .map(|binder| ctx.text_of(binder.name))
+        .map(|binder| (ctx.text_of(binder.name), binder.key))
         .collect()
 }
 
@@ -460,12 +460,19 @@ fn operators(ctx: &mut Ctx, ast: &Ast, expr: ExprId, actions: Walk, found: &mut 
                 // The argument of a key is computed by the checker, and is a
                 // point of its own, as a `const` is (`lang.md` 2.15). The
                 // argument of a binder written `0` is only mentioned, and
-                // nothing in it runs (`lang.md` 1.2, 2.12).
-                if arg
-                    .name
-                    .is_some_and(|name| keys.iter().any(|key| key == ctx.text(name.sym)))
-                {
-                    continue;
+                // nothing in it runs (`lang.md` 1.2, 2.12): no call and no
+                // read through an access. A bare name there is still read
+                // where the statement runs, before a cell ends in front of a
+                // tail.
+                let skipped = arg.name.and_then(|name| {
+                    keys.iter()
+                        .find(|(key, _)| key == ctx.text(name.sym))
+                        .map(|(_, is_key)| *is_key)
+                });
+                match skipped {
+                    Some(true) => continue,
+                    Some(false) if !matches!(ast.expr(arg.value), Expr::Name(_)) => continue,
+                    _ => {}
                 }
                 operators(ctx, ast, arg.value, actions, found);
             }
