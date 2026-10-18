@@ -15,11 +15,11 @@
 //! conversion. There it adds nothing, as 3.6 and 3.7 say. At other
 //! parameters it is read again where the field stands. A `match` that does
 //! not reduce, met again, is read by the same rule: what it gives depends on
-//! what it takes apart. A reach that does not end stops at the kernel's
-//! limit, which is a refusal.
+//! what it takes apart. A reach that does not end stops at `MAX_OPEN`, a
+//! limit of the compiler (3.6), which is a refusal.
 
 use lus_core::check::Kind;
-use lus_core::ids::{Class, GlobalId, Origin};
+use lus_core::ids::{Class, GlobalId, MatchId, Origin, TypeConId};
 use lus_core::signature::GlobalKind;
 use lus_core::term::Written;
 
@@ -29,6 +29,20 @@ use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf};
 use crate::typing::{Context, Local};
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, forms, objective};
+
+/// How many instances of one former, or of one `match` that does not
+/// reduce, the walk holds open at once. One more is refused with
+/// `Why::Limit`: a reach that grows a parameter at each step never meets
+/// `Self`, and 3.6 lets the compiler stop it. Every instance met is compared
+/// with each open one of its head, so the limit also bounds that work.
+const MAX_OPEN: usize = 64;
+
+/// The head of an instance the walk holds open.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Head {
+    Former(TypeConId),
+    Match(MatchId),
+}
 
 /// A judgment that looks at a type.
 #[derive(Clone, Copy)]
@@ -49,7 +63,7 @@ pub(crate) struct Walk<'f> {
     pub(crate) bounds: Vec<(Context, Value)>,
     /// What is being read, the outermost first: each former at the
     /// parameters that make `Self`, and each `match` that does not reduce.
-    reading: Vec<Value>,
+    reading: Vec<(Head, Value)>,
 }
 
 impl<'f> Walk<'f> {
@@ -84,8 +98,9 @@ impl<'f> Walk<'f> {
         let normal = whnf(kernel, ty)?;
         // A `match` that does not reduce is clear when each of its branches
         // is.
-        if let Some((_, bodies)) = class::waiting_match(kernel, cx, &normal)? {
-            return self.again(kernel, cx, normal.clone(), |walk, kernel| {
+        if let Some((id, bodies)) = class::waiting_match(kernel, cx, &normal)? {
+            let head = Head::Match(id);
+            return self.again(kernel, cx, head, normal.clone(), |walk, kernel| {
                 for (inner, body) in &bodies {
                     if !walk.read(kernel, inner, body)? {
                         return Ok(false);
@@ -138,7 +153,7 @@ impl<'f> Walk<'f> {
                 };
                 let key = Value::new(ValueKind::TypeCon(*id, params.to_vec()));
                 let env = Env::new().extend(params);
-                self.again(kernel, cx, key, |walk, kernel| {
+                self.again(kernel, cx, Head::Former(*id), key, |walk, kernel| {
                     for ctor in ctors {
                         let Some(fields) = kernel.signature.ctor(ctor).map(|decl| decl.fields)
                         else {
@@ -183,22 +198,31 @@ impl<'f> Walk<'f> {
         Ok(Some((inner, vars)))
     }
 
-    /// Reads what `key` gives by `read`, unless `key` is being read already
-    /// and converts with what it is now: then it is `Self`, and adds
-    /// nothing.
+    /// Reads what `key`, of head `head`, gives by `read`, unless `key` is
+    /// being read already and converts with what it is now: then it is
+    /// `Self`, and adds nothing.
     fn again(
         &mut self,
         kernel: &mut Kernel,
         cx: &Context,
+        head: Head,
         key: Value,
         read: impl FnOnce(&mut Self, &mut Kernel) -> Result<bool, Refusal>,
     ) -> Result<bool, Refusal> {
-        for held in &self.reading {
+        let mut open = 0;
+        for (held_head, held) in &self.reading {
+            if *held_head != head {
+                continue;
+            }
             if conv(kernel, cx.depth(), held, &key)? {
                 return Ok(true);
             }
+            open += 1;
         }
-        self.reading.push(key);
+        if open >= MAX_OPEN {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Limit));
+        }
+        self.reading.push((head, key));
         let answer = read(self, kernel);
         self.reading.pop();
         answer
