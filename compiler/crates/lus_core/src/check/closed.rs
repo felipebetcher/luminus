@@ -253,7 +253,15 @@ fn mentions(cx: &Cx, term: TermId) -> Result<(Vec<GlobalId>, bool), CoreError> {
         }
         parts.clear();
         push_children(store, cx.signature(), node, &mut parts)?;
-        todo.extend(parts.iter().map(|child| child.term));
+        // The default of a binder is put in at each call that leaves the
+        // binder out, and is read there (`lang.md` 2.3), as the table of
+        // what may not end reads it.
+        todo.extend(
+            parts
+                .iter()
+                .filter(|child| !child.default)
+                .map(|child| child.term),
+        );
     }
     Ok((found, opaque))
 }
