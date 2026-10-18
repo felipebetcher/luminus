@@ -6,6 +6,14 @@ mod std_lib;
 
 use std_lib::run;
 
+/// Every pass and the kernel accept the program.
+fn accepted(text: &str) -> String {
+    let out = run(text);
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+    out.dump
+}
+
 /// The program has these errors, in order.
 fn refused(codes: &[&str], text: &str) -> String {
     let out = run(text);
@@ -27,6 +35,26 @@ fn a_term_inside_a_list_is_shown_under_the_names_around_it() {
          ping = function (f: Flag) -> Nat { xs: List(Nat) = [pong(f)]; .Zero };\n",
     );
     assert!(text.contains("= argument: f\n"), "{text}");
+}
+
+// ---- `as` --------------------------------------------------------------------
+
+/// A path on the name of an `as` reads that field of the value the name
+/// holds, on a tuple pattern and on a constructor pattern (`lang.md` 2.6).
+#[test]
+fn a_path_on_the_name_of_an_as_reads_the_field() {
+    let dump = accepted(
+        "g = function (p: (a: u64, b: u64)) -> u64 {\n\
+         \x20   (a = x, b = y) as whole = p;\n\
+         \x20   whole.a\n\
+         };\n",
+    );
+    assert!(dump.contains("=> x, }"), "{dump}");
+    let dump = accepted(
+        "P = type { P(a: u64, b: u64) };\n\
+         g = function (p: P) -> u64 { .P(a = x, b = y) as whole = p; whole.b };\n",
+    );
+    assert!(dump.contains("=> y, }"), "{dump}");
 }
 
 // ---- `main` ------------------------------------------------------------------

@@ -2350,9 +2350,18 @@ impl Inline<'_> {
                 Term::Tuple(ty, fields)
             }
             Term::Proj(base, field, name) => {
+                let on_binder = self.on_binder(ctx, term, depth, 0);
                 let Some(base) = self.term(ctx, base, depth, mode, next)? else {
                     return Ok(None);
                 };
+                // A path on the name reads one field of the value it names,
+                // and that field is what stands there: the core projects a
+                // path, and the value of an `as` is built (`lang.md` 2.6 and
+                // 2.10).
+                if on_binder && matches!(mode, Mode::Inline) {
+                    let path = ctx.add(Term::Proj(base, field, name), origin);
+                    return Ok(Some(self.field_of_value(ctx, path, depth, mode, origin)?));
+                }
                 Term::Proj(base, field, name)
             }
             Term::Let(id) => {
@@ -2403,6 +2412,24 @@ impl Inline<'_> {
             }
         };
         Ok(Some(ctx.add(made, origin)))
+    }
+
+    /// A projection of the value of the name, rewritten at `depth`, as the
+    /// field it reads: the projection computed, and written out again under
+    /// the binders that stand there.
+    fn field_of_value(
+        &self,
+        ctx: &mut Ctx,
+        path: TermId,
+        depth: Lvl,
+        mode: Mode,
+        origin: Origin,
+    ) -> Elab<TermId> {
+        let now = Inline::depth(mode, depth);
+        let env = Env::empty().extend((0..now.0).map(|level| Value::var(Lvl(level))));
+        let value = ctx.eval_in(&env, path)?;
+        let field = quote(ctx.cx_mut(), now, &value, QuoteMode::Folded)?;
+        placed(ctx, field, origin, 0)
     }
 
     /// A `match`. One on the binder, where the binder is gone, gets the value
