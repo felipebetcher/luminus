@@ -1527,6 +1527,72 @@ fn through_body(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Value, Co
 /// name can hide a number: `pow2_64` of `machine.lus` is a definition whose
 /// body is the literal `2^64`.
 fn shape_of(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Shape, CoreError> {
+    let written = shape_written(cx, builtins, value)?;
+    let Shape::Atom(atom) = written else {
+        return Ok(written);
+    };
+    let mut at = atom.clone();
+    for _ in 0..MAX_DEPTH {
+        let Some(body) = one_step(cx, &at)? else {
+            break;
+        };
+        match shape_written(cx, builtins, &body)? {
+            Shape::Atom(next) => at = next,
+            found => return Ok(found),
+        }
+    }
+    Ok(Shape::Atom(atom))
+}
+
+/// A call of a definition computed one step: its body at its arguments, as
+/// it is written. `None` for anything else.
+///
+/// A term no row reads is computed, and the result is read when it is a
+/// literal, a constructor or a call of a function the rows name (`lang.md`
+/// 3.1): `double(a)` of a program whose body is `add(n, n)` is `add(a, a)`.
+/// Otherwise the term stays the atom it was written as.
+fn one_step(cx: &Cx, value: &Value) -> Result<Option<Value>, CoreError> {
+    let folded = force_at_with(cx, value.clone(), 0, Unfolding::No)?;
+    let Value::Unfold(UnfoldHead::Global(id), _, work) = &folded else {
+        return Ok(None);
+    };
+    // A function the table names is read by its row or is an atom by name,
+    // whatever its body: a `bitwise` and a `length` are atoms.
+    let b = cx.signature().builtins();
+    let named = [
+        b.add,
+        b.sub,
+        b.half,
+        b.pow2,
+        b.mul,
+        b.div,
+        b.rem,
+        b.bitwise,
+        b.length,
+        b.size,
+        b.align,
+        b.nat_of_u64,
+        b.nat_op,
+        b.int_of,
+        b.int_op,
+        b.int_diff,
+        b.int_neg,
+        b.int_add,
+        b.int_sub,
+        b.int_mul,
+        b.int_div,
+        b.int_rem,
+        b.int_floor,
+        b.int_mod,
+    ];
+    if named.contains(&Some(*id)) {
+        return Ok(None);
+    }
+    Ok(Some(force_at_with(cx, work.get(cx, 0)?, 0, Unfolding::No)?))
+}
+
+/// The row of the table a term falls in as it is written, or an atom.
+fn shape_written(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Shape, CoreError> {
     let folded = through_body(cx, builtins, value)?;
     if let Some(shape) = number_shape(builtins, &folded) {
         return Ok(shape);
@@ -1626,6 +1692,26 @@ fn shape_of(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Shape, CoreEr
 /// unfolded, because a name can hide a number: `int_low(.W8)` of
 /// `machine.lus` is `-128`.
 fn int_shape(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<IntShape, CoreError> {
+    let written = int_shape_written(cx, builtins, value)?;
+    let IntShape::Atom(atom) = written else {
+        return Ok(written);
+    };
+    let mut at = atom.clone();
+    for _ in 0..MAX_DEPTH {
+        let Some(body) = one_step(cx, &at)? else {
+            break;
+        };
+        match int_shape_written(cx, builtins, &body)? {
+            IntShape::Atom(next) => at = next,
+            found => return Ok(found),
+        }
+    }
+    Ok(IntShape::Atom(atom))
+}
+
+/// The row of the table of `Int` a term falls in as it is written, or an
+/// atom.
+fn int_shape_written(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<IntShape, CoreError> {
     let folded = through_body(cx, builtins, value)?;
     if let Some(shape) = int_literal_shape(builtins, &folded) {
         return Ok(shape);
