@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod generate;
 pub mod memory_files;
 
 use std::fmt::Write as _;
