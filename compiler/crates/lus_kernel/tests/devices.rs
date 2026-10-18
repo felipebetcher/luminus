@@ -10,7 +10,7 @@
 use lus_core::ids::{GlobalId, Origin, TermId};
 use lus_core::signature::Signature;
 use lus_core::store::TermStore;
-use lus_core::term::{Form, Term};
+use lus_core::term::{Form, LetData, Term};
 use lus_elab::files::{Files, ReadError};
 use lus_elab::{collect, load};
 use lus_kernel::Why;
@@ -22,6 +22,8 @@ const MEMORY: &str = include_str!("../../../../std/memory.lus");
 const EFFECTS: &str = include_str!("../../../../std/effects.lus");
 const DEVICE: &str = include_str!("../../../../std/device.lus");
 const BYTES: &str = include_str!("../../../../std/bytes.lus");
+const GHOST: &str = include_str!("../../../../std/ghost.lus");
+const INVARIANT: &str = include_str!("../../../../std/invariant.lus");
 
 /// Two registers, a function that takes the `Device` of one and gives it
 /// back, two functions that a test rewrites, and `main`.
@@ -111,6 +113,8 @@ fn kernel_says_of(text: &str, change: Change) -> Vec<(String, Why)> {
         ("lib/effects.lus", EFFECTS),
         ("lib/bytes.lus", BYTES),
         ("lib/device.lus", DEVICE),
+        ("lib/ghost.lus", GHOST),
+        ("lib/invariant.lus", INVARIANT),
         ("main.lus", text),
     ]);
     let roots = vec![("std".to_string(), "lib".to_string())];
@@ -412,4 +416,51 @@ fn the_device_mentioned_in_a_type_is_refused() {
         mention_in_former(store, signature, find("Same"), device);
     });
     assert_eq!(refused, vec![("Same".to_string(), Why::Device)]);
+}
+
+/// `main` binds the `RootMask` of the first thread and the `Device`s at
+/// its start in no order (`lang.md` 4.2): the `Device` bound first and the
+/// `RootMask` second is accepted as the other order is.
+#[test]
+fn the_tokens_main_holds_are_bound_in_any_order() {
+    let text = "\
+(Host) = std.effects;
+(RootMask) = std.invariant;
+(Ref) = std.memory;
+(Device) = std.device;
+pub extern UART0: Ref(u64);
+pub main = function (host: Host) -> (host) {
+};
+";
+    assert_eq!(kernel_says_of(text, &|_, _, _| {}), Vec::new());
+    let refused = kernel_says_of(text, &|store, signature, find| {
+        let whole = signature
+            .global(find("main"))
+            .and_then(|decl| decl.body)
+            .expect("`main` has a body");
+        let Some(Term::Lam(_, first)) = store.term(whole) else {
+            panic!("`main` is no lambda");
+        };
+        let Some(Term::Let(root)) = store.term(first) else {
+            panic!("`main` starts with no binding");
+        };
+        let root = store.let_data(root).expect("the binding");
+        let Some(Term::Let(device)) = store.term(root.body) else {
+            panic!("`main` binds one token");
+        };
+        let device = store.let_data(device).expect("the binding");
+        // Neither type mentions the other binding, and the rest mentions
+        // neither: the two bindings swap as they are.
+        let inner = store.add_let(LetData {
+            body: device.body,
+            ..root
+        });
+        let inner = store.add(Term::Let(inner), Origin::CHECKER);
+        let outer = store.add_let(LetData {
+            body: inner,
+            ..device
+        });
+        assert!(store.overwrite(first, Term::Let(outer), Origin::CHECKER));
+    });
+    assert_eq!(refused, Vec::new());
 }

@@ -138,8 +138,8 @@ fn start_of_main(
 }
 
 /// The bindings at the start of `main` in the global `id` that bind a token
-/// of the kind `held`, each as its id, its term and its value. The
-/// `RootMask` is bound by the first of them, around all the others.
+/// of the kind `held`, each as its id, its term and its value. The three
+/// kinds come in any order (`lang.md` 4.2).
 fn bound_at_start(
     kernel: &mut Kernel,
     id: GlobalId,
@@ -148,11 +148,8 @@ fn bound_at_start(
     let signature = kernel.signature;
     Ok(start_of_main(kernel, id)?
         .into_iter()
-        .enumerate()
-        .filter(|(index, (.., bound))| {
-            held.holds(signature, *bound) && (held != Held::Root || *index == 0)
-        })
-        .map(|(_, (let_id, term, value, _))| (let_id, term, value))
+        .filter(|(.., bound)| held.holds(signature, *bound))
+        .map(|(let_id, term, value, _)| (let_id, term, value))
         .collect())
 }
 
