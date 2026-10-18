@@ -37,6 +37,29 @@ fn a_term_inside_a_list_is_shown_under_the_names_around_it() {
     assert!(text.contains("= argument: f\n"), "{text}");
 }
 
+// ---- the top level ---------------------------------------------------------------
+
+/// What `open` gives is a token, so a call of it is no term, and nothing of
+/// the value of a top-level definition runs: the call is LUS4021 there,
+/// nested in a call or bound by a statement of a block (`lang.md` 2.2).
+#[test]
+fn a_call_that_is_no_term_at_the_top_level_is_refused() {
+    const HANDLES: &str = "pub extern Handle: tracked Type;\n\
+                           pub extern open: function (x: u64) -> Handle;\n\
+                           pub extern close: function (h: Handle) -> u64;\n";
+    for value in ["close(h = open(x = 1))", "{ h = open(x = 1); close(h) }"] {
+        let text = refused(&["LUS4021"], &format!("{HANDLES}pub top: u64 = {value};\n"));
+        assert!(
+            text.contains("= where: the value of a top-level definition"),
+            "{text}"
+        );
+    }
+    // The same calls in a function run, and pass.
+    accepted(&format!(
+        "{HANDLES}pub f = function (y: u64) -> u64 {{ close(h = open(x = y)) }};\n"
+    ));
+}
+
 // ---- termination ---------------------------------------------------------------
 
 /// A measure is inferred for one function or one loop, and not across a

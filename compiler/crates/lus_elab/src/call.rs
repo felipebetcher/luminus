@@ -330,6 +330,27 @@ pub(crate) fn action_not_in_code(ctx: &mut Ctx, expr: ExprId) -> ElabError {
     )
 }
 
+/// LUS4021: a call that is no term in the value of a top-level definition,
+/// which is the checker's: there is no code there for it to stand in
+/// (`lang.md` 2.2 and rule 6 of 1.3).
+pub(crate) fn action_at_top_level(ctx: &mut Ctx, expr: ExprId) -> ElabError {
+    let loc = ctx.expr_loc(expr);
+    let call = source_of(ctx, expr).unwrap_or_default();
+    let call = call.split_whitespace().collect::<Vec<&str>>().join(" ");
+    let stands = "the value of a top-level definition";
+    ElabError::of(
+        Diagnostic::new(
+            codes::ACTION_WHERE_NOTHING_IS_COUNTED,
+            loc,
+            format!(
+                "`{call}` stands in {stands}: nothing runs at the top level, and a call that is no term stands in code only; call it from a function"
+            ),
+        )
+        .with_data("call", Data::str(call))
+        .with_data("where", Data::str(stands)),
+    )
+}
+
 /// `.Yes()`: a constructor whose entries are all left out is written bare,
 /// as `.None` is (`lang.md` 2.3).
 pub(crate) fn bare_constructor(

@@ -141,6 +141,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A top-level name is in scope after it is written.** One order to read a file in, and a name used before its line is a misspelling far more often than a plan. Mutual recursion has the forward declaration.
 
+**A call that is no term is an error at the top level (LUS4021).** The top level is the checker's: a value there is computed or is a value form, and nothing of it runs. A call that takes or gives a value used once has no statement there to stand in front of, and what it gives would be bound in a value that every mention reads again. So it is the error of a call that is no term where nothing is counted, as in a type. Rejected: binding it in front of the value as in a body, which made a token of a value read at every mention and was reported as a token used more than once; a code of its own, when the place is one more where nothing is counted.
+
 **No declared or top-level value is used once.** A top-level name is unrestricted, so it would be a fresh resource at each mention, made from nothing; declared, it is the same token from nothing, spelled `extern`. A function gives one call and one owner.
 
 **A cell of static memory is made by `memory.static`, at the top level.** A name stays a value, the cell is behind a `Ref` as every other cell is, and the top level stays the checker's. It is the design of `Device` (4.2). Rejected: `mut counter: u64 = 0;` at the top level, written by name, where `mut` would mark a binder, the top level would gain a variable of the program, and `counter = 5;` in a body would make a local in silence, since a local may take the name of a top-level definition.

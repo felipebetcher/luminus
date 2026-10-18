@@ -765,6 +765,10 @@ pub struct Ctx<'s> {
     /// starts: a function captures no token, so the search looks at the
     /// locals after these (`lang.md` 2.5).
     body_first: usize,
+    /// True inside the body of a function, a loop or a lambda. Outside every
+    /// one the term is the value of a top-level definition, which is the
+    /// checker's: nothing runs there (`lang.md` 2.2).
+    in_body: bool,
     /// Where each token in scope that was used went (`lang.md` 4.6).
     token_uses: Vec<TokenUse>,
     /// The requests for a token that wait for the end of their statement
@@ -911,6 +915,7 @@ impl<'s> Ctx<'s> {
             body_runs: true,
             body_tracked: false,
             body_first: 0,
+            in_body: false,
             token_uses: Vec::new(),
             requests: Vec::new(),
             builds: 0,
@@ -1762,17 +1767,26 @@ impl<'s> Ctx<'s> {
     /// tracked function, and that its binders start after the locals in
     /// scope here. It gives what was said before, which the caller puts
     /// back with [`Ctx::leave_body`].
-    pub fn enter_body(&mut self, tracked: bool) -> (bool, usize) {
-        let was = (self.body_tracked, self.body_first);
+    pub fn enter_body(&mut self, tracked: bool) -> (bool, usize, bool) {
+        let was = (self.body_tracked, self.body_first, self.in_body);
         self.body_tracked = tracked;
         self.body_first = self.locals.len();
+        self.in_body = true;
         was
     }
 
     /// Puts back what [`Ctx::enter_body`] gave.
-    pub fn leave_body(&mut self, (tracked, first): (bool, usize)) {
+    pub fn leave_body(&mut self, (tracked, first, in_body): (bool, usize, bool)) {
         self.body_tracked = tracked;
         self.body_first = first;
+        self.in_body = in_body;
+    }
+
+    /// Whether the term being elaborated stands outside every function, loop
+    /// and lambda: in the value of a top-level definition, where nothing runs
+    /// (`lang.md` 2.2).
+    pub fn at_top_level(&self) -> bool {
+        !self.in_body
     }
 
     /// How many locals were in scope where the innermost function body
@@ -3671,6 +3685,7 @@ impl<'s> Ctx<'s> {
         self.limit_work();
         self.position = Position::Runtime;
         self.body_runs = true;
+        self.in_body = false;
         self.checker_body = false;
         self.branches_on_input = 0;
         self.parameters = None;
