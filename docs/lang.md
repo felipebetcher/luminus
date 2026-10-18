@@ -6508,6 +6508,13 @@ of each. A
 `Shell` is made and taken by the cut and the mend of a record, which are
 built in: no declaration gives one.
 
+A move is written in front of the statement whose request asks it. Where
+the request is asked after the calls the statement binds in front of it, at
+the end of the statement or by its value, the move is written after those
+calls, where the tokens they gave back are in scope: `(got = peek(at =
+p.a.ref).got)` as the value of a function that gives `whole` back cuts the
+access to `p` for `peek`, and mends it after `peek` gave its piece back.
+
 The checker writes at most 64 moves in front of one statement. It is a
 limit of the compiler, not of the language. A request that is not answered
 when the limit is met is the error it would be with no move, with a note

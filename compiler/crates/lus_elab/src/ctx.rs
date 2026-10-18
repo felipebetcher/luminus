@@ -634,6 +634,7 @@ pub struct Checkpoint {
     /// are kept whole.
     requests: Vec<crate::tokens::Request>,
     /// The locals with an address go with the locals.
+    pending_full: usize,
     memory: crate::memory::State,
 }
 
@@ -817,6 +818,9 @@ pub struct Ctx<'s> {
     /// The type each construct found to be bound in front is checked
     /// against there, as it stood where it was found (`lang.md` 2.7).
     bind_types: BTreeMap<ExprId, Value>,
+    /// The calls of the source whose `Full` proof is left out, decided once
+    /// the tokens the call asks are found (`lang.md` 3.1).
+    pending_full: Vec<(crate::call::Applied, Origin)>,
     /// The hoist points being elaborated, innermost last: the calls each
     /// one can bind in front of it.
     points: Vec<Vec<ExprId>>,
@@ -928,6 +932,7 @@ impl<'s> Ctx<'s> {
             bind_first: BTreeSet::new(),
             own_path: None,
             bind_types: BTreeMap::new(),
+            pending_full: Vec::new(),
             points: Vec::new(),
             point_roots: Vec::new(),
             tuple_frames: Vec::new(),
@@ -2075,6 +2080,16 @@ impl<'s> Ctx<'s> {
     /// be no term where it stood (`lang.md` 2.7).
     pub fn bind_first(&mut self, call: ExprId) {
         self.bind_first.insert(call);
+    }
+
+    /// Notes a call whose `Full` proof is left out.
+    pub fn note_pending_full(&mut self, made: crate::call::Applied, origin: Origin) {
+        self.pending_full.push((made, origin));
+    }
+
+    /// Takes the calls whose `Full` proof waits.
+    pub fn take_pending_full(&mut self) -> Vec<(crate::call::Applied, Origin)> {
+        std::mem::take(&mut self.pending_full)
     }
 
     /// Notes the type a construct found to be bound in front is checked
@@ -3477,6 +3492,7 @@ impl<'s> Ctx<'s> {
             absent: self.absent.clone(),
             replaced: self.replaced.len(),
             requests: self.requests.clone(),
+            pending_full: self.pending_full.len(),
             memory: self.memory.clone(),
         }
     }
@@ -3520,9 +3536,11 @@ impl<'s> Ctx<'s> {
             absent,
             replaced,
             requests,
+            pending_full,
             memory,
         } = checkpoint;
         self.requests = requests;
+        self.pending_full.truncate(pending_full);
         self.memory = memory;
         // A term or an unknown that what is kept names is handed out again.
         self.hole_reads.clear();
@@ -3677,6 +3695,7 @@ impl<'s> Ctx<'s> {
         self.in_code.clear();
         self.bind_first.clear();
         self.bind_types.clear();
+        self.pending_full.clear();
         self.points.clear();
         self.point_roots.clear();
         self.memory = crate::memory::State::default();

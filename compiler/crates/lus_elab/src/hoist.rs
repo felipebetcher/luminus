@@ -199,7 +199,20 @@ fn once(
     let here = ctx.locals_len();
     // What a binding of the point defines its fields to be leaves with them.
     let defs = ctx.cx().def_count();
-    let made = bindings(ctx, (ast, roots), &found, (names, root), expected, body);
+    // A move that what follows the bindings asks is written after them,
+    // where the tokens they gave back are in scope (`lang.md` 4.6).
+    let mut after = |ctx: &mut Ctx| match expected {
+        Some(expected) => crate::moves::retried(ctx, expected, &mut *body),
+        None => body(ctx),
+    };
+    let made = bindings(
+        ctx,
+        (ast, roots),
+        &found,
+        (names, root),
+        expected,
+        &mut after,
+    );
     ctx.truncate_locals(here);
     ctx.cx_mut().truncate_defs(defs);
     ctx.swap_in_front(outer);

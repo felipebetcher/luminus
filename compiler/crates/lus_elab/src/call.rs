@@ -827,6 +827,23 @@ fn match_with(
         }
         let ty = binder_type(ctx, binders, &metas, at, *binder)?;
         if crate::holes::decides_a_hole(ctx.cx(), &ty, 0).is_none() {
+            // A proof that a cell is full is decided by the steps of the
+            // contents once the tokens the call asks are found, as the one
+            // of a read is (`lang.md` 3.1).
+            if crate::memory::is_full(ctx, &ty)? {
+                let mut types = Vec::with_capacity(list.len());
+                for (place, one) in list.iter().enumerate() {
+                    types.push(binder_type(ctx, binders, &metas, place, *one)?);
+                }
+                let made = Applied {
+                    term: terms.get(at).copied().flatten().ok_or(CoreError::BadId)?,
+                    result: ty.clone(),
+                    binders: list.clone(),
+                    values: metas.clone(),
+                    types,
+                };
+                ctx.note_pending_full(made, origin);
+            }
             continue;
         }
         let meta = ctx.force(meta)?;

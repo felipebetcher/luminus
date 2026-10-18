@@ -1822,6 +1822,38 @@ fn filled_proof(
     }
 }
 
+/// Whether a type is `Full(content)` of the prelude.
+pub(crate) fn is_full(ctx: &Ctx, ty: &Value) -> Elab<bool> {
+    let full = ctx.cx().signature().builtins().full;
+    Ok(matches!(ctx.force(ty)?, Value::TypeCon(id, _) if Some(id) == full))
+}
+
+/// Decides the `Full` proof of each call of the source that left it out and
+/// whose content is known now that its tokens are found (`lang.md` 3.1).
+pub(crate) fn pending_full(ctx: &mut Ctx) -> Elab<()> {
+    for (made, origin) in ctx.take_pending_full() {
+        let Some((unknown, goal)) = made.argument(ctx, "full") else {
+            continue;
+        };
+        if !matches!(ctx.force(&unknown)?, Value::Flex(..)) {
+            continue;
+        }
+        if !crate::equal_types::is_known(ctx, &goal)? {
+            ctx.note_pending_full(made, origin);
+            continue;
+        }
+        let text = match made.argument(ctx, "at") {
+            Some((at, _)) => {
+                let names = ctx.names();
+                format!("{}.deref", ctx.show(&at, &names))
+            }
+            None => "the cell".to_string(),
+        };
+        full(ctx, &made, &text, origin)?;
+    }
+    Ok(())
+}
+
 /// The proof that the cell a read asks is full, which the steps of the
 /// contents decide where the read stands (`lang.md` 3.1). A cell that is
 /// `.Uninit`, or that nothing says holds a value, is LUS4005.
@@ -3200,6 +3232,9 @@ pub enum Trouble {
     /// each cell that is full is forgotten (`forget_at`). The two contents
     /// are what the error shows where the cells are not known one by one.
     ForgetCells(String, String),
+    /// `.Uninit` is asked and the candidate holds a value used once, which
+    /// nothing may forget: the type of the cell, as a message writes it.
+    CannotDie(String),
 }
 
 /// An argument of a request for an `Access` after its address, the content
@@ -3307,11 +3342,17 @@ pub(crate) fn cells_of_contents(
 /// the content: forgetting where `.Uninit` is asked of a content of class
 /// `*`, and LUS3002 with the two contents otherwise.
 pub fn content_trouble(ctx: &mut Ctx, cell: &Value, asked: &Value, held: &Value) -> Elab<Trouble> {
-    if is_uninit(ctx, asked)?
-        && held_value(ctx, held)?.is_some()
-        && crate::roles::class_here(ctx, cell)? == Class4::Many
-    {
-        return Ok(Trouble::Forget);
+    if is_uninit(ctx, asked)? && held_value(ctx, held)?.is_some() {
+        match crate::roles::class_here(ctx, cell)? {
+            Class4::Many => return Ok(Trouble::Forget),
+            // A value used once is never forgotten, so a cell that holds one
+            // cannot be emptied (`lang.md` 1.1, 2.10).
+            Class4::One | Class4::Tracked => {
+                let names = ctx.names();
+                return Ok(Trouble::CannotDie(ctx.show(cell, &names)));
+            }
+            _ => {}
+        }
     }
     let names = ctx.names();
     let shown = (ctx.show(held, &names), ctx.show(asked, &names));
@@ -3396,6 +3437,21 @@ pub fn in_the_way(
             .with_data("left", Data::str(held))
             .with_data("right", Data::str(asked)),
         ),
+        Trouble::CannotDie(ty) => {
+            let what = match request.callee.as_deref() {
+                Some(callee) if callee.contains("free") => "freed",
+                _ => "emptied",
+            };
+            ElabError::of(
+                Diagnostic::new(
+                    codes::CELL_CANNOT_DIE,
+                    loc,
+                    format!("`{text}` holds a `{ty}`: it cannot be {what}"),
+                )
+                .with_data("path", Data::str(text))
+                .with_data("type", Data::str(ty.clone())),
+            )
+        }
         // A part that is not the one asked is the search's to split or
         // to join.
         Trouble::Part => ElabError::Core(CoreError::Malformed),
@@ -3678,9 +3734,18 @@ pub fn pieces(
             let Some(address) = found.get(1) else {
                 continue;
             };
+            // At the address asked by conversion, or by a proof that the two
+            // are one, along which the access it gives is cast (`lang.md`
+            // 4.6).
             let mut answers = false;
             for one in &asked {
                 if crate::call::converts_as_is(ctx, address, one)? {
+                    answers = true;
+                    break;
+                }
+                if let Some(ty) = type_of_value(ctx, one)
+                    && at_this_address(ctx, one, address, &ty, request.origin)?.is_some()
+                {
                     answers = true;
                     break;
                 }
