@@ -63,18 +63,19 @@ Definition copy : val :=
     else "dst" <- !"src";;
          "copy" ["dst" +ₗ #1; "src" +ₗ #1; "n" - #1].
 
-(** The allocator of a program. It may refuse: it picks any integer, and
-    zero is the refusal, which gives the word of zero. *)
-Definition alloc_cells : val :=
-  λ: ["n"], if: NdInt = #0 then #0 else new ["n"].
+(** The allocator of a program, at the alignment [a]. It may refuse: it
+    picks any integer, and zero is the refusal, which gives the word of
+    zero. *)
+Definition alloc_cells (a : Z) : val :=
+  λ: ["n"], if: NdInt = #0 then #0 else new_at a ["n"].
 
-(** The allocator asked for another length. It may refuse, and then the
-    block stays. Else it makes a new block, copies the cells that are kept,
-    and frees the old block. *)
-Definition resize : val :=
+(** The allocator asked for another length, at the alignment [a]. It may
+    refuse, and then the block stays. Else it makes a new block, copies the
+    cells that are kept, and frees the old block. *)
+Definition resize (a : Z) : val :=
   λ: ["at"; "old"; "new"; "keep"],
     if: NdInt = #0 then #0
-    else let: "to" := new ["new"] in
+    else let: "to" := new_at a ["new"] in
          copy ["to"; "at"; "keep"];;
          delete ["old"; "at"];;
          "to".
@@ -732,22 +733,26 @@ Section cells.
     - by apply Qp.lt_le_incl, frac_included.
   Qed.
 
-  (** An allocation of [n] cells. The cells hold poison, each is marked
-      with its block, each has a mark that the whole part sets, and each
-      has every level of its erased part. *)
-  Lemma new_spec tid E n :
-    ↑histN ⊆ E →
+  (** An allocation of [n] cells at the alignment [a]. The cells hold
+      poison, each is marked with its block, each has a mark that the whole
+      part sets, and each has every level of its erased part. The number of
+      the address is above zero, [a] divides it, and the block ends below
+      [2^64]. *)
+  Lemma new_at_spec tid E (a : Z) n :
+    ↑histN ⊆ E → (0 < a < 2 ^ 64)%Z →
     {{{ True }}}
-      new [ #n ] @ tid; E
+      new_at a [ #n ] @ tid; E
     {{{ l, RET #l;
+        ⌜(0 < addr l ∧ addr l + n < 2 ^ 64)%Z ∧ (a | addr l)%Z⌝ ∗
         cells l 1 (replicate n #☠) ∗ fills l 1 (replicate n 0%nat) ∗
         rests l n ∗ block l n 1 }}}.
   Proof.
-    iIntros (? Φ) "_ Post". iApply wp_fupd.
-    wp_apply (wp_new_offset with "[//]"); [done|lia|].
+    iIntros (? Ha Φ) "_ Post". iApply wp_fupd.
+    wp_apply (wp_new_at_offset with "[//]"); [done|done|lia|].
     iIntros (l) "(%Hnum & Hf & Hl & Hm)". rewrite Nat2Z.id.
     destruct n as [|n].
-    { iApply "Post". by rewrite /rests /= cells_nil fills_nil. }
+    { iApply "Post". iModIntro. iSplit; [done|].
+      by rewrite /rests /= cells_nil fills_nil. }
     iDestruct "Hf" as "[[Hf %Hl0]|%]"; [|done].
     iMod (own_alloc (●□ share_full ⋅ ◯ share 1 true)) as (γ) "[Ha Hs]".
     { by apply auth_both_dfrac_valid_discrete. }
@@ -768,7 +773,8 @@ Section cells.
       - iExists l, (S n), γ, γc, γt. by iFrame.
       - iExists l, (S n), γ, γc, γt. by iFrame. }
     rewrite !big_sepL_sep. iDestruct "Hm" as "(#Hm & #Hb & Hc & Ht)".
-    iApply "Post". iModIntro. iSplitL "Hl"; [|iSplitL "Hc"; [|iSplitL "Ht"]].
+    iApply "Post". iModIntro. iSplit; [done|].
+    iSplitL "Hl"; [|iSplitL "Hc"; [|iSplitL "Ht"]].
     - assert (repeat #☠ (S n) = replicate (S n) #☠) as ->.
       { generalize (S n). intros k. induction k; simpl; congruence. }
       iAssert ([∗ list] i ↦ _ ∈ replicate (S n) #☠, in_block (l >> i))%I
@@ -790,6 +796,19 @@ Section cells.
       iFrame "Ha". iExists true. iFrame.
   Qed.
 
+  (** An allocation at the alignment 1. *)
+  Lemma new_spec tid E n :
+    ↑histN ⊆ E →
+    {{{ True }}}
+      new [ #n ] @ tid; E
+    {{{ l, RET #l;
+        cells l 1 (replicate n #☠) ∗ fills l 1 (replicate n 0%nat) ∗
+        rests l n ∗ block l n 1 }}}.
+  Proof.
+    iIntros (? Φ) "_ Post". iApply (new_at_spec with "[//]"); [done|lia|].
+    iIntros "!>" (l) "[_ H]". by iApply "Post".
+  Qed.
+
   (** A free asks every cell of the block, whole, and the whole right. *)
   Lemma delete_spec tid E l ws :
     ↑histN ⊆ E →
@@ -804,19 +823,21 @@ Section cells.
   Qed.
 
   (** The allocator gives the word of zero and nothing else, or a new
-      block. *)
-  Lemma alloc_cells_spec tid E n :
-    ↑histN ⊆ E →
+      block at the alignment [a]. *)
+  Lemma alloc_cells_spec tid E (a : Z) n :
+    ↑histN ⊆ E → (0 < a < 2 ^ 64)%Z →
     {{{ True }}}
-      alloc_cells [ #n ] @ tid; E
+      alloc_cells a [ #n ] @ tid; E
     {{{ w, RET w;
-        ⌜w = #0⌝ ∨ ∃ l, ⌜w = #l⌝ ∗ cells l 1 (replicate n #☠) ∗
+        ⌜w = #0⌝ ∨ ∃ l, ⌜w = #l⌝ ∗
+          ⌜(0 < addr l ∧ addr l + n < 2 ^ 64)%Z ∧ (a | addr l)%Z⌝ ∗
+          cells l 1 (replicate n #☠) ∗
           fills l 1 (replicate n 0%nat) ∗ rests l n ∗ block l n 1 }}}.
   Proof.
-    iIntros (? Φ) "_ Post". wp_lam. wp_nd_int z. wp_op.
+    iIntros (?? Φ) "_ Post". wp_lam. wp_nd_int z. wp_op.
     case_bool_decide; wp_if.
     - iApply "Post". by iLeft.
-    - wp_apply (new_spec with "[//]"); [done|]. iIntros (l) "H".
+    - wp_apply (new_at_spec with "[//]"); [done..|]. iIntros (l) "H".
       iApply "Post". iRight. iExists l. by iFrame.
   Qed.
 End cells.

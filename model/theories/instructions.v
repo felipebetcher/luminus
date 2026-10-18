@@ -33,11 +33,11 @@ Section instructions.
     (∀ ws, ty_rep T v 1 ws -∗ access T l (Init v) q -∗ Φ ws) -∗
     loads tid E l (ty_size T) Φ.
   Proof.
-    iIntros (?? _) "[(%ws & Hl & #Hv) Hf] Post".
+    iIntros (?? _) "[#Hp [(%ws & Hl & #Hv) Hf]] Post".
     iDestruct (ty_rep_size with "Hv") as %<-.
     iApply (loads_spec with "Hl"); [done|]. iIntros "Hl !>".
     iApply ("Post" with "[] [Hl Hf]"); [by iApply copy_part|].
-    iFrame "Hf". iExists ws. by iFrame.
+    iFrame "Hp Hf". iExists ws. by iFrame.
   Qed.
 
   (** The whole access to a full cell is its cells and its value. The
@@ -48,7 +48,7 @@ Section instructions.
     ∃ ws, cells l 1 ws ∗ ty_rep T v 1 ws ∗
       (cells l 1 ws ==∗ access T l Uninit 1).
   Proof.
-    iIntros "[(%ws & Hl & Hv) [Hf Hg]]". iExists ws. iFrame "Hl".
+    iIntros "[#Hp [(%ws & Hl & Hv) [Hf Hg]]]". iExists ws. iFrame "Hl".
     iDestruct (ty_rep_size with "Hv") as %Hlen.
     iDestruct (ty_fill_size with "Hv") as %Hfill.
     iDestruct (ty_ghost_heights with "Hv") as %Hg. iFrame "Hv".
@@ -57,7 +57,7 @@ Section instructions.
     { by rewrite ty_empty_size. }
     iMod (towers_update _ _ (content_ghost T Uninit) with "Hg") as "$".
     { by rewrite /= blanks_heights. }
-    iModIntro. iExists ws. by iFrame.
+    iModIntro. iFrame "Hp". iExists ws. by iFrame.
   Qed.
 
   (** The whole access to a cell is its cells, with any content. The cells
@@ -68,7 +68,7 @@ Section instructions.
     ∃ ws0, cells l 1 ws0 ∗ ⌜length ws0 = ty_size T⌝ ∗
       (∀ ws v, cells l 1 ws -∗ ty_rep T v 1 ws ==∗ access T l (Init v) 1).
   Proof.
-    iIntros "[(%ws0 & Hl & Hc) [Hf Hg]]". iExists ws0. iFrame "Hl".
+    iIntros "[#Hp [(%ws0 & Hl & Hc) [Hf Hg]]]". iExists ws0. iFrame "Hl".
     iDestruct (content_rep_size with "Hc") as %?.
     iDestruct (content_fill_size with "Hc") as %?.
     iDestruct (content_ghost_heights with "Hc") as %?.
@@ -77,7 +77,7 @@ Section instructions.
     iDestruct (ty_ghost_heights with "Hv") as %?.
     iMod (fills_update _ _ (ty_fill T v) with "Hf") as "$"; [congruence|].
     iMod (towers_update _ _ (ty_ghost T v) with "Hg") as "$"; [congruence|].
-    iModIntro. iExists ws. iFrame.
+    iModIntro. iFrame "Hp". iExists ws. iFrame.
   Qed.
 
   (** [move_out]: the whole access and a full content. The value moves out
@@ -136,11 +136,11 @@ Section instructions.
       !#l @ tid; E
     {{{ w, RET w; ty_rep T v 1 [w] ∗ access T l (Init v) q }}}.
   Proof.
-    iIntros (?? HT Φ) "[(%ws & Hl & #Hv) Hf] Post".
+    iIntros (?? HT Φ) "[#Hp [(%ws & Hl & #Hv) Hf]] Post".
     iDestruct (ty_rep_size with "Hv") as %Hlen. rewrite HT in Hlen.
     destruct ws as [|w [|??]]; simplify_eq/=. rewrite cells_singleton.
     iApply (load_spec with "Hl"); [done|]. iIntros "!> Hl". iApply "Post".
-    iSplit; [by iApply copy_part|]. iFrame "Hf". iExists [w].
+    iSplit; [by iApply copy_part|]. iFrame "Hp Hf". iExists [w].
     rewrite cells_singleton. by iFrame.
   Qed.
 
@@ -239,7 +239,7 @@ Section instructions.
       load_int [ #l; #k; #0] @ tid; E
     {{{ RET #(z `mod` 256 ^ k); access (integer s k Hk) l (Init z) q }}}.
   Proof.
-    iIntros (? Φ) "[(%ws & Hl & %Hz) Hf] Post". destruct Hz as [Hr ->].
+    iIntros (? Φ) "[#Hp [(%ws & Hl & %Hz) Hf]] Post". destruct Hz as [Hr ->].
     iEval (rewrite bytes_vals num_bytes_lit) in "Hl".
     iDestruct (cells_vec_acc with "Hl") as "[Hl Hclose]".
     have Hk' : Z.of_nat k = Z.of_nat (length (mem_int z k))
@@ -247,7 +247,7 @@ Section instructions.
     rewrite Hk'.
     iApply (load_int_spec with "Hl"); [done|apply mem_int_nums|].
     iIntros "!> Hl". rewrite mem_int_length le_num_bytes Z.mul_0_l Z.add_0_l.
-    iApply "Post". iFrame "Hf". iExists _. iSplitL.
+    iApply "Post". iFrame "Hp Hf". iExists _. iSplitL.
     - iApply ("Hclose" with "[] Hl"). by rewrite !length_fmap.
     - iPureIntro. split; [done|]. by rewrite bytes_vals num_bytes_lit.
   Qed.
@@ -281,11 +281,11 @@ Section instructions.
       load_ref [ #l] @ tid; E
     {{{ RET #l'; access (ref T) l (Init l') q }}}.
   Proof.
-    iIntros (? Φ) "[(%ws & Hl & %Hz) Hf] Post". destruct Hz as [Hr ->].
+    iIntros (? Φ) "[#Hp [(%ws & Hl & %Hz) Hf]] Post". destruct Hz as [Hr ->].
     iEval (rewrite bytes_vals pieces_lit) in "Hl".
     iDestruct (cells_vec_acc with "Hl") as "[Hl Hclose]".
     iApply (load_ref_spec with "Hl"); [done|].
-    iIntros "!> Hl". iApply "Post". iFrame "Hf". iExists _. iSplitL.
+    iIntros "!> Hl". iApply "Post". iFrame "Hp Hf". iExists _. iSplitL.
     - iApply ("Hclose" with "[] Hl"). by rewrite !length_fmap.
     - iPureIntro. split; [done|]. by rewrite bytes_vals pieces_lit.
   Qed.
@@ -321,17 +321,17 @@ Section instructions.
     {{{ RET (match o with None => #0 | Some l' => #l' end);
         access (option_ref T) l (Init o) q }}}.
   Proof.
-    iIntros (? Φ) "[(%ws & Hl & %Hz) Hf] Post". destruct Hz as [Hr ->].
+    iIntros (? Φ) "[#Hp [(%ws & Hl & %Hz) Hf]] Post". destruct Hz as [Hr ->].
     iEval (rewrite bytes_vals) in "Hl".
     iDestruct (cells_vec_acc with "Hl") as "[Hl Hclose]".
     destruct o as [l'|].
     - iEval (change (opt_bytes (Some l')) with (pieces l'); rewrite pieces_lit)
         in "Hl". iApply (load_ref_spec with "Hl"); [done|].
-      iIntros "!> Hl". iApply "Post". iFrame "Hf". iExists _. iSplitL.
+      iIntros "!> Hl". iApply "Post". iFrame "Hp Hf". iExists _. iSplitL.
       + iApply ("Hclose" with "[] Hl"). by rewrite !length_fmap.
       + iPureIntro. split; [done|]. by rewrite bytes_vals /opt_bytes pieces_lit.
     - iApply (load_ref_zero with "Hl"); [done|].
-      iIntros "!> Hl". iApply "Post". iFrame "Hf". iExists _. iSplitL.
+      iIntros "!> Hl". iApply "Post". iFrame "Hp Hf". iExists _. iSplitL.
       + iApply ("Hclose" with "[] Hl"). done.
       + iPureIntro. split; [done|]. done.
   Qed.

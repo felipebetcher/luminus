@@ -173,6 +173,22 @@ Section bytes.
     rewrite /= towers_cons tower_nil. iSplitR; [done|iApply IH].
   Qed.
 
+  (** The bytes of a cell are at its address, and have its facts: a byte
+      has the alignment 1. *)
+  Lemma placed_at_bytes T l :
+    placed_at T l → placed_at (array byte_ty (ty_size T)) l.
+  Proof.
+    rewrite /placed_at /aligned /fits_at /=. rewrite Nat.mul_1_r.
+    intros [_ ?]. by rewrite Z.mod_1_r.
+  Qed.
+
+  (** And the other way, where the alignment of [T] divides the number. *)
+  Lemma placed_at_value T l :
+    aligned T l → placed_at (array byte_ty (ty_size T)) l → placed_at T l.
+  Proof.
+    rewrite /placed_at /fits_at /=. rewrite Nat.mul_1_r. by intros ? [_ ?].
+  Qed.
+
   (** A type that keeps no level: the erased part of a value is bare. *)
   Lemma ghost_bare T v q ws :
     ty_heights T = replicate (ty_size T) 0%nat →
@@ -195,7 +211,8 @@ Section bytes.
     access (array byte_ty (ty_size T)) (bytes_of l)
       (Init (byte_contents (ty_bytes T v))) q.
   Proof.
-    iIntros (Hv) "[(%ws & Hl & Hc) [Hf _]]". rewrite /access /owned /=.
+    iIntros (Hv) "[%Hp [(%ws & Hl & Hc) [Hf _]]]". rewrite /access /owned /=.
+    iSplit; [iPureIntro; by apply placed_at_bytes|].
     iDestruct (ty_bytes_size with "Hc") as %Hlen.
     iDestruct (ty_filled_rep with "Hc") as %Hheld.
     rewrite /bytes_of array_fill_bytes array_ghost_bytes -(ty_filled_fill T v Hv).
@@ -233,14 +250,11 @@ Section bytes.
     q = 1%Qp ∨
     ∀ valid : valid_bytes T bs, byte_contents (ty_bytes T (from_bytes valid)) = bs.
 
-  (** [Aligned(T, at)]: the alignment of [T] divides the number. *)
-  Definition aligned T l : Prop := (addr l `mod` Z.of_nat (ty_align T) = 0)%Z.
-
   (** [as_value]: the access to bytes that are a value of [T] is the access
       to a cell of [T] that holds that value, at the same part. At part 1
       the marks of the cells change: an update. Below it [kept] says that
-      they are already the marks of the value. [aligned] is not used: an
-      access carries no alignment yet. *)
+      they are already the marks of the value. [aligned] gives the
+      alignment of [T] to the address of the cell. *)
   Lemma as_value T l bs q (valid : valid_bytes T bs) :
     kept_bytes T bs q → aligned T l →
     access (array byte_ty (ty_size T)) l (Init bs) q ⊢
@@ -248,12 +262,13 @@ Section bytes.
   Proof.
     destruct valid as [v Hval] eqn:Hvalid.
     destruct Hval as (Hw & Hv & Hfit & Hrep & Hh & Hfx).
-    iIntros (Hkept _) "[(%ws & Hl & [%Hn Hc]) [Hf _]]".
+    iIntros (Hkept Hal) "[%Hp [(%ws & Hl & [%Hn Hc]) [Hf _]]]".
     iDestruct (array_rep_held with "Hc") as %Hheld.
     iPoseProof (Hrep q ws Hheld) as "Hv".
     iDestruct (ghost_bare with "Hv") as %Hg; [done|].
     iDestruct (ty_fill_size with "Hv") as %Hfl.
     rewrite /access /owned /value_at /from_bytes /=.
+    iSplitR; [iModIntro; iPureIntro; by apply placed_at_value|].
     iSplitL "Hl Hv"; [by iFrame|].
     rewrite Hg. iSplitL; [|iApply towers_bare].
     destruct Hkept as [->|Hkept].
@@ -291,7 +306,7 @@ Section bytes.
     |==> access (array byte_ty (ty_size T)) (bytes_of l)
       (Init (content_byte_contents T c)) 1.
   Proof.
-    iIntros "[(%ws & Hl & Hc) [Hf _]]".
+    iIntros "[%Hp [(%ws & Hl & Hc) [Hf _]]]".
     iDestruct (content_bytes_size with "Hc") as %Hlen.
     iDestruct (content_fill_size with "Hc") as %Hfl.
     iAssert ⌜bytes_held (content_bytes T c) ws⌝%I as %Hheld.
@@ -301,6 +316,7 @@ Section bytes.
     iMod (fills_update _ _ (byte_mark <$> content_bytes T c) with "Hf") as "Hf".
     { by rewrite length_fmap Hlen Hfl. }
     iModIntro. rewrite /access /owned /bytes_of /content_byte_contents /=.
+    iSplit; [iPureIntro; by apply placed_at_bytes|].
     rewrite array_fill_bytes array_ghost_bytes. iFrame "Hf". iSplitL "Hl".
     - iExists ws. iFrame "Hl". iSplit.
       + iPureIntro. rewrite /byte_contents length_fmap Hlen. lia.
@@ -310,19 +326,20 @@ Section bytes.
 
   (** [as_uninit], at a type that keeps no level: bytes that nothing
       defined are an empty cell of [T]. The marks are set to those of an
-      empty cell. [aligned] is not used: an access carries no alignment
-      yet. *)
+      empty cell. [aligned] gives the alignment of [T] to the address of
+      the cell. *)
   Lemma as_uninit T l :
     ty_heights T = replicate (ty_size T) 0%nat → aligned T l →
     access (array byte_ty (ty_size T)) l
       (Init (replicate (ty_size T) Uninit)) 1 ⊢
     |==> access T (value_at l) Uninit 1.
   Proof.
-    iIntros (Hh _) "[(%ws & Hl & [_ Hc]) [Hf _]]".
+    iIntros (Hh Hal) "[%Hp [(%ws & Hl & [_ Hc]) [Hf _]]]".
     iDestruct (array_rep_size with "Hc") as %Hlen.
     iMod (fills_update _ _ (ty_empty T) with "Hf") as "Hf".
     { by rewrite array_fill_length length_replicate ty_empty_size. }
-    iModIntro. rewrite /access /owned /value_at /=. iFrame "Hf". iSplitL "Hl".
+    iModIntro. rewrite /access /owned /value_at /=.
+    iSplit; [iPureIntro; by apply placed_at_value|]. iFrame "Hf". iSplitL "Hl".
     - iExists ws. iFrame "Hl". iPureIntro.
       rewrite Hlen length_replicate /=. lia.
     - rewrite Hh fmap_replicate /=. iApply towers_bare.
@@ -346,13 +363,13 @@ Section bytes.
     have Hfx : record_fixed Ts = false by done.
     have Hfh : fields_heights (record_align Ts) 0 Ts = [0%nat] by done.
     iIntros "H". rewrite (record_uninit_cut_mend Ts [0%nat; 0%nat]); [|done].
-    rewrite /shell. iDestruct "H" as "[[Ht _] (_ & Hy & _)]".
+    rewrite /shell. iDestruct "H" as "[[_ [Ht _]] (_ & Hy & _)]".
     rewrite /= shift_lblock_0.
     iMod (as_bytes u8 with "Hy") as "Hy".
     iMod (Has (record Ts) l with "Hy") as "H".
     { rewrite /aligned. have -> : ty_align (record Ts) = 1%nat by done.
       apply Z.mod_1_r. }
-    rewrite /value_at record_uninit_tops. iDestruct "H" as "[Ht' _]".
+    rewrite /value_at record_uninit_tops. iDestruct "H" as "[_ [Ht' _]]".
     rewrite /record_top Hfx Hfh /= !shift_lblock_0 !tower_cons.
     iDestruct "Ht" as "[[Ht _] _]". iDestruct "Ht'" as "[[Ht' _] _]".
     iDestruct (frame_excl with "Ht Ht'") as %[].
@@ -360,6 +377,7 @@ Section bytes.
 
   (** The access to a cell, with the words its cells hold. *)
   Definition access_words T l (c : content T) q ws : vProp :=
+    ⌜placed_at T l⌝ ∗
     owned l q (λ ws', ⌜ws' = ws⌝ ∗ content_rep T c q ws')%I
       (content_fill T c) (content_ghost T c).
 
@@ -367,9 +385,9 @@ Section bytes.
     access T l c q ⊣⊢ ∃ ws, access_words T l c q ws.
   Proof.
     rewrite /access /access_words /owned. iSplit.
-    - iIntros "[(%ws & Hl & Hc) Hr]". iExists ws. iFrame "Hr".
+    - iIntros "[$ [(%ws & Hl & Hc) Hr]]". iExists ws. iFrame "Hr".
       iExists ws. by iFrame.
-    - iIntros "(%ws & (%ws' & Hl & -> & Hc) & Hr)". iFrame.
+    - iIntros "(%ws & $ & (%ws' & Hl & -> & Hc) & Hr)". iFrame.
   Qed.
 
   (** The values of byte cells are pure: the part does not change them. *)
@@ -400,8 +418,8 @@ Section bytes.
     {{{ RET #☠; access (array byte_ty n) source (Init cells) q ∗
         access (array byte_ty n) target (Init cells) 1 }}}.
   Proof.
-    iIntros (? Hw Hn Φ) "[[(%ws & Hs & %Hl & Hc) [Hfs Hgs]]
-      [(%ws' & Ht & %Hl' & Hc') [Hft Hgt]]] Post".
+    iIntros (? Hw Hn Φ) "[[%Hps [(%ws & Hs & %Hl & Hc) [Hfs Hgs]]]
+      [%Hpt [(%ws' & Ht & %Hl' & Hc') [Hft Hgt]]]] Post".
     iDestruct (array_rep_size with "Hc") as %Hlen.
     iDestruct (array_rep_size with "Hc'") as %Hlen'.
     iDestruct (array_rep_byte_dup _ _ 1 with "Hc") as "[Hc Hc1]".
@@ -413,7 +431,7 @@ Section bytes.
     iIntros "!> [Hs Ht]". iApply "Post".
     iEval (rewrite /= array_ghost_bare Hl') in "Hgt".
     rewrite /access /owned /= array_ghost_bare Hl. iFrame.
-    by iSplit.
+    iPureIntro. split; split; done.
   Qed.
 
   (** The loop of [freeze_bytes] over cells that hold bytes. Each cell
@@ -471,7 +489,7 @@ Section bytes.
            number_contents values !! i = Some (Init (T:=byte_ty) (Num k))⌝ ∗
         access (array byte_ty n) l (Init (number_contents values)) 1 }}}.
   Proof.
-    iIntros (? Hw Hn Hws Φ) "[(%ws' & Hl & -> & %Hl & Hc) [Hf _]] Post".
+    iIntros (? Hw Hn Hws Φ) "[%Hp [(%ws' & Hl & -> & %Hl & Hc) [Hf _]]] Post".
     iDestruct (array_rep_size with "Hc") as %Hlen.
     iDestruct (array_rep_held with "Hc") as %Hheld.
     simpl in Hlen. rewrite /in_width in Hw.
@@ -496,7 +514,7 @@ Section bytes.
     - rewrite /access /owned /number_contents /=.
       rewrite array_fill_bytes array_ghost_bytes byte_mark_some !length_fmap.
       have -> : length zs = n by lia.
-      iFrame "Hf". iSplitL "Hl"; [|iApply towers_bare].
+      iSplit; [done|]. iFrame "Hf". iSplitL "Hl"; [|iApply towers_bare].
       iExists _. iFrame "Hl". iSplit.
       + done.
       + have -> : (λ z : Z, #z) <$> zs = (λ b, LitV (byte_lit b)) <$> (Num <$> zs)
