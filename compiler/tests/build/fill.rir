@@ -1,0 +1,181 @@
+variant ptr_test { equal; differ; }
+variant Dec { Yes; No; }
+layout Eight = struct { i64, i64, i64, i64, i64, i64, i64, i64 }
+symbol puts(const ptr) -> int
+symbol memset(ptr, int, i64) -> ptr
+string s0 = "the last of 3000 words is 7"
+string s1 = "the words are wrong"
+string s2 = "2000 words are 0"
+string s3 = "the zeros are wrong"
+string s4 = "40 halves are 257"
+string s5 = "the halves are wrong"
+string s6 = "the last of 600 records ends in 8"
+string s7 = "the records are wrong"
+
+function main_dmain() -> () total {
+b0():
+    call main_dwords()
+    call main_dzeros()
+    call main_dhalves()
+    call main_drecords()
+    return
+}
+
+function main_dwords() -> () total {
+b0():
+    v0 = const 7
+    v1 = slot [i64; 3000]
+    v2 = const 0
+    jump b1(v2)
+b1(v3: i64):
+    v4 = elemaddr inbounds v1, i64, v3
+    store v4, v0
+    v5 = const 1
+    v6 = int addnuw i64 v3, v5
+    v7 = const 3000
+    v8 = compare eq i64 v6, v7 : ptr_test
+    switch v8 { equal => b3, differ => b2 }
+b2():
+    jump b1(v6)
+b3():
+    v9 = const 2999
+    v10 = elemaddr inbounds v1, i64, v9
+    v11 = load v10 : i64
+    v12 = const 7
+    v13 = compare eq i64 v11, v12 : Dec
+    switch v13 { Yes => b4, No => b5 }
+b4():
+    v14 = string s0
+    v15 = callsymbol puts(v14)
+    jump b6()
+b5():
+    v16 = string s1
+    v17 = callsymbol puts(v16)
+    jump b6()
+b6():
+    return
+}
+
+function main_dzeros() -> () total {
+b0():
+    v0 = const 0
+    v1 = slot [i64; 2000]
+    v2 = sizeof [i64; 2000]
+    v3 = const 0
+    v4 = callsymbol memset(v1, v3, v2)
+    v5 = const 1234
+    v6 = elemaddr inbounds v1, i64, v5
+    v7 = load v6 : i64
+    v8 = const 0
+    v9 = compare eq i64 v7, v8 : Dec
+    switch v9 { Yes => b1, No => b2 }
+b1():
+    v10 = string s2
+    v11 = callsymbol puts(v10)
+    jump b3()
+b2():
+    v12 = string s3
+    v13 = callsymbol puts(v12)
+    jump b3()
+b3():
+    return
+}
+
+function main_dhalves() -> () total {
+b0():
+    v0 = const i16 257
+    v1 = slot [i16; 40]
+    v2 = sizeof [i16; 40]
+    v3 = const 1
+    v4 = callsymbol memset(v1, v3, v2)
+    v5 = const 39
+    v6 = elemaddr inbounds v1, i16, v5
+    v7 = load v6 : i16
+    v8 = const i16 257
+    v9 = compare eq i16 v7, v8 : Dec
+    switch v9 { Yes => b1, No => b2 }
+b1():
+    v10 = string s4
+    v11 = callsymbol puts(v10)
+    jump b3()
+b2():
+    v12 = string s5
+    v13 = callsymbol puts(v12)
+    jump b3()
+b3():
+    return
+}
+
+function main_drecords() -> () total {
+b0():
+    v0 = const 1
+    v1 = const 2
+    v2 = const 3
+    v3 = const 4
+    v4 = const 5
+    v5 = const 6
+    v6 = const 7
+    v7 = const 8
+    v8 = slot [Eight; 600]
+    v9 = const 0
+    jump b1(v9)
+b1(v10: i64):
+    v11 = elemaddr inbounds v8, Eight, v10
+    v12 = fieldaddr v11, Eight, 0
+    store v12, v0
+    v13 = fieldaddr v11, Eight, 1
+    store v13, v1
+    v14 = fieldaddr v11, Eight, 2
+    store v14, v2
+    v15 = fieldaddr v11, Eight, 3
+    store v15, v3
+    v16 = fieldaddr v11, Eight, 4
+    store v16, v4
+    v17 = fieldaddr v11, Eight, 5
+    store v17, v5
+    v18 = fieldaddr v11, Eight, 6
+    store v18, v6
+    v19 = fieldaddr v11, Eight, 7
+    store v19, v7
+    v20 = const 1
+    v21 = int addnuw i64 v10, v20
+    v22 = const 600
+    v23 = compare eq i64 v21, v22 : ptr_test
+    switch v23 { equal => b3, differ => b2 }
+b2():
+    jump b1(v21)
+b3():
+    v24 = const 599
+    v25 = elemaddr inbounds v8, Eight, v24
+    v26 = fieldaddr v25, Eight, 0
+    v27 = load v26 : i64
+    v28 = fieldaddr v25, Eight, 1
+    v29 = load v28 : i64
+    v30 = fieldaddr v25, Eight, 2
+    v31 = load v30 : i64
+    v32 = fieldaddr v25, Eight, 3
+    v33 = load v32 : i64
+    v34 = fieldaddr v25, Eight, 4
+    v35 = load v34 : i64
+    v36 = fieldaddr v25, Eight, 5
+    v37 = load v36 : i64
+    v38 = fieldaddr v25, Eight, 6
+    v39 = load v38 : i64
+    v40 = fieldaddr v25, Eight, 7
+    v41 = load v40 : i64
+    v42 = const 8
+    v43 = compare eq i64 v41, v42 : Dec
+    switch v43 { Yes => b4, No => b5 }
+b4():
+    v44 = string s6
+    v45 = callsymbol puts(v44)
+    jump b6()
+b5():
+    v46 = string s7
+    v47 = callsymbol puts(v46)
+    jump b6()
+b6():
+    return
+}
+
+main = main_dmain

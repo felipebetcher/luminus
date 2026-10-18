@@ -2046,6 +2046,37 @@ fn the_interpreter_makes_no_thread_past_its_budget() {
     );
 }
 
+/// `memset` of four words with the byte 2, and the last word read back.
+const SET_BYTES: &str = "symbol memset(ptr, int, i64) -> ptr
+symbol exit(int)
+
+function start() -> () {
+b0():
+    v0 = slot [i64; 4]
+    v1 = const 2
+    v2 = const 32
+    v3 = callsymbol memset(v0, v1, v2)
+    v4 = const 3
+    v5 = elemaddr v0, i64, v4
+    v6 = load v5 : i64
+    v7 = const 56
+    v8 = int lshr i64 v6, v7
+    callsymbol exit(v8)
+    unreachable
+}
+
+main = start
+";
+
+#[test]
+fn the_interpreter_runs_memset_as_c_does() {
+    let program = parse_program(SET_BYTES).expect("the program reads");
+    let found =
+        run_with(&program, target(), Steps::DEFAULT, Strict::Yes).expect("the program runs");
+    // The top byte of the last word is the byte written.
+    assert_eq!(found.exit, 2);
+}
+
 // ---- the registers of the hardware, and a prophecy --------------------------------------------
 
 /// `read` and `write` of `device.lus` (`lang.md` 4.2) and `resolve` of

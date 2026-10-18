@@ -8276,8 +8276,10 @@ definition and every tracked function. After that:
   reaches no `extern`, produces no code. Neither does building or taking
   apart a value of no size. A fact, `.Init`, `contents` and a `Region`
   produce nothing;
-- `[e; n]` in the program is a loop of `n` stores of `e`. `[.Uninit; n]` is
-  nothing;
+- `[e; n]` in the program is a loop of `n` stores of `e`, and a call of
+  `memset` where `e` is a literal whose bytes are one byte. It is written
+  into the cell it fills, so it may hold more leaves than a value holds.
+  `[.Uninit; n]` is nothing;
 - a function value is a code address. A lambda (section 2.5) is a closed
   top-level function and its value is the address of that function; there is
   no struct of captures, and nothing is allocated;

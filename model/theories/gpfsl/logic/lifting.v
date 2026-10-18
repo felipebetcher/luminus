@@ -781,7 +781,7 @@ Qed.
 Lemma wp_new_proph tid E :
   {{{ True }}}
     NewProph @ tid; E
-  {{{ (p : proph_id) pvs, RET #(Z.pos p); ⎡ proph p pvs ⎤ }}}.
+  {{{ (p : proph_id) pvs, RET #(LitProph p); ⎡ proph p pvs ⎤ }}}.
 Proof. (* in iProp *)
   iIntros (Φ). iStartProof (iProp _). iIntros (?) "_". iIntros (V ?) "Post".
   rewrite wp_eq /wp_def. iIntros (𝓥 ?) "H𝓥 s".
@@ -797,7 +797,7 @@ Lemma wp_resolve tid E e (Φ : val → vProp Σ) (p : proph_id) (w : val) pvs :
   ⎡ proph p pvs ⎤ -∗
   WP e @ tid; E {{ r, ∀ pvs', ⌜pvs = (r, w) :: pvs'⌝ -∗
                     ⎡ proph p pvs' ⎤ -∗ Φ r }} -∗
-  WP Resolve e #(Z.pos p) w @ tid; E {{ Φ }}.
+  WP Resolve e #(LitProph p) w @ tid; E {{ Φ }}.
 Proof. (* in iProp *)
   iIntros (Hi He). iStartProof (iProp _). iIntros (V) "Hp". iIntros (V' ?) "WP".
   rewrite wp_eq /wp_def /=. iIntros (𝓥 ?) "H𝓥 s".

@@ -324,9 +324,6 @@ Ltac reshape_expr e tac :=
   | RmwAt ?w ?op ?e1 ?e2 ?or ?ow =>
     reshape_val e1 ltac:(fun v1 => go (RmwRCtx w op or ow v1 :: K) e2)
   | RmwAt ?w ?op ?e1 ?e2 ?or ?ow => go (RmwLCtx w op or ow e2 :: K) e1
-  | Resolve ?e0 ?e1 ?e2 =>
-    reshape_val e2 ltac:(fun v2 => go (ResolveMCtx e0 v2 :: K) e1)
-  | Resolve ?e0 ?e1 ?e2 => go (ResolveRCtx e0 e1 :: K) e2
   end
   in go (@nil ectx_item) e.
 

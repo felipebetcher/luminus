@@ -24,6 +24,7 @@ use lus_core::check::tokens::is_some_type;
 use lus_core::error::MAX_DEPTH;
 use lus_core::eval::{Cx, eval, force};
 use lus_core::ids::{FormId, Lvl, Origin, TermId};
+use lus_core::integer::Width;
 use lus_core::term::{Binder, Form, Term};
 use lus_core::value::{Elim, Env, Head, Value};
 
@@ -31,7 +32,51 @@ use super::super::erase::core_error;
 use super::super::leaves::Leaves;
 use super::super::{LowerError, NoLayout};
 use super::{Lowering, Tail, Walk, count, internal};
-use crate::rir::{Lay, LayoutId, MOST_LEAVES, Op, Ty, ValueId};
+use crate::lower::externs::Fill;
+use crate::rir::{
+    BlockId, CArg, Compare, End, IntOp, Lay, LayoutId, MOST_LEAVES, Op, Ty, ValueId, Wrap,
+};
+
+/// How many elements `[e; n]` has above which a write of it into a cell is
+/// a loop of stores, and not one store of each leaf. Below it the stores in
+/// a row are what the loop would unroll to.
+const LOOP_FROM: u64 = 16;
+
+/// `[e; n]` kept as its element, so that a write of it into a cell is a loop
+/// of `n` stores of `e`, or `memset` where the bytes of `e` are one
+/// (`lang.md` 5). Its value may hold more leaves than a value holds.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct Repeat {
+    /// The leaves of `e`, computed once.
+    item: Vec<ValueId>,
+    /// The type of an element.
+    elem: TermId,
+    /// `n`.
+    times: u64,
+    /// The byte every byte of `e` is, when `e` is such a literal.
+    byte: Option<u8>,
+}
+
+impl Repeat {
+    /// The leaves of the whole value, when it holds no more than a value
+    /// holds: `e` `n` times.
+    pub(super) fn leaves(&self) -> Option<Vec<ValueId>> {
+        let total = u64::try_from(self.item.len())
+            .ok()?
+            .checked_mul(self.times)
+            .filter(|total| *total <= MOST_LEAVES)?;
+        let mut out = Vec::with_capacity(usize::try_from(total).ok()?);
+        for _ in 0..self.times {
+            out.extend_from_slice(&self.item);
+        }
+        Some(out)
+    }
+
+    /// True when the write of it is `memset`.
+    pub(super) fn is_bytes(&self) -> bool {
+        self.byte.is_some()
+    }
+}
 
 /// One step from the address of what a cell holds to one of its leaves.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -307,6 +352,168 @@ impl Lowering<'_> {
         matches!(head, Some(Term::Ctor(id)) if Some(id) == uninit)
     }
 
+    /// The term as a [`Repeat`], its element lowered, when it is one a
+    /// write fills a cell with by a loop: `[e; n]` with `n` closed and above
+    /// [`LOOP_FROM`], and `e` no empty cell. `None` otherwise, with nothing
+    /// lowered; and `None` too when the element ends the block.
+    pub(super) fn repeat_of(
+        &mut self,
+        w: &mut Walk<'_>,
+        term: TermId,
+        origin: Origin,
+        rec: u32,
+    ) -> Result<Option<Repeat>, LowerError> {
+        let Some((elem, item, times)) = self.loop_repeat(term, origin)? else {
+            return Ok(None);
+        };
+        let byte = self.one_byte(item);
+        let item = self.lower(w, item, Tail::No, rec)?;
+        if !w.live {
+            return Ok(None);
+        }
+        Ok(Some(Repeat {
+            item,
+            elem,
+            times,
+            byte,
+        }))
+    }
+
+    /// The type of an element, the element and the count of a term that is
+    /// `[e; n]` written by a loop, with nothing lowered.
+    pub(super) fn loop_repeat(
+        &mut self,
+        term: TermId,
+        origin: Origin,
+    ) -> Result<Option<(TermId, TermId, u64)>, LowerError> {
+        let Some(Term::Repeat(elem, item, count)) = self.cx.store().term(term) else {
+            return Ok(None);
+        };
+        if self.is_uninit(item) {
+            return Ok(None);
+        }
+        Ok(match self.count_of(count, origin)? {
+            Count::Closed(times) if times > LOOP_FROM => Some((elem, item, times)),
+            _ => None,
+        })
+    }
+
+    /// The byte that each byte of a literal of an integer type is, when they
+    /// are all one.
+    fn one_byte(&self, term: TermId) -> Option<u8> {
+        let Some(Term::Integer(ty, bits)) = self.cx.store().term(term) else {
+            return None;
+        };
+        let width = match ty.width {
+            Width::W8 => 1,
+            Width::W16 => 2,
+            Width::W32 => 4,
+            Width::W64 => 8,
+        };
+        let byte = u8::try_from(bits & 0xff).ok()?;
+        let spread = (0..width).fold(0u64, |word, _| (word << 8) | u64::from(byte));
+        let mask = if width == 8 {
+            u64::MAX
+        } else {
+            (1u64 << (width * 8)) - 1
+        };
+        (bits & mask == spread).then_some(byte)
+    }
+
+    /// Writes `[e; n]` into the cell of an array at `base`: `memset` where
+    /// the bytes of `e` are one, and a loop of `n` stores of `e` otherwise
+    /// (`lang.md` 5). The loop runs at least once, since `n` is above
+    /// [`LOOP_FROM`].
+    pub(super) fn fill(
+        &mut self,
+        w: &mut Walk<'_>,
+        base: ValueId,
+        repeat: &Repeat,
+        fill: Fill,
+        origin: Origin,
+    ) -> Result<(), LowerError> {
+        let lay = self.cell_lay(w.leaves, repeat.elem, origin)?;
+        if let (Some(byte), Some(memset)) = (repeat.byte, fill.memset) {
+            let size = one_of(
+                w.one(Op::SizeOf(Lay::array(lay, repeat.times)), origin)?,
+                origin,
+            )?;
+            let byte = one_of(w.one(Op::ConstI64(u64::from(byte)), origin)?, origin)?;
+            w.op(
+                Op::CallSymbol {
+                    symbol: memset,
+                    args: vec![CArg::Leaf(base), CArg::Leaf(byte), CArg::Leaf(size)],
+                },
+                origin,
+            )?;
+            return Ok(());
+        }
+        let paths = leaf_paths(w.leaves, &lay, origin)?;
+        let first = one_of(w.one(Op::ConstI64(0), origin)?, origin)?;
+        let (turn, index) = w.new_block(&[Ty::I64], origin)?;
+        let index = one_of(index, origin)?;
+        let (again, _) = w.new_block(&[], origin)?;
+        let (done, _) = w.new_block(&[], origin)?;
+        w.end(
+            End::Jump {
+                to: turn,
+                args: vec![first],
+            },
+            origin,
+        )?;
+        w.resume(turn, origin)?;
+        // Every element is inside the array: the index runs from 0 to `n`.
+        let at = one_of(
+            w.one(
+                Op::ElemAddr {
+                    base,
+                    of: lay,
+                    index,
+                    in_bounds: true,
+                },
+                origin,
+            )?,
+            origin,
+        )?;
+        store_all(w, at, &paths, &repeat.item, false, origin)?;
+        let step = one_of(w.one(Op::ConstI64(1), origin)?, origin)?;
+        let next = one_of(
+            w.one(
+                Op::Int {
+                    op: IntOp::Add(Wrap::NotUnsigned),
+                    ty: Ty::I64,
+                    a: index,
+                    b: step,
+                },
+                origin,
+            )?,
+            origin,
+        )?;
+        let count = one_of(w.one(Op::ConstI64(repeat.times), origin)?, origin)?;
+        let ended = one_of(
+            w.one(
+                Op::IntCompare {
+                    op: Compare::Equal,
+                    ty: Ty::I64,
+                    a: next,
+                    b: count,
+                    dec: fill.test,
+                },
+                origin,
+            )?,
+            origin,
+        )?;
+        w.end(
+            End::Switch {
+                on: ended,
+                arms: vec![(0, done), (1, again)],
+            },
+            origin,
+        )?;
+        jump_from(w, again, turn, vec![next], origin)?;
+        w.resume(done, origin)
+    }
+
     /// `Repeat` and `List` as values: the leaves of each element in order.
     pub(super) fn array_value(
         &mut self,
@@ -558,6 +765,18 @@ pub(super) fn store_all(
         )?;
     }
     Ok(())
+}
+
+/// Opens `from`, a block of no parameters, and goes on from it to `to`.
+fn jump_from(
+    w: &mut Walk<'_>,
+    from: BlockId,
+    to: BlockId,
+    args: Vec<ValueId>,
+    origin: Origin,
+) -> Result<(), LowerError> {
+    w.resume(from, origin)?;
+    w.end(End::Jump { to, args }, origin)
 }
 
 #[cfg(test)]
