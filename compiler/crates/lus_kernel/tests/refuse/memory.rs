@@ -319,12 +319,16 @@ fn a_cut_below_part_1_of_a_content_that_holds_a_token_with_no_part_is_refused() 
 
 #[test]
 fn a_stake_comes_out_of_a_cut_below_part_1_scaled_by_the_part_of_the_cell() {
-    // A `Stake` has a part (`lang.md` 2.10, 3.7), as an `Access` has.
+    // A `Stake` has a part (`lang.md` 2.10, 3.7), as an `Access` has. Below
+    // part 1 it is `part_of(part, 1)`, as the fixture writes it: its
+    // `part_of` has no body.
+    let part_of = Fm::new().c.part_of;
+    let product = |outer: E, inner: E| call(E::Global(part_of), &[outer, inner]);
     let (fm, _) = forms::staked(whole(), whole());
     fm.accepted();
-    let (fm, _) = forms::staked(half(), half());
+    let (fm, _) = forms::staked(half(), product(half(), whole()));
     fm.accepted();
-    let (fm, _) = forms::staked(E::Part(1, 4), E::Part(2, 8));
+    let (fm, _) = forms::staked(E::Part(1, 4), product(E::Part(2, 8), whole()));
     fm.accepted();
     let (fm, id) = forms::staked(half(), whole());
     fm.refused(id, Why::Mismatch);
