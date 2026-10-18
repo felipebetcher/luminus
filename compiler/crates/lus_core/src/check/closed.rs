@@ -500,7 +500,18 @@ impl Walk<'_> {
         if !info.closed() || info.reaches || info.form || info.ghostly {
             return Ok(info.found);
         }
-        let origin = self.origin(term);
+        // A loop called at its start values is named by the loop, and not by
+        // the place of its call, which is where its first start value
+        // stands.
+        let origin = match self.cx.store().term(term) {
+            Some(Term::App(fun, _))
+                if matches!(self.cx.store().term(fun), Some(Term::Fix(_)))
+                    && !self.origin(fun).is_checker() =>
+            {
+                self.origin(fun)
+            }
+            _ => self.origin(term),
+        };
         if (self.skip)(origin) {
             return Ok(info.found);
         }
