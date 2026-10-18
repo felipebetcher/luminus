@@ -321,6 +321,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A local may hide a top-level name.** Otherwise every new definition of the prelude breaks every body with a local of that name. A top-level name is never written, so no write is mistaken.
 
+**`mut` of a top-level name is an error of its own (LUS2040).** A top-level value lives in read-only static data and every function reads the same one, so a write there would be a global variable that nothing in its type announces. The error says to bind a local: that is the write the program meant. A cell of static memory is written through its address, which carries its access. Rejected: a rebinding of the name for the rest of the block, which reads as a write to the global and is not one.
+
 **A write in a branch reaches the enclosing block, with its content known per path.** One rule for a local and for memory, and the tokens of the branches follow it (2.6). Rejected: a write to a local scoped to its branch, one statement meaning two things by where the cell lives.
 
 **Order is textual.** A block runs its statements in the order they are written. An effect takes the `Host` and gives it back (4.2), so the types say the same order.
