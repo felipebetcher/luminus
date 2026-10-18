@@ -8,7 +8,8 @@
         held: At(match is_zero(state) { .Yes { the data } .No { nothing } },
                  view(w)))]
 
-    [lock] is a loop on one compare-and-exchange from 0 to 1, at
+    The flag is a [u64]: eight bytes that every access to it takes at
+    once. [lock] is a loop on one compare-and-exchange from 0 to 1, at
     [.Acquire]. Where it succeeds it read the last write, so it takes the
     data, and it gets the [Turn] of the flag: the guard of the mutex.
     [unlock] is one store of 0 at [.Release], by the holder of the [Turn],
@@ -18,24 +19,29 @@
     [Seen] of the flag. The flag comes back as a cell that is not atomic,
     and the data with it where the flag holds 0.
 
-    [threads/mutex.v] has the same two programs with no [Turn]: there any
-    thread that holds the data may store 0, the last write is not the
-    state, and the content speaks of each write of 0. *)
+    [threads/mutex.v] has the two programs on a flag of one cell, with no
+    [Turn]: there any thread that holds the data may store 0, the last
+    write is not the state, and the content speaks of each write of 0. *)
 
 From iris.algebra Require Import auth.
 From iris.bi Require Import monpred.
 From iris.proofmode Require Import proofmode monpred.
 From luminus.threads Require Export spawn.
-From luminus.threads Require Import mutex.
 From luminus.gpfsl.logic Require Import lifting proofmode new_delete relacq.
-From luminus Require Import builtin.
+From luminus Require Import builtin wide.
 From luminus.invariants Require Import world.
 From iris.prelude Require Import options.
 #[local] Open Scope nat_scope.
 
-(** The two programs are those of [threads/mutex.v]. *)
-Local Abbreviation lock := luminus.threads.mutex.lock.
-Local Abbreviation unlock := luminus.threads.mutex.unlock.
+(** Takes the mutex: tries until the flag goes from 0 to 1. *)
+Definition lock : val :=
+  rec: "lock" ["m"] :=
+    if: CasN 8 "m" #0 #1 Relaxed AcqRel Relaxed = #0 then #☠ else "lock" ["m"].
+
+(** Gives the mutex back. *)
+Definition unlock : val :=
+  λ: ["m"], StoreN 8 AcqRel "m" #0.
+
 Local Abbreviation join := luminus.threads.spawn.join.
 
 (** The rule of the flag. *)
@@ -63,7 +69,7 @@ Section mutex.
       it protects. *)
   Lemma mutex_make flag Rd l b :
     below Rd l → l < b →
-    access int flag (Init 0%Z) 1 -∗ interp mask Rd -∗ mask Shared b ==∗
+    access u64 flag (Init 0%Z) 1 -∗ interp mask Rd -∗ mask Shared b ==∗
     ∃ n γ, ⌜fam n = Shared ∧ level n = l⌝ ∗
       invariant n (mutex_inside flag γ Rd) ∗ stake n (DfracOwn 1) ∗
       aseen flag γ 1 ∗ mask Shared b.
@@ -88,11 +94,11 @@ Section mutex.
     vlwp tid ⊤ (lock [ #flag])%E Φ.
   Proof.
     iIntros (Hn) "#Hi Hs Hsh HΦ". iLöb as "IH".
-    rewrite /threads.mutex.lock. vlwp_rec. vlwp_bind (CAS _ _ _ _ _ _).
+    rewrite /lock. vlwp_rec. vlwp_bind (Wide _ _ _ _ _).
     iMod (rel_True_intro tid) as "Hrel".
     iApply (shared_cas _ _ _ _ _ _ _ Relaxed AcqRel Relaxed 0%Z 1%Z tid True%I
               (interp mask Rd ∗ stake n dq)%I with "Hi Hs Hsh Hrel");
-      [done..| |].
+      [done|done|done|done|done|apply u64_byte; lia| |].
     { simpl. iIntros "(HR & _ & Hs & _) !>". by iFrame. }
     iIntros (z') "H". vlwp_op. destruct (decide (z' = 0%Z)) as [->|Hne]; simpl.
     - iDestruct "H" as "([HR Hs] & Hsh & Ht)".
@@ -111,11 +117,11 @@ Section mutex.
     (stake n dq -∗ aseen flag γ q -∗ Φ #☠) -∗
     vlwp tid ⊤ (unlock [ #flag])%E Φ.
   Proof.
-    iIntros (Hn) "#Hi Hs Hsh [%t Ht] HR HΦ". rewrite /threads.mutex.unlock.
+    iIntros (Hn) "#Hi Hs Hsh [%t Ht] HR HΦ". rewrite /unlock.
     vlwp_rec.
     iApply (shared_store _ _ _ _ _ _ _ AcqRel 0%Z _ _ (interp mask Rd)
               (stake n dq ∗ aseen flag γ q)%I with "Hi Hs Hsh Ht [HR]");
-      [done|done| | |].
+      [done|done|apply u64_byte; lia| | |].
     { simpl. iIntros "($ & $ & $) !>". done. }
     { simpl. iExact "HR". }
     simpl. iIntros "[Hs Hsh] _ _". iApply ("HΦ" with "Hs Hsh").
@@ -129,7 +135,7 @@ Section mutex.
     fam n = Shared → level n < b → ↑histN ⊆ E →
     ⎡hist_inv⎤ -∗ invariant n (mutex_inside flag γ Rd) -∗
     stake n (DfracOwn 1) -∗ aseen flag γ 1 -∗ mask Shared b ={E}=∗
-    ∃ z, access int flag (Init z) 1 ∗
+    ∃ z, access u64 flag (Init z) 1 ∗
       (if decide (z = 0%Z) then interp mask Rd else True) ∗ mask Shared b.
   Proof.
     iIntros (???) "Hinv Hi Hs Hsh Hm".
@@ -141,21 +147,22 @@ Section mutex.
 
   (** * A program *)
 
-  (** The mutex protects the whole access to a cell of an integer. *)
+  (** The mutex protects the whole access to a cell of a [u64]. *)
   Definition cell_ok data : code :=
-    PExist (λ z : Z, PAtom (TAccess CInt data (Some z) 1)).
+    PExist (λ z : Z, PAtom (TAccess CU64 data (Some z) 1)).
 
   Lemma cell_ok_interp data :
-    interp mask (cell_ok data) ⊣⊢ ∃ z : Z, access int data (Init z) 1.
+    interp mask (cell_ok data) ⊣⊢ ∃ z : Z, access u64 data (Init z) 1.
   Proof. done. Qed.
 End mutex.
 
-(** Adds one to the second cell of a block, under the mutex whose flag is
-    the first cell. *)
+(** Adds one, modulo [2 ^ 64], to the second [u64] of a block, under the
+    mutex whose flag is the first. *)
 Definition add_under : val :=
   λ: ["b"],
     lock ["b"];;
-    ("b" +ₗ #1) <- !("b" +ₗ #1) + #1;;
+    let: "d" := "b" +ₗ #8 in
+    store_word ["d"; #8; load_int ["d"; #8; #0] + #1];;
     unlock ["b"];;
     #0.
 
@@ -169,17 +176,17 @@ Definition add_state : val :=
     frees the block of the flag and the cell. Where [spawn] refuses, the
     first thread adds twice. *)
 Definition mutex_client : expr :=
-  let: "b" := new [ #2] in
-  "b" <- #0;;
-  ("b" +ₗ #1) <- #0;;
+  let: "b" := new_at 8 [ #16] in
+  store_word ["b"; #8; #0];;
+  store_word ["b" +ₗ #8; #8; #0];;
   let: "s" := new [ #1] in
   "s" <- "b";;
   let: "h" := spawn 1 0 [add_state; "s"] in
   add_under ["b"];;
   (if: "h" = #0 then add_under ["b"] else join 1 0 ["h"; "s"]);;
   lock ["b"];;
-  let: "x" := !("b" +ₗ #1) in
-  delete [ #2; "b"];;
+  let: "x" := load_int ["b" +ₗ #8; #8; #0] in
+  delete [ #16; "b"];;
   "x".
 
 Section client.
@@ -188,7 +195,7 @@ Section client.
 
   Lemma add_under_spec n blk γ q tid Φ :
     fam n = Shared →
-    invariant n (mutex_inside blk γ (cell_ok (blk >> 1))) -∗
+    invariant n (mutex_inside blk γ (cell_ok (blk >> 8))) -∗
     stake n (DfracOwn q) -∗ aseen blk γ q -∗
     (stake n (DfracOwn q) -∗ aseen blk γ q -∗ Φ #0) -∗
     vlwp tid ⊤ (add_under [ #blk])%E Φ.
@@ -197,11 +204,11 @@ Section client.
     vlwp_bind (lock _).
     iApply (mutex_lock with "Hi Hs Hsh"); [done|]. iIntros "HR Hg Hs Hsh".
     iDestruct (cell_ok_interp with "HR") as (z) "Hd". vlwp_seq.
-    vlwp_op. vlwp_op.
-    vlwp_bind (_ <- _)%E. iApply vlwp_base; [done|].
-    wp_bind (!_)%E. wp_apply (read_one int with "Hd"); [done..|].
-    iIntros (w) "[%Hw Hd]". simplify_eq/=. wp_op.
-    wp_apply (store_one int _ _ _ _ (z + 1)%Z #(z + 1) with "[$Hd]"); [done..|].
+    vlwp_op. vlwp_let.
+    vlwp_bind (load_int _). iApply vlwp_base; [done|].
+    wp_apply (read_integer with "Hd"); [done|]. iIntros "Hd". vlwp_op.
+    vlwp_bind (store_word _). iApply vlwp_base; [done|].
+    wp_apply (write_integer_mod with "Hd"); [done|].
     iIntros "Hd". vlwp_seq.
     vlwp_bind (unlock _).
     iApply (mutex_unlock with "Hi Hs Hsh Hg [Hd]"); [done| |].
@@ -217,7 +224,7 @@ Section client.
 
   Lemma add_state_spec n blk γ ls lr tid Φ :
     fam n = Shared →
-    invariant n (mutex_inside blk γ (cell_ok (blk >> 1))) -∗
+    invariant n (mutex_inside blk γ (cell_ok (blk >> 8))) -∗
     stake n (DfracOwn (1/2)) -∗ aseen blk γ (1/2) -∗
     access (array any 1) ls (Init (words [ #blk])) 1 -∗
     (stake n (DfracOwn (1/2)) -∗ aseen blk γ (1/2) -∗
@@ -239,20 +246,22 @@ Section client.
   Lemma mutex_client_spec tid : ⊢ vlwp tid ⊤ mutex_client (λ _, True).
   Proof.
     rewrite /mutex_client.
-    vlwp_bind (new _). iApply vlwp_base; [done|].
-    wp_apply (local_begin (record [int; int]) with "[//]"); [done|].
+    vlwp_bind (new_at _ _). iApply vlwp_base; [done|].
+    wp_apply (local_begin (record [u64; u64]) with "[//]"); [done|].
     iIntros (blk) "[Hb Hfr]".
-    rewrite (record_uninit_cut_mend [int; int] [0; 1]%nat); [|done].
+    rewrite (record_uninit_cut_mend [u64; u64] [0; 8]%nat); [|done].
     iDestruct "Hb" as "(_ & Hf & Hd & _)". rewrite shift_lblock_0. vlwp_let.
-    vlwp_bind (_ <- _)%E. iApply vlwp_base; [done|].
-    wp_apply (store_one int _ _ _ _ 0%Z #0 with "[$Hf]"); [done..|].
+    vlwp_bind (store_word _). iApply vlwp_base; [done|].
+    wp_apply (write_integer false 8 is_align_8 _ _ _ _ 0%Z with "Hf");
+      [done|by apply in_width_u64|].
     iIntros "Hf". vlwp_seq. vlwp_op.
-    vlwp_bind (_ <- _)%E. iApply vlwp_base; [done|].
-    wp_apply (store_one int _ _ _ _ 0%Z #0 with "[$Hd]"); [done..|].
+    vlwp_bind (store_word _). iApply vlwp_base; [done|].
+    wp_apply (write_integer false 8 is_align_8 _ _ _ _ 0%Z with "Hd");
+      [done|by apply in_width_u64|].
     iIntros "Hd". vlwp_seq.
     (* The mutex is made before the next step, at level 0. *)
     iApply (vlwp_tracked _ _ _ _ 1); [done|]. iIntros "Hm".
-    iMod (mutex_make blk (cell_ok (blk >> 1)) 0 1 with "Hf [Hd] Hm")
+    iMod (mutex_make blk (cell_ok (blk >> 8)) 0 1 with "Hf [Hd] Hm")
       as (n γ) "([%Hn %Hl] & #Hi & Hs & Hsh & $)"; [done|lia| |].
     { iApply cell_ok_interp. by iExists _. }
     iAssert (stake n (DfracOwn (1/2)) ∗ stake n (DfracOwn (1/2)))%I
@@ -313,14 +322,14 @@ Section client.
     iMod (mutex_cancel with "Hinv Hi Hs Hsh Hm") as (z') "(Hf & _ & $)";
       [done|lia|done|].
     iModIntro. vlwp_op.
-    vlwp_bind (!_)%E. iApply vlwp_base; [done|].
-    wp_apply (read_one int with "Hd"); [done..|].
-    iIntros (w') "[%Hw Hd]". simpl in Hw. simplify_eq. vlwp_let.
+    vlwp_bind (load_int _). iApply vlwp_base; [done|].
+    wp_apply (read_integer with "Hd"); [done|]. iIntros "Hd". vlwp_let.
     vlwp_bind (delete _). iApply vlwp_base; [done|].
-    iDestruct (access_word_cell with "Hf") as "Hf".
-    iDestruct (access_word_cell with "Hd") as "Hd".
-    wp_apply (delete_spec _ _ blk [ #z'; #z] with "[Hf Hd Hfr]"); [done| |].
-    { rewrite cells_cons cells_singleton. iFrame. }
+    iDestruct (access_u64_split with "Hf") as "(_ & Hf & _)".
+    iDestruct (access_u64_split with "Hd") as "(_ & Hd & _)".
+    wp_apply (delete_spec _ _ blk ((LitV <$> mem_int z' 8) ++ (LitV <$> mem_int z 8))
+                with "[Hf Hd Hfr]"); [done| |].
+    { rewrite cells_app length_fmap mem_int_length. iFrame. }
     iIntros "_". vlwp_seq. by iApply vlwp_value_into.
   Qed.
 End client.

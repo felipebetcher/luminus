@@ -274,6 +274,52 @@ Section instructions.
     iModIntro. by iApply "Post".
   Qed.
 
+  (** Byte [j] of a number below [k] bytes is that byte of its low [k]
+      bytes. *)
+  Lemma byte_of_mod_pow z (k j : nat) :
+    (j < k)%nat → byte_of (z `mod` 256 ^ k) j = byte_of z j.
+  Proof.
+    intros Hj. rewrite /byte_of.
+    have E : (256 ^ k = 256 ^ j * 256 ^ (k - j))%Z.
+    { rewrite -Z.pow_add_r; [|lia|lia]. by rewrite (_ : (j + (k - j))%Z = k); [|lia]. }
+    have Hb : (0 < 256 ^ j)%Z by apply Z.pow_pos_nonneg; lia.
+    have Hc : (0 < 256 ^ (k - j))%Z by apply Z.pow_pos_nonneg; lia.
+    rewrite E Z.rem_mul_r; [|lia|lia].
+    rewrite (Z.mul_comm (256 ^ j)) Z.div_add; [|lia].
+    rewrite (Z.div_small (z `mod` 256 ^ j)); [|by apply Z.mod_pos_bound].
+    rewrite Z.add_0_l. apply Z.mod_mod_divide.
+    rewrite (_ : (k - j = 1 + (k - j - 1))%Z); [|lia]. rewrite Z.pow_add_r; [|lia|lia].
+    apply Z.divide_factor_l.
+  Qed.
+
+  Lemma mem_int_mod z (k : nat) : mem_int (z `mod` 256 ^ k) k = mem_int z k.
+  Proof.
+    rewrite /mem_int. apply list_fmap_ext. intros i j Hj.
+    apply lookup_seq in Hj as [-> Hj]. by rewrite byte_of_mod_pow.
+  Qed.
+
+  (** A store of any number in an unsigned integer of [k] bytes writes its
+      [k] low bytes: the integer is the number modulo [256 ^ k]. *)
+  Lemma write_integer_mod k Hk tid E l (c : content (integer false k Hk)) z :
+    ↑histN ⊆ E →
+    {{{ access (integer false k Hk) l c 1 }}}
+      store_word [ #l; #k; #z] @ tid; E
+    {{{ RET #☠; access (integer false k Hk) l (Init (z `mod` 256 ^ k)) 1 }}}.
+  Proof.
+    iIntros (? Φ) "H Post".
+    iDestruct (access_put with "H") as (ws0) "(Hl & %Hlen & Hclose)".
+    simpl in Hlen. iDestruct (cells_vec_acc with "Hl") as "[Hl Hcells]".
+    iApply wp_fupd. subst k.
+    iApply (store_int_spec with "Hl"); [done|]. iIntros "!> Hl".
+    iMod ("Hclose" $! (LitV <$> mem_int z (length ws0)) (z `mod` 256 ^ length ws0)
+      with "[Hl Hcells] []") as "H".
+    { iApply ("Hcells" with "[] Hl"). by rewrite length_fmap mem_int_length. }
+    { iPureIntro. split.
+      - rewrite /in_width. apply Z.mod_pos_bound. apply Z.pow_pos_nonneg; lia.
+      - by rewrite bytes_vals num_bytes_lit mem_int_mod. }
+    iModIntro. by iApply "Post".
+  Qed.
+
   (** A load of an address is [load_ref] over its eight pieces. *)
   Lemma read_ref T tid E l l' q :
     ↑histN ⊆ E →

@@ -140,7 +140,7 @@ Each of these is an extern whose lemma asks more, or gives less.
   (`byte_word`). It takes the access with its words (`access_words`,
   which any access is: `access_words_access`). The cells of the machine
   still hold words, and an empty cell holds a word that its access does
-  not name. The atomic cell `int` holds a whole word, `as_bytes` takes the
+  not name. A cell of `int` holds a whole word, `as_bytes` takes the
   access to it holding `1000` to one byte `.Uninit` over that word, and
   `FreezeOp` has no step on it. When a cell holds a byte only (step 7 of
   "Bytes"), every word in a cell is a byte, and the premise is true of
@@ -220,7 +220,9 @@ and `swapped` of `std/atomic.v` is the same function.
 The lemmas of `std/atomic.v` name the thread and take the `Mask`. An
 instruction is stated once for the orders of the machine, and the order of
 the library is read by cases: `Reads(order)` is `AcqRel ⊑ or` and
-`Writes(order)` is `AcqRel ⊑ ow`. An integer has no width.
+`Writes(order)` is `AcqRel ⊑ ow`. A `u64` is a number `z` with
+`0 ≤ z < 2^64`: a value written is asked to be one, and a value read is
+one.
 
 | Extern | Kind | Lemma | File | Statement |
 |---|---|---|---|---|
@@ -261,12 +263,13 @@ the two fences, `FenceAcq` then `FenceRel`, and takes and gives what
 not of one instruction (`instr`).
 
 `fetch_add` and `fetch_sub` take `never_held` and `open`, which
-`rmw_thread` takes as `∀ x, rule x ≠ Held` and `rule z = Open`. An
+`rmw_thread` takes as `∀ x, rule x ≠ Held` and `rule z = Open`, and
+`fits`, which it takes as a result below `2^64` and not below zero: the
+machine writes the result modulo `2^64`, and `fits` says it is whole. An
 instruction of a `SeqCell` names no order: it is the instruction of the
 machine at `SeqCst`. `seq_compare_exchange` gives the state of the cell
 and leaves the cell at `swapped z e d`. `fits` of `seq_fetch_add` and of
-`seq_fetch_sub` is a premise of the lemma and is not used: an integer of
-the machine has no width.
+`seq_fetch_sub` says, as for `fetch_add`, that the result is whole.
 
 ### `invariant.lus`
 
@@ -477,7 +480,7 @@ value of a type that holds no array, an array whose cells are each `.Init`
 of a filled value, a record whose fields are each filled, and `Unaligned`
 of a type as that type. `Full(content)` is `Init v` with `ty_filled T v`.
 `Solid` is a definition of the library. One type of the model has no
-filled value: `int`, the word of an atomic cell, which is no run of bytes.
+filled value: `int`, one cell of one word, which is no run of bytes.
 
 ## The machine
 
@@ -794,7 +797,7 @@ the part it changes.
 | 3. A load and a store of several bytes | Two programs in `machine.v`, with their rules over `cells` | Nothing: they are new. `loads` and `stores` are stated over them in step 5. |
 | 4. `FreezeOp` | `lang.v`, one base rule | Nothing. |
 | 5. `types.v` in bytes | `type` gains `ty_align` and `ty_bytes`; `word` is a run of bytes; `record` computes its offsets and owns its padding; `access` has the three facts | `access.v`, `instructions.v`, `heap.v`, `frozen.v`, `builtin.v`, `numbers.v`: 2400 lines whose statements stay and whose proofs read `ty_size` and `tiles`. `invariants/tokens.v` for the codes of the types. |
-| 6. An atomic access of several cells | Four instructions in `lang.v`, their base rules over the lemmas of `history.v` used once for each cell, and `atomic_preds.v` and `atomic_ops.v` for a run of cells with one history | `atomics/cell.v` and `atomics/shared.v`, 1200 lines, restated on a run of 8 cells. Above them only the size of a block changes: `mutex.v`, `arc.v`, `counter.v`, `spawn.v`, `sequential.v`. This is the largest step: `atomic_ops.v` is 2465 lines over one cell. |
+| 6. An atomic access of several cells | One instruction `Wide` in `lang.v` for the load, the store, the compare-and-exchange and the update in place of `k` cells, and their base rules over the lemmas of `history.v` used once for each cell, in `base_logic/wide_lifting.v` | `atomics/cell.v` restated over the eight cells and the base rules, with the statements it had and a `u64` where it had an `int`. `atomic_preds.v` and `atomic_ops.v` are not used by it. Above it the size of a block, and a range where a value is written: `shared.v`, `mutex.v`, `arc.v`, `counter.v`, `window.v`, `prophecy.v`, `sequential.v`, `std/atomic.v`, `spawn.v`. |
 | 7. A cell holds a byte only | `WriteS`, `CasSucS` and `RmwS` ask `is_byte`; one premise more in each base rule of a write | Nothing, once steps 5 and 6 are done: no rule stores a word then. It is last because every file that stores a word today breaks on it. |
 | 8. `bytes.lus` and the widths | `as_bytes`, `as_value`, `as_uninit` over `ty_bytes`; `copy_bytes`, `freeze_bytes`; an integer of each width in its cells | New lemmas. `widths.v` keeps its arithmetic: a register is a word. |
 
@@ -962,7 +965,37 @@ alignment of the record. The shell of a record keeps the facts of the
 record, so the mend gives them back (`record_placed`). The bytes of a
 cell have the alignment 1, and `as_value` and `as_uninit` take the
 alignment of `T` from their premise `aligned`. `int` stays one cell of
-one word for the atomic cells, which step 6 moves to bytes. Steps 6 and 7 are not done. Step 8 is done over the cells as
+one word, and no type of the library is read as it.
+
+Step 6 is done. `Wide k w` is one step of the language over `k` cells
+from an address, made of `k` steps of ORC11: `LoadN`, `StoreN`, `CasN`
+and `RmwN` (`lang.v`). The stamps of
+the `k` cells need not be equal: in each cell the access reads or writes
+the write that is the same number of stamps from the last write of the
+cell, and it has no step where the cells disagree between that write and
+their last writes. A compare-and-exchange joins the bytes it read
+(`bytes_word`) and compares the word, and a write puts byte `j` of its
+word in cell `j`, modulo `256 ^ k`. The base rules `wide_load`,
+`wide_store`, `wide_cas` and `wide_rmw` are in `atomics/cell.v`, over
+the rules of each cell in `base_logic/wide_lifting.v`. An atomic cell of
+`atomic.lus` is a `u64`: eight cells that every access takes at once.
+What changed above it:
+
+- A store and a compare-and-exchange write a `u64`: the lemmas ask
+  `0 ≤ z < 2^64` of what they write, which the library has from the
+  type of the value. A load gives a `u64` (`cell_wrote_range`).
+- An update in place writes its result modulo `2^64`, as the machine
+  does. `rmw_thread` takes `fits` of `fetch_add` and `fetch_sub`, and
+  so does `seq_fetch_add_thread`: the result is the sum, or the
+  difference, with no wrap.
+- `clone` of `arc.v` is a loop of a load and a compare-and-exchange, as
+  `arc.lus` is: a count of handles with no bound would wrap. It gives up
+  where one more handle would not fit.
+- A block has the layout of its type: the flag and the count of the
+  program of `mutex.v` and the `Arc` of `arc.v` are records of two `u64`,
+  and the block of a thread in `spawn.v` is a `u64` flag then the state.
+
+Step 7 is not done. Step 8 is done over the cells as
 they are: every extern of `bytes.lus` has its lemma, and a run of bytes
 of a filled value is in its cells already. `freeze_bytes` asks that the
 words in its cells are bytes, which step 7 makes true of every cell.
@@ -1160,7 +1193,7 @@ A type has these laws, and every lemma below holds of every `type`:
 | `Ref(T)` | `ref T`: the eight pieces of a location, at the alignment 8, whose number has the bound of `T` (`fits_at`): above zero, and a cell of `T` there ends below `2^64`. `read_ref` is `load_ref` and `write_ref` is `store_word`. |
 | `Option(Ref(T))`, the one-word shape | `option_ref T`: the pieces of the address, or eight zero bytes for `.None`. `read_option_ref` and `write_option_ref`. |
 | `Unaligned(T)` | `unaligned T`: `T` at the alignment 1, the same values and bytes |
-| an atomic cell | `int`: one cell that holds a machine word. The atomic instructions of the machine read and write a cell whole, so an atomic cell is still one cell. |
+| an atomic cell | `u64`: eight cells of the machine, at the alignment 8. An atomic instruction of 8 bytes reads and writes the eight as one step (`atomics/cell.v`). `int`, one cell that holds a machine word, is no type of the library. |
 | `Content(T)` | `content T`: `Uninit` or `Init v` |
 | `Part` | `Qp`, the positive rationals. `part_sum` is `+`, `part_of` is `*`. |
 | `size(T)` | `ty_size T`, in bytes: a cell of the machine for each, but for `int`, one cell of one word |
@@ -1230,8 +1263,8 @@ gives them to the shell (`pads`). The bytes of the padding are `None`. For
 an array the model fixes what the language states: element `i` is at
 `i * ty_size T`, and the array takes `n * ty_size T` cells, at the
 alignment of `T`. `ty_size` counts bytes. `int` is the one type whose
-cell holds a word: an atomic cell, until the atomic instructions are
-stated over several bytes.
+cell holds a word. No type of the library is read as `int`: an atomic
+cell is a `u64`.
 
 ## The form of a statement
 
@@ -2113,7 +2146,7 @@ written against those statements and proved.
 
 | File | What is in it |
 |---|---|
-| `cell.v` | An atomic cell with one state: `Cell`, `Seen`, `Turn`, `Wrote`, and the load, the store, the compare-and-exchange and the update in place at every order. A count of handles. |
+| `cell.v` | An atomic cell of eight cells of the machine, and the rules of an access to the eight as one step. A cell with one state: `Cell`, `Seen`, `Turn`, `Wrote`, and the load, the store, the compare-and-exchange and the update in place at every order. A count of handles. |
 | `views.v` | `In`, `At`, `Pending` and `Released`, their moves, and the fences. |
 | `masks.v` | `Mask(thread, bound)` read over the two families of masks. |
 | `shared.v` | A cell in an invariant, with what its state guards: what an order moves. |
@@ -2137,6 +2170,12 @@ What the machine does, which the statements below have to be true of:
 - **An update in place** reads a write, puts its own right after it, and
   gives the value it read. It never fails.
 
+- **An atomic cell is eight cells of the machine**, one byte each, which
+  every access to it takes at once, as one step. A write of the cell is
+  eight writes, one in each, and byte `j` of its `u64` is in cell `j`. A
+  load reads in each cell the write that is the same number of stamps
+  from its last write, so it reads the eight bytes of one write. The
+  rules below are those of each cell, and so of the eight together.
 - **A cell is every write it ever had.** A write has a stamp, a value and
   a view: what its thread had seen when it wrote, as far as the order
   says.

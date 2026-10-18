@@ -12,7 +12,7 @@ From iris.bi Require Import monpred.
 From iris.proofmode Require Import proofmode monpred.
 From luminus.atomics Require Export counter masks.
 From luminus.gpfsl.logic Require Import lifting proofmode new_delete.
-From luminus Require Import builtin.
+From luminus Require Import builtin wide.
 From luminus.invariants Require Import world.
 From iris.prelude Require Import options.
 #[local] Open Scope nat_scope.
@@ -20,12 +20,12 @@ From iris.prelude Require Import options.
 Local Abbreviation bump := luminus.atomics.counter.bump.
 
 Definition window_client : expr :=
-  let: "c" := new [ #1] in
-  "c" <- #0;;
+  let: "c" := new_at 8 [ #8] in
+  store_word ["c"; #8; #0];;
   let: "d" := new [ #1] in
   "d" <- #0;;
   Fork (bump ["c"]);;
-  "d" <- !ʳˡˣ"c";;
+  "d" <- LoadN 8 Relaxed "c";;
   !"d".
 
 Section window.
@@ -36,11 +36,12 @@ Section window.
     root_mask 0 -∗ vlwp tid ⊤ window_client (λ _, True).
   Proof.
     iIntros "Hroot". rewrite /window_client.
-    vlwp_bind (new _). iApply vlwp_base; [done|].
-    wp_apply (local_begin int with "[//]"); [done|]. iIntros (c) "[Hc _]".
+    vlwp_bind (new_at _ _). iApply vlwp_base; [done|].
+    wp_apply (local_begin u64 with "[//]"); [done|]. iIntros (c) "[Hc _]".
     vlwp_let.
-    vlwp_bind (_ <- _)%E. iApply vlwp_base; [done|].
-    wp_apply (store_one int _ _ _ _ 0%Z #0 with "[$Hc]"); [done..|].
+    vlwp_bind (store_word _). iApply vlwp_base; [done|].
+    wp_apply (write_integer false 8 is_align_8 _ _ _ _ 0%Z with "Hc");
+      [done|by apply in_width_u64|].
     iIntros "Hc". vlwp_seq.
     vlwp_bind (new _). iApply vlwp_base; [done|].
     wp_apply (local_begin int with "[//]"); [done|]. iIntros (d) "[Hd _]".
@@ -77,7 +78,7 @@ Section window.
     iDestruct (open_local with "Hj Ht Hl") as "(Hc & Ho & _ & Hl)";
       [done|lia|].
     iDestruct (cell_of_interp with "Hc") as (z0) "Hd". rewrite Hlm.
-    vlwp_bind (!ʳˡˣ _)%E.
+    vlwp_bind (Wide _ _ _ _ _).
     iApply (vlwp_wand with "[Hl Hsh2]").
     { (* One step lends the mask of [Shared], at the bound of the mask of
          the thread. The invariant of the counter is opened below it, and

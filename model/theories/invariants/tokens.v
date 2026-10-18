@@ -26,20 +26,24 @@ From iris.prelude Require Import options.
 
 (** * Codes of types *)
 
-(** The types whose access a content may hold: a word, and an array. A
-    value of the type is a value of [tcar], which no logic is in. *)
+(** The types whose access a content may hold: a word, an integer of [k]
+    bytes, and an array. A value of the type is a value of [tcar], which no
+    logic is in. *)
 Inductive tcode : Type :=
   | CWord (A : Type) (f : A → val) (Hf : Inj (=) (=) f)
+  | CInteger (signed : bool) (k : nat) (Hk : is_align k)
   | CArray (T : tcode) (n : nat).
 
 Fixpoint tcar (T : tcode) : Type :=
   match T with
   | CWord A _ _ => A
+  | CInteger _ _ _ => Z
   | CArray T _ => list (option (tcar T))
   end.
 
 Definition CInt : tcode := CWord Z (λ z, #z) int_inj.
 Definition CRef : tcode := CWord loc (λ l, #l) ref_inj.
+Definition CU64 : tcode := CInteger false 8 is_align_8.
 
 (** * Tokens and stamps *)
 
@@ -93,12 +97,14 @@ Section tokens.
   Fixpoint tinterp (T : tcode) : type Σ :=
     match T with
     | CWord A f Hf => word A f (Inj0:=Hf)
+    | CInteger s k Hk => integer s k Hk
     | CArray T n => array (tinterp T) n
     end.
 
   Fixpoint tval (T : tcode) : tcar T → ty_car (tinterp T) :=
     match T return tcar T → ty_car (tinterp T) with
     | CWord _ _ _ => λ a, a
+    | CInteger _ _ _ => λ z, z
     | CArray T _ => λ cs,
         (λ c, match c with None => Uninit | Some v => Init (tval T v) end) <$> cs
     end.
@@ -218,6 +224,10 @@ Section tokens.
 
   Lemma access_int_code l (z : Z) q :
     interp mask (PAtom (TAccess CInt l (Some z) q)) ⊣⊢ access int l (Init z) q.
+  Proof. done. Qed.
+
+  Lemma access_u64_code l (z : Z) q :
+    interp mask (PAtom (TAccess CU64 l (Some z) q)) ⊣⊢ access u64 l (Init z) q.
   Proof. done. Qed.
 
   (** The whole access to a cell of an integer is the cell of the machine.

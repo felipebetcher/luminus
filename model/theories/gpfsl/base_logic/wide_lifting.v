@@ -622,7 +622,8 @@ Section wide_lifting.
          ms !! i = Some m →
          ∃ 𝓥i 𝓥i', c.(wc_hist) !! t = None ∧ m.(mval) = VVal (LitV b) ∧
            cell_addins t m c.(wc_hist) (<[t := m]> c.(wc_hist)) ∧
-           𝓥 ⊑ 𝓥i ∧ 𝓥i' ⊑ 𝓥' ∧ write_helper 𝓥i o (l >> i) t ∅ m.(mrel) 𝓥i' ∧
+           𝓥 ⊑ 𝓥i ∧ 𝓥i' ⊑ 𝓥' ∧ (S i = length cs → 𝓥i' = 𝓥') ∧
+           write_helper 𝓥i o (l >> i) t ∅ m.(mrel) 𝓥i' ∧
            (o = SeqCst →
             σ.(sc) !!w (l >> i) ⊏ Some t ∧ Some t ⊑ σ'.(sc) !!w (l >> i))⌝.
   Proof.
@@ -684,7 +685,10 @@ Section wide_lifting.
     split; [by etrans|].
     intros [|i] c' b' t' m'; simpl.
     - intros [= <-] [= <-] [= <-] [= <-]. exists 𝓥, 𝓥1. rewrite shift_lblock_0.
-      split_and!; [done..|]. intros ->. split.
+      split_and!; [done|done|done|done|done| |done|].
+      { intros [= Hl]. destruct cs; [|done]. destruct bs; [|done].
+        by inversion STEPS'. }
+      intros ->. split.
       + rewrite -Eqt. apply SCPre; [done|]. by apply list_elem_of_singleton.
       + etrans; [|by apply view_sqsubseteq_write, SC'].
         assert (sc_post σ.(sc) (event.Write l (LitV b) SeqCst) [𝑚] =
@@ -693,9 +697,10 @@ Section wide_lifting.
         rewrite Eqt. apply sc_write_view_lookup.
     - intros Hc Hb Ht' Hm'.
       destruct (F i c' b' t' m' Hc Hb Ht' Hm')
-        as (𝓥i & 𝓥i' & Hfr & Hv' & ADD' & LEi & LEi' & WH' & SC2).
+        as (𝓥i & 𝓥i' & Hfr & Hv' & ADD' & LEi & LEi' & LST & WH' & SC2).
       exists 𝓥i, 𝓥i'. rewrite -shift_succ.
-      split_and!; [done|done|done|by etrans|done|done|].
+      split_and!; [done|done|done|by etrans|done| |done|].
+      { intros [= ?]. by apply LST. }
       intros Ho. destruct (SC2 Ho) as [SCa SCb]. split; [|done].
       eapply strict_trans_r; [|exact SCa]. by apply view_sqsubseteq_write.
   Qed.
@@ -717,7 +722,7 @@ Section wide_lifting.
            c.(wc_hist) !! t' = Some m' ∧ m'.(mval) = VVal (LitV b) ∧
            c.(wc_hist) !! t = None ∧ m.(mval) = VVal (LitV d) ∧
            cell_addins t m c.(wc_hist) (<[t := m]> c.(wc_hist)) ∧
-           𝓥 ⊑ 𝓥i ∧ 𝓥i' ⊑ 𝓥' ∧
+           𝓥 ⊑ 𝓥i ∧ 𝓥i' ⊑ 𝓥' ∧ (S i = length cs → 𝓥i' = 𝓥') ∧
            read_helper 𝓥i or (l >> i) t' (trs !!! i) (default ∅ m'.(mrel)) 𝓥x ∧
            write_helper 𝓥x ow (l >> i) t (default ∅ m'.(mrel)) m.(mrel) 𝓥i' ∧
            ((or = SeqCst ∨ ow = SeqCst) → σ.(sc) !!w (l >> i) ⊏ Some t) ∧
@@ -776,7 +781,9 @@ Section wide_lifting.
     intros [|i] c' b' d' t'' m''; simpl.
     - intros [= <-] [= <-] [= <-] [= <-] [= <-].
       exists t', m', 𝓥, 𝓥x, 𝓥1. rewrite shift_lblock_0 -Eqt' -Eqt.
-      split_and!; [done..| |].
+      split_and!; [done|done|done|done|done|done|done|done| |done|done| |].
+      + intros [= Hl]. destruct cs; [|done]. destruct bs; [|done].
+        by inversion STEPS'.
       + intros Ho. apply SCPre; [done|]. by apply list_elem_of_singleton.
       + intros ->. etrans; [|by apply view_sqsubseteq_write, SC'].
         assert (sc_post σ.(sc) (event.Update l (LitV b) (LitV d) or SeqCst) [𝑚] =
@@ -786,9 +793,10 @@ Section wide_lifting.
     - intros Hc Hb Hd Ht' Hm3.
       destruct (F i c' b' d' t'' m'' Hc Hb Hd Ht' Hm3)
         as (t2 & m2 & 𝓥i & 𝓥x2 & 𝓥i' & Eqt2 & Hm2 & Hv2 & Hfr & Hv'' & ADD' & LEi & LEi'
-            & RH' & WH' & SC2 & SC3).
+            & LST & RH' & WH' & SC2 & SC3).
       exists t2, m2, 𝓥i, 𝓥x2, 𝓥i'. rewrite -shift_succ.
-      split_and!; [done..|etrans; [exact LE1|exact LEi]|done|done|done| |done].
+      split_and!; [done..|etrans; [exact LE1|exact LEi]|done| |done|done| |done].
+      { intros [= ?]. by apply LST. }
       intros Ho. eapply strict_trans_r; [|exact (SC2 Ho)].
       by apply view_sqsubseteq_write.
   Qed.
@@ -930,7 +938,8 @@ Section wide_lifting.
             ts !! i = Some t ∧ ms !! i = Some m ∧ bs !! i = Some b ∧
             c.(wc_hist) !! t = None ∧ m.(mval) = VVal (LitV b) ∧
             cell_addins t m c.(wc_hist) (<[t := m]> c.(wc_hist)) ∧
-            𝓥 ⊑ 𝓥i ∧ 𝓥i' ⊑ 𝓥' ∧ write_helper 𝓥i o (l >> i) t ∅ m.(mrel) 𝓥i' ∧
+            𝓥 ⊑ 𝓥i ∧ 𝓥i' ⊑ 𝓥' ∧ (S i = k → 𝓥i' = 𝓥') ∧
+            write_helper 𝓥i o (l >> i) t ∅ m.(mrel) 𝓥i' ∧
             (sco → 𝓢0 !!w (l >> i) ⊏ Some t)⌝ }}}.
   Proof.
     iIntros (Hk RLX SCO SUB LC Hw LOC Φ) "(>Hs & >Hcs & SC) HΦ".
@@ -977,7 +986,7 @@ Section wide_lifting.
       { apply lookup_lt_Some in Ht. lia. }
       destruct (lookup_lt_is_Some_2 ms i) as [m Hm].
       { apply lookup_lt_Some in Ht. lia. }
-      destruct (F i c b t m Hc Hb Ht Hm) as (? & ? & _ & _ & _ & _ & _ & _ & SC).
+      destruct (F i c b t m Hc Hb Ht Hm) as (? & ? & _ & _ & _ & _ & _ & _ & _ & SC).
       by apply SC, SCO. }
     iMod ("HClose" with "Hσ") as "Hσ".
     iMod (time_interp_step with "Htime") as "Htime".
@@ -996,9 +1005,10 @@ Section wide_lifting.
     destruct (lookup_lt_is_Some_2 ms i) as [m Hm].
     { apply lookup_lt_Some in Hc. lia. }
     destruct (F i c b t m Hc Hb Ht Hm)
-      as (𝓥i & 𝓥i' & Hfr & Hv & ADD & LEi & LEi' & WH & SC).
-    exists tm, t, m, b, 𝓥i, 𝓥i'. split_and!; [|done..|].
+      as (𝓥i & 𝓥i' & Hfr & Hv & ADD & LEi & LEi' & LST & WH & SC).
+    exists tm, t, m, b, 𝓥i, 𝓥i'. split_and!; [|done..| |done|].
     - eapply wcells_agree; [|done..]. intros ?? Hc'. by destruct (READY _ _ Hc') as (_ & _ & ?).
+    - intros ?. apply LST. lia.
     - intros Hs. eapply strict_trans_r; [by apply view_sqsubseteq_write, SCI|].
       by apply SC, SCO.
   Qed.
@@ -1032,7 +1042,7 @@ Section wide_lifting.
             m'.(mval) = VVal (LitV b') ∧ 𝓥 ⊑ 𝓥i ∧ 𝓥i' ⊑ 𝓥' ∧
             if b then
               ∃ (m : baseMessage) (d' : lit), ts !! i = Some (t' + 1)%positive ∧
-                ms !! i = Some m ∧ ds !! i = Some d' ∧
+                ms !! i = Some m ∧ ds !! i = Some d' ∧ (S i = k → 𝓥i' = 𝓥') ∧
                 c.(wc_hist) !! (t' + 1)%positive = None ∧ m.(mval) = VVal (LitV d') ∧
                 cell_addins (t' + 1)%positive m c.(wc_hist)
                   (<[(t' + 1)%positive := m]> c.(wc_hist)) ∧
@@ -1114,7 +1124,7 @@ Section wide_lifting.
         destruct (lookup_lt_is_Some_2 ms i) as [m Hm].
         { apply lookup_lt_Some in Ht. lia. }
         destruct (F i c b d'' t m Hc Hb Hd'' Ht Hm) as (? & ? & ? & ? & ? & ? & ? & ? & ? & ?
-          & ? & ? & ? & ? & ? & ? & SC).
+          & ? & ? & ? & ? & ? & ? & ? & SC).
         apply SC. by destruct (SCO I) as (_ & _ & ?). }
       iMod ("HClose" with "Hσ") as "Hσ".
       iMod (time_interp_step with "Htime") as "Htime".
@@ -1135,11 +1145,13 @@ Section wide_lifting.
       destruct (lookup_lt_is_Some_2 ms i) as [m Hm].
       { apply lookup_lt_Some in Hc. lia. }
       destruct (F i c b d'' t m Hc Hb Hd'' Ht Hm) as (t' & m' & 𝓥i & 𝓥x & 𝓥i' & -> & Hm' & Hv'
-        & Hfr & Hv & ADD & LEi & LEi' & RH & WH & SC & _).
+        & Hfr & Hv & ADD & LEi & LEi' & LST & RH & WH & SC & _).
       exists tm, t', m', b, 𝓥i, 𝓥x, 𝓥i'. split_and!; [| |done..|].
       + eapply AGc; [|done..]. intros ?? Hc'. by destruct (READY _ _ Hc') as (_ & _ & ?).
       + lia.
-      + exists m, d''. split_and!; [done..|]. intros Hs.
+      + exists m, d''. split_and!; [done|done|done| |done..|].
+        { intros ?. apply LST. lia. }
+        intros Hs.
         eapply strict_trans_r; [by apply view_sqsubseteq_write, SCI|].
         apply SC. left. by destruct (SCO Hs) as (_ & ? & _).
   Qed.
@@ -1170,7 +1182,7 @@ Section wide_lifting.
             m.(mval) = VVal (LitV (LitInt (byte_of zn i))) ∧
             cell_addins (t' + 1)%positive m c.(wc_hist)
               (<[(t' + 1)%positive := m]> c.(wc_hist)) ∧
-            𝓥 ⊑ 𝓥i ∧ 𝓥i' ⊑ 𝓥' ∧
+            𝓥 ⊑ 𝓥i ∧ 𝓥i' ⊑ 𝓥' ∧ (S i = k → 𝓥i' = 𝓥') ∧
             read_helper 𝓥i or (l >> i) t' (trs !!! i) (default ∅ m'.(mrel)) 𝓥x ∧
             write_helper 𝓥x ow (l >> i) (t' + 1)%positive
               (default ∅ m'.(mrel)) m.(mrel) 𝓥i' ∧
@@ -1218,7 +1230,7 @@ Section wide_lifting.
       destruct (lookup_lt_is_Some_2 ms i) as [m Hm].
       { apply lookup_lt_Some in Ht. lia. }
       destruct (F i c b d'' t m Hc Hb Hd'' Ht Hm) as (? & ? & ? & ? & ? & ? & ? & ? & ? & ?
-        & ? & ? & ? & ? & ? & ? & SC).
+        & ? & ? & ? & ? & ? & ? & ? & SC).
       apply SC. by destruct (SCO I) as (_ & ?). }
     iMod ("HClose" with "Hσ") as "Hσ".
     iMod (time_interp_step with "Htime") as "Htime".
@@ -1240,10 +1252,11 @@ Section wide_lifting.
     destruct (lookup_lt_is_Some_2 ms i) as [m Hm].
     { apply lookup_lt_Some in Hc. lia. }
     destruct (F i c b _ t m Hc Hb Hd'' Ht Hm) as (t' & m' & 𝓥i & 𝓥x & 𝓥i' & -> & Hm' & Hv'
-      & Hfr & Hv & ADD & LEi & LEi' & RH & WH & SC & _).
-    exists tm, t', m', m, b, 𝓥i, 𝓥x, 𝓥i'. split_and!; [| |done..|].
+      & Hfr & Hv & ADD & LEi & LEi' & LST & RH & WH & SC & _).
+    exists tm, t', m', m, b, 𝓥i, 𝓥x, 𝓥i'. split_and!; [| |done..| |done|done|].
     - eapply AGc; [|done..]. intros ?? Hc'. by destruct (READY _ _ Hc') as (_ & _ & ?).
     - lia.
+    - intros ?. apply LST. lia.
     - intros Hs. eapply strict_trans_r; [by apply view_sqsubseteq_write, SCI|].
       apply SC. left. by destruct (SCO Hs) as (? & _).
   Qed.

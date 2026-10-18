@@ -37,21 +37,29 @@ From iris.prelude Require Import options.
 #[local] Open Scope nat_scope.
 
 (** [fetch_add] and [fetch_sub] are each one instruction of the machine,
-    the update in place: it gives the value it read. [or] is the order of
-    its read and [ow] the order of its write. *)
-Notation fetch_add or ow l k := (Rmw PlusOp l%E k%E or ow) (only parsing).
-Notation fetch_sub or ow l k := (Rmw MinusOp l%E k%E or ow) (only parsing).
+    the update in place of the eight bytes of a [u64]: it gives the value
+    it read, and writes the low [64] bits of the result. [or] is the order
+    of its read and [ow] the order of its write. *)
+Notation fetch_add or ow l k := (RmwN 8 PlusOp l%E k%E or ow) (only parsing).
+Notation fetch_sub or ow l k := (RmwN 8 MinusOp l%E k%E or ow) (only parsing).
+
+(** A number below [256] is a [u64], and so is a number below [2 ^ 64],
+    as the type states it. *)
+Lemma u64_byte (z : Z) : (0 ≤ z < 256)%Z → (0 ≤ z < 2 ^ 64)%Z.
+Proof. rewrite (_ : (2 ^ 64 = 18446744073709551616)%Z); [lia|done]. Qed.
+Lemma in_width_u64 (z : Z) : (0 ≤ z < 2 ^ 64)%Z → in_width false 8 z.
+Proof. by rewrite /in_width (_ : (256 ^ 8 = 2 ^ 64)%Z). Qed.
 
 (** A load, a store, a compare-and-exchange and an update in place on an
     atomic cell are each one step of the machine, at every order. *)
-Lemma read_atomic o (l : loc) : Relaxed ⊑ o → Atomic (Read o #l).
-Proof. destruct o; [done|..]; rewrite /Atomic /=; eauto. Qed.
-Lemma write_atomic o (l : loc) (z : Z) : Relaxed ⊑ o → Atomic (Write o #l #z).
-Proof. destruct o; [done|..]; rewrite /Atomic /=; eauto. Qed.
-Lemma cas_atomic (l : loc) (e d : Z) orf or ow :
-  Atomic (CAS #l #e #d orf or ow).
+Lemma read_atomic o (l : loc) : Atomic (LoadN 8 o #l).
 Proof. rewrite /Atomic /=. eauto. Qed.
-Lemma rmw_atomic op (l : loc) (k : Z) or ow : Atomic (Rmw op #l #k or ow).
+Lemma write_atomic o (l : loc) (z : Z) : Atomic (StoreN 8 o #l #z).
+Proof. rewrite /Atomic /=. eauto. Qed.
+Lemma cas_atomic (l : loc) (e d : Z) orf or ow :
+  Atomic (CasN 8 #l #e #d orf or ow).
+Proof. rewrite /Atomic /=. eauto. Qed.
+Lemma rmw_atomic op (l : loc) (k : Z) or ow : Atomic (RmwN 8 op #l #k or ow).
 Proof. rewrite /Atomic /=. eauto. Qed.
 
 Section shared.
@@ -95,7 +103,7 @@ Section shared.
       (P : vProp) (Q : name → cell_name → vProp) z lv b :
     (∀ n γ z, below (R n γ z) lv) → lv < b →
     (∀ n γ, P ∗ stake n (DfracOwn 1) ⊢ |==> interp mask (R n γ z) ∗ Q n γ) →
-    access int l (Init z) 1 -∗ P -∗ mask Shared b ==∗
+    access u64 l (Init z) 1 -∗ P -∗ mask Shared b ==∗
     ∃ n γ, ⌜fam n = Shared ∧ level n = lv⌝ ∗
       invariant n (shared_inside l γ rule (R n γ)) ∗ Q n γ ∗ aseen l γ 1 ∗
       (if decide (rule z = Held) then ∃ t, turn l γ t else True) ∗
@@ -127,7 +135,7 @@ Section shared.
     fam n = Shared → level n < b → ↑histN ⊆ E →
     ⎡hist_inv⎤ -∗ invariant n (shared_inside l γ rule R) -∗
     stake n (DfracOwn 1) -∗ aseen l γ 1 -∗ mask Shared b ={E}=∗
-    ∃ z, access int l (Init z) 1 ∗ interp mask (R z) ∗ mask Shared b.
+    ∃ z, access u64 l (Init z) 1 ∗ interp mask (R z) ∗ mask Shared b.
   Proof.
     iIntros (Hn ??) "#Hinv #Hi Hs Hsh Hm".
     iDestruct (cancel_shared with "Hi Hs Hm") as "[Hc $]"; [done..|].
@@ -153,15 +161,16 @@ Section shared.
     invariant n (shared_inside l γ rule R) -∗ stake n dq -∗ aseen l γ q -∗
     Give -∗
     (∀ (z' : Z) t' V', stake n dq -∗ aseen l γ q -∗ wrote l γ t' z' V' -∗
+      ⌜(0 ≤ z' < 2 ^ 64)%Z⌝ -∗
       (if decide (AcqRel ⊑ o) then ⊒V' else ▽{tid} (⊒V')) -∗
       (if decide (rule z' = Final)
        then (if decide (AcqRel ⊑ o) then Get z' else ▽{tid} (Get z'))
        else Give) -∗ Φ #z') -∗
-    vlwp tid ⊤ (Read o #l) Φ.
+    vlwp tid ⊤ (LoadN 8 o #l) Φ.
   Proof.
     iIntros (Hn Ho Hstep) "#Hi Hs Hsh Hg HΦ".
     iDestruct (monPred_in_intro True%I with "[//]") as (V0) "[#HV0 _]".
-    pose proof (read_atomic o l Ho).
+    pose proof (read_atomic o l).
     iApply (vlwp_atomic _ _ _ _ (S (level n))); [done|done|]. iIntros "Hm".
     iDestruct (open_shared with "Hi Hs Hm") as "(Hc & Ho & Hs & Hm)";
       [done|lia|].
@@ -171,6 +180,7 @@ Section shared.
     iIntros "!>" (z' t' V' V'') "(Hcell & #HV'' & Hsh & _ & #Hw & Hacq)".
     iDestruct (view_at_elim with "HV'' Hsh") as "Hsh".
     iDestruct (cell_wrote with "Hcell Hw") as %(Hle & Heq & Hfin).
+    iDestruct (cell_wrote_range with "Hcell Hw") as %Hz'.
     iAssert (if decide (AcqRel ⊑ o) then ⊒V' else ▽{tid} (⊒V'))%I
       with "[Hacq]" as "#Hsaw".
     { destruct (decide (AcqRel ⊑ o)); [|done]. iDestruct "Hacq" as %HV'.
@@ -183,22 +193,24 @@ Section shared.
       iDestruct (close_shared _ (shared_inside l γ rule R)
                    with "[Hcell HR] Ho Hm") as "Hm"; [done| |].
       { iApply shared_inside_interp. iExists z, _, V. iFrame. }
-      iModIntro. iFrame "Hm". iApply ("HΦ" with "Hs Hsh Hw Hsaw"). rewrite (decide_True _ _ Hf).
+      iModIntro. iFrame "Hm". iApply ("HΦ" with "Hs Hsh Hw [//] Hsaw").
+      rewrite (decide_True _ _ Hf).
       destruct (decide (AcqRel ⊑ o)).
       + iApply (view_at_elim with "Hsaw Hget").
       + iApply (acq_at_intro with "Hsaw Hget").
     - iDestruct (close_shared _ (shared_inside l γ rule R)
                    with "[Hcell HR] Ho Hm") as "Hm"; [done| |].
       { iApply shared_inside_interp. iExists z, _, V. iFrame. }
-      iModIntro. iFrame "Hm". iApply ("HΦ" with "Hs Hsh Hw Hsaw"). rewrite (decide_False _ _ Hf). iExact "Hg".
+      iModIntro. iFrame "Hm". iApply ("HΦ" with "Hs Hsh Hw [//] Hsaw").
+      rewrite (decide_False _ _ Hf). iExact "Hg".
   Qed.
 
   (** ** [store] *)
 
-  (** A store by the holder of the [Turn]. It puts [R z'] in the place of
-      what the old value guarded, which is dropped. *)
+  (** A store of a [u64] by the holder of the [Turn]. It puts [R z'] in the
+      place of what the old value guarded, which is dropped. *)
   Lemma shared_store n l γ rule R dq q o (z' : Z) t tid (Give Get : vProp) Φ :
-    fam n = Shared → Relaxed ⊑ o →
+    fam n = Shared → Relaxed ⊑ o → (0 ≤ z' < 2 ^ 64)%Z →
     (Give ∗ stake n dq ∗
        (if decide (AcqRel ⊑ o) then aseen l γ q else True) ⊢ |==>
       interp mask (R z') ∗ Get) →
@@ -209,16 +221,16 @@ Section shared.
       (if decide (AcqRel ⊑ o) then True else aseen l γ q) -∗
       (if decide (rule z' = Held) then ∃ t', turn l γ t' else True) -∗
       Φ #☠) -∗
-    vlwp tid ⊤ (Write o #l #z') Φ.
+    vlwp tid ⊤ (StoreN 8 o #l #z') Φ.
   Proof.
-    iIntros (Hn Ho Hstep) "#Hi Hs Hsh Ht Hg HΦ".
+    iIntros (Hn Ho Hz' Hstep) "#Hi Hs Hsh Ht Hg HΦ".
     iAssert (∀ Vg V0 Vrel,
       ⌜if decide (AcqRel ⊑ o) then Vg ⊑ V0 else Vg ⊑ Vrel⌝ -∗
       @{Vg} Give -∗ ⊒V0 -∗
       (if decide (AcqRel ⊑ o) then True else △{tid} (⊒Vrel)) -∗
-      vlwp tid ⊤ (Write o #l #z') Φ)%I with "[Hs Hsh Ht HΦ]" as "Hcore".
+      vlwp tid ⊤ (StoreN 8 o #l #z') Φ)%I with "[Hs Hsh Ht HΦ]" as "Hcore".
     { iIntros (Vg V0 Vrel HVg) "Hg #HV0 Hrel".
-      pose proof (write_atomic o l z' Ho).
+      pose proof (write_atomic o l z').
       iApply (vlwp_atomic _ _ _ _ (S (level n))); [done|done|]. iIntros "Hm".
       iDestruct (open_shared with "Hi Hs Hm") as "(Hc & Ho & Hs & Hm)";
         [done|lia|].
@@ -268,7 +280,7 @@ Section shared.
       of the value it was given. *)
   Lemma shared_cas n l γ rule R dq q orf or ow e d tid (Give Get : vProp) Φ :
     fam n = Shared → Relaxed ⊑ orf → Relaxed ⊑ or → Relaxed ⊑ ow →
-    rule e = Open →
+    rule e = Open → (0 ≤ d < 2 ^ 64)%Z →
     (interp mask (R e) ∗ Give ∗ stake n dq ∗
        (if decide (AcqRel ⊑ ow) then aseen l γ q else True) ⊢ |==>
       interp mask (R d) ∗ Get) →
@@ -285,9 +297,9 @@ Section shared.
          ∃ t' V', wrote l γ t' z' V' ∗
            (if decide (AcqRel ⊑ orf) then ⊒V' else ▽{tid} (⊒V'))) -∗
       Φ #z') -∗
-    vlwp tid ⊤ (CAS #l #e #d orf or ow) Φ.
+    vlwp tid ⊤ (CasN 8 #l #e #d orf or ow) Φ.
   Proof.
-    iIntros (Hn ??? He Hstep) "#Hi Hs Hsh Hg HΦ".
+    iIntros (Hn ??? He Hd Hstep) "#Hi Hs Hsh Hg HΦ".
     iAssert (∀ Vg V0 Vrel,
       ⌜if decide (AcqRel ⊑ ow) then Vg ⊑ V0 else Vg ⊑ Vrel⌝ -∗
       @{Vg} Give -∗ ⊒V0 -∗
@@ -302,7 +314,7 @@ Section shared.
            ∃ t' V', wrote l γ t' z' V' ∗
              (if decide (AcqRel ⊑ orf) then ⊒V' else ▽{tid} (⊒V'))) -∗
         Φ #z') -∗
-      vlwp tid ⊤ (CAS #l #e #d orf or ow) Φ)%I with "[Hs Hsh]" as "Hcore".
+      vlwp tid ⊤ (CasN 8 #l #e #d orf or ow) Φ)%I with "[Hs Hsh]" as "Hcore".
     { iIntros (Vg V0 Vrel HVg) "Hg #HV0 Hrel HΦ".
       pose proof (cas_atomic l e d orf or ow).
       iApply (vlwp_atomic _ _ _ _ (S (level n))); [done|done|]. iIntros "Hm".
@@ -368,8 +380,8 @@ Section shared.
   (** An update in place on a cell whose every value is [Open]: one
       instruction, with the invariant open across it. It read the last
       write, so the step of the proof is run on what the value of the cell
-      guarded, at the view of the new write. It gives the value that was
-      there. *)
+      guarded, at the view of the new write. The cell then holds the low
+      [64] bits of the result. It gives the value that was there. *)
   Lemma shared_rmw n l γ rule R dq q op or ow k tid (Give : vProp)
       (Get : Z → vProp) Φ :
     fam n = Shared → Relaxed ⊑ or → Relaxed ⊑ ow → (∀ z, rule z = Open) →
@@ -377,20 +389,20 @@ Section shared.
     (∀ z zn, rmw_eval op z k = Some zn →
       interp mask (R z) ∗ Give ∗ stake n dq ∗
         (if decide (AcqRel ⊑ ow) then aseen l γ q else True) ⊢ |==>
-      interp mask (R zn) ∗ Get z) →
+      interp mask (R (zn `mod` 2 ^ 64)%Z) ∗ Get z) →
     invariant n (shared_inside l γ rule R) -∗ stake n dq -∗ aseen l γ q -∗
     (if decide (AcqRel ⊑ ow) then Give else △{tid} Give) -∗
     (∀ z : Z,
       (if decide (AcqRel ⊑ or) then Get z else ▽{tid} (Get z)) -∗
       (if decide (AcqRel ⊑ ow) then True else aseen l γ q) -∗ Φ #z) -∗
-    vlwp tid ⊤ (Rmw op #l #k or ow) Φ.
+    vlwp tid ⊤ (RmwN 8 op #l #k or ow) Φ.
   Proof.
     iIntros (Hn ?? Hrule Hop Hstep) "#Hi Hs Hsh Hg HΦ".
     iAssert (∀ Vg V0 Vrel,
       ⌜if decide (AcqRel ⊑ ow) then Vg ⊑ V0 else Vg ⊑ Vrel⌝ -∗
       @{Vg} Give -∗ ⊒V0 -∗
       (if decide (AcqRel ⊑ ow) then True else △{tid} (⊒Vrel)) -∗
-      vlwp tid ⊤ (Rmw op #l #k or ow) Φ)%I with "[Hs Hsh HΦ]" as "Hcore".
+      vlwp tid ⊤ (RmwN 8 op #l #k or ow) Φ)%I with "[Hs Hsh HΦ]" as "Hcore".
     { iIntros (Vg V0 Vrel HVg) "Hg #HV0 Hrel".
       pose proof (rmw_atomic op l k or ow).
       iApply (vlwp_atomic _ _ _ _ (S (level n))); [done|done|]. iIntros "Hm".
@@ -420,7 +432,7 @@ Section shared.
       rewrite view_at_sep. iDestruct "HRG" as "[HR Hget]".
       iDestruct (close_shared _ (shared_inside l γ rule R)
                    with "[Hcell HR] Ho Hm") as "Hm"; [done| |].
-      { iApply shared_inside_interp. iExists zn, _, Vw. iFrame. }
+      { iApply shared_inside_interp. iExists (zn `mod` 2 ^ 64)%Z, _, Vw. iFrame. }
       iModIntro. iFrame "Hm". iApply ("HΦ" with "[Hget Hacq] Hout").
       destruct (decide (AcqRel ⊑ or)).
       - iDestruct "Hacq" as %HVw'. iApply (view_at_elim with "[] Hget").
@@ -440,7 +452,7 @@ Section shared.
     fam n = Shared → Relaxed ⊑ or → Relaxed ⊑ ow → (∀ z, rule z = Open) →
     (∀ z, interp mask (R z) ∗ Give ∗ stake n dq ∗
         (if decide (AcqRel ⊑ ow) then aseen l γ q else True) ⊢ |==>
-      interp mask (R (z + k)%Z) ∗ Get z) →
+      interp mask (R ((z + k) `mod` 2 ^ 64)%Z) ∗ Get z) →
     invariant n (shared_inside l γ rule R) -∗ stake n dq -∗ aseen l γ q -∗
     (if decide (AcqRel ⊑ ow) then Give else △{tid} Give) -∗
     (∀ z : Z,
@@ -461,7 +473,7 @@ Section shared.
     fam n = Shared → Relaxed ⊑ or → Relaxed ⊑ ow → (∀ z, rule z = Open) →
     (∀ z, interp mask (R z) ∗ Give ∗ stake n dq ∗
         (if decide (AcqRel ⊑ ow) then aseen l γ q else True) ⊢ |==>
-      interp mask (R (z - k)%Z) ∗ Get z) →
+      interp mask (R ((z - k) `mod` 2 ^ 64)%Z) ∗ Get z) →
     invariant n (shared_inside l γ rule R) -∗ stake n dq -∗ aseen l γ q -∗
     (if decide (AcqRel ⊑ ow) then Give else △{tid} Give) -∗
     (∀ z : Z,
