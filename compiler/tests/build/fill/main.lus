@@ -1,0 +1,40 @@
+// `[e; n]` written into a cell is a loop of `n` stores of `e`, and `memset`
+// where the bytes of `e` are one (lang.md 5). So an array of more leaves
+// than a value holds is filled where it stands: `rows` has 4800.
+
+(Host, puts) = std.effects;
+
+Eight = type { Eight(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64) };
+
+// Each check is a function of its own: what one reads is no state of
+// another.
+words = function (host: Host) -> (host) {
+    // Seven is not one byte repeated: a loop.
+    sevens: Array(u64, 3000) = [7; 3000];
+    match sevens[2999] == 7 { .Yes { puts(text = "the last of 3000 words is 7"); } .No { puts(text = "the words are wrong"); } };
+};
+
+zeros = function (host: Host) -> (host) {
+    // Zero is: `memset`.
+    zero: Array(u64, 2000) = [0; 2000];
+    match zero[1234] == 0 { .Yes { puts(text = "2000 words are 0"); } .No { puts(text = "the zeros are wrong"); } };
+};
+
+halves = function (host: Host) -> (host) {
+    // 257 is the byte 1 twice.
+    ones: Array(u16, 40) = [257; 40];
+    match ones[39] == 257 { .Yes { puts(text = "40 halves are 257"); } .No { puts(text = "the halves are wrong"); } };
+};
+
+records = function (host: Host) -> (host) {
+    rows: Array(Eight, 600) = [.Eight(a = 1, b = 2, c = 3, d = 4, e = 5, f = 6, g = 7, h = 8); 600];
+    .Eight(h) = rows[599];
+    match h == 8 { .Yes { puts(text = "the last of 600 records ends in 8"); } .No { puts(text = "the records are wrong"); } };
+};
+
+main = function (host: Host) -> (host) {
+    words();
+    zeros();
+    halves();
+    records();
+};

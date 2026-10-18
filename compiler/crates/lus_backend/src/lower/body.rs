@@ -116,7 +116,7 @@ use crate::rir::{
 mod constant;
 pub(super) mod memory;
 
-use memory::{LeafPaths, SlotPlan};
+use memory::{LeafPaths, Repeat, SlotPlan};
 
 /// Lowers every instance that a runtime position reaches from `main`, and
 /// from each of `roots`, each once, into one program. Every instance that
@@ -509,6 +509,9 @@ struct Walk<'b> {
     /// leaf of the cell, the block the load stands in, and how many
     /// instructions that block had once the load was written.
     read_back: BTreeMap<ValueId, (ValueId, usize, BlockId, usize)>,
+    /// The levels bound to `[e; n]` that a write fills a cell with by a
+    /// loop (`lang.md` 5), by level.
+    repeats: BTreeMap<u32, Repeat>,
 }
 
 impl<'b> Walk<'b> {
@@ -543,6 +546,7 @@ impl<'b> Walk<'b> {
             cycle,
             backs: Vec::new(),
             read_back: BTreeMap::new(),
+            repeats: BTreeMap::new(),
         };
         let (entry, values) = walk.new_block(params, origin)?;
         walk.resume(entry, origin)?;
@@ -553,6 +557,7 @@ impl<'b> Walk<'b> {
     /// a cell is given it.
     fn bind(&mut self, level: Lvl, leaves: Option<Vec<ValueId>>) {
         self.slots.remove(&level.0);
+        self.repeats.remove(&level.0);
         let at = level.0 as usize;
         if self.env.len() <= at {
             self.env.resize(at.saturating_add(1), None);
@@ -2021,6 +2026,9 @@ impl<'a> Lowering<'a> {
             _ if presence == Some(Presence::Empty) => Ok(Vec::new()),
             // A token is nothing, wherever it is named (`lang.md` 5).
             _ if self.scope.tracked(level) => Ok(Vec::new()),
+            // `[e; n]` of more leaves than a value holds is written into a
+            // cell, and is read nowhere else.
+            _ if w.repeats.contains_key(&level.0) => Err(LowerError::TooDeep { origin }),
             _ => Err(internal(origin, "a variable whose leaves are not known")),
         }
     }
@@ -2618,6 +2626,11 @@ impl<'a> Lowering<'a> {
             args: &extern_args,
             result: &result,
         };
+        if self.externs.is_write(global)
+            && let Some(done) = self.write_repeat(w, &call, args, &presences, origin, tail, rec)?
+        {
+            return Ok(done);
+        }
         // What the call asks of the program is made before its arguments
         // are lowered, and its instructions are written after them.
         let plan = self
@@ -2638,6 +2651,72 @@ impl<'a> Lowering<'a> {
         }
         w.block = Some(done.block);
         self.finish_value(w, tail, done.leaves, origin)
+    }
+
+    /// A write into a cell of `[e; n]`, a name bound to one or the term
+    /// itself, as a loop of stores or `memset` (`lang.md` 5). `None` when
+    /// the value written is no such repeat, with nothing lowered.
+    #[allow(clippy::too_many_arguments)]
+    fn write_repeat(
+        &mut self,
+        w: &mut Walk<'_>,
+        call: &ExternCall<'_>,
+        args: Range<TermId>,
+        presences: &[Presence],
+        origin: Origin,
+        tail: Tail,
+        rec: u32,
+    ) -> Result<Option<Vec<ValueId>>, LowerError> {
+        let terms = self.cx.store().terms(args).to_vec();
+        // The address is the first operand and the value the last.
+        let operands: Vec<usize> = presences
+            .iter()
+            .enumerate()
+            .filter(|(_, presence)| **presence == Presence::Leaves)
+            .map(|(index, _)| index)
+            .collect();
+        let (Some(&address), Some(&value), 2) = (operands.first(), operands.last(), operands.len())
+        else {
+            return Ok(None);
+        };
+        let (Some(&address), Some(&value)) = (terms.get(address), terms.get(value)) else {
+            return Ok(None);
+        };
+        let named = match self.cx.store().term(value) {
+            Some(Term::Var(ix)) => Lvl::of_index(self.scope.depth(), ix)
+                .and_then(|level| w.repeats.get(&level.0).cloned()),
+            _ => None,
+        };
+        if named.is_none() && self.loop_repeat(value, origin)?.is_none() {
+            return Ok(None);
+        }
+        let base = self.lower(w, address, Tail::No, rec)?;
+        if !w.live {
+            return Ok(Some(Vec::new()));
+        }
+        let base = base
+            .first()
+            .copied()
+            .filter(|_| base.len() == 1)
+            .ok_or_else(|| internal(origin, "a cell whose address is not one leaf"))?;
+        let repeat = match named {
+            Some(repeat) => repeat,
+            None => match self.repeat_of(w, value, origin, rec)? {
+                Some(repeat) => repeat,
+                // The element ended the block: nothing after it runs.
+                None => return Ok(Some(Vec::new())),
+            },
+        };
+        let fill = self.externs.fill(
+            self.cx,
+            self.levels,
+            self.names,
+            w.leaves,
+            call,
+            repeat.is_bytes(),
+        )?;
+        self.fill(w, base, &repeat, fill, origin)?;
+        self.finish_value(w, tail, Vec::new(), origin).map(Some)
     }
 
     /// The arguments of a call, each by what its binder is: an erased one is
@@ -3131,13 +3210,24 @@ impl<'a> Lowering<'a> {
             let_presence(self.cx, self.levels, self.info, &self.scope, id, &ty)?;
         let new = binds_a_new_value(self.cx, self.scope.locals(), data.value, 0)
             .map_err(|error| core_error(origin, error))?;
-        let leaves = match presence {
-            Presence::Erased => None,
-            Presence::Empty => {
+        // `[e; n]` bound to a name is kept as its element, so that a write
+        // of the name into a cell is a loop of stores; its leaves stand too
+        // where a value holds them.
+        let repeat = match presence {
+            Presence::Leaves => self.repeat_of(w, data.value, origin, rec)?,
+            _ => None,
+        };
+        if !w.live {
+            return Ok(Vec::new());
+        }
+        let leaves = match (presence, &repeat) {
+            (Presence::Erased, _) => None,
+            (Presence::Empty, _) => {
                 self.lower(w, data.value, Tail::No, rec)?;
                 Some(Vec::new())
             }
-            Presence::Leaves => Some(self.lower(w, data.value, Tail::No, rec)?),
+            (Presence::Leaves, Some(repeat)) => repeat.leaves(),
+            (Presence::Leaves, None) => Some(self.lower(w, data.value, Tail::No, rec)?),
         };
         if !w.live {
             return Ok(Vec::new());
@@ -3159,6 +3249,9 @@ impl<'a> Lowering<'a> {
         self.origins.insert(level.0, origin);
         self.binder_names.insert(level.0, data.name);
         w.bind(level, leaves);
+        if let Some(repeat) = repeat {
+            w.repeats.insert(level.0, repeat);
+        }
         let body = self.lower(w, data.body, tail, rec);
         self.scope.truncate(len);
         body

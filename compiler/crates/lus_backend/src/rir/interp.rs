@@ -864,6 +864,7 @@ enum Known {
     Free,
     Memmove,
     Memcpy,
+    Memset,
     Puts,
     Putchar,
     Exit,
@@ -888,6 +889,7 @@ impl Known {
             "free" => Known::Free,
             "memmove" => Known::Memmove,
             "memcpy" => Known::Memcpy,
+            "memset" => Known::Memset,
             "puts" => Known::Puts,
             "putchar" => Known::Putchar,
             "exit" => Known::Exit,
@@ -904,6 +906,10 @@ impl Known {
             Known::Free => (&[Param::Address], None),
             Known::Memmove | Known::Memcpy => (
                 &[Param::Address, Param::Address, Param::Word],
+                Some(CType::Leaf(Ty::Ptr)),
+            ),
+            Known::Memset => (
+                &[Param::Address, Param::Int, Param::Word],
                 Some(CType::Leaf(Ty::Ptr)),
             ),
             Known::Puts => (&[Param::Address], Some(CType::Int)),
@@ -1738,6 +1744,16 @@ impl<'a> Machine<'a> {
                     return Err(InterpError::Overlap { to, from, size });
                 }
                 self.memory.copy(to, from, size)?;
+                Value::Ptr(to)
+            }
+            Known::Memset => {
+                let (to, byte, size) = (arg(0)?, arg(1)?, arg(2)?);
+                if size > MEMORY_LIMIT {
+                    return Err(broken("a `memset` of more bytes than the memory holds"));
+                }
+                // C converts the `int` to an `unsigned char`.
+                let bytes = vec![byte as u8; usize::try_from(size).unwrap_or(usize::MAX)];
+                self.memory.write(to, &bytes)?;
                 Value::Ptr(to)
             }
             Known::Puts => {

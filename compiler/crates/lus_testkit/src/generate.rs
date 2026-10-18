@@ -1,16 +1,17 @@
 //! Whole programs written from a seed, for the differential test.
 //!
-//! A program is a `main` that calls one function for each case, with the
-//! inputs of the case as literals. A case calls functions of the shapes the
-//! backend lowers: the operators and the externs of the integers at every
-//! width and sign, their checked and wrapping forms, the three conversions, a
-//! `loop`, a cell written through its address and through a copy of it, an
-//! array read through its address in a loop, a record given back in place, a
-//! type of several constructors, a cell of the heap, a cell of static
-//! memory, a function value and a key. The generator computes what each call
-//! gives, and the case compares: it prints `case N` where a value differs.
-//! `main` prints `done` at its end. A program that runs right prints `done`
-//! alone, built with the facts of its proofs or without them, or interpreted.
+//! A program is a `main` that calls one function for each case, with the inputs
+//! of the case as literals. A case calls functions of the shapes the backend
+//! lowers: the operators and the externs of the integers at every width and
+//! sign, their checked and wrapping forms, the three conversions, a `loop`, a
+//! cell written through its address and through a copy of it, an array read
+//! through its address in a loop, a record given back in place, a type of
+//! several constructors, a cell of the heap, a cell of static memory, an array
+//! filled with `[e; n]`, a function value and a key. The generator computes
+//! what each call gives, and the case compares: it prints `case N` where a
+//! value differs. `main` prints `done` at its end. A program that runs right
+//! prints `done` alone, built with the facts of its proofs or without them, or
+//! interpreted.
 //!
 //! Every program is one the checker accepts. An operator that owes a proof
 //! stands under a test that gives it (`lang.md` 2.12), and an operation that
@@ -1081,7 +1082,7 @@ impl Writer {
     fn write_all(&mut self) {
         let ints = usize::try_from(self.rng.between(4, 7)).unwrap_or(4);
         let mut shapes: Vec<u8> = vec![0; ints];
-        shapes.extend([1, 2, 3, 4, 5, 6, 7, 8]);
+        shapes.extend([1, 2, 3, 4, 5, 6, 7, 8, 9]);
         if self.rng.chance(1, 2) {
             shapes.extend([1, 2]);
         }
@@ -1102,6 +1103,7 @@ impl Writer {
                 5 => self.variant_case(),
                 6 => self.heap_case(),
                 7 => tokens = Some(self.static_case()),
+                9 => self.fill_case(),
                 _ => {
                     self.apply_case();
                     self.key_case();
@@ -1735,6 +1737,37 @@ impl Writer {
         let cells = self.inputs(ty, &[value]);
         let got = format!("{apply}(f = {unary}, v = {})", cells[0]);
         self.compare(&got, ty, twice);
+    }
+
+    /// An array of the frame filled with `[e; n]`: a loop of stores, or
+    /// `memset` where `e` is a literal of one byte repeated (`lang.md` 5).
+    fn fill_case(&mut self) {
+        let ty = INTS[self.rng.index(INTS.len())];
+        let count = self.rng.between(17, 300);
+        let (item, value) = match self.rng.below(3) {
+            0 => {
+                let value = ty.value(&mut self.rng);
+                (self.inputs(ty, &[value]).join(""), value)
+            }
+            1 => {
+                // One byte below 128, in every byte of the type.
+                let byte = self.rng.between(0, 127);
+                let value = (1..ty.bits / 8).fold(byte, |word, _| (word << 8) | byte);
+                (value.to_string(), value)
+            }
+            _ => {
+                let value = ty.operand(&mut self.rng);
+                (value.to_string(), value)
+            }
+        };
+        let cells = self.fresh("cells");
+        let _ = writeln!(
+            self.main,
+            "    {cells}: Array({}, {count}) = [{item}; {count}];",
+            ty.name()
+        );
+        let at = self.rng.between(0, count - 1);
+        self.compare(&format!("{cells}[{at}]"), ty, value);
     }
 
     /// A key: the larger of two values by the order of their type, a call
