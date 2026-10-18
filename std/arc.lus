@@ -31,7 +31,7 @@
 // subtract at .Release, and on the last handle a fence at .Acquire and a free.
 
 ghost = std.ghost;
-(Name, Variable, Fits) = std.ghost;
+(Name, Variable, Admits) = std.ghost;
 memory = std.memory;
 (Ref, Part, part_sum, part_half, Access, Alloc, Shell, Heap) = std.memory;
 invariant = std.invariant;
@@ -298,9 +298,9 @@ together = function (
     handles: Nat,
     out: Part,
     q: Part,
-    fits: Fits(counts, .Pieces(.Held(.Total(handles, out)), .Units(0, q))),
+    fits: Admits(counts, .Pieces(.Held(.Total(handles, out)), .Units(0, q))),
 ) -> With(handles, out, q) {
-    .Fits(rest, holds) = fits;
+    .Admits(rest, holds) = fits;
     match rest {
         .Pieces(count, units) {
             match count {
