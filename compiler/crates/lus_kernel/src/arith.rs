@@ -2,8 +2,7 @@
 //! is translated into a problem of 3.1 by the kernel's own translation, and
 //! its certificate is run on the negation of the goal by the kernel's own
 //! checker of certificates; the goal `Empty` has no negation, and its
-//! certificate is run on the hypotheses alone. A `Lex` case owes what it
-//! says (2.8), a `NoSize` goal holds by the judgment of 3.3, a `Splits`
+//! certificate is run on the hypotheses alone. A `NoSize` goal holds by the judgment of 3.3, a `Splits`
 //! goal by the judgment of 3.7 and an `Objective` goal by the judgment of
 //! 3.8, and a goal on `depth` is one goal for each bound its type reaches
 //! (3.6).
@@ -20,7 +19,7 @@ use lus_core::arith::problem;
 use lus_core::arith::rational::Rational;
 use lus_core::ids::{DecidedId, GlobalId, Lvl, Origin, TermId};
 use lus_core::integer::Sign;
-use lus_core::store::{Evidence, LexCase};
+use lus_core::store::Evidence;
 
 use crate::reading::{Differs, From, Statement};
 use lus_decide::omega::{Decision, decide};
@@ -71,8 +70,8 @@ pub fn check_evidence_at(
 
 /// `evidence` for a hole of the closed `goal` that read `hypotheses`, with
 /// each certificate in it given the problem the kernel reads where that
-/// certificate is checked: the goal itself, or what a case of `Lex` or of a
-/// depth owes (`lang.md` 3.1). The checker writes its own reading beside
+/// certificate is checked: the goal itself, or what a case of a depth owes
+/// (`lang.md` 3.1). The checker writes its own reading beside
 /// each certificate; a test that builds evidence by hand writes this one.
 /// A certificate that came with a problem keeps it, and so does one the
 /// walk does not reach, past a refusal.
@@ -124,16 +123,6 @@ fn filled(
             }
             Evidence::Refuted(found)
         }
-        Evidence::Lex(case) => Evidence::Lex(Box::new(match *case {
-            LexCase::First(first) => LexCase::First(filled(first, readings)),
-            LexCase::Second { same, smaller } => {
-                let same = filled(same, readings);
-                LexCase::Second {
-                    same,
-                    smaller: filled(smaller, readings),
-                }
-            }
-        })),
         Evidence::Depth(cases) => Evidence::Depth(
             cases
                 .into_iter()
@@ -533,7 +522,6 @@ fn prove_goal(
                 Checked::TooDeep => Err(kernel.refuse(scope.at, Why::Limit)),
             }
         }
-        Evidence::Lex(case) => prove_lex(kernel, scope, goal, case),
         Evidence::NoSize => {
             let Some(of) = size::no_size_of(kernel, goal)? else {
                 return Err(refused);
@@ -652,52 +640,6 @@ fn prove_depth(
         prove(kernel, &under, &owed, case)?;
     }
     Ok(())
-}
-
-/// A `Lex(A, B, less_a, less_b, small, big)` goal: `lex_first` owes
-/// `less_a(small.first, big.first)`, and `lex_second` owes
-/// `Eq(A, small.first, big.first)` and `less_b(small.second, big.second)`
-/// (`lang.md` 2.8). What a case owes may be a `Lex` again.
-fn prove_lex(
-    kernel: &mut Kernel,
-    scope: &Scope,
-    goal: &Value,
-    case: &LexCase,
-) -> Result<(), Refusal> {
-    let at = scope.at;
-    let builtins = *kernel.signature.builtins();
-    let goal = whnf(kernel, goal)?;
-    let args = match goal.kind() {
-        ValueKind::TypeCon(id, args) if Some(*id) == builtins.lex => args.clone(),
-        _ => return Err(kernel.refuse(at, Why::Evidence)),
-    };
-    let [a, _, less_a, less_b, small, big] = args.as_slice() else {
-        return Err(kernel.refuse(at, Why::Evidence));
-    };
-    let small = whnf(kernel, small)?;
-    let big = whnf(kernel, big)?;
-    let small_first = eval::project(kernel, &small, 0, at)?;
-    let big_first = eval::project(kernel, &big, 0, at)?;
-    match case {
-        LexCase::First(evidence) => {
-            let owed = eval::apply(kernel, less_a, vec![small_first, big_first], at)?;
-            prove(kernel, scope, &owed, evidence)
-        }
-        LexCase::Second { same, smaller } => {
-            let Some(eq) = builtins.eq else {
-                return Err(kernel.refuse(at, Why::Evidence));
-            };
-            let equal = Value::new(ValueKind::TypeCon(
-                eq,
-                vec![a.clone(), small_first, big_first],
-            ));
-            prove(kernel, scope, &equal, same)?;
-            let small_second = eval::project(kernel, &small, 1, at)?;
-            let big_second = eval::project(kernel, &big, 1, at)?;
-            let owed = eval::apply(kernel, less_b, vec![small_second, big_second], at)?;
-            prove(kernel, scope, &owed, smaller)
-        }
-    }
 }
 
 // ---- linear terms -----------------------------------------------------------------

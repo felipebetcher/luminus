@@ -1951,7 +1951,8 @@ first counting more, are a fuel over pairs:
 `fuel = wf_lex(wf_nat, wf_nat, pair = (first = a, second = b))`, with
 `pair` by name since it occurs in the result. A call owes `Lex`, which is
 "`a` goes down, or `a` stays and `b` goes down", and a hole decides it as
-that. `wf_lex` in the prelude proves that pairs are accessible when both
+that: it is the constructor of the case that holds, `.LexFirst(_)` or
+`.LexSecond(_, _)`, with a decided hole for each field. `wf_lex` in the prelude proves that pairs are accessible when both
 parts are. More measures nest, a pair in the place of one.
 
 A written fuel on a `function` is a parameter with a default, so a call
@@ -4126,8 +4127,8 @@ what it reads and nothing else of the scope.
   ends names. The checker decides the goal under every hypothesis in scope,
   keeps those the certificate names, reads the problem again from them alone
   and holds the certificate of that reading. Evidence of more than one
-  certificate, of a `Lex` (section 2.8) or of a depth (3.6), holds the
-  hypotheses that any of them names, and each certificate is of its goal
+  certificate, of a depth (3.6), holds the hypotheses that any of them
+  names, and each certificate is of its goal
   under that whole list. A judgment that is read off a type, 3.3, 3.5, 3.7
   and 3.8, holds the facts of its own form that are in scope.
 - **The locals.** The term is closed. Its goal is a function type over
@@ -4164,7 +4165,11 @@ So is the same over `Int`, with its orders, and over `Part`: `Eq(p, q)`,
 to `Empty`, as any goal of function type is (section 3): `P` is a hypothesis,
 read where 3.1 reads its form and left unread where it does not, as any
 hypothesis in scope is, and the goal is `Empty` (below, "Numbering"). A `Lex`
-over these (section 2.8) is decided as its two cases. `Full(content)` is
+over these (section 2.8) is decided as its two cases, and its proof is a term:
+`.LexFirst` with the decided hole of the first measure going down, or
+`.LexSecond` with the decided holes of the first measure staying and of the
+second going down. Each hole holds its own hypotheses, and the constructor
+is checked as any term is. `Full(content)` is
 decided by the steps of the contents (below).
 
 A proposition is read by its head as written, before it is computed.

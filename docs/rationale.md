@@ -349,6 +349,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`Acc` over any order.** Lexicographic measures are a library, `Lex` and `wf_lex`, as in Coq and Lean, and a program's own order is one lemma of the same shape.
 
+**A decided `Lex` is its constructor.** The case that holds is written as `.LexFirst(_)` or `.LexSecond(_, _)`, each field a decided hole of 3.1 with its own hypotheses, so the kernel types the proof as any term and has no rule of its own for `Lex`. Rejected: a `Lex` evidence in the store that held the certificates of the case, which the kernel read by a procedure of its own, `prove_lex`, beside the one rule every other proof goes through. Rejected: one decided hole whose evidence names the case, which the kernel checked with a rule that took the goal apart and rebuilt what each case owes, and whose cases had to share one list of hypotheses.
+
 **"A piece" is defined by patterns, paths, transparent bindings and applied function fields.** It is what stops erased code from proving `Empty`, so it is exact: the syntactic guard of Coq without its special cases. What it rejects takes a fuel. The core keeps the function as written, because the backend needs it.
 
 ### 2.9 Modules and visibility
