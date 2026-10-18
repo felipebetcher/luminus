@@ -26,10 +26,8 @@ Two layers, and only the first is the language:
 
 The `extern` declarations are the trust boundary of a program. Everything
 else in the source is checked. Each `extern` of memory and of concurrency in
-the library is a lemma proved in the model, in `model/`, but for these, which
-have no lemma yet: the moves of `Own`, `prophecy.new`, `prophecy.resolve` and
-`prophecy.end` (section 4.9), `take_mask` and `give_mask` (section 4.8), and an access at
-`.Sequential` (section 4.10).
+the library is a lemma proved in the model, in `model/`, and `model/README.md`
+lists the pairs and says where a lemma states less than its `extern`.
 
 The checker is trusted too, and it is more than the rules of section 1. Its
 trusted parts are named here: closed `Nat` values computed in binary
