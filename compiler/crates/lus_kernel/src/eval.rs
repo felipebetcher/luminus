@@ -1181,7 +1181,8 @@ pub fn reducible(kernel: &Kernel, value: &Value) -> bool {
                 || (machine(kernel, *id).is_some() && matches!(spine.first(), Some(Elim::App(_))))
                 || (part_function(kernel, *id).is_some()
                     && matches!(spine.first(), Some(Elim::App(_))))
-                || (layout_function(kernel, *id) && matches!(spine.first(), Some(Elim::App(_))))
+                || (kernel.signature.builtins().layout == Some(*id)
+                    && matches!(spine.first(), Some(Elim::App(_))))
         }
         ValueKind::Fix(id, _, spine) => {
             kernel
@@ -1352,23 +1353,16 @@ enum Builtin {
 /// kernel.
 pub const MAX_POW2: u32 = 1 << 16;
 
-/// True of `size` and `align` of `memory.lus`.
-fn layout_function(kernel: &Kernel, id: GlobalId) -> bool {
-    let builtins = kernel.signature.builtins();
-    builtins.size == Some(id) || builtins.align == Some(id)
-}
-
-/// `size(T)` or `align(T)` of a closed type, as the number the layout of
-/// section 5 gives it (`lang.md` 2.10), with the rest of the spine run on
-/// the result. `None` when the global is neither, or the type is not closed
-/// or has no layout: the call is then stuck, since each is declared with no
-/// body.
+/// `layout(T)` of the prelude, as the value of `Layout` that section 5 gives
+/// `T` (`lang.md` 2.10), with the rest of the spine run on the result.
+/// `None` when the global is not `layout`, or the call is stuck: `layout` is
+/// declared with no body.
 fn layout_rule(
     kernel: &mut Kernel,
     id: GlobalId,
     spine: &[Elim],
 ) -> Result<Option<Value>, Refusal> {
-    if !layout_function(kernel, id) {
+    if kernel.signature.builtins().layout != Some(id) {
         return Ok(None);
     }
     let Some((Elim::App(args), rest)) = spine.split_first() else {
@@ -1377,20 +1371,10 @@ fn layout_rule(
     let [of] = args.as_slice() else {
         return Ok(None);
     };
-    let Some(layout) = crate::size::closed_layout(kernel, of)? else {
+    let Some(layout) = crate::size::layout_value(kernel, of)? else {
         return Ok(None);
     };
-    let number = match kernel.signature.builtins().size == Some(id) {
-        true => layout.size,
-        false => layout.align,
-    };
-    replay(
-        kernel,
-        Value::new(ValueKind::Nat(number)),
-        rest,
-        Origin::CHECKER,
-    )
-    .map(Some)
+    replay(kernel, layout, rest, Origin::CHECKER).map(Some)
 }
 
 /// Which literal rule computes a call of this global, if one does.
@@ -1587,6 +1571,15 @@ fn read_closed(kernel: &mut Kernel, value: &Value) -> Result<Option<BigUint>, Re
                 // definition, or a builtin on what is not closed. So the walk
                 // never reads the same call twice.
                 if matches!(unfolded.kind(), ValueKind::Global(..)) {
+                    return Ok(None);
+                }
+                unfolded
+            }
+            // A local function called, `self` of a definition among them, is
+            // read by what it computes to.
+            ValueKind::Fix(..) if reducible(kernel, &at) => {
+                let unfolded = whnf(kernel, &at)?;
+                if matches!(unfolded.kind(), ValueKind::Fix(..)) {
                     return Ok(None);
                 }
                 unfolded

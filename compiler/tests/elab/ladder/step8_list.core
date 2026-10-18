@@ -258,6 +258,21 @@ take_past = function (T: Type, list: List(T), n: Nat, past: Le(length(T, list), 
 drop_past erased : function (T: Type, list: List(T), n: Nat, item: T, past: Le(length(T, list), n)) -> Eq(List(T), drop(T, n, list), replicate(T, sub(length(T, list), n), item))
 roles drop_past(T implicit, list positional, n implicit, item positional, past positional)
 drop_past = function (T: Type, list: List(T), n: Nat, item: T, past: Le(length(T, list), n)) { match n as _ return Eq(List(T), drop(T, n, list), replicate(T, sub(length(T, list), n), item)) { Zero with (_: 0 Eq(Nat, n, Zero)) => match list as _'1 return Eq(List(T), drop(T, n, list), replicate(T, sub(length(T, list), n), item)) { Nil with (_'1: 0 Eq(List(T), list, Nil(T))) => Refl(List(T), drop(T, n, list)), Cons(_'1, _'2) with (_'3: 0 Eq(List(T), list, Cons(T, _'1, _'2))) => match past as _'4 return Eq(List(T), drop(T, n, list), replicate(T, sub(length(T, list), n), item)) { }, }, Succ(n1) with (_: 0 Eq(Nat, n, Succ(n1))) => match list as _'1 return Eq(List(T), drop(T, n, list), replicate(T, sub(length(T, list), n), item)) { Nil with (_'1: 0 Eq(List(T), list, Nil(T))) => Refl(List(T), drop(T, n, list)), Cons(_'1, tail) with (_'2: 0 Eq(List(T), list, Cons(T, _'1, tail))) => drop_past(T, tail, n1, item, le_pred_both(length(T, tail), n1, past)), }, }; }
+Scalar erased : Type
+Scalar = Scalar
+Field erased : function (L: Type) -> Type
+roles Field(L positional)
+Field = function (L: Type) { Field(L); }
+Layout erased : Type
+Layout = Layout
+extern layout erased : function (T: Type) -> Layout
+roles layout(T positional)
+size_of erased : function (layout: Layout) -> Nat
+roles size_of(layout positional)
+size_of = function (layout: Layout) { match layout as _ return Nat { Scalar(_, size, _'1) with (_'2: 0 Eq(Layout, layout, Scalar(_, size, _'1))) => size, Array(element, count) with (_: 0 Eq(Layout, layout, Array(element, count))) => mul(count, size_of(element)), Unaligned(inner) with (_: 0 Eq(Layout, layout, Unaligned(inner))) => size_of(inner), Record(_, size, _'1) with (_'2: 0 Eq(Layout, layout, Record(_, size, _'1))) => size, Tagged(_, _'1, size, _'2) with (_'3: 0 Eq(Layout, layout, Tagged(_, _'1, size, _'2))) => size, Untagged(_, size, _'1) with (_'2: 0 Eq(Layout, layout, Untagged(_, size, _'1))) => size, OneWord(_, _'1, _'2) with (_'3: 0 Eq(Layout, layout, OneWord(_, _'1, _'2))) => 8, }; }
+align_of erased : function (layout: Layout) -> Nat
+roles align_of(layout positional)
+align_of = function (layout: Layout) { match layout as _ return Nat { Scalar(_, _'1, align) with (_'2: 0 Eq(Layout, layout, Scalar(_, _'1, align))) => align, Array(element, _) with (_'1: 0 Eq(Layout, layout, Array(element, _))) => align_of(element), Unaligned(_) with (_'1: 0 Eq(Layout, layout, Unaligned(_))) => 1, Record(_, _'1, align) with (_'2: 0 Eq(Layout, layout, Record(_, _'1, align))) => align, Tagged(_, _'1, _'2, align) with (_'3: 0 Eq(Layout, layout, Tagged(_, _'1, _'2, align))) => align, Untagged(_, _'1, align) with (_'2: 0 Eq(Layout, layout, Untagged(_, _'1, align))) => align, OneWord(_, _'1, _'2) with (_'3: 0 Eq(Layout, layout, OneWord(_, _'1, _'2))) => 8, }; }
 extern Array : function (T: 1 Type, n: Nat) -> 1 Type
 roles Array(T positional, n positional)
 Content erased : function (T: Type) -> Type
@@ -378,6 +393,19 @@ roles Lex.LexFirst(smaller positional)
 roles Lex.LexSecond(same positional, smaller positional)
 roles List.Nil()
 roles List.Cons(head positional, tail positional)
+roles Scalar.Number(signed positional)
+roles Scalar.Byte()
+roles Scalar.Address()
+roles Scalar.Code()
+roles Field.At(offset positional, layout positional)
+roles Field.Erased()
+roles Layout.Scalar(kind positional, size positional, align positional)
+roles Layout.Array(element positional, count positional)
+roles Layout.Unaligned(inner positional)
+roles Layout.Record(fields positional, size positional, align positional)
+roles Layout.Tagged(ctors positional, start positional, size positional, align positional)
+roles Layout.Untagged(ctors positional, size positional, align positional)
+roles Layout.OneWord(empty positional, full positional, held positional)
 roles Content.Uninit()
 roles Content.Init(value positional)
 roles Full.Full(value implicit, filled positional)

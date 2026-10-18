@@ -224,6 +224,18 @@ pub fn class_of(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Class4, CoreE
     Ok(found.base)
 }
 
+/// Whether the former `id` at the arguments `args`, under `locals`, needs a
+/// tag (`lang.md` 3.3): it has more than one constructor whose result types
+/// may unify.
+pub fn needs_tag(
+    cx: &Cx,
+    locals: Locals<'_>,
+    id: TypeConId,
+    args: &[Value],
+) -> Result<bool, CoreError> {
+    Walk::new(cx, locals, None).needs_tag(id, args, 0)
+}
+
 /// A type that a sort does not hold, where a type of that sort is expected.
 #[derive(Clone, Debug)]
 pub struct Misfit {

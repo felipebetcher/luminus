@@ -11,7 +11,6 @@
 //! token that a write or a move gives back at the same address says nothing
 //! new of where it is placed.
 
-use lus_core::arith::layout::{Layout, layout};
 use lus_core::arith::rational::Rational;
 use lus_core::class::Class4;
 use lus_core::ids::Mark;
@@ -360,17 +359,9 @@ fn pending(ctx: &mut Ctx, origin: Origin, left: &[(Lvl, Vec<u32>)]) -> Elab<Opti
                 continue;
             };
             let (of, frozen) = match fact {
-                Fact::Placed => {
-                    // A fact of `placed` speaks of the size and the alignment
-                    // of the type. It is stated where both are read for
-                    // sure: as the numbers the layout gives, or as atoms
-                    // where the type has no layout.
-                    let builtins = *ctx.cx().signature().builtins();
-                    if layout(ctx.cx(), &builtins, cell)? == Layout::Unsure {
-                        continue;
-                    }
-                    (vec![cell.clone(), at.clone()], None)
-                }
+                // A fact of `placed` speaks of the size and the alignment of
+                // the type: the numbers they compute to, or atoms.
+                Fact::Placed => (vec![cell.clone(), at.clone()], None),
                 Fact::Bounded => {
                     // The whole access says nothing: 1 is at most 1.
                     if is_one(&part_forced) {

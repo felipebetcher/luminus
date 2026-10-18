@@ -49,9 +49,11 @@ memory and of proof that are built into it:
 - `Valid`, `depth`, `Splits` and `Objective`, judgments on a type, as
   `NoSize` is (3.3, 3.5, 3.6, 3.7, 3.8).
 
-Everything else about memory is an `extern`. What is trusted of bytes is the
-table of layouts, the order of bytes, what LLVM says of `load`, `store`,
-`memcpy` and `freeze`, and IEEE-754 (2.10).
+Everything else about memory is an `extern`. What is trusted of bytes is
+`layout` of the prelude, the layout of a type as data, which the checker
+computes by section 5 and the backend compares with its own (2.10, 5); the
+order of bytes; what LLVM says of `load`, `store`, `memcpy` and `freeze`; and
+IEEE-754 (2.10).
 
 A search that only proposes, such as the one that finds a certificate, an
 equality proof or a token, is not trusted: what it proposes is checked.
@@ -399,9 +401,12 @@ position that runs or is tracked is reported at the mention (LUS4002).
    is matched, and under `.Some` the index of `Holds` leaves `.Cons` alone.
    A value held `tracked` has no tag: `Option(Access(at, value))`
    held so is taken apart, in a function that runs, only where one
-   constructor is left. This rule is about a value that is not in the
-   program: a `match` on a value in the program is a jump on its tag and a
-   use of it, whatever its constructors (section 2.6).
+   constructor is left. A value in the program whose type has no tag is
+   taken apart the same way, only where at most one constructor fits: a
+   type of no size, and a type of several constructors whose indices leave
+   one at each instance (section 3.3), whose bytes tell no constructor
+   (section 5). Any other `match` on a value in the program is a jump on its
+   tag and a use of it, whatever its constructors (section 2.6).
 6. **An action is not a term.** A function type **takes or gives a value
    used once** when the function runs or is tracked and a binder or the
    result is declared of a type known to be used once (rule 2). A binder
@@ -2799,20 +2804,77 @@ pub array_eq = function (T: Type, n: Nat, a: 0 Array(T, n), b: 0 Array(T, n),
                          same: Eq(a, b, T = List(Content(T)))) -> Eq(a, b);
 ```
 
-**Size and alignment.** `size(T)` of `memory.lus` is the size of `T` in bytes
-by the layout of section 5, a `Nat`, and `align(T)` beside it is the alignment
-of `T` in bytes. Each is an erased function. At a closed `T` (section 3.1)
-whose layout section 5 states, each computes to its number, in conversion as
-in arithmetic: `size(u64)` is `8`, as `add(4, 4)` is. So `Array(Byte,
-size(u64))`, `Array(Byte, 8)` and `Array(Byte, size(Halves))`, with `Halves`
-a record of two `u32`, are one type, and no cast goes between them. At a `T`
-that is not closed the call is stuck: it is no number to conversion, and an
-atom to 3.1. `size(Ref(T))` with `T` a parameter is stuck too. A substitution
-that closes `T` lets it compute. A `size(T)` or an `align(T)` that the layout
-of `T` itself asks is stuck: a type that holds itself has no layout (section
-5). Both checkers compute the same layout from section 5. `Lt(0, size(T))`
-says that a cell of `T` has a size. `size(Array(T, n))` is above zero exactly when `n` and
-`size(T)` are, and 3.1 knows it for a `T` and an `n` that are not closed.
+**Layout.** `layout(T)` of the prelude is the layout section 5 gives `T`, as
+a value of the data type `Layout`:
+
+```
+pub Scalar = 0 type { pub Number(signed: Bool), pub Byte, pub Address, pub Code };
+pub Field = 0 type (L: Type) { pub At(offset: Nat, layout: L), pub Erased };
+pub Layout = 0 type {
+    pub Scalar(kind: Scalar, size: Nat, align: Nat),
+    pub Array(element: Self, count: Nat),
+    pub Unaligned(inner: Self),
+    pub Record(fields: List(Field(Self)), size: Nat, align: Nat),
+    pub Tagged(ctors: List(Self), start: Nat, size: Nat, align: Nat),
+    pub Untagged(ctors: List(Self), size: Nat, align: Nat),
+    pub OneWord(empty: Nat, full: Nat, held: Self),
+};
+pub extern layout: function (T: Type) -> Layout;
+```
+
+`layout` is declared with no body, and it is the one place where a type
+becomes data: no Luminus function reads the formers of a type (rule 3 of
+1.3). The checker computes it, in conversion, one former at a time:
+
+| `T` | `layout(T)` |
+|---|---|
+| `Integer(sign, width)`, of a closed sign and width | `.Scalar(.Number(signed), w, w)`, `w` the bytes of the width and `signed` whether the sign is `.Signed` |
+| `Byte` | `.Scalar(.Byte, 1, 1)` |
+| `Ref(T)`, `Thread(R)`, whatever their argument | `.Scalar(.Address, 8, 8)` |
+| a function type that runs | `.Scalar(.Code, 8, 8)` |
+| `Array(T, n)`, whatever `T` and `n` | `.Array(layout(T), n)` |
+| `Unaligned(T)`, whatever `T` | `.Unaligned(layout(T))` |
+| a type of class `0` or `tracked`, a type of no constructor, `Type` | `.Record(.Nil, 0, 1)`: no byte |
+| a tuple type, or a `type` of one constructor, that names no variable | `.Record` of its fields in the order they are declared: `.Erased` for one held at `0` or `tracked`, `.At(offset, layout)` for every other, with the size and the alignment of section 5 |
+| a `type` of several constructors that names no variable | `.Tagged`, `.OneWord` or `.Untagged`, each constructor a `.Record` (section 5) |
+
+A type names a variable in an argument, in a parameter of a `type`, in an
+element or a length, or in the type of a field of a tuple type, the fields
+before it standing as no variable. An index is erased and no layout reads
+it, so `layout(Pick(n))` of a `Pick` whose index leaves one constructor
+computes whatever `n` is. `layout` is stuck everywhere else: at a type
+variable, at an integer whose sign or width is not closed, at a tuple type
+or a `type` that names a variable, at a field whose layout is stuck, at
+`Str`, at a declared `* Type` or `1 Type` the table does not hold, and at a
+type asked inside its own layout, which holds itself (section 5).
+
+**Size and alignment.** `size(T)` and `align(T)` of `memory.lus` are the
+size of `T` in bytes, padding included, and its alignment, definitions over
+the layout:
+
+```
+pub size = function (T: Type) -> Nat { size_of(layout(T)) };
+pub align = function (T: Type) -> Nat { align_of(layout(T)) };
+```
+
+`size_of` and `align_of` of the prelude read the numbers of a layout: of an
+`.Array(element, count)` `mul(count, size_of(element))` and the alignment of
+the element, of an `.Unaligned(inner)` the size of `inner` and `1`, of a
+`.OneWord` `8` and `8`, and of every other the numbers it holds. So each
+computes to a number where the layout does, in conversion as in arithmetic:
+`size(u64)` is `8`, as `add(4, 4)` is, and `size(Ref(T))` is `8` whatever `T`
+is. `Array(Byte, size(u64))`, `Array(Byte, 8)` and `Array(Byte,
+size(Halves))`, with `Halves` a record of two `u32`, are one type, and no
+cast goes between them. Where the layout of `T` is stuck the call is stuck:
+it is no number to conversion, and an atom to 3.1. A substitution that
+closes `T` lets it compute. `Lt(0, size(T))` says that a cell of `T` has a
+size. `size(Array(T, n))` is above zero exactly when `n` and `size(T)` are,
+and 3.1 knows it for a `T` and an `n` that are not closed.
+
+The checker computes a layout from the rules of section 5, and the backend
+lays out every type by its own code. Where it compiles a type whose
+`layout` computes, it compares the two, and refuses to build on a
+difference (section 5).
 
 **Parts.** `Part` is the positive rationals, a declared type of class `0`.
 Where a `Part` is expected, `1` and `m/n` with two numbers that are not zero
@@ -2998,7 +3060,7 @@ byte of an address.
   as the bytes it was given: `long`. The lemma `numbers_len` says that
   `numbers(values)` is as long as `values`.
 - `Unaligned(T)`, with `T: * Type`, is `T` at alignment 1, for packed data: the
-  same bytes, at any address. It is of class `*`. The laws `unaligned_size`
+  same bytes, at any address. It is of class `*`. The lemmas `unaligned_size`
   and `unaligned_align` say that it has the size of `T` and the alignment 1,
   and the lemma `unaligned_at` that every address is aligned for it.
   `pack(item)`, with `item: T`, is that value as an `Unaligned(T)`, and
@@ -4114,6 +4176,11 @@ what it reads and nothing else of the scope.
   hypotheses that any of them names, and each certificate is of its goal
   under that whole list. A judgment that is read off a type, 3.3, 3.5, 3.7
   and 3.8, holds the facts of its own form that are in scope.
+- **The evidence** is a certificate of 3.1, one of the readings of a type
+  named above, or a term: a proof written with the lemmas of the library
+  over the goal's own terms, and computation where the data is closed.
+  Whoever checks a term types it against the goal under the locals, as any
+  term is typed.
 - **The locals.** The term is closed. Its goal is a function type over
   locals of the scope, and the term stands applied to those locals. They are
   the locals that the goal or a hypothesis it holds mentions, and the locals
@@ -4216,21 +4283,16 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   `Int` is the difference of two unknowns (below): an `int(x)` whose sign is
   not closed, an `int(x)` of a signed type whose width is not closed, an
   `int_mul` of two terms that are not literals, an
-  `int_op` whose `op` is not closed. `size(T)` and `align(T)` at a closed `T` are
-  the closed numbers the layouts of section 5 give, the numbers they
-  compute to in conversion, and atoms where `T` is
-  not closed (section 2.10). A type is closed when it names no local as
-  it is written: in an argument, in the element or the length of an array,
-  or in the type of a field of a tuple type. So `(low: u8, high: u64)` is
-  closed inside any function, and `Ref(T)` is not where `T` is a parameter.
-  Every closed type that section 5 gives a layout is read: a record, a
-  tuple, a type with a tag, the one-word shape, and what is nested in them.
-  Whoever checks a certificate computes the same
-  layout from the same section: `size(u64)` is `8` in every reading of a
-  problem. A `size(Array(T, n))` that is not closed is one unknown `s`, and
-  two guarded facts say that it is above zero exactly when `n` and `size(T)`
-  are (below, "The problem"). A `size(Array(T, n))` that is met twice is one
-  unknown, and its facts are stated once. Of `Part`, the
+  `int_op` whose `op` is not closed. `size(T)` and `align(T)` are read as
+  the numbers they compute to in conversion, where the layout of `T`
+  computes (section 2.10), and are atoms where it is stuck. So `(low: u8,
+  high: u64)` is 16 inside any function, `size(Ref(T))` is 8 where `T` is a
+  parameter, and `size(T)` is an atom. Whoever checks a certificate
+  computes the same layout: `size(u64)` is `8` in every reading of a
+  problem. A `size(Array(T, n))` that computes to no number is one unknown
+  `s`, and two guarded facts say that it is above zero exactly when `n` and
+  `size(T)` are (below, "The problem"). A `size(Array(T, n))` that is met
+  twice is one unknown, and its facts are stated once. Of `Part`, the
   literals, `part_sum`, `part_half`, and `part_of` with a literal on one side
   are interpreted. A `part_of` of two parts that are not literals is one
   unknown. Any other term of type `Part` is an atom, as the part of a token
@@ -4421,7 +4483,7 @@ A guarded fact is a guard `g` and a list of terms, and means: when `g >= 0`,
 every term of the list is at least zero. It exists over integers only: no term
 of it names an unknown of the rational sort. A truncated `sub(a, b)` is an
 unknown `d` with two guarded facts, `d = a - b` when `a >= b` and `d = 0` when
-`a < b`. A `size(Array(T, n))` that is not closed is an unknown `s` with two
+`a < b`. A `size(Array(T, n))` that computes to no number is an unknown `s` with two
 guarded facts, with `e` the term of `size(T)` and `n` the term of the length:
 the first has the guard `s - 1` and the terms `n - 1` and `e - 1`, so an
 array of some size has a cell and its cell has a size; the second has the
@@ -8032,8 +8094,10 @@ definition and every tracked function. After that:
   alignment divides, and the size is rounded up to the largest alignment, as
   the C compiler of the target does. A type with one constructor has no tag;
   `Dec` is one tag; a tuple is its fields in the program, in order. A field
-  held at `0` or `tracked` and a field of no size (section 3.3) have no
-  representation. A `Ref(T)` is one word whatever `T` is, the address of a
+  held at `0` or `tracked` has no representation, and a field of no size
+  (section 3.3) takes no byte at alignment 1, so it moves no other field. A
+  type of class `0` or `tracked` has no byte, and neither has a type of no
+  constructor. A `Ref(T)` is one word whatever `T` is, the address of a
   cell, so a record may hold the address of its own type. An `Array(T, n)`
   is `n` times the layout of `T`, with the alignment of `T`. An
   `Integer(sign, width)` has as many bits as its width, whatever its sign,
@@ -8046,13 +8110,18 @@ definition and every tracked function. After that:
   has the size 0 and the alignment 1.
   `size(T)` of `memory.lus` is the size in bytes that this layout gives `T`,
   padding included (section 2.10);
-- a type of two constructors, one with no field in the program and one whose
-  one leaf in the program is a `Ref`, is one word: the address, and zero for
-  the constructor with none. `Option(Ref(T))` and `Option((at: Ref(T),
-  access: Access(at, .Uninit), alloc: Alloc(at)))` are one word, and a
-  `match` on one compares with zero. A `Ref` is never zero: its number is
-  above zero and its cell ends below `2^64`, so no address computed inside
-  the cell wraps to zero (section 2.10);
+- a type of two constructors that needs a tag, one with no leaf in the
+  program and one whose one leaf in the program is an address, of a `Ref`
+  or of a `Thread`, is one word: the address, and zero for the constructor
+  with none. A leaf is a scalar the value is made of: a record has the
+  leaves of its fields, an array of one cell those of its cell, an
+  `Unaligned(T)` those of `T`, and what takes no byte has none.
+  `Option(Ref(T))` and `Option((at: Ref(T), access: Access(at, .Uninit),
+  alloc: Alloc(at)))` are one word, and a `match` on one compares with zero.
+  A `Ref` is never zero: its number is above zero and its cell ends below
+  `2^64`, so no address computed inside the cell wraps to zero (section
+  2.10). A `Thread` is the address of a block `malloc` gave, and `spawn`
+  gives `.Error` where it gave none;
 - every other type that needs a tag (section 3.3) has it as one word at
   offset 0 that holds the number of the constructor, its place in the
   declaration counted from 0. The fields in the program of each constructor
@@ -8116,6 +8185,13 @@ definition and every tracked function. After that:
   size of its own. No other declared type is in it. This is also what lets
   `cast` compile to its argument: `Family(from)` and `Family(to)` have the
   same layout, because a layout cannot depend on an erased value;
+- the backend lays out every type it compiles by its own code. Where
+  `layout` of the type computes (section 2.10), the two are compared: the
+  size, the alignment, the offset of each field in the program, which
+  constructor of a type of one word holds the address, and where the fields
+  start after a tag. A difference is a fault of the compiler (LUS9003), and
+  nothing is built: a proof would speak of another layout than the one that
+  runs;
 - `match` is a jump on the tag. A `match` on a key compiles to the branch
   taken, since the key is closed in the instance. A `match` that rule 5 of
   1.3 allows on a value that is not in the program compiles to its branch,
@@ -8361,7 +8437,7 @@ a program named like one of them, `app.memory`, is not the library: its
 
 | File | Contents |
 |---|---|
-| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`; `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Array`, `Content`, `Full`, `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the eleven lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `update_same` and `array_eq`. Every lemma has its proof. `std.prelude`, always in scope |
+| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`; `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Scalar`, `Field`, `Layout`, `layout`, `size_of`, `align_of` (section 2.10); `Array`, `Content`, `Full`, `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the eleven lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `update_same` and `array_eq`. Every lemma has its proof. `std.prelude`, always in scope |
 | `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `nat_bound`, `int_bound_low` and `int_bound_high`, and `nat_inj` and `int_inj`; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift` and `ShiftedRight`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap` (section 2.11). `std.machine`, always in scope |
 | `memory.lus` | `Ref`; `Part`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write`, `set` and their forms at an index, `read_at`, `move_out_at`, `write_at`, `set_at`; `array_len`, `size`, `align`, `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Host`, `Str`, `puts`, `exit`, `abort`, `open_heap`, `close_heap` |
@@ -8637,7 +8713,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. |
 | LUS9001 | this compiler cannot check this yet | What is not built. The row goes away when the compiler is complete. |
 | LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. The lowering stops at types nested 256 deep by value. |
-| LUS9003 | an error inside the compiler | The definition, and what the compiler found wrong in its own data. It is a defect of the compiler. A hole of 3.1 that passes the compiler's budget of work is refused under this code too, at 100,000,000 facts read over the integers or 10,000,000 over the rationals: it says nothing about the program. |
+| LUS9003 | an error inside the compiler | The definition, and what the compiler found wrong in its own data: a type whose layout the checker and the backend give apart is one (section 5). It is a defect of the compiler. A hole of 3.1 that passes the compiler's budget of work is refused under this code too, at 100,000,000 facts read over the integers or 10,000,000 over the rationals: it says nothing about the program. |
 | LUS9004 | retired | Was "`ref const` of this content has no emitter yet". `.ref` of a constant is the address of its value in read-only static data, whatever the value (section 2.15). |
 | LUS9005 | the evaluation of a `const` was cut short | The `const`, and the limit: 10,000,000 steps, 2,000 calls nested that are not in tail position, or 2^24 cells and elements in the checker's memory. |
 | LUS9006 | a goal or a request taken apart or built more than eight times | The goal of a read, and the pairs of indices whose equality was not decided, the last one being the ninth (section 3.1); or the request, and the scrutinees its address is stuck on; or the request, and the builds nested in it, when they are more than eight (section 4.6). Eight is a limit of the compiler; a lemma, a test that decides the indices, or a `match` on a scrutinee removes a split, and a constructor written at the call removes a build. A fact of two tokens that a goal reads and that the checker could not state in front of the statement, where it writes at most 64 moves, is under this code too. |

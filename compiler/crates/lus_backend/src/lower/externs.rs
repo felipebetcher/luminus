@@ -1348,6 +1348,10 @@ impl Ask<'_, '_> {
             LeafError::Core(_) => self.internal("the core refused a type an extern names"),
             LeafError::Build(_) => self.internal("the runtime IR refused the layout of a type"),
             LeafError::Internal(what) => self.internal(what),
+            LeafError::NotBuilt(what) => LowerError::NotBuilt {
+                origin: self.call.origin,
+                what,
+            },
             // A type deeper than the walk goes is a limit of the compiler
             // (`lang.md` section 8, LUS9002), not a defect of it.
             LeafError::TooDeep => LowerError::TooDeep {

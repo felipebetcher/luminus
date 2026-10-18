@@ -16,6 +16,7 @@ pub mod filled;
 pub mod ids;
 pub mod index_unify;
 pub mod integer;
+pub mod layout;
 pub mod level;
 pub mod library;
 pub mod meta;

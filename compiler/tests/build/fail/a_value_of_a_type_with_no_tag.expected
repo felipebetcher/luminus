@@ -1,0 +1,14 @@
+error[LUS9001]: this compiler cannot check this yet: a value of a type of several constructors that needs no tag
+  --> compiler/tests/build/fail/a_value_of_a_type_with_no_tag/main.lus:13:10
+   |
+13 | narrow = function (small: u32) -> Pick(.No) { .Narrow(small) };   //~ ERROR LUS9001
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = what: a value of a type of several constructors that needs no tag
+
+error[LUS9001]: this compiler cannot check this yet: a value of a type of several constructors that needs no tag
+  --> compiler/tests/build/fail/a_value_of_a_type_with_no_tag/main.lus:13:10
+   |
+13 | narrow = function (small: u32) -> Pick(.No) { .Narrow(small) };   //~ ERROR LUS9001
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = what: a value of a type of several constructors that needs no tag
+2 errors

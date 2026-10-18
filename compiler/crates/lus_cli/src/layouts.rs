@@ -1,0 +1,409 @@
+//! The layout the checker computes, held against the one the backend gives
+//! each type it compiles (`lang.md` section 5). A proof speaks of `layout`,
+//! and the program runs on the backend's layout, so a build goes on only
+//! where the two agree: the size, the alignment, the offset and the size of
+//! each leaf, and of a type of several constructors where its fields start
+//! and which constructor of one word holds the address.
+
+use lus_backend::layout::{Layouts, VariantLayout};
+use lus_backend::rir::{Lay, Program, Ty, VariantId};
+use lus_core::check::CheckInfo;
+use lus_core::ids::TermId;
+use lus_core::nat::BigUint;
+use lus_core::signature::Signature;
+use lus_core::store::TermStore;
+use lus_kernel::size::Laid;
+
+/// How many leaves of one type are compared. An array longer than that is
+/// compared by its numbers and its first leaves.
+const MOST: usize = 4096;
+
+/// The first of the types the backend laid out whose layout the kernel
+/// gives another way. A type at which `layout` is stuck is not compared:
+/// no proof reads a number of it.
+pub(crate) fn first_apart(
+    store: &TermStore,
+    signature: &Signature,
+    info: &CheckInfo,
+    program: &Program,
+    layouts: &Layouts,
+    laid: &[(TermId, Lay)],
+) -> Option<TermId> {
+    let terms: Vec<TermId> = laid.iter().map(|(term, _)| *term).collect();
+    let found = lus_kernel::layouts(store, signature, info, &terms);
+    laid.iter()
+        .zip(found)
+        .find(|((_, lay), found)| {
+            found
+                .as_ref()
+                .is_some_and(|found| !agree(found, lay, program, layouts))
+        })
+        .map(|((term, _), _)| *term)
+}
+
+/// Whether the kernel's layout of a type and what a place of it holds in the
+/// backend are one layout.
+pub(crate) fn agree(laid: &Laid, lay: &Lay, program: &Program, layouts: &Layouts) -> bool {
+    let Some(numbers) = layouts.of_lay(lay) else {
+        return false;
+    };
+    if !same_numbers(laid, numbers.size, numbers.align) {
+        return false;
+    }
+    let Some(theirs) = layouts.leaf_offsets(program, lay, MOST) else {
+        return false;
+    };
+    let mut ours = Vec::new();
+    leaves(laid, &BigUint::ZERO, &mut ours);
+    same_leaves(&ours, &theirs, program, layouts)
+}
+
+/// Whether a layout has this size and this alignment.
+fn same_numbers(laid: &Laid, size: u64, align: u64) -> bool {
+    let numbers = laid.numbers();
+    numbers.size == BigUint::from(size) && numbers.align == BigUint::from(align)
+}
+
+/// The leaves of a layout from `base` on, each with its offset: a scalar is
+/// one, a type of several constructors is one, and what takes no byte has
+/// none. No more than [`MOST`] are listed.
+fn leaves<'a>(laid: &'a Laid, base: &BigUint, out: &mut Vec<(BigUint, &'a Laid)>) {
+    if out.len() >= MOST || laid.numbers().size == BigUint::ZERO {
+        return;
+    }
+    match laid {
+        Laid::Array(element, count) => {
+            let size = element.numbers().size;
+            let mut at = base.clone();
+            let mut left = count.clone();
+            while left > BigUint::ZERO && out.len() < MOST {
+                leaves(element, &at, out);
+                at += &size;
+                left -= 1u32;
+            }
+        }
+        Laid::Unaligned(inner) => leaves(inner, base, out),
+        Laid::Record(fields, _) => {
+            for (offset, field) in fields.iter().flatten() {
+                leaves(field, &(base + offset), out);
+            }
+        }
+        Laid::Scalar(..) | Laid::Tagged(..) | Laid::Untagged(..) | Laid::OneWord { .. } => {
+            out.push((base.clone(), laid));
+        }
+    }
+}
+
+/// Whether the leaves of the kernel and of the backend sit at the same
+/// offsets with the same sizes, a type of several constructors laid out
+/// alike on both sides.
+fn same_leaves(
+    ours: &[(BigUint, &Laid)],
+    theirs: &[(u64, Ty)],
+    program: &Program,
+    layouts: &Layouts,
+) -> bool {
+    ours.len() == theirs.len()
+        && ours.iter().zip(theirs).all(|((offset, laid), (at, ty))| {
+            *offset == BigUint::from(*at)
+                && match (laid, ty) {
+                    (Laid::Scalar(..), Ty::Variant(_)) => false,
+                    (Laid::Scalar(..), scalar) => layouts
+                        .of_ty(*scalar)
+                        .is_some_and(|numbers| same_numbers(laid, numbers.size, numbers.align)),
+                    (_, Ty::Variant(id)) => variant(laid, *id, program, layouts),
+                    _ => false,
+                }
+        })
+}
+
+/// Whether the kernel's layout of a type of several constructors and the
+/// backend's variant are one layout.
+fn variant(laid: &Laid, id: VariantId, program: &Program, layouts: &Layouts) -> bool {
+    let (Some(def), Some(found)) = (program.variant(id), layouts.of_variant(id)) else {
+        return false;
+    };
+    if !same_numbers(laid, found.size, found.align) {
+        return false;
+    }
+    match laid {
+        Laid::OneWord { full, .. } => {
+            found.niche.and_then(|niche| usize::try_from(niche).ok()) == Some(*full)
+        }
+        Laid::Tagged(records, start, _) => {
+            found.niche.is_none()
+                && *start == BigUint::from(found.payload_offset)
+                && records.len() == def.ctors.len()
+                && records
+                    .iter()
+                    .zip(&def.ctors)
+                    .enumerate()
+                    .all(|(number, (record, ctor))| {
+                        let mut ours = Vec::new();
+                        leaves(record, &BigUint::ZERO, &mut ours);
+                        let theirs = payload(found, number, &ctor.fields);
+                        theirs.is_some_and(|theirs| same_leaves(&ours, &theirs, program, layouts))
+                    })
+        }
+        _ => false,
+    }
+}
+
+/// The leaves of one constructor of a variant, each with its offset from
+/// the start of the payload.
+fn payload(found: &VariantLayout, number: usize, fields: &[Ty]) -> Option<Vec<(u64, Ty)>> {
+    let offsets = &found.ctors.get(number)?.offsets;
+    (offsets.len() == fields.len()).then(|| {
+        offsets
+            .iter()
+            .copied()
+            .zip(fields.iter().copied())
+            .collect()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lus_backend::layout::Target;
+    use lus_backend::rir::CtorDef;
+    use lus_backend::rir::build::Builder;
+    use lus_kernel::size::{Layout, Scalar};
+
+    fn numbers(size: u32, align: u32) -> Layout {
+        Layout {
+            size: BigUint::from(size),
+            align: BigUint::from(align),
+        }
+    }
+
+    fn scalar(kind: Scalar, bytes: u32) -> Laid {
+        Laid::Scalar(kind, numbers(bytes, bytes))
+    }
+
+    fn at(offset: u32, laid: Laid) -> Option<(BigUint, Laid)> {
+        Some((BigUint::from(offset), laid))
+    }
+
+    /// A program of one struct `(u8, u64)`, and one variant of a tag, an
+    /// empty constructor and one of a `u32`, and one of an address beside
+    /// nothing.
+    fn program() -> (Program, Lay, Lay, Lay) {
+        let mut b = Builder::new();
+        let pair = b
+            .struct_layout("pair", &[Lay::Leaf(Ty::I8), Lay::Leaf(Ty::I64)])
+            .unwrap_or_else(|why| panic!("{why:?}"));
+        let ctor = |name: &str, fields: Vec<Ty>| CtorDef {
+            name: name.to_string(),
+            fields,
+        };
+        let tagged = b
+            .variant(
+                "tagged",
+                vec![ctor("none", vec![]), ctor("some", vec![Ty::I32])],
+            )
+            .unwrap_or_else(|why| panic!("{why:?}"));
+        let word = b
+            .variant(
+                "word",
+                vec![ctor("none", vec![]), ctor("some", vec![Ty::Ptr])],
+            )
+            .unwrap_or_else(|why| panic!("{why:?}"));
+        let program = b.finish().unwrap_or_else(|why| panic!("{why:?}"));
+        (
+            program,
+            Lay::Struct(pair),
+            Lay::Leaf(Ty::Variant(tagged)),
+            Lay::Leaf(Ty::Variant(word)),
+        )
+    }
+
+    #[test]
+    fn a_record_agrees_and_a_moved_offset_does_not() {
+        let (program, pair, _, _) = program();
+        let layouts =
+            Layouts::new(&program, Target::X8664Linux).unwrap_or_else(|why| panic!("{why}"));
+        let record = |second: u32| {
+            Laid::Record(
+                vec![
+                    at(0, scalar(Scalar::Number(false), 1)),
+                    None,
+                    at(second, scalar(Scalar::Number(false), 8)),
+                ],
+                numbers(16, 8),
+            )
+        };
+        assert!(agree(&record(8), &pair, &program, &layouts));
+        assert!(!agree(&record(4), &pair, &program, &layouts));
+        // Another size, or a scalar of another width at the same offset.
+        let bigger = Laid::Record(
+            vec![
+                at(0, scalar(Scalar::Number(false), 1)),
+                at(8, scalar(Scalar::Number(false), 8)),
+            ],
+            numbers(24, 8),
+        );
+        assert!(!agree(&bigger, &pair, &program, &layouts));
+        let narrow = Laid::Record(
+            vec![
+                at(0, scalar(Scalar::Number(false), 1)),
+                at(8, scalar(Scalar::Number(false), 4)),
+            ],
+            numbers(16, 8),
+        );
+        assert!(!agree(&narrow, &pair, &program, &layouts));
+    }
+
+    #[test]
+    fn a_tag_and_one_word_agree_and_their_mutants_do_not() {
+        let (program, _, tagged, word) = program();
+        let layouts =
+            Layouts::new(&program, Target::X8664Linux).unwrap_or_else(|why| panic!("{why}"));
+        let none = Laid::Record(Vec::new(), numbers(0, 1));
+        let some = Laid::Record(vec![at(0, scalar(Scalar::Number(false), 4))], numbers(4, 4));
+        let with_tag = |start: u32| {
+            Laid::Tagged(
+                vec![none.clone(), some.clone()],
+                BigUint::from(start),
+                numbers(16, 8),
+            )
+        };
+        assert!(agree(&with_tag(8), &tagged, &program, &layouts));
+        assert!(!agree(&with_tag(12), &tagged, &program, &layouts));
+        let no_tag = Laid::Untagged(vec![none.clone(), some], numbers(8, 8));
+        assert!(!agree(&no_tag, &tagged, &program, &layouts));
+        let address = Laid::Record(vec![at(0, scalar(Scalar::Address, 8))], numbers(8, 8));
+        let one_word = |full: usize| Laid::OneWord {
+            empty: 1 - full,
+            full,
+            held: Box::new(address.clone()),
+        };
+        assert!(agree(&one_word(1), &word, &program, &layouts));
+        assert!(!agree(&one_word(0), &word, &program, &layouts));
+    }
+
+    /// Whether the core's layout of a type and the kernel's are one.
+    fn same(core: &lus_core::layout::Laid, kernel: &Laid) -> bool {
+        use lus_core::layout::{Laid as C, Scalar as Of};
+        let records = |core: &[C], kernel: &[Laid]| {
+            core.len() == kernel.len() && core.iter().zip(kernel).all(|(c, k)| same(c, k))
+        };
+        let numbers =
+            |size: &BigUint, align: &BigUint, of: &Layout| *size == of.size && *align == of.align;
+        match (core, kernel) {
+            (C::Scalar(kind, bytes), Laid::Scalar(other, of)) => {
+                let kinds = matches!(
+                    (kind, other),
+                    (Of::Byte, Scalar::Byte)
+                        | (Of::Address, Scalar::Address)
+                        | (Of::Handle, Scalar::Handle)
+                        | (Of::Code, Scalar::Code)
+                ) || matches!((kind, other), (Of::Number(a), Scalar::Number(b)) if a == b);
+                let bytes = BigUint::from(*bytes);
+                kinds && numbers(&bytes, &bytes, of)
+            }
+            (C::Array(element, count), Laid::Array(other, number)) => {
+                count == number && same(element, other)
+            }
+            (C::Unaligned(inner), Laid::Unaligned(other)) => same(inner, other),
+            (C::Record(fields, size, align), Laid::Record(others, of)) => {
+                numbers(size, align, of)
+                    && fields.len() == others.len()
+                    && fields.iter().zip(others).all(|pair| match pair {
+                        (None, None) => true,
+                        (Some((at, field)), Some((other_at, other))) => {
+                            at == other_at && same(field, other)
+                        }
+                        _ => false,
+                    })
+            }
+            (C::Tagged(ctors, start, size, align), Laid::Tagged(others, other_start, of)) => {
+                start == other_start && numbers(size, align, of) && records(ctors, others)
+            }
+            (C::Untagged(ctors, size, align), Laid::Untagged(others, of)) => {
+                numbers(size, align, of) && records(ctors, others)
+            }
+            (
+                C::OneWord(empty, full, held),
+                Laid::OneWord {
+                    empty: e,
+                    full: f,
+                    held: h,
+                },
+            ) => empty == e && full == f && same(held, h),
+            _ => false,
+        }
+    }
+
+    /// The closed types of the library and of the examples: every former of
+    /// no parameter and no index, and every definition whose type is a sort
+    /// and that takes nothing.
+    #[test]
+    fn both_checkers_lay_out_every_closed_type_of_the_library_alike() {
+        use lus_core::class::Locals;
+        use lus_core::eval::eval;
+        use lus_core::ids::{GlobalId, Origin, TypeConId};
+        use lus_core::signature::GlobalKind;
+        use lus_core::term::Term;
+        use lus_core::value::Env;
+
+        let root = |name: &str| {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../..")
+                .join(name)
+                .to_string_lossy()
+                .into_owned()
+        };
+        let (std, examples) = (root("std"), root("examples"));
+        let session = crate::session_of(
+            &[
+                ("std".to_string(), std.clone()),
+                ("examples".to_string(), examples.clone()),
+            ],
+            &[std, examples],
+        );
+        let mut run = lus_elab::elaborate(&session);
+        let info = run.check_info().clone();
+        let (cx, _) = run.ctx_mut().core_mut();
+        let mut types: Vec<TermId> = Vec::new();
+        let formers = cx.signature().type_con_count();
+        for index in 0..formers {
+            let id = TypeConId::new(index);
+            let Some(decl) = cx.signature().type_con(id) else {
+                continue;
+            };
+            let store = cx.store();
+            if store.telescope_len(decl.params) == 0 && store.telescope_len(decl.indices) == 0 {
+                types.push(cx.store_mut().add(Term::TypeCon(id), Origin::CHECKER));
+            }
+        }
+        for index in 0..cx.signature().global_count() {
+            let id = GlobalId::new(index);
+            let Some(decl) = cx.signature().global(id) else {
+                continue;
+            };
+            if decl.kind != GlobalKind::Def || decl.body.is_none() {
+                continue;
+            }
+            if matches!(cx.store().term(decl.ty), Some(Term::Sort(..))) {
+                types.push(cx.store_mut().add(Term::Global(id), Origin::CHECKER));
+            }
+        }
+        let kernel = lus_kernel::layouts(cx.store(), cx.signature(), &info, &types);
+        let mut compared = 0;
+        for (term, kernel) in types.iter().zip(kernel) {
+            let value = eval(cx, &Env::empty(), *term).unwrap_or_else(|why| panic!("{why:?}"));
+            let core = lus_core::layout::laid(cx, Locals::closed(), &value)
+                .unwrap_or_else(|why| panic!("{why:?}"));
+            match (&core, &kernel) {
+                (Some(core), Some(kernel)) => {
+                    assert!(same(core, kernel), "{core:?}\n{kernel:?}");
+                    compared += 1;
+                }
+                (None, None) => {}
+                _ => panic!("one checker lays it out and the other does not: {core:?} {kernel:?}"),
+            }
+        }
+        assert!(compared >= 40, "only {compared} types were compared");
+    }
+}

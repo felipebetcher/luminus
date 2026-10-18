@@ -583,6 +583,9 @@ fn prove_goal(
                 Err(refused)
             }
         }
+        // A term is typed against the goal, under the binders the goal
+        // stands under (`lang.md` section 3).
+        Evidence::Term(term) => typing::check(kernel, &scope.cx, *term, goal),
         // The goal is its own evidence: the type and the bytes are read
         // again here (`lang.md` 3.5). A fact in scope that says it is a
         // proof of it as it stands.
@@ -1852,9 +1855,7 @@ impl Translation {
                             return self.floored(kernel, value, x, m, Share::Remainder);
                         }
                         [of] if id == builtins.size => return self.size(kernel, value, of),
-                        [of] if id == builtins.align => {
-                            return self.align(kernel, value, of);
-                        }
+                        [_] if id == builtins.align => return self.align(kernel, value),
                         // `nat` of a literal is that literal, and of anything
                         // else an atom with the bound of its type.
                         [.., machine] if id == builtins.nat_of_u64 => {
@@ -2305,19 +2306,18 @@ impl Translation {
         Ok(either_sign(first))
     }
 
-    /// `align(of)`, written as `value`: the alignment the layout of section 5
-    /// gives a closed type, a closed number, and an atom for any other type
-    /// (`lang.md` 2.10, 3.1).
-    fn align(&mut self, kernel: &mut Kernel, value: &Value, of: &Value) -> Result<Lin, Refusal> {
-        match size::layout(kernel, &self.cx, of)? {
-            Some(layout) => Ok(Lin::constant(BigInt::from(layout.align))),
+    /// `align(of)`, written as `value`: the number it computes to, where the
+    /// layout of `of` computes, and an atom otherwise (`lang.md` 2.10, 3.1).
+    fn align(&mut self, kernel: &mut Kernel, value: &Value) -> Result<Lin, Refusal> {
+        match crate::eval::closed_number(kernel, value)? {
+            Some(number) => Ok(Lin::constant(BigInt::from(number))),
             None => self.atom(kernel, value),
         }
     }
 
-    /// `size(of)`, written as `value`: the size the layout of section 5
-    /// gives a closed type, a closed number, and an atom for any other type
-    /// (`lang.md` 2.10, 3.1). The size of an array is
+    /// `size(of)`, written as `value`: the number it computes to, where the
+    /// layout of `of` computes, and an atom otherwise (`lang.md` 2.10, 3.1).
+    /// The size of an array is
     /// above zero exactly when its length and the size of its element are
     /// (`lang.md` 2.10, 3.1). So with `e` the term of `size(T)`, the unknown
     /// `s` of `size(Array(T, n))` has two guarded facts: `s - 1 >= 0` gives
@@ -2331,8 +2331,8 @@ impl Translation {
         let Some(size) = builtins.size else {
             return self.atom(kernel, value);
         };
-        if let Some(layout) = size::layout(kernel, &self.cx, of)? {
-            return Ok(Lin::constant(BigInt::from(layout.size)));
+        if let Some(number) = crate::eval::closed_number(kernel, value)? {
+            return Ok(Lin::constant(BigInt::from(number)));
         }
         let measured = whnf(kernel, of)?;
         let (elem, len) = match measured.kind() {
@@ -2553,16 +2553,7 @@ fn read_number(
                 return Ok(None);
             };
             if layouts.contains(&Some(*id)) {
-                let [of] = args.as_slice() else {
-                    return Ok(None);
-                };
-                return Ok(size::layout(kernel, cx, of)?.map(|layout| {
-                    if Some(*id) == builtins.size {
-                        layout.size
-                    } else {
-                        layout.align
-                    }
-                }));
+                return closed_number(kernel, &normal);
             }
             let mut closed = Vec::with_capacity(args.len());
             for arg in args {

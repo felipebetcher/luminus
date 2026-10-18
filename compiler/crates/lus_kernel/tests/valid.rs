@@ -725,8 +725,12 @@ fn the_fields_of_each_constructor_are_a_struct_of_their_own() {
 /// constructor. The other one is chosen as ever.
 #[test]
 fn a_constructor_with_an_erased_field_is_chosen_by_no_bytes() {
+    // `Decided = * type { no, yes(ghost: 0 Byte) }`: with no `*` it is of
+    // class `0`, and has no byte.
     let mut fx = Fx::new();
-    let ty = fx.m.b.declare_type("Decided", &[], &[]);
+    let ty =
+        fx.m.b
+            .declare_type_of("Decided", &[], &[], Some(lus_core::ids::Class::Many));
     let no = fx.m.b.declare_ctor(ty, "no", &[], &[]);
     let ghost = fx.m.b.erased("ghost", fx.byte_ty);
     let _ = fx.m.b.declare_ctor(ty, "yes", &[ghost], &[]);

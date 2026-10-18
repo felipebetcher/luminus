@@ -1,6 +1,6 @@
 extern fill : function (n: Nat, at: Ref(Array(Byte, n)), cells: 0 Array(Byte, n), access: Access(Array(Byte, n), at, Init(Array(Byte, n), cells), 1)) -> (values: 0 Array(Byte, n), access'1: Access(Array(Byte, n), at, Init(Array(Byte, n), values), 1))
 roles fill(n implicit, at named, cells implicit, access found)
-extern fill_word : function (at: Ref(Array(Byte, size(u64))), cells: 0 Array(Byte, size(u64)), access: Access(Array(Byte, 8), at, Init(Array(Byte, 8), cells), 1)) -> (values: 0 Array(Byte, size(u64)), valid: Valid(u64, values), kept: Kept(u64, values, 1), access'1: Access(Array(Byte, 8), at, Init(Array(Byte, 8), values), 1))
+extern fill_word : function (at: Ref(Array(Byte, size(u64))), cells: 0 Array(Byte, size(u64)), access: Access(Array(Byte, size(u64)), at, Init(Array(Byte, size(u64)), cells), 1)) -> (values: 0 Array(Byte, size(u64)), valid: Valid(u64, values), kept: Kept(u64, values, 1), access'1: Access(Array(Byte, size(u64)), at, Init(Array(Byte, size(u64)), values), 1))
 roles fill_word(at named, cells implicit, access found)
 extern peek : function (at: Ref(u64), held: 0 u64, part: Part, access: Access(u64, at, Init(u64, held), part)) -> (count: u64, access'1: Access(u64, at, Init(u64, held), part))
 roles peek(at named, held implicit, part implicit, access found)

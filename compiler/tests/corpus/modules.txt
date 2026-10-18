@@ -93,38 +93,44 @@ module std.prelude
   item pub drop_replicate def after 87
   item pub take_past def after 88
   item pub drop_past def after 89
-  item pub Array extern after 90
-  item pub Content def after 91
-  item pub Filled extern after 92
-  item pub Solid def after 93
-  item pub Full def after 94
-  item pub contents def after 95
-  item pub content_at def after 96
-  item pub update def after 97
-  item pub content_at_update_same def after 98
-  item pub content_at_update_other def after 99
-  item pub content_at_append_left def after 100
-  item pub content_at_append_right def after 101
-  item pub content_at_replicate def after 102
-  item pub content_at_contents def after 103
-  item pub content_at_take def after 104
-  item pub content_at_drop def after 105
-  item pub length_update def after 106
-  item pub length_contents def after 107
-  item pub set_nth_append def after 108
-  item pub update_snoc def after 109
-  item pub snoc_spare def after 110
-  item pub take_take def after 111
-  item pub drop_take def after 112
-  item pub drop_drop def after 113
-  item pub drop_one def after 114
-  item pub drop_at def after 115
-  item pub take_one def after 116
-  item pub mend_range def after 117
-  item pub mend_cell def after 118
-  item pub mend_update def after 119
-  item pub update_same def after 120
-  item pub array_eq def after 121
+  item pub Scalar def after 90
+  item pub Field def after 91
+  item pub Layout def after 92
+  item pub layout extern after 93
+  item pub size_of def after 94
+  item pub align_of def after 95
+  item pub Array extern after 96
+  item pub Content def after 97
+  item pub Filled extern after 98
+  item pub Solid def after 99
+  item pub Full def after 100
+  item pub contents def after 101
+  item pub content_at def after 102
+  item pub update def after 103
+  item pub content_at_update_same def after 104
+  item pub content_at_update_other def after 105
+  item pub content_at_append_left def after 106
+  item pub content_at_append_right def after 107
+  item pub content_at_replicate def after 108
+  item pub content_at_contents def after 109
+  item pub content_at_take def after 110
+  item pub content_at_drop def after 111
+  item pub length_update def after 112
+  item pub length_contents def after 113
+  item pub set_nth_append def after 114
+  item pub update_snoc def after 115
+  item pub snoc_spare def after 116
+  item pub take_take def after 117
+  item pub drop_take def after 118
+  item pub drop_drop def after 119
+  item pub drop_one def after 120
+  item pub drop_at def after 121
+  item pub take_one def after 122
+  item pub mend_range def after 123
+  item pub mend_cell def after 124
+  item pub mend_update def after 125
+  item pub update_same def after 126
+  item pub array_eq def after 127
 module std.machine
   path std/machine.lus
   state ok
@@ -255,8 +261,8 @@ module std.memory
   item pub offset_whole extern after 25
   item pub address extern after 26
   item pub eq_ref extern after 27
-  item pub size extern after 28
-  item pub align extern after 29
+  item pub size def after 28
+  item pub align def after 29
   item pub with_address extern after 30
   item pub with_address_same extern after 31
   item pub with_address_twice extern after 32
@@ -350,8 +356,8 @@ module std.bytes
   item pub freeze_bytes extern after 26
   item pub Plain def after 27
   item pub Unaligned extern after 28
-  item pub unaligned_size extern after 29
-  item pub unaligned_align extern after 30
+  item pub unaligned_size def after 29
+  item pub unaligned_align def after 30
   item pub pack extern after 31
   item pub unpack extern after 32
   item pub unpack_pack extern after 33

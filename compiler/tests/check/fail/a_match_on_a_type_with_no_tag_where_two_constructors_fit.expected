@@ -1,0 +1,11 @@
+error[LUS4003]: a runtime match on an erased value
+  --> compiler/tests/check/fail/a_match_on_a_type_with_no_tag_where_two_constructors_fit/main.lus:12:5
+   |
+12 |     match picked {   //~ ERROR LUS4003
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = value: picked
+   = class: *
+   = type: Pick
+note: a value of a type with no size, or of a type whose indices leave one constructor at each instance, has no tag to tell its constructors apart: runtime code may take it apart only where one constructor fits its type
+  --> compiler/tests/check/fail/a_match_on_a_type_with_no_tag_where_two_constructors_fit/main.lus:12:5
+1 error

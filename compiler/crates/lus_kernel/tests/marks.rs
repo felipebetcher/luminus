@@ -1103,6 +1103,63 @@ fn a_runtime_match_on_specification_data_is_refused() {
     assert_eq!(fx.check(f), refused(f, Why::ErasedMatch));
 }
 
+/// `Pick = type Pick(n: Nat) { small(x: u64): Pick(zero); large(x: u64, k:
+/// 0 Nat): Pick(succ(k)); }`: its indices leave one constructor at each
+/// instance, so it needs no tag (`lang.md` 3.3), and its bytes tell no
+/// constructor. `function (n: 0 Nat, p: Pick(index)) -> u64 { match p { .. }
+/// }` with `index` the variable `n` or `zero`.
+fn match_on_pick(at_zero: bool) -> (Fx, GlobalId) {
+    let mut fx = Fx::new();
+    let u64 = fx.u64_ty();
+    let nat = fx.b.type_con(fx.nat);
+    let index = fx.ghost("n", nat);
+    let pick = fx.b.declare_type("Pick", &[], &[index]);
+    let zero = fx.b.ctor(fx.zero);
+    let x = fx.plain("x", u64);
+    let small = fx.b.declare_ctor(pick, "small", &[x], &[zero]);
+    let x = fx.plain("x", u64);
+    let k = fx.ghost("k", nat);
+    let k_var = fx.var(0);
+    let succ = fx.b.ctor(fx.succ);
+    let succ_k = fx.b.app(succ, &[k_var]);
+    let large = fx.b.declare_ctor(pick, "large", &[x, k], &[succ_k]);
+    let n = fx.ghost("n", nat);
+    let index = match at_zero {
+        true => fx.b.ctor(fx.zero),
+        false => fx.var(0),
+    };
+    let pick_head = fx.b.type_con(pick);
+    let p_ty = fx.b.app(pick_head, &[index]);
+    let p = fx.plain("p", p_ty);
+    // The branch of `small` stands under [n, p, x], that of `large` under
+    // [n, p, x, k].
+    let small_body = fx.var(0);
+    let large_body = fx.var(1);
+    let scrutinee = fx.var(0);
+    let branches: Vec<(CtorId, TermId)> = match at_zero {
+        true => vec![(small, small_body)],
+        false => vec![(small, small_body), (large, large_body)],
+    };
+    let body = fx.b.match_on(scrutinee, pick, u64, &branches);
+    let p_ty_there = fixture::shift(&mut fx.b, p_ty, 1);
+    let body = fixture::with_eq(&mut fx.b, body, p_ty_there);
+    let body = fx.at(body, HERE);
+    let f = fx.function("f", &[n, p], u64, body);
+    (fx, f)
+}
+
+#[test]
+fn a_runtime_match_on_a_type_with_no_tag_where_two_constructors_fit_is_refused() {
+    let (fx, f) = match_on_pick(false);
+    assert_eq!(fx.check(f), refused(f, Why::ErasedMatch));
+}
+
+#[test]
+fn a_runtime_match_on_a_type_with_no_tag_where_one_constructor_fits_passes() {
+    let (fx, f) = match_on_pick(true);
+    assert_eq!(fx.check(f), Ok(()));
+}
+
 /// `function (e: 0 Empty) -> u64 { match e { } }`: no constructor fits, so
 /// there is nothing to look at.
 #[test]

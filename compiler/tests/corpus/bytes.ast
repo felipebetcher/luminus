@@ -1124,49 +1124,55 @@
       (result
         (mark *
           (type))))))
-(extern (pub) unaligned_size
-  (type
-    (function
-      (binder T
-        (type
-          (mark *
-            (type))))
-      (result
-        (call
-          (name Eq)
-          (arg
-            (call
-              (name size)
-              (arg
-                (call
-                  (name Unaligned)
-                  (arg
-                    (name T))))))
-          (arg
-            (call
-              (name size)
-              (arg
-                (name T)))))))))
-(extern (pub) unaligned_align
-  (type
-    (function
-      (binder T
-        (type
-          (mark *
-            (type))))
-      (result
-        (call
-          (name Eq)
-          (arg
-            (call
-              (name align)
-              (arg
-                (call
-                  (name Unaligned)
-                  (arg
-                    (name T))))))
-          (arg
-            (number 1)))))))
+(def (pub) unaligned_size
+  (function
+    (binder T
+      (type
+        (mark *
+          (type))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name size)
+            (arg
+              (call
+                (name Unaligned)
+                (arg
+                  (name T))))))
+        (arg
+          (call
+            (name size)
+            (arg
+              (name T))))))
+    (body
+      (block
+        (tail
+          (ctor Refl))))))
+(def (pub) unaligned_align
+  (function
+    (binder T
+      (type
+        (mark *
+          (type))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name align)
+            (arg
+              (call
+                (name Unaligned)
+                (arg
+                  (name T))))))
+        (arg
+          (number 1))))
+    (body
+      (block
+        (tail
+          (ctor Refl))))))
 (extern (pub) pack
   (type
     (function

@@ -711,17 +711,15 @@ fn integer(cx: &Cx, ty: &Value, id: GlobalId, rec: u32) -> Result<NoSize, CoreEr
     })
 }
 
-/// Whether a declared type is one the backend lays out (`lang.md` 2.2). A
-/// `Ref(T)` is one word, whatever it points to, `Integer` is the former
-/// of the integer types, each of the size of its width, and `Byte` is one
-/// byte. A `Thread(R)` is one word too, the address of the block of the
-/// thread (`lang.md` section 5).
+/// Whether a declared type has a size of its own (`lang.md` 2.2, 3.3): an
+/// integer, a `Byte`, a `Ref` or a `Thread`, of the declared types whose
+/// layout section 5 states.
 pub fn in_table(cx: &Cx, id: GlobalId) -> bool {
-    let builtins = cx.signature().builtins();
-    builtins.integer == Some(id)
-        || builtins.ref_type == Some(id)
-        || builtins.byte == Some(id)
-        || builtins.thread == Some(id)
+    use crate::layout::Declared;
+    matches!(
+        crate::layout::declared(cx, id),
+        Some(Declared::Integer | Declared::Byte | Declared::Ref | Declared::Thread)
+    )
 }
 
 /// Rule 2: a tuple type has no size when every runtime field has none. A

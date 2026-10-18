@@ -58,10 +58,12 @@ roles Plain(T positional)
 Plain = function (T: Type) { function (values: List(u8), long: Eq(Nat, length(Byte, numbers(values)), size(T))) -> Valid(T, contents(Byte, numbers(values))); }
 extern Unaligned : function (T: * Type) -> * Type
 roles Unaligned(T positional)
-extern unaligned_size : function (T: * Type) -> Eq(Nat, size(Unaligned(T)), size(T))
+unaligned_size erased : function (T: * Type) -> Eq(Nat, size(Unaligned(T)), size(T))
 roles unaligned_size(T positional)
-extern unaligned_align : function (T: * Type) -> Eq(Nat, align(Unaligned(T)), 1)
+unaligned_size = function (T: * Type) { Refl(Nat, size(Unaligned(T))); }
+unaligned_align erased : function (T: * Type) -> Eq(Nat, align(Unaligned(T)), 1)
 roles unaligned_align(T positional)
+unaligned_align = function (T: * Type) { Refl(Nat, align(Unaligned(T))); }
 extern pack : function (T: * Type, item: T) -> Unaligned(T)
 roles pack(T implicit, item named)
 extern unpack : function (T: * Type, item: Unaligned(T)) -> T

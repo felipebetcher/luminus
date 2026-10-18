@@ -17,7 +17,7 @@ use lus_core::term::{SortClass, Unfold};
 use lus_decide::omega::{Decision, decide};
 use lus_kernel::arith::problem_of;
 use lus_kernel::eval::eval;
-use lus_kernel::size::{Layout, layout, no_size};
+use lus_kernel::size::{Layout, laid, no_size};
 use lus_kernel::typing::{Context, Local};
 use lus_kernel::value::{Env, Value};
 use lus_kernel::{Kernel, Refusal};
@@ -420,6 +420,191 @@ struct Machine {
     unaligned: GlobalId,
     size: GlobalId,
     align: GlobalId,
+    mul: GlobalId,
+}
+
+/// `Layout` of the prelude, `layout`, `size_of` and `align_of`, with `size`
+/// and `align` of `memory.lus` defined over them, and `mul` with no body:
+/// what `lang.md` 2.10 states of a size. Gives `size`, `align` and `mul`.
+fn layouts(fx: &mut Fx) -> (GlobalId, GlobalId, GlobalId) {
+    let nat = fx.nat_ty();
+    // pub Bool = 0 type { Yes, No };
+    let bool_type = fx.b.declare_type_of("Bool", &[], &[], Some(Class::Zero));
+    let yes = fx.b.declare_ctor(bool_type, "Yes", &[], &[]);
+    let no = fx.b.declare_ctor(bool_type, "No", &[], &[]);
+    let bool_ty = fx.b.type_con(bool_type);
+    // pub Scalar = 0 type { Number(signed: Bool), Byte, Address, Code };
+    let scalar = fx.b.declare_type_of("Scalar", &[], &[], Some(Class::Zero));
+    let signed = fx.many("signed", bool_ty);
+    let scalars = [
+        fx.b.declare_ctor(scalar, "Number", &[signed], &[]),
+        fx.b.declare_ctor(scalar, "Byte", &[], &[]),
+        fx.b.declare_ctor(scalar, "Address", &[], &[]),
+        fx.b.declare_ctor(scalar, "Code", &[], &[]),
+    ];
+    let scalar_ty = fx.b.type_con(scalar);
+    // pub List = 0 type (T: Type) { Nil, Cons(head: T, tail: Self(T)) };
+    let sort = fx.sort();
+    let t = fx.erased("T", sort);
+    let list = fx.b.declare_type_of("List", &[t], &[], Some(Class::Zero));
+    let t = fx.var(0);
+    let head = fx.many("head", t);
+    let list_of_t = {
+        let var = fx.var(1);
+        fx.type_app(list, &[var])
+    };
+    let tail = fx.many("tail", list_of_t);
+    let nil = fx.b.declare_ctor(list, "Nil", &[], &[]);
+    let cons = fx.b.declare_ctor(list, "Cons", &[head, tail], &[]);
+    // pub Field = 0 type (L: Type) { At(offset: Nat, layout: L), Erased };
+    let sort = fx.sort();
+    let l = fx.erased("L", sort);
+    let field = fx.b.declare_type_of("Field", &[l], &[], Some(Class::Zero));
+    let offset = fx.many("offset", nat);
+    let laid = {
+        let var = fx.var(1);
+        fx.many("layout", var)
+    };
+    let field_at = fx.b.declare_ctor(field, "At", &[offset, laid], &[]);
+    let field_erased = fx.b.declare_ctor(field, "Erased", &[], &[]);
+    // pub Layout = 0 type { .. };
+    let layout_type = fx.b.declare_type_of("Layout", &[], &[], Some(Class::Zero));
+    let me = fx.b.type_con(layout_type);
+    let fields_ty = {
+        let field_of = fx.type_app(field, &[me]);
+        fx.type_app(list, &[field_of])
+    };
+    let ctors_ty = fx.type_app(list, &[me]);
+    let field = |fx: &mut Fx, name: &str, ty: TermId| fx.many(name, ty);
+    let shapes: [(&str, Vec<(&str, TermId)>); 7] = [
+        (
+            "Scalar",
+            vec![("kind", scalar_ty), ("size", nat), ("align", nat)],
+        ),
+        ("Array", vec![("element", me), ("count", nat)]),
+        ("Unaligned", vec![("inner", me)]),
+        (
+            "Record",
+            vec![("fields", fields_ty), ("size", nat), ("align", nat)],
+        ),
+        (
+            "Tagged",
+            vec![
+                ("ctors", ctors_ty),
+                ("start", nat),
+                ("size", nat),
+                ("align", nat),
+            ],
+        ),
+        (
+            "Untagged",
+            vec![("ctors", ctors_ty), ("size", nat), ("align", nat)],
+        ),
+        ("OneWord", vec![("empty", nat), ("full", nat), ("held", me)]),
+    ];
+    let mut layouts = Vec::new();
+    for (name, fields) in shapes {
+        let binders: Vec<_> = fields
+            .iter()
+            .map(|&(name, ty)| field(fx, name, ty))
+            .collect();
+        layouts.push(fx.b.declare_ctor(layout_type, name, &binders, &[]));
+    }
+    // pub extern layout: function (T: Type) -> Layout;
+    let sort = fx.sort();
+    let t = fx.erased("T", sort);
+    let layout_fn_ty = fx.b.pi(&[t], me);
+    let layout = fx.declare("layout", layout_fn_ty, None, GlobalKind::Extern, true);
+    // extern mul: function (a: Nat, b: Nat) -> Nat; computed on numbers.
+    let a = fx.erased("a", nat);
+    let b = fx.erased("b", nat);
+    let nat_nat = fx.b.pi(&[a, b], nat);
+    let mul = fx.declare("mul", nat_nat, None, GlobalKind::Extern, true);
+    // size_of and align_of: a `match` on the layout, the function itself at
+    // index 0 of the body and the layout at 1, then the fields of a branch.
+    let measure = |fx: &mut Fx, name: &str, sized: bool| -> GlobalId {
+        let arm = |fx: &mut Fx, number: usize, fields: u32| -> TermId {
+            let me_call = |fx: &mut Fx, at: u32| {
+                let function = fx.var(fields);
+                let argument = fx.var(at);
+                fx.b.app(function, &[argument])
+            };
+            match (number, sized) {
+                (0 | 3 | 5, true) | (4, true) => fx.var(1),
+                (0 | 3 | 4 | 5, false) => fx.var(0),
+                (1, true) => {
+                    let count = fx.var(0);
+                    let one = me_call(fx, 1);
+                    fx.call(mul, &[count, one])
+                }
+                (1, false) => me_call(fx, 1),
+                (2, true) => me_call(fx, 0),
+                (2, false) => fx.lit(1),
+                _ => fx.lit(8),
+            }
+        };
+        let counts = [3, 2, 1, 3, 4, 3, 3];
+        let branches: Vec<(CtorId, TermId)> = layouts
+            .iter()
+            .zip(counts)
+            .enumerate()
+            .map(|(number, (&ctor, fields))| (ctor, arm(fx, number, fields)))
+            .collect();
+        let scrutinee = fx.var(1);
+        let motive = nat;
+        let body = fx.b.match_on(scrutinee, layout_type, motive, &branches);
+        let binder = fx.many("layout", me);
+        let fix = fx.b.fix(
+            name,
+            &[binder],
+            nat,
+            body,
+            lus_core::term::Unfold::Transparent,
+        );
+        let binder = fx.many("layout", me);
+        let ty = fx.b.pi(&[binder], nat);
+        fx.define(name, ty, fix, true)
+    };
+    let size_of = measure(fx, "size_of", true);
+    let align_of = measure(fx, "align_of", false);
+    // size = function (T: Type) -> Nat { size_of(layout(T)) }; and `align`.
+    let over = |fx: &mut Fx, name: &str, of: GlobalId| -> GlobalId {
+        let sort = fx.sort();
+        let t = fx.erased("T", sort);
+        let var = fx.var(0);
+        let laid = fx.call(layout, &[var]);
+        let body = fx.call(of, &[laid]);
+        let lam = fx.b.lam(&[t], body);
+        let sort = fx.sort();
+        let t = fx.erased("T", sort);
+        let ty = fx.b.pi(&[t], nat);
+        fx.define(name, ty, lam, true)
+    };
+    let size = over(fx, "size", size_of);
+    let align = over(fx, "align", align_of);
+    let builtins = fx.b.signature.builtins_mut();
+    builtins.size = Some(size);
+    builtins.align = Some(align);
+    builtins.mul = Some(mul);
+    builtins.layout = Some(layout);
+    builtins.layout_type = Some(layout_type);
+    builtins.layouts = layouts
+        .clone()
+        .try_into()
+        .ok()
+        .map(|all: [CtorId; 7]| all.map(Some))
+        .unwrap_or([None; 7]);
+    builtins.scalars = scalars.map(Some);
+    builtins.field_at = Some(field_at);
+    builtins.field_erased = Some(field_erased);
+    builtins.yes = Some(yes);
+    builtins.no = Some(no);
+    if builtins.list.is_none() {
+        builtins.list = Some(list);
+        builtins.nil = Some(nil);
+        builtins.cons = Some(cons);
+    }
+    (size, align, mul)
 }
 
 impl Machine {
@@ -447,18 +632,10 @@ impl Machine {
         let many = fx.b.sort_of(SortClass::Many);
         let unaligned_ty = fx.b.pi(&[t], many);
         let unaligned = fx.declare("Unaligned", unaligned_ty, None, GlobalKind::Extern, true);
-        // extern size: function (T: Type) -> Nat; and `align` beside it.
-        let sort = fx.sort();
-        let t = fx.erased("T", sort);
-        let nat = fx.nat_ty();
-        let measure = fx.b.pi(&[t], nat);
-        let size = fx.declare("size", measure, None, GlobalKind::Extern, true);
-        let align = fx.declare("align", measure, None, GlobalKind::Extern, true);
+        let (size, align, mul) = layouts(&mut fx);
 
         let builtins = fx.b.signature.builtins_mut();
         builtins.ref_type = Some(reference);
-        builtins.size = Some(size);
-        builtins.align = Some(align);
         builtins.byte = Some(byte);
         builtins.unaligned = Some(unaligned);
         Machine {
@@ -471,6 +648,7 @@ impl Machine {
             unaligned,
             size,
             align,
+            mul,
         }
     }
 
@@ -523,9 +701,10 @@ impl Machine {
                 definition: None,
             });
         }
-        let found = eval(&mut kernel, cx.env(), ty).and_then(|ty| layout(&mut kernel, &cx, &ty));
+        let found = eval(&mut kernel, cx.env(), ty).and_then(|ty| laid(&mut kernel, &cx, &ty));
         match found {
-            Ok(found) => found.map(|Layout { size, align }| {
+            Ok(found) => found.map(|found| {
+                let Layout { size, align } = found.numbers();
                 let number = |n: num_bigint::BigUint| {
                     u64::try_from(n).unwrap_or_else(|_| panic!("a layout past 64 bits"))
                 };
@@ -668,46 +847,71 @@ fn a_field_that_is_erased_or_has_no_size_has_no_representation() {
 }
 
 #[test]
-fn a_type_whose_layout_is_not_stated_has_none() {
+fn a_type_with_no_value_or_not_in_the_program_has_no_byte() {
     let mut m = Machine::new();
     // A type of no constructor.
     let empty = plain_type(&mut m.fx, "Empty", &[]);
     let empty = m.fx.b.type_con(empty);
-    assert_eq!(m.laid(empty), None);
+    assert_eq!(m.laid(empty), Some((0, 1)));
     // A token, and a record that holds nothing with a size.
     let token = m.fx.b.global(m.fx.token);
-    assert_eq!(m.laid(token), None);
+    assert_eq!(m.laid(token), Some((0, 1)));
     let hollow = m.record("Hollow", &[token]);
-    assert_eq!(m.laid(hollow), None);
-    // A field of no size has no representation. A record of a type with
-    // no layout has none, and so has an array of it.
+    assert_eq!(m.laid(hollow), Some((0, 1)));
+    // A field of no size takes no byte at alignment 1, so it moves nothing.
     let tag = m.unsigned(0);
     let over = m.record("Over", &[tag, hollow]);
     assert_eq!(m.laid(over), Some((1, 1)));
+    // A function that runs is a code address, and an erased one is nothing.
     let x = m.fx.many("x", tag);
     let function = m.fx.b.pi(&[x], tag);
+    assert_eq!(m.laid(function), Some((8, 8)));
     let holds = m.record("Holds", &[tag, function]);
-    assert_eq!(m.laid(holds), None);
+    assert_eq!(m.laid(holds), Some((16, 8)));
     let row = m.array(function, 4);
-    assert_eq!(m.laid(row), None);
-    // A function type.
-    assert_eq!(m.laid(function), None);
+    assert_eq!(m.laid(row), Some((32, 8)));
+    let nat = m.fx.nat_ty();
+    let n = m.fx.many("n", nat);
+    let lemma = m.fx.b.pi(&[n], nat);
+    assert_eq!(m.laid(lemma), Some((0, 1)));
+    // A record of class `0` has no byte, whatever its fields.
+    let word = m.unsigned(3);
+    let ty = m.fx.b.declare_type_of("Ghost", &[], &[], Some(Class::Zero));
+    let field = m.fx.many("value", word);
+    let _ = m.fx.b.declare_ctor(ty, "Ghost", &[field], &[]);
+    let ghost = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(ghost), Some((0, 1)));
+    // `Str` has no size of its own, and no layout.
+    let many = m.fx.b.sort_of(SortClass::Many);
+    let str_type = m.fx.declare("Str", many, None, GlobalKind::Extern, true);
+    m.fx.b.signature.builtins_mut().str_type = Some(str_type);
+    let text = m.fx.b.global(str_type);
+    assert_eq!(m.laid(text), None);
+    let line = m.record("Line", &[tag, text]);
+    assert_eq!(m.laid(line), None);
 }
 
 #[test]
 fn a_type_whose_constructors_have_no_field_in_the_program_is_the_tag_alone() {
     // One word at offset 0 that holds the number of the constructor
     // (`lang.md` section 5).
+    // A `* type` of no field: its tag runs. With no class written it is of
+    // class `0`, and has no byte.
     let mut m = Machine::new();
     let boolean = m.fx.b.type_con(m.fx.boolean);
     assert_eq!(m.laid(boolean), Some((8, 8)));
+    let colour = plain_type(&mut m.fx, "Colour", &[&[], &[], &[]]);
+    let colour = m.fx.b.type_con(colour);
+    assert_eq!(m.laid(colour), Some((0, 1)));
     // A field that is erased has no representation.
     let word = m.unsigned(3);
-    let ty = plain_type(
-        &mut m.fx,
-        "Decided",
-        &[&[(Mark::Erased, word)], &[(Mark::Erased, word)]],
-    );
+    let ty =
+        m.fx.b
+            .declare_type_of("Decided", &[], &[], Some(Class::Many));
+    for name in ["Yes", "No"] {
+        let field = m.fx.erased("proof", word);
+        let _ = m.fx.b.declare_ctor(ty, name, &[field], &[]);
+    }
     let decided = m.fx.b.type_con(ty);
     assert_eq!(m.laid(decided), Some((8, 8)));
 }
@@ -750,12 +954,12 @@ fn a_type_with_a_tag_is_the_tag_then_its_largest_constructor() {
     // At alignment 1 it keeps its size.
     let packed = m.unaligned(mixed);
     assert_eq!(m.laid(packed), Some((24, 1)));
-    // A constructor whose layout is not stated leaves the type with none.
+    // A function that runs is a code address, one word.
     let x = m.fx.many("x", byte);
     let function = m.fx.b.pi(&[x], byte);
     let ty = plain_type(&mut m.fx, "Calls", &[&[], &[(Mark::Many, function)]]);
     let calls = m.fx.b.type_con(ty);
-    assert_eq!(m.laid(calls), None);
+    assert_eq!(m.laid(calls), Some((16, 8)));
 }
 
 #[test]
@@ -826,7 +1030,7 @@ fn a_record_that_holds_itself_has_no_layout() {
 }
 
 #[test]
-fn a_type_that_is_not_closed_has_no_layout() {
+fn a_type_that_is_not_closed_has_no_layout_but_by_its_head() {
     // Under `T: * Type` and `n: Nat`.
     let mut m = Machine::new();
     let many = m.fx.b.sort_of(SortClass::Many);
@@ -834,10 +1038,9 @@ fn a_type_that_is_not_closed_has_no_layout() {
     let scope = [many, nat];
     let t = m.fx.var(1);
     assert_eq!(m.laid_under(&scope, t), None);
-    // An address is one word whatever it points to, and `Ref(T)` is still
-    // no closed type: 3.1 reads the size of a closed type only.
+    // An address is one word whatever it points to.
     let at = m.reference(t);
-    assert_eq!(m.laid_under(&scope, at), None);
+    assert_eq!(m.laid_under(&scope, at), Some((8, 8)));
     let word = m.unsigned(3);
     let n = m.fx.var(0);
     let counted = m.fx.b.array(word, n);
@@ -918,20 +1121,20 @@ fn the_size_and_the_alignment_of_a_closed_type_compute_in_conversion() {
 
 #[test]
 fn the_size_of_a_type_that_is_not_closed_is_stuck_in_conversion() {
-    // Under `T: * Type`: `size(T)` and `size(Ref(T))` are no number, though
-    // an address is one word whatever it points to.
+    // Under `T: * Type`: `size(T)` is no number, and `size(Ref(T))` is one
+    // word, whatever `T` is.
     let mut m = Machine::new();
     let many = m.fx.b.sort_of(SortClass::Many);
     let scope = [many];
     let t = m.fx.var(0);
-    let at = m.reference(t);
     let eight = m.fx.lit(8);
-    for ty in [t, at] {
-        let measured = m.fx.call(m.size, &[ty]);
-        assert!(!converts(&mut m, &scope, measured, eight));
-        let again = m.fx.call(m.size, &[ty]);
-        assert!(converts(&mut m, &scope, measured, again));
-    }
+    let measured = m.fx.call(m.size, &[t]);
+    assert!(!converts(&mut m, &scope, measured, eight));
+    let again = m.fx.call(m.size, &[t]);
+    assert!(converts(&mut m, &scope, measured, again));
+    let at = m.reference(t);
+    let measured = m.fx.call(m.size, &[at]);
+    assert!(converts(&mut m, &scope, measured, eight));
     // A closed type under the same local is computed.
     let word = m.unsigned(3);
     let measured = m.fx.call(m.size, &[word]);
@@ -939,22 +1142,28 @@ fn the_size_of_a_type_that_is_not_closed_is_stuck_in_conversion() {
 }
 
 #[test]
-fn the_size_and_the_alignment_of_any_other_type_are_atoms() {
+fn the_size_and_the_alignment_of_a_type_that_does_not_compute_are_atoms() {
     // Under `T: * Type` and `n: Nat`.
     let mut m = Machine::new();
     let many = m.fx.b.sort_of(SortClass::Many);
     let nat = m.fx.nat_ty();
     let scope = [many, nat];
-    let token = m.fx.b.global(m.fx.token);
     let t = m.fx.var(1);
+    for measure in [m.size, m.align] {
+        let measured = m.fx.call(measure, &[t]);
+        let problem = m.reads(&scope, measured, 8);
+        assert_eq!(problem.unknowns, 1);
+        assert!(matches!(decide(&problem, &[]), Decision::Counterexample(_)));
+    }
+    // An address is one word whatever it points to, and a token takes no
+    // byte.
     let at = m.reference(t);
-    for ty in [t, at, token] {
-        for measure in [m.size, m.align] {
-            let measured = m.fx.call(measure, &[ty]);
-            let problem = m.reads(&scope, measured, 8);
-            assert_eq!(problem.unknowns, 1);
-            assert!(matches!(decide(&problem, &[]), Decision::Counterexample(_)));
-        }
+    let token = m.fx.b.global(m.fx.token);
+    for (ty, number) in [(at, 8), (token, 0)] {
+        let measured = m.fx.call(m.size, &[ty]);
+        let problem = m.reads(&scope, measured, number);
+        assert_eq!(problem.unknowns, 0);
+        assert!(matches!(decide(&problem, &[]), Decision::Proved(_)));
     }
     // The size of an array of a length that is not closed is one unknown
     // over the size of its element, a number: with `n` above zero the array
@@ -969,13 +1178,12 @@ fn the_size_and_the_alignment_of_any_other_type_are_atoms() {
 }
 
 #[test]
-fn a_signature_with_no_entry_leaves_an_alignment_an_atom() {
-    // The signature names `size` and has no entry for `align`, `Integer`,
-    // `Byte` or `Unaligned`: the kernel reads of it the layout of `u64`
-    // and of an address alone.
+fn a_signature_with_no_entry_lays_out_an_address_alone() {
+    // The signature has no entry for `Integer`, `Byte` or `Unaligned`: the
+    // kernel reads of it the layout of an address alone, and `Byte`, a
+    // declared `* Type` it does not know, has none.
     let mut m = Machine::new();
     let builtins = m.fx.b.signature.builtins_mut();
-    builtins.align = None;
     builtins.integer = None;
     builtins.widths = [None; 4];
     builtins.byte = None;
@@ -986,10 +1194,10 @@ fn a_signature_with_no_entry_leaves_an_alignment_an_atom() {
     assert_eq!(m.laid(byte), None);
     let at = m.reference(byte);
     assert_eq!(m.laid(at), Some((8, 8)));
-    let measured = m.fx.call(m.align, &[at]);
-    assert_eq!(m.reads(&[], measured, 8).unknowns, 1);
-    let measured = m.fx.call(m.size, &[at]);
-    assert_eq!(m.reads(&[], measured, 8).unknowns, 0);
+    for measure in [m.size, m.align] {
+        let measured = m.fx.call(measure, &[at]);
+        assert_eq!(m.reads(&[], measured, 8).unknowns, 0);
+    }
 }
 
 /// The fixture of [`Machine`] with `add`, `mul` and `rem` of the prelude,
@@ -1000,12 +1208,12 @@ fn with_arithmetic() -> (Machine, [GlobalId; 3]) {
     let a = m.fx.erased("a", nat);
     let b = m.fx.erased("b", nat);
     let nat_nat = m.fx.b.pi(&[a, b], nat);
-    let [add, mul, rem] = ["add", "mul", "rem"]
-        .map(|name| m.fx.declare(name, nat_nat, None, GlobalKind::Extern, true));
+    let [add, rem] =
+        ["add", "rem"].map(|name| m.fx.declare(name, nat_nat, None, GlobalKind::Extern, true));
     let builtins = m.fx.b.signature.builtins_mut();
     builtins.add = Some(add);
-    builtins.mul = Some(mul);
     builtins.rem = Some(rem);
+    let mul = m.mul;
     (m, [add, mul, rem])
 }
 

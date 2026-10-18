@@ -287,11 +287,11 @@ pub extern address: function (T: Type, at: Ref(T)) -> u64;
 pub extern eq_ref: function (T: Type, a: Ref(T), b: Ref(T))
     -> Dec(Eq(address(at = a), address(at = b)));
 
-// The size of a T in bytes, and its alignment, by its layout (lang.md section
-// 5). Each is a closed number where T is closed, and an atom of the arithmetic
-// otherwise.
-pub extern size: function (T: Type) -> Nat;
-pub extern align: function (T: Type) -> Nat;
+// The size of a T in bytes, and its alignment, by its layout (lang.md 2.10,
+// section 5). Each computes to a number where the layout of T does, and is an
+// atom of the arithmetic otherwise.
+pub size = function (T: Type) -> Nat { size_of(layout(T)) };
+pub align = function (T: Type) -> Nat { align_of(layout(T)) };
 
 // The address of the same allocation at another number: a byte offset by the
 // difference. It is how a tag is kept in the low bits of an address and taken

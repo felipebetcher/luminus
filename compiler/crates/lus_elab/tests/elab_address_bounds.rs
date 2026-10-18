@@ -222,7 +222,7 @@ fn a_tag_with_no_access_in_scope_is_refused() {
          \x20   (to) = memory.with_address(at, a = memory.address(at) + 1);\n\
          \x20   (to)\n\
          };\n",
-        "Lt(add(nat(sum), 8), 18446744073709551616)",
+        "Lt(add(nat(sum), size(u64)), 18446744073709551616)",
     );
 }
 

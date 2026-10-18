@@ -37,7 +37,6 @@ pub mod reading;
 pub mod size;
 pub mod statics;
 pub mod strict;
-pub mod table;
 pub mod typing;
 pub mod valid;
 pub mod value;
@@ -488,6 +487,30 @@ pub fn check_program(
     Err(refusals)
 }
 
+/// The layout of each type of `types`, as `layout` computes it whole
+/// (`lang.md` 2.10): what the backend compares its own layouts with
+/// (section 5). Each type is a term under one binder, which stands for a
+/// variable; `None` where `layout` is stuck at the type, or the kernel
+/// refused to read it.
+pub fn layouts(
+    store: &TermStore,
+    signature: &Signature,
+    info: &CheckInfo,
+    types: &[TermId],
+) -> Vec<Option<size::Laid>> {
+    let mut kernel = Kernel::new(store, signature, info);
+    let under = value::Env::new().extend(&[value::Value::var(Lvl(0))]);
+    types
+        .iter()
+        .map(|&ty| {
+            eval::eval(&mut kernel, &under, ty)
+                .and_then(|ty| size::closed_laid(&mut kernel, &ty))
+                .ok()
+                .flatten()
+        })
+        .collect()
+}
+
 /// The cycles of the globals, found once. A global whose body the store does
 /// not hold is refused here and left out, so that the others are still
 /// checked.
@@ -546,7 +569,7 @@ fn check_rest(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Res
     kernel.cache.clear();
     ended?;
     ending::check_declared(kernel, id)?;
-    table::check_table(kernel, id)?;
+    size::check_table(kernel, id)?;
     if let Some(type_con) = bound_type_con(kernel, id) {
         ending::check_former_ending(kernel, type_con)?;
     }

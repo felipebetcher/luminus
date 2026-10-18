@@ -1036,6 +1036,71 @@ pub drop_past = function (T: Type, list: List(T), n: Nat, item: T, past: Le(leng
     }
 };
 
+// ---- Layouts ---------------------------------------------------------------
+// layout(T) is the layout that section 5 of lang.md gives T, as data. It is
+// declared with no body: the checker computes it one former at a time, and the
+// backend lays every type out by its own code and refuses to build where the
+// two differ (lang.md 2.10, section 5). size and align of memory.lus are its
+// numbers. A layout is specification: nothing of it runs.
+
+// What the bits of a scalar are: an integer, of a sign; a byte; an address, of
+// a Ref or of a Thread; a code address, of a function that runs.
+pub Scalar = 0 type {
+    pub Number(signed: Bool),
+    pub Byte,
+    pub Address,
+    pub Code,
+};
+
+// A field of a record, in the order it is declared: at its offset with its
+// layout, or with no bytes, where it is held at `0`, tracked, or of no size.
+pub Field = 0 type (L: Type) {
+    pub At(offset: Nat, layout: L),
+    pub Erased,
+};
+
+// A record is a tuple type or a type of one constructor. A type of several
+// constructors that needs a tag has it as one word at offset 0, and each
+// constructor is a record that starts at `start`; one of the one-word shape is
+// the record `held` of its constructor `full`, and zero for `empty`; one that
+// needs no tag has each constructor at offset 0.
+pub Layout = 0 type {
+    pub Scalar(kind: Scalar, size: Nat, align: Nat),
+    pub Array(element: Self, count: Nat),
+    pub Unaligned(inner: Self),
+    pub Record(fields: List(Field(Self)), size: Nat, align: Nat),
+    pub Tagged(ctors: List(Self), start: Nat, size: Nat, align: Nat),
+    pub Untagged(ctors: List(Self), size: Nat, align: Nat),
+    pub OneWord(empty: Nat, full: Nat, held: Self),
+};
+
+pub extern layout: function (T: Type) -> Layout;
+
+// The size in bytes, padding included, and the alignment of a layout.
+pub size_of = function (layout: Layout) -> Nat {
+    match layout {
+        .Scalar(_, size, _) { size }
+        .Array(element, count) { mul(count, self(element)) }
+        .Unaligned(inner) { self(inner) }
+        .Record(_, size, _) { size }
+        .Tagged(_, _, size, _) { size }
+        .Untagged(_, size, _) { size }
+        .OneWord(_, _, _) { 8 }
+    }
+};
+
+pub align_of = function (layout: Layout) -> Nat {
+    match layout {
+        .Scalar(_, _, align) { align }
+        .Array(element, _) { self(element) }
+        .Unaligned(_) { 1 }
+        .Record(_, _, align) { align }
+        .Tagged(_, _, _, align) { align }
+        .Untagged(_, _, align) { align }
+        .OneWord(_, _, _) { 8 }
+    }
+};
+
 // ---- Contents and arrays ---------------------------------------------------
 // A cell is a place in memory that holds a T, and its content is a value of
 // Content(T): .Uninit or .Init(value) (lang.md 2.10). The access to the cell

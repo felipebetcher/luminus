@@ -1556,13 +1556,18 @@ impl<'k, 'a> Walk<'k, 'a> {
 
         // Rule 5 of `lang.md` 1.3: a value that is not in the program is
         // looked at only when there is nothing to look at, and a value of a
-        // type with no size has no tag to tell two constructors apart. A
-        // tracked function runs nothing, and admits any `match`.
+        // type with no size, or of several constructors that need no tag,
+        // has no tag to tell two constructors apart. A tracked function runs
+        // nothing, and admits any `match`.
         let allowed = match whole {
             _ if self.kind == Kind::Tracked => true,
             Class::Zero => subsingleton || (fitting.len() <= 1 && self.no_size_in(scope, &ty)?),
             Class::Tracked => fitting.len() <= 1,
-            Class::One | Class::Many => fitting.len() <= 1 || !self.no_size_in(scope, &ty)?,
+            Class::One | Class::Many => {
+                fitting.len() <= 1
+                    || !(self.no_size_in(scope, &ty)?
+                        || size::untagged(self.kernel, scope.depth(), &ty)?)
+            }
         };
         if !allowed {
             return Err(self.refuse(at, Why::ErasedMatch));

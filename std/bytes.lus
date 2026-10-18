@@ -265,8 +265,10 @@ pub Plain = function (T: Type) -> 0 Type {
 
 pub extern Unaligned: function (T: * Type) -> * Type;
 
-pub extern unaligned_size: function (T: * Type) -> Eq(size(Unaligned(T)), size(T));
-pub extern unaligned_align: function (T: * Type) -> Eq(align(Unaligned(T)), 1);
+// Its layout is that of T at alignment 1 whatever T is (lang.md 2.10), so
+// each law is one computation.
+pub unaligned_size = function (T: * Type) -> Eq(size(Unaligned(T)), size(T)) { .Refl };
+pub unaligned_align = function (T: * Type) -> Eq(align(Unaligned(T)), 1) { .Refl };
 
 // A value as the same value at alignment 1, and back. Each runs, and is
 // nothing at runtime: the bits it is given.

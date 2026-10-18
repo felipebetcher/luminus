@@ -89,6 +89,12 @@ std/prelude.lus
   drop_replicate: erased
   take_past: erased
   drop_past: erased
+  Scalar: erased
+  Field: erased
+  Layout: erased
+  layout: erased
+  size_of: erased
+  align_of: erased
   Array: not erased
   Content: erased
   Filled: erased

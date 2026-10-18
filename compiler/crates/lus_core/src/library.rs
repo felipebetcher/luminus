@@ -176,6 +176,11 @@ table! {
     PreludeLengthReplicate: "prelude" "length_replicate" Global => length_replicate;
     PreludeLengthSetNth: "prelude" "length_set_nth" Global => length_set_nth;
     PreludeSetNthAppend: "prelude" "set_nth_append" Global => set_nth_append;
+    PreludeBool: "prelude" "Bool" Type;
+    PreludeScalar: "prelude" "Scalar" Type;
+    PreludeField: "prelude" "Field" Type;
+    PreludeLayout: "prelude" "Layout" Type => layout_type;
+    PreludeLayoutOf: "prelude" "layout" Global => layout;
     PreludeNatCtorZero: "prelude" "Zero" Ctor(PreludeNat) => zero;
     PreludeNatCtorSucc: "prelude" "Succ" Ctor(PreludeNat) => succ;
     PreludeAccCtorAcc: "prelude" "Acc" Ctor(PreludeAcc) => acc;
@@ -186,6 +191,21 @@ table! {
     PreludeFullCtorFull: "prelude" "Full" Ctor(PreludeFull) => full_of;
     PreludeIntCtorNonNeg: "prelude" "NonNeg" Ctor(PreludeInt) => non_neg;
     PreludeIntCtorNeg: "prelude" "Neg" Ctor(PreludeInt) => neg;
+    PreludeBoolCtorYes: "prelude" "Yes" Ctor(PreludeBool) => yes;
+    PreludeBoolCtorNo: "prelude" "No" Ctor(PreludeBool) => no;
+    PreludeScalarCtorNumber: "prelude" "Number" Ctor(PreludeScalar) => scalars[0];
+    PreludeScalarCtorByte: "prelude" "Byte" Ctor(PreludeScalar) => scalars[1];
+    PreludeScalarCtorAddress: "prelude" "Address" Ctor(PreludeScalar) => scalars[2];
+    PreludeScalarCtorCode: "prelude" "Code" Ctor(PreludeScalar) => scalars[3];
+    PreludeFieldCtorAt: "prelude" "At" Ctor(PreludeField) => field_at;
+    PreludeFieldCtorErased: "prelude" "Erased" Ctor(PreludeField) => field_erased;
+    PreludeLayoutCtorScalar: "prelude" "Scalar" Ctor(PreludeLayout) => layouts[0];
+    PreludeLayoutCtorArray: "prelude" "Array" Ctor(PreludeLayout) => layouts[1];
+    PreludeLayoutCtorUnaligned: "prelude" "Unaligned" Ctor(PreludeLayout) => layouts[2];
+    PreludeLayoutCtorRecord: "prelude" "Record" Ctor(PreludeLayout) => layouts[3];
+    PreludeLayoutCtorTagged: "prelude" "Tagged" Ctor(PreludeLayout) => layouts[4];
+    PreludeLayoutCtorUntagged: "prelude" "Untagged" Ctor(PreludeLayout) => layouts[5];
+    PreludeLayoutCtorOneWord: "prelude" "OneWord" Ctor(PreludeLayout) => layouts[6];
     // `machine.lus`
     MachineInteger: "machine" "Integer" Global => integer;
     MachineSign: "machine" "Sign" Type => sign;

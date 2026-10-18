@@ -288,7 +288,7 @@ pub fn valid(
         cx,
         levels,
         held,
-        walk: Walk::new(locals, false),
+        walk: Walk::new(locals),
         unread: None,
         bounds: Vec::new(),
         exact: false,
@@ -360,7 +360,7 @@ pub fn kept(
         cx,
         levels,
         held,
-        walk: Walk::new(locals, false),
+        walk: Walk::new(locals),
         unread: None,
         bounds: Vec::new(),
         exact: true,
@@ -581,11 +581,6 @@ struct Walk<'a> {
     formers: Vec<TypeConId>,
     /// What each type of several constructors met asks.
     choices: Vec<Choice>,
-    /// Whether only the size and the alignment are asked. What each byte
-    /// is asked is then left out, so an array of any length is read, and a
-    /// type of several constructors that has an index is left open: 3.3
-    /// gives it no tag where section 5 gives every such type one.
-    sizes: bool,
     /// Whether the bytes of a value are laid: an array in it is a list of
     /// contents (`lang.md` 2.10), so its bytes are one run nothing is known
     /// of.
@@ -593,7 +588,7 @@ struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
-    fn new(outer: Locals<'a>, sizes: bool) -> Walk<'a> {
+    fn new(outer: Locals<'a>) -> Walk<'a> {
         Walk {
             outer,
             inner: Vec::new(),
@@ -601,22 +596,9 @@ impl<'a> Walk<'a> {
             path: Vec::new(),
             formers: Vec::new(),
             choices: Vec::new(),
-            sizes,
             values: false,
         }
     }
-}
-
-/// The size and the alignment in bytes that the layout of `lang.md` section
-/// 5 gives a type that stands under `locals`, or `None` where it has no
-/// layout or its layout is not known.
-pub fn size_align(
-    cx: &Cx,
-    locals: Locals<'_>,
-    ty: &Value,
-) -> Result<Option<(u64, u64)>, CoreError> {
-    let laid = Walk::new(locals, true).layout(cx, ty.clone(), 0)?;
-    Ok(laid.ok().map(|laid| (laid.size, laid.align)))
 }
 
 /// A global applied to its arguments, folded or not.
@@ -710,15 +692,12 @@ impl Walk<'_> {
     }
 
     /// What a `Ref` points to: the type, and its size where its layout is
-    /// closed. A walk that asks sizes alone reads no type behind an
-    /// address: a record may hold the address of its own type.
+    /// known.
     fn target(&self, cx: &Cx, ty: &Value) -> Result<Option<Target>, CoreError> {
-        if self.sizes {
-            return Ok(None);
-        }
         let lookup = |level: Lvl| self.type_of(level);
         let seen = Locals::Lookup(self.level(), &lookup);
-        let size = size_align(cx, seen, ty)?.map(|(size, _)| size);
+        let size = crate::layout::size_align(cx, seen, ty)?
+            .and_then(|(size, _)| u64::try_from(&size).ok());
         Ok(Some(Target {
             ty: ty.clone(),
             size,
@@ -809,7 +788,7 @@ impl Walk<'_> {
             return self.open(whole);
         };
         let runs = match of_one.runs.as_slice() {
-            _ if size == 0 || self.sizes => Vec::new(),
+            _ if size == 0 => Vec::new(),
             _ if self.values => vec![Asked {
                 need: Need::Open,
                 count: size,
@@ -873,9 +852,6 @@ impl Walk<'_> {
         if ctors.is_empty() {
             return self.open(whole);
         }
-        if self.sizes && ctors.len() > 1 && self.has_index(cx, id)? {
-            return self.open(whole);
-        }
         let env = Env::empty().extend(given.iter().cloned());
         self.formers.push(id);
         let mut records = Vec::with_capacity(ctors.len());
@@ -893,13 +869,17 @@ impl Walk<'_> {
         if records.len() == 1 {
             return Ok(Ok(records.pop().ok_or(CoreError::Malformed)?));
         }
-        self.several(records, whole)
-    }
-
-    /// Whether a former has an index.
-    fn has_index(&self, cx: &Cx, id: TypeConId) -> Result<bool, CoreError> {
-        let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-        Ok(cx.store().telescope_len(decl.indices) > 0)
+        // Whether the type has a tag, is one word, or has no tag is what its
+        // layout says. Bytes with no tag tell no constructor, so they are
+        // read as no value here.
+        let lookup = |level: Lvl| self.type_of(level);
+        let seen = Locals::Lookup(self.level(), &lookup);
+        let word = match crate::layout::laid(cx, seen, &whole)? {
+            Some(crate::layout::Laid::OneWord(_, full, _)) => Some(full),
+            Some(crate::layout::Laid::Tagged(..)) => None,
+            _ => return self.open(whole),
+        };
+        self.several(records, word, whole)
     }
 
     /// The fields of a constructor.
@@ -913,20 +893,18 @@ impl Walk<'_> {
     }
 
     /// A type of several constructors, whose fields are laid out as
-    /// `records`, one struct each (`lang.md` section 5). It is one word
-    /// where it has two constructors, one with no field in the program and
-    /// one whose one leaf in the program is a `Ref`. Any other has a tag.
-    fn several(&mut self, records: Vec<Layout>, whole: Value) -> Result<Laid, CoreError> {
+    /// `records`, one struct each (`lang.md` section 5): one word, the
+    /// address of the constructor at `word`, or a tag.
+    fn several(
+        &mut self,
+        records: Vec<Layout>,
+        word: Option<usize>,
+        whole: Value,
+    ) -> Result<Laid, CoreError> {
         const WORD: u64 = 8;
         let partial = records
             .iter()
             .find_map(|laid| laid.never.clone().or_else(|| laid.partial.clone()));
-        let held: Vec<Holds> = records.iter().map(|laid| laid.holds).collect();
-        let word = match held.as_slice() {
-            [Holds::Nothing, Holds::Address] => Some(1),
-            [Holds::Address, Holds::Nothing] => Some(0),
-            _ => None,
-        };
         let among = records.iter().map(|laid| laid.align).max().unwrap_or(1);
         let largest = records.iter().map(|laid| laid.size).max().unwrap_or(0);
         let align = among.max(WORD);
@@ -2083,7 +2061,8 @@ impl Judge<'_> {
         };
         let (from, from_size, named) = match source {
             Source::Named(from) => {
-                let size = size_align(self.cx, self.walk.outer, &from)?.map(|(size, _)| size);
+                let size = crate::layout::size_align(self.cx, self.walk.outer, &from)?
+                    .and_then(|(size, _)| u64::try_from(&size).ok());
                 (from, size, true)
             }
             Source::Held(points) => (points.ty, points.size, false),

@@ -60,6 +60,11 @@ pub enum Evidence {
     /// (`lang.md` 3.1, "`Full`"). It leaves nothing: it is checked again by
     /// reading them, under the facts `Filled` in scope it holds.
     Filled,
+    /// A term that proves the goal, under the binders of the goal: a chain
+    /// of lemmas over the goal's own terms, and computation where the data
+    /// is closed (`lang.md` section 3). Whoever checks it types the term
+    /// against the goal.
+    Term(TermId),
 }
 
 /// A certificate with the problem it refutes, as the one who found it read

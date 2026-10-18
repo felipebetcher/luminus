@@ -292,6 +292,21 @@ pub(crate) fn diagnostic(
     }
 }
 
+/// LUS9003 for a type that the checker's `layout` and the backend lay out
+/// apart (`lang.md` section 5): no proof may speak of another layout than
+/// the one that runs, so nothing is built.
+pub(crate) fn layouts_apart(run: &Elaboration, main: Loc, ty: TermId) -> Diagnostic {
+    let ty = term(run, ty);
+    let what = "the checker and the backend give a type two layouts";
+    Diagnostic::new(
+        Code(9003),
+        main,
+        format!("the compiler found its own data wrong: {what}: `{ty}`"),
+    )
+    .with_data("what", Data::str(what))
+    .with_data("type", Data::str(ty))
+}
+
 /// Where an origin points. The checker's origin names no place, so an error
 /// that carries it points at `main`, where the walk of the lowering starts.
 fn place(run: &Elaboration, origin: Origin, main: Loc) -> Loc {
@@ -653,17 +668,6 @@ pub flip = function (b: Bit) -> Bit {
         let cx = run.ctx().cx();
         let signature = cx.signature();
         let names = crate::build::qualified_names(&session, &run);
-        for entry in lus_kernel::table::table(signature) {
-            let id = entry.expect("every type of the kernel's list is in the library");
-            if signature.global(id).map(|decl| decl.kind) != Some(GlobalKind::Extern) {
-                continue;
-            }
-            assert!(
-                lus_backend::lower::leaves::in_table(cx, id),
-                "{}",
-                names(id)
-            );
-        }
         let mut declared = 0;
         for index in 0..signature.global_count() {
             let id = GlobalId::new(index);
@@ -672,7 +676,7 @@ pub flip = function (b: Bit) -> Bit {
             }
             declared += 1;
             assert_eq!(
-                lus_kernel::table::in_table(signature, id),
+                lus_kernel::size::laid_out(signature, id),
                 lus_backend::lower::leaves::in_table(cx, id),
                 "{}",
                 names(id)

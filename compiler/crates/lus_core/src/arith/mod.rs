@@ -6,7 +6,6 @@
 //! trusted; what it hands back is checked here before it is believed.
 
 pub mod certificate;
-pub mod layout;
 pub mod linear;
 pub mod problem;
 pub mod rational;

@@ -316,7 +316,7 @@ fn several(
     out: &mut Asked,
 ) -> Result<bool, Refusal> {
     let mut left = u32::MAX;
-    let Some(laid) = size::several(kernel, cx, params, ctors, DEPTH, &mut left)? else {
+    let Some(laid) = size::tagged(kernel, cx, params, ctors, DEPTH, &mut left)? else {
         return Ok(false);
     };
     let (Ok(size), Ok(fields_at)) = (
@@ -1177,7 +1177,7 @@ fn bytes_of_value(
             let laid = match ctors.as_slice() {
                 [] => return Ok(None),
                 [_] => None,
-                _ => match size::several(kernel, cx, &params, &ctors, DEPTH, &mut left)? {
+                _ => match size::tagged(kernel, cx, &params, &ctors, DEPTH, &mut left)? {
                     Some(laid) => Some(laid),
                     None => return Ok(None),
                 },

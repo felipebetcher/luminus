@@ -5018,6 +5018,325 @@
                                 (name le_pred_both)
                                 (arg
                                   (name past))))))))))))))))))
+(def (pub) Scalar
+  (mark 0
+    (type_def
+      (ctor_decl (pub) Number
+        (fields
+          (binder signed
+            (type
+              (name Bool)))))
+      (ctor_decl (pub) Byte)
+      (ctor_decl (pub) Address)
+      (ctor_decl (pub) Code))))
+(def (pub) Field
+  (mark 0
+    (type_def
+      (params
+        (binder L
+          (type
+            (type))))
+      (ctor_decl (pub) At
+        (fields
+          (binder offset
+            (type
+              (name Nat)))
+          (binder layout
+            (type
+              (name L)))))
+      (ctor_decl (pub) Erased))))
+(def (pub) Layout
+  (mark 0
+    (type_def
+      (ctor_decl (pub) Scalar
+        (fields
+          (binder kind
+            (type
+              (name Scalar)))
+          (binder size
+            (type
+              (name Nat)))
+          (binder align
+            (type
+              (name Nat)))))
+      (ctor_decl (pub) Array
+        (fields
+          (binder element
+            (type
+              (self_type)))
+          (binder count
+            (type
+              (name Nat)))))
+      (ctor_decl (pub) Unaligned
+        (fields
+          (binder inner
+            (type
+              (self_type)))))
+      (ctor_decl (pub) Record
+        (fields
+          (binder fields
+            (type
+              (call
+                (name List)
+                (arg
+                  (call
+                    (name Field)
+                    (arg
+                      (self_type)))))))
+          (binder size
+            (type
+              (name Nat)))
+          (binder align
+            (type
+              (name Nat)))))
+      (ctor_decl (pub) Tagged
+        (fields
+          (binder ctors
+            (type
+              (call
+                (name List)
+                (arg
+                  (self_type)))))
+          (binder start
+            (type
+              (name Nat)))
+          (binder size
+            (type
+              (name Nat)))
+          (binder align
+            (type
+              (name Nat)))))
+      (ctor_decl (pub) Untagged
+        (fields
+          (binder ctors
+            (type
+              (call
+                (name List)
+                (arg
+                  (self_type)))))
+          (binder size
+            (type
+              (name Nat)))
+          (binder align
+            (type
+              (name Nat)))))
+      (ctor_decl (pub) OneWord
+        (fields
+          (binder empty
+            (type
+              (name Nat)))
+          (binder full
+            (type
+              (name Nat)))
+          (binder held
+            (type
+              (self_type))))))))
+(extern (pub) layout
+  (type
+    (function
+      (binder T
+        (type
+          (type)))
+      (result
+        (name Layout)))))
+(def (pub) size_of
+  (function
+    (binder layout
+      (type
+        (name Layout)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (match
+            (name layout)
+            (branch
+              (ctor Scalar
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (name size))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (name size))))
+            (branch
+              (ctor Array
+                (fields
+                  (field_pat
+                    (name element))
+                  (field_pat
+                    (name count))))
+              (block
+                (tail
+                  (call
+                    (name mul)
+                    (arg
+                      (name count))
+                    (arg
+                      (call
+                        (self_fn)
+                        (arg
+                          (name element))))))))
+            (branch
+              (ctor Unaligned
+                (fields
+                  (field_pat
+                    (name inner))))
+              (block
+                (tail
+                  (call
+                    (self_fn)
+                    (arg
+                      (name inner))))))
+            (branch
+              (ctor Record
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (name size))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (name size))))
+            (branch
+              (ctor Tagged
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (name size))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (name size))))
+            (branch
+              (ctor Untagged
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (name size))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (name size))))
+            (branch
+              (ctor OneWord
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (number 8))))))))))
+(def (pub) align_of
+  (function
+    (binder layout
+      (type
+        (name Layout)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (match
+            (name layout)
+            (branch
+              (ctor Scalar
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (name align))))
+              (block
+                (tail
+                  (name align))))
+            (branch
+              (ctor Array
+                (fields
+                  (field_pat
+                    (name element))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (call
+                    (self_fn)
+                    (arg
+                      (name element))))))
+            (branch
+              (ctor Unaligned
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (number 1))))
+            (branch
+              (ctor Record
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (name align))))
+              (block
+                (tail
+                  (name align))))
+            (branch
+              (ctor Tagged
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (name align))))
+              (block
+                (tail
+                  (name align))))
+            (branch
+              (ctor Untagged
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (name align))))
+              (block
+                (tail
+                  (name align))))
+            (branch
+              (ctor OneWord
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (number 8))))))))))
 (extern (pub) Array
   (type
     (function

@@ -458,6 +458,25 @@ pub struct Builtins {
     pub splits: Option<GlobalId>,
     /// `size` of `memory.lus`, the size of a type in bytes.
     pub size: Option<GlobalId>,
+    /// `layout` of the prelude, the layout of a type as data: declared with
+    /// no body, and computed by the checker (`lang.md` 2.10, section 5).
+    pub layout: Option<GlobalId>,
+    /// `Layout` of the prelude, the type of its result.
+    pub layout_type: Option<TypeConId>,
+    /// Its constructors `.Scalar`, `.Array`, `.Unaligned`, `.Record`,
+    /// `.Tagged`, `.Untagged` and `.OneWord`, in that order.
+    pub layouts: [Option<CtorId>; 7],
+    /// The constructors of `Scalar` of the prelude: `.Number`, `.Byte`,
+    /// `.Address` and `.Code`, in that order.
+    pub scalars: [Option<CtorId>; 4],
+    /// `.At` of `Field` of the prelude: a field at an offset with a layout.
+    pub field_at: Option<CtorId>,
+    /// `.Erased` of `Field`: a field with no bytes.
+    pub field_erased: Option<CtorId>,
+    /// `.Yes` of `Bool` of the prelude.
+    pub yes: Option<CtorId>,
+    /// `.No` of `Bool`.
+    pub no: Option<CtorId>,
     /// `address` of `memory.lus`, the number of an address (`lang.md`
     /// 2.10).
     pub address: Option<GlobalId>,
