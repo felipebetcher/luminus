@@ -150,6 +150,29 @@ Print Assumptions numbers.placed.
 Print Assumptions numbers.renumber_spec.
 Print Assumptions numbers.renumber_safe.
 
+(** The three facts of the address of an access: what holds them, how they
+    pass to a part of a cell and back, and how an allocation at the
+    alignment of a type gives them. *)
+From luminus Require types access heap builtin.
+Print Assumptions types.aligned_divide.
+Print Assumptions types.placed_at_inner.
+Print Assumptions types.placed_at_outer.
+Print Assumptions access.access_placed.
+Print Assumptions access.sep_pure_2.
+Print Assumptions access.pure_sep_iff.
+Print Assumptions access.placed_at_array_0.
+Print Assumptions access.placed_at_past.
+Print Assumptions access.placed_at_array_cons.
+Print Assumptions access.access_empty.
+Print Assumptions machine.new_at_spec.
+Print Assumptions machine.new_spec.
+Print Assumptions machine.alloc_cells_spec.
+Print Assumptions heap.align_range.
+Print Assumptions heap.placed_at_alloc.
+Print Assumptions heap.cells_poison_access.
+Print Assumptions builtin.record_placed.
+Print Assumptions builtin.fields_placed_cons.
+
 (** Two live cells have two numbers: the fact of the memory, that every
     step keeps it, and the rule of the comparison. *)
 From luminus Require access.

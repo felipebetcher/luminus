@@ -276,12 +276,13 @@ Section client.
               (stake n (DfracOwn (1/2)) ∗ aseen blk γ (1/2))%I
               (add_result n blk γ) add_state s [ #blk] 1 0
               with "Hl [$Hs2 $Hsh2]"); [by iPureIntro|done| |].
-    { iIntros (tid' k ls lr) "[Hs Hsh] Hroot _ Hl _".
+    { iIntros (tid' k ls lr) "[Hs Hsh] Hroot _ Hl Hr".
+      iDestruct (access_placed with "Hr") as %Hpr.
       iApply (add_state_spec with "Hi Hs Hsh Hl"); [done|].
       iIntros "Hs Hsh Hl". iFrame "Hroot". iSplit; [done|].
       iSplitL "Hl"; [by iExists _|]. iExists []. iFrame.
-      by rewrite /words /= array_nil. }
-    iIntros (w) "_ Hw". vlwp_let.
+      rewrite /words /= array_nil. by iPureIntro. }
+    iIntros (w) "Hl Hw". iDestruct (access_placed with "Hl") as %Hps. vlwp_let.
     vlwp_bind (add_under _).
     iApply (add_under_spec with "Hi Hs1 Hsh1"); [done|].
     iIntros "Hs1 Hsh1". vlwp_seq.
@@ -295,7 +296,7 @@ Section client.
         iIntros "Hs2 Hsh2". iFrame.
       - vlwp_bind (BinOp _ _ _). iApply vlwp_base; [done|]. wp_op. vlwp_if.
         iApply (join_spec with "Hh []").
-        { by iApply access_empty. }
+        { iApply access_empty; [done|]. by eapply placed_at_array_0. }
         iIntros (rs) "_ [Hs2 Hsh2]". iFrame. }
     vlwp_bind (If _ _ _). iApply (vlwp_wand with "Hw").
     iIntros (v) "[Hs2 Hsh2]". vlwp_seq.

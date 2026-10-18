@@ -135,3 +135,5 @@ Print Assumptions luminus.std.bytes.as_uninit_false.
 Print Assumptions luminus.std.bytes.copy_bytes.
 Print Assumptions luminus.std.bytes.freeze_cells_spec.
 Print Assumptions luminus.std.bytes.freeze_bytes.
+Print Assumptions luminus.std.bytes.placed_at_bytes.
+Print Assumptions luminus.std.bytes.placed_at_value.

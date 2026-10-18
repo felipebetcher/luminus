@@ -60,7 +60,7 @@ From iris.prelude Require Import options.
 
 Definition spawn (ns nr : nat) : val :=
   λ: ["run"; "state"],
-    let: "h" := alloc_cells [ #(1 + ns + nr)%nat ] in
+    let: "h" := alloc_cells 1 [ #(1 + ns + nr)%nat ] in
     if: "h" = #0 then #0
     else
       "h" <- #0;;
@@ -118,8 +118,8 @@ Section spawn.
     cells a q ws ∗
     (cells a q ws -∗ access (array any k) a (Init (words ws)) q).
   Proof.
-    iIntros "[(%ws0 & Hl & %Hk & Hr) Hf]". rewrite words_rep.
-    iDestruct "Hr" as %->. iFrame "Hl". iIntros "Hl". iFrame "Hf".
+    iIntros "[#Hp [(%ws0 & Hl & %Hk & Hr) Hf]]". rewrite words_rep.
+    iDestruct "Hr" as %->. iFrame "Hl". iIntros "Hl". iFrame "Hp Hf".
     iExists ws. iFrame "Hl". iSplit; [done|]. by rewrite words_rep.
   Qed.
 
@@ -145,18 +145,21 @@ Section spawn.
 
   (** A new block is a flag, the state and the place of the result, each
       empty. An empty cell of one word is the same at every type of a
-      word, so the flag is a cell of [int]. *)
+      word, so the flag is a cell of [int]. The block has the room the
+      allocator gave it. *)
   Lemma block_parts h ns nr :
+    (0 < addr h ∧ addr h + (1 + ns + nr)%nat < 2 ^ 64)%Z →
     cells h 1 (replicate (1 + ns + nr) #☠) ∗
     fills h 1 (replicate (1 + ns + nr) 0%nat) ∗ rests h (1 + ns + nr) ⊢ |==>
     access int h Uninit 1 ∗
     access (array any ns) (h >> 1) (Init (replicate ns Uninit)) 1 ∗
     access (array any nr) (h >> (1 + ns)) Uninit 1.
   Proof.
-    iIntros "H".
+    iIntros (Hn) "H".
     assert (ty_size (array any (1 + ns + nr)) = 1 + ns + nr) as HN.
     { simpl. lia. }
     rewrite -HN. iMod (cells_poison_access with "H") as "H".
+    { rewrite /placed_at /aligned /fits_at HN /=. split; [apply Z.mod_1_r|lia]. }
     iMod (spread with "H") as "H".
     iDestruct (array_eq _ _ (S (length (replicate ns (Uninit (T:=any))) +
       length (replicate nr (Uninit (T:=any)))))
@@ -283,15 +286,15 @@ Section spawn.
     iIntros (HHost HQ) "Hsrc HP Hrun HΦ".
     iDestruct (access_array_len with "Hsrc") as %Hws.
     rewrite /words length_fmap in Hws. vlwp_rec.
-    vlwp_bind (alloc_cells _). iApply vlwp_base; [done|].
-    wp_apply (alloc_cells_spec with "[//]"); [done|].
-    iIntros (w) "[->|(%h & -> & Hc & Hf & Hr & Hb)]".
+    vlwp_bind (alloc_cells _ _). iApply vlwp_base; [done|].
+    wp_apply (alloc_cells_spec with "[//]"); [done|lia|].
+    iIntros (w) "[->|(%h & -> & [%Hroom _] & Hc & Hf & Hr & Hb)]".
     { (* The allocator refused: the state is the caller's again. *)
       vlwp_let. vlwp_op. vlwp_if. iApply vlwp_value_into.
       iApply ("HΦ" with "Hsrc"). iLeft. by iFrame. }
     vlwp_let. vlwp_bind (BinOp _ _ _). iApply vlwp_base; [done|]. wp_op.
     vlwp_if.
-    iMod (block_parts with "[$Hc $Hf $Hr]") as "(Hflag & Hs & Hres)".
+    iMod (block_parts with "[$Hc $Hf $Hr]") as "(Hflag & Hs & Hres)"; [done|].
     vlwp_bind (_ <- _)%E. iApply vlwp_base; [done|].
     wp_apply (store_one int _ _ _ _ 0%Z #0 with "[$Hflag]"); [done..|].
     iIntros "Hflag". vlwp_seq. vlwp_op.

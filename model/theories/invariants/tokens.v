@@ -225,7 +225,7 @@ Section tokens.
       and its flag are dropped, and it is not freed after. *)
   Lemma access_int_own l (z : Z) : access int l (Init z) 1 ⊢ l ↦ #z.
   Proof.
-    iIntros "[(%ws & Hl & %Hw) _]". simplify_eq/=. rewrite cells_singleton.
+    iIntros "[_ [(%ws & Hl & %Hw) _]]". simplify_eq/=. rewrite cells_singleton.
     iDestruct "Hl" as "[$ _]".
   Qed.
 End tokens.

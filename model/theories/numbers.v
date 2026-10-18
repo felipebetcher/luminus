@@ -3,8 +3,9 @@
 
     On the machine the blocks are placed at numbers by a function fixed
     once, [place]. The number of an address is the number of the first cell
-    of its block plus its offset ([addr]). A number counts cells: a cell is
-    one word, so every address is aligned.
+    of its block plus its offset ([addr]). A number counts bytes, as the
+    size of a type does. An allocation is made at the alignment of its
+    type, so an access is at an aligned address.
 
     An address keeps its block when it is made from a number: the
     instruction that makes it takes the address it means as an operand,
@@ -130,30 +131,19 @@ Section numbers.
     - iIntros "(H1 & H2 & Post) !>". iApply ("Post" with "H1 H2").
   Qed.
 
-  (** [placed]: the address of an access to a cell is not null, the cell
-      ends below [2^64], it is inside its allocation, and its number is the
-      number of the first cell of its allocation plus its index there. The
-      first cell of an allocation is at offset 0 of its block, so its number
-      is [place] of the block, and the index of a cell is its offset. The
-      address is aligned for every type: a number counts cells. *)
+  (** [placed]: the address of an access of any type is aligned for its
+      type ([aligned]), its number is not zero, and the cell ends below
+      [2^64]. These are the facts the access carries: they come from the
+      allocation, which is at the alignment of the type and ends below
+      [2^64], and a cell of no size has them too. Each cell of the access
+      is inside its allocation. *)
   Lemma placed T l (c : content T) q :
-    (0 < ty_size T)%nat →
     access T l c q ⊢
-    ⌜(0 < addr l)%Z ∧ (addr l + ty_size T < 2 ^ 64)%Z ∧ (0 ≤ l.2)%Z ∧
-     addr l = (place l.1 + l.2)%Z⌝ ∗
+    ⌜aligned T l ∧ (0 < addr l)%Z ∧ (addr l + ty_size T < 2 ^ 64)%Z⌝ ∗
     ⌜#l ≠ #0⌝ ∗ [∗ list] k ∈ seq 0 (ty_size T), in_block (l >> k).
   Proof.
-    iIntros (?) "H". iDestruct (access_in_block with "H") as "[% #Hb]".
-    iDestruct (big_sepL_lookup _ _ O O with "Hb") as "H0".
-    { apply lookup_seq. split; [done|lia]. }
-    iDestruct (big_sepL_lookup _ _ (ty_size T - 1) (ty_size T - 1)%nat
-      with "Hb") as "H1".
-    { apply lookup_seq. split; [done|lia]. }
-    rewrite shift_lblock_0. iDestruct (in_block_offset with "H0") as %?.
-    iDestruct (in_block_number with "H1") as %[_ Hend].
-    rewrite addr_shift in Hend.
-    iSplit; [|by iSplit]. iPureIntro.
-    pose proof (place_pos l.1). rewrite /addr in Hend |- *. lia.
+    iIntros "H". iDestruct (access_placed with "H") as %[? [? ?]].
+    iDestruct (access_in_block with "H") as "[$ $]". by iPureIntro.
   Qed.
 
   (** ** A program *)

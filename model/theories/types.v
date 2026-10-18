@@ -471,18 +471,67 @@ Section types.
     iIntros "_". by rewrite length_replicate.
   Qed.
 
+  (** * The address of a cell *)
+
+  (** What the number of a [Ref(T)] says, with [n] the size of [T]: it is
+      above zero, and a cell of [T] there ends below [2^64] ([lang.md]
+      2.10). *)
+  Definition fits_at (n : nat) (l : loc) : Prop :=
+    (0 < addr l ∧ addr l + n < 2 ^ 64)%Z.
+
+  (** [Aligned(T, at)]: the alignment of [T] divides the number. *)
+  Definition aligned T l : Prop := (addr l `mod` Z.of_nat (ty_align T) = 0)%Z.
+
+  (** The three facts of the address of a cell of [T], which [placed]
+      gives: the alignment of [T] divides its number, the number is above
+      zero, and the cell ends below [2^64]. *)
+  Definition placed_at T l : Prop := aligned T l ∧ fits_at (ty_size T) l.
+
+  Lemma aligned_divide T l : aligned T l ↔ (Z.of_nat (ty_align T) | addr l)%Z.
+  Proof.
+    pose proof (is_align_pos _ (ty_align_ok T)). rewrite /aligned.
+    split; [apply Z.mod_divide; lia|apply Z.mod_divide; lia].
+  Qed.
+
+  (** The facts hold of a part of the cell: an address [k] cells after
+      [l], aligned for its own type, whose cell ends inside the cell at
+      [l]. *)
+  Lemma placed_at_inner T U l k :
+    placed_at U l → (ty_align T | ty_align U)%nat → (ty_align T | k)%nat →
+    (k + ty_size T ≤ ty_size U)%nat → placed_at T (l >> k).
+  Proof.
+    rewrite /placed_at /fits_at !aligned_divide addr_shift.
+    intros (Hal & H0 & Hend) HTU HTk Hk. split; [|lia].
+    apply Z.divide_add_r; [|by apply Nat2Z.divide].
+    etrans; [|exact Hal]. by apply Nat2Z.divide.
+  Qed.
+
+  (** The facts hold of the whole cell where they hold of its start, and
+      where a part of it that reaches its end holds them. *)
+  Lemma placed_at_outer T U l k :
+    aligned U l → (0 < addr l)%Z → placed_at T (l >> k) →
+    (ty_size U ≤ k + ty_size T)%nat → placed_at U l.
+  Proof.
+    rewrite /placed_at /fits_at addr_shift. intros ?? (_ & _ & Hend) ?.
+    split; [done|lia].
+  Qed.
+
   (** The part [q] of a run of cells at [l], whose words satisfy [A],
       whose marks are [bs] and whose erased part is [gs]. *)
   Definition owned l q (A : list val → vProp) (bs : list nat)
       (gs : list (list erasure)) : vProp :=
     (∃ ws, cells l q ws ∗ A ws) ∗ fills l q bs ∗ towers l q gs.
 
-  (** [Access(at, content, part)]: the part [q] of the cells of [T] at
-      [l], with the words the content says, the part [q] of every token
-      the content holds, the cells full where the content fills them, and
-      the part [q] of the erased part of the content. Any part reads the
-      erased part, and only the whole changes it. *)
+  (** [Access(at, content, part)]: the three facts of the address [l],
+      and the part [q] of the cells of [T] at [l], with the words the
+      content says, the part [q] of every token the content holds, the
+      cells full where the content fills them, and the part [q] of the
+      erased part of the content. Any part reads the erased part, and only
+      the whole changes it. The facts come from the allocation of the
+      cells, and a cell of no size has them too: an access to it is at an
+      address where a cell of its type could be. *)
   Definition access T l (c : content T) q : vProp :=
+    ⌜placed_at T l⌝ ∗
     owned l q (content_rep T c q) (content_fill T c) (content_ghost T c).
 
   (** [Alloc(at, part)], by the heap: the part [q] of the right to free
@@ -580,7 +629,7 @@ Section types.
   Lemma join_part T l (c : content T) p q :
     access T l c p ∗ access T l c q ⊢ access T l c (p + q).
   Proof.
-    iIntros "[[(%ws1 & H1 & Hc1) [Hf1 Hg1]] [(%ws2 & H2 & Hc2) [Hf2 Hg2]]]".
+    iIntros "[[$ [(%ws1 & H1 & Hc1) [Hf1 Hg1]]] [_ [(%ws2 & H2 & Hc2) [Hf2 Hg2]]]]".
     iDestruct (content_rep_size with "Hc1") as %?.
     iDestruct (content_rep_size with "Hc2") as %?.
     iDestruct (cells_agree with "H1 H2") as %<-; [congruence|].
@@ -884,12 +933,6 @@ Section types.
 
   Lemma pieces_decode_pieces l : pieces_decode (pieces l) = Some l.
   Proof. by rewrite /pieces_decode /= decide_True. Qed.
-
-  (** What the number of a [Ref(T)] says, with [n] the size of [T]: it is
-      above zero, and a cell of [T] there ends below [2^64] ([lang.md]
-      2.10). *)
-  Definition fits_at (n : nat) (l : loc) : Prop :=
-    (0 < addr l ∧ addr l + n < 2 ^ 64)%Z.
 
   (** [Ref(T)]: the eight pieces of an address, at the alignment 8. Its
       number has the bound of [T]. *)
