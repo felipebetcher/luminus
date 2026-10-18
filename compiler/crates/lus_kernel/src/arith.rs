@@ -363,13 +363,19 @@ fn open_goal(
     let mut conclusion = goal.clone();
     let mut given = Some(args).filter(|args| !args.is_empty());
     let builtins = kernel.signature.builtins();
-    let orders = [builtins.int_le, builtins.int_lt];
+    let orders = [
+        builtins.int_le,
+        builtins.int_lt,
+        builtins.part_le,
+        builtins.part_lt,
+    ];
     loop {
         if given.is_none() && is_not(kernel, &conclusion) {
             break;
         }
-        // An order of `Int` is a function with a body, and it is a goal
-        // where its call stands (`lang.md` 3.1): it is not unfolded.
+        // An order of `Int` or of `Part` is a function with a body, and it
+        // is a goal where its call stands (`lang.md` 3.1): it is not
+        // unfolded.
         let normal = whnf_to(kernel, &conclusion, &orders)?;
         let ValueKind::Pi(telescope, closure, _) = normal.kind() else {
             if given.is_some() {
@@ -456,8 +462,8 @@ fn is_empty(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
 
 /// The `P` of a goal `Not(P)`: of a call of `Not` as it is written, and of
 /// what computes to a function type from `P` to a type with no constructor.
-/// An order of `Int` is a goal where its call stands and is not computed
-/// (`lang.md` 3.1).
+/// An order of `Int` or of `Part` is a goal where its call stands and is not
+/// computed (`lang.md` 3.1).
 fn premise(kernel: &mut Kernel, goal: &Value) -> Result<Option<Value>, Refusal> {
     if is_not(kernel, goal)
         && let ValueKind::Global(_, spine) = goal.kind()
@@ -467,7 +473,13 @@ fn premise(kernel: &mut Kernel, goal: &Value) -> Result<Option<Value>, Refusal> 
         return Ok(Some(inner.clone()));
     }
     let builtins = *kernel.signature.builtins();
-    let normal = whnf_to(kernel, goal, &[builtins.int_le, builtins.int_lt])?;
+    let orders = [
+        builtins.int_le,
+        builtins.int_lt,
+        builtins.part_le,
+        builtins.part_lt,
+    ];
+    let normal = whnf_to(kernel, goal, &orders)?;
     negation(kernel, &normal)
 }
 
@@ -1450,7 +1462,16 @@ fn read_proposition(kernel: &mut Kernel, ty: &Value) -> Result<Option<Prop>, Ref
             Some(prop) => Some(Prop::Not(Box::new(prop))),
         });
     }
-    let normal = whnf_to(kernel, ty, &[builtins.int_le, builtins.int_lt])?;
+    let normal = whnf_to(
+        kernel,
+        ty,
+        &[
+            builtins.int_le,
+            builtins.int_lt,
+            builtins.part_le,
+            builtins.part_lt,
+        ],
+    )?;
     let prop = match normal.kind() {
         ValueKind::Global(id, spine)
             if Some(*id) == builtins.int_le || Some(*id) == builtins.int_lt =>
@@ -1481,8 +1502,8 @@ fn read_proposition(kernel: &mut Kernel, ty: &Value) -> Result<Option<Prop>, Ref
                     ValueKind::TypeCon(int, _) if Some(*int) == builtins.int => {
                         Some(Prop::IntEq(a.clone(), b.clone()))
                     }
-                    ValueKind::Global(part, spine)
-                        if Some(*part) == builtins.part && spine.is_empty() =>
+                    ValueKind::TypeCon(part, args)
+                        if Some(*part) == builtins.part && args.is_empty() =>
                     {
                         Some(Prop::PartEq(a.clone(), b.clone()))
                     }
@@ -1491,7 +1512,8 @@ fn read_proposition(kernel: &mut Kernel, ty: &Value) -> Result<Option<Prop>, Ref
             }
             _ => None,
         },
-        // The orders of parts are declared with no body (`lang.md` 2.10).
+        // The orders of parts are read where their call stands, before it
+        // unfolds to its cross products (`lang.md` 3.1).
         ValueKind::Global(id, spine)
             if Some(*id) == builtins.part_le || Some(*id) == builtins.part_lt =>
         {
@@ -1716,38 +1738,40 @@ impl Translation {
 
     fn read_part(&mut self, kernel: &mut Kernel, value: &Value) -> Result<Frac, Refusal> {
         let builtins = *kernel.signature.builtins();
-        // The functions over parts have no body, so a call of one stays as
-        // it is written unless its arguments are literals, and then it is
-        // the literal they compute to.
-        let normal = whnf(kernel, value)?;
-        match normal.kind() {
-            ValueKind::Part(top, bottom) => {
-                if let Some(literal) = literal(top, bottom) {
-                    return Ok(Frac::constant(literal));
+        // A part that computes to a spelling over closed numbers is that
+        // fraction (`lang.md` 2.10).
+        if let Some((top, bottom)) = crate::forms::part_fraction(kernel, value)?
+            && let Some(literal) = literal(&top, &bottom)
+        {
+            return Ok(Frac::constant(literal));
+        }
+        // The functions over parts are read where their call stands, before
+        // they unfold.
+        let normal = whnf_to(
+            kernel,
+            value,
+            &[builtins.part_sum, builtins.part_half, builtins.part_of],
+        )?;
+        if let ValueKind::Global(id, spine) = normal.kind()
+            && let [Elim::App(args)] = spine.as_slice()
+        {
+            let id = Some(*id);
+            match args.as_slice() {
+                [p, q] if id == builtins.part_sum => {
+                    let p = self.part(kernel, p)?;
+                    let q = self.part(kernel, q)?;
+                    return Ok(p.plus(&q));
                 }
-            }
-            ValueKind::Global(id, spine) => {
-                if let [Elim::App(args)] = spine.as_slice() {
-                    let id = Some(*id);
-                    match args.as_slice() {
-                        [p, q] if id == builtins.part_sum => {
-                            let p = self.part(kernel, p)?;
-                            let q = self.part(kernel, q)?;
-                            return Ok(p.plus(&q));
-                        }
-                        [of] if id == builtins.part_half => {
-                            let of = self.part(kernel, of)?;
-                            let half = Ratio::lowest(BigInt::from(1u32), BigInt::from(2u32));
-                            return Ok(of.times(&half));
-                        }
-                        [outer, inner] if id == builtins.part_of => {
-                            return self.product(kernel, outer, inner);
-                        }
-                        _ => {}
-                    }
+                [of] if id == builtins.part_half => {
+                    let of = self.part(kernel, of)?;
+                    let half = Ratio::lowest(BigInt::from(1u32), BigInt::from(2u32));
+                    return Ok(of.times(&half));
                 }
+                [outer, inner] if id == builtins.part_of => {
+                    return self.product(kernel, outer, inner);
+                }
+                _ => {}
             }
-            _ => {}
         }
         for (number, kind) in self.kinds.iter().enumerate() {
             if let Kind::Part(earlier) = kind
@@ -1770,18 +1794,18 @@ impl Translation {
         outer: &Value,
         inner: &Value,
     ) -> Result<Frac, Refusal> {
-        let left = whnf(kernel, outer)?;
-        if let ValueKind::Part(top, bottom) = left.kind()
-            && let Some(by) = literal(top, bottom)
+        if let Some((top, bottom)) = crate::forms::part_fraction(kernel, outer)?
+            && let Some(by) = literal(&top, &bottom)
         {
             return Ok(self.part(kernel, inner)?.times(&by));
         }
-        let right = whnf(kernel, inner)?;
-        if let ValueKind::Part(top, bottom) = right.kind()
-            && let Some(by) = literal(top, bottom)
+        if let Some((top, bottom)) = crate::forms::part_fraction(kernel, inner)?
+            && let Some(by) = literal(&top, &bottom)
         {
             return Ok(self.part(kernel, outer)?.times(&by));
         }
+        let left = whnf(kernel, outer)?;
+        let right = whnf(kernel, inner)?;
         for (number, kind) in self.kinds.iter().enumerate() {
             if let Kind::Product(first, second) = kind
                 && crate::conv::conv(kernel, self.depth, first, &left)?

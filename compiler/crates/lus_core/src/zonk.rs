@@ -178,8 +178,7 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
         Term::Form(id) => {
             let form = cx.store().form(id).ok_or(CoreError::BadId)?;
             let zonked = match form {
-                Form::Part(..)
-                | Form::Bytes(_)
+                Form::Bytes(_)
                 | Form::Frozen(_)
                 | Form::ConstantRef(_)
                 | Form::ConstantFrozen(_) => form,

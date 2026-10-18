@@ -794,7 +794,6 @@ impl Walk<'_, '_> {
             | ValueKind::Nat(_)
             | ValueKind::Integer(..)
             | ValueKind::Str(_)
-            | ValueKind::Part(..)
             | ValueKind::FieldAt(..)
             | ValueKind::Bytes(_)
             | ValueKind::FrozenStr(_)

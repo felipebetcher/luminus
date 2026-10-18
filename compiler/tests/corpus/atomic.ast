@@ -266,7 +266,29 @@
                   (arg
                     (name a))
                   (arg
-                    (name c)))))))))))
+                    (lambda
+                      (field_pat
+                        (name at))
+                      (body
+                        (block
+                          (let
+                            (name below)
+                            (call
+                              (path
+                                (name left)
+                                at_each)
+                              (arg
+                                (name at))))
+                          (let
+                            (name above)
+                            (call
+                              (path
+                                (name right)
+                                at_each)
+                              (arg
+                                (name at))))
+                          (tail
+                            (hole)))))))))))))))
 (extern (pub) in_none
   (type
     (mark tracked

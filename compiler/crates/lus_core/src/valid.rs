@@ -356,6 +356,7 @@ pub fn kept(
     long: bool,
     known: &[crate::filled::Known],
 ) -> Result<Valid, CoreError> {
+    let whole = crate::check::tokens::whole(cx)?;
     let mut judge = Judge {
         cx,
         levels,
@@ -367,7 +368,6 @@ pub fn kept(
         padding: false,
     };
     // A part is below 1 unless it is 1 by conversion.
-    let whole = crate::check::tokens::whole();
     judge.padding = !judge.same(part, &whole)?;
     // The bytes of a filled value of the type are the bytes of that value.
     // A value with an empty cell in it may have the bytes of another.

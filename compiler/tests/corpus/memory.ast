@@ -7,64 +7,562 @@
       (result
         (mark *
           (type))))))
-(extern (pub) Part
-  (type
-    (mark 0
-      (type))))
-(extern (pub) part_sum
-  (type
-    (function
-      (binder p
-        (type
-          (name Part)))
-      (binder q
-        (type
-          (name Part)))
-      (result
-        (name Part)))))
-(extern (pub) part_half
-  (type
-    (function
-      (binder p
-        (type
-          (name Part)))
-      (result
-        (name Part)))))
-(extern (pub) part_of
-  (type
-    (function
-      (binder outer
-        (type
-          (name Part)))
-      (binder inner
-        (type
-          (name Part)))
-      (result
-        (name Part)))))
-(extern (pub) PartLe
-  (type
-    (function
-      (binder p
-        (type
-          (name Part)))
-      (binder q
-        (type
-          (name Part)))
-      (result
-        (mark 0
-          (type))))))
-(extern (pub) PartLt
-  (type
-    (function
-      (binder p
-        (type
-          (name Part)))
-      (binder q
-        (type
-          (name Part)))
-      (result
-        (mark 0
-          (type))))))
+(def (pub) Above
+  (mark 0
+    (type_def
+      (ctor_decl Last
+        (fields
+          (binder n
+            (type
+              (name Nat)))))
+      (ctor_decl More
+        (fields
+          (binder n
+            (type
+              (name Nat)))
+          (binder rest
+            (type
+              (self_type))))))))
+(def (pub) Part
+  (mark 0
+    (type_def
+      (ctor_decl Whole
+        (fields
+          (binder n
+            (type
+              (name Nat)))))
+      (ctor_decl Frac
+        (fields
+          (binder whole
+            (type
+              (name Nat)))
+          (binder rest
+            (type
+              (name Above))))))))
+(def above_fraction
+  (function
+    (binder a
+      (type
+        (name Above)))
+    (result
+      (tuple_type
+        (binder top
+          (type
+            (name Nat)))
+        (binder bottom
+          (type
+            (name Nat)))))
+    (body
+      (block
+        (tail
+          (match
+            (name a)
+            (branch
+              (ctor Last
+                (fields
+                  (field_pat
+                    (name n))))
+              (block
+                (tail
+                  (tuple
+                    (arg
+                      (call
+                        (name add)
+                        (arg
+                          (name n))
+                        (arg
+                          (number 2))))
+                    (arg
+                      (number 1))))))
+            (branch
+              (ctor More
+                (fields
+                  (field_pat
+                    (name n))
+                  (field_pat
+                    (name rest))))
+              (block
+                (let
+                  (name inner)
+                  (call
+                    (self_fn)
+                    (arg
+                      (name rest))))
+                (tail
+                  (tuple
+                    (arg
+                      (call
+                        (name add)
+                        (arg
+                          (call
+                            (name mul)
+                            (arg
+                              (call
+                                (ctor Succ)
+                                (arg
+                                  (name n))))
+                            (arg
+                              (path
+                                (name inner)
+                                top))))
+                        (arg
+                          (path
+                            (name inner)
+                            bottom))))
+                    (arg
+                      (path
+                        (name inner)
+                        top))))))))))))
+(def (pub) part_top
+  (function
+    (binder p
+      (type
+        (name Part)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (match
+            (name p)
+            (branch
+              (ctor Whole
+                (fields
+                  (field_pat
+                    (name n))))
+              (block
+                (tail
+                  (call
+                    (ctor Succ)
+                    (arg
+                      (name n))))))
+            (branch
+              (ctor Frac
+                (fields
+                  (field_pat
+                    (name whole))
+                  (field_pat
+                    (name rest))))
+              (block
+                (let
+                  (name inner)
+                  (call
+                    (name above_fraction)
+                    (arg
+                      (name rest))))
+                (tail
+                  (call
+                    (name add)
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (name whole))
+                        (arg
+                          (path
+                            (name inner)
+                            top))))
+                    (arg
+                      (path
+                        (name inner)
+                        bottom))))))))))))
+(def (pub) part_bottom
+  (function
+    (binder p
+      (type
+        (name Part)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (match
+            (name p)
+            (branch
+              (ctor Whole
+                (fields
+                  (field_pat
+                    (name n))))
+              (block
+                (tail
+                  (number 1))))
+            (branch
+              (ctor Frac
+                (fields
+                  (field_pat
+                    (name whole))
+                  (field_pat
+                    (name rest))))
+              (block
+                (tail
+                  (path
+                    (call
+                      (name above_fraction)
+                      (arg
+                        (name rest)))
+                    top))))))))))
+(def above_of
+  (function
+    (binder fuel
+      (type
+        (name Nat)))
+    (binder top
+      (type
+        (name Nat)))
+    (binder bottom
+      (type
+        (name Nat)))
+    (result
+      (name Above))
+    (body
+      (block
+        (tail
+          (match
+            (name fuel)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (call
+                    (ctor Last)
+                    (arg
+                      (number 0))))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name less))))
+              (block
+                (let
+                  (name whole)
+                  (call
+                    (name div)
+                    (arg
+                      (name top))
+                    (arg
+                      (name bottom))))
+                (let
+                  (name left)
+                  (call
+                    (name rem)
+                    (arg
+                      (name top))
+                    (arg
+                      (name bottom))))
+                (tail
+                  (match
+                    (name left)
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (tail
+                          (call
+                            (ctor Last)
+                            (arg
+                              (call
+                                (name sub)
+                                (arg
+                                  (name whole))
+                                (arg
+                                  (number 2))))))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (name r))))
+                      (block
+                        (tail
+                          (call
+                            (ctor More)
+                            (arg
+                              (call
+                                (name sub)
+                                (arg
+                                  (name whole))
+                                (arg
+                                  (number 1))))
+                            (arg
+                              (call
+                                (self_fn)
+                                (arg
+                                  (name less))
+                                (arg
+                                  (name bottom))
+                                (arg
+                                  (name left))))))))))))))))))
+(def (pub) part_fraction
+  (function
+    (binder top
+      (type
+        (name Nat)))
+    (binder bottom
+      (type
+        (name Nat)))
+    (result
+      (name Part))
+    (body
+      (block
+        (let
+          (name whole)
+          (call
+            (name div)
+            (arg
+              (name top))
+            (arg
+              (name bottom))))
+        (let
+          (name left)
+          (call
+            (name rem)
+            (arg
+              (name top))
+            (arg
+              (name bottom))))
+        (tail
+          (match
+            (name left)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (call
+                    (ctor Whole)
+                    (arg
+                      (call
+                        (name sub)
+                        (arg
+                          (name whole))
+                        (arg
+                          (number 1))))))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name r))))
+              (block
+                (tail
+                  (call
+                    (ctor Frac)
+                    (arg
+                      (name whole))
+                    (arg
+                      (call
+                        (name above_of)
+                        (arg
+                          (name bottom))
+                        (arg
+                          (name bottom))
+                        (arg
+                          (name left))))))))))))))
+(def (pub) part_sum
+  (function
+    (binder p
+      (type
+        (name Part)))
+    (binder q
+      (type
+        (name Part)))
+    (result
+      (name Part))
+    (body
+      (block
+        (tail
+          (call
+            (name part_fraction)
+            (arg
+              (call
+                (name add)
+                (arg
+                  (call
+                    (name mul)
+                    (arg
+                      (call
+                        (name part_top)
+                        (arg
+                          (name p))))
+                    (arg
+                      (call
+                        (name part_bottom)
+                        (arg
+                          (name q))))))
+                (arg
+                  (call
+                    (name mul)
+                    (arg
+                      (call
+                        (name part_top)
+                        (arg
+                          (name q))))
+                    (arg
+                      (call
+                        (name part_bottom)
+                        (arg
+                          (name p))))))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name part_bottom)
+                    (arg
+                      (name p))))
+                (arg
+                  (call
+                    (name part_bottom)
+                    (arg
+                      (name q))))))))))))
+(def (pub) part_half
+  (function
+    (binder p
+      (type
+        (name Part)))
+    (result
+      (name Part))
+    (body
+      (block
+        (tail
+          (call
+            (name part_fraction)
+            (arg
+              (call
+                (name part_top)
+                (arg
+                  (name p))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (number 2))
+                (arg
+                  (call
+                    (name part_bottom)
+                    (arg
+                      (name p))))))))))))
+(def (pub) part_of
+  (function
+    (binder outer
+      (type
+        (name Part)))
+    (binder inner
+      (type
+        (name Part)))
+    (result
+      (name Part))
+    (body
+      (block
+        (tail
+          (call
+            (name part_fraction)
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name part_top)
+                    (arg
+                      (name outer))))
+                (arg
+                  (call
+                    (name part_top)
+                    (arg
+                      (name inner))))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name part_bottom)
+                    (arg
+                      (name outer))))
+                (arg
+                  (call
+                    (name part_bottom)
+                    (arg
+                      (name inner))))))))))))
+(def (pub) PartLe
+  (function
+    (binder p
+      (type
+        (name Part)))
+    (binder q
+      (type
+        (name Part)))
+    (result
+      (mark 0
+        (type)))
+    (body
+      (block
+        (tail
+          (call
+            (name Le)
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name part_top)
+                    (arg
+                      (name p))))
+                (arg
+                  (call
+                    (name part_bottom)
+                    (arg
+                      (name q))))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name part_top)
+                    (arg
+                      (name q))))
+                (arg
+                  (call
+                    (name part_bottom)
+                    (arg
+                      (name p))))))))))))
+(def (pub) PartLt
+  (function
+    (binder p
+      (type
+        (name Part)))
+    (binder q
+      (type
+        (name Part)))
+    (result
+      (mark 0
+        (type)))
+    (body
+      (block
+        (tail
+          (call
+            (name Lt)
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name part_top)
+                    (arg
+                      (name p))))
+                (arg
+                  (call
+                    (name part_bottom)
+                    (arg
+                      (name q))))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name part_top)
+                    (arg
+                      (name q))))
+                (arg
+                  (call
+                    (name part_bottom)
+                    (arg
+                      (name p))))))))))))
 (extern (pub) Access
   (type
     (function

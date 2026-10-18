@@ -92,7 +92,8 @@ pub extern nat: function (width: Width, x: Integer(.Unsigned, width)) -> Nat;
 /// `memory.lus`, as far as the programs go.
 const MEMORY: &str = "\
 pub extern Ref: function (T: Type) -> * Type;
-pub extern Part: 0 Type;
+pub Above = 0 type { Last(n: Nat), More(n: Nat, rest: Self) };
+pub Part = 0 type { Whole(n: Nat), Frac(whole: Nat, rest: Above) };
 pub extern Access: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1)
     -> tracked Type;
 pub extern Frozen: function (T: Type, at: Ref(T), content: Content(T)) -> 0 Type;

@@ -20,7 +20,6 @@ use std::collections::BTreeSet;
 use lus_core::ids::{GlobalId, LetId, Lvl, Origin, TermId, TypeConId};
 use lus_core::signature::{GlobalKind, Signature};
 use lus_core::term::Term;
-use num_bigint::BigUint;
 
 use crate::conv::conv;
 use crate::ending::{FormerTerm, former_terms, parts_and_defaults};
@@ -432,7 +431,7 @@ fn check_device(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
     let Some(held) = points_to(kernel, value)? else {
         return Err(refuse(kernel));
     };
-    let whole = Value::new(ValueKind::Part(BigUint::from(1u32), BigUint::from(1u32)));
+    let whole = crate::forms::whole(kernel, Origin::CHECKER)?;
     let at = Value::new(ValueKind::Global(value, Vec::new()));
     let expected = Value::new(ValueKind::Global(
         device,

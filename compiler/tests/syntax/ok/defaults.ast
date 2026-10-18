@@ -5,10 +5,38 @@
 (extern (pub) heap
   (type
     (name Region)))
-(extern (pub) Part
-  (type
-    (mark 0
-      (type))))
+(def (pub) Above
+  (mark 0
+    (type_def
+      (ctor_decl Last
+        (fields
+          (binder n
+            (type
+              (name Nat)))))
+      (ctor_decl More
+        (fields
+          (binder n
+            (type
+              (name Nat)))
+          (binder rest
+            (type
+              (self_type))))))))
+(def (pub) Part
+  (mark 0
+    (type_def
+      (ctor_decl Whole
+        (fields
+          (binder n
+            (type
+              (name Nat)))))
+      (ctor_decl Frac
+        (fields
+          (binder whole
+            (type
+              (name Nat)))
+          (binder rest
+            (type
+              (name Above))))))))
 (extern (pub) Alloc
   (type
     (function

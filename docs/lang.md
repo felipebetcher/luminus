@@ -749,8 +749,8 @@ class says what the type is:
 |---|---|---|
 | `* Type` | a layout of the backend's table, copied | `Integer(sign, width)`, `Ref(T)`, `Byte` |
 | `1 Type` | a layout of the backend's table, used once at most | `Array(T, n)`, which has the class of `T` (section 2.10): `Array(u64, 8)` is `*` |
-| `tracked Type` | a token: no bytes, used once | `Heap`, `Host`, `Access`, `Alloc` |
-| `0 Type` | no bytes, and not counted | `Region`, `Part`, `Frozen` |
+| `tracked Type` | a token: no bytes, used once | `Host`, `Access`, `Alloc` |
+| `0 Type` | no bytes, and not counted | `Frozen`, `Exposed` |
 
 A declared `* Type` or `1 Type` has to be in the backend's table, or it is
 an error at the declaration (LUS6009). A `tracked Type` and a `0 Type` never
@@ -1427,7 +1427,7 @@ as two lambdas are (section 2.3).
 emits no code:
 
 ```
-pub extern open_heap: tracked function (host: Host) -> (host, heap: Heap);
+pub extern leak: tracked function (T: Type, at: Ref(T), by: Region, part: Part, alloc: Alloc(at, by, part));
 ```
 
 A call of it uses the tokens it takes and brings the ones it gives into
@@ -2206,7 +2206,6 @@ the value they give has no byte that nothing defined.
 **`Access`.** The right to use a cell is a token:
 
 ```
-pub extern Part:   0 Type;
 pub extern Access: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1) -> tracked Type;
 ```
 
@@ -2814,20 +2813,37 @@ of `T` itself asks is stuck: a type that holds itself has no layout (section
 says that a cell of `T` has a size. `size(Array(T, n))` is above zero exactly when `n` and
 `size(T)` are, and 3.1 knows it for a `T` and an `n` that are not closed.
 
-**Parts.** `Part` is the positive rationals, a declared type of class `0`.
+**Parts.** `Part` is the positive rationals, a type of class `0` of
+`memory.lus` that is data: the continued fraction of the rational, so that each
+rational has one spelling and two equal parts are one value.
+
+```
+pub Above = 0 type { Last(n: Nat), More(n: Nat, rest: Self) };
+pub Part = 0 type { Whole(n: Nat), Frac(whole: Nat, rest: Above) };
+```
+
+`.Whole(n)` is `n + 1`, and `.Frac(w, rest)` is `w + 1/rest`. An `Above` is a
+rational above 1: `.Last(n)` is `n + 2`, and `.More(n, rest)` is `n + 1 +
+1/rest`. Every value of these types is a positive rational, and no two values
+are the same rational. The constructors are not exported.
+
 Where a `Part` is expected, `1` and `m/n` with two numbers that are not zero
-are its literals. `m/n` there is one literal and no operator, so it stands in a
-type: `Access(at, value, 1/2)`. Its functions and its orders are in
-`memory.lus`:
+are its literals, and the checker writes each as its spelling: `1/2` is
+`.Frac(0, .Last(0))`, and `2/4` is the same value. `m/n` there is one literal
+and no operator, so it stands in a type: `Access(at, value, 1/2)`. Its
+functions and its orders are definitions of `memory.lus`, over the numerator
+`part_top(p)` and the denominator `part_bottom(p)` in lowest terms, with
+`part_fraction(top, bottom)` the part of a fraction:
 
 | | |
 |---|---|
 | `part_sum(p, q)` | the sum of two parts |
 | `part_half(p)` | the half of a part |
 | `part_of(outer, inner)` | their product: the part `inner` of a token held inside a content whose access has part `outer` |
-| `PartLe(p, q)`, `PartLt(p, q)` | the orders, of class `0` |
+| `PartLe(p, q)`, `PartLt(p, q)` | the orders, of class `0`, by cross products |
 
-An equation and an order between parts are decided by 3.1. The part of an
+So two parts written alike compute to one value: `part_sum(1/2, 1/2)` is `1` by
+conversion. An equation and an order between parts are decided by 3.1. The part of an
 access says what it gives: any part reads, and part 1 writes, moves out and
 ends the cell. What a request takes of the parts in scope, how parts are split
 and joined, and what the checker knows of the parts it holds are in section
@@ -4152,8 +4168,9 @@ over these (section 2.8) is decided as its two cases. `Full(content)` is
 decided by the steps of the contents (below).
 
 A proposition is read by its head as written, before it is computed.
-`IntLe(x, y)` and `IntLt(x, y)` have a body in the prelude, and it is not
-unfolded: each is a goal form where its call stands. Only when the head as
+`IntLe(x, y)` and `IntLt(x, y)` have a body in the prelude, and `PartLe(p, q)`
+and `PartLt(p, q)` one in `memory.lus`, and it is not unfolded: each is a goal
+form where its call stands. Only when the head as
 written is no goal form is the proposition computed, and the result read if
 its head is one.
 
@@ -4230,9 +4247,10 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   problem. A `size(Array(T, n))` that is not closed is one unknown `s`, and
   two guarded facts say that it is above zero exactly when `n` and `size(T)`
   are (below, "The problem"). A `size(Array(T, n))` that is met twice is one
-  unknown, and its facts are stated once. Of `Part`, the
-  literals, `part_sum`, `part_half`, and `part_of` with a literal on one side
-  are interpreted. A `part_of` of two parts that are not literals is one
+  unknown, and its facts are stated once. Of `Part`, a term that
+  computes to a spelling over closed numbers is the fraction it spells, and
+  `part_sum`, `part_half`, and `part_of` with a literal on one side are
+  interpreted where their call stands, before they unfold. A `part_of` of two parts that are not literals is one
   unknown. Any other term of type `Part` is an atom, as the part of a token
   that differs by case is (section 4.6). A fact over parts is
   multiplied by the least common multiple of its denominators before it is
@@ -5362,10 +5380,10 @@ class `*`, and its `.Yes` holds a fact of one thread.
   `Above` are not: each says what its thread has seen;
 - a `Pending`, a `Released`, an `Acquires` and a `Releases` are not: each is of
   one thread;
-- any other declared type of class `tracked` is not objective: a `Heap`, a
-  `Host`, a `Device`, a `Trade`;
-- any other declared type of class `0` or `*` is objective: a `ViewLe`, a
-  `PartLe`, an `Exposed`, an integer type, a `Ref`. It is a fact of no thread,
+- any other declared type of class `tracked` is not objective: a `Host`, a
+  `Device`, a `Trade`;
+- any other declared type of class `0` or `*` is objective: an `Exposed`, an
+  integer type, a `Ref`. It is a fact of no thread,
   or bytes;
 - a declared type of class `1` is objective when this list says so. A
   `Thread(R)` is: `join` is where its result becomes the joiner's. An
@@ -5500,9 +5518,10 @@ pub extern Alloc: function (T: Type, at: Ref(T), by: Region = heap, part: Part =
 ```
 
 `Alloc(at, by, part)` is the right to free the allocation at `at`. `by` is
-the identity of who gave the memory, a `Region`: an erased value that nobody
-builds, so two allocators never have the same one. `heap` is that of
-`malloc`. An `Alloc` has a part, as an access has. `Alloc(at)` is the whole
+the identity of who gave the memory, a `Region`: erased data whose
+constructors are not exported, so a program builds none, and an allocator of
+a program declares its own as a constant: two allocators never have the
+same one. `heap` is that of `malloc`, and `libc` that of C's `free`. An `Alloc` has a part, as an access has. `Alloc(at)` is the whole
 one, of `heap`, and only the whole one frees. So a value that holds an
 `Alloc` is cut below 1 as one that holds an access is (section 2.10), and
 what is shared is not freed until its parts are joined.
@@ -8363,7 +8382,7 @@ a program named like one of them, `app.memory`, is not the library: its
 |---|---|
 | `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`; `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Array`, `Content`, `Full`, `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the eleven lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `update_same` and `array_eq`. Every lemma has its proof. `std.prelude`, always in scope |
 | `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `nat_bound`, `int_bound_low` and `int_bound_high`, and `nat_inj` and `int_inj`; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift` and `ShiftedRight`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap` (section 2.11). `std.machine`, always in scope |
-| `memory.lus` | `Ref`; `Part`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write`, `set` and their forms at an index, `read_at`, `move_out_at`, `write_at`, `set_at`; `array_len`, `size`, `align`, `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
+| `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write`, `set` and their forms at an index, `read_at`, `move_out_at`, `write_at`, `set_at`; `array_len`, `size`, `align`, `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Host`, `Str`, `puts`, `exit`, `abort`, `open_heap`, `close_heap` |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend` |

@@ -1,16 +1,39 @@
 extern Ref : function (T: Type) -> * Type
 roles Ref(T positional)
-extern Part : 0 Type
-extern part_sum : function (p: Part, q: Part) -> Part
+Above erased : Type
+Above = Above
+Part erased : Type
+Part = Part
+above_fraction erased : function (a: Above) -> (top: Nat, bottom: Nat)
+roles above_fraction(a positional)
+above_fraction = function (a: Above) { match a as _ return (top: Nat, bottom: Nat) { Last(n) with (_: 0 Eq(Above, a, Last(n))) => (add(n, 2), 1), More(n, rest) with (_: 0 Eq(Above, a, More(n, rest))) => { inner: 0 (top: Nat, bottom: Nat) = above_fraction(rest); (add(mul(Succ(n), inner.top), inner.bottom), inner.top); }, }; }
+part_top erased : function (p: Part) -> Nat
+roles part_top(p positional)
+part_top = function (p: Part) { match p as _ return Nat { Whole(n) with (_: 0 Eq(Part, p, Whole(n))) => Succ(n), Frac(whole, rest) with (_: 0 Eq(Part, p, Frac(whole, rest))) => { inner: 0 (top: Nat, bottom: Nat) = above_fraction(rest); add(mul(whole, inner.top), inner.bottom); }, }; }
+part_bottom erased : function (p: Part) -> Nat
+roles part_bottom(p positional)
+part_bottom = function (p: Part) { match p as _ return Nat { Whole(n) with (_: 0 Eq(Part, p, Whole(n))) => 1, Frac(whole, rest) with (_: 0 Eq(Part, p, Frac(whole, rest))) => { _'1: 0 (top: Nat, bottom: Nat) = above_fraction(rest); _'1.top; }, }; }
+above_of erased : function (fuel: Nat, top: Nat, bottom: Nat) -> Above
+roles above_of(fuel positional, top positional, bottom positional)
+above_of = function (fuel: Nat, top: Nat, bottom: Nat) { match fuel as _ return Above { Zero with (_: 0 Eq(Nat, fuel, Zero)) => Last(0), Succ(less) with (_: 0 Eq(Nat, fuel, Succ(less))) => { whole: 0 Nat = div(top, bottom); { left: 0 Nat = rem(top, bottom); match left as _'1 return Above { Zero with (_'1: 0 Eq(Nat, rem(top, bottom), Zero)) => Last(sub(whole, 2)), Succ(r) with (_'1: 0 Eq(Nat, rem(top, bottom), Succ(r))) => More(sub(whole, 1), above_of(less, bottom, left)), }; }; }, }; }
+part_fraction erased : function (top: Nat, bottom: Nat) -> Part
+roles part_fraction(top positional, bottom positional)
+part_fraction = function (top: Nat, bottom: Nat) { { whole: 0 Nat = div(top, bottom); { left: 0 Nat = rem(top, bottom); match left as _ return Part { Zero with (_: 0 Eq(Nat, rem(top, bottom), Zero)) => Whole(sub(whole, 1)), Succ(r) with (_: 0 Eq(Nat, rem(top, bottom), Succ(r))) => Frac(whole, above_of(bottom, bottom, left)), }; }; }; }
+part_sum erased : function (p: Part, q: Part) -> Part
 roles part_sum(p positional, q positional)
-extern part_half : function (p: Part) -> Part
+part_sum = function (p: Part, q: Part) { part_fraction(add(mul(part_top(p), part_bottom(q)), mul(part_top(q), part_bottom(p))), mul(part_bottom(p), part_bottom(q))); }
+part_half erased : function (p: Part) -> Part
 roles part_half(p positional)
-extern part_of : function (outer: Part, inner: Part) -> Part
+part_half = function (p: Part) { part_fraction(part_top(p), mul(2, part_bottom(p))); }
+part_of erased : function (outer: Part, inner: Part) -> Part
 roles part_of(outer positional, inner positional)
-extern PartLe : function (p: Part, q: Part) -> 0 Type
+part_of = function (outer: Part, inner: Part) { part_fraction(mul(part_top(outer), part_top(inner)), mul(part_bottom(outer), part_bottom(inner))); }
+PartLe erased : function (p: Part, q: Part) -> 0 Type
 roles PartLe(p positional, q positional)
-extern PartLt : function (p: Part, q: Part) -> 0 Type
+PartLe = function (p: Part, q: Part) { Le(mul(part_top(p), part_bottom(q)), mul(part_top(q), part_bottom(p))); }
+PartLt erased : function (p: Part, q: Part) -> 0 Type
 roles PartLt(p positional, q positional)
+PartLt = function (p: Part, q: Part) { Lt(mul(part_top(p), part_bottom(q)), mul(part_top(q), part_bottom(p))); }
 extern Access erased : function (T: Type, at: Ref(T), content: Content(T), part: Part = 1) -> tracked Type
 roles Access(T implicit, at positional, content positional, part defaulted)
 extern Frozen erased : function (T: Type, at: Ref(T), content: Content(T)) -> 0 Type
@@ -167,4 +190,11 @@ roles Aligned(T positional, U implicit, at positional)
 Aligned = function (T: Type, U: Type, at: Ref(U)) { Eq(Nat, rem(nat(W64, address(U, at)), align(T)), 0); }
 extern placed : tracked function (T: Type, at: Ref(T), content: Content(T), part: Part, access: Access(T, at, content, part)) -> (access'1: Access(T, at, content, part), aligned: Aligned(T, T, at), not_null: Not(Eq(Nat, nat(W64, address(T, at)), 0)), inside: Lt(add(nat(W64, address(T, at)), size(T)), pow2(64)))
 roles placed(T implicit, at named, content implicit, part implicit, access found)
+roles Above.Last(n positional)
+roles Above.More(n positional, rest positional)
+roles Part.Whole(n positional)
+roles Part.Frac(whole positional, rest positional)
+roles Region.Malloc()
+roles Region.Libc()
+roles Heap.Heap()
 roles Allocator.Allocator(State implicit, alloc named, alloc_array named, resize named, free named, free_array named)

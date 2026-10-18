@@ -166,8 +166,8 @@ fn the_same_address_twice_at_part_one_in_one_call_is_refused() {
 }
 
 /// An access is split by part only when every token its content holds has
-/// a part (`lang.md` 3.7 and 4.6): a cell that holds a `Heap` is not
-/// shared (LUS4019).
+/// a part (`lang.md` 3.7 and 4.6): a cell that holds a declared token
+/// with no part is not shared (LUS4019).
 #[test]
 fn a_split_of_a_content_that_holds_a_token_with_no_part_is_refused() {
     let out = fails(

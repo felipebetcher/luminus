@@ -68,7 +68,7 @@ use lus_core::objective::{Objective, Part, objective, objective_of};
 use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::Builtins;
-use lus_core::store::{Evidence, LexCase, Refutation};
+use lus_core::store::{Evidence, Refutation};
 use lus_core::strict::variables_named;
 use lus_core::term::{
     Binder, BranchData, DecidedData, MatchData, PiClass, SortClass, Term, Written,
@@ -687,11 +687,12 @@ struct Scope {
     /// What every `Not(Eq(u64, a, b))` in scope says about numbers, read once
     /// so that every goal of the hole names the same proof terms.
     differ: RefCell<Option<Facts>>,
-    /// The facts every goal of a `Lex` is refuted under, once its cases asked
-    /// for different ones. A decided hole stores one list of hypotheses, and
-    /// each certificate of its cases numbers that list (`lang.md` 2.8, 3.1).
+    /// The facts every goal of a depth is refuted under, once its bounds
+    /// asked for different ones. A decided hole stores one list of
+    /// hypotheses, and each certificate of its bounds numbers that list
+    /// (`lang.md` 3.1, 3.6).
     fixed: RefCell<Option<Facts>>,
-    /// Whether two cases of a `Lex` were refuted under different facts.
+    /// Whether two bounds of a depth were refuted under different facts.
     mixed: Cell<bool>,
     /// The closure over the equalities the hole holds, as the atoms of a
     /// goal of 3.1 are read into it, for each of the two readings of
@@ -826,7 +827,7 @@ impl Decide<'_> {
             }
             Some(Shape::NoSize(ty)) => self.no_size_hole(cx, levels, &scope, &ty, closed)?,
             Some(Shape::Splits(ty)) => self.splits_hole(cx, levels, &scope, &ty, closed)?,
-            Some(Shape::Lex(args)) => self.lex_hole(cx, levels, &scope, &args, closed)?,
+            Some(Shape::Lex(args)) => self.lex_hole(cx, levels, &scope, &args)?,
             Some(Shape::Objective(ty)) => self.objective_hole(cx, levels, &scope, &ty, closed)?,
             Some(Shape::Depth { of, level }) => {
                 self.depth_hole(cx, levels, &scope, (&of, &level), closed)?
@@ -1227,7 +1228,7 @@ impl Decide<'_> {
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
         let goal = scope.goal.clone();
         match self.prove_once(cx, levels, scope, |this, cx, levels| {
-            this.prove(cx, levels, scope, &goal, 0)
+            this.prove(cx, levels, scope, &goal)
         })? {
             Ok((evidence, facts)) => Ok(Ok(decided_meta(
                 cx,
@@ -1241,11 +1242,11 @@ impl Decide<'_> {
     }
 
     /// Runs a decision, and runs it again under one list of facts when the
-    /// cases of a `Lex` in it were refuted under different ones.
+    /// bounds of a depth in it were refuted under different ones.
     ///
     /// A decided hole stores one list of hypotheses, and every certificate of
-    /// its evidence numbers the facts of that list (`lang.md` 3.1). The cases
-    /// of a `Lex` each read the scope, and a case may add the equalities the
+    /// its evidence numbers the facts of that list (`lang.md` 3.1). The bounds
+    /// of a depth each read the scope, and one may add the equalities the
     /// closure finds for its own atoms. When those differ, the facts of every
     /// case together are the list, and each case is refuted again under all
     /// of them: more facts refute whatever fewer did.
@@ -1269,25 +1270,15 @@ impl Decide<'_> {
         again
     }
 
-    /// One goal of `lang.md` 3.1 or 2.8, with the evidence it leaves and the
+    /// One goal of `lang.md` 3.1, with the evidence it leaves and the
     /// hypotheses it read.
-    ///
-    /// A `Lex` is decided as its two cases, and a measure is a pair of
-    /// measures again when a loop has more than two (`lang.md` 2.8), so the
-    /// second case may be a `Lex` of its own.
     fn prove(
         &self,
         cx: &mut Cx,
         levels: &mut LevelGraph,
         scope: &Scope,
         goal: &Value,
-        rec: u32,
     ) -> Result<Proved, CoreError> {
-        if rec < MAX_TELESCOPES
-            && let Some(Shape::Lex(args)) = shape_of(cx, goal, 0)?
-        {
-            return self.lex(cx, levels, scope, &args, rec);
-        }
         Ok(match self.refute(cx, levels, scope, goal)? {
             Refuted::Proved(found, facts) => Ok((Evidence::Refuted(found), facts)),
             Refuted::Failed(error) => Err(error),
@@ -1654,7 +1645,7 @@ impl Decide<'_> {
             let mut cases = Vec::with_capacity(goals.len());
             let mut facts: Option<Facts> = None;
             for (at, goal) in goals.iter().enumerate() {
-                match this.prove(cx, levels, scope, goal, 0)? {
+                match this.prove(cx, levels, scope, goal)? {
                     Ok((evidence, rest)) => {
                         cases.push(evidence);
                         facts = Some(match facts.take() {
@@ -1881,7 +1872,7 @@ impl Decide<'_> {
                 Some(goal) => goal,
                 None => return Err(CoreError::Malformed),
             };
-            match self.prove(cx, levels, scope, &goal, 0)? {
+            match self.prove(cx, levels, scope, &goal)? {
                 Ok((_, facts)) => held = terms_of(&facts),
                 Err(why) => return Ok(Err(self.length_error(cx, scope, (ty, bytes), *why)?)),
             }
@@ -1896,7 +1887,7 @@ impl Decide<'_> {
                     Some(goal) => goal,
                     None => return Err(CoreError::Malformed),
                 };
-                match self.prove(cx, levels, scope, &goal, 0)? {
+                match self.prove(cx, levels, scope, &goal)? {
                     Ok((_, facts)) => {
                         for term in terms_of(&facts) {
                             if !held.contains(&term) {
@@ -1991,7 +1982,7 @@ impl Decide<'_> {
                 Some(goal) => goal,
                 None => return Err(CoreError::Malformed),
             };
-            match self.prove(cx, levels, scope, &goal, 0)? {
+            match self.prove(cx, levels, scope, &goal)? {
                 Ok((_, facts)) => held = terms_of(&facts),
                 Err(why) => return Ok(Err(self.length_error(cx, scope, (ty, bytes), *why)?)),
             }
@@ -2449,31 +2440,25 @@ impl Decide<'_> {
 
     /// A goal `Lex(A, B, less_a, less_b, small, big)` (`lang.md` 2.8), decided
     /// as its two cases: the first measure goes down, or it stays and the
-    /// second goes down.
+    /// second goes down. The proof is the constructor of the case that
+    /// holds, with a decided hole for each of its fields.
     fn lex_hole(
         &self,
         cx: &mut Cx,
         levels: &mut LevelGraph,
         scope: &Scope,
         args: &[Value; 6],
-        closed: TermId,
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
-        match self.prove_once(cx, levels, scope, |this, cx, levels| {
-            this.lex(cx, levels, scope, args, 0)
-        })? {
-            Ok((evidence, facts)) => Ok(Ok(decided_meta(
-                cx,
-                scope,
-                closed,
-                &terms_of(&facts),
-                evidence,
-            )?)),
+        match self.lex(cx, levels, scope, args, 0)? {
+            Ok(body) => Ok(Ok(meta_of_body(cx, scope, body)?)),
             Err(error) => Ok(Err(error)),
         }
     }
 
-    /// The two cases of a `Lex` (`lang.md` 2.8): the first measure goes down,
-    /// or it stays and the second goes down. One of them has to hold.
+    /// The two cases of a `Lex` (`lang.md` 2.8): `.LexFirst` where the first
+    /// measure goes down, or `.LexSecond` where it stays and the second goes
+    /// down, as a term under the binders of the hole. One of them has to
+    /// hold.
     fn lex(
         &self,
         cx: &mut Cx,
@@ -2481,47 +2466,74 @@ impl Decide<'_> {
         scope: &Scope,
         args: &[Value; 6],
         rec: u32,
-    ) -> Result<Proved, CoreError> {
+    ) -> Result<Result<TermId, Box<HoleError>>, CoreError> {
         let [a, _, less_a, less_b, small, big] = args;
         let (Some((small_first, small_second)), Some((big_first, big_second))) =
             (pair_of(cx, small)?, pair_of(cx, big)?)
         else {
             return Ok(Err(self.lex_is_no_pair()));
         };
+        let builtins = *cx.signature().builtins();
+        let (Some(lex_first), Some(lex_second)) = (builtins.lex_first, builtins.lex_second) else {
+            return Err(CoreError::BadId);
+        };
         let next = rec.saturating_add(1);
         let goes_down = applied(cx, less_a, &[small_first.clone(), big_first.clone()])?;
         let mut why = Vec::new();
-        match self.prove(cx, levels, scope, &goes_down, next)? {
-            Ok((evidence, terms)) => {
-                let case = Box::new(LexCase::First(evidence));
-                return Ok(Ok((Evidence::Lex(case), terms)));
-            }
+        match self.lex_case(cx, levels, scope, &goes_down, next)? {
+            Ok(smaller) => return Ok(Ok(lex_term(cx, scope, lex_first, args, &[smaller])?)),
             Err(error) => why.push(*error),
         }
         let same = equation(cx, a, &small_first, &big_first);
         let smaller = applied(cx, less_b, &[small_second.clone(), big_second.clone()])?;
-        let stays = self.refute(cx, levels, scope, &same)?;
-        let Refuted::Proved(same, facts) = stays else {
-            let Refuted::Failed(error) = stays else {
-                return Err(CoreError::BadId);
-            };
-            why.push(*error);
-            return Ok(Err(self.both_cases(why)));
-        };
-        match self.prove(cx, levels, scope, &smaller, next)? {
-            Ok((smaller, rest)) => {
-                // Both certificates number the one list the hole stores, so a
-                // fact read by both cases is stored once.
-                let facts = union(scope, facts, rest);
-                let same = Evidence::Refuted(same);
-                let case = Box::new(LexCase::Second { same, smaller });
-                Ok(Ok((Evidence::Lex(case), facts)))
+        let same = match self.refute(cx, levels, scope, &same)? {
+            Refuted::Proved(found, facts) => decided_body(
+                cx,
+                scope,
+                &same,
+                &terms_of(&facts),
+                Evidence::Refuted(found),
+            )?,
+            Refuted::Failed(error) => {
+                why.push(*error);
+                return Ok(Err(self.both_cases(why)));
             }
+        };
+        match self.lex_case(cx, levels, scope, &smaller, next)? {
+            Ok(smaller) => Ok(Ok(lex_term(cx, scope, lex_second, args, &[same, smaller])?)),
             Err(error) => {
                 why.push(*error);
                 Ok(Err(self.both_cases(why)))
             }
         }
+    }
+
+    /// What one case of a `Lex` owes, as a term under the binders of the
+    /// hole: a `Lex` again where a measure is a pair of measures (`lang.md`
+    /// 2.8), and otherwise a decided hole of 3.1.
+    fn lex_case(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        goal: &Value,
+        rec: u32,
+    ) -> Result<Result<TermId, Box<HoleError>>, CoreError> {
+        if rec < MAX_TELESCOPES
+            && let Some(Shape::Lex(args)) = shape_of(cx, goal, 0)?
+        {
+            return self.lex(cx, levels, scope, &args, rec);
+        }
+        Ok(match self.refute(cx, levels, scope, goal)? {
+            Refuted::Proved(found, facts) => Ok(decided_body(
+                cx,
+                scope,
+                goal,
+                &terms_of(&facts),
+                Evidence::Refuted(found),
+            )?),
+            Refuted::Failed(error) => Err(error),
+        })
     }
 
     // ---- linear arithmetic ---------------------------------------------------
@@ -2615,7 +2627,7 @@ impl Decide<'_> {
     }
 
     /// Refutes the negation of one goal under exactly these facts, adding
-    /// none: every case of a `Lex` is refuted under the one list the hole
+    /// none: every bound of a depth is refuted under the one list the hole
     /// stores.
     fn refute_under(
         &self,
@@ -4010,7 +4022,7 @@ fn unexplained() -> HoleError {
     }
 }
 
-/// The facts of two cases of a `Lex` as one list: the first, then what the
+/// The facts of two bounds of a depth as one list: the first, then what the
 /// second read that the first did not. It notes on the scope when the two
 /// differ, since then neither certificate numbers the list.
 fn union(scope: &Scope, first: Facts, second: Facts) -> Facts {
@@ -5051,6 +5063,58 @@ fn decided_meta(
     };
     let body = decided_kept(cx, &closing, evidence, scope.arity)?;
     // Under no binder the metavariable is the term itself.
+    if scope.arity.0 == 0 {
+        return eval_at(cx, &Env::empty(), body, 0);
+    }
+    let binders = scope_binders(cx, scope, scope.arity)?;
+    let telescope = cx.store_mut().add_telescope(&binders);
+    let function = cx
+        .store_mut()
+        .add(Term::Lam(telescope, body), Origin::CHECKER);
+    eval_at(cx, &Env::empty(), function, 0)
+}
+
+/// A decided hole of `goal`, a goal of the scope, as a term under the
+/// binders of the hole's metavariable: the `Decided` applied to the locals
+/// it reads.
+fn decided_body(
+    cx: &mut Cx,
+    scope: &Scope,
+    goal: &Value,
+    terms: &[TermId],
+    evidence: Evidence,
+) -> Result<TermId, CoreError> {
+    match closing(cx, scope, scope.arity, goal, terms)? {
+        Some(closing) => decided_kept(cx, &closing, evidence, scope.arity),
+        None => {
+            let closed = closed_goal(cx, scope, goal)?;
+            decided_term(cx, closed, terms, evidence, scope.arity)
+        }
+    }
+}
+
+/// The constructor `ctor` of `Lex` at the six arguments of its goal and with
+/// `fields`, as a term under the binders of the hole (`lang.md` 2.8).
+fn lex_term(
+    cx: &mut Cx,
+    scope: &Scope,
+    ctor: CtorId,
+    args: &[Value; 6],
+    fields: &[TermId],
+) -> Result<TermId, CoreError> {
+    let mut terms = Vec::with_capacity(args.len() + fields.len());
+    for arg in args {
+        terms.push(quote(cx, scope.arity, arg, QuoteMode::Folded)?);
+    }
+    terms.extend_from_slice(fields);
+    let head = cx.store_mut().add(Term::Ctor(ctor), Origin::CHECKER);
+    let range = cx.store_mut().add_terms(&terms);
+    Ok(cx.store_mut().add(Term::App(head, range), Origin::CHECKER))
+}
+
+/// The value a metavariable takes whose proof is `body`, a term under its
+/// binders: the function of them that gives `body`.
+fn meta_of_body(cx: &mut Cx, scope: &Scope, body: TermId) -> Result<Value, CoreError> {
     if scope.arity.0 == 0 {
         return eval_at(cx, &Env::empty(), body, 0);
     }

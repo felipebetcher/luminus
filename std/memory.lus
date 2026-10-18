@@ -8,8 +8,8 @@
 // right to free it. A call never writes a token: the checker finds it by its
 // address (lang.md 4.6).
 //
-// Everything here is `extern` but `Allocator`, `malloc`, `Aligned`, and the
-// laws that are proved from the others: `with_address_back`, `forget_at` and
+// Everything here is `extern` but `Part` and its functions, `Allocator`,
+// `malloc`, `Aligned`, and the laws that are proved from the others: `with_address_back`, `forget_at` and
 // `apart_ranges`. The types say what the checker assumes of each extern, and
 // what exists when the program runs:
 //   a function that runs   a read, a write, an address inside an array, the
@@ -22,7 +22,8 @@
 //                          in types and in proofs only
 //   a type                 Ref is one word; Access, Shell, Alloc and Heap are
 //                          tokens; Part, Region, Frozen and Exposed have no
-//                          bytes and are not counted
+//                          bytes and are not counted; Part, Region and Heap
+//                          are data
 //
 // What the backend does with each extern that runs (lang.md section 5):
 //   a load         read, move_out, read_at, move_out_at
@@ -56,18 +57,109 @@ pub extern Ref: function (T: Type) -> * Type;
 // is expected, `1` and `m/n` are its literals. Any part of an access reads, and
 // part 1, the whole, writes, moves out and ends the cell. An equation and an
 // order between parts are decided by the checker, which interprets the three
-// functions (lang.md 3.1).
+// functions and the two orders by their names (lang.md 3.1).
+//
+// A part is data: its continued fraction, so that each rational has one
+// spelling and two equal parts are one value. `Whole(n)` is n + 1, and
+// `Frac(whole, rest)` is whole + 1/rest, with `rest` above 1. The constructors
+// are not exported: a part comes from a literal or from the functions below.
 
-pub extern Part: 0 Type;
+// A rational above 1: `Last(n)` is n + 2, and `More(n, rest)` is
+// n + 1 + 1/rest, with `rest` above 1.
+pub Above = 0 type {
+    Last(n: Nat),
+    More(n: Nat, rest: Self),
+};
+
+pub Part = 0 type {
+    Whole(n: Nat),
+    Frac(whole: Nat, rest: Above),
+};
+
+// A rational above 1 as a fraction in lowest terms.
+above_fraction = function (a: Above) -> (top: Nat, bottom: Nat) {
+    match a {
+        .Last(n) { (add(n, 2), 1) }
+        .More(n, rest) {
+            inner = self(rest);
+            (add(mul(.Succ(n), inner.top), inner.bottom), inner.top)
+        }
+    }
+};
+
+// The numerator and the denominator of a part, in lowest terms.
+pub part_top = function (p: Part) -> Nat {
+    match p {
+        .Whole(n) { .Succ(n) }
+        .Frac(whole, rest) {
+            inner = above_fraction(rest);
+            add(mul(whole, inner.top), inner.bottom)
+        }
+    }
+};
+
+pub part_bottom = function (p: Part) -> Nat {
+    match p {
+        .Whole(n) { 1 }
+        .Frac(whole, rest) { above_fraction(rest).top }
+    }
+};
+
+// top / bottom, for top above bottom and bottom above zero. Each step makes
+// `bottom` smaller, so `fuel` at `bottom` is enough; at zero the result is
+// never read.
+above_of = function (fuel: Nat, top: Nat, bottom: Nat) -> Above {
+    match fuel {
+        .Zero { .Last(0) }
+        .Succ(less) {
+            whole = div(top, bottom);
+            left = rem(top, bottom);
+            match left {
+                .Zero { .Last(sub(whole, 2)) }
+                .Succ(r) { .More(sub(whole, 1), self(less, bottom, left)) }
+            }
+        }
+    }
+};
+
+// The part top / bottom, for top and bottom above zero, in its one spelling.
+pub part_fraction = function (top: Nat, bottom: Nat) -> Part {
+    whole = div(top, bottom);
+    left = rem(top, bottom);
+    match left {
+        .Zero { .Whole(sub(whole, 1)) }
+        .Succ(r) { .Frac(whole, above_of(bottom, bottom, left)) }
+    }
+};
 
 // The sum of two parts, the half of a part, and the product of two: the part
 // `inner` of a token held inside a content whose access has part `outer`.
-pub extern part_sum: function (p: Part, q: Part) -> Part;
-pub extern part_half: function (p: Part) -> Part;
-pub extern part_of: function (outer: Part, inner: Part) -> Part;
+pub part_sum = function (p: Part, q: Part) -> Part {
+    part_fraction(
+        add(mul(part_top(p), part_bottom(q)), mul(part_top(q), part_bottom(p))),
+        mul(part_bottom(p), part_bottom(q)),
+    )
+};
 
-pub extern PartLe: function (p: Part, q: Part) -> 0 Type;
-pub extern PartLt: function (p: Part, q: Part) -> 0 Type;
+pub part_half = function (p: Part) -> Part {
+    part_fraction(part_top(p), mul(2, part_bottom(p)))
+};
+
+pub part_of = function (outer: Part, inner: Part) -> Part {
+    part_fraction(
+        mul(part_top(outer), part_top(inner)),
+        mul(part_bottom(outer), part_bottom(inner)),
+    )
+};
+
+// The orders, by cross products.
+pub PartLe = function (p: Part, q: Part) -> 0 Type {
+    Le(mul(part_top(p), part_bottom(q)), mul(part_top(q), part_bottom(p)))
+};
+
+pub PartLt = function (p: Part, q: Part) -> 0 Type {
+    Lt(mul(part_top(p), part_bottom(q)), mul(part_top(q), part_bottom(p)))
+};
 
 // ---- The access to a cell --------------------------------------------------
 // Access(at, content, part) is a token: it is used once, and it has no bytes.

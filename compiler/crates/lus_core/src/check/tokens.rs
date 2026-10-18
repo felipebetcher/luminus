@@ -78,13 +78,13 @@ use std::rc::Rc;
 
 use super::typing::{Locals, class_above, type_of_at};
 use super::{CheckCode, CheckError, Datum};
-use crate::arith::rational::Rational;
 use crate::class::{self, Class4, class_of, fits};
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, apply_at, eval_at, force_at, form_value, global_value, project_at};
 use crate::ids::{Class, CtorId, GlobalId, Ix, Lvl, Name, Origin, TermId, TypeConId};
 use crate::level::LevelGraph;
+use crate::nat::BigUint;
 use crate::quote::{QuoteMode, quote_at};
 use crate::signature::GlobalKind;
 use crate::strict;
@@ -318,9 +318,17 @@ impl Token {
     }
 }
 
-/// The part 1, the whole.
-pub fn whole() -> Value {
-    form_value(FormValue::Part(Rational::one()))
+/// The part 1, the whole: `.Whole(0)` (`lang.md` 2.10).
+pub fn whole(cx: &Cx) -> Result<Value, CoreError> {
+    let whole = cx
+        .signature()
+        .builtins()
+        .part_whole
+        .ok_or(CoreError::BadId)?;
+    Ok(Value::Ctor(
+        whole,
+        Rc::from(vec![Value::Nat(BigUint::ZERO)]),
+    ))
 }
 
 /// What a content is, as far as a cut reads it.
@@ -689,7 +697,7 @@ impl At<'_> {
     }
 
     fn is_whole(&mut self, part: &Value) -> Result<bool, CoreError> {
-        self.same(part, &whole())
+        self.same(part, &whole(self.cx)?)
     }
 
     /// Notes that the form would not be refused were `held` the part
@@ -772,7 +780,7 @@ impl At<'_> {
                         false => match self.scaled(&ty, &whole.part)? {
                             Some(scaled) => scaled,
                             None => {
-                                self.owes(&whole.part, &self::whole());
+                                self.owes(&whole.part, &self::whole(self.cx)?);
                                 return Ok(Err(Refused::HoldsNoPart(count(field))));
                             }
                         },
@@ -803,10 +811,9 @@ impl At<'_> {
             let Some(inner) = args.pop() else {
                 continue;
             };
-            // The product of two literals is a literal (`lang.md` 2.10),
-            // and forcing the call computes it.
+            // The product of two literals is a literal (`lang.md` 2.10).
             let scaled = applied(self.cx, part_of, vec![outer.clone(), inner], self.rec)?;
-            args.push(force_at(self.cx, scaled, self.rec)?);
+            args.push(crate::part::computed(self.cx, scaled, self.rec)?);
             return applied(self.cx, former, args, self.rec).map(Some);
         }
         Ok(None)
@@ -895,9 +902,10 @@ impl At<'_> {
             add(self.cx, Term::Var(Ix(0))),
         );
         let empty = call(self.cx, Term::Ctor(self.names.uninit), &[cell]);
-        let one = self.cx.store_mut().add_nat(1u32.into());
-        let one = self.cx.store_mut().add_form(Form::Part(one, one));
-        let one = add(self.cx, Term::Form(one));
+        let builtins = *self.cx.signature().builtins();
+        let one = 1u32.into();
+        let one = crate::part::literal(self.cx.store_mut(), &builtins, &one, &one, Origin::CHECKER)
+            .ok_or(CoreError::BadId)?;
         let access_ty = call(
             self.cx,
             Term::Global(self.names.access),
@@ -950,7 +958,7 @@ impl At<'_> {
             return Err(CoreError::Malformed);
         }
         if !self.is_whole(&found.part)? {
-            self.owes(&found.part, &whole());
+            self.owes(&found.part, &whole(self.cx)?);
             return Ok(Err(Refused::NotWhole));
         }
         let empty = matches!(
@@ -1034,7 +1042,7 @@ impl At<'_> {
         // The erased fields of a record are chosen again by its whole
         // access only: below part 1 the shell gives its content back.
         if !self.same(&whole.content, &shell.content)? && !self.is_whole(&shell.part)? {
-            self.owes(&shell.part, &self::whole());
+            self.owes(&shell.part, &self::whole(self.cx)?);
             return Ok(Err(Refused::NotWhole));
         }
         let pieces = match self.pieces(&whole)? {
@@ -1302,19 +1310,6 @@ pub fn form_type_owing(
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
-    // A part is a number, whatever the library declares beside `Part`.
-    if let Form::Part(numerator, denominator) = form {
-        let zero = |id| {
-            cx.store()
-                .nat(id)
-                .is_none_or(|number| *number == 0u32.into())
-        };
-        if zero(numerator) || zero(denominator) {
-            return Err(CoreError::Malformed);
-        }
-        let part = cx.signature().builtins().part.ok_or(CoreError::BadId)?;
-        return global_value(cx, part).map(Ok);
-    }
     let names = Names::of(cx)?;
     let mut at = At {
         cx,
@@ -1334,7 +1329,7 @@ pub fn form_type_owing(
             let parts = at.cx.store().terms(parts).to_vec();
             at.mend(content, &parts)
         }
-        Form::Part(..) | Form::Bytes(_) | Form::Frozen(_) => at.literal(form),
+        Form::Bytes(_) | Form::Frozen(_) => at.literal(form),
         Form::ConstantRef(global) | Form::ConstantFrozen(global) => at.constant(form, global),
     }?;
     let owed = at.owed.take();

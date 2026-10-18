@@ -1302,9 +1302,9 @@ pub use_it = function (n: u64, differ: Not(Eq(n, 0))) -> Nat {
 }
 
 #[test]
-fn a_lex_hole_stores_each_hypothesis_once() {
-    // Both cases of a `Lex` read the same scope, and the certificate of each
-    // numbers the one list the hole stores (`lang.md` 2.8 and 3.1).
+fn a_lex_hole_is_its_constructor_and_each_field_stores_what_it_reads() {
+    // A decided `Lex` is `.LexSecond` of a decided hole for each field
+    // (`lang.md` 2.8 and 3.1): the equation reads `same`, the order `less`.
     let out = run("\
 pub use_it = function (a: Nat, b: Nat, c: Nat, d: Nat, same: Eq(a, c), less: Lt(b, d)) -> Nat {
     goes_down: Lex(Lt, Lt, (first = a, second = b), (first = c, second = d)) = _;
@@ -1313,17 +1313,22 @@ pub use_it = function (a: Nat, b: Nat, c: Nat, d: Nat, same: Eq(a, c), less: Lt(
 ");
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
-    let last = out.stored.last().map(|stored| stored.hypotheses.clone());
-    assert_eq!(last, Some(vec!["same".to_string(), "less".to_string()]));
+    let stored: Vec<Vec<String>> = out
+        .stored
+        .iter()
+        .map(|stored| stored.hypotheses.clone())
+        .collect();
+    assert_eq!(
+        stored,
+        vec![vec!["same".to_string()], vec!["less".to_string()]]
+    );
 }
 
 #[test]
-fn a_lex_hole_whose_cases_read_different_facts_stores_them_all_once() {
-    // The case that the first measure stays needs `nat(x)` and `nat(y)` to be
-    // one, which the closure finds from `same` (`lang.md` 3.2); the case that
-    // the second goes down needs `less` alone. Both certificates number the
-    // one list the hole stores, which holds each fact once: the equation the
-    // closure made of `same`, then `less`.
+fn the_fields_of_a_lex_hole_read_different_facts() {
+    // The field that says the first measure stays needs `nat(x)` and `nat(y)`
+    // to be one, which the closure finds from `same` (`lang.md` 3.2); the
+    // field that says the second goes down needs `less` alone.
     let out = run("\
 pub use_it = function (x: u64, y: u64, a: Nat, b: Nat, same: Eq(x, y), less: Lt(a, b)) -> Nat {
     goes_down: Lex(Lt, Lt, (first = nat(y), second = a), (first = nat(x), second = b)) = _;
@@ -1332,23 +1337,14 @@ pub use_it = function (x: u64, y: u64, a: Nat, b: Nat, same: Eq(x, y), less: Lt(
 ");
     assert!(out.is_clean(), "{:#?}", out.shown());
     assert!(out.all_decided(), "{:?}", out.goals());
-    let Some(last) = out.stored.last() else {
-        panic!("no hole was decided");
+    let [equation, order] = out.stored.as_slice() else {
+        panic!("not two decided holes: {:#?}", out.stored);
     };
-    let mut unique = last.hypotheses.clone();
-    unique.sort();
-    unique.dedup();
-    assert_eq!(unique.len(), last.hypotheses.len(), "{last:#?}");
     assert!(
-        last.hypotheses
-            .first()
-            .is_some_and(|term| term.contains("same")),
-        "{last:#?}"
+        matches!(equation.hypotheses.as_slice(), [one] if one.contains("same")),
+        "{equation:#?}"
     );
-    assert!(
-        last.hypotheses.iter().any(|term| term == "less"),
-        "{last:#?}"
-    );
+    assert_eq!(order.hypotheses, vec!["less".to_string()]);
 }
 
 #[test]

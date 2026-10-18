@@ -805,7 +805,8 @@ fn a_lex_first_case_owes_the_first_measure_going_down() {
     let case = LexCase::First(unread(ends_at(0)));
     let lemma = ar.lemma(goal, &[], Some(Evidence::Lex(Box::new(case))));
     ar.accepted(lemma);
-    // With the first measure the same, the first case owes `Lt(3, 3)`.
+    // With the first measure the same, the first case owes `Lt(3, 3)`, and
+    // no certificate refutes its negation.
     let mut ar = arith();
     let goal = lex_goal(&mut ar, [3, 1], [3, 5]);
     let case = LexCase::First(unread(ends_at(0)));
@@ -833,7 +834,7 @@ fn a_lex_second_case_owes_the_same_first_and_a_smaller_second() {
     };
     let lemma = ar.lemma(goal, &[], Some(Evidence::Lex(Box::new(case))));
     ar.refused(lemma, Why::Evidence);
-    // Nor is a first measure that differs.
+    // A hole of another goal than the field asks is no value of it.
     let mut ar = arith();
     let goal = lex_goal(&mut ar, [2, 1], [3, 5]);
     let case = LexCase::Second {

@@ -376,31 +376,10 @@ fn parts(taken: E, given: E) -> (Fm, lus_core::ids::GlobalId) {
 }
 
 #[test]
-fn a_part_literal_with_a_zero_is_refused() {
-    let (fm, id) = parts(here(E::Part(0, 2)), half());
-    fm.refused(id, Why::Malformed);
-    let (fm, id) = parts(here(E::Part(2, 0)), half());
-    fm.refused(id, Why::Malformed);
-}
-
-#[test]
 fn two_part_literals_are_one_part_only_when_their_fractions_are_equal() {
     parts(E::Part(2, 4), half()).0.accepted();
     parts(E::Part(3, 3), whole()).0.accepted();
     let (fm, id) = parts(E::Part(2, 3), half());
-    fm.refused_for(id, Why::Mismatch);
-}
-
-#[test]
-fn the_sum_the_half_and_the_product_of_two_literals_are_literals() {
-    let fm = Fm::new();
-    let sum = call(E::Global(fm.part_sum), &[E::Part(1, 4), E::Part(1, 4)]);
-    let product = call(E::Global(fm.c.part_of), &[half(), half()]);
-    parts(sum.clone(), half()).0.accepted();
-    parts(product.clone(), E::Part(1, 4)).0.accepted();
-    let (fm, id) = parts(sum, E::Part(1, 4));
-    fm.refused_for(id, Why::Mismatch);
-    let (fm, id) = parts(product, half());
     fm.refused_for(id, Why::Mismatch);
 }
 
