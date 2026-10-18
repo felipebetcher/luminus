@@ -1,0 +1,7 @@
+hole compiler/tests/holes/ok/a_signed_wrapping_sum_by_a_large_literal/main.lus:9:16
+  goal Fits(Add, x1, 1)
+  hypothesis the `same` that `(sum = v7)` leaves out at line 7: Eq(pattern(v7), rem(add(pattern(x2), pattern(13389)), 65536))
+  hypothesis the hypothesis of the branch `(sum = v7)` at line 7: Eq(add_wrap(a = x2, b = 13389), (v7))
+  hypothesis the `proof` that `.Yes` leaves out at line 9: Less(x1, 1000)
+  hypothesis the hypothesis of the branch `.Yes` at line 9: Eq(lt(a = x1, b = 1000), Yes)
+  decided

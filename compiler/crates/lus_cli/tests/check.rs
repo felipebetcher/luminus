@@ -1419,3 +1419,41 @@ look = tracked function (update: AtomicUpdate(Host, Post, Done)) -> (result: Don
     assert_eq!(status, 1, "{out}");
     assert!(out.contains("error[LUS4018]"), "{out}");
 }
+
+/// `f1(x0 = in3, x1 = in5)` is a term, so the last `match` reduces it though
+/// its arguments are not closed, as any body reduces (`lang.md` 2.15). The
+/// equations of `^` hold `pattern(k2)`, a `rem` by `2^32` of a closed number
+/// on a negative `i32`, and `rem` of closed numbers computes in binary
+/// (`lang.md` 2.11), not by its body one unit at a time.
+#[test]
+fn a_scrutinee_over_a_call_of_values_that_are_not_closed_is_checked() {
+    let text = "\
+(Host, puts) = std.effects;
+memory = std.memory;
+f1 = function (x0: i32, x1: i32) -> i32 {
+    v2: i32 = { x1 & x1 };
+    v3: i32 = match sub_checked(a = v2, b = 18) {
+        .Ok(value = (diff = s3)) { s3 }
+        .Error { x1 }
+    };
+    v3
+};
+run = function (host: Host) -> (host) {
+    anchor: u64 = 0;
+    zero_u64: u64 = { memory.address(at = anchor.ref) & 0 };
+    (to = zero_i32) = convert_wrap(x = zero_u64, sign = .Signed, width = .W32);
+    k2: i32 = -1112667302;
+    in3: i32 = { zero_i32 ^ k2 };
+    k4: i32 = 893459278;
+    in5: i32 = { zero_i32 ^ k4 };
+    r = f1(x0 = in3, x1 = in5);
+    match r == 893459260 {
+        .Yes { }
+        .No { puts(text = \"case 0\"); }
+    };
+};
+";
+    let (status, out, _) = check_on_the_library("scrutinee_over_a_call_not_closed", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+}
