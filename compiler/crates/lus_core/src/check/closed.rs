@@ -30,7 +30,7 @@ use crate::children::push_children;
 use crate::class::{Locals as ClassLocals, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at, force_at, open_telescope};
-use crate::ids::{GlobalId, Origin, TermId};
+use crate::ids::{Class, GlobalId, Origin, TermId};
 use crate::level::LevelGraph;
 use crate::signature::GlobalKind;
 use crate::term::{FixKind, Term, Unfold, Written};
@@ -584,8 +584,15 @@ impl Walk<'_> {
                 // runs as written (rule 6 of `lang.md` 1.3, and 2.15).
                 let reaches =
                     self.cx.signature().is_action(id) || self.table.blocked(self.cx, id)?;
+                // A definition erased by its type, mentioned where the program
+                // runs, is the error of usage (LUS4002), and no value the
+                // checker computes.
+                let decl = *self.cx.signature().global(id).ok_or(CoreError::BadId)?;
+                let ghostly = decl.kind == GlobalKind::Def
+                    && super::erased::erased_by_type(self.cx, decl.ty)?;
                 Ok(Info {
                     reaches,
+                    ghostly,
                     ..Info::leaf(true)
                 })
             }
@@ -623,10 +630,24 @@ impl Walk<'_> {
                 let data = self.cx.store().let_data(id).ok_or(CoreError::BadId)?;
                 let ty = eval_at(self.cx, self.locals.env(), data.ty, next)?;
                 let class = class_at(self.cx, &self.locals, data.written, &ty)?;
-                let value_info = if !class.in_program() {
-                    Info::leaf(true)
-                } else {
-                    self.visit(data.value, next)?
+                // A binding held `tracked` holds no value of the program, but
+                // its value may still run what the program runs, a `match`
+                // statement whose branches call actions: what it reaches,
+                // and the closed computations in it, are read (`lang.md`
+                // 2.15). An erased value runs nothing.
+                let value_info = match class {
+                    Class::Zero => Info::leaf(true),
+                    Class::Tracked => {
+                        let ran = self.visit(data.value, next)?;
+                        let reaches = ran.reaches;
+                        let found = self.finish(data.value, ran)?;
+                        Info {
+                            reaches,
+                            found,
+                            ..Info::leaf(true)
+                        }
+                    }
+                    Class::One | Class::Many => self.visit(data.value, next)?,
                 };
                 let len = self.locals.len();
                 let depth = self.depth();
@@ -676,6 +697,9 @@ impl Walk<'_> {
                             ..value_info
                         },
                     ));
+                }
+                if class == Class::Tracked {
+                    parts.push((data.value, value_info));
                 }
                 parts.push((data.body, body_info));
                 // The type of the binding is the type its body has under
@@ -816,8 +840,14 @@ impl Walk<'_> {
             let info = self.visit(*arg, rec)?;
             parts.push((*arg, info));
         }
-        if result_zero {
-            // A call whose value is erased never runs, whatever it reads.
+        // A call whose value is erased never runs, whatever it reads. One
+        // whose value is a token runs when its callee is an action: `puts`
+        // gives the `Host` back and writes a line (rule 6 of `lang.md` 1.3).
+        let runs_for_tokens = match node {
+            Term::Global(id) => self.cx.signature().is_action(id),
+            _ => false,
+        };
+        if result_zero && !runs_for_tokens {
             return Ok(Info::leaf(true));
         }
         // A call through a value whose type acts is no term, whatever its

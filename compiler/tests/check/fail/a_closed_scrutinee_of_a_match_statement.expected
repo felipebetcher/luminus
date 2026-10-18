@@ -1,0 +1,7 @@
+error[LUS2028]: a closed computation without `const`: `id(x = 7) == 0` depends on nothing: write `const { id(x = 7) == 0 }` for the checker to compute it, or give it an input
+  --> compiler/tests/check/fail/a_closed_scrutinee_of_a_match_statement/main.lus:12:11
+   |
+12 |     match id(x = 7) == 0 { .Yes { } .No { puts(text = "wrong"); } };   //~ ERROR LUS2028
+   |           ^^^^^^^^^^^^^^
+   = term: id(x = 7) == 0
+1 error
