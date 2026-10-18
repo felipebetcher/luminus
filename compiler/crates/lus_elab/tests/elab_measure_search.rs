@@ -483,3 +483,31 @@ fn a_jump_from_an_inner_loop_that_does_not_go_down_rules_out_every_candidate() {
         ]
     );
 }
+
+/// A wrapping product in the body leaves a fact that pins its quotient to
+/// more values than the search walks through. That fact shares no atom with
+/// the goals of `i`, so it is set aside and the measure is the test's
+/// (`lang.md` 3.1).
+const A_PRODUCT_BESIDE_THE_TEST: &str = "\
+pub l = function (x0: u16, x1: u16) -> u16 {
+    loop (i: u64 = 0, acc: u16 = x0) {
+        .Yes = i < 33 else { .No { acc } };
+        (product = t1) = mul_wrap(a = acc, b = 29);
+        match t1 == x1 {
+            .Yes { t1 }
+            .No { self(i = i + 1, acc = t1) }
+        }
+    }
+};
+";
+
+#[test]
+fn a_fact_that_shares_no_atom_with_the_goal_is_set_aside() {
+    let out = run(A_PRODUCT_BESIDE_THE_TEST);
+    assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
+    let body = body_of(&out, "l");
+    assert!(
+        body.contains("Acc(Nat, Lt, sub(33, nat(W64, i'1)))"),
+        "{body}"
+    );
+}

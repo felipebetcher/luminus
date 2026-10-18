@@ -741,6 +741,8 @@ fn match_with(
     // known, and checked against its binder's type at this call. A binder
     // of a counted callee that has a default is implicit, and unification
     // comes first for it (`lang.md` 2.3): its default waits for the search.
+    // Of an erased callee, a binder that the entries or the expected type
+    // fixed already is implicit, and unification came first for it too.
     let counted = kind_of(&list, call) == Callee::Runtime;
     if !call.inside && !counted {
         for (at, binder) in list.iter().enumerate() {
@@ -748,10 +750,14 @@ fn match_with(
             else {
                 continue;
             };
-            let value = default_here(ctx, binders, &list, &metas, at, default, origin)?;
-            if let Some(meta) = metas.get(at) {
-                ctx.unify(origin, &value, meta)?;
+            let Some(meta) = metas.get(at) else {
+                continue;
+            };
+            if !matches!(ctx.force(meta)?, Value::Flex(..)) {
+                continue;
             }
+            let value = default_here(ctx, binders, &list, &metas, at, default, origin)?;
+            ctx.unify(origin, &value, meta)?;
         }
     }
     let left_out: Vec<bool> = plan.given.iter().map(Option::is_none).collect();
