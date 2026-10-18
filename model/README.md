@@ -52,7 +52,7 @@ extern:
 
 | | Externs | Names | The checker | Assumed | same | less | none |
 |---|---|---|---|---|---|---|---|
-| `memory.lus` | 71 | 20 | 3 | 48 | 47 | 1 | |
+| `memory.lus` | 71 | 20 | 3 | 48 | 48 | | |
 | `atomic.lus` | 59 | 17 | | 42 | 42 | | |
 | `invariant.lus` | 19 | 9 | | 10 | 10 | | |
 | `ghost.lus` | 8 | 2 | | 6 | 6 | | |
@@ -64,7 +64,7 @@ extern:
 | `bytes.lus` | 29 | 7 | | 22 | 19 | 3 | |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
 | `prelude.lus` | 6 | 6 | | | | | |
-| all | 247 | 70 | 3 | 174 | 169 | 5 | |
+| all | 247 | 70 | 3 | 174 | 170 | 4 | |
 
 Three laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -77,12 +77,6 @@ of `atomic.lus` is proved from `at_plain`, `released_none` and
 
 Each of these is an extern whose lemma asks more, or gives less.
 
-- **`placed` of `memory.lus` asks no `sized`, and gives an alignment.**
-  The lemma asks `0 < ty_size T`. In the model an access to a type of no
-  cell holds at every address (`access_empty`), so nothing of the address
-  follows from holding one. The lemma gives the bound, `addr l + ty_size T
-  < 2^64`, in cells and not in bytes, and says nothing of alignment: a
-  number of the machine counts cells.
 - **`prophecy.new`** is an instruction here, `NewProph`, and a tracked
   function in the library. The name it gives is a word the program of the
   model holds, which its `Resolve` names. In the compiled program neither
@@ -159,8 +153,8 @@ Names: `Ref` (a location), `Part` (`Qp`), `part_sum` (`+`), `part_half`
 (`frozen`), `Shell` (`shell`), `at_cell`, `at_offset`, `Exposed`
 (`exposed`, which is `True`), `Region`, `heap` and `libc` (the machine has
 one allocator, so an `Alloc` of either region is `alloc`), `Heap` (`heap`,
-which is `True`), `Alloc` (`alloc`), `size` (`ty_size`). `align` has no
-reading. The checker:
+which is `True`), `Alloc` (`alloc`), `size` (`ty_size`), `align`
+(`ty_align`). `Aligned` is `aligned`. The checker:
 `checker_heap`, `close_checker_heap`, `static`.
 
 | Extern | Kind | Lemma | File | Statement | Not used |
@@ -212,7 +206,7 @@ reading. The checker:
 | `apart` | move | `apart` | `access.v` | same | |
 | `agree` | move | `agree` | `access.v` | same | |
 | `below_frozen` | move | `below_frozen` | `frozen.v` | same | |
-| `placed` | move | `placed` | `numbers.v` | less | |
+| `placed` | move | `placed` | `numbers.v` | same | |
 
 ### `atomic.lus`
 
@@ -400,10 +394,10 @@ gives, and `bytes_of`, `value_at`, `pack` and `unpack` are the identity.
 | `pack`, `unpack` | instruction | `pack_spec`, `unpack_spec` | `std/bytes.v` | same | |
 | `unpack_pack`, `pack_unpack` | fact | the same names | `std/bytes.v` | same | |
 | `as_full_bytes` | move | `as_full_bytes` | `std/bytes.v` | same | |
-| `as_value` | move | `as_value` | `std/bytes.v` | less | `aligned` |
+| `as_value` | move | `as_value` | `std/bytes.v` | less | |
 | `from_to_bytes` | fact | `from_to_bytes` | `std/bytes.v` | same | |
 | `as_bytes` | move | `as_bytes` | `std/bytes.v` | same | |
-| `as_uninit` | move | `as_uninit`; as written, `as_uninit_false` | `std/bytes.v` | less | `aligned` |
+| `as_uninit` | move | `as_uninit`; as written, `as_uninit_false` | `std/bytes.v` | less | |
 | `copy_bytes` | call to C | `copy_bytes`, over `copy_spec` | `std/bytes.v` | same | |
 | `freeze_bytes` | instruction | `freeze_bytes`, over `freeze_cells_spec` | `std/bytes.v` | less | |
 
@@ -437,8 +431,10 @@ bytes it defines full and the bytes it leaves free empty, padding among
 them, and its words hold its bytes: `ty_filled_fill` and
 `ty_filled_rep`. Its erased levels are dropped. `as_value` is an update at
 part 1, which sets the marks, and below it an entailment where `Kept`
-says the marks are already the value's. `aligned` is not used: an access
-carries no alignment yet. The row is "less" for the reading of `Valid`: see
+says the marks are already the value's. `aligned` gives the alignment of
+`T` to the new access: the access to the bytes has the alignment 1 only.
+`as_uninit` uses it the same way. The row is "less" for the reading of
+`Valid`: see
 "Where a statement of the library is not proved as written".
 
 `as_bytes` and `as_uninit` take the whole access. An empty cell is
@@ -640,8 +636,8 @@ later store.
 
 **The number of an address.** `place b` is the number of the first cell of
 the block `b`, a function fixed once, as the layout is: `Z.pos b`. `addr
-l` is `place l.1 + l.2`. Numbers count cells, since a cell of this machine
-is one word, so every address is aligned.
+l` is `place l.1 + l.2`. A number counts bytes, as a size does: a cell
+of the machine is a byte, but for the one word of an `int`.
 
 - An allocation names its alignment, `Alloc a n`, a constant of the
   instruction as the order of a load is. It gives a block that starts at
@@ -657,7 +653,8 @@ is one word, so every address is aligned.
   again until it has a block, and gives for a block of no cell the address
   whose number is `a` (`wp_new_at_offset`). `new` is `new_at 1`, so the
   rule of `new` is the one it had, and a program that finds no room for a
-  local does not go on.
+  local does not go on. Each allocation that makes an access names the
+  alignment of its type (`new_at_spec`, `alloc_cells`, `resize`).
 - Four operators are pure steps. `AddrOp` gives the number of an address.
   `WithAddrOp` gives the address of the same block at another number.
   `EqAddrOp` compares the numbers of two addresses, and does not read the
@@ -771,12 +768,13 @@ program does not go on: a stack that is full is no undefined behaviour.
 A block of no cell has no step of the machine. `new` gives for it the
 address whose number is the alignment.
 
-*The access.* `access T l c q` says, beside what it says today, three
-facts of its address: its number is above zero, `ty_align T` divides it,
-and it plus `ty_size T` is not above `2^64`. They come from the block of
-its cells where it has one, and are kept as facts where it has none. So
-`placed` asks no `sized`. An access to a type of no cell holds at every
-address that has the three facts, and no longer at every address.
+*The access.* `access T l c q` says, beside its cells, three facts of its
+address (`placed_at`): `ty_align T` divides its number (`aligned`), the
+number is above zero, and it plus `ty_size T` is below `2^64`. They come
+from the block of its cells where it has one, and are kept as facts where
+it has none. So `placed` asks no `sized`. An access to a type of no cell
+holds at every address that has the three facts, and no longer at every
+address.
 
 *A `Ref`.* `address` gives a `u64`, so the number of a `Ref` is below
 `2^64`, and it is never zero. The library says more of a `Ref(T)`: its
@@ -792,7 +790,7 @@ the part it changes.
 | Step | Changed | Stands on it, proved again |
 |---|---|---|
 | 1. The placement: the bound, the failure of an allocation | `lang.v` (`alloc_fits`, `AllocS`, `AllocFailS`), `iwp_alloc`, `wp_alloc`, `new`, `in_block` | Nothing above `new_spec`: `new` still gives a block. `placed` gains `inside`. |
-| 2. The alignment of an allocation | `Alloc` takes a constant: `lang.v`, `tactics.v`, the three rules above, `new_at` | Nothing yet: `new` is `new_at 1`. The callers of `new` name the alignment of their type in step 5: `local_begin`, `alloca`, `alloc_cells`, `resize`, and the programs of the examples. |
+| 2. The alignment of an allocation | `Alloc` takes a constant: `lang.v`, `tactics.v`, the three rules above, `new_at` | `new` is `new_at 1`. The callers that make an access name the alignment of their type: `local_begin` and `alloca` run `new_at (ty_align T)`, `alloc_spec`, `alloc_array` and `resize_array` run `alloc_cells` and `resize` at it. |
 | 3. A load and a store of several bytes | Two programs in `machine.v`, with their rules over `cells` | Nothing: they are new. `loads` and `stores` are stated over them in step 5. |
 | 4. `FreezeOp` | `lang.v`, one base rule | Nothing. |
 | 5. `types.v` in bytes | `type` gains `ty_align` and `ty_bytes`; `word` is a run of bytes; `record` computes its offsets and owns its padding; `access` has the three facts | `access.v`, `instructions.v`, `heap.v`, `frozen.v`, `builtin.v`, `numbers.v`: 2400 lines whose statements stay and whose proofs read `ty_size` and `tiles`. `invariants/tokens.v` for the codes of the types. |
@@ -919,12 +917,10 @@ second, the fourth and the fifth, and the rule of `Valid` for the third.
   the content of its source, and `freeze_bytes` takes the whole access.
 
 **How far.** Steps 1 to 4 are done. `in_block`, the mark of a cell, says
-that its block ends below `2^64` (`in_block_number`), and `placed` gives
-the bound of a cell that has a size. `Alloc` takes its alignment, and
-`new_at a` gives an address whose number `a` divides. Every program of the
-model allocates with `new`, at the alignment 1: a cell is still a word,
-and the alignment of a type comes with step 5. Step 3 is done, in `wide.v`, over the
-points-to of the machine:
+that its block ends below `2^64` (`in_block_number`). `Alloc` takes its
+alignment, and `new_at a` gives an address whose number `a` divides
+(`new_at_spec`). Step 3 is done, in `wide.v`, over the points-to of the
+machine:
 
 - `load_int` joins `k` bytes read highest first, and `load_int_spec`
   gives the number that the bytes are, lowest first (`le_num`), from any
@@ -955,11 +951,18 @@ are in `std/bytes.v`.
 Step 5 is done in part. A type has `ty_align` and `ty_bytes`; an integer,
 `Byte`, a `Ref` and the one-word shape are runs of bytes, read and
 written by `load_int`, `load_ref` and `store_word`; a record lays out its
-fields with padding, and its shell owns the padding. `access` does not
-carry the three facts of its address yet, so `placed` is still stated
-with `sized` and in no alignment, and `new` is still `new_at 1`. `int`
-stays one cell of one word for the atomic cells, which step 6 moves to
-bytes. Steps 6 and 7 are not done. Step 8 is done over the cells as
+fields with padding, and its shell owns the padding. `access` carries
+the three facts of its address (`placed_at`), and `placed` gives them at
+every type, as the library states it. An allocation that makes an access
+is at the alignment of its type: `local_begin`, `alloca`, `alloc_spec`,
+`alloc_array` and `resize_array`. The facts pass to a part of a cell
+(`placed_at_inner`): a cell of an array, since `ty_align T` divides
+`ty_size T`, and a field, since its alignment divides its offset and the
+alignment of the record. The shell of a record keeps the facts of the
+record, so the mend gives them back (`record_placed`). The bytes of a
+cell have the alignment 1, and `as_value` and `as_uninit` take the
+alignment of `T` from their premise `aligned`. `int` stays one cell of
+one word for the atomic cells, which step 6 moves to bytes. Steps 6 and 7 are not done. Step 8 is done over the cells as
 they are: every extern of `bytes.lus` has its lemma, and a run of bytes
 of a filled value is in its cells already. `freeze_bytes` asks that the
 words in its cells are bytes, which step 7 makes true of every cell.
@@ -1082,10 +1085,9 @@ Iris would be smaller, and would be thrown away at the first weak order.
 - A proposition is a `vProp`: it may depend on what the thread has seen.
   An access is such a proposition. What is put in an invariant has to be
   cut from the thread first, with `@{V}`, as `Frozen` does.
-- A cell holds a whole word. The machine has no byte, no width and no
-  padding, so a size is a count of cells and the layout in bytes is outside
-  the model (below).
-- The number of an address counts cells, so alignment says nothing yet.
+- A cell may still hold a whole word: the cell of an `int`, which the
+  atomic instructions read and write whole, is one cell of one word (step
+  6).
 - `new` never fails and a block is never resized, so `alloc` and
   `resize_array` are small programs over it: `alloc_cells`, which may
   refuse, and `resize`, which allocates, copies and frees.
@@ -1161,10 +1163,11 @@ A type has these laws, and every lemma below holds of every `type`:
 | an atomic cell | `int`: one cell that holds a machine word. The atomic instructions of the machine read and write a cell whole, so an atomic cell is still one cell. |
 | `Content(T)` | `content T`: `Uninit` or `Init v` |
 | `Part` | `Qp`, the positive rationals. `part_sum` is `+`, `part_of` is `*`. |
-| `size(T)` | `ty_size T`, counted in cells and not in bytes. The library reads one thing of it, whether it is zero, and a type takes no cell when it takes no byte. |
+| `size(T)` | `ty_size T`, in bytes: a cell of the machine for each, but for `int`, one cell of one word |
+| `align(T)`, `Aligned(T, at)` | `ty_align T`, and `aligned T l`: `ty_align T` divides `addr l` |
 | `at_cell(at, i)`, `at_offset(at, from, count)` | `at_cell T l i` and `at_offset T l from`: `l >> (i * ty_size T)`. The count of a range is in its type only. |
-| `Access(at, content, part)` | `access T l c q`: the part `q` of the cells at `l` with the words the content says, of the tokens the content holds, of the marks `content_fill T c`, and of the towers `content_ghost T c` |
-| `Shell(at, content, part)` | `shell Ts l c q`: where the record keeps a level, on each cell of the record the part `q` of the level above the levels of its field, which holds the fields of `c` as erased values; and the part `q` of the cells of padding |
+| `Access(at, content, part)` | `access T l c q`: the three facts of the address `l` (`placed_at T l`: `aligned T l`, `0 < addr l`, `addr l + ty_size T < 2^64`), and the part `q` of the cells at `l` with the words the content says, of the tokens the content holds, of the marks `content_fill T c`, and of the towers `content_ghost T c` |
+| `Shell(at, content, part)` | `shell Ts l c q`: the three facts of the address of the record; where the record keeps a level, on each cell of the record the part `q` of the level above the levels of its field, which holds the fields of `c` as erased values; and the part `q` of the cells of padding |
 | `Alloc(at, by = heap, part)` | `alloc T l q`: `block l (ty_size T) q` |
 | `Frozen(at, content)` | `frozen T l c`: `∃ V, ⊒V ∗ inv memN (∃ q, @{V} access T l c q)`, an invariant that keeps some part of the access for ever |
 | `Heap` | `True`. The allocator of the machine keeps nothing. |
@@ -1324,7 +1327,10 @@ What each row says, where the name does not:
   through them each token the record holds: a token with a part at its part
   scaled by the part of the record, a token with no part as itself and only
   where the record is whole. An erased field gives nothing: the shell keeps
-  it.
+  it. The shell holds the three facts of the address of the record, and
+  the access to each field those of its own address, which follow from
+  them. So a token and an erased field come out with the facts of the
+  address of their field, and the mend takes them from the shell.
 - **The mend** takes the shell and the fields. Where the fields are those
   of the content of the shell, it gives that content back, at any part,
   part 1 too. Else it takes part 1, and gives the constructor applied to
@@ -1351,9 +1357,10 @@ is never held beside a part of it.
 
 Each of these is a lemma, and each shows that a premise is needed.
 
-- **A cell.** An access to no cell is nothing: `unbounded_empty` gives the
-  access to an empty array at every address and at every part, and
-  `frozen_empty` gives its whole access beside its `Frozen`. So `bounded`
+- **A cell.** An access to no cell is nothing but the facts of its
+  address: `unbounded_empty` gives the access to an empty array at every
+  address that has them and at every part, and `frozen_empty` gives its
+  whole access beside its `Frozen`. So `bounded`
   and `below_frozen` are false of an empty array. `disagree_empty` and
   `erased_any` name any erased value in a cell of no size, so `agree` is
   false there too.
@@ -1381,10 +1388,6 @@ Each of these is a lemma, and each shows that a premise is needed.
   told. `from_exposed` runs `AtAddrOp`, which takes the address as an
   operand; that the compiled program, which has the number alone, runs the
   same is not proved.
-- `placed` gives that the number is above zero, that the cell ends below
-  `2^64`, that it is inside its allocation, and that its number is the
-  number of its block plus its offset. It says nothing of alignment:
-  numbers count cells.
 - `numbers_apart` says more than `lang.md` 2.12: `==` on the addresses of
   two live cells decides whether they are one cell. `eq_ref_spec` is the
   rule of `lang.md`, which compares numbers and gives no more.
