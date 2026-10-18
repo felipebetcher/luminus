@@ -1,0 +1,12 @@
+error[LUS3006]: the depth of a type is not below a level: `Loop(No)` reaches `Trade(Unit, Unit, 5)`, in the field `rest.x`, whose bound is not below the level `3`
+  --> compiler/tests/holes/fail/a_type_that_holds_itself_at_other_parameters_reaches_what_it_reaches_there/main.lus:13:34
+   |
+13 | wrong: Lt(depth(Loop(.No)), 3) = _;   //~ ERROR LUS3006
+   |                                  ^
+   = type: Loop(No)
+   = level: 3
+   = reaches: Trade(Unit, Unit, 5)
+   = field: rest.x
+   = goal: Lt(5, 3)
+   = hypotheses: 
+1 error
