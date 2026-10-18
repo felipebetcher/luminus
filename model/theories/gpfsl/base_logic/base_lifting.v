@@ -1798,7 +1798,7 @@ Qed.
 Lemma iwp_new_proph E 𝓥 :
   {{{ True }}}
     NewProph at 𝓥 @ E
-  {{{ (p : proph_id) pvs, RET #(Z.pos p) at 𝓥; proph p pvs }}}.
+  {{{ (p : proph_id) pvs, RET #(LitProph p) at 𝓥; proph p pvs }}}.
 Proof.
   iIntros (Φ) "_ HΦ". iApply wp_lift_atomic_base_step_no_fork; auto.
   iIntros ([σ1 ps] ns κ κs nt) "(Hσ & Ht & Hp & %NUM) !>". iSplit.
@@ -1819,7 +1819,7 @@ Lemma iwp_resolve E e (Φ : nopro_lang.val → iProp Σ) (p : proph_id) (w : val
   proph p pvs -∗
   WP e at 𝓥 @ E {{ r, ∀ pvs', ⌜pvs = (nopro_lang.val_val r, w) :: pvs'⌝ -∗
                       proph p pvs' -∗ Φ r }} -∗
-  WP Resolve e #(Z.pos p) w at 𝓥 @ E {{ Φ }}.
+  WP Resolve e #(LitProph p) w at 𝓥 @ E {{ Φ }}.
 Proof.
   iIntros (Hi He) "Hp WPe".
   rewrite !wp_unfold /wp_pre /= /nopro_lang.to_val /= He /=.

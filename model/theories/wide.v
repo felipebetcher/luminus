@@ -70,7 +70,7 @@ Section wide.
       wp_bind (BinOp _ _ _).
       iAssert (WP BinOp JoinIntOp #acc #b @ tid; E
         {{ v, ⌜v = #(acc * 256 + n)⌝ }})%I as "W".
-      { destruct b as [| |m|l' k|]; simplify_eq/=.
+      { destruct b as [| |m|l' k| |]; simplify_eq/=.
         - case_decide; simplify_eq. wp_op. done.
         - case_decide; simplify_eq. wp_op. done. }
       iApply (wp_wand with "W"). iIntros (v) "->". wp_let.
@@ -309,7 +309,7 @@ Section stores.
     {{{ (n : Z), RET #n;
         ⌜(0 ≤ n < 256)%Z ∧ ∀ m, byte_num b = Some m → n = m⌝ }}}.
   Proof.
-    iIntros (Hb Φ) "_ Post". destruct b as [|?|n|l' k|??]; simpl in Hb; [|done|..|done].
+    iIntros (Hb Φ) "_ Post". destruct b as [|?|n|l' k|??|?]; simpl in Hb; [|done|..|done|done].
     - iApply (wp_freeze_poison with "[//]"). iIntros "!>" (n) "%".
       iApply "Post". iPureIntro. split; [done|]. by intros m [=].
     - wp_pure (UnOp _ _). iApply ("Post" $! n). iPureIntro. split; [done|].
