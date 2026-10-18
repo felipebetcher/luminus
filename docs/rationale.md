@@ -855,6 +855,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A `type` that holds itself is read again at every other parameter.** `Self` at the same parameters is the type that is being read, so it adds no bound. At other parameters it is another type: `Far(t, 3)` that holds a `Far(t, 9)` holds a `Mask(t, 9)`, and a level of 4 would let that mask open the invariant that holds it. A reach that never comes back to parameters it met has no largest bound, so it is a limit and no verdict. A bound that a field gives is a different number in every value, and the level is one number. Rejected: any application of the former inside itself reaches nothing, which lets that mask in, since a bound stands in a parameter; and a fixpoint over the parameters, which needs an order on them that the checker does not have.
 
+**A `match` met again is read again on other terms, as a `type` is.** A family of types may call itself, and its `match` then comes back inside a branch. On the same terms it is the type being read, and adds nothing. On other terms it is another type: with `Swap(n, T)` that is `T` at `.Zero` and `Swap(k, Host)` at `.Succ(k)`, `Swap(1, Unit)` is a `Host`. One walk over the formation of a type reads `depth`, `Splits`, `Objective` and what holds code, so the four have this one rule. Rejected: the same `match` on any terms counts as `Self`, which accepted `Objective(Swap(n, Unit))`. A family that calls itself on a variable for ever is then a limit, and no verdict.
+
 **The fact of an invariant reaches no `Mask`, whatever its level.** The depth is the largest bound of a `Mask` that a type reaches, and a fact takes no mask. So an invariant may hold the fact of an invariant of any level, its own included (4.8).
 
 ### 3.7 `Splits`

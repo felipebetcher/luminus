@@ -5266,18 +5266,21 @@ pub extern depth: function (P: Type) -> Nat;
 - `Mask(thread, bound)` reaches `bound`;
 - a `type` and a tuple type reach what the types of their fields reach, and
   nothing of their parameters but through a field. An applied declared former
-  reaches what its parameters that are types reach. So an `At(P, v)`, a
+  reaches what its parameters that are types reach, and a parameter that is a
+  family of types what the family reaches under its binders. So an `At(P, v)`, a
   `Pending(P, thread)` and a `Released(P, thread)` reach what `P` reaches
   (section 4.10);
 - a `type` that holds itself reaches, at `Self` with all the same parameters,
   nothing more than it already reaches, and at other parameters what it
-  reaches there, read where the field stands: with `Step(m: Mask(t, n),
-  other: Self(t, 9))`, `Far(t, 3)` reaches 3 and then 9. A reach that does
-  not end, as with `other: Self(t, .Succ(n))`, stops at a limit of the
+  reaches there, read where the field stands: with `Step(back: Trade(P, Q,
+  n), other: Self(9))`, `Far(3)` reaches 3 and then 9. A reach that does
+  not end, as with `other: Self(.Succ(n))`, stops at a limit of the
   compiler, and the hole is not decided (LUS9002);
 - a `match` that does not reduce reaches what each of its branches reaches.
-  A call of a definition that does not reduce is not read: it is an atom
-  (below);
+  Met again inside a branch, on all the same terms, it adds nothing, as
+  `Self` does; on other terms it is read again, and a reach that does not end
+  stops at the limit, as a `type`'s does. A call of a definition that does
+  not reduce is not read: it is an atom (below);
 - a function type that is erased or tracked reaches what the types of its
   binders and its result reach;
 - a `Trade(Give, Get, bound)` reaches what `Give` and `Get` reach, and
@@ -5329,8 +5332,10 @@ by looking at `T`, as `NoSize` is:
   all the same parameters, the value parameters included: any other
   application of the former is read by the rules;
 - a function type holds no token and splits;
-- a `match` that does not reduce splits when each of its branches does;
-- a type variable `T: * Type` or `T: 0 Type` splits. On any other type
+- a `match` that does not reduce splits when each of its branches does,
+  one met again read as in section 3.6;
+- a type variable `T: * Type` or `T: 0 Type` splits, and so does an
+  application of a variable whose type ends in `* Type` or `0 Type`. On any other type
   variable `Splits(T)` is not decided, so a generic declaration takes the fact
   as a parameter, `splits: Splits(T)`, and a call decides it at its `T`.
 
@@ -5372,11 +5377,14 @@ class `*`, and its `.Yes` holds a fact of one thread.
   `Array(T, n)` is objective when `T` is;
 - a `type` and a tuple type of any class are objective when the type of every
   field of every constructor is, the erased fields included, `Self` counting
-  as one that is. A `Vec` is not: it holds the `Access` to its buffer;
+  as one that is. `Self` is the former at all the same parameters, as in
+  section 3.7: any other application of the former is read by the rules. A
+  `Vec` is not: it holds the `Access` to its buffer;
 - a sort is objective: a `Type` as a field holds no token;
 - a function type holds no token and is objective: a lambda captures nothing
   that is not objective (section 2.5);
-- a `match` that does not reduce is objective when each of its branches is;
+- a `match` that does not reduce is objective when each of its branches is,
+  one met again read as in section 3.6;
 - on a type variable of any sort, `T: * Type` included, on an application of
   a variable or of a projection, `algebra.Valid(value)`, and on a call of a
   definition that does not reduce, `Objective(P)` is not decided by looking.
