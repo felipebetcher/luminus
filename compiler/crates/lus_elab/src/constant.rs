@@ -975,6 +975,36 @@ pub fn closed_computations(
     ))
 }
 
+/// LUS2029: the value of a top-level definition that reaches a declared
+/// function with no equation, or a definition that may not end. In a body
+/// such a call runs as it is written; at the top level nothing runs, so the
+/// value is the checker's and it stops there (`lang.md` 2.2). A function is
+/// a value form whatever its body calls, and is not run.
+pub fn top_level_value(ctx: &mut Ctx, table: &mut Table, term: TermId, loc: Loc) -> Elab<()> {
+    if matches!(ctx.cx().store().term(term), Some(Term::Lam(..))) {
+        return Ok(());
+    }
+    match run(ctx, table, term) {
+        Err(Stop::Stuck(
+            stuck @ (Stuck::Extern(_) | Stuck::MayNotEnd(_) | Stuck::Unbounded(_)),
+        )) => {
+            let (head, what) = describe(ctx, loc, stuck);
+            Err(ElabError::of(
+                Diagnostic::new(
+                    codes::CONST_IS_STUCK,
+                    loc,
+                    format!(
+                        "the value of a top-level definition is computed by the checker, since nothing runs at the top level, and it is stuck at `{head}`, {what}: call it from a function"
+                    ),
+                )
+                .with_data("head", Data::str(head))
+                .with_data("what", Data::str(what)),
+            ))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// The text of the source at a place, on one line.
 pub(crate) fn source_text(ctx: &Ctx, loc: Loc) -> String {
     let text = ctx.session().sources.text(loc.file);

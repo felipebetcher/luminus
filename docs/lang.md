@@ -818,7 +818,12 @@ value there runs, so a call that is no term (rule 6 of 1.3), at any depth of
 the value, has no code to stand in: it is an error, as in a type (LUS4021).
 `close(h = open(x = 1))` is one, and so is a block whose statement binds
 `open(x = 1)`. A call of a function whose result is `const` is none: the
-checker runs it (section 2.15). A definition of
+checker runs it (section 2.15). A call that is a term and reaches a
+declared function with no equation, or a definition that may not end, runs
+where a body writes it (section 2.15). At the top level nothing runs, so
+the checker computes the value and is stuck there (LUS2029): `pub top: u64
+= plain(x = 1);` with `plain` a declared function that takes no token is
+the error, at any depth of the value. A definition of
 class `1` or `tracked` at the top level is an error, as a declared one is
 (LUS2031), with a token inside or with none: a constant of class `1` is a
 key or a local of type `const T` (section 2.15). The class is the class of

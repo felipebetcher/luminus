@@ -846,6 +846,8 @@ fn define(
     });
     if !ghost && !checker_runs && roles::class_here(ctx, &ty)? != Class4::Zero {
         crate::constant::closed_computations(ctx, closed, term, &skipped)?;
+        let loc = ctx.expr_loc(value);
+        crate::constant::top_level_value(ctx, closed, term, loc)?;
     }
     let global = match ctx.global_of_item(item) {
         Some(global) => global,
