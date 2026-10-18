@@ -1024,14 +1024,47 @@ fn constant(
         stands_for: value,
         node,
         ty: ty.clone(),
-        call: false,
+        kind: crate::ctx::ConstKind::Written,
     });
     Ok((node, ty))
 }
 
+/// The value of a binding of type `const T`, named `name` (`lang.md` 2.15).
+/// One written `const e` or as a value form is checked as it is; any other
+/// is computed by the checker as a `const` is, with no `const` written, and
+/// has to be closed.
+pub fn computed_value(
+    ctx: &mut Ctx,
+    value: ExprId,
+    expected: &Value,
+    name: String,
+) -> Elab<TermId> {
+    if matches!(ctx.expr(value), Expr::Const(_)) || written_value_form(ctx, value) {
+        return check(ctx, value, expected);
+    }
+    let was = ctx.set_inside_const(ctx.inside_const().saturating_add(1));
+    let made = constant_body(ctx, value, Some(expected));
+    ctx.set_inside_const(was);
+    let (term, ty) = made?;
+    let origin = ctx.origin_of_expr(value);
+    let (node, stands_for) = ctx.fresh_term_meta(&ty, origin)?;
+    let loc = ctx.expr_loc(value);
+    ctx.note_const(crate::ctx::ConstSite {
+        scope: ctx.scope(),
+        loc,
+        inner: origin,
+        term,
+        stands_for,
+        node,
+        ty,
+        kind: crate::ctx::ConstKind::Binding(name),
+    });
+    Ok(node)
+}
+
 /// True when an expression is a value form as it is written (`lang.md`
-/// 2.15): a literal, a string, a lambda, a constructor or a tuple given value
-/// forms only, or a block that is one of these. A hole and a type stand for
+/// 2.15): a literal, a string, a lambda, a constructor, a tuple or an array
+/// literal given value forms only, or a block that is one of these. A hole and a type stand for
 /// erased fields, which a value form drops. A name is left to the
 /// evaluation, which tells a variable from a constant.
 pub(crate) fn written_value_form(ctx: &Ctx, expr: ExprId) -> bool {
@@ -1053,6 +1086,12 @@ pub(crate) fn written_value_form(ctx: &Ctx, expr: ExprId) -> bool {
                 todo.extend(ctx.args(args).iter().map(|arg| arg.value));
             }
             Expr::Tuple(args) => todo.extend(ctx.args(args).iter().map(|arg| arg.value)),
+            Expr::List(elems) => {
+                if let Some(ast) = ctx.ast() {
+                    todo.extend(ast.expr_list(elems).iter().copied());
+                }
+            }
+            Expr::Repeat { value, count } => todo.extend([value, count]),
             Expr::Block {
                 stmts,
                 tail: Some(tail),

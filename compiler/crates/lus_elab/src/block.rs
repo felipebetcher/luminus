@@ -1435,8 +1435,16 @@ fn statements_in_scope(
         })
     };
     let own = own_value(ctx, stmt);
-    let mut whole =
-        |ctx: &mut Ctx| hoist::point_of(ctx, &roots, names, own, Some(expected), &mut inner);
+    // The value of a binding that declares its type has that type.
+    let root = match ctx.stmt(stmt) {
+        Stmt::Let {
+            ty: Some(declared), ..
+        } => hoist::Root::Declared(declared),
+        _ => hoist::Root::None,
+    };
+    let mut whole = |ctx: &mut Ctx| {
+        hoist::point_of(ctx, &roots, (names, root), own, Some(expected), &mut inner)
+    };
     match front_of(ctx, stmt) {
         Some((value, front)) => block_in_front(ctx, (value, expected), front, &mut whole),
         None => whole(ctx),
@@ -1650,8 +1658,9 @@ fn operator_binding(ctx: &Ctx, stmt: StmtId) -> Option<(ExprId, Ident)> {
             let Expr::Name(name) = ctx.expr(target) else {
                 return None;
             };
-            // A local with an address is written through its access.
-            if crate::memory::writes_a_cell(ctx, target) {
+            // A local with an address is written through its access, and a
+            // constant takes a value the checker computes.
+            if crate::memory::writes_a_cell(ctx, target) || writes_a_constant(ctx, target) {
                 return None;
             }
             (name, value)
@@ -1715,6 +1724,17 @@ pub(crate) fn bring(
 /// operator is LUS2016.
 fn roots_of(ctx: &Ctx, stmt: StmtId) -> Vec<ExprId> {
     match ctx.stmt(stmt) {
+        // The value of a constant is computed by the checker, and is a point
+        // of its own, as a `const` is (`lang.md` 2.15).
+        Stmt::Let {
+            ty: Some(declared), ..
+        } if ctx
+            .ast()
+            .is_some_and(|ast| crate::function::binds_a_constant(ast, declared)) =>
+        {
+            Vec::new()
+        }
+        Stmt::Write { target, .. } if writes_a_constant(ctx, target) => Vec::new(),
         Stmt::Let { value, .. } | Stmt::Write { value, .. } | Stmt::Expr(value) => vec![value],
         _ => Vec::new(),
     }
@@ -1751,7 +1771,11 @@ fn one_statement(
                 crate::names::bind_module(ctx, pat, value, target)?;
                 return statements(ctx, block, rest, tail, expected);
             }
-            let (scrutinee, scrutinee_ty, written) = binding(ctx, ty, value)?;
+            let named = match ctx.pat(pat) {
+                Pat::Name(name) => Some(name.sym),
+                _ => None,
+            };
+            let (scrutinee, scrutinee_ty, written) = binding(ctx, named, ty, value)?;
             binding_of_no_value(ctx, value, &scrutinee_ty)?;
             if let Pat::Wildcard = ctx.pat(pat)
                 && exits.is_none()
@@ -1803,6 +1827,15 @@ fn one_statement(
             let ty = ctx.quote(&scrutinee_ty)?;
             let made = ctx.eval(scrutinee)?;
             bring(ctx, Some(bound.sym), text, scrutinee_ty, scrutinee, made)?;
+            // A constant has no cell in code that runs: each mention is its
+            // value (`lang.md` 2.15).
+            if ty_declares_a_constant(ctx, stmt) {
+                ctx.mark_constant();
+                let body = statements(ctx, block, rest, tail, expected)?;
+                return Ok(binding_term(
+                    ctx, text, ty, written, scrutinee, body, origin,
+                ));
+            }
             // A local whose address is taken in the rest of the block, or
             // that holds an array, is a cell from here (`lang.md` 2.10).
             let first = ctx.locals_len().saturating_sub(1);
@@ -1851,13 +1884,20 @@ fn one_statement(
             let (base, steps) = match write_target(ctx, target) {
                 Target::Path(base, steps) => (base, steps),
                 Target::Indexed => {
+                    // An index of what has no cells is the error a read of
+                    // it is (`lang.md` 2.10).
+                    infer(ctx, target)?;
                     return Err(ElabError::not_implemented(loc, "a write through an index"));
                 }
                 Target::Other => {
                     return Err(ElabError::not_built_yet(loc, "a write to this place"));
                 }
             };
-            let (scrutinee, scrutinee_ty) = written_value(ctx, target, value)?;
+            let constant = steps.is_empty() && writes_a_constant(ctx, target);
+            let (scrutinee, scrutinee_ty) = match constant {
+                true => constant_value(ctx, target, value)?,
+                false => written_value(ctx, target, value)?,
+            };
             binding_of_no_value(ctx, value, &scrutinee_ty)?;
             if !steps.is_empty() {
                 let mut body = |ctx: &mut Ctx| statements(ctx, block, rest, tail, expected);
@@ -1884,6 +1924,9 @@ fn one_statement(
             let ty = ctx.quote(&scrutinee_ty)?;
             let made = ctx.eval(scrutinee)?;
             bring(ctx, Some(base.sym), text, scrutinee_ty, scrutinee, made)?;
+            if constant {
+                ctx.mark_constant();
+            }
             let body = statements(ctx, block, rest, tail, expected)?;
             Ok(binding_term(
                 ctx,
@@ -1949,6 +1992,57 @@ fn scope_nodes(rest: &[StmtId], tail: Option<ExprId>) -> Vec<NodeId> {
 /// no type of its own, a number or a constructor, takes the type the
 /// target has now; any other value keeps its own, which may differ from
 /// the target's where the layout does not (`lang.md` 2.7 "Writes").
+/// Whether a binding statement declares a type `const T`.
+fn ty_declares_a_constant(ctx: &Ctx, stmt: StmtId) -> bool {
+    let Stmt::Let {
+        ty: Some(declared), ..
+    } = ctx.stmt(stmt)
+    else {
+        return false;
+    };
+    ctx.ast()
+        .is_some_and(|ast| crate::function::binds_a_constant(ast, declared))
+}
+
+/// Whether a write names a constant: a local of type `const T`, or a key
+/// (`lang.md` 2.15).
+fn writes_a_constant(ctx: &Ctx, target: ExprId) -> bool {
+    let Expr::Name(name) = ctx.expr(target) else {
+        return false;
+    };
+    ctx.lookup_local(name.sym)
+        .and_then(|at| ctx.local(at))
+        .is_some_and(|local| local.constant || local.key)
+}
+
+/// The new value of a constant: closed, and computed by the checker, on a
+/// path the checker decides, and not in the body of a loop that runs
+/// (`lang.md` 2.15).
+fn constant_value(ctx: &mut Ctx, target: ExprId, value: ExprId) -> Elab<(TermId, Value)> {
+    let text = crate::path::text_of(ctx, target);
+    let around = if crate::block::innermost_loop(ctx).is_some() {
+        Some("in the body of a loop that runs: write it before the loop")
+    } else if ctx.branches_on_input() > 0 {
+        Some("in a branch of a `match` on a value of the program: write it before the `match`")
+    } else {
+        None
+    };
+    if let Some(around) = around {
+        let loc = ctx.expr_loc(target);
+        return Err(ElabError::of(
+            Diagnostic::new(
+                codes::CONSTANT_WRITTEN_ON_A_RUNTIME_PATH,
+                loc,
+                format!("`{text}` is a constant, and this write stands {around}"),
+            )
+            .with_data("name", Data::str(text)),
+        ));
+    }
+    let (_, ty) = infer(ctx, target)?;
+    let term = crate::expr::computed_value(ctx, value, &ty, text)?;
+    Ok((term, ty))
+}
+
 fn written_value(ctx: &mut Ctx, target: ExprId, value: ExprId) -> Elab<(TermId, Value)> {
     if !takes_the_target_type(ctx, value) {
         return infer(ctx, value);
@@ -2029,9 +2123,18 @@ fn written_local(ctx: &mut Ctx, stmt: StmtId) -> Elab<()> {
     }
     infer(ctx, target)?;
     let loc = ctx.expr_loc(target);
-    Err(ElabError::not_built_yet(
-        loc,
-        "a write to what is not a local",
+    // What is no local and still a name is a top-level definition, which no
+    // write changes (`lang.md` 2.7).
+    let text = ctx.text(name.sym).to_string();
+    Err(ElabError::of(
+        Diagnostic::new(
+            codes::WRITE_TO_A_TOP_LEVEL_NAME,
+            loc,
+            format!(
+                "`{text}` is a top-level definition, and nothing writes it: bind a local, `{text}_now = {text};`"
+            ),
+        )
+        .with_data("name", Data::str(text)),
     ))
 }
 
@@ -2130,7 +2233,12 @@ fn binding_term(
 /// declared type the type comes first and the value is checked against it.
 /// The value of a ghost binding is not in the running program (`lang.md`
 /// 1.2).
-fn binding(ctx: &mut Ctx, ty: Option<ExprId>, value: ExprId) -> Elab<(TermId, Value, Written)> {
+fn binding(
+    ctx: &mut Ctx,
+    name: Option<Symbol>,
+    ty: Option<ExprId>,
+    value: ExprId,
+) -> Elab<(TermId, Value, Written)> {
     let Some(declared) = ty else {
         let (term, ty) = infer(ctx, value)?;
         return Ok((term, ty, Written::None));
@@ -2141,7 +2249,16 @@ fn binding(ctx: &mut Ctx, ty: Option<ExprId>, value: ExprId) -> Elab<(TermId, Va
         Written::Ghost => Some(ctx.set_erased(ErasedAs::Binding)),
         _ => None,
     };
-    let term = check(ctx, value, &ty);
+    let constant = ctx
+        .ast()
+        .is_some_and(|ast| crate::function::binds_a_constant(ast, declared));
+    let term = match constant {
+        true => {
+            let name = name.map_or_else(|| "_".to_string(), |name| ctx.text(name).to_string());
+            crate::expr::computed_value(ctx, value, &ty, name)
+        }
+        false => check(ctx, value, &ty),
+    };
     if let Some(was) = was {
         ctx.set_position(was);
     }

@@ -76,7 +76,20 @@ pub fn point(
     expected: Option<&Value>,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
 ) -> Elab<TermId> {
-    point_of(ctx, roots, names, None, expected, body)
+    point_of(ctx, roots, (names, Root::Expected), None, expected, body)
+}
+
+/// What gives the type of the value of a point, which an arithmetic operator
+/// that is that value, or an operand of one that is, is expected to have
+/// (`lang.md` 2.12).
+#[derive(Clone, Copy)]
+pub enum Root {
+    /// The type the point is checked against.
+    Expected,
+    /// The type a binding declares, written here.
+    Declared(ExprId),
+    /// Nothing: the point is a statement whose value has no type of its own.
+    None,
 }
 
 /// The same for a statement. `own` is the value the statement binds itself,
@@ -85,7 +98,7 @@ pub fn point(
 pub fn point_of(
     ctx: &mut Ctx,
     roots: &[ExprId],
-    names: Option<(ExprId, Ident)>,
+    (names, root): (Option<(ExprId, Ident)>, Root),
     own: Option<ExprId>,
     expected: Option<&Value>,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
@@ -108,10 +121,10 @@ pub fn point_of(
     }
     calls.retain(|expr| is_a_call(ast, *expr));
     if calls.is_empty() {
-        return once(ctx, ast, roots, names, own, expected, body);
+        return once(ctx, ast, roots, (names, root), own, expected, body);
     }
     ctx.enter_point(calls);
-    let made = with_calls_bound(ctx, ast, roots, names, own, expected, body);
+    let made = with_calls_bound(ctx, ast, roots, (names, root), own, expected, body);
     ctx.leave_point();
     made
 }
@@ -126,7 +139,7 @@ fn with_calls_bound(
     ctx: &mut Ctx,
     ast: &Ast,
     roots: &[ExprId],
-    names: Option<(ExprId, Ident)>,
+    names: (Option<(ExprId, Ident)>, Root),
     own: Option<ExprId>,
     expected: Option<&Value>,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
@@ -173,7 +186,7 @@ fn once(
     ctx: &mut Ctx,
     ast: &Ast,
     roots: &[ExprId],
-    names: Option<(ExprId, Ident)>,
+    (names, root): (Option<(ExprId, Ident)>, Root),
     own: Option<ExprId>,
     expected: Option<&Value>,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
@@ -210,7 +223,7 @@ fn once(
     let here = ctx.locals_len();
     // What a binding of the point defines its fields to be leaves with them.
     let defs = ctx.cx().def_count();
-    let made = bindings(ctx, (ast, roots), &found, names, expected, body);
+    let made = bindings(ctx, (ast, roots), &found, (names, root), expected, body);
     ctx.truncate_locals(here);
     ctx.cx_mut().truncate_defs(defs);
     ctx.swap_in_front(outer);
@@ -282,6 +295,42 @@ fn calls_an_action(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> bool {
         return false;
     };
     acts_by_type(ctx, &ty)
+}
+
+/// The names of the keys of the definition a call names by its callee,
+/// bare or through a module (`lang.md` 2.15). A callee of any other form
+/// has none here.
+fn key_names(ctx: &mut Ctx, ast: &Ast, call: ExprId) -> Vec<String> {
+    let Expr::Call { head, .. } = *ast.expr(call) else {
+        return Vec::new();
+    };
+    let checkpoint = ctx.checkpoint();
+    let resolved = match *ast.expr(head) {
+        Expr::Name(name) => crate::names::resolve(ctx, name).ok(),
+        Expr::Path { base, field } => match crate::names::module_of(ctx, base) {
+            Ok(Some(module)) => crate::names::member(ctx, module, field).ok(),
+            _ => None,
+        },
+        _ => None,
+    };
+    ctx.rewind(checkpoint);
+    let Some(Resolved::Global(global)) = resolved else {
+        return Vec::new();
+    };
+    let Some(ty) = ctx.cx().signature().global(global).map(|decl| decl.ty) else {
+        return Vec::new();
+    };
+    let store = ctx.cx().store();
+    let Some(Term::Pi(telescope, _, _)) = store.term(ty) else {
+        return Vec::new();
+    };
+    store
+        .telescope(telescope)
+        .unwrap_or_default()
+        .iter()
+        .filter(|binder| binder.key)
+        .map(|binder| ctx.text_of(binder.name))
+        .collect()
 }
 
 /// The value and the type of a callee that is a variable in scope, a
@@ -375,7 +424,16 @@ fn operators(ctx: &mut Ctx, ast: &Ast, expr: ExprId, actions: Walk, found: &mut 
         }
         Expr::Call { head, args } => {
             operators(ctx, ast, head, actions, found);
+            let keys = key_names(ctx, ast, expr);
             for arg in ast.args(args) {
+                // The argument of a key is computed by the checker, and is a
+                // point of its own, as a `const` is (`lang.md` 2.15).
+                if arg
+                    .name
+                    .is_some_and(|name| keys.iter().any(|key| key == ctx.text(name.sym)))
+                {
+                    continue;
+                }
                 operators(ctx, ast, arg.value, actions, found);
             }
             let binds = match actions {
@@ -437,7 +495,7 @@ fn bindings(
     ctx: &mut Ctx,
     at: (&Ast, &[ExprId]),
     found: &[ExprId],
-    names: Option<(ExprId, Ident)>,
+    (names, root): (Option<(ExprId, Ident)>, Root),
     expected: Option<&Value>,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
 ) -> Elab<TermId> {
@@ -455,12 +513,15 @@ fn bindings(
         return crate::memory::bind(ctx, first, &whole, &mut |ctx| {
             let floor = ctx.request_floor();
             crate::tokens::settle_statement(ctx, floor)?;
-            bindings(ctx, at, rest, names, expected, body)
+            bindings(ctx, at, rest, (names, root), expected, body)
         });
     }
     let bound = names.filter(|(expr, _)| *expr == first).map(|(_, it)| it);
     let binding = match ctx.expr(first) {
-        Expr::Binary { .. } => one_operator(ctx, first, bound, expected)?,
+        Expr::Binary { .. } => {
+            let asked = (at.0, at.1, root);
+            one_operator(ctx, first, bound, expected, asked)?
+        }
         _ => one_call(ctx, first)?,
     };
     // The binding in front is a statement of its own, and the tokens its
@@ -480,10 +541,10 @@ fn bindings(
     };
     let inner = match whole {
         Some(whole) => crate::facts::stated(ctx, binding.origin, &whole, &mut |ctx| {
-            bindings(ctx, at, rest, names, expected, body)
+            bindings(ctx, at, rest, (names, root), expected, body)
         })?,
         // An operator gives a number and its equation, and no token.
-        None => bindings(ctx, at, rest, names, expected, body)?,
+        None => bindings(ctx, at, rest, (names, root), expected, body)?,
     };
     wrap(ctx, &binding, inner)
 }
@@ -653,12 +714,27 @@ fn one_operator(
     expr: ExprId,
     bound: Option<Ident>,
     expected: Option<&Value>,
+    (ast, roots, root): (&Ast, &[ExprId], Root),
 ) -> Elab<Binding> {
     let Expr::Binary { op, lhs, rhs } = ctx.expr(expr) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
     let origin = ctx.origin_of_expr(expr);
-    let applied = operation_call(ctx, expr, operation_of(op), (lhs, rhs), None)?;
+    // Two literals take their type from what is expected of the operator:
+    // the type of the value of the point, through every arithmetic operator
+    // between it and the point (`lang.md` 2.12).
+    let asked = match is_literal(ctx, lhs) && is_literal(ctx, rhs) && reached(ast, roots, expr) {
+        false => None,
+        true => match root {
+            Root::Expected => expected.cloned(),
+            Root::Declared(declared) => {
+                let (ty, _) = crate::function::binding_type(ctx, declared)?;
+                Some(ctx.eval(ty)?)
+            }
+            Root::None => None,
+        },
+    };
+    let applied = operation_call(ctx, expr, operation_of(op), (lhs, rhs), asked.as_ref())?;
     let ty = ctx.quote(&applied.result)?;
     let how = match op {
         BinOp::Lt | BinOp::EqEq => one_value(ctx, expr, &applied.result, applied.term)?,
@@ -674,6 +750,28 @@ fn one_operator(
         ty,
         how,
     })
+}
+
+/// True when the operator is the value of one of the roots, or an operand of
+/// an arithmetic operator that is, through blocks that only group.
+fn reached(ast: &Ast, roots: &[ExprId], operator: ExprId) -> bool {
+    let mut todo: Vec<ExprId> = roots.to_vec();
+    while let Some(expr) = todo.pop() {
+        if expr == operator {
+            return true;
+        }
+        match *ast.expr(expr) {
+            Expr::Block {
+                stmts,
+                tail: Some(tail),
+            } if stmts.is_empty() => todo.push(tail),
+            Expr::Binary { op, lhs, rhs } if !matches!(op, BinOp::Lt | BinOp::EqEq) => {
+                todo.extend([lhs, rhs]);
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// `t = lt(a, b);`: the value is a transparent binding, as `x = e;` in a

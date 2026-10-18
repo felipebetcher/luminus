@@ -1808,7 +1808,10 @@ writes a cell, and asks the whole access of it: `mut p.deref = 7;`, `mut
 buf[i] = 0;`, `mut vector.len = len;`. On a local with an address it writes
 the cell of the local. On any other local it is a rebinding: `mut count =
 count + 1;` gives `count` a new value for the rest of the block. What a
-write asks and what it leaves is section 2.10.
+write asks and what it leaves is section 2.10. A top-level definition is
+written by nothing: its value is fixed where the program starts, and `mut`
+of its name is an error (LUS2040). A cell of static memory is written
+through its address, `mut counter.deref = 0;`.
 
 A write inside a `match` branch reaches the enclosing block: after the
 `match`, what was written holds what its branch left (section 2.6). A write
@@ -4098,7 +4101,10 @@ position. Proofs come from five places:
   `Splits` (3.7), `Objective` (3.8) and `NoMask` (4.8), and a function type
   to one of those,
   decided under its parameters, which are hypotheses like the rest of the
-  scope (section 2.3).
+  scope (section 2.3). Such a hole is the lambda of its type whose body is a
+  hole, as `function (h) { _ }` is: the parameters are names in scope at the
+  inner hole. A function type to `Empty`, `Not(P)` or a name that computes to
+  one, is decided as it stands (section 3.1).
 
 **The `decided` term.** In the core a hole the checker decided is a `decided`
 term: a goal, a list of hypotheses and the evidence of the decision. It holds
@@ -4304,10 +4310,11 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   that reading is the problem.
 
   A hypothesis the checker makes is a term under the names in scope at the
-  hole, and the parameters of a goal of function type are not among those
-  names (section 3). So an atom that names such a parameter stands in no
-  made hypothesis, and is compared with no other atom, and a `Not(Eq(a, b))`
-  that is itself such a parameter makes no difference.
+  hole. The parameters of a hole of a function type are among those names,
+  since the hole stands under them (section 3), and the `P` of a goal
+  `Not(P)` is not. So an atom that names that `P` stands in no made
+  hypothesis, and is compared with no other atom, and a `P` that is an
+  `Eq(a, b)` makes no difference.
 - **Built in.** The bound of its type for every atom `nat(x)` and every
   `int(x)` of a signed type, where the width `w` is closed, at 8, 16, 32 and
   64 bits: `Lt(nat(x), pow2(w))` for an unsigned type of `w` bits, and the
@@ -4519,11 +4526,10 @@ compiler.
 
 **Numbering.** Unknowns are numbered from zero in the order the reading first
 meets them. The hypotheses are read in the order of the scope, then the ones
-the checker makes of them (above), and the negated goal last. Where the goal
-of a hole is a function type, its parameters are hypotheses too: they are read
-after all the others, in their order, and the negation of what the function
-type ends in after them. `Not(P)` is such a goal: `P` is read in that place,
-and nothing after it. The two sides of a proposition are read left, then
+the checker makes of them (above), and the negated goal last. A hole of a
+function type stands under its parameters (section 3), so they are the last
+hypotheses of the scope. `Not(P)` is a goal of function type that stands as it
+is written: `P` is read after all the others, and nothing after it. The two sides of a proposition are read left, then
 right. The
 arguments of an interpreted call are read left to right, and the unknown the
 call makes comes after theirs. A call that was met before makes no unknown,
@@ -4657,8 +4663,8 @@ are among those of the scope, the equations of the steps of the contents and
 the ones the checker made of them, in that order, all terms under the locals
 the term is closed over. The problem of the certificate is the reading of
 those hypotheses, numbered as above, with no hypothesis the term does not
-hold. The parameters of a goal of function type are not among them: who
-checks the term reads them off the goal, after the ones it holds. The
+hold. The `P` of a goal `Not(P)` is not among them: who checks the term reads
+it off the goal, after the ones it holds. The
 certificate speaks of the atoms as unknown
 numbers, so it stays valid whatever the atoms turn out to be later. Two
 `decided` terms with the same goal are the same term, whatever they used and
@@ -8576,7 +8582,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2027 | a block has a value, and none is expected here | The expression, and the function or the branch that expects none. The fix is a `;`, or a `-> T` on the function. A binding of a call that has no value: the call, which "has no value". |
 | LUS2028 | a closed computation without `const` | The subterm: "`crc_step(crc = 255)` depends on nothing: write `const crc_step(crc = 255)` for the checker to compute it, or give it an input". |
 | LUS2029 | a `const` is stuck | The head that stopped it, and what it is: "stuck at `input`, a parameter", "stuck at `puts`, an extern with no equation", "stuck at `spin`, which may not end", "stuck at `div_exact`, whose divisor is zero": an operation whose operands do not meet what it owes. It is the one error of such an operation: its hole is not reported (section 2.15). |
-| LUS2030 | a key given a term that is not closed | The key and the variable of the program the term mentions: "`n` is a key: give it a constant". For an instance, the instances of that type in scope: "`ord` is a key: give it an instance, `ord = ord.of_u64`". |
+| LUS2030 | a key or a constant given a term that is not closed | The key and the variable of the program the term mentions: "`n` is a key: give it a constant". For an instance, the instances of that type in scope: "`ord` is a key: give it an instance, `ord = ord.of_u64`". For a binding of type `const T`, the binding: "`k` is a constant: give it a closed value". |
 | LUS2031 | a declared value that nothing can give | The declaration or the definition, and its type. A declared or top-level value of class `1` or `tracked`: each mention would be a fresh value used once, from nothing; a module that hands out a resource writes a function. A declared value of class `*` whose type is no `Ref(T)`: each mention would be a load from a symbol; "declare its address". A declared value of type `Empty`: it would prove anything (section 2.2). |
 | LUS2032 | a binding takes a name already in scope | The name and where it was bound: "`x` already exists: write `mut x = e`". There is no shadowing (section 2.7). |
 | LUS2033 | a function the checker runs has a binder in the program that is not `const` | The function and the binder: "`f` runs in the checker: write `x: const u64`" (section 2.15). |
@@ -8586,6 +8592,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2037 | a parameter and a field of a type share a name | The `type`, the parameter or the index, and the field. A parameter left out is reached by its name, as a field is, and so is an index (section 2.4). |
 | LUS2038 | `.ref` of what is no place | The expression: "keep the value in a variable first". A place is a variable held at `1` or `*`, a field or an element of a place, or the `.deref` of an address (section 2.10). |
 | LUS2039 | a part written with a zero | The literal: in `m/n` neither number is zero (section 2.11). |
+| LUS2040 | a write to a top-level definition | The name: "`limit` is a top-level definition, and nothing writes it: bind a local, `limit_now = limit;`" (section 2.7). |
 | LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, or by origin when they have none ("the proof of `i < n` bound by `_` at line N", the equation of a branch), and the counterexample: a number for each atom. |
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. For a request that fixes the content of an access: the content that is asked and the content of the access found (section 4.6). |
 | LUS3003 | `NoSize` fails | The field that has a size, or the two constructors whose results unify or may unify. |

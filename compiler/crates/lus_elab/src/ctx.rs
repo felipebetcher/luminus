@@ -82,6 +82,8 @@ pub enum ErasedAs {
     Binding,
     /// An argument for a binder held at `0`.
     Argument,
+    /// An argument for a key, which the checker computes (`lang.md` 2.15).
+    Key,
 }
 
 impl ErasedAs {
@@ -91,6 +93,7 @@ impl ErasedAs {
             ErasedAs::Type => "a type",
             ErasedAs::Binding => "a binding written `0`",
             ErasedAs::Argument => "an argument for a binder held at `0`",
+            ErasedAs::Key => "the argument of a key",
         }
     }
 }
@@ -270,6 +273,9 @@ pub struct Local {
     /// True for a parameter that is a key (`lang.md` 2.15): closed, though
     /// it is a variable.
     pub key: bool,
+    /// True for a local of type `const T` (`lang.md` 2.15): a constant,
+    /// which a write gives a new value in the checker.
+    pub constant: bool,
     /// True for a variable of the program: a binder held at `1` or `*` and
     /// no key (`lang.md` 2.15). Evaluation is told of each, since a function
     /// value stuck on one is not closed (rule 6 of `lang.md` 1.3).
@@ -382,9 +388,21 @@ pub struct ConstSite {
     pub node: TermId,
     /// The type of `e`.
     pub ty: Value,
-    /// True for a call of a function the checker runs, which writes no
-    /// `const`.
-    pub call: bool,
+    /// What wrote the computation.
+    pub kind: ConstKind,
+}
+
+/// What asks the checker to compute a term (`lang.md` 2.15).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum ConstKind {
+    /// `const e`.
+    Written,
+    /// A call of a function the checker runs, which writes no `const`.
+    Call,
+    /// The value of a binding of type `const T`, named so, that is no value
+    /// form as it is written: the checker computes it as it computes a
+    /// `const`, and it is closed or LUS2030.
+    Binding(String),
 }
 
 /// An argument given to a key at a call (`lang.md` 2.15): it has to be
@@ -1108,6 +1126,13 @@ impl<'s> Ctx<'s> {
         Name(0)
     }
 
+    /// Marks the innermost local as a constant (`lang.md` 2.15).
+    pub fn mark_constant(&mut self) {
+        if let Some(local) = self.locals.last_mut() {
+            local.constant = true;
+        }
+    }
+
     /// The text of a name, or `_` for a name of another run.
     pub fn text_of(&self, name: Name) -> String {
         self.texts
@@ -1290,6 +1315,7 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::Bound,
             anonymous: None,
             key: false,
+            constant: false,
             in_program,
             tracked,
             once,
@@ -1400,6 +1426,7 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::Defined(value),
             anonymous: None,
             key: false,
+            constant: false,
             in_program: false,
             tracked,
             once,
@@ -1428,6 +1455,7 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::SelfFunction(what),
             anonymous: None,
             key: false,
+            constant: false,
             in_program: false,
             tracked: false,
             once: false,
@@ -1458,6 +1486,7 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::SelfLoop(data),
             anonymous: None,
             key: false,
+            constant: false,
             in_program: false,
             tracked: false,
             once: false,
@@ -1481,6 +1510,7 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::FromModule(target),
             anonymous: None,
             key: false,
+            constant: false,
             in_program: false,
             tracked: false,
             once: false,
@@ -2339,6 +2369,9 @@ impl<'s> Ctx<'s> {
         asked_by: Option<AskedBy>,
     ) -> Elab<(TermId, Value)> {
         let decides = self.proves_a_proposition(ty);
+        if decides && let Some(made) = self.hole_under_parameters(ty, origin, asked_by)? {
+            return Ok(made);
+        }
         if decides {
             // A problem that names two tokens reads the fact of the pair
             // (`lang.md` 4.6).
@@ -2362,8 +2395,76 @@ impl<'s> Ctx<'s> {
     /// Makes an unknown a call made for a binder it left out a hole of the
     /// checker, once the other entries told that its type is a goal form
     /// (`lang.md` 2.3). The scope is the one the unknown was made in.
-    pub fn hole_for_left_out(&mut self, value: &Value, ty: &Value, origin: Origin) {
+    pub fn hole_for_left_out(&mut self, value: &Value, ty: &Value, origin: Origin) -> Elab<()> {
+        if let Some((_, made)) = self.hole_under_parameters(ty, origin, None)? {
+            return self.unify(origin, value, &made);
+        }
         self.note_hole_site(value, Some(ty), origin, None, true);
+        Ok(())
+    }
+
+    /// A hole whose type is a function type to a proposition, and no goal
+    /// form as it is written, is the lambda of that type whose body is a
+    /// hole: its parameters are names in scope at the hole, as they are in
+    /// `function (a, b) { _ }` (`lang.md` 3.1). `None` for any other type.
+    fn hole_under_parameters(
+        &mut self,
+        ty: &Value,
+        origin: Origin,
+        asked_by: Option<AskedBy>,
+    ) -> Elab<Option<(TermId, Value)>> {
+        if crate::holes::goal_kind(&self.cx, ty, 0).is_some() {
+            return Ok(None);
+        }
+        let Value::Pi(closure, _) = self.force(ty)? else {
+            return Ok(None);
+        };
+        let list = self
+            .cx
+            .store()
+            .telescope(closure.telescope)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let here = self.locals_len();
+        let mut values: Vec<Value> = Vec::with_capacity(list.len());
+        let mut binders: Vec<Binder> = Vec::with_capacity(list.len());
+        for binder in &list {
+            let env = closure.env.extend(values.iter().cloned());
+            let at = self.eval_in(&env, binder.ty)?;
+            let written = self.quote(&at)?;
+            let default = match binder.default {
+                Some(default) => {
+                    let value = self.eval_in(&env, default)?;
+                    Some(self.quote(&value)?)
+                }
+                None => None,
+            };
+            binders.push(binder.with_ty(written).with_default(default));
+            let level = self.push_bound(None, binder.name, at, Some(binder.mark_shim()));
+            values.push(Value::var(level));
+        }
+        let env = closure.env.extend(values.iter().cloned());
+        let result = match self.eval_in(&env, closure.body) {
+            Ok(result) => result,
+            Err(error) => {
+                self.truncate_locals(here);
+                return Err(error);
+            }
+        };
+        // A function type to `Empty` is a `Not`, written or under a name:
+        // its `P` is read where the goal stands (`lang.md` 3.1).
+        let empty = self.cx.signature().builtins().empty;
+        if matches!(self.force(&result)?, Value::TypeCon(id, _) if Some(id) == empty) {
+            self.truncate_locals(here);
+            return Ok(None);
+        }
+        let made = self.hole_asked_by(&result, origin, asked_by);
+        self.truncate_locals(here);
+        let (body, _) = made?;
+        let telescope = self.cx.store_mut().add_telescope(&binders);
+        let term = self.add(Term::Lam(telescope, body), origin);
+        let value = self.eval(term)?;
+        Ok(Some((term, value)))
     }
 
     fn note_hole_site(

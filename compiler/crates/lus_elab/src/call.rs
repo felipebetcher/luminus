@@ -828,7 +828,7 @@ fn match_with(
             continue;
         }
         let meta = ctx.force(meta)?;
-        ctx.hole_for_left_out(&meta, &ty, origin);
+        ctx.hole_for_left_out(&meta, &ty, origin)?;
     }
     drain_casts(ctx, waiting)?;
     // The argument of a key has to be closed, which is known once the holes
@@ -1199,7 +1199,7 @@ pub fn apply_binders(
             }
             Some((_, Entry::Expr(expr))) => {
                 let was = position_of(ctx, *binder, &ty, &call)?;
-                let made = check(ctx, *expr, &ty);
+                let made = argument(ctx, *expr, &ty, *binder, was);
                 ctx.set_position(was);
                 let term = made?;
                 (term, ctx.eval(term)?)
@@ -1255,7 +1255,7 @@ pub fn apply_binders(
         }
         let ty = binder_type(ctx, binders, &values, at, *binder)?;
         if crate::holes::decides_a_hole(ctx.cx(), &ty, 0).is_some() {
-            ctx.hole_for_left_out(&meta, &ty, origin);
+            ctx.hole_for_left_out(&meta, &ty, origin)?;
         }
     }
     drain_casts(ctx, waiting)?;
@@ -2105,7 +2105,7 @@ fn given(
 ) -> Elab<Value> {
     let ty = binder_type(ctx, binders, metas, at, binder)?;
     let was = position_of(ctx, binder, &ty, call)?;
-    let term = check(ctx, arg, &ty)?;
+    let term = argument(ctx, arg, &ty, binder, was)?;
     let value = ctx.eval(term)?;
     ctx.set_position(was);
 
@@ -2120,6 +2120,27 @@ fn given(
         *slot = Some(term);
     }
     Ok(value)
+}
+
+/// One argument checked against the type of its binder, in the position
+/// [`position_of`] set. `around` is the position of the call. The argument
+/// of a key at a call that runs is computed by the checker as a `const` is:
+/// it is elaborated as the term the checker runs, and an operator in it is
+/// bound inside it (`lang.md` 2.12, 2.15).
+fn argument(
+    ctx: &mut Ctx,
+    arg: ExprId,
+    ty: &Value,
+    binder: Binder,
+    around: Position,
+) -> Elab<TermId> {
+    if !binder.key || around != Position::Runtime {
+        return check(ctx, arg, ty);
+    }
+    let was = ctx.set_position(Position::Runtime);
+    let made = crate::hoist::point(ctx, &[arg], None, Some(ty), &mut |ctx| check(ctx, arg, ty));
+    ctx.set_position(was);
+    made
 }
 
 /// An erased binder takes its argument in an erased position (`lang.md` 2.3):
@@ -2149,7 +2170,9 @@ fn position_of(ctx: &mut Ctx, binder: Binder, ty: &Value, call: &Call) -> Elab<P
         && crate::roles::held_once(ctx, ty)?;
     let erased =
         binder.written == lus_core::term::Written::Ghost || binder.key || (fact && !held_in_turn);
-    Ok(if erased {
+    Ok(if binder.key && ctx.position() == Position::Runtime {
+        ctx.set_erased(ErasedAs::Key)
+    } else if erased {
         ctx.set_erased(ErasedAs::Argument)
     } else {
         ctx.position()

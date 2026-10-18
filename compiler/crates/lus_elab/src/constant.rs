@@ -28,7 +28,7 @@ use lus_diag::span::Loc;
 use lus_syntax::ast::{Expr, NodeId, Pat, Stmt};
 use lus_syntax::intern::Symbol;
 
-use crate::ctx::{ConstSite, Ctx, KeySite, LocalKind, SelfFunction};
+use crate::ctx::{ConstKind, ConstSite, Ctx, KeySite, LocalKind, SelfFunction};
 use crate::error::{Elab, ElabError};
 use crate::roles;
 
@@ -52,19 +52,49 @@ pub fn settle(ctx: &mut Ctx, table: &mut Table) -> Elab<BTreeSet<Origin>> {
 
 /// One `const`, in its own scope.
 fn settle_one(ctx: &mut Ctx, table: &mut Table, site: &ConstSite) -> Elab<Option<Origin>> {
+    // A key given inside the term is computed first, so that the term holds
+    // its value form where code that runs would receive it (`lang.md` 2.15).
+    let inner: Vec<KeySite> = {
+        let sites = ctx.take_key_sites();
+        let (inner, outer): (Vec<KeySite>, Vec<KeySite>) = sites
+            .into_iter()
+            .partition(|key| key.node.is_some_and(|node| holds(ctx, site.term, node)));
+        for key in outer {
+            ctx.note_key(key);
+        }
+        inner
+    };
+    for key in &inner {
+        let was = ctx.enter_scope(key.scope.clone());
+        let outcome = check_key(ctx, table, key);
+        ctx.enter_scope(was);
+        outcome?;
+    }
     let depth = ctx.depth();
     let term = zonk(ctx.cx_mut(), depth, site.term)?;
-    if !site.call && roles::class_here(ctx, &site.ty)? == Class4::Zero {
+    let written = site.kind == ConstKind::Written;
+    if written && roles::class_here(ctx, &site.ty)? == Class4::Zero {
         return Err(prefix(
             site.loc,
             "a term of class `0` is the checker's already: `const` adds nothing",
         ));
     }
-    if !site.call && is_value_form(ctx, term) {
+    if written && is_value_form(ctx, term) {
         return Err(prefix(
             site.loc,
             "a value form has nothing to compute: write it without `const`",
         ));
+    }
+    if let ConstKind::Binding(name) = &site.kind {
+        // A `T` stands where a `const T` is expected only when the checker
+        // computes it (`lang.md` 2.15).
+        if let Some(level) = runtime_variable(ctx, term)? {
+            return Err(binding_not_closed(ctx, site.loc, name, level));
+        }
+        if is_key_form(ctx, term)? {
+            put_as(ctx, site.node, term)?;
+            return Ok(None);
+        }
     }
     let origin = ctx.cx().store().origin(term).unwrap_or(Origin::CHECKER);
     match run(ctx, table, term) {
@@ -89,8 +119,36 @@ fn settle_one(ctx: &mut Ctx, table: &mut Table, site: &ConstSite) -> Elab<Option
             put_as(ctx, site.node, term)?;
             Ok(Some(site.inner))
         }
-        Err(stop) => Err(stopped(ctx, site.loc, stop, subject(site.call))),
+        Err(stop) => Err(stopped(ctx, site.loc, stop, subject(&site.kind))),
     }
+}
+
+/// True when `node` is a part of `term`, at any depth.
+fn holds(ctx: &Ctx, term: TermId, node: TermId) -> bool {
+    let store = ctx.cx().store();
+    let mut todo = vec![term];
+    let mut seen = BTreeSet::new();
+    while let Some(at) = todo.pop() {
+        if at == node {
+            return true;
+        }
+        if !seen.insert(at) {
+            continue;
+        }
+        let Some(found) = store.term(at) else {
+            continue;
+        };
+        match store.flat_parts(found) {
+            Some(parts) => todo.extend(parts),
+            None => todo.extend(
+                children(store, ctx.cx().signature(), found)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|child| child.term),
+            ),
+        }
+    }
+    false
 }
 
 /// The value form of an array is its literal (`lang.md` 2.15): where the
@@ -132,10 +190,11 @@ fn array_form(ctx: &mut Ctx, form: TermId, ty: &Value) -> Elab<TermId> {
 }
 
 /// What an evaluation that is no argument of a key computes, in words.
-fn subject(call: bool) -> Subject<'static> {
-    match call {
-        true => Subject::Call,
-        false => Subject::Const,
+fn subject(kind: &ConstKind) -> Subject<'_> {
+    match kind {
+        ConstKind::Written => Subject::Const,
+        ConstKind::Call => Subject::Call,
+        ConstKind::Binding(name) => Subject::Binding(name),
     }
 }
 
@@ -146,6 +205,7 @@ pub(crate) enum Subject<'a> {
     Const,
     Call,
     Key(&'a str),
+    Binding(&'a str),
 }
 
 /// Writes a node into the core under an id that is already in the terms that
@@ -214,6 +274,7 @@ fn stopped(ctx: &Ctx, loc: Loc, stop: Stop, key: Subject<'_>) -> ElabError {
         Stop::Stuck(Stuck::Memory) => {
             let what = match key {
                 Subject::Key(name) => format!("what the key `{name}` is given"),
+                Subject::Binding(name) => format!("the value of the constant `{name}`"),
                 Subject::Call => "what this call gives".to_string(),
                 Subject::Const => "the value of this `const`".to_string(),
             };
@@ -229,6 +290,7 @@ fn stopped(ctx: &Ctx, loc: Loc, stop: Stop, key: Subject<'_>) -> ElabError {
         Stop::CutShort => {
             let what = match key {
                 Subject::Key(name) => format!("the argument of the key `{name}`"),
+                Subject::Binding(name) => format!("the value of the constant `{name}`"),
                 Subject::Call => "this call, which the checker runs,".to_string(),
                 Subject::Const => "this `const`".to_string(),
             };
@@ -334,6 +396,9 @@ fn stuck_error(ctx: &Ctx, loc: Loc, stuck: Stuck, key: Subject<'_>) -> ElabError
             format!("this call runs in the checker, and it is stuck at `{head}`, {what}")
         }
         Subject::Const => format!("this `const` is stuck at `{head}`, {what}"),
+        Subject::Binding(name) => format!(
+            "`{name}` is a constant, and the checker cannot compute its value: it is stuck at `{head}`, {what}"
+        ),
     };
     let mut diagnostic = Diagnostic::new(codes::CONST_IS_STUCK, loc, message)
         .with_data("head", Data::str(head))
@@ -678,6 +743,21 @@ fn is_key_form(ctx: &mut Ctx, term: TermId) -> Elab<bool> {
     Ok(true)
 }
 
+/// LUS2030: the value of a binding of type `const T` mentions a variable of
+/// the program (`lang.md` 2.15).
+fn binding_not_closed(ctx: &Ctx, loc: Loc, name: &str, level: Lvl) -> ElabError {
+    let variable = local_name(ctx, level);
+    ElabError::of(
+        Diagnostic::new(
+            codes::KEY_NOT_CLOSED,
+            loc,
+            format!("`{name}` is a constant: give it a closed value; it mentions `{variable}`, which runs"),
+        )
+        .with_data("key", Data::str(name.to_string()))
+        .with_data("variable", Data::str(variable)),
+    )
+}
+
 /// LUS2030: a key given a term that mentions a runtime variable.
 fn not_closed(ctx: &mut Ctx, site: &KeySite, level: Lvl) -> ElabError {
     let variable = local_name(ctx, level);
@@ -756,9 +836,13 @@ fn parts(ctx: &Ctx, node: Term) -> Vec<(TermId, u32)> {
         // construction; what it proves is closed on its own (`lang.md`
         // 3.1). So is what stands for a `const` or for a call the
         // checker runs: the value the checker computes (`lang.md` 2.15).
+        // An unknown nothing solved yet is a proof the checker decides
+        // later, and a proof is erased (`lang.md` 3.1).
         let computed = match store.term(fun) {
             Some(Term::Decided(_)) => true,
-            Some(Term::Meta(_)) => ctx.stands_for_a_constant(fun),
+            Some(Term::Meta(meta)) => {
+                ctx.stands_for_a_constant(fun) || !ctx.cx().metas().is_solved(meta)
+            }
             _ => false,
         };
         if computed {

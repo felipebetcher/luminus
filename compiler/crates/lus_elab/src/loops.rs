@@ -2158,7 +2158,7 @@ fn found_at_entry(ctx: &mut Ctx, state: &LoopState, ty: &Value, origin: Origin) 
         let write = format!("{name} = ...");
         ctx.note_left_out(*meta, crate::ctx::LeftOut { name, write });
         if crate::holes::decides_a_hole(ctx.cx(), ty, 0).is_some() {
-            ctx.hole_for_left_out(&value, ty, origin);
+            ctx.hole_for_left_out(&value, ty, origin)?;
         }
     }
     Ok(term)

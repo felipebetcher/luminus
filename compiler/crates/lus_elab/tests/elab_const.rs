@@ -120,7 +120,7 @@ fn a_search_step_with_the_order_of_u64_as_its_key_elaborates() {
 }
 
 #[test]
-#[ignore = "waits for an operator in the body of a lambda given to a key: the checker answers LUS2016, and the block of a lambda has statements to put it in front of (lang.md 2.12, 2.15)"]
+
 fn a_key_given_a_runtime_order_names_the_instance_in_scope() {
     let text = format!(
         "{PROBE}\npub given = function (at: function (i: u64) -> u64, \
@@ -221,9 +221,10 @@ pub run = function () -> u64 {
         own_errors("pub run = function () -> u64 { x: const u64 = 4; x };\n"),
         Vec::<String>::new()
     );
-    let errors = own_errors("pub run = function (y: u64) -> u64 { x: const u64 = y; x };\n");
-    assert_eq!(errors.len(), 1, "{errors:?}");
-    assert!(errors[0].starts_with("LUS9001"), "{errors:?}");
+    assert_eq!(
+        own_errors("pub run = function (y: u64) -> u64 { x: const u64 = y; x };\n"),
+        vec!["LUS2030: `x` is a constant: give it a closed value; it mentions `y`, which runs"]
+    );
 }
 
 #[test]
@@ -483,5 +484,144 @@ pub plain = function (fd: Fd, o: Option(u64)) -> (fd: Fd, n: u64) {
     assert_eq!(
         own_errors(text),
         vec!["LUS2029: this `const` is stuck at `value`, a name a pattern binds".to_string()]
+    );
+}
+
+// ---- constants of a block, keys and operators (`lang.md` 2.12, 2.15) ---------
+
+#[test]
+fn a_local_constant_of_an_array_is_its_literal() {
+    let (errors, dump) =
+        own("pub f = function (x: u32) -> u32 { t: const Array(u32, 3) = [4, 5, 6]; x };\n");
+    assert_eq!(errors, Vec::<String>::new());
+    // A constant has no cell: each mention is its value.
+    assert!(
+        dump.contains("t: * Array(u32, 3) = [4, 5, 6]; x;"),
+        "{dump}"
+    );
+}
+
+#[test]
+fn a_constant_given_a_closed_call_is_computed_by_the_checker() {
+    let (errors, dump) = own("pub ff = function (a: u64) -> u64 { a };
+pub f = function () -> u64 { k: const u64 = ff(a = 3); k };
+");
+    assert_eq!(errors, Vec::<String>::new());
+    assert!(dump.contains("k: * u64 = const ff(3)"), "{dump}");
+    // An operator in it is bound inside what the checker computes.
+    assert_eq!(
+        own_errors("pub f = function (x: u64) -> u64 { k: const u64 = 4000 + 96; k ^ x };\n"),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_constant_that_mentions_a_variable_of_the_program_names_it() {
+    assert_eq!(
+        own_errors("pub f = function (y: u64) -> u64 { k: const u64 = y + 1; k };\n"),
+        vec!["LUS2030: `k` is a constant: give it a closed value; it mentions `y`, which runs"]
+    );
+    let errors = own_errors(
+        "(Host, puts) = std.effects;
+pub f = function (host: Host) -> (host: Host, n: u64) { k: const u64 = puts(text = \"a\"); (n = k) };
+",
+    );
+    assert!(
+        errors.iter().any(|error| error.starts_with("LUS")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn an_operator_in_the_value_of_static_memory_is_computed() {
+    let text = "memory = std.memory;
+k: u64 = 4000;
+pub a = memory.static(value = k + 96, T = u64);
+pub b = memory.static(value = const { k + 96 }, T = u64);
+";
+    assert_eq!(own_errors(text), Vec::<String>::new());
+}
+
+#[test]
+fn an_operator_in_the_argument_of_a_key_is_bound_inside_it() {
+    let text = "k: u64 = 4000;
+pub scan = function (input: u64, n: const u64) -> u64 { input };
+pub plain = function (x: u64) -> u64 { scan(input = x, n = k + 1) };
+pub computed = function (x: u64) -> u64 { scan(input = x, n = const { k + 1 }) };
+pub runs = function (x: u64) -> u64 { scan(input = x, n = x ^ 1) };
+";
+    assert_eq!(
+        own_errors(text),
+        vec!["LUS2030: `n` is a key: give it a constant; it mentions `x`, which runs"]
+    );
+}
+
+#[test]
+fn a_lambda_given_to_a_key_runs_and_binds_its_operators() {
+    let text = "ord = std.ord;
+pub larger = function (x: u64, y: u64) -> u64 {
+    ord.max(a = x, b = y, ord = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b }))
+};
+";
+    assert_eq!(own_errors(text), Vec::<String>::new());
+}
+
+#[test]
+fn two_literals_take_the_type_expected_of_their_operator() {
+    let text = "pub limit: u64 = const { 4000 + 96 };
+pub nested: u64 = const { 4000 + 96 * 2 };
+pub f = function (x: u64) -> u64 { here: u64 = const { 4000 + 96 }; here ^ x };
+";
+    assert_eq!(own_errors(text), Vec::<String>::new());
+    // Without `const` the sum is a closed computation.
+    let errors = own_errors("pub limit: u64 = 4000 + 96;\n");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].starts_with("LUS2028"), "{errors:?}");
+    let errors = own_errors("pub f = function (x: u64) -> u64 { l: u64 = 4000 + 96; l ^ x };\n");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].starts_with("LUS2028"), "{errors:?}");
+}
+
+#[test]
+fn a_constant_is_written_on_a_path_the_checker_decides() {
+    let text = "pub scan = function (input: u64, n: const u64) -> u64 { input };
+pub f = function (x: u64) -> u64 {
+    n: const u64 = 4;
+    y = scan(input = x, n = n);
+    mut n = n + n;
+    z = scan(input = y, n = n);
+    mut n = const { n * 2 };
+    scan(input = z, n = n)
+};
+";
+    assert_eq!(own_errors(text), Vec::<String>::new());
+    let branch = "pub f = function (a: u64) -> u64 { k: const u64 = 7; match a == 1 { .Yes { mut k = 3; } .No { } }; k };\n";
+    let errors = own_errors(branch);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].starts_with("LUS2034") && errors[0].contains("a branch of a `match`"),
+        "{errors:?}"
+    );
+    let looped = "pub f = function (x: u64) -> u64 { n: const u64 = 4; loop (i: u64 = 0) { .Yes = i < 3 else { .No { i } }; mut n = 5; self(i = i + 1) } };\n";
+    let errors = own_errors(looped);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].starts_with("LUS2034") && errors[0].contains("a loop that runs"),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn a_write_to_what_no_write_reaches_has_its_code() {
+    let errors =
+        own_errors("pub f = function (items: List(u64), a: u64) -> u64 { mut items[0] = a; a };\n");
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].starts_with("LUS2011"), "{errors:?}");
+    assert_eq!(
+        own_errors("limit: u64 = 4;\npub f = function (a: u64) -> u64 { mut limit = a; a };\n"),
+        vec![
+            "LUS2040: `limit` is a top-level definition, and nothing writes it: bind a local, \
+             `limit_now = limit;`"
+        ]
     );
 }

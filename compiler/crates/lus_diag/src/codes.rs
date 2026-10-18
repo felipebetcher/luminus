@@ -126,7 +126,7 @@ codes! {
     /// A `const` whose term does not reduce to a value form.
     CONST_IS_STUCK = 2029, "a `const` is stuck";
     /// A key given a term that mentions a runtime variable.
-    KEY_NOT_CLOSED = 2030, "a key given a term that is not closed";
+    KEY_NOT_CLOSED = 2030, "a key or a constant given a term that is not closed";
     /// A declared or top-level value whose type is used once: of class `1`
     /// or `tracked`.
     TOP_LEVEL_VALUE_OF_CLASS_ONE = 2031, "a declared value that nothing can give";
@@ -151,6 +151,8 @@ codes! {
     REF_OF_NO_PLACE = 2038, "`.ref` of what is no place";
     /// A part literal `m/n` whose `m` or `n` is zero.
     PART_WRITTEN_WITH_A_ZERO = 2039, "a part written with a zero";
+    /// A `mut` on a name that no write changes: a top-level definition.
+    WRITE_TO_A_TOP_LEVEL_NAME = 2040, "a write to a top-level definition";
     /// An arithmetic goal that section 3.1 could not close.
     ARITHMETIC_HOLE_FAILS = 3001, "an arithmetic hole fails";
     /// An equality goal that section 3.2 could not close.
