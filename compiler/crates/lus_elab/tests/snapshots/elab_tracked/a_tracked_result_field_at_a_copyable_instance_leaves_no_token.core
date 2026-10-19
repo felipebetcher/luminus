@@ -1,0 +1,6 @@
+keep : tracked function (T: Type, x: tracked T) -> (x'1: tracked T)
+roles keep(T implicit, x found)
+keep = function (T: Type, x: tracked T) { (x); }
+copyable : function (y: 1 u64) -> u64
+roles copyable(y named)
+copyable = function (y: 1 u64) { { keep(T = u64, x = y): (x: tracked u64) = keep(u64, y); y; }; }
