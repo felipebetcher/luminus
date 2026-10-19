@@ -83,22 +83,61 @@ The model has a lemma of each still, which no extern asks.
 `Part`, `View`, `Write`, `Region` and `Heap` are data of the library, with
 the functions over them, and no longer names. The model reads a value of
 each, and a reading of data is sound only where it agrees with the
-functions the library defines. These are owed, and not proved yet:
+functions the library defines. Each bullet says what is proved and what
+is owed:
 
 - **`Part`** is read as the rational `part_top(p) / part_bottom(p)`, a
   `Qp`. The model owes that `part_sum`, `part_half` and `part_of` read as
   `+`, `/ 2` and `*`, that `PartLe` and `PartLt` read as `≤` and `<`, and
   that the reading is a bijection onto `Qp`, so that the part a lemma
   gives is the reading of one value and two equal parts are one value.
-- **`View`** is read through an encoding of a view of ORC11 into stamps.
-  A view of ORC11 keeps, for each location, the time of a write and three
-  sets of reads, which the detection of races reads. The library only
-  reads the key `at` of a stamp, so the stamps of the encoding are the time
-  of each location under one key, and each read of each set as a stamp of
-  time 1 under a key of its own. The model owes that the encoding of a
-  view decodes back, that `none` and `join` read as `∅` and `⊔`, and that
-  `ViewLe` reads as `⊑` on the values a lemma takes and gives. `Write` is
-  then a stamp and the encoding of the view of the message.
+- **`View`** is proved, in `atomics/view_data.v`. The module `atomic`
+  there transcribes `Stamp`, `View`, `time_in`, `time_at`, `none`, `join`,
+  `ViewLe`, `Write` and `view` line by line, over `nat`. A key is the
+  `encode_nat` of the write of a location, or of an id of one of the three
+  sets of reads of a location, and a number that is the `encode_nat` of
+  nothing is no key. `encode V` gives each location of `V` a stamp at its
+  write key with the time of its write, and a stamp of time 1 at the key
+  of each id of each set. `decode v` is total: a location is in it where
+  one of its keys is above 0, its write is at `max 1` of the time of its
+  write key, read as a positive, and an id is in a set where its key is
+  at least 1. `canonical v` says that a key of a set is at 0 or 1, and
+  that a number that is no key is at 0. Without the second, a stamp at
+  such a number would be above `encode V` there, and no `after` of an
+  instruction would hold.
+
+  The readings, in the same file: `In(v)` is `⌜canonical v⌝ ∗ ⊒(decode v)`
+  (`in_data`), `At(P, v)` is `@{decode v} P` (`at_data`), and
+  `Acquires(v, thread)` and `Releases(v, thread)` are
+  `▽{tid} ⊒(decode v)` and `△{tid} ⊒(decode v)`, each with
+  `⌜canonical v⌝` (`acquires_data`, `releases_data`). A `ViewLe` that a
+  lemma takes reads as `⊑` of the decodings. A `ViewLe` that it gives is
+  the order of stamps, where the model gives the larger view as
+  `encode V`: every view on its left is canonical, from an `In`, a
+  `Releases`, a `Cell` or an `encode`. A `Write` is `write_of l t V`: a
+  stamp at the write key of `l`, of time `t`, and `encode V`. `Cell`,
+  `Wrote` and `Turn` read their `Write` so (`cell_data`, `wrote_data`,
+  `turn_data`), and a `Turn` carries the `Wrote` of its write: `turn`
+  names a stamp and no view, and `turn_last` gives `Eq(r, w)`.
+
+  Proved of the data: `time_at_join` (the time of `join(a, b)` is the
+  larger of the two), `decode_encode`, `canonical_encode`, `decode_none`,
+  `canonical_none`, `decode_join` (`⊔`), `canonical_join`,
+  `view_le_decode` (`ViewLe(a, b) → decode a ⊑ decode b`),
+  `view_le_encode` (`canonical a → decode a ⊑ V → ViewLe(a, encode V)`),
+  `view_le_encode_mono`, `canonical_le` (below a canonical view every view
+  is canonical) and `write_of_inj`. Over the readings, each from its lemma
+  of `views.v` or `cell.v`: `in_none_data`, `in_mono_data`,
+  `in_join_data`, `at_intro_data`, `at_elim_data`, `at_mono_data`,
+  `pending_at_data`, `released_none_data`, `released_at_data`; `in_after`
+  for `after: ViewLe(before, now)` of every instruction, `releases_after`
+  for `carries` with no `.Release`, `above_data` for `above`;
+  `wrote_last_data` and `turn_last_data` for `Eq(r, w)`, and
+  `cell_turn_data` for the `Cell` and the `Turn` that `store` takes. Every
+  other view a lemma gives is an `encode V`, and `in_encode`,
+  `at_encode`, `acquires_encode` and `releases_encode` make it the view of
+  the model. So no row of `atomic.lus` changes: each is `same` under this
+  reading.
 - **`Region`** and **`Heap`** need nothing: the machine has one allocator,
   so an `Alloc` of either region is `alloc`, and `Heap` is `True`.
 
@@ -220,10 +259,12 @@ checker: `static`.
 
 ### `atomic.lus`
 
-Names: `In` (`⊒V`), `Acquires`, `Releases`, `At` (`@{V} P`), `Pending`,
-`Released`, `Cell` (`acell`), `Seen` (`aseen`),
+Names: `In` (`⌜canonical v⌝ ∗ ⊒V`), `Acquires`, `Releases`, `At`
+(`@{V} P`), `Pending`, `Released`, `Cell` (`acell`), `Seen` (`aseen`),
 `Turn` (`turn`), `Wrote` (`wrote`), `SeqCell` (`seqcell`, which is
-objective: `seqcell_objective`). `View`, `none`, `join`, `ViewLe`, `Write`
+objective: `seqcell_objective`). `Cell`, `Wrote` and `Turn` read the
+`Write` they name as `cell_data`, `wrote_data` and `turn_data` of
+`atomics/view_data.v`. `View`, `none`, `join`, `ViewLe`, `Write`
 and `view` are data and functions of the library (above). `swapped` is a
 function of the library, and `swapped` of `std/atomic.v` is the same
 function.
@@ -2207,6 +2248,7 @@ written against those statements and proved.
 |---|---|
 | `cell.v` | An atomic cell of eight cells of the machine, and the rules of an access to the eight as one step. A cell with one state: `Cell`, `Seen`, `Turn`, `Wrote`, and the load, the store, the compare-and-exchange and the update in place at every order. A count of handles. |
 | `views.v` | `In`, `At`, `Pending` and `Released`, their moves, and the fences. |
+| `view_data.v` | `View`, `none`, `join`, `ViewLe` and `Write` of the library, transcribed, and read as views of ORC11 through an encoding into stamps: the moves of `views.v` and of `cell.v` over that reading. |
 | `masks.v` | `Mask(thread, bound)` read over the two families of masks. |
 | `shared.v` | A cell in an invariant, with what its state guards: what an order moves. |
 | `mutex.v` | The `Mutex`, with its `cancel`, and a program proved safe. |
@@ -2268,13 +2310,13 @@ readings, and two facts of a thread:
 
 | The library | The logic |
 |---|---|
-| `In(v)` | `⊒V`: the thread has seen `V`. A fact of the thread that holds it. |
-| `ViewLe(a, b)` | `A ⊑ B`. A fact. |
+| `In(v)` | `⌜canonical v⌝ ∗ ⊒V`: the thread has seen `V`. A fact of the thread that holds it. |
+| `ViewLe(a, b)` | the order of the stamps. Taken, it gives `A ⊑ B`; given, `B` is the encoding of a view of the model. A fact. |
 | `At(P, v)` | `@{V} P`: `P` as a thread that has seen `V` holds it. |
 | `Pending(P, thread)` | `▽{tid} P`: `P`, once the thread acquires. |
 | `Released(P, thread)` | `△{tid} P`: `P`, at what the thread released. |
-| `Acquires(v, thread)` | `▽{tid} ⊒V`: the thread will have seen `V` once it acquires. A fact. |
-| `Releases(v, thread)` | `△{tid} ⊒V`: the thread has released `V`. A fact. |
+| `Acquires(v, thread)` | `⌜canonical v⌝ ∗ ▽{tid} ⊒V`: the thread will have seen `V` once it acquires. A fact. |
+| `Releases(v, thread)` | `⌜canonical v⌝ ∗ △{tid} ⊒V`: the thread has released `V`. A fact. |
 | `Objective(P)` | `Objective P`, and `objective c` on a code: `P` does not depend on what a thread has seen. |
 
 `At(P, v)` is objective whatever `P` is. A fact of an invariant, a
