@@ -616,3 +616,28 @@ fn a_read_whose_side_of_a_split_is_not_full_shows_that_side() {
         out.text
     );
 }
+
+/// The address of an element of a local array, then a read through it
+/// (`lang.md` 2.10): the access to the array is cut around the cell, the
+/// read is answered by the access to the cell, and the array is mended at
+/// the end of its cell. Each index reads its own cell.
+#[test]
+fn a_read_through_the_address_of_an_element_of_a_local_array() {
+    for (index, value) in [(0, 5), (1, 32)] {
+        let name = format!("a_read_through_the_address_of_element_{index}_of_a_local_array");
+        let out = passes(
+            &name,
+            &format!(
+                "pub element = function () -> (got: u64, same: Eq(got, {value})) {{\n\
+                 \x20   cells: Array(u64, 2) = [5, 32];\n\
+                 \x20   p = cells[{index}].ref;\n\
+                 \x20   x = p.deref;\n\
+                 \x20   (got = x, same = .Refl)\n\
+                 }};\n"
+            ),
+            &[],
+        );
+        assert!(out.dump.contains("as_cell(u64,"), "{}", out.dump);
+        assert!(out.dump.contains("as_array(u64,"), "{}", out.dump);
+    }
+}
