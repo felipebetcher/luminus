@@ -3908,12 +3908,16 @@ high: u64 = 20;
 bounds: Array(Ref(u64), 2) = [low.ref, high.ref];
 
 // The entry of `bounds` at `i`, and the `Frozen` its `.ref` made.
-bound_frozen = 0 function (i: Nat, below: Lt(i, 2)) -> (
-    at: Ref(u64),
-    same: Eq(.Init(at), content_at(contents([low.ref, high.ref]), i)),
-    value: u64,
-    frozen: Frozen(at, .Init(value)),
-) {
+Bound = function (i: Nat) -> Type {
+    (
+        at: Ref(u64),
+        same: Eq(.Init(at), content_at(contents([low.ref, high.ref]), i)),
+        value: u64,
+        frozen: Frozen(at, .Init(value)),
+    )
+};
+
+bound_frozen = 0 function (i: Nat, below: Lt(i, 2)) -> Bound(i) {
     match i {
         .Zero { (at = low.ref, value = low) }
         .Succ(j) {
@@ -3928,7 +3932,7 @@ bound_frozen = 0 function (i: Nat, below: Lt(i, 2)) -> (
 bound = function (index: u64, inside: Lt(nat(index), 2)) -> u64 {
     entry = bounds.ref;
     at = entry[index];                                       // a load from static data
-    found = bound_frozen(nat(index), inside);                // erased: `found.frozen` is in scope
+    found: 0 Bound(nat(index)) = bound_frozen(nat(index), inside);  // erased: `found.frozen` is in scope
     at.deref                                                 // a load through that `Frozen`
 };
 ```

@@ -3706,11 +3706,15 @@ pub fn pieces(
         && !ends
         && crate::tokens::open_access(ctx, request)?.is_some()
     {
-        let locals: Vec<(Lvl, Value)> = ctx
-            .locals()
-            .iter()
-            .filter(|local| local.kind.binds())
-            .map(|local| (local.level, local.ty.clone()))
+        // A `Frozen` is a fact the search reads: an erased variable, or a
+        // field of a value in scope at any depth, as `found.frozen` of a
+        // result bound whole (`lang.md` 2.15 and 4.6).
+        let facts: Vec<crate::tokens::Unspent> = crate::tokens::every_value(ctx)?
+            .into_iter()
+            .filter(|value| {
+                ctx.local_at(value.root)
+                    .is_some_and(|local| local.kind.binds())
+            })
             .collect();
         // The `Frozen` of a record answers for a field of it, at any depth:
         // the access it gives is cut by field as any access is.
@@ -3728,7 +3732,17 @@ pub fn pieces(
             inner = ctx.force(&base)?;
             asked.push(inner.clone());
         }
-        for (level, ty) in locals.into_iter().rev() {
+        // An address loaded from a table computes to the entry the index
+        // picks, a `match` on the index, while the equations in scope speak
+        // of the local that holds it: 3.2 reads the address as written too
+        // (`lang.md` 2.15).
+        asked.push(record.at.clone());
+        for crate::tokens::Unspent {
+            root: level,
+            steps,
+            ty,
+        } in facts.into_iter().rev()
+        {
             let Some(found) = arguments_of(ctx, &ty, frozen, 3)? else {
                 continue;
             };
@@ -3753,10 +3767,7 @@ pub fn pieces(
             }
             if answers {
                 return stop(crate::moves::Kind::Thaw {
-                    frozen: crate::moves::Token {
-                        root: level,
-                        steps: Vec::new(),
-                    },
+                    frozen: crate::moves::Token { root: level, steps },
                 });
             }
         }

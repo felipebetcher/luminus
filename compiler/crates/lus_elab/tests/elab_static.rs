@@ -306,6 +306,47 @@ fn a_field_of_a_constant_is_read_through_its_address() {
     assert!(out.dump.contains("thaw("), "{}", out.dump);
 }
 
+/// The example of `lang.md` 2.15: an address loaded from a table of
+/// addresses has no `Frozen` of its own, and the erased function beside the
+/// table gives the one its `.ref` made. 3.2 reads the address loaded as the
+/// read wrote it, and `found.same` with the content of `bounds` says it is
+/// `found.at`: the `Frozen` in the field `found.frozen` answers the read.
+#[test]
+fn an_address_loaded_from_a_table_is_read_through_the_frozen_beside_it() {
+    let out = passes(
+        "an_address_loaded_from_a_table_is_read_through_the_frozen_beside_it",
+        "low: u64 = 10;\n\
+         high: u64 = 20;\n\
+         bounds: Array(Ref(u64), 2) = [low.ref, high.ref];\n\
+         Bound = function (i: Nat) -> Type {\n\
+         \x20   (\n\
+         \x20       at: Ref(u64),\n\
+         \x20       same: Eq(.Init(at), content_at(contents([low.ref, high.ref]), i)),\n\
+         \x20       value: u64,\n\
+         \x20       frozen: Frozen(at, .Init(value)),\n\
+         \x20   )\n\
+         };\n\
+         bound_frozen = 0 function (i: Nat, below: Lt(i, 2)) -> Bound(i) {\n\
+         \x20   match i {\n\
+         \x20       .Zero { (at = low.ref, value = low) }\n\
+         \x20       .Succ(j) {\n\
+         \x20           match j {\n\
+         \x20               .Zero { (at = high.ref, value = high) }\n\
+         \x20               .Succ(_) { absurd() }\n\
+         \x20           }\n\
+         \x20       }\n\
+         \x20   }\n\
+         };\n\
+         pub bound = function (index: u64, inside: Lt(nat(index), 2)) -> u64 {\n\
+         \x20   entry = bounds.ref;\n\
+         \x20   at = entry[index];\n\
+         \x20   found: 0 Bound(nat(index)) = bound_frozen(nat(index), inside);\n\
+         \x20   at.deref\n\
+         };\n",
+    );
+    assert!(out.dump.contains("thaw("), "{}", out.dump);
+}
+
 /// The address of an element of a constant at a closed index is a value
 /// form, and two mentions of it are one address.
 #[test]
