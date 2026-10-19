@@ -285,9 +285,10 @@ impl<'f> Walk<'f> {
                 }
             }
             // An `Access` to a cell of `U` has a part, and its content is
-            // split with it. An `Alloc`, a `Stake`, a `Device` and a `Seen`
-            // have a part. Any other declared type of class `tracked` has
-            // none, and one of class `*`, `1` or `0` holds no token.
+            // split with it. An `Alloc`, a `Stake`, a `Device`, a `Seen` and
+            // a `Shell` have a part; a `Shell` holds no token. Any other
+            // declared type of class `tracked` has none, and one of class
+            // `*`, `1` or `0` holds no token.
             Judgment::Splits(_) => {
                 if Some(id) == builtins.access {
                     return match args.first() {
@@ -300,6 +301,7 @@ impl<'f> Walk<'f> {
                     builtins.stake,
                     builtins.device,
                     builtins.seen,
+                    builtins.shell,
                 ];
                 if parted.contains(&Some(id)) {
                     return Ok(Some(true));

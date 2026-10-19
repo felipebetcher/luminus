@@ -1044,3 +1044,16 @@ fn a_family_of_facts_is_read_at_the_instance_its_result_matches() {
         Vec::new(),
     );
 }
+
+#[test]
+fn a_shell_splits() {
+    // `lang.md` 3.7: a `Shell` has a part and holds no token.
+    assert_eq!(
+        kernel_says_over_the_library(
+            "(Ref, Shell) = std.memory;\n\
+             (Host) = std.effects;\n\
+             s = function (at: Ref(u64), c: Content(u64)) -> Splits((a: u64, s: Shell(at, c))) { _ };\n",
+        ),
+        Vec::new(),
+    );
+}
