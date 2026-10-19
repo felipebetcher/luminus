@@ -1417,9 +1417,14 @@ known = function (T: tracked Type, x: 0 T, plain: Objective(T))
     -> Eq(function (y: u64) -> T { x }, function (y: u64) -> T { x }) { .Refl };
 field = function (T: tracked Type, x: 0 T, keeps: Keeps(T))
     -> Eq(function (y: u64) -> T { x }, function (y: u64) -> T { x }) { .Refl };
+copied = function (T: 1 Type, item: 0 T)
+    -> Eq(function (y: u64) -> T { item }, function (y: u64) -> T { item }) { .Refl };
 ";
+    // `T: 1 Type` holds no type of class `0`, so `item: T` is no fact and
+    // the rule does not read it; `T: tracked Type` may be of class `0` at
+    // an instance.
     assert_eq!(
-        kernel_says_of_own(text, &["bare", "known", "field"]),
+        kernel_says_of_own(text, &["bare", "known", "field", "copied"]),
         vec![("bare".to_string(), Why::Subjective)],
     );
 }

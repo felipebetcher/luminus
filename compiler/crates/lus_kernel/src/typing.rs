@@ -1185,14 +1185,15 @@ fn objective_captures(
         let Some(ty) = cx.at_index(Ix(ix)).map(|local| local.ty.clone()) else {
             continue;
         };
-        let class = class::class_of(kernel, cx, &ty)?;
-        if !matches!(
-            class,
-            class::Class4::Zero
-                | class::Class4::Unknown
-                | class::Class4::Absent
-                | class::Class4::Once
-        ) {
+        // The rule reads a variable whose type may be of class `0`: of
+        // class `0`, or of a class not known that rests on a part whose sort
+        // holds types of class `0` (`lang.md` 2.5, rule 2 of 1.3).
+        let read = match class::class_of(kernel, cx, &ty)? {
+            class::Class4::Zero | class::Class4::Absent => true,
+            class::Class4::Unknown => may_be_zero(kernel, cx, &ty, FACT_DEPTH * 4)?,
+            _ => false,
+        };
+        if !read {
             continue;
         }
         let facts = match &mut facts {
@@ -1204,6 +1205,82 @@ fn objective_captures(
         }
     }
     Ok(())
+}
+
+/// True when the type `ty`, of a class not known, may be of class `0` at an
+/// instance (`lang.md` 2.5, rule 2 of 1.3): its class rests on a type
+/// variable, an application of one, or a part the rules do not decide,
+/// whose sort is `Type`, `tracked Type` or `0 Type`. One that rests only on
+/// variables of sort `1 Type` or `* Type` may not: those sorts hold no type
+/// of class `0`. Past `depth` it may.
+fn may_be_zero(kernel: &mut Kernel, cx: &Context, ty: &Value, depth: u32) -> Result<bool, Refusal> {
+    let Some(depth) = depth.checked_sub(1) else {
+        return Ok(true);
+    };
+    let normal = whnf(kernel, ty)?;
+    let parts: Vec<Value> = match normal.kind() {
+        ValueKind::Var(lvl, spine) => {
+            let Some(mut head) = cx.at_level(*lvl).map(|local| local.ty.clone()) else {
+                return Ok(true);
+            };
+            for elim in spine {
+                let Elim::App(args) = elim else {
+                    return Ok(true);
+                };
+                let head_normal = whnf(kernel, &head)?;
+                let ValueKind::Pi(_, closure, _) = head_normal.kind() else {
+                    return Ok(true);
+                };
+                head = open(kernel, closure, args, Origin::CHECKER)?;
+            }
+            let head = whnf(kernel, &head)?;
+            return Ok(match head.kind() {
+                ValueKind::Sort(_, sort) => !matches!(sort, SortClass::One | SortClass::Many),
+                // A value, not a type: an argument of a former.
+                _ => false,
+            });
+        }
+        ValueKind::Sort(..)
+        | ValueKind::Pi(..)
+        | ValueKind::Nat(_)
+        | ValueKind::Integer(..)
+        | ValueKind::Ctor(..) => return Ok(false),
+        ValueKind::Array(elem, len) => vec![elem.clone(), len.clone()],
+        ValueKind::TypeCon(_, args) => args.clone(),
+        ValueKind::Global(id, spine)
+            if kernel.signature.global(*id).map(|decl| decl.kind)
+                == Some(lus_core::signature::GlobalKind::Extern) =>
+        {
+            match spine.as_slice() {
+                [] => return Ok(false),
+                [Elim::App(args)] => args.clone(),
+                _ => return Ok(true),
+            }
+        }
+        ValueKind::TupleTy(telescope, _) => {
+            let list = eval::binders(kernel, telescope, Origin::CHECKER)?;
+            let (inner, vars) = class::open_binders(kernel, cx, telescope)?;
+            for (number, binder) in list.iter().enumerate() {
+                let earlier = vars.get(..number).unwrap_or(&[]);
+                let field = eval::binder_type(kernel, telescope, binder, earlier)?;
+                if may_be_zero(kernel, &inner, &field, depth)? {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        }
+        // A call that does not reduce, a `match` that waits, a projection.
+        _ => return Ok(true),
+    };
+    for part in &parts {
+        enter(kernel, Origin::CHECKER)?;
+        let found = may_be_zero(kernel, cx, part, depth);
+        leave(kernel);
+        if found? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The types of the locals of `cx`, and of their fields, as far as
