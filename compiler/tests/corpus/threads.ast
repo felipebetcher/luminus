@@ -147,6 +147,12 @@
     (binder state
       (type
         (name S)))
+    (binder plain
+      (type
+        (call
+          (name NoMask)
+          (arg
+            (name S)))))
     (binder run
       (type
         (function

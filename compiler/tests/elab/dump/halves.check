@@ -1,9 +1,1 @@
-exit 1
-error[LUS4025]: a mask or an open invariant is stored: nothing says that `S` mentions no mask: a fact `NoMask(S)` in scope decides it
-  --> std/threads.lus:79:11
-   |
-79 |     match spawn(state, run) {
-   |           ^^^^^^^^^^^^^^^^^
-   = type: S
-   = mention: S
-1 error
+exit 0
