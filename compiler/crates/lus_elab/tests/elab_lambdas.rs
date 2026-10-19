@@ -476,6 +476,53 @@ fn a_lambda_in_an_erased_function_captures_no_field_of_a_class_not_known() {
     );
 }
 
+// ---- a mention in the type of a binder ------------------------------------------
+
+/// A capture is any mention in the term of a lambda (`lang.md` 2.5): the type
+/// of a binder of the lambda mentions `seen` as its body would.
+#[test]
+fn a_lambda_whose_binder_type_mentions_a_fact_of_its_thread_captures_it() {
+    let text = fails(
+        "LUS4028",
+        "binder = function (v: View, seen: In(v)) -> (f: function (p: Eq(seen, seen)) -> Unit) {\n\
+         \x20   (f = function (p: Eq(seen, seen)) { .Unit })\n\
+         };\n",
+    );
+    assert!(text.contains("variable: seen"), "{text}");
+}
+
+/// A local function is read the same way: the type of its binder mentions
+/// `seen`.
+#[test]
+fn a_local_function_whose_binder_type_mentions_a_fact_of_its_thread_captures_it() {
+    let text = fails(
+        "LUS4028",
+        "local = tracked function (v: View, seen: In(v)) {\n\
+         \x20   inner = function (p: Eq(seen, seen)) -> Unit { .Unit };\n\
+         };\n",
+    );
+    assert!(text.contains("variable: seen"), "{text}");
+}
+
+/// A binder type over a variable whose type 3.8 does not decide needs the
+/// fact in scope, as a mention in the body does.
+#[test]
+fn a_binder_type_over_a_type_variable_needs_the_fact_in_scope() {
+    let text = fails(
+        "LUS4028",
+        "open = function (T: Type, x: T) -> (f: function (p: Eq(x, x)) -> Unit) {\n\
+         \x20   (f = function (p: Eq(x, x)) { .Unit })\n\
+         };\n",
+    );
+    assert!(text.contains("variable: x"), "{text}");
+    passes(
+        "closed = function (T: Type, objective: Objective(T), x: T)\n\
+         \x20   -> (f: function (p: Eq(x, x)) -> Unit) {\n\
+         \x20   (f = function (p: Eq(x, x)) { .Unit })\n\
+         };\n",
+    );
+}
+
 // ---- a tuple type over a type variable ------------------------------------------
 
 /// Two tuple types are the same when their fields have the same types in

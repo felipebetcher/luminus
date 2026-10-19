@@ -2050,13 +2050,14 @@ impl<'a> Walk<'a> {
         self.count_captures(&captured, rec)
     }
 
-    /// LUS4028 for each variable bound outside a lambda that its body
-    /// mentions and whose type is of class `0` and is not objective: an `In`,
-    /// an `Acquires`, a `Releases`, or a type that holds one (`lang.md` 2.5
-    /// and 3.8). Every mention counts, in a lambda that runs, in one for a
-    /// tracked function type and in an erased one. Where `Objective` is not
-    /// decided for the type, the capture needs the fact `Objective` of the
-    /// part that is not decided in scope.
+    /// LUS4028 for each variable bound outside a lambda that its term
+    /// mentions and whose type may be of class `0` and is not objective: an
+    /// `In`, an `Acquires`, a `Releases`, or a type that holds one (`lang.md`
+    /// 2.5 and 3.8). Every mention counts, in its body and in the type of a
+    /// binder, in a lambda that runs, in one for a tracked function type and
+    /// in an erased one. Where `Objective` is not decided for the type, the
+    /// capture needs the fact `Objective` of the part that is not decided in
+    /// scope.
     ///
     /// The lambda stands under `here` variables of the scope and then under
     /// `past` binders of the term the walk does not open: a variable those
@@ -2068,8 +2069,44 @@ impl<'a> Walk<'a> {
         origin: Origin,
         rec: u32,
     ) -> Result<(), CoreError> {
-        let under = self.cx.store().telescope_len(telescope);
+        let under = self.binder_facts(telescope, (here, past), origin, rec)?;
         self.facts_mentioned((under, body), (here, past), origin, rec)
+    }
+
+    /// The same for the types of the binders of a telescope, each under the
+    /// binders before it. It gives how many binders the telescope has.
+    fn binder_facts(
+        &mut self,
+        telescope: TelescopeId,
+        (here, past): (usize, u32),
+        origin: Origin,
+        rec: u32,
+    ) -> Result<u32, CoreError> {
+        let binders = self
+            .cx
+            .store()
+            .telescope(telescope)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        for (before, binder) in (0u32..).zip(&binders) {
+            self.facts_mentioned((before, binder.ty), (here, past), origin, rec)?;
+        }
+        Ok(count(binders.len()))
+    }
+
+    /// The same for a local function: the types of its binders, its result
+    /// type under them, and its body under them and its own name.
+    fn fix_facts(
+        &mut self,
+        data: &FixData,
+        here: usize,
+        origin: Origin,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        let under = self.binder_facts(data.telescope, (here, 0), origin, rec)?;
+        self.facts_mentioned((under, data.result), (here, 0), origin, rec)?;
+        let body = (under.saturating_add(1), data.body);
+        self.facts_mentioned(body, (here, 0), origin, rec)
     }
 
     /// The same for a body that stands under `under` binders of its own.
@@ -2209,9 +2246,7 @@ impl<'a> Walk<'a> {
                 let data = self.cx.store().fix_data(id).ok_or(CoreError::BadId)?;
                 let here = self.locals.len();
                 if data.kind == FixKind::Function {
-                    let under = self.cx.store().telescope_len(data.telescope);
-                    let body = (under.saturating_add(1), data.body);
-                    self.facts_mentioned(body, (here, 0), origin, rec)?;
+                    self.fix_facts(&data, here, origin, rec)?;
                 }
                 let self_ty = self.self_type(&data, rec)?;
                 self.open_types(data.telescope, origin, rec)?;
@@ -2624,8 +2659,7 @@ impl<'a> Walk<'a> {
         // not objective, as a lambda captures none (`lang.md` 2.5). Its body
         // stands under its binders and its own name.
         if data.kind == FixKind::Function {
-            let under = self.cx.store().telescope_len(data.telescope);
-            self.facts_mentioned((under.saturating_add(1), data.body), (here, 0), origin, rec)?;
+            self.fix_facts(data, here, origin, rec)?;
         }
         let classes = self.open_telescope(data.telescope, origin, rec)?;
         if self.watches() {
