@@ -766,11 +766,7 @@ mod tests {
         let left = make_operands(&program, VariantId::new(2), 0, &[vec!["7".to_string()]]);
         assert_eq!(
             left,
-            Ok(vec![
-                "0".to_string(),
-                "7".to_string(),
-                "null".to_string()
-            ])
+            Ok(vec!["0".to_string(), "7".to_string(), "null".to_string()])
         );
         // Three constructors: the tag is the number, as it is for two.
         let two = make_operands(

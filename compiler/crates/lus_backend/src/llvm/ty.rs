@@ -333,7 +333,11 @@ pub fn direct_parameter(program: &Program, ctype: CType) -> Result<String, EmitE
 /// the tag, and a loop that gives such a value computes it on every turn.
 /// A word tag is set once, where the value is made.
 pub fn tag_text(def: &VariantDef) -> &'static str {
-    if variant_kind(def) == VariantKind::Bit { BIT } else { WORD }
+    if variant_kind(def) == VariantKind::Bit {
+        BIT
+    } else {
+        WORD
+    }
 }
 
 #[cfg(test)]

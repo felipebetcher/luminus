@@ -1009,7 +1009,10 @@ fn the_verdict_refuses_more_branches_back_than_the_c_function_has() {
     let two = "f:\nM:\n\tadd\tx0, x0, #8\nL:\n\tldr\tx1, [x0]\n\tcmp\tx1, x3\n\tb.eq\tM\n\
                \tcmp\tx0, x2\n\tb.ne\tL\n";
     let message = verdict(two, c).err().unwrap_or_default();
-    assert!(message.contains("2 backward conditional branches"), "{message}");
+    assert!(
+        message.contains("2 backward conditional branches"),
+        "{message}"
+    );
     // The C function rotated the same way is held to the same loop.
     assert!(verdict(two, two).is_ok());
 }
