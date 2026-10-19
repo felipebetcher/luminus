@@ -252,13 +252,6 @@ pub struct Builtins {
     /// `Thread` of `threads.lus`, the handle of a thread: one word, the
     /// address of the block of the thread (`lang.md` section 5).
     pub thread: Option<GlobalId>,
-    /// `spawn` of `threads.lus`: the state it is given mentions no mask
-    /// (`lang.md` 4.8).
-    pub spawn: Option<GlobalId>,
-    /// `create` of `invariant.lus`: the content mentions no mask.
-    pub create: Option<GlobalId>,
-    /// `make` of `trade.lus`: the kept part mentions no mask.
-    pub trade_make: Option<GlobalId>,
     /// `Invariant` of `invariant.lus`, the fact of an invariant.
     pub invariant: Option<GlobalId>,
     /// `Opened` of `invariant.lus`, what `open` gives and `close` takes:

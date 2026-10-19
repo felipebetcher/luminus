@@ -1257,3 +1257,21 @@ fn a_tracked_function_given_as_a_parameter_is_called_in_a_tracked_function() {
         Vec::new(),
     );
 }
+
+#[test]
+fn a_hole_of_no_mask_is_decided_by_looking_at_the_type() {
+    // `lang.md` 4.8: a function type and the two sides of a `Trade` are not
+    // read, and a type variable is read from the fact in scope.
+    assert_eq!(
+        kernel_says_over_the_library(
+            "(ThreadId, Mask) = std.invariant;\n\
+             (Trade) = std.trade;\n\
+             (Host) = std.effects;\n\
+             f = function (t: ThreadId) -> NoMask(tracked function (m: Mask(t, 1)) -> (m)) { _ };\n\
+             g = function (t: ThreadId) -> NoMask(Trade(Mask(t, 1), Unit, 1)) { _ };\n\
+             h = function (S: Type, plain: NoMask(S)) -> NoMask((a: u64, s: S, h: Host)) { _ };\n\
+             k = function (t: ThreadId) -> NoMask(Array((a: u64, h: Host), 4)) { _ };\n",
+        ),
+        Vec::new(),
+    );
+}

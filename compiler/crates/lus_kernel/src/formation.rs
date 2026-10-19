@@ -1,13 +1,14 @@
-//! The walk over the formation of a type that four judgments share: `depth`
-//! (`lang.md` 3.6), `Splits` (3.7), `Objective` (3.8), and whether a value
-//! of a type holds a code address (2.5, rule 6 of 1.3). Each reads a type the
+//! The walk over the formation of a type that five judgments share: `depth`
+//! (`lang.md` 3.6), `Splits` (3.7), `Objective` (3.8), `NoMask` (4.8), and
+//! whether a value of a type holds a code address (2.5, rule 6 of 1.3). Each
+//! reads a type the
 //! same way, and differs only in which fields count, the declared types it
 //! names, a function type, a frame mark, and what it reads where its rules
 //! do not decide. Those are the tables below the walk.
 //!
 //! The walk asks whether a type is clear of what the judgment looks for, and
-//! a type is clear when each of its parts is: it is objective, it splits, or
-//! it holds no code address. `depth` finds every part clear and lists the
+//! a type is clear when each of its parts is: it is objective, it splits, it
+//! mentions no mask, or it holds no code address. `depth` finds every part clear and lists the
 //! bounds it meets on the way, in the order of the type.
 //!
 //! A `type` met again inside its own walk is `Self` only at the same former
@@ -55,6 +56,8 @@ pub(crate) enum Judgment<'f> {
     NoCode,
     /// `depth` (3.6).
     Depth,
+    /// `NoMask` (4.8), with the facts the hole reads.
+    NoMask(&'f [Value]),
 }
 
 /// One walk: the judgment, and the bounds `depth` met.
@@ -236,7 +239,8 @@ impl<'f> Walk<'f> {
         match self.judgment {
             // Every field, the erased ones included: a fact held in a
             // content is part of it (3.8).
-            Judgment::Objective(_) | Judgment::Depth => true,
+            // `NoMask` reads what the walk of 3.6 reads (4.8).
+            Judgment::Objective(_) | Judgment::Depth | Judgment::NoMask(_) => true,
             // A field written `0` is only mentioned, and holds no token.
             Judgment::Splits(_) => written != Written::Ghost,
             // The fields in the program only.
@@ -307,6 +311,26 @@ impl<'f> Walk<'f> {
             // A declared type holds no code address.
             Judgment::NoCode => return Ok(Some(true)),
             Judgment::Depth => return self.reached(kernel, cx, id, spine).map(|()| Some(true)),
+            // A `Mask`, a `RootMask`, an `Above` and an `Opened` are what it
+            // looks for. An `Invariant` reaches nothing, and the `Give` and
+            // the `Get` of a `Trade` are the binder and the result of its
+            // step, which are not read. Any other reaches what its
+            // parameters that are types reach (4.8, 3.6).
+            Judgment::NoMask(_) => {
+                let masks = [
+                    builtins.mask,
+                    builtins.root_mask,
+                    builtins.above,
+                    builtins.opened,
+                ];
+                if masks.contains(&Some(id)) {
+                    return Ok(Some(false));
+                }
+                if [builtins.invariant, builtins.trade].contains(&Some(id)) {
+                    return Ok(Some(true));
+                }
+                return self.parameters(kernel, cx, id, spine).map(Some);
+            }
         };
         Ok(by_class(class::class_of(kernel, cx, normal)?))
     }
@@ -341,6 +365,18 @@ impl<'f> Walk<'f> {
             }
             _ => {}
         }
+        self.parameters(kernel, cx, id, spine).map(|_| ())
+    }
+
+    /// Reads the parameters of the declared former `id` that are types, in
+    /// order, given `spine`: true when each is clear.
+    fn parameters(
+        &mut self,
+        kernel: &mut Kernel,
+        cx: &Context,
+        id: GlobalId,
+        spine: &[Elim],
+    ) -> Result<bool, Refusal> {
         let Some(decl) = kernel.signature.global(id).copied() else {
             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
         };
@@ -355,26 +391,28 @@ impl<'f> Walk<'f> {
             for (number, (binder, arg)) in list.iter().zip(args).enumerate() {
                 let before = args.get(..number).unwrap_or(&[]);
                 let param = binder_type(kernel, telescope, binder, before)?;
-                self.parameter(kernel, cx, &param, arg)?;
+                if !self.parameter(kernel, cx, &param, arg)? {
+                    return Ok(false);
+                }
             }
             ty = open(kernel, closure, args, Origin::CHECKER)?;
         }
-        Ok(())
+        Ok(true)
     }
 
     /// A parameter of a declared former, of type `param`, given `arg`. A
     /// type is read as it is, and a family of types under its binders. A
-    /// parameter that is a value reaches nothing.
+    /// parameter that is a value reaches nothing. True when it is clear.
     fn parameter(
         &mut self,
         kernel: &mut Kernel,
         cx: &Context,
         param: &Value,
         arg: &Value,
-    ) -> Result<(), Refusal> {
+    ) -> Result<bool, Refusal> {
         let normal = whnf(kernel, param)?;
         match normal.kind() {
-            ValueKind::Sort(..) => self.read(kernel, cx, arg).map(|_| ()),
+            ValueKind::Sort(..) => self.read(kernel, cx, arg),
             ValueKind::Pi(telescope, closure, _) => {
                 let (inner, vars) = class::open_binders(kernel, cx, telescope)?;
                 let result = open(kernel, closure, &vars, Origin::CHECKER)?;
@@ -384,7 +422,7 @@ impl<'f> Walk<'f> {
                 leave(kernel);
                 done
             }
-            _ => Ok(()),
+            _ => Ok(true),
         }
     }
 
@@ -398,8 +436,9 @@ impl<'f> Walk<'f> {
         closure: &Closure,
     ) -> Result<bool, Refusal> {
         match self.judgment {
-            // A function type holds no token.
-            Judgment::Objective(_) | Judgment::Splits(_) => Ok(true),
+            // A function type holds no token, and its binders and its result
+            // are where a mask stands (4.8).
+            Judgment::Objective(_) | Judgment::Splits(_) | Judgment::NoMask(_) => Ok(true),
             // A function value that runs is a code address; an erased or a
             // tracked one is nothing of the program (2.5).
             Judgment::NoCode => {
@@ -432,6 +471,7 @@ impl<'f> Walk<'f> {
         type Said = fn(&mut Kernel, &Value) -> Result<Option<Value>, Refusal>;
         let (known, said): (&[Value], Said) = match self.judgment {
             Judgment::Objective(known) => (known, objective::objective_of),
+            Judgment::NoMask(known) => (known, no_mask_of),
             // A type variable `T: * Type` or `T: 0 Type` holds no token.
             Judgment::Splits(known) => {
                 if matches!(normal.kind(), ValueKind::Var(..))
@@ -466,4 +506,35 @@ impl<'f> Walk<'f> {
         }
         Ok(false)
     }
+}
+
+/// `S` when `fact` is `NoMask(S)`.
+pub fn no_mask_of(kernel: &mut Kernel, fact: &Value) -> Result<Option<Value>, Refusal> {
+    let Some(no_mask) = kernel.signature.builtins().no_mask else {
+        return Ok(None);
+    };
+    let normal = whnf(kernel, fact)?;
+    Ok(match normal.kind() {
+        ValueKind::Global(id, spine) if *id == no_mask => match spine.as_slice() {
+            [Elim::App(args)] => match args.as_slice() {
+                [of] => Some(of.clone()),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+/// True when the type `ty`, under the locals of `cx`, mentions no `Mask`,
+/// `RootMask`, `Above` or `Opened` by the judgment of `lang.md` 4.8.
+/// `known` are the facts the hole reads, each the type of one: a
+/// `NoMask(X)` among them says it of `X`.
+pub fn no_mask(
+    kernel: &mut Kernel,
+    cx: &Context,
+    ty: &Value,
+    known: &[Value],
+) -> Result<bool, Refusal> {
+    Walk::new(Judgment::NoMask(known)).read(kernel, cx, ty)
 }
