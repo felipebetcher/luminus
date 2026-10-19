@@ -1916,6 +1916,56 @@ fn note_class_checks(
 ) -> Elab<()> {
     for (at, binder) in list.iter().enumerate() {
         let ty = binder_type(ctx, binders, metas, at, *binder)?;
+        // `1` on a type whose class is not known is read at each instance:
+        // there the type has to be in the program, as a type given to a
+        // binder of `1 Type` has (`lang.md` 1.2).
+        if binder.written == lus_core::term::Written::Once
+            && !matches!(
+                crate::roles::class_here(ctx, &ty)?,
+                lus_core::class::Class4::One | lus_core::class::Class4::Many
+            )
+        {
+            let loc = match given_at.get(at).copied().flatten() {
+                Some(expr) => ctx.expr_loc(expr),
+                None => ctx.loc(origin),
+            };
+            let class = crate::roles::class_here(ctx, &ty)?;
+            if matches!(
+                class,
+                lus_core::class::Class4::Zero | lus_core::class::Class4::Tracked
+            ) {
+                // Known here already: the error stands before what the
+                // rest of the body would report about the value.
+                let names = ctx.names();
+                let text = ctx.show(&ty, &names);
+                let found = crate::roles::class_text(class);
+                let binder = ctx.text_of(binder.name);
+                return Err(ElabError::of(
+                    Diagnostic::new(
+                        codes::CLASS_ARGUMENT_DOES_NOT_FIT,
+                        loc,
+                        crate::top::marked_misfit(&binder, &text, found),
+                    )
+                    .with_data("argument", Data::str(text))
+                    .with_data("class", Data::str(found))
+                    .with_data("wanted", Data::str("1")),
+                ));
+            }
+            let arg = ctx.quote(&ty)?;
+            let types = scope_types(ctx);
+            let names = ctx.names().to_vec();
+            let marked = Some(ctx.text_of(binder.name));
+            ctx.note_class_check(ClassCheck {
+                loc,
+                arg,
+                sort: lus_core::term::SortClass::One,
+                types,
+                names,
+                kept: None,
+                marked,
+            });
+            continue;
+        }
         let Value::Sort(_, sort) = ctx.force(&ty)? else {
             continue;
         };
@@ -1938,6 +1988,7 @@ fn note_class_checks(
             types,
             names,
             kept: None,
+            marked: None,
         });
     }
     Ok(())
@@ -2011,6 +2062,7 @@ fn never_stored(
         types,
         names,
         kept: Some(kept),
+        marked: None,
     });
 }
 

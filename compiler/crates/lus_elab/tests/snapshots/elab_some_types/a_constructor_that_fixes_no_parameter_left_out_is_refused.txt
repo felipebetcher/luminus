@@ -1,7 +1,9 @@
-error[LUS2002]: cannot infer: the checker cannot work out `?1`
+error[LUS2002]: cannot infer: cannot infer `items`; write `Stack(...)`
  --> main.lus:5:5
   |
 5 |     .Stack(depth = 0)
   |     ^^^^^^^^^^^^^^^^^
   = type: List(u64)
   = unknown: ?1
+  = binder: items
+  = write: Stack(...)

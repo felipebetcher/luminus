@@ -485,6 +485,9 @@ pub struct ClassCheck {
     /// `create` or to `trade.make`: it is then checked to mention no mask
     /// and no open invariant (`lang.md` 4.8), and not by class.
     pub kept: Option<&'static str>,
+    /// The binder written `1` whose type at a call this is, when the check
+    /// is of that type and not of an argument (`lang.md` 1.2).
+    pub marked: Option<String>,
 }
 
 /// Where a `_` of the source was written and what was in scope there.
@@ -2490,13 +2493,14 @@ impl<'s> Ctx<'s> {
         asked_by: Option<AskedBy>,
     ) -> Elab<(TermId, Value)> {
         let decides = self.proves_a_proposition(ty);
-        if decides && let Some(made) = self.hole_under_parameters(ty, origin, asked_by)? {
-            return Ok(made);
-        }
         if decides {
             // A problem that names two tokens reads the fact of the pair
-            // (`lang.md` 4.6).
+            // (`lang.md` 4.6). A goal of a function type names what it is
+            // written with, before its parameters are opened.
             crate::facts::pairs_read(self, ty, origin, None)?;
+        }
+        if decides && let Some(made) = self.hole_under_parameters(ty, origin, asked_by)? {
+            return Ok(made);
         }
         let was = match decides {
             true => self.set_position(Position::Erased),
@@ -2517,6 +2521,7 @@ impl<'s> Ctx<'s> {
     /// checker, once the other entries told that its type is a goal form
     /// (`lang.md` 2.3). The scope is the one the unknown was made in.
     pub fn hole_for_left_out(&mut self, value: &Value, ty: &Value, origin: Origin) -> Elab<()> {
+        crate::facts::pairs_read(self, ty, origin, None)?;
         if let Some((_, made)) = self.hole_under_parameters(ty, origin, None)? {
             return self.unify(origin, value, &made);
         }

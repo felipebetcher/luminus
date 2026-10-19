@@ -169,6 +169,27 @@ fn a_hole_over_parts_that_fails_shows_the_part_that_breaks_it() {
 }
 
 #[test]
+fn a_product_of_two_parts_is_one_unknown_in_either_order() {
+    // `part_of(p, q)` and `part_of(q, p)` are one unknown (`lang.md` 3.1).
+    let out = run("\
+pub extern lemma: function (p: Part, q: Part, proof: PartLe(part_of(p, q), part_of(q, p))) -> u64;
+pub use_it = function (p: Part, q: Part) -> u64 {
+    lemma(p = p, q = q)
+};
+");
+    assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+    // Two products of different parts are still two.
+    let out = run("\
+pub extern lemma: function (p: Part, q: Part, proof: PartLe(part_of(p, q), part_of(p, p))) -> u64;
+pub use_it = function (p: Part, q: Part) -> u64 {
+    lemma(p = p, q = q)
+};
+");
+    assert_eq!(out.only().code.to_string(), "LUS3001");
+}
+
+#[test]
 fn a_product_of_two_parts_is_shown_with_the_part_it_is_given() {
     // Nothing ties the product to `p`, so it is above `p` in the
     // counterexample, and it is listed as it is written.

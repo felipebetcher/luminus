@@ -1376,7 +1376,7 @@ fn mended_content(
         Err(_) => return Err(made.error()),
     };
     Ok(
-        match as_they_are(ctx, made, (cell, ctor), &cells, (place, params))? {
+        match as_they_are(ctx, made, (cell, ctor), &cells, (place, params), Some(held))? {
             Built::Empty => Ok((empty, Vec::new())),
             Built::Full(content, tokens) => Ok((content, tokens)),
             Built::Before(first) => Err(first),
@@ -1571,6 +1571,7 @@ fn as_they_are(
     (cell, ctor): (&Value, Option<CtorId>),
     cells: &[CutPiece],
     (place, params): (&str, &[Option<Value>]),
+    held: Option<&Value>,
 ) -> Elab<Built> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(access), Some(shell)) = (builtins.access, builtins.shell) else {
@@ -1659,7 +1660,18 @@ fn as_they_are(
         .iter()
         .map(|(name, term, ty)| (name.as_str(), Entry::Term(*term, ty.clone())))
         .collect();
-    let (value, tokens) = constructed(ctx, (cell, ctor), &entries, origin, (place, params))?;
+    let kept = match held {
+        Some(held) => held_value(ctx, held)?,
+        None => None,
+    };
+    let (value, tokens) = constructed(
+        ctx,
+        (cell, ctor),
+        &entries,
+        origin,
+        (place, params),
+        kept.as_ref(),
+    )?;
     let init = builtins.init.ok_or(ElabError::Core(CoreError::BadId))?;
     let content = Value::Ctor(init, std::rc::Rc::from(vec![cell.clone(), value]));
     Ok(Built::Full(content, tokens))
@@ -1675,6 +1687,7 @@ fn constructed(
     entries: &[(&str, Entry)],
     origin: Origin,
     (place, params): (&str, &[Option<Value>]),
+    kept: Option<&Value>,
 ) -> Elab<(Value, Vec<(u32, TermId)>)> {
     let what = format!("the mend of `{place}`");
     let tokens_of = |ctx: &Ctx, given: &crate::call::Given| -> Vec<(u32, TermId)> {
@@ -1758,7 +1771,21 @@ fn constructed(
                 values.push(value);
             }
             let inner = ctx.eval_in(&env, last.ty)?;
-            let (value, tokens) = constructed(ctx, (&inner, ctor), entries, origin, (place, &[]))?;
+            let (value, tokens) =
+                constructed(ctx, (&inner, ctor), entries, origin, (place, &[]), None)?;
+            // A parameter that neither the request nor the fields fix is the
+            // one the shell holds: what was cut is put back where it was
+            // (`lang.md` 2.10).
+            if let Some(kept) = kept {
+                for (at, (binder, left)) in left.iter().zip(&values).enumerate() {
+                    if !matches!(ctx.force(left)?, Value::Flex(..)) {
+                        continue;
+                    }
+                    let number = u32::try_from(at).unwrap_or(u32::MAX);
+                    let was = lus_core::eval::project(ctx.cx(), kept.clone(), number, binder.name)?;
+                    ctx.unify(origin, left, &was)?;
+                }
+            }
             values.push(value);
             let ty = Lazy::ready(cell.clone());
             let _: &Closure = &closure;
@@ -3671,6 +3698,20 @@ fn cut_inside(ctx: &mut Ctx, at: &Value, count: &Value, origin: Origin) -> Elab<
             continue;
         }
         let cells = place.count.clone().unwrap_or_else(|| one.clone());
+        // A piece of no cell names no cut of this range: it is the front of
+        // a cut at this start of an array that holds the range, and the
+        // range starts after it as much as at it.
+        let none = match ctx.force(&cells)? {
+            Value::Nat(number) => number == 0u32.into(),
+            _ => {
+                let zero = Value::Nat(0u32.into());
+                let at_most = order(ctx, false, &cells, &zero)?;
+                proved(ctx, &at_most, origin)?
+            }
+        };
+        if none {
+            continue;
+        }
         let same_start = crate::call::converts_as_is(ctx, &place.start, &here.start)? || {
             let after = order(ctx, false, &here.start, &place.start)?;
             let before = order(ctx, false, &place.start, &here.start)?;
@@ -4067,25 +4108,51 @@ fn spelled(
     expected: &Value,
     then: Rest<'_>,
 ) -> Elab<TermId> {
-    let builtins = *ctx.cx().signature().builtins();
-    let (Some(take), Some(drop)) = (builtins.take, builtins.drop) else {
-        return then(ctx);
-    };
     let origin = made.at;
     let loc = ctx.loc(origin);
-    // The front is `take(k, cells)`.
-    let Some((id, taken)) = folded_call(ctx, &front.cells)? else {
+    let pieces = (&front.cells, &back.cells);
+    let Some((lemma, to)) = spelling(ctx, origin, &front.elem, pieces)? else {
         return then(ctx);
     };
-    let [_, k, cells] = taken.as_slice() else {
+    let ty = local_type(ctx, mended)?;
+    let whole = block_of(ctx, made, &ty)?;
+    let term = crate::memory::var(ctx, mended, origin)?;
+    let Some(cast) = cast_cells(ctx, origin, term, &whole, &to, lemma)? else {
         return then(ctx);
+    };
+    crate::tokens::used_by(ctx, term, loc, MEND_RANGE);
+    let made_ty = with_cells(ctx, &whole, &to)?;
+    let place = address_text(ctx, &whole.at);
+    let _ = expected;
+    bound_token(ctx, &place, (cast, made_ty), origin, then)
+}
+
+/// The content `append(front, back)` of a mend spelled as `lang.md` 2.10
+/// says, and the proof that the mend gave that. The front is `take(k,
+/// cells)`, and the back the rest of the cells as they were cut, or a cell
+/// and then the rest, or a range and then the rest. `None` where no lemma
+/// speaks of the two.
+fn spelling(
+    ctx: &mut Ctx,
+    origin: Origin,
+    elem: &Value,
+    (front, back): (&Value, &Value),
+) -> Elab<Option<(TermId, Value)>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(take), Some(drop)) = (builtins.take, builtins.drop) else {
+        return Ok(None);
+    };
+    let (held, _) = cells_types(ctx, elem)?;
+    let Some((id, taken)) = folded_call(ctx, front)? else {
+        return Ok(None);
+    };
+    // The front is `take(k, cells)`.
+    let [_, k, cells] = taken.as_slice() else {
+        return Ok(None);
     };
     if id != take {
-        return then(ctx);
+        return Ok(None);
     }
-    let elem = front.elem.clone();
-    let (held, cells_ty) = cells_types(ctx, &elem)?;
-    let nat_ty = nat_type(ctx)?;
     let dropped = |ctx: &mut Ctx, value: &Value, from: &Value| -> Elab<bool> {
         let Some((id, args)) = folded_call(ctx, value)? else {
             return Ok(false);
@@ -4097,42 +4164,209 @@ fn spelled(
             && crate::call::converts_as_is(ctx, count, from)?
             && crate::call::converts_as_is(ctx, items, cells)?)
     };
-    // The back of a mend around one cell is the cell and then the cells
-    // after it: `append([v], rest)`, which is `.Cons(v, append([], rest))`.
-    let after_nil = |ctx: &mut Ctx, value: &Value| -> Elab<Value> {
-        if let Some((id, args)) = folded_call(ctx, value)?
-            && Some(id) == builtins.append
-            && let [_, left, right] = args.as_slice()
-            && let Value::Ctor(nil, _) = ctx.force(left)?
-            && Some(nil) == builtins.nil
-        {
-            return Ok(right.clone());
-        }
-        Ok(value.clone())
-    };
-    // The lemma, and what the content is spelled as.
-    let (lemma, to) = if dropped(ctx, &back.cells, k)? {
+    // The lemma, and what the content is spelled as. The back of a mend
+    // around one cell is the cell and then the cells after it.
+    if dropped(ctx, back, k)? {
         let lemma = stated(
             ctx,
             builtins.append_take_drop,
             &[held.clone(), k.clone(), cells.clone()],
             origin,
         )?;
-        (lemma.0, cells.clone())
-    } else if let Value::Ctor(id, args) = ctx.force(&back.cells)?
+        return Ok(Some((lemma.0, cells.clone())));
+    }
+    if let Value::Ctor(id, args) = ctx.force(back)?
         && Some(id) == builtins.cons
         && let [_, value, tail] = args.as_ref()
-        && let Some(succ) = builtins.succ
-        && let tail = after_nil(ctx, tail)?
-        && dropped(
-            ctx,
-            &tail,
-            &Value::Ctor(succ, std::rc::Rc::from(vec![k.clone()])),
-        )?
     {
-        let (Some(content_at), Some(update)) = (builtins.content_at, builtins.update) else {
-            return then(ctx);
+        return around_cell(ctx, origin, (elem, cells, k), value, tail, 0);
+    }
+    if let Some((id, args)) = folded_call(ctx, back)?
+        && Some(id) == builtins.append
+        && let [_, middle, tail] = args.as_slice()
+        && let Some((id, ranged)) = folded_call(ctx, middle)?
+        && id == take
+        && let [_, count, _] = ranged.as_slice()
+    {
+        // Three pieces of a cut around a range, as they were cut:
+        // `take(count, drop(k, cells))` and `drop(add(k, count), cells)`
+        // after the front. With the range changed nothing is cast, and the
+        // content is the one `lang.md` 2.10 writes.
+        let (Some(add), Some(lemma)) = (builtins.add, builtins.pieces_of_range) else {
+            return Ok(None);
         };
+        let from_k = applied(ctx, drop, vec![held.clone(), k.clone(), cells.clone()])?;
+        let as_cut = applied(ctx, take, vec![held.clone(), count.clone(), from_k])?;
+        let end = applied(ctx, add, vec![k.clone(), count.clone()])?;
+        if !crate::call::converts_as_is(ctx, middle, &as_cut)? || !dropped(ctx, tail, &end)? {
+            return Ok(None);
+        }
+        let lemma = stated(
+            ctx,
+            Some(lemma),
+            &[held.clone(), k.clone(), count.clone(), cells.clone()],
+            origin,
+        )?;
+        return Ok(Some((lemma.0, cells.clone())));
+    }
+    Ok(None)
+}
+
+/// `cong` of the prelude over `function (x) { update(x, index, value) }`:
+/// from a proof of `Eq(from, to)`, one of `Eq(update(from, index, value),
+/// update(to, index, value))`.
+fn under_update(
+    ctx: &mut Ctx,
+    origin: Origin,
+    elem: &Value,
+    (from, to): (&Value, &Value),
+    (index, value): (&Value, &Value),
+    proof: TermId,
+) -> Elab<TermId> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(update), Some(cong)) = (builtins.update, builtins.cong) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let (_, cells_ty) = cells_types(ctx, elem)?;
+    let list_term = ctx.quote(&cells_ty)?;
+    let here = ctx.locals_len();
+    let name = ctx.no_name();
+    let level = ctx.push_bound(
+        None,
+        name,
+        cells_ty.clone(),
+        Some(lus_core::ids::Mark::Erased),
+    );
+    let at = applied(
+        ctx,
+        update,
+        vec![
+            elem.clone(),
+            Value::var(level),
+            index.clone(),
+            value.clone(),
+        ],
+    );
+    let body = at.and_then(|at| ctx.quote(&at));
+    ctx.truncate_locals(here);
+    let body = body?;
+    let telescope = ctx
+        .cx_mut()
+        .store_mut()
+        .add_telescope(&[lus_core::term::Binder::new(
+            name,
+            list_term,
+            Written::None,
+            false,
+        )]);
+    let family = ctx.add(Term::Lam(telescope, body), origin);
+    let terms = vec![
+        list_term,
+        list_term,
+        family,
+        ctx.quote(from)?,
+        ctx.quote(to)?,
+        proof,
+    ];
+    let head = ctx.add(Term::Global(cong), origin);
+    let range = ctx.cx_mut().store_mut().add_terms(&terms);
+    Ok(ctx.add(Term::App(head, range), origin))
+}
+
+/// `trans` of the prelude between two proofs over lists of contents:
+/// `Eq(a, b)` and `Eq(b, c)` give `Eq(a, c)`. `None` where the prelude has
+/// no `trans`.
+fn joined(
+    ctx: &mut Ctx,
+    origin: Origin,
+    elem: &Value,
+    (a, b, c): (&Value, &Value, &Value),
+    ab: TermId,
+    bc: TermId,
+) -> Elab<Option<TermId>> {
+    let Some(trans) = ctx.cx().signature().builtins().trans else {
+        return Ok(None);
+    };
+    let (_, cells_ty) = cells_types(ctx, elem)?;
+    let terms = vec![
+        ctx.quote(&cells_ty)?,
+        ctx.quote(a)?,
+        ctx.quote(b)?,
+        ctx.quote(c)?,
+        ab,
+        bc,
+    ];
+    let head = ctx.add(Term::Global(trans), origin);
+    let range = ctx.cx_mut().store_mut().add_terms(&terms);
+    Ok(Some(ctx.add(Term::App(head, range), origin)))
+}
+
+/// How many cells after the one taken a mend spells as written, one inside
+/// the other.
+const MAX_LATER: u32 = 64;
+
+/// The content of a mend around the cell at `k` of `cells`, with `value`
+/// in the cell and `tail` after it, spelled as `lang.md` 2.10 says, and the
+/// proof that the mend gave that: `append(take(k, cells), .Cons(value,
+/// tail))` is the list where the cells after the one taken are as they were
+/// cut, `drop(.Succ(k), cells)`, by `mend_cell` or `mend_update`. Each cell
+/// after it that was written, `update(rest, m, later)` in the tail, comes
+/// out of the mend, by `mend_update_after`, at its index in the list:
+/// `update(.., add(.Succ(k), m), later)`. `None` for any other tail.
+fn around_cell(
+    ctx: &mut Ctx,
+    origin: Origin,
+    (elem, cells, k): (&Value, &Value, &Value),
+    value: &Value,
+    tail: &Value,
+    depth: u32,
+) -> Elab<Option<(TermId, Value)>> {
+    if depth >= MAX_LATER {
+        return Ok(None);
+    }
+    let builtins = *ctx.cx().signature().builtins();
+    let (
+        Some(drop),
+        Some(succ),
+        Some(append),
+        Some(nil),
+        Some(content_at),
+        Some(update),
+        Some(take),
+        Some(add),
+    ) = (
+        builtins.drop,
+        builtins.succ,
+        builtins.append,
+        builtins.nil,
+        builtins.content_at,
+        builtins.update,
+        builtins.take,
+        builtins.add,
+    )
+    else {
+        return Ok(None);
+    };
+    let (held, cells_ty) = cells_types(ctx, elem)?;
+    let nat_ty = nat_type(ctx)?;
+    let next = Value::Ctor(succ, std::rc::Rc::from(vec![k.clone()]));
+    // `append([], rest)` is `rest`.
+    let tail = match folded_call(ctx, tail)? {
+        Some((id, args)) if id == append => match args.as_slice() {
+            [_, left, right] if matches!(ctx.force(left)?, Value::Ctor(id, _) if id == nil) => {
+                right.clone()
+            }
+            _ => tail.clone(),
+        },
+        _ => tail.clone(),
+    };
+    let called = folded_call(ctx, &tail)?;
+    if let Some((id, args)) = &called
+        && *id == drop
+        && let [_, count, items] = args.as_slice()
+        && crate::call::converts_as_is(ctx, count, &next)?
+        && crate::call::converts_as_is(ctx, items, cells)?
+    {
         let as_cut = applied(
             ctx,
             content_at,
@@ -4140,7 +4374,7 @@ fn spelled(
         )?;
         let unchanged = crate::call::converts_as_is(ctx, value, &as_cut)?;
         let mut entries = vec![
-            ("T", Entry::Term(ctx.quote(&elem)?, type_of(ctx, &elem)?)),
+            ("T", Entry::Term(ctx.quote(elem)?, type_of(ctx, elem)?)),
             ("c", Entry::Term(ctx.quote(cells)?, cells_ty.clone())),
             ("i", Entry::Term(ctx.quote(k)?, nat_ty.clone())),
         ];
@@ -4165,48 +4399,78 @@ fn spelled(
             name,
         )?;
         crate::tokens::settle_statement(ctx, floor)?;
-        (lemma.term, to)
-    } else if let Some((id, args)) = folded_call(ctx, &back.cells)?
-        && Some(id) == builtins.append
-        && let [_, middle, tail] = args.as_slice()
-        && let Some((id, ranged)) = folded_call(ctx, middle)?
-        && id == take
-        && let [_, count, _] = ranged.as_slice()
-    {
-        // Three pieces of a cut around a range, as they were cut:
-        // `take(count, drop(k, cells))` and `drop(add(k, count), cells)`
-        // after the front. With the range changed nothing is cast, and the
-        // content is the one `lang.md` 2.10 writes.
-        let (Some(add), Some(lemma)) = (builtins.add, builtins.pieces_of_range) else {
-            return then(ctx);
-        };
-        let from_k = applied(ctx, drop, vec![held.clone(), k.clone(), cells.clone()])?;
-        let as_cut = applied(ctx, take, vec![held.clone(), count.clone(), from_k])?;
-        let end = applied(ctx, add, vec![k.clone(), count.clone()])?;
-        if !crate::call::converts_as_is(ctx, middle, &as_cut)? || !dropped(ctx, tail, &end)? {
-            return then(ctx);
-        }
-        let lemma = stated(
-            ctx,
-            Some(lemma),
-            &[held.clone(), k.clone(), count.clone(), cells.clone()],
-            origin,
-        )?;
-        (lemma.0, cells.clone())
-    } else {
-        return then(ctx);
+        return Ok(Some((lemma.term, to)));
+    }
+    let Some((id, args)) = called else {
+        return Ok(None);
     };
-    let ty = local_type(ctx, mended)?;
-    let whole = block_of(ctx, made, &ty)?;
-    let term = crate::memory::var(ctx, mended, origin)?;
-    let Some(cast) = cast_cells(ctx, origin, term, &whole, &to, lemma)? else {
-        return then(ctx);
+    let [_, rest, m, later] = args.as_slice() else {
+        return Ok(None);
     };
-    crate::tokens::used_by(ctx, term, loc, MEND_RANGE);
-    let made_ty = with_cells(ctx, &whole, &to)?;
-    let place = address_text(ctx, &whole.at);
-    let _ = expected;
-    bound_token(ctx, &place, (cast, made_ty), origin, then)
+    let Some(after) = builtins.mend_update_after else {
+        return Ok(None);
+    };
+    if id != update {
+        return Ok(None);
+    }
+    let Some((inner, to_inner)) =
+        around_cell(ctx, origin, (elem, cells, k), value, rest, depth + 1)?
+    else {
+        return Ok(None);
+    };
+    // mend_update_after: the change after the cell comes out of the mend.
+    let entries = [
+        ("T", Entry::Term(ctx.quote(elem)?, type_of(ctx, elem)?)),
+        ("c", Entry::Term(ctx.quote(cells)?, cells_ty.clone())),
+        ("i", Entry::Term(ctx.quote(k)?, nat_ty.clone())),
+        ("value", Entry::Term(ctx.quote(value)?, held.clone())),
+        ("rest", Entry::Term(ctx.quote(rest)?, cells_ty.clone())),
+        ("m", Entry::Term(ctx.quote(m)?, nat_ty.clone())),
+        ("later", Entry::Term(ctx.quote(later)?, held.clone())),
+    ];
+    let floor = ctx.request_floor();
+    let outer = crate::call::apply_named(ctx, after, &entries, origin, "mend_update_after")?;
+    crate::tokens::settle_statement(ctx, floor)?;
+    let index = applied(ctx, add, vec![next.clone(), m.clone()])?;
+    let front = applied(ctx, take, vec![held.clone(), k.clone(), cells.clone()])?;
+    let cons = builtins.cons.ok_or(ElabError::Core(CoreError::BadId))?;
+    let with_rest = Value::Ctor(
+        cons,
+        std::rc::Rc::from(vec![held.clone(), value.clone(), rest.clone()]),
+    );
+    let with_later = Value::Ctor(
+        cons,
+        std::rc::Rc::from(vec![held.clone(), value.clone(), tail.clone()]),
+    );
+    let before = applied(ctx, append, vec![held.clone(), front.clone(), with_rest])?;
+    let whole = applied(ctx, append, vec![held.clone(), front, with_later])?;
+    let lifted = under_update(
+        ctx,
+        origin,
+        elem,
+        (&before, &to_inner),
+        (&index, later),
+        inner,
+    )?;
+    let middle = applied(
+        ctx,
+        update,
+        vec![elem.clone(), before, index.clone(), later.clone()],
+    )?;
+    let to = applied(
+        ctx,
+        update,
+        vec![elem.clone(), to_inner, index, later.clone()],
+    )?;
+    let proof = joined(
+        ctx,
+        origin,
+        elem,
+        (&whole, &middle, &to),
+        outer.term,
+        lifted,
+    )?;
+    Ok(proof.map(|proof| (proof, to)))
 }
 
 /// The proof that two cells of one array are one cell, where their indices

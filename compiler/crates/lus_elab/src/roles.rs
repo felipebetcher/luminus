@@ -132,6 +132,10 @@ pub fn assign(
             (Callee::Runtime, Some(loc)) if !left_out => {
                 return Err(default_that_runs(ctx, loc, binder, &entry.ty, token));
             }
+            // A binder of an erased callee that unification can find is
+            // implicit, with a default or without: the default is for what
+            // nothing fixes (`lang.md` 2.3).
+            (Callee::Erased, Some(_)) if found => Role::Implicit,
             (_, Some(_)) => Role::Defaulted,
             (_, None) if token => Role::Found,
             (_, None) if left_out => Role::Implicit,

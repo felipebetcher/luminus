@@ -1730,7 +1730,8 @@ impl Translation {
 
     /// `part_of(outer, inner)`: with a literal on one side, the other side
     /// times it. Otherwise one unknown, the one of an earlier product of
-    /// arguments convertible with these, in this order, or a new one. The
+    /// arguments convertible with these, in either order, since a product
+    /// does not depend on the order of its parts, or a new one. The
     /// arguments of a product that is an unknown are not read: the problem
     /// says nothing of what it is a product of (`lang.md` 3.1).
     fn product(
@@ -1752,10 +1753,15 @@ impl Translation {
         let left = whnf(kernel, outer)?;
         let right = whnf(kernel, inner)?;
         for (number, kind) in self.kinds.iter().enumerate() {
-            if let Kind::Product(first, second) = kind
-                && crate::conv::conv(kernel, self.depth, first, &left)?
-                && crate::conv::conv(kernel, self.depth, second, &right)?
-            {
+            let Kind::Product(first, second) = kind else {
+                continue;
+            };
+            let same = crate::conv::conv(kernel, self.depth, first, &left)?
+                && crate::conv::conv(kernel, self.depth, second, &right)?;
+            let swapped = !same
+                && crate::conv::conv(kernel, self.depth, first, &right)?
+                && crate::conv::conv(kernel, self.depth, second, &left)?;
+            if same || swapped {
                 return Ok(Frac::unknown(unknown_number(number)));
             }
         }

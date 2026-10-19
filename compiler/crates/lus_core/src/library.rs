@@ -164,6 +164,7 @@ table! {
     PreludeAppendTakeDrop: "prelude" "append_take_drop" Global => append_take_drop;
     PreludeMendCell: "prelude" "mend_cell" Global => mend_cell;
     PreludeMendUpdate: "prelude" "mend_update" Global => mend_update;
+    PreludeMendUpdateAfter: "prelude" "mend_update_after" Global => mend_update_after;
     PreludeArrayEq: "prelude" "array_eq" Global => array_eq;
     PreludeDropDrop: "prelude" "drop_drop" Global => drop_drop;
     PreludeMendRange: "prelude" "mend_range" Global => pieces_of_range;

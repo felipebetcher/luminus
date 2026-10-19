@@ -1503,6 +1503,11 @@ impl Decide<'_> {
         if run.cut() {
             return Ok(None);
         }
+        // Two terms whose search stopped short may be equal, and the goal
+        // with them: it is the limit, not a goal that fails.
+        if let Some(fault) = run.fault {
+            return Ok(Some(Err(fault)));
+        }
         Ok(Some(Err(self.difference(
             cx,
             levels,
@@ -3173,6 +3178,7 @@ impl Decide<'_> {
             locals: locals_of(scope, depth),
             depth,
             too_deep: false,
+            fault: None,
         };
         for fact in scope.facts.iter().take(read) {
             let Some((ty, left, right)) = sides_of_equation(cx, &fact.ty)? else {
@@ -3350,8 +3356,15 @@ impl Decide<'_> {
                 let was = scope.unexplained.replace(true);
                 let refuted = self.refute(cx, levels, scope, &goal);
                 scope.unexplained.set(was);
-                let Refuted::Proved(found, facts) = refuted? else {
-                    continue;
+                let (found, facts) = match refuted? {
+                    Refuted::Proved(found, facts) => (found, facts),
+                    // A search that stopped short says nothing of the two
+                    // terms: the limit is the compiler's (`lang.md` 3.1).
+                    Refuted::Failed(error) if error.code == codes::INTERNAL_ERROR => {
+                        run.fault.get_or_insert(error);
+                        continue;
+                    }
+                    Refuted::Failed(_) => continue,
                 };
                 let terms = terms_of(&facts);
                 let evidence = Evidence::Refuted(found);
@@ -4172,6 +4185,9 @@ struct Run {
     depth: Lvl,
     /// Whether some value went deeper than the checker goes on its way in.
     too_deep: bool,
+    /// The fault of a search of 3.1 that two terms were asked about and
+    /// that passed its budget: those terms are not known to differ.
+    fault: Option<Box<HoleError>>,
 }
 
 impl Run {

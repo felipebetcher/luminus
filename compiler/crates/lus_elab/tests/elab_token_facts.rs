@@ -528,6 +528,22 @@ fn two_whole_accesses_are_at_two_addresses() {
     }
 }
 
+/// A binder a call leaves out is a hole as `_` is: its goal names both
+/// addresses, and the fact of the pair decides it (`lang.md` 4.6).
+#[test]
+fn a_binder_left_out_that_names_two_addresses_reads_their_pair() {
+    let text = "pub extern differ: function (a: Ref(u64), b: Ref(u64), apart: Not(Eq(a, b))) -> u64;\n\
+                pub probe = function (p: Ref(u64), q: Ref(u64), x: 0 u64, y: 0 u64,\n\
+                \x20                    left: Access(p, x), right: Access(q, y))\n\
+                \x20   -> (got: u64, left, right) {\n\
+                \x20   r = differ(a = p, b = q);\n\
+                \x20   (got = r)\n\
+                };\n";
+    let held = run(text);
+    assert_eq!(held.errors, Vec::new(), "{}", held.dump);
+    assert_eq!(held.dump.matches("= apart(u64").count(), 1, "{}", held.dump);
+}
+
 /// With the second access only mentioned, or with two halves, whose parts
 /// do not sum above 1, nothing says that the addresses differ.
 #[test]
