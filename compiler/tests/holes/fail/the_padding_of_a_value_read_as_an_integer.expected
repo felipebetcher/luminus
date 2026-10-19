@@ -1,0 +1,9 @@
+error[LUS3005]: `Valid` or `Kept` fails: these bytes are no value of `u32`: byte 1 is `.Uninit`, and at an integer type every byte is full
+  --> compiler/tests/holes/fail/the_padding_of_a_value_read_as_an_integer/main.lus:10:74
+   |
+10 | wide = function (item: Pair) -> bytes.Valid(u32, bytes.to_bytes(item)) { _ };   //~ ERROR LUS3005
+   |                                                                          ^
+   = type: u32
+   = bytes: to_bytes(item)
+   = byte: 1
+1 error

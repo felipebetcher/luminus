@@ -137,7 +137,6 @@ fn a_declared_former_of_class_one_not_in_the_table_is_refused() {
 fn tokens_opaque_types_and_the_types_of_the_table_are_accepted() {
     let text = "\
 (Ref) = std.memory;
-(Byte) = std.bytes;
 pub extern Lock: tracked Type;
 pub extern Handle: 0 Type;
 pub extern Shared: function (T: Type) -> tracked Type;

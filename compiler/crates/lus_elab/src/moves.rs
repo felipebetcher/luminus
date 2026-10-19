@@ -4824,13 +4824,20 @@ fn value_of_its_bytes(
     let Some(bytes) = held_value(ctx, content)? else {
         return Ok(None);
     };
-    let Some((id, args)) = call_of(ctx, &bytes)? else {
+    // Forcing stops at a call of `to_bytes`: it is read as it is written.
+    let folded = ctx.force(&bytes)?;
+    let (Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _)) =
+        &folded
+    else {
         return Ok(None);
     };
-    let [of, item] = args.as_slice() else {
+    let [lus_core::value::Elim::App(args)] = spine.as_slice() else {
         return Ok(None);
     };
-    if id != to_bytes || !crate::call::converts_as_is(ctx, of, cell)? {
+    let [of, item] = &args[..] else {
+        return Ok(None);
+    };
+    if *id != to_bytes || !crate::call::converts_as_is(ctx, of, cell)? {
         return Ok(None);
     }
     let goal = applied(ctx, filled, vec![cell.clone(), item.clone()])?;

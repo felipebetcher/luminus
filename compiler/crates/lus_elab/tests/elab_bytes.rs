@@ -20,7 +20,7 @@ const FILE: &str = "elab_bytes";
 const NAMES: &str = "\
 (Ref, Part, Access, size, align, Aligned) = std.memory;
 bytes = std.bytes;
-(Byte, Valid) = std.bytes;
+(Valid) = std.bytes;
 pub extern fill: function (n: Nat, at: Ref(Array(Byte, n)), cells: 0 Array(Byte, n),
                            access: Access(at, cells))
     -> (values: 0 Array(Byte, n), access: Access(at, values));

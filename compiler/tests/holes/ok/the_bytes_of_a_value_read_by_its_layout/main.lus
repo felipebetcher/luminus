@@ -1,0 +1,28 @@
+// `to_bytes(value)` is the bytes of `value` by the layout of its type
+// (lang.md 3.5). The checker reads a call of it as it is written: at the type
+// of `value` the bytes are `Valid` whole, and at another type they are read
+// byte by byte. A constructor written out has the bytes of its number as its
+// tag. The bytes of a value in hand are those of that value.
+
+bytes = std.bytes;
+(Ref, Part) = std.memory;
+
+Padded = type {
+    Padded(low: u8, high: u64, next: Ref(u64)),
+};
+
+Two = type {
+    A(x: u8),
+    B(y: u16),
+};
+
+own = function (item: Padded) -> bytes.Valid(Padded, bytes.to_bytes(item)) { _ };
+
+two_numbers = function (low: u8, high: u8)
+    -> bytes.Valid(u16, bytes.to_bytes((low, high), T = (low: u8, high: u8))) { _ };
+
+an_address = function (at: Ref(u64)) -> bytes.Valid(Ref(u64), bytes.to_bytes(at)) { _ };
+
+a_constructor = function (y: u16) -> bytes.Valid(Two, bytes.to_bytes(.B(y), T = Two)) { _ };
+
+kept = function (item: Padded, p: Part) -> bytes.Kept(Padded, bytes.to_bytes(item), p) { _ };

@@ -523,7 +523,7 @@ pub struct Builtins {
     /// `align` of `memory.lus`, the alignment of a type in bytes
     /// (`lang.md` 2.10).
     pub align: Option<GlobalId>,
-    /// `Byte` of `bytes.lus`, one byte (`lang.md` 2.10).
+    /// `Byte` of the prelude, one byte (`lang.md` 2.10).
     pub byte: Option<GlobalId>,
     /// `Unaligned` of `bytes.lus`: a type at alignment 1 (`lang.md`
     /// section 5).
@@ -666,6 +666,9 @@ pub struct Builtins {
     pub byte_number: Option<GlobalId>,
     /// `piece` of `bytes.lus`, one byte of an address.
     pub byte_piece: Option<GlobalId>,
+    /// `integer_bytes` of `bytes.lus`, the bytes of an integer: what `rep`
+    /// gives of one.
+    pub integer_bytes: Option<GlobalId>,
     /// `as_bytes` of `bytes.lus`, the move from the access to a cell to the
     /// access to its bytes (`lang.md` 4.6).
     pub as_bytes: Option<GlobalId>,

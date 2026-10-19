@@ -1,0 +1,12 @@
+// The bytes of a value of a type with a tag are known where the value is a
+// constructor. `item` is none written out, so its tag has no known bytes, and
+// an array of numbers asks each byte full (lang.md 3.5).
+
+bytes = std.bytes;
+
+Two = type {
+    A(x: u8),
+    B(y: u16),
+};
+
+numbers = function (item: Two) -> bytes.Valid(Array(u8, 16), bytes.to_bytes(item)) { _ };   //~ ERROR LUS3005

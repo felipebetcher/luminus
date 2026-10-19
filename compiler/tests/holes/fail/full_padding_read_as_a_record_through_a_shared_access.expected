@@ -1,7 +1,7 @@
 error[LUS3005]: `Valid` or `Kept` fails: these bytes are not the bytes of the value of `Padded` they make, and the cell keeps them: byte 1 is full, and it is padding: the value has no byte there, and below part 1 another holder keeps the bytes
-  --> compiler/tests/holes/fail/full_padding_read_as_a_record_through_a_shared_access/main.lus:21:14
+  --> compiler/tests/holes/fail/full_padding_read_as_a_record_through_a_shared_access/main.lus:20:14
    |
-21 |     (cell) = bytes.as_value(raw, T = Padded, part = p, aligned = aligned, access = access);   //~ ERROR LUS3005
+20 |     (cell) = bytes.as_value(raw, T = Padded, part = p, aligned = aligned, access = access);   //~ ERROR LUS3005
    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = type: Padded
    = bytes: replicate(16, number(n = 0))

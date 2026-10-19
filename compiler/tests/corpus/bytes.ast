@@ -17,10 +17,6 @@
   (path
     (name std)
     memory))
-(extern (pub) Byte
-  (type
-    (mark *
-      (type))))
 (extern (pub) number
   (type
     (function
@@ -74,48 +70,1063 @@
                     (name n))))))
           (arg
             (name n)))))))
-(extern (pub) to_bytes
+(extern (pub) low_byte
+  (type
+    (mark 0
+      (function
+        (binder n
+          (type
+            (name Nat)))
+        (result
+          (name u8))))))
+(extern (pub) nat_low_byte
   (type
     (function
-      (binder T
+      (binder n
         (type
-          (type)))
-      (binder item
-        (type
-          (name T)))
+          (name Nat)))
       (result
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name nat)
+              (arg
+                (call
+                  (name low_byte)
+                  (arg
+                    (name n))))))
+          (arg
+            (call
+              (name rem)
+              (arg
+                (name n))
+              (arg
+                (number 256)))))))))
+(def (pub) digits
+  (function
+    (binder n
+      (type
+        (name Nat)))
+    (binder count
+      (type
+        (name Nat)))
+    (result
+      (call
+        (name List)
+        (arg
+          (name Byte))))
+    (body
+      (block
+        (tail
+          (match
+            (name count)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (ctor Nil))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name rest))))
+              (block
+                (tail
+                  (call
+                    (ctor Cons)
+                    (arg
+                      (call
+                        (name number)
+                        (arg n
+                          (call
+                            (name low_byte)
+                            (arg
+                              (name n))))))
+                    (arg
+                      (call
+                        (self_fn)
+                        (arg
+                          (call
+                            (name div)
+                            (arg
+                              (name n))
+                            (arg
+                              (number 256))))
+                        (arg
+                          (name rest))))))))))))))
+(def (pub) integer_bytes
+  (function
+    (binder sign
+      (type
+        (name Sign)))
+    (binder width
+      (type
+        (name Width)))
+    (binder x
+      (type
+        (call
+          (name Integer)
+          (arg
+            (name sign))
+          (arg
+            (name width)))))
+    (result
+      (call
+        (name List)
+        (arg
+          (name Byte))))
+    (body
+      (block
+        (tail
+          (call
+            (name digits)
+            (arg
+              (call
+                (name pattern)
+                (arg
+                  (name x))))
+            (arg
+              (call
+                (name div)
+                (arg
+                  (call
+                    (name bits)
+                    (arg
+                      (name width))))
+                (arg
+                  (number 8))))))))))
+(def (pub) fit
+  (function
+    (binder count
+      (type
+        (name Nat)))
+    (binder bytes
+      (type
         (call
           (name List)
           (arg
             (call
               (name Content)
               (arg
-                (name Byte)))))))))
-(extern (pub) bytes_len
-  (type
-    (function
-      (binder T
-        (type
-          (type)))
-      (binder item
-        (type
-          (name T)))
-      (result
+                (name Byte)))))))
+    (result
+      (call
+        (name List)
+        (arg
+          (call
+            (name Content)
+            (arg
+              (name Byte))))))
+    (body
+      (block
+        (tail
+          (match
+            (name count)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (ctor Nil))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name rest))))
+              (block
+                (tail
+                  (match
+                    (name bytes)
+                    (branch
+                      (ctor Nil)
+                      (block
+                        (tail
+                          (call
+                            (ctor Cons)
+                            (arg
+                              (ctor Uninit))
+                            (arg
+                              (call
+                                (self_fn)
+                                (arg
+                                  (name rest))
+                                (arg
+                                  (ctor Nil))))))))
+                    (branch
+                      (ctor Cons
+                        (fields
+                          (field_pat
+                            (name byte))
+                          (field_pat
+                            (name tail))))
+                      (block
+                        (tail
+                          (call
+                            (ctor Cons)
+                            (arg
+                              (name byte))
+                            (arg
+                              (call
+                                (self_fn)
+                                (arg
+                                  (name rest))
+                                (arg
+                                  (name tail))))))))))))))))))
+(def (pub) fit_len
+  (function
+    (binder count
+      (type
+        (name Nat)))
+    (binder bytes
+      (type
         (call
-          (name Eq)
+          (name List)
           (arg
             (call
-              (name length)
+              (name Content)
+              (arg
+                (name Byte)))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name length)
+            (arg
+              (call
+                (name fit)
+                (arg
+                  (name count))
+                (arg
+                  (name bytes))))))
+        (arg
+          (name count))))
+    (body
+      (block
+        (tail
+          (match
+            (name count)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name rest))))
+              (block
+                (tail
+                  (match
+                    (name bytes)
+                    (branch
+                      (ctor Nil)
+                      (block
+                        (tail
+                          (call
+                            (name cong)
+                            (arg
+                              (lambda
+                                (field_pat
+                                  (name n))
+                                (body
+                                  (block
+                                    (tail
+                                      (call
+                                        (ctor Succ)
+                                        (arg
+                                          (name n))))))))
+                            (arg
+                              (call
+                                (self_fn)
+                                (arg
+                                  (ctor Nil))
+                                (arg count
+                                  (name rest))))))))
+                    (branch
+                      (ctor Cons
+                        (fields
+                          (field_pat
+                            (wildcard))
+                          (field_pat
+                            (name tail))))
+                      (block
+                        (tail
+                          (call
+                            (name cong)
+                            (arg
+                              (lambda
+                                (field_pat
+                                  (name n))
+                                (body
+                                  (block
+                                    (tail
+                                      (call
+                                        (ctor Succ)
+                                        (arg
+                                          (name n))))))))
+                            (arg
+                              (call
+                                (self_fn)
+                                (arg
+                                  (name tail))
+                                (arg count
+                                  (name rest))))))))))))))))))
+(def (pub) cells_bytes
+  (function
+    (binder T
+      (type
+        (type)))
+    (binder bytes
+      (type
+        (function
+          (binder item
+            (type
+              (name T)))
+          (result
+            (call
+              (name List)
               (arg
                 (call
-                  (name to_bytes)
+                  (name Content)
                   (arg
-                    (name item))))))
+                    (name Byte)))))))))
+    (binder size
+      (type
+        (name Nat)))
+    (binder cells
+      (type
+        (call
+          (name List)
           (arg
             (call
-              (name size)
+              (name Content)
               (arg
-                (name T)))))))))
+                (name T)))))))
+    (result
+      (call
+        (name List)
+        (arg
+          (call
+            (name Content)
+            (arg
+              (name Byte))))))
+    (body
+      (block
+        (tail
+          (match
+            (name cells)
+            (branch
+              (ctor Nil)
+              (block
+                (tail
+                  (ctor Nil))))
+            (branch
+              (ctor Cons
+                (fields
+                  (field_pat
+                    (name cell))
+                  (field_pat
+                    (name rest))))
+              (block
+                (tail
+                  (match
+                    (name cell)
+                    (branch
+                      (ctor Uninit)
+                      (block
+                        (tail
+                          (call
+                            (name append)
+                            (arg
+                              (call
+                                (name replicate)
+                                (arg
+                                  (name size))
+                                (arg
+                                  (ctor Uninit))))
+                            (arg
+                              (call
+                                (self_fn)
+                                (arg
+                                  (name bytes))
+                                (arg
+                                  (name size))
+                                (arg
+                                  (name rest))))))))
+                    (branch
+                      (ctor Init
+                        (fields
+                          (field_pat
+                            (name item))))
+                      (block
+                        (tail
+                          (call
+                            (name append)
+                            (arg
+                              (call
+                                (name bytes)
+                                (arg
+                                  (name item))))
+                            (arg
+                              (call
+                                (self_fn)
+                                (arg
+                                  (name bytes))
+                                (arg
+                                  (name size))
+                                (arg
+                                  (name rest))))))))))))))))))
+(def (pub) choice
+  (function
+    (binder layout
+      (type
+        (name Layout)))
+    (binder value
+      (type
+        (call
+          (name Rep)
+          (arg
+            (name layout)))))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (match
+            (name layout)
+            (branch
+              (ctor Scalar
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (number 0))))
+            (branch
+              (ctor Array
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (number 0))))
+            (branch
+              (ctor Unaligned
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (number 0))))
+            (branch
+              (ctor Record
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (number 0))))
+            (branch
+              (ctor Field
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (number 0))))
+            (branch
+              (ctor Erased
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (number 0))))
+            (branch
+              (ctor End)
+              (block
+                (tail
+                  (number 0))))
+            (branch
+              (ctor Tagged
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (number 0))))
+            (branch
+              (ctor Untagged
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (number 0))))
+            (branch
+              (ctor Choice
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (name rest))))
+              (block
+                (tail
+                  (match
+                    (name value)
+                    (branch
+                      (ctor Ok)
+                      (block
+                        (tail
+                          (number 0))))
+                    (branch
+                      (ctor Error
+                        (fields
+                          (field_pat reason
+                            (name other))))
+                      (block
+                        (tail
+                          (call
+                            (ctor Succ)
+                            (arg
+                              (call
+                                (self_fn)
+                                (arg
+                                  (name rest))
+                                (arg
+                                  (name other))))))))))))
+            (branch
+              (ctor Last
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (number 0))))
+            (branch
+              (ctor OneWord
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (number 0))))))))))
+(def (pub) serialize
+  (function
+    (binder layout
+      (type
+        (name Layout)))
+    (binder value
+      (type
+        (call
+          (name Rep)
+          (arg
+            (name layout)))))
+    (binder at
+      (type
+        (name Nat)))
+    (result
+      (call
+        (name List)
+        (arg
+          (call
+            (name Content)
+            (arg
+              (name Byte))))))
+    (body
+      (block
+        (tail
+          (match
+            (name layout)
+            (branch
+              (ctor Scalar
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (name size))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (call
+                    (name fit)
+                    (arg
+                      (name size))
+                    (arg
+                      (call
+                        (name contents)
+                        (arg
+                          (name value))))))))
+            (branch
+              (ctor Array
+                (fields
+                  (field_pat
+                    (name element))
+                  (field_pat
+                    (name count))))
+              (block
+                (tail
+                  (call
+                    (name fit)
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (name count))
+                        (arg
+                          (call
+                            (name size_of)
+                            (arg
+                              (name element))))))
+                    (arg
+                      (call
+                        (name cells_bytes)
+                        (arg
+                          (lambda
+                            (field_pat
+                              (name item))
+                            (body
+                              (block
+                                (tail
+                                  (call
+                                    (self_fn)
+                                    (arg
+                                      (name element))
+                                    (arg
+                                      (name item))
+                                    (arg
+                                      (number 0))))))))
+                        (arg
+                          (call
+                            (name size_of)
+                            (arg
+                              (name element))))
+                        (arg
+                          (name value))))))))
+            (branch
+              (ctor Unaligned
+                (fields
+                  (field_pat
+                    (name inner))))
+              (block
+                (tail
+                  (call
+                    (name fit)
+                    (arg
+                      (call
+                        (name size_of)
+                        (arg
+                          (name inner))))
+                    (arg
+                      (call
+                        (self_fn)
+                        (arg
+                          (name inner))
+                        (arg
+                          (name value))
+                        (arg
+                          (number 0))))))))
+            (branch
+              (ctor Record
+                (fields
+                  (field_pat
+                    (name fields))
+                  (field_pat
+                    (name size))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (call
+                    (name fit)
+                    (arg
+                      (name size))
+                    (arg
+                      (call
+                        (self_fn)
+                        (arg
+                          (name fields))
+                        (arg
+                          (name value))
+                        (arg
+                          (number 0))))))))
+            (branch
+              (ctor Field
+                (fields
+                  (field_pat
+                    (name offset))
+                  (field_pat
+                    (name layout))
+                  (field_pat
+                    (name rest))))
+              (block
+                (tail
+                  (call
+                    (name append)
+                    (arg
+                      (call
+                        (name replicate)
+                        (arg
+                          (call
+                            (name sub)
+                            (arg
+                              (name offset))
+                            (arg
+                              (name at))))
+                        (arg
+                          (ctor Uninit))))
+                    (arg
+                      (call
+                        (name append)
+                        (arg
+                          (call
+                            (self_fn)
+                            (arg
+                              (name layout))
+                            (arg
+                              (path
+                                (name value)
+                                head))
+                            (arg
+                              (number 0))))
+                        (arg
+                          (call
+                            (self_fn)
+                            (arg
+                              (name rest))
+                            (arg
+                              (path
+                                (name value)
+                                tail))
+                            (arg
+                              (call
+                                (name add)
+                                (arg
+                                  (name offset))
+                                (arg
+                                  (call
+                                    (name size_of)
+                                    (arg
+                                      (name layout))))))))))))))
+            (branch
+              (ctor Erased
+                (fields
+                  (field_pat
+                    (name rest))))
+              (block
+                (tail
+                  (call
+                    (self_fn)
+                    (arg
+                      (name rest))
+                    (arg
+                      (name value))
+                    (arg
+                      (name at))))))
+            (branch
+              (ctor End)
+              (block
+                (tail
+                  (ctor Nil))))
+            (branch
+              (ctor Tagged
+                (fields
+                  (field_pat
+                    (name ctors))
+                  (field_pat
+                    (name start))
+                  (field_pat
+                    (name size))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (call
+                    (name fit)
+                    (arg
+                      (name size))
+                    (arg
+                      (call
+                        (name append)
+                        (arg
+                          (call
+                            (name fit)
+                            (arg
+                              (name start))
+                            (arg
+                              (call
+                                (name contents)
+                                (arg
+                                  (call
+                                    (name digits)
+                                    (arg
+                                      (call
+                                        (name choice)
+                                        (arg
+                                          (name ctors))
+                                        (arg
+                                          (name value))))
+                                    (arg
+                                      (number 8))))))))
+                        (arg
+                          (call
+                            (self_fn)
+                            (arg
+                              (name ctors))
+                            (arg
+                              (name value))
+                            (arg
+                              (number 0))))))))))
+            (branch
+              (ctor Untagged
+                (fields
+                  (field_pat
+                    (name ctors))
+                  (field_pat
+                    (name size))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (call
+                    (name fit)
+                    (arg
+                      (name size))
+                    (arg
+                      (call
+                        (self_fn)
+                        (arg
+                          (name ctors))
+                        (arg
+                          (name value))
+                        (arg
+                          (number 0))))))))
+            (branch
+              (ctor Choice
+                (fields
+                  (field_pat
+                    (name record))
+                  (field_pat
+                    (name rest))))
+              (block
+                (tail
+                  (match
+                    (name value)
+                    (branch
+                      (ctor Ok
+                        (fields
+                          (field_pat value
+                            (name this))))
+                      (block
+                        (tail
+                          (call
+                            (self_fn)
+                            (arg
+                              (name record))
+                            (arg
+                              (name this))
+                            (arg
+                              (number 0))))))
+                    (branch
+                      (ctor Error
+                        (fields
+                          (field_pat reason
+                            (name other))))
+                      (block
+                        (tail
+                          (call
+                            (self_fn)
+                            (arg
+                              (name rest))
+                            (arg
+                              (name other))
+                            (arg
+                              (number 0))))))))))
+            (branch
+              (ctor Last
+                (fields
+                  (field_pat
+                    (name record))))
+              (block
+                (tail
+                  (call
+                    (self_fn)
+                    (arg
+                      (name record))
+                    (arg
+                      (name value))
+                    (arg
+                      (number 0))))))
+            (branch
+              (ctor OneWord
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (name held))))
+              (block
+                (tail
+                  (match
+                    (name value)
+                    (branch
+                      (ctor None)
+                      (block
+                        (tail
+                          (call
+                            (name replicate)
+                            (arg
+                              (number 8))
+                            (arg
+                              (call
+                                (ctor Init)
+                                (arg
+                                  (call
+                                    (name number)
+                                    (arg n
+                                      (number 0))))))))))
+                    (branch
+                      (ctor Some
+                        (fields
+                          (field_pat value
+                            (name this))))
+                      (block
+                        (tail
+                          (call
+                            (name fit)
+                            (arg
+                              (number 8))
+                            (arg
+                              (call
+                                (self_fn)
+                                (arg
+                                  (name held))
+                                (arg
+                                  (name this))
+                                (arg
+                                  (number 0))))))))))))))))))
+(def (pub) to_bytes
+  (function
+    (binder T
+      (type
+        (type)))
+    (binder item
+      (type
+        (name T)))
+    (result
+      (call
+        (name List)
+        (arg
+          (call
+            (name Content)
+            (arg
+              (name Byte))))))
+    (body
+      (block
+        (tail
+          (call
+            (name fit)
+            (arg
+              (call
+                (name size)
+                (arg
+                  (name T))))
+            (arg
+              (call
+                (name serialize)
+                (arg
+                  (call
+                    (name layout)
+                    (arg
+                      (name T))))
+                (arg
+                  (call
+                    (name rep)
+                    (arg
+                      (name item))))
+                (arg
+                  (number 0))))))))))
+(def (pub) bytes_len
+  (function
+    (binder T
+      (type
+        (type)))
+    (binder item
+      (type
+        (name T)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name length)
+            (arg
+              (call
+                (name to_bytes)
+                (arg
+                  (name item))))))
+        (arg
+          (call
+            (name size)
+            (arg
+              (name T))))))
+    (body
+      (block
+        (tail
+          (call
+            (name fit_len)
+            (arg
+              (call
+                (name serialize)
+                (arg
+                  (call
+                    (name layout)
+                    (arg
+                      (name T))))
+                (arg
+                  (call
+                    (name rep)
+                    (arg
+                      (name item))))
+                (arg
+                  (number 0))))
+            (arg count
+              (call
+                (name size)
+                (arg
+                  (name T))))))))))
 (def (pub) content_bytes
   (mark 0
     (function

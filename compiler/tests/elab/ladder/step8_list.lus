@@ -1053,6 +1053,15 @@ pub drop_past = function (T: Type, list: List(T), n: Nat, item: T, past: Le(leng
 // two differ (lang.md 2.10, section 5). size and align of memory.lus are its
 // numbers. A layout is specification: nothing of it runs.
 
+// One byte of memory, a declared type of the backend's table, as u8 is. It is
+// a value in the program: it is read, written, copied and forgotten as any
+// value of class `*` is. What it is differs from a u8: a Byte is a number, or
+// one byte of an address. There is no arithmetic on a Byte. A byte that
+// nothing defined is no Byte: it is the content .Uninit of its cell, as for
+// every cell, and it is not read. So the bytes of memory are a list of
+// contents, a List(Content(Byte)). bytes.lus makes and reads them.
+pub extern Byte: * Type;
+
 // What the bits of a scalar are: an integer, of a sign; a byte; an address, of
 // a Ref or of a Thread; a code address, of a function that runs.
 pub Scalar = 0 type {
@@ -1167,13 +1176,13 @@ pub Content = 0 type (T: Type) {
 // Filled(value) says that every cell of every array in `value` is full, at
 // any depth (lang.md 3.1). It is read through the layout of T: a value seen
 // through it is the contents of the cells of an array, the fields of a record,
-// or which constructor of several it is. A scalar holds no cell, and nothing
-// of it is seen.
+// or which constructor of several it is. A scalar holds no cell.
 
-// The value of a type seen through its layout (lang.md 2.10).
+// The value of a type seen through its layout (lang.md 2.10). A scalar is
+// seen as its bytes.
 pub Rep = function (layout: Layout) -> Type {
     match layout {
-        .Scalar(_, _, _) { Unit }
+        .Scalar(_, _, _) { List(Byte) }
         .Array(element, _) { List(Content(self(element))) }
         .Unaligned(inner) { self(inner) }
         .Record(fields, _, _) { self(fields) }
@@ -1189,11 +1198,38 @@ pub Rep = function (layout: Layout) -> Type {
 };
 
 // `value` seen through the layout of its type. It is declared with no body:
-// the checker computes it where the layout of T computes, at a scalar and a
-// record whatever the value is, at an array as `rep_cells` of its cells, and
-// at a type of several constructors where the value is one of them (lang.md
-// 2.10).
+// the checker computes it where the layout of T computes, at an integer, a
+// Byte and a Ref whatever the value is, at a record whatever the value is, at
+// an array as `rep_cells` of its cells, and at a type of several constructors
+// where the value is one of them (lang.md 2.10).
 pub extern rep: 0 function (T: Type, value: T) -> Rep(layout(T));
+
+// The value of T that a view is. It is declared with no body, and the
+// checker computes no call of it: what is known of it is `unrep_rep`.
+pub extern unrep: 0 function (T: Type, r: Rep(layout(T))) -> T;
+
+// No field of the layout is erased, at any depth.
+pub NoErased = function (layout: Layout) -> 0 Type {
+    match layout {
+        .Scalar(_, _, _) { Unit }
+        .Array(element, _) { self(element) }
+        .Unaligned(inner) { self(inner) }
+        .Record(fields, _, _) { self(fields) }
+        .Field(_, layout, rest) { (head: self(layout), tail: self(rest)) }
+        .Erased(_) { Empty }
+        .End { Unit }
+        .Tagged(ctors, _, _, _) { self(ctors) }
+        .Untagged(ctors, _, _) { self(ctors) }
+        .Choice(record, rest) { (head: self(record), tail: self(rest)) }
+        .Last(record) { self(record) }
+        .OneWord(_, _, held) { self(held) }
+    }
+};
+
+// A view gives back the value it was taken of, where the layout keeps every
+// field: a field held at `0` or tracked is no part of the view.
+pub extern unrep_rep: function (T: Type, value: T, whole: NoErased(layout(T)))
+    -> Eq(unrep(rep(value), T = T), value);
 
 // The contents of the cells of an array, each value seen through the layout
 // of the element.

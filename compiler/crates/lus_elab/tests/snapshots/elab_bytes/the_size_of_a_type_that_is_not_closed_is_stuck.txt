@@ -1,10 +1,10 @@
-error[LUS2001]: type mismatch: expected `memory.Ref(Array(bytes.Byte, 8))`, found `memory.Ref(Array(bytes.Byte, memory.size(T)))`
+error[LUS2001]: type mismatch: expected `memory.Ref(Array(Byte, 8))`, found `memory.Ref(Array(Byte, memory.size(T)))`
   --> main.lus:14:30
    |
 14 |     -> Ref(Array(Byte, 8)) { at };
    |                              ^^
-   = expected: memory.Ref(Array(bytes.Byte, 8))
-   = found: memory.Ref(Array(bytes.Byte, memory.size(T)))
+   = expected: memory.Ref(Array(Byte, 8))
+   = found: memory.Ref(Array(Byte, memory.size(T)))
    = difference: at = argument 0, argument 1, expected = 8, found = match layout(T) { Scalar(_, size, _'1) with (_'2: 0 Eq(layout(T), Scalar(_, size, _'1))) => size, Array(element, count) with (_: 0 Eq(layout(T), Array(element, count))) => mul(count, size_of(element)), Unaligned(inner) with (_: 0 Eq(layout(T), Unaligned(inner))) => size_of(inner), Record(_, size, _'1) with (_'2: 0 Eq(layout(T), Record(_, size, _'1))) => size, Field(_, _'1, _'2) with (_'3: 0 Eq(layout(T), Field(_, _'1, _'2))) => 0, Erased(_) with (_'1: 0 Eq(layout(T), Erased(_))) => 0, End with (_: 0 Eq(layout(T), End)) => 0, Tagged(_, _'1, size, _'2) with (_'3: 0 Eq(layout(T), Tagged(_, _'1, size, _'2))) => size, Untagged(_, size, _'1) with (_'2: 0 Eq(layout(T), Untagged(_, size, _'1))) => size, Choice(_, _'1) with (_'2: 0 Eq(layout(T), Choice(_, _'1))) => 0, Last(_) with (_'1: 0 Eq(layout(T), Last(_))) => 0, OneWord(_, _'1, _'2) with (_'3: 0 Eq(layout(T), OneWord(_, _'1, _'2))) => 8, }
 note: the equation section 3.4 could not prove: `Eq(size(T), 8)`
   --> main.lus:14:30

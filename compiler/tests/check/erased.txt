@@ -90,6 +90,7 @@ std/prelude.lus
   drop_replicate: erased
   take_past: erased
   drop_past: erased
+  Byte: not erased
   Scalar: erased
   Layout: erased
   layout: erased
@@ -100,6 +101,9 @@ std/prelude.lus
   Content: erased
   Rep: erased
   rep: erased
+  unrep: erased
+  NoErased: erased
+  unrep_rep: erased
   rep_cells: erased
   AllFull: erased
   OnSide: erased

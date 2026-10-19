@@ -1,0 +1,15 @@
+hole compiler/tests/holes/ok/the_bytes_of_a_value_read_by_its_layout/main.lus:19:78
+  goal Valid(Padded, to_bytes(item))
+  decided
+hole compiler/tests/holes/ok/the_bytes_of_a_value_read_by_its_layout/main.lus:22:81
+  goal Valid(u16, to_bytes((low, high)))
+  decided
+hole compiler/tests/holes/ok/the_bytes_of_a_value_read_by_its_layout/main.lus:24:85
+  goal Valid(Ref(u64), to_bytes(at))
+  decided
+hole compiler/tests/holes/ok/the_bytes_of_a_value_read_by_its_layout/main.lus:26:89
+  goal Valid(Two, to_bytes(B(y)))
+  decided
+hole compiler/tests/holes/ok/the_bytes_of_a_value_read_by_its_layout/main.lus:28:90
+  goal Kept(Padded, to_bytes(item), p)
+  decided

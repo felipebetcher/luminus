@@ -1111,6 +1111,7 @@ impl Judge<'_> {
         let Some(to_bytes) = self.cx.signature().builtins().to_bytes else {
             return Ok(None);
         };
+        // Forcing stops at a call of `to_bytes`: it is read as it is written.
         let forced = force_at(self.cx, bytes.clone(), 0)?;
         Ok(match call_of(&forced) {
             Some((id, [of, value])) if id == to_bytes => Some((of.clone(), value.clone())),

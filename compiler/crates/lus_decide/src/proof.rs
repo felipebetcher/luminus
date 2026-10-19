@@ -500,6 +500,9 @@ pub fn computed(cx: &Cx, value: Value, rec: u32) -> Result<Value, CoreError> {
     {
         return Ok(value);
     }
+    if kept_written(cx, &value) {
+        return Ok(value);
+    }
     // A definition that calls itself twice at each step is not deep and
     // never ends, so the calls of one reading are counted too.
     let allowed = cx.work_left();
@@ -511,6 +514,14 @@ pub fn computed(cx: &Cx, value: Value, rec: u32) -> Result<Value, CoreError> {
         left => left.saturating_sub(spent),
     });
     read
+}
+
+/// Whether a glued call is read as it is written and not unfolded: a
+/// `to_bytes`, as the checker reads it everywhere (`lang.md` 3.5).
+fn kept_written(cx: &Cx, value: &Value) -> bool {
+    let to_bytes = cx.signature().builtins().to_bytes;
+    matches!(value, Value::Unfold(UnfoldHead::Global(id), _, _)
+        if to_bytes == Some(*id))
 }
 
 /// [`computed`], under the calls it is allowed.
@@ -542,6 +553,9 @@ fn computed_within(cx: &Cx, value: Value, rec: u32) -> Result<Value, CoreError> 
             Value::Unfold(UnfoldHead::Global(_), spine, _)
                 if matches!(spine.as_slice(), [Elim::App(_)]) =>
             {
+                if kept_written(cx, &next) {
+                    return Ok(next);
+                }
                 written = next.clone();
             }
             Value::Unfold(..) => {}

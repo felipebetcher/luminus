@@ -486,7 +486,7 @@ fn the_frozen_of_a_cell_is_found_in_a_field_of_a_record() {
 #[test]
 fn the_move_to_the_bytes_reads_the_fact_that_was_stated() {
     let out = run("bytes = std.bytes;\n\
-         pub keep = function (at: Ref(Array(bytes.Byte, 8)), cells: 0 Array(bytes.Byte, 8),\n\
+         pub keep = function (at: Ref(Array(Byte, 8)), cells: 0 Array(Byte, 8),\n\
          \x20                    access: Access(at, cells)) -> u64 {\n\
          \x20   pinned = memory.freeze(at);\n\
          \x20   0\n\

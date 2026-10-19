@@ -3097,7 +3097,7 @@ impl Rows {
             qualified.insert(id, format!("{module}.{short}"));
             (id, b.global(id))
         };
-        let (byte_id, byte) = scalar(&mut b, "Byte", "bytes");
+        let (byte_id, byte) = scalar(&mut b, "Byte", "prelude");
         // extern Integer: function (sign: Sign, width: Width) -> * Type; and
         // `u64` and `u8` as `machine.lus` defines them.
         let sign = b.declare_type_of("Sign", &[], &[], Some(Class::Zero));

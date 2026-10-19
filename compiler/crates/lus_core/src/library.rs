@@ -186,6 +186,7 @@ table! {
     PreludeRep: "prelude" "rep" Global => rep;
     PreludeRepOf: "prelude" "Rep" Global => rep_type;
     PreludeRepCells: "prelude" "rep_cells" Global => rep_cells;
+    PreludeByte: "prelude" "Byte" Global => byte;
     PreludeHeld: "prelude" "held" Global => held;
     PreludeFilledNoArray: "prelude" "filled_no_array" Global => filled_steps[0];
     PreludeSolidNoArray: "prelude" "solid_no_array" Global => filled_steps[1];
@@ -346,7 +347,6 @@ table! {
     MemoryExposed: "memory" "Exposed" Global;
     MemoryAligned: "memory" "Aligned" Global => aligned;
     // `bytes.lus`
-    BytesByte: "bytes" "Byte" Global => byte;
     BytesUnaligned: "bytes" "Unaligned" Global => unaligned;
     BytesPack: "bytes" "pack" Global => pack;
     BytesBytesOf: "bytes" "bytes_of" Global => bytes_of;
@@ -361,6 +361,7 @@ table! {
     BytesToBytes: "bytes" "to_bytes" Global => to_bytes;
     BytesNumber: "bytes" "number" Global => byte_number;
     BytesPiece: "bytes" "piece" Global => byte_piece;
+    BytesIntegerBytes: "bytes" "integer_bytes" Global => integer_bytes;
     BytesAsBytes: "bytes" "as_bytes" Global => as_bytes;
     BytesAsFullBytes: "bytes" "as_full_bytes" Global => as_full_bytes;
     BytesAsValue: "bytes" "as_value" Global => as_value;

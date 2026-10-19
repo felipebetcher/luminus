@@ -1910,8 +1910,12 @@ pub enum Unfolding {
     /// Stop at a glued call: see through solved metas and defined variables
     /// only.
     No,
-    /// Unfold whatever stands in the way of the head normal form.
+    /// Unfold whatever stands in the way of the head normal form, but a call
+    /// of `to_bytes`: the checker reads it as it is written (`lang.md` 3.5).
     Yes,
+    /// Unfold every glued call, `to_bytes` too: what conversion does with a
+    /// call that the other side does not share.
+    All,
 }
 
 /// The value in weak head normal form: glued values are unfolded, a solved
@@ -1949,7 +1953,10 @@ pub fn force_at_with(
                     UnfoldHead::Fix(id, _) => fix_is_waiting(cx, *id, &spine),
                     UnfoldHead::Global(_) => false,
                 };
-                if waiting || unfolding == Unfolding::No {
+                let written = unfolding == Unfolding::Yes
+                    && matches!(&head, UnfoldHead::Global(id)
+                        if cx.signature().builtins().to_bytes == Some(*id));
+                if waiting || written || unfolding == Unfolding::No {
                     return Ok(Value::Unfold(head, spine, work));
                 }
                 // A value that was unfolded once keeps its answer, so only the

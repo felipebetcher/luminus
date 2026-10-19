@@ -1,4 +1,3 @@
-extern Byte : * Type
 extern number : function (n: u8) -> Byte
 roles number(n named)
 extern piece erased : 0 function (T: Type, of: Ref(T), k: Nat) -> Byte
@@ -7,10 +6,37 @@ extern value : function (b: Byte) -> u8
 roles value(b named)
 extern value_number erased : function (n: u8) -> Eq(u8, value(number(n)), n)
 roles value_number(n implicit)
-extern to_bytes erased : function (T: Type, item: T) -> List(Content(Byte))
+extern low_byte erased : 0 function (n: Nat) -> u8
+roles low_byte(n positional)
+extern nat_low_byte : function (n: Nat) -> Eq(Nat, nat(W8, low_byte(n)), rem(n, 256))
+roles nat_low_byte(n positional)
+digits erased : function (n: Nat, count: Nat) -> List(Byte)
+roles digits(n positional, count positional)
+digits = function (n: Nat, count: Nat) { match count as _ return List(Byte) { Zero with (_: 0 Eq(Nat, count, Zero)) => Nil(Byte), Succ(rest) with (_: 0 Eq(Nat, count, Succ(rest))) => Cons(Byte, number(low_byte(n)), digits(div(n, 256), rest)), }; }
+integer_bytes erased : function (sign: Sign, width: Width, x: Integer(sign, width)) -> List(Byte)
+roles integer_bytes(sign implicit, width implicit, x positional)
+integer_bytes = function (sign: Sign, width: Width, x: Integer(sign, width)) { digits(pattern(sign, width, x), div(bits(width), 8)); }
+fit erased : function (count: Nat, bytes: List(Content(Byte))) -> List(Content(Byte))
+roles fit(count positional, bytes positional)
+fit = function (count: Nat, bytes: List(Content(Byte))) { match count as _ return List(Content(Byte)) { Zero with (_: 0 Eq(Nat, count, Zero)) => Nil(Content(Byte)), Succ(rest) with (_: 0 Eq(Nat, count, Succ(rest))) => match bytes as _'1 return List(Content(Byte)) { Nil with (_'1: 0 Eq(List(Content(Byte)), bytes, Nil(Content(Byte)))) => Cons(Content(Byte), Uninit(Byte), fit(rest, Nil(Content(Byte)))), Cons(byte, tail) with (_'1: 0 Eq(List(Content(Byte)), bytes, Cons(Content(Byte), byte, tail))) => Cons(Content(Byte), byte, fit(rest, tail)), }, }; }
+fit_len erased : function (count: Nat, bytes: List(Content(Byte))) -> Eq(Nat, length(Content(Byte), fit(count, bytes)), count)
+roles fit_len(count implicit, bytes positional)
+fit_len = function (count: Nat, bytes: List(Content(Byte))) { match count as _ return Eq(Nat, length(Content(Byte), fit(count, bytes)), count) { Zero with (_: 0 Eq(Nat, count, Zero)) => Refl(Nat, length(Content(Byte), fit(count, bytes))), Succ(rest) with (_: 0 Eq(Nat, count, Succ(rest))) => match bytes as _'1 return Eq(Nat, length(Content(Byte), fit(count, bytes)), count) { Nil with (_'1: 0 Eq(List(Content(Byte)), bytes, Nil(Content(Byte)))) => cong(Nat, Nat, function (x: Nat) { Succ(x); }, length(Content(Byte), fit(rest, Nil(Content(Byte)))), rest, fit_len(rest, Nil(Content(Byte)))), Cons(_'1, tail) with (_'2: 0 Eq(List(Content(Byte)), bytes, Cons(Content(Byte), _'1, tail))) => cong(Nat, Nat, function (x: Nat) { Succ(x); }, length(Content(Byte), fit(rest, tail)), rest, fit_len(rest, tail)), }, }; }
+cells_bytes erased : function (T: Type, bytes: function (item: T) -> List(Content(Byte)), size: Nat, cells: List(Content(T))) -> List(Content(Byte))
+roles cells_bytes(T implicit, bytes positional, size positional, cells positional)
+cells_bytes = function (T: Type, bytes: function (item: T) -> List(Content(Byte)), size: Nat, cells: List(Content(T))) { match cells as _ return List(Content(Byte)) { Nil with (_: 0 Eq(List(Content(T)), cells, Nil(Content(T)))) => Nil(Content(Byte)), Cons(cell, rest) with (_: 0 Eq(List(Content(T)), cells, Cons(Content(T), cell, rest))) => match cell as _'1 return List(Content(Byte)) { Uninit with (_'1: 0 Eq(Content(T), cell, Uninit(T))) => append(Content(Byte), replicate(Content(Byte), size, Uninit(Byte)), cells_bytes(T, bytes, size, rest)), Init(item) with (_'1: 0 Eq(Content(T), cell, Init(T, item))) => append(Content(Byte), bytes(item), cells_bytes(T, bytes, size, rest)), }, }; }
+choice erased : function (layout: Layout, value: Rep(layout)) -> Nat
+roles choice(layout positional, value positional)
+choice = function (layout: Layout, value: Rep(layout)) { match layout as _ return Nat { Scalar(_, _'1, _'2) with (_'3: 0 Eq(Layout, layout, Scalar(_, _'1, _'2))) => 0, Array(_, _'1) with (_'2: 0 Eq(Layout, layout, Array(_, _'1))) => 0, Unaligned(_) with (_'1: 0 Eq(Layout, layout, Unaligned(_))) => 0, Record(_, _'1, _'2) with (_'3: 0 Eq(Layout, layout, Record(_, _'1, _'2))) => 0, Field(_, _'1, _'2) with (_'3: 0 Eq(Layout, layout, Field(_, _'1, _'2))) => 0, Erased(_) with (_'1: 0 Eq(Layout, layout, Erased(_))) => 0, End with (_: 0 Eq(Layout, layout, End)) => 0, Tagged(_, _'1, _'2, _'3) with (_'4: 0 Eq(Layout, layout, Tagged(_, _'1, _'2, _'3))) => 0, Untagged(_, _'1, _'2) with (_'3: 0 Eq(Layout, layout, Untagged(_, _'1, _'2))) => 0, Choice(_, rest) with (_'1: 0 Eq(Layout, layout, Choice(_, rest))) => match value as _'2 return Nat { Ok(value.value) with (_'2: 0 Eq(Rep(layout), value, Ok(Rep(_), Rep(rest), value.value))) => 0, Error(other) with (_'2: 0 Eq(Rep(layout), value, Error(Rep(_), Rep(rest), other))) => Succ(choice(rest, other)), }, Last(_) with (_'1: 0 Eq(Layout, layout, Last(_))) => 0, OneWord(_, _'1, _'2) with (_'3: 0 Eq(Layout, layout, OneWord(_, _'1, _'2))) => 0, }; }
+serialize erased : function (layout: Layout, value: Rep(layout), at: Nat) -> List(Content(Byte))
+roles serialize(layout positional, value positional, at positional)
+serialize = function (layout: Layout, value: Rep(layout), at: Nat) { match layout as _ return List(Content(Byte)) { Scalar(_, size, _'1) with (_'2: 0 Eq(Layout, layout, Scalar(_, size, _'1))) => fit(size, contents(Byte, value)), Array(element, count) with (_: 0 Eq(Layout, layout, Array(element, count))) => fit(mul(count, size_of(element)), cells_bytes(Rep(element), function (item: Rep(element)) { serialize(element, item, 0); }, size_of(element), value)), Unaligned(inner) with (_: 0 Eq(Layout, layout, Unaligned(inner))) => fit(size_of(inner), serialize(inner, value, 0)), Record(fields, size, _) with (_'1: 0 Eq(Layout, layout, Record(fields, size, _))) => fit(size, serialize(fields, value, 0)), Field(offset, layout'1, rest) with (_: 0 Eq(Layout, layout, Field(offset, layout'1, rest))) => append(Content(Byte), replicate(Content(Byte), sub(offset, at), Uninit(Byte)), append(Content(Byte), serialize(layout'1, value.head, 0), serialize(rest, value.tail, add(offset, size_of(layout'1))))), Erased(rest) with (_: 0 Eq(Layout, layout, Erased(rest))) => serialize(rest, value, at), End with (_: 0 Eq(Layout, layout, End)) => Nil(Content(Byte)), Tagged(ctors, start, size, _) with (_'1: 0 Eq(Layout, layout, Tagged(ctors, start, size, _))) => fit(size, append(Content(Byte), fit(start, contents(Byte, digits(choice(ctors, value), 8))), serialize(ctors, value, 0))), Untagged(ctors, size, _) with (_'1: 0 Eq(Layout, layout, Untagged(ctors, size, _))) => fit(size, serialize(ctors, value, 0)), Choice(record, rest) with (_: 0 Eq(Layout, layout, Choice(record, rest))) => match value as _'1 return List(Content(Byte)) { Ok(this) with (_'1: 0 Eq(Rep(layout), value, Ok(Rep(record), Rep(rest), this))) => serialize(record, this, 0), Error(other) with (_'1: 0 Eq(Rep(layout), value, Error(Rep(record), Rep(rest), other))) => serialize(rest, other, 0), }, Last(record) with (_: 0 Eq(Layout, layout, Last(record))) => serialize(record, value, 0), OneWord(_, _'1, held) with (_'2: 0 Eq(Layout, layout, OneWord(_, _'1, held))) => match value as _'3 return List(Content(Byte)) { None with (_'3: 0 Eq(Rep(layout), value, None(Rep(held)))) => replicate(Content(Byte), 8, Init(Byte, number(0))), Some(this) with (_'3: 0 Eq(Rep(layout), value, Some(Rep(held), this))) => fit(8, serialize(held, this, 0)), }, }; }
+to_bytes erased : function (T: Type, item: T) -> List(Content(Byte))
 roles to_bytes(T implicit, item positional)
-extern bytes_len erased : function (T: Type, item: T) -> Eq(Nat, length(Content(Byte), to_bytes(T, item)), size(T))
+to_bytes = function (T: Type, item: T) { fit(size(T), serialize(layout(T), rep(T, item), 0)); }
+bytes_len erased : function (T: Type, item: T) -> Eq(Nat, length(Content(Byte), to_bytes(T, item)), size(T))
 roles bytes_len(T implicit, item positional)
+bytes_len = function (T: Type, item: T) { fit_len(size(T), serialize(layout(T), rep(T, item), 0)); }
 content_bytes erased : 0 function (T: Type, content: Content(T)) -> Array(Byte, size(T))
 roles content_bytes(T implicit, content positional)
 content_bytes = function (T: Type, content: Content(T)) { match content as _ return Array(Byte, size(T)) { Uninit with (_: 0 Eq(Content(T), content, Uninit(T))) => [Uninit(Byte); size(T)], Init(item) with (_: 0 Eq(Content(T), content, Init(T, item))) => { long: Eq(Nat, length(Content(Byte), to_bytes(T, item)), size(T)) = bytes_len(T, item); to_bytes(T, item); }, }; }

@@ -502,8 +502,8 @@ impl Conversion<'_> {
         let left_glued = matches!(left, Value::Unfold(..));
         let right_glued = matches!(right, Value::Unfold(..));
         if left_glued && right_glued {
-            let forced = force_at(self.cx, left.clone(), at.rec)?;
-            let other = force_at(self.cx, right.clone(), at.rec)?;
+            let forced = force_at_with(self.cx, left.clone(), at.rec, Unfolding::All)?;
+            let other = force_at_with(self.cx, right.clone(), at.rec, Unfolding::All)?;
             match (&forced, &other) {
                 (Value::Flex(one, _), Value::Flex(two, _)) if one == two => {
                     return self.values(at, &forced, &other);
@@ -514,10 +514,10 @@ impl Conversion<'_> {
             }
         }
         if left_glued {
-            let forced = force_at(self.cx, left.clone(), at.rec)?;
+            let forced = force_at_with(self.cx, left.clone(), at.rec, Unfolding::All)?;
             return self.values(at, &forced, right);
         }
-        let forced = force_at(self.cx, right.clone(), at.rec)?;
+        let forced = force_at_with(self.cx, right.clone(), at.rec, Unfolding::All)?;
         self.values(at, left, &forced)
     }
 
@@ -746,7 +746,7 @@ impl Conversion<'_> {
             if own.is_some() || !matches!(other, Value::Unfold(..)) {
                 continue;
             }
-            let computed = force_at(self.cx, other.clone(), at.rec)?;
+            let computed = force_at_with(self.cx, other.clone(), at.rec, Unfolding::All)?;
             let fits = match self.arity(&computed) {
                 Some(found) => found == count,
                 None => takes_arguments(&computed),

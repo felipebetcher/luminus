@@ -288,7 +288,7 @@ pub fn rep(cx: &Cx, of: &Value, value: &Value, depth: u32) -> Result<Option<Valu
         return Ok(None);
     };
     match &laid {
-        Laid::Scalar(..) => Ok(Some(reps.ctor(reps.unit, Vec::new()))),
+        Laid::Scalar(..) => scalar_bytes(cx, &forced, value),
         Laid::Array(..) | Laid::Unaligned(..) => Ok(None),
         Laid::Record(fields, _, _) => {
             let Some((types, values)) = record_fields(cx, &forced, value, depth)? else {
@@ -341,6 +341,52 @@ pub fn rep(cx: &Cx, of: &Value, value: &Value, depth: u32) -> Result<Option<Valu
             Ok(Some(reps.ctor(reps.options[1], vec![of, record])))
         }
     }
+}
+
+/// A scalar seen as its bytes (`lang.md` 2.10): `integer_bytes` of an
+/// integer, the one byte of a `Byte`, and the eight pieces of an address
+/// `Ref(T)`. Any other scalar is stuck.
+fn scalar_bytes(cx: &Cx, forced: &Value, value: &Value) -> Result<Option<Value>, CoreError> {
+    let builtins = cx.signature().builtins();
+    let Value::Rigid(Head::Global(id), spine) = forced else {
+        return Ok(None);
+    };
+    let args: &[Value] = match spine.as_slice() {
+        [Elim::App(args)] => args,
+        _ => &[],
+    };
+    let (Some(byte), Some(nil), Some(cons)) = (builtins.byte, builtins.nil, builtins.cons) else {
+        return Ok(None);
+    };
+    let byte = crate::eval::global_value(cx, byte)?;
+    let list = |bytes: Vec<Value>| {
+        let nil = Value::Ctor(nil, Rc::from([byte.clone()]));
+        bytes.into_iter().rev().fold(nil, |tail, head| {
+            Value::Ctor(cons, Rc::from([byte.clone(), head, tail]))
+        })
+    };
+    Ok(match (declared(cx, *id), args) {
+        (Some(Declared::Integer), [sign, width]) => match builtins.integer_bytes {
+            Some(bytes) => {
+                let args = vec![sign.clone(), width.clone(), value.clone()];
+                Some(Reps::defined(cx, bytes, args)?)
+            }
+            None => None,
+        },
+        (Some(Declared::Byte), []) => Some(list(vec![value.clone()])),
+        (Some(Declared::Ref), [of]) => match builtins.byte_piece {
+            Some(piece) => Some(list(
+                (0..WORD)
+                    .map(|k| {
+                        let k = Value::Nat(BigUint::from(k));
+                        Reps::global(piece, vec![of.clone(), value.clone(), k])
+                    })
+                    .collect(),
+            )),
+            None => None,
+        },
+        _ => None,
+    })
 }
 
 /// The types of some fields, each read under the fields before it, and the

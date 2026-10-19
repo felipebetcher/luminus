@@ -18,10 +18,11 @@
 //                          instruction; copy_bytes is memcpy; freeze_bytes is
 //                          a load, a `freeze` and a store (lang.md section 5)
 //   a tracked function     a move of the checker: no code
-//   an erased function     piece, to_bytes, from_bytes and the laws: named in
-//                          types and in proofs only
-//   a type                 Byte is one byte, and Unaligned(T) is T at
-//                          alignment 1; Valid has no bytes
+//   an erased function     piece, low_byte, to_bytes, from_bytes and the laws:
+//                          named in types and in proofs only
+//   a type                 Byte, of the prelude, is one byte, and
+//                          Unaligned(T) is T at alignment 1; Valid has no
+//                          bytes
 //
 // What is trusted of this is the table of layouts, the order of bytes of the
 // target, what LLVM says of `load`, `store`, `memcpy` and `freeze`, and
@@ -30,15 +31,8 @@
 (Ref, Part, Access, size, align, Aligned, address) = std.memory;
 
 // ---- A byte ----------------------------------------------------------------
-// One byte of memory, a declared type of the backend's table, as u8 is. It is
-// a value in the program: it is read, written, copied and forgotten as any
-// value of class `*` is. What it is differs from a u8: a Byte is a number, or
-// one byte of an address. There is no arithmetic on a Byte. A byte that
-// nothing defined is no Byte: it is the content .Uninit of its cell, as for
-// every cell, and it is not read. So the bytes of memory are a list of
-// contents, a List(Content(Byte)).
-
-pub extern Byte: * Type;
+// Byte, one byte of memory, is declared in prelude.lus: a scalar seen through
+// its layout is its bytes (lang.md 2.10). What makes one and reads one is here.
 
 // The byte that is the number `n`. It runs, and it is nothing at runtime.
 pub extern number: function (n: u8) -> Byte;
@@ -52,13 +46,152 @@ pub extern value: function (b: Byte) -> u8;
 
 pub extern value_number: function (n: u8) -> Eq(value(b = number(n)), n);
 
+// The lowest byte of the number `n`, a u8. It is erased: it names a byte of an
+// integer seen through its layout.
+pub extern low_byte: 0 function (n: Nat) -> u8;
+
+pub extern nat_low_byte: function (n: Nat) -> Eq(nat(low_byte(n)), rem(n, 256));
+
+// The first `count` bytes of the number `n`, the lowest first, which is the
+// order of every target the compiler has (lang.md section 0).
+pub digits = function (n: Nat, count: Nat) -> List(Byte) {
+    match count {
+        .Zero { .Nil }
+        .Succ(rest) { .Cons(number(n = low_byte(n)), self(div(n, 256), rest)) }
+    }
+};
+
+// The bytes of an integer: those of its pattern, one for each 8 bits of its
+// width. It is what `rep` gives of an integer.
+pub integer_bytes = function (sign: Sign, width: Width, x: Integer(sign, width)) -> List(Byte) {
+    digits(pattern(x), div(bits(width), 8))
+};
+
 // ---- The bytes of a value --------------------------------------------------
 
-// The bytes that a value is: a list of size(T) contents of Byte, with .Uninit
-// for each byte of padding. It is always there.
-pub extern to_bytes: function (T: Type, item: T) -> List(Content(Byte));
+// `count` contents: `bytes` cut there, or with .Uninit past their end.
+pub fit = function (count: Nat, bytes: List(Content(Byte))) -> List(Content(Byte)) {
+    match count {
+        .Zero { .Nil }
+        .Succ(rest) {
+            match bytes {
+                .Nil { .Cons(.Uninit, self(rest, .Nil)) }
+                .Cons(byte, tail) { .Cons(byte, self(rest, tail)) }
+            }
+        }
+    }
+};
 
-pub extern bytes_len: function (T: Type, item: T) -> Eq(length(to_bytes(item)), size(T));
+pub fit_len = function (count: Nat, bytes: List(Content(Byte)))
+    -> Eq(length(fit(count, bytes)), count) {
+    match count {
+        .Zero { .Refl }
+        .Succ(rest) {
+            match bytes {
+                .Nil { cong(function (n) { .Succ(n) }, self(.Nil, count = rest)) }
+                .Cons(_, tail) { cong(function (n) { .Succ(n) }, self(tail, count = rest)) }
+            }
+        }
+    }
+};
+
+// The bytes of the cells of an array: those of each value, and `size` bytes
+// .Uninit for an empty cell.
+pub cells_bytes = function (
+    T: Type,
+    bytes: function (item: T) -> List(Content(Byte)),
+    size: Nat,
+    cells: List(Content(T)),
+) -> List(Content(Byte)) {
+    match cells {
+        .Nil { .Nil }
+        .Cons(cell, rest) {
+            match cell {
+                .Uninit { append(replicate(size, .Uninit), self(bytes, size, rest)) }
+                .Init(item) { append(bytes(item), self(bytes, size, rest)) }
+            }
+        }
+    }
+};
+
+// The place of the constructor that a value seen through a chain of
+// constructors is, from 0: the number its tag holds.
+pub choice = function (layout: Layout, value: Rep(layout)) -> Nat {
+    match layout {
+        .Scalar(_, _, _) { 0 }
+        .Array(_, _) { 0 }
+        .Unaligned(_) { 0 }
+        .Record(_, _, _) { 0 }
+        .Field(_, _, _) { 0 }
+        .Erased(_) { 0 }
+        .End { 0 }
+        .Tagged(_, _, _, _) { 0 }
+        .Untagged(_, _, _) { 0 }
+        .Choice(_, rest) {
+            match value {
+                .Ok { 0 }
+                .Error(reason = other) { .Succ(self(rest, other)) }
+            }
+        }
+        .Last(_) { 0 }
+        .OneWord(_, _, _) { 0 }
+    }
+};
+
+// The bytes of a value seen through `layout` (lang.md 3.5): those of a
+// scalar, .Uninit where the layout leaves a byte free, each part as many as
+// its size. A link of a chain of fields gives the bytes from the offset `at`
+// of its record to the end of its last field, and a link of a chain of
+// constructors the bytes of the record of the one the value is.
+pub serialize = function (layout: Layout, value: Rep(layout), at: Nat) -> List(Content(Byte)) {
+    match layout {
+        .Scalar(_, size, _) { fit(size, contents(value)) }
+        .Array(element, count) {
+            fit(
+                mul(count, size_of(element)),
+                cells_bytes(function (item) { self(element, item, 0) }, size_of(element), value),
+            )
+        }
+        .Unaligned(inner) { fit(size_of(inner), self(inner, value, 0)) }
+        .Record(fields, size, _) { fit(size, self(fields, value, 0)) }
+        .Field(offset, layout, rest) {
+            append(
+                replicate(sub(offset, at), .Uninit),
+                append(self(layout, value.head, 0), self(rest, value.tail, add(offset, size_of(layout)))),
+            )
+        }
+        .Erased(rest) { self(rest, value, at) }
+        .End { .Nil }
+        .Tagged(ctors, start, size, _) {
+            fit(size, append(fit(start, contents(digits(choice(ctors, value), 8))), self(ctors, value, 0)))
+        }
+        .Untagged(ctors, size, _) { fit(size, self(ctors, value, 0)) }
+        .Choice(record, rest) {
+            match value {
+                .Ok(value = this) { self(record, this, 0) }
+                .Error(reason = other) { self(rest, other, 0) }
+            }
+        }
+        .Last(record) { self(record, value, 0) }
+        .OneWord(_, _, held) {
+            match value {
+                .None { replicate(8, .Init(number(n = 0))) }
+                .Some(value = this) { fit(8, self(held, this, 0)) }
+            }
+        }
+    }
+};
+
+// The bytes that a value is: a list of size(T) contents of Byte, with .Uninit
+// for each byte of padding (lang.md 3.5). The checker reads a call of it by
+// the layout of T, as it is written: it does not unfold it.
+pub to_bytes = function (T: Type, item: T) -> List(Content(Byte)) {
+    fit(size(T), serialize(layout(T), rep(item), 0))
+};
+
+pub bytes_len = function (T: Type, item: T) -> Eq(length(to_bytes(item)), size(T)) {
+    fit_len(serialize(layout(T), rep(item), 0), count = size(T))
+};
 
 // The bytes of the content of a cell: those of its value, and size(T) bytes
 // that nothing defined where the cell is empty. It is the content of an array

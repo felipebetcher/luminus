@@ -50,9 +50,10 @@ memory and of proof that are built into it:
 Everything else about memory is an `extern`. What is trusted of bytes is
 `layout` of the prelude, the layout of a type as data, which the checker
 computes by section 5 and the backend compares with its own, and `rep`, a
-value seen through it (2.10, 5); `held`, that a value in hand is filled
-(2.10, 3.1); the order of bytes; what LLVM says of `load`, `store`, `memcpy` and `freeze`; and
-IEEE-754 (2.10).
+value seen through it, with its law `unrep_rep` (2.10, 5); `low_byte` of
+`bytes.lus`, the lowest byte of a number (3.5); `held`, that a value in hand
+is filled (2.10, 3.1); the order of bytes; what LLVM says of `load`,
+`store`, `memcpy` and `freeze`; and IEEE-754 (2.10).
 
 A search that only proposes, such as the one that finds a certificate, an
 equality proof or a token, is not trusted: what it proposes is checked.
@@ -2876,13 +2877,30 @@ chain of its fields with bytes, `(head, tail)` to `Unit`, and of a type of
 several constructors which one it is: `.Error` past each record before it,
 then `.Ok` of its record, but at the last, whose record stands alone; of a
 one-word type `.Some` of the record of `full`, or `.None`. A scalar holds no
-cell, and nothing of it is seen: its `Rep` is `Unit`. `rep` is declared with
-no body, and is the value half of `layout`: no Luminus function takes a
-value of any `T` apart. The checker computes it where `layout(T)` computes:
-at an array as `rep_cells` of its cells, at an `Unaligned` on `pack(x)` as
-`rep(x)`, at a scalar as `.Unit`, at a record whatever the value is, each
-field read by projection, and at a type of several constructors where the
-value is a constructor. It is stuck everywhere else.
+cell, and is seen as its bytes: its `Rep` is `List(Byte)`, and `Byte` is
+declared in the prelude for it. `rep` is declared with no body, and is the
+value half of `layout`: no Luminus function takes a value of any `T` apart.
+The checker computes it where `layout(T)` computes: at an array as
+`rep_cells` of its cells, at an `Unaligned` on `pack(x)` as `rep(x)`, at an
+integer `x` as `bytes.integer_bytes(x)`, at a `Byte` `b` as `[b]`, at an
+address `at: Ref(U)` as `[bytes.piece(at, 0), .., bytes.piece(at, 7)]`, at a
+record whatever the value is, each field read by projection, and at a type
+of several constructors where the value is a constructor. It is stuck
+everywhere else: at a `Thread`, at a function, and where `bytes.lus` is not
+loaded, at an integer and an address.
+
+`unrep` goes back, and one law says so where the layout keeps every field:
+
+```
+pub extern unrep: 0 function (T: Type, r: Rep(layout(T))) -> T;
+pub NoErased = function (layout: Layout) -> 0 Type { .. };
+pub extern unrep_rep: function (T: Type, value: T, whole: NoErased(layout(T)))
+    -> Eq(unrep(rep(value), T = T), value);
+```
+
+`NoErased(layout)` holds where no field of the layout is `.Erased`, at any
+depth: a field held at `0` or tracked is no part of the view, so no view
+gives it back. The checker computes no call of `unrep`.
 
 **Size and alignment.** `size(T)` and `align(T)` of `memory.lus` are the
 size of `T` in bytes, padding included, and its alignment, definitions over
@@ -3019,7 +3037,9 @@ so eight below it or more, and the tag adds one. Nothing is tested when the
 program runs.
 
 **Bytes.** A value in a cell is its bytes, and raw memory is cells of `Byte`.
-`Byte` of `bytes.lus` is the type of one byte of memory:
+`Byte` of the prelude is the type of one byte of memory. It is declared in
+the prelude, since a scalar seen through its layout is its bytes, and
+`bytes.lus` makes and reads them:
 
 ```
 pub extern Byte: * Type;
@@ -5226,6 +5246,33 @@ of that type is decided by looking at `T` (LUS3005 when it fails), as
 - at `Unaligned(T)`, when they are `Valid` at `T`;
 - at a function type, never: no bytes are a code address;
 - at a type whose layout is not known, a type variable, it is not decided.
+
+**The bytes of a value.** `to_bytes` of `bytes.lus` is a definition over
+the layout of the type and the value seen through it (section 2.10):
+
+```
+pub to_bytes = function (T: Type, item: T) -> List(Content(Byte)) {
+    fit(size(T), serialize(layout(T), rep(item), 0))
+};
+pub bytes_len = function (T: Type, item: T) -> Eq(length(to_bytes(item)), size(T)) { .. };
+```
+
+`serialize(layout, value, at)` gives each part of a size as many bytes as
+its size, cut by `fit(count, bytes)`, which takes the first `count` bytes and
+puts `.Uninit` past their end. So `bytes_len` is `fit_len`, by `fit` alone.
+A scalar gives its bytes: an integer `integer_bytes(x)`, the
+bytes of its pattern, the lowest first, each `number(low_byte(..))`, where
+`low_byte(n)` is the `u8` whose number is `rem(n, 256)` (the law
+`nat_low_byte`); a `Byte` itself; an address its eight pieces. An array
+gives the bytes of each cell, and `size_of` of the element `.Uninit` for an
+empty cell. A record gives each field at its offset and `.Uninit` before it
+and after the last. A type with a tag gives the bytes of the number of the
+constructor, `digits(choice(..), 8)`, in its first word, then the record of
+that constructor at `start`, and `.Uninit` past it. A type of the one-word
+shape gives eight `number(0)`, or the record of `full`. A field that is
+erased or tracked gives nothing, as in its layout. The checker reads a call
+of `to_bytes` as it is written, by the rules below: it unfolds it only where
+conversion compares it with a term of another head, as `bytes_len` asks.
 
 `to_bytes(value)` with `value: T` is `Valid` at `T`, and `from_bytes` of it is
 `value` where `value` is filled (`Filled`, section 3.1). A value with an
@@ -8593,7 +8640,7 @@ a program named like one of them, `app.memory`, is not the library: its
 
 | File | Contents |
 |---|---|
-| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`; `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `AllFull`, `OnSide`, `OnSome`, `FilledRep`, `Full`, `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the eleven lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `update_same` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop` and `filled_update`. Every lemma has its proof. `std.prelude`, always in scope |
+| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`; `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `rep`, `unrep`, `NoErased`, `unrep_rep`, `rep_cells` (section 2.10); `Array`, `Content`, `AllFull`, `OnSide`, `OnSome`, `FilledRep`, `Full`, `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the eleven lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `update_same` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop` and `filled_update`. Every lemma has its proof. `std.prelude`, always in scope |
 | `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `nat_bound`, `int_bound_low` and `int_bound_high`, and `nat_inj` and `int_inj`, with `integer_inj`, the same at either sign, and `nonneg_inj`, both proved; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift` and `ShiftedRight`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap` (section 2.11). `std.machine`, always in scope |
 | `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write`, `set` and their forms at an index, `read_at`, `move_out_at`, `write_at`, `set_at`; `array_len`, `size`, `align`, `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Host`, `Str`, `puts`, `exit`, `abort`, `open_heap`, `close_heap` |
@@ -8606,7 +8653,7 @@ a program named like one of them, `app.memory`, is not the library: its
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
 | `atomic.lus` | `Order`, `Reads`, `Writes`; `Stamp`, `View`, `time_at`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add`, `seq_fetch_sub` (section 4.10) |
-| `bytes.lus` | `Byte`, `number`, `piece`, `value`, `value_number`; `to_bytes`, `bytes_len`, `content_bytes`, `Valid`, `Kept`, `from_bytes`, `from_to_bytes`, `Plain`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`, `freeze_bytes`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
+| `bytes.lus` | `number`, `piece`, `value`, `value_number`, `low_byte`, `nat_low_byte`, `digits`, `integer_bytes`; `fit`, `fit_len`, `cells_bytes`, `choice`, `serialize`, `to_bytes`, `bytes_len`, `content_bytes`, `Valid`, `Kept`, `from_bytes`, `from_to_bytes`, `Plain`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`, `freeze_bytes`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
 | `device.lus` | `Device`, `read`, `write`, `split_device`, `join_device` (section 4.2) |
 | `dlist.lus` | a doubly linked list of `u64`: `DList`, with `empty`, `free`, `push_front`, `pop_front`, `push_back` and `pop_back`. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the `Alloc` of every node are in a list that the header holds `tracked`, so the header is two words and a node three |
 | `mutex.lus` | a mutex over a flag and a cell. The flag is an atomic cell whose rule makes 0 `.Open` and every other value `.Held`. Its `Cell` is in an `.Atomic` invariant, with what the mutex protects, a token of some type `P`, under the view of the write of 0, while the mutex is free. `rule`, the rule of the flag; `Guarded`, what a state of the flag guards; `Inside`, the content of the invariant; `Guard`, the `Turn` of the flag with the `In` of the write that took the mutex; `make`; `lock`, a compare and exchange at `.Acquire` in a loop, which gives the `P` and the guard; `unlock`, which takes the guard and the `P`, and is a store at `.Release`; `cancel`, which takes the whole `Stake` and the whole `Seen`, and gives the access to the flag back, with what it guarded; `was_free` and `was_taken`, which take that apart by whether the flag held 0 (section 4.10) |
