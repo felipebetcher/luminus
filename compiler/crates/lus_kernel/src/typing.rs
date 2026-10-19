@@ -1175,6 +1175,9 @@ fn objective_captures(
     node: Term,
     at: Origin,
 ) -> Result<(), Refusal> {
+    if kernel.in_length_proof > 0 {
+        return Ok(());
+    }
     let mut memo = BTreeMap::new();
     let named = forms::free_indices(kernel, node, &mut memo)?;
     let mut facts: Option<Vec<Value>> = None;

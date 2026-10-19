@@ -1423,3 +1423,18 @@ field = function (T: tracked Type, x: 0 T, keeps: Keeps(T))
         vec![("bare".to_string(), Why::Subjective)],
     );
 }
+
+#[test]
+fn the_proof_of_the_length_of_a_list_given_for_an_array_captures_nothing() {
+    // `lang.md` 2.10: `append(front, back)` stands for an `Array(T, n)`,
+    // and the checker carries the proof of its length with it. That proof
+    // is the checker's decision of a goal of 3.1, which mentions `back`,
+    // and a lambda in it is no capture of the program (2.5).
+    let text = "\
+(Ref, Access, Part) = std.memory;
+pub extern glue: function (T: 1 Type, n: Nat, k: Nat, within: Le(k, n), front: 0 Array(T, k),
+    back: 0 Array(T, sub(n, k)), at: Ref(Array(T, n)), part: Part)
+    -> (access: Access(at, append(front, back), part));
+";
+    assert_eq!(kernel_says_of_own(text, &["glue"]), Vec::new());
+}
