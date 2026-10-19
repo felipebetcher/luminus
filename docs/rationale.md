@@ -1307,6 +1307,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **The kernel runs only on a run with no other error.** To report more, callers of a failed declaration are checked against the type it claims. That reads a refused declaration as if it held. The kernel has no notion of a failed declaration, and must not have one, since reading the declaration as written is exactly what it refuses. So it would add one LUS7001 per caller, beside the one error to repair. Rejected: giving the kernel only the definitions that reach no failed declaration, a walk to report a compiler bug in a run that must be repaired first anyway.
 
+**A failed goal of a function type is shown as it was asked.** `a / b` owes `NotZero(b)`, which computes to `Not(Eq(nat(b), 0))`, a function to `Empty`. The hole is decided under its parameter, and what is left is `Empty` with `Eq(nat(b), 0)` in scope: a writer told that `Empty` failed learns nothing of what to prove. Rejected: the goal left under the parameters, which is how the procedure reads it and not what the program owes.
+
 **A failed `type` keeps the type its parameters give.** The parameters are read before the constructors, so the type of the former is known before a constructor fails. Kept with no constructor, a mention of the type is still checked, and a constructor of it is an unknown constructor. Rejected: listing every mention as not checked, which hides the errors of the rest of the file behind one error in a field.
 
 **Codes that start with 9 are limits of the compiler.** A model that reads LUS2001 repairs its program. One that reads "too deep" or "not built yet" must not: nothing in it is wrong, and a repair would make it worse.

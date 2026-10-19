@@ -238,6 +238,26 @@ fn a_division_of_an_unsigned_type_owes_that_the_divisor_is_not_zero() {
     }
 }
 
+/// A division by a variable that nothing says is not zero fails, and the
+/// error shows what it owes, `NotZero(b)`, with `b = 0`: not the `Empty`
+/// that is left once the `Not` is opened (`lang.md` 8, LUS3001).
+#[test]
+fn a_division_by_a_variable_shows_the_goal_it_owes() {
+    for (name, _, _) in unsigned() {
+        for op in ["/", "%"] {
+            let out = run(&format!(
+                "pub f = function (a: {name}, b: {name}) -> {name} {{ a {op} b }};\n"
+            ));
+            assert_eq!(out.codes(), vec!["LUS3001"], "{name} {op}");
+            assert_eq!(out.field("goal"), vec!["NotZero(b)".to_string()]);
+            let message = out.messages().concat();
+            assert!(message.contains("`NotZero(b)`"), "{message}");
+            assert!(message.contains("break it"), "{message}");
+            assert_eq!(out.field("counterexample"), vec!["nat(b)=0".to_string()]);
+        }
+    }
+}
+
 #[test]
 fn a_shift_of_an_unsigned_type_owes_that_the_count_is_below_the_width() {
     for (name, width, bits) in unsigned() {
