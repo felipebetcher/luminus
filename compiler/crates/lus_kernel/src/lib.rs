@@ -38,7 +38,6 @@ pub mod size;
 pub mod statics;
 pub mod strict;
 pub mod typing;
-pub mod valid;
 pub mod value;
 
 use std::collections::{BTreeMap, BTreeSet};

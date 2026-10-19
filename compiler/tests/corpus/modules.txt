@@ -404,7 +404,7 @@ module std.bytes
   item pub Reads def after 29
   item pub Valid def after 30
   item pub from_bytes def after 31
-  item pub Kept extern after 32
+  item pub Kept def after 32
   item pub from_to_bytes extern after 33
   item pub at_most def after 34
   item pub at_most_le def after 35
@@ -436,45 +436,60 @@ module std.bytes
   item pub reads_serialize def after 61
   item pub layout_apart extern after 62
   item pub reads_to_bytes def after 63
-  item bytes_fit def after 64
-  item fits_bytes def after 65
-  item pub bytes_of def after 66
-  item pub value_at def after 67
-  item pub value_at_bytes_of def after 68
-  item pub bytes_of_value_at def after 69
-  item pub bytes_of_address def after 70
-  item pub aligned_bytes def after 71
-  item pub as_bytes extern after 72
-  item pub as_full_bytes extern after 73
-  item pub as_value extern after 74
-  item pub as_uninit extern after 75
-  item pub copy_bytes extern after 76
-  item pub numbers def after 77
-  item pub numbers_len def after 78
-  item pub from_numbers extern after 79
-  item pub bytes_from_numbers extern after 80
-  item pub address_as extern after 81
-  item pub address_as_number extern after 82
-  item pub address_as_pieces extern after 83
-  item pub take_numbers def after 84
-  item pub slice_numbers def after 85
-  item pub read_numbers def after 86
-  item pub read_numbers_at def after 87
-  item pub number_at def after 88
-  item pub read_number_at def after 89
-  item pub read_address def after 90
-  item pub bounded_as def after 91
-  item pub bounded_smaller def after 92
-  item pub freeze_bytes extern after 93
-  item pub Plain def after 94
-  item pub Unaligned extern after 95
-  item pub unaligned_size def after 96
-  item pub unaligned_align def after 97
-  item pub pack extern after 98
-  item pub unpack extern after 99
-  item pub unpack_pack extern after 100
-  item pub pack_unpack extern after 101
-  item pub unaligned_at def after 102
+  item pub Blank def after 64
+  item pub PadCells def after 65
+  item pub PadsIn def after 66
+  item pub Pads def after 67
+  item pub fit_nil def after 68
+  item pub fit_append def after 69
+  item pub take_add def after 70
+  item pub exact_join def after 71
+  item pub exact_pad def after 72
+  item pub exact_move def after 73
+  item pub exact_room def after 74
+  item pub exact_cells def after 75
+  item pub exact_in def after 76
+  item pub exact_reads def after 77
+  item pub exact_to_bytes def after 78
+  item bytes_fit def after 79
+  item fits_bytes def after 80
+  item pub bytes_of def after 81
+  item pub value_at def after 82
+  item pub value_at_bytes_of def after 83
+  item pub bytes_of_value_at def after 84
+  item pub bytes_of_address def after 85
+  item pub aligned_bytes def after 86
+  item pub as_bytes extern after 87
+  item pub as_full_bytes extern after 88
+  item pub as_value extern after 89
+  item pub as_uninit extern after 90
+  item pub copy_bytes extern after 91
+  item pub numbers def after 92
+  item pub numbers_len def after 93
+  item pub from_numbers extern after 94
+  item pub bytes_from_numbers extern after 95
+  item pub address_as extern after 96
+  item pub address_as_number extern after 97
+  item pub address_as_pieces extern after 98
+  item pub take_numbers def after 99
+  item pub slice_numbers def after 100
+  item pub read_numbers def after 101
+  item pub read_numbers_at def after 102
+  item pub number_at def after 103
+  item pub read_number_at def after 104
+  item pub read_address def after 105
+  item pub bounded_as def after 106
+  item pub bounded_smaller def after 107
+  item pub freeze_bytes extern after 108
+  item pub Plain def after 109
+  item pub Unaligned extern after 110
+  item pub unaligned_size def after 111
+  item pub unaligned_align def after 112
+  item pub pack extern after 113
+  item pub unpack extern after 114
+  item pub unpack_pack extern after 115
+  item pub pack_unpack extern after 116
+  item pub unaligned_at def after 117
 module std.chain
   path std/chain.lus
   state ok
