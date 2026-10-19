@@ -344,7 +344,7 @@ fn a_lambda_is_checked_after_the_token_that_fixes_its_binders() {
     );
 }
 
-// ---- a variable of a class not known -------------------------------------------
+// ---- a variable of a type that 3.8 does not decide, or not objective -----------
 
 /// A call may give `T: Type` an `In`, so a variable of type `T` is read as a
 /// fact (`lang.md` 2.5): its capture needs `Objective(T)` in scope.
@@ -373,17 +373,70 @@ fn a_capture_of_a_variable_of_a_class_not_known_needs_the_fact_in_scope() {
     );
 }
 
-/// A type known to be of class `*` is read by `Objective` as it is: a
-/// variable of `T: * Type` is captured with no fact in scope.
+/// A type of any class is read by `Objective` (`lang.md` 2.5): a variable
+/// of `T: * Type` may be `(n: u64, seen: In(v))` at a call, so its capture
+/// needs `Objective(T)` in scope.
 #[test]
-fn a_capture_of_a_variable_of_a_type_known_to_run_needs_no_fact() {
-    passes(
+fn a_capture_of_a_variable_of_a_type_that_runs_needs_the_fact_in_scope() {
+    let text = fails(
+        "LUS4028",
         "copied = tracked function (T: * Type, head: 0 T, v: View, w: View,\n\
          \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
          \x20   at_step(held = stamped, step = function (held = inner) {\n\
          \x20       same: Eq(head, head) = .Refl;\n\
          \x20       (given = inner)\n\
          \x20   });\n\
+         };\n",
+    );
+    assert!(text.contains("variable: head"), "{text}");
+    passes(
+        "copied = tracked function (T: * Type, objective: Objective(T), head: 0 T, v: View,\n\
+         \x20   w: View, stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
+         \x20   at_step(held = stamped, step = function (held = inner) {\n\
+         \x20       same: Eq(head, head) = .Refl;\n\
+         \x20       (given = inner)\n\
+         \x20   });\n\
+         };\n",
+    );
+}
+
+/// A tuple of class `*` that holds an `In`, and a tuple of a token and an
+/// `In`, are not objective, whatever their class (`lang.md` 2.5).
+#[test]
+fn a_tuple_that_holds_a_fact_of_its_thread_is_not_captured_whatever_its_class() {
+    for ty in ["(n: u64, seen: In(v))", "(t: Token, x: In(v))"] {
+        let text = fails(
+            "LUS4028",
+            &format!(
+                "open = tracked function (v: View, w: View, both: 0 {ty},\n\
+                 \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {{\n\
+                 \x20   at_step(held = stamped, step = function (held = inner) {{\n\
+                 \x20       same: Eq(both, both) = .Refl;\n\
+                 \x20       (given = inner)\n\
+                 \x20   }});\n\
+                 }};\n"
+            ),
+        );
+        assert!(text.contains("variable: both"), "{text}");
+        assert!(text.contains("objective: no"), "{text}");
+    }
+}
+
+/// A call at a known type decides the fact as a hole: the caller of a
+/// generic definition that owes `Objective(T)` writes nothing.
+#[test]
+fn a_call_at_a_known_type_writes_no_fact_of_objective() {
+    passes(
+        "copied = tracked function (T: * Type, objective: Objective(T), head: 0 T, v: View,\n\
+         \x20   w: View, stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
+         \x20   at_step(held = stamped, step = function (held = inner) {\n\
+         \x20       same: Eq(head, head) = .Refl;\n\
+         \x20       (given = inner)\n\
+         \x20   });\n\
+         };\n\
+         caller = tracked function (n: 0 u64, v: View, w: View, stamped: At(At(Token, v), w))\n\
+         \x20   -> (given: At(At(Token, v), w)) {\n\
+         \x20   copied(T = u64, head = n, stamped = stamped);\n\
          };\n",
     );
 }
@@ -415,11 +468,11 @@ fn a_capture_of_a_variable_of_a_tracked_sort_needs_the_fact_in_scope() {
     );
 }
 
-/// `1 Type` holds no type of class `0`: a variable of `T: 1 Type` is
-/// captured with no fact in scope.
+/// The same for `T: 1 Type`: no sort exempts a type variable.
 #[test]
-fn a_capture_of_a_variable_of_a_sort_in_the_program_needs_no_fact() {
-    passes(
+fn a_capture_of_a_variable_of_a_sort_in_the_program_needs_the_fact_in_scope() {
+    let text = fails(
+        "LUS4028",
         "held = tracked function (T: 1 Type, head: 0 T, v: View, w: View,\n\
          \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
          \x20   at_step(held = stamped, step = function (held = inner) {\n\
@@ -428,6 +481,7 @@ fn a_capture_of_a_variable_of_a_sort_in_the_program_needs_no_fact() {
          \x20   });\n\
          };\n",
     );
+    assert!(text.contains("variable: head"), "{text}");
 }
 
 // ---- a lambda in an erased function ---------------------------------------------
@@ -472,6 +526,53 @@ fn a_lambda_in_an_erased_function_captures_no_field_of_a_class_not_known() {
          \x20           .Refl\n\
          \x20       }\n\
          \x20   }\n\
+         };\n",
+    );
+}
+
+// ---- a mention in the type of a binder ------------------------------------------
+
+/// A capture is any mention in the term of a lambda (`lang.md` 2.5): the type
+/// of a binder of the lambda mentions `seen` as its body would.
+#[test]
+fn a_lambda_whose_binder_type_mentions_a_fact_of_its_thread_captures_it() {
+    let text = fails(
+        "LUS4028",
+        "binder = function (v: View, seen: In(v)) -> (f: function (p: Eq(seen, seen)) -> Unit) {\n\
+         \x20   (f = function (p: Eq(seen, seen)) { .Unit })\n\
+         };\n",
+    );
+    assert!(text.contains("variable: seen"), "{text}");
+}
+
+/// A local function is read the same way: the type of its binder mentions
+/// `seen`.
+#[test]
+fn a_local_function_whose_binder_type_mentions_a_fact_of_its_thread_captures_it() {
+    let text = fails(
+        "LUS4028",
+        "local = tracked function (v: View, seen: In(v)) {\n\
+         \x20   inner = function (p: Eq(seen, seen)) -> Unit { .Unit };\n\
+         };\n",
+    );
+    assert!(text.contains("variable: seen"), "{text}");
+}
+
+/// A binder type over a variable whose type 3.8 does not decide needs the
+/// fact in scope, as a mention in the body does.
+#[test]
+fn a_binder_type_over_a_type_variable_needs_the_fact_in_scope() {
+    let text = fails(
+        "LUS4028",
+        "open = function (T: Type, x: T) -> (f: function (p: Eq(x, x)) -> Unit) {\n\
+         \x20   (f = function (p: Eq(x, x)) { .Unit })\n\
+         };\n",
+    );
+    assert!(text.contains("variable: x"), "{text}");
+    passes(
+        "closed = function (T: Type, objective: Objective(T), x: T)\n\
+         \x20   -> (f: function (p: Eq(x, x)) -> Unit) {\n\
+         \x20   (f = function (p: Eq(x, x)) { .Unit })\n\
          };\n",
     );
 }
