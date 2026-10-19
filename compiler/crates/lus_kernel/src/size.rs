@@ -198,6 +198,13 @@ impl Laid {
     fn nothing() -> Laid {
         Laid::Record(Vec::new(), Layout::of(0, 1))
     }
+
+    /// A type of class `0` or `tracked`: no bytes, as a record whose one
+    /// field has none, so that its layout is not whole (`lang.md` 3.5,
+    /// section 5).
+    fn erased() -> Laid {
+        Laid::Record(vec![None], Layout::of(0, 1))
+    }
 }
 
 /// How many bytes a word is: an address is a number below `pow2(64)`
@@ -724,7 +731,7 @@ fn lay(
         // A type variable of a sort of class `0` or `tracked` holds types
         // that have no byte (`lang.md` 3.3, section 5).
         ValueKind::Var(..) => Ok(match in_program(kernel, cx, &ty)? {
-            Some(false) => Some(Laid::nothing()),
+            Some(false) => Some(Laid::erased()),
             _ => None,
         }),
         ValueKind::Global(id, spine) => {
@@ -773,7 +780,7 @@ fn lay(
                 // nothing.
                 (None, _) => match kernel.signature.global(*id).map(|decl| decl.kind) {
                     Some(GlobalKind::Extern) => Ok(match in_program(kernel, cx, &ty)? {
-                        Some(false) => Some(Laid::nothing()),
+                        Some(false) => Some(Laid::erased()),
                         _ => None,
                     }),
                     _ => Ok(None),
@@ -782,18 +789,18 @@ fn lay(
             }
         }
         // A type and a frame mark have no bytes.
-        ValueKind::Sort(..) | ValueKind::Frame(_) => Ok(Some(Laid::nothing())),
+        ValueKind::Sort(..) | ValueKind::Frame(_) => Ok(Some(Laid::erased())),
         // A function that runs is a code address, and an erased one is
         // nothing.
         ValueKind::Pi(..) => Ok(match in_program(kernel, cx, &ty)? {
             Some(true) => Some(Laid::Scalar(Scalar::Code, Layout::of(WORD, WORD))),
-            Some(false) => Some(Laid::nothing()),
+            Some(false) => Some(Laid::erased()),
             None => None,
         }),
         ValueKind::TupleTy(telescope, _) => {
             match in_program(kernel, cx, &ty)? {
                 Some(true) => {}
-                Some(false) => return Ok(Some(Laid::nothing())),
+                Some(false) => return Ok(Some(Laid::erased())),
                 None => return Ok(None),
             }
             let list = binders(kernel, telescope, Origin::CHECKER)?;
@@ -815,7 +822,7 @@ fn lay(
             }
             match in_program(kernel, cx, &ty)? {
                 Some(true) => {}
-                Some(false) => return Ok(Some(Laid::nothing())),
+                Some(false) => return Ok(Some(Laid::erased())),
                 None => return Ok(None),
             }
             match ctors.as_slice() {
