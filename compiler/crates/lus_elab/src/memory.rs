@@ -3876,16 +3876,6 @@ pub fn pieces(
         && !ends
         && crate::tokens::open_access(ctx, request)?.is_some()
     {
-        // A `Frozen` is a fact the search reads: an erased variable, or a
-        // field of a value in scope at any depth, as `found.frozen` of a
-        // result bound whole (`lang.md` 2.15 and 4.6).
-        let facts: Vec<crate::tokens::Unspent> = crate::tokens::every_value(ctx)?
-            .into_iter()
-            .filter(|value| {
-                ctx.local_at(value.root)
-                    .is_some_and(|local| local.kind.binds())
-            })
-            .collect();
         // The `Frozen` of a record answers for a field of it, at any depth:
         // the access it gives is cut by field as any access is.
         // And the `Frozen` of an array for a cell of it.
@@ -3907,42 +3897,73 @@ pub fn pieces(
         // of the local that holds it: 3.2 reads the address as written too
         // (`lang.md` 2.15).
         asked.push(record.at.clone());
-        for crate::tokens::Unspent {
-            root: level,
-            steps,
-            ty,
-        } in facts.into_iter().rev()
-        {
-            let Some(found) = arguments_of(ctx, &ty, frozen, 3)? else {
-                continue;
-            };
-            let Some(address) = found.get(1) else {
-                continue;
-            };
-            // At the address asked by conversion, or by a proof that the two
-            // are one, along which the access it gives is cast (`lang.md`
-            // 4.6).
-            let mut answers = false;
-            for one in &asked {
-                if crate::call::converts_as_is(ctx, address, one)? {
-                    answers = true;
-                    break;
-                }
-                if let Some(ty) = type_of_value(ctx, one)
-                    && at_this_address(ctx, one, address, &ty, request.origin)?.is_some()
-                {
-                    answers = true;
-                    break;
-                }
-            }
-            if answers {
-                return stop(crate::moves::Kind::Thaw {
-                    frozen: crate::moves::Token { root: level, steps },
-                });
-            }
+        // A `Frozen` is a fact the search reads: an erased variable first,
+        // then a field of a value in scope at any depth, as `found.frozen`
+        // of a result bound whole (`lang.md` 2.15 and 4.6). The fields are
+        // walked only where no variable answers.
+        let locals: Vec<crate::tokens::Unspent> = ctx
+            .locals()
+            .iter()
+            .filter(|local| local.kind.binds())
+            .map(|local| crate::tokens::Unspent {
+                root: local.level,
+                steps: Vec::new(),
+                ty: local.ty.clone(),
+            })
+            .collect();
+        if let Some(token) = frozen_among(ctx, frozen, locals, &asked, request.origin)? {
+            return stop(crate::moves::Kind::Thaw { frozen: token });
+        }
+        let fields: Vec<crate::tokens::Unspent> = crate::tokens::every_value(ctx)?
+            .into_iter()
+            .filter(|value| {
+                !value.steps.is_empty()
+                    && ctx
+                        .local_at(value.root)
+                        .is_some_and(|local| local.kind.binds())
+            })
+            .collect();
+        if let Some(token) = frozen_among(ctx, frozen, fields, &asked, request.origin)? {
+            return stop(crate::moves::Kind::Thaw { frozen: token });
         }
     }
     Ok(())
+}
+
+/// The last of `facts` that is a `Frozen` at one of the addresses `asked`:
+/// by conversion, or by a proof that the two are one, along which the
+/// access it gives is cast (`lang.md` 4.6).
+fn frozen_among(
+    ctx: &mut Ctx,
+    frozen: GlobalId,
+    facts: Vec<crate::tokens::Unspent>,
+    asked: &[Value],
+    origin: Origin,
+) -> Elab<Option<crate::moves::Token>> {
+    for crate::tokens::Unspent {
+        root: level,
+        steps,
+        ty,
+    } in facts.into_iter().rev()
+    {
+        let Some(found) = arguments_of(ctx, &ty, frozen, 3)? else {
+            continue;
+        };
+        let Some(address) = found.get(1) else {
+            continue;
+        };
+        for one in asked {
+            let answers = crate::call::converts_as_is(ctx, address, one)?
+                || match type_of_value(ctx, one) {
+                    Some(ty) => at_this_address(ctx, one, address, &ty, origin)?.is_some(),
+                    None => false,
+                };
+            if answers {
+                return Ok(Some(crate::moves::Token { root: level, steps }));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// The parameters that the type of a cell leaves out, as a content that is

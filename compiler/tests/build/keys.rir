@@ -7,8 +7,7 @@ b0():
     v2 = convert i8 to i64 v0
     v3 = call main_dzero_d3()
     v4 = int addnuw i64 v1, v2
-    v5 = int addnuw i64 v4, v3
-    callsymbol exit(v5)
+    callsymbol exit(v4)
     unreachable
 }
 
