@@ -12,6 +12,7 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `ground.v` | One small lemma against each thing the model stands on. If it builds, the toolchain is whole. |
 | `machine.v` | The machine: a cell, a run of cells, a load, a store, an allocation, a free, and the ghost state of a cell. |
 | `wide.v` | A load and a store of an integer and of an address over several cells of one byte, as programs over loads and stores of one byte. |
+| `layout.v` | A byte, `Layout`, and the definitions of `prelude.lus`, `bytes.lus` and `memory.lus` over it: the size, `Rep`, `Filled`, the bytes of a value, `Bounded`, `whole`, `Reads`, `Valid` and `laid_apart`, over `nat`, line against line. |
 | `types.v` | The reading of a type, of a content, of `Access`, `Alloc` and `Heap`. |
 | `access.v` | The tracked moves and the tracked facts of an access. |
 | `instructions.v` | The reads and the writes, and the addresses inside an array. |
@@ -63,12 +64,12 @@ extern:
 | `prophecy.lus` | 4 | 1 | | 3 | 3 | | |
 | `threads.lus` | 3 | 1 | | 2 | 2 | | |
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
-| `device.lus` | 5 | 1 | | 4 | 4 | | |
+| `device.lus` | 9 | 1 | | 8 | 8 | | |
 | `effects.lus` | 4 | 2 | | 2 | 2 | | |
-| `bytes.lus` | 26 | 6 | | 20 | 16 | 2 | 2 |
+| `bytes.lus` | 25 | 5 | | 20 | 20 | | |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
-| `prelude.lus` | 9 | 8 | | 1 | | | 1 |
-| all | 225 | 52 | 1 | 172 | 167 | 2 | 3 |
+| `prelude.lus` | 9 | 8 | | 1 | 1 | | |
+| all | 228 | 51 | 1 | 176 | 176 | | |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -166,60 +167,8 @@ agree:
 
 ### Where a statement of the library is not proved as written
 
-Each of these is an extern whose lemma asks more, or gives less.
-
-- **`as_value` of `bytes.lus`** is proved over the reading of `Valid`,
-  which holds of fewer bytes than `lang.md` 3.5 decides. Two of the cases
-  it leaves out are false in the model, whatever the reading:
-  - *A piece at an integer type.* 3.5 reads `piece(of, k)` at `u64` as
-    byte `k` of the number of `of`, so the eight pieces of an address are
-    `Valid` at `u64`, and at part 1 `Kept` holds. Take the whole access to
-    a `Ref(Array(Byte, 8))` whose cells hold the pieces of `l`, then
-    `as_value` at `u64`, then `as_full_bytes`, then `read_at` of cell 0 at
-    `Byte`. The bytes of a `u64` are numbers, so the read gives
-    `number(byte_of(addr l, 0))`. The cell still holds the piece: no move
-    runs code. The model's `read` gives the word of the cell, `LitPiece l
-    0`, and a `Byte` that is a number is a `LitInt` word: `False`. A load
-    of a `u64` reads a piece as its number, but a load of a `Byte` does
-    not, and a move cannot change the cell.
-  - *The bytes of a value with an empty cell, at its own type.* 3.5 says
-    `to_bytes(value)` is `Valid` at the type of `value`, and
-    `from_to_bytes` that `from_bytes` of it is `value`. At `T =
-    Array(Array(u8, 1), 1)` the values `[.Uninit]` and
-    `[.Init([.Uninit])]` have one byte each, nothing defined: the same
-    bytes, `[.Uninit]`. Split a whole access to those bytes in two halves.
-    Each half goes by `as_value` to a cell of `T`, the first with the
-    `Valid` of `to_bytes([.Uninit])`, the second with that of
-    `to_bytes([.Init([.Uninit])])`; `Kept` holds of both by its second
-    rule. `agree` then gives `[.Uninit] = [.Init([.Uninit])]`. In the
-    library the two `to_bytes` are two terms with no equation, so this is
-    no derivation there; in any model where `to_bytes` is the bytes of the
-    machine it is `False`. The model's `Valid` asks a filled value, so
-    `from_to_bytes` holds there only of a filled `item`.
-
-  The others are not refuted, and the model does not reach them. A record
-  with a field of no cell that is an array of cells of no size keeps an
-  erased level, which bytes do not hold. A type of no cell that is not
-  fixed has values that no bytes tell apart (`Array(Array(u8, 0), 2)`:
-  `[.Uninit; 2]` and `[.Init([]); 2]` differ only in their erased part),
-  so the reading asks a type of no cell to be fixed, and `from_bytes` is
-  then the one filled value the bytes give. And the pieces of an erased
-  address with no bound at `Ref(T)` by the first case of the bound, which
-  `lang.md` 3.5 already says no program reaches.
-- **`as_uninit` of `bytes.lus`** is proved at a type that keeps no erased
-  level, and is false in the model at a type that keeps one
-  (`as_uninit_false`). Take the whole access to an empty `(a: 0 Atom, y:
-  u8)` and cut it: the shell holds the whole level of the record on the
-  cell of `y`, which is at offset 0. `as_bytes` takes `y` to one byte
-  `.Uninit`, and `as_uninit` at the record makes of it an empty record
-  again, whose access holds that whole level too. Two whole parts of one
-  level are `False`. In the library the shell is at `at` and the new cell
-  at `value_at(bytes_of(at_field(at, y)))`, two terms, so the library
-  derives nothing false; in the model they are one address. The bytes of a
-  cell hold no erased level, so no reading of `Access` at an array of
-  `Byte` gives back what a record keeps. `as_uninit` holds as written where
-  `T` has no field that is erased, nor an array of cells of no size, in a
-  record at any depth.
+None is: each lemma of the tables below has the statement of its extern,
+read as "The form of a statement" says.
 
 ### `memory.lus`
 
@@ -323,7 +272,7 @@ one.
 | `at_intro`, `at_elim`, `at_mono` | move | the same names | `atomics/views.v` | same |
 | `at_pair`, `at_unpair` | move | `at_sep`, the two directions | `atomics/views.v` | same |
 | `at_plain`, `at_objective` | move | `at_objective`, the two directions | `atomics/views.v` | same |
-| `at_step` | move | `at_step` | `atomics/views.v` | same |
+| `at_step` | move | `at_step_fn`, with `step` a closure | `atomics/views.v` | same |
 | `pending_at`, `pending_objective` | move | `pending_at_thread`, `pending_objective_thread` | `std/atomic.v` | same |
 | `pending_pair`, `pending_unpair` | move | `pending_sep_thread`, the two directions | `std/atomic.v` | same |
 | `released_none`, `released_at` | move | `released_none_thread`, `released_at_thread` | `std/atomic.v` | same |
@@ -402,9 +351,13 @@ give get`, read as `Trade M give get`),
 
 `Algebra(M)` is `algebra M`, with the fields and the laws of the library,
 which are those of a resource algebra with a total core. `Own` is the
-`own` of Iris at that camera, for a signature that has it. The theorems of
-soundness fix their signature, and are not stated again with a camera of
-the program in it.
+`own` of Iris at that camera, for a signature that has it, which
+`algebraΣ` gives. A program that makes ghost state of its own algebras is
+proved in every signature that has the model and the `algebraΣ` of each,
+and `soundness_threads_program` (`std/invariant.v`, over
+`soundness_program` of `threads/soundness.v`) says that it is safe. So
+the model needs no signature that names every algebra a program may use,
+nor one algebra over all of them.
 
 `Prophecy T p vs` is the prophecy of the machine, `prophecy p pvs`, read
 by the second word of each pair: `vs` is the list of the values of `T`
@@ -417,7 +370,9 @@ not read. The backend emits nothing for `resolve`, which is the model with
 those steps taken out. The words of a value are read back by `ty_decode`,
 a law of every type: the words of a filled value of a type that keeps no
 erased level, and that is fixed where it has no cell, decode to that value
-(`ty_decode_rep`). That is what `filled` and `valid` of the library say, so
+(`ty_decode_rep`). That is what `filled` and `valid` of the library say:
+`valid` gives `whole`, and a whole type keeps no erased level and is fixed
+(`ty_whole_heights`, `ty_whole_fixed`). So
 `resolve_spec` gives that the list starts with the value and the
 `Prophecy` of the rest. A `Prophecy` is objective, with no premise:
 `Prophecy_objective`. `prophecy_resolve` and
@@ -446,12 +401,28 @@ step of memory: a run of the program that ends at `exit` is the beginning
 of a run of the model that loops there, and safety is a fact of every
 beginning of a run.
 
+**A string literal.** The checker gives a string literal
+`Frozen(literal, bytes)` with nothing written (`lang.md` 2.11, 4.6): its
+bytes are read-only static data, which nobody writes or frees. The model
+has no static data, so a literal is the work of the loader before the
+first step: an allocation of its cells, and a store of each byte and of
+the zero after them. `literal_spec` is that work, and gives
+`str_frozen l s`, the reading of `Frozen` at `Str`: some part of the
+access, kept in an invariant at the view of the loader, as `frozen` of
+`frozen.v` keeps an access to a cell of a type. `str_freeze`,
+`str_thaw` and `str_below_frozen` are `freeze`, `thaw` and `below_frozen`
+at `Str`. `str_thaw` gives the access at some part that `puts` reads.
+`str_below_frozen` says that every part held of the literal is below 1
+and holds its bytes, so no store and no free, which ask the whole cell,
+touches it. Two accesses at `Str` at one address hold one string
+(`str_access_agree`): each ends at its first zero.
+
 A register is not memory of the machine: the hardware changes it with no
 step of the program. So `Device(at, part)` is `device T l q`, which holds
 of every address and part and keeps nothing. `read` is one `FreezeOp` of
 poison for each byte, which gives any number below 256, and `plain`, the
-reading of `Plain(T)`, makes those numbers a value of `T` (`freezes`,
-`read`). `write` takes the value whole and is a step that touches no cell:
+reading of `Plain(T)`, makes those numbers a value of `T`, which `Valid`
+makes filled (`freezes`, `read`). `write` takes the value whole and is a step that touches no cell:
 the hardware takes the bits. `split_device` and `join_device` are the
 fractional laws of `device`.
 
@@ -460,18 +431,22 @@ fractional laws of `device`.
 | `device.read` | instruction | `read`, over `freezes` | `std/device.v` | same |
 | `device.write` | instruction | `write` | `std/device.v` | same |
 | `split_device`, `join_device` | move | the same names | `std/device.v` | same |
+| `cut_device`, `mend_device`, `as_cell_device`, `as_array_device` | move | the same names, over `at_offset` and `at_cell` | `std/device.v` | same |
 | `puts` | call to C | `puts_spec` | `std/effects.v` | same |
 | `exit` | call to C | `exit_spec` | `std/effects.v` | same |
 
 Names of `bytes.lus`: `piece` (`Piece`, which names an address and no
 type), `low_byte` (`low_byte`), `from_numbers` (`from_numbers`),
-`address_as` (`address_as`, the identity), `Unaligned` (`unaligned`),
-`Kept` (`kept_bytes`). `low_byte` and `from_numbers` are in `widths.v`,
+`address_as` (`address_as`, the identity), `Unaligned` (`unaligned`).
+`low_byte` and `from_numbers` are in `widths.v`,
 with the integers. `Byte` is an extern of the prelude, read as `byte_ty`.
-`Aligned` of `memory.lus` is `aligned`. `to_bytes`, `Valid` and
-`from_bytes` are definitions of the library, and the lemmas below read
-them as `ty_bytes` (as contents by `byte_contents`), `valid_bytes` and
-`from_bytes`. The definitions `content_bytes` and
+`Aligned` of `memory.lus` is `aligned`. `Filled`, `Bounded`, `whole`,
+`laid_apart`, `to_bytes`, `Valid`, `from_bytes` and `Kept` are definitions of the
+library, which `layout.v` transcribes; the lemmas read them at
+`ty_layout T` and `ty_view T`. `to_bytes(item)` is `ty_bytes T item`
+(`ty_to_bytes`), `Valid` is `valid_bytes` and `from_bytes` is
+`from_bytes`. A `Content(Byte)` is an `option byte`, and an access to bytes
+`bs` holds `byte_contents bs`. The definitions `content_bytes` and
 `contents(numbers(values))` of `bytes.lus` are `content_byte_contents` and
 `number_contents`. `bytes_of` and `value_at` are definitions too: `retype`
 of their address, the identity, which the model names `bytes_of` and
@@ -487,14 +462,15 @@ gives, and `pack` and `unpack` are the identity.
 | `nat_low_byte` | fact | `nat_low_byte` | `widths.v` | same | |
 | `bytes_from_numbers` | fact | `bytes_from_numbers` | `widths.v` | same | |
 | `address_as_number`, `address_as_pieces` | fact | the same names | `std/bytes.v` | same | |
-| `held_bounded`, `layout_apart` | fact | | | none | |
+| `held_bounded` | fact | `held_bounded` | `std/bytes.v` | same | that the value is filled |
+| `layout_apart` | fact | `layout_apart` | `std/bytes.v` | same | that the value is filled |
 | `pack`, `unpack` | instruction | `pack_spec`, `unpack_spec` | `std/bytes.v` | same | |
 | `unpack_pack`, `pack_unpack` | fact | the same names | `std/bytes.v` | same | |
 | `as_full_bytes` | move | `as_full_bytes` | `std/bytes.v` | same | |
-| `as_value` | move | `as_value` | `std/bytes.v` | less | |
+| `as_value` | move | `as_value` | `std/bytes.v` | same | |
 | `from_to_bytes` | fact | `from_to_bytes` | `std/bytes.v` | same | |
 | `as_bytes` | move | `as_bytes` | `std/bytes.v` | same | |
-| `as_uninit` | move | `as_uninit`; as written, `as_uninit_false` | `std/bytes.v` | less | |
+| `as_uninit` | move | `as_uninit` | `std/bytes.v` | same | |
 | `copy_bytes` | call to C | `copy_bytes`, over `copy_spec` | `std/bytes.v` | same | |
 | `freeze_bytes` | instruction | `freeze_bytes`, over `freeze_cells_spec` | `std/bytes.v` | same | |
 
@@ -517,22 +493,29 @@ reads a cell back, is `from_numbers(values)` (`from_numbers_decode`).
 `retype` is, and owes no bound: `Valid` asks it. A piece names no type,
 so `address_as_pieces` and `address_as_number` hold as written.
 
-`held_bounded` and `layout_apart` of `bytes.lus`, and `held` of the
-prelude, have no lemma. Each is stated over `layout` or `rep` of the
-prelude, which the model does not read.
+**A value in hand.** `held` of the prelude, `held_bounded` and
+`layout_apart` speak of a value the program holds: its words with
+`ty_rep v 1`, filled ("The form of a statement"). `ty_rep` makes the value
+well formed, and the laws of the layout give the three facts of its view:
+`ty_view_filled`, `ty_view_bounded` and `ty_view_apart`. `held_bounded`
+and `layout_apart` do not use that the value is filled.
 
-`Valid(T, bytes)` is `valid_bytes T bs`: a value `v` with the proof that
-it is well formed and filled, that each byte it defines is in `bs` (a
-byte it leaves free is any content), that any words holding `bs` are its
-words at any part, that `T` keeps no erased level, and that `T` is fixed
-where it takes no cell. The last two say that no bytes give an erased
-field. `from_bytes` is that `v`. `Kept(T, bytes, part)` is `kept_bytes T
-bs q`: `q` is 1, or for every `valid` the bytes of `from_bytes(valid)`,
-with `.Uninit` where it leaves a byte free, are `bs`. Its three rules of
-`lang.md` 3.5 hold of it. At `Ref(T)` it compares pieces, and a piece
-carries no type, so the pieces of a `Ref(U)` are the pieces of the same
-address at `Ref(T)`: what `Valid` asks there is the bound, `fits_at
-(ty_size T)`.
+**`Valid`.** `Valid(T, bytes)` is `valid_bytes T bs`: `Valid` of
+`layout.v` at `ty_layout T` and `ty_view T`, and that its value is well
+formed. It gives `whole`, the length, `Filled`, `Bounded` and `Reads`, as
+the library's does. The model reads a value of `T` as a well formed one,
+here as in every lemma: an integer of the model is a `Z` with a range,
+which bytes alone do not fix. `Reads` holds of the bytes of `256` at `u8`
+as of those of `0`. `from_bytes` is the value. `valid_reads` of `types.v`
+says what a proof of `Valid` gives in the model: the value is filled, each
+byte it defines is that byte of `bs`, `T` keeps no erased level and is
+fixed where it takes no cell, which `whole` gives, and words that hold its
+bytes, each word a byte, are its words. At `Ref(T)` the view of an
+address carries the size of `T`, so `Bounded` asks there the bound of a
+cell of `T`, `fits_at (ty_size T)`. `Kept(T, bytes, part)` is
+`kept_bytes T bs q`, its two constructors: `.Alone`, `T` whole and `q` 1;
+and `.Exact`, `T` whole and `bs` the `to_bytes` of a filled value, well
+formed as in `Valid`.
 
 Two laws of `type` serve these lemmas, each proved at the eight
 constructors. `ty_rep_bytes`: the words of any value hold the bytes it
@@ -540,27 +523,38 @@ defines, filled or not. `ty_bytes_known`: two filled, well formed values
 of a type that keeps no erased level, and that is fixed where it takes no
 cell, are one where each byte the first defines is that byte of the
 second. So `from_to_bytes` holds: `item` is well formed, as every value of
-its type is, and each byte that `from_bytes` defines is a byte of `item`.
+its type is, `Valid` gives `whole`, and each byte that `from_bytes`
+defines is a byte of `item`. A type of class `0` or `tracked` is laid out
+as `.Record(.Erased(.End), 0, 1)`, which is not whole (`lang.md` 2.10,
+3.5): no bytes are `Valid` at it, so `from_bytes` builds no proof and no
+token.
 
 `as_full_bytes` is an entailment at any part. A filled value marks the
 bytes it defines full and the bytes it leaves free empty, padding among
 them, and its words hold its bytes: `ty_filled_fill` and
 `ty_filled_rep`. Its erased levels are dropped. `as_value` is an update at
-part 1, which sets the marks, and below it an entailment where `Kept`
-says the marks are already the value's. `aligned` gives the alignment of
-`T` to the new access: the access to the bytes has the alignment 1 only.
-`as_uninit` uses it the same way. The row is "less" for the reading of
-`Valid`: see
-"Where a statement of the library is not proved as written".
+part 1, which sets the marks, and below it an entailment: `Kept` is
+then `.Exact`, and `from_to_bytes` makes its value the value of `valid`,
+whose marks the bytes already are. The words of the bytes are the
+words of the value, and the new cell keeps no erased level
+(`valid_reads`). `aligned` gives the alignment of `T` to the new access:
+the access to the bytes has the alignment 1 only. `as_uninit` uses it the
+same way.
 
 `as_bytes` and `as_uninit` take the whole access. An empty cell is
 `.Uninit` and its bytes `[.Uninit; size(T)]`: the marks differ, so each is
 an update at part 1, which sets them. `as_bytes` holds of any content: the
 words hold the bytes (`ty_rep_bytes`), and the erased levels and the tokens
-of the content are dropped, since bytes hold none. `as_uninit` asks that
-`T` keeps no erased level: an empty cell of `T` then has none, and the
-bytes give it. At a type that keeps one it is false: see "Where a
-statement of the library is not proved as written".
+of the content are dropped, since bytes hold none. `as_uninit` takes
+`whole: Eq(whole(layout(T)), .Yes)`: an empty cell of `T` then keeps no
+erased level (`ty_whole_heights`), and the bytes give it. Without it the
+move is false in the model. Cut an empty record of an erased field and a
+`u8`: its shell holds the whole level of the record on the cell of the
+`u8`. That cell goes to its bytes by `as_bytes`, and `as_uninit` at the
+record makes of them an empty record whose access holds that whole level a
+second time. In the library the two are at `at` and at
+`value_at(bytes_of(at_field(at, y)))`, two terms; in the model they are
+one address.
 
 `copy_bytes` is `copy` of `machine.v`, a load and a store for each cell,
 whatever it holds, poison and pieces too (`copy_spec`). The target takes
@@ -585,18 +579,21 @@ Names of `machine.lus`: `Integer` (`integer`), `nat` (`nat_of`), `int`
 integers of every width" lists them, and says how the functions of the
 prelude that a statement names are read.
 
-The externs of `prelude.lus` are names, but `held`, a fact with no
-lemma (above): `Splits` (`Splits T`), `Objective` (`Objective P`, and
+The externs of `prelude.lus` are names, but `held`, a fact: its lemma
+`held` is in `std/bytes.v`, and its row is "same" (above, "A value in
+hand"). The names: `Splits` (`Splits T`), `Objective` (`Objective P`, and
 `objective c` on a code), `NoMask` (`True`: a content of the model may
 hold a mask, and the rule that none is stored is the checker's), `depth`
-(`below c l`), `Array` (`array T n`), `Byte` (`byte_ty`), `layout` and
-`rep`, which the model does not read. `NoSize` and `Filled` are
+(`below c l`), `Array` (`array T n`), `Byte` (`byte_ty`), `layout`
+(`ty_layout T`) and `rep` (`ty_view T`). `NoSize` and `Filled` are
 definitions of the library. The lemmas read `NoSize(T)` as
-`ty_size T = 0`, and `Filled(value)` as `ty_filled T v`, which is what
-`lang.md` 3.1 decides: every
+`ty_size T = 0`, and `Filled(value)` as `ty_filled T v`, which is
+`FilledRep` of the view of a well formed value at every type
+(`ty_view_filled_iff`) and what `lang.md` 3.1 decides: every
 value of a type that holds no array, an array whose cells are each `.Init`
-of a filled value, a record whose fields are each filled, and `Unaligned`
-of a type as that type. `Full(content)` is `Init v` with `ty_filled T v`.
+of a filled value, a record whose fields with bits are each filled, and
+`Unaligned` of a type as that type. A field held at 0 or tracked is
+`Erased` in the layout, and `Filled` does not look at it. `Full(content)` is `Init v` with `ty_filled T v`.
 `Solid` is a definition of the library. One type of the model has no
 filled value: `word`, one cell of one byte that the type does not
 name, which is the state of a thread in `threads/spawn.v`.
@@ -976,11 +973,10 @@ second, the fourth and the fifth, and the rule of `Valid` for the third.
   where it asked `Le`, so the cell it gives lies inside the array; one
   past the end is the range of no cell that `slice` gives. `placed`
   gives `inside` as a strict `Lt`. `from_exposed` asks nothing more: it
-  gives back an address that an access was at. The model does not say
-  this yet: a `Ref` there is a location with no bound, and the lemmas of
-  `index`, `slice` and `with_address` use none of the new premises. To
-  prove them with a bounded number, the reading of `Ref(T)` has to
-  carry the bound, which is not done.
+  gives back an address that an access was at. The reading of `Ref(T)`
+  now carries the bound, `fits_at (ty_size T)`, and `placed` gives it of
+  an access. The lemmas of `index`, `slice` and `with_address` still use
+  none of the new premises: the machine adds any offset.
 - **`as_bytes` and `as_uninit` at a part below 1** gave a content spelled
   another way: `.Uninit` becomes `[.Uninit; size(T)]` and back. The
   library derives nothing false from it: the two accesses are at
@@ -1012,11 +1008,8 @@ second, the fourth and the fifth, and the rule of `Valid` for the third.
   `Filled` as `ty_filled`, and proves `as_full_bytes` as an entailment at
   any part. For it, a cell of padding is empty in a value as in an empty
   record: a value defines no byte there. `as_uninit` is proved at part 1
-  where `T` keeps no erased level: bytes hold no level, and where `T`
-  keeps one, `as_uninit_false` derives `False` from the move in the
-  model, where the shell of a record cut before and the new cell are one
-  address (see "Where a statement of the library is not proved as
-  written").
+  where the layout of `T` is whole, which the library asks: bytes hold no
+  erased level.
 - **`Valid` at `Ref(T)` did not ask the type of the address** whose
   pieces the bytes are (`lang.md` 3.5), and the bound of a `Ref(T)`
   names `size(T)`. `with_address` gives a `Ref(Byte)` at `2^64 - 8`:
@@ -1032,10 +1025,10 @@ second, the fourth and the fifth, and the rule of `Valid` for the third.
   `Ref` made from bytes goes through `Valid`, by `from_bytes` or
   `as_value`. `value_at`, `bytes_of`, `pack`, `unpack`, `from_exposed`
   and a cast between equal types keep the type the address points to, or
-  its size, and `retype` asks a type no larger. The model will ask the
-  same in its reading of `Valid` at `Ref(T)`: that a cell of `T` at the
-  number of the address ends below
-  `2^64`. That reading is not written yet.
+  its size, and `retype` asks a type no larger. The model asks the
+  same in its reading of `Valid` at `Ref(T)`: `Bounded` there asks that
+  a cell of `T` at the number of the address ends below `2^64`
+  (`fits_at (ty_size T)`).
 
 - **`device.read` gave any bits at any type.** The model has no
   register, so it has no lemma of `read`. Any reading of it gives bits
@@ -1318,6 +1311,9 @@ ty_align   : nat                            the alignment, a power of two below 
 ty_bytes   : ty_car → list (option byte)    the bytes of a value, none for padding
 ty_filled  : ty_car → Prop                  Filled(value): no empty cell at any depth
 ty_fixed   : bool                           a value of no cell is known from its type
+ty_layout  : Layout                         layout(T), as the checker computes it
+ty_view    : ty_car → Rep ty_layout         rep(value): a value seen through it
+ty_erased  : bool                           the type has no bits: held at 0 or tracked
 ```
 
 `ty_align` divides `ty_size`. `ty_bytes v` has `ty_size` entries: it is
@@ -1376,7 +1372,7 @@ A type has these laws, and every lemma below holds of every `type`:
 | `Alloc(at, by = heap, part)` | `alloc T l q`: `block l (ty_size T) q` |
 | `Frozen(at, content)` | `frozen T l c`: `∃ V, ⊒V ∗ inv memN (∃ q, @{V} access T l c q)`, an invariant that keeps some part of the access for ever |
 | `Heap` | `True`. The allocator of the machine keeps nothing. |
-| a value of `T` held by the program | its words `ws`, with `ty_rep v 1 ws` |
+| a value of `T` held by the program | its words `ws`, with `ty_rep v 1 ws`, and filled: `ty_filled v` |
 | `T: * Type` | `Copy T`: `ty_rep` is persistent and no part changes it |
 | `Splits(T)` | `Splits T`: `ty_rep` is fractional in the part |
 
@@ -1438,6 +1434,77 @@ an array the model fixes what the language states: element `i` is at
 alignment of `T`. `ty_size` counts bytes. The words of every value are
 bytes (`ty_rep_byte`), so a store of a value is a store of bytes.
 
+**The layout as data.** `layout(T)` and `rep(value)` of the prelude are
+externs, which the checker computes one former at a time. The model reads
+them as `ty_layout T` and `ty_view T v`. `layout.v` transcribes the
+definitions of the library over them, over `nat` and `byte`, with the
+names of the library: `size_of`, `align_of`, `Rep`, `FilledRep`,
+`serialize`, `BoundedRep`, `whole`, `Reads`, `apart_in`, `laid_apart`,
+`Valid` and the rest. A `Content(T)` there is an `option`: `.Uninit` is
+`None`, so `Content(Byte)` is the `option byte` of `ty_bytes`. A
+definition that names a type takes its layout and its view in place of
+`layout(T)` and `rep`. Each former has the layout the checker gives it:
+
+| Former | `ty_layout` | `ty_view` | `ty_erased` |
+|---|---|---|---|
+| `integer signed k` | `Scalar'(Number(signed), k, k)` | `integer_bytes`: the `k` low bytes of the pattern, which are `num_bytes z k` | no |
+| `byte_ty` | `Scalar'(Byte, 1, 1)` | `[b]` | no |
+| `ref T` | `Scalar'(Address, 8, 8)` | `address_rep`: the number of `l`, `size_of(ty_layout T)`, which is `ty_size T`, and `pieces l` | no |
+| `option_ref T` | the one-word shape, `OneWord(0, 1, Record'(Field(0, Scalar'(Address, 8, 8), End'), 8, 8))` | `None`, or the record of `.Some` | no |
+| `unaligned T` | `Unaligned(ty_layout T)` | that of `T` | that of `T` |
+| `array T n` | `Array(ty_layout T, n)` | `rep_cells` of the cells | that of `T` |
+| `record Ts` | `Record'(fields_layout 0 Ts, size, alignment)` | each field with bits, through its layout | no |
+| `erased`, `token`, `whole_token` | `no_bits`, `Record'(Erased(End'), 0, 1)` | `()` | yes |
+| `word` | `Array(Scalar'(Byte, 1, 1), 1)` | `[None]` | no |
+
+The checker lays out a type of class `0` or `tracked` as a record of size
+0 whose chain is one `Erased` link (`lang.md` 2.10), so the three types
+with no bits have that layout, which is not whole. A field of such a
+type is `Erased` in its record, and moves no offset. Any other field is a
+`Field` at the next offset its alignment divides, an empty record and an
+array of no cell too: `ty_erased` tells the two apart, which the size
+cannot. The offsets of the fields are `record_offsets`
+(`fields_layout_offsets`). A word is no type of the language, and the
+checker gives it no layout. It is one byte the model does not know, so its
+layout is one byte with its cell empty: one cell, no byte defined, never
+filled, as `ty_bytes` and `ty_filled` of the word say.
+
+The laws of the layout, which every `type` proves:
+
+- `ty_layout_size`, `ty_layout_align`: `size_of ty_layout = ty_size` and
+  `align_of ty_layout = ty_align`. `ty_layout_sized`: the layout is no link
+  of a chain. `ty_erased_none`: a type with no bits has the size 0 and the
+  alignment 1.
+- `ty_view_filled` and `ty_filled_view`: a well formed value is filled
+  where it is `FilledRep`, at every type (`ty_view_filled_iff`).
+- `ty_view_bounded`: a well formed value is `BoundedRep`.
+- `ty_view_bytes`: `fit ty_size (serialize ty_layout (ty_view v) 0)` is
+  `ty_bytes v`, for a well formed value. So `to_bytes` is `ty_bytes`.
+- `ty_view_apart`: the parts of a well formed value of a whole layout lie
+  apart. It is `layout_apart` of `bytes.lus`.
+- `ty_view_reads`: where `Reads ty_layout (ty_view v) bs at` holds of a well
+  formed value, each byte that `ty_bytes v` defines is the byte at its index
+  in `bs` from `at` (`bytes_read`).
+- `ty_whole_heights` and `ty_whole_fixed`: a whole layout keeps no erased
+  level, and its type is fixed.
+- `ty_whole_rep`: at a whole type, the words that hold the bytes of a
+  filled, well formed value are its words, where each word is a byte.
+- `ty_erased_bare` and `ty_erased_filled`: a type with no bits marks no
+  cell and defines no byte, and where it is fixed every well formed value
+  of it is filled. A record skips such a field in `ty_filled`, and these
+  two give its laws there.
+
+`valid_reads` puts them together: a proof of `Valid` whose value is well
+formed gives that the value is filled, that each byte it defines is that
+byte of the bytes, that the type keeps no erased level and is fixed, and
+that words holding the bytes of the value, each a byte, are its words.
+
+Where the laws say less than the library reads: a value they speak of is
+well formed. An integer of the model is any `Z`, and the bytes of `256` at
+`u8` are those of `0`: `Reads` gives no `ty_wf`. An array value of the
+wrong length does not lie apart. A value of the library is a value of its
+type, as `bytes_len` reads it.
+
 ## The form of a statement
 
 An `extern` of `std/memory.lus` is of one of three kinds, and each kind is
@@ -1485,6 +1552,19 @@ equation names.
   A fact is persistent, so the tokens are kept: `P ⊢ ⌜φ⌝` gives
   `P ⊢ P ∗ ⌜φ⌝`. `below_frozen` opens an invariant, so it is an update that
   gives the access back with the fact.
+
+A value of `T` that a function that runs takes or gives is its words
+`ws`, with `ty_rep v 1 ws`, and is filled, `ty_filled v`: `held` of the
+prelude says it (`lang.md` 2.10). A lemma that gives a value gives a
+filled one. `read`, `move_out`, `read_at` and `move_out_at` give the value
+of a content that `Full` makes filled; `device.read` gives `ty_filled`;
+every other instruction and call to C gives a value of a type that holds
+no array (an integer, a `Byte`, a `Ref`, the unit): a run of bytes, whose
+`ty_filled` holds of every value (`run`). `threads.join` gives the
+words the thread left with its family `Q`, which says what the function
+of the thread gave. A lemma that takes a value and does not use that it
+is filled does not ask it, which is stronger; `held_bounded` and
+`layout_apart` ask it and do not use it, as their signatures read.
 
 A lemma has the premises of its signature, all of them and no other. The
 logic is affine: a lemma may drop a token. So a premise that is there only
@@ -1592,7 +1672,15 @@ Each of these is a lemma, and each shows that a premise is needed.
   nothing of the machine depends on what was exposed: it is what LLVM is
   told. `from_exposed` runs `AtAddrOp`, which takes the address as an
   operand; that the compiled program, which has the number alone, runs the
-  same is not proved.
+  same is not proved, and it is no erasure on this machine as the one of
+  prophecies is. The number does not fix the block: `addr` is not one to
+  one (`place b` is `b`, so the cell `k` of the block `b` has the number
+  of the cell `k - 1` of the block `b + 1`), and the cell of `at` may be
+  gone (`memory.lus` allows it), so no fact of the live cells picks it. A
+  program without the operand would have
+  to choose the block from the number, which no operator of this machine
+  does. It needs a machine whose addresses are numbers, and a simulation of
+  this one in it.
 - `numbers_apart` says more than `lang.md` 2.12: `==` on the addresses of
   two live cells decides whether they are one cell. `eq_ref_spec` is the
   rule of `lang.md`, which compares numbers and gives no more.
@@ -2245,6 +2333,7 @@ So holding the `Mask` of a thread is running as that thread:
 | `split_stake`, `join_stake` | `split_stake`, `join_stake` | `std/moves.v` |
 | `create`, `open`, `open_permanent`, `close`, `cancel`, `make_permanent` | the same names, each with the update `lend` | `std/moves.v` |
 | an invariant that any thread opens is closed before the step ends | `opened_not_lent` | `std/moves.v` |
+| the rule of the checker for an `Opened` of such an invariant: moves in a row, and one atomic instruction at most between them, in one step | `lend_bind`, `lend_instr`, `lend_tracked` | `std/moves.v` |
 | one token is not enough for the two families | `one_mask_twice` | `std/moves.v` |
 | an invariant that is open is not beside the `RootMask` | `opened_not_root` | `std/invariant.v` |
 | a rule of the machine, for the holder of the `Mask` | `instr_mask`, `thread_wp_mask` | `std/invariant.v` |
@@ -2304,7 +2393,11 @@ lent mask in the `Mask` instead is false: between two steps the mask of
 lowers and that the end of the step accepts at any bound gives a content
 twice (`one_mask_twice`). `opened_not_lent` says that the lent mask at the
 bound of an `Opened` is not held beside it, so the step cannot end while
-the invariant is open. `load_open_thread` is the reading on one
+the invariant is open. `lend_instr` is the rule of the checker in the
+words of the moves: moves that lend the mask from the bound `b`, one
+atomic instruction, and moves that give it back at `b`, are one step of
+the thread. `lend_tracked` is the same with no instruction, and
+`lend_bind` puts moves in a row. `load_open_thread` is the reading on one
 instruction.
 
 **Where it differs from the library.**
@@ -2320,8 +2413,9 @@ instruction.
 The folder `theories/atomics/` proves what `std/atomic.lus` assumes: the
 atomic instructions at each order, the fences, and the tokens they move. It
 states `std/invariant.lus` and `std/threads.lus` over the same tokens, and
-ends with the `Mutex` of `std/mutex.lus` and the `Arc` of `std/arc.lus`,
-written against those statements and proved.
+ends with a mutex and an `Arc`: the algorithms of `std/mutex.lus` and
+`std/arc.lus`, which have no extern, written in the language of the machine
+and proved.
 
 | File | What is in it |
 |---|---|
@@ -2410,7 +2504,7 @@ and a `Mask` of one thread are not. `token_objective` and `objective`, in
 | `at_intro`, `at_elim`, `at_mono` | `at_intro`, `at_elim`, `at_mono` | `views.v` |
 | `at_pair`, `at_unpair` | `at_sep`, the two directions | `views.v` |
 | `at_plain`, `at_objective` | `at_objective`, the two directions | `views.v` |
-| `at_step` | `at_step` | `views.v` |
+| `at_step` | `at_step_fn`, over `at_step_capture` and `at_step` | `views.v` |
 | `pending_at`, `pending_pair`, `pending_unpair` | `pending_at`, `pending_sep` | `views.v` |
 | `pending_objective` | `pending_objective` | `views.v` |
 | `released_at`, `released_pair`, `released_unpair` | `released_at`, `released_sep` | `views.v` |
@@ -2420,16 +2514,32 @@ and a `Mask` of one thread are not. `token_objective` and `objective`, in
 | `fence(.Release)` | `fence_release` | `views.v` |
 | `fence(.Sequential)` | `fence_sequential` | `views.v` |
 
-`at_step` runs a tracked function under a stamp. The function captures
-nothing: in the lemma it is an entailment, `P ⊢ |==> Q`. What it would
-capture is given at the stamp, as part of `P`.
+`at_step` runs a tracked function under a stamp. A function value is a
+closure. A lambda captures erased variables only, and no fact that is not
+objective (`lang.md` 2.5), so what it captures is a `C` that is objective
+and persistent, and its body is an update from `C` and what it takes.
+`tracked_fn P Q` is `∃ C, ⌜Objective C ∧ Persistent C ∧ (C ∗ P ⊢ |==> Q)⌝
+∗ C`. It is persistent and objective (`tracked_fn_objective`), as a
+function type is (`lang.md` 3.8), and `tracked_fn_capture` makes it from
+what a lambda captures. `at_step_capture` runs the body under the stamp:
+`C` is objective, so it holds at the view of the stamp as at the view of
+the caller. `at_step_fn` is the extern, with `step` that closure: `C` may
+hold an `Invariant`, a `Wrote` or a `Permanent` of the caller, and not
+its `In`. A lambda that captures nothing is `tracked_fn_intro`, and its
+body is the entailment `P ⊢ |==> Q` of `at_step`.
+
+The other externs that take a tracked function, `create` of
+`invariant.lus` and `make` of `trade.lus`, take it as an entailment from
+the kept part and what it is given. A closure fits there: its `C` is
+persistent, so the caller keeps a copy and the copy goes in with the kept
+part, as a field of the kept code for `make`.
 
 ### A cell with one state
 
-`lang.md` 4.10 keeps an atomic cell in the content of an invariant as
-`Access(at, state)`: the cell has one state. On this machine that is true
-of a cell whose writes follow a rule, and false otherwise. `cell.v` gives
-the rule and the tokens.
+`lang.md` 4.10 gives an atomic cell one state, the value of its last
+write, under a rule. On this machine that is true of a cell whose writes
+follow a rule, and false otherwise, which is why the library asks the
+rule. `cell.v` gives the rule and the tokens.
 
 - `Cell(at, id, rule, value, w)` is `acell l γ rule z t V`: the cell at
   `at` is atomic, its last write is `w`, of stamp `t` and view `V`, and
@@ -2498,269 +2608,10 @@ objective does: through `spawn`, or published by a write with `.Release`.
 
 ### `atomic.lus`
 
-```
-// atomic.lus
-// invariant.lus and ghost.lus are in scope.
-
-pub Order = 0 type { pub Relaxed, pub Acquire, pub Release, pub AcquireRelease, pub Sequential };
-
-// ---- What a thread has seen ----------------------------------------------------
-// A view is a set of writes of the machine. In(v) is a fact of the thread that
-// holds it: it has seen `v`. At(P, v) is P as a thread that has seen `v` holds
-// it, and is objective whatever P is. Pending(P, thread) is P once the thread
-// acquires, and Released(P, thread) is P at what the thread released.
-
-pub extern View: 0 Type;
-pub extern none: View;
-pub extern join: function (a: View, b: View) -> View;
-pub extern ViewLe: function (a: View, b: View) -> 0 Type;
-pub extern In: function (v: View) -> 0 Type;
-pub extern Acquires: function (v: View, thread: ThreadId) -> 0 Type;
-pub extern Releases: function (v: View, thread: ThreadId) -> 0 Type;
-pub extern At: function (P: tracked Type, v: View) -> tracked Type;
-pub extern Pending: function (P: tracked Type, thread: ThreadId) -> tracked Type;
-pub extern Released: function (P: tracked Type, thread: ThreadId) -> tracked Type;
-
-// Objective(P): P does not depend on what a thread has seen. A goal form, which
-// the checker decides by looking at P, as it decides depth(P).
-pub extern Objective: function (P: tracked Type) -> 0 Type;
-
-pub extern le_refl: tracked function (a: View) -> (le: ViewLe(a, a));
-pub extern le_trans: tracked function (a: View, b: View, c: View, left: ViewLe(a, b), right: ViewLe(b, c))
-    -> (le: ViewLe(a, c));
-pub extern in_none: tracked function () -> (saw: In(none));
-pub extern in_mono: tracked function (a: View, b: View, le: ViewLe(a, b), saw: In(b)) -> (saw: In(a));
-pub extern in_join: tracked function (a: View, b: View, left: In(a), right: In(b)) -> (saw: In(join(a, b)));
-
-pub extern at_intro: tracked function (P: tracked Type, held: P) -> (v: View, saw: In(v), kept: At(P, v));
-pub extern at_elim: tracked function (P: tracked Type, v: View, saw: In(v), kept: At(P, v)) -> (held: P);
-pub extern at_mono: tracked function (P: tracked Type, a: View, b: View, le: ViewLe(a, b), kept: At(P, a))
-    -> (kept: At(P, b));
-pub extern at_pair: tracked function (P: tracked Type, Q: tracked Type, v: View, left: At(P, v), right: At(Q, v))
-    -> (kept: At((left: P, right: Q), v));
-pub extern at_unpair: tracked function (P: tracked Type, Q: tracked Type, v: View, kept: At((left: P, right: Q), v))
-    -> (left: At(P, v), right: At(Q, v));
-pub extern at_plain: tracked function (P: tracked Type, v: View, objective: Objective(P), held: P)
-    -> (kept: At(P, v));
-pub extern at_objective: tracked function (P: tracked Type, v: View, objective: Objective(P), kept: At(P, v))
-    -> (held: P);
-// `step` captures nothing: what it needs is in `kept`.
-pub extern at_step: tracked function (P: tracked Type, Q: tracked Type, v: View, kept: At(P, v),
-                                      step: tracked function (held: P) -> (got: Q))
-    -> (kept: At(Q, v));
-
-pub extern pending_at: tracked function (P: tracked Type, v: View, thread: ThreadId,
-                                         will: Acquires(v, thread), kept: At(P, v))
-    -> (pending: Pending(P, thread));
-pub extern pending_objective: tracked function (P: tracked Type, thread: ThreadId, objective: Objective(P),
-                                                pending: Pending(P, thread))
-    -> (held: P);
-pub extern pending_pair: tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
-                                           left: Pending(P, thread), right: Pending(Q, thread))
-    -> (pending: Pending((left: P, right: Q), thread));
-pub extern pending_unpair: tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
-                                             pending: Pending((left: P, right: Q), thread))
-    -> (left: Pending(P, thread), right: Pending(Q, thread));
-
-pub extern released_none: tracked function (thread: ThreadId) -> (did: Releases(none, thread));
-pub extern released_at: tracked function (P: tracked Type, v: View, thread: ThreadId,
-                                          did: Releases(v, thread), kept: At(P, v))
-    -> (released: Released(P, thread));
-pub extern released_view: tracked function (P: tracked Type, thread: ThreadId, released: Released(P, thread))
-    -> (v: View, saw: In(v), did: Releases(v, thread), kept: At(P, v));
-pub extern released_objective: tracked function (P: tracked Type, thread: ThreadId, objective: Objective(P),
-                                                 held: P)
-    -> (released: Released(P, thread));
-pub extern released_pair: tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
-                                            left: Released(P, thread), right: Released(Q, thread))
-    -> (released: Released((left: P, right: Q), thread));
-pub extern released_unpair: tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
-                                              released: Released((left: P, right: Q), thread))
-    -> (left: Released(P, thread), right: Released(Q, thread));
-
-// ---- The fences ------------------------------------------------------------------
-// One instruction each. .Acquire makes what is pending the thread's. .Release
-// releases what the thread holds: a write with no .Release after it publishes
-// it. .Sequential does both. Several Pending are paired first.
-
-pub extern fence: function (
-    order: const Order,                         // .Acquire, .Release or .Sequential
-    P: tracked Type, Q: tracked Type, thread: ThreadId,
-    pending: match order { .Acquire { Pending(P, thread) } .Sequential { Pending(P, thread) } .Release { Unit } },
-    held: match order { .Release { Q } .Sequential { Q } .Acquire { Unit } },
-) -> (got: match order { .Acquire { P } .Sequential { P } .Release { Unit } },
-      released: match order { .Release { Released(Q, thread) } .Sequential { Released(Q, thread) } .Acquire { Unit } });
-
-// ---- An atomic cell --------------------------------------------------------------
-// The rule of a cell gives each value a phase. From an .Open value any thread
-// writes, by a compare-and-exchange. From a .Held value the holder of the Turn
-// writes, by a store. After a .Final value nobody writes.
-
-pub Phase = 0 type { pub Open, pub Held, pub Final };
-
-pub extern Write: 0 Type;
-pub extern view: function (w: Write) -> View;
-
-// Cell(at, id, rule, value, w): the cell at `at` is atomic, and its last write,
-// `w`, wrote `value`. It is objective.
-pub extern Cell: function (at: Ref(u64), id: Name, rule: function (value: u64) -> Phase,
-                           value: u64, w: Write) -> tracked Type;
-// Seen(at, id, part): the thread has seen the cell, and every access made
-// through this part.
-pub extern Seen: function (at: Ref(u64), id: Name, part: Part) -> tracked Type;
-// Turn(at, id, w): `w` is the last write, its value is .Held, the thread has
-// seen it, and nobody else writes next.
-pub extern Turn: function (at: Ref(u64), id: Name, w: Write) -> tracked Type;
-// Wrote(id, w, value): the write `w` of the cell `id` wrote `value`. Objective.
-pub extern Wrote: function (id: Name, w: Write, value: u64) -> 0 Type;
-
-// What a value leaves to the thread that wrote it.
-pub TurnOf = function (at: Ref(u64), id: Name, rule: function (value: u64) -> Phase,
-                       value: u64, w: Write) -> tracked Type {
-    match rule(value) { .Held { Turn(at, id, w) } .Open { Unit } .Final { Unit } }
-};
-
-// The whole access to a cell makes it atomic, and publishes P by its first
-// write. The cell is no longer read or written with no order, nor freed.
-pub extern share: tracked function (
-    at: Ref(u64), value: 0 u64, rule: function (value: u64) -> Phase, P: tracked Type,
-    access: Access(at, value), publish: P,
-) -> (id: Name, w: Write, cell: Cell(at, id, rule, value, w), seen: Seen(at, id, 1),
-      saw: In(view(w)), published: At(P, view(w)), wrote: Wrote(id, w, value),
-      turn: TurnOf(at, id, rule, value, w));
-
-// The cell and the whole Seen give the access back, with the state in it.
-pub extern unshare: tracked function (
-    at: Ref(u64), id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write,
-    cell: Cell(at, id, rule, value, w), seen: Seen(at, id, 1),
-) -> (access: Access(at, value));
-
-pub extern split_seen: tracked function (at: Ref(u64), id: Name, p: Part, q: Part,
-                                         seen: Seen(at, id, part_sum(p, q)))
-    -> (left: Seen(at, id, p), right: Seen(at, id, q));
-pub extern join_seen: tracked function (at: Ref(u64), id: Name, p: Part, q: Part,
-                                        left: Seen(at, id, p), right: Seen(at, id, q))
-    -> (seen: Seen(at, id, part_sum(p, q)));
-
-// The whole Seen has seen the last write.
-pub extern whole_seen: tracked function (
-    at: Ref(u64), id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write,
-    cell: Cell(at, id, rule, value, w), seen: Seen(at, id, 1),
-) -> (cell, seen, saw: In(view(w)));
-
-// A write of a .Final value is the last write.
-pub extern wrote_last: tracked function (
-    at: Ref(u64), id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write,
-    r: Write, got: 0 u64, cell: Cell(at, id, rule, value, w), wrote: Wrote(id, r, got),
-) -> (cell, fact: function (final: Eq(rule(got), .Final)) -> (same: Eq(r, w), value: Eq(got, value)));
-
-// A Turn is of the last write, whose value is .Held.
-pub extern turn_last: tracked function (
-    at: Ref(u64), id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write, r: Write,
-    cell: Cell(at, id, rule, value, w), turn: Turn(at, id, r),
-) -> (cell, turn, same: Eq(r, w), held: Eq(rule(value), .Held));
-
-// ---- The instructions --------------------------------------------------------------
-// Each takes the cell, a part of the Seen and a view the thread has seen. It
-// gives `now`, the view of the thread after it, which is above `before`, and
-// the part of the Seen at `now`.
-
-// A load. `order` is .Relaxed, .Acquire or .Sequential. It gives the value of
-// some write `r`. With .Acquire the thread has seen view(r); with .Relaxed it
-// will have, once it acquires.
-pub extern load: function (
-    at: Ref(u64), order: const Order,
-    id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write,
-    part: Part, thread: ThreadId, before: View,
-    cell: Cell(at, id, rule, value, w), seen: Seen(at, id, part), saw: In(before),
-) -> (got: u64, r: Write, now: View,
-      cell, seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLe(before, now),
-      wrote: Wrote(id, r, got),
-      read: match order {
-          .Relaxed { Acquires(view(r), thread) }
-          .Acquire { ViewLe(view(r), now) }
-          .Sequential { ViewLe(view(r), now) }
-      });
-
-// A store, by the holder of the Turn. `order` is .Relaxed, .Release or
-// .Sequential. The new write is the last. With .Release its view is `now`;
-// with .Relaxed it is above what the thread released.
-pub extern store: function (
-    at: Ref(u64), value: u64, order: const Order,
-    id: Name, rule: function (value: u64) -> Phase, old: 0 u64, w: Write,
-    part: Part, thread: ThreadId, before: View, released: View,
-    cell: Cell(at, id, rule, old, w), seen: Seen(at, id, part), turn: Turn(at, id, w), saw: In(before),
-    did: match order { .Relaxed { Releases(released, thread) } .Release { Unit } .Sequential { Unit } },
-) -> (next: Write, now: View,
-      cell: Cell(at, id, rule, value, next), seen: At(Seen(at, id, part), now), saw: In(now),
-      turn: At(TurnOf(at, id, rule, value, next), now),
-      wrote: Wrote(id, next, value), after: ViewLe(before, now), behind: ViewLe(view(next), now),
-      carries: match order {
-          .Relaxed { ViewLe(released, view(next)) }
-          .Release { ViewLe(now, view(next)) }
-          .Sequential { ViewLe(now, view(next)) }
-      });
-
-// A compare-and-exchange from an .Open value. It gives the value it found, and
-// it succeeded where that is `expected`. Where it did, the value of the cell
-// was `expected`, and the new write is the last. Its view is above the view of
-// the write it read, at every order. `success` is any order; `failure` is
-// .Relaxed, .Acquire or .Sequential.
-pub Reads = function (order: Order) -> Bool {
-    match order { .Relaxed { .No } .Release { .No } .Acquire { .Yes } .AcquireRelease { .Yes } .Sequential { .Yes } }
-};
-pub Writes = function (order: Order) -> Bool {
-    match order { .Relaxed { .No } .Acquire { .No } .Release { .Yes } .AcquireRelease { .Yes } .Sequential { .Yes } }
-};
-
-pub extern compare_exchange: function (
-    at: Ref(u64), expected: u64, desired: u64, success: const Order, failure: const Order,
-    id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write,
-    part: Part, thread: ThreadId, before: View, released: View,
-    open: Eq(rule(expected), .Open),
-    cell: Cell(at, id, rule, value, w), seen: Seen(at, id, part), saw: In(before),
-    did: match Writes(success) { .No { Releases(released, thread) } .Yes { Unit } },
-) -> (found: u64, now: View,
-      seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLe(before, now),
-      outcome: match found == expected {
-          .Yes { (same: Eq(value, expected), next: Write,
-                  cell: Cell(at, id, rule, desired, next),
-                  above: ViewLe(view(w), view(next)), wrote: Wrote(id, next, desired),
-                  turn: At(TurnOf(at, id, rule, desired, next), now),
-                  carries: match Writes(success) {
-                      .No { ViewLe(released, view(next)) }
-                      .Yes { ViewLe(now, view(next)) }
-                  },
-                  read: match Reads(success) {
-                      .No { Acquires(view(next), thread) }
-                      .Yes { ViewLe(view(next), now) }
-                  }) }
-          .No { (r: Write, cell, wrote: Wrote(id, r, found),
-                 read: match Reads(failure) {
-                     .No { Acquires(view(r), thread) }
-                     .Yes { ViewLe(view(r), now) }
-                 }) }
-      });
-
-// An add in place, one instruction, on a cell whose value is .Open and whose
-// rule has no .Held value. It gives the value that was there, and what a
-// compare-and-exchange that succeeds gives. fetch_sub is the same with a
-// subtract.
-pub extern fetch_add: function (
-    at: Ref(u64), by: u64, order: const Order,
-    id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write,
-    part: Part, thread: ThreadId, before: View, released: View,
-    open: Eq(rule(value), .Open),
-    never_held: function (any: u64) -> Not(Eq(rule(any), .Held)),
-    cell: Cell(at, id, rule, value, w), seen: Seen(at, id, part), saw: In(before),
-    did: match Writes(order) { .No { Releases(released, thread) } .Yes { Unit } },
-) -> (old: u64, same: Eq(old, value), next: Write, now: View,
-      cell: Cell(at, id, rule, add(value, by), next),
-      seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLe(before, now),
-      above: ViewLe(view(w), view(next)), wrote: Wrote(id, next, add(value, by)),
-      carries: match Writes(order) { .No { ViewLe(released, view(next)) } .Yes { ViewLe(now, view(next)) } },
-      read: match Reads(order) { .No { Acquires(view(next), thread) } .Yes { ViewLe(view(next), now) } });
-```
+The statements are those of `std/atomic.lus`, and its rows are in the
+table of "The library against the model": the lemmas of `std/atomic.v`,
+which name the thread and take the `Mask`. Each stands on a lemma of
+`cell.v`, stated for a free `tid`.
 
 Each instruction, at each order, with the instruction of the machine and
 its lemma. The lemmas of `cell.v` are stated once for every order: `o` is
@@ -2815,77 +2666,19 @@ What a lemma says less than its signature, or otherwise:
   by this: it names the value it expects, and that value is `.Open`.
 - **`fetch_add` leaves no `Turn`.** No value of its rule is `.Held`, so
   `TurnOf` of the extern is `Unit` at every value.
-- **The integers have no width.** `add(value, by)` is the sum of two
-  integers in the lemma.
-- **`store` asks no `ViewLe(view(w), view(next))`.** A store does not read,
-  so its write does not carry the view of the write before it. What the
-  old value guarded stays at its old stamp.
+- **`store` gives no `ViewLe(view(w), view(next))`**, as the extern
+  gives none. A store does not read, so its write does not carry the view
+  of the write before it. What the old value guarded stays at its old
+  stamp.
 
 ### `invariant.lus` and `threads.lus`
 
-The types are those of `lang.md` 4.8 and 4.2. Two statements change,
-those of `create` and of `close`.
+The statements are those of `std/invariant.lus` and `std/threads.lus`,
+and their rows are in the table of "The library against the model":
+`std/moves.v`, `std/invariant.v` and `threads/spawn.v`. The lemmas below
+are what `std/moves.v` stands on, over the two families of masks.
 
-```
-// invariant.lus
-
-// The content is a family over the name, and so is what `fill` leaves. `fill`
-// makes the content with the whole stake of the new invariant in hand: a
-// content may keep parts of its own stake. A content of the kind .Atomic is
-// objective.
-pub extern create: tracked function (
-    P: function (name: Name) -> tracked Type, Left: function (name: Name) -> tracked Type,
-    kind: Kind, level: Nat, thread: ThreadId, bound: Nat,
-    deep: function (name: Name) -> Lt(depth(P(name)), level), above: Lt(level, bound),
-    objective: match kind {
-        .Atomic { function (name: Name) -> Objective(P(name)) }
-        .Local(thread = _) { Unit }
-    },
-    fill: tracked function (name: Name, stake: Stake(name, 1)) -> (inside: P(name), left: Left(name)),
-    mask: Mask(thread, bound),
-) -> (name: Name, handle: Invariant(name, P(name), kind, level), left: Left(name), mask);
-
-pub extern open: tracked function (name: Name, P: tracked Type, kind: Kind, level: Nat,
-                                   thread: ThreadId, bound: Nat,
-                                   handle: Invariant(name, P, kind, level), above: Lt(level, bound),
-                                   stake: Stake(name, part = _), mask: Mask(thread, bound))
-    -> (inside: P, opened: Opened(name, kind, thread, bound), stake, mask: Mask(thread, level));
-
-// Where the kind is .Atomic the content that goes back is objective.
-pub extern close: tracked function (name: Name, P: tracked Type, kind: Kind, level: Nat,
-                                    thread: ThreadId, bound: Nat,
-                                    handle: Invariant(name, P, kind, level),
-                                    objective: match kind { .Atomic { Objective(P) } .Local(thread = _) { Unit } },
-                                    opened: Opened(name, kind, thread, bound),
-                                    inside: P, mask: Mask(thread, level))
-    -> (mask: Mask(thread, bound));
-
-pub extern cancel: tracked function (name: Name, P: tracked Type, kind: Kind, level: Nat,
-                                     thread: ThreadId, bound: Nat,
-                                     handle: Invariant(name, P, kind, level), above: Lt(level, bound),
-                                     stake: Stake(name, 1), mask: Mask(thread, bound))
-    -> (inside: P, mask);
-
-pub extern make_permanent: tracked function (name: Name, stake: Stake(name, 1)) -> Permanent(name);
-```
-
-```
-// threads.lus
-
-pub extern Thread: function (R: Type) -> 1 Type;
-
-pub extern spawn: function (
-    S: Type,
-    R: function (state: S) -> Type,
-    state: S,
-    run: function (state: S, thread: ThreadId, host: Host, root: RootMask(thread))
-        -> (host, root, result: R(state)),
-) -> Result(Thread(R(state)), (back: S, same: Eq(back, state)));
-
-pub extern join: function (R: Type, thread: Thread(R)) -> R;
-```
-
-| Extern | Lemma | File |
+| The library | Lemma | File |
 |---|---|---|
 | `create`, kind `.Atomic` | `create_atomic`; with a content that names its invariant, `create_shared_named` | `masks.v`, `invariants/weak.v` |
 | `create`, kind `.Local(thread)` | `create_local_masks`; with a content that names its invariant, `create_named` | `masks.v`, `invariants/world.v` |
@@ -3007,124 +2800,16 @@ a store do not.
 
 ### `mutex.lus`
 
-```
-// mutex.lus
-// A flag and an invariant. The flag holds 0 where the mutex is free.
-
-pub rule = function (value: u64) -> Phase {
-    match is_zero(value) { .Yes { .Open } .No { .Held } }
-};
-
-// What the flag guards: the data, where it holds 0.
-pub Held = function (T: Type, data: Ref(T), good: function (value: T) -> 0 Type, state: u64) -> tracked Type {
-    match is_zero(state) {
-        .Yes { (value: 0 T, access: Access(data, value), ok: good(value)) }
-        .No { Unit }
-    }
-};
-
-pub Inside = function (T: Type, flag: Ref(u64), id: Name, data: Ref(T),
-                       good: function (value: T) -> 0 Type) -> tracked Type {
-    (state: 0 u64, w: Write,
-     cell: atomic.Cell(flag, id, rule, state, w),
-     held: atomic.At(Held(T, data, good, state), atomic.view(w)))
-};
-
-// The guard of the mutex is the Turn of its flag.
-pub Guard = function (flag: Ref(u64), id: Name) -> tracked Type {
-    (w: Write, turn: atomic.Turn(flag, id, w))
-};
-
-pub make = tracked function (
-    T: Type, flag: Ref(u64), data: Ref(T), good: function (value: T) -> 0 Type,
-    level: Nat, thread: ThreadId, bound: Nat, value: 0 T,
-    deep: Lt(depth(Held(T, data, good, 0)), level), above: Lt(level, bound),
-    flag_access: Access(flag, 0), access: Access(data, value), ok: good(value),
-    mask: Mask(thread, bound),
-) -> (id: Name, name: Name,
-      shared: Invariant(name, Inside(T, flag, id, data, good), .Atomic, level),
-      stake: Stake(name, 1), seen: atomic.Seen(flag, id, 1), mask) {
-    (id, w, cell, seen, published) =
-        atomic.share(at = flag, rule = rule, publish = (value = value, access = access, ok = ok));
-    (name, handle, left) =
-        invariant.create(kind = .Atomic, level = level,
-                         fill = function (name, stake) {
-                             (inside = (state = 0, w = w, cell = cell, held = published), left = stake)
-                         });
-    (id = id, name = name, shared = handle, stake = left, seen = seen)
-};
-
-pub lock = function (
-    T: Type, flag: Ref(u64), id: Name, data: Ref(T), good: function (value: T) -> 0 Type,
-    name: Name, level: Nat, thread: ThreadId, bound: Nat, part: Part,
-    shared: Invariant(name, Inside(T, flag, id, data, good), .Atomic, level),
-    stake: Stake(name, part), seen: atomic.Seen(flag, id, part),
-    mask: Mask(thread, bound), above: Lt(level, bound),
-) -> (value: 0 T, access: Access(data, value), ok: good(value), guard: Guard(flag, id),
-      stake, seen, mask) {
-    loop () unbounded {
-        (did) = atomic.released_none();                 // the write publishes nothing
-        (saw) = atomic.in_none();
-        invariant.open(handle = shared);                // state, w, cell and held are in scope
-        (found, now, seen, outcome) =
-            atomic.compare_exchange(at = flag, expected = 0, desired = 1,
-                                    success = .Acquire, failure = .Relaxed);
-        atomic.at_elim(kept = seen);                    // the part of the Seen is the thread's again
-        match found == 0 {
-            .Yes {
-                (same, next, cell, above, turn, read) = outcome;
-                // same: the state was 0, so `held` is the data. read and above: the
-                // thread has seen view(next), and so view(w).
-                (data_tokens) = atomic.at_elim(kept = held, saw = atomic.in_mono(le = above, saw = atomic.in_mono(le = read)));
-                (turn) = atomic.at_elim(kept = turn);
-                invariant.close(handle = shared,
-                                inside = (state = 1, w = next, cell = cell,
-                                          held = atomic.at_plain(held = (), v = atomic.view(next))));
-                (guard = (w = next, turn = turn))       // the data tokens are found
-            }
-            .No {
-                invariant.close(handle = shared);       // nothing changed
-                self()
-            }
-        }
-    }
-};
-
-pub unlock = function (
-    T: Type, flag: Ref(u64), id: Name, data: Ref(T), good: function (value: T) -> 0 Type,
-    name: Name, level: Nat, thread: ThreadId, bound: Nat, part: Part, value: 0 T,
-    shared: Invariant(name, Inside(T, flag, id, data, good), .Atomic, level),
-    stake: Stake(name, part), seen: atomic.Seen(flag, id, part), guard: Guard(flag, id),
-    access: Access(data, value), ok: good(value),
-    mask: Mask(thread, bound), above: Lt(level, bound),
-) -> (stake, seen, mask) {
-    (v, saw, kept) = atomic.at_intro(held = (value = value, access = access, ok = ok));
-    invariant.open(handle = shared);
-    atomic.turn_last(turn = guard.turn);                // the guard is of the last write
-    (next, now, cell, seen, after, carries) =
-        atomic.store(at = flag, value = 0, order = .Release, before = v);
-    // after and carries: `v` is below view(next), so the data is at view(next).
-    (kept) = atomic.at_mono(kept = kept, le = atomic.le_trans(left = after, right = carries));
-    invariant.close(handle = shared, inside = (state = 0, w = next, cell = cell, held = kept));
-    atomic.at_elim(kept = seen);
-};
-
-// The whole stake and the whole Seen end the mutex. The flag comes back, and
-// the data where the flag holds 0.
-pub cancel = tracked function (
-    T: Type, flag: Ref(u64), id: Name, data: Ref(T), good: function (value: T) -> 0 Type,
-    name: Name, level: Nat, thread: ThreadId, bound: Nat,
-    shared: Invariant(name, Inside(T, flag, id, data, good), .Atomic, level),
-    stake: Stake(name, 1), seen: atomic.Seen(flag, id, 1),
-    mask: Mask(thread, bound), above: Lt(level, bound),
-) -> (state: 0 u64, flag_access: Access(flag, state), held: Held(T, data, good, state), mask) {
-    (inside) = invariant.cancel(handle = shared);
-    (saw) = atomic.whole_seen(cell = inside.cell);
-    (held) = atomic.at_elim(kept = inside.held);
-    (access) = atomic.unshare(cell = inside.cell);
-    (state = inside.state, flag_access = access, held = held)
-};
-```
+`std/mutex.lus` has no extern: `make`, `lock`, `unlock` and `cancel` are
+proved in Luminus over `atomic.lus` and `invariant.lus`, so the model owes
+no lemma for it. `mutex.v` writes the same algorithm in the language of the
+machine and proves it with the lemmas of `shared.v`: a check that they
+compose into a program with no undefined behaviour. The flag holds 0 where
+the mutex is free, and its rule makes 0 `.Open` and the rest `.Held`. The
+invariant holds the `Cell` of the flag, and what the state guards at the
+view of its last write. `lock` is a loop on one compare-and-exchange from 0
+to 1, which takes the `Turn`. `unlock` is one store of 0 by the holder of
+the `Turn`, at `.Release`.
 
 | Function | Lemma, in `mutex.v` | What it uses of `shared.v` |
 |---|---|---|
@@ -3133,9 +2818,9 @@ pub cancel = tracked function (
 | `unlock` | `mutex_unlock` | `shared_store`, at `Write AcqRel` |
 | `cancel` | `mutex_cancel` | `shared_cancel` |
 
-The two programs of the model, `lock` and `unlock`, are the instructions
-of the listing: a loop on one compare-and-exchange, whose result is
-compared with 0, and one store. What is proved:
+The two programs, `lock` and `unlock`, are a loop on one
+compare-and-exchange, whose result is compared with 0, and one store. What
+is proved:
 
 - `lock` gives what the mutex protects and the guard. `unlock` takes both.
   The guard is the `Turn`: only the thread that locked stores 0.
@@ -3149,129 +2834,22 @@ compared with 0, and one store. What is proved:
 
 ### `arc.lus`
 
-```
-// arc.lus
-// A block of two cells: the count of the handles, and the value.
-
-pub rule = function (value: u64) -> Phase { .Open };
-
-// The part `q` of what it takes to end the Arc: of the stake of the invariant,
-// of the Seen of the count, of the access to the value and of its Alloc.
-pub Parts = function (T: * Type, block: Ref(Block(T)), id: Name, name: Name, value: T, q: Part) -> tracked Type {
-    (stake: Stake(name, q), seen: atomic.Seen(block.count.ref, id, q),
-     access: Access(block.value.ref, value, q), alloc: Alloc(block, part = q))
-};
-
-// What the count guards. Above zero: the handles, counted in ghost state with
-// the sum `out` of their parts, and the parts that the handles dropped so far
-// left. At zero there is no handle.
-pub Guards = function (T: * Type, block: Ref(Block(T)), id: Name, handles: Name, value: T,
-                       name: Name, state: u64) -> tracked Type {
-    match is_zero(state) {
-        .Yes { Own(count, handles, .None) }
-        .No { (out: Part, units: Own(count, handles, .Some(out, state)),
-               left: match is_one(out) {
-                   .Yes { Unit }
-                   .No { (q: Part, sum: Eq(part_sum(out, q), 1), parts: Parts(T, block, id, name, value, q)) }
-               }) }
-    }
-};
-
-pub Inside = function (T: * Type, block: Ref(Block(T)), id: Name, handles: Name, value: T,
-                       name: Name) -> tracked Type {
-    (state: 0 u64, w: Write,
-     cell: atomic.Cell(block.count.ref, id, rule, state, w),
-     held: atomic.At(Guards(T, block, id, handles, value, name, state), atomic.view(w)))
-};
-
-pub Block = type (T: * Type) { pub Block(count: u64, value: T) };
-
-pub Arc = 1 type (T: * Type) {
-    pub Arc(block: Ref(Block(T)), id: 0 Name, handles: 0 Name, name: 0 Name, value: 0 T, q: Part,
-            shared: Invariant(name, Inside(T, block, id, handles, value, name), .Atomic, 0),
-            unit: Own(count, handles, one(q)),
-            parts: Parts(T, block, id, name, value, q)),
-};
-
-pub new = function (T: * Type, value: T, state: Heap, thread: ThreadId, bound: Nat,
-                    mask: Mask(thread, bound), above: Lt(0, bound))
-    -> (state, mask, made: Option(Arc(T))) {
-    .Some(value = (at = block)) = memory.alloc(T = Block(T)) else { .None { (made = .None) } };
-    mut block.count = 1;
-    (handles, units, unit) = ghost.make(algebra = count, value = .Some(1, 1));    // the count, and one unit
-    (id, w, cell, seen, published) = atomic.share(at = block.count.ref, rule = rule, publish = units);
-    (name, handle, left) =
-        invariant.create(kind = .Atomic, level = 0,
-                         fill = function (name, stake) {
-                             // `published` is the count of one handle whose part is 1: nothing is left yet.
-                             (inside = (state = 1, w = w, cell = cell, held = published), left = stake)
-                         });
-    mut block.value = value;
-    (made = .Some(.Arc(block = block, shared = handle)))    // the stake, the Seen, the access and the Alloc are found, whole
-};
-
-pub clone = function (T: * Type, arc: Arc(T), thread: ThreadId, bound: Nat,
-                      mask: Mask(thread, bound), above: Lt(0, bound))
-    -> (first: Arc(T), second: Arc(T), mask) {
-    .Arc(block = block, shared = shared, unit = unit) = arc;
-    (released) = atomic.released_objective(held = unit);        // ghost state needs no fence
-    (v, did, kept) = atomic.released_view(released = released);
-    (saw) = atomic.in_none();
-    invariant.open(handle = shared);
-    (old, next, now, cell, seen, above, carries) =
-        atomic.fetch_add(at = block.count.ref, by = 1, order = .Relaxed);
-    // above: what the count guarded is at view(next). carries: so is the unit.
-    (both) = atomic.at_pair(left = atomic.at_mono(kept = held, le = above),
-                            right = atomic.at_mono(kept = kept, le = carries));
-    (both) = atomic.at_step(kept = both, step = one_more);      // the count of handles goes up, the unit is cut in two
-    (held, units) = atomic.at_unpair(kept = both);
-    invariant.close(handle = shared, inside = (state = old + 1, w = next, cell = cell, held = held));
-    (left, right) = atomic.at_objective(kept = units);          // the two units are the thread's
-    atomic.at_elim(kept = seen);
-    // The parts are cut in two outside the invariant, each by part: the stake,
-    // the Seen (split_seen), the access (split_part) and the Alloc (split_alloc).
-    (first = .Arc(block = block, shared = shared, unit = left),
-     second = .Arc(block = block, shared = shared, unit = right))
-};
-
-pub get = function (T: * Type, arc: Ref(Arc(T)), held: 0 Arc(T), access: Access(arc, held, part = _))
-    -> (value: T, access) {
-    arc.block.value                                             // any part of the access to the value reads
-};
-
-pub drop = function (T: * Type, arc: Arc(T), state: Heap, thread: ThreadId, bound: Nat,
-                     mask: Mask(thread, bound), above: Lt(0, bound))
-    -> (state, mask) {
-    .Arc(block = block, shared = shared, unit = unit, parts = parts) = arc;
-    (v, saw, kept) = atomic.at_intro(held = (unit = unit, access = parts.access, alloc = parts.alloc));
-    invariant.open(handle = shared);                            // the stake comes back at once
-    (old, next, now, cell, seen, above, carries, read) =
-        atomic.fetch_sub(at = block.count.ref, by = 1, order = .Release, before = v);
-    // carries: what the handle held, its stake and the part of its Seen are at
-    // view(next), with what the count guarded.
-    (all) = atomic.at_step(kept = (held, kept, stake, seen), step = one_less);
-    // one_less: where `old` is 1 every part comes out, as `last`. Else the parts
-    // of this handle stay in what the count guards.
-    (held, last) = atomic.at_unpair(kept = all);
-    invariant.close(handle = shared, inside = (state = old - 1, w = next, cell = cell, held = held));
-    match old == 1 {
-        .No { }
-        .Yes {
-            (pending) = atomic.pending_at(will = read, kept = last);   // the subtract did not acquire
-            (whole) = atomic.fence(order = .Acquire, pending = pending);
-            // The whole stake, the whole Seen, the access and the Alloc are the thread's.
-            (inside) = invariant.cancel(handle = shared);
-            atomic.unshare(cell = inside.cell);                 // the count is a cell that is not atomic again
-            memory.free(at = block);
-        }
-    }
-};
-```
+`std/arc.lus` has no extern either: it is proved in Luminus, and the model
+owes no lemma for it. `arc.v` writes the same algorithm in the language of
+the machine, over `shared.v`, as `mutex.v` does for the mutex. A block holds
+two cells: the count of the handles, and the value. Every value of the count
+is `.Open`, and the invariant holds what the count guards: above zero the
+units of the handles, counted in ghost state with the sum of their parts,
+and the parts the handles that were dropped left; at zero nothing. `clone`
+adds one at `.Relaxed`, by a compare-and-exchange in a loop that gives up
+where one more would not fit a `u64`. `drop` subtracts at `.Release`, and the
+handle that found 1 takes every part after `fence(.Acquire)`, ends the
+invariant and frees the block.
 
 | Function | Lemma, in `arc.v` | What it uses of `shared.v` |
 |---|---|---|
 | `new` | `arc_new_spec` | `shared_create`, with a content that names its invariant |
-| `clone` | `arc_clone_spec` | `fetch_add_spec`, at `Rmw PlusOp _ _ Relaxed Relaxed` |
+| `clone` | `arc_clone_spec` | `shared_cas`, at `CAS _ Relaxed Relaxed`, in a loop |
 | `get` | `arc_get_spec` | |
 | `drop` | `arc_drop_spec` | `fetch_sub_spec`, at `Rmw MinusOp _ _ Relaxed AcqRel`; `fence_acquire`; `shared_cancel` |
 | `one_more`, `one_less` | `arc_step_clone`, `arc_step_drop` | |
@@ -3302,16 +2880,8 @@ of their parts. `fetch_add` and `fetch_sub` are one instruction each.
 
 ### `prophecy.lus`
 
-```
-// prophecy.lus
-
-// Prophecy(name, values): the values the prophecy `name` will be resolved
-// with, in order. Each is the value an atomic instruction gave, with the
-// value its resolve carried.
-pub extern Prophecy: function (V: Type, name: Name, values: List(V)) -> tracked Type;
-
-pub extern new: function () -> (name: Name, values: 0 List(V), prophecy: Prophecy(V, name, values));
-```
+The statements are those of `std/prophecy.lus`, and its rows are in the
+table of "The library against the model".
 
 | The library | The model, in `prophecy.v` |
 |---|---|
@@ -3404,44 +2974,28 @@ Peterson's lock is not proved. It is Dekker's argument with a third cell.
 
 ### Where a statement differs from `lang.md`
 
-- **The cell in a content is a `Cell`, not an `Access`.** An atomic cell is
-  made from the access by `share`, and gives it back by `unshare`. A `Cell`
-  is objective, and an `Access` is not.
-- **One state needs a rule.** `Cell(at, id, rule, value, w)` has a state
-  because its writes follow `rule`. A store asks the `Turn`. A
-  compare-and-exchange expects an `.Open` value.
-- **What a state guards is at the view of its write**:
-  `At(R(state), view(w))`, and not `R(state)`. A read with `.Acquire`
-  gives the `In` that takes it out.
-- **Every instruction takes a part of the `Seen`.** It is the token that
-  says the thread has seen the cell. It is not a fact: the whole of it
-  ends the cell.
-- **A `Stake` is objective**, and so is an `Alloc`. They are ghost state
-  and the token of a block, so `.Relaxed` moves them. What `.Relaxed`
-  does not move is what depends on what a thread has seen: an `Access`,
-  a `Frozen`, an `In`, a `Seen`, a `Turn`.
-- **`unlock` asks the guard.** With one state, the store of `unlock` is by
-  the thread that locked.
-- **`cancel` gives the content, and the content is stamped.** The thread
-  takes it out with the whole `Seen`, which has seen the last write.
-- **The fence of `Arc` is owed by `unshare` and `free`, not by `cancel`.**
-  With no `fence(.Acquire)` the last handle still holds the whole stake.
-  What it lacks is the whole `Seen` and the whole access.
-- **`create` gives the name to the content.** `Arc` and `join` keep parts
-  of the stake of an invariant in its own content.
-- **`fetch_add` asks a rule with no `.Held` value.**
-- **`.Sequential` is stronger than `seq_cst` of C11 in one case**, which
-  the backend owes: the section "The machine" says which.
-- **`fence(.Acquire)` takes one `Pending`.** Several are paired first.
+`lang.md` 4.10 and `std/atomic.lus` state the atomic cell as `cell.v` has
+it: a `Cell` made from the access by `share` and given back by `unshare`,
+one state under a rule of `.Open`, `.Held` and `.Final` values, a `Turn`
+for the one that stores, a part of the `Seen` taken by every instruction,
+what a state guards at the view of its write, and `fetch_add` at a rule
+with no `.Held` value. So each extern of `atomic.lus` is read one for one,
+and its row is "same". One difference stays, and it is the backend's:
+`.Sequential` of the model is stronger than `seq_cst` of C11 in one case,
+which the section "The machine" names, and the backend owes a barrier
+there.
 
 ### What it does not have
 
 - A cell with no rule, as a token of the library. `threads/mutex.v` proves
   one use of it, over the tokens of the machine.
-- A family of invariants for the kind `.Sequential(cells)`, and Peterson's
-  lock.
-- An algebra of the library in the signature of the theorems of soundness:
-  `Own` over any algebra is in `std/ghost.v`, for a signature that has its
-  camera.
+- A family of invariants for the kind `.Sequential(cells)`. No extern
+  asks one: the moves of `invariant.lus` are the same at `.Sequential` as
+  at `.Atomic`, and the rule that ties the one instruction to `cells` is
+  the checker's (LUS4029, `rationale.md` 4.10), which only takes programs
+  away. So the rows of `invariant.lus` at that kind are those of
+  `.Atomic`, and "same".
+- Peterson's lock. No extern states it: it is a program of the library
+  that is not written, and the model owes no lemma for it.
 - A width for an integer: `fetch_add` adds integers.
 - A cell of another type than one integer.

@@ -3,4 +3,4 @@ roles keep(a named, b named)
 keep = function (a: u64, b: u64) { a; }
 grouped : function (f: function (y: u64) -> u64, v: u64) -> u64
 roles grouped(f named, v named)
-grouped = function (f: function (y: u64) -> u64, v: u64) { { f(v): u64 = f(v); { kept: u64 = keep(v, f(v)); kept; }; }; }
+grouped = function (f: function (y: u64) -> u64, v: u64) { { f(y = v): u64 = f(v); { kept: u64 = keep(v, f(y = v)); kept; }; }; }

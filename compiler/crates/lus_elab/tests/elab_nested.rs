@@ -67,6 +67,41 @@ fn a_cell_that_each_branch_fills_is_full_after_the_match() {
     );
 }
 
+/// The same `match` inside a branch of a second one: the content that the
+/// inner `match` leaves names only its scrutinee, which is in scope around
+/// the outer one, so it leaves the outer branch, and after the outer `match`
+/// the content is the `match` of its scrutinee over what each branch left
+/// (`lang.md` 2.6).
+#[test]
+fn a_cell_that_each_branch_of_a_nested_match_fills_is_full_after_the_outer_one() {
+    accepted(
+        "pub filled = function (buf: Ref(u64), access: Access(buf, .Uninit), p: Option(u64),\n    \
+         q: Option(u64)) -> (x: u64, access: Access(buf, .Uninit)) {\n    \
+         match q {\n        \
+         .Some { match p { .Some { mut buf.deref = 1; } .None { mut buf.deref = 3; } }; }\n        \
+         .None { mut buf.deref = 5; }\n    \
+         };\n    \
+         x = buf.deref;\n    \
+         (x)\n};\n",
+    );
+}
+
+/// The same with the cell from `alloc`, freed after the read.
+#[test]
+fn a_cell_from_alloc_that_each_branch_of_a_nested_match_fills_is_full_after_it() {
+    accepted(
+        "pub filled = function (state: Heap, p: Option(u64), q: Option(u64)) -> (x: u64, state) {\n    \
+         .Some(value = (at = buf)) = memory.alloc(T = u64).made else { .None { (x = 0) } };\n    \
+         match q {\n        \
+         .Some { match p { .Some { mut buf.deref = 1; } .None { mut buf.deref = 3; } }; }\n        \
+         .None { mut buf.deref = 5; }\n    \
+         };\n    \
+         x = buf.deref;\n    \
+         memory.free(at = buf);\n    \
+         (x)\n};\n",
+    );
+}
+
 #[test]
 fn a_match_whose_branches_never_return_owes_no_token() {
     accepted(&format!(

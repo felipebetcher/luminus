@@ -659,7 +659,10 @@ fn match_with(
             false => position_of(ctx, *binder, &ty, call)?,
         };
         // An erased array is a list that carries its length (`lang.md` 2.10).
-        let made = match ctx.stands_erased() {
+        // A key is erased at the call, and still takes a value form, the
+        // array's values (2.15).
+        let key = position_is_key(ctx);
+        let made = match ctx.stands_erased() && !key {
             true => match crate::memory::sized_meta(ctx, &ty, origin) {
                 Ok(Some(made)) => Ok(made),
                 Ok(None) => ctx.fresh_meta(&ty, origin),
@@ -678,7 +681,7 @@ fn match_with(
         metas.push(value.clone());
         // An array written out where the program runs is named in the types
         // after it as the list of the contents of its cells (`lang.md` 2.10).
-        let named = crate::content::as_named(ctx, &ty, value, running)?;
+        let named = crate::content::as_named(ctx, &ty, value)?;
         values.push(named);
         running_at.push(running);
     }
@@ -959,7 +962,7 @@ fn match_with(
         let Some(given) = metas.get(at).cloned() else {
             continue;
         };
-        let named = crate::content::as_named(ctx, &ty, given, true)?;
+        let named = crate::content::as_named(ctx, &ty, given)?;
         if let Some(slot) = values.get_mut(at) {
             *slot = named;
         }
@@ -1026,6 +1029,38 @@ fn build_units(
         if is_unit {
             let value = Value::Ctor(ctor, Vec::new().into());
             ctx.unify(origin, &value, meta)?;
+        } else if !crate::equal_types::is_known(ctx, &ty)? {
+            // The type waits for an unknown, as the sign of an operation
+            // on literals does: it may be `Unit` once the definition fixed
+            // it.
+            ctx.note_pending_unit(meta.clone(), ty, origin);
+        }
+    }
+    Ok(())
+}
+
+/// The binders left out whose type waited: each that is `Unit` now is
+/// `.Unit` (`lang.md` 2.3).
+pub fn settle_units(ctx: &mut Ctx) -> Elab<()> {
+    let Some(unit) = ctx.cx().signature().builtins().unit else {
+        return Ok(());
+    };
+    let only = ctx
+        .cx()
+        .signature()
+        .type_con(unit)
+        .map(|decl| decl.ctors.clone());
+    let Some(&[ctor]) = only.as_deref() else {
+        return Ok(());
+    };
+    for (meta, ty, origin) in ctx.take_pending_units() {
+        if !matches!(ctx.force(&meta)?, Value::Flex(..)) {
+            continue;
+        }
+        if matches!(ctx.force(&ty)?, Value::TypeCon(id, ref args) if id == unit && args.is_empty())
+        {
+            let value = Value::Ctor(ctor, Vec::new().into());
+            ctx.unify(origin, &value, &meta)?;
         }
     }
     Ok(())
@@ -1084,9 +1119,6 @@ fn requests(
             }
             _ => continue,
         };
-        if !fact {
-            ctx.count_asked_token();
-        }
         ctx.push_request(crate::tokens::Request {
             name: ctx.text_of(binder.name),
             callee: call.name.clone(),
@@ -1293,7 +1325,7 @@ pub fn apply_binders(
         terms.push(Some(term));
         // An array written out where the program runs is named in the types
         // after it as the list of the contents of its cells (`lang.md` 2.10).
-        let named = crate::content::as_named(ctx, &ty, value.clone(), running)?;
+        let named = crate::content::as_named(ctx, &ty, value.clone())?;
         values.push(named);
         given_values.push(value);
         types.push(ty);
@@ -1355,7 +1387,7 @@ pub fn apply_binders(
         else {
             continue;
         };
-        let named = crate::content::as_named(ctx, &ty, given, true)?;
+        let named = crate::content::as_named(ctx, &ty, given)?;
         if let Some(slot) = values.get_mut(at) {
             *slot = named;
         }
@@ -2021,6 +2053,55 @@ fn note_class_checks(
 ) -> Elab<()> {
     for (at, binder) in list.iter().enumerate() {
         let ty = binder_type(ctx, binders, metas, at, *binder)?;
+        // `1` on a type whose class is not known is read at each instance:
+        // there the type has to be in the program, as a type given to a
+        // binder of `1 Type` has (`lang.md` 1.2).
+        if binder.written == lus_core::term::Written::Once
+            && !matches!(
+                crate::roles::class_here(ctx, &ty)?,
+                lus_core::class::Class4::One | lus_core::class::Class4::Many
+            )
+        {
+            let loc = match given_at.get(at).copied().flatten() {
+                Some(expr) => ctx.expr_loc(expr),
+                None => ctx.loc(origin),
+            };
+            let class = crate::roles::class_here(ctx, &ty)?;
+            if matches!(
+                class,
+                lus_core::class::Class4::Zero | lus_core::class::Class4::Tracked
+            ) {
+                // Known here already: the error stands before what the
+                // rest of the body would report about the value.
+                let names = ctx.names();
+                let text = ctx.show(&ty, &names);
+                let found = crate::roles::class_text(class);
+                let binder = ctx.text_of(binder.name);
+                return Err(ElabError::of(
+                    Diagnostic::new(
+                        codes::CLASS_ARGUMENT_DOES_NOT_FIT,
+                        loc,
+                        crate::top::marked_misfit(&binder, &text, found),
+                    )
+                    .with_data("argument", Data::str(text))
+                    .with_data("class", Data::str(found))
+                    .with_data("wanted", Data::str("1")),
+                ));
+            }
+            let arg = ctx.quote(&ty)?;
+            let types = scope_types(ctx);
+            let names = ctx.names().to_vec();
+            let marked = Some(ctx.text_of(binder.name));
+            ctx.note_class_check(ClassCheck {
+                loc,
+                arg,
+                sort: lus_core::term::SortClass::One,
+                types,
+                names,
+                marked,
+            });
+            continue;
+        }
         let Value::Sort(_, sort) = ctx.force(&ty)? else {
             continue;
         };
@@ -2042,6 +2123,7 @@ fn note_class_checks(
             sort,
             types,
             names,
+            marked: None,
         });
     }
     Ok(())
@@ -2282,6 +2364,11 @@ fn position_of(ctx: &mut Ctx, binder: Binder, ty: &Value, call: &Call) -> Elab<P
     } else {
         ctx.position()
     })
+}
+
+/// True when the term being elaborated is the argument of a key.
+fn position_is_key(ctx: &Ctx) -> bool {
+    ctx.position() == Position::Erased && ctx.erased_as() == ErasedAs::Key
 }
 
 /// LUS2010: what is called is no function.

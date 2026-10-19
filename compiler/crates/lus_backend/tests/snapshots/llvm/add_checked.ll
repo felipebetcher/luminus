@@ -50,20 +50,26 @@ b0:
 ; function show_add
 define internal fastcc void @f.show_add(i64 noundef %v0, i64 noundef %v1) nounwind {
 b0:
-  %t.0 = call { i64, i1 } @llvm.uadd.with.overflow.i64(i64 %v0, i64 %v1)
-  %v2.1 = extractvalue { i64, i1 } %t.0, 0
-  %v2.0 = extractvalue { i64, i1 } %t.0, 1
-  br i1 %v2.0, label %b2, label %b0.arm0
+  %t.1 = call { i64, i1 } @llvm.uadd.with.overflow.i64(i64 %v0, i64 %v1)
+  %v2.1 = extractvalue { i64, i1 } %t.1, 0
+  %t.0 = extractvalue { i64, i1 } %t.1, 1
+  %v2.0 = zext i1 %t.0 to i64
+  switch i64 %v2.0, label %b0.missing [
+    i64 0, label %b0.arm0
+    i64 1, label %b2
+  ]
 b0.arm0:
   br label %b1
+b0.missing:
+  unreachable
 b1:
   %v3 = phi i64 [ %v2.1, %b0.arm0 ]
   call fastcc void @f.print_line(i64 noundef %v3)
   ret void
 b2:
-  %t.1 = call i32 @puts(ptr noundef @s.0)
-  %t.2 = freeze i32 %t.1
-  %v5 = sext i32 %t.2 to i64
+  %t.2 = call i32 @puts(ptr noundef @s.0)
+  %t.3 = freeze i32 %t.2
+  %v5 = sext i32 %t.3 to i64
   ret void
 }
 

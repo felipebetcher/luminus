@@ -1497,9 +1497,10 @@ pub fn class_above(
         // `tracked` owns the value out of the program. The mark is read at
         // each instance: where the type is of class `0` there, with no field
         // that may be used once, the binder holds a fact and nothing is
-        // counted (`lang.md` 1.2).
+        // counted; where it is of class `*`, the binder only mentions the
+        // value, which has nothing to count (`lang.md` 1.2).
         return Ok(match class_held_tracked(cx, seen, ty)? {
-            Class4::Zero => Class::Zero,
+            Class4::Zero | Class4::Many => Class::Zero,
             _ => Class::Tracked,
         });
     }

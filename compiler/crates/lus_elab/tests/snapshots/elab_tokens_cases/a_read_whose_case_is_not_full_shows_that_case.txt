@@ -1,0 +1,9 @@
+error[LUS4005]: a read of a cell that is not full: `at.deref` is not known to be full where `is_second` is `.Yes`: the content there is `.Uninit`
+  --> main.lus:22:11
+   |
+22 |     got = at.deref;
+   |           ^^^^^^^^
+   = path: at.deref
+   = stuck_on: is_second
+   = case: .Yes
+   = content: .Uninit

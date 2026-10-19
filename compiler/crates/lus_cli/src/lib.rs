@@ -365,7 +365,8 @@ impl Clock {
 }
 
 /// Runs the kernel after the passes, on every global of the run, and gives one
-/// LUS7001 for each refusal. `passes` are the errors of the passes.
+/// LUS7001 for each refusal, or LUS9002 for a limit it reached. `passes` are
+/// the errors of the passes.
 ///
 /// The kernel runs only on a run with no other error (`lang.md` section 8):
 /// it checks the program that would be compiled, and a run with an error

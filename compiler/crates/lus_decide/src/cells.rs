@@ -1529,6 +1529,26 @@ fn with_hole(
     Ok(app(cx, head.term(), &terms))
 }
 
+/// Whether `path` leads to a subterm of `term`: each step is an argument of
+/// a call or of a constructor that stands there.
+fn reaches(cx: &Cx, term: &Value, path: &[u32]) -> Result<bool, CoreError> {
+    let mut current = term.clone();
+    for (rec, &at) in path.iter().enumerate() {
+        let rec = u32::try_from(rec).map_err(|_| CoreError::TooDeep)?;
+        if rec >= MAX_WALK {
+            return Err(CoreError::TooDeep);
+        }
+        let Some((_, args)) = parts(cx, &current, rec)? else {
+            return Ok(false);
+        };
+        let Some(next) = usize::try_from(at).ok().and_then(|at| args.get(at)) else {
+            return Ok(false);
+        };
+        current = next.clone();
+    }
+    Ok(true)
+}
+
 /// The term with the subterm at `path` replaced.
 fn replace(
     cx: &mut Cx,
@@ -1561,7 +1581,7 @@ fn replace(
 
 fn cong(
     cx: &mut Cx,
-    scope: &Scope<'_>,
+    scope: &mut Scope<'_>,
     types: (&Value, &Value),
     family: TermId,
     sides: (&Value, &Value),
@@ -1576,7 +1596,10 @@ fn cong(
         quote(cx, scope, sides.1)?,
         eq,
     ];
-    Ok(app(cx, Term::Global(cong), &args))
+    // The function is closed over what it would capture of the binders the
+    // content stands under (`lang.md` 2.5).
+    let closing = crate::closed::Scope::of_locals(scope.locals, Name(0));
+    crate::closed::cong(cx, scope.levels, &closing, cong, args, Origin::CHECKER)
 }
 
 fn trans(
@@ -1680,6 +1703,14 @@ fn chain(
     let mut whole = from.clone();
     let mut proved: Option<TermId> = None;
     for step in steps {
+        // The term after a step is evaluated, and the evaluation may compute
+        // a later redex away: a `length` of a closed list under an `add`
+        // whose other side the step made a number is that number now. The
+        // term is then that step's contractum already, by conversion, and
+        // the step is left out.
+        if !reaches(cx, &whole, &step.path)? {
+            continue;
+        }
         let lifted = if step.path.is_empty() {
             step.proof
         } else {

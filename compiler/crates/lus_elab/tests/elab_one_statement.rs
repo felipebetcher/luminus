@@ -25,6 +25,40 @@ fn a_read_of_a_field_and_the_whole_in_one_statement_cut_and_mend_once() {
     );
 }
 
+/// A call bound in front, and a call used as a statement, are named by
+/// their text in the source, laid out in one form: no comment, no line
+/// break, no space inside the parentheses and no comma before a closing
+/// one (`lang.md` 2.7). The core term of the call would write the token it
+/// found by the name of the call before it.
+#[test]
+fn a_call_with_no_name_is_named_by_its_text_in_one_form() {
+    let out = run(
+        "pub extern peek: function (at: Ref(u64), held: 0 u64, access: Access(at, held))\n\
+         \x20   -> (got: u64, access);\n\
+         pub extern double: function (n: u64) -> u64;\n\
+         pub bound = function (at: Ref(u64), access: Access(at, .Init(1))) -> (access, got: u64) {\n\
+         \x20   (got = double(n = peek(\n\
+         \x20       at, // the cell\n\
+         \x20   ).got))\n\
+         };\n\
+         pub statement = function (at: Ref(u64), access: Access(at, .Init(1))) -> (access) {\n\
+         \x20   peek( at ,\n\
+         \x20   );\n\
+         };\n",
+    );
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+    for function in ["bound", "statement"] {
+        let body = out
+            .dump
+            .lines()
+            .find(|line| line.starts_with(&format!("{function} = ")))
+            .unwrap_or_default();
+        assert!(body.contains("{ peek(at): "), "{body}");
+        assert!(!body.contains("peek( "), "{body}");
+    }
+}
+
 #[test]
 fn a_register_and_the_whole_device_in_one_statement() {
     accepted(

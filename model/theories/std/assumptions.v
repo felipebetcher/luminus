@@ -81,6 +81,10 @@ Print Assumptions moves.cancel.
 Print Assumptions moves.make_permanent.
 Print Assumptions opened_not_lent.
 Print Assumptions one_mask_twice.
+Print Assumptions lend_bind.
+Print Assumptions lend_instr.
+Print Assumptions lend_tracked.
+Print Assumptions soundness_threads_program.
 
 (** Ghost state over any algebra. *)
 Print Assumptions ghost.carrier_ra_mixin.
@@ -92,6 +96,7 @@ Print Assumptions ghost.valid.
 Print Assumptions ghost.update.
 Print Assumptions ghost.forget.
 Print Assumptions ghost.valid_both.
+Print Assumptions ghost.subG_algebraΣ.
 
 (** A trade. *)
 Print Assumptions trade.make.
@@ -105,10 +110,21 @@ Print Assumptions device.read.
 Print Assumptions device.write.
 Print Assumptions device.split_device.
 Print Assumptions device.join_device.
+Print Assumptions device.cut_device.
+Print Assumptions device.mend_device.
+Print Assumptions device.as_cell_device.
+Print Assumptions device.as_array_device.
 
 (** The effects of [std/effects.lus]. *)
 Print Assumptions effects.puts_spec.
 Print Assumptions effects.exit_spec.
+Print Assumptions effects.str_access_split.
+Print Assumptions effects.str_access_agree.
+Print Assumptions effects.str_access_bounded.
+Print Assumptions effects.str_freeze.
+Print Assumptions effects.str_thaw.
+Print Assumptions effects.str_below_frozen.
+Print Assumptions effects.literal_spec.
 
 (** The same address at another type, of [std/memory.lus]. *)
 Print Assumptions luminus.std.memory.retype_spec.
@@ -128,12 +144,15 @@ Print Assumptions luminus.std.bytes.pack_spec.
 Print Assumptions luminus.std.bytes.unpack_spec.
 Print Assumptions luminus.std.bytes.unpack_pack.
 Print Assumptions luminus.std.bytes.pack_unpack.
+Print Assumptions luminus.std.bytes.held.
+Print Assumptions luminus.std.bytes.held_bounded.
+Print Assumptions luminus.std.bytes.layout_apart.
+Print Assumptions luminus.std.bytes.byte_contents_held.
 Print Assumptions luminus.std.bytes.as_full_bytes.
 Print Assumptions luminus.std.bytes.as_value.
 Print Assumptions luminus.std.bytes.from_to_bytes.
 Print Assumptions luminus.std.bytes.as_bytes.
 Print Assumptions luminus.std.bytes.as_uninit.
-Print Assumptions luminus.std.bytes.as_uninit_false.
 Print Assumptions luminus.std.bytes.copy_bytes.
 Print Assumptions luminus.std.bytes.freeze_cells_spec.
 Print Assumptions luminus.std.bytes.freeze_bytes.

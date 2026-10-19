@@ -1,0 +1,93 @@
+// A literal where a type names it is the list of its full cells (lang.md
+// 2.10): bound to a local, copied, given to a key, held by a cell of static
+// memory, inside a record, or the value of a constant. Each is read at an
+// index the program reads from its frame, so each read runs and owes that
+// its cell is full.
+
+(Host, puts, exit) = std.effects;
+memory = std.memory;
+
+Pair = type {
+    Pair(first: u64, rest: Array(u64, 3)),
+};
+
+table: Array(u64, 3) = [1, 2, 3];
+pair: Pair = .Pair(first = 1, rest = [2, 3, 4]);
+cells = memory.static(value = [10, 20, 30], T = Array(u32, 3));
+zeros = memory.static(value = [0; 100], T = Array(u64, 100));
+
+// A constant copied into a local.
+from_constant = function (i: u64, inside: Lt(nat(i), 3)) -> u64 {
+    copy: Array(u64, 3) = table;
+    copy[i]
+};
+
+// A local literal.
+from_local = function (i: u64, inside: Lt(nat(i), 3)) -> u64 {
+    local: Array(u64, 3) = [2, 3, 4];
+    local[i]
+};
+
+// A local copied from a local.
+from_copy = function (i: u64, inside: Lt(nat(i), 4)) -> u64 {
+    xs: Array(u64, 4) = [5; 4];
+    ys = xs;
+    ys[i]
+};
+
+// An array in a record written out, and in a constant record.
+from_record = function (i: u64, inside: Lt(nat(i), 3)) -> u64 {
+    written: Pair = .Pair(first = 1, rest = [2, 3, 4]);
+    copy = pair;
+    (sum) = add_wrap(a = written.rest[i], b = copy.rest[i]);
+    sum
+};
+
+// Ten thousand cells, written and read.
+big = function (i: u64, inside: Lt(nat(i), 10000)) -> u64 {
+    xs: Array(u64, 10000) = [0; 10000];
+    mut xs[i] = 7;
+    xs[i]
+};
+
+// A key given a literal: one copy of the body for each value.
+keyed = function (host: Host, i: u64, table: const Array(u64, 3)) -> (x: u64, host) {
+    (x = i, host = host)
+};
+
+main = function (host: Host) -> (host) {
+    inputs: Array(u64, 2) = [1, 2];
+    i = inputs[0];
+    j = inputs[1];
+    match from_constant(i = j) == 3 {
+        .Yes { puts(text = "the constant is copied"); }
+        .No { puts(text = "the constant is wrong"); }
+    };
+    match from_local(i = j) == 4 {
+        .Yes { puts(text = "the local is read"); }
+        .No { puts(text = "the local is wrong"); }
+    };
+    match from_copy(i = j) == 5 {
+        .Yes { puts(text = "the copy is read"); }
+        .No { puts(text = "the copy is wrong"); }
+    };
+    match from_record(i) == 6 {
+        .Yes { puts(text = "the records are read"); }
+        .No { puts(text = "the records are wrong"); }
+    };
+    match big(i = j) == 7 {
+        .Yes { puts(text = "ten thousand cells are written"); }
+        .No { puts(text = "the big array is wrong"); }
+    };
+    second = cells[i];
+    match second == 20 {
+        .Yes { puts(text = "the static cells are read"); }
+        .No { puts(text = "the static cells are wrong"); }
+    };
+    last = zeros[99];
+    a = keyed(i, table = [1, 2, 3]).x;
+    b = keyed(i = j, table = [7; 3]).x;
+    (sum = keys) = add_wrap(a, b);
+    (sum = status) = add_wrap(a = keys, b = last);
+    exit(status);
+};

@@ -231,27 +231,6 @@ pub fn valid_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>,
     })
 }
 
-/// The `T`, the `bytes` and the `part` of a type that is `Kept(T, bytes,
-/// part)`.
-pub fn kept_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value, Value)>, CoreError> {
-    let Some(former) = cx.signature().builtins().kept else {
-        return Ok(None);
-    };
-    let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
-        return Ok(None);
-    };
-    if id != former {
-        return Ok(None);
-    }
-    let [Elim::App(args)] = spine.as_slice() else {
-        return Ok(None);
-    };
-    Ok(match &args[..] {
-        [of, bytes, part] => Some((of.clone(), bytes.clone(), part.clone())),
-        _ => None,
-    })
-}
-
 /// The type `Kept(T, bytes, part)`.
 pub fn kept_goal(
     cx: &mut Cx,
@@ -260,9 +239,8 @@ pub fn kept_goal(
     let Some(former) = cx.signature().builtins().kept else {
         return Ok(None);
     };
-    let head = global_value(cx, former)?;
     let args = vec![ty.clone(), bytes.clone(), part.clone()];
-    Ok(Some(apply(cx, head, args.into())?))
+    Ok(Some(Value::TypeCon(former, args.into())))
 }
 
 /// Whether `bytes` is a value of the type `ty`. Both stand under `locals`.

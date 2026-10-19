@@ -15,4 +15,4 @@ g = function (n: u64) -> u64 { ticks(x = n) };
 
 later = function () -> u64 { g(n = 3) };
 
-limit = const { 4000 + 96 };
+limit: u64 = const { 4000 + 96 };

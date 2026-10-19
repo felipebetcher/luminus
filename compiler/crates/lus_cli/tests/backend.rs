@@ -523,3 +523,112 @@ fn each_register_of_a_block_is_read_and_written_at_its_own_width_and_offset() {
         }
     }
 }
+
+/// An array of four registers behind one declared value (`lang.md` 4.2,
+/// 4.6 and 5). `main` reads the last register, writes the third, reads it
+/// back at an index a function proves below four, and hands the `Device` of
+/// a range of two registers to a function that writes the second of them:
+/// the `Device` of the array is cut by range and by cell, and mended where
+/// the whole is asked.
+const ARRAY: &str = "\
+(Host, puts) = std.effects;
+(Ref) = std.memory;
+memory = std.memory;
+device = std.device;
+(Device) = std.device;
+
+extern REGS: Ref(Array(u64, 4));
+
+poke = function (at: Ref(Array(u64, 2)), held: Device(at)) -> (held) {
+    device.write(at = at[1].ref, value = 9);
+};
+
+peek = function (i: u64, below: Lt(nat(i), 4), held: Device(REGS)) -> (got: u64, held) {
+    seen = device.read(at = REGS[i].ref).got;
+    (got = seen)
+};
+
+main = function (host: Host) -> (host) {
+    last = device.read(at = REGS[3].ref).got;
+    device.write(at = REGS[2].ref, value = 7);
+    seven = peek(i = 2).got;
+    (piece) = memory.slice(at = REGS, from = 1, count = 2);
+    poke(at = piece);
+    nine = peek(i = 2).got;
+    match last == 13 {
+        .Yes { puts(text = \"the last register starts at 13\"); }
+        .No { puts(text = \"the last register starts at something else\"); }
+    };
+    match seven == 7 {
+        .Yes { puts(text = \"the third register is 7\"); }
+        .No { puts(text = \"the third register is something else\"); }
+    };
+    match nine == 9 {
+        .Yes { puts(text = \"the third register is 9\"); }
+        .No { puts(text = \"the third register is something else\"); }
+    };
+};
+";
+
+/// The C file that defines the array, with what each register starts
+/// with. `left` says what the program left in it.
+const ARRAY_C: &str = "\
+#include <stdio.h>
+unsigned long long REGS[4] = { 10, 11, 12, 13 };
+__attribute__((destructor)) static void left(void) {
+    printf(\"C reads %llu %llu %llu %llu\\n\", REGS[0], REGS[1], REGS[2], REGS[3]);
+}
+";
+
+#[test]
+fn each_register_of_an_array_is_read_and_written_at_its_index() {
+    let Some(target) = Target::host() else {
+        return;
+    };
+    let clang = match Clang::find() {
+        Ok(clang) => clang,
+        Err(error) => panic!("{error}"),
+    };
+    let dir = scratch("register_array");
+    let source = dir.join("array.lus");
+    fs::write(&source, ARRAY).unwrap_or_else(|error| panic!("{error}"));
+    let c_file = dir.join("array.c");
+    fs::write(&c_file, ARRAY_C).unwrap_or_else(|error| panic!("{error}"));
+    let program = {
+        let source = source.clone();
+        with_big_stack(move || lowered_file(&source, target))
+    };
+    for facts in [true, false] {
+        let ir = emit_for(&program, target, EmitOptions { facts }, clang.dialect())
+            .unwrap_or_else(|error| panic!("no LLVM IR (facts: {facts}): {error}"));
+        // The moves of the checker are no code: what is left of the
+        // registers is two volatile loads in `main`, one in `peek`, and a
+        // volatile store in `main` and one in `poke`.
+        let count = |what: &str| ir.lines().filter(|line| line.contains(what)).count();
+        assert_eq!(count("= load volatile i64"), 2, "{ir}");
+        assert_eq!(count("store volatile i64"), 2, "{ir}");
+        let name = if facts { "facts" } else { "no-facts" };
+        for opt in [OptLevel::O0, OptLevel::O2] {
+            let out = dir.join(format!("{name}-{}", opt.name()));
+            let job = BuildJob {
+                ir: &ir,
+                extra_c: std::slice::from_ref(&c_file),
+                out: out.clone(),
+                target,
+                opt,
+                object_only: false,
+            };
+            if let Err(error) = clang.build(&job) {
+                panic!("clang refused the IR (facts: {facts}): {error}");
+            }
+            let ran = run(&out, LIMIT).unwrap_or_else(|error| panic!("did not run: {error}"));
+            assert_eq!(
+                String::from_utf8_lossy(&ran.stdout),
+                "the last register starts at 13\nthe third register is 7\n\
+                 the third register is 9\nC reads 10 11 9 13\n",
+                "facts: {facts}"
+            );
+            assert_eq!(ran.status, Some(0), "facts: {facts}");
+        }
+    }
+}

@@ -38,6 +38,9 @@ use crate::roles;
 /// origins of those are given back, so that the rule of closed computations
 /// passes them.
 pub fn settle(ctx: &mut Ctx, table: &mut Table) -> Elab<BTreeSet<Origin>> {
+    // A literal whose integer type waited is typed first: a `const` runs
+    // the value it gives (`lang.md` 2.3, 2.15).
+    crate::literal::settle(ctx)?;
     let mut kept = BTreeSet::new();
     for site in ctx.take_const_sites() {
         let was = ctx.enter_scope(site.scope.clone());
@@ -656,6 +659,14 @@ fn check_key(ctx: &mut Ctx, table: &mut Table, site: &KeySite) -> Elab<()> {
     if let Some(level) = runtime_variable(ctx, written)? {
         return Err(not_closed(ctx, site, level));
     }
+    // A value form as written has nothing to compute (`lang.md` 2.15).
+    if let Some(node) = site.node {
+        let term = held_term(ctx, node)?;
+        if is_key_form(ctx, term)? {
+            return put_as(ctx, node, term);
+        }
+    }
+    let written = repeats_written(ctx, written)?;
     match run(ctx, table, written) {
         Ok(value) => {
             let Some(node) = site.node else {
@@ -663,10 +674,8 @@ fn check_key(ctx: &mut Ctx, table: &mut Table, site: &KeySite) -> Elab<()> {
             };
             let depth = ctx.depth();
             let term = held_term(ctx, node)?;
-            if is_key_form(ctx, term)? {
-                return put_as(ctx, node, term);
-            }
             let form = strict::write_back(ctx.cx_mut(), depth, &value).map_err(stop_error)?;
+            let form = array_form(ctx, form, &site.ty)?;
             let origin = ctx.cx().store().origin(term).unwrap_or(Origin::CHECKER);
             put(ctx, node, Term::Const(term, form), origin)
         }
@@ -737,10 +746,62 @@ fn is_key_form(ctx: &mut Ctx, term: TermId) -> Elab<bool> {
                 todo.extend(ctx.cx().store().terms(args).iter().copied());
             }
             Term::Tuple(_, fields) => todo.extend(ctx.cx().store().terms(fields).iter().copied()),
+            // An array literal of value forms is the value form of an array
+            // (`lang.md` 2.15). The count of a repeat is erased, and closed
+            // as the whole argument is.
+            Term::List(_, items) => todo.extend(ctx.cx().store().terms(items).iter().copied()),
+            Term::Repeat(_, item, _) => todo.push(item),
             _ => return Ok(false),
         }
     }
     Ok(true)
+}
+
+/// The term of a value as it is written for the checker to run: `[e; n]`
+/// evaluates to a call of `replicate`, an erased function the checker does
+/// not run, and is written back as the repeat it was, at any depth of
+/// constructors, tuples and literals (`lang.md` 2.11, 2.15).
+fn repeats_written(ctx: &mut Ctx, term: TermId) -> Elab<TermId> {
+    let Some(replicate) = ctx.cx().signature().builtins().replicate else {
+        return Ok(term);
+    };
+    let Some(node) = ctx.cx().store().term(term) else {
+        return Ok(term);
+    };
+    let origin = ctx.cx().store().origin(term).unwrap_or(Origin::CHECKER);
+    match node {
+        Term::App(head, args) => {
+            let args = ctx.cx().store().terms(args).to_vec();
+            match ctx.cx().store().term(head) {
+                Some(Term::Global(id)) if id == replicate => {
+                    let [elem, count, item] = args.as_slice() else {
+                        return Ok(term);
+                    };
+                    let item = repeats_written(ctx, *item)?;
+                    Ok(ctx.add(Term::Repeat(*elem, item, *count), origin))
+                }
+                Some(Term::Ctor(_) | Term::TypeCon(_)) => {
+                    let mut written = Vec::with_capacity(args.len());
+                    for arg in args {
+                        written.push(repeats_written(ctx, arg)?);
+                    }
+                    let range = ctx.cx_mut().store_mut().add_terms(&written);
+                    Ok(ctx.add(Term::App(head, range), origin))
+                }
+                _ => Ok(term),
+            }
+        }
+        Term::Tuple(ty, fields) => {
+            let fields = ctx.cx().store().terms(fields).to_vec();
+            let mut written = Vec::with_capacity(fields.len());
+            for field in fields {
+                written.push(repeats_written(ctx, field)?);
+            }
+            let range = ctx.cx_mut().store_mut().add_terms(&written);
+            Ok(ctx.add(Term::Tuple(ty, range), origin))
+        }
+        _ => Ok(term),
+    }
 }
 
 /// LUS2030: the value of a binding of type `const T` mentions a variable of
@@ -997,6 +1058,36 @@ fn loop_called_at_the_end(ctx: &Ctx, term: TermId) -> Option<Origin> {
         }
     }
     None
+}
+
+/// LUS2029: the value of a top-level definition that reaches a declared
+/// function with no equation, or a definition that may not end. In a body
+/// such a call runs as it is written; at the top level nothing runs, so the
+/// value is the checker's and it stops there (`lang.md` 2.2). A function is
+/// a value form whatever its body calls, and is not run.
+pub fn top_level_value(ctx: &mut Ctx, table: &mut Table, term: TermId, loc: Loc) -> Elab<()> {
+    if matches!(ctx.cx().store().term(term), Some(Term::Lam(..))) {
+        return Ok(());
+    }
+    match run(ctx, table, term) {
+        Err(Stop::Stuck(
+            stuck @ (Stuck::Extern(_) | Stuck::MayNotEnd(_) | Stuck::Unbounded(_)),
+        )) => {
+            let (head, what) = describe(ctx, loc, stuck);
+            Err(ElabError::of(
+                Diagnostic::new(
+                    codes::CONST_IS_STUCK,
+                    loc,
+                    format!(
+                        "the value of a top-level definition is computed by the checker, since nothing runs at the top level, and it is stuck at `{head}`, {what}: call it from a function"
+                    ),
+                )
+                .with_data("head", Data::str(head))
+                .with_data("what", Data::str(what)),
+            ))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The text of the source at a place, on one line.

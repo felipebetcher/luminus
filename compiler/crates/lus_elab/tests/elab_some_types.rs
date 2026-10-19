@@ -818,7 +818,8 @@ fn a_parameter_of_a_lambda_is_a_local_with_an_address() {
 }
 
 /// A constructor that goes through a some-type has to say which value it
-/// builds: with nothing that fixes the parameter left out, it is not found.
+/// builds: with nothing that fixes the parameter left out, it is not found,
+/// and the error names it and says to write the full type.
 #[test]
 fn a_constructor_that_fixes_no_parameter_left_out_is_refused() {
     let out = refused(
@@ -828,5 +829,10 @@ fn a_constructor_that_fixes_no_parameter_left_out_is_refused() {
          \x20   .Stack(depth = 0)\n\
          };\n",
     );
-    assert!(out.text.contains("cannot"), "{}", out.text);
+    assert!(
+        out.text
+            .contains("cannot infer `items`; write `Stack(...)`"),
+        "{}",
+        out.text
+    );
 }

@@ -126,6 +126,142 @@ fn the_bytes_of_an_erased_array_are_not_an_integer() {
     );
 }
 
+// ---- a literal where a type names it --------------------------------------------
+
+/// A local bound to a literal is the list of its full cells in every type
+/// after it, a hole over the local among them: a read at an index that is
+/// not known is full.
+#[test]
+fn a_local_literal_is_read_at_an_index_not_known() {
+    accepted(
+        "pub pick = function (i: u64, inside: Lt(nat(i), 3)) -> u64 {\n\
+         \x20   cells: Array(u64, 3) = [2, 3, 4];\n\
+         \x20   cells[i]\n\
+         };\n",
+    );
+}
+
+/// A local copied from a local literal is read where the copy is.
+#[test]
+fn a_copy_of_a_local_literal_is_read() {
+    accepted(
+        "pub second = function () -> u64 {\n\
+         \x20   xs: Array(u64, 4) = [0; 4];\n\
+         \x20   ys = xs;\n\
+         \x20   ys[1]\n\
+         };\n",
+    );
+}
+
+/// A constant whose value is a literal is that literal: copied into a
+/// local, it is read at an index that is not known.
+#[test]
+fn a_constant_copied_into_a_local_is_read_at_an_index_not_known() {
+    accepted(
+        "table: Array(u64, 3) = [1, 2, 3];\n\
+         pub pick = function (i: u64, inside: Lt(nat(i), 3)) -> u64 {\n\
+         \x20   copy: Array(u64, 3) = table;\n\
+         \x20   copy[i]\n\
+         };\n",
+    );
+}
+
+/// The rule reaches into a record written out, and into a constant whose
+/// value is one: the field that is an array holds full cells.
+#[test]
+fn an_array_in_a_record_written_out_is_read_by_index() {
+    accepted(
+        "Pair = type { Pair(first: u64, rest: Array(u64, 3)) };\n\
+         pair: Pair = .Pair(first = 1, rest = [2, 3, 4]);\n\
+         pub written = function () -> u64 {\n\
+         \x20   copy: Pair = .Pair(first = 1, rest = [2, 3, 4]);\n\
+         \x20   copy.rest[1]\n\
+         };\n\
+         pub copied = function (i: u64, inside: Lt(nat(i), 3)) -> u64 {\n\
+         \x20   copy = pair;\n\
+         \x20   copy.rest[i]\n\
+         };\n",
+    );
+}
+
+/// The same in a tuple, and in a literal of arrays.
+#[test]
+fn an_array_in_a_tuple_or_in_a_literal_is_read_by_index() {
+    accepted(
+        "pub in_tuple = function () -> u64 {\n\
+         \x20   both: (first: u64, rest: Array(u64, 2)) = (first = 1, rest = [5, 6]);\n\
+         \x20   both.rest[1]\n\
+         };\n\
+         pub nested = function (i: u64, inside: Lt(nat(i), 2)) -> u64 {\n\
+         \x20   rows: Array(Array(u64, 2), 2) = [[1, 2], [3, 4]];\n\
+         \x20   row = rows[1];\n\
+         \x20   row[i]\n\
+         };\n",
+    );
+}
+
+/// A repeat whose count is no number is `[.Init(e); n]` whether it runs or
+/// is written in a type, so a write of it leaves the content its signature
+/// writes.
+#[test]
+fn a_repeat_of_a_count_not_known_is_spelled_one_way() {
+    accepted(
+        "pub zero = function (n: u64, at: Ref(Array(u64, nat(n))), old: 0 Array(u64, nat(n)), access: Access(at, old))\n\
+         \x20   -> (access: Access(at, [0; nat(n)])) {\n\
+         \x20   mut at.deref = [0; nat(n)];\n\
+         };\n",
+    );
+}
+
+/// A cell of static memory that starts with a literal holds its full cells,
+/// a repeat of a hundred among them.
+#[test]
+fn a_static_cell_of_a_literal_is_read_by_index() {
+    accepted(
+        "(Host, exit) = std.effects;\n\
+         pub cells = memory.static(value = [1, 2, 3], T = Array(u32, 3));\n\
+         pub zeros = memory.static(value = [0; 100], T = Array(u64, 100));\n\
+         pub main = function (host: Host) -> (host) {\n\
+         \x20   x = cells[1];\n\
+         \x20   y = zeros[99];\n\
+         \x20   wide = convert(x, sign = .Unsigned, width = .W64);\n\
+         \x20   (sum = status) = add_wrap(a = wide.to, b = y);\n\
+         \x20   exit(status);\n\
+         };\n",
+    );
+}
+
+/// A key is given a literal: a value form, which the checker does not run
+/// and which no erased list stands for.
+#[test]
+fn a_key_is_given_an_array_literal() {
+    accepted(
+        "(Host, exit) = std.effects;\n\
+         pub first = function (host: Host, i: u64, table: const Array(u32, 3)) -> (x: u64, host) {\n\
+         \x20   (x = i, host = host)\n\
+         };\n\
+         pub main = function (host: Host) -> (host) {\n\
+         \x20   a = first(i = 1, table = [1, 2, 3]).x;\n\
+         \x20   b = first(i = 2, table = [7; 3]).x;\n\
+         \x20   (sum = status) = add_wrap(a, b);\n\
+         \x20   exit(status);\n\
+         };\n",
+    );
+}
+
+/// A local of ten thousand cells: its closed length is a chain of ten
+/// thousand `.Succ`, which neither checker reads as a deep term.
+#[test]
+fn a_local_of_ten_thousand_cells_is_written_and_read() {
+    accepted(
+        "pub big = function () -> u64 {\n\
+         \x20   xs: Array(u64, 10000) = [0; 10000];\n\
+         \x20   mut xs[5] = 3;\n\
+         \x20   xs[5]\n\
+         };\n",
+    );
+}
+
 /// A parameter of an erased function is held at `0`, whatever its mark: it
 /// names no value in hand.
 #[test]
@@ -136,5 +272,81 @@ fn a_parameter_of_an_erased_function_is_not_in_hand() {
          };\n",
         "LUS3005",
         &["`to_bytes(xs)` is not known to be full"],
+    );
+}
+
+// ---- a read at an index that is not known ---------------------------------------
+
+/// An array in hand is full at every cell: a read at an index that is not
+/// known owes `Full` of that cell, which `filled_at` of the prelude gives
+/// from `held` of the array and the bound of the index.
+#[test]
+fn a_parameter_is_read_at_an_index_not_known() {
+    accepted(
+        "pub pick = function (cells: Array(u64, 3), i: u64, inside: Lt(nat(i), 3)) -> u64 {\n\
+         \x20   cells[i]\n\
+         };\n",
+    );
+}
+
+/// The value a call gave is in hand: its field is read by index.
+#[test]
+fn an_array_a_call_gave_is_read_by_index() {
+    accepted(
+        "(Host) = std.effects;\n\
+         pub extern give: function (host: Host) -> (x: Array(u64, 3), host: Host);\n\
+         pub second = function (host: Host) -> (got: u64, host) {\n\
+         \x20   xs = give().x;\n\
+         \x20   (got = xs[1])\n\
+         };\n\
+         pub pick = function (host: Host, i: u64, inside: Lt(nat(i), 3)) -> (got: u64, host) {\n\
+         \x20   xs = give().x;\n\
+         \x20   (got = xs[i])\n\
+         };\n",
+    );
+}
+
+/// A key is in hand: in each copy it is a value form. Read through the
+/// address of its value in static data, a cell of it is full.
+#[test]
+fn the_address_of_a_key_is_read_at_an_index_not_known() {
+    accepted(
+        "pub pick = function (i: u64, inside: Lt(nat(i), 3), table: const Array(u64, 3)) -> u64 {\n\
+         \x20   p = table.ref;\n\
+         \x20   p[i]\n\
+         };\n",
+    );
+}
+
+/// An element of a key, and of a constant, is a cell of its value in
+/// static data, read in place with no `.ref`.
+#[test]
+fn a_constant_is_read_by_index_in_place() {
+    accepted(
+        "pub pick = function (i: u64, inside: Lt(nat(i), 3), table: const Array(u64, 3)) -> u64 {\n\
+         \x20   table[i]\n\
+         };\n\
+         pub second = function (table: const Array(u64, 3)) -> u64 {\n\
+         \x20   table[1]\n\
+         };\n\
+         table: Array(u64, 3) = [1, 2, 3];\n\
+         pub top = function (i: u64, inside: Lt(nat(i), 3)) -> u64 {\n\
+         \x20   table[i]\n\
+         };\n\
+         pub last = function () -> u64 {\n\
+         \x20   table[2]\n\
+         };\n",
+    );
+}
+
+/// An element of an element of a local is read by two index steps, as by a
+/// binding of the row and a step on it.
+#[test]
+fn an_element_of_an_element_is_read_by_two_index_steps() {
+    accepted(
+        "pub direct = function (i: u64, inside: Lt(nat(i), 2)) -> u64 {\n\
+         \x20   rows: Array(Array(u64, 2), 2) = [[1, 2], [3, 4]];\n\
+         \x20   rows[1][i]\n\
+         };\n",
     );
 }

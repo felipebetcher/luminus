@@ -655,6 +655,15 @@ impl<'a> Printer<'a> {
                 self.global_name(id);
                 self.out.push_str(".ref)");
             }
+            Form::ValueRef(value) => {
+                self.term(value, Place::Head, depth);
+                self.out.push_str(".ref");
+            }
+            Form::ValueFrozen(value) => {
+                self.out.push_str("Frozen(");
+                self.term(value, Place::Head, depth);
+                self.out.push_str(".ref)");
+            }
             // The proof of the length is erased, and the list is what the
             // source wrote.
             Form::Sized(list, _) => self.term(list, Place::Head, depth),

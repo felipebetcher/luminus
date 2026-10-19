@@ -1798,19 +1798,17 @@ fn equation_proof_type(
 /// binder always stands for its value. The value stands in an erased
 /// position when the binding is of class `0` (`lang.md` 1.2).
 /// The value of `term`, checked against `expected` already in `cx`, as the
-/// types after it name it. A list literal or a repeat that is a value of an
-/// array is the list of the contents of its cells (`lang.md` 2.10); any
-/// other term is its own value.
+/// types after it name it: a literal of an array there is the list of the
+/// contents of its cells, at any depth of a value written out (`lang.md`
+/// 2.10).
 fn value_at(
     kernel: &mut Kernel,
     cx: &Context,
     term: TermId,
     expected: &Value,
 ) -> Result<Value, Refusal> {
-    match cells::array_literal(kernel, cx, term, expected)? {
-        Some(value) => Ok(value),
-        None => action::value_of(kernel, cx, term),
-    }
+    let value = action::value_of(kernel, cx, term)?;
+    cells::named(kernel, cx, &value, expected)
 }
 
 fn let_type(kernel: &mut Kernel, cx: &Context, id: LetId, at: Origin) -> Result<Value, Refusal> {
@@ -2180,7 +2178,11 @@ pub fn is_value_form(
             | Term::TupleTy(..) => {}
             // `.ref` of a constant is an address the linker resolves
             // (`lang.md` 2.15).
-            Term::Form(id) if matches!(store.form(id), Some(Form::ConstantRef(_))) => {}
+            Term::Form(id)
+                if matches!(
+                    store.form(id),
+                    Some(Form::ConstantRef(_) | Form::ValueRef(_))
+                ) => {}
             // An array literal of value forms is the value form of an array
             // (`lang.md` 2.15).
             Term::List(_, items) => {

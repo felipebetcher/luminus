@@ -29,6 +29,8 @@ use lus_core::term::{
 };
 use lus_core::value::{Env, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
+use lus_diag::codes;
+use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
 use lus_syntax::ast::{Arg, Expr, ExprId, FunctionId, NodeId, Stmt};
 use lus_syntax::ast::{LoopData, LoopId, LoopState, Range};
@@ -593,6 +595,7 @@ fn loop_term(
     let opened = ctx.opened_roots_mark();
     let none = Hidden::default();
     let first = loop_pass(ctx, expr, data, expected, (&[], true), &none)?;
+    outer_rebinds(ctx, data, depth)?;
     let mut written = written_names(ctx, data);
     // A field of a record from outside written in the body changes the
     // whole record, which the loop carries as it carries a local written
@@ -835,7 +838,7 @@ pub struct ExitFrame {
     of_loop: bool,
     /// Whether it is the frame of a loop that passes its tokens on to the
     /// path around it, which asks at its exits what that path leaves.
-    passes_on: bool,
+    pub(crate) passes_on: bool,
 }
 
 /// How the paths of a frame end: the expressions in tail position, what
@@ -950,6 +953,78 @@ fn written_names(ctx: &Ctx, data: &LoopData) -> Vec<Symbol> {
         todo.extend(ast.children(node));
     }
     found
+}
+
+/// LUS4023 at the first write in a loop body to a local from outside it
+/// that has no address: a rebinding that the next turn would not see. What
+/// changes from turn to turn is a state, and what the loop computes leaves
+/// in its value (`lang.md` 2.14 "Writes"). A write through an address, and
+/// one to a local with an address, change an access, which is a state of
+/// its own; a write to a constant is the error of 2.15.
+fn outer_rebinds(ctx: &mut Ctx, data: &LoopData, depth: Lvl) -> Elab<()> {
+    let Some(ast) = ctx.ast() else {
+        return Ok(());
+    };
+    let states: Vec<Symbol> = ast
+        .loop_states(data.states)
+        .iter()
+        .map(|state| state.name.sym)
+        .collect();
+    let mut targets = Vec::new();
+    let mut todo = vec![NodeId::Expr(data.body)];
+    while let Some(node) = todo.pop() {
+        match node {
+            NodeId::Stmt(stmt) => {
+                if let Stmt::Write { target, .. } = *ast.stmt(stmt) {
+                    targets.push(target);
+                }
+            }
+            NodeId::Expr(expr) => {
+                if matches!(ast.expr(expr), Expr::Lambda { .. } | Expr::Function(_)) {
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        todo.extend(ast.children(node));
+    }
+    targets.sort_by_key(|target| ctx.expr_loc(*target).span.start);
+    for target in targets {
+        let mut root = target;
+        while let Expr::Path { base, .. } | Expr::Index { base, .. } = ctx.expr(root) {
+            root = base;
+        }
+        let Expr::Name(name) = ctx.expr(root) else {
+            continue;
+        };
+        if states.contains(&name.sym) {
+            continue;
+        }
+        let Some(local) = ctx.lookup_local(name.sym).and_then(|at| ctx.local(at)) else {
+            continue;
+        };
+        if !local.kind.binds() || local.level >= depth || local.constant || local.key {
+            continue;
+        }
+        let (level, ty) = (local.level, local.ty.clone());
+        if crate::memory::has_a_cell(ctx, level) || crate::memory::pointee(ctx, &ty)?.is_some() {
+            continue;
+        }
+        let text = ctx.text(name.sym).to_string();
+        let loc = ctx.expr_loc(target);
+        return Err(ElabError::of(
+            Diagnostic::new(
+                codes::TOKENS_DIFFER_WHERE_PATHS_MEET,
+                loc,
+                format!(
+                    "`{text}` is a local from outside the loop, with no address: this write is a rebinding that the next turn would not see: carry it as a state"
+                ),
+            )
+            .with_data("local", Data::str(text))
+            .with_data("fix", Data::str("carry it as a state")),
+        ));
+    }
+    Ok(())
 }
 
 /// The locals of class `1` from outside a loop that its body names: a

@@ -625,3 +625,50 @@ fn a_write_to_what_no_write_reaches_has_its_code() {
         ]
     );
 }
+
+#[test]
+fn a_top_level_value_that_reaches_a_function_with_no_equation_is_stuck() {
+    // Nothing runs at the top level, so the checker computes the value and
+    // stops at the head it cannot compute (`lang.md` 2.2).
+    let text = "pub extern plain: function (x: u64) -> u64;
+pub top: u64 = plain(x = 1);
+pub nested: u64 = { y: u64 = plain(x = 2); y };
+";
+    let errors = own_errors(text);
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    for error in &errors {
+        assert!(
+            error.starts_with("LUS2029")
+                && error.contains("stuck at `plain`, an extern with no equation"),
+            "{errors:?}"
+        );
+    }
+    // A function whose body calls it is a value form, and runs where it is
+    // called.
+    let text = "pub extern plain: function (x: u64) -> u64;
+pub f = function (x: u64) -> u64 { plain(x) };
+pub g: function (x: u64) -> u64 = f;
+";
+    assert_eq!(own_errors(text), Vec::<String>::new());
+}
+
+#[test]
+fn a_literal_waits_for_the_type_the_rest_of_its_definition_fixes() {
+    let clamp = "pub clamp = function (x: u64) -> u64 {\n    \
+                 limit = const { 4000 + 96 };\n    \
+                 match x < limit { .Yes { x } .No { limit } }\n};\n";
+    assert_eq!(own_errors(clamp), Vec::<String>::new());
+    let narrow = "pub narrow = function (x: u8) -> u8 {\n    \
+                  limit = const { 4000 + 96 };\n    \
+                  match x < limit { .Yes { x } .No { limit } }\n};\n";
+    let errors = own_errors(narrow);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].starts_with("LUS2015") && errors[0].contains("`u8`"),
+        "{errors:?}"
+    );
+    let unused = "pub unused = function (x: u64) -> u64 {\n    y = 5;\n    x\n};\n";
+    let errors = own_errors(unused);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].starts_with("LUS2002"), "{errors:?}");
+}

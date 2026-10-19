@@ -1,11 +1,12 @@
 (** The externs of [std/bytes.lus]: a byte and its number, an address at
-    another type, [Unaligned], and the moves between the access to a cell
-    and the access to its bytes, with the readings of [Valid], [from_bytes]
-    and [Kept]. The bytes of an integer, [low_byte] and [from_numbers], are
-    in [widths.v], with the integers.
+    another type, [Unaligned], the facts of a value in hand, and the moves
+    between the access to a cell and the access to its bytes, with the
+    readings of [Valid], [from_bytes] and [Kept]. [held] of the prelude is
+    here too. The bytes of an integer, [low_byte] and [from_numbers], are in
+    [widths.v], with the integers.
 
     A value held by the program is its words with [ty_rep v 1], as in
-    [instructions.v]. A [Byte] in a register is its byte: a number, or a
+    [instructions.v], and is filled. A [Byte] in a register is its byte: a number, or a
     piece of an address. A function of the library that gives the bits it
     is given is no step of the machine: its lemma says that the words of
     the value it takes are the words of the value it gives.
@@ -84,6 +85,40 @@ Section bytes.
   Proof. done. Qed.
   Lemma address_as_pieces l : pieces (address_as l) = pieces l.
   Proof. done. Qed.
+
+  (** * A value in hand *)
+
+  (** A value the program holds is its words with [ty_rep v 1], and is
+      filled ([lang.md] 2.10). [ty_rep] makes it well formed, so the view of
+      the value through the layout of its type is what the model has of
+      it. *)
+
+  (** [held] of the prelude: a value in hand is [Filled]. *)
+  Lemma held T v ws :
+    ty_filled T v → ty_rep T v 1 ws ⊢ ⌜layout.Filled (ty_layout T) (ty_view T) v⌝.
+  Proof.
+    iIntros (Fv) "Hv". iDestruct (ty_rep_wf with "Hv") as %Wv. iPureIntro.
+    by apply ty_view_filled.
+  Qed.
+
+  (** [held_bounded]: every address of a value in hand is bounded. That it
+      is filled is not used. *)
+  Lemma held_bounded T v ws :
+    ty_filled T v → ty_rep T v 1 ws ⊢ ⌜layout.Bounded (ty_layout T) (ty_view T) v⌝.
+  Proof.
+    iIntros (_) "Hv". iDestruct (ty_rep_wf with "Hv") as %Wv. iPureIntro.
+    by apply ty_view_bounded.
+  Qed.
+
+  (** [layout_apart]: the layout of a whole type lays the parts of a value
+      in hand apart. That it is filled is not used. *)
+  Lemma layout_apart T v ws :
+    ty_filled T v → layout.whole (ty_layout T) = true →
+    ty_rep T v 1 ws ⊢ ⌜layout.laid_apart (ty_layout T) (ty_view T v) = true⌝.
+  Proof.
+    iIntros (_ Hw) "Hv". iDestruct (ty_rep_wf with "Hv") as %Wv. iPureIntro.
+    by apply ty_view_apart.
+  Qed.
 
   Local Typeclasses Transparent access owned.
 
@@ -201,72 +236,95 @@ Section bytes.
     - iApply towers_bare.
   Qed.
 
-  (** [Valid(T, bytes)]: a value of [T] that the bytes are. It is well
-      formed and filled, each byte it defines is in [bytes], a byte it
-      leaves free is any content, and any words that hold [bytes] are its
-      words. [T] keeps no level, and is fixed where it takes no cell: no
-      bytes give an erased field. So the bytes pin the value
-      ([ty_bytes_known]). *)
-  Definition valid_of T (bs : list (content byte_ty)) (v : ty_car T) : Prop :=
-    ty_wf T v ∧ ty_filled T v ∧
-    Forall2 (λ (ob : option byte) (c : content byte_ty),
-      ∀ b : byte, ob = Some b → c = Init (T:=byte_ty) b) (ty_bytes T v) bs ∧
-    (∀ q ws, contents_held bs ws → ⊢ ty_rep T v q ws) ∧
-    ty_heights T = replicate (ty_size T) 0%nat ∧
-    (ty_size T = O → ty_fixed T = true).
+  (** [Valid(T, bytes)]: [Valid] of [layout.v] at the layout and the view
+      of [T], whose value is a value of [T]: well formed. A value the
+      library names is a value of its type, and bytes do not say it: an
+      integer of the model is a [Z] with a range, and [Reads] holds of the
+      bytes of [256] at [u8] as of those of [0]. *)
+  Record valid_bytes T (bs : list (option byte)) : Type := ValidBytes {
+    valid_layout : layout.Valid (ty_layout T) (ty_view T) bs;
+    valid_wf : ty_wf T (layout.valid_value valid_layout);
+  }.
 
-  Definition valid_bytes T (bs : list (content byte_ty)) : Type :=
-    { v : ty_car T | valid_of T bs v }.
-
-  (** [from_bytes(valid)]: that value. *)
+  (** [from_bytes(valid)]: the value of the proof. *)
   Definition from_bytes {T bs} (valid : valid_bytes T bs) : ty_car T :=
-    proj1_sig valid.
+    layout.valid_value (valid_layout _ _ valid).
 
-  (** [Kept(T, bytes, part)]: the part is whole, or the bytes are the bytes
-      of the value they make, [.Uninit] where it leaves a byte free. *)
-  Definition kept_bytes T (bs : list (content byte_ty)) (q : Qp) : Prop :=
-    q = 1%Qp ∨
-    ∀ valid : valid_bytes T bs, byte_contents (ty_bytes T (from_bytes valid)) = bs.
+  (** [Kept(T, bytes, part)], the type of the library ([lang.md] 3.5): [T]
+      keeps every part of a value, and the access is whole ([.Alone]), or
+      the bytes are [to_bytes] of a filled value ([.Exact]). That value is a
+      value of [T], well formed, as in [Valid]. *)
+  Inductive kept_bytes T (bs : list (option byte)) (q : Qp) : Prop :=
+    | Alone :
+        layout.whole (ty_layout T) = true → q = 1%Qp → kept_bytes T bs q
+    | Exact (v : ty_car T) :
+        ty_wf T v → layout.whole (ty_layout T) = true →
+        layout.Filled (ty_layout T) (ty_view T) v →
+        layout.to_bytes (ty_layout T) (ty_view T) v = bs → kept_bytes T bs q.
 
-  (** [as_value]: the access to bytes that are a value of [T] is the access
-      to a cell of [T] that holds that value, at the same part. At part 1
-      the marks of the cells change: an update. Below it [kept] says that
-      they are already the marks of the value. [aligned] gives the
-      alignment of [T] to the address of the cell. *)
-  Lemma as_value T l bs q (valid : valid_bytes T bs) :
-    kept_bytes T bs q → aligned T l →
-    access (array byte_ty (ty_size T)) l (Init bs) q ⊢
-    |==> access T (value_at l) (Init (from_bytes valid)) q.
+  (** The words of a run of bytes hold its bytes. *)
+  Lemma byte_contents_held obs q ws :
+    array_rep byte_ty (byte_contents obs) q ws ⊢ ⌜bytes_held obs ws⌝.
   Proof.
-    destruct valid as [v Hval] eqn:Hvalid.
-    destruct Hval as (Hw & Hv & Hfit & Hrep & Hh & Hfx).
-    iIntros (Hkept Hal) "[%Hp [(%ws & Hl & %Hn & Hc & _) [Hf _]]]".
-    iDestruct (array_rep_held with "Hc") as %Hheld.
-    iPoseProof (Hrep q ws Hheld) as "Hv".
-    iDestruct (ghost_bare with "Hv") as %Hg; [done|].
-    iDestruct (ty_fill_size with "Hv") as %Hfl.
-    rewrite /access /owned /value_at /from_bytes /=.
-    iSplitR; [iModIntro; iPureIntro; by apply placed_at_value|].
-    iSplitL "Hl Hv"; [by iFrame|].
-    rewrite Hg. iSplitL; [|iApply towers_bare].
-    destruct Hkept as [->|Hkept].
-    - iApply (fills_update with "Hf"). by rewrite array_fill_length Hn Hfl.
-    - specialize (Hkept valid). rewrite Hvalid /from_bytes /= in Hkept.
-      rewrite -Hkept array_fill_bytes -(ty_filled_fill T v Hv). done.
+    rewrite /byte_contents. revert ws. induction obs as [|ob obs IH]; intros ws; simpl.
+    { iIntros (->). iPureIntro. constructor. }
+    iIntros "(%ws1 & %ws2 & -> & H1 & H2)". iDestruct (IH with "H2") as %H2.
+    destruct ob as [b|]; simpl.
+    - iDestruct "H1" as %[Hb ->]. iPureIntro. constructor; [|done].
+      by intros ? [= <-].
+    - iDestruct "H1" as %Hl. destruct ws1 as [|w [|??]]; simplify_eq/=.
+      iPureIntro. constructor; [|done]. by intros ? [=].
   Qed.
 
   (** [from_to_bytes]: the bytes of a filled value give that value. The
-      value is well formed, as every value of its type is. Each byte that
-      [from_bytes] defines is a byte of [item], so the two are one value. *)
+      value is well formed, as every value of its type is. [Valid] gives
+      [whole], so [T] keeps no erased level and is fixed where it takes no
+      cell, and each byte that [from_bytes] defines is a byte of [item]:
+      the two are one value ([ty_bytes_known]). *)
   Lemma from_to_bytes T (item : ty_car T)
-      (valid : valid_bytes T (byte_contents (ty_bytes T item))) :
+      (valid : valid_bytes T (layout.to_bytes (ty_layout T) (ty_view T) item)) :
     ty_wf T item → ty_filled T item → from_bytes valid = item.
   Proof.
-    destruct valid as [v (Wv & Fv & Hb & Hrep & Hh & Hfx)]. rewrite /from_bytes /=.
-    intros Wi Fi. apply (ty_bytes_known T); [done..|].
-    rewrite /byte_contents in Hb. apply Forall2_fmap_r in Hb.
-    eapply Forall2_impl; [exact Hb|]. intros o1 o2 H b Hb1.
-    specialize (H b Hb1). destruct o2; simplify_eq/=; done.
+    intros Wi Fi. destruct valid as [valid Wv]. rewrite /from_bytes /=.
+    destruct (valid_reads T _ valid Wv) as (Fv & Hb & Hh & Hfx & _).
+    set (v := layout.valid_value valid) in *. clearbody v.
+    rewrite ty_to_bytes // in Hb. by apply (ty_bytes_known T).
+  Qed.
+
+  (** [as_value]: the access to bytes that are a value of [T] is the access
+      to a cell of [T] that holds that value, at the same part. At part 1
+      the marks of the cells change: an update. Below it [kept] is
+      [.Exact]: the bytes are those of a filled value, which [from_to_bytes]
+      makes the value of [valid], so they are already its marks. [aligned] gives the
+      alignment of [T] to the address of the cell. [Valid] gives [whole],
+      so [T] keeps no erased level and the words of the bytes are the
+      words of the value ([valid_reads]). *)
+  Lemma as_value T l bs q (valid : valid_bytes T bs) :
+    kept_bytes T bs q → aligned T l →
+    access (array byte_ty (ty_size T)) l (Init (byte_contents bs)) q ⊢
+    |==> access T (value_at l) (Init (from_bytes valid)) q.
+  Proof.
+    intros Hkept Hal.
+    have Hk : q = 1%Qp ∨ ty_bytes T (from_bytes valid) = bs.
+    { destruct Hkept as [_ ?|v' Wv' _ Fv' Hbs]; [by left|right].
+      subst bs. rewrite (from_to_bytes T v' valid Wv' (ty_filled_view T v' Wv' Fv')).
+      by rewrite ty_to_bytes. }
+    clear Hkept. rewrite /from_bytes in Hk |- *.
+    destruct valid as [valid Wv]; simpl in *.
+    destruct (valid_reads T bs valid Wv) as (Fv & Hb & Hh & _ & Hrep).
+    set (v := layout.valid_value valid) in *.
+    iIntros "[%Hp [(%ws & Hl & %Hn & Hc & %Hbyte) [Hf _]]]".
+    iDestruct (byte_contents_held with "Hc") as %Hheld.
+    iPoseProof (Hrep q ws (bytes_held_below _ _ _ Hb Hheld) Hbyte) as "Hv".
+    iDestruct (ghost_bare with "Hv") as %Hg; [done|].
+    iDestruct (ty_fill_size with "Hv") as %Hfl.
+    rewrite /access /owned /value_at /=.
+    iSplitR; [iModIntro; iPureIntro; by apply placed_at_value|].
+    iSplitL "Hl Hv"; [by iFrame|].
+    rewrite Hg. iSplitL; [|iApply towers_bare].
+    destruct Hk as [->|Hk].
+    - iApply (fills_update with "Hf"). by rewrite array_fill_length Hn Hfl.
+    - rewrite -Hk array_fill_bytes -(ty_filled_fill T v Fv). done.
   Qed.
 
   (** [content_bytes(content)]: the bytes of a content, [.Uninit] where it
@@ -303,17 +361,19 @@ Section bytes.
     - iApply towers_bare.
   Qed.
 
-  (** [as_uninit], at a type that keeps no level: bytes that nothing
-      defined are an empty cell of [T]. The marks are set to those of an
-      empty cell. [aligned] gives the alignment of [T] to the address of
-      the cell. *)
+  (** [as_uninit]: bytes that nothing defined are an empty cell of [T]. The
+      marks are set to those of an empty cell. [whole] says that [T] keeps
+      no erased level, so an empty cell of it has none, and the bytes give
+      it ([lang.md] 3.5). [aligned] gives the alignment of [T] to the
+      address of the cell. *)
   Lemma as_uninit T l :
-    ty_heights T = replicate (ty_size T) 0%nat → aligned T l →
+    layout.whole (ty_layout T) = true → aligned T l →
     access (array byte_ty (ty_size T)) l
       (Init (replicate (ty_size T) Uninit)) 1 ⊢
     |==> access T (value_at l) Uninit 1.
   Proof.
-    iIntros (Hh Hal) "[%Hp [(%ws & Hl & _ & Hc & _) [Hf _]]]".
+    iIntros (Hw Hal) "[%Hp [(%ws & Hl & _ & Hc & _) [Hf _]]]".
+    have Hh := ty_whole_heights T Hw.
     iDestruct (array_rep_size with "Hc") as %Hlen.
     iMod (fills_update _ _ (ty_empty T) with "Hf") as "Hf".
     { by rewrite array_fill_length length_replicate ty_empty_size. }
@@ -322,36 +382,6 @@ Section bytes.
     - iExists ws. iFrame "Hl". iPureIntro.
       rewrite Hlen length_replicate /=. lia.
     - rewrite Hh fmap_replicate /=. iApply towers_bare.
-  Qed.
-
-  (** [as_uninit] at a type that keeps a level is false in the model. Cut
-      an empty record with an erased field and a [u8]: the shell holds the
-      whole level of the record on the cell of the [u8]. The [u8] goes to
-      its bytes, and [as_uninit] makes of them an empty cell of the record
-      again, which holds that whole level a second time. In the library
-      the shell and the new cell are at two terms, [at] and
-      [value_at(bytes_of(at_field(at, y)))]; here they are one address. *)
-  Lemma as_uninit_false l :
-    (∀ T l, aligned T l →
-      access (array byte_ty (ty_size T)) l
-        (Init (replicate (ty_size T) Uninit)) 1 ⊢
-      |==> access T (value_at l) Uninit 1) →
-    access (record [erased_atom; u8]) l Uninit 1 ⊢ |==> False.
-  Proof.
-    intros Has. set (Ts := [erased_atom; u8]).
-    have Hfx : record_fixed Ts = false by done.
-    have Hfh : fields_heights (record_align Ts) 0 Ts = [0%nat] by done.
-    iIntros "H". rewrite (record_uninit_cut_mend Ts [0%nat; 0%nat]); [|done].
-    rewrite /shell. iDestruct "H" as "[[_ [Ht _]] (_ & Hy & _)]".
-    rewrite /= shift_lblock_0.
-    iMod (as_bytes u8 with "Hy") as "Hy".
-    iMod (Has (record Ts) l with "Hy") as "H".
-    { rewrite /aligned. have -> : ty_align (record Ts) = 1%nat by done.
-      apply Z.mod_1_r. }
-    rewrite /value_at record_uninit_tops. iDestruct "H" as "[_ [Ht' _]]".
-    rewrite /record_top Hfx Hfh /= !shift_lblock_0 !tower_cons.
-    iDestruct "Ht" as "[[Ht _] _]". iDestruct "Ht'" as "[[Ht' _] _]".
-    iDestruct (frame_excl with "Ht Ht'") as %[].
   Qed.
 
   (** The values of byte cells are pure: the part does not change them. *)

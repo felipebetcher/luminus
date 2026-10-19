@@ -118,6 +118,8 @@ table! {
     PreludeTrans: "prelude" "trans" Global => trans;
     PreludeCong: "prelude" "cong" Global => cong;
     PreludeCast: "prelude" "cast" Global => cast;
+    PreludeCongWith: "prelude" "cong_with" Global => cong_with;
+    PreludeCastWith: "prelude" "cast_with" Global => cast_with;
     PreludeNot: "prelude" "Not" Global => not;
     PreludeEmpty: "prelude" "Empty" Type => empty;
     PreludeLex: "prelude" "Lex" Type => lex;
@@ -166,6 +168,7 @@ table! {
     PreludeAppendTakeDrop: "prelude" "append_take_drop" Global => append_take_drop;
     PreludeMendCell: "prelude" "mend_cell" Global => mend_cell;
     PreludeMendUpdate: "prelude" "mend_update" Global => mend_update;
+    PreludeMendUpdateAfter: "prelude" "mend_update_after" Global => mend_update_after;
     PreludeArrayEq: "prelude" "array_eq" Global => array_eq;
     PreludeDropDrop: "prelude" "drop_drop" Global => drop_drop;
     PreludeMendRange: "prelude" "mend_range" Global => pieces_of_range;
@@ -198,6 +201,7 @@ table! {
     PreludeFilledDrop: "prelude" "filled_drop" Global => filled_steps[7];
     PreludeFilledUpdate: "prelude" "filled_update" Global => filled_steps[8];
     PreludeHasArray: "prelude" "has_array" Global => filled_steps[9];
+    PreludeFilledAt: "prelude" "filled_at" Global => filled_at;
     PreludeNatCtorZero: "prelude" "Zero" Ctor(PreludeNat) => zero;
     PreludeNatCtorSucc: "prelude" "Succ" Ctor(PreludeNat) => succ;
     PreludeAccCtorAcc: "prelude" "Acc" Ctor(PreludeAcc) => acc;
@@ -374,7 +378,10 @@ table! {
     BytesReadsToBytes: "bytes" "reads_to_bytes" Global => valid_steps[10];
     BytesNumberAt: "bytes" "number_at" Global => valid_steps[11];
     BytesReadNumberAt: "bytes" "read_number_at" Global => valid_steps[12];
-    BytesKept: "bytes" "Kept" Global => kept;
+    BytesExactToBytes: "bytes" "exact_to_bytes" Global => valid_steps[13];
+    BytesKept: "bytes" "Kept" Type => kept;
+    BytesKeptAlone: "bytes" "Alone" Ctor(BytesKept) => kept_alone;
+    BytesKeptExact: "bytes" "Exact" Ctor(BytesKept) => kept_exact;
     BytesNumbers: "bytes" "numbers" Global => numbers;
     BytesToBytes: "bytes" "to_bytes" Global => to_bytes;
     BytesContentBytes: "bytes" "content_bytes" Global => content_bytes;
@@ -398,6 +405,10 @@ table! {
     DeviceDevice: "device" "Device" Global => device;
     DeviceSplitDevice: "device" "split_device" Global => split_device;
     DeviceJoinDevice: "device" "join_device" Global => join_device;
+    DeviceCutDevice: "device" "cut_device" Global => cut_device;
+    DeviceMendDevice: "device" "mend_device" Global => mend_device;
+    DeviceAsCellDevice: "device" "as_cell_device" Global => as_cell_device;
+    DeviceAsArrayDevice: "device" "as_array_device" Global => as_array_device;
     DeviceRead: "device" "read" Global;
     DeviceWrite: "device" "write" Global;
     // `threads.lus`

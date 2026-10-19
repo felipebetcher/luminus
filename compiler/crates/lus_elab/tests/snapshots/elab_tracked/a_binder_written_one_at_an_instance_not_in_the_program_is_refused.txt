@@ -1,0 +1,8 @@
+error[LUS2019]: a class argument does not fit: `x` is written `1`, so its type is in the program at each call, and here it is `tokens.Token`, of class `tracked`
+ --> main.lus:3:47
+  |
+3 | token = function (t: Token) -> u64 { once(x = t) };
+  |                                               ^
+  = argument: tokens.Token
+  = class: tracked
+  = wanted: 1

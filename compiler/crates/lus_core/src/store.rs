@@ -49,11 +49,6 @@ pub enum Evidence {
     /// alone when it reaches none. A part of `P` that nothing computes
     /// reaches `depth` of itself, an atom of 3.1.
     Depth(Vec<Evidence>),
-    /// A `Kept` goal, decided by reading the type, the bytes and the part
-    /// (`lang.md` 3.5). It leaves nothing: the goal is the evidence, and it
-    /// is checked again by reading it. A hypothesis it holds is a fact in
-    /// scope that is the goal itself.
-    Kept,
     /// A term that proves the goal, under the binders of the goal: a chain
     /// of lemmas over the goal's own terms, and computation where the data
     /// is closed (`lang.md` section 3). Whoever checks it types the term
@@ -324,9 +319,12 @@ impl TermStore {
             Form::Bytes(_) | Form::Frozen(_) | Form::ConstantRef(_) | Form::ConstantFrozen(_) => {
                 Vec::new()
             }
-            Form::Cell(part) | Form::Frame(part) | Form::Field(part, ..) | Form::Cut(part) => {
-                vec![part]
-            }
+            Form::Cell(part)
+            | Form::Frame(part)
+            | Form::Field(part, ..)
+            | Form::Cut(part)
+            | Form::ValueRef(part)
+            | Form::ValueFrozen(part) => vec![part],
             Form::End(frame, access) | Form::Sized(frame, access) => vec![frame, access],
             Form::Mend(content, parts) => {
                 let mut found = vec![content];
@@ -351,6 +349,8 @@ impl TermStore {
             (Form::Frame(_), [part]) => Form::Frame(*part),
             (Form::Field(_, field, name), [part]) => Form::Field(*part, field, name),
             (Form::Cut(_), [part]) => Form::Cut(*part),
+            (Form::ValueRef(_), [part]) => Form::ValueRef(*part),
+            (Form::ValueFrozen(_), [part]) => Form::ValueFrozen(*part),
             (Form::End(..), [frame, access]) => Form::End(*frame, *access),
             (Form::Sized(..), [list, proof]) => Form::Sized(*list, *proof),
             (Form::Mend(_, before), [content, rest @ ..])
@@ -371,6 +371,9 @@ impl TermStore {
             | Form::Frozen(_)
             | Form::ConstantRef(_)
             | Form::ConstantFrozen(_)
+            // The value is chosen in each copy, and is no code there.
+            | Form::ValueRef(_)
+            | Form::ValueFrozen(_)
             | Form::Cell(_)
             | Form::Frame(_)
             | Form::Sized(..) => Vec::new(),

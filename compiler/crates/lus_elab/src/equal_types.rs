@@ -280,12 +280,12 @@ pub fn try_cast(
         let ty_term = ctx.quote(&step.ty)?;
         let from_term = ctx.quote(&step.from)?;
         let to_term = ctx.quote(&step.to)?;
-        made = call(
+        made = crate::bundled::cast_call(
             ctx,
             cast,
-            &[ty_term, from_term, to_term, step.family, made, proof],
+            [ty_term, from_term, to_term, step.family, made, proof],
             origin,
-        );
+        )?;
     }
     Ok(Cast::Made(made))
 }
@@ -343,12 +343,12 @@ pub fn cast_along(
     let ty_term = ctx.quote(&ty)?;
     let from_term = ctx.quote(&from)?;
     let to_term = ctx.quote(to)?;
-    let made = call(
+    let made = crate::bundled::cast_call(
         ctx,
         cast,
-        &[ty_term, from_term, to_term, family, term, proof],
+        [ty_term, from_term, to_term, family, term, proof],
         origin,
-    );
+    )?;
     Ok(Some((made, made_ty)))
 }
 
@@ -406,12 +406,12 @@ pub fn cast_over(
         implicit,
     )]);
     let family = ctx.add(Term::Lam(telescope, body), origin);
-    Ok(Some(call(
+    Ok(Some(crate::bundled::cast_call(
         ctx,
         cast,
-        &[ty_term, from_term, to_term, family, term, proof],
+        [ty_term, from_term, to_term, family, term, proof],
         origin,
-    )))
+    )?))
 }
 
 /// A former that holds the position a step is at, in one of its `Type`
@@ -777,6 +777,16 @@ fn family(
             let value = value.clone();
             written.push(quote(ctx.cx_mut(), under, &value, QuoteMode::Folded)?);
         }
+        // `Array(T, n)` is a form of the core, as `formed` makes its value,
+        // and no call of the extern of the prelude: the two would not
+        // convert (`lang.md` 2.10).
+        let array = ctx.cx().signature().builtins().array;
+        if let (Former::Declared(id), [elem, len]) = (level.former, written.as_slice())
+            && Some(id) == array
+        {
+            body = ctx.add(Term::Array(*elem, *len), origin);
+            continue;
+        }
         let head = match level.former {
             Former::Inductive(id) => ctx.add(Term::TypeCon(id), origin),
             Former::Declared(id) => ctx.add(Term::Global(id), origin),
@@ -842,11 +852,4 @@ fn family_binder(ctx: &Ctx, cast: GlobalId) -> (Mark, bool) {
         Some(binder) => (binder.mark_shim(), binder.implicit),
         None => fallback,
     }
-}
-
-/// A call with every argument (`lang.md` 2.3).
-fn call(ctx: &mut Ctx, global: GlobalId, args: &[TermId], origin: Origin) -> TermId {
-    let head = ctx.add(Term::Global(global), origin);
-    let range = ctx.cx_mut().store_mut().add_terms(args);
-    ctx.add(Term::App(head, range), origin)
 }

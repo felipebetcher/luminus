@@ -472,6 +472,8 @@ fn form_parts(cx: &Cx, env: &Env, form: Form, depth: u32) -> Result<FormValue, C
         Form::Frozen(id) => FormValue::Frozen(id),
         Form::ConstantRef(id) => FormValue::ConstantRef(id),
         Form::ConstantFrozen(id) => FormValue::ConstantFrozen(id),
+        Form::ValueRef(value) => FormValue::ValueRef(eval_at(cx, env, value, depth)?),
+        Form::ValueFrozen(value) => FormValue::ValueFrozen(eval_at(cx, env, value, depth)?),
         Form::Sized(list, proof) => FormValue::Sized(
             eval_at(cx, env, list, depth)?,
             eval_at(cx, env, proof, depth)?,

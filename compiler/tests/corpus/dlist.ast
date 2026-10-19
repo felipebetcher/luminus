@@ -1126,6 +1126,71 @@
                           (name head))
                         (arg
                           (name shorter))))))))))))))
+(def snoc_same
+  (function
+    (binder id
+      (type
+        (name Region)))
+    (binder a
+      (type
+        (call
+          (name List)
+          (arg
+            (call
+              (name Entry)
+              (arg
+                (name id)))))))
+    (binder b
+      (type
+        (call
+          (name List)
+          (arg
+            (call
+              (name Entry)
+              (arg
+                (name id)))))))
+    (binder last
+      (type
+        (mark 0
+          (call
+            (name Entry)
+            (arg
+              (name id))))))
+    (binder same
+      (type
+        (call
+          (name Eq)
+          (arg
+            (name a))
+          (arg
+            (name b)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name snoc)
+            (arg
+              (name a))
+            (arg
+              (name last))))
+        (arg
+          (call
+            (name snoc)
+            (arg
+              (name b))
+            (arg
+              (name last))))))
+    (body
+      (block
+        (tail
+          (match
+            (name same)
+            (branch
+              (ctor Refl)
+              (block
+                (tail
+                  (ctor Refl))))))))))
 (def add_last
   (mark tracked
     (function
@@ -2967,20 +3032,9 @@
                     (name trans)
                     (arg
                       (call
-                        (name cong)
+                        (name snoc_same)
                         (arg
-                          (lambda
-                            (field_pat
-                              (name list))
-                            (body
-                              (block
-                                (tail
-                                  (call
-                                    (name snoc)
-                                    (arg
-                                      (name list))
-                                    (arg
-                                      (name new_entry))))))))
+                          (name new_entry))
                         (arg
                           (call
                             (name sym)

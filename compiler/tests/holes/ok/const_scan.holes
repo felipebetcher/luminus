@@ -1,3 +1,8 @@
-hole compiler/tests/holes/ok/const_scan/main.lus:27:17
-  goal Lt(4096, pow2_64)
+hole compiler/tests/holes/ok/const_scan/main.lus:13:47
+  goal NotZero(2)
+  hypothesis the hypothesis of the branch `.More(rest)` at line 13: Eq(More(rest), More(rest))
+  hypothesis proof: Eq(2, 0)
+  decided
+hole compiler/tests/holes/ok/const_scan/main.lus:27:22
+  goal Fits(Add, 4000, 96)
   decided

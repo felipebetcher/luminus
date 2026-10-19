@@ -1,0 +1,39 @@
+//! The casts and the congs the checker writes where it stands, with their
+//! families closed over what they would capture (`lang.md` 2.5 and 3.4).
+//! The closing itself is `lus_decide::closed`; this gives it the scope of
+//! the locals in scope.
+
+use lus_core::ids::{GlobalId, Origin, TermId};
+use lus_decide::closed::{self, Scope};
+
+use crate::ctx::Ctx;
+use crate::error::Elab;
+
+/// The scope of the locals where the checker stands.
+fn scope_here(ctx: &mut Ctx) -> Scope {
+    Scope {
+        depth: ctx.depth(),
+        types: ctx.types_in_scope(),
+        values: ctx.env().clone(),
+        names: ctx.names(),
+        locals: ctx.scope_locals(),
+        held: ctx.made_name("held"),
+        blank: ctx.no_name(),
+    }
+}
+
+/// `cast(T, from, to, family, value, eq)` of the prelude, as `cast_with`
+/// over the family closed where it names a value the rule keeps out.
+pub fn cast_call(ctx: &mut Ctx, cast: GlobalId, args: [TermId; 6], origin: Origin) -> Elab<TermId> {
+    let scope = scope_here(ctx);
+    let (cx, levels) = ctx.core_mut();
+    Ok(closed::cast(cx, levels, &scope, cast, args, origin)?)
+}
+
+/// `cong(A, B, f, a, b, eq)` of the prelude, as `cong_with` over the
+/// function closed where it names a value the rule keeps out.
+pub fn cong_call(ctx: &mut Ctx, cong: GlobalId, args: [TermId; 6], origin: Origin) -> Elab<TermId> {
+    let scope = scope_here(ctx);
+    let (cx, levels) = ctx.core_mut();
+    Ok(closed::cong(cx, levels, &scope, cong, args, origin)?)
+}

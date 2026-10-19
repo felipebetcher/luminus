@@ -22,9 +22,14 @@ use lus_kernel::{Refusal, Why};
 pub(crate) const KERNEL_NOTE: &str =
     "this is a bug in the compiler: the file that shows it is worth reporting";
 
+/// What LUS9002 says of a definition the kernel could not finish.
+pub(crate) const KERNEL_LIMIT: &str =
+    "this definition is deeper than the kernel goes, or takes more steps than it counts";
+
 /// LUS7001 for one refusal of the kernel: at the term the kernel stopped at,
 /// with the definition, the reason in one sentence, and the note that asks
-/// for the file. A refusal that names no place stands at the definition.
+/// for the file. A refusal that names no place stands at the definition. A
+/// limit the kernel reached is LUS9002 at the definition, with no note.
 pub(crate) fn kernel_refusal(
     session: &Session,
     run: &Elaboration,
@@ -37,6 +42,12 @@ pub(crate) fn kernel_refusal(
     } else {
         run.ctx().loc(refusal.origin)
     };
+    // A limit of the kernel is a limit of the compiler, as the checker's
+    // are: no rule was broken (`lang.md` section 8, LUS9002).
+    if refusal.why == Why::Limit {
+        return Diagnostic::new(codes::TERM_TOO_DEEP, definition, KERNEL_LIMIT)
+            .with_data("definition", Data::str(global_name(refusal.global)));
+    }
     let made = Diagnostic::new(
         codes::KERNEL_REFUSES_A_DEFINITION,
         at,
@@ -286,6 +297,15 @@ pub(crate) fn diagnostic(
             code,
             at(*origin),
             "this definition is deeper than the compiler goes to lower it",
+        ),
+        LowerError::TooLarge { origin } => Diagnostic::new(
+            code,
+            at(*origin),
+            format!(
+                "this value holds more than {} leaves outside a cell, more than the compiler \
+                 lowers: keep it in a cell and pass its address",
+                lus_backend::rir::MOST_LEAVES
+            ),
         ),
         LowerError::Internal { origin, what } => internal(at(*origin), what),
         LowerError::ErasedBinder { origin, used } => internal(at(*origin), used.what()),
@@ -547,6 +567,32 @@ pub flip = function (b: Bit) -> Bit {
         };
         let made = kernel_refusal(&session, &run, &names, &refusal);
         assert_eq!(made.data.get(1), Some(&("constructor", Data::str("off"))));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A limit of the kernel is a limit of the compiler: LUS9002 at the
+    /// definition, with no note that asks for the file.
+    #[test]
+    fn a_limit_of_the_kernel_is_a_limit_and_no_bug() {
+        let dir = written("kernel-limit", BIT);
+        let session = session_in(&dir);
+        let mut run = lus_elab::elaborate(&session);
+        let passes = lus_elab::passes::run(&mut run);
+        assert!(run.diagnostics().is_empty() && passes.is_empty());
+        let flip = global_named(&run, "flip");
+        let names = crate::build::qualified_names(&session, &run);
+        let refusal = Refusal {
+            origin: Origin::CHECKER,
+            global: flip,
+            why: Why::Limit,
+        };
+        let made = kernel_refusal(&session, &run, &names, &refusal);
+        assert_eq!(made.code, codes::TERM_TOO_DEEP);
+        assert_eq!(made.message, KERNEL_LIMIT);
+        assert_eq!(made.data, vec![("definition", Data::str(names(flip)))]);
+        let text = session.sources.text(made.loc.file);
+        assert_eq!(text.get(made.loc.span.range()), Some("flip"));
+        assert!(made.notes.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

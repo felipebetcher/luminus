@@ -1297,6 +1297,62 @@ impl At<'_> {
         let content = self.content(&ty, Some(&held));
         applied(self.cx, frozen, vec![ty, at, content], self.rec).map(Ok)
     }
+
+    /// `.ref` of a key or of a local constant, and its `Frozen` (`lang.md`
+    /// 2.15): the value is of class `1` or `*` and no function, as the value
+    /// of a top-level constant is, and its address holds it, read-only.
+    fn closed_value(&mut self, form: Form, term: TermId) -> Result<Judged, CoreError> {
+        let ty = self.type_of(term)?;
+        let forced = force_at(self.cx, ty.clone(), self.rec)?;
+        if matches!(forced, Value::Pi(..)) {
+            return Err(CoreError::Malformed);
+        }
+        if !matches!(self.class(&ty)?, Class4::One | Class4::Many) {
+            return Err(CoreError::Malformed);
+        }
+        let value = self.value(term)?;
+        let at = form_value(FormValue::ValueRef(value.clone()));
+        match form {
+            Form::ValueRef(_) => {
+                return applied(self.cx, self.names.ref_type, vec![ty], self.rec).map(Ok);
+            }
+            Form::ValueFrozen(_) => {}
+            _ => return Err(CoreError::Malformed),
+        }
+        let builtins = *self.cx.signature().builtins();
+        let frozen = builtins.frozen.ok_or(CoreError::BadId)?;
+        // A literal, and a constant whose value is one, is the list of its
+        // full cells; a key is a name of an array, which is a list of
+        // contents already (`lang.md` 2.10).
+        let held = match forced {
+            Value::Array(parts) => {
+                let items = force_at(self.cx, value.clone(), self.rec)?;
+                let of = match &items {
+                    Value::Ctor(id, args)
+                        if Some(*id) == builtins.cons || Some(*id) == builtins.nil =>
+                    {
+                        args.first().cloned()
+                    }
+                    _ => None,
+                };
+                let of_contents = match of.map(|of| force_at(self.cx, of, self.rec)).transpose()? {
+                    Some(Value::TypeCon(id, _)) => Some(id) == builtins.content,
+                    Some(_) => false,
+                    None => true,
+                };
+                match of_contents {
+                    true => value,
+                    false => {
+                        let contents = builtins.contents.ok_or(CoreError::BadId)?;
+                        applied(self.cx, contents, vec![parts.0.clone(), items], self.rec)?
+                    }
+                }
+            }
+            _ => value,
+        };
+        let content = self.content(&ty, Some(&held));
+        applied(self.cx, frozen, vec![ty, at, content], self.rec).map(Ok)
+    }
 }
 
 /// The type of a built-in form of memory under the binders of `locals`, or
@@ -1346,6 +1402,7 @@ pub fn form_type_owing(
         }
         Form::Bytes(_) | Form::Frozen(_) => at.literal(form),
         Form::ConstantRef(global) | Form::ConstantFrozen(global) => at.constant(form, global),
+        Form::ValueRef(value) | Form::ValueFrozen(value) => at.closed_value(form, value),
         // A list with the proof of its length is typed with the terms.
         Form::Sized(..) => return Err(CoreError::Malformed),
     }?;

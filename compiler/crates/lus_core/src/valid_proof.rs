@@ -65,6 +65,8 @@ pub trait Prover {
 #[derive(Clone, Copy)]
 struct Names {
     valid_ctor: CtorId,
+    kept_alone: CtorId,
+    kept_exact: CtorId,
     refl: CtorId,
     unit: CtorId,
     cons: CtorId,
@@ -88,9 +90,9 @@ struct Names {
     pack: GlobalId,
     /// `from_numbers`, `address_as`, `read_numbers`, `read_numbers_at`,
     /// `read_address`, `bounded_as`, `bounded_smaller`, `Bounded`,
-    /// `BoundedScalar`, `bytes_len`, `reads_to_bytes`, `number_at` and
-    /// `read_number_at` of `bytes.lus`.
-    steps: [GlobalId; 13],
+    /// `BoundedScalar`, `bytes_len`, `reads_to_bytes`, `number_at`,
+    /// `read_number_at` and `exact_to_bytes` of `bytes.lus`.
+    steps: [GlobalId; 14],
 }
 
 impl Names {
@@ -98,12 +100,14 @@ impl Names {
         let b = cx.signature().builtins();
         let eq = b.eq?;
         let refl = *cx.signature().type_con(eq)?.ctors.first()?;
-        let mut steps = [GlobalId::new(0); 13];
+        let mut steps = [GlobalId::new(0); 14];
         for (slot, found) in steps.iter_mut().zip(b.valid_steps) {
             *slot = found?;
         }
         Some(Names {
             valid_ctor: b.valid_ctor?,
+            kept_alone: b.kept_alone?,
+            kept_exact: b.kept_exact?,
             refl,
             unit: b.unit_value?,
             cons: b.cons?,
@@ -199,15 +203,47 @@ pub fn valid_proof(
     let Some(value) = build.value_of(ty, bytes)? else {
         return Ok(Err(Unread::Value));
     };
-    Ok(match build.proof(ty, bytes, &value)? {
-        Some(proof) => Ok(proof),
-        None => match (build.unbounded.take(), build.missing.take()) {
-            (Some((of, to)), _) => Err(Unread::Bound(of, to)),
-            (None, Some((goal, true))) if build.computes_to_no(&goal)? => Err(Unread::NotWhole),
-            (None, Some((goal, _))) => Err(Unread::Proof(goal)),
-            (None, None) => Err(Unread::Value),
-        },
-    })
+    let valid = build.names.valid_ctor;
+    let found = build.made(valid, &[ty.clone(), bytes.clone()], Some(&value), 1)?;
+    build.answer(found)
+}
+
+/// A proof of `Kept(ty, bytes, part)` (`lang.md` 3.5), written as `valid_proof`
+/// writes one of `Valid`: `.Alone` where the part is 1, and otherwise
+/// `.Exact` of the value the bytes are, whose bytes they are exactly.
+pub fn kept_proof(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    prover: &mut dyn Prover,
+    (depth, arity): (u32, Lvl),
+    (ty, bytes, part): (&Value, &Value, &Value),
+) -> Result<Result<TermId, Unread>, CoreError> {
+    let Some(names) = Names::new(cx) else {
+        return Ok(Err(Unread::Value));
+    };
+    let mut build = Build {
+        cx,
+        levels,
+        prover,
+        names,
+        depth,
+        arity,
+        unbounded: None,
+        own: None,
+        missing: None,
+    };
+    let params = [ty.clone(), bytes.clone(), part.clone()];
+    let (alone, exact) = (build.names.kept_alone, build.names.kept_exact);
+    if let Some(proof) = build.made(alone, &params, None, 0)? {
+        return Ok(Ok(proof));
+    }
+    // That the part is not 1 is no failure: the bytes are asked exactly.
+    build.missing = None;
+    let Some(value) = build.value_of(ty, bytes)? else {
+        return Ok(Err(Unread::Value));
+    };
+    let found = build.made(exact, &params, Some(&value), 1)?;
+    build.answer(found)
 }
 
 impl Build<'_> {
@@ -708,30 +744,55 @@ impl Build<'_> {
 
     // ---- the proofs ----------------------------------------------------------------
 
-    /// `Valid(ty, bytes)` of `value`: the constructor, with each proof read
-    /// off the type of its field.
-    fn proof(
+    /// The constructor `ctor` at `params`, of `value` where it holds one,
+    /// with each proof read off the type of its field. `whole_at` is the
+    /// field that says the layout is whole.
+    fn made(
         &mut self,
-        ty: &Value,
-        bytes: &Value,
-        value: &Value,
+        ctor: CtorId,
+        params: &[Value],
+        value: Option<&Value>,
+        whole_at: usize,
     ) -> Result<Option<TermId>, CoreError> {
-        let binders = ctor_fields(self.cx, self.names.valid_ctor)?;
-        let mut env = Env::empty().extend([ty.clone(), bytes.clone(), value.clone()]);
-        let mut proofs = Vec::new();
-        for (at, binder) in binders.iter().enumerate().skip(1) {
+        let binders = ctor_fields(self.cx, ctor)?;
+        let mut env = Env::empty().extend(params.iter().cloned());
+        let mut args = Vec::with_capacity(params.len() + binders.len());
+        for param in params {
+            args.push(self.quote(param)?);
+        }
+        let skip = match value {
+            Some(value) => {
+                env = env.push(value.clone());
+                args.push(self.quote(value)?);
+                1
+            }
+            None => 0,
+        };
+        for (at, binder) in binders.iter().enumerate().skip(skip) {
             let goal = eval_at(self.cx, &env, binder.ty, self.depth)?;
             let Some(proof) = self.prove(&goal, 0)? else {
-                self.missing = Some((goal, at == 1));
+                self.missing = Some((goal, at == whole_at));
                 return Ok(None);
             };
-            proofs.push(proof);
+            args.push(proof);
             // No later field reads a proof.
             env = env.push(Value::Ctor(self.names.unit, [].into()));
         }
-        let mut args = vec![self.quote(ty)?, self.quote(bytes)?, self.quote(value)?];
-        args.extend(proofs);
-        Ok(Some(self.term(Term::Ctor(self.names.valid_ctor), args)))
+        Ok(Some(self.term(Term::Ctor(ctor), args)))
+    }
+
+    /// The proof, or why there is none: the first bound not proved, the
+    /// layout that keeps a part no byte holds, or the first field not proved.
+    fn answer(&mut self, found: Option<TermId>) -> Result<Result<TermId, Unread>, CoreError> {
+        Ok(match found {
+            Some(proof) => Ok(proof),
+            None => match (self.unbounded.take(), self.missing.take()) {
+                (Some((of, to)), _) => Err(Unread::Bound(of, to)),
+                (None, Some((goal, true))) if self.computes_to_no(&goal)? => Err(Unread::NotWhole),
+                (None, Some((goal, _))) => Err(Unread::Proof(goal)),
+                (None, None) => Err(Unread::Value),
+            },
+        })
     }
 
     /// A proof of `goal`, read off it.
@@ -835,6 +896,9 @@ impl Build<'_> {
                 &[of.clone(), left.clone()],
                 Vec::new(),
             )?));
+        }
+        if let Some(proof) = self.exact(left, right)? {
+            return Ok(Some(proof));
         }
         if let Value::TypeCon(id, _) = self.force(of, Unfolding::Yes)?
             && id == self.names.nat
@@ -985,6 +1049,36 @@ impl Build<'_> {
         })
     }
 
+    /// `Eq(to_bytes(item), bytes)`, where the bytes read as `item` and are
+    /// `.Uninit` where its layout leaves a byte free: `exact_to_bytes`.
+    fn exact(&mut self, left: &Value, right: &Value) -> Result<Option<TermId>, CoreError> {
+        let Some(to_bytes) = self.cx.signature().builtins().to_bytes else {
+            return Ok(None);
+        };
+        let folded = self.force(left, Unfolding::No)?;
+        let Some((id, [of, item])) = call_of(&folded) else {
+            return Ok(None);
+        };
+        if id != to_bytes {
+            return Ok(None);
+        }
+        let exact_to_bytes = self.names.steps[13];
+        let args = [of.clone(), item.clone(), right.clone()];
+        let mut proofs = Vec::new();
+        for index in 3..7 {
+            let goal = self.param_type(exact_to_bytes, &args, index)?;
+            let Some(proof) = self.prove(&goal, 1)? else {
+                return Ok(None);
+            };
+            proofs.push(proof);
+        }
+        Ok(Some(self.call(
+            Term::Global(exact_to_bytes),
+            &args,
+            proofs,
+        )?))
+    }
+
     /// The word of a `Byte` made from the numbers of a list,
     /// `[number_at(values, at)]`, read back by `read_number_at`.
     fn number_read(&mut self, word: &Value) -> Result<Option<TermId>, CoreError> {
@@ -998,7 +1092,7 @@ impl Build<'_> {
         let Some((id, [values, at])) = call_of(&head) else {
             return Ok(None);
         };
-        let [.., number_at, read_number_at] = self.names.steps;
+        let (number_at, read_number_at) = (self.names.steps[11], self.names.steps[12]);
         if id != number_at {
             return Ok(None);
         }

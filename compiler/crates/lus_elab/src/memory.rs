@@ -500,6 +500,11 @@ fn cell_of_name(ctx: &Ctx, expr: ExprId) -> Option<CellLocal> {
     cell_at(ctx, level)
 }
 
+/// Whether the local bound at that level has an address (`lang.md` 2.10).
+pub(crate) fn has_a_cell(ctx: &Ctx, level: Lvl) -> bool {
+    cell_at(ctx, level).is_some()
+}
+
 /// The local with an address whose value was bound at that level.
 fn cell_at(ctx: &Ctx, level: Lvl) -> Option<CellLocal> {
     let state = ctx.memory_now();
@@ -1089,6 +1094,9 @@ fn probe(ctx: &mut Ctx, expr: ExprId, rec: u32) -> Elab<Probe> {
         Expr::Index { base, .. } => match probe(ctx, base, next)? {
             Probe::Cell => Probe::Cell,
             Probe::Value(Some((_, ty))) if pointee(ctx, &ty)?.is_some() => Probe::Cell,
+            // An element of a constant is a cell of its value in static
+            // data, read in place through its `Frozen` (`lang.md` 2.15).
+            _ if ctx.position() != Position::Erased && in_any_constant(ctx, expr) => Probe::Cell,
             _ => Probe::Value(None),
         },
         Expr::Path { base, field } => {
@@ -1381,7 +1389,11 @@ fn with_value(
 /// depth. A `Ref` held in memory is read on the way (`lang.md` 2.10).
 fn with_base(ctx: &mut Ctx, base: ExprId, front: Front<'_>, then: Then<'_, Place>) -> Elab<TermId> {
     let origin = ctx.origin_of_expr(base);
-    if is_memory(ctx, base) || constant_of(ctx, base).is_some() || in_constant(ctx, base).is_some()
+    if is_memory(ctx, base)
+        || constant_of(ctx, base).is_some()
+        || in_constant(ctx, base).is_some()
+        || is_local_constant(ctx, base)
+        || in_local_constant(ctx, base).is_some()
     {
         return with_place(ctx, base, front, &mut |ctx, place| {
             through(ctx, place, origin, front, &mut *then)
@@ -2011,6 +2023,9 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
             return ctx.unify(origin, &proof, &unknown);
         }
     }
+    if let Some(proof) = full_in_hand(ctx, &goal, origin)? {
+        return ctx.unify(origin, &proof, &unknown);
+    }
     if let Some(pairs) = limit {
         return Err(split_too_often(ctx, &goal, &pairs, origin));
     }
@@ -2041,14 +2056,184 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
             .find(|(moved, _)| *moved == level)
             .map(|(_, at)| crate::hypotheses::line_of(ctx, *at))
     });
-    let message = match (empty, since) {
-        (_, Some(line)) => format!("`{text}` is uninit since line {line}, where it was moved"),
-        (true, None) => format!("`{text}` is uninit: nothing was written to it"),
-        (false, None) => format!("`{text}` is not known to be full"),
+    let side = match ctx.force(&goal)? {
+        Value::TypeCon(_, args) => match args.as_ref() {
+            [_, content] => side_not_full_by_case(ctx, content)?,
+            _ => None,
+        },
+        _ => None,
     };
-    Err(ElabError::of(
-        Diagnostic::new(codes::CELL_NOT_FULL, loc, message).with_data("path", Data::str(text)),
-    ))
+    let message = match (empty, since, &side) {
+        (_, Some(line), _) => format!("`{text}` is uninit since line {line}, where it was moved"),
+        (_, None, Some(side)) => format!(
+            "`{text}` is not known to be full where `{}` is `{}`: the content there is `{}`",
+            side.scrutinee, side.case, side.content
+        ),
+        (true, None, None) => format!("`{text}` is uninit: nothing was written to it"),
+        (false, None, None) => format!("`{text}` is not known to be full"),
+    };
+    let mut diagnostic =
+        Diagnostic::new(codes::CELL_NOT_FULL, loc, message).with_data("path", Data::str(text));
+    if let Some(side) = side {
+        diagnostic = diagnostic
+            .with_data("stuck_on", Data::str(side.scrutinee))
+            .with_data("case", Data::str(side.case))
+            .with_data("content", Data::str(side.content));
+    }
+    Err(ElabError::of(diagnostic))
+}
+
+/// The proof that a cell of a filled array is full, where the steps of the
+/// contents give no constructor: an array in hand at an index that is not
+/// known (`lang.md` 2.10, 3.1). Every cell of a value in hand is full, so
+/// `filled_at` of the prelude takes the proof of `Filled` of the array,
+/// `held` of it among others, and the bound of the index. `None` where the
+/// content is no cell of a list whose type is an array, or where either
+/// premise is not decided.
+fn full_in_hand(ctx: &mut Ctx, goal: &Value, origin: Origin) -> Elab<Option<Value>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (
+        Some(full),
+        Some(filled_at),
+        Some(content_at),
+        Some(content_type),
+        Some(filled),
+        Some(lt),
+        Some(length),
+    ) = (
+        builtins.full,
+        builtins.filled_at,
+        builtins.content_at,
+        builtins.content,
+        builtins.filled,
+        builtins.lt,
+        builtins.length,
+    )
+    else {
+        return Ok(None);
+    };
+    let Value::TypeCon(id, args) = ctx.force(goal)? else {
+        return Ok(None);
+    };
+    let [_, content] = args.as_ref() else {
+        return Ok(None);
+    };
+    if id != full {
+        return Ok(None);
+    }
+    // `content_at` is a definition, so the content is read as it is written.
+    let folded =
+        lus_core::eval::force_at_with(ctx.cx(), content.clone(), 0, lus_core::eval::Unfolding::No)?;
+    let (head, spine) = match &folded {
+        Value::Rigid(Head::Global(head), spine)
+        | Value::Unfold(lus_core::value::UnfoldHead::Global(head), spine, _) => (*head, spine),
+        _ => return Ok(None),
+    };
+    let [Elim::App(args)] = spine.as_slice() else {
+        return Ok(None);
+    };
+    let [elem, cells, at] = args.as_ref() else {
+        return Ok(None);
+    };
+    if head != content_at {
+        return Ok(None);
+    }
+    // A list given for an array carries the proof of its length, and is the
+    // list wherever it is read (`lang.md` 2.10): the steps of 3.1 read the
+    // list. `Filled` is asked at the type of the array, which `held` names.
+    let cells = &ctx.force(cells)?;
+    let Some(array) = type_of_value(ctx, cells) else {
+        return Ok(None);
+    };
+    if !matches!(ctx.force(&array)?, Value::Array(_)) {
+        return Ok(None);
+    }
+    let all_goal = applied(ctx, filled, vec![array, cells.clone()])?;
+    let Asked::Proved(all) = ctx.ask(&all_goal, origin)? else {
+        return Ok(None);
+    };
+    let cell = Value::TypeCon(content_type, Rc::from(vec![elem.clone()]));
+    let count = applied(ctx, length, vec![cell, cells.clone()])?;
+    let inside_goal = applied(ctx, lt, vec![at.clone(), count])?;
+    let Asked::Proved(inside) = ctx.ask(&inside_goal, origin)? else {
+        return Ok(None);
+    };
+    let mut terms = Vec::with_capacity(5);
+    for part in [elem, cells, at] {
+        terms.push(ctx.quote(part)?);
+    }
+    terms.extend([all, inside]);
+    let head = ctx.add(Term::Global(filled_at), origin);
+    let range = ctx.cx_mut().store_mut().add_terms(&terms);
+    let proof = ctx.add(Term::App(head, range), origin);
+    Ok(Some(ctx.eval(proof)?))
+}
+
+/// A case of a split by case where a content is not full.
+struct SideNotFull {
+    /// The local the content is stuck on.
+    scrutinee: String,
+    /// The constructor of that case, as a pattern writes it.
+    case: String,
+    /// The content there.
+    content: String,
+}
+
+/// Where a content is a `match` on a local, as the content a split by case
+/// leaves is (`lang.md` 4.6), the first case whose content is no `.Init`.
+/// The read asks `Full` of the content under each case, and that case is
+/// where the goal fails: LUS4005 says what the content is stuck on
+/// (`lang.md` 8).
+fn side_not_full_by_case(ctx: &mut Ctx, content: &Value) -> Elab<Option<SideNotFull>> {
+    let Some(init) = ctx.cx().signature().builtins().init else {
+        return Ok(None);
+    };
+    let Value::Rigid(Head::Var(level), spine) = ctx.force(content)? else {
+        return Ok(None);
+    };
+    let [Elim::Match(id, env)] = spine.as_slice() else {
+        return Ok(None);
+    };
+    let data = ctx.cx().store().match_data(*id).ok_or(CoreError::BadId)?;
+    let branches = ctx.cx().store().branches(data.branches).to_vec();
+    let names = ctx.names();
+    let depth = ctx.depth().0;
+    for branch in branches {
+        let Some(ctor) = branch.ctor else {
+            return Ok(None);
+        };
+        let fields =
+            lus_core::children::branch_fields(ctx.cx().store(), ctx.cx().signature(), &branch)?;
+        let hypotheses = ctx.cx().store().telescope_len(branch.hypotheses);
+        let mut under = env.clone();
+        for at in 0..fields.saturating_add(hypotheses) {
+            under = under.push(Value::var(Lvl(depth.saturating_add(at))));
+        }
+        let there = ctx.eval_in(&under, branch.body)?;
+        if matches!(ctx.force(&there)?, Value::Ctor(found, _) if found == init) {
+            continue;
+        }
+        // A field of the case is no local here: the content that names one
+        // is not shown.
+        let shown = match crate::block::settled(ctx, &there, ctx.depth(), 0)? {
+            _ if is_uninit(ctx, &there)? => ".Uninit".to_string(),
+            Some(_) => ctx.show(&there, &names),
+            None => "not known".to_string(),
+        };
+        let scrutinee = ctx.show(&Value::var(level), &names);
+        let case = ctx
+            .cx()
+            .signature()
+            .ctor(ctor)
+            .map(|decl| format!(".{}", ctx.text_of(decl.name)))
+            .unwrap_or_default();
+        return Ok(Some(SideNotFull {
+            scrutinee,
+            case,
+            content: shown,
+        }));
+    }
+    Ok(None)
 }
 
 /// LUS4008: a read that split on two indices, and a side of the split
@@ -2465,6 +2650,8 @@ pub fn binds(ctx: &mut Ctx, expr: ExprId) -> bool {
             (!matches!(ctx.expr(inner), Expr::Name(_)) && is_memory(ctx, inner))
                 || ref_constant_of(ctx, inner).is_some()
                 || in_constant(ctx, inner).is_some()
+                || is_local_constant(ctx, inner)
+                || in_local_constant(ctx, inner).is_some()
         }
         Expr::Name(_) | Expr::Path { .. } => {
             is_memory(ctx, expr) || names_constant_address(ctx, expr).is_some()
@@ -2498,7 +2685,6 @@ fn names_constant_address(ctx: &mut Ctx, expr: ExprId) -> Option<GlobalId> {
 /// local holds its value (`lang.md` 2.10). `expected` is the type of what
 /// follows.
 pub fn bind(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) -> Elab<TermId> {
-    let origin = ctx.origin_of_expr(expr);
     match ctx.expr(expr) {
         Expr::Str(_) => frozen_literal(ctx, expr, expected, rest),
         Expr::Name(_) | Expr::Path { .. }
@@ -2510,6 +2696,16 @@ pub fn bind(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) -> El
         Expr::AddressOf(inner) if let Some(global) = ref_constant_of(ctx, inner) => {
             frozen_fact(ctx, expr, Form::ConstantFrozen(global), expected, rest)
         }
+        Expr::AddressOf(inner) if is_local_constant(ctx, inner) => {
+            let value = local_constant_value(ctx, inner)?;
+            frozen_fact(ctx, expr, Form::ValueFrozen(value), expected, rest)
+        }
+        Expr::AddressOf(inner) if let Some(root) = in_local_constant(ctx, inner) => {
+            let value = local_constant_value(ctx, root)?;
+            frozen_fact(ctx, expr, Form::ValueFrozen(value), expected, &mut |ctx| {
+                bind_address(ctx, expr, inner, expected, &mut *rest)
+            })
+        }
         // A place inside a constant: the `Frozen` of the constant holds
         // where the address is made, and a read goes through it.
         Expr::AddressOf(inner) if let Some(global) = in_constant(ctx, inner) => frozen_fact(
@@ -2520,48 +2716,79 @@ pub fn bind(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) -> El
             &mut |ctx| bind_address(ctx, expr, inner, expected, &mut *rest),
         ),
         Expr::AddressOf(inner) => bind_address(ctx, expr, inner, expected, rest),
-        _ => with_place(ctx, expr, Some(expected), &mut |ctx, place| {
-            let text = place.text.clone();
-            with_read(
-                ctx,
-                place,
-                origin,
-                Some(expected),
-                &mut |ctx, (level, ty)| {
-                    // A local read by its name is the value its cell holds:
-                    // where the type of the cell leaves parameters out, the
-                    // value of that some-type (`lang.md` 2.10).
-                    let unpacked = match cell_of_name(ctx, expr) {
-                        Some(_) => crate::some::inner(ctx, &ty, &Value::var(level))?,
-                        None => None,
-                    };
-                    let Some(inner) = unpacked else {
-                        ctx.set_in_front(expr, Some(InFront::Part(level, ty)));
-                        return rest(ctx);
-                    };
-                    let got = var(ctx, level, origin)?;
-                    let value = ctx.add(Term::Proj(got, inner.number, inner.name), origin);
-                    let ty_term = ctx.quote(&inner.ty)?;
-                    let here = ctx.locals_len();
-                    let name = ctx.made_name(&text);
-                    let held = ctx.eval(value)?;
-                    let bound = ctx.push_defined(None, name, inner.ty.clone(), held);
-                    ctx.set_in_front(expr, Some(InFront::Part(bound, inner.ty.clone())));
-                    let body = rest(ctx);
-                    ctx.truncate_locals(here);
-                    Ok(binding(
-                        ctx,
-                        name,
-                        ty_term,
-                        Written::None,
-                        value,
-                        body?,
-                        origin,
-                    ))
-                },
-            )
-        }),
+        // A cell inside a constant is read through the `Frozen` of the
+        // constant, which holds where the read is (`lang.md` 2.15).
+        _ if let Some(form) = constant_frozen(ctx, expr)? => {
+            frozen_fact(ctx, expr, form, expected, &mut |ctx| {
+                read_place(ctx, expr, expected, &mut *rest)
+            })
+        }
+        _ => read_place(ctx, expr, expected, rest),
     }
+}
+
+/// The `Frozen` of the constant a path of field and index steps starts at:
+/// a top-level one, a key or a local constant (`lang.md` 2.15).
+fn constant_frozen(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<Form>> {
+    if let Some(global) = in_constant(ctx, expr) {
+        return Ok(Some(Form::ConstantFrozen(global)));
+    }
+    match in_local_constant(ctx, expr) {
+        Some(root) => Ok(Some(Form::ValueFrozen(local_constant_value(ctx, root)?))),
+        None => Ok(None),
+    }
+}
+
+/// Whether a path of field and index steps starts at a constant.
+fn in_any_constant(ctx: &mut Ctx, expr: ExprId) -> bool {
+    in_constant(ctx, expr).is_some() || in_local_constant(ctx, expr).is_some()
+}
+
+/// Reads the cell a path names, and binds what it gives in front of what
+/// `rest` makes.
+fn read_place(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) -> Elab<TermId> {
+    let origin = ctx.origin_of_expr(expr);
+    with_place(ctx, expr, Some(expected), &mut |ctx, place| {
+        let text = place.text.clone();
+        with_read(
+            ctx,
+            place,
+            origin,
+            Some(expected),
+            &mut |ctx, (level, ty)| {
+                // A local read by its name is the value its cell holds:
+                // where the type of the cell leaves parameters out, the
+                // value of that some-type (`lang.md` 2.10).
+                let unpacked = match cell_of_name(ctx, expr) {
+                    Some(_) => crate::some::inner(ctx, &ty, &Value::var(level))?,
+                    None => None,
+                };
+                let Some(inner) = unpacked else {
+                    ctx.set_in_front(expr, Some(InFront::Part(level, ty)));
+                    return rest(ctx);
+                };
+                let got = var(ctx, level, origin)?;
+                let value = ctx.add(Term::Proj(got, inner.number, inner.name), origin);
+                let ty_term = ctx.quote(&inner.ty)?;
+                let here = ctx.locals_len();
+                let name = ctx.made_name(&text);
+                let held = ctx.eval(value)?;
+                let bound = ctx.push_defined(None, name, inner.ty.clone(), held);
+                ctx.set_in_front(expr, Some(InFront::Part(bound, inner.ty.clone())));
+                let body = rest(ctx);
+                ctx.truncate_locals(here);
+                Ok(binding(
+                    ctx,
+                    name,
+                    ty_term,
+                    Written::None,
+                    value,
+                    body?,
+                    origin,
+                ))
+            },
+        )
+    })
 }
 
 /// A string literal has `Frozen(literal, bytes)` (`lang.md` 2.11): the fact
@@ -2666,6 +2893,16 @@ pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Valu
             .with_data("what", Data::str("a value")),
         ));
     }
+    // A key and a local constant are constants: `.ref` of one is the
+    // address of its value in read-only static data (`lang.md` 2.15).
+    if is_local_constant(ctx, inner) {
+        let value = local_constant_value(ctx, inner)?;
+        let form = Form::ValueRef(value);
+        let ty = form_type(ctx, form)?;
+        let form = ctx.cx_mut().store_mut().add_form(form);
+        let origin = ctx.origin_of_expr(expr);
+        return Ok((ctx.add(Term::Form(form), origin), ty));
+    }
     if !is_memory(ctx, inner) {
         let text = crate::path::text_of(ctx, inner);
         // A local of the program whose `.ref` is taken is a cell from its
@@ -2696,7 +2933,7 @@ pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Valu
         }
         // A field or an element of a constant is a place inside its value
         // in static data (`lang.md` 2.15).
-        if in_constant(ctx, inner).is_some() {
+        if in_constant(ctx, inner).is_some() || in_local_constant(ctx, inner).is_some() {
             return address_of_place(ctx, expr, inner);
         }
         return Err(ElabError::of(
@@ -2796,13 +3033,33 @@ fn in_constant(ctx: &mut Ctx, expr: ExprId) -> Option<GlobalId> {
     None
 }
 
+/// The key or the local constant a path of field and index steps starts
+/// at, when it has a step: it names a place inside that value in static
+/// data (`lang.md` 2.15).
+fn in_local_constant(ctx: &mut Ctx, expr: ExprId) -> Option<ExprId> {
+    let mut at = expr;
+    for _ in 0..crate::path::MAX_PATH {
+        match ctx.expr(at) {
+            Expr::Path { base, .. } | Expr::Index { base, .. } => {
+                if is_local_constant(ctx, base) {
+                    return Some(base);
+                }
+                at = base;
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
 /// The place of the value of the constant `expr` names: the cell at its
 /// address in static data.
 fn constant_place(ctx: &mut Ctx, expr: ExprId, text: String) -> Elab<Option<Place>> {
-    let Some(global) = constant_of(ctx, expr) else {
-        return Ok(None);
+    let form = match constant_of(ctx, expr) {
+        Some(global) => Form::ConstantRef(global),
+        None if is_local_constant(ctx, expr) => Form::ValueRef(local_constant_value(ctx, expr)?),
+        None => return Ok(None),
     };
-    let form = Form::ConstantRef(global);
     let at_ty = form_type(ctx, form)?;
     let Some(cell) = pointee(ctx, &at_ty)? else {
         return Err(ElabError::Core(CoreError::Malformed));
@@ -2836,6 +3093,43 @@ fn constant_of(ctx: &mut Ctx, expr: ExprId) -> Option<GlobalId> {
 /// `.ref` reads it as a constant.
 fn ref_constant_of(ctx: &mut Ctx, expr: ExprId) -> Option<GlobalId> {
     constant_named(ctx, expr, true)
+}
+
+/// Whether `expr` names a key or a local of type `const T` (`lang.md`
+/// 2.15) whose value is of class `1` or `*` and no function: a constant,
+/// whose `.ref` is the address of its value in static data.
+fn is_local_constant(ctx: &mut Ctx, expr: ExprId) -> bool {
+    let Expr::Name(name) = ctx.expr(expr) else {
+        return false;
+    };
+    let Some(local) = ctx.lookup_local(name.sym).and_then(|at| ctx.local(at)) else {
+        return false;
+    };
+    if !local.key && !local.constant {
+        return false;
+    }
+    let ty = local.ty.clone();
+    if matches!(ctx.force(&ty), Ok(Value::Pi(..)) | Err(_)) {
+        return false;
+    }
+    matches!(
+        crate::roles::class_here(ctx, &ty),
+        Ok(Class4::One | Class4::Many)
+    )
+}
+
+/// The value of the key or the local constant `expr` names: the key
+/// itself, which each copy gives, or the value form the constant holds
+/// there, which is no local of the program (`lang.md` 2.15).
+fn local_constant_value(ctx: &mut Ctx, expr: ExprId) -> Elab<TermId> {
+    if let Expr::Name(name) = ctx.expr(expr)
+        && let Some(local) = ctx.lookup_local(name.sym).and_then(|at| ctx.local(at))
+        && local.constant
+        && let LocalKind::Defined(value) = local.kind.clone()
+    {
+        return ctx.quote(&value);
+    }
+    crate::expr::infer(ctx, expr).map(|(term, _)| term)
 }
 
 /// The one reading behind both: `named` admits a declared name with no body.
@@ -3251,8 +3545,12 @@ pub fn gives_back(by: Option<&str>) -> bool {
                     "forget_at",
                     crate::moves::CUT_RANGE,
                     crate::moves::MEND_RANGE,
-                    "as_cell",
-                    "as_array",
+                    crate::moves::AS_CELL,
+                    crate::moves::AS_ARRAY,
+                    crate::moves::CUT_DEVICE,
+                    crate::moves::MEND_DEVICE,
+                    crate::moves::AS_CELL_DEVICE,
+                    crate::moves::AS_ARRAY_DEVICE,
                     // What the checker states of a token takes it and gives
                     // it back as it was (`lang.md` 4.6).
                     "placed",
@@ -3639,9 +3937,13 @@ pub fn forget(
     let Some(args) = arguments_of(ctx, &ty, access, 4)? else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
-    let [cell, at, content, _] = args.as_slice() else {
+    let [cell, at, content, part] = args.as_slice() else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
+    if !is_whole(ctx, part)? {
+        let place = crate::tokens::path_text(ctx, token.root, &token.steps);
+        return Err(crate::moves::forgets_below_whole(ctx, made, &place, part));
+    }
     crate::tokens::used_by(ctx, term, ctx.loc(origin), "forget");
     let mut written = Vec::with_capacity(4);
     for part in [cell, at, content] {
@@ -3689,9 +3991,10 @@ pub fn forget(
 
 /// Looks at a request for an `Access` or a `Device` that no candidate
 /// answers, and says which move of the checker answers it: a cut or a mend
-/// by field; for an `Access` also by range or by cell, or a read through a
-/// `Frozen` (`lang.md` 4.6). `held` are the tokens in scope that were not
-/// used, and `otherwise` the error of the request where no move answers it.
+/// by field, by range or by cell; for an `Access` also a move between a
+/// cell and its bytes, or a read through a `Frozen` (`lang.md` 4.6). `held`
+/// are the tokens in scope that were not used, and `otherwise` the error of
+/// the request where no move answers it.
 pub fn pieces(
     ctx: &mut Ctx,
     request: &Request,
@@ -3782,6 +4085,15 @@ pub fn pieces(
                 });
             }
         }
+        // The record is a cell or a range of an array: an address is one
+        // path, so the token that covers the cell is cut first, by range
+        // and by cell, and the cut by field comes after it (`lang.md` 2.10
+        // and 4.6).
+        if crate::moves::written_inside(ctx, &outer)?.is_some()
+            && let Some(kind) = crate::moves::array_move(ctx, taken, &outer, held, request.origin)?
+        {
+            return stop(kind);
+        }
         // The bytes of the record are held: they are the record first.
         if taken == crate::moves::Taken::Access
             && let Some(kind) = crate::moves::bytes_move(ctx, &outer, held, false, request.origin)?
@@ -3790,8 +4102,14 @@ pub fn pieces(
         }
         base = field_base(&outer);
     }
-    // A `Device` is cut and mended by field only.
+    // A request at a cell or at a range of an array cuts the token that
+    // covers it, and a request at the array mends its pieces. A `Device` is
+    // cut and mended as an access is, and has no bytes to go through and no
+    // `Frozen` to read (`lang.md` 4.2 and 4.6).
     let Some(content) = &record.content else {
+        if let Some(kind) = crate::moves::array_move(ctx, taken, &at, held, request.origin)? {
+            return stop(kind);
+        }
         return Ok(());
     };
     let ends = request
@@ -3809,13 +4127,13 @@ pub fn pieces(
     // A request at a cell over a range of bytes cuts the access that
     // covers the range first, as a request at the range does.
     if let Some(raw) = crate::moves::bytes_under(ctx, &at)?
-        && let Some(kind) = crate::moves::array_move(ctx, &raw, held, request.origin)?
+        && let Some(kind) = crate::moves::array_move(ctx, taken, &raw, held, request.origin)?
     {
         return stop(kind);
     }
     // A request at a cell or at a range of an array cuts the access that
     // covers it, and a request at the array mends its pieces.
-    if let Some(kind) = crate::moves::array_move(ctx, &at, held, request.origin)? {
+    if let Some(kind) = crate::moves::array_move(ctx, taken, &at, held, request.origin)? {
         return stop(kind);
     }
     // A request that only reads is answered by a `Frozen` at its address:
@@ -3826,12 +4144,6 @@ pub fn pieces(
         && !ends
         && crate::tokens::open_access(ctx, request)?.is_some()
     {
-        let locals: Vec<(Lvl, Value)> = ctx
-            .locals()
-            .iter()
-            .filter(|local| local.kind.binds())
-            .map(|local| (local.level, local.ty.clone()))
-            .collect();
         // The `Frozen` of a record answers for a field of it, at any depth:
         // the access it gives is cut by field as any access is.
         // And the `Frozen` of an array for a cell of it.
@@ -3848,40 +4160,78 @@ pub fn pieces(
             inner = ctx.force(&base)?;
             asked.push(inner.clone());
         }
-        for (level, ty) in locals.into_iter().rev() {
-            let Some(found) = arguments_of(ctx, &ty, frozen, 3)? else {
-                continue;
-            };
-            let Some(address) = found.get(1) else {
-                continue;
-            };
-            // At the address asked by conversion, or by a proof that the two
-            // are one, along which the access it gives is cast (`lang.md`
-            // 4.6).
-            let mut answers = false;
-            for one in &asked {
-                if crate::call::converts_as_is(ctx, address, one)? {
-                    answers = true;
-                    break;
-                }
-                if let Some(ty) = type_of_value(ctx, one)
-                    && at_this_address(ctx, one, address, &ty, request.origin)?.is_some()
-                {
-                    answers = true;
-                    break;
-                }
-            }
-            if answers {
-                return stop(crate::moves::Kind::Thaw {
-                    frozen: crate::moves::Token {
-                        root: level,
-                        steps: Vec::new(),
-                    },
-                });
-            }
+        // An address loaded from a table computes to the entry the index
+        // picks, a `match` on the index, while the equations in scope speak
+        // of the local that holds it: 3.2 reads the address as written too
+        // (`lang.md` 2.15).
+        asked.push(record.at.clone());
+        // A `Frozen` is a fact the search reads: an erased variable first,
+        // then a field of a value in scope at any depth, as `found.frozen`
+        // of a result bound whole (`lang.md` 2.15 and 4.6). The fields are
+        // walked only where no variable answers.
+        let locals: Vec<crate::tokens::Unspent> = ctx
+            .locals()
+            .iter()
+            .filter(|local| local.kind.binds())
+            .map(|local| crate::tokens::Unspent {
+                root: local.level,
+                steps: Vec::new(),
+                ty: local.ty.clone(),
+            })
+            .collect();
+        if let Some(token) = frozen_among(ctx, frozen, locals, &asked, request.origin)? {
+            return stop(crate::moves::Kind::Thaw { frozen: token });
+        }
+        let fields: Vec<crate::tokens::Unspent> = crate::tokens::every_value(ctx)?
+            .into_iter()
+            .filter(|value| {
+                !value.steps.is_empty()
+                    && ctx
+                        .local_at(value.root)
+                        .is_some_and(|local| local.kind.binds())
+            })
+            .collect();
+        if let Some(token) = frozen_among(ctx, frozen, fields, &asked, request.origin)? {
+            return stop(crate::moves::Kind::Thaw { frozen: token });
         }
     }
     Ok(())
+}
+
+/// The last of `facts` that is a `Frozen` at one of the addresses `asked`:
+/// by conversion, or by a proof that the two are one, along which the
+/// access it gives is cast (`lang.md` 4.6).
+fn frozen_among(
+    ctx: &mut Ctx,
+    frozen: GlobalId,
+    facts: Vec<crate::tokens::Unspent>,
+    asked: &[Value],
+    origin: Origin,
+) -> Elab<Option<crate::moves::Token>> {
+    for crate::tokens::Unspent {
+        root: level,
+        steps,
+        ty,
+    } in facts.into_iter().rev()
+    {
+        let Some(found) = arguments_of(ctx, &ty, frozen, 3)? else {
+            continue;
+        };
+        let Some(address) = found.get(1) else {
+            continue;
+        };
+        for one in asked {
+            let answers = crate::call::converts_as_is(ctx, address, one)?
+                || match type_of_value(ctx, one) {
+                    Some(ty) => at_this_address(ctx, one, address, &ty, origin)?.is_some(),
+                    None => false,
+                };
+            if answers {
+                return Ok(Some(crate::moves::Token { root: level, steps }));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// The parameters that the type of a cell leaves out, as a content that is

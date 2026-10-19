@@ -1,3 +1,24 @@
-hole compiler/tests/holes/ok/a_binding_of_a_runtime_value_is_no_constant/main.lus:56:17
-  goal Lt(4096, pow2_64)
+hole compiler/tests/holes/ok/a_binding_of_a_runtime_value_is_no_constant/main.lus:14:47
+  goal NotZero(2)
+  hypothesis the hypothesis of the branch `.More(rest)` at line 14: Eq(More(rest), More(rest))
+  hypothesis proof: Eq(2, 0)
+  decided
+hole compiler/tests/holes/ok/a_binding_of_a_runtime_value_is_no_constant/main.lus:22:9
+  goal NotZero(2)
+  hypothesis proof: Eq(2, 0)
+  decided
+hole compiler/tests/holes/ok/a_binding_of_a_runtime_value_is_no_constant/main.lus:23:5
+  goal NotZero(2)
+  hypothesis proof: Eq(2, 0)
+  decided
+hole compiler/tests/holes/ok/a_binding_of_a_runtime_value_is_no_constant/main.lus:28:9
+  goal NotZero(2)
+  hypothesis proof: Eq(2, 0)
+  decided
+hole compiler/tests/holes/ok/a_binding_of_a_runtime_value_is_no_constant/main.lus:29:9
+  goal NotZero(2)
+  hypothesis proof: Eq(2, 0)
+  decided
+hole compiler/tests/holes/ok/a_binding_of_a_runtime_value_is_no_constant/main.lus:56:22
+  goal Fits(Add, 4000, 96)
   decided
