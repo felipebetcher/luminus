@@ -1549,6 +1549,37 @@ pub mend_update = function (
     }
 };
 
+// Mended with a cell after the one taken changed too, the change after it
+// comes out of the mend, at its index in the list.
+pub mend_update_after = function (
+    T: Type,
+    c: List(Content(T)),
+    i: Nat,
+    value: Content(T),
+    rest: List(Content(T)),
+    m: Nat,
+    later: Content(T),
+    inside: Lt(i, length(c)),
+) -> Eq(
+    append(take(i, c), .Cons(value, update(rest, m, later))),
+    update(append(take(i, c), .Cons(value, rest)), add(.Succ(i), m), later),
+) {
+    match c {
+        .Nil { match inside { } }
+        .Cons(head, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) {
+                    cong(
+                        function (after) { .Cons(head, after) },
+                        self(tail, i1, value, rest, m, later, lt_pred(_, _, inside)),
+                    )
+                }
+            }
+        }
+    }
+};
+
 // A cell written with what it holds leaves the list as it was: the content of
 // an array whose cell was taken and came back unchanged.
 pub update_same = function (T: Type, c: List(Content(T)), i: Nat)

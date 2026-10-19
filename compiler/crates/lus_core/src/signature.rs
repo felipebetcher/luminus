@@ -385,6 +385,9 @@ pub struct Builtins {
     /// `mend_update` of the prelude: mended with the cell changed, they
     /// are the list with that cell written.
     pub mend_update: Option<GlobalId>,
+    /// `mend_update_after` of the prelude: mended with a cell after the one
+    /// taken changed too, that change comes out of the mend.
+    pub mend_update_after: Option<GlobalId>,
     /// `array_eq` of the prelude: an equation between two lists is one
     /// between the arrays they are.
     pub array_eq: Option<GlobalId>,
