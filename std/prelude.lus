@@ -846,6 +846,17 @@ pub nth_same = function (
     }
 };
 
+// Two equal lists stay equal under the same head. `cong` with
+// `function (rest) { .Cons(head, rest) }` says it too, but that lambda
+// captures `head`, whose type may hold a fact of a thread (lang.md 2.5).
+// Here `head` is a binder, so nothing is captured.
+pub cons_same = function (T: Type, head: T, a: List(T), b: List(T), same: Eq(a, b))
+    -> Eq(List.Cons(head, a), List.Cons(head, b)) {
+    match same {
+        .Refl { .Refl }
+    }
+};
+
 pub append_nil = function (T: Type, list: List(T)) -> Eq(append(list, .Nil), list) {
     match list {
         .Nil { .Refl }
@@ -2042,9 +2053,9 @@ pub mend_update_after = function (
             match i {
                 .Zero { .Refl }
                 .Succ(i1) {
-                    cong(
-                        function (after) { .Cons(head, after) },
+                    cons_same(
                         self(tail, i1, value, rest, m, later, lt_pred(_, _, inside)),
+                        head = head,
                     )
                 }
             }
