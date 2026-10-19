@@ -21,7 +21,7 @@
 // Each is kept as it is written: none is dropped, merged with another or moved
 // over another.
 
-(Ref, Part, part_sum) = std.memory;
+(Ref, Part, part_sum, at_offset, at_cell) = std.memory;
 (Plain) = std.bytes;
 
 pub extern Device: function (T: Type, at: Ref(T), part: Part = 1) -> tracked Type;
@@ -67,3 +67,50 @@ pub extern join_device: tracked function (
     left: Device(at, p),
     right: Device(at, q),
 ) -> (device: Device(at, part_sum(p, q)));
+
+// By range and by cell, as an access is: `cut`, `mend`, `as_cell` and
+// `as_array` of memory.lus with no content. The Device of an array of
+// registers is the Devices of two ranges of it, at the same part, and the
+// Device of a range of one register is the Device of that register. They are
+// moves of the checker, as those four are: it writes them where a request is
+// at a range or at a register of an array whose Device it holds, and where a
+// request asks the array whose pieces it holds (lang.md 4.6). The addresses
+// of the pieces are those of the cut of an access, so the laws of addresses
+// place a piece of a piece inside the array as they do there.
+pub extern cut_device: tracked function (
+    T: 1 Type,
+    n: Nat,
+    at: Ref(Array(T, n)),
+    part: Part,
+    k: Nat,
+    within: Le(k, n),
+    device: Device(at, part),
+) -> (
+    left: Device(at_offset(at, 0, count = k), part),
+    right: Device(at_offset(at, k, count = sub(n, k)), part),
+);
+
+pub extern mend_device: tracked function (
+    T: 1 Type,
+    n: Nat,
+    at: Ref(Array(T, n)),
+    k: Nat,
+    within: Le(k, n),
+    part: Part,
+    left: Device(at_offset(at, 0, count = k), part),
+    right: Device(at_offset(at, k, count = sub(n, k)), part),
+) -> (device: Device(at, part));
+
+pub extern as_cell_device: tracked function (
+    T: 1 Type,
+    at: Ref(Array(T, 1)),
+    part: Part,
+    device: Device(at, part),
+) -> (device: Device(at_cell(at, 0), part));
+
+pub extern as_array_device: tracked function (
+    T: 1 Type,
+    at: Ref(Array(T, 1)),
+    part: Part,
+    device: Device(at_cell(at, 0), part),
+) -> (device: Device(at, part));

@@ -62,12 +62,12 @@ extern:
 | `prophecy.lus` | 4 | 1 | | 3 | 3 | | |
 | `threads.lus` | 3 | 1 | | 2 | 2 | | |
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
-| `device.lus` | 5 | 1 | | 4 | 4 | | |
+| `device.lus` | 9 | 1 | | 8 | 8 | | |
 | `effects.lus` | 4 | 2 | | 2 | 2 | | |
 | `bytes.lus` | 29 | 7 | | 22 | 20 | 2 | |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
 | `prelude.lus` | 7 | 7 | | | | | |
-| all | 226 | 55 | 1 | 170 | 168 | 2 | |
+| all | 230 | 55 | 1 | 174 | 172 | 2 | |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -426,13 +426,17 @@ poison for each byte, which gives any number below 256, and `plain`, the
 reading of `Plain(T)`, makes those numbers a value of `T` (`freezes`,
 `read`). `write` takes the value whole and is a step that touches no cell:
 the hardware takes the bits. `split_device` and `join_device` are the
-fractional laws of `device`.
+fractional laws of `device`. `cut_device`, `mend_device`, `as_cell_device`
+and `as_array_device` are `cut`, `mend`, `as_cell` and `as_array` of an
+access with no content, over the same addresses, and hold since `device`
+holds of every address.
 
 | Extern | Kind | Lemma | File | Statement |
 |---|---|---|---|---|
 | `device.read` | instruction | `read`, over `freezes` | `std/device.v` | same |
 | `device.write` | instruction | `write` | `std/device.v` | same |
 | `split_device`, `join_device` | move | the same names | `std/device.v` | same |
+| `cut_device`, `mend_device`, `as_cell_device`, `as_array_device` | move | the same names | `std/device.v` | same |
 | `puts` | call to C | `puts_spec` | `std/effects.v` | same |
 | `exit` | call to C | `exit_spec` | `std/effects.v` | same |
 
