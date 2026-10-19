@@ -123,13 +123,14 @@ Section access.
   (** The whole access goes from any content to any content of the same
       words: the marks and the erased part are its own to change. *)
   Lemma access_update T l (c c' : content T) :
-    (∀ ws, content_rep T c 1 ws ⊢ content_rep T c' 1 ws) →
+    (∀ ws, Forall is_byte_val ws → content_rep T c 1 ws ⊢ content_rep T c' 1 ws) →
     access T l c 1 ⊢ |==> access T l c' 1.
   Proof.
     iIntros (Hc) "[$ [(%ws & Hl & Hc) [Hf Hg]]]".
+    iDestruct (cells_bytes with "Hl") as %Hb.
     iDestruct (content_fill_size with "Hc") as %?.
     iDestruct (content_ghost_heights with "Hc") as %?.
-    iDestruct (Hc with "Hc") as "Hc".
+    iDestruct (Hc with "Hc") as "Hc"; [done|].
     iDestruct (content_fill_size with "Hc") as %?.
     iDestruct (content_ghost_heights with "Hc") as %?.
     iMod (fills_update _ _ (content_fill T c') with "Hf") as "$";
@@ -146,7 +147,7 @@ Section access.
       what a content holds. *)
   Lemma forget T l (c : content T) :
     Copy T → access T l c 1 ⊢ |==> access T l Uninit 1.
-  Proof. intros _. apply access_update. intros ws. apply content_rep_size. Qed.
+  Proof. intros _. apply access_update. intros ws _. apply content_rep_size. Qed.
 
   (** * [split_part] *)
 
@@ -242,14 +243,17 @@ Section access.
     rewrite /access sep_pure_2 placed_at_array_cons.
     apply bi.sep_proper; [done|].
     rewrite -(owned_split l q (content_rep T c q)
-      (λ ws, ⌜length cs = n⌝ ∗ array_rep T cs q ws)%I _ _ _ _ (ty_size T));
+      (λ ws, ⌜length cs = n⌝ ∗ array_rep T cs q ws ∗ ⌜Forall is_byte_val ws⌝)%I
+      _ _ _ _ (ty_size T));
       [|apply content_rep_size|apply content_fill_size
        |apply content_ghost_size].
-    apply owned_proper. intros ws. simpl. iSplit.
-    - iIntros "(% & %ws1 & %ws2 & -> & H1 & H2)". iExists ws1, ws2. iFrame.
-      iPureIntro. split; [done|]. lia.
-    - iIntros "(%ws1 & %ws2 & -> & H1 & <- & H2)". iSplit; [done|].
-      iExists ws1, ws2. by iFrame.
+    apply owned_proper_bytes. intros ws Hb. simpl. iSplit.
+    - iIntros "(%Hlen & (%ws1 & %ws2 & -> & H1 & H2) & _)".
+      apply Forall_app in Hb as [_ Hb2].
+      iExists ws1, ws2. iSplit; [done|]. iFrame "H1".
+      iSplit; [iPureIntro; simpl in Hlen; lia|]. iSplitL "H2"; [done|by iPureIntro].
+    - iIntros "(%ws1 & %ws2 & -> & H1 & <- & H2 & _)". iSplit; [done|].
+      iSplitL; [|by iPureIntro]. iExists ws1, ws2. by iFrame.
   Qed.
 
   (** [spread]: an array that is empty as a whole is spelled as its cells,
@@ -259,8 +263,9 @@ Section access.
     access (array T n) l Uninit 1 ⊢
     |==> access (array T n) l (Init (replicate n Uninit)) 1.
   Proof.
-    apply access_update. intros ws. simpl. iIntros (Hlen).
-    rewrite length_replicate. iSplit; [done|]. by iApply array_rep_uninit.
+    apply access_update. intros ws Hb. simpl. iIntros (Hlen).
+    rewrite length_replicate. iSplit; [done|]. iSplit; [|done].
+    by iApply array_rep_uninit.
   Qed.
 
   (** [gather]: the other way. *)
@@ -268,7 +273,7 @@ Section access.
     access (array T n) l (Init (replicate n Uninit)) 1 ⊢
     |==> access (array T n) l Uninit 1.
   Proof.
-    apply access_update. intros ws.
+    apply access_update. intros ws _.
     apply (content_rep_size (array T n) (Init (replicate n Uninit))).
   Qed.
 

@@ -231,6 +231,9 @@ Section builtin.
       (fields_ghost (record_align Ts) 0 Ts vs).
   Proof.
     rewrite /access. apply bi.sep_proper; [done|].
+    rewrite (owned_proper_bytes l q _ (fields_rep (record_align Ts) 0 Ts vs q));
+      last first.
+    { intros ws Hb. simpl. iSplit; [iIntros "[$ _]"|iIntros "$"; by iPureIntro]. }
     rewrite /owned /= /record_ghost /record_top.
     destruct (record_fixed Ts).
     { iSplit; [iIntros "$"|iIntros "[_ $]"]. }
@@ -423,14 +426,14 @@ Section builtin.
       not read the content of the shell. *)
   Lemma shell_stale tid E l :
     ↑histN ⊆ E →
-    {{{ access (record [int]) l (Init (0, ())) 1 }}}
+    {{{ access (record [u8]) l (Init (0, ())) 1 }}}
       #l <- #1 @ tid; E
-    {{{ RET #☠; shell [int] l (Init (0, ())) 1 ∗ access int l (Init 1) 1 }}}.
+    {{{ RET #☠; shell [u8] l (Init (0, ())) 1 ∗ access u8 l (Init 1) 1 }}}.
   Proof.
     iIntros (? Φ) "H Post".
-    rewrite (record_cut_mend [int] [0%nat]); [|done].
+    rewrite (record_cut_mend [u8] [0%nat]); [|done].
     iDestruct "H" as "[Hs [Hx _]]". rewrite /= shift_lblock_0.
-    wp_apply (store_one int _ _ _ _ 1 #1 with "[$Hx]"); [done..|].
+    wp_apply (store_one u8 _ _ _ _ 1 #1 with "[$Hx]"); [done..|].
     iIntros "Hx". iApply "Post". iFrame.
   Qed.
 
@@ -439,18 +442,18 @@ Section builtin.
       its fields are cut by part, one half is mended to the content of the
       shell, and it disagrees with the other half of the field. *)
   Lemma mend_unchecked_false l :
-    (∀ q, shell [int] l (Init (0, ())) q ∗ access int l (Init 1) q ⊢
-          access (record [int]) l (Init (0, ())) q) →
-    shell [int] l (Init (0, ())) 1 ∗ access int l (Init 1) 1 ⊢ False.
+    (∀ q, shell [u8] l (Init (0, ())) q ∗ access u8 l (Init 1) q ⊢
+          access (record [u8]) l (Init (0, ())) q) →
+    shell [u8] l (Init (0, ())) 1 ∗ access u8 l (Init 1) 1 ⊢ False.
   Proof.
     iIntros (Hmend) "[Hs Hx]".
     iEval (rewrite -(Qp.div_2 1)) in "Hs Hx".
     iDestruct (shell_split with "Hs") as "[Hs _]".
     iDestruct (split_part with "Hx") as "[Hx Hx']".
     iDestruct (Hmend (1 / 2)%Qp with "[$Hs $Hx]") as "H".
-    rewrite (record_cut_mend [int] [0%nat]); [|done].
+    rewrite (record_cut_mend [u8] [0%nat]); [|done].
     iDestruct "H" as "[_ [Hx _]]". rewrite /= shift_lblock_0.
-    iDestruct (agree int with "Hx Hx'") as %Heq; [simpl; lia|]. by simplify_eq.
+    iDestruct (agree u8 with "Hx Hx'") as %Heq; [simpl; lia|]. by simplify_eq.
   Qed.
 
   (** * A token inside a content *)

@@ -36,6 +36,7 @@ Inductive expr :=
 | FenceRel
 | FenceSC
 | RmwAt (w : rmw_form) (op : bin_op) (e1 e2 : expr) (or ow : memOrder)
+| Wide (k : nat) (w : wide_op) (e0 e1 e2 : expr)
 | NewProph
 | Resolve (e0 e1 e2 : expr)
 .
@@ -62,6 +63,7 @@ Fixpoint to_expr (e : expr) : base.expr :=
   | FenceRel => base.FenceRel
   | FenceSC => base.FenceSC
   | RmwAt w op e1 e2 or ow => base.RmwAt w op (to_expr e1) (to_expr e2) or ow
+  | Wide k w e0 e1 e2 => base.Wide k w (to_expr e0) (to_expr e1) (to_expr e2)
   | NewProph => base.NewProph
   | Resolve e0 e1 e2 => base.Resolve (to_expr e0) (to_expr e1) (to_expr e2)
   end.
@@ -94,6 +96,9 @@ Ltac of_expr e :=
   | base.FenceSC => constr:(FenceSC)
   | base.RmwAt ?w ?op ?e1 ?e2 ?or ?ow =>
      let e1 := of_expr e1 in let e2 := of_expr e2 in constr:(RmwAt w op e1 e2 or ow)
+  | base.Wide ?k ?w ?e0 ?e1 ?e2 =>
+     let e0 := of_expr e0 in let e1 := of_expr e1 in let e2 := of_expr e2 in
+     constr:(Wide k w e0 e1 e2)
   | base.NewProph => constr:(NewProph)
   | base.Resolve ?e0 ?e1 ?e2 =>
      let e0 := of_expr e0 in let e1 := of_expr e1 in let e2 := of_expr e2 in
@@ -116,7 +121,7 @@ Fixpoint is_closed (X : list string) (e : expr) : bool :=
   | BinOp _ e1 e2 | Write _ e1 e2 | Free e1 e2 | RmwAt _ _ e1 e2 _ _ =>
      is_closed X e1 && is_closed X e2
   | App e el | Case e el => is_closed X e && forallb (is_closed X) el
-  | CAS e0 e1 e2 _ _ _ | Resolve e0 e1 e2 =>
+  | CAS e0 e1 e2 _ _ _ | Resolve e0 e1 e2 | Wide _ _ e0 e1 e2 =>
      is_closed X e0 && is_closed X e1 && is_closed X e2
   end.
 
@@ -174,6 +179,7 @@ Fixpoint subst (x : string) (es : expr) (e : expr)  : expr :=
   | FenceRel => FenceRel
   | FenceSC => FenceSC
   | RmwAt w op e1 e2 or ow => RmwAt w op (subst x es e1) (subst x es e2) or ow
+  | Wide k w e0 e1 e2 => Wide k w (subst x es e0) (subst x es e1) (subst x es e2)
   | NewProph => NewProph
   | Resolve e0 e1 e2 => Resolve (subst x es e0) (subst x es e1) (subst x es e2)
   end.
@@ -193,7 +199,7 @@ Definition is_atomic_instr (e : expr) :=
   | Read _ e | Alloc _ e => bool_decide (is_Some (to_val e))
   | Write _ e1 e2 | Free e1 e2 | RmwAt _ _ e1 e2 _ _ =>
      bool_decide (is_Some (to_val e1) ∧ is_Some (to_val e2))
-  | CAS e0 e1 e2 _ _ _ =>
+  | CAS e0 e1 e2 _ _ _ | Wide _ _ e0 e1 e2 =>
      bool_decide (is_Some (to_val e0) ∧ is_Some (to_val e1) ∧ is_Some (to_val e2))
   | Fork _ | FenceRel | FenceAcq | FenceSC | NdInt => true
   | _ => false

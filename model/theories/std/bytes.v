@@ -39,10 +39,6 @@ Definition freeze_cells : val :=
     else "l" <- UnOp FreezeOp (!"l");;
          "freeze" ["l" +ₗ #1; "n" - #1].
 
-(** A word that is a byte of memory: poison, a number below 256, or a
-    piece of an address. *)
-Definition byte_word (w : val) : Prop := ∃ b, w = LitV b ∧ is_byte b.
-
 Section bytes.
   Context `{!memG Σ}.
   Local Abbreviation vProp := (vProp Σ).
@@ -216,10 +212,11 @@ Section bytes.
     iDestruct (ty_bytes_size with "Hc") as %Hlen.
     iDestruct (ty_filled_rep with "Hc") as %Hheld.
     rewrite /bytes_of array_fill_bytes array_ghost_bytes -(ty_filled_fill T v Hv).
+    iDestruct (cells_bytes with "Hl") as %Hb.
     iFrame "Hf". iSplitL "Hl".
     - iExists ws. iFrame "Hl". iSplit.
       + iPureIntro. rewrite /byte_contents length_fmap Hlen. simpl. lia.
-      + iApply byte_contents_rep. by apply Hheld.
+      + iSplit; [|by iPureIntro]. iApply byte_contents_rep. by apply Hheld.
     - iApply towers_bare.
   Qed.
 
@@ -262,7 +259,7 @@ Section bytes.
   Proof.
     destruct valid as [v Hval] eqn:Hvalid.
     destruct Hval as (Hw & Hv & Hfit & Hrep & Hh & Hfx).
-    iIntros (Hkept Hal) "[%Hp [(%ws & Hl & [%Hn Hc]) [Hf _]]]".
+    iIntros (Hkept Hal) "[%Hp [(%ws & Hl & %Hn & Hc & _) [Hf _]]]".
     iDestruct (array_rep_held with "Hc") as %Hheld.
     iPoseProof (Hrep q ws Hheld) as "Hv".
     iDestruct (ghost_bare with "Hv") as %Hg; [done|].
@@ -315,12 +312,13 @@ Section bytes.
       - iApply (ty_rep_bytes with "Hc"). }
     iMod (fills_update _ _ (byte_mark <$> content_bytes T c) with "Hf") as "Hf".
     { by rewrite length_fmap Hlen Hfl. }
+    iDestruct (cells_bytes with "Hl") as %Hb.
     iModIntro. rewrite /access /owned /bytes_of /content_byte_contents /=.
     iSplit; [iPureIntro; by apply placed_at_bytes|].
     rewrite array_fill_bytes array_ghost_bytes. iFrame "Hf". iSplitL "Hl".
     - iExists ws. iFrame "Hl". iSplit.
       + iPureIntro. rewrite /byte_contents length_fmap Hlen. lia.
-      + by iApply byte_contents_rep.
+      + iSplit; [by iApply byte_contents_rep|by iPureIntro].
     - iApply towers_bare.
   Qed.
 
@@ -334,7 +332,7 @@ Section bytes.
       (Init (replicate (ty_size T) Uninit)) 1 ⊢
     |==> access T (value_at l) Uninit 1.
   Proof.
-    iIntros (Hh Hal) "[%Hp [(%ws & Hl & [_ Hc]) [Hf _]]]".
+    iIntros (Hh Hal) "[%Hp [(%ws & Hl & _ & Hc & _) [Hf _]]]".
     iDestruct (array_rep_size with "Hc") as %Hlen.
     iMod (fills_update _ _ (ty_empty T) with "Hf") as "Hf".
     { by rewrite array_fill_length length_replicate ty_empty_size. }
@@ -375,21 +373,6 @@ Section bytes.
     iDestruct (frame_excl with "Ht Ht'") as %[].
   Qed.
 
-  (** The access to a cell, with the words its cells hold. *)
-  Definition access_words T l (c : content T) q ws : vProp :=
-    ⌜placed_at T l⌝ ∗
-    owned l q (λ ws', ⌜ws' = ws⌝ ∗ content_rep T c q ws')%I
-      (content_fill T c) (content_ghost T c).
-
-  Lemma access_words_access T l (c : content T) q :
-    access T l c q ⊣⊢ ∃ ws, access_words T l c q ws.
-  Proof.
-    rewrite /access /access_words /owned. iSplit.
-    - iIntros "[$ [(%ws & Hl & Hc) Hr]]". iExists ws. iFrame "Hr".
-      iExists ws. by iFrame.
-    - iIntros "(%ws & $ & (%ws' & Hl & -> & Hc) & Hr)". iFrame.
-  Qed.
-
   (** The values of byte cells are pure: the part does not change them. *)
   Lemma array_rep_byte_dup cs q q' ws :
     array_rep byte_ty cs q ws ⊢
@@ -418,8 +401,8 @@ Section bytes.
     {{{ RET #☠; access (array byte_ty n) source (Init cells) q ∗
         access (array byte_ty n) target (Init cells) 1 }}}.
   Proof.
-    iIntros (? Hw Hn Φ) "[[%Hps [(%ws & Hs & %Hl & Hc) [Hfs Hgs]]]
-      [%Hpt [(%ws' & Ht & %Hl' & Hc') [Hft Hgt]]]] Post".
+    iIntros (? Hw Hn Φ) "[[%Hps [(%ws & Hs & %Hl & Hc & %Hb) [Hfs Hgs]]]
+      [%Hpt [(%ws' & Ht & %Hl' & Hc' & _) [Hft Hgt]]]] Post".
     iDestruct (array_rep_size with "Hc") as %Hlen.
     iDestruct (array_rep_size with "Hc'") as %Hlen'.
     iDestruct (array_rep_byte_dup _ _ 1 with "Hc") as "[Hc Hc1]".
@@ -431,14 +414,14 @@ Section bytes.
     iIntros "!> [Hs Ht]". iApply "Post".
     iEval (rewrite /= array_ghost_bare Hl') in "Hgt".
     rewrite /access /owned /= array_ghost_bare Hl. iFrame.
-    iPureIntro. split; split; done.
+    iPureIntro. split_and!; done.
   Qed.
 
-  (** The loop of [freeze_bytes] over cells that hold bytes. Each cell
-      ends with a number below 256, the number of its byte where the byte
-      has one ([freeze_spec]). *)
+  (** The loop of [freeze_bytes] over cells, each of which holds a byte.
+      Each cell ends with a number below 256, the number of its byte where
+      the byte has one ([freeze_spec]). *)
   Lemma freeze_cells_spec tid E l ws :
-    ↑histN ⊆ E → Forall byte_word ws →
+    ↑histN ⊆ E →
     {{{ cells l 1 ws }}}
       freeze_cells [ #l; #(length ws) ] @ tid; E
     {{{ (zs : list Z), RET #☠;
@@ -446,19 +429,21 @@ Section bytes.
            ∀ b m, w = LitV b → byte_num b = Some m → z = m) ws zs⌝ ∗
         cells l 1 ((λ z : Z, #z) <$> zs) }}}.
   Proof.
-    intros ?. revert l. induction ws as [|w ws IH]; intros l Hws Φ; simpl.
+    intros ?. revert l. induction ws as [|w ws IH]; intros l Φ; simpl.
     { iIntros "_ Post". wp_rec. wp_op. rewrite bool_decide_true; [|done].
       wp_if. iApply ("Post" $! []). rewrite /= cells_nil. by iSplit. }
-    apply Forall_cons in Hws as [(b & -> & Hb) Hws].
     iIntros "H Post". rewrite cells_cons. iDestruct "H" as "[Hc Hs]".
+    iDestruct (cell_byte with "Hc") as %Hb.
+    destruct w as [b|]; [|by simpl in Hb].
     wp_rec. wp_op. rewrite bool_decide_false; [|lia]. wp_if.
     wp_bind (!_)%E. iApply (load_spec with "Hc"); [done|]. iIntros "!> Hc".
     wp_bind (UnOp _ _). iApply (freeze_spec with "[//]"); [done|].
     iIntros "!>" (z) "%Hz".
-    wp_bind (_ <- _)%E. iApply (store_spec _ _ _ _ #z with "Hc"); [done|].
+    wp_bind (_ <- _)%E.
+    iApply (store_spec _ _ _ _ #z with "Hc"); [done|by destruct Hz|].
     iIntros "!> Hc". wp_seq. do 2 wp_op.
     replace (S (length ws) - 1)%Z with (Z.of_nat (length ws)) by lia.
-    iApply (IH with "Hs"); [done|]. iIntros "!>" (zs) "[%Hzs Hs]".
+    iApply (IH with "Hs"). iIntros "!>" (zs) "[%Hzs Hs]".
     iApply ("Post" $! (z :: zs)). rewrite /= cells_cons. iFrame "Hc Hs".
     iPureIntro. constructor; [|done]. destruct Hz as [Hz1 Hz2].
     split; [done|]. intros b' m [= <-]. apply Hz2.
@@ -469,17 +454,13 @@ Section bytes.
     byte_contents (Some <$> (Num <$> values)).
 
   (** [freeze_bytes]. It gives [values], [long], [stays] and the access to
-      [contents(numbers(values))]. The marks become full. The cells of the
-      machine still hold words, and an empty cell holds a word that its
-      access does not name: [FreezeOp] has no step on a word that is no
-      byte. So the access is taken with its words, and the lemma asks that
-      they are bytes ([byte_word]). [values] is no word of the program:
-      it is in the logic only. *)
+      [contents(numbers(values))]. The marks become full. Each cell holds
+      a byte, an empty one too, so [FreezeOp] has a step on each. [values]
+      is no word of the program: it is in the logic only. *)
   Lemma freeze_bytes tid E (n : nat) (count : Z) (cells : list (content byte_ty))
-      l ws :
+      l :
     ↑histN ⊆ E → in_width false 8 count → Z.to_nat count = n →
-    Forall byte_word ws →
-    {{{ access_words (array byte_ty n) l (Init cells) 1 ws }}}
+    {{{ access (array byte_ty n) l (Init cells) 1 }}}
       freeze_cells [ #l; #count ] @ tid; E
     {{{ (values : list Z), RET #☠;
         ⌜Forall (λ z, 0 ≤ z < 256)%Z values⌝ ∗
@@ -489,7 +470,7 @@ Section bytes.
            number_contents values !! i = Some (Init (T:=byte_ty) (Num k))⌝ ∗
         access (array byte_ty n) l (Init (number_contents values)) 1 }}}.
   Proof.
-    iIntros (? Hw Hn Hws Φ) "[%Hp [(%ws' & Hl & -> & %Hl & Hc) [Hf _]]] Post".
+    iIntros (? Hw Hn Φ) "[%Hp [(%ws & Hl & %Hl & Hc & _) [Hf _]]] Post".
     iDestruct (array_rep_size with "Hc") as %Hlen.
     iDestruct (array_rep_held with "Hc") as %Hheld.
     simpl in Hlen. rewrite /in_width in Hw.
@@ -515,12 +496,13 @@ Section bytes.
       rewrite array_fill_bytes array_ghost_bytes byte_mark_some !length_fmap.
       have -> : length zs = n by lia.
       iSplit; [done|]. iFrame "Hf". iSplitL "Hl"; [|iApply towers_bare].
-      iExists _. iFrame "Hl". iSplit.
-      + done.
+      iExists _. iFrame "Hl". iSplit; [done|]. iSplit.
       + have -> : (λ z : Z, #z) <$> zs = (λ b, LitV (byte_lit b)) <$> (Num <$> zs)
           by rewrite -list_fmap_compose.
         iApply byte_contents_rep. apply bytes_held_some.
         apply Forall_fmap. eapply Forall_impl; [exact Hok|]. done.
+      + iPureIntro. apply Forall_fmap. eapply Forall_impl; [exact Hok|].
+        intros z Hz. exact Hz.
   Qed.
 
   (** [pack] and [unpack]: the words of a value of [T] are the words of

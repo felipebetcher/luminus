@@ -76,6 +76,20 @@ Proof. (* in iProp *)
   by iApply ("Post" $! n).
 Qed.
 
+(** [FreezeOp] on the name of a prophecy gives some number below 256. *)
+Lemma wp_freeze_proph tid E p :
+  {{{ True }}}
+    UnOp FreezeOp #(LitProph p) @ tid; E
+  {{{ (n : Z), RET #n; ⌜0 ≤ n < 256⌝ }}}.
+Proof. (* in iProp *)
+  iIntros (Φ). iStartProof (iProp _). iIntros (?) "_". iIntros (V ?) "Post".
+  rewrite wp_eq /wp_def. iIntros (𝓥 ?) "H𝓥 s".
+  iApply (iwp_freeze_proph with "s"); [done..|].
+  iNext. iIntros (n) "[% ?]".
+  iFrame.
+  by iApply ("Post" $! n).
+Qed.
+
 (** FIXME: [own_alloc] in the lemma below breaks abstraction, and relies on the
 following instances. *)
 Local Existing Instances histGpreS_at_write histGpreS_tview hist_inG.
@@ -300,9 +314,9 @@ Qed.
 
 (** Writes *)
 Lemma wp_write_non_atomic l v tid E:
-  ↑histN ⊆ E → {{{ l ↦ ? }}} #l <- v @ tid; E {{{ RET #☠; l ↦ v }}}.
+  is_byte_val v → ↑histN ⊆ E → {{{ l ↦ ? }}} #l <- v @ tid; E {{{ RET #☠; l ↦ v }}}.
 Proof. (* in iProp *)
-  iIntros (? Φ). apply bi.entails_wand. apply monPred_at_entails=> ?.
+  iIntros (? ? Φ). apply bi.entails_wand. apply monPred_at_entails=> ?.
   iIntros "own" (V ?) "Post". rewrite wp_eq /wp_def. iIntros (??) "H𝓥 s".
   iApply iwp_fupd. iApply (iwp_write_non_atomic with "[$s $own]"); [done..|].
   iNext. iIntros (𝓥') "(% & ? & ?)".
@@ -312,9 +326,9 @@ Proof. (* in iProp *)
 Qed.
 
 Lemma wp_write_atomic l v o tid E (HRLX: Relaxed ⊑ o) :
-  ↑histN ⊆ E → {{{ l ↦ ? }}} Write o #l v @ tid; E {{{ RET #☠; l ↦ v }}}.
+  is_byte_val v → ↑histN ⊆ E → {{{ l ↦ ? }}} Write o #l v @ tid; E {{{ RET #☠; l ↦ v }}}.
 Proof.
-  iIntros (? Φ). apply bi.entails_wand. apply monPred_at_entails=> ?.
+  iIntros (? ? Φ). apply bi.entails_wand. apply monPred_at_entails=> ?.
   iIntros "own" (? ->) "Post". iApply wp_hist_inv; [done|]. iIntros (? ->) "#HInv".
   rewrite wp_eq /wp_def. iIntros (𝓥 ->) "H𝓥 s".
   iApply iwp_fupd. rewrite own_loc_eq.
@@ -348,7 +362,7 @@ Proof.
 Qed.
 
 Lemma wp_write l v o tid E :
-  ↑histN ⊆ E → {{{ l ↦ ? }}} Write o #l v @ tid; E {{{ RET #☠; l ↦ v }}}.
+  is_byte_val v → ↑histN ⊆ E → {{{ l ↦ ? }}} Write o #l v @ tid; E {{{ RET #☠; l ↦ v }}}.
 Proof. destruct o; [by apply wp_write_non_atomic|by apply wp_write_atomic..]. Qed.
 
 (** Release fences *)

@@ -47,6 +47,16 @@ Proof.
     iModIntro. iExists _, _, _. iFrame. iPureIntro.
     do 2 (split; [done|]). split; [|done].
     apply join_closed_view; [done|by apply INV'].
+  - (* An access of several cells. *)
+    iDestruct "ctx" as (hF V Vc) "(MEM & HF & NA & AW & AR & SC & VT & WF)".
+    iDestruct "WF" as %(WFs & HRel & IN' & LE).
+    iMod (own_lat_auth_update_join _ V (𝓥'.(acq)) with "VT") as "[VT VTo]".
+    rename select (wide_step _ _ _ _ _ _ _ _ _ _) into WStep.
+    have [_ INV'] := wide_step_wf _ _ _ _ _ _ _ _ _ _ WStep WF IN.
+    iDestruct (seen_own_join with "VTo") as "$".
+    iModIntro. simpl. iExists _, _, _. iFrame. iPureIntro.
+    do 2 (split; [done|]). split; [|done].
+    apply join_closed_view; [done|by apply INV'].
 Qed.
 
 Lemma hist_interp_base_step_seen
