@@ -427,6 +427,20 @@
                             (name name))))))
                   (arg
                     (name level)))))))
+        (binder plain
+          (type
+            (function
+              (binder name
+                (type
+                  (name Name)))
+              (result
+                (call
+                  (name NoMask)
+                  (arg
+                    (call
+                      (name P)
+                      (arg
+                        (name name)))))))))
         (binder above
           (type
             (call

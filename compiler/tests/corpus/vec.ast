@@ -1620,6 +1620,12 @@
                 (name T))))
           (arg
             (number 1)))))
+    (binder plain
+      (type
+        (call
+          (name NoMask)
+          (arg
+            (name T)))))
     (result
       (tuple_type
         (binder element

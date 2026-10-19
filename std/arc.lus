@@ -635,7 +635,8 @@ Seed = function (T: * Type, block: Ref(Block(T)), handles: Name) -> tracked Type
 // Makes the count atomic and puts it in a new invariant. It takes the access
 // to the cell of the count, which holds 1, and the shell of the block. It
 // gives the fact of the invariant, the one handle of the count, the whole
-// Stake and the whole Seen. Nothing here runs.
+// Stake and the whole Seen. `plain` says that T mentions no Mask, which the
+// content of the invariant owes (lang.md 4.8). Nothing here runs.
 start = tracked function (
     T: * Type,
     block: Ref(Block(T)),
@@ -643,6 +644,7 @@ start = tracked function (
     thread: ThreadId,
     bound: Nat,
     shallow: Lt(depth(T), 1),
+    plain: NoMask(T),
     above: Lt(1, bound),
     access: Access(block.count.ref, 1),
     shell: Shell(block, .Uninit),
@@ -687,8 +689,8 @@ start = tracked function (
 };
 
 // Allocation can fail, so `new` can: `.None` means no memory, and the value is
-// dropped, since it is copyable. `shallow` says that T reaches no Mask, which
-// the checker decides at each T.
+// dropped, since it is copyable. `shallow` says that T reaches no Mask, and
+// `plain` that it mentions none, which the checker decides at each T.
 pub new = function (
     T: * Type,
     value: T,
@@ -696,6 +698,7 @@ pub new = function (
     thread: ThreadId,
     bound: Nat,
     shallow: Lt(depth(T), 1),
+    plain: NoMask(T),
     above: Lt(1, bound),
     mask: Mask(thread, bound),
 ) -> (state, mask, made: Option(Arc(value))) {

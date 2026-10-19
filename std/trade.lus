@@ -33,8 +33,9 @@ pub extern Trade: function (Give: tracked Type, Get: tracked Type, bound: Nat = 
 // into the trade. `Kept` says which tokens those are: a tuple type of tokens
 // and facts is answered field by field (lang.md 4.6). `shallow` says that the
 // depth of the kept part is at most `bound`, and the checker decides it by
-// looking at `Kept` (lang.md 3.6). A call that leaves `bound` out makes a
-// Trade(Give, Get).
+// looking at `Kept` (lang.md 3.6). `plain` says that the kept part mentions no
+// Mask, RootMask, Above or Opened, decided the same way (lang.md 4.8). A call
+// that leaves `bound` out makes a Trade(Give, Get).
 //
 // `step` is written at the call, a lambda. It lists no binder: `kept` and
 // `give` are tokens, in scope in its body with no name, and its result is found
@@ -50,6 +51,7 @@ pub extern make: tracked function (
     bound: Nat = 0,
     Kept: tracked Type,
     shallow: Lt(depth(Kept), .Succ(bound)),
+    plain: NoMask(Kept),
     kept: Kept,
     step: tracked function (kept: Kept, give: Give) -> (get: Get),
 ) -> (trade: Trade(Give, Get, bound));
