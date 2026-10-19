@@ -1770,6 +1770,31 @@ pub filled_update = function (
     }
 };
 
+// A cell of full cells, at an index inside them, is full: what a read at an
+// index that is not known owes of an array in hand (lang.md 3.1).
+pub filled_at = function (
+    T: Type,
+    cells: List(Content(T)),
+    at: Nat,
+    all: FilledCells(cells),
+    inside: Lt(at, length(cells)),
+) -> Full(content_at(cells, at)) {
+    match cells {
+        .Nil { match inside { } }
+        .Cons(cell, rest) {
+            match cell {
+                .Uninit { match all { } }
+                .Init(_) {
+                    match at {
+                        .Zero { .Full(all.head) }
+                        .Succ(at1) { self(rest, at1, all.tail, lt_pred(_, _, inside)) }
+                    }
+                }
+            }
+        }
+    }
+};
+
 // ---- Pieces of an array ----------------------------------------------------
 // The access to an array is cut by range and by cell, and mended from its
 // pieces (lang.md 4.6). The content of a piece is spelled one way, whatever
