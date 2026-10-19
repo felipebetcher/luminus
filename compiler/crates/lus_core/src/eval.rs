@@ -694,7 +694,7 @@ pub(crate) fn number_of(cx: &Cx, value: Value, depth: u32) -> Result<Option<BigU
 /// The type, the count and the copy of a call `replicate(T, n, item)` with
 /// `n` a closed number, read as it is written: the call is not unfolded, so
 /// a long repeat is never its cells (`lang.md` 2.11).
-pub(crate) fn repeat_of(
+pub fn repeat_of(
     cx: &Cx,
     value: &Value,
     depth: u32,
