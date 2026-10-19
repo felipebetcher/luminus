@@ -166,6 +166,16 @@ fn a_cast_along_an_equation_of_parts_that_no_hypothesis_gives_is_refused() {
     fm.refused(id, Why::Evidence);
 }
 
+#[test]
+fn a_cast_whose_family_mentions_a_value_that_is_not_objective_is_refused() {
+    // `lang.md` 2.5, 3.8: with the token of a `Keeper` a fact of its thread,
+    // `old` is not objective, and the family `function (x) { Access(p,
+    // old, x) }` captures it.
+    let (mut fm, id) = forms::whole_by_proof(Proof::Right);
+    fm.c.b.signature.set_objective(fm.heap_token, false);
+    fm.refused_for(id, Why::Subjective);
+}
+
 // ---- the address of a field ---------------------------------------------------
 
 /// `address = function (at: Ref(u64), p: Ref(Held(at))) -> Ref(u64) { p.<field>.ref };`

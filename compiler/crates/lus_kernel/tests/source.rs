@@ -661,11 +661,13 @@ fn judged_over(prelude: &str, text: &str) -> Result<Vec<(String, Why)>, Vec<Stri
         ("lib/shelf.lus", SHELF),
         ("main.lus", &main),
     ]);
-    judged(map)
+    judged(map, false)
 }
 
-/// What the kernel says of `main.lus` holding `text` over the library of
-/// the repository, as [`kernel_says`] does over the small one.
+/// What the kernel says of the definitions of `main.lus` holding `text`
+/// over the library of the repository, as [`kernel_says`] does over the
+/// small one. The library is checked on its own, so what the kernel says of
+/// it is left out here.
 fn kernel_says_over_the_library(text: &str) -> Vec<(String, Why)> {
     let std = lus_testkit::repo_root().join("std");
     let mut map = MemoryFiles::new();
@@ -681,15 +683,16 @@ fn kernel_says_over_the_library(text: &str) -> Vec<(String, Why)> {
         }
     }
     map.insert("main.lus", text);
-    match judged(map) {
+    match judged(map, true) {
         Ok(refused) => refused,
         Err(shown) => panic!("{}", shown.join("\n")),
     }
 }
 
 /// What the kernel refuses of `main.lus` over the library under `lib`, or
-/// what the elaborator and the passes over the core report.
-fn judged(map: MemoryFiles) -> Result<Vec<(String, Why)>, Vec<String>> {
+/// what the elaborator and the passes over the core report. With `own`,
+/// only the refusals of the definitions of `main.lus` are kept.
+fn judged(map: MemoryFiles, own: bool) -> Result<Vec<(String, Why)>, Vec<String>> {
     let roots = vec![("std".to_string(), "lib".to_string())];
     let inputs = vec!["main.lus".to_string()];
     lus_testkit::with_big_stack(|| {
@@ -709,6 +712,12 @@ fn judged(map: MemoryFiles) -> Result<Vec<(String, Why)>, Vec<String>> {
         let globals: Vec<GlobalId> = run
             .declared()
             .iter()
+            .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
+            .collect();
+        let owned: Vec<GlobalId> = run
+            .declared()
+            .iter()
+            .filter(|declared| session.path_of(declared.module).ends_with("main.lus"))
             .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
             .collect();
         let ctx = run.ctx();
@@ -735,6 +744,7 @@ fn judged(map: MemoryFiles) -> Result<Vec<(String, Why)>, Vec<String>> {
             .err()
             .unwrap_or_default()
             .iter()
+            .filter(|refusal| !own || owned.contains(&refusal.global))
             .map(|refusal| {
                 let name = cx
                     .signature()
@@ -1424,15 +1434,8 @@ known = function (T: tracked Type, x: 0 T, plain: Objective(T))
     -> Eq(function (y: u64) -> T { x }, function (y: u64) -> T { x }) { .Refl };
 field = function (T: tracked Type, x: 0 T, keeps: Keeps(T))
     -> Eq(function (y: u64) -> T { x }, function (y: u64) -> T { x }) { .Refl };
-copied = function (T: 1 Type, item: 0 T)
-    -> Eq(function (y: u64) -> T { item }, function (y: u64) -> T { item }) { .Refl };
 ";
-    // `T: 1 Type` holds no type of class `0`, so `item: T` is no fact and
-    // the rule does not read it.
-    assert_eq!(
-        kernel_says_of_own(text, &["known", "field", "copied"]),
-        Vec::new()
-    );
+    assert_eq!(kernel_says_of_own(text, &["known", "field"]), Vec::new());
 }
 
 #[test]

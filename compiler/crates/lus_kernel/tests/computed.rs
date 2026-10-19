@@ -14,12 +14,12 @@ use lus_kernel::typing::{Context, type_of};
 use lus_kernel::{Kernel, Refusal, Why};
 
 /// Checks the file `main.lus` holding `text` with the library of the
-/// repository, with no error, and gives `ask` the core of it and the
-/// globals it declares.
+/// repository, with no error, and gives `ask` the core of it, the globals
+/// the run declares, and those `main.lus` declares.
 fn checked<T: Send>(
     name: &str,
     text: &str,
-    ask: impl FnOnce(&TermStore, &Signature, &CheckInfo, &[GlobalId]) -> T + Send,
+    ask: impl FnOnce(&TermStore, &Signature, &CheckInfo, &[GlobalId], &[GlobalId]) -> T + Send,
 ) -> T {
     use lus_elab::{DiskFiles, collect, load};
     let repo = lus_testkit::repo_root();
@@ -54,20 +54,38 @@ fn checked<T: Send>(
             .iter()
             .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
             .collect();
+        let own: Vec<GlobalId> = run
+            .declared()
+            .iter()
+            .filter(|declared| session.path_of(declared.module).ends_with("main.lus"))
+            .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
+            .collect();
         let ctx = run.ctx();
         let cx = ctx.cx();
-        ask(cx.store(), cx.signature(), run.check_info(), &globals)
+        ask(cx.store(), cx.signature(), run.check_info(), &globals, &own)
     });
     let _ = std::fs::remove_dir_all(&dir);
     answer
 }
 
-/// What the kernel says of the program.
+/// What the kernel says of the definitions of the program. The library is
+/// checked on its own, so what the kernel says of it is left out here.
 fn through_the_kernel(name: &str, text: &str) -> Result<(), Vec<Refusal>> {
-    checked(name, text, |store, signature, info, globals| {
+    checked(name, text, |store, signature, info, globals, own| {
         // No some-type and no `main` is written in these programs.
         let some_value = |_| false;
-        lus_kernel::check_program(store, signature, info, globals, &some_value, &[])
+        let answer = lus_kernel::check_program(store, signature, info, globals, &some_value, &[]);
+        let refused: Vec<Refusal> = answer
+            .err()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|refusal| own.contains(&refusal.global))
+            .collect();
+        if refused.is_empty() {
+            Ok(())
+        } else {
+            Err(refused)
+        }
     })
 }
 
@@ -170,7 +188,7 @@ other = others();
 
 #[test]
 fn a_stored_value_that_differs_from_what_is_computed_does_not_agree() {
-    let answers = checked("differs", &two_tables(), |store, signature, info, _| {
+    let answers = checked("differs", &two_tables(), |store, signature, info, _, _| {
         let mut kernel = Kernel::new(store, signature, info);
         let cx = Context::new();
         let found = constants(store);
@@ -194,7 +212,7 @@ fn a_stored_value_that_differs_from_what_is_computed_does_not_agree() {
 #[test]
 fn a_run_past_its_steps_is_cut_short_and_one_within_them_ends() {
     let text = format!("{POWERS}\ntable = powers();\n");
-    let answers = checked("limit", &text, |store, signature, info, _| {
+    let answers = checked("limit", &text, |store, signature, info, _, _| {
         let mut kernel = Kernel::new(store, signature, info);
         let cx = Context::new();
         let found = constants(store);

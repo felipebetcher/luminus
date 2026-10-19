@@ -326,9 +326,11 @@ pub struct Kernel<'a> {
     pub action_loops: BTreeSet<FixId>,
     /// How many terms of the checker's evidence are being typed around the
     /// term at hand: the proof of the length of a list given for an array,
-    /// and the hypotheses a decided hole holds. A lambda in one is the
-    /// checker's, and mentions what the goal it decides mentions: it is no
-    /// capture of the program (`lang.md` 2.5, 2.10, 3).
+    /// and the hypotheses a decided hole holds. A decided hole mentions what
+    /// its goal and its hypotheses mention, and nothing else of the scope,
+    /// so a lambda in one of these terms is part of the hole and no lambda
+    /// of the program: it is read for no capture of its own (`lang.md` 2.5,
+    /// 2.10, 3).
     pub in_evidence: u32,
     /// The `match`es being checked where a sort with a class is expected,
     /// each with that class: every branch of one is checked against the
