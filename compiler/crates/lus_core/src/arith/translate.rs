@@ -765,8 +765,17 @@ impl<'a> Translation<'a> {
             match job {
                 Job::Read(value) => match shape_of(cx, &self.builtins, &value)? {
                     Shape::Number(number) => done.push(Linear::constant(BigInt::from(number))),
+                    // A chain of `.Succ` is one constant added, read in a
+                    // loop: a closed length of a long list is a chain as
+                    // long as the list.
                     Shape::Succ(inner) => {
-                        jobs.push(Job::Succ);
+                        let mut count = 1u64;
+                        let mut inner = inner;
+                        while let Shape::Succ(next) = shape_of(cx, &self.builtins, &inner)? {
+                            count = count.saturating_add(1);
+                            inner = next;
+                        }
+                        jobs.push(Job::Succ(count));
                         jobs.push(Job::Read(inner));
                     }
                     Shape::Add(left, right) => {
@@ -823,7 +832,7 @@ impl<'a> Translation<'a> {
                     IntShape::Neg(pred) => {
                         // `.Neg(pred)` is `-(pred + 1)` (`lang.md` 2.11).
                         jobs.push(Job::Scale(BigInt::from(-1)));
-                        jobs.push(Job::Succ);
+                        jobs.push(Job::Succ(1));
                         jobs.push(Job::Read(pred));
                     }
                     IntShape::Diff(left, right) => {
@@ -921,9 +930,9 @@ impl<'a> Translation<'a> {
                     }
                     done.push(Linear::unknown(unknown));
                 }
-                Job::Succ => {
+                Job::Succ(count) => {
                     let inner = done.pop().ok_or(CoreError::Malformed)?;
-                    done.push(shifted(&inner, 1));
+                    done.push(inner.add(&Linear::constant(BigInt::from(count))));
                 }
                 Job::Add => {
                     let right = done.pop().ok_or(CoreError::Malformed)?;
@@ -1296,8 +1305,8 @@ enum Job {
     /// The same for an `int_div` or an `int_rem` call, by a literal that is
     /// not zero.
     Towards(Value, Vec<Value>, BigInt, Which),
-    /// Take one term and add one.
-    Succ,
+    /// Take one term and add this many ones.
+    Succ(u64),
     /// Take two terms and add them.
     Add,
     /// Take the two arguments of this `sub` call and name its result.
