@@ -1,0 +1,9 @@
+error[LUS2002]: cannot infer: cannot infer `a`; write `Pair(...)`
+ --> main.lus:5:5
+  |
+5 |     .Pair(sum = 1)
+  |     ^^^^^^^^^^^^^^
+  = type: Nat
+  = unknown: ?0
+  = binder: a
+  = write: Pair(...)

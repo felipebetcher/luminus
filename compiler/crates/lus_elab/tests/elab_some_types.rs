@@ -319,6 +319,25 @@ fn a_constructor_goes_through_a_some_type_and_is_packed() {
     );
 }
 
+/// A constructor where a some-type is expected that nothing fixes a
+/// parameter of is "cannot infer" by the name of that parameter, and says
+/// to write the full type (`lang.md` 2.3 and section 8).
+#[test]
+fn a_parameter_that_nothing_fixes_is_named_where_it_cannot_be_inferred() {
+    let out = refused(
+        "a_parameter_that_nothing_fixes_is_named_where_it_cannot_be_inferred",
+        "LUS2002",
+        "pub any = function () -> Pair {\n\
+         \x20   .Pair(sum = 1)\n\
+         };\n",
+    );
+    assert!(
+        out.text.contains("cannot infer `a`; write `Pair(...)`"),
+        "{}",
+        out.text
+    );
+}
+
 /// A parameter with a default takes it: in `Shelf(T = u64)`, `id` is
 /// `heap`. Written by name, it is what is written.
 #[test]
