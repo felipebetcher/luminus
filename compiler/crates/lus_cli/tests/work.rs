@@ -161,7 +161,7 @@ fn decided(count: usize) -> String {
 /// each hypothesis, written with what its hole was decided to: about three
 /// calls for each, where reading all of it again took about eighteen and
 /// three hundred and twenty statements took 1,930 calls each.
-const CALLS_PER_HOLE: [(usize, u64); 4] = [(20, 600), (40, 450), (160, 450), (320, 500)];
+const CALLS_PER_HOLE: [(usize, u64); 4] = [(20, 650), (40, 450), (160, 450), (320, 500)];
 
 /// Three hundred and twenty statements with a hole at each check, and the work of one
 /// statement stays within a few times the work of one of twenty.

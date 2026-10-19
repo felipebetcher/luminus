@@ -19,8 +19,10 @@
 //! what it takes apart. A reach that does not end stops at `MAX_OPEN`, a
 //! limit of the compiler (3.6), which is a refusal.
 
+use std::collections::BTreeMap;
+
 use lus_core::check::Kind;
-use lus_core::ids::{Class, GlobalId, MatchId, Origin, TypeConId};
+use lus_core::ids::{Class, GlobalId, Lvl, MatchId, Origin, TypeConId};
 use lus_core::signature::GlobalKind;
 use lus_core::term::Written;
 
@@ -58,6 +60,9 @@ pub(crate) enum Judgment<'f> {
     Depth,
     /// `NoMask` (4.8), with the facts the hole reads.
     NoMask(&'f [Value]),
+    /// That a field of a `type` stores no mask (4.8, LUS4025): the walk of
+    /// `NoMask`, where a part the rules do not decide mentions none.
+    Stored,
 }
 
 /// One walk: the judgment, and the bounds `depth` met.
@@ -67,6 +72,8 @@ pub(crate) struct Walk<'f> {
     /// What is being read, the outermost first: each former at the
     /// parameters that make `Self`, and each `match` that does not reduce.
     reading: Vec<(Head, Value)>,
+    /// True once a reach met the limit of 3.6: it does not end.
+    endless: bool,
 }
 
 impl<'f> Walk<'f> {
@@ -75,6 +82,7 @@ impl<'f> Walk<'f> {
             judgment,
             bounds: Vec::new(),
             reading: Vec::new(),
+            endless: false,
         }
     }
 
@@ -223,6 +231,7 @@ impl<'f> Walk<'f> {
             open += 1;
         }
         if open >= MAX_OPEN {
+            self.endless = true;
             return Err(kernel.refuse(Origin::CHECKER, Why::Limit));
         }
         self.reading.push((head, key));
@@ -240,7 +249,9 @@ impl<'f> Walk<'f> {
             // Every field, the erased ones included: a fact held in a
             // content is part of it (3.8).
             // `NoMask` reads what the walk of 3.6 reads (4.8).
-            Judgment::Objective(_) | Judgment::Depth | Judgment::NoMask(_) => true,
+            Judgment::Objective(_) | Judgment::Depth | Judgment::NoMask(_) | Judgment::Stored => {
+                true
+            }
             // A field written `0` is only mentioned, and holds no token.
             Judgment::Splits(_) => written != Written::Ghost,
             // The fields in the program only.
@@ -283,9 +294,10 @@ impl<'f> Walk<'f> {
                 }
             }
             // An `Access` to a cell of `U` has a part, and its content is
-            // split with it. An `Alloc`, a `Stake`, a `Device` and a `Seen`
-            // have a part. Any other declared type of class `tracked` has
-            // none, and one of class `*`, `1` or `0` holds no token.
+            // split with it. An `Alloc`, a `Stake`, a `Device`, a `Seen` and
+            // a `Shell` have a part; a `Shell` holds no token. Any other
+            // declared type of class `tracked` has none, and one of class
+            // `*`, `1` or `0` holds no token.
             Judgment::Splits(_) => {
                 if Some(id) == builtins.access {
                     return match args.first() {
@@ -298,6 +310,7 @@ impl<'f> Walk<'f> {
                     builtins.stake,
                     builtins.device,
                     builtins.seen,
+                    builtins.shell,
                 ];
                 if parted.contains(&Some(id)) {
                     return Ok(Some(true));
@@ -316,7 +329,7 @@ impl<'f> Walk<'f> {
             // the `Get` of a `Trade` are the binder and the result of its
             // step, which are not read. Any other reaches what its
             // parameters that are types reach (4.8, 3.6).
-            Judgment::NoMask(_) => {
+            Judgment::NoMask(_) | Judgment::Stored => {
                 let masks = [
                     builtins.mask,
                     builtins.root_mask,
@@ -438,7 +451,10 @@ impl<'f> Walk<'f> {
         match self.judgment {
             // A function type holds no token, and its binders and its result
             // are where a mask stands (4.8).
-            Judgment::Objective(_) | Judgment::Splits(_) | Judgment::NoMask(_) => Ok(true),
+            Judgment::Objective(_)
+            | Judgment::Splits(_)
+            | Judgment::NoMask(_)
+            | Judgment::Stored => Ok(true),
             // A function value that runs is a code address; an erased or a
             // tracked one is nothing of the program (2.5).
             Judgment::NoCode => {
@@ -468,10 +484,12 @@ impl<'f> Walk<'f> {
         ty: &Value,
         normal: &Value,
     ) -> Result<bool, Refusal> {
-        type Said = fn(&mut Kernel, &Value) -> Result<Option<Value>, Refusal>;
         let (known, said): (&[Value], Said) = match self.judgment {
             Judgment::Objective(known) => (known, objective::objective_of),
             Judgment::NoMask(known) => (known, no_mask_of),
+            // What the walk does not read is not read for a field: a type
+            // variable there is checked where the type is applied (4.8).
+            Judgment::Stored => return Ok(true),
             // A type variable `T: * Type` or `T: 0 Type` holds no token.
             Judgment::Splits(known) => {
                 if matches!(normal.kind(), ValueKind::Var(..))
@@ -496,16 +514,181 @@ impl<'f> Walk<'f> {
                 return Ok(true);
             }
         };
-        // A fact in scope says it of that very type.
+        // A fact in scope says it of that very type, or of a family of
+        // types at the instance that is this one.
         for fact in known {
-            if let Some(of) = said(kernel, fact)?
-                && (conv(kernel, cx.depth(), &of, ty)? || conv(kernel, cx.depth(), &of, normal)?)
-            {
+            if says(kernel, cx, fact, said, &[ty, normal])? {
                 return Ok(true);
             }
         }
         Ok(false)
     }
+}
+
+/// What a judgment says of a fact: `X` when the fact is `J(X)`.
+type Said = fn(&mut Kernel, &Value) -> Result<Option<Value>, Refusal>;
+
+/// True when the fact of type `fact` says the judgment of `said` of the part
+/// of a type that `parts` are forms of, read under `cx` (`lang.md` 3, "The
+/// `decided` term"). A fact `J(X)` says it of `X`. A fact that is a function
+/// type ending in one says it at an instance: its result is matched against
+/// the part, with its parameters as the unknowns, and the instance found
+/// has to convert to the part.
+fn says(
+    kernel: &mut Kernel,
+    cx: &Context,
+    fact: &Value,
+    said: Said,
+    parts: &[&Value],
+) -> Result<bool, Refusal> {
+    let base = cx.depth();
+    let mut inner = cx.clone();
+    let mut result = fact.clone();
+    let of = loop {
+        if let Some(of) = said(kernel, &result)? {
+            break of;
+        }
+        let normal = whnf(kernel, &result)?;
+        let ValueKind::Pi(telescope, closure, _) = normal.kind() else {
+            return Ok(false);
+        };
+        let (deeper, vars) = class::open_binders(kernel, &inner, telescope)?;
+        result = open(kernel, closure, &vars, Origin::CHECKER)?;
+        inner = deeper;
+    };
+    for part in parts {
+        let mut found = BTreeMap::new();
+        if !fit(kernel, inner.depth(), base, &of, part, &mut found, true)? {
+            continue;
+        }
+        let instance = eval::substitute(kernel, &of, &found)?;
+        if conv(kernel, inner.depth(), &instance, part)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Matches `pattern` against `target`: each variable at or above `base`
+/// with no spine is an unknown, bound in `found` to what stands at its place
+/// in `target`. Two applications of one head are matched argument by
+/// argument; where they do not fit, both are computed once (`unfold`) and
+/// matched again. Under `depth` variables.
+fn fit(
+    kernel: &mut Kernel,
+    depth: Lvl,
+    base: Lvl,
+    pattern: &Value,
+    target: &Value,
+    found: &mut BTreeMap<Lvl, Value>,
+    unfold: bool,
+) -> Result<bool, Refusal> {
+    let pattern = eval::substitute(kernel, pattern, found)?;
+    if let ValueKind::Var(lvl, spine) = pattern.kind()
+        && spine.is_empty()
+        && *lvl >= base
+    {
+        found.insert(*lvl, target.clone());
+        return Ok(true);
+    }
+    if conv(kernel, depth, &pattern, target)? {
+        return Ok(true);
+    }
+    enter(kernel, Origin::CHECKER)?;
+    let fitted = fit_heads(kernel, depth, base, &pattern, target, found);
+    leave(kernel);
+    if fitted? {
+        return Ok(true);
+    }
+    if !unfold {
+        return Ok(false);
+    }
+    let pattern_normal = whnf(kernel, &pattern)?;
+    let target_normal = whnf(kernel, target)?;
+    if pattern_normal.address() == pattern.address() && target_normal.address() == target.address()
+    {
+        return Ok(false);
+    }
+    fit(
+        kernel,
+        depth,
+        base,
+        &pattern_normal,
+        &target_normal,
+        found,
+        false,
+    )
+}
+
+/// [`fit`] of two values of one head, argument by argument.
+fn fit_heads(
+    kernel: &mut Kernel,
+    depth: Lvl,
+    base: Lvl,
+    pattern: &Value,
+    target: &Value,
+    found: &mut BTreeMap<Lvl, Value>,
+) -> Result<bool, Refusal> {
+    let pairs: Vec<(Value, Value)> = match (pattern.kind(), target.kind()) {
+        (ValueKind::Var(left, left_spine), ValueKind::Var(right, right_spine)) if left == right => {
+            match spine_pairs(left_spine, right_spine) {
+                Some(pairs) => pairs,
+                None => return Ok(false),
+            }
+        }
+        (ValueKind::Global(left, left_spine), ValueKind::Global(right, right_spine))
+            if left == right =>
+        {
+            match spine_pairs(left_spine, right_spine) {
+                Some(pairs) => pairs,
+                None => return Ok(false),
+            }
+        }
+        (ValueKind::TypeCon(left, left_args), ValueKind::TypeCon(right, right_args))
+            if left == right && left_args.len() == right_args.len() =>
+        {
+            left_args
+                .iter()
+                .cloned()
+                .zip(right_args.iter().cloned())
+                .collect()
+        }
+        (ValueKind::Ctor(left, left_args), ValueKind::Ctor(right, right_args))
+            if left == right && left_args.len() == right_args.len() =>
+        {
+            left_args
+                .iter()
+                .cloned()
+                .zip(right_args.iter().cloned())
+                .collect()
+        }
+        _ => return Ok(false),
+    };
+    for (left, right) in &pairs {
+        if !fit(kernel, depth, base, left, right, found, true)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The arguments of two spines of applications, pair by pair; `None` when
+/// they differ in shape or hold anything but applications.
+fn spine_pairs(left: &[Elim], right: &[Elim]) -> Option<Vec<(Value, Value)>> {
+    if left.len() != right.len() {
+        return None;
+    }
+    let mut pairs = Vec::new();
+    for (left, right) in left.iter().zip(right) {
+        let (Elim::App(left), Elim::App(right)) = (left, right) else {
+            return None;
+        };
+        if left.len() != right.len() {
+            return None;
+        }
+        pairs.extend(left.iter().cloned().zip(right.iter().cloned()));
+    }
+    Some(pairs)
 }
 
 /// `S` when `fact` is `NoMask(S)`.
@@ -537,4 +720,45 @@ pub fn no_mask(
     known: &[Value],
 ) -> Result<bool, Refusal> {
     Walk::new(Judgment::NoMask(known)).read(kernel, cx, ty)
+}
+
+/// Checks that no field of a constructor of the type former `id` stores a
+/// `Mask`, a `RootMask`, an `Above` or an `Opened` (`lang.md` 4.8, LUS4025):
+/// each field is read under the parameters and the fields before it.
+pub(crate) fn check_former_stored(kernel: &mut Kernel, id: TypeConId) -> Result<(), Refusal> {
+    let Some(decl) = kernel.signature.type_con(id) else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    let (params, ctors) = (decl.params, decl.ctors.clone());
+    let telescope = Telescope::of_term(Env::new(), params);
+    let (cx, vars) = class::open_binders(kernel, &Context::new(), &telescope)?;
+    let env = Env::new().extend(&vars);
+    for ctor in ctors {
+        let Some(fields) = kernel.signature.ctor(ctor).map(|data| data.fields) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        let telescope = Telescope::of_term(env.clone(), fields);
+        let list = binders(kernel, &telescope, Origin::CHECKER)?;
+        let mut inner = cx.clone();
+        let mut values = Vec::with_capacity(list.len());
+        for binder in &list {
+            let ty = binder_type(kernel, &telescope, binder, &values)?;
+            let mut walk = Walk::new(Judgment::Stored);
+            match walk.read(kernel, &inner, &ty) {
+                Ok(true) => {}
+                Ok(false) => return Err(kernel.refuse_at(binder.ty, Why::Stored)),
+                // A field of a family that calls itself on other terms for
+                // ever stores no mask the walk meets: what it stores is asked
+                // of each instance where it is given (`lang.md` 4.8).
+                Err(_) if walk.endless => {}
+                Err(refusal) => return Err(refusal),
+            }
+            values.push(Value::var(inner.depth()));
+            inner = inner.push(Local {
+                ty,
+                definition: None,
+            });
+        }
+    }
+    Ok(())
 }

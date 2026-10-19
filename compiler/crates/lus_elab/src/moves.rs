@@ -19,7 +19,7 @@ use lus_core::class::Class4;
 use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, GlobalId, Lvl, Name, Origin, TermId};
 use lus_core::term::{Form, Term, Written};
-use lus_core::value::{Closure, Head, Lazy, Value};
+use lus_core::value::{Closure, Head, Lazy, UnfoldHead, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 
@@ -5475,10 +5475,10 @@ const CONTENT: usize = 2;
 
 /// Where the bytes held are `to_bytes(item)` of a filled `item` of the type
 /// of the cell, the content `.Init(item)` and the proof that the content
-/// `as_value` gives, `.Init(from_bytes(valid))`, is that one: `cong` of the
-/// prelude over the law `from_to_bytes` (`lang.md` 3.5). `None` for any
-/// other bytes, and where `item` is not known to be filled: a value with an
-/// empty cell in it may have the bytes of another.
+/// `as_value` gives, `.Init(valid.value)`, which is `from_bytes(valid)`, is
+/// that one: `cong` of the prelude over the law `from_to_bytes` (`lang.md`
+/// 3.5). `None` for any other bytes, and where `item` is not known to be
+/// filled: a value with an empty cell in it may have the bytes of another.
 fn value_of_its_bytes(
     ctx: &mut Ctx,
     cell: &Value,
@@ -5500,8 +5500,11 @@ fn value_of_its_bytes(
     let Some(bytes) = held_value(ctx, content)? else {
         return Ok(None);
     };
-    // `content_bytes(.Init(item))` computes to `to_bytes(item)`.
-    let Value::Rigid(Head::Global(id), spine) = ctx.force(&bytes)? else {
+    // Forcing stops at a call of `to_bytes`: it is read as it is written.
+    let folded = ctx.force(&bytes)?;
+    let (Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _)) =
+        &folded
+    else {
         return Ok(None);
     };
     let [lus_core::value::Elim::App(args)] = spine.as_slice() else {
@@ -5510,7 +5513,7 @@ fn value_of_its_bytes(
     let [of, item] = args.as_ref() else {
         return Ok(None);
     };
-    if id != to_bytes || !crate::call::converts_as_is(ctx, of, cell)? {
+    if *id != to_bytes || !crate::call::converts_as_is(ctx, of, cell)? {
         return Ok(None);
     }
     let goal = applied(ctx, filled, vec![cell.clone(), item.clone()])?;
@@ -5583,7 +5586,7 @@ fn owed_valid(ctx: &mut Ctx, cell: &Value, content: &Value, origin: Origin) -> E
     let Some(valid) = ctx.cx().signature().builtins().valid else {
         return Ok(None);
     };
-    let goal = applied(ctx, valid, vec![cell.clone(), bytes])?;
+    let goal = Value::TypeCon(valid, std::rc::Rc::from([cell.clone(), bytes]));
     let locals: Vec<(Lvl, Value)> = ctx
         .locals()
         .iter()

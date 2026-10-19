@@ -15,17 +15,26 @@
 //!   type, answers for what is not written;
 //! - a type whose layout is not known, a type variable among them, may
 //!   hold an array, and nothing is decided of it.
+//!
+//! `Filled` is a definition of the prelude over `layout` and `rep`. Where
+//! the reading says yes, it writes the proof the reading amounts to, from
+//! the lemmas of the prelude: `filled_no_array` with `.Refl` at a type whose
+//! layout holds no array, a lemma for each form of a list of cells, the
+//! fields of a value written out as a tuple of their proofs, a fact in
+//! scope, and `held` of a value in hand. The kernel checks that proof.
 
 use crate::class::{Class4, Locals, class_of};
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, eval_at, force_at, force_at_with};
-use crate::ids::{GlobalId, Lvl, Name, Origin, TypeConId};
+use crate::ids::{CtorId, GlobalId, Lvl, Name, Origin, TypeConId};
 use crate::integer::{Integer, integer_at};
 use crate::level::LevelGraph;
+use crate::quote::{QuoteMode, quote};
 use crate::signature::GlobalKind;
 use crate::term::{Binder, Written};
-use crate::value::{Elim, Env, Head, UnfoldHead, Value};
+use crate::value::{Closure, Elim, Env, Head, Lazy, UnfoldHead, Value};
+use std::rc::Rc;
 
 /// The most cells one list is read as.
 const MAX_CELLS: usize = 1 << 16;
@@ -33,8 +42,8 @@ const MAX_CELLS: usize = 1 << 16;
 /// What `Filled` says of a type and a value.
 #[derive(Clone, Debug)]
 pub enum Filled {
-    /// Every cell of every array in the value is full.
-    Yes,
+    /// Every cell of every array in the value is full: the proof of it.
+    Yes(Value),
     /// It is not known, or a cell is empty.
     No(Stops),
 }
@@ -65,13 +74,14 @@ pub enum Why {
     Cells(Value),
 }
 
-/// A fact in scope that answers for a value that is not written.
+/// A fact in scope that answers for a value that is not written, with its
+/// proof.
 #[derive(Clone, Debug)]
 pub enum Known {
     /// `Filled(T, value)`.
-    Value(Value, Value),
+    Value(Value, Value, Value),
     /// `function (value: T) -> Filled(T, value)`: every value of `T`.
-    Every(Value),
+    Every(Value, Value),
 }
 
 /// The `T` and the `value` of a type that is `Filled(T, value)`.
@@ -79,8 +89,12 @@ pub fn filled_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>
     let Some(former) = cx.signature().builtins().filled else {
         return Ok(None);
     };
-    let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
-        return Ok(None);
+    // `Filled` is a definition, so the goal is read as it is written.
+    let (id, spine) = match force_at_with(cx, ty.clone(), rec, Unfolding::No)? {
+        Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) => {
+            (id, spine)
+        }
+        _ => return Ok(None),
     };
     if id != former {
         return Ok(None);
@@ -95,11 +109,17 @@ pub fn filled_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>
 }
 
 /// What a hypothesis of this type says, when it is `Filled(T, value)` or
-/// `function (value: T) -> Filled(T, value)`. It stands under `depth`
-/// binders.
-pub fn known_of(cx: &Cx, depth: Lvl, ty: &Value, rec: u32) -> Result<Option<Known>, CoreError> {
+/// `function (value: T) -> Filled(T, value)`, with `proof`, the hypothesis.
+/// It stands under `depth` binders.
+pub fn known_of(
+    cx: &Cx,
+    depth: Lvl,
+    ty: &Value,
+    proof: &Value,
+    rec: u32,
+) -> Result<Option<Known>, CoreError> {
     if let Some((of, value)) = filled_of(cx, ty, rec)? {
-        return Ok(Some(Known::Value(of, value)));
+        return Ok(Some(Known::Value(of, value, proof.clone())));
     }
     let Value::Pi(closure, _) = force_at(cx, ty.clone(), rec)? else {
         return Ok(None);
@@ -125,7 +145,7 @@ pub fn known_of(cx: &Cx, depth: Lvl, ty: &Value, rec: u32) -> Result<Option<Know
     // The type the fact names is the one of its binder: it is compared
     // where the fact is read.
     let _ = said;
-    Ok(Some(Known::Every(of)))
+    Ok(Some(Known::Every(of, proof.clone())))
 }
 
 /// Whether `value`, of the type `ty`, is filled. Both stand under `locals`,
@@ -142,6 +162,16 @@ pub fn filled(
     value: &Value,
     known: &[Known],
 ) -> Result<Filled, CoreError> {
+    if let Some(proof) = by_computation(cx, ty, value)? {
+        return Ok(Filled::Yes(proof));
+    }
+    let Some(steps) = Steps::new(cx) else {
+        return Ok(Filled::No(Stops {
+            path: Vec::new(),
+            cell: None,
+            why: Why::Layout(ty.clone()),
+        }));
+    };
     let mut read = Read {
         cx,
         levels,
@@ -149,11 +179,43 @@ pub fn filled(
         held,
         known,
         path: Vec::new(),
+        steps,
     };
     Ok(match read.value(ty, value, 0)? {
-        None => Filled::Yes,
-        Some(stops) => Filled::No(stops),
+        Ok(proof) => Filled::Yes(proof),
+        Err(stops) => Filled::No(*stops),
     })
+}
+
+/// The proof of `Filled(ty, value)` where it computes to a type of one
+/// constructor with no field, as `Filled` of a scalar computes to `Unit`:
+/// that constructor.
+fn by_computation(cx: &Cx, ty: &Value, value: &Value) -> Result<Option<Value>, CoreError> {
+    let Some(filled) = cx.signature().builtins().filled else {
+        return Ok(None);
+    };
+    let head = crate::eval::global_value(cx, filled)?;
+    let goal = crate::eval::apply(
+        cx,
+        head,
+        crate::value::Args::from(vec![ty.clone(), value.clone()]),
+    )?;
+    let Value::TypeCon(id, args) = force_at(cx, goal, 0)? else {
+        return Ok(None);
+    };
+    let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+    let params = cx.store().telescope_len(decl.params) as usize;
+    let [ctor] = decl.ctors.as_slice() else {
+        return Ok(None);
+    };
+    let fields = cx.signature().ctor(*ctor).map(|decl| decl.fields);
+    let empty = fields.is_some_and(|fields| cx.store().telescope_len(fields) == 0);
+    let indices = cx.store().telescope_len(decl.indices);
+    if !empty || indices != 0 {
+        return Ok(None);
+    }
+    let given = args.get(..params).unwrap_or(&[]).to_vec();
+    Ok(Some(Value::Ctor(*ctor, Rc::from(given))))
 }
 
 /// Whether a type that stands under `locals` holds an array at any depth,
@@ -430,6 +492,79 @@ fn call_of(value: &Value) -> Option<(GlobalId, &[Value])> {
     }
 }
 
+/// Where a reading proved `Filled`, the proof; where it stopped, why.
+type Proved = Result<Value, Box<Stops>>;
+
+/// The names of the prelude a proof of `Filled` is written with.
+struct Steps {
+    filled: GlobalId,
+    layout: GlobalId,
+    held: GlobalId,
+    has_array: GlobalId,
+    no_array: GlobalId,
+    solid_no_array: GlobalId,
+    cons: GlobalId,
+    append: GlobalId,
+    contents: GlobalId,
+    replicate: GlobalId,
+    take: GlobalId,
+    drop: GlobalId,
+    update: GlobalId,
+    unit: CtorId,
+    no: CtorId,
+}
+
+impl Steps {
+    fn new(cx: &Cx) -> Option<Steps> {
+        let builtins = cx.signature().builtins();
+        let [
+            no_array,
+            solid_no_array,
+            cons,
+            append,
+            contents,
+            replicate,
+            take,
+            drop,
+            update,
+            has_array,
+        ] = builtins.filled_steps;
+        Some(Steps {
+            filled: builtins.filled?,
+            layout: builtins.layout?,
+            held: builtins.held?,
+            has_array: has_array?,
+            no_array: no_array?,
+            solid_no_array: solid_no_array?,
+            cons: cons?,
+            append: append?,
+            contents: contents?,
+            replicate: replicate?,
+            take: take?,
+            drop: drop?,
+            update: update?,
+            unit: builtins.unit_value?,
+            no: builtins.no?,
+        })
+    }
+
+    fn call(id: GlobalId, args: Vec<Value>) -> Value {
+        Value::Rigid(Head::Global(id), vec![Elim::App(Rc::from(args))])
+    }
+
+    /// `.Unit`, the proof where nothing is asked.
+    fn unit(&self) -> Value {
+        Value::Ctor(self.unit, Rc::from(Vec::new()))
+    }
+
+    /// `has_array(layout(ty))`, which computes where it is forced.
+    fn has_array(&self, cx: &Cx, ty: &Value) -> Result<Value, CoreError> {
+        let layout = Steps::call(self.layout, vec![ty.clone()]);
+        let has_array = crate::eval::global_value(cx, self.has_array)?;
+        crate::eval::apply(cx, has_array, crate::value::Args::from(vec![layout]))
+    }
+}
+
 /// One reading of a value at a type.
 struct Read<'a> {
     cx: &'a mut Cx,
@@ -438,6 +573,7 @@ struct Read<'a> {
     held: &'a [bool],
     known: &'a [Known],
     path: Vec<Name>,
+    steps: Steps,
 }
 
 impl Read<'_> {
@@ -451,35 +587,41 @@ impl Read<'_> {
         Ok(same.is_equal())
     }
 
-    fn stops(&self, why: Why) -> Option<Stops> {
-        Some(Stops {
+    fn stops(&self, why: Why) -> Proved {
+        Err(Box::new(Stops {
             path: self.path.clone(),
             cell: None,
             why,
-        })
+        }))
     }
 
-    /// Whether a fact in scope says it of this value.
-    fn assumed(&mut self, ty: &Value, value: &Value) -> Result<bool, CoreError> {
+    /// The proof a fact in scope gives of this value, when one says it.
+    fn assumed(&mut self, ty: &Value, value: &Value) -> Result<Option<Value>, CoreError> {
         for fact in self.known {
-            let said = match fact {
-                Known::Value(of, held) => self.same(of, ty)? && self.same(held, value)?,
-                Known::Every(of) => self.same(of, ty)?,
-            };
-            if said {
-                return Ok(true);
+            match fact {
+                Known::Value(of, held, proof) => {
+                    if self.same(of, ty)? && self.same(held, value)? {
+                        return Ok(Some(proof.clone()));
+                    }
+                }
+                Known::Every(of, proof) => {
+                    if self.same(of, ty)? {
+                        let args = crate::value::Args::from(vec![value.clone()]);
+                        return Ok(Some(crate::eval::apply(self.cx, proof.clone(), args)?));
+                    }
+                }
             }
         }
-        Ok(false)
+        Ok(None)
     }
 
-    /// Whether a fact in scope says it of an array that is this list of
+    /// The proof a fact in scope gives of an array that is this list of
     /// cells of `elem`. It is stated at an array of `elem`: at another type
     /// it says nothing of these cells.
-    fn assumed_cells(&mut self, elem: &Value, list: &Value) -> Result<bool, CoreError> {
+    fn assumed_cells(&mut self, elem: &Value, list: &Value) -> Result<Option<Value>, CoreError> {
         let array = self.cx.signature().builtins().array;
         for fact in self.known {
-            let Known::Value(of, held) = fact else {
+            let Known::Value(of, held, proof) = fact else {
                 continue;
             };
             let of = match force_at(self.cx, of.clone(), 0)? {
@@ -496,46 +638,92 @@ impl Read<'_> {
                 _ => continue,
             };
             if self.same(held, list)? && self.same(&of, elem)? {
-                return Ok(true);
+                return Ok(Some(proof.clone()));
             }
         }
-        Ok(false)
+        Ok(None)
+    }
+
+    /// The proof that every value of `ty` is filled because its layout holds
+    /// no array: `.Refl` of `has_array(layout(ty))`, which the checker
+    /// computes here as the kernel will. `None` where it does not compute
+    /// to `.No`.
+    fn no_array(&mut self, ty: &Value) -> Result<Option<Value>, CoreError> {
+        let has_array = self.steps.has_array(self.cx, ty)?;
+        let answer = force_at(self.cx, has_array.clone(), 0)?;
+        if !matches!(&answer, Value::Ctor(id, args) if *id == self.steps.no && args.is_empty()) {
+            return Ok(None);
+        }
+        let Some(bool_type) = self
+            .cx
+            .signature()
+            .ctor(self.steps.no)
+            .map(|decl| decl.type_con)
+        else {
+            return Err(CoreError::BadId);
+        };
+        let Some(eq) = self.cx.signature().builtins().eq else {
+            return Ok(None);
+        };
+        let goal = Value::TypeCon(
+            eq,
+            Rc::from(vec![
+                Value::TypeCon(bool_type, Rc::from(Vec::new())),
+                has_array,
+                answer,
+            ]),
+        );
+        crate::eval::refl_of(self.cx, &goal, 0)
+    }
+
+    /// The proof of `Filled(ty, value)` where the type holds no array.
+    fn every(&mut self, ty: &Value, value: &Value) -> Result<Option<Value>, CoreError> {
+        Ok(self
+            .no_array(ty)?
+            .map(|none| Steps::call(self.steps.no_array, vec![ty.clone(), value.clone(), none])))
     }
 
     fn class(&self, ty: &Value) -> Result<Class4, CoreError> {
         class_of(self.cx, self.outer, ty)
     }
 
-    /// Where the reading of `value: ty` stops, or `None` when it is filled.
-    fn value(&mut self, ty: &Value, value: &Value, rec: u32) -> Result<Option<Stops>, CoreError> {
+    /// The proof of `Filled(ty, value)`, or where the reading stops.
+    fn value(&mut self, ty: &Value, value: &Value, rec: u32) -> Result<Proved, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
         let next = rec.saturating_add(1);
-        match holds_array(self.cx, self.levels, self.outer, ty)? {
-            Some(false) => return Ok(None),
-            Some(true) => {}
-            None => {
-                if self.assumed(ty, value)? {
-                    return Ok(None);
-                }
-                return Ok(self.stops(Why::Layout(ty.clone())));
-            }
-        }
-        if self.assumed(ty, value)?
-            || in_hand(
-                self.cx,
-                self.outer,
-                &|level: Lvl| self.held.get(level.0 as usize) == Some(&true),
-                value,
-                rec,
-            )?
+        let holds = holds_array(self.cx, self.levels, self.outer, ty)?;
+        if holds == Some(false)
+            && let Some(proof) = self.every(ty, value)?
         {
-            return Ok(None);
+            return Ok(Ok(proof));
+        }
+        if let Some(proof) = self.assumed(ty, value)? {
+            return Ok(Ok(proof));
+        }
+        if holds.is_none() {
+            return Ok(self.stops(Why::Layout(ty.clone())));
+        }
+        let in_hand = in_hand(
+            self.cx,
+            self.outer,
+            &|level: Lvl| self.held.get(level.0 as usize) == Some(&true),
+            value,
+            rec,
+        )?;
+        if in_hand {
+            let held = Steps::call(self.steps.held, vec![ty.clone(), value.clone()]);
+            return Ok(Ok(held));
         }
         let builtins = *self.cx.signature().builtins();
         let forced = force_at(self.cx, ty.clone(), rec)?;
-        let unwritten = |read: &Self| Ok(read.stops(Why::NotWritten(value.clone(), ty.clone())));
+        // A type that holds no array but whose layout does not compute has
+        // no proof but by its fields.
+        let unwritten = |read: &Self| match holds {
+            Some(false) => Ok(read.stops(Why::Layout(ty.clone()))),
+            _ => Ok(read.stops(Why::NotWritten(value.clone(), ty.clone()))),
+        };
         match &forced {
             Value::Array(parts) => {
                 let elem = parts.0.clone();
@@ -550,6 +738,7 @@ impl Read<'_> {
                     [elem, _] if builtins.array == Some(*id) => {
                         self.cells(&elem.clone(), value.clone(), &mut 0, next)
                     }
+                    // `Filled` of `pack(item)` is `Filled` of `item`.
                     [of] if builtins.unaligned == Some(*id) => {
                         let made = force_at_with(self.cx, value.clone(), rec, Unfolding::No)?;
                         match call_of(&made) {
@@ -600,14 +789,16 @@ impl Read<'_> {
     }
 
     /// The fields of a value written out, each field in the program at its
-    /// type.
+    /// type. The proof is the chain of their proofs, as the layout of a
+    /// record chains its fields in the program (`lang.md` 2.10).
     fn fields(
         &mut self,
         binders: &[Binder],
         mut env: Env,
         values: &[Value],
         rec: u32,
-    ) -> Result<Option<Stops>, CoreError> {
+    ) -> Result<Proved, CoreError> {
+        let mut proved = Vec::new();
         for (binder, value) in binders.iter().zip(values) {
             let ty = eval_at(self.cx, &env, binder.ty, rec)?;
             env = env.push(value.clone());
@@ -620,29 +811,84 @@ impl Read<'_> {
                 continue;
             }
             self.path.push(binder.name);
-            let stops = self.value(&ty, value, rec)?;
+            let read = self.value(&ty, value, rec)?;
             self.path.pop();
-            if stops.is_some() {
-                return Ok(stops);
+            match read {
+                Ok(proof) => proved.push((binder.name, ty, value.clone(), proof)),
+                Err(stops) => return Ok(Err(stops)),
             }
         }
-        Ok(None)
+        self.chain(proved).map(Ok)
     }
 
-    /// The cells of an array, a list of contents of `elem`. `at` is the
-    /// place of the next cell, as far as it is known.
+    /// The tuple of the proofs of the fields, `(head, tail)` to `.Unit`. Each
+    /// link is written with its type, the tuple type of `Filled` of each
+    /// field from it on.
+    fn chain(&mut self, proved: Vec<(Name, Value, Value, Value)>) -> Result<Value, CoreError> {
+        let depth = self.outer.depth();
+        let identity = (0..depth).fold(Env::empty(), |env, at| env.push(Value::var(Lvl(at))));
+        let Some(unit_type) = self
+            .cx
+            .signature()
+            .ctor(self.steps.unit)
+            .map(|decl| decl.type_con)
+        else {
+            return Err(CoreError::BadId);
+        };
+        let mut proof = self.steps.unit();
+        let mut tail_type = Value::TypeCon(unit_type, Rc::from(Vec::new()));
+        for (name, ty, value, here) in proved.into_iter().rev() {
+            let said = Steps::call(self.steps.filled, vec![ty, value]);
+            let head = quote(self.cx, Lvl(depth), &said, QuoteMode::Folded)?;
+            let tail = quote(self.cx, Lvl(depth + 1), &tail_type, QuoteMode::Folded)?;
+            let binders = [
+                Binder::new(name, head, Written::None, false),
+                Binder::new(name, tail, Written::None, false),
+            ];
+            let telescope = self.cx.store_mut().add_telescope(&binders);
+            let term = self
+                .cx
+                .store_mut()
+                .add(crate::term::Term::TupleTy(telescope, None), Origin::CHECKER);
+            let link = Value::TupleTy(
+                Closure {
+                    env: identity.clone(),
+                    telescope,
+                    body: term,
+                },
+                None,
+            );
+            proof = Value::Tuple(Lazy::ready(link.clone()), Rc::from(vec![here, proof]));
+            tail_type = link;
+        }
+        Ok(proof)
+    }
+
+    /// The cells of an array, a list of contents of `elem`: the proof of
+    /// `FilledCells(elem, list)`, which `Filled` of the array computes to.
+    /// `at` is the place of the next cell, as far as it is known.
     fn cells(
         &mut self,
         elem: &Value,
         list: Value,
         at: &mut u64,
         rec: u32,
-    ) -> Result<Option<Stops>, CoreError> {
+    ) -> Result<Proved, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
         let next = rec.saturating_add(1);
         let builtins = *self.cx.signature().builtins();
+        // What wraps the proof of the cells read last: the steps are read
+        // from the front of the list, and their lemmas take the proof of
+        // what follows.
+        let mut wraps: Vec<Box<dyn FnOnce(Value) -> Value>> = Vec::new();
+        let finish = |wraps: Vec<Box<dyn FnOnce(Value) -> Value>>, proof: Value| {
+            wraps
+                .into_iter()
+                .rev()
+                .fold(proof, |proof, wrap| wrap(proof))
+        };
         let mut list = list;
         let mut steps = 0usize;
         loop {
@@ -656,14 +902,23 @@ impl Read<'_> {
                 match args {
                     // Every cell is full, of a value of the list.
                     [_, items] if id == builtins.contents => {
-                        return self.items(elem, items.clone(), next);
+                        let proof = match self.items(elem, items.clone(), next)? {
+                            Ok(proof) => proof,
+                            Err(stops) => return Ok(Err(stops)),
+                        };
+                        return Ok(Ok(finish(wraps, proof)));
                     }
                     [_, left, right] if id == builtins.append => {
-                        let stops = self.cells(elem, left.clone(), at, next)?;
-                        if stops.is_some() {
-                            return Ok(stops);
-                        }
+                        let first = match self.cells(elem, left.clone(), at, next)? {
+                            Ok(proof) => proof,
+                            Err(stops) => return Ok(Err(stops)),
+                        };
+                        let (lemma, elem, left, right) =
+                            (self.steps.append, elem.clone(), left.clone(), right.clone());
                         list = right.clone();
+                        wraps.push(Box::new(move |second| {
+                            Steps::call(lemma, vec![elem, left, right, first, second])
+                        }));
                         continue;
                     }
                     [_, times, item] if id == builtins.replicate => {
@@ -672,28 +927,53 @@ impl Read<'_> {
                             Value::Nat(number) if number == 0u8.into()
                         );
                         if none {
-                            return Ok(None);
+                            return Ok(Ok(finish(wraps, self.steps.unit())));
                         }
-                        return self.content(elem, &item.clone(), *at, next);
+                        let (value, here) = match self.content(elem, &item.clone(), *at, next)? {
+                            Ok(read) => read,
+                            Err(stops) => return Ok(Err(stops)),
+                        };
+                        let proof = Steps::call(
+                            self.steps.replicate,
+                            vec![elem.clone(), times.clone(), value, here],
+                        );
+                        return Ok(Ok(finish(wraps, proof)));
                     }
-                    [_, _, cells] if id == builtins.take || id == builtins.drop => {
+                    [_, count, cells] if id == builtins.take || id == builtins.drop => {
+                        let lemma = match id == builtins.take {
+                            true => self.steps.take,
+                            false => self.steps.drop,
+                        };
+                        let (elem, count, inner) = (elem.clone(), count.clone(), cells.clone());
                         list = cells.clone();
+                        wraps.push(Box::new(move |all| {
+                            Steps::call(lemma, vec![elem, count, inner, all])
+                        }));
                         continue;
                     }
-                    [_, cells, _, cell] if id == builtins.update => {
-                        let stops = self.content(elem, &cell.clone(), *at, next)?;
-                        if stops.is_some() {
-                            return Ok(stops);
-                        }
+                    [_, cells, index, cell] if id == builtins.update => {
+                        let (value, here) = match self.content(elem, &cell.clone(), *at, next)? {
+                            Ok(read) => read,
+                            Err(stops) => return Ok(Err(stops)),
+                        };
+                        let (lemma, elem, inner, index) = (
+                            self.steps.update,
+                            elem.clone(),
+                            cells.clone(),
+                            index.clone(),
+                        );
                         list = cells.clone();
+                        wraps.push(Box::new(move |all| {
+                            Steps::call(lemma, vec![elem, inner, index, value, all, here])
+                        }));
                         continue;
                     }
                     _ => {}
                 }
             }
             // A fact in scope says it of these cells.
-            if self.assumed_cells(elem, &folded)? {
-                return Ok(None);
+            if let Some(proof) = self.assumed_cells(elem, &folded)? {
+                return Ok(Ok(finish(wraps, proof)));
             }
             if let Value::Unfold(_, _, work) = &folded {
                 list = work.get(self.cx, 0)?;
@@ -701,67 +981,83 @@ impl Read<'_> {
             }
             match force_at(self.cx, folded.clone(), 0)? {
                 Value::Ctor(id, args) if builtins.nil == Some(id) && args.len() <= 1 => {
-                    return Ok(None);
+                    return Ok(Ok(finish(wraps, self.steps.unit())));
                 }
                 Value::Ctor(id, args) if builtins.cons == Some(id) => {
                     let [_, head, tail] = args.as_ref() else {
                         return Err(CoreError::Malformed);
                     };
-                    let stops = self.content(elem, head, *at, next)?;
-                    if stops.is_some() {
-                        return Ok(stops);
-                    }
+                    let (value, here) = match self.content(elem, head, *at, next)? {
+                        Ok(read) => read,
+                        Err(stops) => return Ok(Err(stops)),
+                    };
                     *at = at.saturating_add(1);
+                    let (lemma, elem, rest) = (self.steps.cons, elem.clone(), tail.clone());
                     list = tail.clone();
+                    wraps.push(Box::new(move |others| {
+                        Steps::call(lemma, vec![elem, value, rest, here, others])
+                    }));
                 }
                 _ => return Ok(self.stops(Why::Cells(folded))),
             }
         }
     }
 
-    /// One cell: `.Init(x)` with `x` filled.
+    /// One cell: `.Init(x)` with `x` filled. The value and its proof.
     fn content(
         &mut self,
         elem: &Value,
         content: &Value,
         at: u64,
         rec: u32,
-    ) -> Result<Option<Stops>, CoreError> {
+    ) -> Result<Result<(Value, Value), Box<Stops>>, CoreError> {
         let builtins = *self.cx.signature().builtins();
         match force_at(self.cx, content.clone(), 0)? {
-            Value::Ctor(id, _) if builtins.uninit == Some(id) => Ok(Some(Stops {
+            Value::Ctor(id, _) if builtins.uninit == Some(id) => Ok(Err(Box::new(Stops {
                 path: self.path.clone(),
                 cell: Some(at),
                 why: Why::Uninit,
-            })),
+            }))),
             Value::Ctor(id, args) if builtins.init == Some(id) => match args.last() {
-                Some(item) => self.value(elem, item, rec),
-                None => Ok(self.stops(Why::Cells(content.clone()))),
+                Some(item) => Ok(self
+                    .value(elem, item, rec)?
+                    .map(|proof| (item.clone(), proof))),
+                None => Ok(Err(Box::new(Stops {
+                    path: self.path.clone(),
+                    cell: Some(at),
+                    why: Why::Cells(content.clone()),
+                }))),
             },
-            _ => Ok(Some(Stops {
+            _ => Ok(Err(Box::new(Stops {
                 path: self.path.clone(),
                 cell: Some(at),
                 why: Why::Cells(content.clone()),
-            })),
+            }))),
         }
     }
 
-    /// A list of values of `elem`: each is filled. Where `elem` holds no
-    /// array every value is, and so where a fact says it of every value of
-    /// `elem`.
-    fn items(&mut self, elem: &Value, items: Value, rec: u32) -> Result<Option<Stops>, CoreError> {
-        if holds_array(self.cx, self.levels, self.outer, elem)? == Some(false) {
-            return Ok(None);
+    /// The cells of an array full of a list of values of `elem`: each value
+    /// is filled. Where `elem` holds no array every value is, and so where a
+    /// fact says it of every value of `elem`.
+    fn items(&mut self, elem: &Value, items: Value, rec: u32) -> Result<Proved, CoreError> {
+        let contents = self.steps.contents;
+        if holds_array(self.cx, self.levels, self.outer, elem)? == Some(false)
+            && let Some(none) = self.no_array(elem)?
+        {
+            let every = Steps::call(self.steps.solid_no_array, vec![elem.clone(), none]);
+            return Ok(Ok(Steps::call(contents, vec![elem.clone(), items, every])));
         }
         // A fact says it of every value of the type, written out or not.
         for fact in self.known {
-            if let Known::Every(of) = fact
+            if let Known::Every(of, proof) = fact
                 && self.same(of, elem)?
             {
-                return Ok(None);
+                let every = proof.clone();
+                return Ok(Ok(Steps::call(contents, vec![elem.clone(), items, every])));
             }
         }
         let builtins = *self.cx.signature().builtins();
+        let mut read = Vec::new();
         let mut items = items;
         let mut steps = 0usize;
         loop {
@@ -770,21 +1066,32 @@ impl Read<'_> {
                 return Ok(self.stops(Why::NotWritten(items, elem.clone())));
             }
             match force_at(self.cx, items.clone(), 0)? {
-                Value::Ctor(id, args) if builtins.nil == Some(id) && args.len() <= 1 => {
-                    return Ok(None);
-                }
+                Value::Ctor(id, args) if builtins.nil == Some(id) && args.len() <= 1 => break,
                 Value::Ctor(id, args) if builtins.cons == Some(id) => {
                     let [_, head, tail] = args.as_ref() else {
                         return Err(CoreError::Malformed);
                     };
-                    let stops = self.value(elem, head, rec)?;
-                    if stops.is_some() {
-                        return Ok(stops);
-                    }
+                    let here = match self.value(elem, head, rec)? {
+                        Ok(proof) => proof,
+                        Err(stops) => return Ok(Err(stops)),
+                    };
+                    read.push((head.clone(), tail.clone(), here));
                     items = tail.clone();
                 }
                 _ => return Ok(self.stops(Why::NotWritten(items, elem.clone()))),
             }
         }
+        // `contents` of a list written out is the cells written out.
+        let mut proof = self.steps.unit();
+        for (head, tail, here) in read.into_iter().rev() {
+            let rest = Steps::call(contents_of(self.cx)?, vec![elem.clone(), tail]);
+            proof = Steps::call(self.steps.cons, vec![elem.clone(), head, rest, here, proof]);
+        }
+        Ok(Ok(proof))
     }
+}
+
+/// `contents` of the prelude.
+fn contents_of(cx: &Cx) -> Result<GlobalId, CoreError> {
+    cx.signature().builtins().contents.ok_or(CoreError::BadId)
 }

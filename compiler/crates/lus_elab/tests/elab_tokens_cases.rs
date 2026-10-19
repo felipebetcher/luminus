@@ -80,9 +80,7 @@ fn a_request_whose_address_is_a_match_is_answered_under_each_case() {
 /// The content of the access each case finds differs, `y` under `.Yes` and
 /// `x` under `.No`: the token found holds `.Init` of the `match` of the
 /// two, the head they share, so the cell is known to be full and the read
-/// goes through. The kernel refuses the read: where it solves the
-/// equation of the value read with the content, it reads every value the
-/// stuck `match` was made beside, and the value read is one of them.
+/// goes through.
 #[test]
 fn a_read_whose_address_is_a_match_reads_the_content_each_case_has() {
     let out = passes(
@@ -95,7 +93,7 @@ fn a_read_whose_address_is_a_match_reads_the_content_each_case_has() {
          \x20   got = at.deref;\n\
          \x20   (value = got)\n\
          };\n",
-        &["Mismatch at ``"],
+        &[],
     );
     assert!(
         out.dump
@@ -126,8 +124,7 @@ fn an_address_an_equation_ties_to_a_match_is_answered_under_each_case() {
     assert!(out.dump.contains("cast(Ref(u64)"), "{}", out.dump);
 }
 
-/// The same example with the read the text writes, which the kernel
-/// refuses as it refuses any read of a content that is a `match`.
+/// The same example with the read the text writes.
 #[test]
 fn the_read_of_the_example_finds_the_access_under_each_case() {
     passes(
@@ -140,7 +137,7 @@ fn the_read_of_the_example_finds_the_access_under_each_case() {
          \x20   value = larger.deref;\n\
          \x20   (value)\n\
          };\n",
-        &["Mismatch at ``"],
+        &[],
     );
 }
 

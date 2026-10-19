@@ -345,7 +345,7 @@ pub fn covers(
     rec: u32,
 ) -> Result<bool, CoreError> {
     let former = cx.signature().builtins().no_size;
-    covers_with(cx, levels, depth, former, (hypothesis, ty), rec)
+    Ok(matched(cx, levels, depth, former, (hypothesis, ty), rec)?.is_some())
 }
 
 /// The same for the judgment `former` of one parameter read off a type:
@@ -360,19 +360,63 @@ pub fn covers_with(
     (hypothesis, ty): (&Value, &Value),
     rec: u32,
 ) -> Result<bool, CoreError> {
+    Ok(matched(cx, levels, depth, former, (hypothesis, ty), rec)?.is_some())
+}
+
+/// The proof that `ty` has no size which a hypothesis `proof` of type
+/// `hypothesis` gives, where it covers `ty`: the hypothesis applied to the
+/// arguments matching found, one list at a time.
+pub fn covered_by(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: Lvl,
+    (hypothesis, proof): (&Value, &Value),
+    ty: &Value,
+) -> Result<Option<Value>, CoreError> {
+    let former = cx.signature().builtins().no_size;
+    let Some((arities, solutions)) = matched(cx, levels, depth, former, (hypothesis, ty), 0)?
+    else {
+        return Ok(None);
+    };
+    let mut proof = proof.clone();
+    let mut rest = solutions.as_slice();
+    for arity in arities {
+        let (now, later) = rest.split_at(rest.len().min(arity as usize));
+        let args = crate::value::Args::from(now.to_vec());
+        proof = crate::eval::apply(cx, proof, args)?;
+        rest = later;
+    }
+    Ok(Some(proof))
+}
+
+/// The lengths of the parameter lists of a hypothesis, and the arguments
+/// that make it cover a type.
+type Matched = (Vec<u32>, Vec<Value>);
+
+/// The arguments at which a hypothesis of the judgment `former` covers `ty`,
+/// with the lengths of its parameter lists, as [`covers`] finds them.
+fn matched(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: Lvl,
+    former: Option<GlobalId>,
+    (hypothesis, ty): (&Value, &Value),
+    rec: u32,
+) -> Result<Option<Matched>, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
     let rec = rec.saturating_add(1);
     let Some(opened) = open_hypothesis(cx, depth, former, hypothesis, rec)? else {
-        return Ok(false);
+        return Ok(None);
     };
     let unknowns = opened
         .arities
         .iter()
         .fold(0u32, |sum, arity| sum.saturating_add(*arity));
     if unknowns == 0 {
-        return equal(cx, levels, depth, ty, &opened.subject, rec);
+        let same = equal(cx, levels, depth, ty, &opened.subject, rec)?;
+        return Ok(same.then(|| (opened.arities, Vec::new())));
     }
     let mut matcher = Matcher {
         base: opened.base,
@@ -385,24 +429,25 @@ pub fn covers_with(
     // everything it recorded is taken back. Only the last comparison below
     // writes into the graph.
     let mark = levels.mark();
-    let matched = matcher.pattern(cx, levels, &opened.subject, ty, rec);
+    let found = matcher.pattern(cx, levels, &opened.subject, ty, rec);
     levels.rewind(mark);
-    if !matched? {
-        return Ok(false);
+    if !found? {
+        return Ok(None);
     }
     // The solutions are not type-checked, and need not be: each one is a
     // subterm of `ty`, which is well typed, taken at the position of its
     // parameter in the subject. Nothing downstream reads them but the
     // conversion below, which compares the instance they build with `ty`.
     let Some(solutions) = matcher.solved(cx, rec)? else {
-        return Ok(false);
+        return Ok(None);
     };
     // The matcher only proposes. What is believed is that the hypothesis at
     // those arguments gives the type, by conversion.
     let Some(instance) = instance(cx, former, hypothesis, &opened.arities, &solutions, rec)? else {
-        return Ok(false);
+        return Ok(None);
     };
-    equal(cx, levels, depth, ty, &instance, rec)
+    let same = equal(cx, levels, depth, ty, &instance, rec)?;
+    Ok(same.then_some((opened.arities, solutions)))
 }
 
 /// Whether a type is a hypothesis about sizes: `NoSize(X)`, or a function
@@ -454,6 +499,15 @@ fn open_hypothesis(
     let mut arities = Vec::new();
     for step in 0..MAX_DEPTH {
         let at = rec.saturating_add(step);
+        // A judgment that is a definition, as `NoSize` is, is read where it
+        // is written.
+        if let Some(subject) = argument_of(cx, former, &value, at)? {
+            return Ok(Some(OpenHypothesis {
+                base: base.unwrap_or(depth),
+                arities,
+                subject,
+            }));
+        }
         match force_at(cx, value, at)? {
             Value::Pi(closure, _) => {
                 // The unknowns of every list follow one another, so a list
@@ -515,6 +569,27 @@ fn instance(
         rest = later;
     }
     argument_of(cx, former, &value, rec)
+}
+
+/// The proof of `NoSize(ty)` where the size of `ty` computes to `0`:
+/// `.Refl` (`lang.md` 3.3).
+pub fn by_computation(cx: &Cx, ty: &Value) -> Result<Option<Value>, CoreError> {
+    let Some(no_size) = cx.signature().builtins().no_size else {
+        return Ok(None);
+    };
+    let head = crate::eval::global_value(cx, no_size)?;
+    let goal = crate::eval::apply(cx, head, crate::value::Args::from(vec![ty.clone()]))?;
+    let Value::TypeCon(_, args) = force_at(cx, goal.clone(), 0)? else {
+        return Ok(None);
+    };
+    let [_, size, _] = args.as_ref() else {
+        return Ok(None);
+    };
+    let zero = matches!(force_at(cx, size.clone(), 0)?, Value::Nat(n) if n == 0u8.into());
+    if !zero {
+        return Ok(None);
+    }
+    crate::eval::refl_of(cx, &goal, 0)
 }
 
 /// Whether two values are the same by conversion, with nothing solved.
@@ -757,17 +832,15 @@ fn integer(cx: &Cx, ty: &Value, id: GlobalId, rec: u32) -> Result<NoSize, CoreEr
     })
 }
 
-/// Whether a declared type is one the backend lays out (`lang.md` 2.2). A
-/// `Ref(T)` is one word, whatever it points to, `Integer` is the former
-/// of the integer types, each of the size of its width, and `Byte` is one
-/// byte. A `Thread(R)` is one word too, the address of the block of the
-/// thread (`lang.md` section 5).
+/// Whether a declared type has a size of its own (`lang.md` 2.2, 3.3): an
+/// integer, a `Byte`, a `Ref` or a `Thread`, of the declared types whose
+/// layout section 5 states.
 pub fn in_table(cx: &Cx, id: GlobalId) -> bool {
-    let builtins = cx.signature().builtins();
-    builtins.integer == Some(id)
-        || builtins.ref_type == Some(id)
-        || builtins.byte == Some(id)
-        || builtins.thread == Some(id)
+    use crate::layout::Declared;
+    matches!(
+        crate::layout::declared(cx, id),
+        Some(Declared::Integer | Declared::Byte | Declared::Ref | Declared::Thread)
+    )
 }
 
 /// Whether a field is there at runtime: written `1`, or nothing written on

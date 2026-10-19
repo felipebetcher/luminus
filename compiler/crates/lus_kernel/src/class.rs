@@ -23,7 +23,7 @@ use lus_core::term::{Binder, PiClass, SortClass, Written};
 
 use crate::eval::{binder_type, binders, enter, leave, open, whnf};
 use crate::formation::{self, Judgment};
-use crate::typing::{Context, Local};
+use crate::typing::{self, Context, Local};
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
@@ -999,14 +999,7 @@ impl Walk<'_, '_> {
         let Some(data) = self.kernel.store.fix_data(id) else {
             return Err(self.refuse(Why::Malformed));
         };
-        let ty = Value::new(ValueKind::Pi(
-            Telescope::of_term(env.clone(), data.telescope),
-            Closure::Term {
-                env: env.clone(),
-                term: data.result,
-            },
-            PiClass::Computed,
-        ));
+        let ty = typing::self_name_type(env, data.telescope, data.result, PiClass::Computed);
         let head = match whole.kind() {
             ValueKind::Fix(id, env, _) => Value::new(ValueKind::Fix(*id, env.clone(), Vec::new())),
             _ => return Err(self.refuse(Why::Malformed)),

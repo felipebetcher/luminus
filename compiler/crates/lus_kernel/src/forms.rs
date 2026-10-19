@@ -577,14 +577,57 @@ fn occurring_in(
                 }
             }
             Elim::Proj(_) => {}
-            Elim::Match(_, env) => {
-                for held in env.values() {
-                    occurring(kernel, &held, range, depth, found)?;
+            // A `match` that does not reduce holds the whole scope it was
+            // made in, and reads only the locals its motive and branches
+            // name: those are what it mentions (`lang.md` 2.6).
+            Elim::Match(id, env) => {
+                let term = Term::Match(*id);
+                let mut memo = BTreeMap::new();
+                for ix in free_indices(kernel, term, &mut memo)?.iter() {
+                    if let Some(held) = env.get(Ix(*ix)) {
+                        occurring(kernel, held, range, depth, found)?;
+                    }
                 }
             }
         }
     }
     Ok(())
+}
+
+/// The de Bruijn indices that the node `term` names past its own binders,
+/// each counted from the scope the node stands in. `memo` holds what is
+/// known of the terms met.
+fn free_indices(
+    kernel: &mut Kernel,
+    term: Term,
+    memo: &mut BTreeMap<TermId, BTreeSet<u32>>,
+) -> Result<BTreeSet<u32>, Refusal> {
+    let store = kernel.store;
+    if let Term::Var(ix) = term {
+        return Ok(BTreeSet::from([ix.0]));
+    }
+    let Ok(children) = lus_core::children::children(store, kernel.signature, term) else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    let mut out = BTreeSet::new();
+    for child in children {
+        let inner = match memo.get(&child.term) {
+            Some(known) => known.clone(),
+            None => {
+                let Some(node) = store.term(child.term) else {
+                    return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+                };
+                enter(kernel, Origin::CHECKER)?;
+                let read = free_indices(kernel, node, memo);
+                leave(kernel);
+                let read = read?;
+                memo.insert(child.term, read.clone());
+                read
+            }
+        };
+        out.extend(inner.iter().filter_map(|ix| ix.checked_sub(child.binders)));
+    }
+    Ok(out)
 }
 
 /// The types of the binders of a telescope, each under variables for the

@@ -1711,11 +1711,9 @@ fn shape_by_head(cx: &Cx, builtins: &Builtins, folded: &Value) -> Result<Option<
     }
     // The size and the alignment of a closed type are the numbers its
     // layout gives (`lang.md` 2.10 and 3.1).
-    if let Some((id, args)) = global_call(folded)
+    if let Some((id, _)) = global_call(folded)
         && (builtins.size == Some(id) || builtins.align == Some(id))
-        && let [ty] = args.as_ref()
-        && let Some(number) =
-            crate::arith::layout::number(cx, builtins, ty, builtins.size == Some(id))?
+        && let Value::Nat(number) = force_at(cx, folded.clone(), 0)?
     {
         return Ok(Some(Shape::Number(number)));
     }
@@ -1786,8 +1784,10 @@ fn shape_by_head(cx: &Cx, builtins: &Builtins, folded: &Value) -> Result<Option<
             && let [ty] = args.as_ref()
             && let Some((elem, length)) = array_parts(cx, builtins, ty)?
         {
-            if let Some(each) = crate::arith::layout::number(cx, builtins, &elem, true)? {
-                return Ok(Some(Shape::Scaled(each, length)));
+            let forced =
+                crate::eval::force_at_with(cx, elem.clone(), 0, crate::eval::Unfolding::Yes)?;
+            if let Some(laid) = crate::layout::closed_laid(cx, &forced)? {
+                return Ok(Some(Shape::Scaled(laid.size(), length)));
             }
             return Ok(Some(Shape::Sized(folded.clone(), elem, length)));
         }
@@ -2028,20 +2028,12 @@ fn closed_nat_at(
         }
         _ => {}
     }
-    // What evaluation leaves stuck is stuck on a `size(T)` or an `align(T)`,
-    // which no equation computes. At a closed `T` each is the number the
-    // layout gives (`lang.md` 2.10 and 3.1), and a function of numbers on
-    // such numbers is the number it computes to: `rem(a, align(u64))` is a
-    // remainder by 8.
+    // A function of numbers on closed numbers is the number it computes to:
+    // `rem(a, align(u64))` is a remainder by 8.
     let Some((id, args)) = global_call(&forced) else {
         return Ok(None);
     };
     let id = Some(id);
-    if let [ty] = args.as_ref()
-        && (id == builtins.size || id == builtins.align)
-    {
-        return crate::arith::layout::number(cx, builtins, ty, id == builtins.size);
-    }
     let mut numbers = Vec::with_capacity(args.len());
     for arg in args.iter() {
         match closed_nat_at(cx, builtins, arg, next)? {

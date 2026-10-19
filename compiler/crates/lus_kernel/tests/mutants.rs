@@ -8,19 +8,24 @@
 //! a failure. A mutation that may be accepted is only counted: refused,
 //! accepted and convertible with the original, or accepted and different.
 //! The table is printed with `--nocapture`.
+//!
+//! The test that runs with the others makes each mutation that must be
+//! refused once in each definition where it applies; the whole table, every
+//! mutant of every mutation, is a test asked for by name.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use lus_core::check::CheckInfo;
 use lus_core::ids::{
-    CertificateId, CtorId, DecidedId, FixId, GlobalId, Ix, Lvl, Mark, Name, TelescopeId, TermId,
-    TypeConId,
+    CertificateId, Class as Held, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, Lvl, Mark, Name,
+    TelescopeId, TermId, TypeConId,
 };
 use lus_core::integer::IntegerType;
+use lus_core::nat::BigUint;
 use lus_core::signature::{GlobalDecl, Signature};
 use lus_core::store::TermStore;
-use lus_core::term::{Binder, FixKind, SOME_VALUE, Term, Unfold, Written};
+use lus_core::term::{Binder, FixKind, Form, SOME_VALUE, SortClass, Term, Unfold, Written};
 use lus_core::testing::Builder;
 use lus_elab::{DiskFiles, collect, load};
 use lus_kernel::Kernel;
@@ -56,7 +61,9 @@ enum Class {
 enum Mutation {
     DropBranch,
     OneToZero,
+    /// A binding read where the program runs, written `0` (`lang.md` 1.2).
     LetToZero,
+    /// A state of a loop read where the loop runs, written `0`.
     LoopToZero,
     OpaqueToTransparent,
     DropPositive,
@@ -85,8 +92,8 @@ enum Mutation {
     /// its type says. No mark makes a token `*`, so this is the one way to
     /// take a token out of the count from the term (`lang.md` 1.2).
     TrackedToMany,
-    /// A token used again after the call that took it (`lang.md` 1.1). The
-    /// corpus holds no token yet, so the mutant is made by hand.
+    /// A token used again after the call that took it (`lang.md` 1.1): a
+    /// use of what the call gave, given the token it took.
     TokenUsedAgain,
     /// A piece of a mend swapped for an access to the same field at another
     /// part than the shell has (`lang.md` 2.10). The corpus cuts no record
@@ -96,9 +103,22 @@ enum Mutation {
     MendOtherField,
     /// The frame mark of one cell given to the end of another.
     EndOtherFrame,
+    /// A fact of `lang.md` 4.6 given a token a call already took.
+    FactFromUsedToken,
+    /// A part given to a call replaced by another part (`lang.md` 2.10).
+    PartSwapped,
+    /// A list given for an array with the proof of the length of another
+    /// list (`lang.md` 2.10).
+    SizedOtherProof,
+    /// A `retype` to a type larger than its size premise says (`lang.md`
+    /// 2.10).
+    RetypeLarger,
+    /// A proof of `Lex` from the larger pair to the smaller one, the order
+    /// reversed (`lang.md` 2.8).
+    LexReversed,
 }
 
-const ALL: [Mutation; 24] = [
+const ALL: [Mutation; 29] = [
     Mutation::DropBranch,
     Mutation::OneToZero,
     Mutation::LetToZero,
@@ -123,6 +143,11 @@ const ALL: [Mutation; 24] = [
     Mutation::MendOtherPart,
     Mutation::MendOtherField,
     Mutation::EndOtherFrame,
+    Mutation::FactFromUsedToken,
+    Mutation::PartSwapped,
+    Mutation::SizedOtherProof,
+    Mutation::RetypeLarger,
+    Mutation::LexReversed,
 ];
 
 impl Mutation {
@@ -142,7 +167,12 @@ impl Mutation {
             | Mutation::TokenUsedAgain
             | Mutation::MendOtherPart
             | Mutation::MendOtherField
-            | Mutation::EndOtherFrame => Class::MustRefuse,
+            | Mutation::EndOtherFrame
+            | Mutation::FactFromUsedToken
+            | Mutation::PartSwapped
+            | Mutation::SizedOtherProof
+            | Mutation::RetypeLarger
+            | Mutation::LexReversed => Class::MustRefuse,
             Mutation::SwapArgs
             | Mutation::OtherBranchBody
             | Mutation::OtherCertificate
@@ -181,6 +211,11 @@ impl Mutation {
             Mutation::MendOtherPart => "a piece of a mend at another part",
             Mutation::MendOtherField => "a piece of a mend from another field",
             Mutation::EndOtherFrame => "the frame mark of another cell at an end",
+            Mutation::FactFromUsedToken => "a fact taken from a used token",
+            Mutation::PartSwapped => "another part given to a call",
+            Mutation::SizedOtherProof => "a list with another list's length",
+            Mutation::RetypeLarger => "a retype past its size premise",
+            Mutation::LexReversed => "a lexicographic order reversed",
         }
     }
 }
@@ -225,7 +260,7 @@ enum Edit {
         make: Make,
     },
     /// Only the answers of the checker change, about what the node names.
-    Info(Node, Box<dyn Fn(&mut CheckInfo)>),
+    Info(Node, Box<dyn Fn(&mut CheckInfo) + Send + Sync>),
 }
 
 /// How the new node of a `Node` edit is made from the old one.
@@ -243,6 +278,18 @@ enum Make {
     IndexEquations(usize),
     NatSucc,
     Var(Ix),
+    /// The node replaced by a term of an outer scope, read under that many
+    /// more binders.
+    Replace(TermId, u32),
+    /// The part given at that argument replaced by another one.
+    PartArg(usize),
+    /// The proof of a `Sized` form replaced by a proof of an outer scope,
+    /// read under that many more binders.
+    SizedProof(TermId, u32),
+    /// The target type of a `retype` made an array of two of it.
+    RetypeLarger,
+    /// A binding written `0`.
+    LetGhost,
 }
 
 /// One mutant: its kind and its edit.
@@ -362,13 +409,11 @@ impl Program {
     }
 }
 
-fn load_program(paths: &[PathBuf], seen: &mut BTreeSet<String>) -> Program {
+fn load_program(run: &Run, seen: &mut BTreeSet<String>) -> Program {
     let repo = lus_testkit::repo_root();
+    let paths = &run.inputs;
     let roots = vec![
-        (
-            "std".to_string(),
-            repo.join("std").to_string_lossy().into_owned(),
-        ),
+        ("std".to_string(), run.std.to_string_lossy().into_owned()),
         (
             "examples".to_string(),
             repo.join("examples").to_string_lossy().into_owned(),
@@ -392,8 +437,15 @@ fn load_program(paths: &[PathBuf], seen: &mut BTreeSet<String>) -> Program {
     let mut targets = Vec::new();
     let mut formers = Vec::new();
     for declared in run.declared() {
-        let path = session.path_of(declared.module).to_string();
-        let fresh = seen.insert(path);
+        // A module of the library is mutated once, by its name: a step of the
+        // ladder is the module `std.prelude` again. Any other module, by its
+        // file.
+        let name = session.name_of(declared.module);
+        let key = match name.starts_with("std.") {
+            true => name.to_string(),
+            false => session.path_of(declared.module).to_string(),
+        };
+        let fresh = seen.insert(key);
         for index in declared.globals.0..declared.globals.1 {
             globals.push(GlobalId::new(index));
             if fresh {
@@ -439,11 +491,29 @@ fn load_program(paths: &[PathBuf], seen: &mut BTreeSet<String>) -> Program {
     }
 }
 
-/// Every run of the corpus, as `lus_cli/tests/kernel.rs` makes them.
-fn corpus() -> Vec<Vec<PathBuf>> {
+/// One program of the corpus: the directory that is the root `std`, and the
+/// files given.
+struct Run {
+    std: PathBuf,
+    inputs: Vec<PathBuf>,
+}
+
+/// The cases of `holes/ok` the checker does not accept yet, as
+/// `lus_cli/tests/kernel.rs` lists them: they are left out.
+const WAITS: &[&str] = &[
+    "a_binding_of_a_runtime_value_is_no_constant",
+    "a_call_into_a_cycle_that_reaches_an_extern",
+    "a_const_in_runtime_code",
+    "const_scan",
+];
+
+/// Every run of the corpus, as `lus_cli/tests/kernel.rs` makes them: a step
+/// of the ladder is the prelude it is a prefix of, the file `prelude.lus` of
+/// a directory that is the root `std`.
+fn corpus() -> Vec<Run> {
     let repo = lus_testkit::repo_root();
     let tests = repo.join("compiler").join("tests");
-    let mut runs = vec![vec![repo.join("std"), repo.join("examples")]];
+    let std = repo.join("std");
     let listed = |dir: PathBuf, file: Option<&str>| -> Vec<PathBuf> {
         let mut found: Vec<PathBuf> = std::fs::read_dir(&dir)
             .unwrap_or_else(|error| panic!("cannot read {}: {error}", dir.display()))
@@ -457,18 +527,45 @@ fn corpus() -> Vec<Vec<PathBuf>> {
         found.sort();
         found
     };
-    for dir in [tests.join("build"), tests.join("holes").join("ok")] {
-        runs.extend(
-            listed(dir, Some("main.lus"))
-                .into_iter()
-                .map(|path| vec![path]),
-        );
-    }
+    let alone = |path: PathBuf| Run {
+        std: std.clone(),
+        inputs: vec![path],
+    };
+    let mut runs = vec![Run {
+        std: std.clone(),
+        inputs: vec![repo.join("std"), repo.join("examples")],
+    }];
     runs.extend(
-        listed(tests.join("elab").join("ladder"), None)
+        listed(tests.join("build"), Some("main.lus"))
             .into_iter()
-            .map(|path| vec![path]),
+            .map(alone),
     );
+    runs.extend(
+        listed(tests.join("holes").join("ok"), Some("main.lus"))
+            .into_iter()
+            .filter(|path| {
+                let case = path.parent().and_then(|dir| dir.file_name());
+                !case.is_some_and(|case| WAITS.iter().any(|wait| *wait == case))
+            })
+            .map(alone),
+    );
+    for step in listed(tests.join("elab").join("ladder"), None) {
+        let name = step
+            .file_stem()
+            .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
+        let std = std::env::temp_dir()
+            .join(format!("lus-mutants-ladder-{}-{name}", std::process::id()))
+            .join("std");
+        std::fs::create_dir_all(&std)
+            .unwrap_or_else(|error| panic!("cannot make {}: {error}", std.display()));
+        let prelude = std.join("prelude.lus");
+        std::fs::copy(&step, &prelude)
+            .unwrap_or_else(|error| panic!("cannot copy {}: {error}", step.display()));
+        runs.push(Run {
+            std,
+            inputs: vec![prelude],
+        });
+    }
     runs
 }
 
@@ -648,6 +745,16 @@ struct Finder<'p> {
     global: GlobalId,
     certificates: &'p [(DecidedId, CertificateId)],
     out: Vec<Mutant>,
+    /// For each binder in scope, the token the call that gave its value took,
+    /// with the depth that token is written at.
+    took: Vec<Option<(TermId, usize)>>,
+    /// The binders whose old token was given again already, by mutation.
+    retaken: BTreeSet<(usize, Mutation)>,
+    /// Each list given for an array met so far whose scope is still in
+    /// scope: its depth, the list and its proof.
+    sized: Vec<(usize, TermId, TermId)>,
+    /// How many erased positions the walk stands inside.
+    erased: usize,
 }
 
 impl Finder<'_> {
@@ -663,13 +770,6 @@ impl Finder<'_> {
         });
     }
 
-    fn info(&mut self, mutation: Mutation, change: impl Fn(&mut CheckInfo) + 'static) {
-        self.out.push(Mutant {
-            mutation,
-            edit: Edit::Info(Node::Global(self.global), Box::new(change)),
-        });
-    }
-
     fn walk(&mut self, term: TermId, path: &mut Path, scope: &mut Vec<Option<TermId>>) {
         let store = &self.program.store;
         let Some(node) = store.term(term) else {
@@ -678,18 +778,77 @@ impl Finder<'_> {
         self.here(term, node, path, scope);
         for (slot, part, under) in parts(store, node) {
             let base = scope.len();
-            scope.extend(under);
+            let took = match (node, slot) {
+                (Term::Let(id), Slot::LetBody) => self.token_taken(id, scope),
+                _ => None,
+            };
+            scope.extend(under.iter().copied());
+            self.took.resize(base, None);
+            self.took.extend(under.iter().map(|_| None));
+            if let Some(last) = self.took.last_mut()
+                && took.is_some()
+            {
+                *last = took;
+            }
+            let hidden = erased_part(self.program, node, slot);
+            self.erased += usize::from(hidden);
             path.push((term, slot));
             self.walk(part, path, scope);
             path.pop();
+            self.erased -= usize::from(hidden);
             scope.truncate(base);
+            self.took.truncate(base);
+            self.sized.retain(|(depth, _, _)| *depth <= base);
         }
+    }
+
+    /// The token a `let` takes: an argument of the call it binds, given to a
+    /// binder of the callee that holds it, and of a type of class `tracked`.
+    fn token_taken(&self, id: LetId, scope: &[Option<TermId>]) -> Option<(TermId, usize)> {
+        let store = &self.program.store;
+        let data = store.let_data(id)?;
+        let Some(Term::App(head, args)) = store.term(data.value) else {
+            return None;
+        };
+        let Some(Term::Global(callee)) = store.term(head) else {
+            return None;
+        };
+        let binders = callee_binders(self.program, callee)?;
+        let depth = scope.len();
+        for (binder, &arg) in binders.iter().zip(store.terms(args)) {
+            if binder.mark_shim() == Mark::Erased {
+                continue;
+            }
+            let of_var = |ix: Ix| {
+                depth
+                    .checked_sub(ix.0 as usize + 1)
+                    .and_then(|level| scope.get(level).copied().flatten())
+            };
+            let ty = match store.term(arg) {
+                Some(Term::Var(ix)) => of_var(ix),
+                // A field of a tuple in scope, by its type there.
+                Some(Term::Proj(base, field, _)) => match store.term(base) {
+                    Some(Term::Var(ix)) => of_var(ix).and_then(|tuple| match store.term(tuple) {
+                        Some(Term::TupleTy(id, _)) => store
+                            .telescope(id)
+                            .and_then(|fields| fields.get(field as usize))
+                            .map(|field| field.ty),
+                        _ => None,
+                    }),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if ty.is_some_and(|ty| is_token_type(self.program, ty)) {
+                return Some((arg, depth));
+            }
+        }
+        None
     }
 
     /// The mutations of the node itself.
     fn here(&mut self, term: TermId, node: Term, path: &Path, scope: &[Option<TermId>]) {
         let store = &self.program.store;
-        let info = &self.program.info;
         match node {
             Term::Var(ix) => {
                 let depth = scope.len();
@@ -711,13 +870,48 @@ impl Finder<'_> {
                         }
                     }
                 }
+                self.token_again(term, ix, path, depth);
             }
-            Term::App(_, args) => {
+            Term::App(head, args) => {
                 let args = store.terms(args);
                 for at in 1..args.len() {
                     if args[at - 1] != args[at] {
                         self.node(Mutation::SwapArgs, path, term, Make::SwapArgs(at - 1));
                     }
+                }
+                self.call(term, head, args, path);
+            }
+            Term::Form(id) => {
+                // A hypothesis of a branch is compared with the equation the
+                // match gives by conversion, which reads the list and not its
+                // proof (`lang.md` 2.6, 2.10): no proof there is asked.
+                let in_hypothesis = path
+                    .iter()
+                    .any(|(_, slot)| matches!(slot, Slot::Hypothesis(..)));
+                if let Some(Form::Sized(list, proof)) = store.form(id)
+                    && !in_hypothesis
+                {
+                    let depth = scope.len();
+                    // Another list whose length is an atom as this one's is,
+                    // so that the two lengths are not the same by computation.
+                    let open = !length_computes(self.program, list);
+                    let other = self
+                        .sized
+                        .iter()
+                        .rev()
+                        .find(|(at, other, proof)| {
+                            let by = u32::try_from(depth - at).unwrap_or(u32::MAX);
+                            open && !length_computes(self.program, *other)
+                                && !same_lifted(store, *other, list, by, 0)
+                                && liftable(store, *proof)
+                        })
+                        .map(|&(at, _, proof)| (at, proof));
+                    if let Some((at, other)) = other {
+                        let by = u32::try_from(depth - at).unwrap_or(u32::MAX);
+                        let make = Make::SizedProof(other, by);
+                        self.node(Mutation::SizedOtherProof, path, term, make);
+                    }
+                    self.sized.push((depth, list, proof));
                 }
             }
             Term::Nat(_) => self.node(Mutation::NatSucc, path, term, Make::NatSucc),
@@ -728,16 +922,15 @@ impl Finder<'_> {
                 });
             }
             Term::Let(id) => {
-                if let Some(&mark) = info.let_marks.get(id.index() as usize) {
-                    let index = id.index() as usize;
-                    if mark != Mark::Erased {
-                        self.info(Mutation::LetToZero, move |info| {
-                            info.let_marks[index] = Mark::Erased;
-                        });
-                    }
-                    if let Some(up) = upward(mark) {
-                        self.info(Mutation::MarkUp, move |info| info.let_marks[index] = up);
-                    }
+                // A binding written `0` only mentions its value (`lang.md`
+                // 1.2): where the program runs and reads it, it is refused.
+                if self.running()
+                    && let Some(data) = store.let_data(id)
+                    && data.written != Written::Ghost
+                    && runtime_type(self.program, data.ty)
+                    && runtime_use(self.program, data.body, 0, None)
+                {
+                    self.node(Mutation::LetToZero, path, term, Make::LetGhost);
                 }
             }
             Term::Match(id) => {
@@ -789,18 +982,18 @@ impl Finder<'_> {
                     self.binders(term, path, &binders, |store, at| {
                         occurs(store, data.body, (binders.len() - at) as u32)
                     });
-                } else if let Some(marks) = info.loop_marks.get(id.index() as usize) {
-                    let index = id.index() as usize;
-                    for (at, mark) in marks.iter().enumerate() {
-                        if *mark != Mark::Erased {
-                            self.info(Mutation::LoopToZero, move |info| {
-                                info.loop_marks[index][at] = Mark::Erased;
-                            });
-                        }
-                        if let Some(up) = upward(*mark) {
-                            self.info(Mutation::MarkUp, move |info| {
-                                info.loop_marks[index][at] = up;
-                            });
+                } else if self.running() {
+                    // A state of the loop written `0`, read where the loop
+                    // runs, and not only given to the next turn. The body
+                    // stands under the states and then the name of the loop.
+                    for (at, binder) in binders.iter().enumerate() {
+                        let ix = u32::try_from(binders.len() - at).unwrap_or(u32::MAX);
+                        if binder.mark_shim() != Mark::Erased
+                            && runtime_type(self.program, binder.ty)
+                            && runtime_use(self.program, data.body, ix, Some(0))
+                        {
+                            let make = Make::BinderMark(at, Mark::Erased);
+                            self.node(Mutation::LoopToZero, path, term, make);
                         }
                     }
                 }
@@ -872,6 +1065,502 @@ impl Finder<'_> {
     }
 }
 
+impl Finder<'_> {
+    /// Whether the walk stands where the program runs: in the body of a
+    /// definition that runs, neither erased nor tracked, and in no erased
+    /// position of it (`lang.md` 1.2).
+    fn running(&self) -> bool {
+        self.erased == 0
+            && self.program.info.erased.get(self.global.index() as usize)
+                == Some(&lus_core::check::Kind::Runs)
+    }
+
+    /// A binder whose value a call gave after it took a token: the use at
+    /// `term` given the old token again. Where the use is an argument of a
+    /// fact of `lang.md` 4.6, the fact is taken from the used token.
+    fn token_again(&mut self, term: TermId, ix: Ix, path: &Path, depth: usize) {
+        let Some(level) = depth.checked_sub(ix.0 as usize + 1) else {
+            return;
+        };
+        let Some(Some((old, at))) = self.took.get(level).copied() else {
+            return;
+        };
+        let store = &self.program.store;
+        let builtins = self.program.signature.builtins();
+        let facts = [
+            builtins.bounded,
+            builtins.apart,
+            builtins.apart_ranges,
+            builtins.agree,
+            builtins.below_frozen,
+            builtins.placed,
+        ];
+        // The argument of a fact, the variable itself or a field of it.
+        let mut holders = path.iter().rev();
+        let mut holder = holders.next();
+        if let Some(&(base, Slot::Base)) = holder
+            && matches!(store.term(base), Some(Term::Proj(..)))
+        {
+            holder = holders.next();
+        }
+        let in_fact = holder.is_some_and(|&(holder, slot)| {
+            matches!(slot, Slot::Arg(_))
+                && matches!(store.term(holder), Some(Term::App(head, _))
+                    if matches!(store.term(head), Some(Term::Global(id)) if facts.contains(&Some(id))))
+        });
+        let mutation = match in_fact {
+            true => Mutation::FactFromUsedToken,
+            false => Mutation::TokenUsedAgain,
+        };
+        if !self.retaken.insert((level, mutation)) {
+            return;
+        }
+        let by = u32::try_from(depth - at).unwrap_or(u32::MAX);
+        self.node(mutation, path, term, Make::Replace(old, by));
+    }
+
+    /// The mutations of a call by what it calls: a part given to it, the
+    /// target type of a `retype`, and the order of a proof of `Lex`.
+    fn call(&mut self, term: TermId, head: TermId, args: &[TermId], path: &Path) {
+        let store = &self.program.store;
+        let builtins = *self.program.signature.builtins();
+        match store.term(head) {
+            Some(Term::Global(callee)) => {
+                if Some(callee) == builtins.retype && args.len() == 4 {
+                    self.node(Mutation::RetypeLarger, path, term, Make::RetypeLarger);
+                }
+                let Some(binders) = callee_binders(self.program, callee) else {
+                    return;
+                };
+                for (at, binder) in binders.iter().enumerate().take(args.len()) {
+                    let is_part = matches!(store.term(binder.ty), Some(Term::TypeCon(id))
+                        if Some(id) == builtins.part);
+                    if is_part {
+                        self.node(Mutation::PartSwapped, path, term, Make::PartArg(at));
+                    }
+                }
+            }
+            Some(Term::Ctor(ctor))
+                if (Some(ctor) == builtins.lex_first || Some(ctor) == builtins.lex_second)
+                    && args.len() > 5
+                    && !same_term(store, args[4], args[5]) =>
+            {
+                self.node(Mutation::LexReversed, path, term, Make::SwapArgs(4));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Whether a part of a node stands in an erased position: a type, a
+/// motive, a hypothesis, an argument of an erased definition or one given
+/// to an erased binder (`lang.md` 1.2).
+fn erased_part(program: &Program, node: Term, slot: Slot) -> bool {
+    match (node, slot) {
+        (
+            _,
+            Slot::LetTy
+            | Slot::Motive
+            | Slot::Binder(_)
+            | Slot::Hypothesis(..)
+            | Slot::TupleTy
+            | Slot::FixResult,
+        ) => true,
+        (Term::App(head, _), Slot::Arg(at)) => erased_arg(program, head, at),
+        (Term::Let(id), Slot::LetValue) => program
+            .store
+            .let_data(id)
+            .is_some_and(|data| data.written == Written::Ghost),
+        _ => false,
+    }
+}
+
+/// Whether the argument at `at` of a call of `head` is erased: the callee
+/// is an erased definition, or its binder there is held at `0`.
+fn erased_arg(program: &Program, head: TermId, at: usize) -> bool {
+    match program.store.term(head) {
+        Some(Term::Global(callee)) => {
+            program.info.erased.get(callee.index() as usize) == Some(&lus_core::check::Kind::Erased)
+                || callee_binders(program, callee)
+                    .and_then(|binders| binders.get(at).copied())
+                    .is_some_and(|binder| {
+                        binder.mark_shim() == Mark::Erased || zero_type(program, binder.ty)
+                    })
+        }
+        Some(Term::Ctor(ctor)) => {
+            let signature = &program.signature;
+            let Some(decl) = signature.ctor(ctor) else {
+                return true;
+            };
+            let params = signature.type_con(decl.type_con).map_or(0, |former| {
+                program.store.telescope_len(former.params) as usize
+            });
+            match at.checked_sub(params) {
+                None => true,
+                Some(field) => program
+                    .store
+                    .telescope(decl.fields)
+                    .and_then(|fields| fields.get(field))
+                    .is_none_or(|field| {
+                        field.written == Written::Ghost || zero_type(program, field.ty)
+                    }),
+            }
+        }
+        _ => false,
+    }
+}
+
+/// True of a type whose former is of class `0`, which nothing of the program
+/// holds (`lang.md` 1.2): a declared type written so, a declared function to
+/// `0 Type`, and a sort.
+fn zero_type(program: &Program, ty: TermId) -> bool {
+    let store = &program.store;
+    let mut head = ty;
+    while let Some(Term::App(inner, _)) = store.term(head) {
+        head = inner;
+    }
+    match store.term(head) {
+        Some(Term::Sort(..)) => true,
+        Some(Term::TypeCon(id)) => program
+            .signature
+            .type_con(id)
+            .is_some_and(|decl| decl.class == Some(Held::Zero)),
+        Some(Term::Global(id)) => {
+            let Some(mut at) = program.signature.global(id).map(|decl| decl.ty) else {
+                return false;
+            };
+            while let Some(Term::Pi(_, body, _)) = store.term(at) {
+                at = body;
+            }
+            matches!(store.term(at), Some(Term::Sort(_, SortClass::Zero)))
+        }
+        _ => false,
+    }
+}
+
+/// Whether the variable `var` (a de Bruijn index at `term`) is read in a
+/// position of `term` that runs. A form, a hole and a type read nothing that
+/// runs; a part this reading does not know is taken to read nothing, so a
+/// mutant is made only where the read is sure. A call of the variable
+/// `skip`, the name of a loop, reads nothing of its arguments: it gives them
+/// to the next turn.
+fn runtime_use(program: &Program, term: TermId, var: u32, skip: Option<u32>) -> bool {
+    let store = &program.store;
+    let Some(node) = store.term(term) else {
+        return false;
+    };
+    let one = match node {
+        Term::Var(ix) => return ix.0 == var,
+        Term::App(head, _) => {
+            if skip
+                .is_some_and(|skip| matches!(store.term(head), Some(Term::Var(ix)) if ix.0 == skip))
+            {
+                return false;
+            }
+            // A call of a `tracked` definition emits no code, so it reads
+            // nothing of its arguments that runs (`lang.md` 1.2).
+            if matches!(store.term(head), Some(Term::Global(callee))
+                if program.info.erased.get(callee.index() as usize)
+                    == Some(&lus_core::check::Kind::Tracked))
+            {
+                return false;
+            }
+            false
+        }
+        // A `match` of one branch reads no tag, and is allowed on an erased
+        // value (rule 5 of `lang.md` 1.3): its scrutinee is no read here.
+        Term::Match(id) => store
+            .match_data(id)
+            .is_some_and(|data| store.branches(data.branches).len() < 2 && data.default.is_none()),
+        Term::Let(_) | Term::Lam(..) | Term::Fix(_) | Term::Tuple(..) | Term::Proj(..) => false,
+        _ => return false,
+    };
+    parts(store, node).into_iter().any(|(slot, part, under)| {
+        let by = u32::try_from(under.len()).unwrap_or(u32::MAX);
+        let unread = one && matches!(slot, Slot::Scrutinee);
+        !unread
+            && !erased_part(program, node, slot)
+            && runtime_use(program, part, var + by, skip.map(|skip| skip + by))
+    })
+}
+
+/// True of a type whose former surely holds something of the program: a
+/// declared type of class `*`, `1` or `tracked`, a declared function to
+/// such a sort, or a tuple type with such a field that is not written `0`.
+fn runtime_type(program: &Program, ty: TermId) -> bool {
+    let store = &program.store;
+    if let Some(Term::TupleTy(id, _)) = store.term(ty) {
+        return store.telescope(id).is_some_and(|fields| {
+            fields
+                .iter()
+                .any(|field| field.written != Written::Ghost && runtime_type(program, field.ty))
+        });
+    }
+    let mut head = ty;
+    while let Some(Term::App(inner, _)) = store.term(head) {
+        head = inner;
+    }
+    match store.term(head) {
+        Some(Term::TypeCon(id)) => program
+            .signature
+            .type_con(id)
+            .is_some_and(|decl| matches!(decl.class, Some(Held::Many | Held::One | Held::Tracked))),
+        Some(Term::Global(id)) => {
+            let Some(mut at) = program.signature.global(id).map(|decl| decl.ty) else {
+                return false;
+            };
+            while let Some(Term::Pi(_, body, _)) = store.term(at) {
+                at = body;
+            }
+            matches!(
+                store.term(at),
+                Some(Term::Sort(
+                    _,
+                    SortClass::Many | SortClass::One | SortClass::Tracked
+                ))
+            )
+        }
+        _ => false,
+    }
+}
+
+/// Whether a list's length may compute: it is written out, or built by the
+/// functions of the prelude from one written out, or a repeat of a count
+/// that is a number. Two such lists may have the same length whatever they
+/// are; two that are not have lengths that are atoms.
+fn length_computes(program: &Program, list: TermId) -> bool {
+    let store = &program.store;
+    let builtins = program.signature.builtins();
+    match store.term(list) {
+        Some(Term::List(..) | Term::Repeat(..) | Term::Ctor(_)) => true,
+        Some(Term::App(head, args)) => match store.term(head) {
+            Some(Term::Ctor(_)) => true,
+            Some(Term::Global(id)) if Some(id) == builtins.replicate => true,
+            // The bytes of a value are cut to the size of its type by `fit`,
+            // so their length is that size (`lang.md` 3.5).
+            Some(Term::Global(id))
+                if [builtins.to_bytes, builtins.content_bytes].contains(&Some(id)) =>
+            {
+                true
+            }
+            Some(Term::Global(id))
+                if [
+                    builtins.append,
+                    builtins.take,
+                    builtins.drop,
+                    builtins.update,
+                    builtins.contents,
+                    builtins.set_nth,
+                ]
+                .contains(&Some(id)) =>
+            {
+                store
+                    .terms(args)
+                    .iter()
+                    .any(|arg| length_computes(program, *arg))
+            }
+            _ => false,
+        },
+        Some(Term::Form(id)) => match store.form(id) {
+            Some(Form::Sized(list, _)) => length_computes(program, list),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Two terms that are the same tree, the first written `by` binders further
+/// out than the second: a variable free in the first, past the `under`
+/// binders it opens itself, is the one `by` higher in the second.
+fn same_lifted(store: &TermStore, outer: TermId, inner: TermId, by: u32, under: u32) -> bool {
+    let (Some(a), Some(b)) = (store.term(outer), store.term(inner)) else {
+        return false;
+    };
+    let shallow = match (a, b) {
+        (Term::Var(x), Term::Var(y)) => {
+            return if x.0 >= under {
+                x.0 + by == y.0
+            } else {
+                x == y
+            };
+        }
+        (Term::Decided(x), Term::Decided(y)) => x == y,
+        (Term::Form(x), Term::Form(y)) => match (store.form(x), store.form(y)) {
+            (Some(Form::Sized(l, _)), Some(Form::Sized(m, _))) => {
+                return same_lifted(store, l, m, by, under);
+            }
+            _ => x == y,
+        },
+        (Term::Proj(_, x, _), Term::Proj(_, y, _)) => x == y,
+        (Term::Global(x), Term::Global(y)) => x == y,
+        (Term::TypeCon(x), Term::TypeCon(y)) => x == y,
+        (Term::Ctor(x), Term::Ctor(y)) => x == y,
+        (Term::Integer(t, x), Term::Integer(u, y)) => t == u && x == y,
+        (Term::Nat(x), Term::Nat(y)) => store.nat(x) == store.nat(y),
+        (Term::App(..), Term::App(..)) | (Term::Tuple(..), Term::Tuple(..)) => true,
+        _ => false,
+    };
+    if !shallow {
+        return false;
+    }
+    let left_parts = parts(store, a);
+    let right_parts = parts(store, b);
+    left_parts.len() == right_parts.len()
+        && left_parts
+            .iter()
+            .zip(&right_parts)
+            .all(|((_, x, opened), (_, y, _))| {
+                let opened = u32::try_from(opened.len()).unwrap_or(u32::MAX);
+                same_lifted(store, *x, *y, by, under + opened)
+            })
+}
+
+/// The binders of the type of a declared global, when it is a function.
+fn callee_binders(program: &Program, callee: GlobalId) -> Option<Vec<Binder>> {
+    let ty = program.signature.global(callee)?.ty;
+    match program.store.term(ty)? {
+        Term::Pi(id, _, _) => Some(program.store.telescope(id)?.to_vec()),
+        _ => None,
+    }
+}
+
+/// True of a type whose former is of class `tracked`: a declared type
+/// written so, or a declared function to `tracked Type` (`lang.md` 1.2).
+fn is_token_type(program: &Program, ty: TermId) -> bool {
+    let store = &program.store;
+    let mut head = ty;
+    while let Some(Term::App(inner, _)) = store.term(head) {
+        head = inner;
+    }
+    match store.term(head) {
+        Some(Term::TypeCon(id)) => program
+            .signature
+            .type_con(id)
+            .is_some_and(|decl| decl.class == Some(Held::Tracked)),
+        Some(Term::Global(id)) => {
+            let Some(mut at) = program.signature.global(id).map(|decl| decl.ty) else {
+                return false;
+            };
+            while let Some(Term::Pi(_, body, _)) = store.term(at) {
+                at = body;
+            }
+            matches!(store.term(at), Some(Term::Sort(_, SortClass::Tracked)))
+        }
+        _ => false,
+    }
+}
+
+/// Two terms that are the same tree, variables and holes included.
+fn same_term(store: &TermStore, left: TermId, right: TermId) -> bool {
+    if left == right {
+        return true;
+    }
+    let (Some(a), Some(b)) = (store.term(left), store.term(right)) else {
+        return false;
+    };
+    let shallow = match (a, b) {
+        (Term::Var(x), Term::Var(y)) => x == y,
+        (Term::Decided(x), Term::Decided(y)) => x == y,
+        (Term::Form(x), Term::Form(y)) => {
+            x == y
+                || match (store.form(x), store.form(y)) {
+                    (Some(Form::Sized(l, p)), Some(Form::Sized(m, q))) => {
+                        return same_term(store, l, m) && same_term(store, p, q);
+                    }
+                    _ => false,
+                }
+        }
+        (Term::Proj(_, x, _), Term::Proj(_, y, _)) => x == y,
+        (Term::Global(x), Term::Global(y)) => x == y,
+        (Term::TypeCon(x), Term::TypeCon(y)) => x == y,
+        (Term::Ctor(x), Term::Ctor(y)) => x == y,
+        (Term::Integer(t, x), Term::Integer(u, y)) => t == u && x == y,
+        (Term::Nat(x), Term::Nat(y)) => store.nat(x) == store.nat(y),
+        (Term::App(..), Term::App(..)) | (Term::Tuple(..), Term::Tuple(..)) => true,
+        _ => false,
+    };
+    if !shallow {
+        return false;
+    }
+    let left_parts = parts(store, a);
+    let right_parts = parts(store, b);
+    left_parts.len() == right_parts.len()
+        && left_parts
+            .iter()
+            .zip(&right_parts)
+            .all(|((_, x, _), (_, y, _))| same_term(store, *x, *y))
+}
+
+/// True of a term [`lifted`] moves.
+fn liftable(store: &TermStore, term: TermId) -> bool {
+    match store.term(term) {
+        Some(
+            Term::Var(_)
+            | Term::Decided(_)
+            | Term::Global(_)
+            | Term::TypeCon(_)
+            | Term::Ctor(_)
+            | Term::Nat(_)
+            | Term::Integer(..)
+            | Term::Str(_)
+            | Term::Sort(..),
+        ) => true,
+        Some(Term::App(head, args)) => {
+            liftable(store, head) && store.terms(args).iter().all(|arg| liftable(store, *arg))
+        }
+        Some(Term::Proj(base, _, _)) => liftable(store, base),
+        Some(Term::Tuple(ty, fields)) => {
+            liftable(store, ty)
+                && store
+                    .terms(fields)
+                    .iter()
+                    .all(|field| liftable(store, *field))
+        }
+        _ => false,
+    }
+}
+
+/// `term`, written at some depth, read under `by` more binders: each
+/// variable free in it moves up by `by`. A decided hole is closed and
+/// stays. `None` for a node the walk does not move.
+fn lifted(store: &mut TermStore, term: TermId, by: u32, under: u32) -> Option<TermId> {
+    let origin = store.origin(term)?;
+    let node = store.term(term)?;
+    let made = match node {
+        Term::Var(ix) if ix.0 >= under => Term::Var(Ix(ix.0 + by)),
+        Term::Var(_)
+        | Term::Decided(_)
+        | Term::Global(_)
+        | Term::TypeCon(_)
+        | Term::Ctor(_)
+        | Term::Nat(_)
+        | Term::Integer(..)
+        | Term::Str(_)
+        | Term::Sort(..) => return Some(term),
+        Term::App(head, args) => {
+            let head = lifted(store, head, by, under)?;
+            let list = store.terms(args).to_vec();
+            let list: Vec<TermId> = list
+                .into_iter()
+                .map(|arg| lifted(store, arg, by, under))
+                .collect::<Option<_>>()?;
+            Term::App(head, store.add_terms(&list))
+        }
+        Term::Proj(base, field, name) => Term::Proj(lifted(store, base, by, under)?, field, name),
+        Term::Tuple(ty, fields) => {
+            let ty = lifted(store, ty, by, under)?;
+            let list = store.terms(fields).to_vec();
+            let list: Vec<TermId> = list
+                .into_iter()
+                .map(|field| lifted(store, field, by, under))
+                .collect::<Option<_>>()?;
+            Term::Tuple(ty, store.add_terms(&list))
+        }
+        _ => return None,
+    };
+    Some(store.add(made, origin))
+}
+
 /// The next mark up: `0` to `1`, `1` to `*`. Nothing is above `*`, and a
 /// binder written `tracked` has mutations of its own.
 fn upward(mark: Mark) -> Option<Mark> {
@@ -904,6 +1593,10 @@ fn mutants(program: &Program) -> Vec<Mutant> {
             global,
             certificates: &certificates,
             out: Vec::new(),
+            took: Vec::new(),
+            retaken: BTreeSet::new(),
+            sized: Vec::new(),
+            erased: 0,
         };
         finder.walk(body, &mut Vec::new(), &mut Vec::new());
         out.extend(finder.out);
@@ -1454,9 +2147,59 @@ fn made(store: &mut TermStore, info: &mut CheckInfo, at: TermId, make: Make) -> 
             Term::Nat(store.add_nat(next))
         }
         (Term::Var(_), Make::Var(ix)) => Term::Var(ix),
+        (_, Make::Replace(old, by)) => {
+            return lifted(store, old, by, 0).unwrap_or_else(|| panic!("cannot move {old:?}"));
+        }
+        (Term::App(head, args), Make::PartArg(at)) => {
+            let mut list = store.terms(args).to_vec();
+            list[at] = other_part(store, list[at], origin);
+            Term::App(head, store.add_terms(&list))
+        }
+        (Term::Form(id), Make::SizedProof(proof, by)) => {
+            let Some(Form::Sized(list, _)) = store.form(id) else {
+                panic!("no list with a length");
+            };
+            let proof =
+                lifted(store, proof, by, 0).unwrap_or_else(|| panic!("cannot move a proof"));
+            Term::Form(store.add_form(Form::Sized(list, proof)))
+        }
+        (Term::Let(id), Make::LetGhost) => {
+            let mut data = store.let_data(id).unwrap_or_else(|| panic!("no let"));
+            data.written = Written::Ghost;
+            let copy = store.add_let(data);
+            copy_entry(&mut info.let_marks, id.index(), copy.index(), Mark::Many);
+            Term::Let(copy)
+        }
+        (Term::App(head, args), Make::RetypeLarger) => {
+            let mut list = store.terms(args).to_vec();
+            let two = store.add_nat(BigUint::from(2u8));
+            let two = store.add(Term::Nat(two), origin);
+            list[1] = store.add(Term::Array(list[1], two), origin);
+            Term::App(head, store.add_terms(&list))
+        }
         (node, make) => panic!("{make:?} does not apply to {node:?}"),
     };
     store.add(term, origin)
+}
+
+/// A part that is not `part`: the half where `part` is the whole, and the
+/// whole otherwise (`lang.md` 2.10).
+fn other_part(store: &mut TermStore, part: TermId, origin: lus_core::ids::Origin) -> TermId {
+    let builtins = SIGNATURE.with(|signature| {
+        signature
+            .borrow()
+            .as_ref()
+            .map(|signature| *signature.builtins())
+            .unwrap_or_else(|| panic!("no signature"))
+    });
+    let one = BigUint::from(1u8);
+    let whole = lus_core::part::literal(store, &builtins, &one, &one, origin)
+        .unwrap_or_else(|| panic!("the library has no `Part`"));
+    if !same_term(store, whole, part) {
+        return whole;
+    }
+    lus_core::part::literal(store, &builtins, &one, &BigUint::from(2u8), origin)
+        .unwrap_or_else(|| panic!("the library has no `Part`"))
 }
 
 /// The signature with the body of one global replaced.
@@ -1522,9 +2265,15 @@ fn refused(
     node: Node,
     mutation: Mutation,
 ) -> bool {
-    let some = program.checked_with(node);
     let some_value = is_self(&program.names);
     let mains = &program.mains;
+    // The changed global alone first: most mutants are refused there.
+    if let Node::Global(id) = node
+        && lus_kernel::check_program(store, signature, info, &[id], &some_value, mains).is_err()
+    {
+        return true;
+    }
+    let some = program.checked_with(node);
     if lus_kernel::check_program(store, signature, info, &some, &some_value, mains).is_err() {
         return true;
     }
@@ -1584,21 +2333,40 @@ fn judge(program: &Program, store: &mut TermStore, mutant: &Mutant) -> Verdict {
 
 // ---- the test --------------------------------------------------------------------
 
-#[test]
-#[ignore = "waits for the corpus"]
-fn every_mutant_that_breaks_a_rule_is_refused() {
-    let table = lus_testkit::with_big_stack(|| {
+/// What a walk of the corpus gives: for each mutation, how many mutants
+/// were refused, accepted as the same program, and accepted as another; and
+/// each mutant that must be refused and was accepted.
+type Judged = (Vec<[usize; 3]>, Vec<String>);
+
+/// What a mutant changes: a global, or a type former.
+fn changed(mutant: &Mutant) -> Node {
+    match &mutant.edit {
+        Edit::Node { global, .. } => Node::Global(*global),
+        Edit::Info(node, _) => *node,
+    }
+}
+
+/// Asks the kernel about the mutants of every program of the corpus that
+/// `asked` keeps, and with `one_each` only the first of each mutation in
+/// each global or type former.
+fn judge_corpus(asked: impl Fn(&Mutant) -> bool + Send + 'static, one_each: bool) -> Judged {
+    lus_testkit::with_big_stack(move || {
         let mut seen = BTreeSet::new();
-        // Refused, convertible, different, for each mutation.
-        let mut counts = [[0usize; 3]; ALL.len()];
+        let mut counts = vec![[0usize; 3]; ALL.len()];
         let mut failures: Vec<String> = Vec::new();
-        for paths in corpus() {
-            let program = load_program(&paths, &mut seen);
+        for run in corpus() {
+            let paths = &run.inputs;
+            let program = load_program(&run, &mut seen);
             SIGNATURE.with(|slot| *slot.borrow_mut() = Some(program.signature.clone()));
             let list = mutants(&program);
-            let mut store = program.store.clone();
-            for mutant in &list {
-                let verdict = judge(&program, &mut store, mutant);
+            let mut taken = BTreeSet::new();
+            let chosen: Vec<&Mutant> = list
+                .iter()
+                .filter(|mutant| {
+                    asked(mutant) && (!one_each || taken.insert((mutant.mutation, changed(mutant))))
+                })
+                .collect();
+            for (mutant, verdict) in chosen.iter().zip(judge_all(&program, &chosen)) {
                 let row = ALL.iter().position(|m| *m == mutant.mutation).unwrap_or(0);
                 let column = match verdict {
                     Verdict::Refused => 0,
@@ -1627,10 +2395,52 @@ fn every_mutant_that_breaks_a_rule_is_refused() {
             }
         }
         (counts, failures)
+    })
+}
+
+/// The verdict on each mutant, in order. The mutants are judged apart, so
+/// they are shared among threads, each with its own copy of the store that
+/// its mutants add their nodes to.
+fn judge_all(program: &Program, chosen: &[&Mutant]) -> Vec<Verdict> {
+    let workers = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .clamp(1, 4);
+    let mut verdicts: Vec<(usize, Verdict)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|worker| {
+                std::thread::Builder::new()
+                    .stack_size(1 << 30)
+                    .spawn_scoped(scope, move || {
+                        SIGNATURE.with(|slot| *slot.borrow_mut() = Some(program.signature.clone()));
+                        let mut store = program.store.clone();
+                        chosen
+                            .iter()
+                            .enumerate()
+                            .skip(worker)
+                            .step_by(workers)
+                            .map(|(at, mutant)| (at, judge(program, &mut store, mutant)))
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_else(|error| panic!("cannot start a thread: {error}"))
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
     });
-    let (counts, failures) = table;
-    println!(
-        "{:<34} {:>8} {:>8} {:>8}  class",
+    verdicts.sort_by_key(|(at, _)| *at);
+    verdicts.into_iter().map(|(_, verdict)| verdict).collect()
+}
+
+/// The table of a walk, one row for each mutation.
+fn table((counts, _): &Judged) -> String {
+    let mut out = format!(
+        "{:<38} {:>8} {:>8} {:>8}  class\n",
         "mutation", "refused", "same", "other"
     );
     for (mutation, row) in ALL.iter().zip(counts.iter()) {
@@ -1638,15 +2448,60 @@ fn every_mutant_that_breaks_a_rule_is_refused() {
             Class::MustRefuse => "must refuse",
             Class::MayAccept => "may accept",
         };
-        println!(
-            "{:<34} {:>8} {:>8} {:>8}  {class}",
+        out.push_str(&format!(
+            "{:<38} {:>8} {:>8} {:>8}  {class}\n",
             mutation.text(),
             row[0],
             row[1],
             row[2]
-        );
+        ));
     }
+    out
+}
+
+/// Every mutation that breaks a rule, made once in each global and type
+/// former of the corpus where it applies, is refused. The table is printed
+/// with `--nocapture`.
+#[test]
+fn every_mutant_that_breaks_a_rule_is_refused() {
+    let judged = judge_corpus(|mutant| mutant.mutation.class() == Class::MustRefuse, true);
+    println!("{}", table(&judged));
+    let (counts, failures) = &judged;
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+    // The corpus has a place for each of these, so each is made there.
+    let made = [
+        Mutation::DropBranch,
+        Mutation::LetToZero,
+        Mutation::LoopToZero,
+        Mutation::TrackedToZero,
+        Mutation::TrackedToMany,
+        Mutation::TokenUsedAgain,
+        Mutation::FactFromUsedToken,
+        Mutation::PartSwapped,
+        Mutation::SizedOtherProof,
+        Mutation::RetypeLarger,
+        Mutation::LexReversed,
+    ];
+    for (mutation, row) in ALL.iter().zip(counts) {
+        if made.contains(mutation) {
+            assert!(
+                row[0] > 0,
+                "no mutant of `{}` in the corpus",
+                mutation.text()
+            );
+        }
+    }
+}
+
+/// Every mutant of the corpus, those that may be another well-typed program
+/// too, counted for a reader. It takes a long time, so it is asked for by
+/// name.
+#[test]
+#[ignore = "the whole table takes hours: run it by name with --ignored --nocapture"]
+fn the_table_of_every_mutant_of_the_corpus() {
+    let judged = judge_corpus(|_| true, false);
+    println!("{}", table(&judged));
+    assert!(judged.1.is_empty(), "{}", judged.1.join("\n"));
 }
 
 /// The mutants of the hypotheses of the branches of `global`, the one

@@ -1,0 +1,18 @@
+// A type whose indices leave one constructor at each instance has no tag:
+// each constructor is a record at offset 0 (lang.md 3.3, section 5). In
+// registers its value would have to be held as its bytes, which this compiler
+// does not build yet.
+
+(Host) = std.effects;
+
+Pick = type (wide: Bool) {
+    Wide(low: u64, high: u64): Self(.Yes),
+    Narrow(small: u32): Self(.No),
+};
+
+narrow = function (small: u32) -> Pick(.No) { .Narrow(small) };   //~ ERROR LUS9001
+
+pub main = function (host: Host) -> (host: Host) {
+    picked = narrow(small = 7);
+    (host)
+};

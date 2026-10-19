@@ -20,7 +20,7 @@ const FILE: &str = "elab_bytes";
 const NAMES: &str = "\
 (Ref, Part, Access, size, align, Aligned) = std.memory;
 bytes = std.bytes;
-(Byte, Valid) = std.bytes;
+(Valid) = std.bytes;
 pub extern fill: function (n: Nat, at: Ref(Array(Byte, n)), cells: 0 Array(Byte, n),
                            access: Access(at, cells))
     -> (values: 0 Array(Byte, n), access: Access(at, values));
@@ -461,14 +461,19 @@ fn the_size_of_a_closed_type_is_its_number() {
     );
 }
 
-/// The size of a type that names a local stays stuck: it is no number,
-/// even where every type the local could be has one size.
+/// The size of a type variable is stuck: it is no number, even where every
+/// type it could be has one size. An address is one word whatever it points
+/// to, so `size(Ref(T))` is `8` (`lang.md` 2.10).
 #[test]
 fn the_size_of_a_type_that_is_not_closed_is_stuck() {
     fails(
         "the_size_of_a_type_that_is_not_closed_is_stuck",
         "LUS2001",
-        "pub open = function (T: Type, at: Ref(Array(Byte, size(Ref(T)))))\n\
+        "pub open = function (T: Type, at: Ref(Array(Byte, size(T))))\n\
+         \x20   -> Ref(Array(Byte, 8)) { at };\n",
+    );
+    agrees(
+        "pub word = function (T: Type, at: Ref(Array(Byte, size(Ref(T)))))\n\
          \x20   -> Ref(Array(Byte, 8)) { at };\n",
     );
 }

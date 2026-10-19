@@ -1,0 +1,10 @@
+// The byte after `low` is padding: `to_bytes` gives `.Uninit` there, and an
+// integer asks every byte full (lang.md 3.5).
+
+bytes = std.bytes;
+
+Pair = type {
+    Pair(low: u8, high: u16),
+};
+
+wide = function (item: Pair) -> bytes.Valid(u32, bytes.to_bytes(item)) { _ };   //~ ERROR LUS3005

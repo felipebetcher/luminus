@@ -893,84 +893,6 @@ fn a_certificate_for_a_lex_goal_is_refused() {
     ar.refused(lemma, Why::Evidence);
 }
 
-// ---- NoSize ---------------------------------------------------------------------------
-
-#[test]
-fn no_size_of_an_equality_holds_and_of_nat_does_not() {
-    let mut ar = arith();
-    let Some(eq) = ar.fx.b.signature.builtins().eq else {
-        panic!("the fixture has Eq");
-    };
-    let nat = ar.fx.nat_ty();
-    let a = ar.fx.erased("a", nat);
-    let b = ar.fx.erased("b", nat);
-    let a_in_goal = ar.fx.var(1);
-    let b_in_goal = ar.fx.var(0);
-    let equal = ar.fx.type_app(eq, &[nat, a_in_goal, b_in_goal]);
-    let flat = ar.call(ar.fx.no_size, &[equal]);
-    let goal = ar.fx.b.pi(&[a, b], flat);
-    let lemma = ar.lemma(goal, &[], Some(Evidence::NoSize));
-    ar.accepted(lemma);
-    let nat = ar.fx.nat_ty();
-    let goal = ar.call(ar.fx.no_size, &[nat]);
-    let lemma = ar.lemma(goal, &[], Some(Evidence::NoSize));
-    ar.refused(lemma, Why::Evidence);
-}
-
-#[test]
-fn no_size_reads_the_facts_in_scope() {
-    // `function (T: Type, flat: NoSize(T)) -> NoSize(T)`: `T` is a variable,
-    // so only the fact says it has no size.
-    let mut ar = arith();
-    let sort = ar.fx.sort();
-    let t = ar.fx.erased("T", sort);
-    let t_in_flat = ar.fx.var(0);
-    let fact = ar.call(ar.fx.no_size, &[t_in_flat]);
-    let flat = ar.fx.erased("flat", fact);
-    let t_in_goal = ar.fx.var(1);
-    let conclusion = ar.call(ar.fx.no_size, &[t_in_goal]);
-    let goal = ar.fx.b.pi(&[t, flat], conclusion);
-    let lemma = ar.lemma(goal, &[], Some(Evidence::NoSize));
-    ar.accepted(lemma);
-    // Without the fact, nothing says so.
-    let mut ar = arith();
-    let sort = ar.fx.sort();
-    let t = ar.fx.erased("T", sort);
-    let t_in_goal = ar.fx.var(0);
-    let conclusion = ar.call(ar.fx.no_size, &[t_in_goal]);
-    let goal = ar.fx.b.pi(&[t], conclusion);
-    let lemma = ar.lemma(goal, &[], Some(Evidence::NoSize));
-    ar.refused(lemma, Why::Evidence);
-}
-
-#[test]
-fn a_fact_about_a_family_covers_each_of_its_members() {
-    // `function (R: function (s: Nat) -> Type, flat: function (s: Nat) ->
-    // NoSize(R(s))) -> NoSize(R(succ(zero)))`.
-    let mut ar = arith();
-    let nat = ar.fx.nat_ty();
-    let s = ar.fx.erased("s", nat);
-    let sort = ar.fx.sort();
-    let family = ar.fx.b.pi(&[s], sort);
-    let r = ar.fx.erased("R", family);
-    // `flat` stands under [R]; its result under [R, s].
-    let r_in_flat = ar.fx.var(1);
-    let s_in_flat = ar.fx.var(0);
-    let member = ar.fx.b.app(r_in_flat, &[s_in_flat]);
-    let fact = ar.call(ar.fx.no_size, &[member]);
-    let flat_ty = ar.fx.b.pi(&[s], fact);
-    let flat = ar.fx.erased("flat", flat_ty);
-    // The conclusion stands under [R, flat].
-    let r_in_goal = ar.fx.var(1);
-    let zero = ar.fx.ctor(ar.fx.zero);
-    let one = ar.fx.succ_of(zero);
-    let member = ar.fx.b.app(r_in_goal, &[one]);
-    let conclusion = ar.call(ar.fx.no_size, &[member]);
-    let goal = ar.fx.b.pi(&[r, flat], conclusion);
-    let lemma = ar.lemma(goal, &[], Some(Evidence::NoSize));
-    ar.accepted(lemma);
-}
-
 // ---- no evidence ----------------------------------------------------------------------
 
 #[test]
@@ -995,7 +917,7 @@ fn evidence_of_the_wrong_kind_is_refused() {
     let two = ar.fx.lit(2);
     let three = ar.fx.lit(3);
     let goal = ar.fx.lt_of(two, three);
-    let lemma = ar.lemma(goal, &[], Some(Evidence::NoSize));
+    let lemma = ar.lemma(goal, &[], Some(Evidence::Splits));
     ar.refused(lemma, Why::Evidence);
     let mut ar = arith();
     let token = ar.fx.b.global(ar.fx.token);

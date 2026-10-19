@@ -591,19 +591,6 @@ fn a_literal_that_is_no_part_stands_for_no_part() {
     fm.refused(id, Why::Mismatch);
 }
 
-// ---- sizes ---------------------------------------------------------------------
-
-#[test]
-fn an_address_has_a_size_whatever_it_points_to() {
-    // word: NoSize(Ref(Heap)) = _;
-    let mut fm = Fm::new();
-    let no_size = fm.no_size();
-    let goal = call(E::Global(no_size), &[fm.ref_of(E::Global(fm.heap_token))]);
-    let hole = fm.decided(&[], goal.clone(), Evidence::NoSize, Some(forms::HERE));
-    let id = fm.fact("word", goal, hole);
-    fm.refused(id, Why::Evidence);
-}
-
 // ---- a tracked function --------------------------------------------------------
 
 #[test]

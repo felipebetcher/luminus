@@ -165,13 +165,19 @@ impl<'k, 'a> Walk<'k, 'a> {
         let Some(decl) = self.kernel.signature.global(id).copied() else {
             return Err(self.refuse(Origin::CHECKER, Why::Malformed));
         };
-        let Some(body) = decl.body else {
-            return Ok(());
-        };
         let ty = eval(self.kernel, &Env::new(), decl.ty)?;
         if action::kind_of(self.kernel, id, &ty)? != Kind::Runs {
             return Ok(());
         }
+        // A function that runs neither takes nor gives an `Opened` that
+        // follows the rule: only a tracked function passes one on. Its
+        // declaration says so, with a body or none (`lang.md` 4.8).
+        if self.passes_opened(&ty, self.kernel.store.origin(decl.ty))? {
+            return Err(self.kernel.refuse_at(decl.ty, Why::Atomic));
+        }
+        let Some(body) = decl.body else {
+            return Ok(());
+        };
         self.tracked = self
             .kernel
             .tracked_functions
@@ -184,6 +190,28 @@ impl<'k, 'a> Walk<'k, 'a> {
     }
 
     // ---- what a type holds --------------------------------------------------
+
+    /// True when the function type `ty` takes an `Opened` that follows the
+    /// rule among its binders not held at `0`, or gives one.
+    fn passes_opened(&mut self, ty: &Value, at: Option<Origin>) -> Result<bool, Refusal> {
+        let at = at.unwrap_or(Origin::CHECKER);
+        let ty = whnf(self.kernel, ty)?;
+        let ValueKind::Pi(telescope, closure, _) = ty.kind() else {
+            return Ok(false);
+        };
+        let list = binders(self.kernel, telescope, at)?;
+        let (inner, vars) = open_binders(self.kernel, &Context::new(), telescope)?;
+        for (number, binder) in list.iter().enumerate() {
+            let earlier = vars.get(..number).unwrap_or(&[]);
+            let taken = binder_type(self.kernel, telescope, binder, earlier)?;
+            let class = class::counting(self.kernel, &inner, binder.written, &taken)?;
+            if class != Class::Zero && self.follows(&taken)? {
+                return Ok(true);
+            }
+        }
+        let result = crate::eval::open(self.kernel, closure, &vars, at)?;
+        Ok(self.gives(&inner, &result, at)? > 0)
+    }
 
     /// True when `ty` is an `Opened` that follows the rule: `Opened(name,
     /// kind, thread, bound)` whose kind is `.Atomic`, `.Sequential`, or no

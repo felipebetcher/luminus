@@ -577,8 +577,20 @@ pub(crate) fn argument_of(
     value: &Value,
     rec: u32,
 ) -> Result<Option<Value>, CoreError> {
-    let Value::Rigid(Head::Global(id), spine) = force_at(cx, value.clone(), rec)? else {
-        return Ok(None);
+    // A judgment that is a definition, as `NoSize` is, is read where it is
+    // written, before it unfolds.
+    let folded = crate::eval::force_at_with(cx, value.clone(), rec, crate::eval::Unfolding::No)?;
+    let (id, spine) = match &folded {
+        Value::Rigid(Head::Global(id), spine)
+        | Value::Unfold(crate::value::UnfoldHead::Global(id), spine, _)
+            if Some(*id) == former =>
+        {
+            (*id, spine.clone())
+        }
+        _ => match force_at(cx, folded, rec)? {
+            Value::Rigid(Head::Global(id), spine) => (id, spine),
+            _ => return Ok(None),
+        },
     };
     Ok(match spine.as_slice() {
         [Elim::App(args)] if Some(id) == former && args.len() == 1 => args.first().cloned(),

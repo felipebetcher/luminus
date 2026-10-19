@@ -55,11 +55,11 @@
 
 pub extern Ref: function (T: Type) -> * Type;
 
-// The size of a T in bytes, and its alignment, by its layout (lang.md section
-// 5). Each is a closed number where T is closed, and an atom of the arithmetic
-// otherwise.
-pub extern size: function (T: Type) -> Nat;
-pub extern align: function (T: Type) -> Nat;
+// The size of a T in bytes, and its alignment, by its layout (lang.md 2.10,
+// section 5). Each computes to a number where the layout of T does, and is an
+// atom of the arithmetic otherwise.
+pub size = function (T: Type) -> Nat { size_of(layout(T)) };
+pub align = function (T: Type) -> Nat { align_of(layout(T)) };
 
 // The same address at another type: one word, whatever it points to. It takes
 // no token, so it is a function of its argument, and it gives the word it was

@@ -13,7 +13,7 @@ use lus_core::level::LevelGraph;
 
 use crate::layout::{Layouts, Target};
 use crate::rir::verify::verify;
-use crate::rir::{CType, DataId, Program};
+use crate::rir::{CType, DataId, Lay, Program};
 
 pub mod body;
 pub mod erase;
@@ -83,9 +83,28 @@ pub fn lower_entries(
     entries: Entries<'_>,
     target: Target,
 ) -> Result<(Program, Vec<DataId>), Vec<LowerError>> {
+    lower_entries_laid(cx, levels, info, names, global_name, entries, target)
+        .map(|(program, data, _)| (program, data))
+}
+
+/// Every type the lowering laid out: its term under the one binder of the
+/// placeholder of the keys, and what a place of it holds.
+pub type Laid = Vec<(TermId, Lay)>;
+
+/// The same, with every type the lowering laid out. The layout the checker
+/// computes is compared with these (`lang.md` section 5).
+pub fn lower_entries_laid(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    info: &CheckInfo,
+    names: &dyn Fn(Name) -> String,
+    global_name: &dyn Fn(GlobalId) -> String,
+    entries: Entries<'_>,
+    target: Target,
+) -> Result<(Program, Vec<DataId>, Laid), Vec<LowerError>> {
     let lowered = body::lower_program(cx, levels, info, names, global_name, entries, target)?;
     let program = settled(lowered.program, &lowered.sized, target)?;
-    Ok((program, lowered.data))
+    Ok((program, lowered.data, lowered.laid))
 }
 
 /// The facts of a whole program settled, then the program held against the

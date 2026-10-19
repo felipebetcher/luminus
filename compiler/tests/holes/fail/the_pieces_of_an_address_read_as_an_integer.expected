@@ -1,0 +1,9 @@
+error[LUS3005]: `Valid` or `Kept` fails: these bytes are no value of `u64`: byte 0 is a piece of an address, and an integer read from it has bytes that are numbers
+  --> compiler/tests/holes/fail/the_pieces_of_an_address_read_as_an_integer/main.lus:10:5
+   |
+10 |     (n = 0)   //~ ERROR LUS3005
+   |     ^^^^^^^
+   = type: u64
+   = bytes: to_bytes(at)
+   = byte: 0
+1 error

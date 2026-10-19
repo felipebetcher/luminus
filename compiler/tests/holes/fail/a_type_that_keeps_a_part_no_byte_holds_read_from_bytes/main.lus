@@ -1,0 +1,16 @@
+// The bytes of a value give all of it only where its type keeps no part
+// that no byte holds: a field held at `0`, or cells of no size. At such a
+// type no bytes are a value, the bytes of a value of it included (lang.md
+// 3.5).
+
+bytes = std.bytes;
+
+Proved = type {
+    Proved(n: u64, small: Lt(nat(n), 10)),
+};
+
+again = function (item: Proved) -> (n: u8, valid: bytes.Valid(Proved, bytes.to_bytes(item))) {
+    (n = 0)   //~ ERROR LUS3005
+};
+
+nothing = function () -> bytes.Valid(Array(Unit, 2), []) { _ };   //~ ERROR LUS3005

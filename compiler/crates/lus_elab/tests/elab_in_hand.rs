@@ -1,7 +1,8 @@
 //! The two readings of an array (`lang.md` 2.10): an array held at `1` or
 //! `*` is `n` values, and a type names it by its name, the list of the
-//! contents of its cells, every one full. So it is `Filled` and its bytes are
-//! full. An array held at `0` is a list of contents nothing is known of. Each
+//! contents of its cells, every one full. So it is `Filled`, and its bytes
+//! are a value of its type. An array held at `0` is a list of contents nothing
+//! is known of. Each
 //! program is checked by the elaborator and then by the kernel.
 //!
 //! The library is the one of `std/` at the root of the repository.
@@ -92,14 +93,23 @@ fn an_erased_binder_takes_the_fullness_its_signature_states() {
 
 // ---- the bytes of a value in hand ----------------------------------------------
 
-/// The bytes of an array in hand are full: four bytes are a `u32`.
+/// An array in hand is filled, so its bytes are a value of its type. Its
+/// cells are not written out, so at another type no value is read from them.
 #[test]
-fn the_bytes_of_an_array_in_hand_are_an_integer() {
+fn the_bytes_of_an_array_in_hand_are_that_array() {
     accepted(
+        "pub word = function (xs: Array(u8, 4)) -> u64 {\n\
+         \x20   proof: bytes.Valid(Array(u8, 4), bytes.to_bytes(xs)) = _;\n\
+         \x20   0\n\
+         };\n",
+    );
+    refused(
         "pub word = function (xs: Array(u8, 4)) -> u64 {\n\
          \x20   proof: bytes.Valid(u32, bytes.to_bytes(xs)) = _;\n\
          \x20   0\n\
          };\n",
+        "LUS3005",
+        &["no value of it is read from them"],
     );
 }
 

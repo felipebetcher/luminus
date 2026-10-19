@@ -15,9 +15,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use lus_backend::driver::{self, BuildJob, Clang, OptLevel};
-use lus_backend::layout::Target;
+use lus_backend::layout::{Layouts, Target};
 use lus_backend::llvm::{EmitOptions, emit_for};
-use lus_backend::lower::{Entries, Exported, lower_entries};
+use lus_backend::lower::{Entries, Exported, lower_entries_laid};
 use lus_backend::rir::Program;
 use lus_backend::rir::print::print_program;
 use lus_core::ids::{GlobalId, Name};
@@ -267,18 +267,33 @@ fn lowered(
     };
     let lowered = {
         let (cx, levels) = run.ctx_mut().core_mut();
-        lower_entries(cx, levels, &info, &names, &global_name, entries, target)
-            .map(|(program, _)| program)
+        lower_entries_laid(cx, levels, &info, &names, &global_name, entries, target)
     };
     clock.lap("lower");
-    lowered.map_err(|errors| {
+    let (program, _, laid) = lowered.map_err(|errors| {
         let diags = errors
             .iter()
             .map(|error| crate::lowering::diagnostic(&run, main_loc, &global_name, error))
             .collect();
         write_errors(err, &session, diags);
-        1
-    })
+        1u8
+    })?;
+    // The checker proved with `layout`, and the program runs on the
+    // backend's layouts: a type the two lay out apart is a defect of the
+    // compiler (`lang.md` section 5).
+    let cx = run.ctx().cx();
+    let apart = Layouts::new(&program, target).ok().and_then(|layouts| {
+        crate::layouts::first_apart(cx.store(), cx.signature(), &info, &program, &layouts, &laid)
+    });
+    if let Some(ty) = apart {
+        write_errors(
+            err,
+            &session,
+            vec![crate::lowering::layouts_apart(&run, main_loc, ty)],
+        );
+        return Err(1);
+    }
+    Ok(program)
 }
 
 /// Writes errors in the order a run reports them, and their count.

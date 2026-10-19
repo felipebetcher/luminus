@@ -77,7 +77,7 @@ use std::collections::BTreeMap;
 use lus_core::check::nosize::no_size;
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, eval, force};
-use lus_core::ids::{CtorId, GlobalId, Lvl, Name, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
@@ -118,15 +118,18 @@ pub enum LeafError {
     Build(BuildError),
     /// The type is in a shape a checked program cannot give it.
     Internal(&'static str),
+    /// The type has a layout that this compiler does not build yet
+    /// (LUS9001).
+    NotBuilt(&'static str),
 }
 
 impl LeafError {
     /// True for a defect of the compiler (LUS9003): every error but a type
-    /// with no layout and a limit of the compiler.
+    /// with no layout, a limit of the compiler and what is not built yet.
     pub fn is_internal(&self) -> bool {
         !matches!(
             self,
-            LeafError::NoLayout(_) | LeafError::TooDeep | LeafError::TooMany
+            LeafError::NoLayout(_) | LeafError::TooDeep | LeafError::TooMany | LeafError::NotBuilt(_)
         )
     }
 }
@@ -186,14 +189,9 @@ impl Declared {
 }
 
 /// Whether the backend has a layout for a declared type (`lang.md` 2.2):
-/// one the checker knows by name, `Ref`, `Array` or `Str`, or one of the
-/// table.
+/// one of those whose layout section 5 states, as the checker reads them.
 pub fn in_table(cx: &Cx, id: GlobalId) -> bool {
-    let builtins = cx.signature().builtins();
-    [builtins.ref_type, builtins.array, builtins.str_type].contains(&Some(id))
-        || Declared::all(cx)
-            .iter()
-            .any(|(_, global)| *global == Some(id))
+    lus_core::layout::declared(cx, id).is_some()
 }
 
 /// A variant as it is kept: its former, then each constructor with its
@@ -360,6 +358,15 @@ impl Leaves {
     /// The program being built, to add functions and symbols to it.
     pub fn builder_mut(&mut self) -> &mut Builder {
         &mut self.builder
+    }
+
+    /// Every type laid out so far: its term under the one binder of the
+    /// placeholder, and what a place in memory of it holds.
+    pub fn laid(&self) -> Vec<(TermId, Lay)> {
+        self.lays
+            .iter()
+            .filter_map(|(key, lay)| Some((self.keys.term(*key)?, lay.clone())))
+            .collect()
     }
 
     /// The table of keys and the builder, once the walk is done.
@@ -780,7 +787,17 @@ impl Leaves {
             check_type_fields(ask, &fields, depth)?;
             opened.push((ctor, fields));
         }
+        // A type of several constructors that needs no tag is its fields
+        // alone, and its bytes tell no constructor (`lang.md` 5): a value of
+        // it in registers would have to be held as its bytes.
         if opened.len() >= 2 {
+            let lookup = |_: Lvl| None;
+            let seen = lus_core::class::Locals::Lookup(depth, &lookup);
+            if !lus_core::class::needs_tag(ask.cx, seen, id, args)? {
+                return Err(LeafError::NotBuilt(
+                    "a value of a type of several constructors that needs no tag",
+                ));
+            }
             return Ok(Shape::Variant {
                 former: id,
                 args: type_args,

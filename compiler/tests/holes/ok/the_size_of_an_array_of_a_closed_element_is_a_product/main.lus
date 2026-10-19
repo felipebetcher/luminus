@@ -3,7 +3,6 @@
 // large as the cell, and an array of `n` words is `8` times `n` bytes.
 
 (size) = std.memory;
-(Byte) = std.bytes;
 
 as_large = function (T: Type) -> Eq(size(Array(Byte, size(T))), size(T)) {
     _

@@ -13,7 +13,6 @@ std/prelude.lus
   Dec: erased
   Maybe: erased
   Bool: erased
-  NoSize: not erased
   Splits: not erased
   Objective: not erased
   NoMask: not erased
@@ -91,8 +90,23 @@ std/prelude.lus
   drop_replicate: erased
   take_past: erased
   drop_past: erased
+  Byte: not erased
+  Scalar: erased
+  Layout: erased
+  layout: erased
+  size_of: erased
+  align_of: erased
+  NoSize: erased
   Array: not erased
   Content: erased
+  ScalarRep: erased
+  Rep: erased
+  rep: erased
+  rep_cells: erased
+  AllFull: erased
+  OnSide: erased
+  OnSome: erased
+  FilledRep: erased
   Filled: erased
   Solid: erased
   Full: erased
@@ -112,6 +126,21 @@ std/prelude.lus
   set_nth_append: erased
   update_snoc: erased
   snoc_spare: erased
+  either: erased
+  neither: erased
+  has_array: erased
+  filled_rep_no_array: erased
+  filled_no_array: erased
+  solid_no_array: erased
+  held: erased
+  FilledCells: erased
+  filled_cons: erased
+  filled_append: erased
+  filled_contents: erased
+  filled_replicate: erased
+  filled_take: erased
+  filled_drop: erased
+  filled_update: erased
   take_take: erased
   drop_take: erased
   drop_drop: erased

@@ -59,6 +59,9 @@ const MAX_RUNS: usize = 1 << 16;
 pub enum Valid {
     /// The bytes are a value of the type.
     Yes,
+    /// The bytes are `to_bytes` of a value of the type, and this proves the
+    /// value filled (`lang.md` 3.5, `Kept`).
+    Filled(Value),
     /// They are not, or no bytes are.
     No(Fails),
     /// It is not decided.
@@ -216,15 +219,12 @@ pub fn valid_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>,
     let Some(former) = cx.signature().builtins().valid else {
         return Ok(None);
     };
-    let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
+    let Value::TypeCon(id, args) = force_at(cx, ty.clone(), rec)? else {
         return Ok(None);
     };
     if id != former {
         return Ok(None);
     }
-    let [Elim::App(args)] = spine.as_slice() else {
-        return Ok(None);
-    };
     Ok(match &args[..] {
         [of, bytes] => Some((of.clone(), bytes.clone())),
         _ => None,
@@ -288,19 +288,25 @@ pub fn valid(
         cx,
         levels,
         held,
-        walk: Walk::new(locals, false),
+        walk: Walk::new(locals),
         unread: None,
         bounds: Vec::new(),
-        exact: false,
+        exact: true,
+        bounded: true,
         padding: false,
     };
     let layout = judge.walk.layout(judge.cx, ty.clone(), 0)?;
     // A type that is never one of bytes has no value among them, whatever
-    // they are.
+    // they are. Nor has a type a constructor of which keeps a field that no
+    // bytes give: the bytes give all of a value or none (`lang.md` 3.5).
     match &layout {
         Err((true, fails)) => return Ok(Valid::No(fails.clone())),
         Ok(Layout {
             never: Some(fails), ..
+        })
+        | Ok(Layout {
+            partial: Some(fails),
+            ..
         }) => return Ok(Valid::No(fails.clone())),
         _ => {}
     }
@@ -361,10 +367,11 @@ pub fn kept(
         cx,
         levels,
         held,
-        walk: Walk::new(locals, false),
+        walk: Walk::new(locals),
         unread: None,
         bounds: Vec::new(),
         exact: true,
+        bounded: false,
         padding: false,
     };
     // A part is below 1 unless it is 1 by conversion.
@@ -376,8 +383,8 @@ pub fn kept(
     {
         let filled =
             crate::filled::filled(judge.cx, judge.levels, locals, held, ty, &value, known)?;
-        if matches!(filled, crate::filled::Filled::Yes) {
-            return Ok(Valid::Yes);
+        if let crate::filled::Filled::Yes(proof) = filled {
+            return Ok(Valid::Filled(proof));
         }
     }
     let layout = match judge.walk.layout(judge.cx, ty.clone(), 0)? {
@@ -555,9 +562,11 @@ struct Judge<'a> {
     unread: Option<Fails>,
     /// The bound each `Ref` read so far owes.
     bounds: Vec<Bound>,
-    /// Whether `Kept` is read and not `Valid`: the bytes are those of the
-    /// value they make, and a byte of an integer is a number.
+    /// Whether a byte of an integer is a number: the integer it makes has
+    /// no other bytes (`lang.md` 3.5). `Valid` and `Kept` both ask it.
     exact: bool,
+    /// Whether `Valid` is read and not `Kept`: an address owes its bound.
+    bounded: bool,
     /// Whether `Kept` is read below part 1: a byte of padding is `.Uninit`
     /// too, since another holder keeps the bytes.
     padding: bool,
@@ -581,11 +590,6 @@ struct Walk<'a> {
     formers: Vec<TypeConId>,
     /// What each type of several constructors met asks.
     choices: Vec<Choice>,
-    /// Whether only the size and the alignment are asked. What each byte
-    /// is asked is then left out, so an array of any length is read, and a
-    /// type of several constructors that has an index is left open: 3.3
-    /// gives it no tag where section 5 gives every such type one.
-    sizes: bool,
     /// Whether the bytes of a value are laid: an array in it is a list of
     /// contents (`lang.md` 2.10), so its bytes are one run nothing is known
     /// of.
@@ -593,7 +597,7 @@ struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
-    fn new(outer: Locals<'a>, sizes: bool) -> Walk<'a> {
+    fn new(outer: Locals<'a>) -> Walk<'a> {
         Walk {
             outer,
             inner: Vec::new(),
@@ -601,22 +605,9 @@ impl<'a> Walk<'a> {
             path: Vec::new(),
             formers: Vec::new(),
             choices: Vec::new(),
-            sizes,
             values: false,
         }
     }
-}
-
-/// The size and the alignment in bytes that the layout of `lang.md` section
-/// 5 gives a type that stands under `locals`, or `None` where it has no
-/// layout or its layout is not known.
-pub fn size_align(
-    cx: &Cx,
-    locals: Locals<'_>,
-    ty: &Value,
-) -> Result<Option<(u64, u64)>, CoreError> {
-    let laid = Walk::new(locals, true).layout(cx, ty.clone(), 0)?;
-    Ok(laid.ok().map(|laid| (laid.size, laid.align)))
 }
 
 /// A global applied to its arguments, folded or not.
@@ -710,15 +701,12 @@ impl Walk<'_> {
     }
 
     /// What a `Ref` points to: the type, and its size where its layout is
-    /// closed. A walk that asks sizes alone reads no type behind an
-    /// address: a record may hold the address of its own type.
+    /// known.
     fn target(&self, cx: &Cx, ty: &Value) -> Result<Option<Target>, CoreError> {
-        if self.sizes {
-            return Ok(None);
-        }
         let lookup = |level: Lvl| self.type_of(level);
         let seen = Locals::Lookup(self.level(), &lookup);
-        let size = size_align(cx, seen, ty)?.map(|(size, _)| size);
+        let size = crate::layout::size_align(cx, seen, ty)?
+            .and_then(|(size, _)| u64::try_from(&size).ok());
         Ok(Some(Target {
             ty: ty.clone(),
             size,
@@ -809,7 +797,7 @@ impl Walk<'_> {
             return self.open(whole);
         };
         let runs = match of_one.runs.as_slice() {
-            _ if size == 0 || self.sizes => Vec::new(),
+            _ if size == 0 => Vec::new(),
             _ if self.values => vec![Asked {
                 need: Need::Open,
                 count: size,
@@ -873,9 +861,6 @@ impl Walk<'_> {
         if ctors.is_empty() {
             return self.open(whole);
         }
-        if self.sizes && ctors.len() > 1 && self.has_index(cx, id)? {
-            return self.open(whole);
-        }
         let env = Env::empty().extend(given.iter().cloned());
         self.formers.push(id);
         let mut records = Vec::with_capacity(ctors.len());
@@ -893,13 +878,17 @@ impl Walk<'_> {
         if records.len() == 1 {
             return Ok(Ok(records.pop().ok_or(CoreError::Malformed)?));
         }
-        self.several(records, whole)
-    }
-
-    /// Whether a former has an index.
-    fn has_index(&self, cx: &Cx, id: TypeConId) -> Result<bool, CoreError> {
-        let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-        Ok(cx.store().telescope_len(decl.indices) > 0)
+        // Whether the type has a tag, is one word, or has no tag is what its
+        // layout says. Bytes with no tag tell no constructor, so they are
+        // read as no value here.
+        let lookup = |level: Lvl| self.type_of(level);
+        let seen = Locals::Lookup(self.level(), &lookup);
+        let word = match crate::layout::laid(cx, seen, &whole)? {
+            Some(crate::layout::Laid::OneWord(_, full, _)) => Some(full),
+            Some(crate::layout::Laid::Tagged(..)) => None,
+            _ => return self.open(whole),
+        };
+        self.several(records, word, whole)
     }
 
     /// The fields of a constructor.
@@ -913,20 +902,18 @@ impl Walk<'_> {
     }
 
     /// A type of several constructors, whose fields are laid out as
-    /// `records`, one struct each (`lang.md` section 5). It is one word
-    /// where it has two constructors, one with no field in the program and
-    /// one whose one leaf in the program is a `Ref`. Any other has a tag.
-    fn several(&mut self, records: Vec<Layout>, whole: Value) -> Result<Laid, CoreError> {
+    /// `records`, one struct each (`lang.md` section 5): one word, the
+    /// address of the constructor at `word`, or a tag.
+    fn several(
+        &mut self,
+        records: Vec<Layout>,
+        word: Option<usize>,
+        whole: Value,
+    ) -> Result<Laid, CoreError> {
         const WORD: u64 = 8;
         let partial = records
             .iter()
             .find_map(|laid| laid.never.clone().or_else(|| laid.partial.clone()));
-        let held: Vec<Holds> = records.iter().map(|laid| laid.holds).collect();
-        let word = match held.as_slice() {
-            [Holds::Nothing, Holds::Address] => Some(1),
-            [Holds::Address, Holds::Nothing] => Some(0),
-            _ => None,
-        };
         let among = records.iter().map(|laid| laid.align).max().unwrap_or(1);
         let largest = records.iter().map(|laid| laid.size).max().unwrap_or(0);
         let align = among.max(WORD);
@@ -1130,6 +1117,7 @@ impl Judge<'_> {
         let Some(to_bytes) = self.cx.signature().builtins().to_bytes else {
             return Ok(None);
         };
+        // Forcing stops at a call of `to_bytes`: it is read as it is written.
         let forced = force_at(self.cx, bytes.clone(), 0)?;
         Ok(match call_of(&forced) {
             Some((id, [of, value])) if id == to_bytes => Some((of.clone(), value.clone())),
@@ -2039,7 +2027,7 @@ impl Judge<'_> {
                 left = left.saturating_sub(taken);
             }
             if asked.need == Need::Address
-                && !self.exact
+                && self.bounded
                 && let Some((of, _)) = address
                 && let Some(fails) = self.bound(&asked, of, source, start)?
             {
@@ -2083,7 +2071,8 @@ impl Judge<'_> {
         };
         let (from, from_size, named) = match source {
             Source::Named(from) => {
-                let size = size_align(self.cx, self.walk.outer, &from)?.map(|(size, _)| size);
+                let size = crate::layout::size_align(self.cx, self.walk.outer, &from)?
+                    .and_then(|(size, _)| u64::try_from(&size).ok());
                 (from, size, true)
             }
             Source::Held(points) => (points.ty, points.size, false),

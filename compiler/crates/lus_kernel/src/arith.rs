@@ -549,16 +549,6 @@ fn prove_goal(
                 Checked::TooDeep => Err(kernel.refuse(scope.at, Why::Limit)),
             }
         }
-        Evidence::NoSize => {
-            let Some(of) = size::no_size_of(kernel, goal)? else {
-                return Err(refused);
-            };
-            if size::no_size(kernel, &scope.cx, &of, &scope.known)? {
-                Ok(())
-            } else {
-                Err(refused)
-            }
-        }
         Evidence::Splits => {
             let Some(of) = forms::splits_of(kernel, goal)? else {
                 return Err(refused);
@@ -610,36 +600,9 @@ fn prove_goal(
                 Err(refusal) => Err(refusal),
             }
         }
-        // The type and the value are read again here, under the facts the
-        // hole holds (`lang.md` 3.1, "`Full`").
-        Evidence::Filled => {
-            let Some((of, value)) = crate::filled::filled_of(kernel, goal)? else {
-                return Err(refused);
-            };
-            if crate::filled::filled(kernel, &scope.cx, &of, &value, &scope.hypotheses)? {
-                Ok(())
-            } else {
-                Err(refused)
-            }
-        }
-        // The goal is its own evidence: the type and the bytes are read
-        // again here (`lang.md` 3.5). A fact in scope that says it is a
-        // proof of it as it stands.
-        Evidence::Valid => {
-            for fact in &scope.hypotheses {
-                if crate::conv::conv(kernel, scope.depth, fact, goal)? {
-                    return Ok(());
-                }
-            }
-            let Some((of, bytes)) = valid::valid_of(kernel, goal)? else {
-                return Err(refused);
-            };
-            match valid::valid(kernel, &scope.cx, &of, &bytes, &scope.hypotheses) {
-                Ok(true) => Ok(()),
-                Ok(false) => Err(refused),
-                Err(refusal) => Err(refusal),
-            }
-        }
+        // A term is typed against the goal, under the binders the goal
+        // stands under (`lang.md` section 3).
+        Evidence::Term(term) => typing::check(kernel, &scope.cx, *term, goal),
     }
 }
 
@@ -1894,9 +1857,7 @@ impl Translation {
                             return self.floored(kernel, value, x, m, Share::Remainder);
                         }
                         [of] if id == builtins.size => return self.size(kernel, value, of),
-                        [of] if id == builtins.align => {
-                            return self.align(kernel, value, of);
-                        }
+                        [_] if id == builtins.align => return self.align(kernel, value),
                         // `nat` of a literal is that literal, and of anything
                         // else an atom with the bound of its type.
                         [.., machine] if id == builtins.nat_of_u64 => {
@@ -2332,12 +2293,11 @@ impl Translation {
         Ok(either_sign(first))
     }
 
-    /// `align(of)`, written as `value`: the alignment the layout of section 5
-    /// gives a closed type, a closed number, and an atom for any other type
-    /// (`lang.md` 2.10, 3.1).
-    fn align(&mut self, kernel: &mut Kernel, value: &Value, of: &Value) -> Result<Lin, Refusal> {
-        match size::layout(kernel, &self.cx, of)? {
-            Some(layout) => Ok(Lin::constant(BigInt::from(layout.align))),
+    /// `align(of)`, written as `value`: the number it computes to, where the
+    /// layout of `of` computes, and an atom otherwise (`lang.md` 2.10, 3.1).
+    fn align(&mut self, kernel: &mut Kernel, value: &Value) -> Result<Lin, Refusal> {
+        match crate::eval::closed_number(kernel, value)? {
+            Some(number) => Ok(Lin::constant(BigInt::from(number))),
             None => self.atom(kernel, value),
         }
     }
@@ -2359,8 +2319,8 @@ impl Translation {
         let Some(size) = builtins.size else {
             return self.atom(kernel, value);
         };
-        if let Some(layout) = size::layout(kernel, &self.cx, of)? {
-            return Ok(Lin::constant(BigInt::from(layout.size)));
+        if let Some(number) = crate::eval::closed_number(kernel, value)? {
+            return Ok(Lin::constant(BigInt::from(number)));
         }
         let measured = whnf(kernel, of)?;
         let (elem, len) = match measured.kind() {
@@ -2376,9 +2336,9 @@ impl Translation {
         };
         // An element of a closed size `k` makes the size of the array `k`
         // times its length (section 5).
-        if let Some(layout) = size::layout(kernel, &self.cx, &elem)? {
+        if let Some(laid) = size::closed_laid(kernel, &elem)? {
             let n = self.term(kernel, &len)?;
-            return Ok(n.times(&BigInt::from(layout.size)));
+            return Ok(n.times(&BigInt::from(laid.numbers().size)));
         }
         let of_elem = Value::new(ValueKind::Global(size, vec![Elim::App(vec![elem])]));
         let e = self.term(kernel, &of_elem)?;
@@ -2587,16 +2547,7 @@ fn read_number(
                 return Ok(None);
             };
             if layouts.contains(&Some(*id)) {
-                let [of] = args.as_slice() else {
-                    return Ok(None);
-                };
-                return Ok(size::layout(kernel, cx, of)?.map(|layout| {
-                    if Some(*id) == builtins.size {
-                        layout.size
-                    } else {
-                        layout.align
-                    }
-                }));
+                return closed_number(kernel, &normal);
             }
             let mut closed = Vec::with_capacity(args.len());
             for arg in args {

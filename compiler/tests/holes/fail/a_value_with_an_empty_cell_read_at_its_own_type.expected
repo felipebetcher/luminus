@@ -1,0 +1,8 @@
+error[LUS3005]: `Valid` or `Kept` fails: these bytes are not known to be a value of `Rows`: nothing proves `Filled(Cons(Cons(Uninit, Nil), Nil))`, which `Valid` asks of the value they make
+ --> compiler/tests/holes/fail/a_value_with_an_empty_cell_read_at_its_own_type/main.lus:9:90
+  |
+9 | holed = function () -> bytes.Valid(Rows, bytes.to_bytes([.Init([.Uninit])], T = Rows)) { _ };   //~ ERROR LUS3005
+  |                                                                                          ^
+  = type: Rows
+  = bytes: to_bytes(Cons(Cons(Uninit, Nil), Nil))
+1 error
