@@ -53,6 +53,8 @@ Print Assumptions in_none.
 Print Assumptions in_join.
 Print Assumptions at_sep.
 Print Assumptions at_objective.
+Print Assumptions objective_capture.
+Print Assumptions in_capture_not_objective.
 Print Assumptions at_step.
 Print Assumptions pending_at.
 Print Assumptions pending_objective.

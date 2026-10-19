@@ -68,6 +68,27 @@ Section views.
   Lemma at_objective P V `{!Objective P} : @{V} P ⊣⊢ P.
   Proof. by apply view_at_objective_iff. Qed.
 
+  (** A function value is proved from what its lambda captures, [H]. Where
+      [H] is objective, so is what is proved of the function, at every view:
+      any thread may call it. So a function type is objective ([lang.md]
+      3.8) when no lambda captures a fact that is not ([lang.md] 2.5). *)
+  Lemma objective_capture (H S : vProp) `{!Objective H} : (H ⊢ S) → H ⊢ <obj> S.
+  Proof.
+    intros HS. rewrite {1}(objective_objectively H).
+    by apply monPred_objectively_mono.
+  Qed.
+
+  (** What a thread has seen is objective only where it has seen nothing:
+      a lambda that captured an [In] would carry the view of its thread to
+      any thread that calls it. *)
+  Lemma in_capture_not_objective V :
+    (⊒V ⊢@{vPropI Σ} <obj> ⊒V) → ⊢@{vPropI Σ} ⊒V.
+  Proof.
+    intros [HS]. constructor=> V0. iIntros "_".
+    iPoseProof (HS V with "[]") as "H"; [by rewrite monPred_at_in|].
+    rewrite monPred_at_objectively. iApply "H".
+  Qed.
+
   (** A tracked function that captures nothing is run under a stamp. *)
   Lemma at_step P Q V : (P ⊢ |==> Q) → @{V} P ⊢ |==> @{V} Q.
   Proof.
