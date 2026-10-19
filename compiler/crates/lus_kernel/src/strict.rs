@@ -665,8 +665,12 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
                 };
                 let ty = self.lazy(&env, data.ty)?;
                 // A call that is no term runs where it is written, whatever
-                // it gives (`lang.md` 2.15).
-                if !self.acts(data.value) && self.erased(data.written, data.ty, &ty)? {
+                // it gives (`lang.md` 2.15): an action, and a loop that is
+                // one.
+                if !self.acts(data.value)
+                    && !self.loop_acts(data.value)
+                    && self.erased(data.written, data.ty, &ty)?
+                {
                     // A binding whose value may not end runs where it is
                     // written whatever its class, so it is not erased, and
                     // what reaches it is stuck there (`lang.md` 2.8).
@@ -1190,6 +1194,13 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
     /// call in tail position takes no room on the stack.
     fn apply(&mut self, fun: Value, args: Vec<Value>, at: Origin) -> Result<Next, Refusal> {
         let store = self.kernel.store;
+        // A tracked function emits no code, a local one as a declared one:
+        // what a call of it gives is tokens (`lang.md` 2.5, 2.15).
+        if let Some(ty) = self.tracked_type(&fun, at)? {
+            self.tick()?;
+            let tokens = self.tokens(&ty, &args, at)?;
+            return Ok(Next::Go(Control::Return(tokens)));
+        }
         match fun.kind() {
             ValueKind::Lam(telescope, Closure::Term { env, term }) => {
                 let count = eval::binders(self.kernel, telescope, at)?.len();
@@ -1317,6 +1328,69 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
         }
         self.push(Frame::Unfold { id, args, at })?;
         Ok(Next::Go(Control::Eval(body, Env::new())))
+    }
+
+    /// True when `term` is a loop that is an action, called where it is
+    /// written or, with no state, standing as its result: it is no term, and
+    /// runs where it is written (rule 6 of `lang.md` 1.3, 2.14). Typing said
+    /// which loops are actions.
+    fn loop_acts(&self, term: TermId) -> bool {
+        let store = self.kernel.store;
+        let head = match store.term(term) {
+            Some(Term::App(fun, _)) => fun,
+            _ => term,
+        };
+        matches!(store.term(head), Some(Term::Fix(id)) if self.kernel.action_loops.contains(&id))
+    }
+
+    /// The type of `fun` when it is a function written in place that typing
+    /// read as tracked (`lang.md` 2.5): a lambda or a local function. `None`
+    /// for any other value.
+    fn tracked_type(&mut self, fun: &Value, at: Origin) -> Result<Option<Value>, Refusal> {
+        let store = self.kernel.store;
+        let written = |term: TermId| store.term(term);
+        match fun.kind() {
+            ValueKind::Fix(id, env, spine) if spine.is_empty() => {
+                let id = *id;
+                let tracked = self
+                    .kernel
+                    .tracked_functions
+                    .iter()
+                    .any(|(_, term, _)| written(*term) == Some(Term::Fix(id)));
+                if !tracked {
+                    return Ok(None);
+                }
+                let Some(data) = store.fix_data(id) else {
+                    return Err(self.malformed(at));
+                };
+                Ok(Some(Value::new(ValueKind::Pi(
+                    Telescope::of_term(env.clone(), data.telescope),
+                    Closure::Term {
+                        env: env.clone(),
+                        term: data.result,
+                    },
+                    lus_core::term::PiClass::Tracked,
+                ))))
+            }
+            ValueKind::Lam(telescope, Closure::Term { term: body, .. }) => {
+                let found = self
+                    .kernel
+                    .tracked_functions
+                    .iter()
+                    .find(|(_, term, _)| written(*term) == Some(Term::Lam(telescope.id, *body)))
+                    .map(|(_, term, cx)| (*term, cx.clone()));
+                let Some((term, cx)) = found else {
+                    return Ok(None);
+                };
+                // Typed again where typing met it, for what it gives.
+                let ty = apart(self.kernel, |kernel| {
+                    let ty = crate::typing::type_of(kernel, &cx, term)?;
+                    eval::whnf(kernel, &ty)
+                })?;
+                Ok(Some(ty))
+            }
+            _ => Ok(None),
+        }
     }
 
     /// The head that stops a call of the global `id` on `args` that no rule
