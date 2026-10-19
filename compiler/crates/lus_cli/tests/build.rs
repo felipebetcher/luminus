@@ -469,7 +469,11 @@ fn a_program_where_no_thread_can_be_made_ends_as_it_does_with_threads() {
             .unwrap_or_else(|error| panic!("{name} stopped with no thread: {error}"));
         let mut said = String::from_utf8_lossy(&outcome.output).into_owned();
         said.push_str(&format!("exit {}\n", outcome.exit));
-        assert_eq!(said, read(format!("{name}.expected")), "{name}, with no thread");
+        assert_eq!(
+            said,
+            read(format!("{name}.expected")),
+            "{name}, with no thread"
+        );
     }
 }
 

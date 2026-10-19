@@ -2305,9 +2305,7 @@ impl<'a> Lowering<'a> {
                 self.call_nothing(w, global, args, origin, tail, rec)
             }
             (GlobalKind::Extern, _) => self.call_extern(w, global, args, origin, tail, rec),
-            (GlobalKind::Def, _) if !runs => {
-                self.finish_value(w, tail, Vec::new(), origin)
-            }
+            (GlobalKind::Def, _) if !runs => self.finish_value(w, tail, Vec::new(), origin),
             (GlobalKind::Def, Some(head)) if !lambda => {
                 self.call_code(w, term, head, args, tail, rec)
             }
