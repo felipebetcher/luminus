@@ -60,6 +60,9 @@ pub(crate) enum Judgment<'f> {
     Depth,
     /// `NoMask` (4.8), with the facts the hole reads.
     NoMask(&'f [Value]),
+    /// That a field of a `type` stores no mask (4.8, LUS4025): the walk of
+    /// `NoMask`, where a part the rules do not decide mentions none.
+    Stored,
 }
 
 /// One walk: the judgment, and the bounds `depth` met.
@@ -242,7 +245,9 @@ impl<'f> Walk<'f> {
             // Every field, the erased ones included: a fact held in a
             // content is part of it (3.8).
             // `NoMask` reads what the walk of 3.6 reads (4.8).
-            Judgment::Objective(_) | Judgment::Depth | Judgment::NoMask(_) => true,
+            Judgment::Objective(_) | Judgment::Depth | Judgment::NoMask(_) | Judgment::Stored => {
+                true
+            }
             // A field written `0` is only mentioned, and holds no token.
             Judgment::Splits(_) => written != Written::Ghost,
             // The fields in the program only.
@@ -320,7 +325,7 @@ impl<'f> Walk<'f> {
             // the `Get` of a `Trade` are the binder and the result of its
             // step, which are not read. Any other reaches what its
             // parameters that are types reach (4.8, 3.6).
-            Judgment::NoMask(_) => {
+            Judgment::NoMask(_) | Judgment::Stored => {
                 let masks = [
                     builtins.mask,
                     builtins.root_mask,
@@ -442,7 +447,10 @@ impl<'f> Walk<'f> {
         match self.judgment {
             // A function type holds no token, and its binders and its result
             // are where a mask stands (4.8).
-            Judgment::Objective(_) | Judgment::Splits(_) | Judgment::NoMask(_) => Ok(true),
+            Judgment::Objective(_)
+            | Judgment::Splits(_)
+            | Judgment::NoMask(_)
+            | Judgment::Stored => Ok(true),
             // A function value that runs is a code address; an erased or a
             // tracked one is nothing of the program (2.5).
             Judgment::NoCode => {
@@ -475,6 +483,9 @@ impl<'f> Walk<'f> {
         let (known, said): (&[Value], Said) = match self.judgment {
             Judgment::Objective(known) => (known, objective::objective_of),
             Judgment::NoMask(known) => (known, no_mask_of),
+            // What the walk does not read is not read for a field: a type
+            // variable there is checked where the type is applied (4.8).
+            Judgment::Stored => return Ok(true),
             // A type variable `T: * Type` or `T: 0 Type` holds no token.
             Judgment::Splits(known) => {
                 if matches!(normal.kind(), ValueKind::Var(..))
@@ -705,4 +716,38 @@ pub fn no_mask(
     known: &[Value],
 ) -> Result<bool, Refusal> {
     Walk::new(Judgment::NoMask(known)).read(kernel, cx, ty)
+}
+
+/// Checks that no field of a constructor of the type former `id` stores a
+/// `Mask`, a `RootMask`, an `Above` or an `Opened` (`lang.md` 4.8, LUS4025):
+/// each field is read under the parameters and the fields before it.
+pub(crate) fn check_former_stored(kernel: &mut Kernel, id: TypeConId) -> Result<(), Refusal> {
+    let Some(decl) = kernel.signature.type_con(id) else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    let (params, ctors) = (decl.params, decl.ctors.clone());
+    let telescope = Telescope::of_term(Env::new(), params);
+    let (cx, vars) = class::open_binders(kernel, &Context::new(), &telescope)?;
+    let env = Env::new().extend(&vars);
+    for ctor in ctors {
+        let Some(fields) = kernel.signature.ctor(ctor).map(|data| data.fields) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        let telescope = Telescope::of_term(env.clone(), fields);
+        let list = binders(kernel, &telescope, Origin::CHECKER)?;
+        let mut inner = cx.clone();
+        let mut values = Vec::with_capacity(list.len());
+        for binder in &list {
+            let ty = binder_type(kernel, &telescope, binder, &values)?;
+            if !Walk::new(Judgment::Stored).read(kernel, &inner, &ty)? {
+                return Err(kernel.refuse_at(binder.ty, Why::Stored));
+            }
+            values.push(Value::var(inner.depth()));
+            inner = inner.push(Local {
+                ty,
+                definition: None,
+            });
+        }
+    }
+    Ok(())
 }
