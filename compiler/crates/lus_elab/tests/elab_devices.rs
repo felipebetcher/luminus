@@ -433,6 +433,47 @@ fn a_function_that_is_not_main_does_not_leave_the_device_of_a_field() {
     );
 }
 
+/// A module that declares a block whose constructor only it sees, and the
+/// functions that cut its `Device` and mend it there.
+const REGS: &str = "\
+(Ref) = std.memory;\n\
+(Device) = std.device;\n\
+pub Block = type { Block(status: u64, data: u64) };\n\
+pub extern BLOCK: Ref(Block);\n\
+pub reset = function (held: Device(BLOCK)) -> (held) {\n\
+\x20   std.device.write(at = BLOCK.status.ref, value = 0);\n\
+};\n\
+pub apart = function (held: Device(BLOCK))\n\
+\x20   -> (status: Device(BLOCK.status.ref), data: Device(BLOCK.data.ref)) {\n\
+\x20   std.device.write(at = BLOCK.status.ref, value = 0);\n\
+};\n";
+
+/// The `Device` of a block is mended from the `Device`s of its fields only
+/// where its constructor is visible (`lang.md` 2.9 and 4.6), and the error
+/// names the `Device`.
+#[test]
+fn the_device_of_a_block_is_not_mended_outside_its_module() {
+    let out = std_lib::run_beside(
+        &[("lib/regs.lus", REGS)],
+        "regs = std.regs;\n\
+         (Device) = std.device;\n\
+         pub main = function (host: Host) -> (host) {\n\
+         \x20   regs.apart();\n\
+         \x20   regs.reset();\n\
+         };\n",
+    );
+    assert_eq!(out.codes, vec!["LUS4022".to_string()], "{}", out.text);
+    snapshot(
+        &snapshot_path(
+            FILE,
+            "the_device_of_a_block_is_not_mended_outside_its_module.txt",
+        ),
+        &out.text,
+    );
+    assert!(out.text.contains("the `Device` of `"), "{}", out.text);
+    assert!(!out.text.contains("the access to"), "{}", out.text);
+}
+
 // ---- the type a register is read at ---------------------------------------------
 
 /// The hardware gives any bits, so a register is read at a type of which

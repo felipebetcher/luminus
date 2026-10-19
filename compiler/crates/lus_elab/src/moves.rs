@@ -698,9 +698,16 @@ fn record_ctor(ctx: &mut Ctx, cell: &Value) -> Elab<Option<Option<(CtorId, bool)
     Ok(None)
 }
 
-/// LUS4022: the access to a record is cut and mended only where the
-/// constructor of the record is visible (`lang.md` 2.10 and 2.9).
-fn not_visible(ctx: &mut Ctx, made: &Move, cell: &Value, at: &Value, what: &str) -> ElabError {
+/// LUS4022: the access to a record, or its `Device`, is cut and mended only
+/// where the constructor of the record is visible (`lang.md` 2.10, 2.9 and
+/// 4.6). The message names the token as it is.
+fn not_visible(
+    ctx: &mut Ctx,
+    made: &Move,
+    (taken, cell): (Taken, &Value),
+    at: &Value,
+    what: &str,
+) -> ElabError {
     let names = ctx.names();
     let shown = ctx.show(cell, &names);
     let place = address_text(ctx, at);
@@ -709,12 +716,16 @@ fn not_visible(ctx: &mut Ctx, made: &Move, cell: &Value, at: &Value, what: &str)
         _ => String::new(),
     };
     let binder = &made.binder;
+    let token = match taken {
+        Taken::Access => format!("the access to `{place}`"),
+        Taken::Device => format!("the `Device` of `{place}`"),
+    };
     ElabError::of(
         Diagnostic::new(
             codes::OPENED_OUTSIDE_ITS_MODULE,
             ctx.loc(made.at),
             format!(
-                "`{binder}` asks the access to `{place}` {what}, and it holds a `{shown}`, which only `{file}` opens"
+                "`{binder}` asks {token} {what}, and it holds a `{shown}`, which only `{file}` opens"
             ),
         )
         .with_data("binder", Data::str(binder))
@@ -813,7 +824,13 @@ fn cut(
         None => return Err(made.error()),
         Some(Some((_, false))) => {
             let asked = to.unwrap_or(&record.at);
-            return Err(not_visible(ctx, made, &record.cell, asked, "by field"));
+            return Err(not_visible(
+                ctx,
+                made,
+                (record.taken, &record.cell),
+                asked,
+                "by field",
+            ));
         }
         Some(_) => {}
     }
@@ -1200,7 +1217,9 @@ fn mend(
     let place = address_text(ctx, &at);
     let ctor = match record_ctor(ctx, &cell)? {
         None => return Err(made.error()),
-        Some(Some((_, false))) => return Err(not_visible(ctx, made, &cell, &at, "whole")),
+        Some(Some((_, false))) => {
+            return Err(not_visible(ctx, made, (taken, &cell), &at, "whole"));
+        }
         Some(found) => found.map(|(ctor, _)| ctor),
     };
     let record = (&cell, &at, &part);
