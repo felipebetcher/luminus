@@ -637,8 +637,7 @@ impl Walk<'_> {
 
     fn form(&mut self, form: Form, rec: u32) -> Abs {
         match form {
-            Form::Part(..)
-            | Form::Cell(_)
+            Form::Cell(_)
             | Form::Frame(_)
             | Form::Bytes(_)
             | Form::Frozen(_)

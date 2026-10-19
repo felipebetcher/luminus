@@ -1395,7 +1395,6 @@ pub(crate) fn mentions(value: &Value, lvl: Lvl) -> bool {
                     | ValueKind::Nat(_)
                     | ValueKind::Integer(..)
                     | ValueKind::Str(_)
-                    | ValueKind::Part(..)
                     | ValueKind::Bytes(_)
                     | ValueKind::FrozenStr(_)
                     | ValueKind::ConstantAt(_)

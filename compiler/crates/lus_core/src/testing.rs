@@ -282,11 +282,49 @@ impl Builder {
         self.add(Term::Form(id))
     }
 
-    /// The part `numerator/denominator`.
+    /// The part `numerator/denominator`: its spelling, after
+    /// [`Builder::parts`].
     pub fn part(&mut self, numerator: u64, denominator: u64) -> TermId {
-        let numerator = self.store.add_nat(BigUint::from(numerator));
-        let denominator = self.store.add_nat(BigUint::from(denominator));
-        self.form(Form::Part(numerator, denominator))
+        let builtins = *self.signature.builtins();
+        crate::part::literal(
+            &mut self.store,
+            &builtins,
+            &BigUint::from(numerator),
+            &BigUint::from(denominator),
+            Origin::CHECKER,
+        )
+        .unwrap_or_else(|| panic!("the part {numerator}/{denominator} needs `parts` first"))
+    }
+
+    /// `Part` and `Above` of `memory.lus`, as data over `nat`
+    /// (`lang.md` 2.10), with the builtins of their constructors set:
+    ///
+    /// ```text
+    /// Above = 0 type { Last(n: Nat), More(n: Nat, rest: Self) };
+    /// Part = 0 type { Whole(n: Nat), Frac(whole: Nat, rest: Above) };
+    /// ```
+    pub fn parts(&mut self, nat: TermId) -> TypeConId {
+        let above = self.declare_type_of("Above", &[], &[], Some(Class::Zero));
+        let n = self.written(Written::None, "n", nat);
+        let last = self.declare_ctor(above, "Last", &[n], &[]);
+        let above_ty = self.type_con(above);
+        let n = self.written(Written::None, "n", nat);
+        let rest = self.written(Written::None, "rest", above_ty);
+        let more = self.declare_ctor(above, "More", &[n, rest], &[]);
+        let part = self.declare_type_of("Part", &[], &[], Some(Class::Zero));
+        let n = self.written(Written::None, "n", nat);
+        let whole = self.declare_ctor(part, "Whole", &[n], &[]);
+        let w = self.written(Written::None, "whole", nat);
+        let rest = self.written(Written::None, "rest", above_ty);
+        let frac = self.declare_ctor(part, "Frac", &[w, rest], &[]);
+        let builtins = self.signature.builtins_mut();
+        builtins.part = Some(part);
+        builtins.part_whole = Some(whole);
+        builtins.part_frac = Some(frac);
+        builtins.above_type = Some(above);
+        builtins.above_last = Some(last);
+        builtins.above_more = Some(more);
+        part
     }
 
     /// The part 1, the whole.
@@ -1413,6 +1451,8 @@ pub struct Cells {
     pub splits: GlobalId,
     /// `extern Ref: function (T: Type) -> * Type`.
     pub ref_type: GlobalId,
+    /// `extern part_sum: function (p: Part, q: Part) -> Part`.
+    pub part_sum: GlobalId,
     /// `extern part_of: function (outer: Part, inner: Part) -> Part`.
     pub part_of: GlobalId,
     /// `extern Access: function (T: Type, at: Ref(T), content: Content(T),
@@ -1543,10 +1583,24 @@ impl Cells {
             b.app(head, &[ty])
         };
 
-        // extern Part: 0 Type, and the product of two parts.
-        let zero = b.sort_of(SortClass::Zero);
-        let part = b.declare("Part", zero);
-        let part_ty = b.global(part);
+        // Nat, Part as data over it, and the product of two parts.
+        let nat = b.declare_type("Nat", &[], &[]);
+        let nat_zero = b.declare_ctor(nat, "Zero", &[], &[]);
+        let nat_ty = b.type_con(nat);
+        let pred = b.written(Written::None, "pred", nat_ty);
+        let nat_succ = b.declare_ctor(nat, "Succ", &[pred], &[]);
+        {
+            let builtins = b.signature.builtins_mut();
+            builtins.nat = Some(nat);
+            builtins.zero = Some(nat_zero);
+            builtins.succ = Some(nat_succ);
+        }
+        let part = b.parts(nat_ty);
+        let part_ty = b.type_con(part);
+        let p = b.written(Written::None, "p", part_ty);
+        let q = b.written(Written::None, "q", part_ty);
+        let ty = b.pi(&[p, q], part_ty);
+        let part_sum = b.declare("part_sum", ty);
         let outer = b.written(Written::None, "outer", part_ty);
         let inner = b.written(Written::None, "inner", part_ty);
         let ty = b.pi(&[outer, inner], part_ty);
@@ -1771,7 +1825,7 @@ impl Cells {
         builtins.full_of = Some(full_of);
         builtins.splits = Some(splits);
         builtins.ref_type = Some(ref_type);
-        builtins.part = Some(part);
+        builtins.part_sum = Some(part_sum);
         builtins.part_of = Some(part_of);
         builtins.access = Some(access);
         builtins.shell = Some(shell);
@@ -1809,6 +1863,7 @@ impl Cells {
             full_of,
             splits,
             ref_type,
+            part_sum,
             part_of,
             access,
             shell,

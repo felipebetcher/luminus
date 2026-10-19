@@ -166,21 +166,22 @@ fn the_same_address_twice_at_part_one_in_one_call_is_refused() {
 }
 
 /// An access is split by part only when every token its content holds has
-/// a part (`lang.md` 3.7 and 4.6): a cell that holds a `Heap` is not
-/// shared (LUS4019).
+/// a part (`lang.md` 3.7 and 4.6): a cell that holds a declared token
+/// with no part is not shared (LUS4019).
 #[test]
 fn a_split_of_a_content_that_holds_a_token_with_no_part_is_refused() {
     let out = fails(
         "a_split_of_a_content_that_holds_a_token_with_no_part_is_refused",
         "LUS4019",
-        "pub Keeper = type { Keeper(count: u64, heap: Heap) };\n\
+        "pub extern Ticket: tracked Type;\n\
+         pub Keeper = type { Keeper(count: u64, ticket: Ticket) };\n\
          pub extern share: function (at: Ref(Keeper), old: 0 Keeper, half: Access(at, old, 1/2));\n\
          pub give = function (k: Ref(Keeper), old: 0 Keeper, access: Access(k, old)) -> (rest: Access(k, old, 1/2)) {\n\
          \x20   share(at = k);\n\
          };\n",
     );
     assert!(
-        out.text.contains("the content holds a `Heap`"),
+        out.text.contains("the content holds a `Ticket`"),
         "{}",
         out.text
     );

@@ -606,7 +606,8 @@ const STD_MACHINE: &str = include_str!("../../../../std/machine.lus");
 /// `memory` as far as a local with an address needs it: the address, the
 /// access to its cell, and a function that takes them.
 const ADDRESSES: &str = "pub extern Ref: function (T: Type) -> * Type;\n\
-     pub extern Part: 0 Type;\n\
+     pub Above = 0 type { Last(n: Nat), More(n: Nat, rest: Self) };\n\
+     pub Part = 0 type { Whole(n: Nat), Frac(whole: Nat, rest: Above) };\n\
      pub extern Access: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1)\n\
      \x20   -> tracked Type;\n\
      pub extern Shell: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1)\n\

@@ -52,7 +52,7 @@ fn is_part(ctx: &Ctx, ty: &Value) -> Elab<bool> {
     };
     Ok(matches!(
         ctx.force(ty)?,
-        Value::Rigid(Head::Global(id), ref spine) if id == part && spine.is_empty()
+        Value::TypeCon(id, ref args) if id == part && args.is_empty()
     ))
 }
 
@@ -116,14 +116,17 @@ pub fn part_literal(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<Optio
             .with_data("literal", Data::str(text)),
         ));
     }
+    // The literal is the one spelling of its fraction (`lang.md` 2.10).
     let origin = ctx.origin_of_expr(expr);
-    let numerator = ctx.cx_mut().store_mut().add_nat(numerator);
-    let denominator = ctx.cx_mut().store_mut().add_nat(denominator);
-    let form = ctx
-        .cx_mut()
-        .store_mut()
-        .add_form(Form::Part(numerator, denominator));
-    Ok(Some(ctx.add(Term::Form(form), origin)))
+    let builtins = *ctx.cx().signature().builtins();
+    let made = lus_core::part::literal(
+        ctx.cx_mut().store_mut(),
+        &builtins,
+        &numerator,
+        &denominator,
+        origin,
+    );
+    made.map(Some).ok_or(ElabError::Core(CoreError::BadId))
 }
 
 // ---- the content of an array -------------------------------------------------------
@@ -806,7 +809,7 @@ fn ends(ctx: &mut Ctx, ending: &[CellLocal], leaf: ExprId, body: Rest<'_>) -> El
     let made: Elab<_> = (|ctx: &mut Ctx| {
         let held = Value::TypeCon(content, Rc::from(vec![cell.ty.clone()]));
         let (_, held) = ctx.fresh_meta(&held, origin)?;
-        let part = applied(ctx, part, Vec::new())?;
+        let part = Value::TypeCon(part, Rc::from(Vec::new()));
         let (_, part) = ctx.fresh_meta(&part, origin)?;
         let asked = applied(
             ctx,
@@ -899,7 +902,7 @@ fn ends(ctx: &mut Ctx, ending: &[CellLocal], leaf: ExprId, body: Rest<'_>) -> El
 
 /// Whether a part is 1, by conversion.
 pub(crate) fn is_whole(ctx: &mut Ctx, part: &Value) -> Elab<bool> {
-    let whole = lus_core::check::tokens::whole();
+    let whole = lus_core::check::tokens::whole(ctx.cx())?;
     crate::call::converts_as_is(ctx, part, &whole)
 }
 

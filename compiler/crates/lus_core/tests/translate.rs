@@ -155,10 +155,10 @@ impl Fixture {
         let item = p.b.binder(Mark::Many, "T", sort);
         let list = p.b.declare_type("List", &[item], &[]);
 
-        // extern Part: 0 Type, with its functions and its orders.
-        let sort = p.b.sort();
-        let part = p.b.declare("Part", sort);
-        let part_ty = p.b.global(part);
+        // Part as data, with its functions and its orders declared with no
+        // body: the reading takes each by its head.
+        let part = p.b.parts(nat_ty);
+        let part_ty = p.b.type_con(part);
         let one = p.b.binder(Mark::Many, "p", part_ty);
         let other = p.b.binder(Mark::Many, "q", part_ty);
         let ty = p.b.pi(&[one, other], part_ty);
@@ -183,7 +183,6 @@ impl Fixture {
         let array = p.b.declare("Array", ty);
 
         let builtins = p.b.signature.builtins_mut();
-        builtins.part = Some(part);
         builtins.part_sum = Some(part_sum);
         builtins.part_half = Some(part_half);
         builtins.part_of = Some(part_of);
@@ -1532,7 +1531,7 @@ fn a_product_of_two_parts_is_one_unknown_and_the_same_product_is_the_same_one() 
 }
 
 #[test]
-fn the_functions_of_parts_compute_on_literals() {
+fn the_functions_of_parts_are_read_on_literals() {
     // `part_sum(1/3, 2/3)` is `1`, `part_half(1/2)` is `1/4`, and
     // `part_of(2/3, 3/4)` is `1/2`: a goal of literals has no unknown, and
     // its negation is one fact with no unknown.
@@ -1557,17 +1556,6 @@ fn the_functions_of_parts_compute_on_literals() {
     let out = run(&mut cx, &mut levels, 0, below, &[]);
     assert_eq!(out.problem.facts, vec![lin(0, &[])]);
     assert_eq!(strict(&out), Vec::<u32>::new());
-    // The calls themselves are the literals.
-    let literal = |cx: &Cx, term: TermId| match ok(lus_core::eval::force(cx, value(cx, term, 0))) {
-        Value::Rigid(lus_core::value::Head::Form(form), _) => match &*form {
-            lus_core::value::FormValue::Part(part) => part.to_string(),
-            _ => panic!("the form is no part"),
-        },
-        other => panic!("the call did not compute: {other:?}"),
-    };
-    assert_eq!(literal(&cx, sum), "1");
-    assert_eq!(literal(&cx, halved), "1/4");
-    assert_eq!(literal(&cx, product), "1/2");
 }
 
 #[test]

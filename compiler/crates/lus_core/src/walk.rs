@@ -7,8 +7,9 @@
 //! The walk reads the type forced:
 //!
 //! - a fact of the judgment's own form in scope settles the whole type;
-//! - a `match` that does not reduce is read branch by branch, and a branch
-//!   that is the same `match` again adds nothing;
+//! - a `match` that does not reduce is read branch by branch. Met again on
+//!   all the same terms it adds nothing, and on other terms it is read
+//!   again, as a `type` is;
 //! - an array, `[T; n]` or `Array(T, n)`, is read at `T`;
 //! - a tuple type is read field by field, each under the ones before it;
 //! - a `type` is read constructor by constructor, the fields under the
@@ -171,8 +172,9 @@ pub(crate) struct Walk<'a, R> {
     path: Vec<Name>,
     /// The formers whose fields the walk is reading, each at its parameters.
     formers: Vec<(TypeConId, Vec<Value>)>,
-    /// The `match`es whose branches the walk is reading.
-    matches: Vec<MatchId>,
+    /// The `match`es whose branches the walk is reading, each as the stuck
+    /// value it is: its scrutinee and the terms its branches close over.
+    matches: Vec<Value>,
     /// How many applications of `type`s were read so far.
     read: u32,
 }
@@ -259,7 +261,7 @@ impl<'a, R: Rules> Walk<'a, R> {
             && let Some(Elim::Match(id, env)) = spine.last()
         {
             let (id, env) = (*id, env.clone());
-            return self.branches(id, &env, next);
+            return self.branches(id, &env, &forced, next);
         }
         match &forced {
             Value::Sort(..) => Ok(R::neutral()),
@@ -289,13 +291,31 @@ impl<'a, R: Rules> Walk<'a, R> {
         }
     }
 
-    /// A `match` that does not reduce: each of its branches.
-    fn branches(&mut self, id: MatchId, env: &Env, rec: u32) -> Result<R::Answer, CoreError> {
-        if self.matches.contains(&id) {
-            return Ok(R::neutral());
+    /// A `match` that does not reduce: each of its branches. Met again on
+    /// all the same terms it is the type being read and adds nothing; on
+    /// other terms it is another type, read again up to the limit, as a
+    /// `type` is (`lang.md` 3.6).
+    fn branches(
+        &mut self,
+        id: MatchId,
+        env: &Env,
+        whole: &Value,
+        rec: u32,
+    ) -> Result<R::Answer, CoreError> {
+        for at in 0..self.matches.len() {
+            let Some(held) = self.matches.get(at).cloned() else {
+                break;
+            };
+            if self.same(&held, whole, rec)? {
+                return Ok(R::neutral());
+            }
         }
+        if self.matches.len() >= MAX_FORMERS || self.read >= MAX_FORMERS_READ {
+            return Err(CoreError::TooDeep);
+        }
+        self.read = self.read.saturating_add(1);
         let bodies = branch_bodies(self.cx, self.level(), id, env, rec)?;
-        self.matches.push(id);
+        self.matches.push(whole.clone());
         for body in bodies {
             let base = self.inner.len();
             for name in &body.under {

@@ -157,7 +157,6 @@ fn kind_parts<'v>(kind: &'v ValueKind, visit: &mut dyn FnMut(Part<'v>)) -> Optio
         | ValueKind::Nat(_)
         | ValueKind::Integer(..)
         | ValueKind::Str(_)
-        | ValueKind::Part(..)
         | ValueKind::Bytes(_)
         | ValueKind::FrozenStr(_)
         | ValueKind::ConstantAt(_)
@@ -320,9 +319,6 @@ pub enum ValueKind {
     /// The type `Array(T, n)`: the element type and the length, a `Nat`
     /// (`lang.md` 2.10).
     Array(Value, Value),
-    /// A `Part` literal in lowest terms, neither number zero, so two
-    /// literals that are one fraction are one value (`lang.md` 2.11).
-    Part(BigUint, BigUint),
     /// The type of the frame mark of the cell at that address (`lang.md`
     /// 2.10): the right to end the cell of a local.
     Frame(Value),

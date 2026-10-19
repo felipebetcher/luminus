@@ -132,6 +132,30 @@ pub extern int_inj: function (
     same: Eq(int(a), int(b)),
 ) -> Eq(a, b);
 
+// An Int at least zero is one Nat: two that are equal are of equal numbers.
+pub nonneg_inj = function (x: Nat, y: Nat, same: Eq(Int.NonNeg(x), Int.NonNeg(y))) -> Eq(x, y) {
+    cong(function (v) { magnitude(v) }, same)
+};
+
+// The same as int_inj on a type of either sign. On an unsigned type it is
+// proved: int(x) is .NonNeg(nat(x)) there, so two equal values are of equal
+// numbers, and nat_inj ends it.
+pub integer_inj = function (
+    sign: Sign,
+    width: Width,
+    a: Integer(sign, width),
+    b: Integer(sign, width),
+    same: Eq(int(a), int(b)),
+) -> Eq(a, b) {
+    match sign {
+        .Unsigned {
+            numbers = trans(trans(sym(int_nat(a)), same), int_nat(b));
+            nat_inj(nonneg_inj(numbers))
+        }
+        .Signed { int_inj(same) }
+    }
+};
+
 // The bits of an integer as a number below pow2 of its width: its value on an
 // unsigned type, and its value modulo pow2 of the width on a signed one. The
 // wrapping forms and the operations on bits speak of it, on either sign.

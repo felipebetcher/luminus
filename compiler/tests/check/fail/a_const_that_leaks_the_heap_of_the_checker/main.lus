@@ -1,0 +1,13 @@
+// `memory.checker_heap` runs in the checker and gives the `Heap` of its
+// memory (lang.md 2.15). Tokens move and are counted in what the checker
+// runs as in any code, so a `const` that does not give it back with
+// `memory.close_checker_heap` leaks it.
+// The marker is on the binding of the heap.
+
+(u64) = std.machine;
+memory = std.memory;
+
+leaks: u64 = const {
+    heap = memory.checker_heap();   //~ ERROR LUS4001
+    7
+};

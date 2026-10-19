@@ -631,18 +631,6 @@ impl<'a> Printer<'a> {
     /// shown as calls.
     fn form(&mut self, form: Form, depth: u32) {
         match form {
-            Form::Part(numerator, denominator) => {
-                let number = |id| self.store.nat(id).map(ToString::to_string);
-                match (number(numerator), number(denominator)) {
-                    (Some(numerator), Some(denominator)) if denominator == "1" => {
-                        self.out.push_str(&numerator);
-                    }
-                    (Some(numerator), Some(denominator)) => {
-                        let _ = write!(self.out, "{numerator}/{denominator}");
-                    }
-                    _ => self.out.push_str("<part>"),
-                }
-            }
             Form::Field(at, _, name) => {
                 self.term(at, Place::Head, depth);
                 let field = (self.names)(name);
@@ -758,6 +746,17 @@ impl<'a> Printer<'a> {
         }
         if let Some(inside) = self.coerced(fun, args) {
             self.term(inside, Place::Top, depth);
+            return;
+        }
+        // A part written out is shown as its literal (`lang.md` 2.11).
+        if let Some((top, bottom)) = crate::part::of_term(self.store, self.signature.builtins(), id)
+        {
+            match bottom == 1u32.into() {
+                true => self.out.push_str(&top.to_string()),
+                false => {
+                    let _ = write!(self.out, "{top}/{bottom}");
+                }
+            }
             return;
         }
         self.term(fun, Place::Head, depth);

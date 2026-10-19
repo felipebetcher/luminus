@@ -1,0 +1,86 @@
+(let
+  (tuple
+    (field_pat
+      (name Host))
+    (field_pat
+      (name puts)))
+  (path
+    (name std)
+    effects))
+(def device
+  (path
+    (name std)
+    device))
+(let
+  (tuple
+    (field_pat
+      (name Ref)))
+  (path
+    (name std)
+    memory))
+(extern environ
+  (type
+    (call
+      (name Ref)
+      (arg
+        (name u64)))))
+(def main
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (result
+      (tuple_type
+        (given host)))
+    (body
+      (block
+        (let
+          (name before)
+          (path
+            (call
+              (path
+                (name device)
+                read)
+              (arg at
+                (name environ)))
+            got))
+        (expr
+          (call
+            (path
+              (name device)
+              write)
+            (arg at
+              (name environ))
+            (arg value
+              (name before))))
+        (let
+          (name after)
+          (path
+            (call
+              (path
+                (name device)
+                read)
+              (arg at
+                (name environ)))
+            got))
+        (expr
+          (match
+            (binary ==
+              (name before)
+              (name after))
+            (branch
+              (ctor Yes)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "the register holds what was written"))))))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "the register changed"))))))))))))

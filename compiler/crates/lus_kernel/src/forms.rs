@@ -26,7 +26,7 @@ use num_bigint::BigUint;
 
 use crate::class::{self, Class4};
 use crate::conv::conv;
-use crate::eval::{self, binder_type, binders, enter, eval, fresh, leave, whnf};
+use crate::eval::{self, binder_type, binders, closed_number, enter, eval, fresh, leave, whnf};
 use crate::formation::{Judgment, Walk};
 use crate::typing::{self, Closedness, Context, Local, Position, check, type_of};
 use crate::value::{Elim, Env, FIRST_PLACEHOLDER, Made, Telescope, Value, ValueKind};
@@ -66,15 +66,10 @@ fn arguments(
     })
 }
 
-/// The part 1, the whole.
-fn whole() -> Value {
-    let one = BigUint::from(1u32);
-    Value::new(ValueKind::Part(one.clone(), one))
-}
-
 /// True when `part` is the whole, by conversion.
 fn is_whole(kernel: &mut Kernel, depth: Lvl, part: &Value) -> Result<bool, Refusal> {
-    conv(kernel, depth, part, &whole())
+    let whole = whole(kernel, Origin::CHECKER)?;
+    conv(kernel, depth, part, &whole)
 }
 
 /// `Ref(ty)`.
@@ -128,25 +123,87 @@ fn held(kernel: &mut Kernel, content: &Value) -> Result<Option<Held>, Refusal> {
     })
 }
 
-// ---- a part literal -------------------------------------------------------------
+// ---- parts ----------------------------------------------------------------------
 
-/// The value of the literal `numerator/denominator` in lowest terms, or
-/// `None` when either number is zero (`lang.md` 2.11).
-pub(crate) fn part_value(numerator: &BigUint, denominator: &BigUint) -> Option<Value> {
-    if *numerator == BigUint::ZERO || *denominator == BigUint::ZERO {
-        return None;
+/// The fraction a value of type `Part` stands for, as its top and its bottom
+/// in lowest terms, when it computes to the spelling of a part over closed
+/// numbers (`lang.md` 2.10). A part is its continued fraction: `.Whole(n)` is
+/// `n + 1` and `.Frac(w, rest)` is `w + 1/rest`, and a rest is above 1:
+/// `.Last(n)` is `n + 2` and `.More(n, rest)` is `n + 1 + 1/rest`. `None` for
+/// anything else.
+pub(crate) fn part_fraction(
+    kernel: &mut Kernel,
+    value: &Value,
+) -> Result<Option<(BigUint, BigUint)>, Refusal> {
+    let builtins = *kernel.signature.builtins();
+    let (Some(whole), Some(frac), Some(last), Some(more)) = (
+        builtins.part_whole,
+        builtins.part_frac,
+        builtins.above_last,
+        builtins.above_more,
+    ) else {
+        return Ok(None);
+    };
+    let one = BigUint::from(1u32);
+    let normal = whnf(kernel, value)?;
+    let (first, mut rest) = match normal.kind() {
+        ValueKind::Ctor(id, args) if *id == whole => match args.as_slice() {
+            [n] => {
+                return Ok(closed_number(kernel, n)?.map(|n| (n + &one, one.clone())));
+            }
+            _ => return Ok(None),
+        },
+        ValueKind::Ctor(id, args) if *id == frac => match args.as_slice() {
+            [w, rest] => match closed_number(kernel, w)? {
+                Some(w) => (w, rest.clone()),
+                None => return Ok(None),
+            },
+            _ => return Ok(None),
+        },
+        _ => return Ok(None),
+    };
+    // The terms of the rest, outermost first, and the last one.
+    let mut terms = Vec::new();
+    let last_term = loop {
+        let normal = whnf(kernel, &rest)?;
+        let (id, args) = match normal.kind() {
+            ValueKind::Ctor(id, args) => (*id, args.clone()),
+            _ => return Ok(None),
+        };
+        match args.as_slice() {
+            [n] if id == last => match closed_number(kernel, n)? {
+                Some(n) => break n + BigUint::from(2u32),
+                None => return Ok(None),
+            },
+            [n, inner] if id == more => match closed_number(kernel, n)? {
+                Some(n) => {
+                    terms.push(n + &one);
+                    rest = inner.clone();
+                }
+                None => return Ok(None),
+            },
+            _ => return Ok(None),
+        }
+    };
+    // From the inside out, `t + 1/(top/bottom)` is `(t * top + bottom) / top`.
+    let (mut top, mut bottom) = (last_term, one);
+    for term in terms.iter().rev() {
+        let next = term * &top + &bottom;
+        bottom = top;
+        top = next;
     }
-    let mut factor = numerator.clone();
-    let mut rest = denominator.clone();
-    while rest != BigUint::ZERO {
-        let next = &factor % &rest;
-        factor = rest;
-        rest = next;
+    Ok(Some((&first * &top + &bottom, top)))
+}
+
+/// The part 1, the whole: `.Whole(0)`.
+pub(crate) fn whole(kernel: &Kernel, at: Origin) -> Result<Value, Refusal> {
+    match kernel.signature.builtins().part_whole {
+        Some(whole) => Ok(Value::new(ValueKind::Ctor(
+            whole,
+            vec![Value::new(ValueKind::Nat(BigUint::ZERO))],
+        ))),
+        None => Err(kernel.refuse(at, Why::Malformed)),
     }
-    Some(Value::new(ValueKind::Part(
-        numerator / &factor,
-        denominator / &factor,
-    )))
 }
 
 // ---- a record in a cell ---------------------------------------------------------
@@ -421,7 +478,6 @@ fn occurring_in(
         | ValueKind::Nat(_)
         | ValueKind::Integer(..)
         | ValueKind::Str(_)
-        | ValueKind::Part(..)
         | ValueKind::Bytes(_)
         | ValueKind::FrozenStr(_)
         | ValueKind::ConstantAt(_)
@@ -966,19 +1022,6 @@ pub(crate) fn type_of_form(
     };
     let builtins = *kernel.signature.builtins();
     match form {
-        Form::Part(numerator, denominator) => {
-            let store = kernel.store;
-            let (Some(numerator), Some(denominator)) =
-                (store.nat(numerator), store.nat(denominator))
-            else {
-                return Err(kernel.refuse(at, Why::Malformed));
-            };
-            if part_value(numerator, denominator).is_none() {
-                return Err(kernel.refuse(at, Why::Malformed));
-            }
-            let part = named(kernel, builtins.part, at)?;
-            Ok(Value::new(ValueKind::Global(part, Vec::new())))
-        }
         Form::Frame(cell) => {
             let ty = type_of(kernel, &cx.erased(), cell)?;
             if arguments(kernel, &ty, builtins.ref_type, 1)?.is_none() {
@@ -1241,7 +1284,12 @@ fn check_cell(
         ref_to(kernel, ty.clone(), at)?,
         access_to(
             kernel,
-            [ty.clone(), cell.clone(), uninit(kernel, &ty, at)?, whole()],
+            [
+                ty.clone(),
+                cell.clone(),
+                uninit(kernel, &ty, at)?,
+                whole(kernel, at)?,
+            ],
             at,
         )?,
         Value::new(ValueKind::Frame(cell.clone())),

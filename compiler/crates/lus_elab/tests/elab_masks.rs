@@ -10,9 +10,10 @@ mod elab_lib;
 use lus_diag::text::render_text;
 use lus_elab::{passes, top};
 
-/// The prelude: the numbers and a type with one value.
+/// The prelude: the numbers, a type with one value and `NoMask`.
 const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
-     pub Unit = 0 type { pub Unit };\n";
+     pub Unit = 0 type { pub Unit };\n\
+     pub extern NoMask: function (S: Type) -> 0 Type;\n";
 
 /// The machine: `u64`.
 const MACHINE: &str = crate::machine!();
@@ -49,12 +50,15 @@ const INVARIANT: &str = "pub extern ThreadId: 0 Type;\n\
 const THREADS: &str = "(u64) = std.machine;\n\
      pub extern spawn: function (S: Type, state: S) -> u64;\n";
 
-/// `make`, which keeps a part of the tokens in scope.
-const TRADE: &str = "(Token) = std.invariant;\n\
+/// `Trade`, and `make`, which keeps a part of the tokens in scope.
+const TRADE: &str = "(Nat) = std.prelude;\n\
+     (Token) = std.invariant;\n\
+     pub extern Trade: function (Give: tracked Type, Get: tracked Type, bound: Nat = .Zero)\n\
+     \x20   -> tracked Type;\n\
      pub extern make: tracked function (Kept: tracked Type, token: Token) -> (token: Token);\n";
 
 /// The names of the library a test writes bare.
-const NAMES: &str = "(Nat) = std.prelude;\n\
+const NAMES: &str = "(Nat, Unit, NoMask) = std.prelude;\n\
      (u64) = std.machine;\n\
      (Host) = std.effects;\n\
      (ThreadId, first, Name, Kind, Token, RootMask, Mask, Above, Opened, take_mask, give_mask,\n\
@@ -376,4 +380,67 @@ fn a_lambda_of_main_does_not_leave_a_root() {
          \x20   };\n\
          };\n",
     );
+}
+
+// ---- a hole of `NoMask` -----------------------------------------------------
+
+#[test]
+fn a_hole_of_no_mask_over_a_mask_is_refused() {
+    let shown = stored(
+        "wrong = function (t: ThreadId) -> NoMask(Mask(t, .Succ(.Zero))) {\n\
+         \x20   _\n\
+         };\n",
+    );
+    assert!(shown.contains("`Mask(t, 1)` is a mask"), "{shown}");
+}
+
+#[test]
+fn a_hole_of_no_mask_over_a_tuple_that_holds_an_above_is_refused_with_its_path() {
+    let shown = stored(
+        "wrong = function (t: ThreadId) -> NoMask((a: u64, m: Above(t, .Succ(.Zero)))) {\n\
+         \x20   _\n\
+         };\n",
+    );
+    assert!(shown.contains("Above(t, 1)"), "{shown}");
+    assert!(shown.contains("path: m"), "{shown}");
+}
+
+#[test]
+fn a_hole_of_no_mask_over_a_function_type_is_decided() {
+    // The binders and the result of a function are where a mask stands.
+    accepted(
+        "fine = function (t: ThreadId)\n\
+         \x20   -> NoMask(tracked function (m: Mask(t, .Succ(.Zero))) -> (m)) {\n\
+         \x20   _\n\
+         };\n",
+    );
+}
+
+#[test]
+fn a_hole_of_no_mask_over_a_trade_is_decided() {
+    // `Give` and `Get` are the binder and the result of the step.
+    accepted(
+        "fine = function (t: ThreadId) -> NoMask(trade.Trade(Mask(t, .Succ(.Zero)), Unit)) {\n\
+         \x20   _\n\
+         };\n",
+    );
+}
+
+#[test]
+fn a_hole_of_no_mask_over_a_type_variable_reads_the_fact_in_scope() {
+    accepted(
+        "fine = function (S: Type, plain: NoMask(S)) -> NoMask((a: u64, s: S)) {\n\
+         \x20   _\n\
+         };\n",
+    );
+}
+
+#[test]
+fn a_hole_of_no_mask_over_a_type_variable_with_no_fact_is_refused() {
+    let shown = stored(
+        "wrong = function (S: Type) -> NoMask(S) {\n\
+         \x20   _\n\
+         };\n",
+    );
+    assert!(shown.contains("a fact `NoMask(S)`"), "{shown}");
 }

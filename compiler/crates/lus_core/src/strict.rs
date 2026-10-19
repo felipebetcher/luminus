@@ -1116,6 +1116,9 @@ impl<'c, 's> Run<'c, 's> {
         if let Some(op) = self.memory_op(id) {
             return self.run_memory(op, id, args);
         }
+        if let Some(value) = self.checker_heap(id)? {
+            return Ok(Next::Done(value));
+        }
         if self.has_rule(id) {
             // A rule reads the literals it computes on and never a proof
             // among the arguments, so an erased argument is not made for it:

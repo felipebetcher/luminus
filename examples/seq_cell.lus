@@ -1,0 +1,133 @@
+// seq_cell.lus
+// One sequential cell, and each instruction on it once.
+//
+// A sequential cell is an atomic cell whose every access is at .Sequential, so
+// it has one state with no rule: what its last write wrote (lang.md 4.10).
+// `seq_share` makes a local such a cell, and `seq_unshare` gives the access
+// back. Each instruction between them is the one of the target at seq_cst
+// (lang.md section 5), and its type says what the cell holds after it. So the
+// checker follows the state through every step, and the type of `settle` says
+// what the last load gives.
+//
+// One thread holds the cell here, so no invariant is needed: the SeqCell stays
+// in scope. Each instruction takes a view the thread has seen and gives the
+// Seen of the cell under the view after it; `at_elim` takes it out again
+// (lang.md 4.10). Threads that share such a cell hold its SeqCell in the
+// content of an invariant instead.
+//
+// The program exits with what the last load gives, which it proves is 10.
+
+(Host, puts, exit) = std.effects;
+(Ref, Part) = std.memory;
+(Name) = std.ghost;
+(ThreadId, Mask) = std.invariant;
+(SeqCell, Seen) = std.atomic;
+atomic = std.atomic;
+invariant = std.invariant;
+
+// A cell that holds 9 gets 3 added and 2 taken, and is loaded: the load gives
+// 10. Each step is one instruction, and its type gives what the cell holds
+// after it.
+settle = function (
+    at: Ref(u64),
+    id: Name,
+    value: 0 u64,
+    nine: Eq(nat(value), 9),
+    part: Part,
+    thread: ThreadId,
+    bound: Nat,
+    cell: SeqCell(at, id, value),
+    seen: Seen(at, id, part),
+    mask: Mask(thread, bound),
+) -> (got: u64, ten: Eq(nat(got), 10), last: 0 u64, cell: SeqCell(at, id, last), seen, mask) {
+    (saw = seen_0) = atomic.in_none();
+    (new = twelve, added = grew, seen = lent_1, saw = here_1) = atomic.seq_fetch_add(
+        at,
+        by = 3,
+        saw = seen_0,
+    );
+    atomic.at_elim(saw = here_1, kept = lent_1);
+
+    (saw = seen_1) = atomic.in_none();
+    (new = left, taken = shrank, seen = lent_2, saw = here_2) = atomic.seq_fetch_sub(
+        at,
+        by = 2,
+        saw = seen_1,
+    );
+    atomic.at_elim(saw = here_2, kept = lent_2);
+
+    (saw = seen_2) = atomic.in_none();
+    (got = loaded, same = read, seen = lent_3, saw = here_3) = atomic.seq_load(
+        at,
+        saw = seen_2,
+    );
+    atomic.at_elim(saw = here_3, kept = lent_3);
+    (got = loaded, last = left)
+};
+
+main = function (host: Host) -> (host) {
+    counter: u64 = 0;
+    invariant.take_mask(bound = 1);
+    // The whole access to `counter` goes into the cell.
+    atomic.seq_share(at = counter.ref);
+
+    (saw = seen_0) = atomic.in_none();
+    (seen = lent_1, saw = here_1) = atomic.seq_store(at = counter.ref, value = 5, saw = seen_0);
+    atomic.at_elim(saw = here_1, kept = lent_1);
+
+    // The cell holds 5, so this one swaps. Which state a compare and exchange
+    // leaves hangs on what it found, so the match on `ok` says it: `.No` is
+    // never, since what it found is 5.
+    (saw = seen_1) = atomic.in_none();
+    (found = first, ok = swapped_first, same = found_first, seen = lent_2, saw = here_2) =
+        atomic.seq_compare_exchange(at = counter.ref, expected = 5, desired = 9, saw = seen_1);
+    atomic.at_elim(saw = here_2, kept = lent_2);
+    nine: Eq(
+        atomic.swapped(value = 5, desired = 9, ok = swapped_first, expected = 5, found = first),
+        9,
+    ) = match swapped_first {
+        .Yes {
+            puts(text = "5 is swapped for 9");
+            .Refl
+        }
+        .No(refutation = not) { match not(found_first) { } }
+    };
+
+    // The cell holds 9, so this one does not: `.Yes` would make 9 equal to 5.
+    (saw = seen_2) = atomic.in_none();
+    (found = second, ok = swapped_second, same = found_second, seen = lent_3, saw = here_3) =
+        atomic.seq_compare_exchange(at = counter.ref, expected = 5, desired = 1, saw = seen_2);
+    atomic.at_elim(saw = here_3, kept = lent_3);
+    still: Eq(
+        atomic.swapped(
+            value = atomic.swapped(
+                value = 5,
+                desired = 9,
+                ok = swapped_first,
+                expected = 5,
+                found = first,
+            ),
+            desired = 1,
+            ok = swapped_second,
+            expected = 5,
+            found = second,
+        ),
+        9,
+    ) = match swapped_second {
+        .Yes(proof = equal) {
+            never: Empty = _;
+            match never { }
+        }
+        .No {
+            puts(text = "9 is not 5, and stays");
+            .Refl
+        }
+    };
+
+    (got) = settle(at = counter.ref);
+
+    // The whole Seen is back, so the access to `counter` is too.
+    atomic.seq_unshare(at = counter.ref);
+    invariant.give_mask();
+    exit(status = got);
+};

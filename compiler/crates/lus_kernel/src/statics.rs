@@ -5,10 +5,10 @@
 //! holds, and its access is whole and says that content. The access is a
 //! token `main` holds (`held`).
 
+use lus_core::ids::Origin;
 use lus_core::ids::{GlobalId, Lvl, TermId};
 use lus_core::signature::GlobalKind;
 use lus_core::term::Term;
-use num_bigint::BigUint;
 
 use crate::conv::conv;
 use crate::eval::{eval, whnf};
@@ -150,7 +150,7 @@ pub(crate) fn check_cell(kernel: &mut Kernel, id: GlobalId) -> Result<Vec<TermId
         }
         let value = eval(kernel, &Env::new(), cell.value)?;
         let content = Value::new(ValueKind::Ctor(init, vec![held.clone(), value]));
-        let whole = Value::new(ValueKind::Part(BigUint::from(1u32), BigUint::from(1u32)));
+        let whole = crate::forms::whole(kernel, Origin::CHECKER)?;
         let at = Value::new(ValueKind::Global(id, Vec::new()));
         let expected = Value::new(ValueKind::Global(
             access,

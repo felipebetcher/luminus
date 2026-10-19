@@ -174,9 +174,6 @@ pub enum Term {
 /// (rule 6 of `lang.md` 1.3).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Form {
-    /// `m/n` where a `Part` is expected: the numerator and the denominator,
-    /// neither of them zero. `1` is `1/1` (`lang.md` 2.11).
-    Part(NatId, NatId),
     /// The cell of a local with an address, of that type. It stands as the
     /// value of a `Let`, whose body is the scope of the cell, and gives the
     /// tuple of [`CELL_AT`], [`CELL_ACCESS`] and [`CELL_FRAME`]: the

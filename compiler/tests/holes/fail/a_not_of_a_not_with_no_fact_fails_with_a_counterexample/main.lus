@@ -1,0 +1,8 @@
+// `Not(Not(Le(a, 3)))` is the goal `Empty` under the hypothesis `Not(Le(a,
+// 3))` (lang.md 3.1). Nothing else is in scope, so it fails with the numbers
+// that satisfy the hypothesis, and not as a goal that is not read.
+// The marker is on the hole.
+
+g = function (a: Nat) -> Not(Not(Le(a, 3))) {
+    _   //~ ERROR LUS3001
+};

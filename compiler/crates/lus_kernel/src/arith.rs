@@ -2,8 +2,7 @@
 //! is translated into a problem of 3.1 by the kernel's own translation, and
 //! its certificate is run on the negation of the goal by the kernel's own
 //! checker of certificates; the goal `Empty` has no negation, and its
-//! certificate is run on the hypotheses alone. A `Lex` case owes what it
-//! says (2.8), a `NoSize` goal holds by the judgment of 3.3, a `Splits`
+//! certificate is run on the hypotheses alone. A `NoSize` goal holds by the judgment of 3.3, a `Splits`
 //! goal by the judgment of 3.7 and an `Objective` goal by the judgment of
 //! 3.8, and a goal on `depth` is one goal for each bound its type reaches
 //! (3.6).
@@ -20,7 +19,7 @@ use lus_core::arith::problem;
 use lus_core::arith::rational::Rational;
 use lus_core::ids::{DecidedId, GlobalId, Lvl, Origin, TermId};
 use lus_core::integer::Sign;
-use lus_core::store::{Evidence, LexCase};
+use lus_core::store::Evidence;
 
 use crate::reading::{Differs, From, Statement};
 use lus_decide::omega::{Decision, decide};
@@ -71,8 +70,8 @@ pub fn check_evidence_at(
 
 /// `evidence` for a hole of the closed `goal` that read `hypotheses`, with
 /// each certificate in it given the problem the kernel reads where that
-/// certificate is checked: the goal itself, or what a case of `Lex` or of a
-/// depth owes (`lang.md` 3.1). The checker writes its own reading beside
+/// certificate is checked: the goal itself, or what a case of a depth owes
+/// (`lang.md` 3.1). The checker writes its own reading beside
 /// each certificate; a test that builds evidence by hand writes this one.
 /// A certificate that came with a problem keeps it, and so does one the
 /// walk does not reach, past a refusal.
@@ -124,16 +123,6 @@ fn filled(
             }
             Evidence::Refuted(found)
         }
-        Evidence::Lex(case) => Evidence::Lex(Box::new(match *case {
-            LexCase::First(first) => LexCase::First(filled(first, readings)),
-            LexCase::Second { same, smaller } => {
-                let same = filled(same, readings);
-                LexCase::Second {
-                    same,
-                    smaller: filled(smaller, readings),
-                }
-            }
-        })),
         Evidence::Depth(cases) => Evidence::Depth(
             cases
                 .into_iter()
@@ -363,13 +352,19 @@ fn open_goal(
     let mut conclusion = goal.clone();
     let mut given = Some(args).filter(|args| !args.is_empty());
     let builtins = kernel.signature.builtins();
-    let orders = [builtins.int_le, builtins.int_lt];
+    let orders = [
+        builtins.int_le,
+        builtins.int_lt,
+        builtins.part_le,
+        builtins.part_lt,
+    ];
     loop {
         if given.is_none() && is_not(kernel, &conclusion) {
             break;
         }
-        // An order of `Int` is a function with a body, and it is a goal
-        // where its call stands (`lang.md` 3.1): it is not unfolded.
+        // An order of `Int` or of `Part` is a function with a body, and it
+        // is a goal where its call stands (`lang.md` 3.1): it is not
+        // unfolded.
         let normal = whnf_to(kernel, &conclusion, &orders)?;
         let ValueKind::Pi(telescope, closure, _) = normal.kind() else {
             if given.is_some() {
@@ -456,8 +451,8 @@ fn is_empty(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
 
 /// The `P` of a goal `Not(P)`: of a call of `Not` as it is written, and of
 /// what computes to a function type from `P` to a type with no constructor.
-/// An order of `Int` is a goal where its call stands and is not computed
-/// (`lang.md` 3.1).
+/// An order of `Int` or of `Part` is a goal where its call stands and is not
+/// computed (`lang.md` 3.1).
 fn premise(kernel: &mut Kernel, goal: &Value) -> Result<Option<Value>, Refusal> {
     if is_not(kernel, goal)
         && let ValueKind::Global(_, spine) = goal.kind()
@@ -467,7 +462,13 @@ fn premise(kernel: &mut Kernel, goal: &Value) -> Result<Option<Value>, Refusal> 
         return Ok(Some(inner.clone()));
     }
     let builtins = *kernel.signature.builtins();
-    let normal = whnf_to(kernel, goal, &[builtins.int_le, builtins.int_lt])?;
+    let orders = [
+        builtins.int_le,
+        builtins.int_lt,
+        builtins.part_le,
+        builtins.part_lt,
+    ];
+    let normal = whnf_to(kernel, goal, &orders)?;
     negation(kernel, &normal)
 }
 
@@ -521,7 +522,6 @@ fn prove_goal(
                 Checked::TooDeep => Err(kernel.refuse(scope.at, Why::Limit)),
             }
         }
-        Evidence::Lex(case) => prove_lex(kernel, scope, goal, case),
         Evidence::NoSize => {
             let Some(of) = size::no_size_of(kernel, goal)? else {
                 return Err(refused);
@@ -553,6 +553,9 @@ fn prove_goal(
                 Err(refused)
             }
         }
+        // `NoMask` (`lang.md` 4.8) is not checked here yet, so its evidence
+        // proves nothing.
+        Evidence::NoMask => Err(refused),
         Evidence::Depth(cases) => prove_depth(kernel, scope, goal, cases),
         // A `Kept` goal is its own evidence too: the part, the type and the
         // bytes are read again (`lang.md` 3.5).
@@ -640,52 +643,6 @@ fn prove_depth(
         prove(kernel, &under, &owed, case)?;
     }
     Ok(())
-}
-
-/// A `Lex(A, B, less_a, less_b, small, big)` goal: `lex_first` owes
-/// `less_a(small.first, big.first)`, and `lex_second` owes
-/// `Eq(A, small.first, big.first)` and `less_b(small.second, big.second)`
-/// (`lang.md` 2.8). What a case owes may be a `Lex` again.
-fn prove_lex(
-    kernel: &mut Kernel,
-    scope: &Scope,
-    goal: &Value,
-    case: &LexCase,
-) -> Result<(), Refusal> {
-    let at = scope.at;
-    let builtins = *kernel.signature.builtins();
-    let goal = whnf(kernel, goal)?;
-    let args = match goal.kind() {
-        ValueKind::TypeCon(id, args) if Some(*id) == builtins.lex => args.clone(),
-        _ => return Err(kernel.refuse(at, Why::Evidence)),
-    };
-    let [a, _, less_a, less_b, small, big] = args.as_slice() else {
-        return Err(kernel.refuse(at, Why::Evidence));
-    };
-    let small = whnf(kernel, small)?;
-    let big = whnf(kernel, big)?;
-    let small_first = eval::project(kernel, &small, 0, at)?;
-    let big_first = eval::project(kernel, &big, 0, at)?;
-    match case {
-        LexCase::First(evidence) => {
-            let owed = eval::apply(kernel, less_a, vec![small_first, big_first], at)?;
-            prove(kernel, scope, &owed, evidence)
-        }
-        LexCase::Second { same, smaller } => {
-            let Some(eq) = builtins.eq else {
-                return Err(kernel.refuse(at, Why::Evidence));
-            };
-            let equal = Value::new(ValueKind::TypeCon(
-                eq,
-                vec![a.clone(), small_first, big_first],
-            ));
-            prove(kernel, scope, &equal, same)?;
-            let small_second = eval::project(kernel, &small, 1, at)?;
-            let big_second = eval::project(kernel, &big, 1, at)?;
-            let owed = eval::apply(kernel, less_b, vec![small_second, big_second], at)?;
-            prove(kernel, scope, &owed, smaller)
-        }
-    }
 }
 
 // ---- linear terms -----------------------------------------------------------------
@@ -1450,7 +1407,16 @@ fn read_proposition(kernel: &mut Kernel, ty: &Value) -> Result<Option<Prop>, Ref
             Some(prop) => Some(Prop::Not(Box::new(prop))),
         });
     }
-    let normal = whnf_to(kernel, ty, &[builtins.int_le, builtins.int_lt])?;
+    let normal = whnf_to(
+        kernel,
+        ty,
+        &[
+            builtins.int_le,
+            builtins.int_lt,
+            builtins.part_le,
+            builtins.part_lt,
+        ],
+    )?;
     let prop = match normal.kind() {
         ValueKind::Global(id, spine)
             if Some(*id) == builtins.int_le || Some(*id) == builtins.int_lt =>
@@ -1481,8 +1447,8 @@ fn read_proposition(kernel: &mut Kernel, ty: &Value) -> Result<Option<Prop>, Ref
                     ValueKind::TypeCon(int, _) if Some(*int) == builtins.int => {
                         Some(Prop::IntEq(a.clone(), b.clone()))
                     }
-                    ValueKind::Global(part, spine)
-                        if Some(*part) == builtins.part && spine.is_empty() =>
+                    ValueKind::TypeCon(part, args)
+                        if Some(*part) == builtins.part && args.is_empty() =>
                     {
                         Some(Prop::PartEq(a.clone(), b.clone()))
                     }
@@ -1491,7 +1457,8 @@ fn read_proposition(kernel: &mut Kernel, ty: &Value) -> Result<Option<Prop>, Ref
             }
             _ => None,
         },
-        // The orders of parts are declared with no body (`lang.md` 2.10).
+        // The orders of parts are read where their call stands, before it
+        // unfolds to its cross products (`lang.md` 3.1).
         ValueKind::Global(id, spine)
             if Some(*id) == builtins.part_le || Some(*id) == builtins.part_lt =>
         {
@@ -1716,38 +1683,40 @@ impl Translation {
 
     fn read_part(&mut self, kernel: &mut Kernel, value: &Value) -> Result<Frac, Refusal> {
         let builtins = *kernel.signature.builtins();
-        // The functions over parts have no body, so a call of one stays as
-        // it is written unless its arguments are literals, and then it is
-        // the literal they compute to.
-        let normal = whnf(kernel, value)?;
-        match normal.kind() {
-            ValueKind::Part(top, bottom) => {
-                if let Some(literal) = literal(top, bottom) {
-                    return Ok(Frac::constant(literal));
+        // A part that computes to a spelling over closed numbers is that
+        // fraction (`lang.md` 2.10).
+        if let Some((top, bottom)) = crate::forms::part_fraction(kernel, value)?
+            && let Some(literal) = literal(&top, &bottom)
+        {
+            return Ok(Frac::constant(literal));
+        }
+        // The functions over parts are read where their call stands, before
+        // they unfold.
+        let normal = whnf_to(
+            kernel,
+            value,
+            &[builtins.part_sum, builtins.part_half, builtins.part_of],
+        )?;
+        if let ValueKind::Global(id, spine) = normal.kind()
+            && let [Elim::App(args)] = spine.as_slice()
+        {
+            let id = Some(*id);
+            match args.as_slice() {
+                [p, q] if id == builtins.part_sum => {
+                    let p = self.part(kernel, p)?;
+                    let q = self.part(kernel, q)?;
+                    return Ok(p.plus(&q));
                 }
-            }
-            ValueKind::Global(id, spine) => {
-                if let [Elim::App(args)] = spine.as_slice() {
-                    let id = Some(*id);
-                    match args.as_slice() {
-                        [p, q] if id == builtins.part_sum => {
-                            let p = self.part(kernel, p)?;
-                            let q = self.part(kernel, q)?;
-                            return Ok(p.plus(&q));
-                        }
-                        [of] if id == builtins.part_half => {
-                            let of = self.part(kernel, of)?;
-                            let half = Ratio::lowest(BigInt::from(1u32), BigInt::from(2u32));
-                            return Ok(of.times(&half));
-                        }
-                        [outer, inner] if id == builtins.part_of => {
-                            return self.product(kernel, outer, inner);
-                        }
-                        _ => {}
-                    }
+                [of] if id == builtins.part_half => {
+                    let of = self.part(kernel, of)?;
+                    let half = Ratio::lowest(BigInt::from(1u32), BigInt::from(2u32));
+                    return Ok(of.times(&half));
                 }
+                [outer, inner] if id == builtins.part_of => {
+                    return self.product(kernel, outer, inner);
+                }
+                _ => {}
             }
-            _ => {}
         }
         for (number, kind) in self.kinds.iter().enumerate() {
             if let Kind::Part(earlier) = kind
@@ -1770,18 +1739,18 @@ impl Translation {
         outer: &Value,
         inner: &Value,
     ) -> Result<Frac, Refusal> {
-        let left = whnf(kernel, outer)?;
-        if let ValueKind::Part(top, bottom) = left.kind()
-            && let Some(by) = literal(top, bottom)
+        if let Some((top, bottom)) = crate::forms::part_fraction(kernel, outer)?
+            && let Some(by) = literal(&top, &bottom)
         {
             return Ok(self.part(kernel, inner)?.times(&by));
         }
-        let right = whnf(kernel, inner)?;
-        if let ValueKind::Part(top, bottom) = right.kind()
-            && let Some(by) = literal(top, bottom)
+        if let Some((top, bottom)) = crate::forms::part_fraction(kernel, inner)?
+            && let Some(by) = literal(&top, &bottom)
         {
             return Ok(self.part(kernel, outer)?.times(&by));
         }
+        let left = whnf(kernel, outer)?;
+        let right = whnf(kernel, inner)?;
         for (number, kind) in self.kinds.iter().enumerate() {
             if let Kind::Product(first, second) = kind
                 && crate::conv::conv(kernel, self.depth, first, &left)?

@@ -16,6 +16,7 @@ std/prelude.lus
   NoSize: not erased
   Splits: not erased
   Objective: not erased
+  NoMask: not erased
   Nat: erased
   add: erased
   sub: erased
@@ -147,6 +148,8 @@ std/machine.lus
   int_bound_high: erased
   nat_inj: erased
   int_inj: erased
+  nonneg_inj: erased
+  integer_inj: erased
   pattern: erased
   Arith: erased
   nat_op: erased

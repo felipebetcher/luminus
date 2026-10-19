@@ -273,8 +273,7 @@ impl Rename {
         // and each part is then written again under the binders of the
         // solution.
         let written = match form {
-            FormValue::Part(_)
-            | FormValue::Bytes(_)
+            FormValue::Bytes(_)
             | FormValue::Frozen(_)
             | FormValue::ConstantRef(_)
             | FormValue::ConstantFrozen(_) => {

@@ -118,6 +118,27 @@ impl Run<'_, '_> {
         Ok(Value::Tuple(ty, Args::from(vec![at, access, frame])))
     }
 
+    /// What a call of `checker_heap` or `close_checker_heap` gives (`lang.md`
+    /// 2.15, 4.2): the `Heap` of the checker's memory, a token and so a
+    /// symbol, and `Unit` for the second, which takes it back. `None` for any
+    /// other global.
+    pub(super) fn checker_heap(&mut self, id: GlobalId) -> Result<Option<Value>, Stop> {
+        let builtins = *self.cx.signature().builtins();
+        if builtins.checker_heap == Some(id) {
+            self.step()?;
+            let (_, heap) = self.symbol()?;
+            return Ok(Some(heap));
+        }
+        if builtins.close_checker_heap != Some(id) {
+            return Ok(None);
+        }
+        let unit = builtins.unit.ok_or(CoreError::Malformed)?;
+        let decl = self.cx.signature().type_con(unit).ok_or(CoreError::BadId)?;
+        let ctor = *decl.ctors.first().ok_or(CoreError::Malformed)?;
+        self.step()?;
+        Ok(Some(Value::Ctor(ctor, Args::from(Vec::new()))))
+    }
+
     /// The function of a read or a write a global is, if it is one.
     pub(super) fn memory_op(&self, id: GlobalId) -> Option<Op> {
         let b = self.cx.signature().builtins();

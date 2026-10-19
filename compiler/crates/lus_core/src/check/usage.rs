@@ -81,7 +81,8 @@ use crate::term::{BranchData, FixData, FixKind, Form, MatchData, PiClass};
 use crate::term::{Range, Term, Written};
 use crate::value::{Elim, Env, Head, Value};
 
-/// The three errors that only mean "this definition is erased" (`lang.md` 1.2).
+/// The three errors of a use that only an erased definition could make
+/// (`lang.md` 1.2).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum ErasedKind {
     /// A runtime `match` on an erased value outside rule 5 of `lang.md`
@@ -94,21 +95,18 @@ pub enum ErasedKind {
     ErasedPath,
 }
 
-/// One thing the pass refuses, with whether it is a reason for the definition
-/// to be erased instead.
+/// One thing the pass refuses, with whether it is of an erased kind.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct UsageError {
     /// What is refused.
     pub error: CheckError,
-    /// Which erased kind it is, or `None` when it is an error whatever the
-    /// definition turns out to be.
+    /// Which erased kind it is, or `None` for any other error.
     pub kind: Option<ErasedKind>,
 }
 
 impl UsageError {
     /// The name this error is about when it is a mention of an erased
-    /// definition, which is the next link of the chain that says why that
-    /// definition is erased (`lang.md` 1.2).
+    /// definition, whose cause the error shows (`lang.md` 1.2).
     pub fn erased_definition(&self) -> Option<GlobalId> {
         if self.kind != Some(ErasedKind::ErasedDefinition) {
             return None;
@@ -340,6 +338,10 @@ struct Walk<'a> {
     /// A function reads its kind and the class of its result off it;
     /// [`Walk::count`] takes it, so it speaks of that one term only.
     expected: Option<Value>,
+    /// Whether the term counted next stands where a function gives a result
+    /// of class `0`: the body runs, and the value it ends in is erased
+    /// (`lang.md` 1.2). A `Let` and a `match` pass it to their tails.
+    result_erased: bool,
     /// Whether the walk stands at the frame mark an `End` takes: the one
     /// place where the frame mark of a cell is used (`lang.md` 2.10).
     ending: bool,
@@ -366,6 +368,7 @@ impl<'a> Walk<'a> {
             loops: Vec::new(),
             tracked: false,
             expected: None,
+            result_erased: false,
             ending: false,
             seen: Seen::default(),
             in_main: false,
@@ -528,6 +531,15 @@ impl<'a> Walk<'a> {
         }
         let next = rec.saturating_add(1);
         let node = self.cx.store().term(term).ok_or(CoreError::BadId)?;
+        let tail = match node {
+            Term::Let(_) | Term::Match(_) => self.result_erased,
+            _ => std::mem::take(&mut self.result_erased),
+        };
+        // A path given as a result of class `0` is only mentioned.
+        let scale = match node {
+            Term::Var(_) | Term::Proj(..) if tail => Class::Zero,
+            _ => scale,
+        };
         // A lambda for a tracked function type counts its tokens wherever it
         // stands: its type is of class `0`, so it is given in an erased
         // position, and what it mentions from outside is erased there
@@ -569,6 +581,7 @@ impl<'a> Walk<'a> {
                     false => at,
                 };
                 self.position_at(written, at, Reads::Computed, next)?;
+                self.computed(written, next)?;
                 self.count(value, scale, next)
             }
             Term::Var(_) | Term::Proj(_, _, _) => {
@@ -640,11 +653,9 @@ impl<'a> Walk<'a> {
         let before = self.errors.len();
         match form {
             // A literal holds nothing.
-            Form::Part(..)
-            | Form::Bytes(_)
-            | Form::Frozen(_)
-            | Form::ConstantRef(_)
-            | Form::ConstantFrozen(_) => return Ok(()),
+            Form::Bytes(_) | Form::Frozen(_) | Form::ConstantRef(_) | Form::ConstantFrozen(_) => {
+                return Ok(());
+            }
             // The value of a key or of a local constant is chosen in each
             // copy: it is mentioned, and nothing of it runs (`lang.md` 2.15).
             Form::Frame(_) | Form::ValueRef(_) | Form::ValueFrozen(_) => {
@@ -851,6 +862,19 @@ impl<'a> Walk<'a> {
             });
         }
         Ok(())
+    }
+
+    /// The term a `const` computes, counted as code: the checker runs it,
+    /// and tokens move and are counted there as anywhere (`lang.md` 2.15),
+    /// so a token it makes and leaves, a `Heap` of the checker's memory not
+    /// given back, is the error of `lang.md` 1.1 at its binding. It is
+    /// closed, so what it mentions of the scope is only mentioned.
+    fn computed(&mut self, written: TermId, rec: u32) -> Result<(), CoreError> {
+        let here = self.slots.len();
+        let saved = self.take_trees(here);
+        let counted = self.count(written, Class::One, rec);
+        self.put_trees(saved);
+        counted.map(|_| ())
     }
 
     // ---- paths -------------------------------------------------------------
@@ -1333,6 +1357,15 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
+    /// Whether a value is a call of a tracked function, whose result is held
+    /// as a value held `tracked` is (`lang.md` 1.2).
+    fn gives_of_a_tracked_call(&mut self, value: TermId, rec: u32) -> Result<bool, CoreError> {
+        match self.cx.store().term(value).ok_or(CoreError::BadId)? {
+            Term::App(fun, _) => self.moves_tokens(fun, rec),
+            _ => Ok(false),
+        }
+    }
+
     /// Whether a callee is a value of a tracked function type.
     fn moves_tokens(&mut self, fun: TermId, rec: u32) -> Result<bool, CoreError> {
         let ty = type_of_at(self.cx, self.levels, &mut self.locals, fun, rec)?;
@@ -1446,11 +1479,19 @@ impl<'a> Walk<'a> {
         scale: Class,
         rec: u32,
     ) -> Result<Flow, CoreError> {
+        let tail = std::mem::take(&mut self.result_erased);
         let data = self.cx.store().let_data(id).ok_or(CoreError::BadId)?;
         self.erased_position_at(data.ty, origin, rec)?;
         let env = self.locals.env().clone();
         let ty = eval_at(self.cx, &env, data.ty, rec)?;
         let class = self.held(data.written, &ty)?;
+        // The result of a tracked function is held as a value held `tracked`
+        // is: a field of it declared `*` is held at `0` (`lang.md` 1.2).
+        let tracked_call = self.gives_of_a_tracked_call(data.value, rec)?;
+        let class = match tracked_call {
+            true => held_in(Class::Tracked, class),
+            false => class,
+        };
         // A value that is a call that is no term gives a new value: the
         // binding has no definition (rule 6 of `lang.md` 1.3).
         let new = binds_a_new_value(self.cx, &self.locals, data.value, rec)?;
@@ -1488,6 +1529,11 @@ impl<'a> Walk<'a> {
                 true => (Class::Tracked, class),
                 false => (Class::One, class),
             },
+            // A call of a tracked function moves the tokens it is given,
+            // whatever the class its result is held at.
+            (false, false) if tracked_call && data.written == Written::None => {
+                (Class::Tracked, class)
+            }
             (false, false) => match class {
                 Class::Zero | Class::Tracked => (class, class),
                 Class::One | Class::Many => (Class::One, class),
@@ -1520,6 +1566,7 @@ impl<'a> Walk<'a> {
         );
         let outside = self.in_main;
         self.in_main = outside || binds_root;
+        self.result_erased = tail;
         let flow = self.count(data.body, scale, rec)?;
         // A binding the rest of the block never reaches is dropped in a body
         // control never gets past, which `lang.md` 2.6 excuses.
@@ -1922,6 +1969,7 @@ impl<'a> Walk<'a> {
             self.see_function(body, here, (result.as_ref(), origin), rec)?;
         }
         let position = self.result_position(result.as_ref())?;
+        self.result_erased = self.erased_result(result.as_ref())?;
         let flow = match &result {
             Some(result) => self.count_as(body, position, result, rec)?,
             None => self.count(body, position, rec)?,
@@ -2130,6 +2178,17 @@ impl<'a> Walk<'a> {
                 Class::Zero | Class::One | Class::Many => Class::One,
             },
         )
+    }
+
+    /// Whether a function that runs gives a result of class `0`: its body
+    /// runs, and the value it ends in is erased (`lang.md` 1.2).
+    fn erased_result(&self, result: Option<&Value>) -> Result<bool, CoreError> {
+        match result {
+            Some(result) if !self.tracked => {
+                Ok(class_at(self.cx, &self.locals, Written::None, result)? == Class::Zero)
+            }
+            _ => Ok(false),
+        }
     }
 
     /// A tracked function ends (`lang.md` 2.8): an `unbounded` loop in what
@@ -2382,6 +2441,7 @@ impl<'a> Walk<'a> {
         scale: Class,
         rec: u32,
     ) -> Result<Flow, CoreError> {
+        let tail = std::mem::take(&mut self.result_erased);
         let data = self.cx.store().match_data(id).ok_or(CoreError::BadId)?;
         // The motive stands under one binder, the scrutinee, and is read
         // there: a call in it is evaluated under that binder.
@@ -2410,15 +2470,14 @@ impl<'a> Walk<'a> {
             };
             self.seen.matches.insert(id, taken);
         }
-        self.branches(&data, &path, class, origin, scale, rec)
+        self.branches(&data, (&path, class, tail), origin, scale, rec)
     }
 
     /// The branches of a `match`, once its scrutinee is read.
     fn branches(
         &mut self,
         data: &MatchData,
-        path: &Path,
-        class: Class,
+        (path, class, tail): (&Path, Class, bool),
         origin: Origin,
         scale: Class,
         rec: u32,
@@ -2510,6 +2569,7 @@ impl<'a> Walk<'a> {
                 class,
                 reads,
                 origin,
+                tail,
             };
             let (delta, flow) = self.branch(data, branch, &taking, scale, rec)?;
             if flow == Flow::Neutral {
@@ -2525,6 +2585,7 @@ impl<'a> Walk<'a> {
             // scrutinee (`lang.md` 2.6).
             let stands = self.origin_of(default);
             let saved = self.take_trees(width);
+            self.result_erased = tail;
             let flow = self.count(default, scale, rec)?;
             if flow == Flow::Neutral {
                 self.seen.stops.insert(default);
@@ -2624,6 +2685,7 @@ impl<'a> Walk<'a> {
             };
             self.add_use(taking.path, position, rec)?;
         }
+        self.result_erased = taking.tail;
         let flow = self.count(branch.body, scale, rec)?;
         for at in width..self.slots.len() {
             let class = self
@@ -2703,6 +2765,8 @@ struct Taking<'p> {
     reads: bool,
     /// Where the `match` stands.
     origin: Origin,
+    /// Whether the `match` gives a result of class `0` of its function.
+    tail: bool,
 }
 
 /// Whether at most one constructor fits the type of a scrutinee, which is
