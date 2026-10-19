@@ -877,6 +877,9 @@ pub struct Ctx<'s> {
     /// The blocks being elaborated whose changes leave them in a tuple
     /// beside their value, innermost last.
     tuple_frames: Vec<crate::block::TupleFrame>,
+    /// The blocks being elaborated, each with what it wrote to the locals
+    /// from outside it, read where it ends.
+    block_ends: Vec<crate::block::BlockEnd>,
     /// The loops being elaborated that carry changes to locals from outside
     /// them as hidden states, innermost last.
     exit_frames: Vec<crate::loops::ExitFrame>,
@@ -988,6 +991,7 @@ impl<'s> Ctx<'s> {
             points: Vec::new(),
             point_roots: Vec::new(),
             tuple_frames: Vec::new(),
+            block_ends: Vec::new(),
             exit_frames: Vec::new(),
             meets: Vec::new(),
             tokens_made: 0,
@@ -1192,6 +1196,14 @@ impl<'s> Ctx<'s> {
     /// The name a binding the checker made carries. It prints as `_`.
     pub fn no_name(&self) -> Name {
         Name(0)
+    }
+
+    /// Marks the innermost local as erased: a binding written `0` holds no
+    /// value of the program, so it has no cell (`lang.md` 1.2 and 2.10).
+    pub fn mark_erased(&mut self) {
+        if let Some(local) = self.locals.last_mut() {
+            local.mark = Some(Mark::Erased);
+        }
     }
 
     /// Marks the innermost local as a constant (`lang.md` 2.15).
@@ -2268,6 +2280,11 @@ impl<'s> Ctx<'s> {
     /// The frames of the blocks whose changes leave in a tuple.
     pub fn tuple_frames(&mut self) -> &mut Vec<crate::block::TupleFrame> {
         &mut self.tuple_frames
+    }
+
+    /// The blocks being elaborated, the innermost last.
+    pub fn block_ends(&mut self) -> &mut Vec<crate::block::BlockEnd> {
+        &mut self.block_ends
     }
 
     /// The frames of the loops whose exits carry their hidden states.

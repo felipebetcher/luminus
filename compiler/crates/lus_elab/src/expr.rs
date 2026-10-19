@@ -904,6 +904,15 @@ fn value_of(
         Resolved::Global(global) => {
             let term = ctx.add(Term::Global(global), origin);
             let ty = global_type(ctx, global)?;
+            // In an erased position a constant whose value is an array
+            // written out is the list of the contents of its cells, as a
+            // value given to a binder is (`lang.md` 2.10 and 2.15).
+            if ctx.position() == Position::Erased {
+                let value = ctx.eval(term)?;
+                if let Some(named) = crate::content::named_cells_of(ctx, &ty, &value)? {
+                    return Ok((ctx.quote(&named)?, ty));
+                }
+            }
             Ok((term, ty))
         }
     }

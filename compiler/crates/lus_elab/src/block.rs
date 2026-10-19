@@ -86,16 +86,61 @@ pub fn check_block(
     // The requests for a token that this block makes are its own: the ones
     // that wait around it belong to the statement that holds it.
     let floor = ctx.set_request_floor(ctx.requests_len());
+    ctx.block_ends().push(BlockEnd {
+        block: expr,
+        outer,
+        written: Vec::new(),
+    });
     let made = statements(ctx, expr, &list, tail, expected);
+    let at_end = ctx
+        .block_ends()
+        .pop()
+        .map(|end| end.written)
+        .unwrap_or_default();
     ctx.set_request_floor(floor);
     let left = ctx.take_rebinds(0);
     ctx.take_stale(StaleKind::Statement);
     ctx.take_stale(StaleKind::Block(expr));
-    let written = match &made {
-        Ok(_) => written_outside(ctx, (outer, depth), &left, ctx.expr_loc(expr))?
-            .into_iter()
-            .map(|(rebind, _)| rebind)
-            .collect(),
+    let written: Vec<crate::changes::Rebind> = match &made {
+        Ok(_) => {
+            let at = ctx.expr_loc(expr);
+            let mut written: Vec<crate::changes::Rebind> =
+                written_outside(ctx, (outer, depth), &left, at)?
+                    .into_iter()
+                    .map(|(rebind, _)| rebind)
+                    .collect();
+            // A local the block wrote that is not in scope here any more:
+            // its value is the block's, read where the block's tuple is
+            // built, and nowhere else.
+            for sym in at_end {
+                let known = written.iter().chain(&left).any(|had| had.local == sym);
+                let Some(level) = local_level(ctx, sym) else {
+                    continue;
+                };
+                if known || level >= depth {
+                    continue;
+                }
+                let Some(ty) = ctx
+                    .lookup_local(sym)
+                    .and_then(|index| ctx.local(index))
+                    .map(|local| local.ty.clone())
+                else {
+                    continue;
+                };
+                written.push(crate::changes::Rebind {
+                    name: ctx.name(sym),
+                    ty,
+                    value: Value::var(level),
+                    branch: Some(Branched {
+                        at,
+                        why: NOT_A_COPY,
+                    }),
+                    local: sym,
+                    from: None,
+                });
+            }
+            written
+        }
         Err(_) => Vec::new(),
     };
     // What the tuple of the block carries out is bound by the statement
@@ -186,6 +231,68 @@ pub struct TupleFrame {
     branches: Vec<ExprId>,
     /// For a `match`: what each branch left in each field after the value.
     left: Vec<Vec<Value>>,
+}
+
+/// A block being elaborated: where it starts, and the locals from outside
+/// it that it wrote, read where it ends. Its statements are elaborated each
+/// around the rest of the block, so a change a statement binds around what
+/// follows it, a hoisted operator's or an inner block's, is in scope only
+/// there, at the end, and gone when the block's statements return
+/// (`lang.md` 2.7).
+pub struct BlockEnd {
+    block: ExprId,
+    outer: usize,
+    written: Vec<Symbol>,
+}
+
+/// Notes, at an end of `block`, the locals from outside it that it wrote.
+/// Only the names: what a local holds is read where the block's tuple is
+/// built, and reading it here would count a use of it.
+fn note_block_end(ctx: &mut Ctx, block: ExprId) {
+    let Some(outer) = ctx
+        .block_ends()
+        .last()
+        .filter(|end| end.block == block)
+        .map(|end| end.outer)
+    else {
+        return;
+    };
+    let found = names_written(ctx, outer);
+    if let Some(end) = ctx.block_ends().last_mut() {
+        for sym in found {
+            if !end.written.contains(&sym) {
+                end.written.push(sym);
+            }
+        }
+    }
+}
+
+/// The names of the locals in scope from `outer` on that are a local from
+/// before it written again: a binding never takes a name in scope
+/// (LUS2032), so each is a write, the newest first.
+fn names_written(ctx: &Ctx, outer: usize) -> Vec<Symbol> {
+    let mut found: Vec<Symbol> = Vec::new();
+    let inner = ctx.locals().get(outer..).unwrap_or_default();
+    for local in inner.iter().rev() {
+        let Some(sym) = local.sym else {
+            continue;
+        };
+        if !local.kind.binds() || found.contains(&sym) {
+            continue;
+        }
+        let outside = ctx
+            .locals()
+            .get(..outer)
+            .unwrap_or_default()
+            .iter()
+            .rev()
+            .find(|there| there.sym == Some(sym))
+            .is_some_and(|there| there.kind.binds());
+        if outside {
+            found.push(sym);
+        }
+    }
+    found
 }
 
 /// The tuple a block left: its type, and what each field after the value
@@ -1059,27 +1166,7 @@ fn written_outside(
     left: &[crate::changes::Rebind],
     at: Loc,
 ) -> Elab<Vec<(crate::changes::Rebind, Option<TermId>)>> {
-    let mut found: Vec<Symbol> = Vec::new();
-    let inner = ctx.locals().get(outer..).unwrap_or_default().to_vec();
-    for local in inner.iter().rev() {
-        let Some(sym) = local.sym else {
-            continue;
-        };
-        if !local.kind.binds() || found.contains(&sym) {
-            continue;
-        }
-        let outside = ctx
-            .locals()
-            .get(..outer)
-            .unwrap_or_default()
-            .iter()
-            .rev()
-            .find(|there| there.sym == Some(sym))
-            .is_some_and(|there| there.kind.binds());
-        if outside {
-            found.push(sym);
-        }
-    }
+    let found = names_written(ctx, outer);
     // A record from outside the block with a field written in it.
     let opened = ctx.opened_since(outer);
     let mut made = Vec::new();
@@ -1320,6 +1407,7 @@ fn statements_in_scope(
             // The cells of the locals whose scope ends here end before the
             // block gives what it gives (`lang.md` 2.10).
             return crate::memory::end_cells(ctx, block, &mut |ctx| {
+                note_block_end(ctx, block);
                 let mut unit = |ctx: &mut Ctx, expected: &Value| no_value(ctx, block, expected);
                 if let Some(made) = crate::loops::exit_no_value(ctx, block, expected, &mut unit)? {
                     return Ok(made);
@@ -1333,6 +1421,7 @@ fn statements_in_scope(
             // The cells of the locals whose scope gives its value here end
             // before it is given (`lang.md` 2.10).
             crate::memory::end_cells(ctx, tail, &mut |ctx| {
+                note_block_end(ctx, block);
                 let made = tail_value(ctx, tail, expected)?;
                 // The value of the block is an exit: what it asks is found
                 // here (`lang.md` 2.5 and 4.6).
@@ -1753,6 +1842,9 @@ fn one_statement(
             // is the list of its full cells (`lang.md` 2.10).
             let made = crate::content::as_named(ctx, &scrutinee_ty, made)?;
             bring(ctx, Some(bound.sym), text, scrutinee_ty, scrutinee, made)?;
+            if written == Written::Ghost {
+                ctx.mark_erased();
+            }
             // A constant has no cell in code that runs: each mention is its
             // value (`lang.md` 2.15).
             if ty_declares_a_constant(ctx, stmt) {
