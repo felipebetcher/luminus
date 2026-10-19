@@ -18,6 +18,7 @@ pub Empty = type { };
 pub Not = function (P: Type) -> Type {
     function (proof: P) -> Empty
 };
+pub absurd = function (T: Type, e: Empty) -> T { match e { } };
 pub Eq = type (T: Type, left: T, right: T) {
     pub Refl: Self(left, left),
 };
@@ -124,6 +125,31 @@ pub le_pred_both = function (m: Nat, n: Nat, le: Le(.Succ(m), .Succ(n))) -> Le(m
         .LeStep(rest) { le_of_succ_le(rest) }
     }
 };
+pub lt_pred = function (a: Nat, b: Nat, lt: Lt(.Succ(a), .Succ(b))) -> Lt(a, b) {
+    le_pred_both(lt)
+};
+eq_succ = 0 function (a: Nat, b: Nat, known: Dec(Eq(a, b))) -> Dec(Eq(Nat.Succ(a), Nat.Succ(b))) {
+    match known {
+        .Yes(proof = same) { .Yes }
+        .No(refutation = differ) { .No(refutation = function (same) { absurd() }) }
+    }
+};
+pub eq_nat = 0 function (a: Nat, b: Nat) -> Dec(Eq(a, b)) {
+    match a {
+        .Zero {
+            match b {
+                .Zero { .Yes(proof = .Refl) }
+                .Succ(b1) { .No(refutation = function (same) { absurd() }) }
+            }
+        }
+        .Succ(a1) {
+            match b {
+                .Zero { .No(refutation = function (same) { absurd() }) }
+                .Succ(b1) { eq_succ(self(a = a1, b = b1)) }
+            }
+        }
+    }
+};
 pub append = function (T: Type, left: List(T), right: List(T)) -> List(T) {
     match left {
         .Nil { right }
@@ -163,6 +189,22 @@ pub set_nth = function (T: Type, items: List(T), i: Nat, value: T) -> List(T) {
         }
     }
 };
+pub nth = 0 function (
+    T: Type,
+    items: List(T),
+    index: Nat,
+    in_bounds: Lt(index, length(items)),
+) -> T {
+    match items {
+        .Nil { match in_bounds { } }
+        .Cons(head, tail) {
+            match index {
+                .Zero { head }
+                .Succ(index1) { self(tail, index1, lt_pred(_, _, in_bounds)) }
+            }
+        }
+    }
+};
 pub length_append = function (T: Type, left: List(T), right: List(T))
     -> Eq(length(append(left, right)), add(length(left), length(right))) {
     match left {
@@ -186,6 +228,21 @@ pub length_take = function (T: Type, items: List(T), count: Nat, fits: Le(count,
                 .Nil { match fits { } }
                 .Cons(_, tail) {
                     cong(function (n) { .Succ(n) }, self(tail, le_pred_both(fits)))
+                }
+            }
+        }
+    }
+};
+pub length_take_any = function (T: Type, items: List(T), count: Nat)
+    -> Eq(length(take(count, items)), sub(length(items), sub(length(items), count))) {
+    match count {
+        .Zero { _ }
+        .Succ(count1) {
+            match items {
+                .Nil { .Refl }
+                .Cons(_, tail) {
+                    shorter = self(tail, count1);
+                    _
                 }
             }
         }
@@ -225,6 +282,17 @@ pub contents = function (T: Type, items: List(T)) -> List(Content(T)) {
         .Cons(head, tail) { .Cons(.Init(head), self(tail)) }
     }
 };
+pub content_at = function (T: Type, c: List(Content(T)), i: Nat) -> Content(T) {
+    match c {
+        .Nil { .Uninit }
+        .Cons(head, tail) {
+            match i {
+                .Zero { head }
+                .Succ(i1) { self(tail, i1) }
+            }
+        }
+    }
+};
 pub update = function (T: Type, c: List(Content(T)), i: Nat, value: Content(T))
     -> List(Content(T)) {
     match c {
@@ -233,6 +301,138 @@ pub update = function (T: Type, c: List(Content(T)), i: Nat, value: Content(T))
             match i {
                 .Zero { .Cons(value, tail) }
                 .Succ(i1) { .Cons(head, self(tail, i1, value)) }
+            }
+        }
+    }
+};
+pub content_at_update_same = function (
+    T: Type,
+    c: List(Content(T)),
+    i: Nat,
+    value: Content(T),
+    in_range: Lt(i, length(c)),
+) -> Eq(content_at(update(c, i, value), i), value) {
+    match c {
+        .Nil { match in_range { } }
+        .Cons(_, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) { self(tail, i1, lt_pred(_, _, in_range)) }
+            }
+        }
+    }
+};
+pub content_at_update_other = function (
+    T: Type,
+    c: List(Content(T)),
+    i: Nat,
+    j: Nat,
+    value: Content(T),
+    other: Not(Eq(i, j)),
+) -> Eq(content_at(update(c, i, value), j), content_at(c, j)) {
+    match c {
+        .Nil { .Refl }
+        .Cons(_, tail) {
+            match i {
+                .Zero {
+                    match j {
+                        .Zero { match other(.Refl) { } }
+                        .Succ(j1) { .Refl }
+                    }
+                }
+                .Succ(i1) {
+                    match j {
+                        .Zero { .Refl }
+                        .Succ(j1) { self(tail, i1, j1, value, _) }
+                    }
+                }
+            }
+        }
+    }
+};
+pub content_at_append_left = function (
+    T: Type,
+    left: List(Content(T)),
+    right: List(Content(T)),
+    i: Nat,
+    in_left: Lt(i, length(left)),
+) -> Eq(content_at(append(left, right), i), content_at(left, i)) {
+    match left {
+        .Nil { match in_left { } }
+        .Cons(_, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) { self(tail, right, i1, lt_pred(_, _, in_left)) }
+            }
+        }
+    }
+};
+pub content_at_append_right = function (
+    T: Type,
+    left: List(Content(T)),
+    right: List(Content(T)),
+    i: Nat,
+    past: Le(length(left), i),
+) -> Eq(content_at(append(left, right), i), content_at(right, sub(i, length(left)))) {
+    match left {
+        .Nil { .Refl }
+        .Cons(_, tail) {
+            match i {
+                .Zero { match past { } }
+                .Succ(i1) { self(tail, right, le_pred_both(past)) }
+            }
+        }
+    }
+};
+pub content_at_replicate = function (T: Type, n: Nat, value: Content(T), i: Nat, in_range: Lt(i, n))
+    -> Eq(content_at(replicate(n, value), i), value) {
+    match n {
+        .Zero { match in_range { } }
+        .Succ(n1) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) { self(n1, i1, lt_pred(_, _, in_range)) }
+            }
+        }
+    }
+};
+pub content_at_contents = function (T: Type, items: List(T), i: Nat, in_bounds: Lt(i, length(items)))
+    -> Eq(content_at(contents(items), i), .Init(nth(items, i, in_bounds))) {
+    match items {
+        .Nil { match in_bounds { } }
+        .Cons(_, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) { self(tail, i1, lt_pred(_, _, in_bounds)) }
+            }
+        }
+    }
+};
+pub content_at_take = function (T: Type, c: List(Content(T)), n: Nat, i: Nat, in_range: Lt(i, n))
+    -> Eq(content_at(take(n, c), i), content_at(c, i)) {
+    match n {
+        .Zero { match in_range { } }
+        .Succ(n1) {
+            match c {
+                .Nil { .Refl }
+                .Cons(_, tail) {
+                    match i {
+                        .Zero { .Refl }
+                        .Succ(i1) { self(tail, n1, i1, lt_pred(_, _, in_range)) }
+                    }
+                }
+            }
+        }
+    }
+};
+pub content_at_drop = function (T: Type, c: List(Content(T)), n: Nat, i: Nat)
+    -> Eq(content_at(drop(n, c), i), content_at(c, add(n, i))) {
+    match n {
+        .Zero { .Refl }
+        .Succ(n1) {
+            match c {
+                .Nil { .Refl }
+                .Cons(_, tail) { self(tail, n1, i) }
             }
         }
     }
@@ -254,6 +454,32 @@ pub length_contents = function (T: Type, items: List(T))
     match items {
         .Nil { .Refl }
         .Cons(_, tail) { cong(function (n) { .Succ(n) }, self(tail)) }
+    }
+};
+pub set_nth_append = function (
+    T: Type,
+    items: List(T),
+    spare: List(Content(T)),
+    i: Nat,
+    value: T,
+    in_range: Lt(i, length(items)),
+) -> Eq(
+    update(append(contents(items), spare), i, .Init(value)),
+    append(contents(set_nth(items, i, value)), spare),
+) {
+    match items {
+        .Nil { match in_range { } }
+        .Cons(head, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) {
+                    cong(
+                        function (rest) { .Cons(.Init(head), rest) },
+                        self(tail, spare, i1, value, lt_pred(_, _, in_range)),
+                    )
+                }
+            }
+        }
     }
 };
 pub extern Filled: function (T: Type, value: T) -> 0 Type;
@@ -746,6 +972,19 @@ fn wrong_length_over(prelude: &str, text: &str) {
 }
 
 #[test]
+fn an_empty_list_is_no_content_of_an_array_of_five_cells() {
+    // `array_len` gives `Eq(length(a), n)` of any erased array (`lang.md`
+    // 2.10), so a list of another length given for one proves a false
+    // equation: `.Nil` for five cells proves `Eq(0, 5)`.
+    wrong_length(
+        "pub extern array_len: function (T: 1 Type, n: Nat, a: 0 Array(T, n)) -> Eq(length(a), n);\n\
+         pub f = function (T: 1 Type, n: Nat, five: Eq(n, 5)) -> Eq(0, n) {\n\
+         \x20   array_len(.Nil, T = T, n = n)\n\
+         };\n",
+    );
+}
+
+#[test]
 fn a_list_whose_length_a_fact_in_scope_states_is_the_content_of_an_array() {
     accepted(&over_cells(
         "at: Ref(Array(T, n)), access: Access(at, cells)) -> (access)",
@@ -917,10 +1156,10 @@ fn refused_over(prelude: &str, text: &str) -> Vec<(String, Why)> {
 
 #[test]
 fn a_length_is_read_by_an_equation_only_where_the_library_states_it() {
-    // The kernel reads the length of an `append` by `length_append`. A
-    // prelude that proves that equation under another name states no law
-    // the kernel knows, and the list is then one of a length nothing
-    // decides.
+    // The length of an `append` is read by the lemma `length_append` of the
+    // prelude (`lang.md` 2.10, 3.1). A prelude that proves that equation
+    // under another name states no lemma the checker knows: nothing decides
+    // the length of the list, and the program is refused.
     let text = over_cells(
         "m: Nat, more: List(Content(T)), other: Eq(length(more), m),\n\
          \x20   at: Ref(Array(T, add(n, m))), access: Access(at, append(cells, more))) -> (access)",
@@ -928,17 +1167,15 @@ fn a_length_is_read_by_an_equation_only_where_the_library_states_it() {
     accepted(&text);
     let unnamed = PRELUDE.replace("pub length_append =", "pub append_long =");
     assert_ne!(unnamed, PRELUDE);
-    assert_eq!(
-        refused_over(&unnamed, &text),
-        vec![("f".to_string(), Why::Mismatch)]
-    );
+    wrong_length_over(&unnamed, &text);
 }
 
 #[test]
-fn a_declaration_that_states_another_equation_is_no_law_of_a_length() {
+fn a_declared_equation_of_a_length_is_trusted_alike_by_both_checkers() {
     // `length_update` here says that an update is one longer than its list.
-    // It is declared, so the checker trusts it, and it is not the equation
-    // the reading of a length uses: the kernel reads no `update` by it.
+    // It is declared, so it is an assumption (`lang.md` 3): the length of an
+    // `update` is read by the equation it states (2.10, 3.1), and the kernel
+    // checks the proof the list carries against that statement.
     let start = PRELUDE.find("pub length_update =").unwrap_or(0);
     let end = PRELUDE.find("pub length_contents =").unwrap_or(0);
     assert!(start < end);
@@ -953,16 +1190,14 @@ fn a_declaration_that_states_another_equation_is_no_law_of_a_length() {
          \x20   access: Access(at, update(cells, i, .Uninit))) -> (access)",
     );
     accepted(&text);
-    assert_eq!(
-        refused_over(&other, &text),
-        vec![("f".to_string(), Why::Mismatch)]
-    );
-    // Nor is the false equation used: no array is one longer by it.
+    // By that equation the update is not as long as its list.
+    wrong_length_over(&other, &text);
+    // It is one longer, and the two checkers agree on it.
     let longer = over_cells(
         "i: Nat, at: Ref(Array(T, .Succ(n))),\n\
          \x20   access: Access(at, update(cells, i, .Uninit))) -> (access)",
     );
-    wrong_length_over(&other, &longer);
+    assert_eq!(refused_over(&other, &longer), Vec::new());
 }
 
 // ---- a tracked function ---------------------------------------------------------

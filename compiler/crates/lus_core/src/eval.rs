@@ -472,6 +472,10 @@ fn form_parts(cx: &Cx, env: &Env, form: Form, depth: u32) -> Result<FormValue, C
         Form::Frozen(id) => FormValue::Frozen(id),
         Form::ConstantRef(id) => FormValue::ConstantRef(id),
         Form::ConstantFrozen(id) => FormValue::ConstantFrozen(id),
+        Form::Sized(list, proof) => FormValue::Sized(
+            eval_at(cx, env, list, depth)?,
+            eval_at(cx, env, proof, depth)?,
+        ),
     })
 }
 
@@ -1931,6 +1935,41 @@ pub enum Unfolding {
     Yes,
 }
 
+/// The value forced as far as it is written: a glued call stays the call,
+/// and a glued constant, which takes no argument, is unfolded, since its
+/// name says nothing of what it is.
+pub fn force_written(cx: &Cx, value: Value, depth: u32) -> Result<Value, CoreError> {
+    let mut current = value;
+    for _ in 0..MAX_DEPTH {
+        match force_at_with(cx, current, depth, Unfolding::No)? {
+            Value::Unfold(UnfoldHead::Global(_), spine, work) if spine.is_empty() => {
+                current = work.get(cx, depth)?;
+            }
+            other => return Ok(other),
+        }
+    }
+    Err(CoreError::TooDeep)
+}
+
+/// The global a value calls and its arguments, as the call is written: a
+/// glued call is read before it unfolds, so a definition the library names,
+/// as `at_cell` and `bytes_of` are, is seen by its name.
+pub fn written_call(
+    cx: &Cx,
+    value: &Value,
+    depth: u32,
+) -> Result<Option<(GlobalId, Args)>, CoreError> {
+    Ok(match force_written(cx, value.clone(), depth)? {
+        Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) => {
+            match spine.as_slice() {
+                [Elim::App(args)] => Some((id, args.clone())),
+                _ => None,
+            }
+        }
+        _ => None,
+    })
+}
+
 /// The value in weak head normal form: glued values are unfolded, a solved
 /// meta is seen through, and a variable with a local definition is replaced by
 /// it.
@@ -1950,6 +1989,33 @@ pub fn force_at_with(
     value: Value,
     depth: u32,
     unfolding: Unfolding,
+) -> Result<Value, CoreError> {
+    force_loop(cx, value, depth, unfolding, true)
+}
+
+/// The value in weak head normal form, as [`force_at`], where a list given
+/// for an array stays the form with the proof of its length: what quoting a
+/// normal form keeps, since a type names the proof (`lang.md` 2.10).
+pub fn force_keeping_lengths(cx: &Cx, value: Value, depth: u32) -> Result<Value, CoreError> {
+    force_loop(cx, value, depth, Unfolding::Yes, false)
+}
+
+/// [`force_keeping_lengths`], unfolding glued calls as `unfolding` says.
+pub fn force_keeping_lengths_with(
+    cx: &Cx,
+    value: Value,
+    depth: u32,
+    unfolding: Unfolding,
+) -> Result<Value, CoreError> {
+    force_loop(cx, value, depth, unfolding, false)
+}
+
+fn force_loop(
+    cx: &Cx,
+    value: Value,
+    depth: u32,
+    unfolding: Unfolding,
+    through_lengths: bool,
 ) -> Result<Value, CoreError> {
     let mut current = value;
     let mut step = depth;
@@ -1996,6 +2062,16 @@ pub fn force_at_with(
                 Some((value, rest)) => current = apply_spine(cx, value, rest, step)?,
                 None => return Ok(Value::Rigid(Head::Global(id), spine)),
             },
+            // A list with the proof of its length is the list (`lang.md`
+            // 2.10): the proof is carried for the types that name it.
+            Value::Rigid(Head::Form(form), spine)
+                if through_lengths && matches!(&*form, FormValue::Sized(..)) =>
+            {
+                let FormValue::Sized(list, _) = &*form else {
+                    return Err(CoreError::Malformed);
+                };
+                current = apply_spine(cx, list.clone(), spine, step)?;
+            }
             other => return Ok(other),
         }
     }

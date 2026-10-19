@@ -651,7 +651,7 @@ impl<'a> Walk<'a> {
             Form::Bytes(_) | Form::Frozen(_) | Form::ConstantRef(_) | Form::ConstantFrozen(_) => {
                 return Ok(());
             }
-            Form::Frame(_) => return self.erased_position(term, rec),
+            Form::Frame(_) | Form::Sized(..) => return self.erased_position(term, rec),
             // The cell of a local is the value of a binding, which
             // [`Walk::binding`] reads; anywhere else what it gives would
             // have no scope to end in.
@@ -2917,8 +2917,12 @@ fn inside_static(cx: &Cx, at: &Value, rec: u32) -> Result<bool, CoreError> {
                 crate::value::FormValue::Field(base, ..) => base.clone(),
                 _ => return Ok(false),
             },
+            // A cell, a range, or the same address at another type: each
+            // names its base third.
             Value::Rigid(Head::Global(id), spine)
-                if Some(*id) == builtins.at_cell || Some(*id) == builtins.at_offset =>
+                if Some(*id) == builtins.at_cell
+                    || Some(*id) == builtins.at_offset
+                    || Some(*id) == builtins.retype =>
             {
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok(false);

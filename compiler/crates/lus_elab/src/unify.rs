@@ -30,7 +30,7 @@ use lus_core::ids::{GlobalId, Lvl, MetaId, Name, Origin, TelescopeId, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::meta::MetaMode;
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::term::Term;
+use lus_core::term::{Form, Term};
 use lus_core::value::{Elim, Head, Spine, UnfoldHead, Value};
 
 use rename::{RenameError, rename};
@@ -848,6 +848,11 @@ fn collect_metas(cx: &Cx, term: TermId, rec: u32, found: &mut Vec<MetaId>) {
             if let Some(data) = cx.store().decided(id) {
                 collect_metas(cx, data.goal, next, found);
             }
+        }
+        // The proof a list carries of its length is erased, and conversion
+        // does not read it (`lang.md` 2.10).
+        Term::Form(id) if let Some(Form::Sized(list, _)) = cx.store().form(id) => {
+            collect_metas(cx, list, next, found);
         }
         // An unknown in the type of a hypothesis is one the equation waits
         // on too (`lang.md` 2.6). A default is not: conversion does not read

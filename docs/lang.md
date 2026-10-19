@@ -2215,7 +2215,7 @@ end, and the end is below `2^64`.
 | `p.f.ref`, the address of a field | The field lies inside the record: its offset plus its size is at most the size of the record |
 | `index`, and `x[i].ref` | It owes `Lt(nat(i), n)`, so the cell lies inside the array |
 | `slice` | It owes `Le(add(nat(from), nat(count)), n)`, so the range lies inside the array. A range of no cell at the end of the array has the number of that end, which is below `2^64` and above zero |
-| `bytes_of`, `value_at` | The same number, and `size(Array(Byte, size(T)))` is `size(T)` |
+| `retype`, and `bytes_of` and `value_at`, which are it | The same number, and `retype` owes `Le(size(U), size(T))`: the cell at the new type is no larger |
 | a cast between equal types (section 3.4) | The same number, and equal types have one size: a cast goes between `Ref(A)` and `Ref(B)` only with a proof that `A` is `B` |
 | a read of a cell that holds a `Ref(T)` | The word is a `Ref(T)` that was made before |
 | `from_exposed` | It gives back `at: Ref(T)`, the address of an access that `expose` took, and `placed` holds of that address at `T` |
@@ -2706,8 +2706,13 @@ bare `List(Content(T))`: `array_len` writes `a` so, and `fill` above writes
 
 A list given where an erased `Array(T, n)` is expected owes that its length is
 `n`: the content of an access to an array, and an argument for such a binder.
-The checker decides it, in two steps. It first reads the length of the list off
-its form, by the equations of the prelude:
+The checker decides it and keeps the proof with the list. There the array is
+the list and a proof of `Eq(length(list), n)`, a pair that the program never
+writes and that is erased with the list: it is the list wherever it is read.
+A term of type `Array(T, n)`, and a list whose length is `n` by computation,
+need no proof. The length of any other list is a goal of 3.1, whose steps
+(section 3.1, "Contents") read it off the form of the list by the equations
+of the prelude:
 
 | The list | Its length |
 |---|---|
@@ -2727,6 +2732,11 @@ type `List`, a call of another function. The equality of that length with `n`
 then goes to 3.1, with the facts in scope, so a list that is an atom needs an
 `Eq(length(v), n)` in scope. A length that is not decided is the error of 3.1,
 with its counterexample (LUS3001).
+
+Who checks it reads no length off a list. It checks the proof the list
+carries as it checks any decided proof (section 3), and the pair then has the
+type `Array(T, n)`. A list given with no proof is of length `n` only when the
+two convert, or when 3.1 decides `Eq(length(list), n)` with the facts in scope.
 
 In a type the facts in scope are the binders before it. `binary_search` of
 section 4.7 takes `values: Ref(Array(T, length(items)))`, so the content
@@ -2780,12 +2790,17 @@ x = buf[2];                        // error: `buf[2]` is uninit (LUS4005)
 
 An address inside an array is named by two erased functions of `memory.lus`,
 and made by two functions that run. Each is an addition, takes no token, and so
-is a term:
+is a term. A cell is the range of one at it, at the type of its element
+(`retype`, below). `cell_fits(T)` proves `Le(size(T), size(Array(T, 1)))` by
+a hole of 3.1, in a lemma of its own: a hole is read at its site (section 3),
+and a call of `at_cell` is unfolded at many sites:
 
 ```
-pub extern at_cell: 0 function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: Nat) -> Ref(T);
 pub extern at_offset: 0 function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), from: Nat, count: Nat)
     -> Ref(Array(T, count));
+pub at_cell = 0 function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: Nat) -> Ref(T) {
+    retype(at = at_offset(at, i, count = 1), U = T, fits = cell_fits(T))
+};
 
 pub extern index: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: u64, inside: Lt(nat(i), n))
     -> (cell: Ref(T), same: Eq(cell, at_cell(at, nat(i))));
@@ -2797,8 +2812,9 @@ pub extern slice: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), from: u64, 
 
 `count` of `at_offset` occurs in its result type, so it is implicit (section
 2.3): a call writes it by name, `at_offset(at, from, count = k)`, or leaves it
-to the expected type. Three laws of addresses are declared in `memory.lus`,
-each an erased function whose result is an equation:
+to the expected type. Three laws of addresses are in `memory.lus`, each an
+erased function whose result is an equation. `offset_of_offset` and
+`offset_whole` are declared, and `cell_of_offset` is proved from the first:
 
 | | |
 |---|---|
@@ -2902,6 +2918,33 @@ access says what it gives: any part reads, and part 1 writes, moves out and
 ends the cell. What a request takes of the parts in scope, how parts are split
 and joined, and what the checker knows of the parts it holds are in section
 4.6.
+
+**One address at another type.** An address is one word, whatever it points
+to (section 5). `retype` of `memory.lus` says so: the same address at another
+type. It takes no token, so it is a term, and it is no instruction. It owes
+that a cell of `U` is no larger than a cell of `T`, so the cell still ends
+below `2^64`, as a `Ref` says (above):
+
+```
+pub extern retype: function (T: Type, U: Type, at: Ref(T), fits: Le(size(U), size(T))) -> Ref(U);
+```
+
+`U` occurs in the result only, so a call names it, `retype(at, U = u64)`, and
+`fits` is erased, so a call leaves it out and a hole of 3.1 decides it.
+Three laws are declared with it, and nothing else is known of it:
+
+| | |
+|---|---|
+| `retype_same` | `retype(at, U = T)` is `at`, with `at: Ref(T)` |
+| `retype_retype` | `retype(at = retype(at, U = U), U = V)` is `retype(at, U = V)` |
+| `address_retype` | `address(at = retype(at, U = U))` is `address(at)` |
+
+`at_cell` is `retype` of a range of one cell, and `bytes_of` and `value_at` of
+`bytes.lus` are `retype` (below). The address of a field (`p.f.ref`) is no
+`retype` of the address of its record: no law relates the two, even where the
+field is at offset 0 and the two numbers are one. So they are two addresses
+for the checker, and an access at one is never taken for an access at the
+other (section 3.5).
 
 **The number of an address.** Four functions of `memory.lus` go between an
 address and its number:
@@ -3021,7 +3064,7 @@ byte of an address.
   that value.
 - An access to a cell is an access to its bytes. `bytes_of(at)`, with `at:
   Ref(T)`, is a `Ref(Array(Byte, size(T)))`: the address of the bytes of the
-  cell, which is the same address. The access to the cell at `at` is an access
+  cell, which is the same address, `retype(at, U = Array(Byte, size(T)))`. The access to the cell at `at` is an access
   at `bytes_of(at)`, at the same part, whose content is `content_bytes` of the
   content of the cell. It is an `Access` as any other: it is cut by range,
   split by part and found by the search, with no rule of its own (section
@@ -3030,11 +3073,11 @@ byte of an address.
   `T`, whatever the type that `at` points to. It is a definition, the equation
   `Eq(rem(nat(address(at)), align(T)), 0)`: the alignment of `T` divides the
   number of the address. `placed` gives it of the address of an access (section
-  4.6). `bytes_of` keeps the number of an address, the law `bytes_of_address`,
-  so it keeps the fact: the lemma `aligned_bytes` gives `Aligned(T,
+  4.6). `bytes_of` keeps the number of an address, the lemma
+  `bytes_of_address` from `address_retype`, so it keeps the fact: the lemma `aligned_bytes` gives `Aligned(T,
   bytes_of(at))` from `Aligned(T, at)`.
 - `value_at(raw)`, with `raw: Ref(Array(Byte, size(T)))`, is a `Ref(T)` at the
-  same address. An access at `raw` whose content is `bytes` is an access to a
+  same address, `retype(at = raw, U = T)`. An access at `raw` whose content is `bytes` is an access to a
   cell of `T` at `value_at(raw)` when `Valid(T, bytes)` and `Aligned(T, raw)`
   hold, and its content is then `from_bytes(valid)`. It owes `Kept(T, bytes,
   part)` too: the cell keeps its bytes, so they are the bytes of the value
@@ -3043,9 +3086,9 @@ byte of an address.
   `.Uninit` are an access to the cell with the content `.Uninit` again, and owe
   no `Valid`.
 - `value_at(bytes_of(at))` is `at`, and `bytes_of(value_at(raw))` is `raw`: the
-  laws `value_at_bytes_of` and `bytes_of_value_at`. Neither function takes a
-  token, so each is a function of its argument, and
-  each gives the word it was given (section 5). The checker goes from the
+  lemmas `value_at_bytes_of` and `bytes_of_value_at`, from `retype_retype` and
+  `retype_same`. Neither function takes a token, so each is a function of its
+  argument, and each gives the word it was given (section 5). The checker goes from the
   access to a cell to the access to its bytes, and back, where bytes or the
   value are asked (section 4.6).
 - An integer read from the bytes of an address is the number of that address,
@@ -4200,10 +4243,18 @@ what it reads and nothing else of the scope.
   local that a branch defined (section 2.6) is read as its definition and is
   no binder. A hole whose goal and hypotheses mention no local is the term
   alone, applied to nothing.
-- **Who checks it** reads the goal at the arguments, the type of each
-  hypothesis under the same locals, and the evidence against those. Nothing
-  else of the scope is read, and a term that holds more than its evidence
-  reads is checked the same way. The checker holds more in one case: when
+- **Who checks it** reads a certificate of 3.1 once, over the binders of
+  the goal, the type of each hypothesis under the same binders, and the
+  certificate against those. It finds the goal a type once too, over its
+  own binders; a goal that is a type only with what the site refined is
+  found so at the site. The term is closed, so wherever it stands
+  applied, to the locals of its site or to what a substitution made of
+  them, as in the type of a call, it proves its goal at those arguments. A
+  certificate that holds only with what a branch around the site refined is
+  read at the arguments, with the definitions of the site, and so is every
+  other evidence: a judgment read off the goal (3.3, 3.5 to 3.8, `Full`) is
+  decided again where it stands. Nothing else of the scope is read, and a
+  term that holds more than its evidence reads is checked the same way. The checker holds more in one case: when
   the second reading passes the budget of the compiler, the term keeps the
   first certificate with every hypothesis it was read from.
 
@@ -4310,9 +4361,11 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   tuple, a type with a tag, the one-word shape, and what is nested in them.
   Whoever checks a certificate computes the same
   layout from the same section: `size(u64)` is `8` in every reading of a
-  problem. A `size(Array(T, n))` that is not closed is one unknown `s`, and
-  two guarded facts say that it is above zero exactly when `n` and `size(T)`
-  are (below, "The problem"). A `size(Array(T, n))` that is met twice is one
+  problem. A `size(Array(T, n))` whose `T` has a closed size `k` is `k`
+  times the term of `n`, as the layout of an array is (section 5):
+  `size(Array(Byte, size(T)))` is `size(T)`. Any other `size(Array(T, n))`
+  that is not closed is one unknown `s`, and two guarded facts say that it is
+  above zero exactly when `n` and `size(T)` are (below, "The problem"). A `size(Array(T, n))` that is met twice is one
   unknown, and its facts are stated once. Of `Part`, a term that
   computes to a spelling over closed numbers is the fraction it spells, and
   `part_sum`, `part_half`, and `part_of` with a literal on one side are
@@ -4797,6 +4850,9 @@ Each asks 3.1 for its condition and uses the decided proof:
   `length(set_nth(items, i, v))` is `length(items)`, and `length(a)` of an
   erased `Array(T, n)` is `n` (section 2.10).
 
+The length of a list given for an array is a goal of these steps, and the
+list carries its decided proof, erased (section 2.10).
+
 When 3.1 decides neither `Eq(i, j)` nor its negation, the goal is checked
 twice, once under each, as 3.1 splits a `sub`. It holds when both sides hold,
 or give the constructor it needs. Otherwise the error shows the side that fails
@@ -5280,6 +5336,16 @@ hole of that type is decided by looking at `T`, the bytes and the part, as
 A program that wants the number of an address held as bytes reads the `Ref`
 and takes `address` of it, or reads each `Byte` and takes `bytes.value`:
 neither is an instruction more than the load.
+
+**An empty cell over bytes.** `as_uninit` owes no `Valid`, so it makes an
+empty cell of any `T`, a type with a field that is erased too, and bytes keep
+no erased field. At `(a: Atom, y: u8)`, with `Atom` of class `0`, the one byte
+is the byte of `y`, and an empty record made over it is a record of its own,
+with a field `a` of its own. It is at `value_at(bytes_of(at.y.ref))`, which
+is `retype` of the address of the field, and no law makes that the address of
+the record `at` (section 2.10). So the checker never takes the new record for
+the one at `at`, whose shell still holds the field `a`, and a request at `at`
+is not answered by it (LUS4018).
 
 **The number of a piece.** For `k` below 8, `nat(bytes.value(bytes.piece(of,
 k)))` is `rem(div(nat(address(of)), pow2(mul(8, k))), 256)`: byte `k` of the
@@ -8440,8 +8506,9 @@ definition and every tracked function. After that:
     the block stays where it was; `free`, `free_array` and `free_libc` are
     `free`; `move_array` is `memmove` of `count` cells. An allocation of
     size 0 calls `malloc(0)`, and a null is `.None`. `copy_bytes` is
-    `memcpy`, and `freeze_bytes` a load, a `freeze` and a store. `bytes_of`
-    and `value_at` give the word they are given, `bytes.number` and
+    `memcpy`, and `freeze_bytes` a load, a `freeze` and a store. `retype`
+    gives the word it is given, and so do `bytes_of` and `value_at`, which
+    are it, `bytes.number` and
     `bytes.value` the eight bits they are given, `bytes.pack` and
     `bytes.unpack` the value they are given, and a read of an integer
     over the bytes of an address is a plain load. A load and a store of a
@@ -8542,7 +8609,7 @@ a program named like one of them, `app.memory`, is not the library: its
 |---|---|
 | `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`; `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Array`, `Content`, `Full`, `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the eleven lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `update_same` and `array_eq`. Every lemma has its proof. `std.prelude`, always in scope |
 | `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `nat_bound`, `int_bound_low` and `int_bound_high`, and `nat_inj` and `int_inj`, with `integer_inj`, the same at either sign, and `nonneg_inj`, both proved; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift` and `ShiftedRight`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap` (section 2.11). `std.machine`, always in scope |
-| `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write`, `set` and their forms at an index, `read_at`, `move_out_at`, `write_at`, `set_at`; `array_len`, `size`, `align`, `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
+| `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write`, `set` and their forms at an index, `read_at`, `move_out_at`, `write_at`, `set_at`; `array_len`, `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Host`, `Str`, `puts`, `exit`, `abort`, `open_heap`, `close_heap` |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend` |

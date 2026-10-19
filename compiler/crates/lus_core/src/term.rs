@@ -214,6 +214,11 @@ pub enum Form {
     /// The fact `Frozen` that holds of the address of a constant: its value
     /// is read through it, and nobody writes or frees it (`lang.md` 4.6).
     ConstantFrozen(GlobalId),
+    /// A list given for an array, with the proof that it is as long as the
+    /// array: the list, then a proof of `Eq(length(list), n)` (`lang.md`
+    /// 2.10). It stands in an erased position only, and is the list: the
+    /// proof is carried and nothing computes on it.
+    Sized(TermId, TermId),
 }
 
 /// The name of the value among the fields of a some-type, the tuple type of

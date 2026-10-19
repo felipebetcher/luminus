@@ -364,6 +364,9 @@ fn eval_form(kernel: &mut Kernel, env: &Env, form: Form, at: Origin) -> Result<V
         Form::Frozen(id) => Value::new(ValueKind::FrozenStr(id)),
         Form::ConstantRef(id) => Value::new(ValueKind::ConstantAt(id)),
         Form::ConstantFrozen(id) => Value::new(ValueKind::FrozenConstant(id)),
+        // A list given for an array is the list: its proof is erased
+        // (`lang.md` 2.10).
+        Form::Sized(list, _) => eval(kernel, env, list)?,
     })
 }
 
@@ -506,6 +509,19 @@ pub fn apply(
             let mut all = taken.clone();
             all.extend(args);
             Ok(Value::new(ValueKind::TypeCon(*id, all)))
+        }
+        // `Array` of the prelude applied to its two arguments is the array
+        // type, which has no other spelling (`lang.md` 2.10).
+        ValueKind::Global(id, spine)
+            if spine.is_empty()
+                && Some(*id) == kernel.signature.builtins().array
+                && args.len() == 2 =>
+        {
+            let mut args = args.into_iter();
+            match (args.next(), args.next()) {
+                (Some(elem), Some(len)) => Ok(Value::new(ValueKind::Array(elem, len))),
+                _ => Err(kernel.refuse(at, Why::Arity)),
+            }
         }
         // A loop with no state is its result where it is written (`lang.md`
         // 2.14), so its name called with nothing is that same result.

@@ -22,11 +22,13 @@ use std::collections::VecDeque;
 
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at, decided_goal};
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, Unfolding, close_body, force_at, force_at_with, open_telescope};
+use crate::eval::{
+    Cx, Unfolding, close_body, force_at, force_at_with, force_keeping_lengths_with, open_telescope,
+};
 use crate::ids::{CtorId, Ix, Lvl, Origin};
 use crate::level::LevelGraph;
 use crate::nat::{self, BigUint};
-use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
+use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
 
 /// What index unification says about one constructor.
 #[derive(Clone, Debug)]
@@ -165,8 +167,8 @@ fn one(
 ) -> Result<Step, CoreError> {
     // Each side as it was written: a call that does not compute is the
     // value a variable is defined as, and not the `match` it unfolds to.
-    let left_written = force_at_with(cx, left.clone(), rec, Unfolding::No)?;
-    let right_written = force_at_with(cx, right.clone(), rec, Unfolding::No)?;
+    let left_written = force_keeping_lengths_with(cx, left.clone(), rec, Unfolding::No)?;
+    let right_written = force_keeping_lengths_with(cx, right.clone(), rec, Unfolding::No)?;
     let left = force_at(cx, left_written.clone(), rec)?;
     let right = force_at(cx, right_written.clone(), rec)?;
     let at = ConvAt {
@@ -227,6 +229,16 @@ fn against_variable(
             let kept = match written {
                 Value::Unfold(UnfoldHead::Global(_), ..)
                     if written_without(cx, level, written, rec)? =>
+                {
+                    written
+                }
+                // A list given for an array keeps the proof of its length,
+                // which the types that name the variable name too (`lang.md`
+                // 2.10).
+                Value::Rigid(Head::Form(form), spine)
+                    if spine.is_empty()
+                        && let FormValue::Sized(_, proof) = &**form
+                        && occurs(cx, level, depth, proof, false, rec)? == Occurs::Absent =>
                 {
                     written
                 }

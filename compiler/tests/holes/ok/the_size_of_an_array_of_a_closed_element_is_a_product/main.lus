@@ -1,0 +1,14 @@
+// The size of an array whose element has a closed size is that size times the
+// length (lang.md 3.1, section 5). So the bytes of a cell of any `T` are as
+// large as the cell, and an array of `n` words is `8` times `n` bytes.
+
+(size) = std.memory;
+(Byte) = std.bytes;
+
+as_large = function (T: Type) -> Eq(size(Array(Byte, size(T))), size(T)) {
+    _
+};
+
+words = function (n: Nat) -> Eq(size(Array(u64, n)), mul(8, n)) {
+    _
+};

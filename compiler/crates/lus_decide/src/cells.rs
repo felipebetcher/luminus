@@ -93,6 +93,10 @@ pub enum Lemma {
     LengthSetNth,
     /// A write in the full part of an array is a `set_nth` of its items.
     SetNthAppend,
+    /// The length of any `take`: the smaller of its count and its list.
+    /// It is read where the library states it, and is in no slot of
+    /// [`Lemma::ALL`].
+    LengthTakeAny,
 }
 
 impl Lemma {
@@ -130,6 +134,7 @@ impl Lemma {
             Lemma::LengthUpdate => "length_update",
             Lemma::LengthAppend => "length_append",
             Lemma::LengthTake => "length_take",
+            Lemma::LengthTakeAny => "length_take_any",
             Lemma::LengthDrop => "length_drop",
             Lemma::LengthContents => "length_contents",
             Lemma::LengthReplicate => "length_replicate",
@@ -178,13 +183,21 @@ pub struct ContentNames {
     pub eq_nat: GlobalId,
     /// The lemmas, in the order of [`Lemma::ALL`].
     pub lemmas: [GlobalId; 16],
+    /// `length_take_any` of the prelude, where the library states it.
+    pub length_take_any: Option<GlobalId>,
+    /// `array_len` of `memory.lus`, the length of the content of an array,
+    /// where the library declares it.
+    pub array_len: Option<GlobalId>,
 }
 
 impl ContentNames {
-    /// The id of a lemma.
-    pub fn lemma(&self, lemma: Lemma) -> GlobalId {
-        // `Lemma` has sixteen variants numbered from zero, one for each slot.
-        self.lemmas[lemma as usize]
+    /// The id of a lemma, where the library states it.
+    pub fn lemma(&self, lemma: Lemma) -> Option<GlobalId> {
+        match lemma {
+            Lemma::LengthTakeAny => self.length_take_any,
+            // The other variants are numbered from zero, one for each slot.
+            _ => self.lemmas.get(lemma as usize).copied(),
+        }
     }
 
     /// Reads the ids from the names the checker knows (`lang.md` 2.11).
@@ -226,6 +239,8 @@ impl ContentNames {
                 b.length_set_nth?,
                 b.set_nth_append?,
             ],
+            length_take_any: b.length_take_any,
+            array_len: b.array_len,
         })
     }
 }
@@ -338,6 +353,9 @@ pub enum Rule {
     Hypothesis(u32),
     /// Computation: the term computes to a constructor, and `Refl` proves it.
     Computation,
+    /// `array_len` of `memory.lus`: the content of an `Array(T, n)` is `n`
+    /// cells long (`lang.md` 2.10).
+    ArrayLength,
 }
 
 /// A condition a step needed, decided by 3.1.
@@ -617,6 +635,9 @@ impl Run<'_, '_> {
                 if let Some(found) = self.length_step(current, list, path)? {
                     return Ok(Some(found));
                 }
+                if let Some(found) = self.array_length_step(current, list, path)? {
+                    return Ok(Some(found));
+                }
                 let nat = self.nat_ty()?;
                 self.computation(current, path, nat)
             }
@@ -880,16 +901,26 @@ impl Run<'_, '_> {
             };
             let length = self.value(Term::Global(n.length), &[t.clone(), items.clone()])?;
             let fits = self.le(count, &length)?;
-            let Some(proof) = self.decide(&fits)? else {
-                return Ok(None);
-            };
-            let fits_value = self.eval(proof)?;
-            let sides = vec![Side { goal: fits, proof }];
-            (
-                Lemma::LengthTake,
-                vec![t.clone(), items.clone(), count.clone(), fits_value],
-                sides,
-            )
+            match self.decide(&fits)? {
+                Some(proof) => {
+                    let fits_value = self.eval(proof)?;
+                    let sides = vec![Side { goal: fits, proof }];
+                    (
+                        Lemma::LengthTake,
+                        vec![t.clone(), items.clone(), count.clone(), fits_value],
+                        sides,
+                    )
+                }
+                // A `take` that is not known to fit is as long as the
+                // smaller of its count and its list, where the library
+                // states it.
+                None if n.length_take_any.is_some() => (
+                    Lemma::LengthTakeAny,
+                    vec![t.clone(), items.clone(), count.clone()],
+                    Vec::new(),
+                ),
+                None => return Ok(None),
+            }
         } else if id == n.drop {
             let [t, count, items] = inner.as_slice() else {
                 return Ok(None);
@@ -914,6 +945,32 @@ impl Run<'_, '_> {
         let refs: Vec<&Value> = args.iter().collect();
         let instance = self.lemma(lemma, &refs, &[])?;
         self.record(Rule::Lemma(lemma), sides, path, current, nat, instance)
+    }
+
+    /// `length(cells)` where `cells` is a term of type `Array(T, m)`: it is
+    /// `m`, by `array_len` (`lang.md` 2.10).
+    fn array_length_step(
+        &mut self,
+        current: &Value,
+        list: &Value,
+        path: &[u32],
+    ) -> Result<Option<Value>, CoreError> {
+        let Some(array_len) = self.scope.names.array_len else {
+            return Ok(None);
+        };
+        // A list that carries the proof of its length is the list.
+        let list = force_at_with(self.cx, list.clone(), 0, Unfolding::No)?;
+        let term = self.quote(&list)?;
+        let Ok(ty) = type_of_at(self.cx, self.scope.levels, self.scope.locals, term, 0) else {
+            return Ok(None);
+        };
+        let Value::Array(parts) = force_at(self.cx, ty, 0)? else {
+            return Ok(None);
+        };
+        let (elem, count) = (self.quote(&parts.0)?, self.quote(&parts.1)?);
+        let instance = self.app(Term::Global(array_len), &[elem, count, term]);
+        let nat = self.nat_ty()?;
+        self.record(Rule::ArrayLength, Vec::new(), path, current, nat, instance)
     }
 
     /// `update(append(contents(items), spare), i, .Init(v))` is
@@ -1245,7 +1302,7 @@ impl Run<'_, '_> {
             terms.push(self.quote(arg)?);
         }
         terms.extend_from_slice(proofs);
-        let id = self.scope.names.lemma(lemma);
+        let id = self.scope.names.lemma(lemma).ok_or(CoreError::Malformed)?;
         Ok(self.app(Term::Global(id), &terms))
     }
 
