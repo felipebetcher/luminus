@@ -203,10 +203,15 @@ pub fn check_global(
     id: GlobalId,
 ) -> Result<Vec<UsageError>, CoreError> {
     let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
-    match decl.body {
+    // The body sees the constructors of its own module and the exported
+    // ones (`lang.md` 2.9).
+    let before = cx.set_here(cx.signature().module(id));
+    let checked = match decl.body {
         Some(body) => check_typed(cx, levels, info, body, Some(decl.ty)),
         None => Ok(Vec::new()),
-    }
+    };
+    cx.set_here(before);
+    checked
 }
 
 /// LUS4028 in the body of an erased definition. Nothing of it is counted,
@@ -222,10 +227,12 @@ pub fn captures_in_erased(
     let Some(body) = decl.body else {
         return Ok(Vec::new());
     };
+    let before = cx.set_here(cx.signature().module(id));
     let mut walk = Walk::new(cx, levels, info);
     let walked = walk.facts_in(body, 0);
     let errors = walk.errors;
     cx.leave_program(Lvl(0));
+    cx.set_here(before);
     walked?;
     Ok(errors)
 }

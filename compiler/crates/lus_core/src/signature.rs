@@ -88,6 +88,32 @@ pub struct CtorDecl {
     /// Its position in the type. `add_ctor` sets this from the position, so a
     /// caller need not count.
     pub number: u32,
+    /// Where it is visible: everywhere, or in the module of its type only
+    /// (`lang.md` 2.9). A value is taken apart, and its access cut and
+    /// mended, only where its constructor is visible (`lang.md` 2.10, 4.1).
+    pub visible: Visible,
+}
+
+/// Where a constructor is visible (`lang.md` 2.9).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum Visible {
+    /// In every module: the type and the constructor are `pub`.
+    #[default]
+    Everywhere,
+    /// In this module only, by its number in the run: the one that defines
+    /// the type.
+    Module(u32),
+}
+
+impl Visible {
+    /// Whether a definition of the module `here` sees it. A definition the
+    /// run gives no module sees every constructor.
+    pub fn from(self, here: Option<u32>) -> bool {
+        match (self, here) {
+            (Visible::Everywhere, _) | (_, None) => true,
+            (Visible::Module(module), Some(here)) => module == here,
+        }
+    }
 }
 
 /// The names the checker treats specially (`lang.md` 2.11). Each one is set
@@ -842,6 +868,9 @@ pub struct Signature {
     /// The top-level definitions written `0 T`: ghost constants, erased
     /// whatever the class of `T`, with no place in code (`lang.md` 1.2).
     ghosts: BTreeSet<GlobalId>,
+    /// The module each global is defined in, by its number in the run, for
+    /// the constructors it sees (`lang.md` 2.9).
+    modules: BTreeMap<GlobalId, u32>,
     /// The functions whose result is `Const U`: they run in the checker at
     /// every call (`lang.md` 2.15).
     checker_runs: BTreeSet<GlobalId>,
@@ -967,6 +996,21 @@ impl Signature {
     /// True when the global is a definition written `0 T`, a ghost constant.
     pub fn is_ghost(&self, id: GlobalId) -> bool {
         self.ghosts.contains(&id)
+    }
+
+    /// Says which module the global is defined in. The elaborator says so as
+    /// it declares the global, so a rewind takes it back with the global.
+    pub fn set_module(&mut self, id: GlobalId, module: u32) -> Result<(), CoreError> {
+        if self.globals.get(id.index() as usize).is_none() {
+            return Err(CoreError::BadId);
+        }
+        self.modules.insert(id, module);
+        Ok(())
+    }
+
+    /// The module the global is defined in, when the run said one.
+    pub fn module(&self, id: GlobalId) -> Option<u32> {
+        self.modules.get(&id).copied()
     }
 
     /// Marks a function as one the checker runs, because its result is
@@ -1235,6 +1279,19 @@ impl Signature {
         Ok(())
     }
 
+    /// Says where a constructor is visible (`lang.md` 2.9).
+    pub fn set_ctor_visible(&mut self, id: CtorId, visible: Visible) -> Result<(), CoreError> {
+        let decl = self
+            .ctors
+            .get_mut(id.index() as usize)
+            .ok_or(CoreError::BadId)?;
+        if id.index() < self.watch.ctors {
+            self.undo.push(Undo::Ctor(id, *decl));
+        }
+        decl.visible = visible;
+        Ok(())
+    }
+
     /// How many constructors the signature holds, over every type.
     pub fn ctor_count(&self) -> u32 {
         count(self.ctors.len())
@@ -1351,6 +1408,8 @@ impl Signature {
         self.globals.truncate(mark.globals);
         self.ghosts
             .retain(|id| (id.index() as usize) < mark.globals);
+        self.modules
+            .retain(|id, _| (id.index() as usize) < mark.globals);
         self.checker_runs
             .retain(|id| (id.index() as usize) < mark.globals);
         self.actions
@@ -1415,6 +1474,7 @@ mod tests {
             result_indices: Range::empty(),
             // A wrong number on purpose: `add_ctor` sets the right one.
             number: 99,
+            visible: Visible::Everywhere,
         }
     }
 

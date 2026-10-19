@@ -3825,6 +3825,12 @@ impl<'s> Ctx<'s> {
     /// Declares a global and links it to the item that writes it.
     pub fn declare_global(&mut self, item: Option<ItemRef>, decl: GlobalDecl) -> GlobalId {
         let global = self.cx.signature_mut().add_global(decl);
+        // The constructors a definition sees are those of its module and the
+        // ones exported (`lang.md` 2.9).
+        let _ = self
+            .cx
+            .signature_mut()
+            .set_module(global, self.module.index());
         // A function that takes or gives a token is an action by its type
         // alone (rule 6 of `lang.md` 1.3), and a call of it is no term from
         // here on: in its own body, and in whatever is elaborated after it.
