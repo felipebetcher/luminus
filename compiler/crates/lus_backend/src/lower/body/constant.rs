@@ -150,6 +150,34 @@ impl Lowering<'_> {
         Ok(made)
     }
 
+    /// The place in read-only static data of the value of a key or of a
+    /// local constant, which `.ref` of it is the address of (`lang.md`
+    /// 2.15). The value is the one of this copy of the body. Two of one
+    /// value are one place, as the checker reads them.
+    pub(super) fn value_data(
+        &mut self,
+        leaves: &mut Leaves,
+        value: TermId,
+        origin: Origin,
+        rec: u32,
+    ) -> Result<DataId, LowerError> {
+        let ty = self.type_here(value, origin)?;
+        let (lay, data) = self.static_data(leaves, value, &ty, rec)?;
+        if let Some((_, _, found)) = self
+            .values
+            .iter()
+            .find(|(held_lay, held, _)| *held_lay == lay && *held == data)
+        {
+            return Ok(*found);
+        }
+        let made = leaves
+            .builder_mut()
+            .data(lay.clone(), data.clone())
+            .map_err(|_| internal(origin, "the runtime IR refused a constant"))?;
+        self.values.push((lay, data, made));
+        Ok(made)
+    }
+
     /// The address a name with no body is: the data symbol of a cell of
     /// static memory, or the symbol the linker gives a declared value of
     /// type `Ref(T)` (`lang.md` 2.2 and 5).

@@ -1,6 +1,9 @@
-error[LUS4005]: a read of a cell that is not full: `raw[..]` is not known to be full
+error[LUS4005]: a read of a cell that is not full: `raw[..]` is not known to be full where `values` is `.Nil`: the content there is `.Uninit`
   --> main.lus:17:12
    |
 17 |     byte = raw[0];
    |            ^^^^^^
    = path: raw[..]
+   = stuck_on: values
+   = case: .Nil
+   = content: .Uninit

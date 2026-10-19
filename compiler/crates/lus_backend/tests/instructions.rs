@@ -4063,13 +4063,16 @@ fn each_extern_of_the_integers_is_one_instruction_of_llvm() {
             "b0:\n%v1 = sext i8 %v0 to i32\nret i32 %v1"
         );
         let over = llvm_lines(&module, "hand_dover");
+        // The tag is a word beside the slot: the bit that refuses the
+        // divisor, widened.
         assert_eq!(
-            over[1..5],
+            over[1..6],
             [
-                "%t.0 = icmp eq i8 %v1, 0",
-                "%v2.0 = or i1 %t.0, false",
-                "%t.1 = select i1 %v2.0, i8 1, i8 %v1",
-                "%v2.1 = udiv i8 %v0, %t.1",
+                "%t.1 = icmp eq i8 %v1, 0",
+                "%t.0 = or i1 %t.1, false",
+                "%t.2 = select i1 %t.0, i8 1, i8 %v1",
+                "%v2.1 = udiv i8 %v0, %t.2",
+                "%v2.0 = zext i1 %t.0 to i64",
             ]
         );
         // Without the facts of the proofs the sum carries none.

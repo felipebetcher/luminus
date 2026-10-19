@@ -456,6 +456,12 @@ pub length_contents = function (T: Type, items: List(T))
         .Cons(_, tail) { cong(function (n) { .Succ(n) }, self(tail)) }
     }
 };
+pub cons_same = function (T: Type, head: T, a: List(T), b: List(T), same: Eq(a, b))
+    -> Eq(List.Cons(head, a), List.Cons(head, b)) {
+    match same {
+        .Refl { .Refl }
+    }
+};
 pub set_nth_append = function (
     T: Type,
     items: List(T),
@@ -473,9 +479,9 @@ pub set_nth_append = function (
             match i {
                 .Zero { .Refl }
                 .Succ(i1) {
-                    cong(
-                        function (rest) { .Cons(.Init(head), rest) },
+                    cons_same(
                         self(tail, spare, i1, value, lt_pred(_, _, in_range)),
+                        head = .Init(head),
                     )
                 }
             }
@@ -1395,4 +1401,70 @@ fn a_closed_loop_in_a_type_computes_its_length() {
         ),
         Vec::new(),
     );
+}
+
+/// What the kernel refuses of the definitions named in `names`, of the
+/// program `text` over the library of the repository.
+fn kernel_says_of_own(text: &str, names: &[&str]) -> Vec<(String, Why)> {
+    kernel_says_over_the_library(text)
+        .into_iter()
+        .filter(|(name, _)| names.contains(&name.as_str()))
+        .collect()
+}
+
+#[test]
+fn a_lambda_captures_a_value_of_a_class_not_known_where_a_fact_says_it_is_objective() {
+    // `lang.md` 2.5: `x: T` with `T: tracked Type` may be an `In` at a call,
+    // so a lambda that mentions it needs `Objective(T)` in scope: as a
+    // variable, or as a field of a variable in scope, as `law.plain` of
+    // `ghost.lus`. With neither, the checker refuses it first (LUS4028).
+    let text = "\
+Keeps = 0 type (T: tracked Type) { pub Keeps(plain: Objective(T)) };
+known = function (T: tracked Type, x: 0 T, plain: Objective(T))
+    -> Eq(function (y: u64) -> T { x }, function (y: u64) -> T { x }) { .Refl };
+field = function (T: tracked Type, x: 0 T, keeps: Keeps(T))
+    -> Eq(function (y: u64) -> T { x }, function (y: u64) -> T { x }) { .Refl };
+copied = function (T: 1 Type, item: 0 T)
+    -> Eq(function (y: u64) -> T { item }, function (y: u64) -> T { item }) { .Refl };
+";
+    // `T: 1 Type` holds no type of class `0`, so `item: T` is no fact and
+    // the rule does not read it.
+    assert_eq!(
+        kernel_says_of_own(text, &["known", "field", "copied"]),
+        Vec::new()
+    );
+}
+
+#[test]
+fn the_proof_of_the_length_of_a_list_given_for_an_array_captures_nothing() {
+    // `lang.md` 2.10: `append(front, back)` stands for an `Array(T, n)`,
+    // and the checker carries the proof of its length with it. That proof
+    // is the checker's decision of a goal of 3.1, which mentions `back`,
+    // and a lambda in it is no capture of the program (2.5).
+    let text = "\
+(Ref, Access, Part) = std.memory;
+pub extern glue: function (T: 1 Type, n: Nat, k: Nat, within: Le(k, n), front: 0 Array(T, k),
+    back: 0 Array(T, sub(n, k)), at: Ref(Array(T, n)), part: Part)
+    -> (access: Access(at, append(front, back), part));
+";
+    assert_eq!(kernel_says_of_own(text, &["glue"]), Vec::new());
+}
+
+#[test]
+fn a_hypothesis_a_decided_hole_holds_captures_nothing() {
+    // `lang.md` 3, 2.5: the length of `append(contents(items), ...)` is
+    // stated by the checker in front of the hole of `take_past`, and the
+    // hole holds it. A lambda in that statement is the checker's, over
+    // `items`, which the goal mentions: no capture of the program.
+    let text = "\
+pub fits = function (T: Type, items: List(T), len: u64, cap: u64, bigger: u64,
+                     len_ok: Eq(nat(len), length(items)), cap_ok: Le(nat(len), nat(cap)),
+                     more: Lt(nat(cap), nat(bigger)))
+    -> (kept: Eq(take(nat(bigger), append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),
+                 append(contents(items), [.Uninit; sub(nat(cap), nat(len))]))) {
+    (kept = take_past(_, list = append(contents(items), [.Uninit; sub(nat(cap), nat(len))]),
+        n = nat(bigger)))
+};
+";
+    assert_eq!(kernel_says_of_own(text, &["fits"]), Vec::new());
 }

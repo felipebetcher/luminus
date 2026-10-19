@@ -80,8 +80,13 @@ fn sized_type(
         },
         _ => return Err(kernel.refuse(at, Why::Mismatch)),
     };
-    let proven = type_of(kernel, cx, proof)?;
-    let proven = whnf(kernel, &proven)?;
+    // The proof is the checker's decision of a goal of 3.1 (`lang.md`
+    // 2.10): it mentions what that goal mentions, and a lambda in it is no
+    // capture of the program (2.5).
+    kernel.in_evidence = kernel.in_evidence.saturating_add(1);
+    let proven = type_of(kernel, cx, proof);
+    kernel.in_evidence = kernel.in_evidence.saturating_sub(1);
+    let proven = whnf(kernel, &proven?)?;
     let (long, count) = match proven.kind() {
         ValueKind::TypeCon(id, args) if *id == eq => match args.as_slice() {
             [_, long, count] => (long.clone(), count.clone()),
@@ -553,7 +558,11 @@ fn occurring_in(
                 occurring(kernel, part, range, depth, found)?;
             }
         }
-        ValueKind::Array(..) | ValueKind::Frame(_) | ValueKind::FieldAt(..) => {
+        ValueKind::Array(..)
+        | ValueKind::Frame(_)
+        | ValueKind::FieldAt(..)
+        | ValueKind::ValueAt(_)
+        | ValueKind::FrozenValue(_) => {
             for part in value.memory_parts() {
                 occurring(kernel, &part, range, depth, found)?;
             }
@@ -593,7 +602,7 @@ fn occurring_in(
 /// The de Bruijn indices that the node `term` names past its own binders,
 /// each counted from the scope the node stands in. `memo` holds what is
 /// known of the terms met.
-fn free_indices(
+pub(crate) fn free_indices(
     kernel: &mut Kernel,
     term: Term,
     memo: &mut BTreeMap<TermId, BTreeSet<u32>>,
@@ -1177,6 +1186,25 @@ pub(crate) fn type_of_form(
             let address = Value::new(ValueKind::ConstantAt(global));
             Ok(applied_to(frozen, vec![ty, address, content]))
         }
+        // `.ref` of a key or of a local constant is the address of its
+        // value in read-only static data, with the same `Frozen` as the
+        // address of a top-level constant (`lang.md` 2.15, 4.6).
+        Form::ValueRef(value) => {
+            let ty = closed_value_type(kernel, cx, value, at)?;
+            let ref_type = named(kernel, builtins.ref_type, at)?;
+            Ok(applied_to(ref_type, vec![ty]))
+        }
+        Form::ValueFrozen(value) => {
+            let ty = closed_value_type(kernel, cx, value, at)?;
+            let frozen = named(kernel, builtins.frozen, at)?;
+            let held_value = eval(kernel, cx.env(), value)?;
+            // A literal is the list of its full cells, and a key is a name
+            // of an array, a list of contents already (`lang.md` 2.10).
+            let held = crate::cells::named(kernel, cx, &held_value, &ty)?;
+            let content = init(kernel, &ty, held, at)?;
+            let address = Value::new(ValueKind::ValueAt(held_value));
+            Ok(applied_to(frozen, vec![ty, address, content]))
+        }
         Form::Cut(access) => cut_type(kernel, cx, access, at),
         // The cell of a local is the cell of a binding: its frame mark is
         // taken by the end of that cell, in the body of the binding, and by
@@ -1209,6 +1237,31 @@ fn constant_type(
     }
     crate::ending::mention_in(kernel, cx, global, at)?;
     let ty = typing::global_type(kernel, global, at)?;
+    let normal = whnf(kernel, &ty)?;
+    if matches!(normal.kind(), ValueKind::Pi(..)) {
+        return Err(kernel.refuse(at, Why::Mismatch));
+    }
+    match class::class_of(kernel, cx, &ty)? {
+        Class4::One | Class4::Many => Ok(ty),
+        _ => Err(kernel.refuse(at, Why::Class)),
+    }
+}
+
+/// The type of the value `.ref` of a key or of a local constant names
+/// (`lang.md` 2.15): a value form in each copy of the body, a key or a
+/// value form over keys, so each copy has the value to put in static data;
+/// of class `1` or `*` and no function, as the value of a top-level constant
+/// is.
+fn closed_value_type(
+    kernel: &mut Kernel,
+    cx: &Context,
+    value: TermId,
+    at: Origin,
+) -> Result<Value, Refusal> {
+    if !typing::is_value_form(kernel, cx, value, typing::Forms::Key)? {
+        return Err(kernel.refuse(at, Why::Const));
+    }
+    let ty = type_of(kernel, cx, value)?;
     let normal = whnf(kernel, &ty)?;
     if matches!(normal.kind(), ValueKind::Pi(..)) {
         return Err(kernel.refuse(at, Why::Mismatch));

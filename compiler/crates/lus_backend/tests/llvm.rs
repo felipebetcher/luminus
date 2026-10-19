@@ -730,7 +730,7 @@ fn a_cycle_that_carries_a_variant_builds_without_the_optimiser() {
             Err(error) => panic!("variant_moves has no LLVM IR for {target:?}: {error}"),
         };
         assert!(
-            found.contains("musttail call tailcc noundef { i1, i64 }"),
+            found.contains("musttail call tailcc noundef { i64, i64 }"),
             "the small cycle does not keep its results in registers:\n{found}"
         );
         assert!(
@@ -843,7 +843,7 @@ fn one_result_of_many_scalars_in_a_cycle_goes_through_memory() {
         Err(error) => panic!("wide_variant has no LLVM IR: {error}"),
     };
     // The struct of one result is a struct, and the cycle hands its address on.
-    assert!(found.contains("alloca { i1, i64, ptr, i64 }"), "{found}");
+    assert!(found.contains("alloca { i64, i64, ptr, i64 }"), "{found}");
     assert!(
         // `%ret` gets the facts of its construction, on the definition and
         // not at the call site (see `llvm::facts`).
@@ -1770,7 +1770,7 @@ b2():
         Err(error) => panic!("no LLVM IR: {error}"),
     };
     assert!(
-        found.contains("@f.pick(i1 noundef %v0.0, ptr noundef %v0.1, i64 noundef %v0.2)"),
+        found.contains("@f.pick(i64 noundef %v0.0, ptr noundef %v0.1, i64 noundef %v0.2)"),
         "{found}"
     );
 }

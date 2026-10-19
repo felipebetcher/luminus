@@ -378,11 +378,17 @@ pub fn leave_path(ctx: &mut Ctx) {
 /// What an exit of a loop holds of each captured token before its value is
 /// made: whether a token of that type is in scope, whole or in the parts
 /// that the checker split it into for the value. The end of a branch needs
-/// nothing of it.
+/// nothing of it. A loop that passes its tokens on to the path around it
+/// holds them to the same rule at its exits: the path asks what it leaves
+/// only after (`lang.md` 2.14).
 pub fn before_value(ctx: &mut Ctx, frame: &ExitFrame) -> Elab<Vec<bool>> {
-    let Some(Meet::Turns(_)) = frame.meet.and_then(|at| ctx.meets().get(at)) else {
+    let turns = matches!(
+        frame.meet.and_then(|at| ctx.meets().get(at)),
+        Some(Meet::Turns(_))
+    );
+    if !turns && !frame.passes_on {
         return Ok(Vec::new());
-    };
+    }
     let mut held = Vec::with_capacity(frame.tokens.len());
     for token in &frame.tokens {
         held.push(tokens::holds_a_part(ctx, &token.ty)?);
@@ -400,6 +406,9 @@ pub fn after_value(
     origin: Origin,
 ) -> Elab<Vec<TermId>> {
     let Some(at) = frame.meet else {
+        if frame.passes_on {
+            passed_on_as_found(ctx, frame, before, origin)?;
+        }
         return Ok(Vec::new());
     };
     match ctx.meets().get(at) {
@@ -943,6 +952,30 @@ fn exit_of_loop(
         }
     }
     Ok(terms)
+}
+
+/// An exit of a loop that passes its tokens on to the path around it: each
+/// token it captured is held there as the loop found it before the value is
+/// made, as at any exit, and the path around asks what it leaves after
+/// (`lang.md` 2.14).
+fn passed_on_as_found(
+    ctx: &mut Ctx,
+    frame: &ExitFrame,
+    before: &[bool],
+    origin: Origin,
+) -> Elab<()> {
+    let here = ctx.loc(origin);
+    for (number, token) in frame.tokens.iter().enumerate() {
+        if before.get(number).copied().unwrap_or(true) {
+            continue;
+        }
+        let went = match tokens::meet(ctx, &token.text, &token.ty, &[], origin)? {
+            Met::Gone(went) => went,
+            Met::Found(_) => Vec::new(),
+        };
+        return Err(not_as_found(ctx, here, token, "exit", &went));
+    }
+    Ok(())
 }
 
 /// A `self` of a loop: each captured token is asked there with the type it

@@ -364,6 +364,8 @@ fn eval_form(kernel: &mut Kernel, env: &Env, form: Form, at: Origin) -> Result<V
         Form::Frozen(id) => Value::new(ValueKind::FrozenStr(id)),
         Form::ConstantRef(id) => Value::new(ValueKind::ConstantAt(id)),
         Form::ConstantFrozen(id) => Value::new(ValueKind::FrozenConstant(id)),
+        Form::ValueRef(value) => Value::new(ValueKind::ValueAt(eval(kernel, env, value)?)),
+        Form::ValueFrozen(value) => Value::new(ValueKind::FrozenValue(eval(kernel, env, value)?)),
         // A list given for an array is the list: its proof is erased
         // (`lang.md` 2.10).
         Form::Sized(list, _) => eval(kernel, env, list)?,
@@ -944,6 +946,20 @@ fn subst_kind(
                 return Ok(value.clone());
             }
             ValueKind::Frame(made)
+        }
+        ValueKind::ValueAt(at) => {
+            let made = subst_value(kernel, work, at)?;
+            if made.same(at) {
+                return Ok(value.clone());
+            }
+            ValueKind::ValueAt(made)
+        }
+        ValueKind::FrozenValue(at) => {
+            let made = subst_value(kernel, work, at)?;
+            if made.same(at) {
+                return Ok(value.clone());
+            }
+            ValueKind::FrozenValue(made)
         }
         ValueKind::FieldAt(at, field) => {
             let made = subst_value(kernel, work, at)?;

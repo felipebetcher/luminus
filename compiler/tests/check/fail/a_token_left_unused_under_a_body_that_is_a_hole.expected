@@ -17,10 +17,10 @@ error[LUS4001]: usage of `name` does not match its type: `item` is used 0 times,
    = count: 0 times
 
 error[LUS4001]: usage of `name` does not match its type: `access` is used 0 times, and its binder says `tracked`
-  --> compiler/tests/check/fail/a_token_left_unused_under_a_body_that_is_a_hole/main.lus:13:103
+  --> compiler/tests/check/fail/a_token_left_unused_under_a_body_that_is_a_hole/main.lus:13:63
    |
 13 | pub lost_access = function (at: Ref(u64), count: u64, access: Access(at, .Init(count))) -> Le(1, 2) { _ };   //~ ERROR LUS4001
-   |                                                                                                       ^
+   |                                                               ^^^^^^^^^^^^^^^^^^^^^^^^
    = path: access
    = mark: tracked
    = count: 0 times

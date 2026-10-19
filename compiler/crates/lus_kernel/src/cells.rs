@@ -124,58 +124,220 @@ pub(crate) fn array_value(
     Ok(true)
 }
 
-/// The value of `term` where a type names it, when `term` is a list literal
-/// or a repeat that was checked as a value of the array type `expected`. An
-/// `Array(T, n)` in an erased position is the list of the contents of its
-/// cells (`lang.md` 2.10), and the cells of a literal are full: `[a, b]` is
-/// `contents([a, b])`, and `[e; n]` is `[.Init(e); n]`. `None` for any other
-/// term, which is what it evaluates to: a list of contents given for an array
-/// is that list already.
-pub(crate) fn array_literal(
+/// `value`, of the type `expected`, as a type names it (`lang.md` 2.10). An
+/// `Array(T, n)` in a type is the list of the contents of its cells, and a
+/// value of it that is a list of values of `T` is a literal, written out or
+/// the value of a constant, whose cells are full: `[a, b]` is
+/// `contents([a, b])`, and `[e; n]` is `[.Init(e); n]`. The rule reaches
+/// into the fields of a record and of a tuple written out, and into the
+/// elements of a literal, at any depth. Any other value stands as it is: a
+/// list of contents given for an array is that list already, and a name in
+/// hand is the list of its full cells.
+pub(crate) fn named(
     kernel: &mut Kernel,
     cx: &Context,
-    term: TermId,
+    value: &Value,
+    expected: &Value,
+) -> Result<Value, Refusal> {
+    let at = Origin::CHECKER;
+    crate::eval::enter(kernel, at)?;
+    let found = named_at(kernel, cx, value, expected);
+    crate::eval::leave(kernel);
+    Ok(found?.unwrap_or_else(|| value.clone()))
+}
+
+/// [`named`], or `None` when the value stands as it is.
+fn named_at(
+    kernel: &mut Kernel,
+    cx: &Context,
+    value: &Value,
     expected: &Value,
 ) -> Result<Option<Value>, Refusal> {
-    let store = kernel.store;
-    let (elem, repeat) = match store.term(term) {
-        Some(Term::List(elem, _)) => (elem, None),
-        Some(Term::Repeat(elem, item, count)) => (elem, Some((item, count))),
-        _ => return Ok(None),
-    };
-    let expected = whnf(kernel, expected)?;
-    let ValueKind::Array(elem_ty, _) = expected.kind() else {
-        return Ok(None);
-    };
-    let written = eval(kernel, cx.env(), elem)?;
-    if !conv(kernel, cx.depth(), &written, elem_ty)? {
-        return Ok(None);
-    }
-    let builtins = *kernel.signature.builtins();
-    let call = |function: GlobalId, args: Vec<Value>| {
-        Value::new(ValueKind::Global(function, vec![Elim::App(args)]))
-    };
-    match repeat {
-        None => {
-            let Some(contents) = builtins.contents else {
+    let ty = whnf(kernel, expected)?;
+    match ty.kind() {
+        ValueKind::Array(elem, _) => named_cells(kernel, cx, value, elem),
+        ValueKind::TypeCon(id, args) => {
+            // A value of a type of class `0` is none the program has, and a
+            // proof is not computed to look for a literal in it.
+            if class::class_of(kernel, cx, &ty)? == Class4::Zero {
+                return Ok(None);
+            }
+            let written = whnf(kernel, value)?;
+            let ValueKind::Ctor(ctor, values) = written.kind() else {
                 return Ok(None);
             };
-            let items = eval(kernel, cx.env(), term)?;
-            Ok(Some(call(contents, vec![written, items])))
-        }
-        Some((item, count)) => {
-            let (Some(replicate), Some(content), Some(init)) =
-                (builtins.replicate, builtins.content, builtins.init)
+            let Some((params, _)) = crate::size::constructors(kernel, *id, args)? else {
+                return Ok(None);
+            };
+            let (Some(head), Some(fields)) =
+                (values.get(..params.len()), values.get(params.len()..))
             else {
                 return Ok(None);
             };
-            let item = eval(kernel, cx.env(), item)?;
-            let count = eval(kernel, cx.env(), count)?;
-            let cell = Value::new(ValueKind::TypeCon(content, vec![written.clone()]));
-            let full = Value::new(ValueKind::Ctor(init, vec![written, item]));
-            Ok(Some(call(replicate, vec![cell, count, full])))
+            let binders = crate::size::ctor_fields(kernel, *ctor)?;
+            if binders.len() != fields.len() {
+                return Ok(None);
+            }
+            let types = Types::Env(crate::value::Env::new().extend(&params));
+            let Some(fields) = named_fields(kernel, cx, &binders, types, fields)? else {
+                return Ok(None);
+            };
+            let mut all = head.to_vec();
+            all.extend(fields);
+            Ok(Some(Value::new(ValueKind::Ctor(*ctor, all))))
         }
+        ValueKind::TupleTy(telescope, _) => {
+            if class::class_of(kernel, cx, &ty)? == Class4::Zero {
+                return Ok(None);
+            }
+            let written = whnf(kernel, value)?;
+            let ValueKind::Tuple(fields) = written.kind() else {
+                return Ok(None);
+            };
+            let binders = binders(kernel, telescope, Origin::CHECKER)?;
+            if binders.len() != fields.len() {
+                return Ok(None);
+            }
+            let types = Types::Telescope(telescope);
+            let fields = named_fields(kernel, cx, &binders, types, fields)?;
+            Ok(fields.map(|fields| Value::new(ValueKind::Tuple(fields))))
+        }
+        _ => Ok(None),
     }
+}
+
+/// Where the types of the fields of a value written out are read: the
+/// fields of a constructor under the parameters of its type, or the
+/// binders of a tuple type.
+enum Types<'t> {
+    Env(crate::value::Env),
+    Telescope(&'t crate::value::Telescope),
+}
+
+/// The fields of a value written out, each named at its type, or `None`
+/// when every one stands as it is. The type of a field is read with the
+/// fields before it as they are named.
+fn named_fields(
+    kernel: &mut Kernel,
+    cx: &Context,
+    binders: &[lus_core::term::Binder],
+    types: Types<'_>,
+    values: &[Value],
+) -> Result<Option<Vec<Value>>, Refusal> {
+    let mut changed = false;
+    let mut fields: Vec<Value> = Vec::with_capacity(values.len());
+    for (binder, value) in binders.iter().zip(values) {
+        let ty = match &types {
+            Types::Env(env) => eval(kernel, &env.extend(&fields), binder.ty)?,
+            Types::Telescope(telescope) => binder_type(kernel, telescope, binder, &fields)?,
+        };
+        let field = match named_at(kernel, cx, value, &ty)? {
+            Some(field) => {
+                changed = true;
+                field
+            }
+            None => value.clone(),
+        };
+        fields.push(field);
+    }
+    Ok(changed.then_some(fields))
+}
+
+/// A value of `Array(elem, n)` as a type names it.
+fn named_cells(
+    kernel: &mut Kernel,
+    cx: &Context,
+    value: &Value,
+    elem: &Value,
+) -> Result<Option<Value>, Refusal> {
+    let builtins = *kernel.signature.builtins();
+    let (Some(contents), Some(replicate), Some(content), Some(init)) = (
+        builtins.contents,
+        builtins.replicate,
+        builtins.content,
+        builtins.init,
+    ) else {
+        return Ok(None);
+    };
+    let call = |function: GlobalId, args: Vec<Value>| {
+        Value::new(ValueKind::Global(function, vec![Elim::App(args)]))
+    };
+    let head = crate::eval::whnf_to(kernel, value, &[Some(replicate), Some(contents)])?;
+    let of = match head.kind() {
+        // `[e; n]`: each cell is the full content of `e`.
+        ValueKind::Global(id, spine) if *id == replicate => match spine.as_slice() {
+            [Elim::App(args)] => match args.as_slice() {
+                [of, count, item] => {
+                    if !conv(kernel, cx.depth(), of, elem)? {
+                        return Ok(None);
+                    }
+                    let item = named_at(kernel, cx, item, elem)?.unwrap_or_else(|| item.clone());
+                    let cell = Value::new(ValueKind::TypeCon(content, vec![elem.clone()]));
+                    let full = Value::new(ValueKind::Ctor(init, vec![elem.clone(), item]));
+                    return Ok(Some(call(replicate, vec![cell, count.clone(), full])));
+                }
+                _ => return Ok(None),
+            },
+            _ => return Ok(None),
+        },
+        ValueKind::Ctor(id, args) if Some(*id) == builtins.cons || Some(*id) == builtins.nil => {
+            match args.first() {
+                Some(of) => of.clone(),
+                None => return Ok(None),
+            }
+        }
+        _ => return Ok(None),
+    };
+    // A list of values of `T`, and no list of contents of it.
+    if !conv(kernel, cx.depth(), &of, elem)? {
+        return Ok(None);
+    }
+    let element = whnf(kernel, elem)?;
+    let items = match element.kind() {
+        ValueKind::Array(..) | ValueKind::TypeCon(..) | ValueKind::TupleTy(..) => {
+            named_items(kernel, cx, &head, elem)?
+        }
+        _ => head,
+    };
+    Ok(Some(call(contents, vec![elem.clone(), items])))
+}
+
+/// The most elements of a literal named one by one.
+const MAX_ITEMS: usize = 1 << 16;
+
+/// The list of values `list`, each element named at `elem`.
+fn named_items(
+    kernel: &mut Kernel,
+    cx: &Context,
+    list: &Value,
+    elem: &Value,
+) -> Result<Value, Refusal> {
+    let builtins = *kernel.signature.builtins();
+    let Some(cons) = builtins.cons else {
+        return Ok(list.clone());
+    };
+    let mut heads = Vec::new();
+    let mut rest = list.clone();
+    let end = loop {
+        let cell = whnf(kernel, &rest)?;
+        match cell.kind() {
+            ValueKind::Ctor(id, args) if *id == cons => {
+                let [of, head, tail] = args.as_slice() else {
+                    return Ok(list.clone());
+                };
+                let head = named_at(kernel, cx, head, elem)?.unwrap_or_else(|| head.clone());
+                heads.push((of.clone(), head));
+                rest = tail.clone();
+            }
+            _ => break cell,
+        }
+        if heads.len() > MAX_ITEMS {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Limit));
+        }
+    };
+    Ok(heads.into_iter().rev().fold(end, |tail, (of, head)| {
+        Value::new(ValueKind::Ctor(cons, vec![of, head, tail]))
+    }))
 }
 
 /// Whether a term stands for an array where a list of contents is asked, or

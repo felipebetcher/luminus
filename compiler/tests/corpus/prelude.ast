@@ -327,8 +327,7 @@
     (function
       (binder P
         (type
-          (mark tracked
-            (type))))
+          (type)))
       (result
         (mark 0
           (type))))))
@@ -2736,6 +2735,18 @@
             (name less_b))
           (arg
             (name b)))))
+    (binder objective_a
+      (type
+        (call
+          (name Objective)
+          (arg
+            (name A)))))
+    (binder objective_b
+      (type
+        (call
+          (name Objective)
+          (arg
+            (name B)))))
     (result
       (call
         (name Acc)
@@ -2870,6 +2881,10 @@
                                             (name all_b)
                                             (arg b
                                               (name second))))
+                                        (arg
+                                          (hole))
+                                        (arg
+                                          (hole))
                                         (arg a
                                           (name first))
                                         (arg b
@@ -2960,6 +2975,18 @@
                 (name less_b))
               (arg
                 (name b)))))))
+    (binder objective_a
+      (type
+        (call
+          (name Objective)
+          (arg
+            (name A)))))
+    (binder objective_b
+      (type
+        (call
+          (name Objective)
+          (arg
+            (name B)))))
     (binder pair
       (type
         (tuple_type
@@ -3016,7 +3043,11 @@
               (call
                 (name all_b)
                 (arg b
-                  (name second))))))))))
+                  (name second))))
+            (arg
+              (name objective_a))
+            (arg
+              (name objective_b))))))))
 (def (pub) List
   (mark 0
     (type_def
@@ -3590,6 +3621,65 @@
                                   (hole))
                                 (arg
                                   (name second))))))))))))))))))
+(def (pub) cons_same
+  (function
+    (binder T
+      (type
+        (type)))
+    (binder head
+      (type
+        (name T)))
+    (binder a
+      (type
+        (call
+          (name List)
+          (arg
+            (name T)))))
+    (binder b
+      (type
+        (call
+          (name List)
+          (arg
+            (name T)))))
+    (binder same
+      (type
+        (call
+          (name Eq)
+          (arg
+            (name a))
+          (arg
+            (name b)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (path
+              (name List)
+              Cons)
+            (arg
+              (name head))
+            (arg
+              (name a))))
+        (arg
+          (call
+            (path
+              (name List)
+              Cons)
+            (arg
+              (name head))
+            (arg
+              (name b))))))
+    (body
+      (block
+        (tail
+          (match
+            (name same)
+            (branch
+              (ctor Refl)
+              (block
+                (tail
+                  (ctor Refl))))))))))
 (def (pub) append_nil
   (function
     (binder T
@@ -3633,25 +3723,14 @@
               (block
                 (tail
                   (call
-                    (name cong)
-                    (arg
-                      (lambda
-                        (field_pat
-                          (name rest))
-                        (body
-                          (block
-                            (tail
-                              (call
-                                (ctor Cons)
-                                (arg
-                                  (name head))
-                                (arg
-                                  (name rest))))))))
+                    (name cons_same)
                     (arg
                       (call
                         (self_fn)
                         (arg list
-                          (name tail))))))))))))))
+                          (name tail))))
+                    (arg head
+                      (name head))))))))))))
 (def (pub) append_assoc
   (function
     (binder T
@@ -3722,20 +3801,7 @@
               (block
                 (tail
                   (call
-                    (name cong)
-                    (arg
-                      (lambda
-                        (field_pat
-                          (name rest))
-                        (body
-                          (block
-                            (tail
-                              (call
-                                (ctor Cons)
-                                (arg
-                                  (name head))
-                                (arg
-                                  (name rest))))))))
+                    (name cons_same)
                     (arg
                       (call
                         (self_fn)
@@ -3744,7 +3810,9 @@
                         (arg
                           (name b))
                         (arg
-                          (name c))))))))))))))
+                          (name c))))
+                    (arg head
+                      (name head))))))))))))
 (def (pub) length_append
   (function
     (binder T
@@ -4408,20 +4476,7 @@
                       (block
                         (tail
                           (call
-                            (name cong)
-                            (arg
-                              (lambda
-                                (field_pat
-                                  (name rest))
-                                (body
-                                  (block
-                                    (tail
-                                      (call
-                                        (ctor Cons)
-                                        (arg
-                                          (name item))
-                                        (arg
-                                          (name rest))))))))
+                            (name cons_same)
                             (arg
                               (call
                                 (self_fn)
@@ -4431,7 +4486,9 @@
                                   (call
                                     (name le_pred_both)
                                     (arg
-                                      (name fits))))))))))))))))))))
+                                      (name fits))))))
+                            (arg head
+                              (name item))))))))))))))))
 (def (pub) take_append
   (function
     (binder T
@@ -4489,27 +4546,16 @@
               (block
                 (tail
                   (call
-                    (name cong)
-                    (arg
-                      (lambda
-                        (field_pat
-                          (name rest))
-                        (body
-                          (block
-                            (tail
-                              (call
-                                (ctor Cons)
-                                (arg
-                                  (name head))
-                                (arg
-                                  (name rest))))))))
+                    (name cons_same)
                     (arg
                       (call
                         (self_fn)
                         (arg
                           (name right))
                         (arg left
-                          (name tail))))))))))))))
+                          (name tail))))
+                    (arg head
+                      (name head))))))))))))
 (def (pub) drop_append
   (function
     (binder T
@@ -4640,27 +4686,16 @@
                       (block
                         (tail
                           (call
-                            (name cong)
-                            (arg
-                              (lambda
-                                (field_pat
-                                  (name rest))
-                                (body
-                                  (block
-                                    (tail
-                                      (call
-                                        (ctor Cons)
-                                        (arg
-                                          (name head))
-                                        (arg
-                                          (name rest))))))))
+                            (name cons_same)
                             (arg
                               (call
                                 (self_fn)
                                 (arg
                                   (name count1))
                                 (arg items
-                                  (name tail))))))))))))))))))
+                                  (name tail))))
+                            (arg head
+                              (name head))))))))))))))))
 (def (pub) take_replicate
   (function
     (binder T
@@ -4738,20 +4773,7 @@
                       (block
                         (tail
                           (call
-                            (name cong)
-                            (arg
-                              (lambda
-                                (field_pat
-                                  (name rest))
-                                (body
-                                  (block
-                                    (tail
-                                      (call
-                                        (ctor Cons)
-                                        (arg
-                                          (name item))
-                                        (arg
-                                          (name rest))))))))
+                            (name cons_same)
                             (arg
                               (call
                                 (self_fn)
@@ -4761,7 +4783,9 @@
                                   (call
                                     (name le_pred_both)
                                     (arg
-                                      (name fits))))))))))))))))))))
+                                      (name fits))))))
+                            (arg head
+                              (name item))))))))))))))))
 (def (pub) drop_replicate
   (function
     (binder T
@@ -4930,20 +4954,7 @@
                       (block
                         (tail
                           (call
-                            (name cong)
-                            (arg
-                              (lambda
-                                (field_pat
-                                  (name rest))
-                                (body
-                                  (block
-                                    (tail
-                                      (call
-                                        (ctor Cons)
-                                        (arg
-                                          (name head))
-                                        (arg
-                                          (name rest))))))))
+                            (name cons_same)
                             (arg
                               (call
                                 (self_fn)
@@ -4953,7 +4964,9 @@
                                     (arg
                                       (name past))))
                                 (arg list
-                                  (name tail))))))))))))))))))
+                                  (name tail))))
+                            (arg head
+                              (name head))))))))))))))))
 (def (pub) drop_past
   (function
     (binder T
@@ -7713,23 +7726,7 @@
                       (block
                         (tail
                           (call
-                            (name cong)
-                            (arg
-                              (lambda
-                                (field_pat
-                                  (name rest))
-                                (body
-                                  (block
-                                    (tail
-                                      (call
-                                        (ctor Cons)
-                                        (arg
-                                          (call
-                                            (ctor Init)
-                                            (arg
-                                              (name head))))
-                                        (arg
-                                          (name rest))))))))
+                            (name cons_same)
                             (arg
                               (call
                                 (self_fn)
@@ -7749,7 +7746,12 @@
                                     (arg
                                       (hole))
                                     (arg
-                                      (name in_range))))))))))))))))))))
+                                      (name in_range))))))
+                            (arg head
+                              (call
+                                (ctor Init)
+                                (arg
+                                  (name head))))))))))))))))))
 (def (pub) update_snoc
   (function
     (binder T
@@ -7839,23 +7841,7 @@
               (block
                 (tail
                   (call
-                    (name cong)
-                    (arg
-                      (lambda
-                        (field_pat
-                          (name after))
-                        (body
-                          (block
-                            (tail
-                              (call
-                                (ctor Cons)
-                                (arg
-                                  (call
-                                    (ctor Init)
-                                    (arg
-                                      (name head))))
-                                (arg
-                                  (name after))))))))
+                    (name cons_same)
                     (arg
                       (call
                         (self_fn)
@@ -7864,7 +7850,12 @@
                         (arg
                           (name item))
                         (arg
-                          (name rest))))))))))))))
+                          (name rest))))
+                    (arg head
+                      (call
+                        (ctor Init)
+                        (arg
+                          (name head))))))))))))))
 (def (pub) snoc_spare
   (function
     (binder T
@@ -9330,20 +9321,7 @@
                               (block
                                 (tail
                                   (call
-                                    (name cong)
-                                    (arg
-                                      (lambda
-                                        (field_pat
-                                          (name rest))
-                                        (body
-                                          (block
-                                            (tail
-                                              (call
-                                                (ctor Cons)
-                                                (arg
-                                                  (name head))
-                                                (arg
-                                                  (name rest))))))))
+                                    (name cons_same)
                                     (arg
                                       (call
                                         (self_fn)
@@ -9353,7 +9331,9 @@
                                           (call
                                             (name le_pred_both)
                                             (arg
-                                              (name fits))))))))))))))))))))))))
+                                              (name fits))))))
+                                    (arg head
+                                      (name head))))))))))))))))))))
 (def (pub) drop_take
   (function
     (binder T
@@ -9956,20 +9936,7 @@
                       (block
                         (tail
                           (call
-                            (name cong)
-                            (arg
-                              (lambda
-                                (field_pat
-                                  (name rest))
-                                (body
-                                  (block
-                                    (tail
-                                      (call
-                                        (ctor Cons)
-                                        (arg
-                                          (name head))
-                                        (arg
-                                          (name rest))))))))
+                            (name cons_same)
                             (arg
                               (call
                                 (self_fn)
@@ -9978,7 +9945,9 @@
                                 (arg
                                   (name count))
                                 (arg items
-                                  (name tail))))))))))))))))))
+                                  (name tail))))
+                            (arg head
+                              (name head))))))))))))))))
 (def (pub) mend_cell
   (function
     (binder T
@@ -10077,20 +10046,7 @@
                       (block
                         (tail
                           (call
-                            (name cong)
-                            (arg
-                              (lambda
-                                (field_pat
-                                  (name rest))
-                                (body
-                                  (block
-                                    (tail
-                                      (call
-                                        (ctor Cons)
-                                        (arg
-                                          (name head))
-                                        (arg
-                                          (name rest))))))))
+                            (name cons_same)
                             (arg
                               (call
                                 (self_fn)
@@ -10106,7 +10062,9 @@
                                     (arg
                                       (name inside))))
                                 (arg c
-                                  (name tail))))))))))))))))))
+                                  (name tail))))
+                            (arg head
+                              (name head))))))))))))))))
 (def (pub) mend_update
   (function
     (binder T
@@ -10213,20 +10171,7 @@
                       (block
                         (tail
                           (call
-                            (name cong)
-                            (arg
-                              (lambda
-                                (field_pat
-                                  (name rest))
-                                (body
-                                  (block
-                                    (tail
-                                      (call
-                                        (ctor Cons)
-                                        (arg
-                                          (name head))
-                                        (arg
-                                          (name rest))))))))
+                            (name cons_same)
                             (arg
                               (call
                                 (self_fn)
@@ -10244,7 +10189,182 @@
                                     (arg
                                       (hole))
                                     (arg
-                                      (name inside))))))))))))))))))))
+                                      (name inside))))))
+                            (arg head
+                              (name head))))))))))))))))
+(def (pub) mend_update_after
+  (function
+    (binder T
+      (type
+        (type)))
+    (binder c
+      (type
+        (call
+          (name List)
+          (arg
+            (call
+              (name Content)
+              (arg
+                (name T)))))))
+    (binder i
+      (type
+        (name Nat)))
+    (binder value
+      (type
+        (call
+          (name Content)
+          (arg
+            (name T)))))
+    (binder rest
+      (type
+        (call
+          (name List)
+          (arg
+            (call
+              (name Content)
+              (arg
+                (name T)))))))
+    (binder m
+      (type
+        (name Nat)))
+    (binder later
+      (type
+        (call
+          (name Content)
+          (arg
+            (name T)))))
+    (binder inside
+      (type
+        (call
+          (name Lt)
+          (arg
+            (name i))
+          (arg
+            (call
+              (name length)
+              (arg
+                (name c)))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name append)
+            (arg
+              (call
+                (name take)
+                (arg
+                  (name i))
+                (arg
+                  (name c))))
+            (arg
+              (call
+                (ctor Cons)
+                (arg
+                  (name value))
+                (arg
+                  (call
+                    (name update)
+                    (arg
+                      (name rest))
+                    (arg
+                      (name m))
+                    (arg
+                      (name later))))))))
+        (arg
+          (call
+            (name update)
+            (arg
+              (call
+                (name append)
+                (arg
+                  (call
+                    (name take)
+                    (arg
+                      (name i))
+                    (arg
+                      (name c))))
+                (arg
+                  (call
+                    (ctor Cons)
+                    (arg
+                      (name value))
+                    (arg
+                      (name rest))))))
+            (arg
+              (call
+                (name add)
+                (arg
+                  (call
+                    (ctor Succ)
+                    (arg
+                      (name i))))
+                (arg
+                  (name m))))
+            (arg
+              (name later))))))
+    (body
+      (block
+        (tail
+          (match
+            (name c)
+            (branch
+              (ctor Nil)
+              (block
+                (tail
+                  (match
+                    (name inside)))))
+            (branch
+              (ctor Cons
+                (fields
+                  (field_pat
+                    (name head))
+                  (field_pat
+                    (name tail))))
+              (block
+                (tail
+                  (match
+                    (name i)
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (tail
+                          (ctor Refl))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (name i1))))
+                      (block
+                        (tail
+                          (call
+                            (name cons_same)
+                            (arg
+                              (call
+                                (self_fn)
+                                (arg
+                                  (name tail))
+                                (arg
+                                  (name i1))
+                                (arg
+                                  (name value))
+                                (arg
+                                  (name rest))
+                                (arg
+                                  (name m))
+                                (arg
+                                  (name later))
+                                (arg
+                                  (call
+                                    (name lt_pred)
+                                    (arg
+                                      (hole))
+                                    (arg
+                                      (hole))
+                                    (arg
+                                      (name inside))))))
+                            (arg head
+                              (name head))))))))))))))))
 (def (pub) update_same
   (function
     (binder T
@@ -10315,27 +10435,16 @@
                       (block
                         (tail
                           (call
-                            (name cong)
-                            (arg
-                              (lambda
-                                (field_pat
-                                  (name rest))
-                                (body
-                                  (block
-                                    (tail
-                                      (call
-                                        (ctor Cons)
-                                        (arg
-                                          (name head))
-                                        (arg
-                                          (name rest))))))))
+                            (name cons_same)
                             (arg
                               (call
                                 (self_fn)
                                 (arg
                                   (name i1))
                                 (arg c
-                                  (name tail))))))))))))))))))
+                                  (name tail))))
+                            (arg head
+                              (name head))))))))))))))))
 (def (pub) array_eq
   (function
     (binder T

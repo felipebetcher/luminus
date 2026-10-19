@@ -169,7 +169,8 @@ fn an_address_not_aligned_for_the_type_is_no_cell() {
 }
 
 /// Bytes that nothing defined are an empty cell again: `as_uninit` owes no
-/// `Valid`.
+/// `Valid`. It owes that the layout of the type is whole, which computes at
+/// a closed type.
 #[test]
 fn bytes_that_nothing_defined_are_an_empty_cell() {
     let out = passes(
@@ -182,6 +183,22 @@ fn bytes_that_nothing_defined_are_an_empty_cell() {
         &[],
     );
     assert!(out.dump.contains("as_uninit("), "{}", out.dump);
+}
+
+/// Bytes keep no erased field, so bytes that nothing defined are no empty
+/// cell of a type that has one: its layout is not whole (`lang.md` 3.5).
+#[test]
+fn bytes_that_nothing_defined_are_no_empty_cell_of_a_type_with_an_erased_field() {
+    fails(
+        "bytes_that_nothing_defined_are_no_empty_cell_of_a_type_with_an_erased_field",
+        "LUS3002",
+        "pub Counted = type { Counted(count: Nat, low: u8) };\n\
+         pub empty = function (raw: Ref(Array(Byte, size(Counted))), aligned: Aligned(Counted, raw),\n\
+         \x20                     access: Access(raw, [.Uninit; size(Counted)]))\n\
+         \x20   -> (at: Ref(Counted), access: Access(at, .Uninit)) {\n\
+         \x20   (at = bytes.value_at(raw, T = Counted))\n\
+         };\n",
+    );
 }
 
 /// There and back: the cell is asked again after its bytes were written,
@@ -366,6 +383,81 @@ fn a_write_over_bytes_that_are_no_value_forgets_them() {
     for call in ["as_uninit(", "write("] {
         assert!(out.dump.contains(call), "{call} in\n{}", out.dump);
     }
+}
+
+/// Bytes cut by range are mended before the write: it is a `write` over
+/// them as over bytes held whole (`lang.md` 4.6).
+#[test]
+fn a_write_over_bytes_cut_by_range_mends_them_and_forgets_them() {
+    let out = agrees(
+        "memory = std.memory;\n\
+         pub again = function (word: Ref(u64), v: 0 u64, access: Access(word, v))\n\
+         \x20   -> (access: Access(word, 7)) {\n\
+         \x20   raw = bytes.bytes_of(at = word);\n\
+         \x20   (piece = low) = memory.slice(at = raw, from = 0, count = 4);\n\
+         \x20   (piece = high) = memory.slice(at = raw, from = 4, count = 4);\n\
+         \x20   (values = a) = fill(at = low);\n\
+         \x20   (values = b) = fill(at = high);\n\
+         \x20   mut word.deref = 7;\n\
+         };\n",
+    );
+    for call in ["mend(", "as_uninit(", "write("] {
+        assert!(out.dump.contains(call), "{call} in\n{}", out.dump);
+    }
+    assert!(!out.dump.contains("as_value("), "{}", out.dump);
+}
+
+/// Bytes held in two parts are joined before they are forgotten: what a
+/// cell holds is forgotten through the whole access, and `as_uninit` takes
+/// it whole (`lang.md` 4.6).
+#[test]
+fn a_write_over_bytes_held_in_two_parts_joins_them_first() {
+    let out = agrees(
+        "pub again = function (word: Ref(u64), cells: 0 Array(Byte, size(u64)),\n\
+         \x20                     aligned: Aligned(u64, bytes.bytes_of(at = word)),\n\
+         \x20                     left: Access(bytes.bytes_of(at = word), cells, 1/2),\n\
+         \x20                     right: Access(bytes.bytes_of(at = word), cells, 1/2))\n\
+         \x20   -> (access: Access(word, 7)) {\n\
+         \x20   mut word.deref = 7;\n\
+         };\n",
+    );
+    let join = out.dump.find("join_part(").expect("join_part");
+    let forget = out.dump.find("forget(").expect("forget");
+    assert!(join < forget, "{}", out.dump);
+    assert_eq!(out.dump.matches("forget(").count(), 1, "{}", out.dump);
+}
+
+/// One part of bytes that hold something is not forgotten: another holder
+/// reads them. The write is LUS4019, as a write below part 1 is.
+#[test]
+fn a_write_over_bytes_held_below_part_1_is_not_whole() {
+    let out = run(
+        "pub again = function (word: Ref(u64), cells: 0 Array(Byte, size(u64)),\n\
+         \x20                     aligned: Aligned(u64, bytes.bytes_of(at = word)),\n\
+         \x20                     left: Access(bytes.bytes_of(at = word), cells, 1/2))\n\
+         \x20   -> (access: Access(word, 7, 1/2)) {\n\
+         \x20   mut word.deref = 7;\n\
+         };\n",
+    );
+    assert_eq!(out.codes, vec!["LUS4019".to_string()], "{}", out.text);
+    assert!(out.text.contains("asks `left` empty"), "{}", out.text);
+}
+
+/// A write to a field takes the bytes of the record as the record first,
+/// and a record is made only of bytes that are a value of it: the bytes of
+/// the other field are not known to be full (`lang.md` 3.5 and 4.6). The
+/// bytes of a field are no range of the bytes of its record by any law, so
+/// they are not held by themselves.
+#[test]
+fn a_write_to_a_field_over_bytes_that_are_no_record_is_refused() {
+    let out = run("pub Pair = type { pub Pair(x: u32, y: u32), };\n\
+         pub again = function (p: Ref(Pair), v: 0 Pair, access: Access(p, v))\n\
+         \x20   -> (access: Access(p, _)) {\n\
+         \x20   (values) = fill(at = bytes.bytes_of(at = p));\n\
+         \x20   mut p.x = 7;\n\
+         };\n");
+    assert_eq!(out.codes, vec!["LUS3005".to_string()], "{}", out.text);
+    assert!(out.text.contains("a value of `Pair`"), "{}", out.text);
 }
 
 /// `size(T)` of a closed type computes to its number in conversion

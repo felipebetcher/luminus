@@ -177,7 +177,7 @@ and never goes back: exactly one candidate answers. It never changes a
 token. Where a request needs one cut, mended, split or joined, the search
 stops with a move. `moves` undoes the elaboration of the statement, writes
 the move in front of it, as a call of a `tracked function` of `memory.lus`
-or as a built-in form, and elaborates the statement again. So the core and
+or `device.lus` or as a built-in form, and elaborates the statement again. So the core and
 the kernel check a move as they check any call.
 
 **Facts of tokens.** A fact is the result of a `tracked function` that
@@ -310,7 +310,8 @@ What it checks:
    decided hole proves its goal (`arith` and `reading` for 3.1, `formation`
    for `Splits`, `Objective` and `NoMask`, `depth`, and typing for a term);
    every `const` computes to its value form (`strict`, `memory`); every
-   written class fits its type.
+   written class fits its type; no lambda captures a variable whose type
+   is of class `0`, or of a class not known, and is not objective.
 2. Positivity, and the table of positive parameters (`positivity`).
 3. Recursion, and the table of what may not end (`ending`).
 4. That a declared type of class `*` or `1` is one the backend lays out
@@ -345,7 +346,11 @@ each type former. It has no cache of conversion.
 **Its limits.** One outermost evaluation or conversion takes at most
 1,000,000 steps, at a depth of at most 10,000. A `const` takes at most
 10,000,000 steps. A limit is a refusal too: a program the kernel cannot
-finish is not one it said yes to.
+finish is not one it said yes to. It is reported as a limit of the
+compiler, LUS9002, and not as LUS7001: no rule was broken. A chain of
+`.Succ`, the closed length of a long list, is read in a loop, in
+conversion against a number and in the reading of 3.1, so its length is
+no depth.
 
 **Where it runs.** `lus check` runs it after the passes, only on a run with
 no other error (`lang.md` 8), and then on every definition. `lus build` and
@@ -492,6 +497,12 @@ and the calling conventions.
 - **A variant with fields is a list of SSA scalars**, its tag and then its
   slots, and never an `alloca`: the address of one's own `alloca` must not
   reach a `musttail` callee.
+- **The tag beside fields is an `i64`**, as in memory, also for two
+  constructors. LLVM reads an `i1` tag as a condition: where each
+  constructor is made on one side of a compare, it takes the compare for the
+  tag, and a loop that gives such a value sets it on every turn. A word is
+  set once, where the value is made, as rustc does by widening its tags. A
+  variant of two constructors and no field stays an `i1`.
 - **A variant moves to and from memory with no branch** when no constructor
   holds a variant with fields and no payload offset holds two LLVM types.
   Every payload load is frozen, and so is a tag that is read.
@@ -586,6 +597,7 @@ right to use it is a token, `Access(T, at, content, part)`.
 | `Mend(content, parts)` | The mend: the shell and the parts give back the access to the record with that content |
 | `Bytes(s)`, `Frozen(s)` | A string literal: its bytes, the `Str` it is in an erased position, and the fact `Frozen` that nobody writes or frees them |
 | `ConstantRef(g)`, `ConstantFrozen(g)` | `.ref` of a constant: the address of its value in read-only static data, and the fact `Frozen` of it |
+| `ValueRef(v)`, `ValueFrozen(v)` | `.ref` of a key or of a local constant: the address of that closed value in read-only static data, which each instance of the body holds, and the fact `Frozen` of it. Two of one value are one address |
 | `Sized(list, proof)` | A list given for an array, with the proof that it is as long as the array. It stands in an erased position, and computes to the list |
 
 `Cell`, `End`, `Cut` and `Mend` make or take a token, so each stands in
@@ -609,8 +621,10 @@ error says where the one that is asked went (LUS4018). A binder declared
 set answers it, or the error says why (LUS4020). The search never guesses
 and never goes back. Where a request needs a token cut, mended, split by
 part or joined, `moves` writes that move in front of the statement, as a
-call of `memory.lus` or as a form above, and the statement is elaborated
-again under it. `facts` states a fact of tokens the same way. So the core
+call of `memory.lus` or `device.lus` or as a form above, and the statement
+is elaborated again under it. An `Access` and a `Device` take the same
+moves: by field, by range and by cell, and a field of a cell of an array
+is reached by a cut to the cell, then by field. `facts` states a fact of tokens the same way. So the core
 holds every move, and the passes and the kernel count the uses of a token
 as they count any variable (`lus_core::check::usage`, `lus_kernel::marks`).
 Nothing of the search is trusted.
@@ -701,7 +715,7 @@ program.
 | Code | When |
 |---|---|
 | LUS9001 | Something the compiler does not build yet (section 6) |
-| LUS9002 | A term deeper than 10,000, or a definition whose checking evaluates more than 10,000,000 calls. In the lowering, types nested more than 256 deep by value |
+| LUS9002 | A term deeper than 10,000, or a definition whose checking evaluates more than 10,000,000 calls. A definition the kernel cannot finish within its limits (section 3.5). In the lowering, types nested more than 256 deep by value |
 | LUS9003 | The compiler found its own data wrong. Also a hole of 3.1 whose search passed its budget of work |
 | LUS9005 | A `const` that ran more than 10,000,000 steps, nested more than 2,000 calls, or made more than 2^24 cells |
 | LUS9006 | A read that needs a ninth split on two indices, a request for a token nested in more than eight builds, or a fact of two tokens the checker could not state in front of a statement |
@@ -729,15 +743,15 @@ a rule of the language.
 | Moves written for one statement | 64 | `lus_elab::moves` | the request is the error it would be with no move, with a note that says the limit was met; a fact of two tokens left unstated is LUS9006. Freeing a block of more than about 40 full cells meets LUS9002 first |
 | Instances of one recursion cycle in a chain | 256 | `lus_backend::lower::instance` | LUS6004 |
 | Types nested by value | 256 | `lus_backend::lower::leaves` | LUS9002 |
-| Leaves of one struct, and elements of an array value outside a cell | 4,096 | `lus_backend::rir` | refused |
+| Leaves of one struct, and elements of an array value outside a cell | 4,096 | `lus_backend::rir` | LUS9002 |
 | Formers open in one walk over the formation of a type | 256 | `lus_core::walk` | LUS9002; where a field is asked whether it stores a mask, a reach that does not end is no mention |
 | Cells of a value read for `Filled`, and stretches of bytes read for `Valid` | 2^16 | `lus_core::filled`, `valid` | the hole is not decided |
 | Scrutinees of an address that is a `match` | 8 | `lus_elab::cases` | LUS9006 |
-| Steps of one outermost evaluation or conversion in the kernel | 1,000,000 | `lus_kernel::eval` | LUS7001 |
-| Depth of evaluation and conversion in the kernel | 10,000 | `lus_kernel::eval` | LUS7001 |
-| Steps of one `const` in the kernel, and nesting of its calls | 10,000,000 and 2,000 | `lus_kernel::strict` | LUS7001 |
-| Cells in the kernel's memory | 2^24 | `lus_kernel::memory` | LUS7001 |
-| Formers open at once in a walk of the kernel over a type | 64 | `lus_kernel::formation` | LUS7001; for a field that stores a mask, a reach that does not end is no mention |
+| Steps of one outermost evaluation or conversion in the kernel | 1,000,000 | `lus_kernel::eval` | LUS9002 |
+| Depth of evaluation and conversion in the kernel | 10,000 | `lus_kernel::eval` | LUS9002 |
+| Steps of one `const` in the kernel, and nesting of its calls | 10,000,000 and 2,000 | `lus_kernel::strict` | LUS9002 |
+| Cells in the kernel's memory | 2^24 | `lus_kernel::memory` | LUS9002 |
+| Formers open at once in a walk of the kernel over a type | 64 | `lus_kernel::formation` | LUS9002; for a field that stores a mask, a reach that does not end is no mention |
 
 **What is LUS9001 today.** In the elaborator:
 
@@ -831,10 +845,13 @@ A missing `clang` fails a test and never skips it.
 **Parity with C.** `parity.rs` compares the hot loop of
 `examples/binary_search.lus` with the one of `examples/binary_search.c`, in
 the assembly `clang -O2` makes of each, on both targets. The hot loop is the
-label a backward branch goes to, up to that branch. The Luminus loop passes
-when it has no call and no trap, no instruction of a class the C loop has
-none of, the same number of loads, and at most as many instructions. The
-cut loops are kept beside the test.
+label a backward branch goes to, up to that branch; where `clang` rotates a
+loop so that two branches go back, it is the one to the loop's header, for
+both functions alike. The Luminus loop passes when its function has no more
+backward branches than the C function, and the loop has no call and no
+trap, no instruction of a class the C loop has none of, the same number of
+loads, and at most as many instructions. The cut loops are kept beside the
+test.
 
 ## 8. References
 

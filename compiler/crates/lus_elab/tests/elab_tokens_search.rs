@@ -241,11 +241,7 @@ fn a_token_made_by_a_statement_is_found_by_the_next_call() {
          \x20   spend(x)\n\
          };\n",
     );
-    assert!(
-        out.dump.contains("spend(tokens.make().token, x)"),
-        "{}",
-        out.dump
-    );
+    assert!(out.dump.contains("spend(make().token, x)"), "{}", out.dump);
 }
 
 /// Two tokens of two types are in scope, and each request takes the one of

@@ -246,6 +246,24 @@ fn the_expected_type_fixes_a_binder_of_an_erased_callee_before_its_default() {
     ));
 }
 
+/// A binder of an erased callee that a later binder's type names is
+/// implicit, with a default or without (`lang.md` 2.3): a call leaves it
+/// out, and the argument written in the place of the next binder fixes it
+/// before its default is looked at.
+#[test]
+fn an_implicit_binder_with_a_default_is_left_out_and_found() {
+    passes(
+        "Key = type (k: Nat) { Key };\n\
+         Tag = type (k: Nat = .Zero, key: Key(k)) { Tag };\n\
+         one = function (mine: Key(.Succ(.Zero)), t: Tag(mine)) -> Tag(mine) {\n\
+         \x20   t\n\
+         };\n\
+         given = function (mine: Key(.Succ(.Zero)), t: Tag(mine, k = .Succ(.Zero))) -> Tag(mine) {\n\
+         \x20   t\n\
+         };\n",
+    );
+}
+
 /// Where nothing fixes the binder the call gets the default: `free()` gives
 /// a `Mask(.Zero)`.
 #[test]

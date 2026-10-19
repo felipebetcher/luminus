@@ -391,6 +391,16 @@ impl Builder {
         self.form(Form::ConstantFrozen(global))
     }
 
+    /// `.ref` of a closed value: its address in read-only static data.
+    pub fn value_ref(&mut self, value: TermId) -> TermId {
+        self.form(Form::ValueRef(value))
+    }
+
+    /// The fact `Frozen` that holds of the address of a closed value.
+    pub fn value_frozen(&mut self, value: TermId) -> TermId {
+        self.form(Form::ValueFrozen(value))
+    }
+
     /// `[items]` with elements of type `elem`.
     pub fn list(&mut self, elem: TermId, items: &[TermId]) -> TermId {
         let range = self.store.add_terms(items);

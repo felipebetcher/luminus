@@ -1536,6 +1536,7 @@ fn branch(
         let opened = open_fields(ctx, &binders, env, &pats, pat, (Shown::Ctor(ctor), path))?;
         hold_fields(ctx, shape, &binders, &opened.values, pat)?;
         keep_left_out(ctx, shape, &opened.left)?;
+        left_out_under_as(ctx, &opened.left, as_name);
         let answer = index_answer(
             ctx,
             ctor,
@@ -1933,6 +1934,19 @@ fn keep_left_out(ctx: &mut Ctx, shape: &Shape<'_>, left: &[(usize, Lvl)]) -> Ela
     let made = with_left_out(current, root, &chain, &widths, left);
     ctx.open_record(made);
     Ok(())
+}
+
+/// A field left out of a pattern under `as` stays in the value the name
+/// holds (`lang.md` 2.6): the variable it stays in is taken by the name, so
+/// a token there is reached through the name and not by itself.
+fn left_out_under_as(ctx: &mut Ctx, left: &[(usize, Lvl)], as_name: Option<Ident>) {
+    let Some(name) = as_name else {
+        return;
+    };
+    let at = ctx.loc_of_span(name.span);
+    for (_, level) in left {
+        crate::tokens::taken_apart(ctx, *level, &[], at);
+    }
 }
 
 /// The local a path term starts at and the numbers of the fields it goes
@@ -2948,6 +2962,7 @@ fn tuple_branch(
         )?;
         hold_fields(ctx, shape, binders, &opened.values, pat)?;
         keep_left_out(ctx, shape, &opened.left)?;
+        left_out_under_as(ctx, &opened.left, as_name);
         let ty = shape.subject.ty.clone();
         let fields: Rc<[Value]> = opened.values.clone().into();
         let applied = Value::Tuple(Lazy::ready(ty), fields);

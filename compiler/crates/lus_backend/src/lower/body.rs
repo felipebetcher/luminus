@@ -110,7 +110,7 @@ use super::{Entries, Exported, Instance, InstanceArg, LowerError};
 use crate::layout::{Layouts, Target};
 use crate::rir::build::Body;
 use crate::rir::{
-    BlockId, CType, DataId, End, FuncId, FunctionFacts, Lay, Op, Program, Ty, ValueId,
+    BlockId, CType, DataId, Datum, End, FuncId, FunctionFacts, Lay, Op, Program, Ty, ValueId,
 };
 
 mod constant;
@@ -180,6 +180,7 @@ pub fn lower_program(
         current_args: Vec::new(),
         statics: BTreeMap::new(),
         constants: BTreeMap::new(),
+        values: Vec::new(),
         consts: BTreeSet::new(),
         ending: closed::Table::new(),
         closed_lambdas: BTreeMap::new(),
@@ -858,6 +859,9 @@ struct Lowering<'a> {
     /// The constants whose address the program takes, each put in
     /// read-only static data the first time, by the definition it is.
     constants: BTreeMap<GlobalId, DataId>,
+    /// The values of keys and of local constants whose address the program
+    /// takes, by what is put in static data: one value, one place.
+    values: Vec<(Lay, Vec<Datum>, DataId)>,
     /// How many local functions got a cycle of their own.
     local_cycles: u32,
     /// The `self` of each local function whose body is being walked, by the
@@ -2033,7 +2037,7 @@ impl<'a> Lowering<'a> {
             _ if self.scope.tracked(level) => Ok(Vec::new()),
             // `[e; n]` of more leaves than a value holds is written into a
             // cell, and is read nowhere else.
-            _ if w.repeats.contains_key(&level.0) => Err(LowerError::TooDeep { origin }),
+            _ if w.repeats.contains_key(&level.0) => Err(LowerError::TooLarge { origin }),
             _ => Err(internal(origin, "a variable whose leaves are not known")),
         }
     }
@@ -4042,6 +4046,7 @@ impl<'a> Lowering<'a> {
                 }
             }
             LeafError::TooDeep => LowerError::TooDeep { origin },
+            LeafError::TooMany => LowerError::TooLarge { origin },
             LeafError::Core(_) => internal(origin, "the core refused a type the lowering asked"),
             LeafError::Build(_) => internal(origin, "the runtime IR refused the layout of a type"),
             LeafError::Internal(what) => internal(origin, what),

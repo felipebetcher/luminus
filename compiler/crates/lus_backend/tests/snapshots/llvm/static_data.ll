@@ -100,19 +100,23 @@ b2:
 define internal fastcc noundef i64 @f.measure(ptr noundef %v0) nounwind {
 b0:
   %t.0 = load i64, ptr %v0, align 8
-  %t.1 = freeze i64 %t.0
-  %v1.0 = trunc i64 %t.1 to i1
-  %t.2 = getelementptr i8, ptr %v0, i64 8
-  %t.3 = load i64, ptr %t.2, align 8
-  %v1.1 = freeze i64 %t.3
-  %t.4 = getelementptr i8, ptr %v0, i64 16
-  %t.5 = load i64, ptr %t.4, align 8
-  %v1.2 = freeze i64 %t.5
-  br i1 %v1.0, label %b0.arm1, label %b0.arm0
+  %v1.0 = freeze i64 %t.0
+  %t.1 = getelementptr i8, ptr %v0, i64 8
+  %t.2 = load i64, ptr %t.1, align 8
+  %v1.1 = freeze i64 %t.2
+  %t.3 = getelementptr i8, ptr %v0, i64 16
+  %t.4 = load i64, ptr %t.3, align 8
+  %v1.2 = freeze i64 %t.4
+  switch i64 %v1.0, label %b0.missing [
+    i64 0, label %b0.arm0
+    i64 1, label %b0.arm1
+  ]
 b0.arm0:
   br label %b1
 b0.arm1:
   br label %b2
+b0.missing:
+  unreachable
 b1:
   %v2 = phi i64 [ %v1.1, %b0.arm0 ]
   ret i64 %v2
