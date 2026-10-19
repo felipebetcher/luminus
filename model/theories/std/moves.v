@@ -256,6 +256,46 @@ Section moves.
       iApply (opened_not_whole with "Ho Hl").
   Qed.
 
+  (** ** The rule of the checker for an [Opened] *)
+
+  (** Moves in a row: the bound at which one gives the lent mask back is
+      the bound at which the next takes it. *)
+  Lemma lend_bind kd b b1 b2 P Q :
+    lend kd b b1 P -∗ (P -∗ lend kd b1 b2 Q) -∗ lend kd b b2 Q.
+  Proof.
+    rewrite /lend. iIntros "H1 H2 Hl".
+    iMod ("H1" with "Hl") as "[Hl HP]". iApply ("H2" with "HP Hl").
+  Qed.
+
+  (** While an invariant that any thread opens is open, its thread runs
+      tracked moves and one atomic instruction at most, and the step ends
+      with the lent mask back at the bound it was lent at ([lang.md] 4.8,
+      LUS4024). So moves that open such an invariant before the
+      instruction, and moves that close it after, make one step of the
+      thread. *)
+  Lemma lend_instr kd b b' th E e Φ P `{!Atomic e} :
+    kind_fam kd = Shared → to_val e = None →
+    lend kd b b' P -∗ (P -∗ instr th E e (λ v, lend kd b' b (Φ v))) -∗
+    thread_wp th E e Φ.
+  Proof.
+    iIntros (Hkd He) "H1 H2". iApply (thread_wp_atomic _ _ _ _ b); [done|].
+    iIntros "Hl". destruct kd as [|owner|cells]; simpl in Hkd; [|done|].
+    all: rewrite /lend /Lent /=; iMod ("H1" with "Hl") as "[Hl HP]"; iModIntro;
+      iApply (instr_wand with "(H2 HP) [Hl]");
+      iIntros (v) "H"; by iMod ("H" with "Hl") as "[$ $]".
+  Qed.
+
+  (** The same with no instruction: the moves open and close the
+      invariant within the step. *)
+  Lemma lend_tracked kd b th E e Φ :
+    kind_fam kd = Shared → to_val e = None →
+    lend kd b b (thread_wp th E e Φ) ⊢ thread_wp th E e Φ.
+  Proof.
+    iIntros (Hkd He) "H". iApply (thread_wp_tracked _ _ _ _ b); [done|].
+    iIntros "Hl". destruct kd as [|owner|cells]; simpl in Hkd; [|done|].
+    all: rewrite /lend /Lent /=; by iMod ("H" with "Hl") as "[$ $]".
+  Qed.
+
   (** ** Why one token is not enough *)
 
   (** Let [M] be a token with one bound, for the thread and for the lent

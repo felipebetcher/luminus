@@ -57,6 +57,38 @@ Proof.
   - intros v rest ->. by eapply (adequate_result _ _ _ _ Had).
 Qed.
 
+(** The signature of a program: that of the model, and [G], the cameras
+    of the ghost state the program makes, one for each algebra of
+    [ghost.lus] it uses ([algebraΣ] of [std/ghost.v]). *)
+Definition programΣ (A : Type) (G : gFunctors) : gFunctors :=
+  #[modelΣ A; G].
+
+Definition program_universe (A : Type) (G : gFunctors)
+    `{!noprolG (programΣ A G), !levGS (programΣ A G) code} :
+    Universe (vPropI (programΣ A G)) code :=
+  weak_universe (memG0:=memG_of A (programΣ A G) _).
+
+(** [soundness_invariants] for a program with ghost state of its own: the
+    proof holds in every signature that has the model and [G]. *)
+Theorem soundness_program (A : Type) (G : gFunctors) (e : expr)
+    (φ : val → Prop) :
+  (∀ Σ (Hm : memG Σ) (Ha : atomicG Σ) (Hc : cellG Σ) (Hl : levGS Σ code),
+    subG G Σ → @mem_atom Σ Hm = A →
+    ∀ tid, heap -∗ closed (Thread 0) -∗ vlwp tid ⊤ e (λ v, ⌜φ v⌝)) →
+  safe e φ.
+Proof.
+  intros Hwp.
+  assert (adequate NotStuck (start e) empty_memory (λ v _, φ v)) as Had.
+  { apply (vlwp_adequacy_start (programΣ A G) code (@program_universe A G)).
+    iIntros (Hn Hl tid) "_ Hroot".
+    iApply (Hwp (programΣ A G) (memG_of A (programΣ A G) Hn) _ _ Hl _ eq_refl
+              tid with "[] Hroot").
+    by rewrite /heap. }
+  intros threads σ Hsteps. split.
+  - intros e' He'. by eapply (adequate_not_stuck _ _ _ _ Had).
+  - intros v rest ->. by eapply (adequate_result _ _ _ _ Had).
+Qed.
+
 (** The soundness of memory is the case with no invariant. *)
 Corollary soundness_memory (A : Type) (e : expr) (φ : val → Prop) :
   (∀ Σ (Hm : memG Σ), @mem_atom Σ Hm = A →
