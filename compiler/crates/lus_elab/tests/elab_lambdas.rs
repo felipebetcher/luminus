@@ -598,3 +598,26 @@ fn a_tuple_type_over_a_type_variable_is_the_tuple_type_of_its_instance() {
          };\n",
     );
 }
+
+// ---- a token held at 0 ----------------------------------------------------------
+
+/// What a lambda captures is held at `0`, and a token held at `0` is no
+/// resource and gives no fact (`lang.md` 2.5): a record that holds a token
+/// is captured, and one that holds a fact beside it is not.
+#[test]
+fn a_captured_token_is_held_at_zero_and_a_captured_fact_is_not_objective() {
+    passes(
+        "Holder = tracked type { pub Holder(n: u64, token: Token) };\n\
+         token = function (h: 0 Holder) -> (f: function (p: Eq(h, h)) -> Unit) {\n\
+         \x20   (f = function (p: Eq(h, h)) { .Unit })\n\
+         };\n",
+    );
+    let text = fails(
+        "LUS4028",
+        "Mixed = tracked type (v: View) { pub Mixed(token: Token, seen: In(v)) };\n\
+         fact = function (v: View, m: 0 Mixed(v)) -> (f: function (p: Eq(m, m)) -> Unit) {\n\
+         \x20   (f = function (p: Eq(m, m)) { .Unit })\n\
+         };\n",
+    );
+    assert!(text.contains("variable: m"), "{text}");
+}

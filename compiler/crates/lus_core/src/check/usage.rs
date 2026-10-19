@@ -74,7 +74,7 @@ use crate::eval::{Cx, OpenBinder, close_body, eval_at, force_at, open_telescope,
 use crate::ids::{Class, FixId, FormId, GlobalId, LetId, Lvl, Mark, MatchId, Name, Origin};
 use crate::ids::{TelescopeId, TermId};
 use crate::level::LevelGraph;
-use crate::objective::{Objective, objective};
+use crate::objective::{Objective, objective_captured};
 use crate::strict::{lambdas_in, mentions_outside};
 use crate::term::{BranchData, FixData, FixKind, Form, MatchData, PiClass};
 use crate::term::{Range, Term, Written};
@@ -2147,7 +2147,7 @@ impl<'a> Walk<'a> {
             let found = {
                 let lookup = |level: Lvl| self.locals.ty(level).cloned();
                 let seen = class::Locals::Lookup(self.locals.depth(), &lookup);
-                objective(self.cx, self.levels, seen, &ty, &known)?
+                objective_captured(self.cx, self.levels, seen, &ty, &known)?
             };
             let (decided, part) = match found {
                 Objective::Yes => continue,
