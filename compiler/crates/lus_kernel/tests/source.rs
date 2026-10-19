@@ -1057,3 +1057,21 @@ fn a_shell_splits() {
         Vec::new(),
     );
 }
+
+#[test]
+fn a_function_that_runs_erases_a_result_of_class_0() {
+    // `lang.md` 1.2: `pin` runs, since it takes a token, and its result is
+    // a fact. The value its body ends in is erased, and the call that
+    // takes the token is counted.
+    assert_eq!(
+        kernel_says_over_the_library(
+            "(Ref, Access, Frozen) = std.memory;\n\
+             memory = std.memory;\n\
+             pin = function (at: Ref(u64), c: Content(u64), t: Access(at, c)) -> Frozen(at, c) {\n\
+             \x20   pinned = memory.freeze(at, access = t);\n\
+             \x20   pinned\n\
+             };\n",
+        ),
+        Vec::new(),
+    );
+}
