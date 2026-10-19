@@ -419,6 +419,16 @@ pub(crate) fn occurs(
         return Err(CoreError::TooDeep);
     }
     let next = rec.saturating_add(1);
+    // A repeat of a closed count is `.Nil` of its type, or `.Cons` of its
+    // copy and a shorter repeat: it holds what its type and its copy hold,
+    // under a constructor, and is not unfolded (`lang.md` 2.11).
+    if let Some((elem, count, item)) = crate::eval::repeat_of(cx, value, next)? {
+        let held = match count == BigUint::ZERO {
+            true => vec![elem],
+            false => vec![elem, item],
+        };
+        return in_values(cx, level, depth, &held, rigid, next);
+    }
     match force_at(cx, value.clone(), next)? {
         Value::Rigid(Head::Var(found), spine) => {
             if found == level {
