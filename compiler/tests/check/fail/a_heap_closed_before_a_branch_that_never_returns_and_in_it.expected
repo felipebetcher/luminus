@@ -1,9 +1,0 @@
-error[LUS4018]: there is no access here: no `memory.Heap` is in scope for `heap`: `open_heap().heap` went to `close_heap` at line 12
-  --> compiler/tests/check/fail/a_heap_closed_before_a_branch_that_never_returns_and_in_it/main.lus:15:13
-   |
-15 |             close_heap();   //~ ERROR LUS4018
-   |             ^^^^^^^^^^^^
-   = binder: heap
-   = request: memory.Heap
-   = went: `open_heap().heap` went to `close_heap` at line 12
-1 error

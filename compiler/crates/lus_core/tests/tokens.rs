@@ -24,13 +24,13 @@ use lus_core::check::{CheckCode, CheckError, CheckInfo};
 use lus_core::class::{self, Class4, class_of};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
-use lus_core::eval::{Cx, eval, force};
+use lus_core::eval::{Cx, eval};
 use lus_core::ids::{CtorId, GlobalId, Lvl, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::{Binder, CELL_ACCESS, CELL_AT, CELL_FRAME, PiClass, SortClass, Term, Written};
 use lus_core::testing::{Cells, Scope};
-use lus_core::value::{Env, FormValue, Head, Value};
+use lus_core::value::{Env, Head, Value};
 use lus_core::zonk::zonk;
 
 /// The value, or a test that fails saying why.
@@ -1820,10 +1820,10 @@ fn below_part_one_a_token_comes_out_at_its_part_scaled() {
     let expected = owned(&mut w, &body, scaled);
     let token = w.field(&body, "pieces", 2);
     w.has_type(&body, token, expected);
-    // The product of two literals is written as the literal it is.
+    // The fixture declares `part_of` with no body, so the product stands as
+    // it is written; the definition of `memory.lus` computes it.
     let shown = w.shown_type(&body, token);
-    assert!(shown.ends_with(", 1/3)"), "{shown}");
-    assert!(!shown.contains("part_of"), "{shown}");
+    assert!(shown.ends_with(", part_of(1/3, 1))"), "{shown}");
 }
 
 #[test]
@@ -2067,7 +2067,9 @@ fn two_literals_of_the_same_bytes_are_one_and_others_are_not() {
 // ---- parts ------------------------------------------------------------------------------
 
 #[test]
-fn a_part_is_a_number_in_lowest_terms() {
+fn a_part_is_its_one_spelling() {
+    // A part is data, its continued fraction (`lang.md` 2.10): `2/4` and
+    // `1/2` are written alike, so they are one value.
     let mut w = World::new();
     let (half, two_quarters, one, whole) = (
         w.c.b.part(1, 2),
@@ -2077,10 +2079,10 @@ fn a_part_is_a_number_in_lowest_terms() {
     );
     let body = Body::default();
     w.has_type(&body, half, w.c.part_ty);
+    w.has_type(&body, two_quarters, w.c.part_ty);
     assert_eq!(w.c.b.print(half), "1/2");
+    assert_eq!(w.c.b.print(two_quarters), "1/2");
     assert_eq!(w.c.b.print(whole), "1");
-    let zero = w.c.b.part(0, 2);
-    let none = w.c.b.part(1, 0);
     let mut cx = w.c.b.take_cx();
     let mut levels = LevelGraph::new();
     let value = |cx: &Cx, term: TermId| ok(eval(cx, &Env::empty(), term));
@@ -2096,23 +2098,23 @@ fn a_part_is_a_number_in_lowest_terms() {
     assert!(same(&mut cx, half, two_quarters));
     assert!(same(&mut cx, one, whole));
     assert!(!same(&mut cx, half, whole));
-    // Written back, a part is in lowest terms.
-    let quarters = value(&cx, two_quarters);
-    let back = ok(quote(&mut cx, Lvl(0), &quarters, QuoteMode::Folded));
-    assert_eq!(w.c.b.print_in(&cx, back), "1/2");
-    let Value::Rigid(Head::Form(form), _) = ok(force(&cx, value(&cx, one))) else {
-        panic!("a part is a form");
-    };
-    assert!(matches!(&*form, FormValue::Part(part) if part.natural().is_some()));
-    // A part is above zero (`lang.md` 2.11).
+    // The spelling of each fraction, read back.
+    let read = |cx: &Cx, term: TermId| ok(lus_core::part::value(cx, &value(cx, term), 0));
     assert_eq!(
-        eval(&cx, &Env::empty(), zero).err(),
-        Some(CoreError::Malformed)
+        read(&cx, two_quarters).map(|part| part.to_string()),
+        Some("1/2".to_string())
     );
     assert_eq!(
-        eval(&cx, &Env::empty(), none).err(),
-        Some(CoreError::Malformed)
+        read(&cx, whole).map(|part| part.to_string()),
+        Some("1".to_string())
     );
+    // A part is above zero (`lang.md` 2.11): no zero has a spelling.
+    let number = |n: u32| lus_core::nat::BigUint::from(n);
+    assert_eq!(lus_core::part::spelling(&number(0), &number(2)), None);
+    assert_eq!(lus_core::part::spelling(&number(1), &number(0)), None);
+    // `7/3` is `2 + 1/3`, and `3` is the last term.
+    let terms = lus_core::part::spelling(&number(7), &number(3));
+    assert_eq!(terms, Some(vec![number(2), number(3)]));
 }
 
 // ---- what a cut gives is a new value ---------------------------------------------------
@@ -2206,6 +2208,9 @@ fn a_type_splits_when_every_token_it_holds_has_a_part() {
     let access = w.c.access_of(u64_ty, at, empty, one);
     let (at, heap, one) = (w.c.b.var(0), w.c.b.global(w.c.heap), w.c.b.whole());
     let alloc = w.c.call(w.c.alloc, &[u64_ty, at, heap, one]);
+    // A shell has a part and holds no token (`lang.md` 3.7).
+    let (at, empty, half) = (w.c.b.var(0), w.c.uninit_of(u64_ty), w.c.b.part(1, 2));
+    let shell = w.c.shell_of(u64_ty, at, empty, half);
     let address = w.c.ref_of(u64_ty);
     let x = w.c.b.written(Written::None, "x", u64_ty);
     let function = w.c.b.pi(&[x], token);
@@ -2224,6 +2229,7 @@ fn a_type_splits_when_every_token_it_holds_has_a_part() {
         (address, address, Splits::Yes),
         (access, address, Splits::Yes),
         (alloc, address, Splits::Yes),
+        (shell, address, Splits::Yes),
         (owner, address, Splits::Yes),
         (function, address, Splits::Yes),
         (token, address, no_part.clone()),

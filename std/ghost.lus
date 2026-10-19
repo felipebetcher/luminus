@@ -169,15 +169,15 @@ pub Law = 0 type (S: 0 Type) {
 
 // A piece is valid when some rest completes it to a state that the invariant
 // holds of.
-pub Fits = 0 type (S: 0 Type, law: Law(S), piece: S) {
-    pub Fits(rest: S, holds: law.Inv(law.join(piece, rest))),
+pub Admits = 0 type (S: 0 Type, law: Law(S), piece: S) {
+    pub Admits(rest: S, holds: law.Inv(law.join(piece, rest))),
 };
 
 // A part of a piece that is valid is valid: the rest takes the other part.
-fits_part = function (S: 0 Type, law: Law(S), a: S, b: S, fits: Fits(law, law.join(a, b)))
-    -> Fits(law, a) {
-    .Fits(rest, holds) = fits;
-    .Fits(
+admits_part = function (S: 0 Type, law: Law(S), a: S, b: S, admitted: Admits(law, law.join(a, b)))
+    -> Admits(law, a) {
+    .Admits(rest, holds) = admitted;
+    .Admits(
         law.join(b, rest),
         cast(value = holds, Family = law.Inv, eq = law.assoc(a, b, rest)),
     )
@@ -185,19 +185,19 @@ fits_part = function (S: 0 Type, law: Law(S), a: S, b: S, fits: Fits(law, law.jo
 
 // A transition keeps a piece valid beside any frame: the frame goes into the
 // rest, and `keeps` does the step.
-fits_step = function (
+admits_step = function (
     S: 0 Type,
     law: Law(S),
     from: S,
     to: S,
     frame: S,
     by: law.Step(from, to),
-    fits: Fits(law, law.join(from, frame)),
-) -> Fits(law, law.join(to, frame)) {
-    .Fits(rest, holds) = fits;
+    admitted: Admits(law, law.join(from, frame)),
+) -> Admits(law, law.join(to, frame)) {
+    .Admits(rest, holds) = admitted;
     before = cast(value = holds, Family = law.Inv, eq = law.assoc(from, frame, rest));
     after = law.keeps(from, to, law.join(frame, rest), by, before);
-    .Fits(rest, cast(value = after, Family = law.Inv, eq = sym(law.assoc(to, frame, rest))))
+    .Admits(rest, cast(value = after, Family = law.Inv, eq = sym(law.assoc(to, frame, rest))))
 };
 
 // The algebra of a state machine. Its join is that of the pieces, and the core
@@ -205,12 +205,12 @@ fits_step = function (
 pub algebra = function (S: 0 Type, law: Law(S)) -> Algebra(S) {
     .Algebra(
         law.join,
-        function (piece) { Fits(law, piece) },
+        function (piece) { Admits(law, piece) },
         function (piece) { law.empty },
         function (a, b) { law.empty },
         law.assoc,
         law.comm,
-        function (a, b, valid) { fits_part(b, valid) },
+        function (a, b, valid) { admits_part(b, valid) },
         law.unit,
         function (a) { .Refl },
         function (a, b) { sym(law.unit(a = law.empty)) },
@@ -219,7 +219,7 @@ pub algebra = function (S: 0 Type, law: Law(S)) -> Algebra(S) {
 
 // Token(law, name, piece) is the Own of that algebra: a token that changes only
 // as the transitions allow. It is cut and joined by `cut` and `join`, at
-// `algebra(law)`, `valid` gives its Fits, and `forget` ends it.
+// `algebra(law)`, `valid` gives its Admits, and `forget` ends it.
 pub Token = function (S: 0 Type, law: Law(S), name: Name, piece: S) -> tracked Type {
     Own(algebra(law), name, piece)
 };
@@ -229,7 +229,7 @@ pub start = tracked function (S: 0 Type, law: Law(S), state: S, holds: law.Inv(s
     -> (name: Name, token: Token(law, name, state)) {
     alone = trans(law.comm(state, law.empty), law.unit(a = state));
     whole = cast(value = holds, Family = law.Inv);
-    (name = made) = make(algebra = algebra(law), valid = .Fits(law.empty, whole));
+    (name = made) = make(algebra = algebra(law), valid = .Admits(law.empty, whole));
     (name = made)
 };
 
@@ -247,7 +247,7 @@ pub step = tracked function (
     token: Token(law, name, from),
 ) -> (token: Token(law, name, to)) {
     (own = moved) = update(
-        framed = function (frame, valid) { fits_step(from, to, frame, by, valid) },
+        framed = function (frame, valid) { admits_step(from, to, frame, by, valid) },
     );
     (token = moved)
 };
@@ -323,4 +323,18 @@ pub variable_comm = function (V: 0 Type, a: Variable(V), b: Variable(V))
             }
         }
     }
+};
+
+// ---- A counter -------------------------------------------------------------
+// A field of the state that is a number whose join adds: what two pieces have
+// counted between them. Its join is `add` of the prelude, and zero is the piece
+// that holds nothing. A function of the program whose body is `add` would be
+// an atom of decided arithmetic (lang.md 3.1), so the join is `add` itself.
+
+pub counter_assoc = function (a: Nat, b: Nat, c: Nat) -> Eq(add(add(a, b), c), add(a, add(b, c))) {
+    _
+};
+
+pub counter_comm = function (a: Nat, b: Nat) -> Eq(add(a, b), add(b, a)) {
+    _
 };

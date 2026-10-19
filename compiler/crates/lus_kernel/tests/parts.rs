@@ -108,10 +108,10 @@ impl Fixture {
         let body = p.b.lam(&[prop], body);
         let not = p.b.define("Not", ty, body);
 
-        // extern Part: 0 Type, with its functions and its orders.
-        let sort = p.b.sort();
-        let part = p.b.declare("Part", sort);
-        let part_ty = p.b.global(part);
+        // Part as data, with its functions and its orders declared with no
+        // body: the reading takes each by its head.
+        let part = p.b.parts(nat_ty);
+        let part_ty = p.b.type_con(part);
         let one = p.b.binder(Mark::Many, "p", part_ty);
         let other = p.b.binder(Mark::Many, "q", part_ty);
         let ty = p.b.pi(&[one, other], part_ty);
@@ -144,7 +144,6 @@ impl Fixture {
         builtins.eq = Some(eq_con);
         builtins.empty = Some(empty_con);
         builtins.not = Some(not);
-        builtins.part = Some(part);
         builtins.part_sum = Some(part_sum);
         builtins.part_half = Some(part_half);
         builtins.part_of = Some(part_of);

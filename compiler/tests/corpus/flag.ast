@@ -31,9 +31,7 @@
     (field_pat
       (name Host))
     (field_pat
-      (name exit))
-    (field_pat
-      (name abort)))
+      (name exit)))
   (path
     (name std)
     effects))
@@ -710,32 +708,33 @@
             (arg at
               (address_of
                 (name done)))))
+        (expr
+          (call
+            (path
+              (name invariant)
+              give_mask)))
         (let
-          (ctor Ok
-            (fields
-              (field_pat value
-                (name worker))))
+          (tuple
+            (field_pat running
+              (name setter)))
           (call
             (path
               (name threads)
-              spawn)
+              start)
             (arg state
               (tuple
                 (arg at
                   (address_of
                     (name done)))))
             (arg run
-              (name set)))
-          (else
-            (branch
-              (ctor Error)
-              (block
-                (tail
-                  (match
-                    (call
-                      (name abort)
-                      (arg status
-                        (number 1)))))))))
+              (name set))))
+        (expr
+          (call
+            (path
+              (name invariant)
+              take_mask)
+            (arg bound
+              (number 2))))
         (expr
           (call
             (name wait)
@@ -746,9 +745,9 @@
           (call
             (path
               (name threads)
-              join)
-            (arg thread
-              (name worker))))
+              finish)
+            (arg running
+              (name setter))))
         (expr
           (call
             (path

@@ -1,0 +1,6 @@
+// An application of a variable whose type ends in `* Type` holds no token,
+// so it splits (lang.md 3.7).
+
+fine = function (F: function (n: Nat) -> * Type, n: Nat) -> Splits(F(n)) {
+    _
+};

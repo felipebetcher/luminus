@@ -1,0 +1,9 @@
+error[LUS4001]: usage of `name` does not match its type: `heap` is used 0 times, and its binder says `tracked`
+  --> compiler/tests/check/fail/a_const_that_leaks_the_heap_of_the_checker/main.lus:11:5
+   |
+11 |     heap = memory.checker_heap();   //~ ERROR LUS4001
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = path: heap
+   = mark: tracked
+   = count: 0 times
+1 error

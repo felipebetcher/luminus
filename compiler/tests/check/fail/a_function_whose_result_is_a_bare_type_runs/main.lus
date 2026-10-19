@@ -1,0 +1,9 @@
+// A function whose result is a bare `T` counts as one whose result is of
+// class `1`, so it runs (lang.md 1.2), and the error in its body is reported
+// there and not at a caller: `x` is held at `0` and stands where a value is
+// given. `0 function` is how such a function is erased.
+// The marker is on the use of `x`.
+
+pick = function (T: Type, x: 0 T) -> T {
+    x   //~ ERROR LUS4001
+};

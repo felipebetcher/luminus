@@ -369,10 +369,14 @@ fn a_cell_of_a_some_type_is_cut_to_the_fields_of_its_value() {
 
 #[test]
 fn a_tracked_field_comes_out_at_a_cut() {
-    // At part 1 as itself, and below it scaled by the part of the cell.
+    // At part 1 as itself, and below it scaled by the part of the cell:
+    // `part_of(part, 1)`, which the definition of `memory.lus` computes to
+    // the part, and which the fixture leaves as it is written.
+    let part_of = Fm::new().c.part_of;
+    let product = |outer: E, inner: E| call(E::Global(part_of), &[outer, inner]);
     both_accept(forms::open(whole(), whole()));
-    both_accept(forms::open(half(), half()));
-    both_accept(forms::open(E::Part(1, 4), E::Part(2, 8)));
+    both_accept(forms::open(half(), product(half(), whole())));
+    both_accept(forms::open(E::Part(1, 4), product(E::Part(2, 8), whole())));
     both_refuse(forms::open(half(), whole()), Why::Mismatch);
 }
 
@@ -1410,8 +1414,11 @@ fn lent(held: E, part: E, inside: E) -> (Fm, GlobalId) {
 #[test]
 fn a_token_held_at_a_part_comes_out_at_the_product_of_the_two_parts() {
     // Below part 1 a token with a part comes out at its part scaled by the
-    // part of the cell, `part_of(outer, inner)`, and a product of two
-    // literals is a literal (`lang.md` 2.10, 3.1).
+    // part of the cell, `part_of(outer, inner)`, the part of the cell first
+    // (`lang.md` 2.10). A part is its one spelling, so `4/6` is `2/3`. The
+    // fixture declares `part_of` with no body: that a product of two
+    // literals computes to a literal is the definition of `memory.lus`,
+    // which `holes/ok/parts_computed` checks with both checkers.
     let part_of = Fm::new().c.part_of;
     let product = |outer: E, inner: E| call(E::Global(part_of), &[outer, inner]);
     let held = || E::Part(2, 3);
@@ -1419,13 +1426,9 @@ fn a_token_held_at_a_part_comes_out_at_the_product_of_the_two_parts() {
     // At part 1 it comes out as itself.
     both_accept(lent(held(), whole(), held()));
     both_accept(lent(held(), whole(), E::Part(4, 6)));
-    both_accept(lent(held(), whole(), product(whole(), held())));
-    // `3/4` of `2/3` is `1/2`, however it is written.
-    both_accept(lent(held(), cell(), half()));
-    both_accept(lent(held(), cell(), E::Part(6, 12)));
+    // Below it at the product, however each part is written.
     both_accept(lent(held(), cell(), product(cell(), held())));
-    both_accept(lent(held(), cell(), product(held(), cell())));
-    both_accept(lent(E::Part(6, 9), cell(), half()));
+    both_accept(lent(held(), cell(), product(E::Part(6, 8), E::Part(4, 6))));
     both_accept(lent(whole(), held(), product(held(), whole())));
     both_refuse(lent(held(), cell(), held()), Why::Mismatch);
     both_refuse(lent(held(), cell(), cell()), Why::Mismatch);

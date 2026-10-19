@@ -1,0 +1,16 @@
+// The default of a binder is put in at a call that leaves the binder out, and
+// is read there (lang.md 2.3). So `g`, whose default mentions `spin`, does
+// not mention it: `g` ends (2.8) and reduces, and a `const` that calls it
+// with `f` written is computed (2.15). The hole reads the number it gives.
+
+(u64) = std.machine;
+
+spin = function (x: u64) -> u64 { loop (x) unbounded { self(x) } };
+
+id = 0 function (x: u64) -> u64 { x };
+
+g = function (a: u64, f: 0 function (x: u64) -> u64 = spin) -> u64 { a };
+
+c = const { g(a = 3, f = id) };
+
+three: Eq(nat(c), 3) = _;

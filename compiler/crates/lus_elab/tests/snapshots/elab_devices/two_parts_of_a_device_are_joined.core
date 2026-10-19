@@ -1,4 +1,4 @@
 extern UART0 : Ref(u64)
 whole : tracked function (a: Device(u64, UART0, 1/2), b: Device(u64, UART0, 1/2)) -> (held: Device(u64, UART0, 1))
 roles whole(a found, b found)
-whole = function (a: Device(u64, UART0, 1/2), b: Device(u64, UART0, 1/2)) { { UART0.parts: (device: Device(u64, UART0, 1)) = join_device(u64, UART0, 1/2, 1/2, a, b); match UART0.parts as _ return (held: Device(u64, UART0, 1)) { (UART0) with (_: 0 Eq((device: Device(u64, UART0, 1)), UART0.parts, (UART0))) => (UART0), }; }; }
+whole = function (a: Device(u64, UART0, 1/2), b: Device(u64, UART0, 1/2)) { { UART0.parts: (device: Device(u64, UART0, part_sum(1/2, 1/2))) = join_device(u64, UART0, 1/2, 1/2, a, b); match UART0.parts as _ return (held: Device(u64, UART0, 1)) { (UART0) with (_: 0 Eq((device: Device(u64, UART0, part_sum(1/2, 1/2))), UART0.parts, (UART0))) => (UART0), }; }; }

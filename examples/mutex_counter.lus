@@ -7,7 +7,8 @@
 // takes, in the state it is spawned with, a half of the Stake of the mutex and
 // a half of the Seen of its flag, and gives them back in its result. After the
 // two joins main holds both whole, ends the mutex, and has the access to the
-// counter again.
+// counter again. Where no thread can be made, `spawn` gives the state back,
+// and main adds one itself (lang.md 4.2).
 //
 // The program exits with the counter, 2.
 
@@ -66,20 +67,19 @@ main = function (host: Host) -> (host) {
     invariant.take_mask(bound = 2);
     // The accesses to the two locals go into the mutex.
     (shared = fact) = mutex.make(flag = flag.ref, P = Counter(counter.ref), level = 1);
-    .Ok(value = first) = threads.spawn(
+    // A thread that adds takes the mask itself.
+    invariant.give_mask();
+    (running = first) = threads.start(
         state = (flag = flag.ref, counter = counter.ref),
         run = add_one,
-    ) else {
-        .Error { match abort(status = 1) { } }
-    };
-    .Ok(value = second) = threads.spawn(
+    );
+    (running = second) = threads.start(
         state = (flag = flag.ref, counter = counter.ref),
         run = add_one,
-    ) else {
-        .Error { match abort(status = 1) { } }
-    };
-    threads.join(thread = first);
-    threads.join(thread = second);
+    );
+    threads.finish(running = first);
+    threads.finish(running = second);
+    invariant.take_mask(bound = 2);
     // The two halves are back. The flag is a plain cell again, and its value
     // says whether the mutex was free: no thread is left to hold it, which the
     // checker does not know.

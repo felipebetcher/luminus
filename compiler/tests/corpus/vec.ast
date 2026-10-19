@@ -1609,17 +1609,6 @@
                 (path
                   (name held)
                   items)))))))
-    (binder flat
-      (type
-        (call
-          (name Lt)
-          (arg
-            (call
-              (name depth)
-              (arg
-                (name T))))
-          (arg
-            (number 1)))))
     (result
       (tuple_type
         (binder element
@@ -1695,7 +1684,12 @@
                   (arg
                     (name vector))
                   (arg
-                    (name held)))))))))
+                    (name held))))
+              (arg
+                (call
+                  (name depth)
+                  (arg
+                    (name T)))))))))
     (body
       (block
         (let
@@ -1810,6 +1804,11 @@
                   (name vector))
                 (arg
                   (name held))))
+            (arg bound
+              (call
+                (name depth)
+                (arg
+                  (name T))))
             (arg Kept
               (call
                 (name Rest)

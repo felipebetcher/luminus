@@ -1,0 +1,13 @@
+// A loop whose start values are closed, and that reads nothing else, is a
+// closed computation (lang.md 2.15). The error names the loop, and not `0`,
+// the start value of its state.
+// The marker is on the loop.
+
+(u64) = std.machine;
+
+count = function () -> u64 {
+    loop (i: u64 = 0) {   //~ ERROR LUS2028
+        .Yes = i < 10 else { .No { i } };
+        self(i = i + 1)
+    }
+};

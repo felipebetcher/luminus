@@ -1,0 +1,162 @@
+(let
+  (tuple
+    (field_pat
+      (name Host))
+    (field_pat
+      (name puts))
+    (field_pat
+      (name open_heap))
+    (field_pat
+      (name close_heap)))
+  (path
+    (name std)
+    effects))
+(def vec
+  (path
+    (name std)
+    vec))
+(def trade
+  (path
+    (name std)
+    trade))
+(def main
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (result
+      (tuple_type
+        (given host)))
+    (body
+      (block
+        (expr
+          (call
+            (name open_heap)))
+        (let
+          (ctor Some
+            (fields
+              (field_pat value
+                (name numbers))))
+          (path
+            (call
+              (path
+                (name vec)
+                new)
+              (arg cap
+                (number 16))
+              (arg T
+                (name u64)))
+            made)
+          (else
+            (branch
+              (ctor None)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "out of memory"))))
+                (expr
+                  (call
+                    (name close_heap)))))))
+        (let
+          (ctor Yes)
+          (path
+            (call
+              (path
+                (name vec)
+                grow)
+              (arg vector
+                (address_of
+                  (name numbers))))
+            room)
+          (else
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "out of memory"))))
+                (expr
+                  (call
+                    (path
+                      (name vec)
+                      free)
+                    (arg vector
+                      (name numbers))))
+                (expr
+                  (call
+                    (name close_heap)))))))
+        (expr
+          (call
+            (path
+              (name vec)
+              push)
+            (arg vector
+              (address_of
+                (name numbers)))
+            (arg item
+              (number 7))))
+        (let
+          (tuple
+            (field_pat
+              (name element)))
+          (call
+            (path
+              (name vec)
+              lend)
+            (arg vector
+              (address_of
+                (name numbers)))
+            (arg index
+              (number 0))))
+        (let
+          (name first)
+          (deref
+            (name element)))
+        (expr
+          (call
+            (path
+              (name trade)
+              use)))
+        (expr
+          (match
+            (binary ==
+              (name first)
+              (number 7))
+            (branch
+              (ctor Yes)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "the first element is 7"))))))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "the first element is wrong"))))))))
+        (expr
+          (call
+            (path
+              (name vec)
+              clear)
+            (arg vector
+              (address_of
+                (name numbers)))))
+        (expr
+          (call
+            (path
+              (name vec)
+              free)
+            (arg vector
+              (name numbers))))
+        (expr
+          (call
+            (name close_heap)))))))

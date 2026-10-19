@@ -9,7 +9,7 @@
     (field_pat
       (name Variable))
     (field_pat
-      (name Fits)))
+      (name Admits)))
   (path
     (name std)
     ghost))
@@ -1345,7 +1345,7 @@
     (binder fits
       (type
         (call
-          (name Fits)
+          (name Admits)
           (arg
             (name counts))
           (arg
@@ -1380,7 +1380,7 @@
     (body
       (block
         (let
-          (ctor Fits
+          (ctor Admits
             (fields
               (field_pat
                 (name rest))
@@ -2076,7 +2076,10 @@
                       (arg
                         (name q))))))
               (arg by
-                (ctor Drop))
+                (call
+                  (ctor Drop)
+                  (arg rest
+                    (name left))))
               (arg token
                 (name joined))))
           (tail
@@ -4301,6 +4304,8 @@
                       (name ok))
                     (arg thread
                       (name thread))
+                    (arg last
+                      (name last))
                     (arg more
                       (name more))
                     (arg here
@@ -5764,6 +5769,8 @@
           (tuple
             (field_pat
               (name old))
+            (field_pat next
+              (name written))
             (field_pat after
               (name grew))
             (field_pat above
@@ -5811,6 +5818,10 @@
               (name fresh)))
           (call
             (name one_less)
+            (arg last
+              (name last))
+            (arg next
+              (name written))
             (arg above
               (name over))
             (arg grew

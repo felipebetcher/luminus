@@ -1055,9 +1055,7 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// Whether a former at these arguments needs a tag: it has more than one
     /// constructor whose result types unify or may unify, with the
     /// parameters replaced by the arguments and the fields of each as
-    /// variables (`lang.md` 2.4 and 3.3). Two results are told apart here by
-    /// two constructors or two numbers that differ at one index; anything
-    /// else may unify, which is the side that keeps a tag.
+    /// variables (`lang.md` 2.4 and 3.3), asked as in 2.6.
     fn needs_tag(&mut self, id: TypeConId, args: &[Value], rec: u32) -> Result<bool, CoreError> {
         let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
         let ctors = decl.ctors.clone();
@@ -1076,7 +1074,7 @@ impl<'a, 'f> Walk<'a, 'f> {
         for ctor in ctors {
             let found = self.results_of(ctor, given, &mut level, rec)?;
             for other in &results {
-                if !self.apart(other, &found, rec)? {
+                if self.may_unify(other, &found, Lvl(level), rec)? {
                     return Ok(true);
                 }
             }
@@ -1107,60 +1105,144 @@ impl<'a, 'f> Walk<'a, 'f> {
         Ok(found)
     }
 
-    /// Whether two lists of result indices differ at one index for certain.
-    fn apart(&self, left: &[Value], right: &[Value], rec: u32) -> Result<bool, CoreError> {
-        for (one, other) in left.iter().zip(right.iter()) {
-            if self.clash(one, other, rec)? {
-                return Ok(true);
+    /// Whether two lists of result indices unify or may unify, by the rules
+    /// of `lang.md` 2.6, left to right: a variable against a term that does
+    /// not mention it is solved, on either side; two applications of one
+    /// constructor give an equation for each field; two different
+    /// constructors, or a variable against a term that has it under a
+    /// constructor, do not unify; two terms that are equal are dropped. An
+    /// equation that no rule fits stops the unification, and that is "may
+    /// unify". The variables stand below `depth`.
+    ///
+    /// Equal is read on what the rules read, constructors, numbers and
+    /// variables: two other terms that only compute to one value are an
+    /// equation no rule fits, which keeps a tag.
+    fn may_unify(
+        &self,
+        left: &[Value],
+        right: &[Value],
+        depth: Lvl,
+        rec: u32,
+    ) -> Result<bool, CoreError> {
+        let mut made: BTreeMap<Lvl, Value> = BTreeMap::new();
+        let mut queue: std::collections::VecDeque<(Value, Value)> =
+            left.iter().cloned().zip(right.iter().cloned()).collect();
+        let mut steps = rec;
+        while let Some((one, other)) = queue.pop_front() {
+            if steps >= MAX_DEPTH {
+                return Err(CoreError::TooDeep);
+            }
+            steps = steps.saturating_add(1);
+            let one = self.put_in(&one, &made, steps)?;
+            let other = self.put_in(&other, &made, steps)?;
+            if self.equal(&one, &other, steps)? {
+                continue;
+            }
+            let (level, against) = match (variable(&one), variable(&other)) {
+                (Some(level), _) => (level, other),
+                (None, Some(level)) => (level, one),
+                (None, None) => {
+                    if let (Value::Nat(_), Value::Nat(_)) = (&one, &other) {
+                        return Ok(false);
+                    }
+                    let (Some(one), Some(other)) = (
+                        crate::index_unify::as_constructor(self.cx, &one),
+                        crate::index_unify::as_constructor(self.cx, &other),
+                    ) else {
+                        return Ok(true);
+                    };
+                    if one.ctor != other.ctor {
+                        return Ok(false);
+                    }
+                    if one.fields.len() != other.fields.len() {
+                        return Ok(true);
+                    }
+                    for pair in one.fields.into_iter().zip(other.fields).rev() {
+                        queue.push_front(pair);
+                    }
+                    continue;
+                }
+            };
+            // Two variables: the one bound later takes the definition.
+            if let Some(theirs) = variable(&against) {
+                match level.0 >= theirs.0 {
+                    true => made.insert(level, against),
+                    false => made.insert(theirs, Value::var(level)),
+                };
+                continue;
+            }
+            match crate::index_unify::occurs(self.cx, level, depth, &against, true, steps)? {
+                crate::index_unify::Occurs::Absent => {
+                    made.insert(level, against);
+                }
+                crate::index_unify::Occurs::UnderCtor => return Ok(false),
+                crate::index_unify::Occurs::Elsewhere => return Ok(true),
             }
         }
-        Ok(false)
+        Ok(true)
     }
 
-    /// Whether two values cannot be made equal: two constructors that
-    /// differ, two closed numbers that differ, or the same constructor over
-    /// two fields that cannot. A closed number is read as its constructors
-    /// (`lang.md` 2.11).
-    fn clash(&self, left: &Value, right: &Value, rec: u32) -> Result<bool, CoreError> {
+    /// A value with the definitions a unification made put in, through the
+    /// constructors that hold them.
+    fn put_in(
+        &self,
+        value: &Value,
+        made: &BTreeMap<Lvl, Value>,
+        rec: u32,
+    ) -> Result<Value, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
         let next = rec.saturating_add(1);
-        let left = force_at(self.cx, left.clone(), next)?;
-        let right = force_at(self.cx, right.clone(), next)?;
-        let builtins = self.cx.signature().builtins();
-        match (&left, &right) {
-            (Value::Ctor(one, held), Value::Ctor(other, given)) => {
-                if one != other {
-                    return Ok(true);
+        match force_at(self.cx, value.clone(), next)? {
+            Value::Rigid(Head::Var(level), spine) if spine.is_empty() => match made.get(&level) {
+                Some(defined) => self.put_in(defined, made, next),
+                None => Ok(Value::var(level)),
+            },
+            Value::Ctor(id, args) => {
+                let mut held = Vec::with_capacity(args.len());
+                for arg in args.iter() {
+                    held.push(self.put_in(arg, made, next)?);
                 }
-                self.apart(held, given, next)
+                Ok(Value::Ctor(id, held.into()))
             }
-            (Value::Nat(one), Value::Nat(other)) => Ok(one != other),
+            other => Ok(other),
+        }
+    }
+
+    /// Whether two values are one by what the rules of `lang.md` 2.6 read: the
+    /// same variable, the same number, or one constructor over fields that
+    /// are. A closed number is read as its constructors (`lang.md` 2.11).
+    fn equal(&self, left: &Value, right: &Value, rec: u32) -> Result<bool, CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        match (left, right) {
+            (Value::Nat(one), Value::Nat(other)) => Ok(one == other),
             (Value::Integer(ty, one), Value::Integer(same, other)) => {
-                Ok(ty == same && one != other)
+                Ok(ty == same && one == other)
             }
-            (Value::Nat(number), Value::Ctor(ctor, held))
-            | (Value::Ctor(ctor, held), Value::Nat(number)) => {
-                let zero = BigUint::from(0u32);
-                if builtins.zero == Some(*ctor) {
-                    return Ok(*number != zero);
-                }
-                if builtins.succ != Some(*ctor) {
+            _ if variable(left).is_some() || variable(right).is_some() => {
+                Ok(variable(left).is_some() && variable(left) == variable(right))
+            }
+            _ => {
+                let (Some(one), Some(other)) = (
+                    crate::index_unify::as_constructor(self.cx, left),
+                    crate::index_unify::as_constructor(self.cx, right),
+                ) else {
+                    return Ok(false);
+                };
+                if one.ctor != other.ctor || one.fields.len() != other.fields.len() {
                     return Ok(false);
                 }
-                if *number == zero {
-                    return Ok(true);
-                }
-                match held.last() {
-                    Some(pred) => {
-                        let less = Value::Nat(number - BigUint::from(1u32));
-                        self.clash(&less, pred, next)
+                for (one, other) in one.fields.iter().zip(&other.fields) {
+                    if !self.equal(one, other, next)? {
+                        return Ok(false);
                     }
-                    None => Ok(false),
                 }
+                Ok(true)
             }
-            _ => Ok(false),
         }
     }
 
@@ -1675,6 +1757,15 @@ fn does_not_reduce(forced: &Value) -> bool {
 /// A length as a `u32`. A telescope never holds more than that.
 fn count(length: usize) -> u32 {
     u32::try_from(length).unwrap_or(u32::MAX)
+}
+
+/// The level of a variable with nothing applied to it, the one form the rules
+/// of `lang.md` 2.6 solve.
+fn variable(value: &Value) -> Option<Lvl> {
+    match value {
+        Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Some(*level),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

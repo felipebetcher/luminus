@@ -50,6 +50,7 @@ is reached by a path, `std.vec`.
 | `examples/hello.lus` | a whole program: `main` takes the host and gives it back |
 | `examples/binary_search.lus` | binary search over an array, generic in the order, measured against `examples/binary_search.c` |
 | `examples/heap.lus` | a program that allocates |
+| `examples/lend.lus` | one element of a `Vec`, lent in place and taken back |
 | `examples/counter.lus` | a counter in a cell of static memory |
 | `examples/table.lus` | a table the checker builds, read from two functions |
 | `examples/widths.lus` | one use of each integer type and of each operator |
@@ -61,6 +62,9 @@ is reached by a path, `std.vec`.
 | `examples/flag.lus` | a flag that one thread sets when it ends, and that another waits for |
 | `examples/mutex_counter.lus` | two threads add one to a counter, under a mutex |
 | `examples/arc_shared.lus` | one value, shared by four threads through an `Arc` |
+| `examples/same_cell.lus` | whether two addresses are the same one, by `eq_ref` |
+| `examples/register.lus` | a word the linker gives, read and written through its `Device` |
+| `examples/seq_cell.lus` | one sequential cell, and each `seq_*` instruction on it |
 
 ## Checking, building and running
 

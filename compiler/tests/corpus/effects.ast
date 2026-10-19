@@ -52,32 +52,41 @@
         (tuple_type
           (given host)
           (given read))))))
-(extern (pub) open_heap
-  (type
-    (mark tracked
-      (function
-        (binder host
-          (type
-            (name Host)))
-        (result
-          (tuple_type
-            (given host)
-            (binder heap
-              (type
-                (name Heap)))))))))
-(extern (pub) close_heap
-  (type
-    (mark tracked
-      (function
-        (binder host
-          (type
-            (name Host)))
-        (binder heap
-          (type
-            (name Heap)))
-        (result
-          (tuple_type
-            (given host)))))))
+(def (pub) open_heap
+  (mark tracked
+    (function
+      (binder host
+        (type
+          (name Host)))
+      (result
+        (tuple_type
+          (given host)
+          (binder heap
+            (type
+              (name Heap)))))
+      (body
+        (block
+          (tail
+            (tuple
+              (arg heap
+                (ctor Heap)))))))))
+(def (pub) close_heap
+  (mark tracked
+    (function
+      (binder host
+        (type
+          (name Host)))
+      (binder heap
+        (type
+          (name Heap)))
+      (result
+        (tuple_type
+          (given host)))
+      (body
+        (block
+          (let
+            (ctor Heap)
+            (name heap)))))))
 (extern (pub) exit
   (type
     (function
