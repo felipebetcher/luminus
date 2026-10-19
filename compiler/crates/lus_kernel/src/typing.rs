@@ -1159,6 +1159,113 @@ fn ctor_type(kernel: &mut Kernel, id: CtorId, at: Origin) -> Result<Value, Refus
 /// The type of the body is a value under the binders, and the kernel makes no
 /// term, so the `Pi` holds that value with each binder's variable renamed to
 /// one of the closure's own.
+/// How deep the fields of a local are read for the facts `Objective` they
+/// hold: a record of records of facts is read this far.
+const FACT_DEPTH: u32 = 4;
+
+/// Refuses a lambda or a local function, the node `node` in `cx`, that
+/// mentions a variable of `cx` whose type is of class `0` or of a class not
+/// known and is not objective (`lang.md` 2.5, 3.8). What `Objective` does
+/// not decide by looking is read from the facts in scope: the erased
+/// variables of type `Objective(X)`, and the fields of that type of the
+/// variables in scope.
+fn objective_captures(
+    kernel: &mut Kernel,
+    cx: &Context,
+    node: Term,
+    at: Origin,
+) -> Result<(), Refusal> {
+    let mut memo = BTreeMap::new();
+    let named = forms::free_indices(kernel, node, &mut memo)?;
+    let mut facts: Option<Vec<Value>> = None;
+    for ix in named {
+        let Some(ty) = cx.at_index(Ix(ix)).map(|local| local.ty.clone()) else {
+            continue;
+        };
+        let class = class::class_of(kernel, cx, &ty)?;
+        if !matches!(
+            class,
+            class::Class4::Zero
+                | class::Class4::Unknown
+                | class::Class4::Absent
+                | class::Class4::Once
+        ) {
+            continue;
+        }
+        let facts = match &mut facts {
+            Some(facts) => facts,
+            None => facts.insert(facts_in_scope(kernel, cx)?),
+        };
+        if !crate::objective::objective(kernel, cx, &ty, facts)? {
+            return Err(kernel.refuse(at, Why::Subjective));
+        }
+    }
+    Ok(())
+}
+
+/// The types of the locals of `cx`, and of their fields, as far as
+/// `FACT_DEPTH`: where `Objective` looks for the facts it does not decide.
+fn facts_in_scope(kernel: &mut Kernel, cx: &Context) -> Result<Vec<Value>, Refusal> {
+    let mut out = Vec::new();
+    for lvl in 0..cx.depth().0 {
+        let Some(ty) = cx.at_level(Lvl(lvl)).map(|local| local.ty.clone()) else {
+            continue;
+        };
+        fields_of_local(kernel, &Value::var(Lvl(lvl)), &ty, FACT_DEPTH, &mut out)?;
+    }
+    Ok(out)
+}
+
+/// `ty`, the type of `value`, and the types of the fields of `value` when
+/// `ty` is a tuple type or a `type` of one constructor.
+fn fields_of_local(
+    kernel: &mut Kernel,
+    value: &Value,
+    ty: &Value,
+    depth: u32,
+    out: &mut Vec<Value>,
+) -> Result<(), Refusal> {
+    out.push(ty.clone());
+    let Some(depth) = depth.checked_sub(1) else {
+        return Ok(());
+    };
+    let normal = whnf(kernel, ty)?;
+    let telescope = match normal.kind() {
+        ValueKind::TupleTy(telescope, _) => telescope.clone(),
+        ValueKind::TypeCon(id, args) => {
+            let store = kernel.store;
+            let Some(decl) = kernel.signature.type_con(*id) else {
+                return Ok(());
+            };
+            let &[only] = decl.ctors.as_slice() else {
+                return Ok(());
+            };
+            let count = store.telescope_len(decl.params) as usize;
+            let Some(params) = args.get(..count) else {
+                return Ok(());
+            };
+            let Some(fields) = kernel.signature.ctor(only).map(|data| data.fields) else {
+                return Ok(());
+            };
+            Telescope::of_term(Env::new().extend(params), fields)
+        }
+        _ => return Ok(()),
+    };
+    let list = eval::binders(kernel, &telescope, Origin::CHECKER)?;
+    let mut values = Vec::with_capacity(list.len());
+    for (number, binder) in list.iter().enumerate() {
+        let field_ty = eval::binder_type(kernel, &telescope, binder, &values)?;
+        let field = u32::try_from(number).unwrap_or(u32::MAX);
+        let field = eval::project(kernel, value, field, Origin::CHECKER)?;
+        enter(kernel, Origin::CHECKER)?;
+        let read = fields_of_local(kernel, &field, &field_ty, depth, out);
+        leave(kernel);
+        read?;
+        values.push(field);
+    }
+    Ok(())
+}
+
 fn lam_type(
     kernel: &mut Kernel,
     cx: &Context,
@@ -1166,6 +1273,7 @@ fn lam_type(
     body: TermId,
     at: Origin,
 ) -> Result<Value, Refusal> {
+    objective_captures(kernel, cx, Term::Lam(telescope, body), at)?;
     let kind = cx.opens.unwrap_or(Kind::Runs);
     let asked = cx.asked.clone();
     let cx = &cx.opening(None);
@@ -2145,6 +2253,9 @@ fn fix_type(kernel: &mut Kernel, cx: &Context, id: FixId, at: Origin) -> Result<
         return Err(kernel.refuse(at, Why::Malformed));
     };
     ending::loop_in(kernel, cx, data.unfold, at)?;
+    if data.kind == FixKind::Function {
+        objective_captures(kernel, cx, Term::Fix(id), at)?;
+    }
     // A local function is of the kind of the type it is checked against. A
     // loop is of the kind of the function it stands in.
     let kind = match (data.kind, cx.opens) {
