@@ -66,10 +66,10 @@ extern:
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
 | `device.lus` | 5 | 1 | | 4 | 4 | | |
 | `effects.lus` | 4 | 2 | | 2 | 2 | | |
-| `bytes.lus` | 26 | 6 | | 20 | 20 | | |
+| `bytes.lus` | 25 | 5 | | 20 | 20 | | |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
 | `prelude.lus` | 9 | 8 | | 1 | 1 | | |
-| all | 225 | 52 | 1 | 172 | 172 | | |
+| all | 224 | 51 | 1 | 172 | 172 | | |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -416,11 +416,11 @@ fractional laws of `device`.
 
 Names of `bytes.lus`: `piece` (`Piece`, which names an address and no
 type), `low_byte` (`low_byte`), `from_numbers` (`from_numbers`),
-`address_as` (`address_as`, the identity), `Unaligned` (`unaligned`),
-`Kept` (`kept_bytes`). `low_byte` and `from_numbers` are in `widths.v`,
+`address_as` (`address_as`, the identity), `Unaligned` (`unaligned`).
+`low_byte` and `from_numbers` are in `widths.v`,
 with the integers. `Byte` is an extern of the prelude, read as `byte_ty`.
 `Aligned` of `memory.lus` is `aligned`. `Filled`, `Bounded`, `whole`,
-`laid_apart`, `to_bytes`, `Valid` and `from_bytes` are definitions of the
+`laid_apart`, `to_bytes`, `Valid`, `from_bytes` and `Kept` are definitions of the
 library, which `layout.v` transcribes; the lemmas read them at
 `ty_layout T` and `ty_view T`. `to_bytes(item)` is `ty_bytes T item`
 (`ty_to_bytes`), `Valid` is `valid_bytes` and `from_bytes` is
@@ -492,9 +492,9 @@ fixed where it takes no cell, which `whole` gives, and words that hold its
 bytes, each word a byte, are its words. At `Ref(T)` the view of an
 address carries the size of `T`, so `Bounded` asks there the bound of a
 cell of `T`, `fits_at (ty_size T)`. `Kept(T, bytes, part)` is
-`kept_bytes T bs q`: `q` is 1, or for every `valid` the bytes of
-`from_bytes(valid)`, `None` where it leaves a byte free, are `bs`. Its
-three rules of `lang.md` 3.5 hold of it.
+`kept_bytes T bs q`, its two constructors: `.Alone`, `T` whole and `q` 1;
+and `.Exact`, `T` whole and `bs` the `to_bytes` of a filled value, well
+formed as in `Valid`.
 
 Two laws of `type` serve these lemmas, each proved at the eight
 constructors. `ty_rep_bytes`: the words of any value hold the bytes it
@@ -512,8 +512,9 @@ token.
 bytes it defines full and the bytes it leaves free empty, padding among
 them, and its words hold its bytes: `ty_filled_fill` and
 `ty_filled_rep`. Its erased levels are dropped. `as_value` is an update at
-part 1, which sets the marks, and below it an entailment where `Kept`
-says the marks are already the value's. The words of the bytes are the
+part 1, which sets the marks, and below it an entailment: `Kept` is
+then `.Exact`, and `from_to_bytes` makes its value the value of `valid`,
+whose marks the bytes already are. The words of the bytes are the
 words of the value, and the new cell keeps no erased level
 (`valid_reads`). `aligned` gives the alignment of `T` to the new access:
 the access to the bytes has the alignment 1 only. `as_uninit` uses it the
