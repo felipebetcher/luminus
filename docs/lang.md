@@ -2650,8 +2650,13 @@ bare `List(Content(T))`: `array_len` writes `a` so, and `fill` above writes
 
 A list given where an erased `Array(T, n)` is expected owes that its length is
 `n`: the content of an access to an array, and an argument for such a binder.
-The checker decides it, in two steps. It first reads the length of the list off
-its form, by the equations of the prelude:
+The checker decides it and keeps the proof with the list. There the array is
+the list and a proof of `Eq(length(list), n)`, a pair that the program never
+writes and that is erased with the list: it is the list wherever it is read.
+A term of type `Array(T, n)`, and a list whose length is `n` by computation,
+need no proof. The length of any other list is a goal of 3.1, whose steps
+(section 3.1, "Contents") read it off the form of the list by the equations
+of the prelude:
 
 | The list | Its length |
 |---|---|
@@ -2671,6 +2676,11 @@ type `List`, a call of another function. The equality of that length with `n`
 then goes to 3.1, with the facts in scope, so a list that is an atom needs an
 `Eq(length(v), n)` in scope. A length that is not decided is the error of 3.1,
 with its counterexample (LUS3001).
+
+Who checks it reads no length off a list. It checks the proof the list
+carries as it checks any decided proof (section 3), and the pair then has the
+type `Array(T, n)`. A list given with no proof is of length `n` only when the
+two convert, or when 3.1 decides `Eq(length(list), n)` with the facts in scope.
 
 In a type the facts in scope are the binders before it. `binary_search` of
 section 4.7 takes `values: Ref(Array(T, length(items)))`, so the content
@@ -4171,7 +4181,9 @@ what it reads and nothing else of the scope.
   alone, applied to nothing.
 - **Who checks it** reads a certificate of 3.1 once, over the binders of
   the goal, the type of each hypothesis under the same binders, and the
-  certificate against those. The term is closed, so wherever it stands
+  certificate against those. It finds the goal a type once too, over its
+  own binders; a goal that is a type only with what the site refined is
+  found so at the site. The term is closed, so wherever it stands
   applied, to the locals of its site or to what a substitution made of
   them, as in the type of a call, it proves its goal at those arguments. A
   certificate that holds only with what a branch around the site refined is
@@ -4773,6 +4785,9 @@ Each asks 3.1 for its condition and uses the decided proof:
   where it does not, `length(drop(n, c))` is `sub(length(c), n)`,
   `length(set_nth(items, i, v))` is `length(items)`, and `length(a)` of an
   erased `Array(T, n)` is `n` (section 2.10).
+
+The length of a list given for an array is a goal of these steps, and the
+list carries its decided proof, erased (section 2.10).
 
 When 3.1 decides neither `Eq(i, j)` nor its negation, the goal is checked
 twice, once under each, as 3.1 splits a `sub`. It holds when both sides hold,

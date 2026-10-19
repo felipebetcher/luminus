@@ -364,6 +364,9 @@ fn eval_form(kernel: &mut Kernel, env: &Env, form: Form, at: Origin) -> Result<V
         Form::Frozen(id) => Value::new(ValueKind::FrozenStr(id)),
         Form::ConstantRef(id) => Value::new(ValueKind::ConstantAt(id)),
         Form::ConstantFrozen(id) => Value::new(ValueKind::FrozenConstant(id)),
+        // A list given for an array is the list: its proof is erased
+        // (`lang.md` 2.10).
+        Form::Sized(list, _) => eval(kernel, env, list)?,
     })
 }
 

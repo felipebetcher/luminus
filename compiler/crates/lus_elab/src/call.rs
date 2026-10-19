@@ -636,11 +636,19 @@ fn match_with(
             true => ctx.set_erased(ErasedAs::Argument),
             false => position_of(ctx, *binder, &ty, call)?,
         };
-        let made = ctx.fresh_meta(&ty, origin);
+        // An erased array is a list that carries its length (`lang.md` 2.10).
+        let made = match ctx.stands_erased() {
+            true => match crate::memory::sized_meta(ctx, &ty, origin) {
+                Ok(Some(made)) => Ok(made),
+                Ok(None) => ctx.fresh_meta(&ty, origin),
+                Err(error) => Err(error),
+            },
+            false => ctx.fresh_meta(&ty, origin),
+        };
         let running = !asked && ctx.position() == Position::Runtime;
         ctx.set_position(was);
         let (term, value) = made?;
-        if asked && let Value::Flex(meta, _) = &value {
+        if asked && let Value::Flex(meta, _) = list_of_sized(&value) {
             let slot = left_out_slot(ctx, binder, &ty, call.inside)?;
             ctx.note_left_out(*meta, slot);
         }
@@ -790,6 +798,18 @@ fn match_with(
             binder,
             call,
         )?;
+    }
+    let every = vec![true; list.len()];
+    left_out_lengths(
+        ctx, binders, &list, &mut metas, &mut terms, &every, origin, call,
+    )?;
+    for (value, carried) in values.iter_mut().zip(&metas) {
+        if let Value::Rigid(Head::Form(form), spine) = carried
+            && spine.is_empty()
+            && matches!(&**form, lus_core::value::FormValue::Sized(..))
+        {
+            *value = carried.clone();
+        }
     }
     // The default of an implicit binder is what the call gets where nothing
     // fixed the binder: no argument, no token found and no expected type
@@ -1208,10 +1228,16 @@ pub fn apply_binders(
                 // A binder that is left out is erased or a token: neither is
                 // in the program (`lang.md` 2.3).
                 let was = ctx.set_erased(ErasedAs::Argument);
-                let made = ctx.fresh_meta(&ty, origin);
+                // An erased array is a list that carries its length
+                // (`lang.md` 2.10).
+                let made = match crate::memory::sized_meta(ctx, &ty, origin) {
+                    Ok(Some(made)) => Ok(made),
+                    Ok(None) => ctx.fresh_meta(&ty, origin),
+                    Err(error) => Err(error),
+                };
                 ctx.set_position(was);
                 let (term, value) = made?;
-                if let Value::Flex(meta, _) = &value {
+                if let Value::Flex(meta, _) = list_of_sized(&value) {
                     let slot = left_out_slot(ctx, binder, &ty, false)?;
                     ctx.note_left_out(*meta, slot);
                 }
@@ -1241,6 +1267,19 @@ pub fn apply_binders(
         &call,
     )?;
     crate::tokens::settle_call(ctx, asked_before)?;
+    // An argument the checker writes for an array, left out or given by a
+    // move, is a list that carries its length too.
+    let every = vec![true; list.len()];
+    left_out_lengths(
+        ctx,
+        binders,
+        &list,
+        &mut values,
+        &mut terms,
+        &every,
+        origin,
+        &call,
+    )?;
     // A proof that is left out is decided as a hole is (`lang.md` 2.3).
     for (at, binder) in list.iter().enumerate() {
         if !left_out.get(at).copied().unwrap_or(false) || binder.role == Role::Found {
@@ -1282,6 +1321,73 @@ pub fn apply_binders(
         values,
         types,
     })
+}
+
+/// The list a value stands for: the list of a list that carries its length,
+/// and the value itself otherwise.
+fn list_of_sized(value: &Value) -> &Value {
+    match value {
+        Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &**form {
+            lus_core::value::FormValue::Sized(list, _) => list,
+            _ => value,
+        },
+        _ => value,
+    }
+}
+
+/// Gives the argument of each binder a call left out whose type is an array
+/// in an erased position the proof of the length of the list it takes
+/// (`lang.md` 2.10). A key is left out for its default, which runs, and
+/// owes nothing here.
+#[allow(clippy::too_many_arguments)]
+fn left_out_lengths(
+    ctx: &mut Ctx,
+    binders: &Binders,
+    list: &[Binder],
+    values: &mut [Value],
+    terms: &mut [Option<TermId>],
+    left_out: &[bool],
+    origin: Origin,
+    call: &Call,
+) -> Elab<()> {
+    for (at, binder) in list.iter().enumerate() {
+        if !left_out.get(at).copied().unwrap_or(false) || binder.key {
+            continue;
+        }
+        let (Some(value), Some(Some(term))) = (values.get(at).cloned(), terms.get(at).copied())
+        else {
+            continue;
+        };
+        let ty = binder_type(ctx, binders, values, at, *binder)?;
+        if !matches!(ctx.force(&ty)?, Value::Array(_)) {
+            continue;
+        }
+        let was = position_of(ctx, *binder, &ty, call)?;
+        let erased = ctx.stands_erased();
+        ctx.set_position(was);
+        if !erased {
+            continue;
+        }
+        let made = crate::memory::left_out_with_length(ctx, term, &value, &ty, origin)?;
+        let sized = matches!(
+            ctx.cx().store().term(made),
+            Some(Term::Form(form))
+                if matches!(ctx.cx().store().form(form), Some(lus_core::term::Form::Sized(..)))
+        );
+        if !sized {
+            continue;
+        }
+        // The types after the binder name the list with its proof, which a
+        // meta solved by unification does not keep.
+        let carried = ctx.eval(made)?;
+        if let Some(slot) = values.get_mut(at) {
+            *slot = carried;
+        }
+        if let Some(slot) = terms.get_mut(at) {
+            *slot = Some(made);
+        }
+    }
+    Ok(())
 }
 
 /// Whether a binder a call leaves out is asked of the checker: an implicit

@@ -324,10 +324,72 @@ pub fn type_of_at(
         // type: the pass that counts says why (`check::usage`).
         Term::Form(id) => {
             let form = cx.store().form(id).ok_or(CoreError::BadId)?;
+            if let crate::term::Form::Sized(list, proof) = form {
+                return sized_type(cx, levels, locals, list, proof, next);
+            }
             super::tokens::form_type(cx, levels, locals, form, next)?
                 .map_err(|_| CoreError::Malformed)
         }
     }
+}
+
+/// The type of a list given for an array with the proof of its length
+/// (`lang.md` 2.10): `Array(T, n)`, where the list is a `List(Content(T))`
+/// and the proof an `Eq(length(list), n)`.
+fn sized_type(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    list: TermId,
+    proof: TermId,
+    rec: u32,
+) -> Result<Value, CoreError> {
+    let builtins = *cx.signature().builtins();
+    let (Some(list_id), Some(content), Some(eq), Some(length)) = (
+        builtins.list,
+        builtins.content,
+        builtins.eq,
+        builtins.length,
+    ) else {
+        return Err(CoreError::Malformed);
+    };
+    // An array in an erased position is the list of the contents of its
+    // cells, so it is such a list here too.
+    let found = type_of_at(cx, levels, locals, list, rec)?;
+    let (cell, elem) = match force_at(cx, found, rec)? {
+        Value::TypeCon(id, args) if id == list_id => {
+            let [cell] = args.as_ref() else {
+                return Err(CoreError::Malformed);
+            };
+            let Value::TypeCon(held, inner) = force_at(cx, cell.clone(), rec)? else {
+                return Err(CoreError::Malformed);
+            };
+            let ([elem], true) = (inner.as_ref(), held == content) else {
+                return Err(CoreError::Malformed);
+            };
+            (cell.clone(), elem.clone())
+        }
+        Value::Array(parts) => (
+            Value::TypeCon(content, Rc::from(vec![parts.0.clone()])),
+            parts.0.clone(),
+        ),
+        _ => return Err(CoreError::Malformed),
+    };
+    let stated = type_of_at(cx, levels, locals, proof, rec)?;
+    let Value::TypeCon(id, sides) = force_at(cx, stated, rec)? else {
+        return Err(CoreError::Malformed);
+    };
+    let ([_, long, count], true) = (sides.as_ref(), id == eq) else {
+        return Err(CoreError::Malformed);
+    };
+    let env = locals.env().clone();
+    let items = eval_at(cx, &env, list, rec)?;
+    let head = global_value(cx, length)?;
+    let measured = apply(cx, head, Args::from(vec![cell, items]))?;
+    if !same(cx, levels, locals.depth(), &measured, long, rec)? {
+        return Err(CoreError::Malformed);
+    }
+    Ok(Value::Array(Rc::new((elem, count.clone()))))
 }
 
 /// Brings a binding into scope, with its value as its definition. A binding

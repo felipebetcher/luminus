@@ -638,7 +638,7 @@ impl<'a> Walk<'a> {
             Form::Bytes(_) | Form::Frozen(_) | Form::ConstantRef(_) | Form::ConstantFrozen(_) => {
                 return Ok(());
             }
-            Form::Frame(_) => return self.erased_position(term, rec),
+            Form::Frame(_) | Form::Sized(..) => return self.erased_position(term, rec),
             // The cell of a local is the value of a binding, which
             // [`Walk::binding`] reads; anywhere else what it gives would
             // have no scope to end in.

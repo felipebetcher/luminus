@@ -442,7 +442,8 @@ enum Given {
 /// in an erased position; without it the array is in the program.
 fn list_for_an_array(given: Given, erased: bool) -> Case {
     let mut m = Mem::new();
-    // length: function (T: Type, list: List(T)) -> Nat
+    // length: function (T: Type, list: List(T)) -> Nat, which computes to
+    // nothing here.
     let sort = m.fx.sort();
     let t = m.fx.erased("T", sort);
     let elem = m.fx.var(0);
@@ -507,8 +508,15 @@ fn list_for_an_array(given: Given, erased: bool) -> Case {
 
 #[test]
 fn a_list_of_contents_of_the_length_of_an_erased_array_passes() {
-    for given in [Given::Two, Given::RepeatTwo, Given::Proved] {
-        list_for_an_array(given, true).accepted();
+    list_for_an_array(Given::Proved, true).accepted();
+}
+
+#[test]
+fn a_list_written_out_is_as_long_as_an_erased_array_by_conversion_only() {
+    // `length` computes to nothing here, and the kernel counts no items
+    // itself (`lang.md` 2.10): two items are not known to be two.
+    for given in [Given::Two, Given::RepeatTwo] {
+        list_for_an_array(given, true).refused(Why::Mismatch);
     }
 }
 

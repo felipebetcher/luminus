@@ -3073,13 +3073,44 @@ fn with_cells(ctx: &mut Ctx, block: &Block, cells: &Value) -> Elab<Value> {
     let (Some(access), Some(init)) = (builtins.access, builtins.init) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
+    let cells = sized_cells(ctx, block, cells)?;
     let cell = Value::Array(std::rc::Rc::new((block.elem.clone(), block.count.clone())));
-    let full = Value::Ctor(init, std::rc::Rc::from(vec![cell.clone(), cells.clone()]));
+    let full = Value::Ctor(init, std::rc::Rc::from(vec![cell.clone(), cells]));
     applied(
         ctx,
         access,
         vec![cell, block.at.clone(), full, block.part.clone()],
     )
+}
+
+/// The content of the array of `block` spelled as the list `cells`, with the
+/// proof of its length where `length(cells)` does not convert with the
+/// count of the block (`lang.md` 2.10): 3.1 proves it, and the list carries
+/// the proof. A variable is an array already, and is given as it is.
+fn sized_cells(ctx: &mut Ctx, block: &Block, cells: &Value) -> Elab<Value> {
+    if matches!(ctx.force(cells)?, Value::Rigid(Head::Var(_), ref spine) if spine.is_empty()) {
+        return Ok(cells.clone());
+    }
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(eq), Some(nat), Some(length), Some(content)) =
+        (builtins.eq, builtins.nat, builtins.length, builtins.content)
+    else {
+        return Ok(cells.clone());
+    };
+    let cell = Value::TypeCon(content, std::rc::Rc::from(vec![block.elem.clone()]));
+    let long = applied(ctx, length, vec![cell, cells.clone()])?;
+    if crate::call::converts_as_is(ctx, &long, &block.count)? {
+        return Ok(cells.clone());
+    }
+    let nat = Value::TypeCon(nat, std::rc::Rc::from(Vec::new()));
+    let goal = Value::TypeCon(eq, std::rc::Rc::from(vec![nat, long, block.count.clone()]));
+    let crate::holes::Asked::Proved(proof) = ctx.ask(&goal, Origin::CHECKER)? else {
+        return Ok(cells.clone());
+    };
+    let proof = ctx.eval(proof)?;
+    Ok(lus_core::eval::form_value(
+        lus_core::value::FormValue::Sized(cells.clone(), proof),
+    ))
 }
 
 /// The access to an array as the access to it with its content spelled
@@ -3104,6 +3135,7 @@ fn cast_cells(
         .builtins()
         .array_eq
         .ok_or(ElabError::Core(CoreError::BadId))?;
+    let to = &sized_cells(ctx, block, to)?;
     let mut terms = Vec::with_capacity(5);
     for value in [&block.elem, &block.count, &block.cells, to] {
         terms.push(ctx.quote(value)?);
@@ -3170,7 +3202,7 @@ fn cells_types(ctx: &Ctx, elem: &Value) -> Elab<(Value, Value)> {
 }
 
 /// The type of a local.
-fn local_type(ctx: &Ctx, level: Lvl) -> Elab<Value> {
+pub(crate) fn local_type(ctx: &Ctx, level: Lvl) -> Elab<Value> {
     ctx.local_at(level)
         .map(|local| local.ty.clone())
         .ok_or(ElabError::Core(CoreError::BadId))

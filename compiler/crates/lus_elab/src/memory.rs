@@ -179,8 +179,11 @@ pub fn array_as_content(ctx: &mut Ctx, term: TermId, found: &Value) -> Elab<Opti
 /// What a list given where an `Array(T, n)` is asked answers about its
 /// length (`lang.md` 2.10).
 pub enum Length {
-    /// It has `n` items.
+    /// It has `n` items by conversion.
     Held,
+    /// 3.1 proves that it has `n` items: the proof of `Eq(length(list), n)`,
+    /// which the list then carries (`lang.md` 2.10).
+    Proved(TermId),
     /// Its length is read and is not decided equal to `n`: the length as it
     /// was read, and the error of 3.1 with its counterexample.
     Owed(Value, Box<crate::holes::HoleError>),
@@ -190,10 +193,13 @@ pub enum Length {
 }
 
 /// Whether a list given where an `Array(T, n)` is asked has `n` items
-/// (`lang.md` 2.10). Its length is read through what builds it, and is `n`
-/// when the two convert, when a proof in scope says so, or when the decided
-/// arithmetic of 3.1 proves it from the facts in scope. `cells` is the type
-/// of the list.
+/// (`lang.md` 2.10): `length` of the list converts with `n`, or 3.1 proves
+/// `Eq(length(list), n)` from the facts in scope, with the steps of the
+/// contents reading the length through what builds the list. The proof is
+/// what the list then carries. `cells` is the type of the list.
+///
+/// The length is also read through what builds the list, as the table of
+/// 2.10 reads it: an unknown `n` is that reading, and an error shows it.
 pub fn has_the_length(
     ctx: &mut Ctx,
     term: TermId,
@@ -215,26 +221,132 @@ pub fn has_the_length(
     };
     // A length still unknown is the length of the list given.
     if let Value::Flex(..) = ctx.force(len)? {
-        return ctx.unify(origin, &read, len).map(|()| Length::Held);
-    }
-    let decided = {
-        let (cx, levels) = ctx.core_mut();
-        typing::has_length(cx, levels, &mut locals, &list, &item, len, 0)?
-    };
-    if decided {
-        return Ok(Length::Held);
+        ctx.unify(origin, &read, len)?;
     }
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(eq), Some(nat)) = (builtins.eq, builtins.nat) else {
+    let (Some(eq), Some(nat), Some(length)) = (builtins.eq, builtins.nat, builtins.length) else {
         return Ok(Length::Unknown);
     };
+    let long = {
+        let item = ctx.quote(&item)?;
+        let head = ctx.add(Term::Global(length), origin);
+        let args = ctx.cx_mut().store_mut().add_terms(&[item, term]);
+        let call = ctx.add(Term::App(head, args), origin);
+        ctx.eval(call)?
+    };
+    if crate::call::converts_as_is(ctx, &long, len)? {
+        return Ok(Length::Held);
+    }
     let nat = Value::TypeCon(nat, Rc::from(Vec::new()));
-    let goal = Value::TypeCon(eq, Rc::from(vec![nat, read.clone(), len.clone()]));
+    let goal = Value::TypeCon(eq, Rc::from(vec![nat.clone(), long, len.clone()]));
     Ok(match ctx.ask(&goal, origin)? {
-        Asked::Proved(_) => Length::Held,
-        Asked::Refuted(error) => Length::Owed(read, error),
+        Asked::Proved(proof) => Length::Proved(proof),
+        // The error states the length as it was read, which is what the
+        // steps of the contents made of the list.
+        Asked::Refuted(error) => {
+            let read_goal = Value::TypeCon(eq, Rc::from(vec![nat, read.clone(), len.clone()]));
+            match ctx.ask(&read_goal, origin)? {
+                Asked::Refuted(shown) => Length::Owed(read, shown),
+                Asked::Proved(_) | Asked::Waits(_) => Length::Owed(read, error),
+            }
+        }
         Asked::Waits(_) => Length::Unknown,
     })
+}
+
+/// A fresh unknown for an erased binder of type `Array(T, n)`, as the list
+/// it stands for with the proof of its length (`lang.md` 2.10): an unknown
+/// for the list, and a hole of `Eq(length(list), n)`, decided at the end of
+/// the definition as a proof the call left out is. Whatever the unknown is
+/// solved to, every term that names the binder names the proof with it.
+/// `None` for a binder of any other type.
+pub fn sized_meta(ctx: &mut Ctx, ty: &Value, origin: Origin) -> Elab<Option<(TermId, Value)>> {
+    let Value::Array(parts) = ctx.force(ty)? else {
+        return Ok(None);
+    };
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(eq), Some(nat), Some(length), Some(content)) =
+        (builtins.eq, builtins.nat, builtins.length, builtins.content)
+    else {
+        return Ok(None);
+    };
+    let (list, list_value) = ctx.fresh_meta(ty, origin)?;
+    let cell = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
+    let long = applied(ctx, length, vec![cell, list_value.clone()])?;
+    let nat = Value::TypeCon(nat, Rc::from(Vec::new()));
+    let fact = Value::TypeCon(eq, Rc::from(vec![nat, long, parts.1.clone()]));
+    let (proof, proof_value) = ctx.fresh_meta(&fact, origin)?;
+    ctx.hole_for_left_out(&proof_value, &fact, origin);
+    let form = ctx.cx_mut().store_mut().add_form(Form::Sized(list, proof));
+    let term = ctx.add(Term::Form(form), origin);
+    let value =
+        lus_core::eval::form_value(lus_core::value::FormValue::Sized(list_value, proof_value));
+    Ok(Some((term, value)))
+}
+
+/// The argument a call left out for a binder of type `ty`, as a term of the
+/// scope of the call: `term`, whose value is `value`. Where `ty` is an
+/// `Array(T, n)` and the argument a list whose `length` does not convert
+/// with `n`, the list carries the proof of its length (`lang.md` 2.10): a
+/// hole of `Eq(length(list), n)`, decided at the end of the definition as a
+/// proof the call left out is. The argument may still be an unknown here,
+/// and its length is owed then too.
+pub fn left_out_with_length(
+    ctx: &mut Ctx,
+    term: TermId,
+    value: &Value,
+    ty: &Value,
+    origin: Origin,
+) -> Elab<TermId> {
+    let Value::Array(parts) = ctx.force(ty)? else {
+        return Ok(term);
+    };
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(eq), Some(nat), Some(length), Some(content)) =
+        (builtins.eq, builtins.nat, builtins.length, builtins.content)
+    else {
+        return Ok(term);
+    };
+    // A list that carries its length already, and a variable that is an
+    // array, are given as they are.
+    if matches!(
+        ctx.cx().store().term(term),
+        Some(Term::Form(form)) if matches!(ctx.cx().store().form(form), Some(Form::Sized(..)))
+    ) {
+        return Ok(term);
+    }
+    if let Value::Rigid(Head::Var(level), spine) = ctx.force(value)?
+        && spine.is_empty()
+        && matches!(
+            ctx.force(&crate::moves::local_type(ctx, level)?)?,
+            Value::Array(_)
+        )
+    {
+        return Ok(term);
+    }
+    // An argument still unknown is solved as an unknown list with the proof
+    // of its length: a type made before the binder was known to be an array
+    // names the argument, and names the proof with it.
+    if let Value::Flex(..) = ctx.force(value)? {
+        if let Some((_, sized)) = sized_meta(ctx, ty, origin)? {
+            ctx.unify(origin, value, &sized)?;
+        }
+        return Ok(term);
+    }
+    let cell = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
+    let long = applied(ctx, length, vec![cell, value.clone()])?;
+    if crate::call::converts_as_is(ctx, &long, &parts.1)? {
+        return Ok(term);
+    }
+    let nat = Value::TypeCon(nat, Rc::from(Vec::new()));
+    let fact = Value::TypeCon(eq, Rc::from(vec![nat, long, parts.1.clone()]));
+    let was = ctx.set_erased(ErasedAs::Argument);
+    let made = ctx.fresh_meta(&fact, origin);
+    ctx.set_position(was);
+    let (proof, proof_value) = made?;
+    ctx.hole_for_left_out(&proof_value, &fact, origin);
+    let form = ctx.cx_mut().store_mut().add_form(Form::Sized(term, proof));
+    Ok(ctx.add(Term::Form(form), origin))
 }
 
 // ---- the locals with an address ----------------------------------------------------

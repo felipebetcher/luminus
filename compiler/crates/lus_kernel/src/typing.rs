@@ -1273,7 +1273,17 @@ fn app_type(
         (Some(id), None) => decided_goal(kernel, id, place(kernel, fun))?,
         (None, _) => type_of(kernel, cx, fun)?,
     };
-    let mut site = at_site.map(|(_, body)| (cx.erased(), body, Vec::new()));
+    // A goal that is a type over its own binders is one at any arguments,
+    // and is found so once. One that is a type only with what the site
+    // refined is read at the site.
+    let typed_once = match (hole, at_site) {
+        (Some(id), Some(_)) => goal_typed_once(kernel, id),
+        _ => false,
+    };
+    let mut site = match typed_once {
+        true => None,
+        false => at_site.map(|(_, body)| (cx.erased(), body, Vec::new())),
+    };
     let fun_ty = whnf(kernel, &fun_ty)?;
     let ValueKind::Pi(telescope, closure, _) = fun_ty.kind() else {
         return Err(kernel.refuse(at, Why::Arity));
@@ -2207,6 +2217,22 @@ fn decided_goal(kernel: &mut Kernel, id: DecidedId, at: Origin) -> Result<Value,
     };
     goal_is_type(kernel, data.goal)?;
     eval(kernel, &Env::new(), data.goal)
+}
+
+/// Whether the goal of a hole is a type over its own binders, found once
+/// for each hole (`lang.md` 3, "Who checks it").
+fn goal_typed_once(kernel: &mut Kernel, id: DecidedId) -> bool {
+    if kernel.goals.contains(&id) {
+        return true;
+    }
+    let Some(goal) = kernel.store.decided(id).map(|data| data.goal) else {
+        return false;
+    };
+    let typed = goal_is_type(kernel, goal).is_ok();
+    if typed {
+        kernel.goals.insert(id);
+    }
+    typed
 }
 
 /// The goal of a hole is a type: the `Pi` over the scope of the hole to what
