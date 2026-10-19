@@ -319,25 +319,6 @@ fn a_constructor_goes_through_a_some_type_and_is_packed() {
     );
 }
 
-/// A constructor where a some-type is expected that nothing fixes a
-/// parameter of is "cannot infer" by the name of that parameter, and says
-/// to write the full type (`lang.md` 2.3 and section 8).
-#[test]
-fn a_parameter_that_nothing_fixes_is_named_where_it_cannot_be_inferred() {
-    let out = refused(
-        "a_parameter_that_nothing_fixes_is_named_where_it_cannot_be_inferred",
-        "LUS2002",
-        "pub any = function () -> Pair {\n\
-         \x20   .Pair(sum = 1)\n\
-         };\n",
-    );
-    assert!(
-        out.text.contains("cannot infer `a`; write `Pair(...)`"),
-        "{}",
-        out.text
-    );
-}
-
 /// A parameter with a default takes it: in `Shelf(T = u64)`, `id` is
 /// `heap`. Written by name, it is what is written.
 #[test]
@@ -835,7 +816,8 @@ fn a_parameter_of_a_lambda_is_a_local_with_an_address() {
 }
 
 /// A constructor that goes through a some-type has to say which value it
-/// builds: with nothing that fixes the parameter left out, it is not found.
+/// builds: with nothing that fixes the parameter left out, it is not found,
+/// and the error names it and says to write the full type.
 #[test]
 fn a_constructor_that_fixes_no_parameter_left_out_is_refused() {
     let out = refused(
@@ -845,5 +827,10 @@ fn a_constructor_that_fixes_no_parameter_left_out_is_refused() {
          \x20   .Stack(depth = 0)\n\
          };\n",
     );
-    assert!(out.text.contains("cannot"), "{}", out.text);
+    assert!(
+        out.text
+            .contains("cannot infer `items`; write `Stack(...)`"),
+        "{}",
+        out.text
+    );
 }
