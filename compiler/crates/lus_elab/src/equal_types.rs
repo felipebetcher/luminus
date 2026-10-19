@@ -777,6 +777,16 @@ fn family(
             let value = value.clone();
             written.push(quote(ctx.cx_mut(), under, &value, QuoteMode::Folded)?);
         }
+        // `Array(T, n)` is a form of the core, as `formed` makes its value,
+        // and no call of the extern of the prelude: the two would not
+        // convert (`lang.md` 2.10).
+        let array = ctx.cx().signature().builtins().array;
+        if let (Former::Declared(id), [elem, len]) = (level.former, written.as_slice())
+            && Some(id) == array
+        {
+            body = ctx.add(Term::Array(*elem, *len), origin);
+            continue;
+        }
         let head = match level.former {
             Former::Inductive(id) => ctx.add(Term::TypeCon(id), origin),
             Former::Declared(id) => ctx.add(Term::Global(id), origin),
