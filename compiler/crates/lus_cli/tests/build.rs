@@ -27,6 +27,8 @@ use std::time::Duration;
 
 use lus_backend::driver::{BuildJob, Clang, OptLevel, RunResult, ir_path, run};
 use lus_backend::layout::Target;
+use lus_backend::rir::interp::{Steps, Strict, run_with_threads};
+use lus_backend::rir::parse::parse_program;
 use lus_testkit::{expectations, repo_root, snapshot};
 
 /// The programs the command cannot build yet, each with the code of the
@@ -442,6 +444,33 @@ fn dump_rir_of_every_program_is_its_snapshot() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// The programs that spawn a thread and have a path of their own where no
+/// thread can be made: `halves` sums both halves in `main`, and the others
+/// go through `threads.start`, which runs the work in the thread that asked.
+const WITHOUT_THREADS: &[&str] = &["halves", "flag", "mutex_counter", "arc_shared"];
+
+#[test]
+fn a_program_where_no_thread_can_be_made_ends_as_it_does_with_threads() {
+    // The interpreter makes no thread when its bound is 0, and gives what
+    // `pthread_create` gives when the system has no room: the `.Error` of
+    // `spawn` is taken where a built program would take it (`lang.md` 4.2).
+    let target = Target::host().unwrap_or_else(|| panic!("this machine is no target"));
+    for name in WITHOUT_THREADS {
+        let read = |file: String| {
+            let path = cases_dir().join(file);
+            fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
+        };
+        let program = parse_program(&read(format!("{name}.rir")))
+            .unwrap_or_else(|errors| panic!("{name}.rir does not read: {errors:?}"));
+        let outcome = run_with_threads(&program, target, Steps::DEFAULT, Strict::Yes, 0)
+            .unwrap_or_else(|error| panic!("{name} stopped with no thread: {error}"));
+        let mut said = String::from_utf8_lossy(&outcome.output).into_owned();
+        said.push_str(&format!("exit {}\n", outcome.exit));
+        assert_eq!(said, read(format!("{name}.expected")), "{name}, with no thread");
+    }
 }
 
 /// Where the programs the build refuses are.
