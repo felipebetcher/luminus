@@ -100,6 +100,13 @@ impl Laid {
         Laid::Record(Vec::new(), BigUint::ZERO, BigUint::from(1u32))
     }
 
+    /// The layout of a type of class `0` or `tracked`: no byte, at
+    /// alignment 1, as a record whose one field has none. Bytes fix no
+    /// value of it, so its layout is not whole (`lang.md` 3.5, section 5).
+    fn erased() -> Laid {
+        Laid::Record(vec![None], BigUint::ZERO, BigUint::from(1u32))
+    }
+
     /// What it holds, as the one-word shape asks: its leaves are the
     /// scalars it is made of, and a layout of no byte has none.
     fn holds(&self) -> Holds {
@@ -712,7 +719,7 @@ impl Walk<'_> {
                             return Ok(None);
                         }
                         Ok(match self.in_program(cx, &forced)? {
-                            Some(false) => Some(Laid::nothing()),
+                            Some(false) => Some(Laid::erased()),
                             _ => None,
                         })
                     }
@@ -720,26 +727,26 @@ impl Walk<'_> {
                 }
             }
             Value::Rigid(Head::Form(form), _) if matches!(form.as_ref(), FormValue::Frame(_)) => {
-                Ok(Some(Laid::nothing()))
+                Ok(Some(Laid::erased()))
             }
-            Value::Sort(..) => Ok(Some(Laid::nothing())),
+            Value::Sort(..) => Ok(Some(Laid::erased())),
             // A type variable of a sort of class `0` or `tracked` holds types
             // that have no byte (`lang.md` 3.3, section 5).
             Value::Rigid(Head::Var(_), spine) if spine.is_empty() => {
                 Ok(match self.in_program(cx, &forced)? {
-                    Some(false) => Some(Laid::nothing()),
+                    Some(false) => Some(Laid::erased()),
                     _ => None,
                 })
             }
             Value::Pi(..) => Ok(match self.in_program(cx, &forced)? {
                 Some(true) => Some(Laid::Scalar(Scalar::Code, WORD)),
-                Some(false) => Some(Laid::nothing()),
+                Some(false) => Some(Laid::erased()),
                 None => None,
             }),
             Value::TupleTy(closure, _) => {
                 match self.in_program(cx, &forced)? {
                     Some(true) => {}
-                    Some(false) => return Ok(Some(Laid::nothing())),
+                    Some(false) => return Ok(Some(Laid::erased())),
                     None => return Ok(None),
                 }
                 let binders = cx
@@ -803,7 +810,7 @@ impl Walk<'_> {
         }
         match self.in_program(cx, whole)? {
             Some(true) => {}
-            Some(false) => return Ok(Some(Laid::nothing())),
+            Some(false) => return Ok(Some(Laid::erased())),
             None => return Ok(None),
         }
         let given = args.get(..params).ok_or(CoreError::Malformed)?;

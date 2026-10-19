@@ -2932,7 +2932,8 @@ becomes data: no Luminus function reads the formers of a type (rule 3 of
 | a function type that runs | `.Scalar(.Code, 8, 8)` |
 | `Array(T, n)`, whatever `T` and `n` | `.Array(layout(T), n)` |
 | `Unaligned(T)`, whatever `T` | `.Unaligned(layout(T))` |
-| a type of class `0` or `tracked`, a type of no constructor, `Type` | `.Record(.End, 0, 1)`: no byte |
+| a type of class `0` or `tracked`, `Type` | `.Record(.Erased(.End), 0, 1)`: no byte, and a field no byte holds |
+| a type of no constructor | `.Record(.End, 0, 1)`: no byte |
 | a tuple type, or a `type` of one constructor | `.Record` of its fields, each at its offset with its layout, with the size and the alignment of section 5 |
 | a `type` of several constructors whose parameters name no variable | `.Tagged`, `.OneWord` or `.Untagged` of the records of its constructors (section 5) |
 
@@ -5362,10 +5363,13 @@ pub from_bytes = 0 function (T: Type, bytes: List(Content(Byte)), valid: Valid(T
 - `whole(layout)` is `.Yes` where the bytes of a value give all of it: no
   field is erased or tracked, no scalar is the address of code, no type of
   several constructors goes without a tag, and no array of a count that is
-  not zero holds cells of no size, at any depth. A type that keeps such a
-  part has no `Valid`, whichever constructor the bytes would choose: no
-  bytes give a proof, a token or a function, and one list of bytes is the
-  value of an array of cells of no size whatever its cells hold.
+  not zero holds cells of no size, at any depth. A type of class `0` or
+  `tracked` is laid out with a field no byte holds (section 2.10), so it is
+  not whole either. A type that keeps such a part has no `Valid`, whichever
+  constructor the bytes would choose: no bytes give a proof, a token or a
+  function, the empty list is no value of a type of class `0`, and one list
+  of bytes is the value of an array of cells of no size whatever its cells
+  hold.
 - `long` is the length (below).
 - `filled` is `Filled(value)` of section 3.1: the value has no empty cell. A
   value with an empty cell may have the bytes of another: at

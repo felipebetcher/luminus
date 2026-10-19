@@ -22,14 +22,17 @@
       distances from zero and puts the sign back.
 
     The numbers of [Nat] next to a power of two are read in [Z], where they
-    are not below zero: [Fits] on an unsigned type, and [pattern]. *)
+    are not below zero: [Fits] on an unsigned type, and [pattern].
+
+    The bytes of an integer, [low_byte] and [from_numbers] of
+    [std/bytes.lus], are here too: they are integers of a width. *)
 
 From Stdlib Require Import Zquot.
 From iris.bi Require Import monpred.
 From iris.proofmode Require Import proofmode monpred.
 From luminus.gpfsl.logic Require Import lifting proofmode new_delete.
 From luminus.atomics Require Export shared.
-From luminus Require Import access instructions builtin.
+From luminus Require Import access instructions builtin wide.
 From luminus.threads Require Import soundness.
 From luminus.invariants Require Import world.
 From iris.prelude Require Import options.
@@ -457,6 +460,170 @@ Proof.
   destruct s; rewrite /in_range /wrap_z /= /int_low; intros ?.
   - by apply Z.mod_small.
   - rewrite Z.mod_small; lia.
+Qed.
+
+(** ** The bytes of an integer *)
+
+(** The functions of [std/bytes.lus] that name the bytes of an integer,
+    written again over [nat] and [Z]. A [Byte] is a [byte] of [types.v]. *)
+
+(** [low_byte(n)]: the lowest byte of [n], a [u8]. *)
+Lemma low_byte_range (n : nat) : in_range Unsigned W8 (Z.of_nat n `mod` 256).
+Proof.
+  rewrite /in_range /= pow2_bits_unfold /=. apply Z.mod_pos_bound. lia.
+Qed.
+
+Definition low_byte (n : nat) : integer Unsigned W8 :=
+  integer_of (Z.of_nat n `mod` 256) (low_byte_range n).
+
+(** [nat_low_byte]. *)
+Lemma nat_low_byte (n : nat) : nat_of (low_byte n) = (n `mod` 256)%nat.
+Proof.
+  rewrite /nat_of. change (int_of (low_byte n)) with (Z.of_nat n `mod` 256).
+  apply Nat2Z.inj. rewrite Z2Nat.id; [|apply Z.mod_pos_bound; lia].
+  by rewrite Nat2Z.inj_mod.
+Qed.
+
+(** [number(n)]: the byte of a [u8] is its number. *)
+Definition u8_byte (x : integer Unsigned W8) : byte := Num (int_of x).
+
+(** [numbers(values)]: a byte for each number. *)
+Definition numbers (values : list (integer Unsigned W8)) : list byte :=
+  u8_byte <$> values.
+
+(** [digits(n, count)]: the first [count] bytes of [n], the lowest first. *)
+Fixpoint digits (n count : nat) : list byte :=
+  match count with
+  | O => []
+  | S rest => u8_byte (low_byte n) :: digits (n `div` 256)%nat rest
+  end.
+
+(** [integer_bytes(x)]: the bytes of the pattern of [x], one for each 8
+    bits of its width. *)
+Definition integer_bytes {s w} (x : integer s w) : list byte :=
+  digits (Z.to_nat (pattern x)) (Z.to_nat (bits w `div` 8)).
+
+(** [from_numbers(values)]: the integer whose bytes, the lowest first, are
+    [values]. The number they are is [le_num], as a load of several bytes
+    reads it. The integer is the one of the range that is that number
+    modulo [pow2_bits]: where the values are as many as the bytes of the
+    width, the one whose pattern is that number. *)
+Definition from_numbers (s : sign) (w : width)
+    (values : list (integer Unsigned W8)) : integer s w :=
+  integer_of (wrap_z s w (le_num (int_of <$> values))) (wrap_z_range _ _ _).
+
+(** The bytes of a width are the bits of the width. *)
+Lemma width_bytes w : 256 ^ Z.to_nat (bits w `div` 8) = pow2_bits w.
+Proof. rewrite pow2_bits_unfold. by destruct w. Qed.
+
+Lemma u8_range (x : integer Unsigned W8) : 0 ≤ int_of x < 256.
+Proof.
+  pose proof (int_range x) as Hx. by rewrite /in_range /= pow2_bits_unfold in Hx.
+Qed.
+
+(** The number that [k] values below 256 are is below [256 ^ k]. *)
+Lemma le_num_range (values : list (integer Unsigned W8)) :
+  0 ≤ le_num (int_of <$> values) < 256 ^ length values.
+Proof.
+  induction values as [|x values IH]; [simpl; lia|].
+  pose proof (u8_range x). rewrite fmap_cons. cbn [le_num length].
+  rewrite Nat2Z.inj_succ Z.pow_succ_r; [|lia]. nia.
+Qed.
+
+(** The digits of that number are the values. *)
+Lemma digits_le_num (values : list (integer Unsigned W8)) :
+  digits (Z.to_nat (le_num (int_of <$> values))) (length values) =
+  numbers values.
+Proof.
+  induction values as [|x values IH]; [done|].
+  pose proof (u8_range x). pose proof (le_num_range values).
+  rewrite fmap_cons. cbn [le_num length digits].
+  set (m := le_num (int_of <$> values)) in *.
+  have Hlow : int_of (low_byte (Z.to_nat (int_of x + 256 * m))) = int_of x.
+  { change (int_of (low_byte ?n)) with (Z.of_nat n `mod` 256).
+    rewrite Z2Nat.id; [|lia].
+    symmetry. apply (Z.mod_unique_pos _ _ m); lia. }
+  have Hhigh : (Z.to_nat (int_of x + 256 * m) `div` 256)%nat = Z.to_nat m.
+  { apply Nat2Z.inj. rewrite Nat2Z.inj_div !Z2Nat.id; [|lia..].
+    symmetry. apply (Z.div_unique_pos _ _ _ (int_of x)); lia. }
+  rewrite /u8_byte Hlow Hhigh IH. done.
+Qed.
+
+(** The pattern of [from_numbers] is the number its values are. *)
+Lemma pattern_from_numbers s w values :
+  length values = Z.to_nat (bits w `div` 8) →
+  pattern (from_numbers s w values) = le_num (int_of <$> values).
+Proof.
+  intros Hlen. pose proof (le_num_range values) as Hm.
+  rewrite Hlen width_bytes in Hm.
+  rewrite /pattern /from_numbers /= wrap_z_mod. by apply Z.mod_small.
+Qed.
+
+(** [bytes_from_numbers]: the bytes of [from_numbers(values)] are
+    [numbers(values)], where they are as many as the bytes of the width.
+    It holds at both signs and at every width. *)
+Lemma bytes_from_numbers s w values :
+  length values = Z.to_nat (bits w `div` 8) →
+  integer_bytes (from_numbers s w values) = numbers values.
+Proof.
+  intros Hlen. rewrite /integer_bytes pattern_from_numbers; [|done].
+  rewrite -Hlen. apply digits_le_num.
+Qed.
+
+(** The digits of [n] are its bytes, as [byte_of] takes them. *)
+Lemma digits_byte_of (n count : nat) :
+  digits n count = (λ j, Num (byte_of (Z.of_nat n) j)) <$> seq 0 count.
+Proof.
+  revert n. induction count as [|count IH]; intros n; [done|].
+  cbn [digits seq]. rewrite IH fmap_cons -fmap_S_seq -list_fmap_compose.
+  f_equal.
+  - rewrite /u8_byte. change (int_of (low_byte n)) with (Z.of_nat n `mod` 256).
+    by rewrite /byte_of Z.pow_0_r Z.div_1_r.
+  - apply list_fmap_ext. intros _ j _. cbv beta delta [compose]. f_equal.
+    rewrite /byte_of Nat2Z.inj_div. f_equal.
+    rewrite Z.div_div; [|lia|apply Z.pow_pos_nonneg; lia].
+    f_equal. rewrite (Nat2Z.inj_succ j) Z.pow_succ_r; lia.
+Qed.
+
+(** [integer_bytes] is what a cell of the integer holds: [num_bytes] of
+    [types.v], the low bytes of its word. *)
+Lemma integer_bytes_num_bytes {s w} (x : integer s w) :
+  integer_bytes x = num_bytes (int_of x) (Z.to_nat (bits w `div` 8)).
+Proof.
+  pose proof (pattern_bound x).
+  rewrite /integer_bytes digits_byte_of Z2Nat.id; [|lia].
+  rewrite /num_bytes. apply list_fmap_ext. intros i j Hj.
+  apply lookup_seq in Hj as [-> Hi]. f_equal.
+  rewrite /pattern -width_bytes. apply byte_of_mod_pow. lia.
+Qed.
+
+(** The sign as [types.v] names it. *)
+Definition signed (s : sign) : bool :=
+  match s with Unsigned => false | Signed => true end.
+
+(** [from_numbers] is what the model decodes the bytes of the integer as
+    ([num_decode] of [types.v]), where the values are as many as the bytes
+    of the width. *)
+Lemma from_numbers_decode s w values :
+  length values = Z.to_nat (bits w `div` 8) →
+  num_decode (signed s) (Z.to_nat (bits w `div` 8)) (numbers values) =
+  Some (int_of (from_numbers s w values)).
+Proof.
+  intros Hlen. pose proof (le_num_range values) as Hm.
+  rewrite Hlen width_bytes in Hm.
+  rewrite /num_decode.
+  have -> : mapM num_of (numbers values) = Some (int_of <$> values).
+  { clear. induction values as [|x values IH]; [done|]. by rewrite /= IH. }
+  rewrite /= /from_pattern width_bytes. f_equal.
+  set (m := le_num (int_of <$> values)) in *.
+  pose proof (pow2_bits_high w). pose proof (int_high_pos w).
+  destruct s; rewrite /wrap_z /=.
+  - by rewrite Z.mod_small.
+  - case_bool_decide.
+    + have -> : ((m + int_high w) `mod` pow2_bits w = m - int_high w).
+      { symmetry. apply (Z.mod_unique_pos _ _ 1); lia. }
+      lia.
+    + rewrite Z.mod_small; lia.
 Qed.
 
 (** ** The bits *)
