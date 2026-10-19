@@ -567,24 +567,6 @@ fn prove_goal(
         // A term is typed against the goal, under the binders the goal
         // stands under (`lang.md` section 3).
         Evidence::Term(term) => typing::check(kernel, &scope.cx, *term, goal),
-        // The goal is its own evidence: the type and the bytes are read
-        // again here (`lang.md` 3.5). A fact in scope that says it is a
-        // proof of it as it stands.
-        Evidence::Valid => {
-            for fact in &scope.hypotheses {
-                if crate::conv::conv(kernel, scope.depth, fact, goal)? {
-                    return Ok(());
-                }
-            }
-            let Some((of, bytes)) = valid::valid_of(kernel, goal)? else {
-                return Err(refused);
-            };
-            match valid::valid(kernel, &scope.cx, &of, &bytes, &scope.hypotheses) {
-                Ok(true) => Ok(()),
-                Ok(false) => Err(refused),
-                Err(refusal) => Err(refusal),
-            }
-        }
     }
 }
 

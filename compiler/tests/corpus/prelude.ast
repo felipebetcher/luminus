@@ -5528,6 +5528,62 @@
           (binder value
             (type
               (name T))))))))
+(def (pub) ScalarRep
+  (function
+    (binder kind
+      (type
+        (name Scalar)))
+    (result
+      (type))
+    (body
+      (block
+        (tail
+          (match
+            (name kind)
+            (branch
+              (ctor Number
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (call
+                    (name List)
+                    (arg
+                      (name Byte))))))
+            (branch
+              (ctor Byte)
+              (block
+                (tail
+                  (call
+                    (name List)
+                    (arg
+                      (name Byte))))))
+            (branch
+              (ctor Address)
+              (block
+                (tail
+                  (tuple_type
+                    (binder number
+                      (type
+                        (name Nat)))
+                    (binder reach
+                      (type
+                        (name Nat)))
+                    (binder word
+                      (type
+                        (call
+                          (name List)
+                          (arg
+                            (name Byte)))))))))
+            (branch
+              (ctor Code)
+              (block
+                (tail
+                  (call
+                    (name List)
+                    (arg
+                      (name Byte))))))))))))
 (def (pub) Rep
   (function
     (binder layout
@@ -5544,7 +5600,7 @@
               (ctor Scalar
                 (fields
                   (field_pat
-                    (wildcard))
+                    (name kind))
                   (field_pat
                     (wildcard))
                   (field_pat
@@ -5552,9 +5608,9 @@
               (block
                 (tail
                   (call
-                    (name List)
+                    (name ScalarRep)
                     (arg
-                      (name Byte))))))
+                      (name kind))))))
             (branch
               (ctor Array
                 (fields
@@ -5740,238 +5796,6 @@
                 (name layout)
                 (arg
                   (name T))))))))))
-(extern (pub) unrep
-  (type
-    (mark 0
-      (function
-        (binder T
-          (type
-            (type)))
-        (binder r
-          (type
-            (call
-              (name Rep)
-              (arg
-                (call
-                  (name layout)
-                  (arg
-                    (name T)))))))
-        (result
-          (name T))))))
-(def (pub) NoErased
-  (function
-    (binder layout
-      (type
-        (name Layout)))
-    (result
-      (mark 0
-        (type)))
-    (body
-      (block
-        (tail
-          (match
-            (name layout)
-            (branch
-              (ctor Scalar
-                (fields
-                  (field_pat
-                    (wildcard))
-                  (field_pat
-                    (wildcard))
-                  (field_pat
-                    (wildcard))))
-              (block
-                (tail
-                  (name Unit))))
-            (branch
-              (ctor Array
-                (fields
-                  (field_pat
-                    (name element))
-                  (field_pat
-                    (wildcard))))
-              (block
-                (tail
-                  (call
-                    (self_fn)
-                    (arg
-                      (name element))))))
-            (branch
-              (ctor Unaligned
-                (fields
-                  (field_pat
-                    (name inner))))
-              (block
-                (tail
-                  (call
-                    (self_fn)
-                    (arg
-                      (name inner))))))
-            (branch
-              (ctor Record
-                (fields
-                  (field_pat
-                    (name fields))
-                  (field_pat
-                    (wildcard))
-                  (field_pat
-                    (wildcard))))
-              (block
-                (tail
-                  (call
-                    (self_fn)
-                    (arg
-                      (name fields))))))
-            (branch
-              (ctor Field
-                (fields
-                  (field_pat
-                    (wildcard))
-                  (field_pat
-                    (name layout))
-                  (field_pat
-                    (name rest))))
-              (block
-                (tail
-                  (tuple_type
-                    (binder head
-                      (type
-                        (call
-                          (self_fn)
-                          (arg
-                            (name layout)))))
-                    (binder tail
-                      (type
-                        (call
-                          (self_fn)
-                          (arg
-                            (name rest)))))))))
-            (branch
-              (ctor Erased
-                (fields
-                  (field_pat
-                    (wildcard))))
-              (block
-                (tail
-                  (name Empty))))
-            (branch
-              (ctor End)
-              (block
-                (tail
-                  (name Unit))))
-            (branch
-              (ctor Tagged
-                (fields
-                  (field_pat
-                    (name ctors))
-                  (field_pat
-                    (wildcard))
-                  (field_pat
-                    (wildcard))
-                  (field_pat
-                    (wildcard))))
-              (block
-                (tail
-                  (call
-                    (self_fn)
-                    (arg
-                      (name ctors))))))
-            (branch
-              (ctor Untagged
-                (fields
-                  (field_pat
-                    (name ctors))
-                  (field_pat
-                    (wildcard))
-                  (field_pat
-                    (wildcard))))
-              (block
-                (tail
-                  (call
-                    (self_fn)
-                    (arg
-                      (name ctors))))))
-            (branch
-              (ctor Choice
-                (fields
-                  (field_pat
-                    (name record))
-                  (field_pat
-                    (name rest))))
-              (block
-                (tail
-                  (tuple_type
-                    (binder head
-                      (type
-                        (call
-                          (self_fn)
-                          (arg
-                            (name record)))))
-                    (binder tail
-                      (type
-                        (call
-                          (self_fn)
-                          (arg
-                            (name rest)))))))))
-            (branch
-              (ctor Last
-                (fields
-                  (field_pat
-                    (name record))))
-              (block
-                (tail
-                  (call
-                    (self_fn)
-                    (arg
-                      (name record))))))
-            (branch
-              (ctor OneWord
-                (fields
-                  (field_pat
-                    (wildcard))
-                  (field_pat
-                    (wildcard))
-                  (field_pat
-                    (name held))))
-              (block
-                (tail
-                  (call
-                    (self_fn)
-                    (arg
-                      (name held))))))))))))
-(extern (pub) unrep_rep
-  (type
-    (function
-      (binder T
-        (type
-          (type)))
-      (binder value
-        (type
-          (name T)))
-      (binder whole
-        (type
-          (call
-            (name NoErased)
-            (arg
-              (call
-                (name layout)
-                (arg
-                  (name T)))))))
-      (result
-        (call
-          (name Eq)
-          (arg
-            (call
-              (name unrep)
-              (arg
-                (call
-                  (name rep)
-                  (arg
-                    (name value))))
-              (arg T
-                (name T))))
-          (arg
-            (name value)))))))
 (def (pub) rep_cells
   (function
     (binder T

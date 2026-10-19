@@ -1327,6 +1327,7 @@ enum Builtin {
     IntDiff,
     Nat,
     Int,
+    LowByte,
 }
 
 /// The widest number `pow2` builds, in bits. A closed width past it is a
@@ -1384,6 +1385,7 @@ fn builtin(kernel: &Kernel, id: GlobalId) -> Option<Builtin> {
         (builtins.int_diff, Builtin::IntDiff),
         (builtins.nat_of_u64, Builtin::Nat),
         (builtins.int_of, Builtin::Int),
+        (builtins.low_byte, Builtin::LowByte),
     ];
     known
         .iter()
@@ -1432,6 +1434,19 @@ fn compute(kernel: &mut Kernel, which: Builtin, args: &[Value]) -> Result<Option
             None => None,
         },
         (Builtin::Half, [of]) => closed_number(kernel, of)?.and_then(|n| number(n >> 1u32)),
+        // The lowest byte of a closed number is the `u8` of it modulo 256
+        // (`lang.md` 3.5).
+        (Builtin::LowByte, [of]) => closed_number(kernel, of)?.map(|n| {
+            let low = (n % BigUint::from(256u32))
+                .iter_u64_digits()
+                .next()
+                .unwrap_or(0);
+            let ty = lus_core::integer::IntegerType {
+                sign: Sign::Unsigned,
+                width: lus_core::integer::Width::W8,
+            };
+            Value::new(ValueKind::Integer(ty, low))
+        }),
         (Builtin::Pow2, [width]) => match closed_number(kernel, width)? {
             Some(width) => match u32::try_from(&width) {
                 Ok(width) if width <= MAX_POW2 => number(BigUint::from(1u32) << width),

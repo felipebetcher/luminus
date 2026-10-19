@@ -1,0 +1,11 @@
+// The bytes of an address are its pieces, and the bytes of an integer are
+// numbers. An integer made from the pieces would not have them as its bytes,
+// so they are no integer (lang.md 3.5).
+
+bytes = std.bytes;
+(Ref) = std.memory;
+
+number = function (at: Ref(u64))
+    -> (n: u8, valid: bytes.Valid(u64, bytes.to_bytes(at))) {
+    (n = 0)   //~ ERROR LUS3005
+};

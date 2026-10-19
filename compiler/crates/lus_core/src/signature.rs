@@ -652,9 +652,25 @@ pub struct Builtins {
     /// `aligned_bytes` of `bytes.lus`, the lemma that the bytes of a cell
     /// are aligned for its type where the cell is.
     pub aligned_bytes: Option<GlobalId>,
-    /// `Valid` of `bytes.lus`, a declared type former: bytes that are a
-    /// value of a type (`lang.md` 3.5).
-    pub valid: Option<GlobalId>,
+    /// `Valid` of `bytes.lus`: bytes that are a value of a type, a type of
+    /// one constructor (`lang.md` 3.5).
+    pub valid: Option<TypeConId>,
+    /// Its constructor, of the value and the proofs.
+    pub valid_ctor: Option<CtorId>,
+    /// `address_rep` of `bytes.lus`, what `rep` gives of an address.
+    pub address_rep: Option<GlobalId>,
+    /// `low_byte` of `bytes.lus`, the lowest byte of a number, which
+    /// computes on a literal.
+    pub low_byte: Option<GlobalId>,
+    /// `held_bounded` of `bytes.lus`: a value in hand has every address
+    /// bounded.
+    pub held_bounded: Option<GlobalId>,
+    /// What a proof of `Valid` is written with (`lang.md` 3.5):
+    /// `from_numbers`, `address_as`, `read_numbers`, `read_numbers_at`,
+    /// `read_address`, `bounded_as`, `bounded_smaller`, `Bounded`,
+    /// `BoundedScalar`, `bytes_len`, `reads_to_bytes`, `number_at` and
+    /// `read_number_at` of `bytes.lus`.
+    pub valid_steps: [Option<GlobalId>; 13],
     /// `Kept` of `bytes.lus`, a declared type former: bytes that an access
     /// at a part may become a cell of a type over (`lang.md` 3.5).
     pub kept: Option<GlobalId>,

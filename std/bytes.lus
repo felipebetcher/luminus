@@ -67,6 +67,28 @@ pub integer_bytes = function (sign: Sign, width: Width, x: Integer(sign, width))
     digits(pattern(x), div(bits(width), 8))
 };
 
+// The eight pieces of the address `at`, in order.
+pub pieces = function (T: Type, at: Ref(T)) -> List(Byte) {
+    .Cons(piece(at, 0), .Cons(piece(at, 1), .Cons(piece(at, 2), .Cons(piece(at, 3),
+        .Cons(piece(at, 4), .Cons(piece(at, 5), .Cons(piece(at, 6), .Cons(piece(at, 7), .Nil))))))))
+};
+
+// An address seen through its layout: its number, the size of a cell of T,
+// and its pieces. It is what `rep` gives of an address.
+pub address_rep = function (T: Type, at: Ref(T)) -> (number: Nat, reach: Nat, word: List(Byte)) {
+    (nat(address(at)), size(T), pieces(at))
+};
+
+// The bytes of a scalar seen through its layout.
+pub scalar_word = function (kind: Scalar, value: ScalarRep(kind)) -> List(Byte) {
+    match kind {
+        .Number(_) { value }
+        .Byte { value }
+        .Address { value.word }
+        .Code { value }
+    }
+};
+
 // ---- The bytes of a value --------------------------------------------------
 
 // `count` contents: `bytes` cut there, or with .Uninit past their end.
@@ -145,7 +167,7 @@ pub choice = function (layout: Layout, value: Rep(layout)) -> Nat {
 // constructors the bytes of the record of the one the value is.
 pub serialize = function (layout: Layout, value: Rep(layout), at: Nat) -> List(Content(Byte)) {
     match layout {
-        .Scalar(_, size, _) { fit(size, contents(value)) }
+        .Scalar(kind, size, _) { fit(size, contents(scalar_word(kind, value))) }
         .Array(element, count) {
             fit(
                 mul(count, size_of(element)),
@@ -208,17 +230,211 @@ pub content_bytes = 0 function (T: Type, content: Content(T)) -> Array(Byte, siz
     }
 };
 
-// Valid(T, bytes) says that `bytes` is a value of T. A hole fills it by
-// looking at T (lang.md 3.5): at an integer type every
-// byte is full; at a Ref(T) the bytes are the eight pieces of one address, in
-// order, where a cell of T at that address ends below 2^64, and no list of
-// numbers is; the bytes of padding are free.
-pub extern Valid: function (T: Type, bytes: List(Content(Byte))) -> 0 Type;
+// ---- Bytes that are a value ------------------------------------------------
+// Valid(T, bytes) says that `bytes` is a value of T (lang.md 3.5): some value
+// of T, filled, with every address bounded, whose bytes are `bytes` wherever
+// the layout of T puts a byte, of a type whose bytes give all of a value. The
+// bytes of padding are free. A hole fills it by looking at T, and writes the
+// value and the proof.
 
-// The value of T that those bytes are. `bytes` occurs in the type of `valid`,
-// so a call writes the proof alone, or a hole: `from_bytes(_, bytes = raw)`.
-pub extern from_bytes: 0 function (T: Type, bytes: List(Content(Byte)), valid: Valid(T, bytes))
-    -> T;
+// Both are yes.
+pub both = function (a: Bool, b: Bool) -> Bool {
+    match a {
+        .Yes { b }
+        .No { .No }
+    }
+};
+
+// An address seen through its layout is not null, and a cell of what it
+// points to ends below 2^64 there: what a Ref says of its number (lang.md
+// 2.10). Every other scalar says nothing.
+pub BoundedScalar = function (kind: Scalar, value: ScalarRep(kind)) -> 0 Type {
+    match kind {
+        .Number(_) { Unit }
+        .Byte { Unit }
+        .Address { (low: Lt(0, value.number), high: Lt(add(value.number, value.reach), pow2(64))) }
+        .Code { Unit }
+    }
+};
+
+// `P` of the value of each full cell.
+pub OnCells = function (T: Type, P: function (value: T) -> 0 Type, cells: List(Content(T))) -> 0 Type {
+    match cells {
+        .Nil { Unit }
+        .Cons(cell, rest) {
+            match cell {
+                .Uninit { self(P, rest) }
+                .Init(value) { (head: P(value), tail: self(P, rest)) }
+            }
+        }
+    }
+};
+
+// Every address of a value seen through `layout` is bounded.
+pub BoundedRep = function (layout: Layout, value: Rep(layout)) -> 0 Type {
+    match layout {
+        .Scalar(kind, _, _) { BoundedScalar(kind, value) }
+        .Array(element, _) { OnCells(function (cell) { self(element, cell) }, value) }
+        .Unaligned(inner) { self(inner, value) }
+        .Record(fields, _, _) { self(fields, value) }
+        .Field(_, layout, rest) { (head: self(layout, value.head), tail: self(rest, value.tail)) }
+        .Erased(rest) { self(rest, value) }
+        .End { Unit }
+        .Tagged(ctors, _, _, _) { self(ctors, value) }
+        .Untagged(ctors, _, _) { self(ctors, value) }
+        .Choice(record, rest) {
+            OnSide(function (this) { self(record, this) }, function (other) { self(rest, other) }, value)
+        }
+        .Last(record) { self(record, value) }
+        .OneWord(_, _, held) { OnSome(function (this) { self(held, this) }, value) }
+    }
+};
+
+pub Bounded = function (T: Type, value: T) -> 0 Type { BoundedRep(layout(T), rep(value)) };
+
+// A value the program has in hand has every address bounded: each way to
+// make a Ref owes the bound (lang.md 2.10). The checker proves `Bounded` of a
+// value in hand by it, and the kernel checks that the value is one.
+extern held_bounded: function (T: Type, value: T) -> Bounded(value);
+
+// Whether the bytes of a value of a layout give all of the value: no field
+// is held at 0 or tracked, no scalar is the address of code, no type of
+// several constructors goes without a tag, and no array of cells holds
+// cells of no size (lang.md 3.5).
+pub whole = function (layout: Layout) -> Bool {
+    match layout {
+        .Scalar(kind, _, _) {
+            match kind {
+                .Number(_) { .Yes }
+                .Byte { .Yes }
+                .Address { .Yes }
+                .Code { .No }
+            }
+        }
+        .Array(element, count) {
+            match count {
+                .Zero { self(element) }
+                .Succ(_) {
+                    match size_of(element) {
+                        .Zero { .No }
+                        .Succ(_) { self(element) }
+                    }
+                }
+            }
+        }
+        .Unaligned(inner) { self(inner) }
+        .Record(fields, _, _) { self(fields) }
+        .Field(_, layout, rest) { both(self(layout), self(rest)) }
+        .Erased(_) { .No }
+        .End { .Yes }
+        .Tagged(ctors, _, _, _) { self(ctors) }
+        .Untagged(_, _, _) { .No }
+        .Choice(record, rest) { both(self(record), self(rest)) }
+        .Last(record) { self(record) }
+        .OneWord(_, _, held) { self(held) }
+    }
+};
+
+// `P` of the value of a `.Some`, or `none` of a `.None`.
+pub OnOption = function (A: Type, none: 0 Type, P: function (value: A) -> 0 Type, option: Option(A))
+    -> 0 Type {
+    match option {
+        .None { none }
+        .Some(value) { P(value) }
+    }
+};
+
+// The cells of an array read from `bytes`, the first at `at` and `size`
+// bytes each: each full cell by `P` at its place.
+pub ReadCells = function (
+    T: Type,
+    P: function (value: T, at: Nat) -> 0 Type,
+    size: Nat,
+    cells: List(Content(T)),
+    at: Nat,
+) -> 0 Type {
+    match cells {
+        .Nil { Unit }
+        .Cons(cell, rest) {
+            match cell {
+                .Uninit { self(P, size, rest, add(at, size)) }
+                .Init(value) { (head: P(value, at), tail: self(P, size, rest, add(at, size))) }
+            }
+        }
+    }
+};
+
+// The bytes of a value seen through `layout` are those of `bytes` from `at`
+// on: at each scalar its bytes, at a type with a tag the number of its
+// constructor in the first word, and at the one-word shape eight zeros for
+// the constructor that holds no address. A byte the layout leaves free is
+// any.
+pub Reads = function (layout: Layout, value: Rep(layout), bytes: List(Content(Byte)), at: Nat)
+    -> 0 Type {
+    match layout {
+        .Scalar(kind, size, _) { Eq(take(size, drop(at, bytes)), contents(scalar_word(kind, value))) }
+        .Array(element, count) {
+            (
+                long: Eq(length(value), count),
+                cells: ReadCells(function (cell, from) { self(element, cell, bytes, from) }, size_of(element), value, at),
+            )
+        }
+        .Unaligned(inner) { self(inner, value, bytes, at) }
+        .Record(fields, _, _) { self(fields, value, bytes, at) }
+        .Field(offset, layout, rest) {
+            (head: self(layout, value.head, bytes, add(at, offset)), tail: self(rest, value.tail, bytes, at))
+        }
+        .Erased(rest) { self(rest, value, bytes, at) }
+        .End { Unit }
+        .Tagged(ctors, start, _, _) {
+            (
+                tag: Eq(take(8, drop(at, bytes)), contents(digits(choice(ctors, value), 8))),
+                record: self(ctors, value, bytes, add(at, start)),
+            )
+        }
+        .Untagged(ctors, _, _) { self(ctors, value, bytes, at) }
+        .Choice(record, rest) {
+            OnSide(
+                function (this) { self(record, this, bytes, at) },
+                function (other) { self(rest, other, bytes, at) },
+                value,
+            )
+        }
+        .Last(record) { self(record, value, bytes, at) }
+        .OneWord(_, _, held) {
+            OnOption(
+                Eq(take(8, drop(at, bytes)), replicate(8, .Init(number(n = 0)))),
+                function (this) { self(held, this, bytes, at) },
+                value,
+            )
+        }
+    }
+};
+
+// Valid(T, bytes) says that `bytes` are a value of T: it holds the value,
+// which is filled and has every address bounded, and the bytes read as it by
+// the layout of T, which keeps every part of a value (lang.md 3.5). The
+// checker fills a hole of it: it reads the value off the bytes and writes
+// each proof.
+pub Valid = 0 type (T: Type, bytes: List(Content(Byte))) {
+    pub Valid(
+        value: T,
+        whole: Eq(whole(layout(T)), .Yes),
+        long: Eq(length(bytes), size(T)),
+        filled: Filled(value),
+        bounded: Bounded(value),
+        read: Reads(layout(T), rep(value), bytes, 0),
+    ),
+};
+
+// The value of T that those bytes are: the value of the proof. `bytes` occurs
+// in the type of `valid`, so a call writes the proof alone, or a hole:
+// `from_bytes(_, bytes = raw)`. Two proofs of one list of bytes give one
+// value: the bytes fix every byte of the value, and its type keeps nothing
+// that has no byte.
+pub from_bytes = 0 function (T: Type, bytes: List(Content(Byte)), valid: Valid(T, bytes)) -> T {
+    valid.value
+};
 
 // Kept(T, bytes, part) says that an access at `part` to `bytes` may become a
 // cell of T. The move writes no byte, so the bytes are the bytes of the value
@@ -232,6 +448,784 @@ pub extern Kept: function (T: Type, bytes: List(Content(Byte)), part: Part) -> 0
 // inside may have the bytes of another (lang.md 3.5).
 pub extern from_to_bytes: function (T: Type, item: T, filled: Filled(item), valid: Valid(T, to_bytes(item)))
     -> Eq(from_bytes(valid), item);
+
+// ---- Bytes read back -------------------------------------------------------
+// The bytes that serialize gives of a value are read back as that value where
+// the parts of its layout lie apart: Reads holds of them, the `read` that
+// Valid asks (lang.md 3.5). laid_apart says what lying apart is, and it
+// computes on a closed layout and a value whose words compute.
+
+// Whether `a` is at most `b`.
+pub at_most = function (a: Nat, b: Nat) -> Bool {
+    match a {
+        .Zero { .Yes }
+        .Succ(a1) {
+            match b {
+                .Zero { .No }
+                .Succ(b1) { self(a1, b1) }
+            }
+        }
+    }
+};
+
+pub at_most_le = function (a: Nat, b: Nat, yes: Eq(at_most(a, b), .Yes)) -> Le(a, b) {
+    match a {
+        .Zero { le_zero() }
+        .Succ(a1) {
+            match b {
+                .Zero { match yes { } }
+                .Succ(b1) { le_succ_both(self(yes, a = a1, b = b1)) }
+            }
+        }
+    }
+};
+
+// Whether two numbers are equal.
+pub equal = function (a: Nat, b: Nat) -> Bool {
+    match a {
+        .Zero {
+            match b {
+                .Zero { .Yes }
+                .Succ(_) { .No }
+            }
+        }
+        .Succ(a1) {
+            match b {
+                .Zero { .No }
+                .Succ(b1) { self(a1, b1) }
+            }
+        }
+    }
+};
+
+pub equal_eq = function (a: Nat, b: Nat, yes: Eq(equal(a, b), .Yes)) -> Eq(a, b) {
+    match a {
+        .Zero {
+            match b {
+                .Zero { .Refl }
+                .Succ(_) { match yes { } }
+            }
+        }
+        .Succ(a1) {
+            match b {
+                .Zero { match yes { } }
+                .Succ(b1) { cong(function (n) { .Succ(n) }, self(yes, a = a1, b = b1)) }
+            }
+        }
+    }
+};
+
+// Both of two are yes.
+pub both_yes = function (a: Bool, b: Bool, yes: Eq(both(a, b), .Yes))
+    -> (left: Eq(a, .Yes), right: Eq(b, .Yes)) {
+    match a {
+        .Yes { (.Refl, yes) }
+        .No { match yes { } }
+    }
+};
+
+// `test` of the value of each full cell.
+pub all_cells = function (T: Type, test: function (item: T) -> Bool, cells: List(Content(T))) -> Bool {
+    match cells {
+        .Nil { .Yes }
+        .Cons(cell, rest) {
+            match cell {
+                .Uninit { self(test, rest) }
+                .Init(item) { both(test(item), self(test, rest)) }
+            }
+        }
+    }
+};
+
+// Whether a layout has a size of its own: it is no link of a chain.
+pub sized = function (layout: Layout) -> Bool {
+    match layout {
+        .Scalar(_, _, _) { .Yes }
+        .Array(_, _) { .Yes }
+        .Unaligned(_) { .Yes }
+        .Record(_, _, _) { .Yes }
+        .Field(_, _, _) { .No }
+        .Erased(_) { .No }
+        .End { .No }
+        .Tagged(_, _, _, _) { .Yes }
+        .Untagged(_, _, _) { .Yes }
+        .Choice(_, _) { .No }
+        .Last(_) { .No }
+        .OneWord(_, _, _) { .Yes }
+    }
+};
+
+// Whether the parts of `value` lie apart in `room` bytes. `from` is where a
+// link of a chain of fields starts in its record, and 0 for every other
+// layout. A part with a size fits in its room. A scalar's word is as long as
+// its size. A field starts at or after the end of the field before it, and
+// ends at or before the end of its record. An array has `count` cells, of an
+// element with a size. A tag is a word before `start`, and the record of the
+// constructor the value is fits between `start` and the end. The one-word
+// shape holds its record in its word. Several constructors with no tag are
+// refused.
+pub apart_in = function (layout: Layout, value: Rep(layout), from: Nat, room: Nat) -> Bool {
+    match layout {
+        .Scalar(kind, size, _) {
+            both(
+                equal(from, 0),
+                both(at_most(size, room), equal(length(scalar_word(kind, value)), size)),
+            )
+        }
+        .Array(element, count) {
+            both(
+                equal(from, 0),
+                both(
+                    at_most(mul(count, size_of(element)), room),
+                    both(
+                        equal(length(value), count),
+                        both(
+                            sized(element),
+                            all_cells(function (cell) { self(element, cell, 0, size_of(element)) }, value),
+                        ),
+                    ),
+                ),
+            )
+        }
+        .Unaligned(inner) {
+            both(
+                equal(from, 0),
+                both(at_most(size_of(inner), room), self(inner, value, 0, size_of(inner))),
+            )
+        }
+        .Record(fields, size, _) {
+            both(equal(from, 0), both(at_most(size, room), self(fields, value, 0, size)))
+        }
+        .Field(offset, part, rest) {
+            both(
+                at_most(from, offset),
+                both(
+                    at_most(add(offset, size_of(part)), room),
+                    both(
+                        sized(part),
+                        both(
+                            self(part, value.head, 0, size_of(part)),
+                            self(rest, value.tail, add(offset, size_of(part)), room),
+                        ),
+                    ),
+                ),
+            )
+        }
+        .Erased(rest) { self(rest, value, from, room) }
+        .End { .Yes }
+        .Tagged(ctors, start, size, _) {
+            both(
+                equal(from, 0),
+                both(
+                    at_most(size, room),
+                    both(
+                        at_most(8, start),
+                        both(at_most(start, size), self(ctors, value, 0, sub(size, start))),
+                    ),
+                ),
+            )
+        }
+        .Untagged(_, _, _) { .No }
+        .Choice(record, rest) {
+            both(
+                equal(from, 0),
+                match value {
+                    .Ok(value = this) { self(record, this, 0, room) }
+                    .Error(reason = other) { self(rest, other, 0, room) }
+                },
+            )
+        }
+        .Last(record) { both(equal(from, 0), self(record, value, 0, room)) }
+        .OneWord(_, _, held) {
+            both(
+                equal(from, 0),
+                both(
+                    at_most(8, room),
+                    match value {
+                        .None { .Yes }
+                        .Some(value = this) { self(held, this, 0, 8) }
+                    },
+                ),
+            )
+        }
+    }
+};
+
+// What reads_serialize asks of a layout and a value.
+pub laid_apart = function (layout: Layout, value: Rep(layout)) -> Bool {
+    apart_in(layout, value, 0, size_of(layout))
+};
+
+// The first `m` of `n` bytes cut from `bytes` are `m` bytes cut from them.
+pub take_fit = function (m: Nat, n: Nat, bytes: List(Content(Byte)), fits: Le(m, n))
+    -> Eq(take(m, fit(n, bytes)), fit(m, bytes)) {
+    match m {
+        .Zero { .Refl }
+        .Succ(m1) {
+            match n {
+                .Zero { match fits { } }
+                .Succ(n1) {
+                    match bytes {
+                        .Nil {
+                            cong(function (rest) { .Cons(.Uninit, rest) }, self(.Nil, le_pred_both(fits)))
+                        }
+                        .Cons(byte, tail) {
+                            cong(function (rest) { .Cons(byte, rest) }, self(tail, le_pred_both(fits)))
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// Bytes cut twice are cut once, to the shorter count.
+pub fit_fit = function (m: Nat, n: Nat, bytes: List(Content(Byte)), fits: Le(m, n))
+    -> Eq(fit(m, fit(n, bytes)), fit(m, bytes)) {
+    match m {
+        .Zero { .Refl }
+        .Succ(m1) {
+            match n {
+                .Zero { match fits { } }
+                .Succ(n1) {
+                    match bytes {
+                        .Nil {
+                            cong(function (rest) { .Cons(.Uninit, rest) }, self(.Nil, le_pred_both(fits)))
+                        }
+                        .Cons(byte, tail) {
+                            cong(function (rest) { .Cons(byte, rest) }, self(tail, le_pred_both(fits)))
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// What follows the first `k` of `n` bytes cut from `bytes` is what follows
+// the first `k` of them, cut to the rest of the count. drop_fit_nil is the
+// case of no bytes: a drop of .Nil does not compute where `k` is not known.
+pub drop_fit_nil = function (k: Nat, n: Nat)
+    -> Eq(drop(k, fit(n, .Nil)), fit(sub(n, k), .Nil)) {
+    match k {
+        .Zero { .Refl }
+        .Succ(k1) {
+            match n {
+                .Zero { .Refl }
+                .Succ(n1) { self(k1, n1) }
+            }
+        }
+    }
+};
+
+pub drop_fit = function (k: Nat, n: Nat, bytes: List(Content(Byte)))
+    -> Eq(drop(k, fit(n, bytes)), fit(sub(n, k), drop(k, bytes))) {
+    match k {
+        .Zero { .Refl }
+        .Succ(k1) {
+            match n {
+                .Zero { .Refl }
+                .Succ(n1) {
+                    match bytes {
+                        .Nil { drop_fit_nil(k1, n1) }
+                        .Cons(_, tail) { self(k1, n1, tail) }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// Bytes as long as `m` or longer, before others, cut to `m`.
+pub fit_append_left = function (
+    m: Nat,
+    left: List(Content(Byte)),
+    right: List(Content(Byte)),
+    fits: Le(m, length(left)),
+) -> Eq(fit(m, append(left, right)), fit(m, left)) {
+    match m {
+        .Zero { .Refl }
+        .Succ(m1) {
+            match left {
+                .Nil { match fits { } }
+                .Cons(byte, tail) {
+                    cong(function (rest) { .Cons(byte, rest) }, self(tail, right, le_pred_both(fits)))
+                }
+            }
+        }
+    }
+};
+
+// Bytes cut to their own length are themselves.
+pub fit_length = function (bytes: List(Content(Byte))) -> Eq(fit(length(bytes), bytes), bytes) {
+    match bytes {
+        .Nil { .Refl }
+        .Cons(byte, tail) { cong(function (rest) { .Cons(byte, rest) }, self(bytes = tail)) }
+    }
+};
+
+pub fit_exact = function (m: Nat, bytes: List(Content(Byte)), long: Eq(length(bytes), m))
+    -> Eq(fit(m, bytes), bytes) {
+    .Refl = long;
+    fit_length(bytes = bytes)
+};
+
+// What follows the first `m` items, where the first list has `m`.
+pub drop_append_exact = function (
+    T: Type,
+    m: Nat,
+    left: List(T),
+    right: List(T),
+    long: Eq(length(left), m),
+) -> Eq(drop(m, append(left, right)), right) {
+    .Refl = long;
+    drop_append(left, right = right)
+};
+
+// `count` bytes of a number are `count` bytes.
+pub digits_len = function (n: Nat, count: Nat) -> Eq(length(digits(n, count)), count) {
+    match count {
+        .Zero { .Refl }
+        .Succ(rest) { cong(function (k) { .Succ(k) }, self(div(n, 256), count = rest)) }
+    }
+};
+
+// A window: `n` bytes of a list from some place are `n` bytes cut from what
+// serialize gives, Eq(take(n, drop(at, bytes)), fit(n, serial)). The lemmas
+// below take the window of a part to the windows of the parts inside it.
+
+pub window_take = function (
+    m: Nat,
+    n: Nat,
+    seen: List(Content(Byte)),
+    serial: List(Content(Byte)),
+    fits: Le(m, n),
+    window: Eq(take(n, seen), fit(n, serial)),
+) -> Eq(take(m, seen), fit(m, serial)) {
+    trans(
+        sym(take_take(seen, fits)),
+        trans(cong(function (list) { take(m, list) }, window), take_fit(serial, fits)),
+    )
+};
+
+// A window of a part cut to its own size is a window of what it cut.
+pub window_in = function (
+    s: Nat,
+    n: Nat,
+    seen: List(Content(Byte)),
+    serial: List(Content(Byte)),
+    fits: Le(s, n),
+    window: Eq(take(n, seen), fit(n, fit(s, serial))),
+) -> Eq(take(s, seen), fit(s, serial)) {
+    trans(window_take(seen, fit(s, serial), fits, window), fit_fit(serial, .LeRefl))
+};
+
+// The window of what follows the first `k` bytes.
+pub window_drop = function (
+    k: Nat,
+    n: Nat,
+    seen: List(Content(Byte)),
+    serial: List(Content(Byte)),
+    fits: Le(k, n),
+    window: Eq(take(n, seen), fit(n, serial)),
+) -> Eq(take(sub(n, k), drop(k, seen)), fit(sub(n, k), drop(k, serial))) {
+    whole: Eq(add(k, sub(n, k)), n) = _;
+    trans(
+        sym(drop_take(k, sub(n, k), seen)),
+        trans(
+            cong(function (count) { drop(k, take(count, seen)) }, whole),
+            trans(cong(function (list) { drop(k, list) }, window), drop_fit(k, n, serial)),
+        ),
+    )
+};
+
+// The window of the first of two parts.
+pub window_head = function (
+    m: Nat,
+    n: Nat,
+    seen: List(Content(Byte)),
+    first: List(Content(Byte)),
+    second: List(Content(Byte)),
+    fits: Le(m, n),
+    long: Le(m, length(first)),
+    window: Eq(take(n, seen), fit(n, append(first, second))),
+) -> Eq(take(m, seen), fit(m, first)) {
+    trans(window_take(seen, append(first, second), fits, window), fit_append_left(first, second, long))
+};
+
+// The window of what follows a first part of `k` bytes, at its place.
+pub window_skip = function (
+    k: Nat,
+    n: Nat,
+    bytes: List(Content(Byte)),
+    at: Nat,
+    first: List(Content(Byte)),
+    second: List(Content(Byte)),
+    fits: Le(k, n),
+    long: Eq(length(first), k),
+    window: Eq(take(n, drop(at, bytes)), fit(n, append(first, second))),
+) -> Eq(take(sub(n, k), drop(add(at, k), bytes)), fit(sub(n, k), second)) {
+    trans(
+        cong(function (list) { take(sub(n, k), list) }, sym(drop_drop(at, k, bytes))),
+        trans(
+            window_drop(drop(at, bytes), append(first, second), fits, window),
+            cong(function (list) { fit(sub(n, k), list) }, drop_append_exact(first, long, right = second)),
+        ),
+    )
+};
+
+// A window at a place and of a length written another way.
+pub window_move = function (
+    p: Nat,
+    q: Nat,
+    n: Nat,
+    m: Nat,
+    bytes: List(Content(Byte)),
+    serial: List(Content(Byte)),
+    place: Eq(p, q),
+    count: Eq(n, m),
+    window: Eq(take(n, drop(p, bytes)), fit(n, serial)),
+) -> Eq(take(m, drop(q, bytes)), fit(m, serial)) {
+    .Refl = place;
+    .Refl = count;
+    window
+};
+
+// The bytes of a part with a size are as many as its size.
+pub serialize_len = function (
+    layout: Layout,
+    value: Rep(layout),
+    at: Nat,
+    has: Eq(sized(layout), .Yes),
+) -> Eq(length(serialize(layout, value, at)), size_of(layout)) {
+    match layout {
+        .Scalar(kind, size, _) { fit_len(contents(scalar_word(kind, value)), count = size) }
+        .Array(element, count) {
+            fit_len(
+                cells_bytes(function (item) { serialize(element, item, 0) }, size_of(element), value),
+                count = mul(count, size_of(element)),
+            )
+        }
+        .Unaligned(inner) { fit_len(serialize(inner, value, 0), count = size_of(inner)) }
+        .Record(fields, size, _) { fit_len(serialize(fields, value, 0), count = size) }
+        .Field(_, _, _) { match has { } }
+        .Erased(_) { match has { } }
+        .End { match has { } }
+        .Tagged(ctors, start, size, _) {
+            fit_len(
+                append(fit(start, contents(digits(choice(ctors, value), 8))), serialize(ctors, value, 0)),
+                count = size,
+            )
+        }
+        .Untagged(ctors, size, _) { fit_len(serialize(ctors, value, 0), count = size) }
+        .Choice(_, _) { match has { } }
+        .Last(_) { match has { } }
+        .OneWord(_, _, held) {
+            match value {
+                .None { .Refl }
+                .Some(value = this) { fit_len(serialize(held, this, 0), count = 8) }
+            }
+        }
+    }
+};
+
+// The cells of an array read back from a window of their bytes, where each
+// full cell is read back from a window of its own.
+pub reads_cells = function (
+    T: Type,
+    bytes: List(Content(Byte)),
+    P: function (value: T, at: Nat) -> 0 Type,
+    serial: function (item: T) -> List(Content(Byte)),
+    test: function (item: T) -> Bool,
+    size: Nat,
+    long: function (item: T, good: Eq(test(item), .Yes)) -> Eq(length(serial(item)), size),
+    each: function (
+        item: T,
+        at: Nat,
+        good: Eq(test(item), .Yes),
+        window: Eq(take(size, drop(at, bytes)), fit(size, serial(item))),
+    ) -> P(item, at),
+    cells: List(Content(T)),
+    at: Nat,
+    good: Eq(all_cells(test, cells), .Yes),
+    window: Eq(
+        take(mul(length(cells), size), drop(at, bytes)),
+        fit(mul(length(cells), size), cells_bytes(serial, size, cells)),
+    ),
+) -> ReadCells(P, size, cells, at) {
+    match cells {
+        .Nil { .Unit }
+        .Cons(cell, rest) {
+            match cell {
+                .Uninit {
+                    split: Eq(
+                        take(add(size, mul(length(rest), size)), drop(at, bytes)),
+                        fit(
+                            add(size, mul(length(rest), size)),
+                            append(replicate(size, .Uninit), cells_bytes(serial, size, rest)),
+                        ),
+                    ) = window;
+                    left: Eq(sub(add(size, mul(length(rest), size)), size), mul(length(rest), size)) = _;
+                    after = window_skip(
+                        bytes,
+                        at,
+                        replicate(size, .Uninit),
+                        cells_bytes(serial, size, rest),
+                        _,
+                        length_replicate(.Uninit, count = size),
+                        split,
+                    );
+                    next: Eq(
+                        take(mul(length(rest), size), drop(add(at, size), bytes)),
+                        fit(mul(length(rest), size), cells_bytes(serial, size, rest)),
+                    ) = window_move(bytes, cells_bytes(serial, size, rest), .Refl, left, after);
+                    self(bytes, P, serial, test, long, each, rest, add(at, size), good, next)
+                }
+                .Init(item) {
+                    parts = both_yes(good);
+                    known = long(item, parts.left);
+                    split: Eq(
+                        take(add(size, mul(length(rest), size)), drop(at, bytes)),
+                        fit(
+                            add(size, mul(length(rest), size)),
+                            append(serial(item), cells_bytes(serial, size, rest)),
+                        ),
+                    ) = window;
+                    here: Eq(take(size, drop(at, bytes)), fit(size, serial(item))) = window_head(
+                        drop(at, bytes),
+                        serial(item),
+                        cells_bytes(serial, size, rest),
+                        _,
+                        _,
+                        split,
+                    );
+                    after = window_skip(
+                        bytes,
+                        at,
+                        serial(item),
+                        cells_bytes(serial, size, rest),
+                        _,
+                        known,
+                        split,
+                    );
+                    left: Eq(sub(add(size, mul(length(rest), size)), size), mul(length(rest), size)) = _;
+                    next: Eq(
+                        take(mul(length(rest), size), drop(add(at, size), bytes)),
+                        fit(mul(length(rest), size), cells_bytes(serial, size, rest)),
+                    ) = window_move(bytes, cells_bytes(serial, size, rest), .Refl, left, after);
+                    (
+                        each(item, at, parts.left, here),
+                        self(bytes, P, serial, test, long, each, rest, add(at, size), parts.right, next),
+                    )
+                }
+            }
+        }
+    }
+};
+
+// A value is read from `bytes` at `at` where the parts of its layout lie
+// apart, and the bytes serialize gives of it from `from` on are a window of
+// `bytes` at `add(from, at)`. `from` is 0 but for a link of a chain of
+// fields, and then `at` is where its record starts.
+pub reads_in = function (
+    layout: Layout,
+    value: Rep(layout),
+    bytes: List(Content(Byte)),
+    at: Nat,
+    from: Nat,
+    room: Nat,
+    laid: Eq(apart_in(layout, value, from, room), .Yes),
+    window: Eq(
+        take(sub(room, from), drop(add(from, at), bytes)),
+        fit(sub(room, from), serialize(layout, value, from)),
+    ),
+) -> Reads(layout, value, bytes, at) {
+    match layout {
+        .Scalar(kind, size, _) {
+            parts = both_yes(laid);
+            .Refl = equal_eq(parts.left, a = from, b = 0);
+            rest = both_yes(parts.right);
+            word = contents(scalar_word(kind, value));
+            long = trans(length_contents(scalar_word(kind, value)), equal_eq(rest.right));
+            trans(window_in(drop(at, bytes), word, at_most_le(rest.left), window), fit_exact(long))
+        }
+        .Array(element, count) {
+            p1 = both_yes(laid);
+            .Refl = equal_eq(p1.left, a = from, b = 0);
+            p2 = both_yes(p1.right);
+            p3 = both_yes(p2.right);
+            p4 = both_yes(p3.right);
+            long: Eq(length(value), count) = equal_eq(p3.left);
+            serial = cells_bytes(function (item) { serialize(element, item, 0) }, size_of(element), value);
+            inside = window_in(drop(at, bytes), serial, at_most_le(p2.left), window);
+            cell_count = cong(function (n) { mul(n, size_of(element)) }, sym(long));
+            counted: Eq(
+                take(mul(length(value), size_of(element)), drop(at, bytes)),
+                fit(mul(length(value), size_of(element)), serial),
+            ) = window_move(bytes, serial, .Refl, cell_count, inside);
+            cells = reads_cells(
+                bytes,
+                function (cell, from) { Reads(element, cell, bytes, from) },
+                function (item) { serialize(element, item, 0) },
+                function (cell) { apart_in(element, cell, 0, size_of(element)) },
+                function (item, good) { serialize_len(element, item, 0, p4.left) },
+                function (item, from, good, slice) {
+                    self(element, item, bytes, from, 0, size_of(element), good, slice)
+                },
+                value,
+                at,
+                p4.right,
+                counted,
+                size = size_of(element),
+            );
+            (long, cells)
+        }
+        .Unaligned(inner) {
+            parts = both_yes(laid);
+            .Refl = equal_eq(parts.left, a = from, b = 0);
+            rest = both_yes(parts.right);
+            inside = window_in(drop(at, bytes), serialize(inner, value, 0), at_most_le(rest.left), window);
+            self(inner, value, bytes, at, 0, size_of(inner), rest.right, inside)
+        }
+        .Record(fields, size, _) {
+            parts = both_yes(laid);
+            .Refl = equal_eq(parts.left, a = from, b = 0);
+            rest = both_yes(parts.right);
+            inside = window_in(drop(at, bytes), serialize(fields, value, 0), at_most_le(rest.left), window);
+            self(fields, value, bytes, at, 0, size, rest.right, inside)
+        }
+        .Field(offset, part, rest) {
+            p1 = both_yes(laid);
+            p2 = both_yes(p1.right);
+            p3 = both_yes(p2.right);
+            p4 = both_yes(p3.right);
+            begins: Le(from, offset) = at_most_le(p1.left);
+            ends: Le(add(offset, size_of(part)), room) = at_most_le(p2.left);
+            head = serialize(part, value.head, 0);
+            tail = serialize(rest, value.tail, add(offset, size_of(part)));
+            long = serialize_len(part, value.head, 0, p3.left);
+            gap: Le(sub(offset, from), sub(room, from)) = _;
+            padded = window_skip(
+                bytes,
+                add(from, at),
+                replicate(sub(offset, from), .Uninit),
+                append(head, tail),
+                gap,
+                length_replicate(.Uninit, count = sub(offset, from)),
+                window,
+            );
+            place: Eq(add(add(from, at), sub(offset, from)), add(at, offset)) = _;
+            count: Eq(sub(sub(room, from), sub(offset, from)), sub(room, offset)) = _;
+            body: Eq(
+                take(sub(room, offset), drop(add(at, offset), bytes)),
+                fit(sub(room, offset), append(head, tail)),
+            ) = window_move(bytes, append(head, tail), place, count, padded);
+            inside: Le(size_of(part), sub(room, offset)) = _;
+            covered: Le(size_of(part), length(head)) = _;
+            here: Eq(take(size_of(part), drop(add(at, offset), bytes)), fit(size_of(part), head)) =
+                window_head(drop(add(at, offset), bytes), head, tail, inside, covered, body);
+            after = window_skip(bytes, add(at, offset), head, tail, inside, long, body);
+            end = add(offset, size_of(part));
+            next_place: Eq(add(add(at, offset), size_of(part)), add(end, at)) = _;
+            next_count: Eq(sub(sub(room, offset), size_of(part)), sub(room, end)) = _;
+            next: Eq(take(sub(room, end), drop(add(end, at), bytes)), fit(sub(room, end), tail)) =
+                window_move(bytes, tail, next_place, next_count, after);
+            (
+                self(part, value.head, bytes, add(at, offset), 0, size_of(part), p4.left, here),
+                self(rest, value.tail, bytes, at, end, room, p4.right, next),
+            )
+        }
+        .Erased(rest) { self(rest, value, bytes, at, from, room, laid, window) }
+        .End { .Unit }
+        .Tagged(ctors, start, size, _) {
+            p1 = both_yes(laid);
+            .Refl = equal_eq(p1.left, a = from, b = 0);
+            p2 = both_yes(p1.right);
+            p3 = both_yes(p2.right);
+            p4 = both_yes(p3.right);
+            word: Le(8, start) = at_most_le(p3.left, a = 8, b = start);
+            inner: Le(start, size) = at_most_le(p4.left);
+            digits8 = contents(digits(choice(ctors, value), 8));
+            tag = fit(start, digits8);
+            records = serialize(ctors, value, 0);
+            inside = window_in(drop(at, bytes), append(tag, records), at_most_le(p2.left), window);
+            tag_long: Eq(length(tag), start) = fit_len(digits8, count = start);
+            word_fits: Le(8, size) = _;
+            word_covered: Le(8, length(tag)) = _;
+            first: Eq(take(8, drop(at, bytes)), fit(8, tag)) =
+                window_head(drop(at, bytes), tag, records, word_fits, word_covered, inside);
+            digits_long: Eq(length(digits8), 8) = trans(
+                length_contents(digits(choice(ctors, value), 8)),
+                digits_len(choice(ctors, value), count = 8),
+            );
+            read_tag = trans(first, trans(fit_fit(digits8, word), fit_exact(digits_long)));
+            after = window_skip(bytes, at, tag, records, inner, tag_long, inside);
+            (read_tag, self(ctors, value, bytes, add(at, start), 0, sub(size, start), p4.right, after))
+        }
+        .Untagged(_, _, _) { match laid { } }
+        .Choice(record, rest) {
+            parts = both_yes(laid);
+            .Refl = equal_eq(parts.left, a = from, b = 0);
+            match value {
+                .Ok(value = this) { self(record, this, bytes, at, 0, room, parts.right, window) }
+                .Error(reason = other) { self(rest, other, bytes, at, 0, room, parts.right, window) }
+            }
+        }
+        .Last(record) {
+            parts = both_yes(laid);
+            .Refl = equal_eq(parts.left, a = from, b = 0);
+            self(record, value, bytes, at, 0, room, parts.right, window)
+        }
+        .OneWord(_, _, held) {
+            p1 = both_yes(laid);
+            .Refl = equal_eq(p1.left, a = from, b = 0);
+            p2 = both_yes(p1.right);
+            word: Le(8, room) = at_most_le(p2.left, a = 8, b = room);
+            match value {
+                .None {
+                    window_take(drop(at, bytes), replicate(8, .Init(number(n = 0))), word, window)
+                }
+                .Some(value = this) {
+                    inside = window_in(drop(at, bytes), serialize(held, this, 0), word, window);
+                    self(held, this, bytes, at, 0, 8, p2.right, inside)
+                }
+            }
+        }
+    }
+};
+
+// The bytes serialize gives of a value are read back as that value, where the
+// parts of its layout lie apart (lang.md 3.5). On a closed layout and a value
+// whose words compute, `laid` is `.Refl`.
+pub reads_serialize = function (
+    layout: Layout,
+    value: Rep(layout),
+    laid: Eq(laid_apart(layout, value), .Yes),
+) -> Reads(layout, value, fit(size_of(layout), serialize(layout, value, 0)), 0) {
+    reads_in(
+        layout,
+        value,
+        fit(size_of(layout), serialize(layout, value, 0)),
+        0,
+        0,
+        size_of(layout),
+        laid,
+        take_fit(serialize(layout, value, 0), .LeRefl),
+    )
+};
+
+// The layout of a whole type lays every value of it apart: each field inside
+// its record and after the one before it, the tag before the fields, and each
+// word as long as its scalar. It is what the layout computes (lang.md 2.10),
+// said where the type or the value is not seen.
+pub extern layout_apart: function (T: Type, value: T, whole: Eq(whole(layout(T)), .Yes))
+    -> Eq(laid_apart(layout(T), rep(value)), .Yes);
+
+// The bytes of a value of a whole type are read back by its layout.
+pub reads_to_bytes = function (T: Type, item: T, whole: Eq(whole(layout(T)), .Yes))
+    -> Reads(layout(T), rep(item), to_bytes(item), 0) {
+    reads_serialize(layout(T), rep(item), layout_apart(item, whole))
+};
 
 // ---- The address of the bytes of a cell ------------------------------------
 // bytes_of(at) is the address of the bytes of the cell at `at`, and
@@ -315,7 +1309,7 @@ pub extern as_value: tracked function (
     kept: Kept(T, bytes, part),
     aligned: Aligned(T, raw),
     access: Access(raw, bytes, part),
-) -> (cell: Access(value_at(raw, T = T), from_bytes(valid), part));
+) -> (cell: Access(value_at(raw, T = T), valid.value, part));
 
 // Bytes that nothing defined are an empty cell again, and owe no Valid. The
 // access is whole.
@@ -359,6 +1353,145 @@ pub numbers_len = function (values: List(u8)) -> Eq(length(numbers(values)), len
         .Nil { .Refl }
         .Cons(_, tail) { cong(function (n) { .Succ(n) }, self(tail)) }
     }
+};
+
+// The integer of a sign and a width whose bytes are `values`, the lowest
+// first (lang.md 3.5). It is erased: it names the value bytes are read as.
+pub extern from_numbers: 0 function (sign: Sign, width: Width, values: List(u8)) -> Integer(sign, width);
+
+pub extern bytes_from_numbers: function (
+    sign: Sign,
+    width: Width,
+    values: List(u8),
+    long: Eq(length(values), div(bits(width), 8)),
+) -> Eq(integer_bytes(from_numbers(values, sign = sign, width = width)), numbers(values));
+
+// The address `of` at another type: the same word. It is erased: it names
+// the address bytes are read as, and owes no bound, which `Valid` asks.
+pub extern address_as: 0 function (U: Type, T: Type, of: Ref(U)) -> Ref(T);
+
+pub extern address_as_number: function (U: Type, T: Type, of: Ref(U))
+    -> Eq(nat(address(at = address_as(of, T = T))), nat(address(at = of)));
+
+pub extern address_as_pieces: function (U: Type, T: Type, of: Ref(U))
+    -> Eq(pieces(address_as(of, T = T)), pieces(of));
+
+// ---- Reading bytes as a value -----------------------------------------------
+// The steps a proof of `Valid` the checker writes is made of (lang.md 3.5):
+// each says that the bytes at the place of one scalar are its bytes.
+
+// The first `count` of the numbers of `values` are the numbers of the first
+// `count` of them.
+pub take_numbers = function (values: List(u8), count: Nat)
+    -> Eq(take(count, contents(numbers(values))), contents(numbers(take(count, values)))) {
+    match count {
+        .Zero { .Refl }
+        .Succ(count1) {
+            match values {
+                .Nil { .Refl }
+                .Cons(head, tail) {
+                    cong(function (rest) { .Cons(.Init(number(n = head)), rest) }, self(tail, count1))
+                }
+            }
+        }
+    }
+};
+
+// `count` numbers from `at` on are the numbers of `count` values from `at` on.
+pub slice_numbers = function (values: List(u8), at: Nat, count: Nat)
+    -> Eq(take(count, drop(at, contents(numbers(values)))), contents(numbers(take(count, drop(at, values))))) {
+    match at {
+        .Zero { take_numbers(values, count) }
+        .Succ(at1) {
+            match values {
+                .Nil { take_numbers(.Nil, count) }
+                .Cons(_, tail) { self(tail, at1, count) }
+            }
+        }
+    }
+};
+
+// Numbers written out, read as an integer.
+pub read_numbers = function (sign: Sign, width: Width, values: List(u8), long: Eq(length(values), div(bits(width), 8)))
+    -> Eq(contents(numbers(values)), contents(integer_bytes(from_numbers(values, sign = sign, width = width)))) {
+    cong(function (bytes) { contents(bytes) }, sym(bytes_from_numbers(sign, width, values, long)))
+};
+
+// Numbers from `at` on, read as an integer.
+pub read_numbers_at = function (
+    sign: Sign,
+    width: Width,
+    values: List(u8),
+    at: Nat,
+    inside: Le(add(at, div(bits(width), 8)), length(numbers(values))),
+) -> Eq(
+    take(div(bits(width), 8), drop(at, contents(numbers(values)))),
+    contents(integer_bytes(from_numbers(take(div(bits(width), 8), drop(at, values)), sign = sign, width = width))),
+) {
+    count = div(bits(width), 8);
+    counted = numbers_len(values);
+    left = length_drop(values, at);
+    long = length_take(drop(at, values), _, count = count);
+    trans(slice_numbers(values, at, count), read_numbers(sign, width, take(count, drop(at, values)), long))
+};
+
+// The number at `at` of `values`, as a byte; zero past their end.
+pub number_at = 0 function (values: List(u8), at: Nat) -> Byte {
+    match values {
+        .Nil { number(n = 0) }
+        .Cons(head, tail) {
+            match at {
+                .Zero { number(n = head) }
+                .Succ(at1) { self(tail, at1) }
+            }
+        }
+    }
+};
+
+// The number at `at` of the numbers of `values`, read as a Byte.
+pub read_number_at = function (values: List(u8), at: Nat, inside: Lt(at, length(numbers(values))))
+    -> Eq(take(1, drop(at, contents(numbers(values)))), contents(.Cons(number_at(values, at), .Nil))) {
+    match values {
+        .Nil { match inside { } }
+        .Cons(_, tail) {
+            match at {
+                .Zero { .Refl }
+                .Succ(at1) { self(tail, at1, lt_pred(at1, length(numbers(tail)), inside)) }
+            }
+        }
+    }
+};
+
+// The pieces of an address, read as the address at another type.
+pub read_address = function (U: Type, T: Type, of: Ref(U))
+    -> Eq(contents(pieces(of)), contents(pieces(address_as(of, T = T)))) {
+    cong(function (bytes) { contents(bytes) }, sym(address_as_pieces(T, of)))
+};
+
+// An address read at another type is bounded where a cell of that type at
+// its number is.
+pub bounded_as = function (
+    U: Type,
+    T: Type,
+    of: Ref(U),
+    low: Lt(0, nat(address(at = of))),
+    high: Lt(add(nat(address(at = of)), size(T)), pow2(64)),
+) -> BoundedScalar(.Address, address_rep(address_as(of, T = T))) {
+    same = address_as_number(T, of);
+    (_, _)
+};
+
+// An address read at a type no larger than the one it points to keeps its
+// bound.
+pub bounded_smaller = function (
+    U: Type,
+    T: Type,
+    of: Ref(U),
+    bound: BoundedScalar(.Address, address_rep(of)),
+    fits: Le(size(T), size(U)),
+) -> BoundedScalar(.Address, address_rep(address_as(of, T = T))) {
+    same = address_as_number(T, of);
+    (_, _)
 };
 
 // A load, a `freeze` and a store, over `count` bytes. A byte that nothing

@@ -494,10 +494,10 @@ fn fields_of(
 
 /// What writes a value seen through a layout: the names of the prelude it is
 /// written with.
-/// A scalar seen through its layout is its bytes (`lang.md` 2.10): an
-/// integer is `integer_bytes` of it, a `Byte` the list of that one byte, and
-/// an address `at: Ref(T)` the list `piece(T, at, 0)` to `piece(T, at, 7)`.
-/// No rule gives the bytes of another scalar.
+/// A scalar seen through its layout (`lang.md` 2.10): an integer is
+/// `integer_bytes` of it, a `Byte` the list of that one byte, and an address
+/// `at: Ref(T)` is `address_rep(T, at)`, its number, the size of a cell of
+/// `T` and its pieces. No rule gives the view of another scalar.
 fn scalar_rep(kernel: &Kernel, ty: &Value, value: &Value) -> Option<Value> {
     let builtins = kernel.signature.builtins();
     let ValueKind::Global(id, spine) = ty.kind() else {
@@ -508,30 +508,23 @@ fn scalar_rep(kernel: &Kernel, ty: &Value, value: &Value) -> Option<Value> {
         [Elim::App(args)] => args.as_slice(),
         _ => return None,
     };
-    let byte = Value::new(ValueKind::Global(builtins.byte?, Vec::new()));
-    let (nil, cons) = (builtins.nil?, builtins.cons?);
-    let list = |bytes: Vec<Value>| {
-        let end = Value::new(ValueKind::Ctor(nil, vec![byte.clone()]));
-        bytes.into_iter().rev().fold(end, |tail, head| {
-            Value::new(ValueKind::Ctor(cons, vec![byte.clone(), head, tail]))
-        })
-    };
     match (declared(kernel.signature, *id), args) {
         (Some(Declared::Integer), [sign, width]) => Some(Reps::call(
             builtins.integer_bytes?,
             vec![sign.clone(), width.clone(), value.clone()],
         )),
-        (Some(Declared::Byte), []) => Some(list(vec![value.clone()])),
-        (Some(Declared::Ref), [target]) => {
-            let piece = builtins.byte_piece?;
-            let pieces = (0u32..8)
-                .map(|k| {
-                    let k = Value::new(ValueKind::Nat(BigUint::from(k)));
-                    Reps::call(piece, vec![target.clone(), value.clone(), k])
-                })
-                .collect();
-            Some(list(pieces))
+        (Some(Declared::Byte), []) => {
+            let byte = Value::new(ValueKind::Global(builtins.byte?, Vec::new()));
+            let nil = Value::new(ValueKind::Ctor(builtins.nil?, vec![byte.clone()]));
+            Some(Value::new(ValueKind::Ctor(
+                builtins.cons?,
+                vec![byte, value.clone(), nil],
+            )))
         }
+        (Some(Declared::Ref), [target]) => Some(Reps::call(
+            builtins.address_rep?,
+            vec![target.clone(), value.clone()],
+        )),
         _ => None,
     }
 }

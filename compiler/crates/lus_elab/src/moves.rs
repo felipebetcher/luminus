@@ -4876,10 +4876,10 @@ const CONTENT: usize = 2;
 
 /// Where the bytes held are `to_bytes(item)` of a filled `item` of the type
 /// of the cell, the content `.Init(item)` and the proof that the content
-/// `as_value` gives, `.Init(from_bytes(valid))`, is that one: `cong` of the
-/// prelude over the law `from_to_bytes` (`lang.md` 3.5). `None` for any
-/// other bytes, and where `item` is not known to be filled: a value with an
-/// empty cell in it may have the bytes of another.
+/// `as_value` gives, `.Init(valid.value)`, which is `from_bytes(valid)`, is
+/// that one: `cong` of the prelude over the law `from_to_bytes` (`lang.md`
+/// 3.5). `None` for any other bytes, and where `item` is not known to be
+/// filled: a value with an empty cell in it may have the bytes of another.
 fn value_of_its_bytes(
     ctx: &mut Ctx,
     cell: &Value,
@@ -4987,7 +4987,7 @@ fn owed_valid(ctx: &mut Ctx, cell: &Value, content: &Value, origin: Origin) -> E
     let Some(valid) = ctx.cx().signature().builtins().valid else {
         return Ok(None);
     };
-    let goal = applied(ctx, valid, vec![cell.clone(), bytes])?;
+    let goal = Value::TypeCon(valid, std::rc::Rc::from([cell.clone(), bytes]));
     let locals: Vec<(Lvl, Value)> = ctx
         .locals()
         .iter()

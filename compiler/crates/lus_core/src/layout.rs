@@ -217,7 +217,7 @@ pub fn value(cx: &Cx, of: &Value, depth: u32) -> Result<Option<Value>, CoreError
 /// whose layout reads one is not known, and the call is stuck; a type of
 /// several constructors is laid out only where its parameters name no
 /// variable, since whether it needs a tag is read by unification.
-fn closed_laid(cx: &Cx, forced: &Value) -> Result<Option<Laid>, CoreError> {
+pub(crate) fn closed_laid(cx: &Cx, forced: &Value) -> Result<Option<Laid>, CoreError> {
     let former = match forced {
         Value::TypeCon(id, _) => Some(*id),
         _ => None,
@@ -343,8 +343,8 @@ pub fn rep(cx: &Cx, of: &Value, value: &Value, depth: u32) -> Result<Option<Valu
     }
 }
 
-/// A scalar seen as its bytes (`lang.md` 2.10): `integer_bytes` of an
-/// integer, the one byte of a `Byte`, and the eight pieces of an address
+/// A scalar seen through its layout (`lang.md` 2.10): `integer_bytes` of an
+/// integer, the one byte of a `Byte`, and `address_rep` of an address
 /// `Ref(T)`. Any other scalar is stuck.
 fn scalar_bytes(cx: &Cx, forced: &Value, value: &Value) -> Result<Option<Value>, CoreError> {
     let builtins = cx.signature().builtins();
@@ -374,16 +374,10 @@ fn scalar_bytes(cx: &Cx, forced: &Value, value: &Value) -> Result<Option<Value>,
             None => None,
         },
         (Some(Declared::Byte), []) => Some(list(vec![value.clone()])),
-        (Some(Declared::Ref), [of]) => builtins.byte_piece.map(|piece| {
-            list(
-                (0..WORD)
-                    .map(|k| {
-                        let k = Value::Nat(BigUint::from(k));
-                        Reps::global(piece, vec![of.clone(), value.clone(), k])
-                    })
-                    .collect(),
-            )
-        }),
+        (Some(Declared::Ref), [of]) => match builtins.address_rep {
+            Some(view) => Some(Reps::defined(cx, view, vec![of.clone(), value.clone()])?),
+            None => None,
+        },
         _ => None,
     })
 }
@@ -934,7 +928,7 @@ fn several(records: Vec<Laid>, tagged: bool) -> Laid {
 }
 
 /// The fields of a constructor.
-fn ctor_fields(cx: &Cx, ctor: CtorId) -> Result<Vec<Binder>, CoreError> {
+pub(crate) fn ctor_fields(cx: &Cx, ctor: CtorId) -> Result<Vec<Binder>, CoreError> {
     let fields = cx
         .signature()
         .ctor(ctor)

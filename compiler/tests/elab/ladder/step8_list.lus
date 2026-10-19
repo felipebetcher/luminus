@@ -1178,11 +1178,22 @@ pub Content = 0 type (T: Type) {
 // through it is the contents of the cells of an array, the fields of a record,
 // or which constructor of several it is. A scalar holds no cell.
 
-// The value of a type seen through its layout (lang.md 2.10). A scalar is
-// seen as its bytes.
+// What a scalar is seen as: its bytes, and for an address beside them its
+// number and the size of a cell of what it points to, which say where that
+// cell ends (lang.md 2.10).
+pub ScalarRep = function (kind: Scalar) -> Type {
+    match kind {
+        .Number(_) { List(Byte) }
+        .Byte { List(Byte) }
+        .Address { (number: Nat, reach: Nat, word: List(Byte)) }
+        .Code { List(Byte) }
+    }
+};
+
+// The value of a type seen through its layout (lang.md 2.10).
 pub Rep = function (layout: Layout) -> Type {
     match layout {
-        .Scalar(_, _, _) { List(Byte) }
+        .Scalar(kind, _, _) { ScalarRep(kind) }
         .Array(element, _) { List(Content(self(element))) }
         .Unaligned(inner) { self(inner) }
         .Record(fields, _, _) { self(fields) }
@@ -1199,37 +1210,11 @@ pub Rep = function (layout: Layout) -> Type {
 
 // `value` seen through the layout of its type. It is declared with no body:
 // the checker computes it where the layout of T computes, at an integer, a
-// Byte and a Ref whatever the value is, at a record whatever the value is, at
+// Byte and a Ref whatever the value is (`integer_bytes`, the byte, and
+// `address_rep` of bytes.lus), at a record whatever the value is, at
 // an array as `rep_cells` of its cells, and at a type of several constructors
 // where the value is one of them (lang.md 2.10).
 pub extern rep: 0 function (T: Type, value: T) -> Rep(layout(T));
-
-// The value of T that a view is. It is declared with no body, and the
-// checker computes no call of it: what is known of it is `unrep_rep`.
-pub extern unrep: 0 function (T: Type, r: Rep(layout(T))) -> T;
-
-// No field of the layout is erased, at any depth.
-pub NoErased = function (layout: Layout) -> 0 Type {
-    match layout {
-        .Scalar(_, _, _) { Unit }
-        .Array(element, _) { self(element) }
-        .Unaligned(inner) { self(inner) }
-        .Record(fields, _, _) { self(fields) }
-        .Field(_, layout, rest) { (head: self(layout), tail: self(rest)) }
-        .Erased(_) { Empty }
-        .End { Unit }
-        .Tagged(ctors, _, _, _) { self(ctors) }
-        .Untagged(ctors, _, _) { self(ctors) }
-        .Choice(record, rest) { (head: self(record), tail: self(rest)) }
-        .Last(record) { self(record) }
-        .OneWord(_, _, held) { self(held) }
-    }
-};
-
-// A view gives back the value it was taken of, where the layout keeps every
-// field: a field held at `0` or tracked is no part of the view.
-pub extern unrep_rep: function (T: Type, value: T, whole: NoErased(layout(T)))
-    -> Eq(unrep(rep(value), T = T), value);
 
 // The contents of the cells of an array, each value seen through the layout
 // of the element.

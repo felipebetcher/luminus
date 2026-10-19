@@ -99,11 +99,9 @@ std/prelude.lus
   NoSize: erased
   Array: not erased
   Content: erased
+  ScalarRep: erased
   Rep: erased
   rep: erased
-  unrep: erased
-  NoErased: erased
-  unrep_rep: erased
   rep_cells: erased
   AllFull: erased
   OnSide: erased

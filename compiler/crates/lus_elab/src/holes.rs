@@ -78,6 +78,7 @@ use lus_core::valid::{
     Bound, Fails, Found, Leaf, Length, Placed, Valid, Why, kept, kept_goal, kept_of, valid,
     valid_of,
 };
+use lus_core::valid_proof::{Unread, valid_proof};
 use lus_core::value::{Args, Elim, Env, Head, UnfoldHead, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_decide::cells::{self, ContentNames};
@@ -1846,9 +1847,10 @@ impl Decide<'_> {
         })))
     }
 
-    /// A goal `Valid(T, bytes)` (`lang.md` 3.5), decided by looking at `T`
-    /// and then at the bytes. A fact in scope that is the goal is the proof,
-    /// and is stored with the decision.
+    /// A goal `Valid(T, bytes)` (`lang.md` 3.5): a fact in scope that is the
+    /// goal, or the value the bytes are with the proofs `Valid` asks of it,
+    /// written as a term. The type is read first, then the bytes: a reading
+    /// that fails says why.
     fn valid_hole(
         &self,
         cx: &mut Cx,
@@ -1869,66 +1871,63 @@ impl Decide<'_> {
             if convert(cx, levels, at, &of, ty, &mut NoSolving)?.is_equal()
                 && convert(cx, levels, at, &held, bytes, &mut NoSolving)?.is_equal()
             {
-                return Ok(Ok(decided_meta(
+                return Ok(Ok(decided_given(
                     cx,
                     scope,
                     closed,
-                    &[fact.term],
-                    Evidence::Valid,
+                    &[],
+                    &fact.value,
+                    Given::Proof,
                 )?));
             }
         }
         let locals = lus_core::class::Locals::Types(&scope.types);
-        let mut held = Vec::new();
         let program = Self::held_in_program(scope);
         let mut read = valid(cx, levels, locals, &program, ty, bytes, false)?;
-        // The length is owed first, as a goal of 3.1, and the hypotheses it
-        // reads are stored with the decision: who checks it asks the same
-        // goal under them.
+        // The length is owed first, as a goal of 3.1: the proof holds it
+        // again, and here it says why it fails.
         if let Valid::Length(length) = &read {
             let goal = match length_goal(cx, length)? {
                 Some(goal) => goal,
                 None => return Err(CoreError::Malformed),
             };
-            match self.prove(cx, levels, scope, &goal)? {
-                Ok((_, facts)) => held = terms_of(&facts),
-                Err(why) => return Ok(Err(self.length_error(cx, scope, (ty, bytes), *why)?)),
+            if let Err(why) = self.prove(cx, levels, scope, &goal)? {
+                return Ok(Err(self.length_error(cx, scope, (ty, bytes), *why)?));
             }
             let locals = lus_core::class::Locals::Types(&scope.types);
             read = valid(cx, levels, locals, &program, ty, bytes, true)?;
         }
-        // Then the bound of each `Ref` read from the pieces of an address,
-        // a goal of 3.1 too, under the same hypotheses.
+        // Then the bound of each `Ref` read from the pieces of an address at
+        // a larger type, a goal of 3.1 too.
         if let Valid::Bounds(bounds) = &read {
             for bound in bounds {
                 let goal = match bound_goal(cx, bound)? {
                     Some(goal) => goal,
                     None => return Err(CoreError::Malformed),
                 };
-                match self.prove(cx, levels, scope, &goal)? {
-                    Ok((_, facts)) => {
-                        for term in terms_of(&facts) {
-                            if !held.contains(&term) {
-                                held.push(term);
-                            }
-                        }
-                    }
-                    Err(why) => {
-                        return Ok(Err(self.bound_error(
-                            cx,
-                            scope,
-                            (ty, bytes),
-                            bound,
-                            *why,
-                        )?));
-                    }
+                if let Err(why) = self.prove(cx, levels, scope, &goal)? {
+                    return Ok(Err(self.bound_error(
+                        cx,
+                        scope,
+                        (ty, bytes),
+                        bound,
+                        *why,
+                    )?));
                 }
             }
             read = Valid::Yes;
         }
         let (decided, fails) = match read {
             Valid::Yes => {
-                return Ok(Ok(decided_meta(cx, scope, closed, &held, Evidence::Valid)?));
+                let mut prover = Proves {
+                    decide: self,
+                    scope,
+                };
+                let depth = (scope.depth.0, scope.arity);
+                return match valid_proof(cx, levels, &mut prover, depth, ty, bytes)? {
+                    Ok(body) => Ok(Ok(meta_of_body(cx, scope, body)?)),
+                    Err(why) => Ok(Err(self.unread_error(cx, scope, (ty, bytes), &why)?)),
+                };
             }
             Valid::No(fails) => (true, fails),
             Valid::Open(fails) => (false, fails),
@@ -2120,6 +2119,52 @@ impl Decide<'_> {
             message,
             data,
             notes: why.notes,
+        }))
+    }
+
+    /// LUS3005 for bytes that the steps of a proof do not read as a value of
+    /// the type (`lang.md` 3.5): a byte of an integer that is no number, an
+    /// address whose bound is not proved, or a part of the bytes whose place
+    /// is not known.
+    fn unread_error(
+        &self,
+        cx: &mut Cx,
+        scope: &Scope,
+        (ty, bytes): (&Value, &Value),
+        why: &Unread,
+    ) -> Result<Box<HoleError>, CoreError> {
+        let shown = self.show(cx, scope, ty)?;
+        let listed = self.show(cx, scope, bytes)?;
+        let mut data = vec![
+            ("type", Data::str(shown.clone())),
+            ("bytes", Data::str(listed)),
+        ];
+        let why = match why {
+            Unread::Bound(of, to) => {
+                let of = self.show(cx, scope, of)?;
+                let to = self.show(cx, scope, to)?;
+                let said = format!(
+                    "the address `{of}` is read as a `Ref({to})`, and nothing says that it is \
+                     not null and that a cell of `{to}` there ends below 2^64"
+                );
+                data.push(("address", Data::str(of)));
+                said
+            }
+            Unread::Value => "no value of it is read from them".to_string(),
+            Unread::NotWhole => "the type keeps a part that no byte holds: a field held at `0` or \
+                                 tracked, the address of code, several constructors with no tag, or \
+                                 an array of cells of no size"
+                .to_string(),
+            Unread::Proof(goal) => {
+                let goal = self.show(cx, scope, goal)?;
+                format!("nothing proves `{goal}`, which `Valid` asks of the value they make")
+            }
+        };
+        Ok(Box::new(HoleError {
+            code: codes::VALID_FAILS,
+            message: format!("these bytes are not known to be a value of `{shown}`: {why}"),
+            data,
+            notes: Vec::new(),
         }))
     }
 
@@ -2638,8 +2683,22 @@ impl Decide<'_> {
         scope: &Scope,
         goal: &Value,
     ) -> Result<Refuted, CoreError> {
+        self.refute_with(cx, levels, scope, goal, Vec::new())
+    }
+
+    /// As `refute`, with `extra` read as hypotheses too: instances of
+    /// lemmas, as terms under the binders of the hole with their types.
+    fn refute_with(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        goal: &Value,
+        extra: Facts,
+    ) -> Result<Refuted, CoreError> {
         let fixed = scope.fixed.borrow().clone();
-        if let Some(facts) = fixed {
+        if let Some(mut facts) = fixed {
+            facts.extend(extra);
             return self.refute_under(cx, levels, scope, goal, facts);
         }
         // The hypotheses the decided hole holds: those of the scope, then the
@@ -2659,6 +2718,7 @@ impl Decide<'_> {
             }
         };
         facts.extend(differ);
+        facts.extend(extra);
         let first = match translate_goal(cx, levels, scope.depth, goal, &read_of(scope, &facts))? {
             Ok(found) => found,
             Err(NotInFragment::Goal(reason)) => {
@@ -5539,7 +5599,6 @@ pub(crate) fn goal_kind(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
         // And so is `NoMask` (`lang.md` 4.8).
         Value::Rigid(Head::Global(id), _) if builtins.no_mask == Some(id) => Some(GoalKind::Masks),
         // And so is `Valid` (`lang.md` 3.5).
-        Value::Rigid(Head::Global(id), _) if builtins.valid == Some(id) => Some(GoalKind::Bytes),
         // And `Kept`, its premise below part 1.
         Value::Rigid(Head::Global(id), _) if builtins.kept == Some(id) => Some(GoalKind::Bytes),
         // The orders of parts are declared, and stay stuck as well.
@@ -5592,6 +5651,10 @@ fn type_con_kind(builtins: &Builtins, id: TypeConId) -> Option<GoalKind> {
     }
     if builtins.eq == Some(id) {
         return Some(GoalKind::Equality);
+    }
+    // `Valid` (`lang.md` 3.5).
+    if builtins.valid == Some(id) {
+        return Some(GoalKind::Bytes);
     }
     None
 }
@@ -5695,6 +5758,11 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
             if builtins.le == Some(id) {
                 return Ok(Some(Shape::Arithmetic));
             }
+            if builtins.valid == Some(id)
+                && let [ty, bytes] = &args[..]
+            {
+                return Ok(Some(Shape::Valid(ty.clone(), bytes.clone())));
+            }
             if builtins.eq == Some(id) {
                 let [ty, left, right] = &args[..] else {
                     return Ok(None);
@@ -5736,9 +5804,6 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
         }
         ref forced @ Value::Rigid(Head::Global(id), _) if builtins.no_mask == Some(id) => {
             Ok(no_mask_of(cx, forced, 0)?.map(Shape::NoMask))
-        }
-        ref forced @ Value::Rigid(Head::Global(id), _) if builtins.valid == Some(id) => {
-            Ok(valid_of(cx, forced, 0)?.map(|(ty, bytes)| Shape::Valid(ty, bytes)))
         }
         ref forced @ Value::Rigid(Head::Global(id), _) if builtins.kept == Some(id) => {
             Ok(kept_of(cx, forced, 0)?.map(|(ty, bytes, part)| Shape::Kept(ty, bytes, part)))
@@ -6708,4 +6773,67 @@ fn differing(cx: &mut Cx, ty: &Value) -> Result<Option<(Value, Value, Value)>, C
         [of, left, right] => Some((of.clone(), left.clone(), right.clone())),
         _ => None,
     })
+}
+
+/// What proves the goals of a proof of `Valid` that are not the builder's
+/// own: 3.1, `Filled`, and whether a value is in hand.
+struct Proves<'d, 'a> {
+    decide: &'d Decide<'a>,
+    scope: &'d Scope,
+}
+
+impl lus_core::valid_proof::Prover for Proves<'_, '_> {
+    fn arithmetic_with(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        goal: &Value,
+        lemmas: Vec<(TermId, Value)>,
+    ) -> Result<Option<TermId>, CoreError> {
+        Ok(
+            match self
+                .decide
+                .refute_with(cx, levels, self.scope, goal, lemmas)?
+            {
+                Refuted::Proved(found, facts) => Some(decided_body(
+                    cx,
+                    self.scope,
+                    goal,
+                    &terms_of(&facts),
+                    Evidence::Refuted(found),
+                )?),
+                Refuted::Failed(_) => None,
+            },
+        )
+    }
+
+    fn filled(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        ty: &Value,
+        value: &Value,
+    ) -> Result<Option<TermId>, CoreError> {
+        let mut known = Vec::new();
+        for fact in &self.scope.facts {
+            if let Some(said) = known_of(cx, self.scope.depth, &fact.ty, &fact.value, 0)? {
+                known.push(said);
+            }
+        }
+        let locals = lus_core::class::Locals::Types(&self.scope.types);
+        let held = Decide::held_in_program(self.scope);
+        Ok(
+            match filled(cx, levels, locals, &held, ty, value, &known)? {
+                Filled::Yes(proof) => Some(quote(cx, self.scope.arity, &proof, QuoteMode::Folded)?),
+                Filled::No(_) => None,
+            },
+        )
+    }
+
+    fn in_hand(&mut self, cx: &mut Cx, value: &Value) -> Result<bool, CoreError> {
+        let locals = lus_core::class::Locals::Types(&self.scope.types);
+        let held = Decide::held_in_program(self.scope);
+        let held = |level: Lvl| held.get(level.0 as usize).copied().unwrap_or(false);
+        lus_core::filled::in_hand(cx, locals, &held, value, 0)
+    }
 }

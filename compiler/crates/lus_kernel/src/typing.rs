@@ -1361,9 +1361,14 @@ fn app_type(
         arith::check_evidence_at(kernel, cx, id, &values, place(kernel, fun))?;
     }
     // `held` of the prelude proves `Filled` of a value the program has in
-    // hand, and of no other (`lang.md` 2.10).
+    // hand, and `held_bounded` of `bytes.lus` that its addresses are
+    // bounded, of no other value (`lang.md` 2.10).
     if let Some(Term::Global(id)) = store.term(fun)
-        && kernel.signature.builtins().held == Some(id)
+        && [
+            kernel.signature.builtins().held,
+            kernel.signature.builtins().held_bounded,
+        ]
+        .contains(&Some(id))
     {
         let in_hand = match values.as_slice() {
             [_, value] => crate::cells::in_hand(kernel, cx, value)?,

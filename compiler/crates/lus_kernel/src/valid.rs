@@ -27,7 +27,7 @@
 
 use num_bigint::BigUint;
 
-use lus_core::ids::{GlobalId, Lvl, Origin};
+use lus_core::ids::{GlobalId, Origin};
 use lus_core::term::Binder;
 
 use crate::conv::conv;
@@ -43,76 +43,6 @@ const MAX_BYTES: usize = 1 << 20;
 
 /// How deep a type is read through its fields and elements.
 const DEPTH: u32 = 64;
-
-/// `(T, bytes)` when `fact` is `Valid(T, bytes)`.
-pub(crate) fn valid_of(
-    kernel: &mut Kernel,
-    fact: &Value,
-) -> Result<Option<(Value, Value)>, Refusal> {
-    let Some(valid) = kernel.signature.builtins().valid else {
-        return Ok(None);
-    };
-    let normal = whnf(kernel, fact)?;
-    let ValueKind::Global(id, spine) = normal.kind() else {
-        return Ok(None);
-    };
-    match spine.as_slice() {
-        [Elim::App(args)] if *id == valid => match args.as_slice() {
-            [ty, bytes] => Ok(Some((ty.clone(), bytes.clone()))),
-            _ => Ok(None),
-        },
-        _ => Ok(None),
-    }
-}
-
-/// True when `bytes` are a value of the type `ty`, under the locals of `cx`,
-/// by the rules of `lang.md` 3.5. False when a rule fails and when nothing is
-/// decided: a type whose layout is not known, a byte that no rule reads, a
-/// length that 3.1 does not decide. `facts` are the types of the hypotheses
-/// in scope, which the goal of the length and the bound of each address are
-/// proved under with the locals.
-pub fn valid(
-    kernel: &mut Kernel,
-    cx: &Context,
-    ty: &Value,
-    bytes: &Value,
-    facts: &[Value],
-) -> Result<bool, Refusal> {
-    let mut asked = Asked::default();
-    let read = leaves(kernel, cx, ty, 0, DEPTH, &mut asked);
-    // `to_bytes(value)` with `value: T` is `Valid` at `T`, whatever the
-    // layout of `T` is, unless no bytes make a field of it.
-    let to_bytes = kernel.signature.builtins().to_bytes;
-    let written = whnf_to(kernel, bytes, &[to_bytes])?;
-    if let Some((_, [of, _])) = call_of(&written, &[to_bytes])
-        && !asked.never
-        && conv(kernel, cx.depth(), of, ty)?
-    {
-        return read.map(|_| true);
-    }
-    if !read? {
-        return Ok(false);
-    }
-    let Some(size) = size_of(kernel, cx, ty)? else {
-        return Ok(false);
-    };
-    let mut read = Bytes {
-        cells: Vec::new(),
-        rest: None,
-        unread: false,
-        most: size,
-    };
-    read.list(kernel, cx, bytes)?;
-    if read.unread || !read.long(kernel, cx, facts, size)? {
-        return Ok(false);
-    }
-    for leaf in &asked.leaves {
-        if !read.gives(kernel, cx, facts, leaf)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
 
 /// The size of a closed type in bytes, when section 5 states its layout and
 /// it is one the kernel reads byte by byte.
@@ -134,9 +64,8 @@ enum Ask {
     /// Each byte is full: the bytes of an integer type, where `integer`
     /// holds, and a `Byte`.
     Full { integer: bool },
-    /// The eight bytes are the pieces of one address, in order: a `Ref` to
-    /// this type.
-    Address(Target),
+    /// The eight bytes are the pieces of one address, in order: a `Ref`.
+    Address,
     /// The bytes are a tag: closed numbers that make the number of one
     /// constructor. Each constructor, by its number, has what its fields
     /// ask of the bytes after the tag, or `None` when no bytes make one of
@@ -144,28 +73,12 @@ enum Ask {
     Tag(Vec<Option<Vec<Leaf>>>),
     /// The eight bytes are a type of the one-word shape: the pieces of one
     /// address where `address` holds, eight zeros where `zero` holds. Each
-    /// is false when no bytes make a field of that constructor. `target`
-    /// is what the address points to.
-    Word {
-        address: bool,
-        zero: bool,
-        target: Option<Target>,
-    },
+    /// is false when no bytes make a field of that constructor.
+    Word { address: bool, zero: bool },
     /// The bytes of an array in a value that is not taken apart: nothing
     /// says which of its cells are full. Only the bytes of a value are laid
     /// with it.
     Cells,
-}
-
-/// The type a `Ref` points to.
-#[derive(Clone, Debug)]
-struct Target {
-    ty: Value,
-    /// Its size, where section 5 states a closed layout of it.
-    size: Option<BigUint>,
-    /// How many locals it stands under: the fields of a record before it
-    /// are locals past those of the goal.
-    depth: Lvl,
 }
 
 /// The bytes `at..at + size` of a type, and what it asks of them. A byte
@@ -247,20 +160,14 @@ fn leaves_of(
                     });
                     Ok(true)
                 }
-                // The type the address points to says where its cell ends.
-                [to] if id == builtins.ref_type => {
+                [_] if id == builtins.ref_type => {
                     let Some(size) = size_of(kernel, cx, &ty)? else {
                         return Ok(false);
-                    };
-                    let target = Target {
-                        ty: to.clone(),
-                        size: size::layout_as_written(kernel, cx, to)?.map(|laid| laid.size),
-                        depth: cx.depth(),
                     };
                     out.leaves.push(Leaf {
                         at: base,
                         size,
-                        ask: Ask::Address(target),
+                        ask: Ask::Address,
                     });
                     Ok(true)
                 }
@@ -345,15 +252,6 @@ fn several(
     }
     let ask = match laid.word {
         Some(with) => Ask::Word {
-            target: alternatives
-                .get(with)
-                .and_then(Option::as_ref)
-                .and_then(|leaves| {
-                    leaves.iter().find_map(|leaf| match &leaf.ask {
-                        Ask::Address(target) => Some(target.clone()),
-                        _ => None,
-                    })
-                }),
             address: alternatives.get(with).is_some_and(Option::is_some),
             zero: alternatives
                 .get(1 - with.min(1))
@@ -473,11 +371,11 @@ enum Cell {
     Empty,
     /// A content nothing is known of.
     Unknown,
-    /// `.Init(piece(of, k))`, with the type `of` points to.
-    Piece(Value, Value, u32),
+    /// `.Init(piece(of, k))`.
+    Piece(Value, u32),
     /// Byte `k` of the address a value holds in the field at an offset:
-    /// what `to_bytes` of the value gives there, with what it points to.
-    Held(Value, usize, u32, Target),
+    /// what `to_bytes` of the value gives there.
+    Held(Value, usize, u32),
 }
 
 impl Cell {
@@ -743,79 +641,6 @@ impl Bytes {
         Ok(arith::decides_under(kernel, cx, facts, &at_most)?
             && arith::decides_under(kernel, cx, facts, &at_least)?)
     }
-
-    /// True when the bytes of `leaf` are what it asks.
-    fn gives(
-        &self,
-        kernel: &mut Kernel,
-        cx: &Context,
-        facts: &[Value],
-        leaf: &Leaf,
-    ) -> Result<bool, Refusal> {
-        let end = leaf.at + leaf.size;
-        match &leaf.ask {
-            // A byte past the ones with a place is full: `long` saw to it.
-            Ask::Full { .. } => Ok(self
-                .cells
-                .iter()
-                .skip(leaf.at)
-                .take(leaf.size)
-                .all(Cell::is_full)),
-            Ask::Address(target) => {
-                match self.cells.get(leaf.at..end) {
-                    Some(cells) => Ok(one_address(kernel, cx, cells)?
-                        && bounded(kernel, cx, facts, target, cells)?),
-                    None => Ok(false),
-                }
-            }
-            // The tag is read from closed numbers, lowest byte first. Full
-            // bytes whose numbers are not known choose no constructor.
-            Ask::Tag(alternatives) => {
-                let Some(cells) = self.cells.get(leaf.at..end) else {
-                    return Ok(false);
-                };
-                let mut tag = [0u8; TAG];
-                if cells.len() != tag.len() {
-                    return Ok(false);
-                }
-                for (byte, cell) in tag.iter_mut().zip(cells) {
-                    let Cell::Number(known) = cell else {
-                        return Ok(false);
-                    };
-                    *byte = *known;
-                }
-                let number = usize::try_from(u64::from_le_bytes(tag)).ok();
-                let Some(Some(fields)) = number.and_then(|number| alternatives.get(number)) else {
-                    return Ok(false);
-                };
-                for field in fields {
-                    if !self.gives(kernel, cx, facts, field)? {
-                        return Ok(false);
-                    }
-                }
-                Ok(true)
-            }
-            Ask::Word {
-                address,
-                zero,
-                target,
-            } => {
-                let Some(cells) = self.cells.get(leaf.at..end) else {
-                    return Ok(false);
-                };
-                if cells.iter().all(|cell| matches!(cell, Cell::Number(0))) {
-                    return Ok(*zero);
-                }
-                let Some(target) = target else {
-                    return Ok(false);
-                };
-                Ok(*address
-                    && one_address(kernel, cx, cells)?
-                    && bounded(kernel, cx, facts, target, cells)?)
-            }
-            Ask::Cells => Ok(false),
-        }
-    }
 }
 
 impl Bytes {
@@ -847,7 +672,7 @@ impl Bytes {
                     return Ok(false);
                 }
             }
-            Ask::Address(_) => match self.cells.get(leaf.at..end) {
+            Ask::Address => match self.cells.get(leaf.at..end) {
                 Some(cells) if one_address(kernel, cx, cells)? => {}
                 _ => return Ok(false),
             },
@@ -1010,10 +835,10 @@ fn one_address(kernel: &mut Kernel, cx: &Context, cells: &[Cell]) -> Result<bool
     };
     for (number, cell) in cells.iter().enumerate() {
         let same = match (first, cell) {
-            (Cell::Piece(of, _, _), Cell::Piece(other, _, k)) => {
+            (Cell::Piece(of, _), Cell::Piece(other, k)) => {
                 usize::try_from(*k) == Ok(number) && conv(kernel, cx.depth(), of, other)?
             }
-            (Cell::Held(item, at, _, _), Cell::Held(other, place, k, _)) => {
+            (Cell::Held(item, at, _), Cell::Held(other, place, k)) => {
                 usize::try_from(*k) == Ok(number)
                     && at == place
                     && conv(kernel, cx.depth(), item, other)?
@@ -1025,74 +850,6 @@ fn one_address(kernel: &mut Kernel, cx: &Context, cells: &[Cell]) -> Result<bool
         }
     }
     Ok(true)
-}
-
-/// True when a `Ref` to `target` read from `cells`, the pieces of one
-/// address, keeps the bound of a `Ref` (`lang.md` 2.10, 3.5): a cell of the
-/// type at that address ends below `2^64`. With `of: Ref(U)` the address, it
-/// does where the type is `U`, where the two sizes are numbers and the one
-/// of the type is at most the one of `U`, and where 3.1 proves
-/// `Lt(add(nat(address(of)), size(T)), pow2(64))` under `facts`. An address
-/// that a value holds in a field and no term names has the first two only.
-fn bounded(
-    kernel: &mut Kernel,
-    cx: &Context,
-    facts: &[Value],
-    target: &Target,
-    cells: &[Cell],
-) -> Result<bool, Refusal> {
-    let (of, from, from_size) = match cells.first() {
-        Some(Cell::Piece(of, points, _)) => {
-            let size = size::layout_as_written(kernel, cx, points)?.map(|laid| laid.size);
-            (Some(of), points.clone(), size)
-        }
-        Some(Cell::Held(_, _, _, points)) => (None, points.ty.clone(), points.size.clone()),
-        _ => return Ok(false),
-    };
-    if let (Some(to), Some(from)) = (&target.size, &from_size)
-        && to <= from
-    {
-        return Ok(true);
-    }
-    let Some(of) = of else {
-        return Ok(false);
-    };
-    // A type under the fields of a record is no type of the goal's scope.
-    let outer = target.depth == cx.depth();
-    if outer && conv(kernel, cx.depth(), &target.ty, &from)? {
-        return Ok(true);
-    }
-    let builtins = *kernel.signature.builtins();
-    let (Some(address), Some(nat), Some(add), Some(le)) = (
-        builtins.address,
-        builtins.nat_of_u64,
-        builtins.add,
-        builtins.le,
-    ) else {
-        return Ok(false);
-    };
-    let global =
-        |id: GlobalId, args: Vec<Value>| Value::new(ValueKind::Global(id, vec![Elim::App(args)]));
-    let size = match (&target.size, builtins.size) {
-        (Some(size), _) => Value::new(ValueKind::Nat(size.clone())),
-        (None, Some(size)) if outer => global(size, vec![target.ty.clone()]),
-        _ => return Ok(false),
-    };
-    let number = global(address, vec![from, of.clone()]);
-    // `address` is a `u64`, and `nat` takes the width before it (`lang.md`
-    // 2.11).
-    let Some(width) = builtins.widths.last().copied().flatten() else {
-        return Ok(false);
-    };
-    let width = Value::new(ValueKind::Ctor(width, Vec::new()));
-    let number = global(nat, vec![width, number]);
-    let end = global(add, vec![number, size]);
-    // Below `2^64`: one more is at most it.
-    let one = Value::new(ValueKind::Nat(BigUint::from(1u8)));
-    let past = global(add, vec![end, one]);
-    let limit = Value::new(ValueKind::Nat(BigUint::from(1u8) << 64u32));
-    let goal = Value::new(ValueKind::TypeCon(le, vec![past, limit]));
-    arith::decides_under(kernel, cx, facts, &goal)
 }
 
 /// How many bytes a tag is: one word (`lang.md` section 5).
@@ -1491,7 +1248,7 @@ fn as_laid(
     // A value that is an address is the address its pieces are of.
     let whole = matches!(
         held.leaves.as_slice(),
-        [Leaf { at: 0, size: all, ask: Ask::Address(_) }] if *all == size
+        [Leaf { at: 0, size: all, ask: Ask::Address }] if *all == size
     ) && is_ref(kernel, of)?;
     let mut cells = vec![Cell::Empty; size];
     for leaf in &held.leaves {
@@ -1504,16 +1261,13 @@ fn as_laid(
                 Ask::Full { integer: true } => Cell::Numeral,
                 Ask::Full { integer: false } | Ask::Word { .. } => Cell::Full,
                 Ask::Cells => Cell::Unknown,
-                Ask::Address(points) if whole => Cell::Piece(
-                    item.clone(),
-                    points.ty.clone(),
-                    u32::try_from(number).unwrap_or(u32::MAX),
-                ),
-                Ask::Address(points) => Cell::Held(
+                Ask::Address if whole => {
+                    Cell::Piece(item.clone(), u32::try_from(number).unwrap_or(u32::MAX))
+                }
+                Ask::Address => Cell::Held(
                     item.clone(),
                     leaf.at,
                     u32::try_from(number).unwrap_or(u32::MAX),
-                    points.clone(),
                 ),
                 Ask::Tag(_) => return Ok(None),
             };
@@ -1566,11 +1320,11 @@ fn content(kernel: &mut Kernel, value: &Value) -> Result<Cell, Refusal> {
 fn byte(kernel: &mut Kernel, value: &Value) -> Result<Cell, Refusal> {
     let piece = kernel.signature.builtins().byte_piece;
     let normal = whnf(kernel, value)?;
-    if let Some((_, [points, of, k])) = call_of(&normal, &[piece])
+    if let Some((_, [_, of, k])) = call_of(&normal, &[piece])
         && let Some(k) = closed_number(kernel, k)?
         && let Ok(k) = u32::try_from(&k)
     {
-        return Ok(Cell::Piece(of.clone(), points.clone(), k));
+        return Ok(Cell::Piece(of.clone(), k));
     }
     let number = kernel.signature.builtins().byte_number;
     if let Some((_, [n])) = call_of(&normal, &[number]) {

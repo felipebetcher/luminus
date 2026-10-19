@@ -1,0 +1,17 @@
+error[LUS3005]: `Valid` or `Kept` fails: these bytes are no value of `Proved`: the field `small` is erased, and a proof is not made from bytes
+  --> compiler/tests/holes/fail/a_type_that_keeps_a_part_no_byte_holds_read_from_bytes/main.lus:13:5
+   |
+13 |     (n = 0)   //~ ERROR LUS3005
+   |     ^^^^^^^
+   = type: Proved
+   = bytes: to_bytes(item)
+   = field: small
+
+error[LUS3005]: `Valid` or `Kept` fails: these bytes are not known to be a value of `Array(Unit, 2)`: the type keeps a part that no byte holds: a field held at `0` or tracked, the address of code, several constructors with no tag, or an array of cells of no size
+  --> compiler/tests/holes/fail/a_type_that_keeps_a_part_no_byte_holds_read_from_bytes/main.lus:16:60
+   |
+16 | nothing = function () -> bytes.Valid(Array(Unit, 2), []) { _ };   //~ ERROR LUS3005
+   |                                                            ^
+   = type: Array(Unit, 2)
+   = bytes: Nil
+2 errors

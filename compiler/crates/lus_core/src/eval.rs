@@ -1154,6 +1154,39 @@ fn builtin_call(
     // `nat(x)` and `int(x)` of a literal are that literal as a `Nat` and as
     // an `Int` (`lang.md` 2.11). The literal is the last argument: the keys
     // of its type come before it, and it carries them itself.
+    // The lowest byte of a closed number is the `u8` of it modulo 256
+    // (`lang.md` 3.5).
+    if builtins.low_byte == Some(id) {
+        let [of] = args else {
+            return Ok(None);
+        };
+        // The number is read through every call: the place of a
+        // constructor, `choice(..)`, is a `.Succ` of a call (`lang.md` 3.5).
+        let mut layers = BigUint::ZERO;
+        let mut current = of.clone();
+        let number = loop {
+            match force_at(cx, current, depth)? {
+                Value::Nat(number) => break nat::add(&number, &layers),
+                Value::Ctor(id, args) if builtins.zero == Some(id) && args.is_empty() => {
+                    break layers;
+                }
+                Value::Ctor(id, args) if builtins.succ == Some(id) && args.len() == 1 => {
+                    layers = nat::add(&layers, &BigUint::from(1u32));
+                    current = args[0].clone();
+                }
+                _ => return Ok(None),
+            }
+        };
+        let low = (number % BigUint::from(256u32))
+            .iter_u64_digits()
+            .next()
+            .unwrap_or(0);
+        let ty = crate::integer::IntegerType {
+            sign: crate::integer::Sign::Unsigned,
+            width: crate::integer::Width::W8,
+        };
+        return Ok(Some(Value::Integer(ty, low)));
+    }
     if builtins.nat_of_u64 == Some(id) || builtins.int_of == Some(id) {
         let Some(last) = args.last() else {
             return Ok(None);

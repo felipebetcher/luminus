@@ -219,15 +219,12 @@ pub fn valid_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>,
     let Some(former) = cx.signature().builtins().valid else {
         return Ok(None);
     };
-    let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
+    let Value::TypeCon(id, args) = force_at(cx, ty.clone(), rec)? else {
         return Ok(None);
     };
     if id != former {
         return Ok(None);
     }
-    let [Elim::App(args)] = spine.as_slice() else {
-        return Ok(None);
-    };
     Ok(match &args[..] {
         [of, bytes] => Some((of.clone(), bytes.clone())),
         _ => None,
@@ -294,16 +291,22 @@ pub fn valid(
         walk: Walk::new(locals),
         unread: None,
         bounds: Vec::new(),
-        exact: false,
+        exact: true,
+        bounded: true,
         padding: false,
     };
     let layout = judge.walk.layout(judge.cx, ty.clone(), 0)?;
     // A type that is never one of bytes has no value among them, whatever
-    // they are.
+    // they are. Nor has a type a constructor of which keeps a field that no
+    // bytes give: the bytes give all of a value or none (`lang.md` 3.5).
     match &layout {
         Err((true, fails)) => return Ok(Valid::No(fails.clone())),
         Ok(Layout {
             never: Some(fails), ..
+        })
+        | Ok(Layout {
+            partial: Some(fails),
+            ..
         }) => return Ok(Valid::No(fails.clone())),
         _ => {}
     }
@@ -368,6 +371,7 @@ pub fn kept(
         unread: None,
         bounds: Vec::new(),
         exact: true,
+        bounded: false,
         padding: false,
     };
     // A part is below 1 unless it is 1 by conversion.
@@ -558,9 +562,11 @@ struct Judge<'a> {
     unread: Option<Fails>,
     /// The bound each `Ref` read so far owes.
     bounds: Vec<Bound>,
-    /// Whether `Kept` is read and not `Valid`: the bytes are those of the
-    /// value they make, and a byte of an integer is a number.
+    /// Whether a byte of an integer is a number: the integer it makes has
+    /// no other bytes (`lang.md` 3.5). `Valid` and `Kept` both ask it.
     exact: bool,
+    /// Whether `Valid` is read and not `Kept`: an address owes its bound.
+    bounded: bool,
     /// Whether `Kept` is read below part 1: a byte of padding is `.Uninit`
     /// too, since another holder keeps the bytes.
     padding: bool,
@@ -2021,7 +2027,7 @@ impl Judge<'_> {
                 left = left.saturating_sub(taken);
             }
             if asked.need == Need::Address
-                && !self.exact
+                && self.bounded
                 && let Some((of, _)) = address
                 && let Some(fails) = self.bound(&asked, of, source, start)?
             {
