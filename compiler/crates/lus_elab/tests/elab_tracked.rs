@@ -275,6 +275,47 @@ fn a_copyable_field_of_a_tracked_type_is_only_mentioned() {
     );
 }
 
+/// A binder written `tracked` on a type of a class not known only mentions
+/// a copyable value at an instance where the type is of class `*`, and holds
+/// a fact where it is of class `0` (`lang.md` 1.2): `y` is still in hand
+/// after the call, and nothing is counted of `n`.
+#[test]
+fn a_tracked_binder_at_a_copyable_instance_only_mentions_the_value() {
+    accepted(
+        "a_tracked_binder_at_a_copyable_instance_only_mentions_the_value",
+        "extern hold: function (T: Type, x: tracked T) -> u64;\n\
+         extern consume: function (a: 1 u64, b: u64) -> u64;\n\
+         copyable = function (y: 1 u64) -> u64 {\n\
+         \x20   r = hold(x = y);\n\
+         \x20   consume(a = y, b = r)\n\
+         };\n\
+         erased = function (n: Nat) -> u64 { hold(x = n) };\n",
+    );
+}
+
+/// `1` on a type of a class not known is checked at each instance: there
+/// the type is in the program (`lang.md` 1.2), and a token or an erased
+/// value is LUS2019 at the call.
+#[test]
+fn a_binder_written_one_at_an_instance_not_in_the_program_is_refused() {
+    let out = refused(
+        "a_binder_written_one_at_an_instance_not_in_the_program_is_refused",
+        "LUS2019",
+        "extern once: function (T: Type, x: 1 T) -> u64;\n\
+         token = function (t: Token) -> u64 { once(x = t) };\n",
+    );
+    assert!(
+        out.text.contains("`x` is written `1`") && out.text.contains("of class `tracked`"),
+        "{}",
+        out.text
+    );
+    let out = run("extern once: function (T: Type, x: 1 T) -> u64;\n\
+         erased = function (n: Nat) -> u64 { once(x = n) };\n\
+         copyable = function (y: u64) -> u64 { once(x = y) };\n");
+    assert_eq!(out.codes, vec!["LUS2019".to_string()], "{}", out.text);
+    assert!(out.text.contains("of class `0`"), "{}", out.text);
+}
+
 /// A tracked function admits any `match` (rule 5 of `lang.md` 1.3): `Two`
 /// has two constructors and nothing in the program, and a tracked function
 /// takes it apart.

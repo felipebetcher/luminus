@@ -170,7 +170,8 @@ binder holds the value:
 - `1`: the binder uses a copyable value once. It is written on a type of
   class `*`. On a type whose class is not known, `x: 1 T` with `T: Type`, it
   is accepted and checked at each instance: there `T` has to be of class `*`
-  or `1`. On a type known to be used once it is an error, whatever its class
+  or `1`, as an argument for `T: 1 Type` has, or the call is LUS2019. On a
+  type known to be used once it is an error, whatever its class
   (LUS2018): no instance of such a type is of class `*` (rule 2 of 1.3).
 
 A mark on a type whose class is not known is read at each instance. Inside
@@ -8673,7 +8674,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2016 | an operator cannot be used here | The reason: a type or an erased argument has no statement to put the operator in front of. A type speaks of numbers through `nat`, `int` and the functions of `Nat` and of `Int`. |
 | LUS2017 | a declaration writes bare `Type` | The declaration: "declare the class", `0 Type`, `tracked Type`, `1 Type` or `* Type`. |
 | LUS2018 | a prefix that does not fit, says nothing, or stands inside a larger type | The prefix, the type it stands on, and its class: `* Heap` and `1 Heap` do not fit, `tracked Heap`, `* u64` and `0 Nat` say nothing, `tracked u64` says "write `0 u64`", `Option(0 Thread(R))` stands inside a larger type. So are `1 function` and `* function`, `0 function` on a function that its result erases already, a binder of a type known to be used once in a `0 function` that does not write `0`, `0` or `tracked` at the head of a result, a mark before `type` that a field used once does not allow, `const` on a value form, on a term of class `0`, a proof or a `Nat`, or inside `const`, `0` on a key, and the type `const T` anywhere but at the head of the type of a binder or of a result. The type `const T` on a key and at the head of a result stands on a type of any class: `-> const Unit` is no error (section 2.15). |
-| LUS2019 | a class argument does not fit | The argument, its class, and the class the binder asks for: a `T: * Type` given a type that is not `*`, a `T: 1 Type` given a type that is not in the program, a `P: tracked Type` given one that is. For a `match` where a sort is expected, the branch whose class the sort does not hold (rule 2 of 1.3). |
+| LUS2019 | a class argument does not fit | The argument, its class, and the class the binder asks for: a `T: * Type` given a type that is not `*`, a `T: 1 Type` given a type that is not in the program, a `P: tracked Type` given one that is. A binder written `1` whose type at the call is not in the program: "`x` is written `1`, so its type is in the program at each call" (section 1.2). For a `match` where a sort is expected, the branch whose class the sort does not hold (rule 2 of 1.3). |
 | LUS2020 | an entry is not written as the callee asks | The entry and the rule: "missing `name = ...`", "`base` comes before `len`", "`T` is erased; write it after `cap`", "write `name`", "leave it out", "write `.Yes`", "`new` takes its arguments by name: write `cap = 16`", "`le_trans` takes its arguments by position". |
 | LUS2021 | a hole in a runtime position | The hole, and the value unification gives: "write `head` here". A hole stands in an erased position only. A token is never a hole: the search finds it, or the call names it. |
 | LUS2022 | a default on a binder the call cannot leave out | The binder and its type: "`u64` runs; a value that runs is written at the call". At a call, a default that does not fit there: the binder and its value. An implicit binder may have a default (section 2.3). |

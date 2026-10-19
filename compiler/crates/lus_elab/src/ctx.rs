@@ -481,6 +481,9 @@ pub struct ClassCheck {
     /// `create` or to `trade.make`: it is then checked to mention no mask
     /// and no open invariant (`lang.md` 4.8), and not by class.
     pub kept: Option<&'static str>,
+    /// The binder written `1` whose type at a call this is, when the check
+    /// is of that type and not of an argument (`lang.md` 1.2).
+    pub marked: Option<String>,
 }
 
 /// Where a `_` of the source was written and what was in scope there.

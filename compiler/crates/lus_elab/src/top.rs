@@ -1062,8 +1062,12 @@ fn check_classes(ctx: &mut Ctx) -> Elab<()> {
         let text = ctx.show_under(&misfit.ty, &check.names, &misfit.under);
         let found = roles::class_text(misfit.class);
         let wanted = check.sort.as_str();
-        let message =
-            format!("`{text}` is of class `{found}`, and a type of `{wanted} Type` stands here");
+        let message = match &check.marked {
+            Some(binder) => marked_misfit(binder, &text, found),
+            None => {
+                format!("`{text}` is of class `{found}`, and a type of `{wanted} Type` stands here")
+            }
+        };
         return Err(ElabError::of(
             Diagnostic::new(codes::CLASS_ARGUMENT_DOES_NOT_FIT, check.loc, message)
                 .with_data("argument", Data::str(text))
@@ -1072,6 +1076,14 @@ fn check_classes(ctx: &mut Ctx) -> Elab<()> {
         ));
     }
     Ok(())
+}
+
+/// What LUS2019 says of a binder written `1` whose type at a call is not in
+/// the program (`lang.md` 1.2).
+pub(crate) fn marked_misfit(binder: &str, ty: &str, class: &str) -> String {
+    format!(
+        "`{binder}` is written `1`, so its type is in the program at each call, and here it is `{ty}`, of class `{class}`"
+    )
 }
 
 /// Why LUS4025 stands (`lang.md` 4.8).
