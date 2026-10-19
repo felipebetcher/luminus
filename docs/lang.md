@@ -5636,15 +5636,15 @@ A program that wants the number of an address held as bytes reads the `Ref`
 and takes `address` of it, or reads each `Byte` and takes `bytes.value`:
 neither is an instruction more than the load.
 
-**An empty cell over bytes.** `as_uninit` owes no `Valid`, so it makes an
-empty cell of any `T`, a type with a field that is erased too, and bytes keep
-no erased field. At `(a: Atom, y: u8)`, with `Atom` of class `0`, the one byte
-is the byte of `y`, and an empty record made over it is a record of its own,
-with a field `a` of its own. It is at `value_at(bytes_of(at.y.ref))`, which
-is `retype` of the address of the field, and no law makes that the address of
-the record `at` (section 2.10). So the checker never takes the new record for
-the one at `at`, whose shell still holds the field `a`, and a request at `at`
-is not answered by it (LUS4018).
+**An empty cell over bytes.** `as_uninit` owes no `Valid`. It owes
+`whole: Eq(whole(layout(T)), .Yes)`: bytes keep no erased field, so they are
+all of an empty cell of `T` only where the layout of `T` keeps every part.
+The hole computes `whole` on a closed type, and at a type that is not closed
+it is a premise of the function. At `(a: Atom, y: u8)`, with `Atom` of class
+`0`, the layout is not whole, and the one byte, the byte of `y`, is an empty
+`u8` again and no empty record (LUS3002): a record made over it would hold a
+field `a` of its own beside the shell at `at`, which still holds the field
+`a`.
 
 **The number of a piece.** For `k` below 8, `nat(bytes.value(bytes.piece(of,
 k)))` is `rem(div(nat(address(of)), pow2(mul(8, k))), 256)`: byte `k` of the
@@ -6919,7 +6919,8 @@ that was cut by field is mended first. So two cells of two types over the
 same bytes are read and written in turn, with no call: that is a union
 (section 2.10).
 Where the bytes are all `.Uninit` the move is `as_uninit`: it owes
-`Aligned(T, raw)` and no `Valid`, and the content is `.Uninit`. It takes the
+`whole(layout(T))` and `Aligned(T, raw)`, and no `Valid`, and the content is
+`.Uninit` (section 3.5). It takes the
 whole access, as `as_bytes` does, and below part 1 it is LUS4019. A request
 that asks the cell `.Uninit`, and the end of the cell of a local, read no
 byte: bytes that are full are forgotten first, as any content of class `*` is
