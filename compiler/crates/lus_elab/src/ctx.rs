@@ -655,9 +655,10 @@ pub struct Checkpoint {
     class_checks: usize,
     const_sites: usize,
     key_sites: usize,
-    /// A slot a call left out is named by its metavariable, so the table is
-    /// kept whole.
-    left_out: BTreeMap<MetaId, LeftOut>,
+    /// A slot a call left out is named by its metavariable, which is made
+    /// with it: the rewind drops the slots of the metavariables made since,
+    /// the ones past this count.
+    left_out: u32,
     in_front: BTreeMap<ExprId, InFront>,
     absent: BTreeMap<ItemRef, ()>,
     replaced: usize,
@@ -3171,7 +3172,9 @@ impl<'s> Ctx<'s> {
         self.class_checks.push(check);
     }
 
-    /// Notes the binder a call left out that a metavariable stands for.
+    /// Notes the binder a call left out that a metavariable stands for. The
+    /// call made the metavariable, so a rewind to before it drops the note
+    /// with it.
     pub fn note_left_out(&mut self, meta: MetaId, left_out: LeftOut) {
         self.left_out.insert(meta, left_out);
     }
@@ -3613,7 +3616,7 @@ impl<'s> Ctx<'s> {
             class_checks: self.class_checks.len(),
             const_sites: self.const_sites.len(),
             key_sites: self.key_sites.len(),
-            left_out: self.left_out.clone(),
+            left_out: self.cx.metas().count(),
             in_front: self.in_front.clone(),
             absent: self.absent.clone(),
             replaced: self.replaced.len(),
@@ -3751,7 +3754,7 @@ impl<'s> Ctx<'s> {
         self.class_checks.truncate(class_checks);
         self.const_sites.truncate(const_sites);
         self.key_sites.truncate(key_sites);
-        self.left_out = left_out;
+        drop(self.left_out.split_off(&MetaId::new(left_out)));
         self.in_front = in_front;
         self.absent = absent;
         self.forget_side_tables(replaced);
