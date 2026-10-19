@@ -69,7 +69,7 @@ use super::tokens::{form_type, is_frame};
 use super::typing::{Locals, class_at, enter_branch_at, field_type_at, held_at, leave_branch};
 use super::typing::{type_of_at, typed_against};
 use super::{CheckCode, CheckError, CheckInfo, Datum, Kind};
-use crate::class::{self, Class4, class_of};
+use crate::class::{self, Class4, class_of, known_class_of};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, OpenBinder, close_body, eval_at, force_at, open_telescope, project_at};
 use crate::ids::{Class, FixId, FormId, GlobalId, LetId, Lvl, Mark, MatchId, Name, Origin};
@@ -2098,13 +2098,20 @@ impl<'a> Walk<'a> {
             let found = {
                 let lookup = |level: Lvl| self.locals.ty(level).cloned();
                 let seen = class::Locals::Lookup(self.locals.depth(), &lookup);
-                // A type of a class not known may be given an `In` by a
-                // call, so only a class known to be another is passed over
-                // (`lang.md` 2.5).
-                if !matches!(
-                    class_of(self.cx, seen, &ty)?,
-                    Class4::Zero | Class4::Unknown
-                ) {
+                // Only a type that may be of class `0` is read (`lang.md`
+                // 2.5): one of class `0`, or one whose class rests on a
+                // variable of sort `Type`, `tracked Type` or `0 Type` and
+                // is `0` with what it rests on left out. A call may give
+                // such a variable an `In`. `1 Type` and `* Type` hold no
+                // type of class `0`.
+                let may_be_zero = match class_of(self.cx, seen, &ty)? {
+                    Class4::Zero => true,
+                    Class4::Unknown | Class4::Tracked => {
+                        known_class_of(self.cx, seen, &ty)? == Class::Zero
+                    }
+                    Class4::One | Class4::Many => false,
+                };
+                if !may_be_zero {
                     continue;
                 }
                 objective(self.cx, self.levels, seen, &ty, &known)?
