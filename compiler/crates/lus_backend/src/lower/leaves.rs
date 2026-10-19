@@ -129,7 +129,10 @@ impl LeafError {
     pub fn is_internal(&self) -> bool {
         !matches!(
             self,
-            LeafError::NoLayout(_) | LeafError::TooDeep | LeafError::TooMany | LeafError::NotBuilt(_)
+            LeafError::NoLayout(_)
+                | LeafError::TooDeep
+                | LeafError::TooMany
+                | LeafError::NotBuilt(_)
         )
     }
 }
