@@ -3811,9 +3811,13 @@ pub fn forget(
     let Some(args) = arguments_of(ctx, &ty, access, 4)? else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
-    let [cell, at, content, _] = args.as_slice() else {
+    let [cell, at, content, part] = args.as_slice() else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
+    if !is_whole(ctx, part)? {
+        let place = crate::tokens::path_text(ctx, token.root, &token.steps);
+        return Err(crate::moves::forgets_below_whole(ctx, made, &place, part));
+    }
     crate::tokens::used_by(ctx, term, ctx.loc(origin), "forget");
     let mut written = Vec::with_capacity(4);
     for part in [cell, at, content] {

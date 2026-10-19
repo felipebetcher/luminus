@@ -260,12 +260,10 @@ pub grow = function (
 };
 "#;
 
-/// The most calls `grow` may take. It takes about 3,480,000, with the proofs
-/// of the lengths of the lists it gives for arrays (`lang.md` 2.10) and each
-/// block walked once and undone, as the one branch of a `match` is, to find
-/// what it changes and the tokens it leaves (`lang.md` 2.7). LUS9002 stops a
-/// definition at 10,000,000.
-const GROW_WORK: u64 = 3_600_000;
+/// The most calls `grow` may take. It takes about 2,900,000, with the proofs
+/// of the lengths of the lists it gives for arrays (`lang.md` 2.10), and
+/// LUS9002 stops a definition at 10,000,000.
+const GROW_WORK: u64 = 3_300_000;
 
 /// Every request of `grow` for an access is answered in the scope of some
 /// thirty facts, under branches that defined names. What a goal reads of

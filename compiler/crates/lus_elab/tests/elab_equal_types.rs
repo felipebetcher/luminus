@@ -6,6 +6,8 @@
 //! run against the real `std/`, so `Nat`, `add`, `sub`, `Eq` and `cast`
 //! are the ones the library defines.
 
+mod std_lib;
+
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{ReportedHole, collect, dump, holes, load, top};
@@ -234,6 +236,29 @@ pub probe = function (a: Nat, b: Nat, at: Ref(Array(u64, add(a, b)))) -> Ref(Arr
     let body = out.body("probe");
     assert!(body.contains("cast(Nat, add(a, b), add(b, a)"), "{body}");
     assert!(body.contains("{ Ref(Array(u64, "), "{body}");
+}
+
+/// The example of `lang.md` 3.4, through the kernel: the family of the cast
+/// writes `Array(T, n)` as the core does, so the kernel reads its type as
+/// the type of the value.
+#[test]
+fn a_length_under_an_address_is_cast_as_the_kernel_reads_it() {
+    let out = std_lib::run_main(
+        "(Ref) = std.memory;\n\
+         pub join = function (T: Type, len: u64, cap: u64, cap_ok: Le(nat(len), nat(cap)),\n\
+         \x20                   joined: Ref(Array(T, add(nat(len), sub(nat(cap), nat(len))))))\n\
+         \x20   -> Ref(Array(T, nat(cap))) {\n\
+         \x20   buf: Ref(Array(T, nat(cap))) = joined;\n\
+         \x20   buf\n\
+         };\n\
+         pub erased = 0 function (T: Type, a: Nat, b: Nat, items: Array(T, add(a, b)))\n\
+         \x20   -> Array(T, add(b, a)) {\n\
+         \x20   items\n\
+         };\n",
+    );
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+    assert!(out.dump.contains("{ Ref(Array(T, n)); }"), "{}", out.dump);
 }
 
 #[test]

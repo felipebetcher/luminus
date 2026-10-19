@@ -2414,9 +2414,13 @@ fn forget_cells(
     let Some(args) = arguments_of(ctx, &ty, access, 4)? else {
         return Err(made.error());
     };
-    let [cell, _, content, _] = args.as_slice() else {
+    let [cell, _, content, part] = args.as_slice() else {
         return Err(made.error());
     };
+    if !crate::memory::is_whole(ctx, part)? {
+        let place = crate::tokens::path_text(ctx, token.root, &token.steps);
+        return Err(forgets_below_whole(ctx, made, &place, part));
+    }
     let Value::Array(parts) = ctx.force(cell)? else {
         return Err(made.error());
     };
@@ -4642,11 +4646,12 @@ pub fn bytes_move(
         let Some(args) = arguments_of(ctx, &token.ty, access, 4)? else {
             continue;
         };
-        let [_, address, content, _] = args.as_slice() else {
+        let [_, address, content, part] = args.as_slice() else {
             continue;
         };
         let place = inside(ctx, address)?;
-        tokens.push((token, ctx.force(address)?, content.clone(), place));
+        let whole = crate::memory::is_whole(ctx, part)?;
+        tokens.push((token, ctx.force(address)?, content.clone(), place, whole));
     }
     if let Some(kind) = cell_over_bytes(ctx, at, &asked, &None, held)? {
         return Ok(Some(kind));
@@ -4654,12 +4659,12 @@ pub fn bytes_move(
     if let Some((_, of)) = address_under(ctx, Some(bytes_of), &asked.root)? {
         // The bytes, or pieces of them, are held already: what is asked of
         // them is cut or mended as of any array.
-        for (_, _, _, place) in &tokens {
+        for (_, _, _, place, _) in &tokens {
             if crate::call::converts_as_is(ctx, &place.root, &asked.root)? {
                 return Ok(None);
             }
         }
-        for (token, address, _, _) in &tokens {
+        for (token, address, _, _, _) in &tokens {
             if crate::call::converts_as_is(ctx, address, &of)? {
                 return Ok(Some(Kind::AsBytes {
                     token: Token::of(token),
@@ -4675,7 +4680,7 @@ pub fn bytes_move(
     if let Some(kind) = cell_over_bytes(ctx, at, &asked, &over, held)? {
         return Ok(Some(kind));
     }
-    for (token, address, content, place) in &tokens {
+    for (token, address, content, place, whole) in &tokens {
         // The bytes that are asked may be a range of an array: the access
         // to that very range is the bytes of the cell, and is no piece to
         // mend. It is at the range by conversion, or by a proof it is cast
@@ -4707,12 +4712,30 @@ pub fn bytes_move(
                 at: place.root.clone(),
             }));
         }
-        if crate::memory::is_uninit(ctx, content)? {
+        let uninit = crate::memory::is_uninit(ctx, content)?;
+        let forgets = empties && !no_byte_defined(ctx, &token.ty)?;
+        // `as_uninit` takes the whole access, and so does forgetting what
+        // the bytes hold: parts of them held apart are joined first
+        // (`lang.md` 4.6).
+        if (uninit || forgets) && !whole {
+            for (other, other_address, ..) in &tokens {
+                if std::ptr::eq(*other, *token) {
+                    continue;
+                }
+                if crate::call::converts_as_is(ctx, other_address, address)? {
+                    return Ok(Some(Kind::Join {
+                        left: Token::of(token),
+                        right: Token::of(other),
+                    }));
+                }
+            }
+        }
+        if uninit {
             return Ok(Some(Kind::Spread {
                 token: Token::of(token),
             }));
         }
-        if empties && !no_byte_defined(ctx, &token.ty)? {
+        if forgets {
             return Ok(Some(Kind::ForgetCells {
                 token: Token::of(token),
             }));
@@ -4828,6 +4851,32 @@ fn empty_below_whole(ctx: &mut Ctx, made: &Move, place: &str, part: &Value) -> E
             format!(
                 "`{binder}` asks `{place}`, which is not known to hold a value, as its bytes \
                  or as the cell over them, and its access is below part 1: {shown} is here"
+            ),
+        )
+        .with_data("binder", Data::str(binder))
+        .with_data("part", Data::str(shown)),
+    )
+}
+
+/// LUS4019: what a cell holds is forgotten through its whole access only:
+/// below part 1 another holder reads it (`lang.md` 2.10 and 4.6).
+pub(crate) fn forgets_below_whole(
+    ctx: &mut Ctx,
+    made: &Move,
+    place: &str,
+    part: &Value,
+) -> ElabError {
+    let names = ctx.names();
+    let shown = ctx.show(part, &names);
+    let binder = &made.binder;
+    ElabError::of(
+        Diagnostic::new(
+            codes::ACCESS_NOT_WHOLE,
+            ctx.loc(made.at),
+            format!(
+                "`{binder}` asks `{place}` empty, and its access is below part 1: what it \
+                 holds is forgotten through the whole access, since another part reads it: \
+                 {shown} is here"
             ),
         )
         .with_data("binder", Data::str(binder))

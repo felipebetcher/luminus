@@ -817,7 +817,7 @@ fn a_branch_that_leaves_a_token_the_other_does_not_is_refused() {
     );
     assert!(
         out.text.contains(
-            "this branch does not leave `tokens.make().token`, a `tokens.Token`, which the branch that ends at line 5 leaves"
+            "this branch does not leave `make().token`, a `tokens.Token`, which the branch that ends at line 5 leaves"
         ),
         "{}",
         out.text

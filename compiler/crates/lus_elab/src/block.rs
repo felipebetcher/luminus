@@ -1773,13 +1773,12 @@ fn one_statement(
         // A statement is never the value of its block: that is the tail
         // (`lang.md` 2.1).
         Stmt::Expr(value) => {
-            let asked = ctx.asked_tokens();
             let (term, ty) = infer(ctx, value)?;
             // What a call gives and nothing names stays in scope
             // (`lang.md` 2.7). A result that holds a token is written as
             // the call that gave it, which is how an error names the token.
             let name = match crate::tokens::gives_tokens(ctx, &ty)? {
-                true => crate::tokens::name_of_call(ctx, value, term, asked),
+                true => crate::tokens::name_of_call(ctx, value, term),
                 false => ctx.no_name(),
             };
             fact_of_statement(ctx, (value, term, ty), (origin, name), &mut |ctx| {

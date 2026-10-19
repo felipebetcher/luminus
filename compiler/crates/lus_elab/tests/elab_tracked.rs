@@ -452,8 +452,7 @@ fn a_call_of_an_action_inside_an_expression_is_bound_in_front() {
          };\n",
     );
     assert!(
-        out.dump
-            .contains("{ tokens.make(): (token: Token) = make();"),
+        out.dump.contains("{ make(): (token: Token) = make();"),
         "{}",
         out.dump
     );
@@ -527,9 +526,9 @@ fn a_call_through_a_function_value_inside_an_expression_is_bound_in_front() {
          };\n",
     );
     for bound in [
-        "{ f(v): u64 = f(v); { f(one): u64 = f(one);",
+        "{ f(y = v): u64 = f(v); { f(y = one): u64 = f(one);",
         "{ apply(f, v): u64 = apply(f, v);",
-        "{ pick(v): Side = pick(v);",
+        "{ pick(y = v): Side = pick(v);",
     ] {
         assert!(out.dump.contains(bound), "{bound}\n{}", out.dump);
     }
@@ -568,7 +567,7 @@ fn a_call_in_a_block_with_no_statement_is_bound_in_front_of_the_statement() {
     );
     assert!(
         out.dump
-            .contains("{ f(v): u64 = f(v); { kept: u64 = keep(v, f(v));"),
+            .contains("{ f(y = v): u64 = f(v); { kept: u64 = keep(v, f(y = v));"),
         "{}",
         out.dump
     );

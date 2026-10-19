@@ -1084,9 +1084,6 @@ fn requests(
             }
             _ => continue,
         };
-        if !fact {
-            ctx.count_asked_token();
-        }
         ctx.push_request(crate::tokens::Request {
             name: ctx.text_of(binder.name),
             callee: call.name.clone(),
