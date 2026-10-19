@@ -21,7 +21,7 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `builtin.v` | The cell of a local, the address of a field, the cut of a record by field with its shell, and its mend. |
 | `adequacy.v` | Soundness: a program proved with the lemmas has no undefined behaviour. |
 | `memory_map.v` | The steps of the memory of ORC11 under a map on the words of its messages. |
-| `erasure.v` | Prophecies are erased: a safe program is safe with them taken out. |
+| `erasure.v` | Prophecies are erased: a safe program is safe with them taken out. `expose` and `from_exposed` are their own erasure. |
 | `example.v` | Two small programs proved with the lemmas and nothing else, and safe by soundness. |
 | `numbers.v` | The number of an address: `address`, `with_address`, `expose`, `from_exposed`, `==`, `placed`, and two programs proved safe. |
 | `widths.v` | The integers of every sign and width, the operations of `machine.lus` as programs over the pure operators of the machine, and the bytes of an integer. |
@@ -173,7 +173,8 @@ read as "The form of a statement" says.
 ### `memory.lus`
 
 Names: `Ref` (a location), `Access` (`access`), `Frozen` (`frozen`),
-`Shell` (`shell`), `at_offset`, `Exposed` (`exposed`, which is `True`),
+`Shell` (`shell`), `at_offset`, `Exposed` (`exposed`: the address is in
+the set of the addresses the machine exposed, and its type has a size),
 `Alloc` (`alloc`). `Aligned` is `aligned`. `Part`, `Region` and `Heap` are
 data (above). The checker: `static`.
 
@@ -211,7 +212,7 @@ no larger than a range of one, holds (`cell_fits`).
 | `with_address_same` | fact | `with_address_address` | `numbers.v` | same | `not_null`, `fits` |
 | `with_address_twice` | fact | `with_address_with_address` | `numbers.v` | same | `first`, `first_fits`, `second`, `second_fits` |
 | `expose` | instruction | `expose_spec` | `numbers.v` | same | |
-| `from_exposed` | instruction | `from_exposed_spec` | `numbers.v` | same | `exposed` |
+| `from_exposed` | instruction | `from_exposed_spec` | `numbers.v` | same | |
 | `leak` | move | `leak` | `heap.v` | same | |
 | `split_alloc` | move | `split_alloc` | `heap.v` | same | |
 | `join_alloc` | move | `join_alloc` | `heap.v` | same | |
@@ -621,7 +622,7 @@ reaches:
 | `fetch_add` and `fetch_sub` as one instruction | No. A load and a compare-and-exchange in a loop are several steps, and several steps do not stand where an invariant of kind `.Atomic` is open. | Yes: one instruction more in `lang.v`. ORC11 has its event already, the update. |
 | An access at `.Sequential` that reads the last write at that order | No. Which write a load reads is the step of the machine. | Yes, and ORC11 is not copied for it: the step of the language, in `lang.v`, asks more of the step of ORC11 where the order is `SeqCst`. |
 | Prophecies | No. A step of the language has no observation: their type is empty. | Yes: observations in `lang.v`, and the prophecies beside the state in `weakestpre.v`. `erasure.v` proves they cost nothing. |
-| A number for an address | In part. A placement of the blocks at numbers, taken as a parameter as the layout is, states `address` and alignment. It gives `expose`, `from_exposed` and `==` no step, and the allocator does not know it. | Yes: the placement is a function fixed once, the step of an allocation gives a block whose numbers no live cell has, and four operators read the numbers. |
+| A number for an address | In part. A placement of the blocks at numbers, taken as a parameter as the layout is, states `address` and alignment. It gives `expose`, `from_exposed` and `==` no step, and the allocator does not know it. | Yes: the placement is a function fixed once, the step of an allocation gives a block whose numbers no live cell has, three operators read the numbers, and the machine keeps the addresses it exposed. |
 | Bytes | In part. A reading of a word cell as bytes states `to_bytes`. A cell of 1, 2 or 4 bytes that is atomic, a raw byte in a cell and arithmetic that wraps need values and cells of the machine. | Yes: the cell of ORC11 is the byte, and an access of several bytes is a step over several cells. See "Bytes" below. |
 
 So the copy is the way that reaches all six, and the model takes it.
@@ -702,8 +703,9 @@ expected.
 the write it read. It wrote where that value is `e`. On integers the
 program finds whether it succeeded by comparing the two.
 
-**Prophecies.** The state of the machine is the state of the memory and
-the set of the names of prophecies it gave. A step is seen from outside as
+**Prophecies.** The state of the machine is the state of the memory, the
+set of the names of prophecies it gave, and the set of the addresses it
+exposed (below). A step is seen from outside as
 a list of observations, each a name and two values.
 
 - `NewProph` gives a name the machine has not given, the literal
@@ -717,10 +719,12 @@ a list of observations, each a name and two values.
   allocation, a free, a fence, a fork. The step is seen as the name `p`
   with the value `e` gave and `w`. No part of a `Resolve` is evaluated in
   a context: `e` is an instruction already, and `#p` and `w` are values.
+- `ExposeOp` and `FromExposedOp` read and write the addresses exposed
+  (below).
 - Every other step is a step of memory, as before, seen as nothing.
 
 The step of memory is the relation gpfsl had, unchanged, and the step of
-the machine is these three cases over it (`proph_step`). So the base rule
+the machine is these cases over it (`proph_step`). So the base rule
 of each instruction is proved over the state of the memory alone, as it
 was, and one lemma lifts it (`wp_lift_atomic_mem_step_fupd`): a step of
 memory resolves nothing. The logic keeps, beside the state, the values
@@ -733,7 +737,10 @@ al., "The Future is Ours" (POPL 2020), which Iris proves for HeapLang in
 `proph_erasure.v`. The erasure `erase_expr` makes `NewProph` the step
 `Skip`, which gives poison, `Resolve e0 _ _` the instruction `e0`, and a
 name `LitProph p` poison (`erase_lit`, `erase_val`). The memory is erased
-message by message, and the set of names is dropped (`erase_pstate`).
+message by message, the set of names is dropped, and the set of the
+addresses exposed is kept (`erase_pstate`): `ExposeOp` and
+`FromExposedOp` are their own erasure, and their steps read the set and
+the live cells alike in both programs (`live_map`).
 
 ```
 Theorem prophecy_erasure (e : expr) (φ : val → Prop) :
@@ -809,27 +816,51 @@ of the machine is a byte.
   rule of `new` is the one it had, and a program that finds no room for a
   local does not go on. Each allocation that makes an access names the
   alignment of its type (`new_at_spec`, `alloc_cells`, `resize`).
-- Four operators are pure steps. `AddrOp` gives the number of an address.
-  `WithAddrOp` gives the address of the same block at another number.
-  `EqAddrOp` compares the numbers of two addresses, and does not read the
-  memory. `AtAddrOp` takes a number and an address, and gives the address
-  where the number is its own: the compiled program has the number alone,
-  and the address is an operand of the machine of the model only.
+- Three operators are pure steps. `AddrOp` gives the number of an
+  address, and exposes nothing. `WithAddrOp` gives the address of the same
+  block at another number. `EqAddrOp` compares the numbers of two
+  addresses, and does not read the memory.
+- The machine keeps the addresses it exposed, `exposed` beside the memory
+  in its state. Two operators are steps of the machine on it, not of
+  memory: they touch no message and no view. `ExposeOp` of an address of
+  the memory gives its number and adds the address to the set
+  (`expose_step`). `FromExposedOp` of a number gives an address that is in
+  the set, is live, and has that number (`from_exposed_step`); where there
+  is none it has no step. The compiled program has the same two
+  instructions, `ptrtoint` and `inttoptr`, with the same operand: nothing
+  is erased, so no simulation stands between the two, and `erasure.v`
+  takes each to itself. This is the quasi-concrete memory of Kang et al.
+  (PLDI 2015), which PNVI-ae and the exposed provenance of Rust follow,
+  with every block at its number from its allocation.
 - Beside the state the logic keeps that two live cells have two numbers
   (`numbers_inv`), which every step of memory keeps
-  (`base_step_numbers_inv`).
+  (`base_step_numbers_inv`), and the steps on the set do not change the
+  memory. So `FromExposedOp` of the number of a live exposed address gives
+  that address and no other (`wp_from_exposed`). `addr` is one to one on
+  the live cells and not on all cells: `place b` is `b`, so the cell `k`
+  of the block `b` has the number of the cell `k - 1` of the block
+  `b + 1`, and an allocation may take the numbers of a freed block. So
+  the number of a freed cell names nothing, and `from_exposed` takes an
+  access that says the cell is live.
+- The logic holds the set as an authoritative set of addresses in the
+  state interpretation (`exposed_interp`). `exposed_own l`, its part
+  that holds `l`, is persistent, and `ExposeOp` gives it
+  (`wp_expose`).
 
 The files changed for it: `lang/lang.v` (`place`, `addr`, `with_address`,
 the operators, `Alloc` with its alignment, `alloc_fits`, `AllocFailS`,
-`numbers_inv`, and `alloc_fresh_base_step`, which names another block),
+`numbers_inv`, `alloc_fresh_base_step`, which names another block, and
+`exposed` in the state with `expose_step` and `from_exposed_step`),
 `lang/tactics.v` (`Alloc` in the reified expressions), `lang/notation.v`,
-`base_logic/history.v` (the state interpretation holds `numbers_inv`),
-`base_logic/base_lifting.v` (the four `PureExec` instances,
+`base_logic/history.v` (the state interpretation holds `numbers_inv` and
+the set exposed), `base_logic/weakestpre.v` (the two steps on the set
+change no view), `base_logic/base_lifting.v` (the three `PureExec` instances,
 `wp_lift_atomic_mem_step_fupd_numbers`, which keeps the invariant at each
 step of memory, and `iwp_alloc`, which gives the zero or a block with the
 facts of its address), `base_logic/adequacy.v` (the start memory has
-`numbers_inv`), `logic/lifting.v` (`wp_alloc`, the same, and
-`wp_eq_addr_live`), `logic/proofmode.v` (the tactic `wp_alloc` is gone)
+`numbers_inv`, and the set exposed is allocated), `logic/lifting.v`
+(`wp_alloc`, the same, `wp_eq_addr_live`, `wp_expose` and
+`wp_from_exposed`), `logic/proofmode.v` (the tactic `wp_alloc` is gone)
 and `logic/new_delete.v` (`new_at` is a loop, and `wp_new_at_offset` and
 `wp_new_offset` give the facts).
 
@@ -973,7 +1004,7 @@ second, the fourth and the fifth, and the rule of `Valid` for the third.
   where it asked `Le`, so the cell it gives lies inside the array; one
   past the end is the range of no cell that `slice` gives. `placed`
   gives `inside` as a strict `Lt`. `from_exposed` asks nothing more: it
-  gives back an address that an access was at. The reading of `Ref(T)`
+  takes an access at the address it gives back. The reading of `Ref(T)`
   now carries the bound, `fits_at (ty_size T)`, and `placed` gives it of
   an access. The lemmas of `index`, `slice` and `with_address` still use
   none of the new premises: the machine adds any offset.
@@ -1668,19 +1699,6 @@ Each of these is a lemma, and each shows that a premise is needed.
   holds a token with no part, gives one access at part 2 with one content:
   one of the two tokens is dropped. The logic does not see it. The count of
   the checker does, if it ever proves the two addresses equal.
-- `Exposed(at)` is `True`. An address of the machine keeps its block, so
-  nothing of the machine depends on what was exposed: it is what LLVM is
-  told. `from_exposed` runs `AtAddrOp`, which takes the address as an
-  operand; that the compiled program, which has the number alone, runs the
-  same is not proved, and it is no erasure on this machine as the one of
-  prophecies is. The number does not fix the block: `addr` is not one to
-  one (`place b` is `b`, so the cell `k` of the block `b` has the number
-  of the cell `k - 1` of the block `b + 1`), and the cell of `at` may be
-  gone (`memory.lus` allows it), so no fact of the live cells picks it. A
-  program without the operand would have
-  to choose the block from the number, which no operator of this machine
-  does. It needs a machine whose addresses are numbers, and a simulation of
-  this one in it.
 - `numbers_apart` says more than `lang.md` 2.12: `==` on the addresses of
   two live cells decides whether they are one cell. `eq_ref_spec` is the
   rule of `lang.md`, which compares numbers and gives no more.
