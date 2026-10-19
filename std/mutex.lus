@@ -237,6 +237,7 @@ pub lock = function (
             ok,
             id = id,
             thread = thread,
+            last = last,
             saw = seen_here,
         );
         invariant.close(handle = shared, inside = (held = fresh));

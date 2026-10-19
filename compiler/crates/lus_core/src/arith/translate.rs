@@ -55,7 +55,6 @@ use crate::conv::{ConvAt, ConvMode, NoSolving, convert};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{
     Cx, Unfolding, apply_at, close_body, force_at, force_at_with, global_value, open_telescope,
-    part_literal,
 };
 use crate::ids::{GlobalId, Lvl, Origin, TermId};
 use crate::integer::{IntegerType, Sign, Width, nat_at, sign_at, width_at};
@@ -534,10 +533,10 @@ impl<'a> Translation<'a> {
             };
             return Ok(Some(Read { prop, negated }));
         }
-        let forced = force_at(cx, inner, 0)?;
-        // The orders of parts are declared and have no body, so the forced
-        // head still names them.
-        if let Some((id, args)) = global_call(&forced)
+        // The orders of parts are definitions by cross products, so they
+        // are read before anything unfolds them.
+        let folded = force_at_with(cx, inner.clone(), 0, Unfolding::No)?;
+        if let Some((id, args)) = global_call(&folded)
             && let [left, right] = args.as_ref()
         {
             if self.builtins.part_le == Some(id) {
@@ -549,6 +548,7 @@ impl<'a> Translation<'a> {
                 return Ok(Some(Read { prop, negated }));
             }
         }
+        let forced = force_at(cx, inner, 0)?;
         let Value::TypeCon(id, args) = forced else {
             return Ok(None);
         };
@@ -1312,13 +1312,12 @@ enum PartShape {
 /// Which row of the table a term of type `Part` falls in.
 ///
 /// A literal is looked for with the term unfolded, since a name can hide
-/// one, as for a term of type `Nat`. A call is read as it was written. The
-/// functions of parts are declared and have no body, and evaluation computes
-/// them on literals (`lang.md` 2.10), so a call that still stands has a side
-/// that is no literal.
+/// one, as for a term of type `Nat`, and a call of the functions of parts on
+/// literals computes to one (`lang.md` 2.10). Any other call is read as it
+/// was written, before its body unfolds.
 fn part_shape(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<PartShape, CoreError> {
     let folded = force_at_with(cx, value.clone(), 0, Unfolding::No)?;
-    if let Some(part) = part_literal(cx, &folded, 0)? {
+    if let Some(part) = crate::part::value(cx, &folded, 0)? {
         return Ok(PartShape::Literal(part));
     }
     if let Some((id, args)) = global_call(&folded) {
@@ -1337,10 +1336,10 @@ fn part_shape(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<PartShape, 
         if builtins.part_of == Some(id)
             && let [left, right] = args.as_ref()
         {
-            if let Some(by) = part_literal(cx, left, 0)? {
+            if let Some(by) = crate::part::value(cx, left, 0)? {
                 return Ok(PartShape::Scaled(by, right.clone()));
             }
-            if let Some(by) = part_literal(cx, right, 0)? {
+            if let Some(by) = crate::part::value(cx, right, 0)? {
                 return Ok(PartShape::Scaled(by, left.clone()));
             }
             return Ok(PartShape::Product(
@@ -1527,6 +1526,72 @@ fn through_body(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Value, Co
 /// name can hide a number: `pow2_64` of `machine.lus` is a definition whose
 /// body is the literal `2^64`.
 fn shape_of(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Shape, CoreError> {
+    let written = shape_written(cx, builtins, value)?;
+    let Shape::Atom(atom) = written else {
+        return Ok(written);
+    };
+    let mut at = atom.clone();
+    for _ in 0..MAX_DEPTH {
+        let Some(body) = one_step(cx, &at)? else {
+            break;
+        };
+        match shape_written(cx, builtins, &body)? {
+            Shape::Atom(next) => at = next,
+            found => return Ok(found),
+        }
+    }
+    Ok(Shape::Atom(atom))
+}
+
+/// A call of a definition computed one step: its body at its arguments, as
+/// it is written. `None` for anything else.
+///
+/// A term no row reads is computed, and the result is read when it is a
+/// literal, a constructor or a call of a function the rows name (`lang.md`
+/// 3.1): `double(a)` of a program whose body is `add(n, n)` is `add(a, a)`.
+/// Otherwise the term stays the atom it was written as.
+fn one_step(cx: &Cx, value: &Value) -> Result<Option<Value>, CoreError> {
+    let folded = force_at_with(cx, value.clone(), 0, Unfolding::No)?;
+    let Value::Unfold(UnfoldHead::Global(id), _, work) = &folded else {
+        return Ok(None);
+    };
+    // A function the table names is read by its row or is an atom by name,
+    // whatever its body: a `bitwise` and a `length` are atoms.
+    let b = cx.signature().builtins();
+    let named = [
+        b.add,
+        b.sub,
+        b.half,
+        b.pow2,
+        b.mul,
+        b.div,
+        b.rem,
+        b.bitwise,
+        b.length,
+        b.size,
+        b.align,
+        b.nat_of_u64,
+        b.nat_op,
+        b.int_of,
+        b.int_op,
+        b.int_diff,
+        b.int_neg,
+        b.int_add,
+        b.int_sub,
+        b.int_mul,
+        b.int_div,
+        b.int_rem,
+        b.int_floor,
+        b.int_mod,
+    ];
+    if named.contains(&Some(*id)) {
+        return Ok(None);
+    }
+    Ok(Some(force_at_with(cx, work.get(cx, 0)?, 0, Unfolding::No)?))
+}
+
+/// The row of the table a term falls in as it is written, or an atom.
+fn shape_written(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Shape, CoreError> {
     let folded = through_body(cx, builtins, value)?;
     if let Some(shape) = number_shape(builtins, &folded) {
         return Ok(shape);
@@ -1624,6 +1689,26 @@ fn shape_of(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Shape, CoreEr
 /// unfolded, because a name can hide a number: `int_low(.W8)` of
 /// `machine.lus` is `-128`.
 fn int_shape(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<IntShape, CoreError> {
+    let written = int_shape_written(cx, builtins, value)?;
+    let IntShape::Atom(atom) = written else {
+        return Ok(written);
+    };
+    let mut at = atom.clone();
+    for _ in 0..MAX_DEPTH {
+        let Some(body) = one_step(cx, &at)? else {
+            break;
+        };
+        match int_shape_written(cx, builtins, &body)? {
+            IntShape::Atom(next) => at = next,
+            found => return Ok(found),
+        }
+    }
+    Ok(IntShape::Atom(atom))
+}
+
+/// The row of the table of `Int` a term falls in as it is written, or an
+/// atom.
+fn int_shape_written(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<IntShape, CoreError> {
     let folded = through_body(cx, builtins, value)?;
     if let Some(shape) = int_literal_shape(builtins, &folded) {
         return Ok(shape);
@@ -1935,7 +2020,7 @@ pub fn is_int(cx: &Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreErro
 /// read as rationals above zero (`lang.md` 3.1).
 pub fn is_part(cx: &Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreError> {
     Ok(match force_at(cx, ty.clone(), 0)? {
-        Value::Rigid(Head::Global(id), spine) => builtins.part == Some(id) && spine.is_empty(),
+        Value::TypeCon(id, args) => builtins.part == Some(id) && args.is_empty(),
         _ => false,
     })
 }

@@ -106,3 +106,183 @@
               (name R)))))
       (result
         (name R)))))
+(def (pub) Running
+  (type_def
+    (params
+      (binder R
+        (type
+          (type))))
+    (ctor_decl (pub) Started
+      (fields
+        (binder thread
+          (type
+            (call
+              (name Thread)
+              (arg
+                (name R)))))))
+    (ctor_decl (pub) Done
+      (fields
+        (binder result
+          (type
+            (name R)))))))
+(def (pub) start
+  (function
+    (binder S
+      (type
+        (type)))
+    (binder R
+      (type
+        (function
+          (binder state
+            (type
+              (name S)))
+          (result
+            (type)))))
+    (binder state
+      (type
+        (name S)))
+    (binder run
+      (type
+        (function
+          (binder state
+            (type
+              (name S)))
+          (binder thread
+            (type
+              (name ThreadId)))
+          (binder host
+            (type
+              (name Host)))
+          (binder root
+            (type
+              (call
+                (name RootMask)
+                (arg
+                  (name thread)))))
+          (result
+            (tuple_type
+              (given host)
+              (given root)
+              (binder result
+                (type
+                  (call
+                    (name R)
+                    (arg
+                      (name state))))))))))
+    (binder thread
+      (type
+        (name ThreadId)))
+    (binder host
+      (type
+        (name Host)))
+    (binder root
+      (type
+        (call
+          (name RootMask)
+          (arg
+            (name thread)))))
+    (result
+      (tuple_type
+        (given host)
+        (given root)
+        (binder running
+          (type
+            (call
+              (name Running)
+              (arg
+                (call
+                  (name R)
+                  (arg
+                    (name state)))))))))
+    (body
+      (block
+        (tail
+          (match
+            (call
+              (name spawn)
+              (arg
+                (name state))
+              (arg
+                (name run)))
+            (branch
+              (ctor Ok
+                (fields
+                  (field_pat value
+                    (name made))))
+              (block
+                (tail
+                  (tuple
+                    (arg running
+                      (call
+                        (ctor Started)
+                        (arg thread
+                          (name made))))))))
+            (branch
+              (ctor Error
+                (fields
+                  (field_pat reason
+                    (tuple
+                      (field_pat
+                        (name back))
+                      (field_pat same
+                        (name given))))))
+              (block
+                (let
+                  (tuple
+                    (field_pat result
+                      (name here)))
+                  (call
+                    (name run)
+                    (arg state
+                      (name back))))
+                (tail
+                  (tuple
+                    (arg running
+                      (call
+                        (ctor Done)
+                        (arg result
+                          (call
+                            (name cast)
+                            (arg value
+                              (name here))
+                            (arg Family
+                              (name R))
+                            (arg eq
+                              (name given))))))))))))))))
+(def (pub) finish
+  (function
+    (binder R
+      (type
+        (type)))
+    (binder running
+      (type
+        (call
+          (name Running)
+          (arg
+            (name R)))))
+    (result
+      (name R))
+    (body
+      (block
+        (tail
+          (match
+            (name running)
+            (branch
+              (ctor Started
+                (fields
+                  (field_pat thread
+                    (name made))))
+              (block
+                (tail
+                  (call
+                    (name join)
+                    (arg thread
+                      (name made))))))
+            (branch
+              (ctor Done
+                (fields
+                  (field_pat result
+                    (name here))))
+              (block
+                (tail
+                  (name here))))))))))

@@ -38,6 +38,9 @@ struct Fx {
 impl Fx {
     fn new() -> Fx {
         let mut m = Memory::new();
+        // The parts as data, which the reading of bytes below part 1 names.
+        let nat_ty = m.nat_ty;
+        m.b.parts(nat_ty);
         let b = &mut m.b;
         let many = b.sort_of(SortClass::Many);
         let byte = b.declare_global("Byte", many, None, Unfold::Transparent, GlobalKind::Extern);

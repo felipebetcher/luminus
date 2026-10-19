@@ -412,18 +412,19 @@ fn agrees(text: &str) -> Out {
     out
 }
 
-/// A pattern on a binding whose value is known binds the fields of that
-/// value (`lang.md` 2.6): `wide` is `3`, so the sum owes `Lt(43, pow2(64))`
-/// with no unknown, and the kernel reads the problem the certificate was
-/// found for (`lang.md` 3.1).
+/// A name bound to what a conversion of a literal gives is that number
+/// (`lang.md` 2.7): `wide` is `3`, so the sum owes `Lt(43, pow2(64))` with
+/// no unknown, and the kernel reads the problem the certificate was found
+/// for (`lang.md` 3.1). The conversion and the sum are closed, so each
+/// writes `const` (2.15).
 #[test]
 fn a_name_bound_to_a_conversion_of_a_literal_is_the_number() {
     agrees(
         "(Host, exit) = std.effects;\n\
          pub main = function (host: Host) -> (host) {\n\
          \x20   small: u8 = 3;\n\
-         \x20   (to = wide) = convert(x = small, sign = .Unsigned, width = .W64);\n\
-         \x20   exit(status = wide + 40);\n\
+         \x20   wide = const convert(x = small, sign = .Unsigned, width = .W64).to;\n\
+         \x20   exit(status = const { wide + 40 });\n\
          };\n",
     );
 }

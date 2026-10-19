@@ -78,7 +78,8 @@ pub extern equal: function (a: u64, b: u64) -> Dec(Eq(a, b));
 /// that takes an address and gives one: it names an address in a type.
 const MEMORY: &str = "\
 pub extern Ref: function (T: Type) -> * Type;
-pub extern Part: 0 Type;
+pub Above = 0 type { Last(n: Nat), More(n: Nat, rest: Self) };
+pub Part = 0 type { Whole(n: Nat), Frac(whole: Nat, rest: Above) };
 pub extern Access: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1)
     -> tracked Type;
 pub extern Shell: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1)

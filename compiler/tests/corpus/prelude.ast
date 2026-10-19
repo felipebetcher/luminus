@@ -332,6 +332,15 @@
       (result
         (mark 0
           (type))))))
+(extern (pub) NoMask
+  (type
+    (function
+      (binder S
+        (type
+          (type)))
+      (result
+        (mark 0
+          (type))))))
 (def (pub) Nat
   (type_def
     (ctor_decl (pub) Zero)

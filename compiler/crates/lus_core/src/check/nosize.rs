@@ -966,7 +966,7 @@ pub enum NoPart {
 /// scope around it and `known` the type of each hypothesis `Splits(X)` in
 /// scope.
 ///
-/// An `Alloc`, a `Stake`, a `Device` and a `Seen` have a part. An `Access`
+/// An `Alloc`, a `Stake`, a `Device`, a `Seen` and a `Shell` have a part. An `Access`
 /// to a cell of `U` holds what a content of `U` holds, so it splits when `U`
 /// does. Any other declared type of class `tracked` is a token with no part.
 /// A declared type of another class holds no token, and an array holds what
@@ -1042,6 +1042,7 @@ impl Rules for Parts {
             builtins.stake,
             builtins.device,
             builtins.seen,
+            builtins.shell,
         ];
         if parted.contains(&Some(id)) {
             return Ok(Splits::Yes);

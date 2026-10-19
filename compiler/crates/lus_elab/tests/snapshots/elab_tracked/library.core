@@ -1,6 +1,9 @@
 extern Token : tracked Type
 extern Fact : 0 Type
-extern Part : 0 Type
+Above : Type
+Above = Above
+Part : Type
+Part = Part
 extern Access : function (at: u64, part: Part) -> tracked Type
 roles Access(at positional, part positional)
 extern make : tracked function () -> (token: Token)
@@ -21,6 +24,10 @@ roles List(T positional)
 List = function (T: Type) { List(T); }
 Two : Type
 Two = Two
+roles Above.Last(n positional)
+roles Above.More(n positional, rest positional)
+roles Part.Whole(n positional)
+roles Part.Frac(whole positional, rest positional)
 roles Box.Box(token found, seal named)
 roles List.Nil()
 roles List.Cons(head positional, tail positional)

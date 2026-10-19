@@ -11,13 +11,12 @@
 //! token that a write or a move gives back at the same address says nothing
 //! new of where it is placed.
 
-use lus_core::arith::rational::Rational;
 use lus_core::class::Class4;
 use lus_core::ids::Mark;
-use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId};
+use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::signature::Builtins;
 use lus_core::strict::variables_named;
-use lus_core::value::{FormValue, Head, Value};
+use lus_core::value::{Head, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::Diagnostic;
 
@@ -110,7 +109,6 @@ impl Declared {
                 builtins.align,
             ],
             Spoken::Part => vec![
-                builtins.part,
                 builtins.part_le,
                 builtins.part_lt,
                 builtins.part_sum,
@@ -120,6 +118,14 @@ impl Declared {
             Spoken::Value => Vec::new(),
         };
         names.into_iter().flatten().collect()
+    }
+
+    /// The types that a stated fact speaks of: `Part`, for a fact over parts.
+    pub fn types_spoken_of(cx: &lus_core::eval::Cx, spoken: Spoken) -> Vec<TypeConId> {
+        match spoken {
+            Spoken::Part => cx.signature().builtins().part.into_iter().collect(),
+            Spoken::Layout | Spoken::Value => Vec::new(),
+        }
     }
 
     /// Whether the library declares none of the functions.
@@ -364,7 +370,7 @@ fn pending(ctx: &mut Ctx, origin: Origin, left: &[(Lvl, Vec<u32>)]) -> Elab<Opti
                 Fact::Placed => (vec![cell.clone(), at.clone()], None),
                 Fact::Bounded => {
                     // The whole access says nothing: 1 is at most 1.
-                    if is_one(&part_forced) {
+                    if is_one(ctx.cx(), &part_forced) {
                         continue;
                     }
                     (vec![part.clone()], None)
@@ -433,11 +439,12 @@ fn fields_of(value: &Value, into: &mut Vec<Lvl>, rec: u32) {
     }
 }
 
-/// Whether a part is the literal `1`.
-fn is_one(part: &Value) -> bool {
+/// Whether a part is the literal `1`, `.Whole(0)`.
+fn is_one(cx: &lus_core::eval::Cx, part: &Value) -> bool {
+    let whole = cx.signature().builtins().part_whole;
     match part {
-        Value::Rigid(Head::Form(form), spine) if spine.is_empty() => {
-            matches!(&**form, FormValue::Part(part) if *part == Rational::one())
+        Value::Ctor(id, fields) if Some(*id) == whole => {
+            matches!(fields.as_ref(), [Value::Nat(n)] if *n == 0u32.into())
         }
         _ => false,
     }
@@ -992,13 +999,12 @@ pub fn state_pair(
             let Some(part) = builtins.part else {
                 return Ok(None);
             };
-            let part_term = ctx.add(lus_core::term::Term::Global(part), origin);
-            let part_ty = ctx.eval(part_term)?;
+            let part_ty = Value::TypeCon(part, std::rc::Rc::from(Vec::new()));
             for (name, value) in [("p", p), ("q", q)] {
                 entries.push((name, Entry::Term(ctx.quote(value)?, part_ty.clone())));
             }
             let sum = applied(ctx, part_sum, vec![p.clone(), q.clone()])?;
-            let one = lus_core::eval::form_value(FormValue::Part(Rational::one()));
+            let one = lus_core::check::tokens::whole(ctx.cx())?;
             let goal = applied(ctx, part_lt, vec![one, sum])?;
             let Some((proof, goal)) = decided(ctx, goal, origin)? else {
                 return Ok(None);

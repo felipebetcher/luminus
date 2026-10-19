@@ -1,0 +1,9 @@
+error[LUS4018]: there is no access here: no `Ticket` is in scope for `ticket`: `take().ticket` went to `give_back` at line 16
+  --> compiler/tests/check/fail/a_token_given_back_before_a_branch_that_never_returns_and_in_it/main.lus:19:13
+   |
+19 |             give_back();   //~ ERROR LUS4018
+   |             ^^^^^^^^^^^
+   = binder: ticket
+   = request: Ticket
+   = went: `take().ticket` went to `give_back` at line 16
+1 error

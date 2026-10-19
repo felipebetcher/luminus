@@ -22,6 +22,7 @@ pub mod library;
 pub mod meta;
 pub mod nat;
 pub mod objective;
+pub mod part;
 pub mod print;
 pub mod quote;
 pub mod signature;

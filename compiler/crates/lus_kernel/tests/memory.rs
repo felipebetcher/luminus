@@ -75,8 +75,14 @@ fn a_tracked_field_comes_out_at_the_cut_as_itself_at_part_1() {
 
 #[test]
 fn a_tracked_field_with_a_part_comes_out_scaled_below_part_1() {
-    forms::open(half(), half()).0.accepted();
-    forms::open(E::Part(1, 4), E::Part(2, 8)).0.accepted();
+    // `part_of(part, 1)`, as the fixture writes it: its `part_of` has no
+    // body.
+    let part_of = Fm::new().c.part_of;
+    let product = |outer: E, inner: E| call(E::Global(part_of), &[outer, inner]);
+    forms::open(half(), product(half(), whole())).0.accepted();
+    forms::open(E::Part(1, 4), product(E::Part(2, 8), whole()))
+        .0
+        .accepted();
 }
 
 #[test]

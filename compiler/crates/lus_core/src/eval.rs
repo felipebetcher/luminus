@@ -14,7 +14,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use crate::arith::rational::Rational;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::ids::TypeConId;
 use crate::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, Mark, MatchId, MetaId, Name};
@@ -454,20 +453,9 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
 }
 
 /// A built-in form of memory with its parts evaluated. Nothing computes on
-/// one: a part is a number in lowest terms, and every other form stays as
-/// it is written (`lang.md` 2.10).
+/// one: every form stays as it is written (`lang.md` 2.10).
 fn form_parts(cx: &Cx, env: &Env, form: Form, depth: u32) -> Result<FormValue, CoreError> {
     Ok(match form {
-        Form::Part(numerator, denominator) => {
-            let number = |id| cx.store.nat(id).cloned().ok_or(CoreError::BadId);
-            let part = Rational::new(number(numerator)?.into(), number(denominator)?.into());
-            // A part is above zero: neither number of the literal is zero
-            // (`lang.md` 2.11).
-            match part {
-                Some(part) if part.is_positive() => FormValue::Part(part),
-                _ => return Err(CoreError::Malformed),
-            }
-        }
         Form::Cell(ty) => FormValue::Cell(eval_at(cx, env, ty, depth)?),
         Form::Frame(at) => FormValue::Frame(eval_at(cx, env, at, depth)?),
         Form::End(frame, access) => FormValue::End(
@@ -1095,8 +1083,6 @@ pub fn reduce_builtin(
 
 /// The rules of `lang.md` 2.11 for the globals the checker knows: on closed
 /// numbers they compute in binary.
-/// `part_sum`, `part_half` and `part_of` of `memory.lus` compute on the
-/// literals of `Part` the same way (`lang.md` 2.10).
 ///
 /// The arguments are forced first, because `sub(pow2_64, 1)` has a glued
 /// global as its first argument and counting it down in unary would be `2^64`
@@ -1136,6 +1122,22 @@ fn builtin_call(
     }
     if builtins.sub == Some(id) {
         return Ok(two(cx)?.map(|(left, right)| Value::Nat(nat::sub(&left, &right))));
+    }
+    // The product, the quotient and the remainder of closed numbers, as
+    // their definitions give them: `div(a, 0)` is 0 and `rem(a, 0)` is `a`.
+    if builtins.mul == Some(id) {
+        return Ok(two(cx)?.map(|(left, right)| Value::Nat(left * right)));
+    }
+    if builtins.div == Some(id) || builtins.rem == Some(id) {
+        let quotient = builtins.div == Some(id);
+        return Ok(two(cx)?.map(|(left, right)| {
+            Value::Nat(match (right == BigUint::ZERO, quotient) {
+                (true, true) => BigUint::ZERO,
+                (true, false) => left,
+                (false, true) => left / right,
+                (false, false) => left % right,
+            })
+        }));
     }
     if builtins.half == Some(id) {
         let [only] = args else {
@@ -1181,49 +1183,7 @@ fn builtin_call(
         let field = Value::Nat(BigUint::from(field));
         return Ok(Some(Value::Ctor(ctor, Args::from(vec![field]))));
     }
-    if builtins.part_sum == Some(id) || builtins.part_of == Some(id) {
-        let [left, right] = args else {
-            return Ok(None);
-        };
-        let Some(left) = part_literal(cx, left, depth)? else {
-            return Ok(None);
-        };
-        let Some(right) = part_literal(cx, right, depth)? else {
-            return Ok(None);
-        };
-        let part = match builtins.part_sum == Some(id) {
-            true => left.add(&right),
-            false => left.times(&right),
-        };
-        return Ok(Some(form_value(FormValue::Part(part))));
-    }
-    if builtins.part_half == Some(id) {
-        let [only] = args else {
-            return Ok(None);
-        };
-        let half = Rational::new(1u32.into(), 2u32.into()).ok_or(CoreError::Malformed)?;
-        return Ok(part_literal(cx, only, depth)?
-            .map(|part| form_value(FormValue::Part(part.times(&half)))));
-    }
     machine_call(cx, id, args, depth)
-}
-
-/// A value as a part literal, when it is one now (`lang.md` 2.10): the
-/// functions of parts compute on literals, as those of `Nat` do on closed
-/// numbers, and a sum, a half and a product of parts above zero is a part
-/// above zero.
-pub(crate) fn part_literal(
-    cx: &Cx,
-    value: &Value,
-    depth: u32,
-) -> Result<Option<Rational>, CoreError> {
-    Ok(match force_at(cx, value.clone(), depth)? {
-        Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &*form {
-            FormValue::Part(part) => Some(part.clone()),
-            _ => None,
-        },
-        _ => None,
-    })
 }
 
 // ---- the equations of the machine externs ----------------------------------

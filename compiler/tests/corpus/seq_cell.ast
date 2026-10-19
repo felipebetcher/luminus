@@ -1,0 +1,547 @@
+(let
+  (tuple
+    (field_pat
+      (name Host))
+    (field_pat
+      (name puts))
+    (field_pat
+      (name exit)))
+  (path
+    (name std)
+    effects))
+(let
+  (tuple
+    (field_pat
+      (name Ref))
+    (field_pat
+      (name Part)))
+  (path
+    (name std)
+    memory))
+(let
+  (tuple
+    (field_pat
+      (name Name)))
+  (path
+    (name std)
+    ghost))
+(let
+  (tuple
+    (field_pat
+      (name ThreadId))
+    (field_pat
+      (name Mask)))
+  (path
+    (name std)
+    invariant))
+(let
+  (tuple
+    (field_pat
+      (name SeqCell))
+    (field_pat
+      (name Seen)))
+  (path
+    (name std)
+    atomic))
+(def atomic
+  (path
+    (name std)
+    atomic))
+(def invariant
+  (path
+    (name std)
+    invariant))
+(def settle
+  (function
+    (binder at
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name u64)))))
+    (binder id
+      (type
+        (name Name)))
+    (binder value
+      (type
+        (mark 0
+          (name u64))))
+    (binder nine
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name nat)
+              (arg
+                (name value))))
+          (arg
+            (number 9)))))
+    (binder part
+      (type
+        (name Part)))
+    (binder thread
+      (type
+        (name ThreadId)))
+    (binder bound
+      (type
+        (name Nat)))
+    (binder cell
+      (type
+        (call
+          (name SeqCell)
+          (arg
+            (name at))
+          (arg
+            (name id))
+          (arg
+            (name value)))))
+    (binder seen
+      (type
+        (call
+          (name Seen)
+          (arg
+            (name at))
+          (arg
+            (name id))
+          (arg
+            (name part)))))
+    (binder mask
+      (type
+        (call
+          (name Mask)
+          (arg
+            (name thread))
+          (arg
+            (name bound)))))
+    (result
+      (tuple_type
+        (binder got
+          (type
+            (name u64)))
+        (binder ten
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name got))))
+              (arg
+                (number 10)))))
+        (binder last
+          (type
+            (mark 0
+              (name u64))))
+        (binder cell
+          (type
+            (call
+              (name SeqCell)
+              (arg
+                (name at))
+              (arg
+                (name id))
+              (arg
+                (name last)))))
+        (given seen)
+        (given mask)))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat saw
+              (name seen_0)))
+          (call
+            (path
+              (name atomic)
+              in_none)))
+        (let
+          (tuple
+            (field_pat new
+              (name twelve))
+            (field_pat added
+              (name grew))
+            (field_pat seen
+              (name lent_1))
+            (field_pat saw
+              (name here_1)))
+          (call
+            (path
+              (name atomic)
+              seq_fetch_add)
+            (arg
+              (name at))
+            (arg by
+              (number 3))
+            (arg saw
+              (name seen_0))))
+        (expr
+          (call
+            (path
+              (name atomic)
+              at_elim)
+            (arg saw
+              (name here_1))
+            (arg kept
+              (name lent_1))))
+        (let
+          (tuple
+            (field_pat saw
+              (name seen_1)))
+          (call
+            (path
+              (name atomic)
+              in_none)))
+        (let
+          (tuple
+            (field_pat new
+              (name left))
+            (field_pat taken
+              (name shrank))
+            (field_pat seen
+              (name lent_2))
+            (field_pat saw
+              (name here_2)))
+          (call
+            (path
+              (name atomic)
+              seq_fetch_sub)
+            (arg
+              (name at))
+            (arg by
+              (number 2))
+            (arg saw
+              (name seen_1))))
+        (expr
+          (call
+            (path
+              (name atomic)
+              at_elim)
+            (arg saw
+              (name here_2))
+            (arg kept
+              (name lent_2))))
+        (let
+          (tuple
+            (field_pat saw
+              (name seen_2)))
+          (call
+            (path
+              (name atomic)
+              in_none)))
+        (let
+          (tuple
+            (field_pat got
+              (name loaded))
+            (field_pat same
+              (name read))
+            (field_pat seen
+              (name lent_3))
+            (field_pat saw
+              (name here_3)))
+          (call
+            (path
+              (name atomic)
+              seq_load)
+            (arg
+              (name at))
+            (arg saw
+              (name seen_2))))
+        (expr
+          (call
+            (path
+              (name atomic)
+              at_elim)
+            (arg saw
+              (name here_3))
+            (arg kept
+              (name lent_3))))
+        (tail
+          (tuple
+            (arg got
+              (name loaded))
+            (arg last
+              (name left))))))))
+(def main
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (result
+      (tuple_type
+        (given host)))
+    (body
+      (block
+        (let
+          (name counter)
+          (type
+            (name u64))
+          (number 0))
+        (expr
+          (call
+            (path
+              (name invariant)
+              take_mask)
+            (arg bound
+              (number 1))))
+        (expr
+          (call
+            (path
+              (name atomic)
+              seq_share)
+            (arg at
+              (address_of
+                (name counter)))))
+        (let
+          (tuple
+            (field_pat saw
+              (name seen_0)))
+          (call
+            (path
+              (name atomic)
+              in_none)))
+        (let
+          (tuple
+            (field_pat seen
+              (name lent_1))
+            (field_pat saw
+              (name here_1)))
+          (call
+            (path
+              (name atomic)
+              seq_store)
+            (arg at
+              (address_of
+                (name counter)))
+            (arg value
+              (number 5))
+            (arg saw
+              (name seen_0))))
+        (expr
+          (call
+            (path
+              (name atomic)
+              at_elim)
+            (arg saw
+              (name here_1))
+            (arg kept
+              (name lent_1))))
+        (let
+          (tuple
+            (field_pat saw
+              (name seen_1)))
+          (call
+            (path
+              (name atomic)
+              in_none)))
+        (let
+          (tuple
+            (field_pat found
+              (name first))
+            (field_pat ok
+              (name swapped_first))
+            (field_pat same
+              (name found_first))
+            (field_pat seen
+              (name lent_2))
+            (field_pat saw
+              (name here_2)))
+          (call
+            (path
+              (name atomic)
+              seq_compare_exchange)
+            (arg at
+              (address_of
+                (name counter)))
+            (arg expected
+              (number 5))
+            (arg desired
+              (number 9))
+            (arg saw
+              (name seen_1))))
+        (expr
+          (call
+            (path
+              (name atomic)
+              at_elim)
+            (arg saw
+              (name here_2))
+            (arg kept
+              (name lent_2))))
+        (let
+          (name nine)
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (path
+                    (name atomic)
+                    swapped)
+                  (arg value
+                    (number 5))
+                  (arg desired
+                    (number 9))
+                  (arg ok
+                    (name swapped_first))
+                  (arg expected
+                    (number 5))
+                  (arg found
+                    (name first))))
+              (arg
+                (number 9))))
+          (match
+            (name swapped_first)
+            (branch
+              (ctor Yes)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "5 is swapped for 9"))))
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor No
+                (fields
+                  (field_pat refutation
+                    (name not))))
+              (block
+                (tail
+                  (match
+                    (call
+                      (name not)
+                      (arg
+                        (name found_first)))))))))
+        (let
+          (tuple
+            (field_pat saw
+              (name seen_2)))
+          (call
+            (path
+              (name atomic)
+              in_none)))
+        (let
+          (tuple
+            (field_pat found
+              (name second))
+            (field_pat ok
+              (name swapped_second))
+            (field_pat same
+              (name found_second))
+            (field_pat seen
+              (name lent_3))
+            (field_pat saw
+              (name here_3)))
+          (call
+            (path
+              (name atomic)
+              seq_compare_exchange)
+            (arg at
+              (address_of
+                (name counter)))
+            (arg expected
+              (number 5))
+            (arg desired
+              (number 1))
+            (arg saw
+              (name seen_2))))
+        (expr
+          (call
+            (path
+              (name atomic)
+              at_elim)
+            (arg saw
+              (name here_3))
+            (arg kept
+              (name lent_3))))
+        (let
+          (name still)
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (path
+                    (name atomic)
+                    swapped)
+                  (arg value
+                    (call
+                      (path
+                        (name atomic)
+                        swapped)
+                      (arg value
+                        (number 5))
+                      (arg desired
+                        (number 9))
+                      (arg ok
+                        (name swapped_first))
+                      (arg expected
+                        (number 5))
+                      (arg found
+                        (name first))))
+                  (arg desired
+                    (number 1))
+                  (arg ok
+                    (name swapped_second))
+                  (arg expected
+                    (number 5))
+                  (arg found
+                    (name second))))
+              (arg
+                (number 9))))
+          (match
+            (name swapped_second)
+            (branch
+              (ctor Yes
+                (fields
+                  (field_pat proof
+                    (name equal))))
+              (block
+                (let
+                  (name never)
+                  (type
+                    (name Empty))
+                  (hole))
+                (tail
+                  (match
+                    (name never)))))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "9 is not 5, and stays"))))
+                (tail
+                  (ctor Refl))))))
+        (let
+          (tuple
+            (field_pat
+              (name got)))
+          (call
+            (name settle)
+            (arg at
+              (address_of
+                (name counter)))))
+        (expr
+          (call
+            (path
+              (name atomic)
+              seq_unshare)
+            (arg at
+              (address_of
+                (name counter)))))
+        (expr
+          (call
+            (path
+              (name invariant)
+              give_mask)))
+        (expr
+          (call
+            (name exit)
+            (arg status
+              (name got))))))))

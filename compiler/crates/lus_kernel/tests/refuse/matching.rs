@@ -6,12 +6,11 @@
 use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_core::ids::{CtorId, GlobalId, TermId};
 use lus_core::signature::GlobalKind;
-use lus_core::store::{Evidence, LexCase};
 use lus_core::testing::Arm;
 use lus_kernel::Why;
 use num_bigint::BigUint;
 
-use crate::fixture::{Case, Fx, shift, unread};
+use crate::fixture::{Case, Fx, shift};
 
 /// The certificate of a closed goal whose negation is one fact with no
 /// unknown and a constant below zero: `Lt(2, 3)` is negated as
@@ -826,9 +825,10 @@ fn the_certificate_of_its_own_goal_passes() {
 
 // ---- a Lex case owes what it says -------------------------------------------
 
-/// `Lex(Nat, Nat, Lt, Lt, (2, 1), (3, 5))`, decided as its second case, which
-/// owes `Eq(Nat, 2, 3)` and cannot be proved, against its first case, which
-/// owes `Lt(2, 3)`.
+/// `Lex(Nat, Nat, Lt, Lt, (2, 1), (3, 5))`, proved by its second case, whose
+/// fields are holes of `Eq(Nat, 2, 3)`, which cannot be proved, and of
+/// `Lt(1, 5)`, against its first case, whose field is a hole of `Lt(2, 3)`
+/// (`lang.md` 2.8). The proof is the constructor, typed as any term.
 fn lex_case(broken: bool) -> Case {
     let mut fx = Fx::new();
     let nat = fx.nat_ty();
@@ -842,19 +842,32 @@ fn lex_case(broken: bool) -> Case {
     let five = fx.lit(5);
     let big = fx.b.tuple(pair, &[three, five]);
     let less = fx.b.global(fx.lt);
-    let goal = fx.type_app(fx.lex, &[nat, nat, less, less, small, big]);
-    let case = if broken {
-        LexCase::Second {
-            same: unread(at_once()),
-            smaller: unread(at_once()),
-        }
-    } else {
-        LexCase::First(unread(at_once()))
+    let args = [nat, nat, less, less, small, big];
+    let goal = fx.type_app(fx.lex, &args);
+    let lt = |fx: &mut Fx, m: TermId, n: TermId| {
+        let head = fx.b.global(fx.lt);
+        fx.b.app(head, &[m, n])
     };
-    let evidence = fx.read(goal, &[], Evidence::Lex(Box::new(case)));
-    let hole = fx.decided(goal, &[], Some(evidence));
-    let hole = fx.here(hole);
-    let lemma = fx.define("goes_down", goal, hole, true);
+    let (ctor, fields) = if broken {
+        let eq =
+            fx.b.signature
+                .builtins()
+                .eq
+                .unwrap_or_else(|| panic!("`Eq` is declared"));
+        let same = fx.type_app(eq, &[nat, two, three]);
+        let smaller = lt(&mut fx, one, five);
+        (fx.lex_second, vec![same, smaller])
+    } else {
+        (fx.lex_first, vec![lt(&mut fx, two, three)])
+    };
+    let mut terms = args.to_vec();
+    for field in fields {
+        let hole = fx.decided_refuted(field, &[], at_once());
+        terms.push(fx.here(hole));
+    }
+    let head = fx.b.ctor(ctor);
+    let proof = fx.b.app(head, &terms);
+    let lemma = fx.define("goes_down", goal, proof, true);
     let info = fx.info();
     fx.case(info, lemma)
 }

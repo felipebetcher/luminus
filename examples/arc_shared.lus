@@ -4,7 +4,9 @@
 // main makes an Arc of 7 and clones it three times. Each of four threads takes
 // one handle in the state it is spawned with, reads the value through it, and
 // drops it. The thread that drops the last handle frees the block (arc.lus).
-// Which one that is, is known only when the program runs.
+// Which one that is, is known only when the program runs. Where no thread
+// can be made, `spawn` gives the state back, and main reads and drops that
+// handle itself (lang.md 4.2).
 //
 // The program exits with the sum of what the threads read, 28.
 
@@ -65,25 +67,18 @@ main = function (host: Host) -> (host) {
     (handle = c) = handle_or_end(second = spare_c);
     (first = a, second = spare_d) = arc.clone(arc = three);
     (handle = d) = handle_or_end(second = spare_d);
-    .Ok(value = first) = threads.spawn(state = (handle = a), run = read_and_drop) else {
-        .Error { match abort(status = 1) { } }
-    };
-    .Ok(value = second) = threads.spawn(state = (handle = b), run = read_and_drop) else {
-        .Error { match abort(status = 1) { } }
-    };
-    .Ok(value = third) = threads.spawn(state = (handle = c), run = read_and_drop) else {
-        .Error { match abort(status = 1) { } }
-    };
-    .Ok(value = fourth) = threads.spawn(state = (handle = d), run = read_and_drop) else {
-        .Error { match abort(status = 1) { } }
-    };
-    (got = from_first) = threads.join(thread = first);
-    (got = from_second) = threads.join(thread = second);
-    (got = from_third) = threads.join(thread = third);
-    (got = from_fourth) = threads.join(thread = fourth);
+    // A thread that reads takes the mask itself.
+    invariant.give_mask();
+    (running = first) = threads.start(state = (handle = a), run = read_and_drop);
+    (running = second) = threads.start(state = (handle = b), run = read_and_drop);
+    (running = third) = threads.start(state = (handle = c), run = read_and_drop);
+    (running = fourth) = threads.start(state = (handle = d), run = read_and_drop);
+    (got = from_first) = threads.finish(running = first);
+    (got = from_second) = threads.finish(running = second);
+    (got = from_third) = threads.finish(running = third);
+    (got = from_fourth) = threads.finish(running = fourth);
     // Each is 7, so the sum fits.
     total = from_first + from_second + from_third + from_fourth;
-    invariant.give_mask();
     close_heap();
     exit(status = total);
 };

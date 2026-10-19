@@ -99,6 +99,7 @@ macro_rules! table {
 table! {
     // `prelude.lus`
     PreludeObjective: "prelude" "Objective" Global => objective;
+    PreludeNoMask: "prelude" "NoMask" Global => no_mask;
     PreludeDepth: "prelude" "depth" Global => depth;
     PreludeNat: "prelude" "Nat" Type => nat;
     PreludeAdd: "prelude" "add" Global => add;
@@ -229,6 +230,8 @@ table! {
     PreludeLayoutCtorChoice: "prelude" "Choice" Ctor(PreludeLayout) => layouts[9];
     PreludeLayoutCtorLast: "prelude" "Last" Ctor(PreludeLayout) => layouts[10];
     PreludeLayoutCtorOneWord: "prelude" "OneWord" Ctor(PreludeLayout) => layouts[11];
+    PreludeLexCtorFirst: "prelude" "LexFirst" Ctor(PreludeLex) => lex_first;
+    PreludeLexCtorSecond: "prelude" "LexSecond" Ctor(PreludeLex) => lex_second;
     // `machine.lus`
     MachineInteger: "machine" "Integer" Global => integer;
     MachineSign: "machine" "Sign" Type => sign;
@@ -272,9 +275,16 @@ table! {
     MachineWidthCtorW64: "machine" "W64" Ctor(MachineWidth) => widths[3];
     // `memory.lus`
     MemoryStatic: "memory" "static" Global => static_cell;
+    MemoryCheckerHeap: "memory" "checker_heap" Global => checker_heap;
+    MemoryCloseCheckerHeap: "memory" "close_checker_heap" Global => close_checker_heap;
     MemoryEqRef: "memory" "eq_ref" Global => eq_ref;
     MemoryArrayLen: "memory" "array_len" Global => array_len;
-    MemoryPart: "memory" "Part" Global => part;
+    MemoryPart: "memory" "Part" Type => part;
+    MemoryPartCtorWhole: "memory" "Whole" Ctor(MemoryPart) => part_whole;
+    MemoryPartCtorFrac: "memory" "Frac" Ctor(MemoryPart) => part_frac;
+    MemoryAbove: "memory" "Above" Type => above_type;
+    MemoryAboveCtorLast: "memory" "Last" Ctor(MemoryAbove) => above_last;
+    MemoryAboveCtorMore: "memory" "More" Ctor(MemoryAbove) => above_more;
     MemoryPartSum: "memory" "part_sum" Global => part_sum;
     MemoryPartHalf: "memory" "part_half" Global => part_half;
     MemoryPartOf: "memory" "part_of" Global => part_of;

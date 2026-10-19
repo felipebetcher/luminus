@@ -17,9 +17,10 @@ use lus_core::arith::rational::Rational;
 use lus_core::check::tokens::{CutPiece, Refused};
 use lus_core::class::Class4;
 use lus_core::error::CoreError;
-use lus_core::ids::{CtorId, Lvl, Name, Origin, TermId};
+use lus_core::eval::{Unfolding, force_at_with};
+use lus_core::ids::{CtorId, GlobalId, Lvl, Name, Origin, TermId};
 use lus_core::term::{Form, Term, Written};
-use lus_core::value::{Closure, FormValue, Head, Lazy, Value};
+use lus_core::value::{Closure, Head, Lazy, UnfoldHead, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 
@@ -1116,7 +1117,7 @@ fn mend(
                 return Err(made.error());
             };
             // The addresses of the fields do not depend on the part.
-            let part = lus_core::check::tokens::whole();
+            let part = lus_core::check::tokens::whole(ctx.cx())?;
             (Taken::Device, None, cell, at.clone(), part)
         }
     };
@@ -1715,25 +1716,33 @@ fn decided_now(ctx: &mut Ctx, given: &crate::call::Given, origin: Origin, place:
 /// `held` is not known to be more.
 pub fn rest_of(ctx: &mut Ctx, wanted: &Value, held: &Value) -> Elab<Option<Value>> {
     let literal = |ctx: &mut Ctx, value: &Value| -> Elab<Option<Rational>> {
-        Ok(match ctx.force(value)? {
-            Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &*form {
-                FormValue::Part(part) => Some(part.clone()),
-                _ => None,
-            },
-            _ => None,
-        })
+        Ok(lus_core::part::value(ctx.cx(), value, 0)?)
     };
     if let (Some(asked), Some(here)) = (literal(ctx, wanted)?, literal(ctx, held)?) {
         let rest = here.add(&asked.negate());
-        return Ok(rest
-            .is_positive()
-            .then(|| lus_core::eval::form_value(FormValue::Part(rest))));
+        let builtins = *ctx.cx().signature().builtins();
+        return Ok(lus_core::part::of_rational(&builtins, &rest));
     }
+    // The functions of parts are read as they are called, before they
+    // unfold.
+    let call = |ctx: &Ctx, value: &Value, id: Option<GlobalId>| -> Elab<Option<Vec<Value>>> {
+        let folded = force_at_with(ctx.cx(), value.clone(), 0, Unfolding::No)?;
+        Ok(match folded {
+            Value::Rigid(Head::Global(found), spine)
+            | Value::Unfold(UnfoldHead::Global(found), spine, _)
+                if Some(found) == id =>
+            {
+                match spine.as_slice() {
+                    [lus_core::value::Elim::App(args)] => Some(args.to_vec()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+    };
     let part_sum = ctx.cx().signature().builtins().part_sum;
-    if let Value::Rigid(Head::Global(id), spine) = ctx.force(held)?
-        && Some(id) == part_sum
-        && let [lus_core::value::Elim::App(args)] = spine.as_slice()
-        && let [one, other] = args.as_ref()
+    if let Some(args) = call(ctx, held, part_sum)?
+        && let [one, other] = args.as_slice()
     {
         if crate::call::converts_as_is(ctx, wanted, one)? {
             return Ok(Some(other.clone()));
@@ -1744,10 +1753,8 @@ pub fn rest_of(ctx: &mut Ctx, wanted: &Value, held: &Value) -> Elab<Option<Value
     }
     // The half of what is held leaves the other half.
     let part_half = ctx.cx().signature().builtins().part_half;
-    if let Value::Rigid(Head::Global(id), spine) = ctx.force(wanted)?
-        && Some(id) == part_half
-        && let [lus_core::value::Elim::App(args)] = spine.as_slice()
-        && let [whole] = args.as_ref()
+    if let Some(args) = call(ctx, wanted, part_half)?
+        && let [whole] = args.as_slice()
         && crate::call::converts_as_is(ctx, whole, held)?
     {
         return Ok(Some(wanted.clone()));
@@ -1896,12 +1903,11 @@ fn split(
         Some((first, second)) => (first.clone(), second.clone()),
         None => {
             let half = applied(ctx, part_half, vec![held.clone()])?;
-            let half = ctx.force(&half)?;
+            let half = lus_core::part::computed(ctx.cx(), half, 0)?;
             (half.clone(), half)
         }
     };
-    let part_ty = ctx.add(Term::Global(part), origin);
-    let part_ty = ctx.eval(part_ty)?;
+    let part_ty = Value::TypeCon(part, std::rc::Rc::from(Vec::new()));
     let mut entries = vec![
         ("p", Entry::Term(ctx.quote(&first)?, part_ty.clone())),
         ("q", Entry::Term(ctx.quote(&second)?, part_ty)),
@@ -1973,7 +1979,6 @@ fn join(
     let floor = ctx.request_floor();
     let called = crate::call::apply_named(ctx, join, &entries, origin, by)?;
     crate::tokens::settle_statement(ctx, floor)?;
-    // The sum of two literals is a literal.
     let result = ctx.force(&called.result)?;
     crate::tokens::used_by(ctx, left_path, loc, by);
     crate::tokens::used_by(ctx, right_path, loc, by);

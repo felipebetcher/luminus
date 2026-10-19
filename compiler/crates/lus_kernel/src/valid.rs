@@ -897,12 +897,6 @@ impl Bytes {
     }
 }
 
-/// The part 1, the whole.
-fn whole() -> Value {
-    let one = BigUint::from(1u32);
-    Value::new(ValueKind::Part(one.clone(), one))
-}
-
 /// True when one of `facts` is `Filled(ty, value)`: the hole holds the proof
 /// that the value has no empty cell (`lang.md` 3.1).
 fn filled_known(
@@ -953,7 +947,8 @@ pub fn kept(
         return Ok(true);
     }
     // A part is below 1 unless it is 1 by conversion.
-    let below = !conv(kernel, cx.depth(), part, &whole())?;
+    let whole = crate::forms::whole(kernel, Origin::CHECKER)?;
+    let below = !conv(kernel, cx.depth(), part, &whole)?;
     let mut asked = Asked::default();
     if !leaves(kernel, cx, ty, 0, DEPTH, &mut asked)? {
         return Ok(false);

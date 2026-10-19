@@ -158,12 +158,6 @@ fn quote_form(
     rec: u32,
 ) -> Result<TermId, CoreError> {
     let form = match form {
-        FormValue::Part(part) => {
-            let numerator = part.numerator().magnitude().clone();
-            let numerator = cx.store_mut().add_nat(numerator);
-            let denominator = cx.store_mut().add_nat(part.denominator().clone());
-            Form::Part(numerator, denominator)
-        }
         FormValue::Cell(ty) => Form::Cell(quote_at(cx, depth, ty, mode, rec)?),
         FormValue::Frame(at) => Form::Frame(quote_at(cx, depth, at, mode, rec)?),
         FormValue::End(frame, access) => Form::End(

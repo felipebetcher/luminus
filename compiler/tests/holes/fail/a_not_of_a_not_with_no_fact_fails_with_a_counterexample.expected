@@ -1,0 +1,9 @@
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `Empty`, and these numbers satisfy every hypothesis
+ --> compiler/tests/holes/fail/a_not_of_a_not_with_no_fact_fails_with_a_counterexample/main.lus:7:5
+  |
+7 |     _   //~ ERROR LUS3001
+  |     ^
+  = goal: Empty
+  = hypotheses: proof
+  = counterexample: a = 4
+1 error

@@ -1,0 +1,9 @@
+// A call no rule of lang.md 3.1 reads is computed, and read when it gives a
+// call of a function the rules name: `double(a)`, whose body is `add(n, n)`,
+// is `add(a, a)`, and not an atom.
+
+double = function (n: Nat) -> Nat { add(n, n) };
+
+f = function (a: Nat, b: Nat, h: Eq(b, double(a))) -> Le(a, b) {
+    _
+};

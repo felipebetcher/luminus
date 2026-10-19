@@ -1,0 +1,3 @@
+hole compiler/tests/holes/ok/an_application_of_a_variable_of_copyable_types_splits/main.lus:5:5
+  goal Splits(F(n))
+  decided

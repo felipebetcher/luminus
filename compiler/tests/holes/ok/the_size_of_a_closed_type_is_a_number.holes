@@ -60,7 +60,7 @@ hole compiler/tests/holes/ok/the_size_of_a_closed_type_is_a_number/main.lus:53:1
   hypothesis fits: Eq(count, size((low: u8, high: u64)))
   decided
 hole compiler/tests/holes/ok/the_size_of_a_closed_type_is_a_number/main.lus:54:106
-  goal Le(48, mul(size(Shape), 2))
+  goal Le(48, 48)
   hypothesis some: Lt(0, count)
   decided
 hole compiler/tests/holes/ok/the_size_of_a_closed_type_is_a_number/main.lus:63:43

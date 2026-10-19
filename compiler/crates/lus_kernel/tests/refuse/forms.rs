@@ -213,6 +213,13 @@ pub struct Fm {
     /// content, part_sum(p, q))) -> (left: Access(at, content, p), right:
     /// Access(at, content, q))`.
     pub split_part: GlobalId,
+    /// `extern halve: tracked function (T: Type, at: Ref(T), content:
+    /// Content(T), access: Access(at, content)) -> (left: Access(at,
+    /// content, 1/2), right: Access(at, content, 1/2))`: `split_part` at two
+    /// halves, stated of the whole access, since `part_sum(1/2, 1/2)` is
+    /// `1` only by the definition of `memory.lus`, which the fixture does
+    /// not have.
+    pub halve: GlobalId,
     /// `Res = 1 type { Res }`: a resource of no size.
     pub res: GlobalId,
     /// `extern Heap: tracked Type`: a token with no part.
@@ -268,6 +275,7 @@ impl Fm {
             c,
             part_sum: unset,
             split_part: unset,
+            halve: unset,
             res: unset,
             heap_token: unset,
             stake: unset,
@@ -294,13 +302,7 @@ impl Fm {
         // 1.2): the table of kinds says so, as the checker's does.
         fm.kinds.insert(fm.c.u64, Kind::Erased);
         let part = E::Closed(fm.c.part_ty);
-        fm.part_sum = fm.declare(
-            "part_sum",
-            &[plain("p", part.clone()), plain("q", part.clone())],
-            part.clone(),
-            PiClass::Computed,
-        );
-        fm.c.b.signature.builtins_mut().part_sum = Some(fm.part_sum);
+        fm.part_sum = fm.c.part_sum;
 
         let sort = E::Closed(fm.c.b.sort());
         let summed = call(E::Global(fm.part_sum), &[v("p"), v("q")]);
@@ -321,6 +323,23 @@ impl Fm {
                 plain("access", taken),
             ],
             given,
+            PiClass::Tracked,
+        );
+
+        let sort = E::Closed(fm.c.b.sort());
+        let halves = tuple_ty(&[
+            ("#left", fm.access(v("T"), v("at"), v("content"), half())),
+            ("#right", fm.access(v("T"), v("at"), v("content"), half())),
+        ]);
+        fm.halve = fm.declare(
+            "halve",
+            &[
+                plain("T", sort),
+                plain("at", fm.ref_of(v("T"))),
+                plain("content", fm.content(v("T"))),
+                plain("access", fm.access(v("T"), v("at"), v("content"), whole())),
+            ],
+            halves,
             PiClass::Tracked,
         );
 
@@ -407,6 +426,7 @@ impl Fm {
             fm.c.forget,
             fm.c.thaw,
             fm.split_part,
+            fm.halve,
         ];
         for id in actions {
             fm.action(id);
@@ -1139,18 +1159,9 @@ pub fn local(how: Local) -> (Fm, GlobalId) {
         Local::EndedBelowWhole => {
             let a_half = fm.access(u.clone(), at.clone(), full.clone(), half());
             let halves = tuple_ty(&[("#left", a_half.clone()), ("#right", a_half)]);
-            let splits = fm.splits(u.clone(), None);
             let split = call(
-                E::Global(fm.split_part),
-                &[
-                    u.clone(),
-                    at.clone(),
-                    full.clone(),
-                    half(),
-                    half(),
-                    splits,
-                    of("r", 2),
-                ],
+                E::Global(fm.halve),
+                &[u.clone(), at.clone(), full.clone(), of("r", 2)],
             );
             bindings.push(("halves", halves, split));
             bindings.push(("kept", fm.unit(), sink(half(), of("halves", 1))));

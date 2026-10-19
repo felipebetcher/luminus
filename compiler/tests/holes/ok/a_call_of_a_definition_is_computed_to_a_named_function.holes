@@ -1,0 +1,4 @@
+hole compiler/tests/holes/ok/a_call_of_a_definition_is_computed_to_a_named_function/main.lus:8:5
+  goal Le(a, b)
+  hypothesis h: Eq(b, double(a))
+  decided

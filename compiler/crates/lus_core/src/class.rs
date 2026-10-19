@@ -224,14 +224,6 @@ pub fn class_of(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Class4, CoreE
     Ok(found.base)
 }
 
-/// What two sides of an equation of result indices give (`lang.md` 2.6).
-enum Split {
-    Clash,
-    Open,
-    Same,
-    Pairs(Vec<(Value, Value)>),
-}
-
 /// Whether the former `id` at the arguments `args`, under `locals`, needs a
 /// tag (`lang.md` 3.3): it has more than one constructor whose result types
 /// may unify.
@@ -1075,9 +1067,7 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// Whether a former at these arguments needs a tag: it has more than one
     /// constructor whose result types unify or may unify, with the
     /// parameters replaced by the arguments and the fields of each as
-    /// variables (`lang.md` 2.4 and 3.3). Two results are told apart here by
-    /// two constructors or two numbers that differ at one index; anything
-    /// else may unify, which is the side that keeps a tag.
+    /// variables (`lang.md` 2.4 and 3.3), asked as in 2.6.
     fn needs_tag(&mut self, id: TypeConId, args: &[Value], rec: u32) -> Result<bool, CoreError> {
         let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
         let ctors = decl.ctors.clone();
@@ -1092,12 +1082,11 @@ impl<'a, 'f> Walk<'a, 'f> {
         let mut results: Vec<Vec<Value>> = Vec::with_capacity(ctors.len());
         // The fields of each constructor are variables of their own, above
         // every variable the walk has opened.
-        let base = self.level().0;
-        let mut level = base;
+        let mut level = self.level().0;
         for ctor in ctors {
             let found = self.results_of(ctor, given, &mut level, rec)?;
             for other in &results {
-                if !self.apart(other, &found, base, rec)? {
+                if self.may_unify(other, &found, Lvl(level), rec)? {
                     return Ok(true);
                 }
             }
@@ -1128,131 +1117,145 @@ impl<'a, 'f> Walk<'a, 'f> {
         Ok(found)
     }
 
-    /// Whether two lists of result indices cannot unify, read as `lang.md`
-    /// 2.6 reads them: the equations in order, with the fields of both
-    /// constructors, the variables from `base` on, as the unknowns. A clash
-    /// makes them apart; an equation left open stops the reading, and counts
-    /// as "may unify".
-    fn apart(
+    /// Whether two lists of result indices unify or may unify, by the rules
+    /// of `lang.md` 2.6, left to right: a variable against a term that does
+    /// not mention it is solved, on either side; two applications of one
+    /// constructor give an equation for each field; two different
+    /// constructors, or a variable against a term that has it under a
+    /// constructor, do not unify; two terms that are equal are dropped. An
+    /// equation that no rule fits stops the unification, and that is "may
+    /// unify". The variables stand below `depth`.
+    ///
+    /// Equal is read on what the rules read, constructors, numbers and
+    /// variables: two other terms that only compute to one value are an
+    /// equation no rule fits, which keeps a tag.
+    fn may_unify(
         &self,
         left: &[Value],
         right: &[Value],
-        base: u32,
+        depth: Lvl,
         rec: u32,
     ) -> Result<bool, CoreError> {
-        let mut solved: BTreeMap<u32, Value> = BTreeMap::new();
-        let mut work: Vec<(Value, Value)> = left
-            .iter()
-            .cloned()
-            .zip(right.iter().cloned())
-            .rev()
-            .collect();
-        let mut steps = 0u32;
-        while let Some((one, other)) = work.pop() {
+        let mut made: BTreeMap<Lvl, Value> = BTreeMap::new();
+        let mut queue: std::collections::VecDeque<(Value, Value)> =
+            left.iter().cloned().zip(right.iter().cloned()).collect();
+        let mut steps = rec;
+        while let Some((one, other)) = queue.pop_front() {
+            if steps >= MAX_DEPTH {
+                return Err(CoreError::TooDeep);
+            }
             steps = steps.saturating_add(1);
-            if steps > MAX_DEPTH {
-                return Ok(false);
+            let one = self.put_in(&one, &made, steps)?;
+            let other = self.put_in(&other, &made, steps)?;
+            if self.equal(&one, &other, steps)? {
+                continue;
             }
-            let one = self.solved(&solved, one, rec)?;
-            let other = self.solved(&solved, other, rec)?;
-            let unknown = |value: &Value| match value {
-                Value::Rigid(Head::Var(level), spine) if spine.is_empty() && level.0 >= base => {
-                    Some(level.0)
+            let (level, against) = match (variable(&one), variable(&other)) {
+                (Some(level), _) => (level, other),
+                (None, Some(level)) => (level, one),
+                (None, None) => {
+                    if let (Value::Nat(_), Value::Nat(_)) = (&one, &other) {
+                        return Ok(false);
+                    }
+                    let (Some(one), Some(other)) = (
+                        crate::index_unify::as_constructor(self.cx, &one),
+                        crate::index_unify::as_constructor(self.cx, &other),
+                    ) else {
+                        return Ok(true);
+                    };
+                    if one.ctor != other.ctor {
+                        return Ok(false);
+                    }
+                    if one.fields.len() != other.fields.len() {
+                        return Ok(true);
+                    }
+                    for pair in one.fields.into_iter().zip(other.fields).rev() {
+                        queue.push_front(pair);
+                    }
+                    continue;
                 }
-                _ => None,
             };
-            match (unknown(&one), unknown(&other)) {
-                (Some(a), Some(b)) if a == b => continue,
-                (Some(a), _) => {
-                    solved.insert(a, other);
-                    continue;
-                }
-                (_, Some(b)) => {
-                    solved.insert(b, one);
-                    continue;
-                }
-                _ => {}
+            // Two variables: the one bound later takes the definition.
+            if let Some(theirs) = variable(&against) {
+                match level.0 >= theirs.0 {
+                    true => made.insert(level, against),
+                    false => made.insert(theirs, Value::var(level)),
+                };
+                continue;
             }
-            match self.split(&one, &other)? {
-                Split::Clash => return Ok(true),
-                Split::Open => return Ok(false),
-                Split::Same => {}
-                Split::Pairs(pairs) => work.extend(pairs.into_iter().rev()),
+            match crate::index_unify::occurs(self.cx, level, depth, &against, true, steps)? {
+                crate::index_unify::Occurs::Absent => {
+                    made.insert(level, against);
+                }
+                crate::index_unify::Occurs::UnderCtor => return Ok(false),
+                crate::index_unify::Occurs::Elsewhere => return Ok(true),
             }
         }
-        Ok(false)
+        Ok(true)
     }
 
-    /// A value forced, and read through the unknowns already solved at its
-    /// head.
-    fn solved(
+    /// A value with the definitions a unification made put in, through the
+    /// constructors that hold them.
+    fn put_in(
         &self,
-        solved: &BTreeMap<u32, Value>,
-        value: Value,
+        value: &Value,
+        made: &BTreeMap<Lvl, Value>,
         rec: u32,
     ) -> Result<Value, CoreError> {
-        let mut value = force_at(self.cx, value, rec)?;
-        for _ in 0..MAX_DEPTH {
-            let Value::Rigid(Head::Var(level), spine) = &value else {
-                break;
-            };
-            let Some(bound) = spine.is_empty().then(|| solved.get(&level.0)).flatten() else {
-                break;
-            };
-            value = force_at(self.cx, bound.clone(), rec)?;
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
         }
-        Ok(value)
+        let next = rec.saturating_add(1);
+        match force_at(self.cx, value.clone(), next)? {
+            Value::Rigid(Head::Var(level), spine) if spine.is_empty() => match made.get(&level) {
+                Some(defined) => self.put_in(defined, made, next),
+                None => Ok(Value::var(level)),
+            },
+            Value::Ctor(id, args) => {
+                let mut held = Vec::with_capacity(args.len());
+                for arg in args.iter() {
+                    held.push(self.put_in(arg, made, next)?);
+                }
+                Ok(Value::Ctor(id, held.into()))
+            }
+            other => Ok(other),
+        }
     }
 
-    /// What two forced sides give when neither is an unknown: two
-    /// constructors that differ, or two closed numbers, clash; one
-    /// constructor gives the equations of its fields; anything else is
-    /// left open. A closed number is read as its constructors (`lang.md`
-    /// 2.11).
-    fn split(&self, left: &Value, right: &Value) -> Result<Split, CoreError> {
-        let builtins = self.cx.signature().builtins();
-        Ok(match (left, right) {
-            (Value::Ctor(one, held), Value::Ctor(other, given)) => {
-                if one != other {
-                    return Ok(Split::Clash);
-                }
-                Split::Pairs(held.iter().cloned().zip(given.iter().cloned()).collect())
+    /// Whether two values are one by what the rules of `lang.md` 2.6 read: the
+    /// same variable, the same number, or one constructor over fields that
+    /// are. A closed number is read as its constructors (`lang.md` 2.11).
+    fn equal(&self, left: &Value, right: &Value, rec: u32) -> Result<bool, CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        match (left, right) {
+            (Value::Nat(one), Value::Nat(other)) => Ok(one == other),
+            (Value::Integer(ty, one), Value::Integer(same, other)) => {
+                Ok(ty == same && one == other)
             }
-            (Value::Nat(one), Value::Nat(other)) => match one == other {
-                true => Split::Same,
-                false => Split::Clash,
-            },
-            (Value::Integer(ty, one), Value::Integer(same, other)) if ty == same => {
-                match one == other {
-                    true => Split::Same,
-                    false => Split::Clash,
-                }
+            _ if variable(left).is_some() || variable(right).is_some() => {
+                Ok(variable(left).is_some() && variable(left) == variable(right))
             }
-            (Value::Nat(number), Value::Ctor(ctor, held))
-            | (Value::Ctor(ctor, held), Value::Nat(number)) => {
-                let zero = BigUint::from(0u32);
-                if builtins.zero == Some(*ctor) {
-                    return Ok(match *number == zero {
-                        true => Split::Same,
-                        false => Split::Clash,
-                    });
+            _ => {
+                let (Some(one), Some(other)) = (
+                    crate::index_unify::as_constructor(self.cx, left),
+                    crate::index_unify::as_constructor(self.cx, right),
+                ) else {
+                    return Ok(false);
+                };
+                if one.ctor != other.ctor || one.fields.len() != other.fields.len() {
+                    return Ok(false);
                 }
-                if builtins.succ != Some(*ctor) {
-                    return Ok(Split::Open);
-                }
-                if *number == zero {
-                    return Ok(Split::Clash);
-                }
-                match held.last() {
-                    Some(pred) => {
-                        let less = Value::Nat(number - BigUint::from(1u32));
-                        Split::Pairs(vec![(less, pred.clone())])
+                for (one, other) in one.fields.iter().zip(&other.fields) {
+                    if !self.equal(one, other, next)? {
+                        return Ok(false);
                     }
-                    None => Split::Open,
                 }
+                Ok(true)
             }
-            _ => Split::Open,
-        })
+        }
     }
 
     /// A formula at the arguments it is applied to. An argument that is not
@@ -1766,6 +1769,15 @@ fn does_not_reduce(forced: &Value) -> bool {
 /// A length as a `u32`. A telescope never holds more than that.
 fn count(length: usize) -> u32 {
     u32::try_from(length).unwrap_or(u32::MAX)
+}
+
+/// The level of a variable with nothing applied to it, the one form the rules
+/// of `lang.md` 2.6 solve.
+fn variable(value: &Value) -> Option<Lvl> {
+    match value {
+        Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Some(*level),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

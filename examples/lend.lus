@@ -1,0 +1,47 @@
+// lend.lus
+// One element of a Vec, lent in place and taken back.
+//
+// `vec.lend` gives the address of an element and the access to it, and takes
+// the access to the Vec. While the element is lent nothing else reads the
+// Vec, pushes to it or frees it. The access to the Vec comes back through a
+// Trade, which takes the access to the element with what it held, and which
+// `trade.use` ends (lang.md 4.9). The Trade is bounded by the depth of the
+// element type, so an element of any type is lent.
+//
+// The Vec starts empty, so `grow` makes room before the push, and `.No` is
+// the case where there is no memory for it. `free` takes an empty Vec, so
+// `clear` comes before it.
+
+(Host, puts, open_heap, close_heap) = std.effects;
+vec = std.vec;
+trade = std.trade;
+
+main = function (host: Host) -> (host) {
+    open_heap();
+    .Some(value = numbers) = vec.new(cap = 16, T = u64).made else {
+        .None {
+            puts(text = "out of memory");
+            close_heap();
+        }
+    };
+    .Yes = vec.grow(vector = numbers.ref).room else {
+        .No {
+            puts(text = "out of memory");
+            vec.free(vector = numbers);
+            close_heap();
+        }
+    };
+    vec.push(vector = numbers.ref, item = 7);
+    // The access to `numbers` goes, and the access to the element comes.
+    (element) = vec.lend(vector = numbers.ref, index = 0);
+    first = element.deref;
+    // The access to the element goes, and the access to `numbers` is back.
+    trade.use();
+    match first == 7 {
+        .Yes { puts(text = "the first element is 7"); }
+        .No { puts(text = "the first element is wrong"); }
+    };
+    vec.clear(vector = numbers.ref);
+    vec.free(vector = numbers);
+    close_heap();
+};

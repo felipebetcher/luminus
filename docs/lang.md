@@ -44,8 +44,8 @@ memory and of proof that are built into it:
   (2.10);
 - the two sorts of decided arithmetic, with the checker of their
   certificates (3.1);
-- `Valid`, `depth`, `Splits` and `Objective`, judgments on a type (3.5,
-  3.6, 3.7, 3.8).
+- `Valid`, `depth`, `Splits`, `Objective` and `NoMask`, judgments on a
+  type (3.5, 3.6, 3.7, 3.8, 4.8).
 
 Everything else about memory is an `extern`. What is trusted of bytes is
 `layout` of the prelude, the layout of a type as data, which the checker
@@ -731,8 +731,7 @@ arguments (rule 6 of 1.3).
 A declared `tracked function` is not in the program that runs. It produces
 nothing, is never a symbol, and is never an instruction. A call of it is
 nothing at runtime: its arguments are counted, tokens move, and no
-instruction is emitted. `open_heap` takes the `Host` and gives it back with
-a `Heap` this way (section 4.2). It is how the library states what it
+instruction is emitted. `leak` takes an `Alloc` this way (section 4.2). It is how the library states what it
 assumes of tokens.
 
 A declared erased function is a lemma or a specification function: `nat`,
@@ -744,8 +743,8 @@ position that runs, it is an error (LUS4002). In an erased position it is
 allowed.
 
 **Declared types.** A declared type or former writes its class in the place
-of `Type` (rule 2 of 1.3): `extern Byte: * Type`, `extern Heap: tracked
-Type`, `extern Region: 0 Type`, `extern Ref: function (T: Type) -> * Type`.
+of `Type` (rule 2 of 1.3): `extern Byte: * Type`, `extern Host: tracked
+Type`, `extern Exposed: function (at: u64) -> 0 Type`, `extern Ref: function (T: Type) -> * Type`.
 Bare `Type` in a declaration is the error "declare the class" (LUS2017). The
 class says what the type is:
 
@@ -753,8 +752,8 @@ class says what the type is:
 |---|---|---|
 | `* Type` | a layout of the backend's table, copied | `Integer(sign, width)`, `Ref(T)`, `Byte` |
 | `1 Type` | a layout of the backend's table, used once at most | `Array(T, n)`, which has the class of `T` (section 2.10): `Array(u64, 8)` is `*` |
-| `tracked Type` | a token: no bytes, used once | `Heap`, `Host`, `Access`, `Alloc` |
-| `0 Type` | no bytes, and not counted | `Region`, `Part`, `Frozen` |
+| `tracked Type` | a token: no bytes, used once | `Host`, `Access`, `Alloc` |
+| `0 Type` | no bytes, and not counted | `Frozen`, `Exposed` |
 
 A declared `* Type` or `1 Type` has to be in the backend's table, or it is
 an error at the declaration (LUS6009). A `tracked Type` and a `0 Type` never
@@ -1431,7 +1430,7 @@ as two lambdas are (section 2.3).
 emits no code:
 
 ```
-pub extern open_heap: tracked function (host: Host) -> (host, heap: Heap);
+pub extern leak: tracked function (T: Type, at: Ref(T), by: Region, part: Part, alloc: Alloc(at, by, part));
 ```
 
 A call of it uses the tokens it takes and brings the ones it gives into
@@ -1955,7 +1954,8 @@ first counting more, are a fuel over pairs:
 `fuel = wf_lex(wf_nat, wf_nat, pair = (first = a, second = b))`, with
 `pair` by name since it occurs in the result. A call owes `Lex`, which is
 "`a` goes down, or `a` stays and `b` goes down", and a hole decides it as
-that. `wf_lex` in the prelude proves that pairs are accessible when both
+that: it is the constructor of the case that holds, `.LexFirst(_)` or
+`.LexSecond(_, _)`, with a decided hole for each field. `wf_lex` in the prelude proves that pairs are accessible when both
 parts are. More measures nest, a pair in the place of one.
 
 A written fuel on a `function` is a parameter with a default, so a call
@@ -2210,7 +2210,6 @@ the value they give has no byte that nothing defined.
 **`Access`.** The right to use a cell is a token:
 
 ```
-pub extern Part:   0 Type;
 pub extern Access: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1) -> tracked Type;
 ```
 
@@ -2913,20 +2912,37 @@ lays out every type by its own code. Where it compiles a type whose
 `layout` computes, it compares the two, and refuses to build on a
 difference (section 5).
 
-**Parts.** `Part` is the positive rationals, a declared type of class `0`.
+**Parts.** `Part` is the positive rationals, a type of class `0` of
+`memory.lus` that is data: the continued fraction of the rational, so that each
+rational has one spelling and two equal parts are one value.
+
+```
+pub Above = 0 type { Last(n: Nat), More(n: Nat, rest: Self) };
+pub Part = 0 type { Whole(n: Nat), Frac(whole: Nat, rest: Above) };
+```
+
+`.Whole(n)` is `n + 1`, and `.Frac(w, rest)` is `w + 1/rest`. An `Above` is a
+rational above 1: `.Last(n)` is `n + 2`, and `.More(n, rest)` is `n + 1 +
+1/rest`. Every value of these types is a positive rational, and no two values
+are the same rational. The constructors are not exported.
+
 Where a `Part` is expected, `1` and `m/n` with two numbers that are not zero
-are its literals. `m/n` there is one literal and no operator, so it stands in a
-type: `Access(at, value, 1/2)`. Its functions and its orders are in
-`memory.lus`:
+are its literals, and the checker writes each as its spelling: `1/2` is
+`.Frac(0, .Last(0))`, and `2/4` is the same value. `m/n` there is one literal
+and no operator, so it stands in a type: `Access(at, value, 1/2)`. Its
+functions and its orders are definitions of `memory.lus`, over the numerator
+`part_top(p)` and the denominator `part_bottom(p)` in lowest terms, with
+`part_fraction(top, bottom)` the part of a fraction:
 
 | | |
 |---|---|
 | `part_sum(p, q)` | the sum of two parts |
 | `part_half(p)` | the half of a part |
 | `part_of(outer, inner)` | their product: the part `inner` of a token held inside a content whose access has part `outer` |
-| `PartLe(p, q)`, `PartLt(p, q)` | the orders, of class `0` |
+| `PartLe(p, q)`, `PartLt(p, q)` | the orders, of class `0`, by cross products |
 
-An equation and an order between parts are decided by 3.1. The part of an
+So two parts written alike compute to one value: `part_sum(1/2, 1/2)` is `1` by
+conversion. An equation and an order between parts are decided by 3.1. The part of an
 access says what it gives: any part reads, and part 1 writes, moves out and
 ends the cell. What a request takes of the parts in scope, how parts are split
 and joined, and what the checker knows of the parts it holds are in section
@@ -4209,10 +4225,10 @@ what it reads and nothing else of the scope.
   ends names. The checker decides the goal under every hypothesis in scope,
   keeps those the certificate names, reads the problem again from them alone
   and holds the certificate of that reading. Evidence of more than one
-  certificate, of a `Lex` (section 2.8) or of a depth (3.6), holds the
-  hypotheses that any of them names, and each certificate is of its goal
-  under that whole list. A judgment that is read off a type, 3.3, 3.5, 3.7
-  and 3.8, holds the facts of its own form that are in scope.
+  certificate, or of a depth (3.6), holds the hypotheses that any of them
+  names, and each certificate is of its goal under that whole list. A
+  judgment that is read off a type, 3.5, 3.7, 3.8 and `NoMask` of 4.8,
+  holds the facts of its own form that are in scope.
 - **The evidence** is a certificate of 3.1, one of the readings of a type
   named above, or a term: a proof written with the lemmas of the library
   over the goal's own terms, and computation where the data is closed.
@@ -4252,12 +4268,17 @@ So is the same over `Int`, with its orders, and over `Part`: `Eq(p, q)`,
 to `Empty`, as any goal of function type is (section 3): `P` is a hypothesis,
 read where 3.1 reads its form and left unread where it does not, as any
 hypothesis in scope is, and the goal is `Empty` (below, "Numbering"). A `Lex`
-over these (section 2.8) is decided as its two cases. `Full(content)` is
+over these (section 2.8) is decided as its two cases, and its proof is a term:
+`.LexFirst` with the decided hole of the first measure going down, or
+`.LexSecond` with the decided holes of the first measure staying and of the
+second going down. Each hole holds its own hypotheses, and the constructor
+is checked as any term is. `Full(content)` is
 decided by the steps of the contents (below).
 
 A proposition is read by its head as written, before it is computed.
-`IntLe(x, y)` and `IntLt(x, y)` have a body in the prelude, and it is not
-unfolded: each is a goal form where its call stands. Only when the head as
+`IntLe(x, y)` and `IntLt(x, y)` have a body in the prelude, and `PartLe(p, q)`
+and `PartLt(p, q)` one in `memory.lus`, and it is not unfolded: each is a goal
+form where its call stands. Only when the head as
 written is no goal form is the proposition computed, and the result read if
 its head is one.
 
@@ -4329,9 +4350,10 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   problem. A `size(Array(T, n))` that computes to no number is one unknown
   `s`, and two guarded facts say that it is above zero exactly when `n` and
   `size(T)` are (below, "The problem"). A `size(Array(T, n))` that is met
-  twice is one unknown, and its facts are stated once. Of `Part`, the
-  literals, `part_sum`, `part_half`, and `part_of` with a literal on one side
-  are interpreted. A `part_of` of two parts that are not literals is one
+  twice is one unknown, and its facts are stated once. Of `Part`, a term that
+  computes to a spelling over closed numbers is the fraction it spells, and
+  `part_sum`, `part_half`, and `part_of` with a literal on one side are
+  interpreted where their call stands, before they unfold. A `part_of` of two parts that are not literals is one
   unknown. Any other term of type `Part` is an atom, as the part of a token
   that differs by case is (section 4.6). A fact over parts is
   multiplied by the least common multiple of its denominators before it is
@@ -5442,12 +5464,13 @@ It is what a split by part asks (section 4.6), so an access of a part below 1
 never holds a token with no part, at any depth. A hole of that type is decided
 by looking at `T`:
 
-- an `Alloc`, a `Stake`, a `Device` and a `Seen` have a part: each splits;
+- an `Alloc`, a `Stake`, a `Device`, a `Seen` and a `Shell` have a part:
+  each splits. A `Shell` holds the erased fields and the padding of a record,
+  and no token;
 - an `Access` to a cell of `U` has a part, and its content is split with it:
   it splits when `U` does;
 - any other declared type of class `tracked` has no part and does not split: a
-  `Heap`, a `Host`, a `Prophecy`, an `Own`, a `Trade`, a `Cell`, a `SeqCell`,
-  a `Turn`;
+  `Host`, a `Prophecy`, an `Own`, a `Trade`, a `Cell`, a `SeqCell`, a `Turn`;
 - a declared type of class `*`, `1` or `0` holds no token and splits. An
   `Array(T, n)` splits when `T` does;
 - a `type` and a tuple type split when the type of every field of every
@@ -5490,10 +5513,10 @@ class `*`, and its `.Yes` holds a fact of one thread.
   `Above` are not: each says what its thread has seen;
 - a `Pending`, a `Released`, an `Acquires` and a `Releases` are not: each is of
   one thread;
-- any other declared type of class `tracked` is not objective: a `Heap`, a
-  `Host`, a `Device`, a `Trade`;
-- any other declared type of class `0` or `*` is objective: a `ViewLe`, a
-  `PartLe`, an `Exposed`, an integer type, a `Ref`. It is a fact of no thread,
+- any other declared type of class `tracked` is not objective: a `Host`, a
+  `Device`, a `Trade`;
+- any other declared type of class `0` or `*` is objective: an `Exposed`, an
+  integer type, a `Ref`. It is a fact of no thread,
   or bytes;
 - a declared type of class `1` is objective when this list says so. A
   `Thread(R)` is: `join` is where its result becomes the joiner's. An
@@ -5526,10 +5549,10 @@ content holds an `Access`: put it under `At`".
 
 ### 4.1 Private constructors
 
-`Vec`, `Stack` and `Thread(R)` are resources, and `Heap`, `Host`, `Access`
-and `Alloc` are tokens. Two things make either. Its type is used once: it is
+`Vec`, `Stack` and `Thread(R)` are resources, and `Host`, `Access` and
+`Alloc` are tokens. Two things make either. Its type is used once: it is
 of class `1`, in the program, or of class `tracked`, a token (section 1.1).
-It is so by declaration (`Thread`, `Heap`, `Host`, `Access`) or by a field
+It is so by declaration (`Thread`, `Host`, `Access`) or by a field
 (`Vec` holds the access and the `Alloc` of its buffer, and `Stack` the
 tokens of its nodes). And no constructor is reachable: either the type is
 declared with `extern` and has no constructors, or its constructor is not
@@ -5581,8 +5604,8 @@ pub extern puts: function (host: Host, text: Ref(Str), bytes: 0 Str, part: Part,
 
 pub extern exit: function (host: Host, status: u64) -> (host);
 
-pub extern open_heap: tracked function (host: Host) -> (host, heap: Heap);
-pub extern close_heap: tracked function (host: Host, heap: Heap) -> (host);
+pub open_heap = tracked function (host: Host) -> (host, heap: Heap) { (heap = .Heap) };
+pub close_heap = tracked function (host: Host, heap: Heap) -> (host) { .Heap = heap; };
 ```
 
 A call names `text` or `status` and nothing else: `puts(text = "hello");`.
@@ -5611,9 +5634,11 @@ each turn has nowhere to go, and owes nothing. `match abort(status = 1) { }`
 ends a path, and agrees with any usage and with any tokens (section 2.6).
 
 **`Heap`.** `Heap` is the state of `malloc`, the allocator of the library
-(section 4.7). It is a token with no index, declared in `memory.lus`.
-`open_heap` gives one for the `Host`, and `close_heap` takes one back. Both
-are tracked functions, so neither is code: `open_heap();` puts a `Heap` in
+(section 4.7). It is a token with no index, data of `memory.lus`, `pub Heap =
+tracked type { pub Heap };`. It says nothing of memory, so one made from
+nothing proves nothing, and its constructor is exported. `open_heap` gives
+one for the `Host`, and `close_heap` takes one back. Both are tracked
+functions with a body, so neither is code: `open_heap();` puts a `Heap` in
 scope, with no name. Allocating and freeing take the `Heap` and give it
 back, so a data-structure library depends on `Heap` and not on the `Host`.
 The state of another allocator comes from what it is built on.
@@ -5625,15 +5650,17 @@ one gives a value that its caller uses once, whatever the function took.
 **`Alloc`.** The right to free is a token apart from the access:
 
 ```
-pub extern Region: 0 Type;
-pub extern heap: Region;
+pub Region = 0 type { Malloc, Libc };
+pub heap: Region = .Malloc;
+pub libc: Region = .Libc;
 pub extern Alloc: function (T: Type, at: Ref(T), by: Region = heap, part: Part = 1) -> tracked Type;
 ```
 
 `Alloc(at, by, part)` is the right to free the allocation at `at`. `by` is
-the identity of who gave the memory, a `Region`: an erased value that nobody
-builds, so two allocators never have the same one. `heap` is that of
-`malloc`. An `Alloc` has a part, as an access has. `Alloc(at)` is the whole
+the identity of who gave the memory, a `Region`: erased data whose
+constructors are not exported, so a program builds none, and an allocator of
+a program declares its own as a constant: two allocators never have the
+same one. `heap` is that of `malloc`, and `libc` that of C's `free`. An `Alloc` has a part, as an access has. `Alloc(at)` is the whole
 one, of `heap`, and only the whole one frees. So a value that holds an
 `Alloc` is cut below 1 as one that holds an access is (section 2.10), and
 what is shared is not freed until its parts are joined.
@@ -5881,6 +5908,13 @@ pub extern join: function (R: Type, thread: Thread(R)) -> R;
   is at the address that the caller wrote: after `.Refl = same;` an access
   in `back` is the access that went in, and the program goes on with it.
   `halves.lus` sums both halves of its array in `main` there.
+- `start` of `threads.lus` is a definition over `spawn`: where no thread
+  could be made it runs `run` on the state that came back, on the thread
+  that asked, with that thread's identity, `Host` and `RootMask`, and casts
+  its result along `same`. It gives a `Running(R(state))`, `.Started` with
+  the handle or `.Done` with the result, and `finish` joins the one or gives
+  the other. So the work is done either way: `mutex_counter.lus`,
+  `flag.lus` and `arc_shared.lus` go on there.
 - The thread has a `Host` and a `RootMask` of its own (section 4.8), which
   `run` takes and gives back. They end with the thread. A thread that
   allocates opens its own `Heap` from its `Host`. There is one `malloc`
@@ -5942,8 +5976,8 @@ access to `data` is not whole at its `}` (LUS4019).
 comes from two functions of `memory.lus` that the checker runs:
 
 ```
-pub extern checker_heap: function () -> const Heap;
-pub extern close_checker_heap: function (heap: Heap) -> const Unit;
+pub checker_heap = function () -> const Heap { .Heap };
+pub close_checker_heap = function (heap: Heap) -> const Unit { .Heap = heap; .Unit };
 ```
 
 `checker_heap` gives the state of the checker's `malloc`, and
@@ -7074,13 +7108,22 @@ where the four stand, and the `Give` and the `Get` of a `Trade`, which are
 the binder and the result of its step.
 
 What is stored may be of a type variable, which the walk does not read. So
-the rule is a judgment too: `NoMask(S)` says that `S` mentions no `Mask`,
-`RootMask`, `Above` or `Opened`. It is a goal form, decided by looking at the
-type with the walk of "mentions", as `Splits` and `Objective` are (sections
-3.7 and 3.8). `spawn` owes it of its state, `invariant.create` of its
-content, and `trade.make` of its kept part. On a type variable it is not
-decided, so generic code takes the fact as a parameter, `plain: NoMask(S)`,
-and a call decides it at its `S`. When it fails the error is LUS4025.
+the rule is a judgment too: `NoMask(S)` of the prelude says that `S`
+mentions no `Mask`, `RootMask`, `Above` or `Opened`.
+
+```
+pub extern NoMask: function (S: Type) -> 0 Type;
+```
+
+It is a goal form, decided by looking at the type with the walk of
+"mentions", as `Splits` and `Objective` are (sections 3.7 and 3.8): every
+field counts, the erased ones too. `spawn` owes it of its state,
+`invariant.create` of its content, and `trade.make` of its kept part. On a
+type variable, an application of a variable and a call of a definition that
+does not reduce it is not decided by looking: a hole reads the facts
+`NoMask(X)` in scope for them, so generic code takes the fact as a
+parameter, `plain: NoMask(S)`, and a call decides it at its `S`. When it
+fails the error is LUS4025.
 A thread has one `RootMask`. That of the first thread,
 `RootMask(invariant.first)`, is in scope in `main` from its first statement,
 with no name, as the access to a cell of static memory is, and `main` may
@@ -7233,8 +7276,8 @@ pub Law = 0 type (S: 0 Type) {
     ),
 };
 
-pub Fits = 0 type (S: 0 Type, law: Law(S), piece: S) {
-    pub Fits(rest: S, holds: law.Inv(law.join(piece, rest))),
+pub Admits = 0 type (S: 0 Type, law: Law(S), piece: S) {
+    pub Admits(rest: S, holds: law.Inv(law.join(piece, rest))),
 };
 
 pub Token = function (S: 0 Type, law: Law(S), name: Name, piece: S) -> tracked Type {
@@ -7247,14 +7290,14 @@ pub Token = function (S: 0 Type, law: Law(S), name: Name, piece: S) -> tracked T
   the transitions, each from a piece to a piece, and `keeps` says that a
   transition keeps the invariant, whatever the other pieces are. `plain` says
   that a piece does not depend on what a thread has seen.
-- `Fits(law, piece)` says that a piece is valid: some rest completes it to a
+- `Admits(law, piece)` says that a piece is valid: some rest completes it to a
   state that the invariant holds of.
 - `algebra(law)` is the algebra of a `Law`, a definition. Its join is that of
-  the pieces, its `Valid` is `Fits`, and the core of every piece is `empty`.
+  the pieces, its `Valid` is `Admits`, and the core of every piece is `empty`.
   Its laws are proved, so a `Law` adds nothing to what is assumed.
 - `Token(law, name, piece)` is the `Own` of that algebra: a token that changes
   only as the transitions allow. It is cut and joined by `cut` and `join`,
-  `valid` gives its `Fits`, and `forget` ends it.
+  `valid` gives its `Admits`, and `forget` ends it.
 - `start(law, state, holds)` makes a new state machine from a whole state that
   the invariant holds of, and gives its name with the `Token` of the whole
   state.
@@ -7267,8 +7310,9 @@ pub Token = function (S: 0 Type, law: Law(S), name: Name, piece: S) -> tracked T
   three constructors: `.Free`, `.Held(value)`, and `.Clash`, which two pieces
   that both hold it join to, and which the invariant of the machine refuses.
   `variable_join` is its join, and `variable_assoc` and `variable_comm` are
-  proved. A counter is a number whose join adds. The count of handles of
-  `arc.lus` is a `Law` of two fields, a variable and a counter.
+  proved. A counter is a `Nat` whose join is `add`: `counter_assoc` and
+  `counter_comm` are its laws, proved. The count of handles of `arc.lus` is
+  a `Law` of two fields, a variable and a counter.
 
 **Prophecies.** `prophecy.lus` declares a token for a value that the program
 has not read yet:
@@ -7395,12 +7439,15 @@ pub lend = function (
     access: Access(vector, held),
     index: u64,
     in_bounds: Lt(nat(index), length(held.items)),
-    flat: Lt(depth(T), 1),
 ) -> (
     element: Ref(T),
     same: Eq(element, at_cell(held.buf, nat(index))),
     piece: Access(element, nth(held.items, nat(index), in_bounds)),
-    back: Trade(Access(element, nth(held.items, nat(index), in_bounds)), Access(vector, held)),
+    back: Trade(
+        Access(element, nth(held.items, nat(index), in_bounds)),
+        Access(vector, held),
+        depth(T),
+    ),
 ) { ... };
 
 (element) = vec.lend(vector = numbers.ref, index = 0);   // the access to `numbers` goes; `piece` and `back` are in scope
@@ -7408,9 +7455,10 @@ first = element.deref;
 trade.use();                                             // `back` and `piece` go, and the access to `numbers` is back
 ```
 
-`flat` says that `T` reaches no `Mask`: the kept part holds cells of `T`, and
-`make` owes its depth (section 3.6). A call writes nothing for it, and it is
-decided at the `T` of the call.
+The kept part holds cells of `T`, so it reaches what `T` reaches, and the
+bound of `back` is `depth(T)`. `make` owes that depth (section 3.6), and it is
+decided in the body of `lend` for every `T`. So an element of any depth is
+lent, and the `Trade` shows that depth in its type.
 
 What `back` keeps is the access to the `Vec`, cut: the cells of its three
 fields and its shell, the block before the element and the block after it,
@@ -7481,14 +7529,22 @@ that a write at that order releases. `Bool` of the prelude is `.Yes` or
 **Views.** A **view** is a set of writes. What a thread **has seen** is a
 view, and it only grows. A token that is not objective (section 3.8) is true
 of what its thread has seen: an access says what its cell holds for a thread
-that has seen the writes to it. `atomic.lus` declares the views and what is
-said with them:
+that has seen the writes to it. A view is data: the finite map from a
+location to the time of the last write seen there, written as a list of
+stamps, where a location no stamp names is at time 0 and the later of two
+stamps of one location counts. `atomic.lus` defines the views and declares
+what is said with them:
 
 ```
-pub extern View: 0 Type;
-pub extern none: View;
-pub extern join: function (a: View, b: View) -> View;
-pub extern ViewLe: function (a: View, b: View) -> 0 Type;
+pub Stamp = 0 type { Stamp(at: Nat, time: Nat) };
+pub View = 0 type { View(stamps: List(Stamp)) };
+pub time_at = function (v: View, at: Nat) -> Nat { .. };
+pub none: View = .View(.Nil);
+pub join = function (a: View, b: View) -> View { .View(append(a.stamps, b.stamps)) };
+pub ViewLe = 0 type (a: View, b: View) {
+    pub ViewLe(at_each: function (at: Nat) -> Le(time_at(a, at), time_at(b, at))),
+};
+
 pub extern In: function (v: View) -> 0 Type;
 pub extern Acquires: function (v: View, thread: ThreadId) -> 0 Type;
 pub extern Releases: function (v: View, thread: ThreadId) -> 0 Type;
@@ -7507,12 +7563,16 @@ pub extern Released: function (P: tracked Type, thread: ThreadId) -> tracked Typ
 | `Acquires(v, thread)` | a fact: the thread will have seen `v` once it acquires |
 | `Releases(v, thread)` | a fact: the thread has released `v` |
 
-Their moves are tracked functions, and facts:
+The constructors of `Stamp` and `View` are not exported: a view comes from
+`none`, `join`, a write, or a move of `atomic.lus`. `ViewLe` is a type of its
+own over the order at each location, so a call given one finds its two views
+by unification. Its two laws are proved, and the other moves are tracked
+functions, and facts:
 
 ```
-pub extern le_refl: tracked function (a: View) -> (le: ViewLe(a, a));
-pub extern le_trans: tracked function (a: View, b: View, c: View, left: ViewLe(a, b), right: ViewLe(b, c))
-    -> (le: ViewLe(a, c));
+pub le_refl = tracked function (a: View) -> (le: ViewLe(a, a)) { .. };
+pub le_trans = tracked function (a: View, b: View, c: View, left: ViewLe(a, b), right: ViewLe(b, c))
+    -> (le: ViewLe(a, c)) { .. };
 pub extern in_none: tracked function () -> (saw: In(none));
 pub extern in_mono: tracked function (a: View, b: View, le: ViewLe(a, b), saw: In(b)) -> (saw: In(a));
 pub extern in_join: tracked function (a: View, b: View, left: In(a), right: In(b)) -> (saw: In(join(a, b)));
@@ -7631,8 +7691,8 @@ of a `u64`, and gives it back:
 ```
 pub Phase = 0 type { pub Open, pub Held, pub Final };
 
-pub extern Write: 0 Type;
-pub extern view: function (w: Write) -> View;
+pub Write = 0 type { Write(stamp: Stamp, seen: View) };
+pub view = function (w: Write) -> View { w.seen };
 
 pub extern Cell: function (at: Ref(u64), id: Name, rule: function (value: u64) -> Phase,
                            value: u64, w: Write) -> tracked Type;
@@ -8533,19 +8593,19 @@ a program named like one of them, `app.memory`, is not the library: its
 
 | File | Contents |
 |---|---|
-| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`; `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `AllFull`, `OnSide`, `OnSome`, `FilledRep`, `Full`, `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the eleven lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `update_same` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop` and `filled_update`. Every lemma has its proof. `std.prelude`, always in scope |
-| `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `nat_bound`, `int_bound_low` and `int_bound_high`, and `nat_inj` and `int_inj`; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift` and `ShiftedRight`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap` (section 2.11). `std.machine`, always in scope |
-| `memory.lus` | `Ref`; `Part`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write`, `set` and their forms at an index, `read_at`, `move_out_at`, `write_at`, `set_at`; `array_len`, `size`, `align`, `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
+| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`; `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `AllFull`, `OnSide`, `OnSome`, `FilledRep`, `Full`, `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the eleven lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `update_same` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop` and `filled_update`. Every lemma has its proof. `std.prelude`, always in scope |
+| `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `nat_bound`, `int_bound_low` and `int_bound_high`, and `nat_inj` and `int_inj`, with `integer_inj`, the same at either sign, and `nonneg_inj`, both proved; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift` and `ShiftedRight`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap` (section 2.11). `std.machine`, always in scope |
+| `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write`, `set` and their forms at an index, `read_at`, `move_out_at`, `write_at`, `set_at`; `array_len`, `size`, `align`, `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Host`, `Str`, `puts`, `exit`, `abort`, `open_heap`, `close_heap` |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend` |
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the `Alloc` of each node, and that the search builds; and `Stack` with `empty`, `push`, `pop`, `drain`, `free` |
-| `threads.lus` | `Thread(R)`, `spawn`, `join` (section 4.2) |
+| `threads.lus` | `Thread(R)`, `spawn`, `join`; `Running`, `start`, `finish` (section 4.2) |
 | `invariant.lus` | `ThreadId`, `first`, `Kind`, `Invariant`, `Stake`, `Permanent`, `RootMask`, `Mask`, `Above`, `Opened`; `take_mask`, `give_mask`; `Owed`, `Runs`, and `create`, `open`, `close`, `cancel`, `make_permanent`; the moves of the checker `split_stake`, `join_stake` and `open_permanent` (section 4.8) |
-| `ghost.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Fits`, `algebra`, `Token`, `start`, `step`; `Variable`, `variable_join`, `variable_assoc`, `variable_comm` (section 4.9) |
+| `ghost.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Admits`, `algebra`, `Token`, `start`, `step`; `Variable`, `variable_join`, `variable_assoc`, `variable_comm`; `counter_assoc`, `counter_comm` (section 4.9) |
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
-| `atomic.lus` | `Order`, `Reads`, `Writes`; `View`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add`, `seq_fetch_sub` (section 4.10) |
+| `atomic.lus` | `Order`, `Reads`, `Writes`; `Stamp`, `View`, `time_at`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add`, `seq_fetch_sub` (section 4.10) |
 | `bytes.lus` | `Byte`, `number`, `piece`, `value`, `value_number`; `to_bytes`, `bytes_len`, `content_bytes`, `Valid`, `Kept`, `from_bytes`, `from_to_bytes`, `Plain`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`, `freeze_bytes`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
 | `device.lus` | `Device`, `read`, `write`, `split_device`, `join_device` (section 4.2) |
 | `dlist.lus` | a doubly linked list of `u64`: `DList`, with `empty`, `free`, `push_front`, `pop_front`, `push_back` and `pop_back`. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the `Alloc` of every node are in a list that the header holds `tracked`, so the header is two words and a node three |

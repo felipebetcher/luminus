@@ -1,0 +1,7 @@
+// `Not(P)` is a goal of function type, `P` to `Empty` (lang.md 3.1). With
+// `P` itself a `Not`, `Not(Le(a, 3))` is a hypothesis, read as the
+// negation it is, and `Empty` follows from it and `h`.
+
+f = function (a: Nat, h: Le(a, 3)) -> Not(Not(Le(a, 3))) {
+    _
+};

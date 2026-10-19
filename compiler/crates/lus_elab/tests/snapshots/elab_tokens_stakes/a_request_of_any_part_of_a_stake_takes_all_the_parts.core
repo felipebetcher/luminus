@@ -2,4 +2,4 @@ extern keep_alloc : tracked function (at: Ref(u64), half: Alloc(u64, at, heap, 1
 roles keep_alloc(at named, half found)
 look : tracked function (name: Name, one: Stake(name, 1/4), other: Stake(name, 1/2)) -> (all: Stake(name, 3/4))
 roles look(name implicit, one found, other found)
-look = function (name: Name, one: Stake(name, 1/4), other: Stake(name, 1/2)) { { name.parts: (stake: Stake(name, 3/4)) = join_stake(name, 1/4, 1/2, one, other); match name.parts as _ return (all: Stake(name, 3/4)) { (name'1) with (_: 0 Eq((stake: Stake(name, 3/4)), name.parts, (name'1))) => { open(name = name): (stake: Stake(name, 3/4)) = open(name, 3/4, name'1); (open(name = name).stake); }, }; }; }
+look = function (name: Name, one: Stake(name, 1/4), other: Stake(name, 1/2)) { { name.parts: (stake: Stake(name, part_sum(1/4, 1/2))) = join_stake(name, 1/4, 1/2, one, other); match name.parts as _ return (all: Stake(name, 3/4)) { (name'1) with (_: 0 Eq((stake: Stake(name, part_sum(1/4, 1/2))), name.parts, (name'1))) => { open(name = name): (stake: Stake(name, part_sum(1/4, 1/2))) = open(name, part_sum(1/4, 1/2), name'1); (open(name = name).stake); }, }; }; }

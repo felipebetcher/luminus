@@ -220,6 +220,9 @@ pub struct Builtins {
     /// `Objective` of the prelude, which says that a type does not depend
     /// on what a thread has seen (`lang.md` 3.8).
     pub objective: Option<GlobalId>,
+    /// `NoMask` of the prelude, which says that a type mentions no `Mask`,
+    /// `RootMask`, `Above` or `Opened` (`lang.md` 4.8).
+    pub no_mask: Option<GlobalId>,
     /// `depth` of the prelude, the largest bound of a `Mask` a type reaches
     /// (`lang.md` 3.6).
     pub depth: Option<GlobalId>,
@@ -241,6 +244,11 @@ pub struct Builtins {
     /// `static` of `memory.lus`, which makes a cell of static memory as the
     /// value of a definition at the top level (`lang.md` 2.2 and 2.15).
     pub static_cell: Option<GlobalId>,
+    /// `checker_heap` of `memory.lus`, which gives the `Heap` of the
+    /// checker's memory (`lang.md` 2.15).
+    pub checker_heap: Option<GlobalId>,
+    /// `close_checker_heap` of `memory.lus`, which takes it back.
+    pub close_checker_heap: Option<GlobalId>,
     /// `Thread` of `threads.lus`, the handle of a thread: one word, the
     /// address of the block of the thread (`lang.md` section 5).
     pub thread: Option<GlobalId>,
@@ -318,6 +326,10 @@ pub struct Builtins {
     pub empty: Option<TypeConId>,
     /// `Lex` of the prelude, a `type`.
     pub lex: Option<TypeConId>,
+    /// `Lex.LexFirst`: the first measure goes down.
+    pub lex_first: Option<CtorId>,
+    /// `Lex.LexSecond`: the first measure stays and the second goes down.
+    pub lex_second: Option<CtorId>,
     /// `NoSize` of the prelude, a declared type former.
     pub no_size: Option<GlobalId>,
     /// `.Uninit`, the constructor of an empty cell, of `Content`.
@@ -417,8 +429,18 @@ pub struct Builtins {
     /// never null, of class `*` whatever it points to (`lang.md` 2.10).
     pub ref_type: Option<GlobalId>,
     /// `Part` of `memory.lus`, the positive rationals: how much of a right a
-    /// token is.
-    pub part: Option<GlobalId>,
+    /// token is, written as a continued fraction (`lang.md` 2.10).
+    pub part: Option<TypeConId>,
+    /// `Part.Whole`: the part `n + 1`.
+    pub part_whole: Option<CtorId>,
+    /// `Part.Frac`: the part `whole + 1/rest`, with `rest` above 1.
+    pub part_frac: Option<CtorId>,
+    /// `Above` of `memory.lus`, the rationals above 1, the tail of a part.
+    pub above_type: Option<TypeConId>,
+    /// `Above.Last`: `n + 2`.
+    pub above_last: Option<CtorId>,
+    /// `Above.More`: `n + 1 + 1/rest`, with `rest` above 1.
+    pub above_more: Option<CtorId>,
     /// `part_sum` of `memory.lus`, the sum of two parts.
     pub part_sum: Option<GlobalId>,
     /// `part_half` of `memory.lus`, the half of a part.

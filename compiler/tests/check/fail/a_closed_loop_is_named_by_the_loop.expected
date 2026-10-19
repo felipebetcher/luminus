@@ -1,0 +1,7 @@
+error[LUS2028]: a closed computation without `const`: `loop (i: u64 = 0) { //~ ERROR LUS2028 .Yes = i < 10 else { .No { i } }; self(i = i + 1) }` depends on nothing: write `const { loop (i: u64 = 0) { //~ ERROR LUS2028 .Yes = i < 10 else { .No { i } }; self(i = i + 1) } }` for the checker to compute it, or give it an input
+ --> compiler/tests/check/fail/a_closed_loop_is_named_by_the_loop/main.lus:9:5
+  |
+9 |     loop (i: u64 = 0) {   //~ ERROR LUS2028
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = term: loop (i: u64 = 0) { //~ ERROR LUS2028 .Yes = i < 10 else { .No { i } }; self(i = i + 1) }
+1 error
