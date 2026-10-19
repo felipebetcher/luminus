@@ -274,3 +274,58 @@ fn a_parameter_of_an_erased_function_is_not_in_hand() {
         &["`to_bytes(xs)` is not known to be full"],
     );
 }
+
+// ---- a read at an index that is not known ---------------------------------------
+
+/// An array in hand is full at every cell: a read at an index that is not
+/// known owes `Full` of that cell, which `filled_at` of the prelude gives
+/// from `held` of the array and the bound of the index.
+#[test]
+fn a_parameter_is_read_at_an_index_not_known() {
+    accepted(
+        "pub pick = function (cells: Array(u64, 3), i: u64, inside: Lt(nat(i), 3)) -> u64 {\n\
+         \x20   cells[i]\n\
+         };\n",
+    );
+}
+
+/// The value a call gave is in hand: its field is read by index.
+#[test]
+fn an_array_a_call_gave_is_read_by_index() {
+    accepted(
+        "(Host) = std.effects;\n\
+         pub extern give: function (host: Host) -> (x: Array(u64, 3), host: Host);\n\
+         pub second = function (host: Host) -> (got: u64, host) {\n\
+         \x20   xs = give().x;\n\
+         \x20   (got = xs[1])\n\
+         };\n\
+         pub pick = function (host: Host, i: u64, inside: Lt(nat(i), 3)) -> (got: u64, host) {\n\
+         \x20   xs = give().x;\n\
+         \x20   (got = xs[i])\n\
+         };\n",
+    );
+}
+
+/// A key is in hand: in each copy it is a value form. Read through the
+/// address of its value in static data, a cell of it is full.
+#[test]
+fn the_address_of_a_key_is_read_at_an_index_not_known() {
+    accepted(
+        "pub pick = function (i: u64, inside: Lt(nat(i), 3), table: const Array(u64, 3)) -> u64 {\n\
+         \x20   p = table.ref;\n\
+         \x20   p[i]\n\
+         };\n",
+    );
+}
+
+/// An element of an element of a local is read by two index steps, as by a
+/// binding of the row and a step on it.
+#[test]
+fn an_element_of_an_element_is_read_by_two_index_steps() {
+    accepted(
+        "pub direct = function (i: u64, inside: Lt(nat(i), 2)) -> u64 {\n\
+         \x20   rows: Array(Array(u64, 2), 2) = [[1, 2], [3, 4]];\n\
+         \x20   rows[1][i]\n\
+         };\n",
+    );
+}

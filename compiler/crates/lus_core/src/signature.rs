@@ -503,6 +503,9 @@ pub struct Builtins {
     /// `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`,
     /// `filled_update` and `has_array`, in that order (`lang.md` 3.1).
     pub filled_steps: [Option<GlobalId>; 10],
+    /// `filled_at` of the prelude: a cell of full cells, at an index inside
+    /// them, is full (`lang.md` 3.1).
+    pub filled_at: Option<GlobalId>,
     /// `.Unit` of the prelude, the value of a record with no field seen so.
     pub unit_value: Option<CtorId>,
     /// `.None` and `.Some` of `Option` of the prelude.

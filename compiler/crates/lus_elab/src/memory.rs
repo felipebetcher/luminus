@@ -2020,6 +2020,9 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
             return ctx.unify(origin, &proof, &unknown);
         }
     }
+    if let Some(proof) = full_in_hand(ctx, &goal, origin)? {
+        return ctx.unify(origin, &proof, &unknown);
+    }
     if let Some(pairs) = limit {
         return Err(split_too_often(ctx, &goal, &pairs, origin));
     }
@@ -2075,6 +2078,92 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
             .with_data("content", Data::str(side.content));
     }
     Err(ElabError::of(diagnostic))
+}
+
+/// The proof that a cell of a filled array is full, where the steps of the
+/// contents give no constructor: an array in hand at an index that is not
+/// known (`lang.md` 2.10, 3.1). Every cell of a value in hand is full, so
+/// `filled_at` of the prelude takes the proof of `Filled` of the array,
+/// `held` of it among others, and the bound of the index. `None` where the
+/// content is no cell of a list whose type is an array, or where either
+/// premise is not decided.
+fn full_in_hand(ctx: &mut Ctx, goal: &Value, origin: Origin) -> Elab<Option<Value>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (
+        Some(full),
+        Some(filled_at),
+        Some(content_at),
+        Some(content_type),
+        Some(filled),
+        Some(lt),
+        Some(length),
+    ) = (
+        builtins.full,
+        builtins.filled_at,
+        builtins.content_at,
+        builtins.content,
+        builtins.filled,
+        builtins.lt,
+        builtins.length,
+    )
+    else {
+        return Ok(None);
+    };
+    let Value::TypeCon(id, args) = ctx.force(goal)? else {
+        return Ok(None);
+    };
+    let [_, content] = args.as_ref() else {
+        return Ok(None);
+    };
+    if id != full {
+        return Ok(None);
+    }
+    // `content_at` is a definition, so the content is read as it is written.
+    let folded =
+        lus_core::eval::force_at_with(ctx.cx(), content.clone(), 0, lus_core::eval::Unfolding::No)?;
+    let (head, spine) = match &folded {
+        Value::Rigid(Head::Global(head), spine)
+        | Value::Unfold(lus_core::value::UnfoldHead::Global(head), spine, _) => (*head, spine),
+        _ => return Ok(None),
+    };
+    let [Elim::App(args)] = spine.as_slice() else {
+        return Ok(None);
+    };
+    let [elem, cells, at] = args.as_ref() else {
+        return Ok(None);
+    };
+    if head != content_at {
+        return Ok(None);
+    }
+    // A list given for an array carries the proof of its length, and is the
+    // list wherever it is read (`lang.md` 2.10): the steps of 3.1 read the
+    // list. `Filled` is asked at the type of the array, which `held` names.
+    let cells = &ctx.force(cells)?;
+    let Some(array) = type_of_value(ctx, cells) else {
+        return Ok(None);
+    };
+    if !matches!(ctx.force(&array)?, Value::Array(_)) {
+        return Ok(None);
+    }
+    let all_goal = applied(ctx, filled, vec![array, cells.clone()])?;
+    let Asked::Proved(all) = ctx.ask(&all_goal, origin)? else {
+        return Ok(None);
+    };
+    let cell = Value::TypeCon(content_type, Rc::from(vec![elem.clone()]));
+    let count = applied(ctx, length, vec![cell, cells.clone()])?;
+    let inside_goal = applied(ctx, lt, vec![at.clone(), count])?;
+    let Asked::Proved(inside) = ctx.ask(&inside_goal, origin)? else {
+        return Ok(None);
+    };
+    let mut terms = Vec::with_capacity(5);
+    for part in [elem, cells, at] {
+        terms.push(ctx.quote(part)?);
+    }
+    terms.extend([all, inside]);
+    let head = ctx.add(Term::Global(filled_at), origin);
+    let range = ctx.cx_mut().store_mut().add_terms(&terms);
+    let proof = ctx.add(Term::App(head, range), origin);
+    Ok(Some(ctx.eval(proof)?))
 }
 
 /// A case of a split by case where a content is not full.

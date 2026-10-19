@@ -655,8 +655,9 @@ struct Scope {
     names: Vec<Name>,
     /// The mark each one carries, in the same order.
     marks: Vec<Mark>,
-    /// Whether each one is a variable of the program where the hole stands:
-    /// its value is one the program has in hand (`lang.md` 2.10).
+    /// Whether each one is held in the program where the hole stands, a
+    /// key among them: its value is one the program has in hand
+    /// (`lang.md` 2.10).
     program: Vec<bool>,
     /// The type of each one, at its own level.
     types: Vec<Value>,
@@ -905,15 +906,16 @@ impl Decide<'_> {
         let arity = Lvl(u32::try_from(parts.names.len()).unwrap_or(u32::MAX));
         let under = fresh_env(arity);
         let written = eval_at(cx, &under, parts.result, 0)?;
-        // Which binders of the metavariable are variables of the program, by
-        // the locals they were where the hole stands.
+        // Which binders of the metavariable are in hand, by the locals they
+        // were where the hole stands: a variable of the program, or a key
+        // (`lang.md` 2.10).
         let program = (0..parts.names.len())
             .map(|at| {
                 site.and_then(|site| {
                     let level = site.binders.get(at)?;
                     site.locals.iter().find(|local| local.level == *level)
                 })
-                .is_some_and(|local| local.in_program)
+                .is_some_and(|local| local.in_hand)
             })
             .collect();
         let mut scope = Scope {
