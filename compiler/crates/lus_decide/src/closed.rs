@@ -288,16 +288,25 @@ fn cong_in(
 /// was. A value of the scope can be another by conversion only there, by
 /// what a `match` around it refined or a binding defined: the closed function
 /// takes one of the two and names the other, and the two are no longer one.
-/// It is then left as it was.
+/// It is then left as it was. The two bodies have their calls in one order,
+/// since a rewrite replaces only what no call is read in, so each argument
+/// of the one is read against the same argument of the other.
 fn still_typed(run: &mut Run<'_>, function: TermId, closed: TermId) -> Core<bool> {
-    Ok(applications_typed(run, closed)? || !applications_typed(run, function)?)
+    let before = applications_typed(run, function)?;
+    let after = applications_typed(run, closed)?;
+    if before.len() != after.len() {
+        return Ok(false);
+    }
+    Ok(before.iter().zip(&after).all(|(was, is)| *is || !*was))
 }
 
-/// Whether every argument of a call in the body of `function` has the type
-/// its parameter asks, by conversion, as far as typing reads them.
-fn applications_typed(run: &mut Run<'_>, function: TermId) -> Core<bool> {
+/// For each argument of a call in the body of `function`, in order, whether
+/// it has the type its parameter asks, by conversion, or typing does not
+/// read it.
+fn applications_typed(run: &mut Run<'_>, function: TermId) -> Core<Vec<bool>> {
+    let mut verdicts = Vec::new();
     let Some(Term::Lam(telescope, body)) = run.cx.store().term(function) else {
-        return Ok(true);
+        return Ok(verdicts);
     };
     let mut locals = run.scope.locals.clone();
     let binders = run
@@ -310,12 +319,18 @@ fn applications_typed(run: &mut Run<'_>, function: TermId) -> Core<bool> {
         let ty = eval(run.cx, locals.env(), binder.ty)?;
         locals.push_bound(ty);
     }
-    calls_typed(run, &mut locals, body)
+    calls_typed(run, &mut locals, body, &mut verdicts)?;
+    Ok(verdicts)
 }
 
-fn calls_typed(run: &mut Run<'_>, locals: &mut Locals, term: TermId) -> Core<bool> {
+fn calls_typed(
+    run: &mut Run<'_>,
+    locals: &mut Locals,
+    term: TermId,
+    verdicts: &mut Vec<bool>,
+) -> Core<()> {
     let Some(node) = run.cx.store().term(term) else {
-        return Ok(true);
+        return Ok(());
     };
     match node {
         Term::App(fun, args) => {
@@ -325,19 +340,17 @@ fn calls_typed(run: &mut Run<'_>, locals: &mut Locals, term: TermId) -> Core<boo
                 run.cx.store().term(fun),
                 Some(Term::Decided(_) | Term::Meta(_))
             ) {
-                return Ok(true);
+                return Ok(());
             }
             let args = run.cx.store().terms(args).to_vec();
             for arg in &args {
-                if !calls_typed(run, locals, *arg)? {
-                    return Ok(false);
-                }
+                calls_typed(run, locals, *arg, verdicts)?;
             }
             let Ok(callee) = type_of(run.cx, run.levels, locals, fun) else {
-                return Ok(true);
+                return Ok(());
             };
             let Value::Pi(closure, _) = force(run.cx, callee)? else {
-                return Ok(true);
+                return Ok(());
             };
             let binders = run
                 .cx
@@ -348,34 +361,27 @@ fn calls_typed(run: &mut Run<'_>, locals: &mut Locals, term: TermId) -> Core<boo
             let mut env = closure.env.clone();
             for (binder, arg) in binders.iter().zip(&args) {
                 let expected = eval(run.cx, &env, binder.ty)?;
-                if let Ok(found) = type_of(run.cx, run.levels, locals, *arg) {
-                    let at = ConvAt {
-                        depth: locals.depth(),
-                        mode: ConvMode::Full,
-                        origin: Origin::CHECKER,
-                    };
-                    match convert(run.cx, run.levels, at, &found, &expected, &mut NoSolving) {
-                        Ok(answer) if answer.is_equal() => {}
-                        Ok(_) => return Ok(false),
-                        Err(CoreError::TooDeep) => return Err(CoreError::TooDeep),
-                        Err(_) => {}
+                let typed = match type_of(run.cx, run.levels, locals, *arg) {
+                    Ok(found) => {
+                        let depth = locals.depth();
+                        converts(run, depth, &found, &expected)?
                     }
-                }
+                    Err(_) => true,
+                };
+                verdicts.push(typed);
                 env = env.push(eval(run.cx, locals.env(), *arg)?);
             }
-            Ok(true)
+            Ok(())
         }
-        Term::Proj(base, ..) => calls_typed(run, locals, base),
+        Term::Proj(base, ..) => calls_typed(run, locals, base, verdicts),
         Term::Tuple(_, fields) => {
             let fields = run.cx.store().terms(fields).to_vec();
             for field in fields {
-                if !calls_typed(run, locals, field)? {
-                    return Ok(false);
-                }
+                calls_typed(run, locals, field, verdicts)?;
             }
-            Ok(true)
+            Ok(())
         }
-        _ => Ok(true),
+        _ => Ok(()),
     }
 }
 
@@ -623,7 +629,57 @@ fn atoms(run: &mut Run<'_>, rule: &mut Rule, mut named: Named) -> Core<Option<Ta
             .any(|other| path != other && path.within(other)),
         Atom::Hole(..) | Atom::Meta(..) => true,
     });
-    Ok(ordered(&taken, &deps).map(|atoms| Taken { atoms, quoted }))
+    // A value the family names that the scope knows to be one taken, by a
+    // `match` around it or a binding, is written as that one: taken apart,
+    // the two would be two values in the family.
+    let mut aliases = Vec::new();
+    let mut kept: Vec<Path> = Vec::new();
+    let paths: Vec<Path> = taken
+        .iter()
+        .filter_map(|atom| match atom {
+            Atom::Path(path) => Some(path.clone()),
+            Atom::Hole(..) | Atom::Meta(..) => None,
+        })
+        .collect();
+    for path in paths {
+        let value = path_value(run, &path)?;
+        let mut same = None;
+        for other in &kept {
+            let known = path_value(run, other)?;
+            if converts(run, depth, &value, &known)? {
+                same = Some(other.clone());
+                break;
+            }
+        }
+        match same {
+            Some(other) => {
+                taken.remove(&Atom::Path(path.clone()));
+                aliases.push((path, other));
+            }
+            None => kept.push(path),
+        }
+    }
+    for path in &named.paths {
+        if covered(&taken, path) || rule.keeps_out(run, path.level)? {
+            continue;
+        }
+        let value = path_value(run, path)?;
+        for atom in &taken {
+            let Atom::Path(other) = atom else {
+                continue;
+            };
+            let known = path_value(run, other)?;
+            if converts(run, depth, &value, &known)? {
+                aliases.push((path.clone(), other.clone()));
+                break;
+            }
+        }
+    }
+    Ok(ordered(&taken, &deps).map(|atoms| Taken {
+        atoms,
+        quoted,
+        aliases,
+    }))
 }
 
 /// The atoms of a family in their order, with the type of each as a term of
@@ -632,6 +688,8 @@ fn atoms(run: &mut Run<'_>, rule: &mut Rule, mut named: Named) -> Core<Option<Ta
 struct Taken {
     atoms: Vec<Atom>,
     quoted: BTreeMap<Atom, TermId>,
+    /// Each value written as a taken one it is by conversion.
+    aliases: Vec<(Path, Path)>,
 }
 
 /// Whether a value taken stands for `path`: `path` is it, or a field of it.
@@ -732,17 +790,26 @@ impl Rule {
 /// The tuple type, the tuple, the function and the types.
 fn build(
     run: &mut Run<'_>,
-    Taken { atoms, quoted }: &Taken,
+    Taken {
+        atoms,
+        quoted,
+        aliases,
+    }: &Taken,
     (binder, body): (&Binder, TermId),
     types: &[TermId],
     origin: Origin,
 ) -> Core<Option<Closed>> {
     let depth = run.scope.depth;
-    let index: BTreeMap<Atom, usize> = atoms
+    let mut index: BTreeMap<Atom, usize> = atoms
         .iter()
         .enumerate()
         .map(|(at, atom)| (atom.clone(), at))
         .collect();
+    for (alias, path) in aliases {
+        if let Some(k) = index.get(&Atom::Path(path.clone())).copied() {
+            index.insert(Atom::Path(alias.clone()), k);
+        }
+    }
     let mut names = Vec::with_capacity(atoms.len());
     for atom in atoms {
         let name = match atom {
@@ -1224,6 +1291,20 @@ fn path_type(run: &Run<'_>, path: &Path) -> Core<Option<Value>> {
         base = project(run.cx, base, *field, *name)?;
     }
     Ok(Some(ty))
+}
+
+/// Whether two values of the scope are one by conversion there.
+fn converts(run: &mut Run<'_>, depth: Lvl, left: &Value, right: &Value) -> Core<bool> {
+    let at = ConvAt {
+        depth,
+        mode: ConvMode::Full,
+        origin: Origin::CHECKER,
+    };
+    match convert(run.cx, run.levels, at, left, right, &mut NoSolving) {
+        Ok(answer) => Ok(answer.is_equal()),
+        Err(CoreError::TooDeep) => Err(CoreError::TooDeep),
+        Err(_) => Ok(false),
+    }
 }
 
 /// The value the scope knows for a path.

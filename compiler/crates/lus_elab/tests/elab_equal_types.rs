@@ -678,3 +678,19 @@ pub probe = function (T: Type, item: 0 T, a: Nat, b: Nat, t: Tag(item, add(a, b)
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
     assert!(out.dump.contains("cast_with("), "{}", out.dump);
 }
+
+/// A proof the checker writes for a hole is a chain of `cong`, and the
+/// function of one that names a value of a type variable is closed too
+/// (`lang.md` 3.4): here `function (x) { .Cons(item, x) }`.
+#[test]
+fn a_proof_of_a_hole_closes_its_cong_over_what_it_would_capture() {
+    let out = std_lib::run_main(
+        "pub probe = function (T: Type, item: 0 T, a: List(T), b: List(T), same: Eq(a, b))\n\
+         \x20   -> Eq(List.Cons(item, a), List.Cons(item, b)) {\n\
+         \x20   _\n\
+         };\n",
+    );
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+    assert!(out.dump.contains("cong_with("), "{}", out.dump);
+}

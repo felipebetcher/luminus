@@ -5380,9 +5380,11 @@ family the tuple, in place of `cast`. A value is a variable with the fields
 taken from it, `vector.items`, not the whole variable. The tuple also takes
 each other value the family names whose type names one it takes, so the
 family is typed where the tuple stands for them, and a decided hole of the
-family that reads one, whole. The function of a `cong` that a move of 4.6
-writes is closed the same way, with `cong_with`. Both are erased: nothing of
-them runs.
+family that reads one, whole. A value the scope knows to be one taken, by a
+`match` around it or a binding, is written as that one. The function of a
+`cong` that a move of 4.6 writes, and each `cong` and `cast` of a proof the
+checker writes for a hole or a request, is closed the same way, with
+`cong_with`. Both are erased: nothing of them runs.
 `Ref`, `Array` and `Integer` are formers the checker knows, and each is
 injective: unification takes `Ref(A)` against `Ref(B)` apart into one equation,
 and `Array(T, m)` against `Array(U, n)` and `Integer(s, w)` against `Integer(t,
