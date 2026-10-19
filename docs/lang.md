@@ -3289,7 +3289,11 @@ program, in the order they are declared. Everything else of this section is an
 A decimal literal is typed by the expected type: `Nat`, `Int`, an integer type
 whose sign and width are closed, or a `Part` (below). A literal that does not
 fit its integer type is an error (LUS2015). No integer type is the default:
-a literal that nothing gives a type is LUS2002, "cannot infer". A literal is a
+a literal that nothing gives a type is LUS2002, "cannot infer". A literal whose
+type is an unknown where it stands waits for the end of its definition, as any
+unknown does (section 2.3): `limit = const { 4000 + 96 };` is a `u64` where a
+later `x < limit` with `x: u64` fixes it, and is checked to fit and computed
+then. A literal is a
 value form (section 2.15), so it never needs `const`.
 
 Where the sign or the width of the expected integer type is a key of the

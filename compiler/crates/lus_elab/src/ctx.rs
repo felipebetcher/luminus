@@ -466,6 +466,26 @@ pub struct DeferredCast {
     pub waiting: Option<u32>,
 }
 
+/// A decimal literal whose integer type is an unknown where it stands: an
+/// unknown stands for it until the end of the definition, where the type
+/// the rest of the definition fixed types it (`lang.md` 2.3, 2.11).
+#[derive(Clone)]
+pub struct DeferredLiteral {
+    /// The scope the literal stands in.
+    pub scope: Scope,
+    /// The literal.
+    pub expr: lus_syntax::ast::ExprId,
+    /// Its digits.
+    pub digits: lus_syntax::intern::Symbol,
+    /// Whether `-` is written before them.
+    pub negative: bool,
+    /// The type its place asks for.
+    pub expected: Value,
+    /// The unknown that stands for it meanwhile, applied to the binders in
+    /// scope.
+    pub stands_for: Value,
+}
+
 /// An argument given to a binder of type `c Type`, whose class is checked
 /// once the holes of the definition are decided (`lang.md` 1.3).
 #[derive(Clone)]
@@ -625,6 +645,7 @@ pub struct Checkpoint {
     casts: usize,
     /// A call drains the casts its arguments made, so they are kept whole.
     deferred: Vec<DeferredCast>,
+    literals: usize,
     /// A search gains the sites of its loop's calls, so they are kept whole.
     searches: Vec<Search>,
     class_checks: usize,
@@ -641,6 +662,7 @@ pub struct Checkpoint {
     requests: Vec<crate::tokens::Request>,
     /// The locals with an address go with the locals.
     pending_full: usize,
+    pending_units: usize,
     memory: crate::memory::State,
 }
 
@@ -730,6 +752,9 @@ pub struct Ctx<'s> {
     /// oldest first. A call drains the ones its arguments made; one that no
     /// call drains is settled at the end of the definition.
     deferred: Vec<DeferredCast>,
+    /// The literals whose integer type waits for an unknown, oldest first,
+    /// settled at the end of the definition (`lang.md` 2.3, 2.11).
+    literals: Vec<DeferredLiteral>,
     /// The searches for the measure of a recursion of the definition being
     /// elaborated, in the order their `loop`s and functions were met
     /// (`lang.md` 2.14).
@@ -835,6 +860,10 @@ pub struct Ctx<'s> {
     /// The calls of the source whose `Full` proof is left out, decided once
     /// the tokens the call asks are found (`lang.md` 3.1).
     pending_full: Vec<(crate::call::Applied, Origin)>,
+    /// The binders a call leaves out whose type is not known where the call
+    /// stands, each with that type: one that is `Unit` once the definition
+    /// fixed it is `.Unit` (`lang.md` 2.3).
+    pending_units: Vec<(Value, Value, Origin)>,
     /// The hoist points being elaborated, innermost last: the calls each
     /// one can bind in front of it.
     points: Vec<Vec<ExprId>>,
@@ -916,6 +945,7 @@ impl<'s> Ctx<'s> {
             binder_types: BTreeMap::new(),
             casts: Vec::new(),
             deferred: Vec::new(),
+            literals: Vec::new(),
             searches: Vec::new(),
             fuelled: BTreeMap::new(),
             class_checks: Vec::new(),
@@ -949,6 +979,7 @@ impl<'s> Ctx<'s> {
             own_path: None,
             bind_types: BTreeMap::new(),
             pending_full: Vec::new(),
+            pending_units: Vec::new(),
             points: Vec::new(),
             point_roots: Vec::new(),
             tuple_frames: Vec::new(),
@@ -2119,6 +2150,17 @@ impl<'s> Ctx<'s> {
         self.pending_full.push((made, origin));
     }
 
+    /// Notes a binder left out whose type waits for an unknown: the value
+    /// that stands for it, and its type.
+    pub fn note_pending_unit(&mut self, meta: Value, ty: Value, origin: Origin) {
+        self.pending_units.push((meta, ty, origin));
+    }
+
+    /// Takes the binders whose type waited.
+    pub fn take_pending_units(&mut self) -> Vec<(Value, Value, Origin)> {
+        std::mem::take(&mut self.pending_units)
+    }
+
     /// Takes the calls whose `Full` proof waits.
     pub fn take_pending_full(&mut self) -> Vec<(crate::call::Applied, Origin)> {
         std::mem::take(&mut self.pending_full)
@@ -2942,6 +2984,16 @@ impl<'s> Ctx<'s> {
         }
     }
 
+    /// Puts off a literal whose integer type is not fixed yet.
+    pub fn defer_literal(&mut self, literal: DeferredLiteral) {
+        self.literals.push(literal);
+    }
+
+    /// The literals that waited, taken off the list.
+    pub fn take_deferred_literals(&mut self) -> Vec<DeferredLiteral> {
+        std::mem::take(&mut self.literals)
+    }
+
     /// How many casts wait, which is what a call notes before it checks its
     /// arguments so that it drains only its own.
     pub fn deferred_casts(&self) -> usize {
@@ -3097,6 +3149,8 @@ impl<'s> Ctx<'s> {
         // the other holes: a candidate is judged by the decrease holes of its
         // recursion alone, and once one is taken those holes are decided again
         // with everything else (`lang.md` 2.14).
+        // A literal waits for its integer type until here (`lang.md` 2.3).
+        crate::literal::settle(self)?;
         self.settle_equations()?;
         self.settle_casts()?;
         crate::measure_search::run(self)?;
@@ -3544,6 +3598,7 @@ impl<'s> Ctx<'s> {
             holes_decided: self.holes_decided,
             casts: self.casts.len(),
             deferred: self.deferred.clone(),
+            literals: self.literals.len(),
             searches: self.searches.clone(),
             class_checks: self.class_checks.len(),
             const_sites: self.const_sites.len(),
@@ -3554,6 +3609,7 @@ impl<'s> Ctx<'s> {
             replaced: self.replaced.len(),
             requests: self.requests.clone(),
             pending_full: self.pending_full.len(),
+            pending_units: self.pending_units.len(),
             memory: self.memory.clone(),
         }
     }
@@ -3608,6 +3664,7 @@ impl<'s> Ctx<'s> {
             holes_decided,
             casts,
             deferred,
+            literals,
             searches,
             class_checks,
             const_sites,
@@ -3618,10 +3675,12 @@ impl<'s> Ctx<'s> {
             replaced,
             requests,
             pending_full,
+            pending_units,
             memory,
         } = checkpoint;
         self.requests = requests;
         self.pending_full.truncate(pending_full);
+        self.pending_units.truncate(pending_units);
         self.memory = memory;
         // A term or an unknown that what is kept names is handed out again.
         self.hole_reads.clear();
@@ -3677,6 +3736,7 @@ impl<'s> Ctx<'s> {
         self.holes_decided = holes_decided;
         self.casts.truncate(casts);
         self.deferred = deferred;
+        self.literals.truncate(literals);
         self.searches = searches;
         self.class_checks.truncate(class_checks);
         self.const_sites.truncate(const_sites);
@@ -3778,6 +3838,7 @@ impl<'s> Ctx<'s> {
         self.bind_first.clear();
         self.bind_types.clear();
         self.pending_full.clear();
+        self.pending_units.clear();
         self.points.clear();
         self.point_roots.clear();
         self.memory = crate::memory::State::default();
@@ -3789,6 +3850,7 @@ impl<'s> Ctx<'s> {
         // A cast that the definition before this one left waiting belongs to
         // that definition and is reported with it.
         self.deferred.clear();
+        self.literals.clear();
         // So is a search for a measure: it belongs to the definition that met
         // its loop.
         self.searches.clear();

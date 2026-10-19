@@ -1,11 +1,11 @@
 hole compiler/tests/holes/ok/a_const_in_runtime_code/main.lus:5:21
-  goal Lt(4096, pow2_64)
+  goal Fits(Add, 4000, 96)
   decided
 hole compiler/tests/holes/ok/a_const_in_runtime_code/main.lus:13:23
-  goal Lt(16, pow2_64)
+  goal Fits(Add, 8, 8)
   decided
 hole compiler/tests/holes/ok/a_const_in_runtime_code/main.lus:15:23
-  goal Lt(16, pow2_64)
-  hypothesis the `refutation` that `.No` leaves out at line 15: Not(Lt(nat(x), 16))
-  hypothesis the hypothesis of the branch `.No` at line 15: Eq(lt_u64(a = x, b = 16), No)
+  goal Fits(Add, 8, 8)
+  hypothesis the `refutation` that `.No` leaves out at line 15: Not(Less(x, 16))
+  hypothesis the hypothesis of the branch `.No` at line 15: Eq(lt(a = x, b = 16), No)
   decided

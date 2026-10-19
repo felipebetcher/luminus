@@ -500,12 +500,7 @@ struct Run {
 
 /// The cases of `holes/ok` the checker does not accept yet, as
 /// `lus_cli/tests/kernel.rs` lists them: they are left out.
-const WAITS: &[&str] = &[
-    "a_binding_of_a_runtime_value_is_no_constant",
-    "a_call_into_a_cycle_that_reaches_an_extern",
-    "a_const_in_runtime_code",
-    "const_scan",
-];
+const WAITS: &[&str] = &[];
 
 /// Every run of the corpus, as `lus_cli/tests/kernel.rs` makes them: a step
 /// of the ladder is the prelude it is a prefix of, the file `prelude.lus` of
