@@ -2394,9 +2394,10 @@ impl<'a> Walk<'a> {
                 let Some(given) = args.get(..params) else {
                     return Ok(());
                 };
-                // A constructor that refines an index takes no path
-                // (`lang.md` 2.10).
-                if !ctor.result_indices.is_empty() {
+                // A constructor that refines an index takes no path, and
+                // nor does one the definition does not see (`lang.md` 2.10
+                // and 2.9).
+                if !ctor.result_indices.is_empty() || !self.cx.sees(*only) {
                     return Ok(());
                 }
                 (Env::empty().extend(given.iter().cloned()), ctor.fields)

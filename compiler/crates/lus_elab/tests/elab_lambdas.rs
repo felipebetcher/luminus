@@ -46,13 +46,16 @@ const ATOMIC: &str = "pub extern View: 0 Type;\n\
      pub extern family: tracked function (F: function (n: Nat) -> tracked Type) -> Fact;\n\
      pub extern apply: function (f: 0 function (v: u64) -> u64, a: u64) -> u64;\n\
      pub extern run: function (f: function (v: u64) -> u64, a: u64) -> u64;\n\
-     pub extern lemma: tracked function (v: View, f: function (n: Nat) -> In(v)) -> Fact;\n";
+     pub extern lemma: tracked function (v: View, f: function (n: Nat) -> In(v)) -> Fact;\n\
+     (Objective) = std.prelude;\n\
+     pub Sealed = 0 type (S: 0 Type) { Sealed(empty: S, plain: Objective(S)) };\n\
+     pub Open = 0 type (S: 0 Type) { pub Open(empty: S, plain: Objective(S)) };\n";
 
 /// The names of the library a test writes bare.
 const NAMES: &str = "(Nat, Eq, Objective) = std.prelude;\n\
      (u64, add) = std.machine;\n\
      (View, Token, Fact, In, ViewLe, At, at_elim, at_step) = std.atomic;\n\
-     (Inside, family, apply, run, lemma) = std.atomic;\n";
+     (Inside, family, apply, run, lemma, Sealed, Open) = std.atomic;\n";
 
 /// The codes of the errors of one file over the library, and their text.
 fn run(text: &str) -> (Vec<String>, String) {
@@ -298,6 +301,33 @@ fn a_field_of_another_type_does_not_allow_the_capture() {
          };\n",
     );
     assert!(text.contains("variable: p"), "{text}");
+}
+
+/// A fact is read through the field of a record only where the constructor
+/// of the record is visible, by the path rule of `lang.md` 2.10: `Sealed` of
+/// another module keeps its `plain` to itself, and `Open` gives it.
+#[test]
+fn a_fact_in_a_field_is_read_only_where_its_constructor_is_visible() {
+    let text = fails(
+        "LUS4028",
+        "sealed = tracked function (S: 0 Type, law: Sealed(S), v: View, w: View, p: S,\n\
+         \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
+         \x20   at_step(held = stamped, step = function (held = inner) {\n\
+         \x20       again: S = p;\n\
+         \x20       (given = inner)\n\
+         \x20   });\n\
+         };\n",
+    );
+    assert!(text.contains("variable: p"), "{text}");
+    passes(
+        "open = tracked function (S: 0 Type, law: Open(S), v: View, w: View, p: S,\n\
+         \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
+         \x20   at_step(held = stamped, step = function (held = inner) {\n\
+         \x20       again: S = p;\n\
+         \x20       (given = inner)\n\
+         \x20   });\n\
+         };\n",
+    );
 }
 
 // ---- what a hole inside a lambda mentions ---------------------------------------
