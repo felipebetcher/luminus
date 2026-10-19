@@ -1093,3 +1093,35 @@ fn a_const_opens_the_heap_of_the_checker_and_closes_it() {
         Vec::new(),
     );
 }
+
+#[test]
+fn a_read_of_a_cell_whose_content_is_a_match_is_accepted() {
+    // The example of `lang.md` 4.6: the access found under each case holds
+    // `.Init` of the `match` of the two contents, and the read solves the
+    // value read with it. The `match` names `x` and `y` only, so it does
+    // not mention the value read.
+    assert_eq!(
+        kernel_says_over_the_library(
+            "(Ref, Access) = std.memory;\n\
+             pick = function (first: Ref(u64), second: Ref(u64), x: 0 u64, y: 0 u64,\n\
+             \x20   left: Access(first, x, part = _), right: Access(second, y, part = _),\n\
+             \x20   is_second: Dec(Lt(nat(x), nat(y))))\n\
+             \x20   -> (larger: Ref(u64),\n\
+             \x20       same: Eq(larger, match is_second { .Yes { second } .No { first } }),\n\
+             \x20       left, right) {\n\
+             \x20   match is_second {\n\
+             \x20       .Yes { (larger = second, same = .Refl) }\n\
+             \x20       .No { (larger = first, same = .Refl) }\n\
+             \x20   }\n\
+             };\n\
+             use_it = function (a: Ref(u64), b: Ref(u64), x: 0 u64, y: 0 u64,\n\
+             \x20   left: Access(a, x), right: Access(b, y), is_second: Dec(Lt(nat(x), nat(y))))\n\
+             \x20   -> (value: u64, left, right) {\n\
+             \x20   (larger) = pick(first = a, second = b, is_second);\n\
+             \x20   value = larger.deref;\n\
+             \x20   (value)\n\
+             };\n",
+        ),
+        Vec::new(),
+    );
+}
