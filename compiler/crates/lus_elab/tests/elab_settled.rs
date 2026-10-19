@@ -202,6 +202,42 @@ fn a_call_through_a_function_value_inside_an_expression_is_bound_in_front() {
     );
 }
 
+/// A function whose only action is a call through a field of a key, and
+/// whose type shows no value used once, is an action: a call of it inside
+/// an argument is bound in front of its statement, and two calls of it are
+/// two values (rule 6 of `lang.md` 1.3). A plain block statement that uses
+/// a token leaves it to the statement after.
+#[test]
+fn a_call_through_a_field_of_a_key_makes_an_action() {
+    clean(
+        "pub Handle = 1 type { Handle(fd: u64) };\n\
+         pub extern open: function (x: u64) -> Handle;\n\
+         pub extern close: function (h: Handle) -> u64;\n\
+         pub Ops = * type { pub Ops(open: function (x: u64) -> Handle, close: function (h: Handle) -> u64) };\n\
+         pub ops: Ops = .Ops(open, close);\n\
+         pub f = function (x: u64, k: const Ops) -> u64 { k.close(h = k.open(x)) };\n\
+         pub g = function (x: u64) -> u64 { add_wrap(a = f(x, k = ops), b = 1).sum };\n\
+         pub block = function (host: Host) -> (host: Host) {\n\
+         \x20   { puts(text = \"a\"); };\n\
+         \x20   puts(text = \"b\");\n\
+         };\n",
+    );
+}
+
+/// A `*` field of a value held `tracked` is held at `0` where a pattern
+/// binds it (`lang.md` 2.4): it is not in the program.
+#[test]
+fn a_copyable_field_of_a_tracked_value_is_not_in_the_program() {
+    let out = codes(
+        "pub Box = tracked type { pub Box(t: Host, n: u64) };\n\
+         pub field = function (b: Box) -> (got: u64, b: Box) {\n\
+         \x20   .Box(n, t = held) = b;\n\
+         \x20   (got = n, b = .Box(n, t = held))\n\
+         };\n",
+    );
+    assert_eq!(out.codes, vec!["LUS4001"], "{}", out.text);
+}
+
 // ---- goals and constants (`lang.md` 3.1 and 2.15) --------------------------------
 
 /// A local whose type holds an unknown does not stop a goal after it from
