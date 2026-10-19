@@ -39,8 +39,9 @@
 //                  free, free_array and free_libc (free), move_array (memmove)
 //   the frame      alloca grows it, and its block saves and restores the stack
 //   the checker    static, checker_heap and close_checker_heap run in the
-//                  checker only; under const the allocators, the reads and the
-//                  writes have equations there (lang.md 2.15)
+//                  checker only; under const the allocators, the reads, the
+//                  writes, move_array, index, slice and alloca have equations
+//                  there, and retype has none (lang.md 2.15)
 // The loads, the stores, index, slice, alloc, alloc_array, resize_array and
 // move_array need the size of T. The backend fills it in after
 // monomorphization.

@@ -497,3 +497,35 @@ s = churn();
     assert_eq!(errors, Vec::<String>::new());
     assert_eq!(value_of(&computed, "churn()"), "19999");
 }
+
+#[test]
+fn a_cell_of_the_checker_holds_a_value_and_not_bytes() {
+    // `retype`, and a view of the bytes of a cell, which is one, have no
+    // equation in the checker's memory (`lang.md` 2.15).
+    let stuck = "LUS2029: this call runs in the checker, and it is stuck at `retype`, an extern with no equation";
+    let errors = own("memory = std.memory;
+
+cast = function () -> const u64 {
+    cell: u64 = 7;
+    other = memory.retype(at = cell.ref, U = u64);
+    7
+};
+
+s = cast();
+")
+    .0;
+    assert_eq!(errors, vec![stuck.to_string()]);
+    let errors = own("bytes = std.bytes;
+
+view = function () -> const u8 {
+    cell: u64 = 7;
+    raw = bytes.bytes_of(at = cell.ref);
+    first = raw[0];
+    bytes.value(b = first)
+};
+
+s = view();
+")
+    .0;
+    assert_eq!(errors, vec![stuck.to_string()]);
+}
