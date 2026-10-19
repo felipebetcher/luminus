@@ -1,0 +1,99 @@
+//! A repeat of a closed count is kept as the call, `n` copies of one item,
+//! and never as its cells (`lang.md` 2.11): `length` of it is its count and
+//! `content_at` of it at a closed index is the item or `.Uninit`, each in one
+//! step. So a long `[e; n]` costs the checker and the kernel what a short one
+//! does. Each program is written over `std/` as it is.
+
+mod std_lib;
+
+use std_lib::{run, run_main};
+
+/// The count of a repeat is its length, by computation.
+#[test]
+fn the_length_of_a_long_repeat_is_its_count() {
+    let out = run("seven: Nat = 7;\nlong: Eq(length(replicate(100000, seven)), 100000) = .Refl;\n");
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+}
+
+/// A cell below the count is the item, and the last one too.
+#[test]
+fn a_cell_of_a_long_repeat_is_its_item() {
+    let out = run("cell: Content(Nat) = .Init(7);\n\
+         first: Eq(content_at(replicate(100000, cell), 0), .Init(7)) = .Refl;\n\
+         last: Eq(content_at(replicate(100000, cell), 99999), .Init(7)) = .Refl;\n");
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+}
+
+/// From the count on, a cell is `.Uninit`, as `content_at` says past the end
+/// of a list.
+#[test]
+fn a_cell_past_a_long_repeat_is_uninit() {
+    let out = run("cell: Content(Nat) = .Init(7);\n\
+         past: Eq(content_at(replicate(100000, cell), 100000), .Uninit) = .Refl;\n");
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+}
+
+/// The cell at the count is not the item.
+#[test]
+fn a_cell_past_a_long_repeat_is_not_its_item() {
+    let out = run("cell: Content(Nat) = .Init(7);\n\
+         past: Eq(content_at(replicate(100000, cell), 100000), .Init(7)) = .Refl;\n");
+    assert_eq!(out.codes, vec!["LUS2001".to_string()], "{}", out.text);
+}
+
+/// Two repeats of different counts are different lists.
+#[test]
+fn repeats_of_two_counts_differ() {
+    let out = run(
+        "seven: Nat = 7;\ntwo: Eq(replicate(100000, seven), replicate(99999, seven)) = .Refl;\n",
+    );
+    assert_eq!(out.codes, vec!["LUS2001".to_string()], "{}", out.text);
+}
+
+/// A local array of a hundred thousand cells, written and read at an index
+/// the caller proves in range.
+#[test]
+fn a_local_repeat_of_a_hundred_thousand_cells_is_written_and_read() {
+    let out = run_main(
+        "(Host, exit) = std.effects;\n\
+         \n\
+         big = function (i: u64, inside: Lt(nat(i), 100000)) -> u64 {\n\
+         \x20   xs: Array(u64, 100000) = [0; 100000];\n\
+         \x20   mut xs[i] = 7;\n\
+         \x20   xs[i]\n\
+         };\n\
+         \n\
+         main = function (host: Host) -> (host) {\n\
+         \x20   inputs: Array(u64, 2) = [1, 2];\n\
+         \x20   i = inputs[0];\n\
+         \x20   exit(status = big(i));\n\
+         };\n",
+    );
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+}
+
+/// An array of a hundred thousand cells passed by value and given back.
+#[test]
+fn a_repeat_of_a_hundred_thousand_cells_is_passed_by_value() {
+    let out = run_main(
+        "(Host, exit) = std.effects;\n\
+         \n\
+         keep = function (xs: Array(u64, 100000)) -> Array(u64, 100000) {\n\
+         \x20   xs\n\
+         };\n\
+         \n\
+         main = function (host: Host) -> (host) {\n\
+         \x20   inputs: Array(u64, 2) = [1, 2];\n\
+         \x20   i = inputs[0];\n\
+         \x20   xs: Array(u64, 100000) = [1; 100000];\n\
+         \x20   ys = keep(xs);\n\
+         \x20   exit(status = i);\n\
+         };\n",
+    );
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+}

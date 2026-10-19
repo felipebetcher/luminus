@@ -47,7 +47,7 @@ use lus_core::check::typing::{Locals, field_type_at, type_of_at};
 use lus_core::children::children;
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::{CoreError, MAX_DEPTH};
-use lus_core::eval::{Cx, Unfolding, call_is_term, force_at_with};
+use lus_core::eval::{Cx, Unfolding, call_is_term, force_at_with, repeat_of};
 use lus_core::ids::{
     CtorId, GlobalId, Ix, Lvl, Mark, Name, Origin, TelescopeId, TermId, TypeConId,
 };
@@ -500,7 +500,7 @@ pub fn computed(cx: &Cx, value: Value, rec: u32) -> Result<Value, CoreError> {
     {
         return Ok(value);
     }
-    if kept_written(cx, &value) {
+    if kept_written(cx, &value) || repeat_of(cx, &value, rec)?.is_some() {
         return Ok(value);
     }
     // A definition that calls itself twice at each step is not deep and
@@ -517,7 +517,10 @@ pub fn computed(cx: &Cx, value: Value, rec: u32) -> Result<Value, CoreError> {
 }
 
 /// Whether a glued call is read as it is written and not unfolded: a
-/// `to_bytes`, as the checker reads it everywhere (`lang.md` 3.5).
+/// `to_bytes`, as the checker reads it everywhere (`lang.md` 3.5). A repeat
+/// of a closed count is read as written too, by `repeat_of`: unfolding it
+/// gives one copy and a shorter repeat, and reading that on would walk every
+/// cell (`lang.md` 2.11).
 fn kept_written(cx: &Cx, value: &Value) -> bool {
     let to_bytes = cx.signature().builtins().to_bytes;
     matches!(value, Value::Unfold(UnfoldHead::Global(id), _, _)
@@ -553,7 +556,7 @@ fn computed_within(cx: &Cx, value: Value, rec: u32) -> Result<Value, CoreError> 
             Value::Unfold(UnfoldHead::Global(_), spine, _)
                 if matches!(spine.as_slice(), [Elim::App(_)]) =>
             {
-                if kept_written(cx, &next) {
+                if kept_written(cx, &next) || repeat_of(cx, &next, at)?.is_some() {
                     return Ok(next);
                 }
                 written = next.clone();

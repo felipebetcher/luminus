@@ -12,152 +12,155 @@ module std.prelude
   item pub trans def after 6
   item pub cong def after 7
   item pub cast def after 8
-  item pub Option def after 9
-  item pub Result def after 10
-  item pub Dec def after 11
-  item pub Maybe def after 12
-  item pub Bool def after 13
-  item pub Splits extern after 14
-  item pub Objective extern after 15
-  item pub NoMask extern after 16
-  item pub Nat def after 17
-  item pub add def after 18
-  item pub sub def after 19
-  item pub half def after 20
-  item pub pow2 def after 21
-  item pub mul def after 22
-  item div_count def after 23
-  item rem_count def after 24
-  item pub div def after 25
-  item pub rem def after 26
-  item pub Bitwise def after 27
-  item bit def after 28
-  item pub bitwise def after 29
-  item pub Le def after 30
-  item pub Lt def after 31
-  item pub le_zero def after 32
-  item pub le_succ_both def after 33
-  item pub le_trans def after 34
-  item pub le_of_succ_le def after 35
-  item pub le_pred_both def after 36
-  item pub lt_pred def after 37
-  item pub succ_lt_of_lt_lt def after 38
-  item pub le_of_lt def after 39
-  item pub sub_succ def after 40
-  item eq_succ def after 41
-  item pub eq_nat def after 42
-  item pub Int def after 43
-  item pub int_diff def after 44
-  item pub int_neg def after 45
-  item pub magnitude def after 46
-  item pub int_add def after 47
-  item pub int_sub def after 48
-  item pub int_mul def after 49
-  item pub int_div def after 50
-  item pub int_rem def after 51
-  item pub int_floor def after 52
-  item pub int_mod def after 53
-  item pub IntLe def after 54
-  item pub IntLt def after 55
-  item pub magnitude_same def after 56
-  item pub depth extern after 57
-  item pub Acc def after 58
-  item pub acc_below def after 59
-  item pub wf_nat def after 60
-  item pub Lex def after 61
-  item pub lex_acc def after 62
-  item pub wf_lex def after 63
-  item pub List def after 64
-  item pub length def after 65
-  item pub append def after 66
-  item pub replicate def after 67
-  item pub take def after 68
-  item pub drop def after 69
-  item pub snoc def after 70
-  item pub set_nth def after 71
-  item pub nth def after 72
-  item pub nth_same def after 73
-  item pub cons_same def after 74
-  item pub append_nil def after 75
-  item pub append_assoc def after 76
-  item pub length_append def after 77
-  item pub length_append_one def after 78
-  item pub length_replicate def after 79
-  item pub length_take def after 80
-  item pub length_take_any def after 81
-  item pub length_drop def after 82
-  item pub length_set_nth def after 83
-  item pub replicate_split def after 84
-  item pub take_append def after 85
-  item pub drop_append def after 86
-  item pub append_take_drop def after 87
-  item pub take_replicate def after 88
-  item pub drop_replicate def after 89
-  item pub take_past def after 90
-  item pub drop_past def after 91
-  item pub Byte extern after 92
-  item pub Scalar def after 93
-  item pub Layout def after 94
-  item pub layout extern after 95
-  item pub size_of def after 96
-  item pub align_of def after 97
-  item pub NoSize def after 98
-  item pub Array extern after 99
-  item pub Content def after 100
-  item pub ScalarRep def after 101
-  item pub Rep def after 102
-  item pub rep extern after 103
-  item pub rep_cells def after 104
-  item pub AllFull def after 105
-  item pub OnSide def after 106
-  item pub OnSome def after 107
-  item pub FilledRep def after 108
-  item pub Filled def after 109
-  item pub Solid def after 110
-  item pub Full def after 111
-  item pub contents def after 112
-  item pub content_at def after 113
-  item pub update def after 114
-  item pub content_at_update_same def after 115
-  item pub content_at_update_other def after 116
-  item pub content_at_append_left def after 117
-  item pub content_at_append_right def after 118
-  item pub content_at_replicate def after 119
-  item pub content_at_contents def after 120
-  item pub content_at_take def after 121
-  item pub content_at_drop def after 122
-  item pub length_update def after 123
-  item pub length_contents def after 124
-  item pub set_nth_append def after 125
-  item pub update_snoc def after 126
-  item pub snoc_spare def after 127
-  item pub either def after 128
-  item pub neither def after 129
-  item pub has_array def after 130
-  item pub filled_rep_no_array def after 131
-  item pub filled_no_array def after 132
-  item pub solid_no_array def after 133
-  item held extern after 134
-  item pub FilledCells def after 135
-  item pub filled_cons def after 136
-  item pub filled_append def after 137
-  item pub filled_contents def after 138
-  item pub filled_replicate def after 139
-  item pub filled_take def after 140
-  item pub filled_drop def after 141
-  item pub filled_update def after 142
-  item pub take_take def after 143
-  item pub drop_take def after 144
-  item pub drop_drop def after 145
-  item pub drop_one def after 146
-  item pub drop_at def after 147
-  item pub take_one def after 148
-  item pub mend_range def after 149
-  item pub mend_cell def after 150
-  item pub mend_update def after 151
-  item pub mend_update_after def after 152
-  item pub update_same def after 153
-  item pub array_eq def after 154
+  item pub cong_with def after 9
+  item pub cast_with def after 10
+  item pub Option def after 11
+  item pub Result def after 12
+  item pub Dec def after 13
+  item pub Maybe def after 14
+  item pub Bool def after 15
+  item pub Splits extern after 16
+  item pub Objective extern after 17
+  item pub NoMask extern after 18
+  item pub Nat def after 19
+  item pub add def after 20
+  item pub sub def after 21
+  item pub half def after 22
+  item pub pow2 def after 23
+  item pub mul def after 24
+  item div_count def after 25
+  item rem_count def after 26
+  item pub div def after 27
+  item pub rem def after 28
+  item pub Bitwise def after 29
+  item bit def after 30
+  item pub bitwise def after 31
+  item pub Le def after 32
+  item pub Lt def after 33
+  item pub le_zero def after 34
+  item pub le_succ_both def after 35
+  item pub le_trans def after 36
+  item pub le_of_succ_le def after 37
+  item pub le_pred_both def after 38
+  item pub lt_pred def after 39
+  item pub succ_lt_of_lt_lt def after 40
+  item pub le_of_lt def after 41
+  item pub sub_succ def after 42
+  item eq_succ def after 43
+  item pub eq_nat def after 44
+  item pub Int def after 45
+  item pub int_diff def after 46
+  item pub int_neg def after 47
+  item pub magnitude def after 48
+  item pub int_add def after 49
+  item pub int_sub def after 50
+  item pub int_mul def after 51
+  item pub int_div def after 52
+  item pub int_rem def after 53
+  item pub int_floor def after 54
+  item pub int_mod def after 55
+  item pub IntLe def after 56
+  item pub IntLt def after 57
+  item pub magnitude_same def after 58
+  item pub depth extern after 59
+  item pub Acc def after 60
+  item pub acc_below def after 61
+  item pub wf_nat def after 62
+  item pub Lex def after 63
+  item pub lex_acc def after 64
+  item pub wf_lex def after 65
+  item pub List def after 66
+  item pub length def after 67
+  item pub append def after 68
+  item pub replicate def after 69
+  item pub take def after 70
+  item pub drop def after 71
+  item pub snoc def after 72
+  item pub set_nth def after 73
+  item pub nth def after 74
+  item pub nth_same def after 75
+  item pub cons_same def after 76
+  item pub append_nil def after 77
+  item pub append_assoc def after 78
+  item pub length_append def after 79
+  item pub length_append_one def after 80
+  item pub length_replicate def after 81
+  item pub length_take def after 82
+  item pub length_take_any def after 83
+  item pub length_drop def after 84
+  item pub length_set_nth def after 85
+  item pub replicate_split def after 86
+  item pub take_append def after 87
+  item pub drop_append def after 88
+  item pub append_take_drop def after 89
+  item pub take_replicate def after 90
+  item pub drop_replicate def after 91
+  item pub take_past def after 92
+  item pub drop_past def after 93
+  item pub Byte extern after 94
+  item pub Scalar def after 95
+  item pub Layout def after 96
+  item pub layout extern after 97
+  item pub size_of def after 98
+  item pub align_of def after 99
+  item pub NoSize def after 100
+  item pub Array extern after 101
+  item pub Content def after 102
+  item pub ScalarRep def after 103
+  item pub Rep def after 104
+  item pub rep extern after 105
+  item pub rep_cells def after 106
+  item pub AllFull def after 107
+  item pub OnSide def after 108
+  item pub OnSome def after 109
+  item pub FilledRep def after 110
+  item pub Filled def after 111
+  item pub Solid def after 112
+  item pub Full def after 113
+  item pub contents def after 114
+  item pub content_at def after 115
+  item pub update def after 116
+  item pub content_at_update_same def after 117
+  item pub content_at_update_other def after 118
+  item pub content_at_append_left def after 119
+  item pub content_at_append_right def after 120
+  item pub content_at_replicate def after 121
+  item pub content_at_contents def after 122
+  item pub content_at_take def after 123
+  item pub content_at_drop def after 124
+  item pub length_update def after 125
+  item pub length_contents def after 126
+  item pub set_nth_append def after 127
+  item pub update_snoc def after 128
+  item pub snoc_spare def after 129
+  item pub either def after 130
+  item pub neither def after 131
+  item pub has_array def after 132
+  item pub filled_rep_no_array def after 133
+  item pub filled_no_array def after 134
+  item pub solid_no_array def after 135
+  item held extern after 136
+  item pub FilledCells def after 137
+  item pub filled_cons def after 138
+  item pub filled_append def after 139
+  item pub filled_contents def after 140
+  item pub filled_replicate def after 141
+  item pub filled_take def after 142
+  item pub filled_drop def after 143
+  item pub filled_update def after 144
+  item pub filled_at def after 145
+  item pub take_take def after 146
+  item pub drop_take def after 147
+  item pub drop_drop def after 148
+  item pub drop_one def after 149
+  item pub drop_at def after 150
+  item pub take_one def after 151
+  item pub mend_range def after 152
+  item pub mend_cell def after 153
+  item pub mend_update def after 154
+  item pub mend_update_after def after 155
+  item pub update_same def after 156
+  item pub array_eq def after 157
 module std.machine
   path std/machine.lus
   state ok
@@ -559,20 +562,21 @@ module std.dlist
   item chain_snoc def after 9
   item Ended def after 10
   item chain_unsnoc def after 11
-  item add_last def after 12
-  item split_last def after 13
-  item no_items def after 14
-  item no_first def after 15
-  item no_last def after 16
-  item take_first def after 17
-  item take_last def after 18
-  item pub DList def after 19
-  item pub empty def after 20
-  item pub free def after 21
-  item pub push_front def after 22
-  item pub pop_front def after 23
-  item pub push_back def after 24
-  item pub pop_back def after 25
+  item snoc_same def after 12
+  item add_last def after 13
+  item split_last def after 14
+  item no_items def after 15
+  item no_first def after 16
+  item no_last def after 17
+  item take_first def after 18
+  item take_last def after 19
+  item pub DList def after 20
+  item pub empty def after 21
+  item pub free def after 22
+  item pub push_front def after 23
+  item pub pop_front def after 24
+  item pub push_back def after 25
+  item pub pop_back def after 26
 module std.effects
   path std/effects.lus
   state ok

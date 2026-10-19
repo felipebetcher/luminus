@@ -11,6 +11,7 @@
 #![forbid(unsafe_code)]
 
 pub mod cells;
+pub mod closed;
 pub mod closure;
 mod fourier;
 pub mod full;

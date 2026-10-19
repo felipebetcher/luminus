@@ -1897,7 +1897,7 @@ pub(crate) fn mentions_outside(
 /// a variable that a term names is not. `None` for any other term, and for a
 /// goal that has parameters of its own, whose hypotheses may stand under
 /// them.
-fn decided_reads(cx: &Cx, term: TermId) -> Result<Option<Vec<bool>>, CoreError> {
+pub fn decided_reads(cx: &Cx, term: TermId) -> Result<Option<Vec<bool>>, CoreError> {
     let store = cx.store();
     let Some(Term::App(fun, args)) = store.term(term) else {
         return Ok(None);
