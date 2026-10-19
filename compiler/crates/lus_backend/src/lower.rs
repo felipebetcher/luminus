@@ -74,6 +74,12 @@ pub struct Exported<'a> {
 /// name and `global_name` the qualified name of a global, `module.name`;
 /// conversion writes level equalities into `levels`. The program passes the
 /// verifier and has a layout on `target`.
+///
+/// `cx` holds no variable of the program ([`Cx::hold_in_program`]). Only
+/// the judgments of the checker read that set: whether a call is a term,
+/// and what code a value holds (`lang.md` 2.15 and rule 6 of 1.3). The
+/// lowering asks neither, and evaluation unfolds a definition by whether
+/// it is an action alone, not by that set.
 pub fn lower_entries(
     cx: &mut Cx,
     levels: &mut LevelGraph,

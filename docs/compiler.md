@@ -673,6 +673,7 @@ definition or a lemma of the library that it types, or an `extern` of
 | Classes, kinds of function, counting, actions | `class`, `marks`, `action` |
 | The judgments read off the formation of a type: `depth`, `Splits`, `Objective`, `NoMask`, and that no field stores a mask | `formation`, `depth`, `objective`, the end of `forms` |
 | Native numbers: a closed `Nat` in binary, the functions of the prelude on it, and the externs of `machine.lus` on literals | `eval`, `integers` |
+| A repeat of a closed count: `replicate(n, e)` kept as the call, with its `length` and its cells read off it, and two compared by count and copy | `eval`, `conv` |
 | The arithmetic of 3.1: the translation of a goal and the checker of certificates | `arith`, `reading` |
 | A `decided` term is compared by its goal | `conv` |
 | Arrays: `n` cells at consecutive addresses, and an erased array as the list of its contents with its length | `cells` |

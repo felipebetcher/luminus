@@ -38,6 +38,9 @@ use crate::roles;
 /// origins of those are given back, so that the rule of closed computations
 /// passes them.
 pub fn settle(ctx: &mut Ctx, table: &mut Table) -> Elab<BTreeSet<Origin>> {
+    // A literal whose integer type waited is typed first: a `const` runs
+    // the value it gives (`lang.md` 2.3, 2.15).
+    crate::literal::settle(ctx)?;
     let mut kept = BTreeSet::new();
     for site in ctx.take_const_sites() {
         let was = ctx.enter_scope(site.scope.clone());

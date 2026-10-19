@@ -2086,6 +2086,13 @@ pub extern unpack_pack: function (T: * Type, item: T) -> Eq(unpack(item = pack(i
 pub extern pack_unpack: function (T: * Type, item: Unaligned(T))
     -> Eq(pack(item = unpack(item)), item);
 
+// A value at alignment 1 has the bytes it has at T. `rep` reads `pack(x)` at
+// T, and the layout of Unaligned(T) is that of T, which `serialize` fits to
+// its size once more: two fits to one size are one (lang.md 2.10, 3.5).
+pub to_bytes_pack = function (T: * Type, item: T) -> Eq(to_bytes(pack(item)), to_bytes(item)) {
+    fit_fit(serialize(layout(T), rep(item), 0), _, m = size(T), n = size(T))
+};
+
 // Every address is aligned for it: 1 divides every number.
 pub unaligned_at = function (T: * Type, U: Type, raw: Ref(U)) -> Aligned(Unaligned(T), raw) {
     whole: Eq(rem(nat(address(at = raw)), 1), 0) = _;

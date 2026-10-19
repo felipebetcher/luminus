@@ -14,7 +14,7 @@ use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::ExprId;
 use lus_syntax::intern::Symbol;
 
-use crate::ctx::Ctx;
+use crate::ctx::{Ctx, DeferredLiteral};
 use crate::error::{Elab, ElabError};
 use crate::matching::{CheckerBranch, checker_branch};
 
@@ -25,6 +25,45 @@ pub(crate) fn check(
     digits: Symbol,
     negative: bool,
     expected: &Value,
+) -> Elab<TermId> {
+    typed(ctx, (expr, digits, negative), expected, Waits::May)
+}
+
+/// Whether a literal whose integer type is an unknown may wait for it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Waits {
+    /// Where it stands: the rest of the definition may fix the type.
+    May,
+    /// At the end of the definition, where nothing fixes it any more.
+    No,
+}
+
+/// The literals whose integer type waited, each typed by what the rest of
+/// its definition fixed, or LUS2002 where nothing did (`lang.md` 2.3).
+pub(crate) fn settle(ctx: &mut Ctx) -> Elab<()> {
+    for literal in ctx.take_deferred_literals() {
+        let was = ctx.enter_scope(literal.scope.clone());
+        let origin = ctx.origin_of_expr(literal.expr);
+        let made = typed(
+            ctx,
+            (literal.expr, literal.digits, literal.negative),
+            &literal.expected,
+            Waits::No,
+        )
+        .and_then(|term| ctx.solve_for(origin, &literal.stands_for, term));
+        ctx.enter_scope(was);
+        made?;
+    }
+    // A binder an operation on those literals left out may be `Unit` now.
+    crate::call::settle_units(ctx)
+}
+
+/// The literal at the type it is expected at.
+fn typed(
+    ctx: &mut Ctx,
+    (expr, digits, negative): (ExprId, Symbol, bool),
+    expected: &Value,
+    waits: Waits,
 ) -> Elab<TermId> {
     let text = ctx.text(digits).to_string();
     let Ok(number) = text.parse::<BigUint>() else {
@@ -63,8 +102,23 @@ pub(crate) fn check(
             // of the body: the literal is one of each case, and fits each.
             Integer::Open => match open_key(ctx, &forced)? {
                 Some(level) => by_case(ctx, level, origin, expected, &mut |ctx| {
-                    check(ctx, expr, digits, negative, expected)
+                    typed(ctx, (expr, digits, negative), expected, waits)
                 }),
+                // An unknown sign or width may be fixed later in the
+                // definition: an unknown stands for the literal until its
+                // end (`lang.md` 2.3).
+                None if waits == Waits::May && waits_on_unknown(ctx, &forced)? => {
+                    let (node, value) = ctx.fresh_term_meta(expected, origin)?;
+                    ctx.defer_literal(DeferredLiteral {
+                        scope: ctx.scope(),
+                        expr,
+                        digits,
+                        negative,
+                        expected: expected.clone(),
+                        stands_for: value,
+                    });
+                    Ok(node)
+                }
                 // The type of the literal is one of the eight, and nothing
                 // here says which: the keys are found from another operand,
                 // or the call writes them.
@@ -84,6 +138,19 @@ pub(crate) fn check(
             }
         },
     }
+}
+
+/// Whether the sign or the width of an integer type is an unknown.
+fn waits_on_unknown(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
+    let Some((sign, width)) = keys_at(ctx.cx(), ty, 0)? else {
+        return Ok(false);
+    };
+    for key in [sign, width] {
+        if matches!(ctx.force(&key)?, Value::Flex(..)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The first of the sign and the width of an integer type that is no

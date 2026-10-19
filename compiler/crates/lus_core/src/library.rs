@@ -118,6 +118,8 @@ table! {
     PreludeTrans: "prelude" "trans" Global => trans;
     PreludeCong: "prelude" "cong" Global => cong;
     PreludeCast: "prelude" "cast" Global => cast;
+    PreludeCongWith: "prelude" "cong_with" Global => cong_with;
+    PreludeCastWith: "prelude" "cast_with" Global => cast_with;
     PreludeNot: "prelude" "Not" Global => not;
     PreludeEmpty: "prelude" "Empty" Type => empty;
     PreludeLex: "prelude" "Lex" Type => lex;
@@ -199,6 +201,7 @@ table! {
     PreludeFilledDrop: "prelude" "filled_drop" Global => filled_steps[7];
     PreludeFilledUpdate: "prelude" "filled_update" Global => filled_steps[8];
     PreludeHasArray: "prelude" "has_array" Global => filled_steps[9];
+    PreludeFilledAt: "prelude" "filled_at" Global => filled_at;
     PreludeNatCtorZero: "prelude" "Zero" Ctor(PreludeNat) => zero;
     PreludeNatCtorSucc: "prelude" "Succ" Ctor(PreludeNat) => succ;
     PreludeAccCtorAcc: "prelude" "Acc" Ctor(PreludeAcc) => acc;

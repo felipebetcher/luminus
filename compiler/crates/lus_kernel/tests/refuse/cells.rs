@@ -442,8 +442,8 @@ enum Given {
 /// in an erased position; without it the array is in the program.
 fn list_for_an_array(given: Given, erased: bool) -> Case {
     let mut m = Mem::new();
-    // length: function (T: Type, list: List(T)) -> Nat, which computes to
-    // nothing here.
+    // length: function (T: Type, list: List(T)) -> Nat, with no body: it
+    // computes on a closed repeat only.
     let sort = m.fx.sort();
     let t = m.fx.erased("T", sort);
     let elem = m.fx.var(0);
@@ -513,11 +513,16 @@ fn a_list_of_contents_of_the_length_of_an_erased_array_passes() {
 
 #[test]
 fn a_list_written_out_is_as_long_as_an_erased_array_by_conversion_only() {
-    // `length` computes to nothing here, and the kernel counts no items
-    // itself (`lang.md` 2.10): two items are not known to be two.
-    for given in [Given::Two, Given::RepeatTwo] {
-        list_for_an_array(given, true).refused(Why::Mismatch);
-    }
+    // `length` has no body here, and the kernel counts no items itself
+    // (`lang.md` 2.10): two items are not known to be two.
+    list_for_an_array(Given::Two, true).refused(Why::Mismatch);
+}
+
+#[test]
+fn a_closed_repeat_is_as_long_as_an_erased_array_by_its_count() {
+    // `length` of a closed repeat is its count, read off the call and not
+    // off a body (`lang.md` 2.11).
+    list_for_an_array(Given::RepeatTwo, true).accepted();
 }
 
 #[test]
