@@ -459,6 +459,7 @@ gives, and `pack` and `unpack` are the identity.
 | `number` | instruction | `number` | `std/bytes.v` | same | |
 | `value` | instruction | `value`, `NumOp` | `std/bytes.v` | same | |
 | `value_number` | fact | `value_number` | `std/bytes.v` | same | |
+| `value_piece` | fact | `value_piece`: `value_of` of a piece is byte `k` of the number of its address | `std/bytes.v` | same | |
 | `nat_low_byte` | fact | `nat_low_byte` | `widths.v` | same | |
 | `bytes_from_numbers` | fact | `bytes_from_numbers` | `widths.v` | same | |
 | `address_as_number`, `address_as_pieces` | fact | the same names | `std/bytes.v` | same | |
@@ -472,7 +473,7 @@ gives, and `pack` and `unpack` are the identity.
 | `as_bytes` | move | `as_bytes` | `std/bytes.v` | same | |
 | `as_uninit` | move | `as_uninit` | `std/bytes.v` | same | |
 | `copy_bytes` | call to C | `copy_bytes`, over `copy_spec` | `std/bytes.v` | same | |
-| `freeze_bytes` | instruction | `freeze_bytes`, over `freeze_cells_spec` | `std/bytes.v` | same | |
+| `freeze_bytes` | instruction | `freeze_bytes`, over `freeze_cells_spec`; `pieces`: a piece is frozen to its `value`, the byte `FreezeOp` gives of a piece | `std/bytes.v` | same | |
 
 **The bytes of an integer.** `low_byte(n)` is the `u8` of `widths.v`
 whose word is `n mod 256`, and `nat_low_byte` is that of `nat`. The

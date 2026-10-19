@@ -79,6 +79,15 @@ Section bytes.
   Lemma value_number n : value_of (Num n) = n.
   Proof. done. Qed.
 
+  (** [value_piece]: piece [k] of an address is byte [k] of its number,
+      the lowest first ([lang.md] 3.5). *)
+  Lemma value_piece l (k : nat) :
+    (k < 8)%nat → value_of (Piece l k) = (addr l `div` 2 ^ (8 * k)) `mod` 256.
+  Proof.
+    intros _. rewrite /value_of /byte_of. do 2 f_equal.
+    rewrite Z.pow_mul_r; [done|lia|lia].
+  Qed.
+
   (** [address_as_number] and [address_as_pieces]: the address at another
       type has the number and the pieces of the address. *)
   Lemma address_as_number l : addr (address_as l) = addr l.
@@ -479,11 +488,15 @@ Section bytes.
         ⌜∀ (i : nat) (k : Z), (0 ≤ k < 256)%Z →
            cells !! i = Some (Init (T:=byte_ty) (Num k)) →
            number_contents values !! i = Some (Init (T:=byte_ty) (Num k))⌝ ∗
+        ⌜∀ (i : nat) l' k, cells !! i = Some (Init (T:=byte_ty) (Piece l' k)) →
+           number_contents values !! i =
+             Some (Init (T:=byte_ty) (Num (value_of (Piece l' k))))⌝ ∗
         access (array byte_ty n) l (Init (number_contents values)) 1 }}}.
   Proof.
     iIntros (? Hw Hn Φ) "[%Hp [(%ws & Hl & %Hl & Hc & _) [Hf _]]] Post".
     iDestruct (array_rep_size with "Hc") as %Hlen.
     iDestruct (array_rep_held with "Hc") as %Hheld.
+    iDestruct (array_rep_wf with "Hc") as %Hwf.
     simpl in Hlen. rewrite /in_width in Hw.
     have -> : count = Z.of_nat (length ws) by lia.
     iApply wp_fupd.
@@ -496,12 +509,19 @@ Section bytes.
       apply list_elem_of_lookup_1 in Hz as [i Hi].
       by destruct (Forall2_lookup_r _ _ _ _ _ Hzs Hi) as (w & _ & ? & _). }
     iModIntro. iApply ("Post" $! zs). iSplit; [done|]. iSplit; [iPureIntro; lia|].
-    iSplit.
+    iSplit; [|iSplit].
     - iPureIntro. intros i k Hk Hi.
       destruct (Forall2_lookup_l _ _ _ _ _ Hheld Hi) as (w & Hw' & Hwk).
       specialize (Hwk _ eq_refl).
       destruct (Forall2_lookup_l _ _ _ _ _ Hzs Hw') as (z & Hz & _ & Hzk).
       rewrite (Hzk (LitInt k) k Hwk (byte_num_int k Hk)) in Hz.
+      by rewrite /number_contents /byte_contents !list_lookup_fmap Hz.
+    - iPureIntro. intros i l' k Hi.
+      have Hk : (k < 8)%nat by apply (Forall_lookup_1 _ _ _ _ Hwf Hi).
+      destruct (Forall2_lookup_l _ _ _ _ _ Hheld Hi) as (w & Hw' & Hwk).
+      specialize (Hwk _ eq_refl).
+      destruct (Forall2_lookup_l _ _ _ _ _ Hzs Hw') as (z & Hz & _ & Hzk).
+      rewrite (Hzk (LitPiece l' k) _ Hwk (byte_num_piece l' k Hk)) in Hz.
       by rewrite /number_contents /byte_contents !list_lookup_fmap Hz.
     - rewrite /access /owned /number_contents /=.
       rewrite array_fill_bytes array_ghost_bytes byte_mark_some !length_fmap.
