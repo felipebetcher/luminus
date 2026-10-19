@@ -62,9 +62,10 @@ pub struct Part {
 
 /// Whether the type `ty`, which stands under `locals`, is objective.
 ///
-/// `known` holds the `P` of each fact `Objective(P)` in scope: a part that
-/// the rules do not decide is objective when it is one of them, by
-/// conversion. `levels` takes the edges that comparing two types records.
+/// `known` holds the type of each fact of the form `Objective(P)` in scope,
+/// or of a function type that ends in one: a part that the rules do not
+/// decide is objective when one of them says so at an instance (`lang.md`
+/// section 3). `levels` takes the edges that comparing two types records.
 pub fn objective(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -82,7 +83,7 @@ pub fn objective_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Value>, Core
     argument_of(cx, cx.signature().builtins().objective, ty, rec)
 }
 
-/// The rules of `Objective`: the `P` of each fact `Objective(P)` in scope.
+/// The rules of `Objective`: the type of each fact of its form in scope.
 struct Judge<'k> {
     known: &'k [Value],
 }
@@ -111,12 +112,9 @@ impl Rules for Judge<'_> {
 
     /// A fact in scope says it of the whole type, whatever it is made of.
     fn fact(walk: &mut Walk<'_, Self>, ty: &Value, rec: u32) -> Result<bool, CoreError> {
-        for known in walk.rules.known {
-            if walk.same(known, ty, rec)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        let former = walk.cx.signature().builtins().objective;
+        let known = walk.rules.known;
+        walk.said(former, known, ty, rec)
     }
 
     fn declared(

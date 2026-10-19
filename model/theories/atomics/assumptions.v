@@ -18,6 +18,20 @@ Print Assumptions cell_wrote.
 Print Assumptions cell_turn_last.
 Print Assumptions turn_exclusive.
 
+(** The eight bytes of a [u64] as one atomic cell: the access taken
+    apart, the cells made atomic and given back, and the instructions on
+    the eight cells at once. *)
+Print Assumptions access_u64_split.
+Print Assumptions wbody_make.
+Print Assumptions wbody_unmake.
+Print Assumptions wbody_range.
+Print Assumptions cell_range.
+Print Assumptions cell_wrote_range.
+Print Assumptions wide_load.
+Print Assumptions wide_store.
+Print Assumptions wide_cas.
+Print Assumptions wide_rmw.
+
 (** The instructions on a cell, at every order. *)
 Print Assumptions cell_load.
 Print Assumptions cell_store.
@@ -143,6 +157,7 @@ Print Assumptions seqcell_load.
 Print Assumptions seqcell_store.
 Print Assumptions seqcell_cas.
 Print Assumptions seqcell_rmw.
+Print Assumptions seqcell_range.
 Print Assumptions dekker_side_spec.
 Print Assumptions dekker_safe.
 

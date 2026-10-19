@@ -75,6 +75,9 @@ Proof. solve_decision. Defined.
 Definition byte_ok (b : byte) : Prop :=
   match b with Num n => (0 ≤ n < 256)%Z | Piece _ k => (k < 8)%nat end.
 
+Lemma byte_ok_byte b : byte_ok b → is_byte_val (LitV (byte_lit b)).
+Proof. by destruct b. Qed.
+
 (** The mark of a byte that a value defines, and of a byte it leaves free:
     full and empty. *)
 Definition byte_mark (ob : option byte) : nat :=
@@ -323,7 +326,9 @@ Section types.
 
       The words of any value hold the bytes it defines. A filled value of a
       type that keeps no erased level, and that is fixed where it takes no
-      cell, is known from the bytes it defines. *)
+      cell, is known from the bytes it defines. Every word of a value is a
+      byte, as every cell holds one: the stores of a value write its
+      words. *)
   Record type := Ty {
     ty_car : Type;
     ty_size : nat;
@@ -372,6 +377,7 @@ Section types.
       ty_wf v1 → ty_wf v2 → ty_filled v1 → ty_filled v2 →
       ty_heights = replicate ty_size 0%nat → (ty_size = O → ty_fixed = true) →
       bytes_below (ty_bytes v1) (ty_bytes v2) → v1 = v2;
+    ty_rep_byte v q ws : ty_rep v q ws ⊢ ⌜Forall is_byte_val ws⌝;
     ty_rep_timeless v q ws : Timeless (ty_rep v q ws);
   }.
   Global Existing Instance ty_rep_timeless.
@@ -624,6 +630,18 @@ Section types.
       by iFrame.
   Qed.
 
+  (** The cells of an access hold bytes, so what its content says is read
+      of bytes only. *)
+  Lemma owned_proper_bytes l q (A B : list val → vProp) bs gs :
+    (∀ ws, Forall is_byte_val ws → A ws ⊣⊢ B ws) →
+    owned l q A bs gs ⊣⊢ owned l q B bs gs.
+  Proof.
+    intros HAB. rewrite /owned.
+    iSplit; iIntros "[(%ws & Hl & HA) $]";
+      iDestruct (cells_bytes with "Hl") as %Hb; iExists ws; iFrame "Hl";
+      iRevert "HA"; rewrite (HAB ws Hb); by iIntros "$".
+  Qed.
+
   (** [join_part]: two accesses at one address with one content are one
       access, of the sum of their parts. It asks nothing of the type. *)
   Lemma join_part T l (c : content T) p q :
@@ -643,14 +661,14 @@ Section types.
 
   (** * Words *)
 
-  (** A type of one cell whose value is its word: a machine integer, an
-      address. A value fills its cell, and it has no erased part. *)
+  (** A type of one cell whose value is its word, which is a byte. A value
+      fills its cell, and it has no erased part. *)
   Local Obligation Tactic := idtac.
 
   Program Definition word (A : Type) (f : A → val) `{!Inj (=) (=) f} : type := {|
     ty_car := A;
     ty_size := 1;
-    ty_rep a q ws := ⌜ws = [f a]⌝%I;
+    ty_rep a q ws := ⌜ws = [f a] ∧ is_byte_val (f a)⌝%I;
     ty_fill _ := [0%nat];
     ty_empty := [1%nat];
     ty_heights := [0%nat];
@@ -663,16 +681,16 @@ Section types.
     ty_wf _ := True;
     ty_decode _ := None;
   |}.
-  Next Obligation. by iIntros (A f ? a q ws ->). Qed.
-  Next Obligation. by iIntros (A f ? a q ws ->). Qed.
+  Next Obligation. by iIntros (A f ? a q ws [-> _]). Qed.
+  Next Obligation. by iIntros (A f ? a q ws [-> _]). Qed.
   Next Obligation. by intros. Qed.
   Next Obligation. by intros. Qed.
-  Next Obligation. by iIntros (A f ? a q ws ->). Qed.
+  Next Obligation. by iIntros (A f ? a q ws [-> _]). Qed.
   Next Obligation.
-    iIntros (A f ? a q ws ->). iPureIntro. intros _ k [= ?]. lia.
+    iIntros (A f ? a q ws [-> _]). iPureIntro. intros _ k [= ?]. lia.
   Qed.
   Next Obligation.
-    iIntros (A f ? a1 a2 q1 q2 ws -> [= ?%(inj f)]). by iPureIntro.
+    iIntros (A f ? a1 a2 q1 q2 ws [-> _] [[= ?%(inj f)] _]). by iPureIntro.
   Qed.
   Next Obligation. by iIntros (A f ? a p q ws) "$ _". Qed.
   Next Obligation. intros. apply is_align_1. Qed.
@@ -684,24 +702,14 @@ Section types.
   Next Obligation. by iIntros (A f ? a1 a2 q1 q2 ws1 ws2) "_ _ !%". Qed.
   Next Obligation. iIntros (A f ? a q ws) "_ !%". by intros []. Qed.
   Next Obligation.
-    iIntros (A f ? a q ws ->) "!%". constructor; [by intros ? [=]|constructor].
+    iIntros (A f ? a q ws [-> _]) "!%". constructor; [by intros ? [=]|constructor].
   Qed.
   Next Obligation. by intros A f ? a1 a2 _ _ []. Qed.
+  Next Obligation. iIntros (A f ? a q ws [-> ?]) "!%". by apply Forall_singleton. Qed.
   Solve All Obligations with (intros; apply _).
 
   Global Instance word_copy A f `{!Inj (=) (=) f} : Copy (word A f).
   Proof. split; [apply _|done]. Qed.
-
-  Local Instance int_inj : Inj (=) (=) (λ z : Z, #z).
-  Proof. by intros ?? [= ?]. Qed.
-  Local Instance ref_inj : Inj (=) (=) (λ l : loc, #l).
-  Proof. by intros ?? [= ?]. Qed.
-  (** A machine word in one cell. It is the cell of an atomic integer,
-      which an instruction of the machine reads and writes whole. An integer
-      of the program in a cell is [integer] below: its bytes. A word in a
-      cell is no byte, so no value of it is filled: its cell is not taken
-      as bytes. *)
-  Definition int : type := word Z (λ z, #z).
 
   (** * Runs of bytes *)
 
@@ -745,7 +753,7 @@ Section types.
     ty_code _ := blank;
     ty_align := a;
     ty_bytes x := Some <$> f x;
-    ty_filled x := P x;
+    ty_filled _ := True;
     ty_fixed := true;
     ty_wf := P;
     ty_decode ws := vals_to_bytes ws ≫= g;
@@ -798,6 +806,10 @@ Section types.
   Next Obligation.
     intros A P k a f Hf Hk Ha Hak Hok g Hg x y Hx Hy _ _ _ _ Hb.
     by apply Hf, bytes_below_some.
+  Qed.
+  Next Obligation.
+    iIntros (A P k a f Hf Hk Ha Hak Hok g Hg x q ws [Hx ->]) "!%".
+    apply Forall_fmap. eapply Forall_impl; [by apply Hok|]. apply byte_ok_byte.
   Qed.
   Solve All Obligations with (intros; apply _).
 
@@ -1015,6 +1027,7 @@ Section types.
   Next Obligation. intros T. apply ty_decode_rep. Qed.
   Next Obligation. intros T. apply ty_rep_bytes. Qed.
   Next Obligation. intros T. apply ty_bytes_known. Qed.
+  Next Obligation. intros T. apply ty_rep_byte. Qed.
   Solve All Obligations with (intros; apply _).
 
   Global Instance unaligned_copy T : Copy T → Copy (unaligned T).
@@ -1062,6 +1075,7 @@ Section types.
   Qed.
   Next Obligation. iIntros (A f ? a q ws ->) "!%". by constructor. Qed.
   Next Obligation. intros A f ? a1 a2 _ _ _ _ _ Hfx. by specialize (Hfx eq_refl). Qed.
+  Next Obligation. iIntros (A f ? a q ws ->) "!%". by constructor. Qed.
   Solve All Obligations with (intros; apply _).
 
   Global Instance erased_copy A f `{!Inj (=) (=) f} : Copy (erased A f).
@@ -1116,6 +1130,7 @@ Section types.
   Next Obligation. by iIntros (P ?? p [] q ws) "_ !%". Qed.
   Next Obligation. iIntros (P ?? p [] q ws) "[-> _] !%". by constructor. Qed.
   Next Obligation. by intros P ?? p [] []. Qed.
+  Next Obligation. iIntros (P ?? p [] q ws) "[-> _] !%". by constructor. Qed.
   Solve All Obligations with (intros; apply _).
 
   Global Instance token_splits P `{!∀ q, Timeless (P q)} `{!Joins P} p :
@@ -1165,6 +1180,7 @@ Section types.
   Next Obligation. by iIntros (P ? [] q ws) "_ !%". Qed.
   Next Obligation. iIntros (P ? [] q ws) "[-> _] !%". by constructor. Qed.
   Next Obligation. by intros P ? [] []. Qed.
+  Next Obligation. iIntros (P ? [] q ws) "[-> _] !%". by constructor. Qed.
   Solve All Obligations with (intros; apply _).
 
   (** * A record *)
@@ -1667,10 +1683,12 @@ Section types.
     - rewrite fmap_cons in Hh. by apply Forall_cons in Hh as [? _].
   Qed.
 
+  (** The words of a record are bytes, its padding too. *)
   Program Definition record (Ts : list type) : type := {|
     ty_car := fields Ts;
     ty_size := fields_size (record_align Ts) 0 Ts;
-    ty_rep := fields_rep (record_align Ts) 0 Ts;
+    ty_rep vs q ws :=
+      (fields_rep (record_align Ts) 0 Ts vs q ws ∗ ⌜Forall is_byte_val ws⌝)%I;
     ty_fill := fields_fill (record_align Ts) 0 Ts;
     ty_empty := fields_empty (record_align Ts) 0 Ts;
     ty_heights := record_heights Ts;
@@ -1683,20 +1701,26 @@ Section types.
     ty_wf := fields_wf Ts;
     ty_decode := fields_decode (record_align Ts) 0 Ts;
   |}.
-  Next Obligation. intros. apply fields_rep_size. Qed.
-  Next Obligation. intros. apply fields_fill_size. Qed.
+  Next Obligation.
+    iIntros (Ts vs q ws) "[H _]". iApply (fields_rep_size with "H").
+  Qed.
+  Next Obligation.
+    iIntros (Ts vs q ws) "[H _]". iApply (fields_fill_size with "H").
+  Qed.
   Next Obligation. intros. apply fields_empty_size. Qed.
   Next Obligation.
     intros. rewrite /record_heights. destruct (record_fixed Ts);
       by rewrite ?length_fmap fields_heights_size.
   Qed.
   Next Obligation.
-    intros Ts vs q ws. rewrite /record_ghost /record_heights.
-    destruct (record_fixed Ts); [apply fields_ghost_heights|].
+    intros Ts vs q ws.
+    trans (fields_rep (record_align Ts) 0 Ts vs q ws); [simpl; iIntros "[$ _]"|].
+    rewrite /record_ghost /record_heights.
+    destruct (record_fixed Ts); [by rewrite fields_ghost_heights|].
     rewrite fields_ghost_heights. iIntros (<-). by rewrite tops_heights.
   Qed.
   Next Obligation.
-    intros Ts vs q ws. simpl. iIntros "H".
+    intros Ts vs q ws. simpl. iIntros "[H _]".
     iDestruct (fields_fill_mark with "H") as %Hm. iPureIntro.
     intros Hs k. apply Hm. destruct k as [|k].
     - right. by eapply fields_size_some.
@@ -1705,9 +1729,9 @@ Section types.
   Next Obligation.
     intros Ts vs1 vs2 q1 q2 ws. simpl. rewrite /record_ghost.
     destruct (record_fixed Ts) eqn:Hfx.
-    { iIntros "H1 H2". iDestruct (fields_agree_fixed with "H1 H2") as %Ha;
+    { iIntros "[H1 _] [H2 _]". iDestruct (fields_agree_fixed with "H1 H2") as %Ha;
         [done|]. iPureIntro. intros Hf Hg _. by apply Ha. }
-    iIntros "H1 H2".
+    iIntros "[H1 _] [H2 _]".
     iDestruct (fields_ghost_size with "H1") as %Hlen.
     iDestruct (fields_agree with "H1 H2") as %Ha. iPureIntro.
     intros Hf [Hg Ht]%tops_inj Hc. apply Ha; [done..|].
@@ -1717,20 +1741,30 @@ Section types.
       { intros Hnil. rewrite Hnil in Hlen. simpl in Hlen. lia. }
       specialize (Ht Hne). rewrite /fields_top in Ht. by simplify_eq.
   Qed.
-  Next Obligation. intros. apply fields_join. Qed.
+  Next Obligation.
+    iIntros (Ts vs p q ws) "[H1 $] [H2 _]". iApply (fields_join with "H1 H2").
+  Qed.
   Next Obligation. intros. apply record_align_ok. Qed.
   Next Obligation. intros. apply record_size_divide. Qed.
   Next Obligation. intros. by apply fields_wf_bytes. Qed.
-  Next Obligation. intros. apply fields_rep_wf. Qed.
-  Next Obligation. intros. by apply fields_filled_fill. Qed.
-  Next Obligation. intros. apply fields_filled_rep. Qed.
   Next Obligation.
-    intros Ts vs1 vs2 q1 q2 ws1 ws2. simpl. iIntros "H1 H2".
+    iIntros (Ts vs q ws) "[H _]". iApply (fields_rep_wf with "H").
+  Qed.
+  Next Obligation. intros. by apply fields_filled_fill. Qed.
+  Next Obligation.
+    iIntros (Ts vs q ws) "[H _]". iApply (fields_filled_rep with "H").
+  Qed.
+  Next Obligation.
+    intros Ts vs1 vs2 q1 q2 ws1 ws2. simpl. iIntros "[H1 _] [H2 _]".
     iDestruct (fields_fixed_codes with "H1 H2") as %Hc. iPureIntro.
     intros Hfx Hs. rewrite /fields_top. f_equal. by apply Hc.
   Qed.
-  Next Obligation. intros. apply record_decode_rep. Qed.
-  Next Obligation. intros. apply fields_rep_bytes. Qed.
+  Next Obligation.
+    iIntros (Ts vs q ws) "[H _]". iApply (record_decode_rep with "H").
+  Qed.
+  Next Obligation.
+    iIntros (Ts vs q ws) "[H _]". iApply (fields_rep_bytes with "H").
+  Qed.
   Next Obligation.
     intros Ts vs1 vs2 W1 W2 F1 F2 Hh Hfx Hb. simpl in *.
     rewrite /record_heights in Hh.
@@ -1740,25 +1774,30 @@ Section types.
     rewrite -(fields_heights_size (record_align Ts) 0 Ts) in Hh Hs.
     destruct (fields_heights _ _ Ts); simplify_eq/=; lia.
   Qed.
+  Next Obligation. by iIntros (Ts vs q ws) "[_ %H] !%". Qed.
   Solve All Obligations with (intros; apply _).
 
   Global Instance record_copy Ts : TCForall Copy Ts → Copy (record Ts).
   Proof.
     intros HTs. split.
-    - intros vs q ws. simpl. generalize (record_align Ts) 0%nat. revert vs ws.
+    - intros vs q ws. simpl. apply bi.sep_persistent; [|apply _].
+      generalize (record_align Ts) 0%nat. revert vs ws.
       induction HTs; intros vs ws A o; simpl; apply _.
-    - intros vs q q' ws. simpl. generalize (record_align Ts) 0%nat.
-      revert vs ws.
+    - intros vs q q' ws. simpl. iIntros "[H $]". iStopProof.
+      generalize (record_align Ts) 0%nat. revert vs ws.
       induction HTs as [|T Ts ? ? IH]; intros vs ws A o; simpl; [done|].
       iIntros "(%wp & %ws1 & %ws2 & [-> %Hp] & H1 & H2)". iExists _, _, _.
       iSplit; [iPureIntro; by split|].
       iSplitL "H1"; [by iApply copy_part|by iApply IH].
   Qed.
 
-  Global Instance record_splits Ts : TCForall Splits Ts → Splits (record Ts).
+  Lemma fields_rep_split Ts A o vs ws p q :
+    TCForall Splits Ts →
+    fields_rep A o Ts vs (p + q) ws ⊣⊢
+    fields_rep A o Ts vs p ws ∗ fields_rep A o Ts vs q ws.
   Proof.
-    intros HTs vs ws. simpl. generalize (record_align Ts) 0%nat. revert vs ws.
-    induction HTs as [|T Ts ? ? IH]; intros vs ws A o p q; simpl.
+    intros HTs. revert A o vs ws.
+    induction HTs as [|T Ts ? ? IH]; intros A o vs ws; simpl.
     { iSplit; [iIntros "#$"|iIntros "[$ _]"]. }
     iSplit.
     - iIntros "(%wp & %ws1 & %ws2 & [-> %Hp] & H1 & H2)".
@@ -1766,6 +1805,13 @@ Section types.
       iDestruct (IH with "H2") as "[H2 H2']".
       iSplitL "H1 H2"; iExists _, _, _; iFrame; iPureIntro; by split.
     - iIntros "[H H']". iApply (fields_join A o (T :: Ts) with "H H'").
+  Qed.
+
+  Global Instance record_splits Ts : TCForall Splits Ts → Splits (record Ts).
+  Proof.
+    intros HTs vs ws p q. simpl. rewrite fields_rep_split //.
+    iSplit; [|iIntros "[[$ $] [$ _]]"].
+    iIntros "[[H1 H2] %Hb]". iSplitL "H1"; iFrame; iPureIntro; done.
   Qed.
 
   (** One content for each field. *)
@@ -2110,7 +2156,8 @@ Section types.
   Program Definition array (T : type) (n : nat) : type := {|
     ty_car := list (content T);
     ty_size := n * ty_size T;
-    ty_rep cs q ws := (⌜length cs = n⌝ ∗ array_rep T cs q ws)%I;
+    ty_rep cs q ws :=
+      (⌜length cs = n⌝ ∗ array_rep T cs q ws ∗ ⌜Forall is_byte_val ws⌝)%I;
     ty_fill := array_fill T;
     ty_empty := S <$> array_empty T n;
     ty_heights := array_heights T n;
@@ -2124,38 +2171,39 @@ Section types.
     ty_decode := array_decode T n;
   |}.
   Next Obligation.
-    iIntros (T n cs q ws) "[<- H]". iApply (array_rep_size with "H").
+    iIntros (T n cs q ws) "(<- & H & _)". iApply (array_rep_size with "H").
   Qed.
   Next Obligation.
-    iIntros (T n cs q ws) "[<- H]". iApply (array_fill_size with "H").
+    iIntros (T n cs q ws) "(<- & H & _)". iApply (array_fill_size with "H").
   Qed.
   Next Obligation. intros. by rewrite length_fmap array_empty_size. Qed.
   Next Obligation. intros. apply array_heights_size. Qed.
   Next Obligation.
-    iIntros (T n cs q ws) "[<- H]". iApply (array_ghost_heights with "H").
+    iIntros (T n cs q ws) "(<- & H & _)". iApply (array_ghost_heights with "H").
   Qed.
   Next Obligation.
-    iIntros (T n cs q ws) "[<- H]". iApply (array_fill_mark with "H").
+    iIntros (T n cs q ws) "(<- & H & _)". iApply (array_fill_mark with "H").
   Qed.
   Next Obligation.
-    iIntros (T n cs1 cs2 q1 q2 ws) "[<- H1] [%Hlen H2]". simpl.
+    iIntros (T n cs1 cs2 q1 q2 ws) "(<- & H1 & _) (%Hlen & H2 & _)". simpl.
     iDestruct (array_agree with "H1 H2") as %Ha. iPureIntro.
     intros Hf Hg Hc. apply Ha; [done..|]. intros Hs.
     rewrite Hs Nat.mul_0_r in Hc. specialize (Hc eq_refl). by simplify_eq.
   Qed.
   Next Obligation.
-    iIntros (T n cs p q ws) "[$ H1] [_ H2]". iApply (array_join with "H1 H2").
+    iIntros (T n cs p q ws) "($ & H1 & $) (_ & H2 & _)".
+    iApply (array_join with "H1 H2").
   Qed.
   Next Obligation. intros. apply ty_align_ok. Qed.
   Next Obligation. intros. apply Nat.divide_mul_r, ty_align_size. Qed.
   Next Obligation. intros T n cs [<- Hcs]. by apply array_wf_bytes. Qed.
   Next Obligation.
-    iIntros (T n cs q ws) "[%Hn H]". iDestruct (array_rep_wf with "H") as %?.
+    iIntros (T n cs q ws) "(%Hn & H & _)". iDestruct (array_rep_wf with "H") as %?.
     by iPureIntro.
   Qed.
   Next Obligation. intros. by apply array_filled_fill. Qed.
   Next Obligation.
-    iIntros (T n cs q ws) "[_ H]". iApply (array_filled_rep with "H").
+    iIntros (T n cs q ws) "(_ & H & _)". iApply (array_filled_rep with "H").
   Qed.
   Next Obligation.
     iIntros (T n cs1 cs2 q1 q2 ws1 ws2) "[%H1 _] [%H2 _]". iPureIntro.
@@ -2163,9 +2211,11 @@ Section types.
     assert (n = 0)%nat as -> by (destruct Hfx; nia).
     destruct cs1, cs2; simplify_eq/=. done.
   Qed.
-  Next Obligation. intros. apply array_decode_rep. Qed.
   Next Obligation.
-    iIntros (T n cs q ws) "[_ H]". iApply (array_rep_bytes with "H").
+    iIntros (T n cs q ws) "(H1 & H2 & _)". iApply (array_decode_rep with "[$H1 $H2]").
+  Qed.
+  Next Obligation.
+    iIntros (T n cs q ws) "(_ & H & _)". iApply (array_rep_bytes with "H").
   Qed.
   Next Obligation.
     intros T n cs1 cs2 [Hl1 W1] [Hl2 W2] F1 F2 Hh Hfx Hb.
@@ -2178,6 +2228,7 @@ Section types.
     apply app_inj_1 in Hh as [-> _]; [done|].
     by rewrite ty_heights_size length_replicate.
   Qed.
+  Next Obligation. by iIntros (T n cs q ws) "(_ & _ & %H) !%". Qed.
   Solve All Obligations with (intros; apply _).
 
   Global Instance array_splits T n : Splits T → Splits (array T n).
@@ -2196,8 +2247,8 @@ Section types.
         iSplitL "H1 H2"; iExists _, _; by iFrame.
       - iIntros "[H H']". iApply (array_join T (c :: cs) with "H H'"). }
     iSplit.
-    - iIntros "[#$ [$ $]]".
-    - iIntros "[[$ $] [_ $]]".
+    - iIntros "(#$ & [$ $] & #$)".
+    - iIntros "[($ & $ & $) (_ & $ & _)]".
   Qed.
 
   (** The address of the cell [i] of an array, and the address of the

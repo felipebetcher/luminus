@@ -4191,9 +4191,14 @@ what it reads and nothing else of the scope.
   keeps those the certificate names, reads the problem again from them alone
   and holds the certificate of that reading. Evidence of more than one
   certificate, or of a depth (3.6), holds the hypotheses that any of them
-  names, and each certificate is of its goal under that whole list. A
-  judgment that is read off a type, 3.3, 3.5, 3.7, 3.8 and `NoMask` of 4.8,
-  holds the facts of its own form that are in scope.
+  names, and each certificate is of its goal under that whole list. A judgment that is read off a type, 3.3, 3.5, 3.7,
+  3.8 and `NoMask` of 4.8, holds the facts of its own form that are in
+  scope. A fact of the form of `NoSize`, `Splits`, `Objective` or `NoMask`
+  is `J(X)`, or a function type that ends in one: `each: function (n: Nat)
+  -> Splits(F(n))` says `Splits(F(k))` for every `k`. It is read at the
+  instance that matching its result against the part of the type that is
+  asked finds, with its parameters as the unknowns, and it holds there when
+  that instance converts to the part.
 - **The locals.** The term is closed. Its goal is a function type over
   locals of the scope, and the term stands applied to those locals. They are
   the locals that the goal or a hypothesis it holds mentions, and the locals

@@ -1,0 +1,7 @@
+hole compiler/tests/holes/ok/a_signed_wrapping_product/main.lus:10:15
+  goal Fits(Sub, x1, 1873408950)
+  hypothesis the `same` that `(product = v7)` leaves out at line 7: Eq(pattern(v7), rem(mul(pattern(x0), pattern(13389)), 65536))
+  hypothesis the hypothesis of the branch `(product = v7)` at line 7: Eq(mul_wrap(a = x0, b = 13389), (v7))
+  hypothesis the `refutation` that `.No` leaves out at line 10: Not(Less(x1, 1873408950))
+  hypothesis the hypothesis of the branch `.No` at line 10: Eq(lt(a = x1, b = 1873408950), No)
+  decided

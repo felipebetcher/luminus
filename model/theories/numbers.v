@@ -20,7 +20,7 @@ From iris.bi Require Import monpred.
 From iris.proofmode Require Import proofmode monpred.
 From luminus.gpfsl.logic Require Import lifting proofmode new_delete.
 From luminus.atomics Require Export shared.
-From luminus Require Import access instructions builtin.
+From luminus Require Import access instructions builtin wide.
 From luminus.threads Require Import soundness.
 From luminus.invariants Require Import world.
 From iris.prelude Require Import options.
@@ -152,30 +152,30 @@ Section numbers.
       address again from the number, writes through it and reads back, and
       compares the address with itself. *)
   Definition renumber : expr :=
-    let: "c" := new [ #1] in
+    let: "c" := new_at 8 [ #8] in
     let: "a" := numberof: "c" in
     let: "d" := "a" ataddress: "c" in
-    "d" <- #7;;
-    let: "x" := !"d" in
+    store_word ["d"; #8; #7];;
+    let: "x" := load_int ["d"; #8; #0] in
     let: "e" := "c" =ₙ "d" in
     "x" + "e".
 
   Lemma renumber_spec tid : ⊢ vlwp tid ⊤ renumber (λ v, ⌜v = #8⌝).
   Proof.
     rewrite /renumber.
-    vlwp_bind (new _). iApply vlwp_base; [done|].
-    wp_apply (local_begin int with "[//]"); [done|]. iIntros (c) "[Hc _]".
+    vlwp_bind (new_at _ _). iApply vlwp_base; [done|].
+    wp_apply (local_begin u64 with "[//]"); [done|]. iIntros (c) "[Hc _]".
     vlwp_let.
     vlwp_bind (UnOp _ _). iApply (expose_spec with "Hc").
     iIntros "!> Hc #He". vlwp_let.
     vlwp_bind (BinOp _ _ _). iApply (from_exposed_spec with "He"); [done|].
     iNext. vlwp_let.
-    vlwp_bind (_ <- _)%E. iApply vlwp_base; [done|].
-    wp_apply (store_one int _ _ _ _ 7%Z #7 with "[$Hc]"); [done..|].
+    vlwp_bind (store_word _). iApply vlwp_base; [done|].
+    wp_apply (write_integer false 8 is_align_8 _ _ _ _ 7%Z with "Hc");
+      [done|by apply in_width_u64, u64_byte|].
     iIntros "Hc". vlwp_seq.
-    vlwp_bind (! _)%E. iApply vlwp_base; [done|].
-    wp_apply (read_one int with "Hc"); [done..|].
-    iIntros (w) "[%Hw Hc]". simplify_eq/=. vlwp_let.
+    vlwp_bind (load_int _). iApply vlwp_base; [done|].
+    wp_apply (read_u64 with "Hc"); [done|]. iIntros "Hc". vlwp_let.
     vlwp_bind (BinOp EqAddrOp _ _). iApply eq_ref_spec. iNext.
     rewrite bool_decide_true; [|done]. vlwp_let.
     vlwp_op. by iApply (vlwp_value _ _ _ (LitV _)).
@@ -184,20 +184,20 @@ Section numbers.
   (** It allocates two cells and compares their addresses. Both cells are
       live, so the two numbers differ. *)
   Definition two_cells : expr :=
-    let: "c" := new [ #1] in
-    let: "b" := new [ #1] in
+    let: "c" := new_at 8 [ #8] in
+    let: "b" := new_at 8 [ #8] in
     "c" =ₙ "b".
 
   Lemma two_cells_spec tid : ⊢ vlwp tid ⊤ two_cells (λ v, ⌜v = #false⌝).
   Proof.
     rewrite /two_cells.
-    vlwp_bind (new _). iApply vlwp_base; [done|].
-    wp_apply (local_begin int with "[//]"); [done|]. iIntros (c) "[Hc _]".
+    vlwp_bind (new_at _ _). iApply vlwp_base; [done|].
+    wp_apply (local_begin u64 with "[//]"); [done|]. iIntros (c) "[Hc _]".
     vlwp_let.
-    vlwp_bind (new _). iApply vlwp_base; [done|].
-    wp_apply (local_begin int with "[//]"); [done|]. iIntros (b) "[Hb _]".
+    vlwp_bind (new_at _ _). iApply vlwp_base; [done|].
+    wp_apply (local_begin u64 with "[//]"); [done|]. iIntros (b) "[Hb _]".
     vlwp_let.
-    iApply (numbers_apart int int with "Hc Hb"); [done|simpl; lia..|].
+    iApply (numbers_apart u64 u64 with "Hc Hb"); [done|simpl; lia..|].
     iIntros "!> Hc Hb". destruct (decide (c = b)) as [->|Hne].
     - iDestruct (join_part with "[$Hc $Hb]") as "H".
       iDestruct (bounded with "H") as %Hq; [simpl; lia|].

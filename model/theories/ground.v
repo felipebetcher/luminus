@@ -119,12 +119,12 @@ Section weak_memory.
   (** A non-atomic write needs the whole points-to. The read after it sees
       the value written. *)
   Lemma na_write_read (l : loc) (v w : val) tid (E : coPset) :
-    ↑histN ⊆ E →
+    ↑histN ⊆ E → is_byte_val w →
     {{{ l ↦{1/2} v ∗ l ↦{1/2} v }}}
       #l <- w ;; !#l @ tid; E
     {{{ RET w; l ↦ w }}}.
   Proof.
-    iIntros (? Φ) "[H1 H2] Post".
+    iIntros (? ? Φ) "[H1 H2] Post".
     iCombine "H1 H2" as "Hl".
     wp_write. wp_read. by iApply "Post".
   Qed.

@@ -843,6 +843,16 @@ impl Conversion<'_> {
                 if left_class != right_class {
                     return Ok(self.different(left, right));
                 }
+                // A some-type is told by its field `self`, and is not a
+                // record of the same fields and marks (`lang.md` 2.3).
+                let some = |closure: &crate::value::Closure| {
+                    let binders = self.cx.store().telescope(closure.telescope);
+                    binders
+                        .is_some_and(|binders| crate::check::tokens::is_some_type(self.cx, binders))
+                };
+                if some(left_closure) != some(right_closure) {
+                    return Ok(self.different(left, right));
+                }
                 self.binders(at, (left, right), left_closure, right_closure, true)
             }
             // The type a tuple was written with is not compared, so
